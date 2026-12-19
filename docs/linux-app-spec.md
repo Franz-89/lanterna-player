@@ -9,7 +9,7 @@ The Linux player: a native Rust app built with GTK4 and libadwaita on top of `la
 
 ## Goals, non-goals, anti-goals
 
-- Goals: same functions as Windows and Mac; Wayland and X11 both work; startup as close to the other platforms as the hardware allows; same in-window design, with values copied from `windows/kit/src/theme.rs` and `windows/src/ui/`.
+- Goals: same functions as Windows and Mac; Wayland and X11 both work; startup as close to the other platforms as the hardware allows; same in-window design: the values shared by the three apps are in `shared/theme/theme.toml`, the rest follow `windows/kit/src/theme.rs` and `windows/src/ui/`.
 - Non-goals for now: distribution packages other than the Flatpak (.deb, .rpm). KDE-specific integration. Real HDR output (what it needs is in the HDR section).
 - Anti-goals: an app that looks like a Windows port (fake title bar buttons, Windows menus); any copy of the Windows drawing code that ties Linux to Direct2D concepts; numbers from the VM presented as real performance.
 
@@ -168,7 +168,7 @@ The sources are grouped by feature, one folder per feature (a `name.rs` file nex
 - `media_session.rs` and `media_session/`: media controls on the session bus (MPRIS), with GIO's D-Bus API: `model.rs`, `artwork.rs`, `dbus.rs`.
 - `a11y.rs` and `a11y/`: the accessibility tree (`spec.rs`, `nodes.rs`, `tree.rs`, `value.rs`).
 - `i18n.rs` and `i18n/`: the generated string tables and the formatting of messages with values, the language choice (`match_language`, `choose_language`, `system_languages_from`). `build.rs` generates the tables from `shared/i18n/` and `linux/i18n/`.
-- `theme.rs`: the values copied from the Windows app (keep in sync).
+- `theme.rs`: the values only Linux (or Linux and Windows) has; the ones shared by the three apps are generated from `shared/theme/theme.toml` by `build.rs`.
 - `draw/`: the shared drawing code: `paint.rs`, `raster.rs`, `anim.rs`.
 - `platform/`: the system pieces. `timing.rs`: `--measure`. `mime.rs`: the MIME types by extension (compiled for tests only, they keep the desktop file and the AppStream list in step with the core). `inhibit.rs`: holds the screen and sleep inhibitors while a file plays. `portal.rs`: turns document portal paths (Flatpak) back into real paths. `logging.rs`: the stderr logger (`LANTERNA_LOG`). `util.rs`: small helpers.
 

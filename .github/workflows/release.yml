@@ -367,6 +367,7 @@ jobs:
         # The interface string tables are generated and not in git (build.sh makes them too).
         run: |
           python3 tools/gen-strings.py
+          python3 tools/gen-theme.py
           bash ffi/generate-swift.sh --debug
           if ! swift test --skip FileAssociationTests; then
             echo "::error::swift test failed in the macOS package"
