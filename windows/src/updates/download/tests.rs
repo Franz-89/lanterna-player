@@ -95,10 +95,10 @@ fn fetch_verified_rejects_wrong_content_and_leaves_nothing() {
         Err(FetchError::Corrupt)
     );
     server.join().unwrap();
-    // Wrong size: the hash would not even matter.
-    let (url, server) = serve(b"hello world".to_vec());
+    // More bytes than announced: the hash would not even matter.
+    let (url, server) = serve(b"hello world!".to_vec());
     assert_eq!(
-        fetch_verified(&url, "test", &dest, 12, HELLO_SHA, &mut |_| true),
+        fetch_verified(&url, "test", &dest, 11, HELLO_SHA, &mut |_| true),
         Err(FetchError::Corrupt)
     );
     server.join().unwrap();
