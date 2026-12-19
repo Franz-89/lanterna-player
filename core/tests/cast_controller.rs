@@ -65,11 +65,11 @@ enum Ev {
 }
 
 #[derive(Default)]
-struct Rec(Mutex<Vec<Ev>>);
+struct Rec(EventLog<Ev>);
 
 impl Rec {
     fn events(&self) -> Vec<Ev> {
-        self.0.lock().unwrap().clone()
+        self.0.snapshot()
     }
     fn has(&self, f: impl Fn(&Ev) -> bool) -> bool {
         self.events().iter().any(f)
@@ -84,28 +84,27 @@ impl Rec {
 
 impl CastListener for Rec {
     fn state(&self, s: TransportState) {
-        self.0.lock().unwrap().push(Ev::State(s));
+        self.0.push(Ev::State(s));
     }
     fn position(&self, t: Option<f64>, _d: Option<f64>) {
-        self.0.lock().unwrap().push(Ev::Position(t));
+        self.0.push(Ev::Position(t));
     }
     fn loaded(&self) {
-        self.0.lock().unwrap().push(Ev::Loaded);
+        self.0.push(Ev::Loaded);
     }
     fn error(&self, k: CommandKind, _e: DlnaError) {
-        self.0.lock().unwrap().push(Ev::Error(k));
+        self.0.push(Ev::Error(k));
     }
     fn subtitle_unavailable(&self, reason: String) {
-        self.0.lock().unwrap().push(Ev::SubUnavailable(reason));
+        self.0.push(Ev::SubUnavailable(reason));
     }
     fn no_connection(&self) {
-        self.0.lock().unwrap().push(Ev::NoConnection);
+        self.0.push(Ev::NoConnection);
     }
 }
 
 fn setup(connect_timeout_ms: u64, ffmpeg_path: PathBuf) -> (Fake, CastController, Arc<Rec>) {
-    let fake = Fake::start();
-    *fake.sink.lock().unwrap() = SINK.to_string();
+    let fake = Fake::start_with_sink(SINK);
     let rec = Arc::new(Rec::default());
     let mut cfg = ControllerConfig::new(ffmpeg_path);
     cfg.connect_timeout = Duration::from_millis(connect_timeout_ms);
@@ -355,10 +354,7 @@ fn get_prefix(url: &str, range: Option<&str>, n: usize) -> (String, Vec<u8>) {
 }
 
 fn assert_ts_prefix(bytes: &[u8]) {
-    assert!(bytes.len() >= 188 * 10, "only {} bytes", bytes.len());
-    for (i, p) in bytes.as_chunks::<188>().0.iter().enumerate() {
-        assert_eq!(p[0], 0x47, "packet {i}");
-    }
+    assert_ts_sync(bytes, 10);
 }
 
 #[test]
@@ -418,8 +414,7 @@ fn convert_plan_is_served_live_with_a_hardware_encoder() {
         eprintln!("SKIPPED: no hardware H.264 encoder");
         return;
     }
-    let fake = Fake::start();
-    *fake.sink.lock().unwrap() = SINK.to_string();
+    let fake = Fake::start_with_sink(SINK);
     let mut cfg = ControllerConfig::new(ffmpeg());
     cfg.encoders = caps;
     let c = CastController::connect(renderer(&fake), cfg, Arc::new(Rec::default())).unwrap();

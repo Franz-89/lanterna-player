@@ -1,7 +1,7 @@
 //! End-to-end tests of the DLNA control point against a fake renderer on 127.0.0.1.
 
 use std::net::Ipv4Addr;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -20,11 +20,11 @@ enum Ev {
 }
 
 #[derive(Default)]
-struct Rec(Mutex<Vec<(Instant, Ev)>>);
+struct Rec(EventLog<(Instant, Ev)>);
 
 impl Rec {
     fn events(&self) -> Vec<Ev> {
-        self.0.lock().unwrap().iter().map(|(_, e)| e.clone()).collect()
+        self.0.snapshot().into_iter().map(|(_, e)| e).collect()
     }
     fn wait_for(&self, what: &str, f: impl Fn(&[Ev]) -> bool) {
         if poll_until(Duration::from_secs(8), Duration::from_millis(10), || f(&self.events())) {
@@ -33,7 +33,7 @@ impl Rec {
         panic!("timeout waiting for {what}; events: {:?}", self.events());
     }
     fn push(&self, e: Ev) {
-        self.0.lock().unwrap().push((Instant::now(), e));
+        self.0.push((Instant::now(), e));
     }
 }
 

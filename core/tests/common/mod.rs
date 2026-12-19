@@ -41,6 +41,11 @@ pub struct Fake {
 
 impl Fake {
     pub fn start() -> Fake {
+        Fake::start_with_sink(DEFAULT_SINK)
+    }
+
+    /// A fake renderer whose `GetProtocolInfo` answers `sink`.
+    pub fn start_with_sink(sink: &str) -> Fake {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
         let fake = Fake {
@@ -49,7 +54,7 @@ impl Fake {
             play_delay: Arc::new(Mutex::new(Duration::ZERO)),
             faults: Arc::new(Mutex::new(HashMap::new())),
             stop: Arc::new(AtomicBool::new(false)),
-            sink: Arc::new(Mutex::new(DEFAULT_SINK.to_string())),
+            sink: Arc::new(Mutex::new(sink.to_string())),
         };
         let (state, delay, faults, stop, sink) = (fake.state.clone(), fake.play_delay.clone(), fake.faults.clone(), fake.stop.clone(), fake.sink.clone());
         thread::spawn(move || {
@@ -100,6 +105,34 @@ fn description_xml() -> String {
         svc("RenderingControl", "/rc"),
         svc("ConnectionManager", "/cm")
     )
+}
+
+/// What a test listener heard, in order: appended from the library's threads, read from the test thread.
+pub struct EventLog<E>(Mutex<Vec<E>>);
+
+impl<E> Default for EventLog<E> {
+    fn default() -> Self {
+        EventLog(Mutex::new(Vec::new()))
+    }
+}
+
+impl<E: Clone> EventLog<E> {
+    pub fn push(&self, event: E) {
+        self.0.lock().unwrap().push(event);
+    }
+
+    pub fn snapshot(&self) -> Vec<E> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+/// Checks the 0x47 sync byte at the start of every complete 188-byte MPEG-TS packet of `bytes`, which
+/// must hold at least `min_packets` of them.
+pub fn assert_ts_sync(bytes: &[u8], min_packets: usize) {
+    assert!(bytes.len() >= 188 * min_packets, "only {} bytes", bytes.len());
+    for (i, packet) in bytes.as_chunks::<188>().0.iter().enumerate() {
+        assert_eq!(packet[0], 0x47, "no sync byte at packet {i}");
+    }
 }
 
 pub fn arg(body: &str, name: &str) -> Option<String> {
