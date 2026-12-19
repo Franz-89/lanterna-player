@@ -119,7 +119,6 @@ extension PlayerController {
     func setRepeat(_ mode: Repeat) { run("repeat") { try $0.setRepeat(repeat: mode) } }
 
     /// Opens several files as one playlist, in order.
-    func openFiles(_ paths: [String]) throws { try player?.openFiles(paths: paths) }
 
     /// Moves to a position of the current file (resuming from "Continue watching").
     func seekAbsolute(_ seconds: Double) { run("seek") { try $0.seekAbsolute(secs: seconds) } }

@@ -47,6 +47,12 @@ final class GeometryTests: XCTestCase {
         XCTAssertTrue(parsed.measure)
         XCTAssertFalse(Geometry.parseArguments(["Lanterna", "b.mkv"]).measure)
     }
+
+    func testSystemOptionValuesAreNotTheFile() {
+        XCTAssertNil(Geometry.parseArguments(["Lanterna", "-AppleLanguages", "(it)"]).file)
+        XCTAssertNil(Geometry.parseArguments(["Lanterna", "-NSDocumentRevisionsDebugMode", "YES"]).file)
+        XCTAssertEqual(Geometry.parseArguments(["Lanterna", "-AppleLanguages", "(it)", "a.mp4"]).file, "a.mp4")
+    }
 }
 
 final class RemainingTimeTests: XCTestCase {

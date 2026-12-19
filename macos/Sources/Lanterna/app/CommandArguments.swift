@@ -17,9 +17,24 @@ enum Geometry {
         return NSSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded())
     }
 
-    /// Parses `Lanterna [file] [--measure]`: the first argument not starting with `-` is the file.
+    /// Parses `Lanterna [file] [--measure]`: the first argument not starting with `-` is the file. The
+    /// system's own options (`-AppleLanguages (it)`, `-NSDocumentRevisionsDebugMode YES`) carry a value
+    /// that is not a file.
     static func parseArguments(_ args: [String]) -> (file: String?, measure: Bool) {
         let rest = args.dropFirst()
-        return (rest.first { !$0.hasPrefix("-") }, rest.contains("--measure"))
+        var file: String?
+        var skipValue = false
+        for arg in rest {
+            if skipValue {
+                skipValue = false
+            } else if arg.hasPrefix("--") {
+                continue
+            } else if arg.hasPrefix("-") {
+                skipValue = arg.hasPrefix("-Apple") || arg.hasPrefix("-NS")
+            } else if file == nil {
+                file = arg
+            }
+        }
+        return (file, rest.contains("--measure"))
     }
 }

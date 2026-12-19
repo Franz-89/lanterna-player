@@ -26,7 +26,12 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     /// The track list of the loaded file changed (a subtitle track was added or removed).
     var onTracks: (([Track]) -> Void)?
 
-    private(set) var player: Player?
+    /// Written on the main thread at shutdown and read on the command queue: always under `lock`.
+    private(set) var player: Player? {
+        get { lock.withLock { storedPlayer } }
+        set { lock.withLock { storedPlayer = newValue } }
+    }
+    private var storedPlayer: Player?
     private(set) var settings: Settings?
     /// TV casting: while a TV is cast to, the transport commands below act on the TV, not on the local player.
     weak var cast: CastController?
@@ -61,11 +66,45 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
         AppSettingsFile.save(new)
     }
 
+    /// Opens a file before the window exists (start-up, on its own thread): nothing plays yet, so nothing
+    /// has to be kept when it fails.
     func open(_ path: String) throws {
-        // Another file: the TV stops and the new file plays here.
-        cast?.leaveForNewFile()
-        speech?.opening()
         try player?.open(path: path)
+    }
+
+    /// Opens a request from the window. The checks that can refuse it (a folder, a vanished path) and the
+    /// load itself run on the command queue, never on the main thread: a slow or sleeping volume must not
+    /// freeze the UI. A request that is refused leaves the TV, the subtitles and the playing file alone and
+    /// calls `refused`; any other failure calls `failed`. Both are called on the main thread.
+    func open(
+        _ request: MediaFiles.OpenRequest,
+        refused: @escaping @Sendable (String) -> Void,
+        failed: @escaping @Sendable (String) -> Void
+    ) {
+        commands.async { [self] in
+            if let reason = MediaFiles.refusal(for: request) {
+                DispatchQueue.main.async { refused(reason) }
+                return
+            }
+            DispatchQueue.main.async { [self] in
+                // Another file: the TV stops and the new file plays here.
+                cast?.leaveForNewFile()
+                speech?.opening()
+                commands.async { [self] in
+                    guard let player else { return }
+                    do {
+                        switch request {
+                        case .single(let path): try player.open(path: path)
+                        case .playlist(let paths): try player.openFiles(paths: paths)
+                        }
+                    } catch LanternaError.OpenRefused(let message) {
+                        DispatchQueue.main.async { refused(message) }
+                    } catch {
+                        DispatchQueue.main.async { failed("\(error)") }
+                    }
+                }
+            }
+        }
     }
 
     // MARK: Commands (never on the main thread: a command can wait for mpv)

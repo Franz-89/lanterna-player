@@ -2,6 +2,28 @@
 
 use super::*;
 
+/// A path that is not a regular file cannot be opened; the refusal leaves the playing file alone.
+fn require_file(path: &Path) -> Result<()> {
+    if path.is_file() {
+        Ok(())
+    } else {
+        Err(CoreError::OpenRefused(format!(
+            "not a file: {}",
+            path.display()
+        )))
+    }
+}
+
+/// The file a selection starts with and the playlist around it, or a refusal when it has none.
+fn first_playable(playlist: FolderPlaylist) -> Result<(PathBuf, FolderPlaylist)> {
+    let path = playlist
+        .current()
+        .ok_or_else(|| CoreError::OpenRefused("no supported media files".into()))?
+        .to_path_buf();
+    require_file(&path)?;
+    Ok((path, playlist))
+}
+
 impl Shared {
     /// Runs a command that moves the playback position, after flagging the seek so the playback restart
     /// that follows it refreshes the position and the 360 level.
@@ -12,12 +34,11 @@ impl Shared {
 }
 
 impl Player {
-    /// Loads a file (replacing the current one) and builds its folder playlist.
+    /// Loads a file (replacing the current one) and builds its folder playlist. A request that cannot
+    /// start (not a file) fails with [`CoreError::OpenRefused`] before anything changes.
     pub fn open(&self, path: &Path) -> Result<()> {
         let s = self.alive()?;
-        if !path.is_file() {
-            return Err(CoreError::Io(format!("not a file: {}", path.display())));
-        }
+        require_file(path)?;
         let playlist = FolderPlaylist::for_file(path);
         s.load(path, Some(playlist))
     }
@@ -25,14 +46,7 @@ impl Player {
     /// Replaces the playlist with the supported files in the selection and opens the first one.
     pub fn open_files(&self, paths: impl IntoIterator<Item = impl AsRef<Path>>) -> Result<()> {
         let s = self.alive()?;
-        let playlist = FolderPlaylist::from_files(paths);
-        let path = playlist
-            .current()
-            .ok_or_else(|| CoreError::InvalidArgument("no supported media files".into()))?
-            .to_path_buf();
-        if !path.is_file() {
-            return Err(CoreError::Io(format!("not a file: {}", path.display())));
-        }
+        let (path, playlist) = first_playable(FolderPlaylist::from_files(paths))?;
         s.load(&path, Some(playlist))
     }
 
@@ -280,5 +294,36 @@ impl Player {
         if !self.shared.stop.load(Ordering::SeqCst) {
             self.shared.save_resume();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_directory_is_refused_not_failed() {
+        let dir = std::env::temp_dir();
+        let err = require_file(&dir).expect_err("a folder is not a file");
+        assert!(err.is_open_refused(), "{err}");
+    }
+
+    #[test]
+    fn a_missing_path_is_refused() {
+        let err = require_file(Path::new("/definitely/not/here.mkv")).expect_err("missing");
+        assert!(err.is_open_refused(), "{err}");
+    }
+
+    #[test]
+    fn a_selection_without_media_is_refused() {
+        let err = first_playable(FolderPlaylist::from_files(["notes.txt", "dir/readme.md"]))
+            .expect_err("nothing playable");
+        assert!(err.is_open_refused(), "{err}");
+    }
+
+    #[test]
+    fn other_errors_are_not_refusals() {
+        assert!(!CoreError::Io("x".into()).is_open_refused());
+        assert!(!CoreError::Shutdown.is_open_refused());
     }
 }

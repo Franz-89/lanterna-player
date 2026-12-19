@@ -95,7 +95,7 @@ impl Shared {
         if let Err(e) = loaded {
             // The plan does not apply to a file that did not load; the one still playing keeps its state.
             f.insta = InstaFile::after_load(previous, new, false);
-            return Err(e);
+            return Err(CoreError::OpenRefused(e.to_string()));
         }
         // Only a file that did load supersedes the playing one's level track; a failed load keeps it.
         self.cancel_level_track();
