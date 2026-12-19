@@ -381,7 +381,7 @@ impl App {
             let file = srt.to_string_lossy().into_owned();
             remove.push(file.clone());
             let select = select && !takeover.is_some_and(|flag| flag.load(Ordering::SeqCst));
-            let added = super::speech_ui::swap_track(p, &remove, &file, &title, select);
+            let added = p.replace_external_subtitle(&remove, &file, &title, select);
             let id = added.as_ref().ok().copied().flatten();
             events.push(CoreEvent::Translate(TranslateEvent::TrackAdded { path, file: file_session, id }));
             added.map(|_| ())

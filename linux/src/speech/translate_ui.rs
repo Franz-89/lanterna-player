@@ -10,7 +10,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use lanterna_core::speech::lang;
 use lanterna_core::{MediaInfo, Track, TrackKind};
 
-use super::speech_ui::swap_track;
 use crate::app::state::Inner;
 use crate::dialogs::confirm;
 use crate::dialogs::confirm::Buttons;
@@ -364,7 +363,7 @@ impl Inner {
                 let file = srt.to_string_lossy().into_owned();
                 remove.push(file.clone());
                 let select = select && !takeover.is_some_and(|flag| flag.load(Ordering::SeqCst));
-                let added = swap_track(player, &remove, &file, &title, select);
+                let added = player.replace_external_subtitle(&remove, &file, &title, select);
                 let id = added.as_ref().ok().copied().flatten();
                 if let Err(e) = &added {
                     log::warn!("translate: cannot add the translated subtitles: {e}");

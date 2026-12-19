@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use gtk::glib;
 use lanterna_core::speech::catalog;
-use lanterna_core::{MediaInfo, Player, Result as CoreResult, SubtitleMode, TrackKind};
+use lanterna_core::{MediaInfo, SubtitleMode, TrackKind};
 
 use crate::app::state::{Inner, alive};
 use crate::dialogs::confirm;
@@ -187,82 +187,6 @@ pub(super) fn track_title(language: Option<&str>) -> String {
         }
         None => i18n::text(Key::SpeechTrackTitleUnknown).to_string(),
     }
-}
-
-/// The external subtitle tracks of the player that were loaded from `path`: their ids and whether each
-/// is the selected one, read from the track list.
-pub(super) fn external_tracks(player: &Player, path: &str) -> Vec<(i64, bool)> {
-    let Some(count) = player
-        .mpv_property("track-list/count")
-        .ok()
-        .and_then(|c| c.trim().parse::<usize>().ok())
-    else {
-        return Vec::new();
-    };
-    (0..count)
-        .filter_map(|i| {
-            let property = |name: &str| player.mpv_property(&format!("track-list/{i}/{name}")).ok();
-            if property("type")? != "sub" || property("external-filename")? != path {
-                return None;
-            }
-            Some((
-                property("id")?.trim().parse().ok()?,
-                property("selected").is_some_and(|s| s.trim() == "yes"),
-            ))
-        })
-        .collect()
-}
-
-/// The id mpv gave the external subtitle `path`, read from its track list.
-pub(super) fn find_track_id(player: &Player, path: &str) -> Option<i64> {
-    external_tracks(player, path).first().map(|t| t.0)
-}
-
-/// Puts `add` into the player as a subtitle track titled `title` and takes out the earlier tracks made
-/// from the files in `remove`; it works for any SRT (generated or translated). What is selected stays as
-/// it was: the new track is selected when one of the removed ones was, or when `select_new`; otherwise
-/// the selection (a track of the file, or none) is put back, because mpv's own `auto` would pick the new
-/// track when nothing is selected. Returns the id of the new track. Blocks on the player: call it from a
-/// thread of its own.
-pub(super) fn swap_track(
-    player: &Player,
-    remove: &[String],
-    add: &str,
-    title: &str,
-    select_new: bool,
-) -> CoreResult<Option<i64>> {
-    let before = player
-        .mpv_property("sid")
-        .ok()
-        .map(|s| s.trim().to_string());
-    let mut was_selected = false;
-    for path in remove {
-        for (id, selected) in external_tracks(player, path) {
-            was_selected |= selected;
-            let _ = player.mpv_command(&["sub-remove", &id.to_string()]);
-        }
-    }
-    player.mpv_command(&["sub-add", add, "auto", title])?;
-    let id = find_track_id(player, add);
-    log::debug!(
-        "subtitle track swap: sid before {before:?}, was selected {was_selected}, select new {select_new}, new id {id:?}"
-    );
-    match (id, was_selected || select_new) {
-        (Some(id), true) => {
-            let _ = player.mpv_command(&["set", "sid", &id.to_string()]);
-        }
-        (_, false) => {
-            // Back to what was there: the track of the file that was selected, or none.
-            // Set without looking first: mpv may pick the new track a moment after `sub-add` returns, so what
-            // `sid` says right now proves nothing.
-            let restore = before
-                .filter(|s| s != "auto")
-                .unwrap_or_else(|| "no".to_string());
-            let _ = player.mpv_command(&["set", "sid", &restore]);
-        }
-        (None, true) => {}
-    }
-    Ok(id)
 }
 
 impl Inner {
