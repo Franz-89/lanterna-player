@@ -4,10 +4,10 @@
 # Scenarios: install, launch via the registered command, upgrade over a running app, silent switch
 # compatibility, preserved choices, uninstall, migration from an Inno Setup 0.2.0 layout, and an
 # unrelated file in the install folder.
-# Usage: powershell -File installer\test-install.ps1
+# Usage: powershell -File windows\installer\test-install.ps1
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent $PSScriptRoot
-$dist = Join-Path $root 'installer\dist'
+$root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$dist = Join-Path $root 'windows\installer\dist'
 $tmp = Join-Path $env:TEMP "lanterna-installer-test-$PID"
 New-Item -ItemType Directory -Force $tmp | Out-Null
 $sample = Join-Path $root 'samples\h264-1080p.mp4'

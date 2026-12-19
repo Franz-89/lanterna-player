@@ -2,7 +2,6 @@
 param([int]$Runs = 6)
 $root = "C:\WebDev\lanterna"
 $exes = [ordered]@{
-  "prototype" = @{ Exe = "$root\prototypes\win32-rs\target\release\lanterna-win32.exe"; Args = @(); Log = "$root\prototypes\win32-rs\target\release\timings.log" }
   "lanterna"  = @{ Exe = "$root\target\release\lanterna.exe"; Args = @("--profile-dir", "$env:TEMP\lanterna-bench-profile"); Log = "$root\target\release\timings.log" }
 }
 $samples = "h264-1080p.mp4", "hevc10-hdr10-2160p.mp4"

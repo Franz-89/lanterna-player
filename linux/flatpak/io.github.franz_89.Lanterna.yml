@@ -336,7 +336,5 @@ modules:
           - site
           - macos
           - windows
-          - prototypes
-          - installer
           - .flatpak-builder
       - cargo-sources.json

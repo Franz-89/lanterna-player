@@ -83,7 +83,7 @@ jobs:
             exit 1
           fi
           bad=0
-          for f in core/Cargo.toml setup/Cargo.toml windows-kit/Cargo.toml; do
+          for f in core/Cargo.toml windows/setup/Cargo.toml windows/kit/Cargo.toml; do
             v=$(read_version "$f")
             if [ "$v" != "$version" ]; then
               echo "::error file=$f,line=3::$f is at version '$v' but windows/Cargo.toml is at $version: bump all four Cargo.toml files together"
@@ -183,13 +183,13 @@ jobs:
         # one at a time because they share libmpv and are timing-sensitive (as in
         # CONTRIBUTING.md). Also excluded: core/tests/cast_controller.rs and
         # core/tests/integration.rs, which mostly open files from samples/ (not in git), and
-        # setup/tests/lifecycle.rs, which runs real
+        # windows/setup/tests/lifecycle.rs, which runs real
         # install and uninstall flows (sandboxed registry, shell links, COM) and makes the test
         # process exit without a report on the hosted runner: run it locally before a release.
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
           cargo test -p lanterna -p lanterna-kit
-          if ($LASTEXITCODE -ne 0) { Write-Host "::error::Tests failed in the windows or windows-kit crates"; exit 1 }
+          if ($LASTEXITCODE -ne 0) { Write-Host "::error::Tests failed in the windows or windows/kit crates"; exit 1 }
           cargo test -p lanterna-setup --lib --bins
           if ($LASTEXITCODE -ne 0) { Write-Host "::error::Tests failed in the setup crate"; exit 1 }
           cargo test -p lanterna-core --lib --test cast_http --test cast_transcode --test dlna -- --test-threads=1
@@ -200,11 +200,11 @@ jobs:
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
-          powershell -File installer\build.ps1
-          if ($LASTEXITCODE -ne 0) { Write-Host "::error::installer\build.ps1 failed"; exit 1 }
-          $exe = "installer\dist\Lanterna-Setup-$env:VERSION-x64.exe"
+          powershell -File windows\installer\build.ps1
+          if ($LASTEXITCODE -ne 0) { Write-Host "::error::windows\installer\build.ps1 failed"; exit 1 }
+          $exe = "windows\installer\dist\Lanterna-Setup-$env:VERSION-x64.exe"
           if (-not (Test-Path $exe)) {
-            $found = (Get-ChildItem installer\dist -Filter *.exe -ErrorAction SilentlyContinue | ForEach-Object Name) -join ', '
+            $found = (Get-ChildItem windows\installer\dist -Filter *.exe -ErrorAction SilentlyContinue | ForEach-Object Name) -join ', '
             Write-Host "::error::Expected $exe but the build produced: $found"
             exit 1
           }
@@ -216,7 +216,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: installer
-          path: installer/dist/Lanterna-Setup-${{ needs.prepare.outputs.version }}-x64.exe
+          path: windows/installer/dist/Lanterna-Setup-${{ needs.prepare.outputs.version }}-x64.exe
           if-no-files-found: error
           retention-days: 7
 

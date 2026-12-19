@@ -1,5 +1,5 @@
 //! Generates and validates the UI string tables: the texts shared with Windows
-//! (`../windows-kit/i18n`) plus the Linux-only ones (`i18n`).
+//! (`../shared/i18n`) plus the Linux-only ones (`i18n`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -38,7 +38,7 @@ fn load_dir(dir: &Path) -> BTreeMap<String, BTreeMap<String, String>> {
 fn generate_i18n() {
     let root = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     // The Flatpak source is the whole repository, so the shared texts are always next to this crate.
-    let shared_dir = root.join("../windows-kit/i18n");
+    let shared_dir = root.join("../shared/i18n");
     let own_dir = root.join("i18n");
     let shared = load_dir(&shared_dir);
     let own = load_dir(&own_dir);

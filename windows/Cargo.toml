@@ -12,7 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 lanterna-core = { path = "../core" }
-lanterna-kit = { path = "../windows-kit" }
+lanterna-kit = { path = "kit" }
 libloading = "0.9.1"
 log = { version = "0.4.35", features = ["std"] }
 serde_json = "1.0.157"
@@ -71,7 +71,7 @@ features = [
 ]
 
 [dev-dependencies]
-lanterna-kit = { path = "../windows-kit", features = ["test-support"] }
+lanterna-kit = { path = "kit", features = ["test-support"] }
 tempfile = "3.27.0"
 
 [build-dependencies]

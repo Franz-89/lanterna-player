@@ -11,7 +11,7 @@ fn main() {
 }
 
 fn generate_i18n() {
-    let dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR")).join("i18n");
+    let dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR")).join("../../shared/i18n");
     println!("cargo:rerun-if-changed={}", dir.display());
     let mut languages = BTreeMap::new();
     for entry in fs::read_dir(&dir).unwrap_or_else(|e| panic!("cannot read {}: {e}", dir.display())) {

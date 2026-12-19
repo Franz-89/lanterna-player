@@ -129,10 +129,10 @@ Hy-MT3 7B for one more correct line in 120: not included. Only EN→IT was measu
     `translation_engine`, and the old `translation_model: Option<String>` (online model ids): left
     unread so old files still parse (a parse failure resets the whole file, `settings.rs`). The new
     choice uses a new field name.
-  - Strings in all ten `windows-kit/i18n/*.toml` that only the online path uses; rewrite
+  - Strings in all ten `shared/i18n/*.toml` that only the online path uses; rewrite
     `translation_no_gpu` (it points to the online service), `translation_confirm_download` (Google and
     the Gemma terms) and rename the `translation_component_model` text (Gemma 3 4B).
-  - `installer/THIRD-PARTY-NOTICES.txt`: remove the Gemma terms, add the Hy-MT3 Apache 2.0 entries.
+  - `windows/installer/THIRD-PARTY-NOTICES.txt`: remove the Gemma terms, add the Hy-MT3 Apache 2.0 entries.
     `docs/verifiche-utente.md`: drop the online-key checks. Past release notes are not edited.
   - Tests that pin the removed behaviour are removed or rewritten with it (settings panel row order,
     `llama_args`, catalog pinned revisions and component count, settings defaults, chat-body tests,

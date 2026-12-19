@@ -142,7 +142,7 @@ Lanterna does not start or reselect anything by itself again for this file until
 - New persisted flag for "Don't ask again" (no UI of its own beyond the question; turning the option on
   makes the question irrelevant). Builder may reset it when the user turns the option on and off again
   from the settings, if that reads naturally.
-- New strings go through the project's i18n files for all ten languages (`windows-kit/i18n/*.toml`),
+- New strings go through the project's i18n files for all ten languages (`shared/i18n/*.toml`),
   translated by Codex per the user's rules.
 
 ## Approaches considered (for hiding the original)

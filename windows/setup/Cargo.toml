@@ -18,8 +18,8 @@ name = "lanterna-pack"
 path = "src/bin/pack.rs"
 
 [dependencies]
-lanterna-core = { path = "../core" }
-lanterna-kit = { path = "../windows-kit" }
+lanterna-core = { path = "../../core" }
+lanterna-kit = { path = "../kit" }
 log = { version = "0.4.35", features = ["std"] }
 lzma-rust2 = { version = "0.26", default-features = false, features = ["std", "encoder", "xz"] }
 serde = { version = "1", features = ["derive"] }

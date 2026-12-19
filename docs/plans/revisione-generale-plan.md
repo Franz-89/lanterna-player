@@ -33,7 +33,7 @@ Revisione in quattro passate, ognuna divisa per sezione: **core** (Rust comune),
 
 ### 1.2 Radice del repo, workspace e igiene
 
-- [ ] Spostare `windows-kit/`, `setup/` e `installer/` dentro `windows/`; creare `shared/`
+- [x] Spostare `windows-kit/`, `setup/` e `installer/` dentro `windows/`; creare `shared/`
 - [ ] Workspace Cargo: decidere se `linux/` e `macos/ffi` entrano nel workspace, aggiornare percorsi in CI, `release.yml`, script di build e Flatpak
 - [ ] Igiene: destino di `prototypes/`, `samples/`, `video/`, `site/` (~1600 asset), `tools/`, `libmpv/`; binari pesanti nella storia git; `.gitignore`
 
@@ -44,7 +44,7 @@ Revisione in quattro passate, ognuna divisa per sezione: **core** (Rust comune),
 
 ### 1.4 Shared
 
-- [ ] Spostare `windows-kit/i18n` in `shared/i18n` (lo leggono tutte e tre le app) e aggiornare i lettori, senza cambiare formati
+- [x] Spostare `windows-kit/i18n` in `shared/i18n` (lo leggono tutte e tre le app) e aggiornare i lettori, senza cambiare formati
 
 ### 1.5 Windows
 

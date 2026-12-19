@@ -1,6 +1,6 @@
 # Windows installer
 
-Per-user installer written in Rust (crate `setup/`: `lanterna-setup`, `lanterna-uninstall`, `lanterna-pack`). It needs no administrator rights and installs to `%LOCALAPPDATA%\Programs\Lanterna`. No third-party installer tool is needed to build it: the only requirements are the Rust toolchain and, optionally, `signtool` for signing.
+Per-user installer written in Rust (crate `windows/setup/`: `lanterna-setup`, `lanterna-uninstall`, `lanterna-pack`). It needs no administrator rights and installs to `%LOCALAPPDATA%\Programs\Lanterna`. No third-party installer tool is needed to build it: the only requirements are the Rust toolchain and, optionally, `signtool` for signing.
 
 - `lanterna-setup.exe`: the installer, with the payload (program files) embedded. Interactive wizard, or silent with the Inno-compatible switches `/SILENT`, `/VERYSILENT`, `/SUPPRESSMSGBOXES`, `/NORESTART`, `/SP-` (the last three are accepted and ignored), `/DIR=<folder>`, `/LOG=<file>`, `/LANG=<code>`, so the in-app updater and existing scripts keep working.
 - `lanterna-uninstall.exe`: the uninstaller copied into the install folder.
@@ -10,8 +10,8 @@ Per-user installer written in Rust (crate `setup/`: `lanterna-setup`, `lanterna-
 ## Build
 
 ```powershell
-powershell -File installer\build.ps1                       # version from windows\Cargo.toml
-powershell -File installer\build.ps1 -Version 0.2.1 -OutDir C:\temp\out
+powershell -File windows\installer\build.ps1                       # version from windows\Cargo.toml
+powershell -File windows\installer\build.ps1 -Version 0.2.1 -OutDir C:\temp\out
 ```
 
 The script checks that `vendor\libmpv\licenses\README.txt` exists (otherwise it fails early), then:
@@ -20,7 +20,7 @@ The script checks that `vendor\libmpv\licenses\README.txt` exists (otherwise it 
 2. assembles `target\installer\stage`: `lanterna.exe`, `libmpv-2.dll`, FFmpeg's DLLs (`avcodec-N.dll`, `avformat-N.dll`, `avutil-N.dll`, `avfilter-N.dll`, `swscale-N.dll`, `swresample-N.dll`, used by libmpv) and `ffmpeg.exe` (TV casting), `lanterna-uninstall.exe`, `licenses\` and `THIRD-PARTY-NOTICES.txt`; the install manifest lists them, so an update with a new FFmpeg version removes the old DLL names;
 3. signs `lanterna.exe` and `lanterna-uninstall.exe` when a certificate is given;
 4. `lanterna-pack` turns the folder into `target\installer\lanterna.payload` (manifest with SHA-256 hashes + xz data);
-5. builds `lanterna-setup` again with `LANTERNA_PAYLOAD` pointing at the payload (`setup\build.rs` embeds it and reruns when the variable or the file changes), copies it to `installer\dist\Lanterna-Setup-<version>-x64.exe` (not versioned), signs it and prints its size and SHA-256.
+5. builds `lanterna-setup` again with `LANTERNA_PAYLOAD` pointing at the payload (`windows\setup\build.rs` embeds it and reruns when the variable or the file changes), copies it to `windows\installer\dist\Lanterna-Setup-<version>-x64.exe` (not versioned), signs it and prints its size and SHA-256.
 
 Code signing is optional: `-CertThumbprint <sha1>` (certificate in the user's store) or `-PfxPath <file.pfx>` (password in `LANTERNA_SIGN_PFX_PASSWORD`); the same values can come from `LANTERNA_SIGN_THUMBPRINT` / `LANTERNA_SIGN_PFX`. Without them nothing is signed.
 
@@ -41,7 +41,7 @@ The Start menu shortcut carries the AppUserModelID `Lanterna.Player`. The app se
 libmpv is an LGPL build made by `windows/tools/build-libmpv.sh`. The installer ships:
 
 - `{app}\licenses\` with the licence texts from `vendor\libmpv\licenses\` (`README.txt` lists every component, its version, licence and source URL);
-- `{app}\THIRD-PARTY-NOTICES.txt` (`installer\THIRD-PARTY-NOTICES.txt`): components, how to replace `libmpv-2.dll` with another build, and where the source and the build script are. The build script and its rebuild steps are published in the `libmpv` folder of the public [lanterna-player](https://github.com/Franz-89/lanterna-player/tree/HEAD/libmpv) repository; keep that copy in step with `windows/tools/build-libmpv.sh`.
+- `{app}\THIRD-PARTY-NOTICES.txt` (`windows\installer\THIRD-PARTY-NOTICES.txt`): components, how to replace `libmpv-2.dll` with another build, and where the source and the build script are. The build script and its rebuild steps are published in the `libmpv` folder of the public [lanterna-player](https://github.com/Franz-89/lanterna-player/tree/HEAD/libmpv) repository; keep that copy in step with `windows/tools/build-libmpv.sh`.
 
 Both are removed on uninstall. Never ship a GPL libmpv build.
 
@@ -53,7 +53,7 @@ Both are removed on uninstall. Never ship a GPL libmpv build.
 
 ## Test
 
-Run `powershell -File installer\test-install.ps1`. It builds a temporary newer version (0.2.1) and runs everything inside `--test-root` sandboxes below the temp folder: install folder, Start menu, desktop, user data and the registry (`HKCU\Software\LanternaSetupTest\<id>`, the id is in the sandbox's `registry-id.txt`). The Lanterna installed on the PC is never touched. It checks:
+Run `powershell -File windows\installer\test-install.ps1`. It builds a temporary newer version (0.2.1) and runs everything inside `--test-root` sandboxes below the temp folder: install folder, Start menu, desktop, user data and the registry (`HKCU\Software\LanternaSetupTest\<id>`, the id is in the sandbox's `registry-id.txt`). The Lanterna installed on the PC is never touched. It checks:
 
 - install (files, licences, uninstaller, version in the uninstall entry), shortcuts and AppUserModelID, registration of ProgIDs, `OpenWithProgids`, `SupportedTypes`, Capabilities, `AutoUpdate` and `Language` for every extension in `core/src/formats.rs`;
 - launch of the sandbox `lanterna.exe` with the registered command (`--profile-dir` in a temp folder), and its closing by PID;
@@ -67,14 +67,14 @@ The real `UserChoice` default handlers are only read, to prove they never change
 
 Releases are built and published by `.github/workflows/release.yml`; nothing is uploaded by hand.
 
-1. Bump `version` in `core`, `windows`, `windows-kit` and `setup` (`Cargo.toml`, all four equal) and in `Cargo.lock` (`cargo update -w`). The macOS app is released with the same version: set it too in `macos/ffi/Cargo.toml` (and `macos/ffi/Cargo.lock`, `cargo update -w` there) and in `CFBundleShortVersionString` of `macos/Info.plist`. The workflow refuses to release when they differ.
+1. Bump `version` in `core`, `windows`, `windows/kit` and `windows/setup` (`Cargo.toml`, all four equal) and in `Cargo.lock` (`cargo update -w`). The macOS app is released with the same version: set it too in `macos/ffi/Cargo.toml` (and `macos/ffi/Cargo.lock`, `cargo update -w` there) and in `CFBundleShortVersionString` of `macos/Info.plist`. The workflow refuses to release when they differ.
 2. Write `docs/release-notes/v<version>.md` (it becomes the release body) and update the file name and size in the static download fallback of `site/index.html`.
 3. Open a pull request `initial-development` -> `main`. Merging it runs the workflow: it checks the versions and the notes, runs clippy and the tests, builds the installer and the universal macOS app (`Lanterna-<version>-macOS-universal.dmg`, ad-hoc signed, not notarized), creates the release `v<version>` with both files (latest, tagged on the merge commit) and checks the asset digests. If the tag already exists (a merge without a version bump) it does nothing.
 4. Dry run: Actions > Release > Run workflow on any branch, with "publish" off. It builds and tests everything and leaves the installer and the DMG as run artifacts for 7 days.
 
 The build needs libmpv and FFmpeg, which are not in git: the workflow downloads the pinned service release `libmpv-bin-<n>` (asset and SHA-256 in the `env:` block of the workflow). When libmpv or FFmpeg change, publish a new `libmpv-bin-<n+1>` release and update that block.
 
-The workflow skips `core/tests/rendering.rs` (it needs a visible window and a GPU), `core/tests/cast_controller.rs` and `core/tests/integration.rs` (they need `samples/`, which is not in git) and `setup/tests/lifecycle.rs` (real install flows that do not run on the hosted runner): run those locally before a release. It runs the core tests one at a time.
+The workflow skips `core/tests/rendering.rs` (it needs a visible window and a GPU), `core/tests/cast_controller.rs` and `core/tests/integration.rs` (they need `samples/`, which is not in git) and `windows/setup/tests/lifecycle.rs` (real install flows that do not run on the hosted runner): run those locally before a release. It runs the core tests one at a time.
 
 ## TODO
 
