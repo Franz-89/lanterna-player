@@ -1,0 +1,185 @@
+use lanterna_core as lc;
+
+use crate::*;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum TrackKind {
+    Video,
+    Audio,
+    Subtitle,
+}
+
+impl From<lc::TrackKind> for TrackKind {
+    fn from(k: lc::TrackKind) -> Self {
+        match k {
+            lc::TrackKind::Video => TrackKind::Video,
+            lc::TrackKind::Audio => TrackKind::Audio,
+            lc::TrackKind::Subtitle => TrackKind::Subtitle,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Track {
+    pub id: i64,
+    pub kind: TrackKind,
+    pub title: Option<String>,
+    pub lang: Option<String>,
+    pub codec: Option<String>,
+    pub default: bool,
+    pub forced: bool,
+    pub external: bool,
+    /// The video track is an attached cover image.
+    pub albumart: bool,
+}
+
+impl From<lc::Track> for Track {
+    fn from(t: lc::Track) -> Self {
+        Track {
+            id: t.id,
+            kind: t.kind.into(),
+            title: t.title,
+            lang: t.lang,
+            codec: t.codec,
+            default: t.default,
+            forced: t.forced,
+            external: t.external,
+            albumart: t.albumart,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct Chapter {
+    pub title: String,
+    pub start: f64,
+}
+
+impl From<lc::Chapter> for Chapter {
+    fn from(c: lc::Chapter) -> Self {
+        Chapter {
+            title: c.title,
+            start: c.start,
+        }
+    }
+}
+
+/// Kind of a media file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum MediaKind {
+    Video,
+    Audio,
+}
+
+impl From<lc::MediaKind> for MediaKind {
+    fn from(k: lc::MediaKind) -> Self {
+        match k {
+            lc::MediaKind::Video => MediaKind::Video,
+            lc::MediaKind::Audio => MediaKind::Audio,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct MediaInfo {
+    pub path: String,
+    pub duration: f64,
+    pub title: Option<String>,
+    /// Based on the actual tracks. Cover images do not count as video.
+    pub kind: MediaKind,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    /// 0 when the file has no video.
+    pub video_width: u32,
+    pub video_height: u32,
+    pub tracks: Vec<Track>,
+    pub chapters: Vec<Chapter>,
+    /// Stored position (seconds) playback is resuming from, if any.
+    pub resume_position: Option<f64>,
+    /// How the picture maps onto the world (`Flat` for an ordinary video).
+    pub projection: Projection,
+    /// An Insta360 pair whose other lens file is missing or cannot be used: half of the 360 view is black.
+    pub insta360_missing_twin: bool,
+    /// A two-track Insta360 file whose second track cannot be used: half of the 360 view is black.
+    pub insta360_missing_lens: bool,
+    /// The file plays as its low-resolution LRV preview because the original is too slow on this Mac.
+    pub insta360_preview: bool,
+    /// Clockwise rotation the picture is shown with (the file's metadata plus the user's own): 0, 90, 180 or 270.
+    /// At 90 or 270 the picture is as wide as `video_height` and as tall as `video_width`.
+    pub video_rotation: u32,
+}
+
+impl From<lc::MediaInfo> for MediaInfo {
+    fn from(m: lc::MediaInfo) -> Self {
+        MediaInfo {
+            path: m.path,
+            duration: m.duration,
+            title: m.title,
+            kind: m.kind.into(),
+            artist: m.artist,
+            album: m.album,
+            video_width: m.video_width,
+            video_height: m.video_height,
+            tracks: m.tracks.into_iter().map(Into::into).collect(),
+            chapters: m.chapters.into_iter().map(Into::into).collect(),
+            resume_position: m.resume_position,
+            projection: m.projection.into(),
+            insta360_missing_twin: m.insta360_missing_twin,
+            insta360_missing_lens: m.insta360_missing_lens,
+            insta360_preview: m.insta360_preview,
+            video_rotation: m.video_rotation,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct PlaybackState {
+    pub path: Option<String>,
+    pub position: f64,
+    pub duration: f64,
+    pub paused: bool,
+    pub volume: f64,
+    pub muted: bool,
+    pub speed: f64,
+    pub audio_track: Option<i64>,
+    pub subtitle_track: Option<i64>,
+    pub eof_reached: bool,
+    pub buffering: bool,
+    pub buffered: f64,
+}
+
+impl From<lc::PlaybackState> for PlaybackState {
+    fn from(s: lc::PlaybackState) -> Self {
+        PlaybackState {
+            path: s.path,
+            position: s.position,
+            duration: s.duration,
+            paused: s.paused,
+            volume: s.volume,
+            muted: s.muted,
+            speed: s.speed,
+            audio_track: s.audio_track,
+            subtitle_track: s.subtitle_track,
+            eof_reached: s.eof_reached,
+            buffering: s.buffering,
+            buffered: s.buffered,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum EndReason {
+    Eof,
+    Error,
+    Quit,
+}
+
+impl From<lc::EndReason> for EndReason {
+    fn from(r: lc::EndReason) -> Self {
+        match r {
+            lc::EndReason::Eof => EndReason::Eof,
+            lc::EndReason::Error => EndReason::Error,
+            lc::EndReason::Quit => EndReason::Quit,
+        }
+    }
+}

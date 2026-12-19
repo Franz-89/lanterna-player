@@ -1,0 +1,152 @@
+//! The file picker: opens the system dialog on its own thread and hands the choice back.
+
+use crate::platform::util::wide;
+use crate::strings;
+use lanterna_core::media::formats::{AUDIO_EXTENSIONS, SUBTITLE_EXTENSIONS, VIDEO_EXTENSIONS};
+use lanterna_kit::platform::com::Apartment;
+use std::ffi::OsString;
+use std::os::windows::ffi::OsStringExt;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoTaskMemFree,
+};
+use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+use windows::Win32::UI::Shell::{
+    FOS_ALLOWMULTISELECT, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FileOpenDialog, IFileOpenDialog,
+    SIGDN_FILESYSPATH,
+};
+use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+use windows::core::PCWSTR;
+
+/// Paths picked in the dialog, waiting for the UI thread to collect them. Several media files make
+/// one playlist, as on macOS; a subtitle pick is always one file.
+static PICKED: Mutex<Option<(PickKind, Vec<PathBuf>)>> = Mutex::new(None);
+
+pub fn take_picked() -> Option<(PickKind, Vec<PathBuf>)> {
+    PICKED.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+/// Opens the file dialog on a worker thread; posts `message` to `hwnd` when a file was chosen.
+pub fn pick_file(hwnd: HWND, message: u32, kind: PickKind) {
+    let raw = hwnd.0 as isize;
+    let spawned = std::thread::Builder::new()
+        .name("lanterna-open-dialog".into())
+        .spawn(move || {
+            let owner = HWND(raw as *mut _);
+            match show(owner, kind) {
+                Ok(paths) if !paths.is_empty() => {
+                    *PICKED.lock().unwrap_or_else(|e| e.into_inner()) = Some((kind, paths));
+                    // SAFETY: posting to a window handle; a destroyed window only makes the call fail.
+                    unsafe {
+                        let _ = PostMessageW(Some(owner), message, WPARAM(0), LPARAM(0));
+                    }
+                }
+                Ok(_) => {}
+                Err(e) => log::warn!("open dialog failed: {e}"),
+            }
+        });
+    if let Err(e) = spawned {
+        log::warn!("cannot start the open dialog thread: {e}");
+    }
+}
+
+fn show(owner: HWND, kind: PickKind) -> windows::core::Result<Vec<PathBuf>> {
+    // SAFETY: COM is initialised for this thread and released before returning; all strings
+    // handed to the dialog outlive the calls that use them.
+    unsafe {
+        let apartment = Apartment::enter_best_effort(COINIT_APARTMENTTHREADED);
+        let result = (|| {
+            let dialog: IFileOpenDialog =
+                CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+            let pattern = |extensions: &[&str]| {
+                extensions
+                    .iter()
+                    .map(|e| format!("*.{e}"))
+                    .collect::<Vec<_>>()
+                    .join(";")
+            };
+            let mut types = if kind == PickKind::Media {
+                let video = pattern(VIDEO_EXTENSIONS);
+                let audio = pattern(AUDIO_EXTENSIONS);
+                vec![
+                    (strings::media_files(), format!("{video};{audio}")),
+                    (strings::video_files(), video),
+                    (strings::audio_files(), audio),
+                ]
+            } else {
+                vec![(strings::subtitle_files(), pattern(SUBTITLE_EXTENSIONS))]
+            };
+            types.push((strings::all_files(), "*.*".into()));
+            let types: Vec<_> = types
+                .into_iter()
+                .map(|(name, spec)| (wide(name), wide(&spec)))
+                .collect();
+            let filters: Vec<_> = types
+                .iter()
+                .map(|(name, spec)| COMDLG_FILTERSPEC {
+                    pszName: PCWSTR(name.as_ptr()),
+                    pszSpec: PCWSTR(spec.as_ptr()),
+                })
+                .collect();
+            dialog.SetFileTypes(&filters)?;
+            dialog.SetFileTypeIndex(1)?;
+            let title = wide(if kind == PickKind::Media {
+                strings::open_dialog_title()
+            } else {
+                strings::load_subtitles_title()
+            });
+            dialog.SetTitle(PCWSTR(title.as_ptr()))?;
+            let options = dialog.GetOptions()?;
+            let multiple = if kind == PickKind::Media {
+                FOS_ALLOWMULTISELECT
+            } else {
+                Default::default()
+            };
+            dialog.SetOptions(options | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | multiple)?;
+            if dialog.Show(Some(owner)).is_err() {
+                return Ok(Vec::new()); // cancelled
+            }
+            let items = dialog.GetResults()?;
+            let mut paths = Vec::new();
+            for i in 0..items.GetCount()? {
+                let name = items.GetItemAt(i)?.GetDisplayName(SIGDN_FILESYSPATH)?;
+                paths.push(path_from_wide(name.as_wide()));
+                CoTaskMemFree(Some(name.0 as *const _));
+            }
+            Ok(paths)
+        })();
+        drop(apartment);
+        result
+    }
+}
+
+/// A path as the file system holds it. NTFS allows unpaired surrogates in names, which a `String`
+/// cannot carry: converting through UTF-8 would drop the file.
+fn path_from_wide(wide: &[u16]) -> PathBuf {
+    PathBuf::from(OsString::from_wide(wide))
+}
+
+/// What the open dialog is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PickKind {
+    Media,
+    Subtitles,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::windows::ffi::OsStrExt;
+
+    #[test]
+    fn a_name_with_an_unpaired_surrogate_is_kept() {
+        let mut wide: Vec<u16> = "C:/v/".encode_utf16().collect();
+        wide.push(0xD800);
+        wide.extend("x.mkv".encode_utf16());
+        let path = path_from_wide(&wide);
+        assert!(String::from_utf16(&wide).is_err());
+        assert_eq!(path.as_os_str().encode_wide().collect::<Vec<_>>(), wide);
+    }
+}

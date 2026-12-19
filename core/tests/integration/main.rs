@@ -1,0 +1,15 @@
+//! Integration tests against the real libmpv. Skipped (with a message) when the DLL is missing.
+//! Every test runs under a timeout and tests are serialised so timing stays predictable. The tests live in
+//! feature files that share the helpers of `support` and of `tests/common`; they build as one test target.
+
+#[path = "../common/mod.rs"]
+mod common;
+
+mod insta360;
+mod playback;
+mod playlist;
+mod projection;
+mod render;
+mod resume;
+mod support;
+mod tracks_and_settings;

@@ -3,7 +3,13 @@
 /// `H:MM:SS.mmm`, as used by the `duration` attribute of a DIDL-Lite `res`.
 pub fn format_duration(secs: f64) -> String {
     let ms = (secs.max(0.0) * 1000.0).round() as u64;
-    format!("{}:{:02}:{:02}.{:03}", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
+    format!(
+        "{}:{:02}:{:02}.{:03}",
+        ms / 3_600_000,
+        ms / 60_000 % 60,
+        ms / 1000 % 60,
+        ms % 1000
+    )
 }
 
 /// `H:MM:SS` (whole seconds, rounded down), as used by `Seek` with `REL_TIME`.
@@ -35,28 +41,4 @@ pub fn parse_time(s: &str) -> Option<f64> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn formats() {
-        assert_eq!(format_duration(3725.5), "1:02:05.500");
-        assert_eq!(format_duration(0.0), "0:00:00.000");
-        assert_eq!(format_duration(-3.0), "0:00:00.000");
-        assert_eq!(format_rel_time(3725.9), "1:02:05");
-        assert_eq!(format_rel_time(59.0), "0:00:59");
-    }
-
-    #[test]
-    fn parses() {
-        assert_eq!(parse_time("00:03:00"), Some(180.0));
-        assert_eq!(parse_time("1:02:05.500"), Some(3725.5));
-        assert_eq!(parse_time(" 0:00:01.25 "), Some(1.25));
-        assert_eq!(parse_time("0:00:10.5/2"), Some(10.5));
-        assert_eq!(parse_time("NOT_IMPLEMENTED"), None);
-        assert_eq!(parse_time(""), None);
-        assert_eq!(parse_time("-0:00:05"), None);
-        assert_eq!(parse_time("12:34"), None);
-        assert_eq!(parse_time("0:xx:05"), None);
-    }
-}
+mod tests;

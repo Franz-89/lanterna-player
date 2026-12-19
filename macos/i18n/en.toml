@@ -1,0 +1,67 @@
+# Texts of the Mac app that Windows does not have (keys start with mac_) and Mac versions of shared
+# texts (same key as in shared/i18n, no prefix). Italian is the reference language.
+
+# Shared texts that name a shortcut: the Mac one is Command, not Ctrl
+empty_hint = "Drag a video here or press ⌘O"
+windows_default = "System default"
+audio_device_missing = "Audio device unavailable. Using the system default."
+
+# Menu bar: application menu
+mac_hide = "Hide Lanterna"
+mac_hide_others = "Hide Others"
+mac_show_all = "Show All"
+mac_quit = "Quit Lanterna"
+
+# Menu bar: File
+mac_file_menu = "File"
+mac_open = "Open…"
+mac_open_recent = "Open Recent"
+mac_clear_recents = "Clear Menu"
+mac_close = "Close"
+
+# Menu bar: Playback, Audio, Video
+mac_playback_menu = "Playback"
+mac_audio_menu = "Audio"
+mac_video_menu = "Video"
+mac_next_chapter = "Next Chapter"
+mac_previous_chapter = "Previous Chapter"
+mac_speed_up = "Increase Speed"
+mac_speed_down = "Decrease Speed"
+mac_speed_normal = "Normal Speed"
+mac_volume_up = "Volume Up"
+mac_volume_down = "Volume Down"
+mac_mute_item = "Mute"
+mac_seek_forward = "Forward {secs} sec"
+mac_seek_back = "Back {secs} sec"
+mac_screenshot = "Take Screenshot"
+
+# Menu bar: Window and Help
+mac_window_menu = "Window"
+mac_minimize = "Minimize"
+mac_zoom = "Zoom"
+mac_bring_all_to_front = "Bring All to Front"
+mac_help_menu = "Help"
+
+# Open and subtitle panels
+mac_open_panel_message = "Choose a file to play"
+mac_open_filter_label = "Format:"
+mac_load_subtitles_message = "Choose a subtitle file"
+
+# Accessibility
+mac_previous_value = "Previous value"
+mac_next_value = "Next value"
+mac_remaining = "Time remaining"
+mac_subtitles_active = "on"
+mac_subtitles_inactive = "off"
+mac_seek_value = "{position} of {duration}"
+mac_percent_spoken = "{value} percent"
+mac_video_area = "Video"
+mac_video_area_titled = "Video: {title}"
+
+# Local translation on this Mac: Mac wording of shared texts, and the reason an Intel Mac gets
+translation_unavailable = "Local translation is not available on this Mac: {reason}."
+translation_needs_gpu = "needs a Mac with {size} GB of memory"
+graphics_card_none = "No Apple chip: translation is not available on this Mac"
+translation_confirm_download = "To translate subtitles on this Mac, Lanterna downloads:\n{items}\nTotal {total} MB, saved in\n{folder}\nThe subtitles never leave this Mac."
+setting_translate_auto_hint = "Everything stays on this Mac."
+mac_translation_needs_apple_chip = "needs a Mac with an Apple chip"

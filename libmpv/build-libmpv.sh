@@ -4,7 +4,7 @@
 # swresample) that libmpv-2.dll and a small ffmpeg.exe both use. Everything depends only on Windows system DLLs and
 # on each other.
 #
-# Usage (MSYS2 UCRT64 shell):  windows/tools/build-libmpv.sh [--jobs N] [--clean]
+# Usage (MSYS2 UCRT64 shell):  libmpv/build-libmpv.sh [--jobs N] [--clean]
 #   Output:  $LANTERNA_DEPS_DIR/out/libmpv-2.dll, the FFmpeg DLLs (av*-N.dll, swscale-N.dll, swresample-N.dll),
 #            ffmpeg.exe, libmpv.dll.a, include/mpv/*.h, licenses/ (texts + README). Ship all the DLLs and ffmpeg.exe
 #            in one folder.
@@ -243,6 +243,8 @@ SPVCROSS_OPTS=(-DSPIRV_CROSS_SHARED=OFF -DSPIRV_CROSS_STATIC=ON -DSPIRV_CROSS_CL
 SHADERC_OPTS=(-DSHADERC_SKIP_TESTS=ON -DSHADERC_SKIP_EXAMPLES=ON -DSHADERC_SKIP_COPYRIGHT_CHECK=ON
   -DSHADERC_ENABLE_WERROR_COMPILE=OFF -DSPIRV_SKIP_TESTS=ON -DSPIRV_SKIP_EXECUTABLES=ON -DSPIRV_WERROR=OFF
   -DENABLE_GLSLANG_BINARIES=OFF -DGLSLANG_TESTS=OFF -DENABLE_CTEST=OFF)
+# The FFmpeg libraries libmpv and ffmpeg.exe share, installed as lib<name>.dll.a and <name>-<major>.dll.
+FFMPEG_LIBS=(avcodec avformat avutil avfilter swscale swresample)
 # FFmpeg as shared libraries (libmpv-2.dll and ffmpeg.exe use the same DLLs). Decoding: every LGPL decoder, demuxer,
 # parser, bitstream filter and filter stays. Encoders and muxers only for what Lanterna needs: MJPEG and PNG (mpv
 # screenshots and thumbnails), and for casting to a TV: AAC/AC-3 audio, subtitles (WebVTT, SRT) and hardware video
@@ -372,7 +374,7 @@ build_ffmpeg() {
   # The licence FFmpeg's configure settled on, from its own summary: must be LGPL.
   grep -q "^License: LGPL version 2.1 or later" "$work/ffmpeg.log" \
     || fail "ffmpeg is not LGPL 2.1+: $(grep '^License:' "$work/ffmpeg.log")"
-  for lib in avcodec avformat avutil avfilter swscale swresample; do
+  for lib in "${FFMPEG_LIBS[@]}"; do
     [ -f "$prefix_u/lib/lib$lib.dll.a" ] || fail "ffmpeg did not install lib$lib.dll.a"
     # libmpv-2.dll is linked with -static, which only looks at lib*.a: the import library is a normal archive.
     cp "$prefix_u/lib/lib$lib.dll.a" "$prefix_u/lib/lib$lib.a"
@@ -380,7 +382,7 @@ build_ffmpeg() {
   [ -f "$prefix_u/bin/ffmpeg.exe" ] || fail "ffmpeg.exe was not built"
   # The DLLs and the program go to their own folder: later packages remove the DLLs in bin/ (they need static libs).
   rm -rf "${prefix_u:?}/ffmpeg-out"; mkdir -p "$prefix_u/ffmpeg-out"
-  for lib in avcodec avformat avutil avfilter swscale swresample; do
+  for lib in "${FFMPEG_LIBS[@]}"; do
     set -- "$prefix_u/bin/$lib"-[0-9]*.dll
     [ -f "$1" ] && [ $# -eq 1 ] || fail "expected exactly one $lib DLL in $prefix_u/bin"
     cp "$1" "$prefix_u/ffmpeg-out/"
@@ -499,6 +501,10 @@ if [ "$rebuilt" = yes ] || [ ! -f "$out/libmpv-2.dll" ]; then
   lic "$work/shaderc/third_party/spirv-headers/LICENSE" SPIRV-Headers-LICENSE
   lic "$work/uchardet/COPYING" uchardet-COPYING
   lic "$work/libdovi/LICENSE" libdovi-LICENSE
+  lic "$work/libplacebo/3rdparty/fast_float/LICENSE-MIT" fast_float-LICENSE-MIT
+  lic "$work/libplacebo/3rdparty/fast_float/LICENSE-APACHE" fast_float-LICENSE-APACHE
+  lic "$work/libplacebo/3rdparty/Vulkan-Headers/LICENSE.md" Vulkan-Headers-LICENSE.md
+  lic "$work/libplacebo/3rdparty/Vulkan-Headers/LICENSES/Apache-2.0.txt" Vulkan-Headers-LICENSE-Apache-2.0.txt
   # The AMF and ffnvcodec headers carry their MIT licence as the comment at the top of each header (no licence file).
   sed -n '1,/^\/\*\*$/{/^\/\*\*$/!p}' "$work/amf-headers/AMF/core/Version.h" | sed 's|^// \?||' > "$out/licenses/AMF-LICENSE"
   sed -n '1,/^ \*\/$/p' "$work/nv-codec-headers/include/ffnvcodec/nvEncodeAPI.h" | sed -e '1d;$d' -e 's|^ \* \?||' > "$out/licenses/ffnvcodec-LICENSE"
@@ -510,11 +516,11 @@ if [ "$rebuilt" = yes ] || [ ! -f "$out/libmpv-2.dll" ]; then
   # (libgcc, libstdc++), mingw-w64 CRT (ZPL/public domain) and winpthreads (MIT).
   for f in /ucrt64/share/licenses/gcc-libs/RUNTIME.LIBRARY.EXCEPTION /ucrt64/share/licenses/mingw-w64/COPYING.MinGW-w64-runtime.txt \
            /ucrt64/share/licenses/winpthreads/COPYING; do
-    [ -f "$f" ] && cp "$f" "$out/licenses/runtime-$(basename "$f")"
+    lic "$f" "runtime-$(basename "$f")"
   done
   cat > "$out/licenses/README.txt" <<EOF
 libmpv-2.dll, the FFmpeg DLLs (avcodec, avformat, avutil, avfilter, swscale, swresample) and ffmpeg.exe for Lanterna
-(Windows x64), built by windows/tools/build-libmpv.sh from unmodified source releases (official URLs below, SHA-256
+(Windows x64), built by libmpv/build-libmpv.sh from unmodified source releases (official URLs below, SHA-256
 checked by the script). libmpv-2.dll has every library except FFmpeg linked in; FFmpeg is in the separate DLLs, which
 libmpv-2.dll and ffmpeg.exe use, so you can replace FFmpeg with your own build (same major version, or relink libmpv).
 Everything depends only on Windows system DLLs and on each other. The set is LGPL-2.1-or-later as a whole: you may
@@ -522,7 +528,7 @@ replace any library with your own build by re-running the script with a modified
 in the script) and relinking.
 
 How to rebuild: MSYS2 (UCRT64 shell) with  pacman -S --needed mingw-w64-ucrt-x86_64-{gcc,binutils,meson,ninja,
-nasm,pkgconf,cmake,python} make curl tar patch diffutils xz bzip2  then  windows/tools/build-libmpv.sh [--jobs N]
+nasm,pkgconf,cmake,python} make curl tar patch diffutils xz bzip2  then  libmpv/build-libmpv.sh [--jobs N]
 (output: %LOCALAPPDATA%\\lanterna-deps\\out). Libraries come only from the sources below, never from MSYS2.
 
 Component (licence)                                      Source
@@ -580,7 +586,7 @@ log "check $dll"
 for f in "$dll" "$out"/av*.dll "$out"/sw*.dll "$out/ffmpeg.exe"; do
   bad="$(objdump -p "$f" | sed -n 's/^\s*DLL Name: //p' | tr 'A-Z' 'a-z' \
     | grep -v -E '^(kernel32|user32|gdi32|advapi32|shell32|ole32|oleaut32|ws2_32|winmm|bcrypt|crypt32|dxgi|d3d11|d3d9|d3d12|d3dcompiler_47|dwmapi|imm32|version|shlwapi|setupapi|uuid|avrt|mfplat|mf|mfreadwrite|propsys|shcore|userenv|bcryptprimitives|comdlg32|comctl32|rpcrt4|secur32|ncrypt|ntdll|msvcrt|ucrtbase|usp10|uxtheme|winspool\.drv|dcomp|dwrite|d2d1|windowscodecs|avifil32|msacm32|iphlpapi|winhttp|api-ms-win-[a-z0-9-]+)\.(dll|drv)$' \
-    | grep -v -E '^(avcodec|avformat|avutil|avfilter|swscale|swresample)-[0-9]+\.dll$' || true)"
+    | grep -v -E "^($(IFS='|'; echo "${FFMPEG_LIBS[*]}"))-[0-9]+\\.dll\$" || true)"
   [ -z "$bad" ] || fail "$(basename "$f") imports non-system libraries: $bad"
 done
 # ffmpeg.exe: LGPL only, the wanted encoders and muxers present, no GPL encoder.

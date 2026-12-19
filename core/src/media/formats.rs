@@ -1,0 +1,130 @@
+//! Media formats recognised by file extension.
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+/// Kind of a media file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MediaKind {
+    Video,
+    Audio,
+}
+
+/// Extensions treated as video, lowercase without the dot.
+pub const VIDEO_EXTENSIONS: &[&str] = &[
+    "mkv", "mk3d", "mp4", "m4v", "mov", "qt", "3gp", "3g2", "avi", "divx", "webm", "wmv", "asf",
+    "flv", "f4v", "ts", "mts", "m2ts", "m2t", "mpg", "mpeg", "m2v", "vob", "ogv", "ogm", "mxf",
+    "rm", "rmvb", "dv", "3gpp", "3gp2", "m1v", "mpe", "m2p", "tod", "tp", "trp", "evo", "wtv",
+    "dvr-ms", "ivf", "nut", "y4m", "amv", "bik", "mj2", "dav", "nsv", "nuv", "gxf", "lrv", "vro",
+    "insv", "osv",
+];
+
+/// Extensions treated as audio, lowercase without the dot.
+pub const AUDIO_EXTENSIONS: &[&str] = &[
+    "mp3", "m4a", "m4b", "aac", "flac", "wav", "w64", "aif", "aiff", "aifc", "caf", "au", "ogg",
+    "oga", "opus", "spx", "wma", "ape", "wv", "tta", "tak", "mpc", "shn", "mka", "ac3", "eac3",
+    "dts", "thd", "mlp", "mp2", "mpa", "amr", "awb", "ra", "dsf", "dff", "mp1", "weba", "3ga",
+    "m4r", "ec3", "dtshd", "bwf", "gsm", "voc", "vqf", "snd", "mpga",
+];
+
+/// Extensions of the subtitle files the apps offer in their "load subtitles" picker, lowercase without the dot.
+pub const SUBTITLE_EXTENSIONS: &[&str] = &["srt", "ass", "ssa", "sub", "vtt", "sup", "smi", "idx"];
+
+/// Classifies a path by its extension, ignoring ASCII case.
+pub fn kind_of_path(path: &Path) -> Option<MediaKind> {
+    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+    if VIDEO_EXTENSIONS.contains(&extension.as_str()) {
+        Some(MediaKind::Video)
+    } else if AUDIO_EXTENSIONS.contains(&extension.as_str()) {
+        Some(MediaKind::Audio)
+    } else {
+        None
+    }
+}
+
+/// True when the path has a known media extension.
+pub fn is_media_file(path: &Path) -> bool {
+    kind_of_path(path).is_some()
+}
+
+/// True when the path has a known video extension.
+pub fn is_video_file(path: &Path) -> bool {
+    kind_of_path(path) == Some(MediaKind::Video)
+}
+
+/// True when the path has a known audio extension.
+pub fn is_audio_file(path: &Path) -> bool {
+    kind_of_path(path) == Some(MediaKind::Audio)
+}
+
+/// Characters a screenshot name cannot hold on some platform (Windows' set, which covers the other two).
+const SCREENSHOT_FORBIDDEN: &str = "<>:\"/\\|?*";
+/// The title part is cut to this many characters...
+const SCREENSHOT_MAX_CHARS: usize = 60;
+/// ...and to this many UTF-8 bytes, so that title, timestamp, a ` (n)` counter and `.png` stay far
+/// below the 255-byte file name limit of APFS, ext4 and the like, whatever the script of the title.
+const SCREENSHOT_MAX_BYTES: usize = 100;
+
+/// The title part of a screenshot file name, the same rule on every platform: `title` with the
+/// characters a file name cannot hold (and control characters) turned into `_`, without spaces or
+/// dots at either end (a leading dot hides the file, a trailing one is refused on Windows), cut to
+/// 60 characters and 100 bytes. `fallback` (the app name) when nothing is left.
+pub fn screenshot_base(title: &str, fallback: &str) -> String {
+    let cleaned: String = title
+        .chars()
+        .map(|c| {
+            if SCREENSHOT_FORBIDDEN.contains(c) || c.is_control() {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let edge = |c: char| c == '.' || c.is_whitespace();
+    let mut end = 0;
+    let mut chars = 0;
+    for (i, c) in cleaned.trim_matches(edge).char_indices() {
+        let next = i + c.len_utf8();
+        chars += 1;
+        if chars > SCREENSHOT_MAX_CHARS || next > SCREENSHOT_MAX_BYTES {
+            break;
+        }
+        end = next;
+    }
+    let base = cleaned.trim_matches(edge)[..end].trim_matches(edge);
+    if base.is_empty() {
+        fallback.to_string()
+    } else {
+        base.to_string()
+    }
+}
+
+/// File name of a screenshot: `<title> <timestamp>.png`. The app formats `timestamp` (the same
+/// `yyyy-MM-dd HH-mm-ss` on every platform).
+pub fn screenshot_name(title: &str, fallback: &str, timestamp: &str) -> String {
+    format!("{} {timestamp}.png", screenshot_base(title, fallback))
+}
+
+/// Where a screenshot is saved: `<title> <timestamp>.png` in `dir`, or `<title> <timestamp> (2).png`,
+/// `(3)`... when that name is taken. mpv overwrites an existing file without a word, and two shots
+/// can come within the same second. A name handed out is remembered for a while, because the file
+/// appears only when the player has written it.
+pub fn screenshot_path(dir: &Path, title: &str, fallback: &str, timestamp: &str) -> PathBuf {
+    static HANDED_OUT: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+    let base = screenshot_base(title, fallback);
+    let mut handed = crate::common::util::lock(&HANDED_OUT);
+    let mut path = dir.join(format!("{base} {timestamp}.png"));
+    let mut n = 2;
+    while path.exists() || handed.contains(&path) {
+        path = dir.join(format!("{base} {timestamp} ({n}).png"));
+        n += 1;
+    }
+    if handed.len() >= 32 {
+        handed.remove(0);
+    }
+    handed.push(path.clone());
+    path
+}
+
+#[cfg(test)]
+mod tests;

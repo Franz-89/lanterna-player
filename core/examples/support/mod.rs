@@ -46,9 +46,29 @@ impl LiveSource for FfmpegTs {
     fn open(&self, start: f64) -> std::io::Result<Box<dyn Read + Send>> {
         eprintln!("ffmpeg from {start:.2}s");
         let child = Command::new("ffmpeg")
-            .args(["-hide_banner", "-loglevel", "error", "-ss", &format!("{start:.3}"), "-i", &self.path])
-            .args(["-map", "0:v:0", "-map", "0:a:0?", "-copyts", "-muxdelay", "0", "-muxpreload", "0"])
-            .args(["-c:v", "copy", "-c:a", "aac", "-b:a", "256k", "-ac", "2", "-f", "mpegts", "pipe:1"])
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-ss",
+                &format!("{start:.3}"),
+                "-i",
+                &self.path,
+            ])
+            .args([
+                "-map",
+                "0:v:0",
+                "-map",
+                "0:a:0?",
+                "-copyts",
+                "-muxdelay",
+                "0",
+                "-muxpreload",
+                "0",
+            ])
+            .args([
+                "-c:v", "copy", "-c:a", "aac", "-b:a", "256k", "-ac", "2", "-f", "mpegts", "pipe:1",
+            ])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -59,9 +79,16 @@ impl LiveSource for FfmpegTs {
 
 pub fn duration_of(path: &str) -> Option<f64> {
     let out = Command::new("ffprobe")
-        .args(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path])
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "csv=p=0",
+            path,
+        ])
         .output()
         .ok()?;
     String::from_utf8_lossy(&out.stdout).trim().parse().ok()
 }
-

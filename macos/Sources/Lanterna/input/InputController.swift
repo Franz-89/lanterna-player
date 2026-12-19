@@ -1,0 +1,300 @@
+import AppKit
+import LanternaCore
+
+/// Turns the keyboard, the mouse, the scroll wheel and the trackpad gestures on the video into player
+/// commands. Controls the pointer is on handle their own events; what reaches the window (the bare
+/// video) comes here. Each change shows the same on-screen message as Windows.
+final class InputController {
+    private unowned let window: PlayerWindow
+    private let controls: ControlsController
+    private let player: () -> PlayerController?
+    /// Builds the right-click menu (set once the menu bar exists).
+    var contextMenu: (() -> NSMenu)?
+
+    // Clicks and drags
+    private var pressEvent: NSEvent?
+    private var dragged = false
+    private var pendingPause: DispatchWorkItem?
+
+    // Scrolling and pinching
+    private var scroll = ScrollTracker()
+    private var scrollStart: Double?
+    private var scrollEnd: DispatchWorkItem?
+    private var pinch = PinchTracker()
+    /// The volume last asked for: scroll events outrun the player's own reports.
+    private var requestedVolume: (value: Double, at: Date)?
+
+    init(window: PlayerWindow, controls: ControlsController, player: @escaping () -> PlayerController?) {
+        self.window = window
+        self.controls = controls
+        self.player = player
+    }
+
+    private var isFullScreen: Bool { window.styleMask.contains(.fullScreen) }
+    private var seekStep: Double { Double(player()?.settings?.seekStepSecs ?? 5) }
+    private var volumeStep: Double { Double(player()?.settings?.volumeStep ?? 5) }
+
+    // MARK: Keyboard
+
+    /// Returns whether the key was ours. Text being edited keeps its keys.
+    func keyDown(_ event: NSEvent) -> Bool {
+        if window.firstResponder is NSText { return false }
+        guard let action = KeyMap.action(
+            keyCode: event.keyCode, characters: event.charactersIgnoringModifiers, modifiers: event.modifierFlags)
+        else { return false }
+        if event.isARepeat && !action.repeats { return true }
+        return perform(action)
+    }
+
+    /// Whether the action applied; keys that need a video (or a fullscreen window) are left alone otherwise.
+    private func perform(_ action: KeyAction) -> Bool {
+        switch action {
+        case .toggleFullscreen:
+            window.toggleFullScreen(nil)
+            return true
+        case .leaveFullscreen:
+            if window.isPip {
+                window.leavePip()
+                return true
+            }
+            guard isFullScreen else { return false }
+            window.toggleFullScreen(nil)
+            return true
+        case .togglePip:
+            guard controls.hasMedia, !controls.isAudio else { return false }
+            controls.togglePip()
+            return true
+        default: break
+        }
+        guard controls.hasMedia, let player = player() else { return false }
+        if action.needs360 {
+            guard controls.look.is360 else { return false }
+            switch action {
+            case .look(let yaw, let pitch): controls.look.lookStep(yaw: yaw, pitch: pitch)
+            case .zoomView(let steps): controls.look.zoom(notches: Double(steps))
+            default: controls.look.resetView()
+            }
+            return true
+        }
+        switch action {
+        case .togglePause: player.togglePause()
+        case .seekStep(let direction): seek(Double(direction) * seekStep)
+        case .seekSeconds(let seconds): seek(seconds)
+        case .frameOrMinute(let forward):
+            // Audio has no frames: a minute either way, paused or not (as on Windows).
+            if controls.state.paused, !controls.isAudio, !controls.cast.isActive {
+                player.frameStep(forward: forward)
+                controls.osd(forward ? Strings.frameForward : Strings.frameBack)
+            } else {
+                seek(forward ? 60 : -60)
+            }
+        case .volumeStep(let direction): stepVolume(by: direction)
+        case .toggleMute:
+            let muted = !controls.state.muted
+            player.setMuted(muted)
+            controls.osd(muted ? Strings.muted : Strings.unmuted)
+        case .cycleSubtitles: cycleSubtitles(player)
+        case .cycleAudio: cycleAudio(player)
+        case .subtitleDelay(let step): controls.changeDelay(audio: false, step: step)
+        case .audioDelay(let step): controls.changeDelay(audio: true, step: step)
+        case .toggleClearerDialogue: controls.toggleClearerDialogue()
+        case .repeatAb: controls.cycleAbLoop()
+        case .toggleFillScreen: controls.toggleFillScreen()
+        case .nextFile: controls.stepFile(forward: true)
+        case .previousFile: controls.stepFile(forward: false)
+        case .toggleFullscreen, .leaveFullscreen, .togglePip, .look, .zoomView, .resetView: break
+        }
+        return true
+    }
+
+    private func seek(_ seconds: Double) {
+        player()?.seekRelative(seconds)
+        controls.osd(Strings.seekOffset(seconds))
+    }
+
+    /// Highest volume the keys reach, the same on every platform (the saved setting allows it too).
+    static let maxVolume = 130.0
+
+    /// The volume after `steps` steps of `step` percent, kept between 0 and `maxVolume`.
+    static func steppedVolume(from base: Double, steps: Int, step: Double) -> Double {
+        min(max(base + Double(steps) * step, 0), maxVolume)
+    }
+
+    private func stepVolume(by steps: Int) {
+        let base = requestedVolume.flatMap { Date().timeIntervalSince($0.at) < 0.5 ? $0.value : nil } ?? controls.state.volume
+        let volume = Self.steppedVolume(from: base, steps: steps, step: volumeStep)
+        requestedVolume = (volume, Date())
+        player()?.setVolume(volume)
+        controls.osd(Strings.volume(volume))
+    }
+
+    private func label(_ track: Track) -> String { Strings.trackLabel(title: track.title, lang: track.lang, id: track.id) }
+
+    private func cycleSubtitles(_ player: PlayerController) {
+        let tracks = controls.info?.tracks.filter { $0.kind == .subtitle } ?? []
+        guard !tracks.isEmpty else { return controls.osd(Strings.noSubtitles) }
+        let id = TrackCycle.next(ids: tracks.map(\.id), current: controls.state.subtitleTrack, allowOff: true)
+        player.selectSubtitle(id)
+        if let id, let track = tracks.first(where: { $0.id == id }) {
+            controls.osd(Strings.subtitleTrack(label(track)))
+        } else {
+            controls.osd(Strings.subtitlesOff)
+        }
+    }
+
+    private func cycleAudio(_ player: PlayerController) {
+        let tracks = controls.info?.tracks.filter { $0.kind == .audio } ?? []
+        guard !tracks.isEmpty else { return controls.osd(Strings.noAudioTracks) }
+        guard let id = TrackCycle.next(ids: tracks.map(\.id), current: controls.state.audioTrack, allowOff: false),
+            let track = tracks.first(where: { $0.id == id })
+        else { return }
+        player.selectAudio(id)
+        controls.osd(Strings.audioTrack(label(track)))
+    }
+
+    // MARK: Mouse
+
+    /// A click on the video pauses once the double-click interval has passed without a second click; a
+    /// double click is fullscreen; a press that moves drags the window (not in fullscreen).
+    func mouseDown(_ event: NSEvent) {
+        // Control-click is the right click of a one-button mouse or a trackpad.
+        if event.modifierFlags.contains(.control) {
+            showContextMenu(event)
+            return
+        }
+        pressEvent = event
+        dragged = false
+        controls.look.cancelMotion()
+        if event.clickCount == 2 {
+            cancelPendingPause()
+            window.toggleFullScreen(nil)
+        }
+    }
+
+    func rightMouseDown(_ event: NSEvent) { showContextMenu(event) }
+
+    /// The menu of the video. Not while a 360 drag is looking around, which a stray click must not interrupt.
+    private func showContextMenu(_ event: NSEvent) {
+        guard !controls.look.isDragging, let menu = contextMenu?(), let view = window.contentView else { return }
+        controls.look.cancelMotion()
+        NSMenu.popUpContextMenu(menu, with: event, for: view)
+    }
+
+    func mouseDragged(_ event: NSEvent) {
+        // On 360 video the drag looks around (also in fullscreen) instead of moving the window.
+        if controls.look.isDragging {
+            controls.look.dragMoved(to: event.locationInWindow)
+            return
+        }
+        guard let press = pressEvent, !dragged, press.clickCount == 1,
+            DragRule.isDrag(from: press.locationInWindow, to: event.locationInWindow)
+        else { return }
+        if controls.hasMedia, controls.look.is360 {
+            dragged = true
+            cancelPendingPause()
+            controls.look.beginDrag(from: press.locationInWindow)
+            controls.look.dragMoved(to: event.locationInWindow)
+            return
+        }
+        guard !isFullScreen else { return }
+        dragged = true
+        cancelPendingPause()
+        window.performDrag(with: press)
+    }
+
+    func mouseUp(_ event: NSEvent) {
+        defer { pressEvent = nil }
+        if controls.look.endDrag(coast: true) { return }
+        // A click on the audio window pauses nothing: the cover and text are not a picture.
+        guard !dragged, pressEvent?.clickCount == 1, event.clickCount == 1, controls.hasMedia, !controls.isAudio else { return }
+        let work = DispatchWorkItem { [weak self] in
+            self?.pendingPause = nil
+            self?.player()?.togglePause()
+        }
+        pendingPause = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + NSEvent.doubleClickInterval, execute: work)
+    }
+
+    private func cancelPendingPause() {
+        pendingPause?.cancel()
+        pendingPause = nil
+    }
+
+    // MARK: Scrolling
+
+    /// Wheel: one volume step per notch. Trackpad: vertical changes the volume, horizontal seeks in
+    /// proportion to the distance (keyframes while the fingers move, an exact seek when they lift).
+    func scrollWheel(_ event: NSEvent) {
+        guard controls.hasMedia else { return }
+        let inverted = event.isDirectionInvertedFromDevice
+        let up = inverted ? -event.scrollingDeltaY : event.scrollingDeltaY
+        let forward = inverted ? event.scrollingDeltaX : -event.scrollingDeltaX
+        // ⌘ + scroll zooms 360 video (the plain wheel stays the volume).
+        if event.modifierFlags.contains(.command), controls.look.is360 {
+            if event.hasPreciseScrollingDeltas {
+                guard event.momentumPhase.isEmpty, up != 0 else { return }
+                controls.look.zoom(factor: Look360.zoomFactor(forScrollPoints: Double(up)))
+            } else if up != 0 {
+                controls.look.zoom(notches: up > 0 ? 1 : -1)
+            }
+            return
+        }
+        guard event.hasPreciseScrollingDeltas else {
+            if up != 0 { stepVolume(by: up > 0 ? 1 : -1) }
+            return
+        }
+        guard event.momentumPhase.isEmpty else { return }
+        if event.phase.contains(.began) || event.phase.contains(.mayBegin) { finishScroll(); scroll.reset() }
+        let steps = scroll.add(forward: forward, up: up)
+        if steps != 0 { stepVolume(by: steps) }
+        if scroll.axis == .horizontal { seekWithScroll() }
+        if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
+            finishScroll()
+        } else {
+            // Devices that send no phases: the gesture ends when the events stop.
+            scrollEnd?.cancel()
+            let work = DispatchWorkItem { [weak self] in self?.finishScroll() }
+            scrollEnd = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
+        }
+    }
+
+    private func seekWithScroll() {
+        let duration = controls.state.duration
+        guard duration > 0, let player = player() else { return }
+        let start = scrollStart ?? controls.state.position
+        scrollStart = start
+        let target = scroll.seekTarget(from: start, duration: duration)
+        player.seek(to: target, precision: .keyframes)
+        controls.osd(Strings.seekOffset(target - start))
+    }
+
+    /// The fingers lifted: land exactly where the scroll ended.
+    private func finishScroll() {
+        scrollEnd?.cancel()
+        scrollEnd = nil
+        defer {
+            scrollStart = nil
+            scroll.reset()
+        }
+        let duration = controls.state.duration
+        guard scroll.axis == .horizontal, let start = scrollStart, duration > 0 else { return }
+        player()?.seek(to: scroll.seekTarget(from: start, duration: duration), precision: .exact)
+    }
+
+    // MARK: Pinch
+
+    func magnify(_ event: NSEvent) {
+        // On 360 video the pinch zooms; fullscreen stays on the button, ⌃⌘F and the menu.
+        if controls.hasMedia, controls.look.is360 {
+            controls.look.zoom(factor: 1 + Double(event.magnification))
+            return
+        }
+        if event.phase.contains(.began) { pinch.reset() }
+        guard let result = pinch.add(event.magnification) else { return }
+        switch result {
+        case .enterFullscreen: if !isFullScreen { window.toggleFullScreen(nil) }
+        case .leaveFullscreen: if isFullScreen { window.toggleFullScreen(nil) }
+        }
+    }
+}

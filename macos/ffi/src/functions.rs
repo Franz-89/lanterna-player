@@ -1,0 +1,342 @@
+use std::path::Path;
+
+use lanterna_core as lc;
+
+use crate::sync::lock_unpoisoned;
+use crate::*;
+
+/// Loads `<dir>/settings.toml`, creating it with defaults when missing. `language` is the user's
+/// interface language (a BCP-47 tag such as "it-IT"); it only picks the first-run audio and
+/// subtitle languages, an existing file is left as it is. `None` falls back to the environment.
+#[uniffi::export]
+pub fn load_settings(dir: String, language: Option<String>) -> Res<Settings> {
+    // A settings folder that cannot be written (read-only, full disk) must not stop the app: it runs on
+    // the defaults, as the Windows and Linux apps do.
+    let core = lc::Settings::load_with_language(Path::new(&dir), language.as_deref())
+        .unwrap_or_else(|_| lc::Settings::for_language(language.as_deref()));
+    remember_core_settings(&core);
+    Ok(core.into())
+}
+
+#[uniffi::export]
+pub fn save_settings(settings: Settings, dir: String) -> Res<()> {
+    save_settings_in(settings, Path::new(&dir))
+}
+
+/// Held while the settings file is read and written back, so that the one-time cleanup of the saved keys
+/// and a save of the window never overwrite each other.
+static SETTINGS_FILE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Saves the mirrored fields over the settings stored in `dir`: every other stored field stays as it is.
+fn save_settings_in(settings: Settings, dir: &Path) -> Res<()> {
+    let _file = lock_unpoisoned(&SETTINGS_FILE);
+    let base = if dir.join(lc::settings::SETTINGS_FILE).is_file() {
+        lc::Settings::load(dir).ok()
+    } else {
+        None
+    };
+    let core = settings.overlay(base.unwrap_or_else(last_core_settings));
+    core.save(dir)?;
+    remember_core_settings(&core);
+    Ok(())
+}
+
+/// Removes, once, the API keys that earlier versions kept in the macOS Keychain for the online translation
+/// services (the translation never leaves this Mac now). Returns how many were removed. The setting
+/// `credentials_cleaned` records that it ran, so a later start does nothing; a failure is logged and tried
+/// again at the next start. A debug build cleans nothing unless `LANTERNA_DEBUG_KEYCHAIN_PREFIX` names a
+/// test entry under `Lanterna/test`. Blocks on the Keychain: call it off the main thread.
+#[uniffi::export]
+pub fn clean_saved_keys(dir: String) -> u32 {
+    clean_saved_keys_with(
+        Path::new(&dir),
+        &speech::keychain::legacy_prefix(),
+        speech::keychain::delete_legacy_keys,
+    )
+}
+
+fn clean_saved_keys_with(
+    dir: &Path,
+    prefix: &str,
+    delete: impl FnOnce(&str) -> Result<usize, String>,
+) -> u32 {
+    {
+        let _file = lock_unpoisoned(&SETTINGS_FILE);
+        match lc::Settings::load(dir) {
+            Ok(settings) if settings.credentials_cleaned => return 0,
+            Ok(_) => {}
+            Err(e) => {
+                log::warn!("keychain cleanup: cannot read the settings: {e}");
+                return 0;
+            }
+        }
+    }
+    if prefix.is_empty() {
+        return 0;
+    }
+    let removed = match delete(prefix) {
+        Ok(count) => count,
+        Err(e) => {
+            log::warn!("keychain cleanup failed ({e}); it will run again at the next start");
+            return 0;
+        }
+    };
+    log::info!("keychain cleanup: removed {removed} saved key(s)");
+    // Only the real cleanup is remembered: a test prefix must not stop the real one from running later.
+    if prefix == speech::keychain::LEGACY_SERVICE {
+        let _file = lock_unpoisoned(&SETTINGS_FILE);
+        match lc::Settings::load(dir) {
+            Ok(mut settings) => {
+                settings.credentials_cleaned = true;
+                match settings.save(dir) {
+                    Ok(()) => {
+                        if let Some(last) = lock_unpoisoned(&LAST_CORE).as_mut() {
+                            last.credentials_cleaned = true;
+                        }
+                    }
+                    Err(e) => log::warn!("keychain cleanup: cannot save the settings: {e}"),
+                }
+            }
+            Err(e) => log::warn!("keychain cleanup: cannot read the settings: {e}"),
+        }
+    }
+    u32::try_from(removed).unwrap_or(u32::MAX)
+}
+
+/// Config and data directories (`~/Library/Application Support/Lanterna` on macOS).
+#[uniffi::export]
+pub fn default_dirs() -> Dirs {
+    lc::default_dirs().into()
+}
+
+/// The view a video with this projection starts with (its metadata direction, a 90 degree field).
+#[uniffi::export]
+pub fn initial_view(projection: Projection) -> ViewState {
+    lc::ViewState::initial(&projection.into()).into()
+}
+
+/// The other lens file of an Insta360 pair (`_00_` <-> `_10_`), whether or not it exists; `None` for any other file.
+#[uniffi::export]
+pub fn insta360_twin_of(path: String) -> Option<String> {
+    lc::video360::insta360::twin_of(Path::new(&path)).map(|p| p.to_string_lossy().into_owned())
+}
+
+/// Two-letter language code of the operating system.
+#[uniffi::export]
+pub fn os_language() -> String {
+    lc::os_language()
+}
+
+/// Extensions treated as video, lowercase without the dot.
+#[uniffi::export]
+pub fn video_extensions() -> Vec<String> {
+    lc::media::formats::VIDEO_EXTENSIONS
+        .iter()
+        .map(|e| e.to_string())
+        .collect()
+}
+
+/// Extensions of subtitle files, lowercase without the dot (the list every app's picker offers).
+#[uniffi::export]
+pub fn subtitle_extensions() -> Vec<String> {
+    lc::media::formats::SUBTITLE_EXTENSIONS
+        .iter()
+        .map(|e| e.to_string())
+        .collect()
+}
+
+/// Extensions treated as audio, lowercase without the dot.
+#[uniffi::export]
+pub fn audio_extensions() -> Vec<String> {
+    lc::media::formats::AUDIO_EXTENSIONS
+        .iter()
+        .map(|e| e.to_string())
+        .collect()
+}
+
+/// Kind of media a path is by its extension, `None` when it is not a media file.
+#[uniffi::export]
+pub fn media_kind_of_path(path: String) -> Option<MediaKind> {
+    lc::media::formats::kind_of_path(Path::new(&path)).map(Into::into)
+}
+
+/// Whether the path has a video or audio extension.
+#[uniffi::export]
+pub fn is_media_file(path: String) -> bool {
+    lc::media::formats::is_media_file(Path::new(&path))
+}
+
+/// The track to select after `current` when cycling through `ids` (in track order): the first one when
+/// `current` is not in the list, `None` ("off") after the last one when `allow_off`, else the first again.
+#[uniffi::export]
+pub fn next_track_id(ids: Vec<i64>, current: Option<i64>, allow_off: bool) -> Option<i64> {
+    lc::media::tracks::next_track_id(&ids, current, allow_off)
+}
+
+/// ISO 639-1 codes of the languages offered for the preferred audio and subtitle languages, in list order.
+#[uniffi::export]
+pub fn preferred_languages() -> Vec<String> {
+    lc::media::tracks::PREFERRED_LANGUAGES
+        .iter()
+        .map(|c| c.to_string())
+        .collect()
+}
+
+/// The choices of a preferred-language row: the language codes in display order (a current language that
+/// is not offered comes first, in lowercase), then the app adds its "no preference" option.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LanguageOptions {
+    pub codes: Vec<String>,
+    /// The option matching the current language; `codes.len()` (the "no preference" option) when none.
+    pub selected: u32,
+}
+
+/// Choices of a preferred-language row and the one matching `current` (the first preferred language).
+#[uniffi::export]
+pub fn preferred_language_options(current: Option<String>) -> LanguageOptions {
+    let options = lc::media::tracks::preferred_language_options(current.as_deref());
+    LanguageOptions {
+        selected: u32::try_from(options.selected).unwrap_or(u32::MAX),
+        codes: options.codes,
+    }
+}
+
+/// Preferred-language list after choosing option `index` of a row built from `preferred_language_options`
+/// for `list`: the choice goes first, the other entries stay as fall-backs (at most three in all).
+#[uniffi::export]
+pub fn apply_preferred_language(list: Vec<String>, index: u32) -> Vec<String> {
+    lc::media::tracks::apply_preferred_language(&list, index as usize)
+}
+
+/// File name of a screenshot: `<title> <timestamp>.png`, the title made safe for a file name by the
+/// same rule as on Windows and Linux (`fallback` when nothing is left).
+#[uniffi::export]
+pub fn screenshot_file_name(title: String, fallback: String, timestamp: String) -> String {
+    lc::media::formats::screenshot_name(&title, &fallback, &timestamp)
+}
+
+/// Full path of a new screenshot in `directory`: the file name of [`screenshot_file_name`], or with
+/// ` (2)`, ` (3)`... before `.png` when that name is taken (or was just handed out), so that two shots
+/// in one second do not overwrite each other.
+#[uniffi::export]
+pub fn screenshot_file_path(
+    directory: String,
+    title: String,
+    fallback: String,
+    timestamp: String,
+) -> String {
+    lc::media::formats::screenshot_path(
+        std::path::Path::new(&directory),
+        &title,
+        &fallback,
+        &timestamp,
+    )
+    .to_string_lossy()
+    .into_owned()
+}
+
+/// Seconds before the end from which a file counts as watched to the end.
+#[uniffi::export]
+pub fn resume_end_margin() -> f64 {
+    lc::ResumeRules::default().end_margin
+}
+
+/// Whether two paths name the same file the way the recent list compares them.
+#[uniffi::export]
+pub fn same_recent_file(a: String, b: String) -> bool {
+    lc::library::recent::same_recent_file(Path::new(&a), Path::new(&b))
+}
+
+/// The repeat mode the repeat command switches to: off, the file, the folder, off again.
+#[uniffi::export]
+pub fn repeat_next(mode: Repeat) -> Repeat {
+    match lc::Repeat::from(mode).next() {
+        lc::Repeat::Off => Repeat::Off,
+        lc::Repeat::File => Repeat::File,
+        lc::Repeat::Folder => Repeat::Folder,
+    }
+}
+
+/// Whether a file can be stepped to from place `index` of `count` in the folder playlist: the folder
+/// repeat always allows it (the playlist wraps), otherwise the ends have no neighbour.
+#[uniffi::export]
+pub fn can_step_in_folder(index: u32, count: u32, forward: bool, repeat: Repeat) -> bool {
+    lc::library::playlist::can_step(
+        Some((index as usize, count as usize)),
+        forward,
+        repeat.into(),
+    )
+}
+
+fn continue_policy(end_margin: f64) -> lc::library::recent::ContinuePolicy {
+    // The watched fraction is compared as the Rust apps do, so an entry right at the threshold is
+    // classified the same on every platform.
+    lc::library::recent::ContinuePolicy {
+        end_margin,
+        ..Default::default()
+    }
+}
+
+impl From<RecentEntry> for lc::RecentEntry {
+    fn from(e: RecentEntry) -> Self {
+        lc::RecentEntry {
+            path: e.path.into(),
+            position: e.position,
+            duration: e.duration,
+            opened_at: e.opened_at,
+        }
+    }
+}
+
+/// Whether a recent file was watched to the end (or within `end_margin` seconds of it): it has
+/// nothing to continue and stays in the menu only.
+#[uniffi::export]
+pub fn recent_is_finished(entry: RecentEntry, end_margin: f64) -> bool {
+    lc::library::recent::is_finished(&entry.into(), continue_policy(end_margin))
+}
+
+/// Where "Continue watching" resumes a recent file; `None` when it starts from the beginning.
+#[uniffi::export]
+pub fn recent_continue_position(entry: RecentEntry, end_margin: f64) -> Option<f64> {
+    lc::library::recent::continue_position(&entry.into(), continue_policy(end_margin))
+}
+
+/// The rows of "Continue watching": the first unfinished files, in the order given.
+#[uniffi::export]
+pub fn recent_continue_entries(entries: Vec<RecentEntry>, end_margin: f64) -> Vec<RecentEntry> {
+    let entries: Vec<lc::RecentEntry> = entries.into_iter().map(Into::into).collect();
+    lc::library::recent::continue_entries(&entries, continue_policy(end_margin))
+        .iter()
+        .map(Into::into)
+        .collect()
+}
+
+/// What opening a set of files does.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum OpenSelection {
+    /// One file: it plays and its folder is the playlist.
+    Single { path: String },
+    /// An explicit playlist, in the order received.
+    Playlist { paths: Vec<String> },
+}
+
+/// Decides what to open from file paths in the order received: the media files when there are any
+/// (several become a playlist), else the first file. Folders and missing files are not filtered.
+#[uniffi::export]
+pub fn prepare_open_files(paths: Vec<String>) -> OpenSelection {
+    let policy = lc::library::playlist::OpenSelectionPolicy {
+        media_first: true,
+        ..Default::default()
+    };
+    match lc::library::playlist::prepare_open(paths.into_iter().map(Into::into).collect(), policy) {
+        lc::library::playlist::OpenSelection::Single(path) => OpenSelection::Single {
+            path: path_string(&path),
+        },
+        lc::library::playlist::OpenSelection::Playlist(paths) => OpenSelection::Playlist {
+            paths: paths.iter().map(|p| path_string(p)).collect(),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,74 @@
+use std::sync::Arc;
+
+use lanterna_core as lc;
+
+use crate::*;
+
+/// Receives player events. Implemented in Swift. Methods run on the player's event thread: keep
+/// them short and hop to the main thread.
+#[uniffi::export(with_foreign)]
+pub trait PlayerListener: Send + Sync {
+    fn on_state_changed(&self, state: PlaybackState);
+    fn on_file_loaded(&self, info: MediaInfo);
+    fn on_end_of_file(&self, reason: EndReason);
+    fn on_error(&self, message: String);
+    /// Playback (re)started after loading or seeking; the first call after `on_file_loaded` means the first frame is on screen.
+    fn on_playback_restarted(&self);
+    /// The track list of the loaded file changed (a subtitle file was added or removed). Never called
+    /// before `on_file_loaded` for the same file.
+    fn on_tracks_changed(&self, tracks: Vec<Track>);
+    /// The 360 mode of the current file changed after loading (a manual choice, see `Player::set_projection`).
+    fn on_projection_changed(&self, projection: Projection);
+    /// An Insta360 file plays slowly on this Mac and has no LRV preview to fall back to.
+    fn on_slow_playback(&self);
+}
+
+/// What the app provides to the OpenGL render API. Implemented in Swift.
+#[uniffi::export(with_foreign)]
+pub trait RenderHost: Send + Sync {
+    /// Address of the OpenGL function `name` (for example via `dlsym`), or 0.
+    fn get_proc_address(&self, name: String) -> u64;
+    /// A new frame is ready: schedule a redraw. Returns quickly, from an arbitrary thread.
+    fn on_frame_ready(&self);
+}
+
+pub(crate) struct ListenerAdapter(pub(crate) Arc<dyn PlayerListener>);
+
+impl lc::PlayerListener for ListenerAdapter {
+    fn on_state_changed(&self, state: lc::PlaybackState) {
+        self.0.on_state_changed(state.into());
+    }
+    fn on_file_loaded(&self, info: lc::MediaInfo) {
+        self.0.on_file_loaded(info.into());
+    }
+    fn on_end_of_file(&self, reason: lc::EndReason) {
+        self.0.on_end_of_file(reason.into());
+    }
+    fn on_error(&self, message: String) {
+        self.0.on_error(message);
+    }
+    fn on_playback_restarted(&self) {
+        self.0.on_playback_restarted();
+    }
+    fn on_tracks_changed(&self, tracks: Vec<lc::Track>) {
+        self.0
+            .on_tracks_changed(tracks.into_iter().map(Into::into).collect());
+    }
+    fn on_projection_changed(&self, projection: lc::Projection) {
+        self.0.on_projection_changed(projection.into());
+    }
+    fn on_slow_playback(&self) {
+        self.0.on_slow_playback();
+    }
+}
+
+pub(crate) struct HostAdapter(pub(crate) Arc<dyn RenderHost>);
+
+impl lc::RenderHost for HostAdapter {
+    fn get_proc_address(&self, name: String) -> u64 {
+        self.0.get_proc_address(name)
+    }
+    fn on_frame_ready(&self) {
+        self.0.on_frame_ready();
+    }
+}

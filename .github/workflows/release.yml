@@ -1,14 +1,25 @@
 name: Release
 
 # Publishes a Lanterna release when a pull request is merged into main: reads the
-# version from the Cargo.toml files, builds and tests it on Windows, builds the
-# installer and creates the GitHub release v<version> from
-# docs/release-notes/v<version>.md. If the tag already exists (a merge without a
-# version bump) nothing is released and the run succeeds.
+# version from the Cargo.toml files (and the macOS app files, which must match),
+# builds and tests it on Windows and on macOS, builds the Windows installer and the
+# universal macOS disk image (DMG), tags the merge commit v<version> and creates the
+# GitHub release v<version> as a DRAFT with these files and the notes from
+# docs/release-notes/v<version>.md. Drafts are invisible to users and to the in-app
+# updater. The Windows code-signing certificate lives in Certum's cloud and needs the
+# owner's one-time code, so the runner cannot sign: the owner then runs
+# windows/installer/sign-release.ps1 <version>, which rebuilds the installer from the
+# tag, signs it, replaces the unsigned one in the draft and publishes the release.
+# If the tag already exists (a merge without a version bump) nothing is released
+# and the run succeeds.
+# The macOS app is ad-hoc signed only (no Apple Developer ID yet): it is not
+# notarized, and the release notes say how to open it the first time.
+#
+# The Linux job builds the Flatpak bundles (x86_64 and aarch64) published with it.
 #
 # Dry run from any branch: Actions > Release > Run workflow, leaving "publish" off.
-# The installer is attached to the run as an artifact (kept 7 days). Only a run on
-# main can publish.
+# The installer and the DMG are attached to the run as artifacts (kept 7 days). Only
+# a run on main can publish.
 on:
   push:
     branches: [main]
@@ -32,6 +43,10 @@ env:
   LIBMPV_TAG: libmpv-bin-1
   LIBMPV_ASSET: lanterna-libmpv-bin-1.zip
   LIBMPV_SHA256: 537bd9feafbd091f4a01b2a93932e0b285fc82e39a7234272cb3c2d131a92710
+  # Key that signs the Flatpak commits and bundles (private key in the
+  # FLATPAK_GPG_PRIVATE_KEY secret, public key in linux/flatpak/lanterna-repo.gpg).
+  FLATPAK_GPG_FPR: 68E0187644BFA42C06520C93B92B0CDA0C43446C
+  FLATPAK_REPO_URL: https://lanternaplayer.com/flatpak/repo/
 
 jobs:
   prepare:
@@ -44,6 +59,25 @@ jobs:
       release: ${{ steps.check.outputs.release }}
     steps:
       - uses: actions/checkout@v7
+
+      - name: Check the Linux version
+        shell: bash
+        run: |
+          set -u
+          version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' windows/Cargo.toml | head -n 1)
+          bad=0
+          v=$(sed -n 's/^version *= *"\(.*\)"/\1/p' linux/Cargo.toml | head -n 1)
+          if [ "$v" != "$version" ]; then
+            echo "::error file=linux/Cargo.toml,line=3::linux/Cargo.toml is at version '$v' but windows/Cargo.toml is at $version: bump linux/Cargo.toml too"
+            bad=1
+          fi
+          meta=linux/data/io.github.franz_89.lanterna-player.metainfo.xml
+          m=$(grep -m1 -o '<release version="[^"]*"' "$meta" | sed 's/.*"\(.*\)"/\1/')
+          if [ "$m" != "$version" ]; then
+            echo "::error file=$meta::The newest <release> in $meta is '$m' but windows/Cargo.toml is at $version: add a <release version=\"$version\"> entry on top"
+            bad=1
+          fi
+          [ "$bad" = 0 ] || exit 1
 
       - name: Check the version and the release notes
         id: check
@@ -59,13 +93,31 @@ jobs:
             exit 1
           fi
           bad=0
-          for f in core/Cargo.toml setup/Cargo.toml windows-kit/Cargo.toml; do
+          for f in core/Cargo.toml windows/setup/Cargo.toml windows/kit/Cargo.toml; do
             v=$(read_version "$f")
             if [ "$v" != "$version" ]; then
               echo "::error file=$f,line=3::$f is at version '$v' but windows/Cargo.toml is at $version: bump all four Cargo.toml files together"
               bad=1
             fi
           done
+          # The macOS app is released together with the Windows one under the same version.
+          v=$(read_version macos/ffi/Cargo.toml)
+          if [ "$v" != "$version" ]; then
+            echo "::error file=macos/ffi/Cargo.toml,line=3::macos/ffi/Cargo.toml is at version '$v' but windows/Cargo.toml is at $version: bump the macOS files (macos/ffi/Cargo.toml and macos/Info.plist) together with the Windows ones"
+            bad=1
+          fi
+          plist_value() { sed -n "/<key>$1<\/key>/{n;s/.*<string>\(.*\)<\/string>.*/\1/p;}" macos/Info.plist | head -n 1; }
+          v=$(plist_value CFBundleShortVersionString)
+          if [ "$v" != "$version" ]; then
+            echo "::error file=macos/Info.plist::CFBundleShortVersionString in macos/Info.plist is '$v' but windows/Cargo.toml is at $version: bump the macOS files (macos/ffi/Cargo.toml and macos/Info.plist) together with the Windows ones"
+            bad=1
+          fi
+          # CFBundleVersion is a build number today; if it becomes a x.y.z version it must follow too.
+          v=$(plist_value CFBundleVersion)
+          if [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$v" != "$version" ]]; then
+            echo "::error file=macos/Info.plist::CFBundleVersion in macos/Info.plist is '$v' but windows/Cargo.toml is at $version: bump the macOS files together with the Windows ones"
+            bad=1
+          fi
           [ "$bad" = 0 ] || exit 1
           notes="docs/release-notes/v$version.md"
           if [ ! -s "$notes" ]; then
@@ -74,7 +126,7 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           if out=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$version" 2>&1); then
-            echo "::notice::v$version is already released, nothing to do"
+            echo "::notice::Tag v$version already exists (released, or a draft waiting for sign-release.ps1), nothing to do"
             echo "release=false" >> "$GITHUB_OUTPUT"
           elif [[ "$out" == *"Not Found"* ]]; then
             echo "release=true" >> "$GITHUB_OUTPUT"
@@ -140,14 +192,14 @@ jobs:
         # d3d11 and hardware decoding, which a headless runner cannot do. The core tests run
         # one at a time because they share libmpv and are timing-sensitive (as in
         # CONTRIBUTING.md). Also excluded: core/tests/cast_controller.rs and
-        # core/tests/integration.rs, which mostly open files from samples/ (not in git), and
-        # setup/tests/lifecycle.rs, which runs real
+        # core/tests/integration/ (one test target, `integration`), which mostly open files from samples/ (not in git), and
+        # windows/setup/tests/lifecycle.rs, which runs real
         # install and uninstall flows (sandboxed registry, shell links, COM) and makes the test
         # process exit without a report on the hosted runner: run it locally before a release.
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
           cargo test -p lanterna -p lanterna-kit
-          if ($LASTEXITCODE -ne 0) { Write-Host "::error::Tests failed in the windows or windows-kit crates"; exit 1 }
+          if ($LASTEXITCODE -ne 0) { Write-Host "::error::Tests failed in the windows or windows/kit crates"; exit 1 }
           cargo test -p lanterna-setup --lib --bins
           if ($LASTEXITCODE -ne 0) { Write-Host "::error::Tests failed in the setup crate"; exit 1 }
           cargo test -p lanterna-core --lib --test cast_http --test cast_transcode --test dlna -- --test-threads=1
@@ -158,11 +210,11 @@ jobs:
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
-          powershell -File installer\build.ps1
-          if ($LASTEXITCODE -ne 0) { Write-Host "::error::installer\build.ps1 failed"; exit 1 }
-          $exe = "installer\dist\Lanterna-Setup-$env:VERSION-x64.exe"
+          powershell -File windows\installer\build.ps1
+          if ($LASTEXITCODE -ne 0) { Write-Host "::error::windows\installer\build.ps1 failed"; exit 1 }
+          $exe = "windows\installer\dist\Lanterna-Setup-$env:VERSION-x64.exe"
           if (-not (Test-Path $exe)) {
-            $found = (Get-ChildItem installer\dist -Filter *.exe -ErrorAction SilentlyContinue | ForEach-Object Name) -join ', '
+            $found = (Get-ChildItem windows\installer\dist -Filter *.exe -ErrorAction SilentlyContinue | ForEach-Object Name) -join ', '
             Write-Host "::error::Expected $exe but the build produced: $found"
             exit 1
           }
@@ -174,12 +226,319 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: installer
-          path: installer/dist/Lanterna-Setup-${{ needs.prepare.outputs.version }}-x64.exe
+          path: windows/installer/dist/Lanterna-Setup-${{ needs.prepare.outputs.version }}-x64.exe
+          if-no-files-found: error
+          retention-days: 7
+
+      # The licence files that went into the installer (build.ps1 refuses to build without them), kept so a
+      # dry run can be checked without unpacking the installer.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-notices
+          path: |
+            target/installer/stage/LICENSE
+            target/installer/stage/THIRD-PARTY-NOTICES.txt
+            target/installer/stage/THIRD-PARTY-RUST.txt
+            target/installer/stage/licenses
+          if-no-files-found: error
+          retention-days: 7
+
+  linux:
+    name: Flatpak (${{ matrix.arch }})
+    needs: prepare
+    if: needs.prepare.outputs.release == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: --privileged
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      # See linux.yml: a fresh system installation avoids "Invalid cross-device
+      # link" when Flathub has a newer GNOME SDK than the one in the image.
+      FLATPAK_SYSTEM_DIR: /var/lib/flatpak-ci
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Prepare a fresh Flatpak system installation
+        run: |
+          mkdir -p "$FLATPAK_SYSTEM_DIR"
+          flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+
+      - name: Import the Flatpak signing key
+        shell: bash
+        env:
+          FLATPAK_GPG_PRIVATE_KEY: ${{ secrets.FLATPAK_GPG_PRIVATE_KEY }}
+        run: |
+          if [ -z "$FLATPAK_GPG_PRIVATE_KEY" ]; then
+            echo "::error::The FLATPAK_GPG_PRIVATE_KEY secret is missing: the Flatpak cannot be signed"
+            exit 1
+          fi
+          export GNUPGHOME="$HOME/.gnupg"
+          mkdir -p "$GNUPGHOME" && chmod 700 "$GNUPGHOME"
+          printf '%s\n' "$FLATPAK_GPG_PRIVATE_KEY" | gpg --batch --import
+          gpg --list-secret-keys --with-colons | awk -F: '$1=="fpr"{print $10}' | grep -qx "$FLATPAK_GPG_FPR" || {
+            echo "::error::The secret key is not $FLATPAK_GPG_FPR"
+            exit 1
+          }
+
+      # Built on branch "stable" and signed, without the action's own bundle: the
+      # next step makes it with the repository URL and key, so a bundle install
+      # also receives updates from https://lanternaplayer.com/flatpak.
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          bundle: Lanterna-${{ needs.prepare.outputs.version }}-${{ matrix.arch }}.flatpak
+          build-bundle: false
+          branch: stable
+          gpg-sign: ${{ env.FLATPAK_GPG_FPR }}
+          manifest-path: linux/flatpak/io.github.franz_89.lanterna-player.yml
+          arch: ${{ matrix.arch }}
+          cache: true
+          cache-key: flatpak-builder-${{ matrix.arch }}-${{ hashFiles('linux/flatpak/io.github.franz_89.lanterna-player.yml') }}
+          restore-cache: true
+          upload-artifact: false
+
+      - name: Make the signed bundle
+        shell: bash
+        run: |
+          flatpak build-bundle --arch=${{ matrix.arch }} \
+            --gpg-sign="$FLATPAK_GPG_FPR" \
+            --repo-url="$FLATPAK_REPO_URL" \
+            --gpg-keys=linux/flatpak/lanterna-repo.gpg \
+            --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
+            repo "Lanterna-$VERSION-${{ matrix.arch }}.flatpak" io.github.franz_89.lanterna-player stable
+
+      - name: Check the licences in the bundle
+        shell: bash
+        run: |
+          f="Lanterna-$VERSION-${{ matrix.arch }}.flatpak"
+          repo="$RUNNER_TEMP/bundle-repo"
+          ostree --repo="$repo" init --mode=archive
+          flatpak build-import-bundle "$repo" "$f"
+          ref=$(ostree refs --repo="$repo" | grep '^app/' | head -n 1)
+          listing=$(ostree ls --repo="$repo" -R "$ref" /files/share)
+          grep -E 'licenses|THIRD-PARTY' <<< "$listing" || true
+          for name in 'licenses/io.github.franz_89.lanterna-player/LICENSE' 'lanterna/THIRD-PARTY-NOTICES.txt' 'lanterna/THIRD-PARTY-RUST.txt'; do
+            if ! grep -q "/files/share/$name\$" <<< "$listing"; then
+              echo "::error::$name is missing from the Flatpak bundle"
+              exit 1
+            fi
+          done
+
+      - name: Record the bundle checksum
+        shell: bash
+        run: |
+          f="Lanterna-$VERSION-${{ matrix.arch }}.flatpak"
+          if [ ! -s "$f" ]; then
+            echo "::error::Expected $f but the build produced: $(ls -- *.flatpak 2>&1)"
+            exit 1
+          fi
+          sha=$(sha256sum "$f" | cut -d' ' -f1)
+          echo "$sha" > "$f.sha256"
+          {
+            echo "### Lanterna $VERSION Flatpak (${{ matrix.arch }})"
+            echo "- File: \`$f\`"
+            echo "- SHA-256: \`$sha\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-flatpak-${{ matrix.arch }}
+          path: |
+            Lanterna-${{ needs.prepare.outputs.version }}-${{ matrix.arch }}.flatpak
+            Lanterna-${{ needs.prepare.outputs.version }}-${{ matrix.arch }}.flatpak.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  build-macos:
+    needs: prepare
+    if: needs.prepare.outputs.release == 'true' || github.event_name == 'workflow_dispatch'
+    # Apple Silicon runner on the macOS 27 image: macos/Package.swift needs swift-tools-version 6.4,
+    # which only Xcode 27 has (the macos-26 image stops at Xcode 26.6).
+    runs-on: xcode-27
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    outputs:
+      sha256: ${{ steps.dmg.outputs.sha256 }}
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Select Xcode 27.2
+        run: sudo xcode-select -s /Applications/Xcode_27.2.app && swift --version
+
+      - name: Install the Rust targets of the universal build
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      # libmpv, FFmpeg and their libraries are compiled from pinned sources by build-deps.sh
+      # (minutes, longer on a hosted runner): the result is cached until that script changes.
+      - name: Restore the compiled libmpv and FFmpeg
+        id: deps-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/Library/Caches/lanterna-deps
+          key: lanterna-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('macos/tools/build-deps.sh', 'macos/tools/patches/**') }}
+
+      - name: Cache cargo and build output
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            macos/ffi/target
+          key: cargo-macos-${{ runner.arch }}-${{ hashFiles('macos/ffi/Cargo.lock') }}
+          restore-keys: |
+            cargo-macos-${{ runner.arch }}-
+
+      - name: Build libmpv and FFmpeg
+        run: bash macos/tools/build-deps.sh
+
+      # Saved right after the build, not at the end of the job, so a later failure does not throw
+      # away the slow part.
+      - name: Save the compiled libmpv and FFmpeg
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/Library/Caches/lanterna-deps
+          key: ${{ steps.deps-cache.outputs.cache-primary-key }}
+
+      # The corresponding source of the bundled libraries (the exact archives, the patch to mpv and the build
+      # script), published with the DMG for the written offer in the app's notices.
+      - name: Package the library sources
+        run: |
+          pkg="$RUNNER_TEMP/macos-sources"
+          rm -rf "$pkg"
+          bash macos/tools/build-deps.sh --package-sources "$pkg"
+          mkdir -p dist
+          zip_name="Lanterna-$VERSION-macOS-libmpv-sources.zip"
+          (cd "$pkg" && zip -qr "$GITHUB_WORKSPACE/dist/$zip_name" .)
+          listing=$(unzip -l "dist/$zip_name")
+          for f in README.txt SHA256SUMS.txt build-deps.sh patches/mpv-0.42.0-view-without-vulkan.patch; do
+            grep -q " $f\$" <<< "$listing" || { echo "::error::$f is missing from $zip_name"; exit 1; }
+          done
+          sources=$(grep -c ' sources/' <<< "$listing" || true)
+          if [ "$sources" -lt 13 ]; then
+            echo "::error::$zip_name has only $sources source archives (expected 13)"
+            exit 1
+          fi
+          echo "- Sources: \`$zip_name\` ($(du -m "dist/$zip_name" | cut -f1) MB)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clippy
+        working-directory: macos/ffi
+        run: |
+          if ! cargo clippy --all-targets -- -D warnings; then
+            echo "::error::cargo clippy reported warnings in macos/ffi"
+            exit 1
+          fi
+
+      - name: Rust tests
+        working-directory: macos/ffi
+        run: |
+          if ! cargo test; then
+            echo "::error::Tests failed in macos/ffi"
+            exit 1
+          fi
+
+      - name: Install the GLSL validator
+        # The 360 shader tests compile the sphere shaders with glslangValidator and fail without it on CI.
+        run: brew install glslang
+
+      - name: Swift tests
+        working-directory: macos
+        # A debug build for the runner's architecture: the tests do not need the universal one. The
+        # release build below regenerates the bindings and the library together.
+        # Skipped: FileAssociationTests compares Info.plist with the macOS type database of the
+        # machine, and the runner's image does not know some extensions (.m2p, .mka, .ogm, .tp) as
+        # the developer's Mac does: run it locally before a release.
+        # The interface string tables are generated and not in git (build.sh makes them too).
+        run: |
+          python3 tools/gen-strings.py
+          python3 tools/gen-theme.py
+          bash ffi/generate-swift.sh --debug
+          if ! swift test --skip FileAssociationTests; then
+            echo "::error::swift test failed in the macOS package"
+            exit 1
+          fi
+
+      - name: Build the universal app
+        working-directory: macos
+        run: |
+          if ! bash build.sh release; then
+            echo "::error::macos/build.sh release failed"
+            exit 1
+          fi
+
+      - name: Check the app
+        working-directory: macos
+        run: |
+          app=build/Lanterna.app
+          archs=$(lipo -archs "$app/Contents/MacOS/Lanterna")
+          if [[ " $archs " != *" arm64 "* || " $archs " != *" x86_64 "* ]]; then
+            echo "::error::Lanterna.app is not universal (architectures: $archs)"
+            exit 1
+          fi
+          if ! codesign --verify --deep --strict --verbose=2 "$app"; then
+            echo "::error::codesign verification of Lanterna.app failed"
+            exit 1
+          fi
+          for f in LICENSE THIRD-PARTY-NOTICES.txt THIRD-PARTY-RUST.txt README.txt; do
+            if [ ! -s "$app/Contents/Resources/Licenses/$f" ]; then
+              echo "::error::Lanterna.app has no Contents/Resources/Licenses/$f"
+              exit 1
+            fi
+          done
+          bundle_version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
+          if [ "$bundle_version" != "$VERSION" ]; then
+            echo "::error::Lanterna.app reports version $bundle_version, expected $VERSION"
+            exit 1
+          fi
+
+      - name: Package the DMG
+        id: dmg
+        run: |
+          dmg="Lanterna-$VERSION-macOS-universal.dmg"
+          stage="$RUNNER_TEMP/dmg-root"
+          rm -rf "$stage"
+          mkdir -p "$stage" dist
+          ditto macos/build/Lanterna.app "$stage/Lanterna.app"
+          ln -s /Applications "$stage/Applications"
+          if ! hdiutil create -volname "Lanterna $VERSION" -srcfolder "$stage" -ov -format UDZO "dist/$dmg"; then
+            echo "::error::hdiutil could not create $dmg"
+            exit 1
+          fi
+          hash=$(shasum -a 256 "dist/$dmg" | cut -d' ' -f1)
+          size=$(du -m "dist/$dmg" | cut -f1)
+          echo "sha256=$hash" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Lanterna $VERSION macOS app"
+            echo
+            echo "- File: \`$dmg\` ($size MB)"
+            echo "- SHA-256: \`$hash\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos-dmg
+          path: |
+            dist/Lanterna-${{ needs.prepare.outputs.version }}-macOS-universal.dmg
+            dist/Lanterna-${{ needs.prepare.outputs.version }}-macOS-libmpv-sources.zip
           if-no-files-found: error
           retention-days: 7
 
   publish:
-    needs: [prepare, build]
+    needs: [prepare, build, build-macos, linux]
     if: >-
       needs.prepare.outputs.release == 'true' && github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish))
@@ -190,6 +549,7 @@ jobs:
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
       EXPECTED_SHA256: ${{ needs.build.outputs.sha256 }}
+      EXPECTED_DMG_SHA256: ${{ needs.build-macos.outputs.sha256 }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
@@ -198,6 +558,17 @@ jobs:
         with:
           name: installer
           path: dist
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: macos-dmg
+          path: dist
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: linux-flatpak-*
+          merge-multiple: true
+          path: dist-linux
 
       - name: Create the release
         shell: bash
@@ -212,14 +583,65 @@ jobs:
             echo "::error::The installer changed between the build and the publish job (SHA-256 $actual, expected $EXPECTED_SHA256)"
             exit 1
           fi
-          if ! gh release create "v$VERSION" "$exe" \
-              --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --title "Lanterna $VERSION" --notes-file "docs/release-notes/v$VERSION.md" --latest; then
-            echo "::error::gh release create v$VERSION failed"
+          dmg="dist/Lanterna-$VERSION-macOS-universal.dmg"
+          if [ ! -f "$dmg" ]; then
+            echo "::error::$dmg is missing from the macOS build artifact"
+            exit 1
+          fi
+          actual=$(sha256sum "$dmg" | cut -d' ' -f1)
+          if [ "$actual" != "$EXPECTED_DMG_SHA256" ]; then
+            echo "::error::The DMG changed between the build and the publish job (SHA-256 $actual, expected $EXPECTED_DMG_SHA256)"
+            exit 1
+          fi
+          sources="dist/Lanterna-$VERSION-macOS-libmpv-sources.zip"
+          if [ ! -f "$sources" ]; then
+            echo "::error::$sources is missing from the macOS build artifact"
+            exit 1
+          fi
+          # The macOS section is appended here; the release-notes files stay untouched.
+          min_macos=$(sed -n '/<key>LSMinimumSystemVersion<\/key>/{n;s/.*<string>\(.*\)<\/string>.*/\1/p;}' macos/Info.plist | head -n 1)
+          if [ -z "$min_macos" ]; then
+            echo "::error file=macos/Info.plist::Cannot read LSMinimumSystemVersion from macos/Info.plist"
+            exit 1
+          fi
+          linux_files=()
+          for arch in x86_64 aarch64; do
+            f="dist-linux/Lanterna-$VERSION-$arch.flatpak"
+            if [ ! -f "$f" ]; then
+              echo "::error::$f is missing from the Linux build artifact"
+              exit 1
+            fi
+            if [ "$(sha256sum "$f" | cut -d' ' -f1)" != "$(cat "$f.sha256")" ]; then
+              echo "::error::$f changed between the build and the publish job"
+              exit 1
+            fi
+            linux_files+=("$f")
+          done
+          notes="$RUNNER_TEMP/release-notes.md"
+          # shellcheck disable=SC2016  # the backticks are literal Markdown
+          {
+            cat "docs/release-notes/v$VERSION.md"
+            printf '\n## macOS\n\n'
+            printf '%s\n' "- \`Lanterna-$VERSION-macOS-universal.dmg\`: one app for Apple Silicon and Intel Macs, for macOS $min_macos or later. Open the disk image and drag Lanterna to Applications."
+            printf '%s\n' "- \`Lanterna-$VERSION-macOS-libmpv-sources.zip\`: the corresponding source of the libraries bundled in the app (libmpv, FFmpeg and the others, with the patch to mpv and the build script), for the licences' source offer."
+            printf '%s\n' "- The app is not notarized by Apple yet, so macOS blocks it the first time. Open Lanterna once, then go to System Settings > Privacy & Security and click \"Open Anyway\"."
+            printf '\n**Linux:** install from the signed Lanterna repository, which also brings updates: `flatpak install --user https://lanternaplayer.com/flatpak/lanterna-player.flatpakref`. Or download `Lanterna-%s-x86_64.flatpak` (64-bit PCs) or `Lanterna-%s-aarch64.flatpak` (ARM) and run `flatpak install --user <file>`; it then updates from the same repository. Both need Flatpak with Flathub enabled, which provides the GNOME runtime.\n' "$VERSION" "$VERSION"
+          } > "$notes"
+          # A draft does not create its tag, so the tag is made first: it marks the
+          # version as taken (the prepare job checks it) and pins the exact commit
+          # that sign-release.ps1 rebuilds.
+          if ! gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/v$VERSION" -f "sha=$GITHUB_SHA" > /dev/null; then
+            echo "::error::Cannot create tag v$VERSION on $GITHUB_SHA"
+            exit 1
+          fi
+          if ! gh release create "v$VERSION" "$exe" "$dmg" "$sources" "${linux_files[@]}" \
+              --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+              --title "Lanterna $VERSION" --notes-file "$notes"; then
+            echo "::error::gh release create v$VERSION failed. Tag v$VERSION now exists without a release: delete it (gh api -X DELETE repos/$GITHUB_REPOSITORY/git/refs/tags/v$VERSION) and re-run this job"
             exit 1
           fi
 
-      - name: Verify the published asset
+      - name: Verify the draft assets
         shell: bash
         run: |
           name="Lanterna-Setup-$VERSION-x64.exe"
@@ -228,5 +650,31 @@ jobs:
             echo "::error::Release v$VERSION asset $name has digest '$digest', expected sha256:$EXPECTED_SHA256"
             exit 1
           fi
-          echo "::notice::Published Lanterna $VERSION ($name, sha256:$EXPECTED_SHA256)"
-          echo "Published https://github.com/$GITHUB_REPOSITORY/releases/tag/v$VERSION" >> "$GITHUB_STEP_SUMMARY"
+          for arch in x86_64 aarch64; do
+            lname="Lanterna-$VERSION-$arch.flatpak"
+            expected=$(cat "dist-linux/$lname.sha256")
+            digest=$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json assets --jq ".assets[] | select(.name == \"$lname\") | .digest")
+            if [ "$digest" != "sha256:$expected" ]; then
+              echo "::error::Release v$VERSION asset $lname has digest '$digest', expected sha256:$expected"
+              exit 1
+            fi
+          done
+          echo "::notice::Draft release Lanterna $VERSION created with the unsigned installer ($name, sha256:$EXPECTED_SHA256). To sign and publish it, run on the signing PC: powershell -File windows\\installer\\sign-release.ps1 $VERSION"
+          {
+            echo "Draft release v$VERSION created (not visible to users yet)."
+            echo
+            echo "To sign the Windows installer and publish it, connect SimplySign Desktop and run:"
+            echo
+            echo "    powershell -File windows\\installer\\sign-release.ps1 $VERSION"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify the draft macOS asset
+        shell: bash
+        run: |
+          name="Lanterna-$VERSION-macOS-universal.dmg"
+          digest=$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json assets --jq ".assets[] | select(.name == \"$name\") | .digest")
+          if [ "$digest" != "sha256:$EXPECTED_DMG_SHA256" ]; then
+            echo "::error::Release v$VERSION asset $name has digest '$digest', expected sha256:$EXPECTED_DMG_SHA256"
+            exit 1
+          fi
+          echo "::notice::Draft release has $name (sha256:$EXPECTED_DMG_SHA256)"

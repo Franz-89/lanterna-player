@@ -1,0 +1,256 @@
+name: CI
+
+# Builds and tests Lanterna on Windows (core + Windows workspace), macOS (FFI crate + Swift
+# package) and Linux (GTK app) for every pull request and every push to the two long-lived
+# branches. Nothing is signed or packaged here: installers, the DMG and the Flatpak bundles
+# stay in release.yml.
+on:
+  pull_request:
+  push:
+    branches: [initial-development, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Same service pre-release as release.yml: keep these three values in sync with it.
+  LIBMPV_TAG: libmpv-bin-1
+  LIBMPV_ASSET: lanterna-libmpv-bin-1.zip
+  LIBMPV_SHA256: 537bd9feafbd091f4a01b2a93932e0b285fc82e39a7234272cb3c2d131a92710
+
+jobs:
+  agent-cards:
+    name: Agent cards (format, coverage, index)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      # Fails on a malformed card, a missing or double-owned file, or an out-of-date index.
+      # A card whose covered files changed since it was stamped (WARN STALE) only warns: the
+      # author reads the card, fixes it if needed and runs `stamp`; a hash mismatch alone does
+      # not prove the card is wrong, so it must not block every code pull request.
+      - name: Check agent cards
+        shell: bash
+        run: |
+          python3 tools/agent_docs.py check --stale-as-warning \
+            --uncovered core windows macos linux shared libmpv site video tools .github | tee cards.txt
+          grep -E '^WARN STALE' cards.txt | sed 's/^WARN STALE \(.*\)/::warning title=Stale agent card::\1: covered files changed since the card was stamped/' || true
+          # A source file no card owns is a coverage error too.
+          ! grep -E '^WARN UNCOVERED' cards.txt
+
+  windows:
+    name: Core + Windows (build, clippy, test)
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download libmpv and FFmpeg (SHA-256 checked)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          gh release download $env:LIBMPV_TAG --repo $env:GITHUB_REPOSITORY --pattern $env:LIBMPV_ASSET --dir "$env:RUNNER_TEMP\libmpv-dl"
+          if ($LASTEXITCODE -ne 0) { Write-Host "::error::Cannot download $env:LIBMPV_ASSET from release $env:LIBMPV_TAG"; exit 1 }
+          $zip = Join-Path "$env:RUNNER_TEMP\libmpv-dl" $env:LIBMPV_ASSET
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $env:LIBMPV_SHA256) {
+            Write-Host "::error::$env:LIBMPV_ASSET SHA-256 is $hash, expected $env:LIBMPV_SHA256"
+            exit 1
+          }
+          Expand-Archive -Path $zip -DestinationPath vendor\libmpv -Force
+          foreach ($f in 'libmpv-2.dll', 'ffmpeg.exe', 'licenses\README.txt') {
+            if (-not (Test-Path "vendor\libmpv\$f")) { Write-Host "::error::vendor\libmpv\$f is missing from $env:LIBMPV_ASSET"; exit 1 }
+          }
+
+      - name: Cache cargo and build output
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-
+
+
+      - name: Format
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          cargo fmt --all --check
+          if ($LASTEXITCODE -ne 0) { Write-Host "::error::cargo fmt found unformatted code: run cargo fmt --all"; exit 1 }
+
+      - name: Clippy
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          cargo clippy --workspace --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { Write-Host "::error::cargo clippy reported warnings"; exit 1 }
+
+      - name: Tests
+        shell: pwsh
+        # Excluded: core/tests/rendering.rs opens a visible Win32 window and renders with
+        # d3d11 and hardware decoding, which a headless runner cannot do. The core tests run
+        # one at a time because they share libmpv and are timing-sensitive (as in
+        # CONTRIBUTING.md). Also excluded: core/tests/cast_controller.rs and
+        # core/tests/integration/ (one test target, `integration`), which mostly open files from samples/ (not in git), and
+        # windows/setup/tests/lifecycle.rs, which runs real
+        # install and uninstall flows (sandboxed registry, shell links, COM) and makes the test
+        # process exit without a report on the hosted runner: run it locally before a release.
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          cargo test -p lanterna -p lanterna-kit
+          if ($LASTEXITCODE -ne 0) { Write-Host "::error::Tests failed in the windows or windows/kit crates"; exit 1 }
+          cargo test -p lanterna-setup --lib --bins
+          if ($LASTEXITCODE -ne 0) { Write-Host "::error::Tests failed in the setup crate"; exit 1 }
+          cargo test -p lanterna-core --lib --test cast_http --test cast_transcode --test dlna -- --test-threads=1
+          if ($LASTEXITCODE -ne 0) { Write-Host "::error::Tests failed in lanterna-core"; exit 1 }
+
+  macos:
+    name: macOS (FFI crate, Swift tests)
+    # Apple Silicon runner on the macOS 27 image: macos/Package.swift needs swift-tools-version 6.4,
+    # which only Xcode 27 has (the macos-26 image stops at Xcode 26.6).
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Select Xcode 27.2
+        run: sudo xcode-select -s /Applications/Xcode_27.2.app && swift --version
+
+      # libmpv, FFmpeg and their libraries are compiled from pinned sources by build-deps.sh
+      # (minutes, longer on a hosted runner): the result is cached until that script changes.
+      # The key is shared with release.yml, so a build on main warms the cache for pull requests.
+      - name: Restore the compiled libmpv and FFmpeg
+        id: deps-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/Library/Caches/lanterna-deps
+          key: lanterna-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('macos/tools/build-deps.sh', 'macos/tools/patches/**') }}
+
+      - name: Cache cargo and build output
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            macos/ffi/target
+          key: cargo-macos-${{ runner.arch }}-${{ hashFiles('macos/ffi/Cargo.lock') }}
+          restore-keys: |
+            cargo-macos-${{ runner.arch }}-
+
+      - name: Build libmpv and FFmpeg
+        run: bash macos/tools/build-deps.sh
+
+      # Saved right after the build, not at the end of the job, so a later failure does not throw
+      # away the slow part.
+      - name: Save the compiled libmpv and FFmpeg
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/Library/Caches/lanterna-deps
+          key: ${{ steps.deps-cache.outputs.cache-primary-key }}
+
+
+      - name: Format
+        working-directory: macos/ffi
+        run: |
+          if ! cargo fmt --check; then
+            echo "::error::cargo fmt found unformatted code in macos/ffi: run cargo fmt"
+            exit 1
+          fi
+
+      - name: Clippy
+        working-directory: macos/ffi
+        run: |
+          if ! cargo clippy --all-targets -- -D warnings; then
+            echo "::error::cargo clippy reported warnings in macos/ffi"
+            exit 1
+          fi
+
+      - name: Rust tests
+        working-directory: macos/ffi
+        run: |
+          if ! cargo test; then
+            echo "::error::Tests failed in macos/ffi"
+            exit 1
+          fi
+
+      - name: Install the GLSL validator
+        # The 360 shader tests compile the sphere shaders with glslangValidator and fail without it on CI.
+        run: brew install glslang
+
+      - name: Swift tests
+        working-directory: macos
+        # A debug build for the runner's architecture (this also builds the Swift package).
+        # Skipped: FileAssociationTests compares Info.plist with the macOS type database of the
+        # machine, and the runner's image does not know some extensions (.m2p, .mka, .ogm, .tp) as
+        # the developer's Mac does: run it locally before a release.
+        # The interface string tables and theme values are generated and not in git (build.sh makes them too).
+        run: |
+          python3 tools/gen-strings.py
+          python3 tools/gen-theme.py
+          bash ffi/generate-swift.sh --debug
+          if ! swift test --skip FileAssociationTests; then
+            echo "::error::swift test failed in the macOS package"
+            exit 1
+          fi
+
+  linux:
+    name: Linux (build, clippy, test, fmt)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    # The app needs GTK >= 4.20 and libadwaita >= 1.8, newer than Ubuntu runners ship, so the job
+    # runs in a Fedora container. libmpv is loaded at run time, so no mpv package is needed to
+    # build or to run the tests that do not play video.
+    container: fedora:latest
+    steps:
+      - name: Install build dependencies
+        id: deps
+        run: |
+          dnf install -y --setopt=install_weak_deps=False gcc git rustup \
+            gtk4-devel libadwaita-devel libepoxy-devel libsecret-devel pkgconf-pkg-config glslang
+          rustup-init -y --profile minimal --component clippy,rustfmt
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          pkg-config --atleast-version=4.20 gtk4
+          pkg-config --atleast-version=1.8 libadwaita-1
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            linux/target
+          key: native-${{ hashFiles('linux/Cargo.lock', 'core/Cargo.toml') }}-${{ github.sha }}
+          restore-keys: |
+            native-${{ hashFiles('linux/Cargo.lock', 'core/Cargo.toml') }}-
+            native-
+      - name: Build
+        id: build
+        working-directory: linux
+        run: cargo build --locked --all-targets --color never
+      - name: Clippy
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        working-directory: linux
+        run: cargo clippy --locked --all-targets --color never -- -D warnings
+      - name: Test
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        working-directory: linux
+        run: cargo test --locked --color never -- --test-threads=1
+      - name: Core tests
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        # Playback tests skip themselves without libmpv; what runs here is the pure logic.
+        run: cargo test --locked -p lanterna-core --color never -- --test-threads=1
+      - name: Format
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        working-directory: linux
+        run: cargo fmt --check

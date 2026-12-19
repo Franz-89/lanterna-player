@@ -1,0 +1,252 @@
+import Foundation
+import LanternaCore
+
+/// Owns the FFI player and turns its event-thread callbacks into main-thread updates.
+/// State updates are coalesced: at most one delivery is pending, and it carries the latest state.
+final class PlayerController: PlayerListener, @unchecked Sendable {
+    /// All delivered on the main thread.
+    /// Setting it delivers a file that finished loading before the handler existed (the player starts
+    /// before the window does).
+    var onFileLoaded: ((MediaInfo) -> Void)? {
+        didSet {
+            guard let handler = onFileLoaded, let info = lock.withLock({ missedFileInfo }) else { return }
+            lock.withLock { missedFileInfo = nil }
+            handler(info)
+        }
+    }
+    var onState: ((PlaybackState) -> Void)?
+    var onEndOfFile: ((EndReason) -> Void)?
+    var onError: ((String) -> Void)?
+    /// The 360 mode of the current file changed after loading (see `setProjection`).
+    var onProjection: ((Projection) -> Void)?
+    /// The user asked to seek (the bar, the keys, the menu, a chapter): from here on the position is real progress.
+    var onUserSeek: (() -> Void)?
+    /// An Insta360 file plays slowly and has no LRV preview to fall back to.
+    var onSlow: (() -> Void)?
+    /// The track list of the loaded file changed (a subtitle track was added or removed).
+    var onTracks: (([Track]) -> Void)?
+
+    /// Written on the main thread at shutdown and read on the command queue: always under `lock`.
+    private(set) var player: Player? {
+        get { lock.withLock { storedPlayer } }
+        set { lock.withLock { storedPlayer = newValue } }
+    }
+    private var storedPlayer: Player?
+    private(set) var settings: Settings?
+    /// The audio devices mpv listed last (see `audioDevices()`); guarded by `lock`.
+    var audioDeviceCache: [AudioDevice] = []
+    /// TV casting: while a TV is cast to, the transport commands below act on the TV, not on the local player.
+    weak var cast: CastController?
+    /// Generated and translated subtitles: told about every file and track list (from the player's event thread).
+    var speech: SpeechUI?
+    var casting: CastController? { cast.flatMap { $0.isActive ? $0 : nil } }
+    let lock = NSLock()
+    private var pendingState: PlaybackState?
+    private var deliveryScheduled = false
+    private var missedFileInfo: MediaInfo?
+
+    /// Creates the player in render-API mode. Throws when libmpv or the data folder cannot be used.
+    init() throws {
+        let dirs = defaultDirs()
+        let loaded = try AppSettingsFile.load(dirs: dirs)
+        settings = loaded
+        player = try Player(
+            libmpvPath: LibMpv.path, dataDir: dirs.dataDir, renderApi: true,
+            mpvOptions: [], settings: loaded, listener: self)
+    }
+
+    /// Applies and keeps changed settings: the core re-applies what it can to the current file and the next
+    /// ones (the language preferences only from the next video), and the file is written so a restart keeps them.
+    func updateSettings(_ new: Settings) {
+        let levelChanged = settings?.levelHorizon != new.levelHorizon
+        settings = new
+        speech?.settingsChanged(new)
+        if levelChanged {
+            NotificationCenter.default.post(name: .lanternaSphereChanged, object: nil, userInfo: ["levelHorizon": new.levelHorizon])
+        }
+        run("update settings") { try $0.updateSettings(settings: new) }
+        AppSettingsFile.save(new)
+    }
+
+    /// Opens a file before the window exists (start-up, on its own thread): nothing plays yet, so nothing
+    /// has to be kept when it fails.
+    func open(_ path: String) throws {
+        try player?.open(path: path)
+    }
+
+    /// Opens a request from the window. The checks that can refuse it (a folder, a vanished path) and the
+    /// load itself run on the command queue, never on the main thread: a slow or sleeping volume must not
+    /// freeze the UI. A request that is refused leaves the TV, the subtitles and the playing file alone and
+    /// calls `refused`; any other failure calls `failed`. Both are called on the main thread.
+    func open(
+        _ request: MediaFiles.OpenRequest,
+        refused: @escaping @Sendable (String) -> Void,
+        failed: @escaping @Sendable (String) -> Void
+    ) {
+        commands.async { [self] in
+            if let reason = MediaFiles.refusal(for: request) {
+                DispatchQueue.main.async { refused(reason) }
+                return
+            }
+            DispatchQueue.main.async { [self] in
+                // Another file: the TV stops and the new file plays here.
+                cast?.leaveForNewFile()
+                speech?.opening()
+                commands.async { [self] in
+                    guard let player else { return }
+                    do {
+                        switch request {
+                        case .single(let path): try player.open(path: path)
+                        case .playlist(let paths): try player.openFiles(paths: paths)
+                        }
+                    } catch LanternaError.OpenRefused(let message) {
+                        DispatchQueue.main.async { refused(message) }
+                    } catch {
+                        DispatchQueue.main.async { failed("\(error)") }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: Commands (never on the main thread: a command can wait for mpv)
+
+    private let commands = DispatchQueue(label: "lanterna.commands", qos: .userInitiated)
+    private var keyed: [String: @Sendable (Player) throws -> Void] = [:]
+
+    /// Runs `body` on the command queue; failures are logged, not shown.
+    func run(_ name: String, _ body: @escaping @Sendable (Player) throws -> Void) {
+        commands.async { [self] in
+            guard let player else { return }
+            do { try body(player) } catch { Log.error("\(name): \(error)") }
+        }
+    }
+
+    /// Like `run`, but a newer request with the same `key` replaces one that has not started yet: a drag
+    /// sends many seeks or volumes, and only the latest matters.
+    func runKeyed(_ key: String, _ body: @escaping @Sendable (Player) throws -> Void) {
+        let first = lock.withLock {
+            let first = keyed[key] == nil
+            keyed[key] = body
+            return first
+        }
+        guard first else { return }
+        run(key) { [self] player in
+            guard let latest = lock.withLock({ keyed.removeValue(forKey: key) }) else { return }
+            try latest(player)
+        }
+    }
+
+    func togglePause() {
+        if let casting { return casting.togglePause() }
+        run("toggle pause") { try $0.togglePause() }
+    }
+    func play() {
+        if let casting { return casting.play() }
+        run("play") { try $0.setPaused(paused: false) }
+    }
+    func pause() {
+        if let casting { return casting.pause() }
+        run("pause") { try $0.setPaused(paused: true) }
+    }
+    func setMuted(_ muted: Bool) {
+        if let casting { return casting.setMuted(muted) }
+        run("mute") { try $0.setMuted(muted: muted) }
+    }
+    func setVolume(_ volume: Double) {
+        if let casting { return casting.setVolume(volume) }
+        runKeyed("volume") { try $0.setVolume(volume: volume) }
+    }
+    func seek(to seconds: Double, precision: SeekPrecision) {
+        if let casting {
+            // The TV jumps once, when the knob is released: the keyframe seeks of a drag stay on the bar.
+            if precision == .exact { casting.seek(to: seconds) }
+            return
+        }
+        onUserSeek?()
+        runKeyed("seek") { try $0.seekAbsoluteWith(secs: seconds, precision: precision) }
+    }
+    func selectSubtitle(_ id: Int64?) {
+        // A choice of the user: automatic translation leaves the subtitles of this file alone from now on.
+        speech?.userChoseSubtitle()
+        run("subtitle track") { try $0.selectSubtitle(id: id) }
+        cast?.tracksChanged()
+    }
+    /// Moves to the next or previous file of the folder.
+    /// `play` also starts playback: mpv pauses at the end of a file, and a step made by the player itself (repeat
+    /// folder) must carry on.
+    func stepFile(forward: Bool, play: Bool = false) {
+        cast?.leaveForNewFile()
+        speech?.opening()
+        run("change file") { player in
+            let changed = forward ? try player.nextInFolder() : try player.previousInFolder()
+            if changed, play { try player.setPaused(paused: false) }
+        }
+    }
+    /// `(index, count)` of the current file in its folder (index from 0), if known.
+    func folderPosition() -> (index: Int, count: Int)? {
+        let pos = player?.folderPosition() ?? []
+        return pos.count == 2 ? (Int(pos[0]), Int(pos[1])) : nil
+    }
+    /// The state as the player has it right now (for a view that attaches late).
+    func currentState() -> PlaybackState? { player?.state() }
+
+    /// Saves the position and stops the player. Detach the renderer first (see `VideoView.detach`).
+    func shutdown() {
+        player?.shutdown()
+        player = nil
+    }
+
+    // MARK: PlayerListener (event thread)
+
+    func onStateChanged(state: PlaybackState) {
+        let schedule = lock.withLock {
+            pendingState = state
+            defer { deliveryScheduled = true }
+            return !deliveryScheduled
+        }
+        guard schedule else { return }
+        DispatchQueue.main.async { [self] in
+            let latest = lock.withLock {
+                deliveryScheduled = false
+                defer { pendingState = nil }
+                return pendingState
+            }
+            if let latest { onState?(latest) }
+        }
+    }
+
+    func onFileLoaded(info: MediaInfo) {
+        Timing.markLoaded()
+        Timing.mark("fileLoaded")
+        DispatchQueue.main.async { [self] in
+            if let handler = onFileLoaded {
+                handler(info)
+            } else {
+                lock.withLock { missedFileInfo = info }
+            }
+        }
+    }
+
+    func onEndOfFile(reason: EndReason) {
+        DispatchQueue.main.async { [self] in onEndOfFile?(reason) }
+    }
+
+    func onError(message: String) {
+        DispatchQueue.main.async { [self] in onError?(message) }
+    }
+
+    func onPlaybackRestarted() {}
+
+    func onSlowPlayback() {
+        DispatchQueue.main.async { [self] in onSlow?() }
+    }
+
+    func onTracksChanged(tracks: [Track]) {
+        DispatchQueue.main.async { [self] in onTracks?(tracks) }
+    }
+
+    func onProjectionChanged(projection: Projection) {
+        DispatchQueue.main.async { [self] in onProjection?(projection) }
+    }
+}

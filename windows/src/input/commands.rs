@@ -1,0 +1,171 @@
+//! Running player commands.
+
+use crate::app::App;
+use crate::app::WM_FILE_PICKED;
+use crate::controls::osd::Osd;
+use crate::dialogs::{self, PickKind};
+use crate::input::{self, Command};
+use crate::strings::Key;
+
+impl App {
+    pub fn execute(&mut self, cmd: Command) {
+        let works_without_media = matches!(
+            cmd,
+            Command::ToggleFullscreen
+                | Command::LeaveFullscreen
+                | Command::OpenFile
+                | Command::Quit
+                | Command::VolumeStep(_)
+                | Command::ToggleMute
+                | Command::OpenSettings
+                | Command::ShowShortcuts
+                | Command::ShowMenu
+                | Command::ToggleClearerDialogue
+                | Command::MoveFocus { .. }
+                | Command::ActivateFocused
+        );
+        if !works_without_media && !self.has_media {
+            return;
+        }
+        // While casting the transport commands go to the TV.
+        if self.cast_command(&cmd) {
+            return;
+        }
+        match cmd {
+            Command::TogglePause => self.engine.run("toggle pause", |p| p.toggle_pause()),
+            Command::ToggleFullscreen => {
+                if self.win.is_pip() {
+                    self.leave_pip();
+                } else {
+                    self.toggle_fullscreen();
+                }
+            }
+            Command::LeaveFullscreen => {
+                if self.settings_open {
+                    self.close_settings();
+                } else if self.win.is_pip() {
+                    self.leave_pip();
+                } else if self.focus.is_some() {
+                    self.focus_clear();
+                } else if self.win.fullscreen {
+                    self.toggle_fullscreen();
+                }
+            }
+            Command::ShowMenu => self.request_menu_at_keyboard_spot(),
+            Command::OpenSettings => self.toggle_settings(),
+            Command::ShowShortcuts => self.toggle_shortcuts(),
+            Command::TogglePip => self.toggle_pip(),
+            Command::SeekSecs(s) => self.seek_relative(s),
+            Command::SeekStep(d) => {
+                self.seek_relative(f64::from(d) * f64::from(self.settings.seek_step_secs))
+            }
+            Command::FrameOrMinute(d) => {
+                if self.st.paused {
+                    if self.win.audio {
+                        self.seek_relative(f64::from(d) * 60.0);
+                    } else if d > 0 {
+                        self.engine.run("frame step", |p| p.frame_step());
+                        self.osd(Key::FrameForward);
+                    } else {
+                        self.engine.run("frame back step", |p| p.frame_back_step());
+                        self.osd(Key::FrameBack);
+                    }
+                } else {
+                    self.seek_relative(f64::from(d) * 60.0);
+                }
+            }
+            Command::VolumeStep(d) => {
+                let v = input::stepped_volume(self.st.volume, d, self.settings.volume_step);
+                self.set_volume(v, d > 0);
+            }
+            Command::ToggleMute => {
+                let muted = !self.st.muted;
+                self.st.muted = muted;
+                self.engine.run("mute", move |p| p.set_muted(muted));
+                self.sync_bar();
+                self.osd(if muted { Key::Muted } else { Key::Unmuted });
+            }
+            Command::SpeedStep(d) => self.set_speed(input::stepped_speed(self.st.speed, d)),
+            Command::SpeedReset => self.set_speed(1.0),
+            Command::NextChapter => self.step_chapter(1),
+            Command::PreviousChapter => self.step_chapter(-1),
+            Command::NextFile => self.step_file(true, false),
+            Command::PreviousFile => self.step_file(false, false),
+            Command::CycleSubtitles => self.cycle_subtitles(),
+            Command::CycleAudio => self.cycle_audio(),
+            Command::SubtitleDelay(step) => self.change_delay(false, Some(step)),
+            Command::AudioDelay(step) => self.change_delay(true, Some(step)),
+            Command::ToggleClearerDialogue => self.toggle_clearer_dialogue(),
+            Command::CycleRepeat => self.cycle_repeat(),
+            Command::RepeatAb => self.cycle_ab_loop(),
+            Command::ToggleFillScreen => self.toggle_fill_screen(),
+            Command::ShowPlaylist => self.toggle_playlist(),
+            Command::OpenFile => dialogs::pick_file(self.hwnd, WM_FILE_PICKED, PickKind::Media),
+            Command::Screenshot => self.screenshot(),
+            Command::Quit => self.request_close(),
+            Command::LookStep { yaw, pitch } => {
+                if self.is_360() {
+                    self.look_step(yaw, pitch);
+                }
+            }
+            Command::ZoomView(d) => {
+                if self.is_360() {
+                    self.zoom_view(f64::from(d));
+                }
+            }
+            Command::ResetView => self.reset_view(),
+            Command::MoveFocus { backwards } => self.move_focus(backwards),
+            Command::ActivateFocused => {
+                if let Some(id) = self.focus {
+                    self.activate(id);
+                }
+            }
+        }
+    }
+
+    fn seek_relative(&mut self, secs: f64) {
+        self.recent_user_seeked();
+        self.engine.run("seek", move |p| p.seek_relative(secs));
+        self.osd(Osd::SeekOffset(secs));
+    }
+
+    pub(crate) fn set_speed(&mut self, v: f64) {
+        self.st.speed = v;
+        self.engine.run("speed", move |p| p.set_speed(v));
+        self.osd(Osd::Speed(v));
+    }
+
+    fn step_chapter(&mut self, delta: i32) {
+        let Some(info) = self.info.as_ref() else {
+            return;
+        };
+        if info.chapters.is_empty() {
+            return;
+        }
+        let pos = self.st.position;
+        // Chapter playing now; going back more than 3 s into it restarts it instead of going to the previous one.
+        let current = info
+            .chapters
+            .iter()
+            .rposition(|c| c.start <= pos + 0.05)
+            .unwrap_or(0);
+        let target = if delta > 0 {
+            if current + 1 >= info.chapters.len() {
+                return;
+            }
+            current + 1
+        } else if pos - info.chapters[current].start > 3.0 {
+            current
+        } else {
+            current.saturating_sub(1)
+        };
+        let title = info.chapters[target].title.clone();
+        if delta > 0 {
+            self.engine.run("next chapter", |p| p.next_chapter());
+        } else {
+            self.engine
+                .run("previous chapter", |p| p.previous_chapter());
+        }
+        self.osd(Osd::Chapter(target, title));
+    }
+}

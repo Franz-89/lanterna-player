@@ -1,0 +1,251 @@
+//! Small helpers shared by the pure modules.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use crate::error::Result;
+
+/// Locks `m`, taking the data back from a poisoned mutex: a panicking thread must not take every other
+/// user of the state down with it.
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub(crate) fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Use the native separator without changing letter case or resolving the path.
+pub(crate) fn normalize_media_separators(path: &Path) -> PathBuf {
+    if std::path::MAIN_SEPARATOR == '\\'
+        && let Some(text) = path.to_str()
+        && text.contains('/')
+    {
+        return PathBuf::from(text.replace('/', "\\"));
+    }
+    path.to_path_buf()
+}
+
+pub(crate) fn canonical_media_path(path: &Path) -> std::io::Result<PathBuf> {
+    std::fs::canonicalize(path).map(|p| normalize_media_separators(&p))
+}
+
+/// What reading one of the app's state files found.
+pub(crate) enum StateFile {
+    Missing,
+    /// The file exists but could not be read (a drive that is away, a lock): it must not be
+    /// replaced by what the session has in memory.
+    Unreadable,
+    Bytes(Vec<u8>),
+}
+
+pub(crate) fn read_state_file(path: &Path) -> StateFile {
+    match std::fs::read(path) {
+        Ok(bytes) => StateFile::Bytes(bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => StateFile::Missing,
+        Err(e) => {
+            log::warn!("cannot read {}: {e}", path.display());
+            StateFile::Unreadable
+        }
+    }
+}
+
+/// Keeps a copy of a state file that could not be understood in full, as `<name>.bad`, before the
+/// next save replaces it.
+pub(crate) fn set_aside_bad(path: &Path) {
+    let mut bad = path.as_os_str().to_owned();
+    bad.push(".bad");
+    if let Err(e) = std::fs::copy(path, PathBuf::from(bad)) {
+        log::warn!("cannot keep a copy of {}: {e}", path.display());
+    }
+}
+
+/// How often the rename of [`write_atomic`] is tried when the target is busy.
+const RENAME_TRIES: u32 = 8;
+
+/// Writes `bytes` to `path` through a temporary file in the same directory, then renames it. The
+/// temporary name is unique (process id and a counter), so two writers never share it. The rename is
+/// tried a few times: a player may hold the file open without `FILE_SHARE_DELETE`, and so may a virus
+/// scanner, for a moment. The temporary file is removed when the write fails.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(format!(
+        ".{}-{}.tmp",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let tmp = std::path::PathBuf::from(tmp);
+    let written = (|| -> std::io::Result<()> {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()
+    })();
+    let result = written
+        .and_then(|()| rename_with_retries(&tmp, path, RENAME_TRIES, Duration::from_millis(40)));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    Ok(result?)
+}
+
+/// Removes the temporary files a [`write_atomic`] call left in `dir` when the process died before
+/// the rename: names `<file>.<pid>-<n>.tmp` older than `max_age`. A write takes milliseconds, so
+/// anything old is a leftover. Returns how many were removed.
+pub fn sweep_stale_tmp(dir: &Path, max_age: Duration) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !is_atomic_tmp_name(&name) {
+            continue;
+        }
+        let old = entry
+            .metadata()
+            .ok()
+            .filter(|m| m.is_file())
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age >= max_age);
+        if old && std::fs::remove_file(entry.path()).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+/// `<file>.<pid>-<n>.tmp`, the name [`write_atomic`] gives its temporary file.
+fn is_atomic_tmp_name(name: &str) -> bool {
+    let Some(stem) = name.strip_suffix(".tmp") else {
+        return false;
+    };
+    let Some((_, tail)) = stem.rsplit_once('.') else {
+        return false;
+    };
+    matches!(tail.split_once('-'), Some((pid, n))
+        if !pid.is_empty() && !n.is_empty()
+            && pid.bytes().all(|b| b.is_ascii_digit())
+            && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn rename_with_retries(from: &Path, to: &Path, tries: u32, pause: Duration) -> std::io::Result<()> {
+    let mut attempt = 1;
+    loop {
+        match std::fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(e) if attempt >= tries => return Err(e),
+            Err(_) => {
+                attempt += 1;
+                std::thread::sleep(pause);
+            }
+        }
+    }
+}
+
+/// 64-bit FNV-1a: stable across Rust versions and platforms, unlike `DefaultHasher`.
+pub(crate) fn fnv1a64(data: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in data {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
+/// What identifies a media file for a cache key: its absolute path (canonical when it can be),
+/// size in bytes and modification time in nanoseconds since the epoch (0 when unknown).
+pub(crate) fn file_identity(path: &Path) -> std::io::Result<(PathBuf, u64, u128)> {
+    let abs = canonical_media_path(path)
+        .or_else(|_| std::path::absolute(path).map(|p| normalize_media_separators(&p)))?;
+    let meta = std::fs::metadata(&abs)?;
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos());
+    Ok((abs, meta.len(), mtime))
+}
+
+/// Stable key for a media file: hash of absolute path, size and modification time.
+pub(crate) fn file_key(path: &Path) -> Result<String> {
+    let (abs, size, mtime) = file_identity(path)?;
+    let text = format!("{}|{}|{}", abs.to_string_lossy(), size, mtime);
+    Ok(format!("{:016x}", fnv1a64(text.as_bytes())))
+}
+
+/// Removes `dir` and everything under it; a folder that is already gone is not an error.
+pub(crate) fn remove_dir_if_exists(dir: &Path) -> std::io::Result<()> {
+    match std::fs::remove_dir_all(dir) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// True for the two error kinds a socket read or write reports when its timeout expires.
+pub(crate) fn is_timeout(kind: std::io::ErrorKind) -> bool {
+    matches!(
+        kind,
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+    )
+}
+
+/// Total size in bytes of the files under `dir`, recursively; 0 when it does not exist.
+pub(crate) fn dir_size(dir: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .map(|entry| match entry.metadata() {
+            Ok(meta) if meta.is_dir() => dir_size(&entry.path()),
+            Ok(meta) => meta.len(),
+            Err(_) => 0,
+        })
+        .sum()
+}
+
+/// The 32 bytes a 64-digit hexadecimal text stands for (a SHA-256 digest), or `None`.
+pub fn decode_hex_32(hex: &str) -> Option<[u8; 32]> {
+    // `from_str_radix` takes a leading `+`, so the digits are checked first.
+    if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (i, byte) in out.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()?;
+    }
+    Some(out)
+}
+
+/// The bytes a normal user can still write on the volume that holds `path` (or, when `path` is
+/// not there yet, its nearest existing parent). `None` when the system does not say.
+pub fn free_space(path: &Path) -> Option<u64> {
+    let existing = path.ancestors().find(|p| p.exists())?;
+    free_space_of(existing)
+}
+
+#[cfg(unix)]
+fn free_space_of(dir: &Path) -> Option<u64> {
+    let stat = rustix::fs::statvfs(dir).ok()?;
+    Some(stat.f_bavail.saturating_mul(stat.f_frsize))
+}
+
+/// No portable way without `unsafe`: an application that can ask the system overrides the install
+/// backend's `free_space`.
+#[cfg(not(unix))]
+fn free_space_of(_: &Path) -> Option<u64> {
+    None
+}
+
+#[cfg(test)]
+mod tests;

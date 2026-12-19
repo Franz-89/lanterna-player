@@ -1,0 +1,67 @@
+# Texts of the Mac app that Windows does not have (keys start with mac_) and Mac versions of shared
+# texts (same key as in shared/i18n, no prefix). Italian is the reference language.
+
+# Shared texts that name a shortcut: the Mac one is Command, not Ctrl
+empty_hint = "여기에 비디오를 드래그하거나 ⌘O를 누르세요"
+windows_default = "시스템 기본값"
+audio_device_missing = "오디오 출력을 사용할 수 없습니다. 시스템 기본값을 사용합니다."
+
+# Menu bar: application menu
+mac_hide = "Lanterna 가리기"
+mac_hide_others = "기타 가리기"
+mac_show_all = "모두 보기"
+mac_quit = "Lanterna 종료"
+
+# Menu bar: File
+mac_file_menu = "파일"
+mac_open = "열기…"
+mac_open_recent = "최근 사용 열기"
+mac_clear_recents = "메뉴 지우기"
+mac_close = "닫기"
+
+# Menu bar: Playback, Audio, Video
+mac_playback_menu = "재생"
+mac_audio_menu = "오디오"
+mac_video_menu = "비디오"
+mac_next_chapter = "다음 챕터"
+mac_previous_chapter = "이전 챕터"
+mac_speed_up = "재생 속도 높이기"
+mac_speed_down = "재생 속도 낮추기"
+mac_speed_normal = "일반 속도"
+mac_volume_up = "음량 높이기"
+mac_volume_down = "음량 낮추기"
+mac_mute_item = "음소거"
+mac_seek_forward = "{secs}초 앞으로"
+mac_seek_back = "{secs}초 뒤로"
+mac_screenshot = "스크린샷"
+
+# Menu bar: Window and Help
+mac_window_menu = "윈도우"
+mac_minimize = "최소화"
+mac_zoom = "확대/축소"
+mac_bring_all_to_front = "모두 앞으로 가져오기"
+mac_help_menu = "도움말"
+
+# Open and subtitle panels
+mac_open_panel_message = "재생할 파일을 선택하세요"
+mac_open_filter_label = "포맷:"
+mac_load_subtitles_message = "자막 파일을 선택하세요"
+
+# Accessibility
+mac_previous_value = "이전 값"
+mac_next_value = "다음 값"
+mac_remaining = "남은 시간"
+mac_subtitles_active = "켜짐"
+mac_subtitles_inactive = "꺼짐"
+mac_seek_value = "{duration} 중 {position}"
+mac_percent_spoken = "{value}퍼센트"
+mac_video_area = "비디오"
+mac_video_area_titled = "비디오: {title}"
+
+# Local translation on this Mac: Mac wording of shared texts, and the reason an Intel Mac gets
+translation_unavailable = "이 Mac에서는 로컬 번역을 사용할 수 없습니다: {reason}."
+translation_needs_gpu = "{size} GB 메모리가 탑재된 Mac이 필요합니다"
+graphics_card_none = "Apple 칩 없음: 이 Mac에서는 번역을 사용할 수 없습니다"
+translation_confirm_download = "이 Mac에서 자막을 번역하기 위해 Lanterna가 다음을 다운로드합니다:\n{items}\n총 {total} MB, 저장 위치:\n{folder}\n자막은 이 Mac 밖으로 나가지 않습니다."
+setting_translate_auto_hint = "모든 내용은 이 Mac에 남습니다."
+mac_translation_needs_apple_chip = "Apple 칩이 탑재된 Mac이 필요합니다"

@@ -1,0 +1,111 @@
+import Foundation
+import MediaPlayer
+
+/// What the system integrations (Now Playing, the Dock menu) need to know about playback.
+/// Pure data, so what is published and shown can be tested without the system.
+struct MediaSnapshot: Equatable {
+    var hasMedia = false
+    /// The media title, or the file name when the file has none.
+    var title = ""
+    /// An audio file: Now Playing shows it as music, with its artist and album.
+    var isAudio = false
+    var artist: String?
+    var album: String?
+    var duration = 0.0
+    var position = 0.0
+    var paused = false
+    var ended = false
+    var speed = 1.0
+    var hasPrevious = false
+    var hasNext = false
+
+    var playing: Bool { hasMedia && !paused && !ended }
+
+    /// The title shown for a file: its media title, else the file name.
+    static func title(mediaTitle: String?, path: String) -> String {
+        if let mediaTitle, !mediaTitle.isEmpty { return mediaTitle }
+        return URL(fileURLWithPath: path).lastPathComponent
+    }
+}
+
+enum NowPlayingModel {
+    /// The Now Playing dictionary for a state; nil when nothing plays (the entry is cleared).
+    static func info(for s: MediaSnapshot) -> [String: Any]? {
+        guard s.hasMedia else { return nil }
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: s.title,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: max(0, s.position),
+            MPNowPlayingInfoPropertyPlaybackRate: s.playing ? s.speed : 0.0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
+            MPNowPlayingInfoPropertyMediaType: (s.isAudio ? MPNowPlayingInfoMediaType.audio : .video).rawValue,
+        ]
+        if let artist = s.artist, !artist.isEmpty { info[MPMediaItemPropertyArtist] = artist }
+        if let album = s.album, !album.isEmpty { info[MPMediaItemPropertyAlbumTitle] = album }
+        if s.duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = s.duration }
+        return info
+    }
+
+    /// The clock the system extrapolates from is re-sent at least this often while playing.
+    static let heartbeat: TimeInterval = 5
+    /// A position this far from where playback should be counts as a seek.
+    static let seekTolerance = 1.5
+    /// Where the artwork is taken from, as a fraction of the duration.
+    static let artworkFraction = 0.1
+    static let skipSeconds = 10.0
+
+    /// When the timeline was last sent.
+    struct Sent: Equatable {
+        var at: Date
+        var position: Double
+        var playing: Bool
+        var speed: Double
+    }
+
+    /// Whether the elapsed time must be sent again: the first time, on play/pause or speed changes,
+    /// on a seek, and as a heartbeat while playing. Not on every position update.
+    static func timelineDue(last: Sent?, now: Date, state s: MediaSnapshot) -> Bool {
+        guard s.hasMedia else { return false }
+        guard let last else { return true }
+        let elapsed = now.timeIntervalSince(last.at)
+        let expected = last.playing ? last.position + elapsed * last.speed : last.position
+        return last.playing != s.playing || last.speed != s.speed
+            || abs(s.position - expected) > seekTolerance
+            || (s.playing && elapsed > heartbeat)
+    }
+
+    /// The position a skip lands on, kept inside the file.
+    static func skipTarget(from position: Double, by delta: Double, duration: Double) -> Double {
+        let target = position + delta
+        return duration > 0 ? min(max(0, target), duration) : max(0, target)
+    }
+
+    /// Where the artwork thumbnail is taken, nil when the file has no usable duration.
+    static func artworkSeconds(duration: Double) -> Double? {
+        duration > 0 ? duration * artworkFraction : nil
+    }
+}
+
+/// What a Dock menu item does.
+enum DockAction: Equatable {
+    case togglePause, nextFile, previousFile
+}
+
+struct DockItem: Equatable {
+    var title: String
+    var action: DockAction?
+    var enabled: Bool
+}
+
+enum DockMenuModel {
+    /// The items for a state: nothing while no file is open (the system adds its own entries),
+    /// otherwise the current title (disabled), then play/pause and the file neighbours.
+    static func items(for s: MediaSnapshot) -> [DockItem] {
+        guard s.hasMedia else { return [] }
+        return [
+            DockItem(title: s.title, action: nil, enabled: false),
+            DockItem(title: s.playing ? Strings.pause : Strings.play, action: .togglePause, enabled: true),
+            DockItem(title: Strings.nextFile, action: .nextFile, enabled: s.hasNext),
+            DockItem(title: Strings.previousFile, action: .previousFile, enabled: s.hasPrevious),
+        ]
+    }
+}

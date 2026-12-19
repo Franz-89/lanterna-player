@@ -1,0 +1,320 @@
+import AppKit
+import LanternaCore
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private let initialFile: String?
+    let measure: Bool
+    var window: PlayerWindow!
+    var videoView: VideoView!
+    var controls: ControlsController!
+    var empty: EmptyStateView!
+    private var menu: MainMenu!
+    private var input: InputController!
+    var controller: PlayerController?
+    private var renderer: (any VideoRenderer)?
+    var nowPlaying: NowPlaying?
+    /// Holds the display awake while a video plays.
+    let sleepInhibitor = SleepInhibitor()
+    let covers = CoverArtLoader()
+    private let startup: Startup
+    var pendingFile: MediaFiles.OpenRequest?
+    /// The player could not start: opens have nothing to run on and say so.
+    var engineFailed = false
+    /// The recent files: the start screen's "Continue watching" and File > Open Recent.
+    lazy var recent = RecentTracker(dataDir: defaultDirs().dataDir)
+    private var shutDown = false
+    private var sessionEnd: SessionEnd?
+
+    init(initialFile: String?, measure: Bool, startup: Startup) {
+        self.initialFile = initialFile
+        self.measure = measure
+        self.startup = startup
+        super.init()
+    }
+
+    // MARK: Lifecycle
+
+    /// Puts the window on screen and wires the player to it. Called by `main` as soon as the
+    /// application object exists, before the run loop starts: the window does not wait for AppKit's
+    /// launch sequence. Only the window is built before it; the menu comes right after.
+    func prepare() {
+        buildWindow()
+        Timing.markWindow()
+        input = InputController(window: window, controls: controls, player: { [weak self] in self?.controller })
+        window.input = input
+        menu = MainMenu(
+            window: window, controls: controls, player: { [weak self] in self?.controller },
+            openFile: { [weak self] in self?.chooseFile() }, openPath: { [weak self] in self?.open(.single($0)) },
+            recents: HistoryRecentStore(tracker: recent))
+        menu.install()
+        input.contextMenu = { [weak menu] in menu?.makeContextMenu() ?? NSMenu() }
+        if measure, initialFile == nil {
+            // Nothing will play: the measure is the time to the empty window.
+            DispatchQueue.main.async {
+                Timing.emit()
+                NSApp.terminate(nil)
+            }
+        }
+        // The player was started in the background by `main`; the first file (from the arguments) is
+        // already opening. Only wire it to the window here.
+        startup.whenReady { [weak self] result in self?.playerReady(result) }
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        Timing.mark("didFinishLaunching")
+        NSApp.activate()
+        // The API keys of the online translation services (gone from the app) are removed from the Keychain once,
+        // on a thread of its own: the Keychain can wait for the user. Never while measuring the start-up.
+        if !measure {
+            DispatchQueue.global(qos: .utility).async {
+                _ = cleanSavedKeys(dir: defaultDirs().configDir)
+            }
+        }
+        sessionEnd = SessionEnd { [weak self] in self?.shutdownPlayer() }
+        sessionEnd?.install()
+        #if DEBUG
+        // `--debug-settings`: opens the settings panel once the window is up.
+        if CommandLine.arguments.contains("--debug-settings") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in self?.controls.toggleSettings() }
+        }
+        if let scroll = CommandLine.arguments.first(where: { $0.hasPrefix("--debug-settings-scroll=") }),
+           let points = Double(scroll.dropFirst("--debug-settings-scroll=".count)) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { [weak self] in self?.controls.debugScrollSettings(CGFloat(points)) }
+        }
+        // `--debug-shortcuts`: opens the shortcuts panel once the window is up, to check how it looks.
+        if CommandLine.arguments.contains("--debug-shortcuts") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in self?.controls.toggleShortcuts() }
+        }
+        // `--debug-playlist`, `--debug-rotate=<degrees>`, `--debug-ab=<a>,<b>`: once the file plays, opens the playlist
+        // panel, rotates the picture, or sets the A-B stretch (and pauses so the bar stays), to check how they look.
+        let args = CommandLine.arguments
+        func value(_ name: String) -> String? { args.first { $0.hasPrefix(name + "=") }.map { String($0.dropFirst(name.count + 1)) } }
+        if args.contains("--debug-playlist") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.controls.togglePlaylist() }
+        }
+        if let degrees = value("--debug-rotate").flatMap(Int.init) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.controls.rotateVideo(degrees) }
+        }
+        if let points = value("--debug-ab")?.split(separator: ",").compactMap({ Double($0) }), points.count == 2 {
+            for (step, at) in points.enumerated() {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3 + Double(step) * 1.5) { [weak self] in
+                    self?.controller?.seek(to: at, precision: .exact)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { self?.controls.cycleAbLoop() }
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 7) { [weak self] in self?.controller?.togglePause() }
+        }
+        #endif
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        sleepInhibitor.release()
+        nowPlaying?.shutdown()
+        shutdownPlayer()
+    }
+
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? { nowPlaying?.dockMenu() }
+
+    /// Files from Finder, `open -a Lanterna file` and drops on the Dock icon. The first one opens;
+    /// a later one replaces it in the same window.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let request = MediaFiles.request(from: urls) else { return }
+        open(request)
+    }
+
+    // MARK: Window and player
+
+    private func buildWindow() {
+        window = PlayerWindow()
+        window.delegate = self
+        let root = DropView(frame: window.contentLayoutRect)
+        root.onDrop = { [weak self] urls in self?.openDropped(urls) }
+        window.contentView = root
+        videoView = VideoView(frame: root.bounds)
+        root.addSubview(videoView)
+        // The empty state sits above the video and goes away when a file plays. With a file on the
+        // command line it starts hidden so the video is the first thing drawn.
+        empty = EmptyStateView()
+        empty.frame = root.bounds
+        empty.onOpen = { [weak self] in self?.chooseFile() }
+        empty.onOpenRecent = { [weak self] entry in self?.openRecent(entry) }
+        root.addSubview(empty)
+        showEmptyState(initialFile == nil)
+        window.makeKeyAndOrderFront(nil)
+        // The controls come after the window is on screen: they are not needed for the first frame.
+        controls = ControlsController(window: window)
+        controls.view.frame = root.bounds
+        root.addSubview(controls.view)
+        window.onAudioWidthChosen = { width in
+            do {
+                try AudioWidthStore.save(width, to: URL(fileURLWithPath: defaultDirs().configDir, isDirectory: true))
+            } catch {
+                Log.error("cannot save the audio width: \(error)")
+            }
+        }
+        controls.onSettingsProgress = { [weak self] progress in self?.empty.alphaValue = SettingsLayout.emptyDim(progress: progress) }
+        controls.onLanguageChanged = { [weak self] in self?.languageChanged() }
+        controls.onSettingChanged = { [weak self] row in self?.settingChanged(row) }
+        recent.isEnabled = { [weak self] in self?.controller?.settings?.rememberRecent ?? true }
+        recent.onChange = { [weak self] in
+            guard let self else { return }
+            empty.setRecents(RecentRules.continueEntries(recent.entries))
+        }
+        recent.resume = { [weak self] position in
+            self?.controller?.seekAbsolute(position)
+            self?.controls.osd(Strings.resume(position))
+        }
+    }
+
+    /// A setting of the panel changed and was saved.
+    private func settingChanged(_ row: SettingsRowID) {
+        switch row {
+        case .rememberRecent:
+            if controller?.settings?.rememberRecent == true {
+                recent.refresh()
+            } else {
+                recent.clear()
+                SystemRecentStore().clear()
+            }
+        case .clearerDialogue: controls.clearerDialogueNotice()
+        case .translateAuto: controls.speech.translateAutoChanged(controller?.settings?.translateAuto == true)
+        case .subtitleMode: controls.speech.subtitleModeChanged()
+        case .translationModel: controls.speech.translationChoiceChanged()
+        default: break
+        }
+    }
+
+    /// "Continue watching": the file starts where it was left.
+    private func openRecent(_ entry: RecentEntry) {
+        recent.continueWatching(entry)
+        open(.single(entry.path))
+    }
+
+    /// The user picked another interface language: it applies at once, with no restart. The menu bar is built
+    /// again, the window title, the empty state, the controls' accessibility names and the open panels take the
+    /// new texts; context menus, the Dock menu and on-screen messages are made from `Strings` when shown.
+    private func languageChanged() {
+        AppLanguagePreference.apply(setting: controller?.settings?.uiLanguage)
+        Strings.setLanguage(InterfaceLanguage.resolve(controller?.settings))
+        menu.install()
+        empty.refreshLanguage()
+        controls.refreshLanguage()
+        if let info = controls.info {
+            let title = WindowTitle.make(mediaTitle: info.title, path: info.path)
+            window.title = info.kind == .audio ? Strings.audioWindowTitle(title: title, artist: info.artist) : title
+        } else {
+            window.title = Strings.appName
+        }
+    }
+
+    private func playerReady(_ result: Result<Startup.Ready, Error>) {
+        let ready: Startup.Ready
+        switch result {
+        case .success(let value): ready = value
+        case .failure(let error):
+            // No normal-looking empty window that ignores every file: say it, here and on each later open.
+            engineFailed = true
+            report("cannot start the player: \(error)", onScreen: true)
+            return
+        }
+        Timing.mark("playerReady")
+        controller = ready.controller
+        renderer = ready.renderer
+        let nowPlaying = NowPlaying(controller: ready.controller)
+        self.nowPlaying = nowPlaying
+        ready.controller.onEndOfFile = { [weak self] reason in
+            guard let self else { return }
+            switch reason {
+            case .error: openFailed(Strings.cannotOpen)
+            case .eof:
+                // "Repeat folder": after the last file the first one starts again (the playlist wraps).
+                if controls.repeatMode == .folder, controls.hasMedia, controls.canStep(forward: true) {
+                    controls.stepFile(forward: true, play: true)
+                }
+            case .quit: break
+            }
+        }
+        // Turning the picture a quarter changes its shape: the window follows, as it does when a file opens.
+        controls.onRotated = { [weak self] info in
+            guard let self else { return }
+            window.fitRotated(toVideo: info.displaySize, mode: controller?.settings?.windowSize ?? .original)
+        }
+        ready.controller.onUserSeek = { [weak self] in self?.recent.userSeeked() }
+        ready.controller.onError = { [weak self] message in self?.report(message) }
+        controls.connect(player: ready.controller)
+        // The controls own `onState`; Now Playing listens after them.
+        let controlsHandler = ready.controller.onState
+        ready.controller.onState = { [weak self, weak nowPlaying] state in
+            controlsHandler?(state)
+            nowPlaying?.stateChanged(state)
+            self?.updateSleepInhibitor()
+            self?.recent.stateChanged(state)
+        }
+        videoView.onDraw = { [weak self] drewFrame in
+            guard let self, drewFrame else { return }
+            // After the frame, off this call: start-up never waits for the system integrations.
+            DispatchQueue.main.async { [weak self] in self?.nowPlaying?.start() }
+            guard self.measure, Timing.markFirstFrame() else { return }
+            Timing.emit()
+            NSApp.terminate(nil)
+        }
+        videoView.show(renderer: ready.renderer)
+        // Last: setting it replays a file that loaded before this point, and the controls must be connected by then.
+        ready.controller.onFileLoaded = { [weak self] info in
+            guard let self else { return }
+            let audio = info.kind == .audio
+            renderer?.fileLoaded(hasVideo: !audio && info.videoWidth > 0, headroom: videoView.edrHeadroom)
+            // The low-resolution preview takes over from the original: only the picture changes.
+            if controls.continuesSession(with: info) {
+                controls.fileLoaded(info)
+                return
+            }
+            self.nowPlaying?.fileLoaded(info)
+            self.updateSleepInhibitor()
+            // Audio and video switch in the same window: the compact size and the old video size each come back.
+            window.setAudio(audio, rememberedWidth: audio ? AudioWidthStore.load(from: URL(fileURLWithPath: defaultDirs().configDir, isDirectory: true)) : nil)
+            // After leaving the audio window the previous video frame is back, so the size rule applies to it.
+            if !audio {
+                window.fit(toVideo: info.displaySize, mode: controller?.settings?.windowSize ?? .original, isAudio: false)
+            }
+            let title = WindowTitle.make(mediaTitle: info.title, path: info.path)
+            window.title = audio ? Strings.audioWindowTitle(title: title, artist: info.artist) : title
+            showEmptyState(false, audio: audio)
+            controls.fileLoaded(info)
+            loadCover(info)
+            empty.stopThumbnails()
+            if !measure { recent.fileLoaded(info) }
+            noteRecent(info.path)
+        }
+        if let error = ready.openError { openFailed("\(Strings.cannotOpen): \(error)") }
+        if let file = pendingFile { open(file) }
+        if !measure { recent.refresh() }
+    }
+
+    /// Errors go to stderr; the ones the user must see also appear in the on-screen pill (no modal alerts).
+    private func report(_ message: String, onScreen: Bool = false) {
+        Log.error(message)
+        if onScreen { controls?.showError(Strings.text(.errorEngine)) }
+    }
+
+    /// The renderer must be freed with the GL context current, before the player is shut down.
+    private func shutdownPlayer() {
+        guard !shutDown else { return }
+        shutDown = true
+        // A TV that is being cast to is stopped first (a few seconds at most).
+        controls?.cast.shutdown()
+        controls?.speech.shutdown()
+        remember()
+        if !measure { recent.finish(with: controller?.currentState()) }
+        renderer?.detach()
+        controller?.shutdown()
+    }
+
+    /// Keeps the window frame and the volume for the next launch (a `--measure` run leaves them alone).
+    private func remember() {
+        guard !measure, let settings = controller?.settings else { return }
+        WindowMemory.save(settings: settings, volume: controller?.currentState()?.volume, window: window.rememberedGeometry)
+    }
+}

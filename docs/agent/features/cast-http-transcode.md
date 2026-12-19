@@ -1,0 +1,41 @@
+---
+type: Agent Card
+title: Cast HTTP server and transcode
+description: The cast compatibility decision (direct, remux, convert), the ffmpeg live stream it produces, the media description, and the LAN-only HTTP server the TV pulls from.
+tags: [cast, http, ffmpeg, transcode, security]
+status: active
+source_kind: agent-written
+timestamp: 2026-12-19T15:57:15+01:00
+covers: [core/src/cast/http.rs, core/src/cast/http/**, core/src/cast/transcode.rs, core/src/cast/transcode/**, core/src/cast/plan.rs, core/src/cast/plan/**, core/src/cast/media.rs, core/src/cast/media/**, core/tests/cast_http.rs, core/tests/cast_transcode.rs, core/examples/cast_serve.rs]
+src_hash: 068c1d266266
+---
+PURPOSE: a DLNA TV does not receive the video, it fetches it by URL. This card owns what is served (the file, or a live MPEG-TS made by ffmpeg), the decision of how to serve it for a given TV, and the small HTTP server that only that TV may reach.
+ENTRY: core/src/cast/mod.rs re-exports
+- decision: `plan::decide(media, profile, prefs, encoders)` → `CastPlan { mode, video, audio, subtitles, reasons }` (`CastMode::{Direct, Remux, Convert}`)
+- server: `CastServer::start(ServerConfig { bind_ip, allowed_peers })`, `set_file`, `set_live`/`set_live_with`, `set_cover`, `subtitle_url`, `seek_hint`, `clear`, `stop`, `requests_served`
+- stream: `FfmpegSource` (a `LiveSource`), `FfmpegArgs::build`, `EncoderCaps::probe(ffmpeg)`, `estimate_len`
+- input: `CastMedia::from_mpv(...)` in `media.rs` (container, video/audio/subtitle streams, HDR, bit depth)
+FLOW:
+1. `decide`: video copyable only when codec, size, bit depth and HDR kind fit the `DeviceProfile` (else `Reason::*` and encode); audio track = prefs track else file default; the TV plays only the default track, so another track → remux; container unsupported → remux; copied codec that the remux container cannot carry → convert (`CannotRemux`).
+2. Subtitles: none; `Embedded` (Direct only, TV shows it); `Sidecar` SRT served next to the video (`CaptionInfo.sec`); `BurnIn` for picture subtitles, for TVs without external SRT, and for ASS/SSA when `keep_sub_style` and an H.264 encoder exists (forces convert).
+3. Direct: file served with byte ranges (`serve_file`). Remux/Convert: `FfmpegSource::open(start)` spawns ffmpeg at `-ss start -copyts`, MPEG-TS on stdout (audio-only: AAC ADTS); dropping the reader kills ffmpeg.
+4. The stream length is unknown, so `estimate_len` (bitrate table `video_bitrate`, audio 192 k AAC / 448 k AC-3, margins 1.08 remux, 1.15 convert) is the `Content-Length`; a request for byte N starts ffmpeg at the matching time (linear map); a seek made by Lanterna sets `seek_hint(t)` first so the restart is exact.
+5. HDR to SDR: `tonemap` plan flag; filter depends on encoder (AMD `vpp_amf` clips highlights → `Reason::HdrToneMapClipped`; Intel VA-API `tonemap_vaapi`; otherwise frames are only re-tagged BT.709 → `HdrToneMapFlat`). UI shows a colours notice.
+6. Encoder choice: `HwEncoder::PREFERRED` = AMF, NVENC, VA-API, Media Foundation, VideoToolbox, libx264, libopenh264 (software ones H.264 only, Auto quality stops at 720p). `EncoderCaps::probe` encodes a tiny clip per encoder (10 s limit); apps probe once per session. Windows and macOS never probe the software encoders (no GPU encoder ⇒ `NoEncoder`). Decode: D3D11VA on Windows, VideoToolbox on a Mac, VA-API on Linux (`scale_vaapi`, or `hwupload` of CPU-filtered frames), `-hwaccel auto` for NVENC, CPU for software encoders. `Pipeline::Gpu` keeps decode/scale/tonemap on the GPU, `Pipeline::Safe` downloads frames and filters on the CPU (fallback for any source).
+DATA: `Quality` (Auto, P1080, P720, P2160) stored in settings as `cast_quality`; `Reason` list is for logs and notices; MIME of live video `video/mpeg`, audio `audio/vnd.dlna.adts`; DLNA features strings `FEATURES_FILE`, `FEATURES_LIVE`, `FEATURES_LIVE_AUDIO`.
+CONTRACT: URLs handed to the TV are `http://<bind_ip>:<port>/<token>/media|stream|sub|cover/<n>.<ext>` plus the DIDL (`contentFeatures.dlna.org`, `CaptionInfo.sec` for the subtitle). The TV side is integrations/dlna-upnp.
+RULES:
+- Security model of the server, all enforced in `core/src/cast/http/`:
+  - Bind address: `local_ip_towards(tv_ip)`, the local address of the interface that routes to the TV, never `0.0.0.0`; port always ephemeral (`bind_ip:0`). IPv6 base URLs are bracketed.
+  - TV only: `allowed_peers` = `[tv_ip]` from `CastController::connect`; every other peer gets 403 on a short-lived refuser thread (at most 8, `MAX_REFUSERS`, then the socket is dropped). IPv4-mapped IPv6 peers are unmapped before the check. Only allowed peers count in `requests_served`.
+  - Token: every URL starts with a 32-hex per-server token (`random_token`: nanosecond clock, pid, address and OS-seeded `RandomState` keys); a wrong or missing token → 404, and the log shows the path with the token removed.
+  - Exact URLs only: only resources installed by `set_*` exist (current media, its sidecar subtitle, cover), each under a counter-numbered name; there is no directory serving, so no path from the request ever reaches the filesystem. Only GET and HEAD (405 otherwise).
+  - Limits: 8 simultaneous connections (extra → 503), head ≤ 16 KiB, 10 s request timeout, `Connection: close`, at most 2 live ffmpeg producers (`MAX_LIVE`; the oldest is closed so a seek's new connection can start).
+  - Lifetime: `set_*` replaces the media and cancels its streams; `clear` (on stop) makes old URLs 404; dropping `CastServer` stops the listener and closes connections.
+GOTCHAS:
+- LG probes the stream tail (`bytes=90%-`) right after start: requests in the last 1 % get headers only (`is_tail_probe`), requests in the probe zone (≥ 85 %) wait `PROBE_GRACE` (400 ms) and do not start ffmpeg if the TV closes the connection; a fresh `seek_hint` is taken by such a request only if close to the hinted position.
+- A stream longer than its estimated length loses its end on the TV, hence the generous convert margin.
+- A paused TV stops reading: writes time out (5 s) and retry up to `WRITE_STALL_LIMIT` (1 h) before the connection is given up.
+- The token is not a password: the firewall rule and the peer allow-list are the real boundary.
+CHANGE: new codec/container rule → `plan.rs` + `plan/tests.rs`; ffmpeg command line → `transcode/args.rs` + `transcode/tests.rs`; server behaviour → `http/server.rs`/`request.rs`/`range.rs`; verify: `cargo test -p lanterna-core cast`, `core/tests/cast_http.rs`, `core/tests/cast_transcode.rs`; manual: `cargo run -p lanterna-core --example cast_serve`.
+SEE: features/cast-session, features/cast-discovery (`DeviceProfile`), integrations/dlna-upnp, features/media-formats, features/cast-ui-windows (firewall rule), features/cast-ui-linux (ffmpeg lookup, Flatpak encoders), features/cast-ui-macos (bundled ffmpeg, VideoToolbox)

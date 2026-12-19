@@ -1,6 +1,12 @@
-//! Shared test helpers: a fake DLNA MediaRenderer on 127.0.0.1.
+//! Shared test helpers: repository paths, libmpv lookup, polling, and a fake DLNA MediaRenderer on
+//! 127.0.0.1. Each test target compiles its own copy and uses a part of it.
 
 #![allow(dead_code)]
+
+pub mod http;
+pub mod mpv;
+pub mod paths;
+pub mod poll;
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -36,24 +42,40 @@ pub struct Fake {
 
 impl Fake {
     pub fn start() -> Fake {
+        Fake::start_with_sink(DEFAULT_SINK)
+    }
+
+    /// A fake renderer whose `GetProtocolInfo` answers `sink`.
+    pub fn start_with_sink(sink: &str) -> Fake {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
         let fake = Fake {
             port,
-            state: Arc::new(Mutex::new(FakeState { transport: "STOPPED".into(), volume: 20, ..Default::default() })),
+            state: Arc::new(Mutex::new(FakeState {
+                transport: "STOPPED".into(),
+                volume: 20,
+                ..Default::default()
+            })),
             play_delay: Arc::new(Mutex::new(Duration::ZERO)),
             faults: Arc::new(Mutex::new(HashMap::new())),
             stop: Arc::new(AtomicBool::new(false)),
-            sink: Arc::new(Mutex::new(DEFAULT_SINK.to_string())),
+            sink: Arc::new(Mutex::new(sink.to_string())),
         };
-        let (state, delay, faults, stop, sink) = (fake.state.clone(), fake.play_delay.clone(), fake.faults.clone(), fake.stop.clone(), fake.sink.clone());
+        let (state, delay, faults, stop, sink) = (
+            fake.state.clone(),
+            fake.play_delay.clone(),
+            fake.faults.clone(),
+            fake.stop.clone(),
+            fake.sink.clone(),
+        );
         thread::spawn(move || {
             for conn in listener.incoming() {
                 if stop.load(Ordering::SeqCst) {
                     break;
                 }
                 let Ok(conn) = conn else { continue };
-                let (state, delay, faults, sink) = (state.clone(), delay.clone(), faults.clone(), sink.clone());
+                let (state, delay, faults, sink) =
+                    (state.clone(), delay.clone(), faults.clone(), sink.clone());
                 thread::spawn(move || handle(conn, port, state, delay, faults, sink));
             }
         });
@@ -65,15 +87,31 @@ impl Fake {
     }
 
     pub fn actions(&self) -> Vec<String> {
-        self.state.lock().unwrap().log.iter().map(|(a, _)| a.clone()).collect()
+        self.state
+            .lock()
+            .unwrap()
+            .log
+            .iter()
+            .map(|(a, _)| a.clone())
+            .collect()
     }
 
     pub fn body_of(&self, action: &str) -> Vec<String> {
-        self.state.lock().unwrap().log.iter().filter(|(a, _)| a == action).map(|(_, b)| b.clone()).collect()
+        self.state
+            .lock()
+            .unwrap()
+            .log
+            .iter()
+            .filter(|(a, _)| a == action)
+            .map(|(_, b)| b.clone())
+            .collect()
     }
 
     pub fn fault(&self, action: &str, code: u32, desc: &str) {
-        self.faults.lock().unwrap().insert(action.into(), (code, desc.into()));
+        self.faults
+            .lock()
+            .unwrap()
+            .insert(action.into(), (code, desc.into()));
     }
 }
 
@@ -86,7 +124,9 @@ impl Drop for Fake {
 
 fn description_xml() -> String {
     let svc = |name: &str, path: &str| {
-        format!("<service><serviceType>urn:schemas-upnp-org:service:{name}:1</serviceType><controlURL>{path}</controlURL></service>")
+        format!(
+            "<service><serviceType>urn:schemas-upnp-org:service:{name}:1</serviceType><controlURL>{path}</controlURL></service>"
+        )
     };
     format!(
         "<?xml version=\"1.0\"?><root xmlns=\"urn:schemas-upnp-org:device-1-0\"><device><friendlyName>Fake TV</friendlyName>\
@@ -97,6 +137,38 @@ fn description_xml() -> String {
     )
 }
 
+/// What a test listener heard, in order: appended from the library's threads, read from the test thread.
+pub struct EventLog<E>(Mutex<Vec<E>>);
+
+impl<E> Default for EventLog<E> {
+    fn default() -> Self {
+        EventLog(Mutex::new(Vec::new()))
+    }
+}
+
+impl<E: Clone> EventLog<E> {
+    pub fn push(&self, event: E) {
+        self.0.lock().unwrap().push(event);
+    }
+
+    pub fn snapshot(&self) -> Vec<E> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+/// Checks the 0x47 sync byte at the start of every complete 188-byte MPEG-TS packet of `bytes`, which
+/// must hold at least `min_packets` of them.
+pub fn assert_ts_sync(bytes: &[u8], min_packets: usize) {
+    assert!(
+        bytes.len() >= 188 * min_packets,
+        "only {} bytes",
+        bytes.len()
+    );
+    for (i, packet) in bytes.as_chunks::<188>().0.iter().enumerate() {
+        assert_eq!(packet[0], 0x47, "no sync byte at packet {i}");
+    }
+}
+
 pub fn arg(body: &str, name: &str) -> Option<String> {
     let open = format!("<{name}>");
     let i = body.find(&open)? + open.len();
@@ -105,14 +177,27 @@ pub fn arg(body: &str, name: &str) -> Option<String> {
 }
 
 fn respond(conn: &mut TcpStream, status: &str, body: &str) {
-    let _ = write!(conn, "HTTP/1.1 {status}\r\nContent-Type: text/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+    let _ = write!(
+        conn,
+        "HTTP/1.1 {status}\r\nContent-Type: text/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
 }
 
 fn envelope(service: &str, action: &str, out: &str) -> String {
-    format!("<?xml version=\"1.0\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><u:{action}Response xmlns:u=\"{service}\">{out}</u:{action}Response></s:Body></s:Envelope>")
+    format!(
+        "<?xml version=\"1.0\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><u:{action}Response xmlns:u=\"{service}\">{out}</u:{action}Response></s:Body></s:Envelope>"
+    )
 }
 
-fn handle(mut conn: TcpStream, port: u16, state: Arc<Mutex<FakeState>>, delay: Arc<Mutex<Duration>>, faults: Arc<Mutex<HashMap<String, (u32, String)>>>, sink: Arc<Mutex<String>>) {
+fn handle(
+    mut conn: TcpStream,
+    port: u16,
+    state: Arc<Mutex<FakeState>>,
+    delay: Arc<Mutex<Duration>>,
+    faults: Arc<Mutex<HashMap<String, (u32, String)>>>,
+    sink: Arc<Mutex<String>>,
+) {
     let mut raw = Vec::new();
     let mut buf = [0u8; 8192];
     let (head_end, len) = loop {
@@ -123,7 +208,11 @@ fn handle(mut conn: TcpStream, port: u16, state: Arc<Mutex<FakeState>>, delay: A
         raw.extend_from_slice(&buf[..n]);
         if let Some(i) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
             let head = String::from_utf8_lossy(&raw[..i]).to_lowercase();
-            let len = head.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0);
+            let len = head
+                .lines()
+                .find_map(|l| l.strip_prefix("content-length:"))
+                .and_then(|v| v.trim().parse::<usize>().ok())
+                .unwrap_or(0);
             break (i + 4, len);
         }
     };
@@ -139,21 +228,36 @@ fn handle(mut conn: TcpStream, port: u16, state: Arc<Mutex<FakeState>>, delay: A
     let mut first = head.lines().next().unwrap().split(' ');
     let (method, path) = (first.next().unwrap(), first.next().unwrap().to_string());
     if method == "GET" {
-        return if path == "/desc.xml" { respond(&mut conn, "200 OK", &description_xml()) } else { respond(&mut conn, "404 Not Found", "") };
+        return if path == "/desc.xml" {
+            respond(&mut conn, "200 OK", &description_xml())
+        } else {
+            respond(&mut conn, "404 Not Found", "")
+        };
     }
-    let soap_action = head.lines().find_map(|l| l.strip_prefix("SOAPAction: ")).unwrap_or("").trim_matches('"').to_string();
+    let soap_action = head
+        .lines()
+        .find_map(|l| l.strip_prefix("SOAPAction: "))
+        .unwrap_or("")
+        .trim_matches('"')
+        .to_string();
     let (service, action) = soap_action.split_once('#').unwrap();
     let (service, action) = (service.to_string(), action.to_string());
     let _ = port;
     if action != "GetTransportInfo" && action != "GetPositionInfo" {
-        state.lock().unwrap().log.push((action.clone(), body.clone()));
+        state
+            .lock()
+            .unwrap()
+            .log
+            .push((action.clone(), body.clone()));
     }
     if action == "SetAVTransportURI" {
         let d = state.lock().unwrap().set_uri_delay;
         thread::sleep(d);
     }
     if let Some((code, desc)) = faults.lock().unwrap().get(&action).cloned() {
-        let f = format!("<?xml version=\"1.0\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><s:Fault><faultcode>s:Client</faultcode><faultstring>UPnPError</faultstring><detail><UPnPError xmlns=\"urn:schemas-upnp-org:control-1-0\"><errorCode>{code}</errorCode><errorDescription>{desc}</errorDescription></UPnPError></detail></s:Fault></s:Body></s:Envelope>");
+        let f = format!(
+            "<?xml version=\"1.0\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><s:Fault><faultcode>s:Client</faultcode><faultstring>UPnPError</faultstring><detail><UPnPError xmlns=\"urn:schemas-upnp-org:control-1-0\"><errorCode>{code}</errorCode><errorDescription>{desc}</errorDescription></UPnPError></detail></s:Fault></s:Body></s:Envelope>"
+        );
         return respond(&mut conn, "500 Internal Server Error", &f);
     }
     let out = match action.as_str() {
@@ -164,9 +268,15 @@ fn handle(mut conn: TcpStream, port: u16, state: Arc<Mutex<FakeState>>, delay: A
         ),
         "GetPositionInfo" => {
             let s = state.lock().unwrap();
-            format!("<Track>1</Track><TrackDuration>0:03:00</TrackDuration><RelTime>0:00:{:02}</RelTime><AbsTime>NOT_IMPLEMENTED</AbsTime>", s.rel_secs)
+            format!(
+                "<Track>1</Track><TrackDuration>0:03:00</TrackDuration><RelTime>0:00:{:02}</RelTime><AbsTime>NOT_IMPLEMENTED</AbsTime>",
+                s.rel_secs
+            )
         }
-        "GetVolume" => format!("<CurrentVolume>{}</CurrentVolume>", state.lock().unwrap().volume),
+        "GetVolume" => format!(
+            "<CurrentVolume>{}</CurrentVolume>",
+            state.lock().unwrap().volume
+        ),
         "SetVolume" => {
             state.lock().unwrap().volume = arg(&body, "DesiredVolume").unwrap().parse().unwrap();
             String::new()

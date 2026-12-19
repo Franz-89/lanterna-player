@@ -1,0 +1,294 @@
+//! What the controls do for each update of the controller: a file loaded, the state changed, a preview.
+
+use crate::app::controller::Update;
+use crate::app::state::Inner;
+use crate::audio_mode;
+use crate::controls::model::AbLoop;
+use crate::draw::anim::Target;
+use crate::i18n::Key;
+use crate::platform::util;
+use crate::view360::insta360::insta360_notice;
+use crate::{i18n, theme};
+use gtk::glib;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+impl Inner {
+    // ------------------------------------------------------------------ controller updates
+
+    pub(crate) fn on_update(self: &Rc<Self>, update: &Update) {
+        match update {
+            Update::Loaded(info) => {
+                self.on_loaded(info);
+                self.speech_loaded(info);
+                self.translate_loaded(info);
+                self.auto_loaded();
+                self.auto_check();
+                self.menus_file_changed();
+            }
+            Update::PreviewLoaded(info) => self.on_preview_loaded(info),
+            // A late verdict about the file that is being replaced says nothing about the next one.
+            Update::SlowPlayback if self.s.borrow().loading == 0 => {
+                self.osd_warning(|| i18n::text(Key::OsdInsta360Slow).to_owned())
+            }
+            Update::SlowPlayback => {}
+            Update::LevelApplied => self.video.redraw(),
+            Update::Projection(p) => self.on_projection(*p),
+            Update::State => self.on_state(),
+            Update::Ended(reason) => {
+                // Repeating the folder: the last file is followed by the first.
+                if *reason == lanterna_core::EndReason::Eof
+                    && self.controller.repeat() == lanterna_core::Repeat::Folder
+                    && self.s.borrow().wanted
+                    && self.can_step_file(true)
+                {
+                    // The loop belongs to the file that ended; the next one is on its way.
+                    self.clear_ab_loop();
+                    self.begin_loading();
+                    self.controller.next_in_folder_playing();
+                    return;
+                }
+                self.show_cursor();
+                self.show_controls();
+            }
+            Update::Opening => {
+                self.speech_opening();
+                // A TV playing the old file keeps playing until the new file has loaded
+                // (`cast_file_loaded`), so a refused open does not drop the cast.
+                // mpv would keep a forced ratio for the next file; the menu starts from "Automatico"
+                // again. Reset here, before the open is queued, so a later pick is never overtaken.
+                if std::mem::take(&mut self.s.borrow_mut().aspect) != crate::menus::Aspect::Auto {
+                    self.controller.set_aspect_override(None);
+                }
+                self.stop_recent_thumbs();
+                // A loop belongs to the file that is going away.
+                self.clear_ab_loop();
+                self.begin_loading();
+                self.set_empty(false)
+            }
+            // One request came to nothing; another may still be on its way.
+            Update::NotOpened => self.end_loading_request(),
+            Update::Failed(_) => {
+                self.osd_error(|| i18n::error_engine().to_owned());
+                // The player is gone: the playlist panel, the media path and the key commands go with
+                // it, as after a file that failed to play.
+                self.reset_to_empty();
+            }
+            // Never started: what was playing, if anything, keeps playing.
+            Update::Error(message) if message.starts_with("cannot open") => {
+                self.end_loading_request();
+                self.osd_error(|| i18n::error_open().to_owned());
+                if !self.s.borrow().wanted {
+                    // The window may have been made the audio one for a file that did not open.
+                    audio_mode::leave_audio(&self.window, &self.header);
+                    self.set_empty(true);
+                }
+            }
+            // Started and failed: nothing plays any more.
+            Update::Error(message) if message.starts_with("cannot play file") => {
+                self.osd_error(|| i18n::error_open().to_owned());
+                self.reset_to_empty();
+            }
+            Update::Screenshot(true) => {
+                self.osd(|| i18n::screenshot_saved().to_owned(), theme::OSD_HOLD)
+            }
+            Update::Screenshot(false) => self.osd_error(|| i18n::screenshot_failed().to_owned()),
+            Update::SubtitlesLoaded(true) => {
+                self.osd(|| i18n::subtitles_loaded().to_owned(), theme::OSD_HOLD)
+            }
+            Update::SubtitlesLoaded(false) => {
+                self.osd_error(|| i18n::subtitles_failed().to_owned())
+            }
+            // A menu that is open keeps what it shows; the next one starts from the new list.
+            Update::Tracks if !self.s.borrow().popover_open => self.refresh_menu(),
+            Update::Tracks => {}
+            Update::Delay { audio, ms } => self.delay_notice(*audio, *ms),
+            Update::Repeat(mode) => {
+                // Repeating the folder makes the previous and next buttons usable at its ends.
+                self.sync_bar();
+                self.repeat_notice(*mode)
+            }
+            Update::AudioDeviceMissing => {
+                self.osd_warning(|| i18n::output_device_missing().to_owned())
+            }
+            Update::Resumed(position) => {
+                let position = *position;
+                self.osd(move || i18n::resume(position), theme::OSD_HOLD);
+            }
+            Update::Recent => self.sync_recent_view(),
+            Update::Rotated { degrees, effective } => self.on_rotated(*degrees, *effective),
+            Update::AbLoopRefused => self.ab_loop_refused(),
+            Update::Playlist => self.sync_playlist(),
+            Update::Ready | Update::Error(_) | Update::Settings => {}
+        }
+    }
+
+    fn on_loaded(self: &Rc<Self>, info: &lanterna_core::MediaInfo) {
+        self.cast_file_loaded(&info.path);
+        self.video.new_file();
+        // A subtitle track id belongs to its file: the CC key must not reuse the previous one.
+        self.s.borrow_mut().last_subtitle = None;
+        self.stop_recent_thumbs();
+        // mpv would keep a forced ratio for the next file, however it was opened (the folder
+        // keys do not go through `Update::Opening`): the menu starts from "Auto" again.
+        if std::mem::take(&mut self.s.borrow_mut().aspect) != crate::menus::Aspect::Auto {
+            self.controller.set_aspect_override(None);
+        }
+        {
+            // The new file starts with no loop (mpv drops the loop of the old one) and shows the
+            // rotation it has, the file's own plus the one remembered for it.
+            let mut s = self.s.borrow_mut();
+            s.video_size = (info.video_width, info.video_height);
+            s.rotation = info.video_rotation;
+            s.ab_loop = AbLoop::Off;
+            s.loading = 0;
+            // A seek target of the previous file means nothing here.
+            s.seek_shown = None;
+        }
+        self.sync_media_kind(info);
+        self.refit_pip();
+        self.on_media_projection(info.projection);
+        // The new file starts with the player's own subtitle place: say where they belong again.
+        self.forget_subtitle_inset();
+        let folder = self.controller.player().and_then(|p| p.folder_position());
+        let first = {
+            let mut s = self.s.borrow_mut();
+            let first = !s.wanted;
+            s.wanted = true;
+            s.folder = folder;
+            s.chapters = info.chapters.iter().map(|c| c.start).collect();
+            s.chapter_titles = info.chapters.iter().map(|c| c.title.clone()).collect();
+            s.media_path = Some(std::path::PathBuf::from(&info.path));
+            s.has_video = info.kind == lanterna_core::MediaKind::Video && info.video_width > 0;
+            let (shown_w, shown_h) = util::rotated_size(s.video_size, s.rotation);
+            if shown_w > 0 && shown_h > 0 {
+                s.thumb_aspect = shown_w as f32 / shown_h as f32;
+            }
+            s.thumb_cache.clear();
+            s.thumb_failed.clear();
+            s.thumb_wanted = None;
+            if let Some(worker) = &s.thumbs {
+                worker.cancel();
+            }
+            s.last_paused = Some(self.controller.state().paused);
+            s.last_eof = false;
+            s.last_activity = Instant::now();
+            first
+        };
+        self.sync_playlist();
+        if first || !self.s.borrow().controls_visible {
+            // The video appears now: no fade, and no flash of a header that was fully visible.
+            {
+                let mut s = self.s.borrow_mut();
+                s.controls_visible = true;
+                s.anim.cancel(Target::Controls);
+            }
+            self.layer.with(|m| {
+                m.wanted = true;
+                m.controls_t = 1.0;
+            });
+            self.apply_controls();
+        }
+        self.hide_tooltip();
+        self.set_empty(false);
+        self.sync_bar();
+        self.sync_subtitle_inset();
+        self.redraw();
+        self.schedule_idle();
+        self.request_cover(info);
+        if let Some((key, file)) = insta360_notice(info) {
+            self.osd_warning(move || match &file {
+                Some(file) => i18n::text_with(key, &[("file", file)]),
+                None => i18n::text(key).to_owned(),
+            });
+        }
+    }
+
+    /// The open Insta360 file now plays as its low-resolution LRV preview, from the same place.
+    /// The session is the same file's (A-B loop, delays, rotation, view, seek-bar thumbnails of
+    /// the original): only the projection, the chapters and the track list are taken from the
+    /// preview, which is what mpv now plays.
+    fn on_preview_loaded(self: &Rc<Self>, info: &lanterna_core::MediaInfo) {
+        {
+            let mut s = self.s.borrow_mut();
+            s.projection = info.projection;
+            s.chapters = info.chapters.iter().map(|c| c.start).collect();
+            s.chapter_titles = info.chapters.iter().map(|c| c.title.clone()).collect();
+        }
+        self.watch_preview_size(info.path.clone());
+        self.sync_orient();
+        self.sync_render();
+        if !self.s.borrow().popover_open {
+            self.refresh_menu();
+        }
+        self.redraw();
+        self.osd_warning(|| i18n::text(Key::OsdInsta360Preview).to_owned());
+    }
+
+    /// The core reports the original's size for the preview, so the window keeps its shape; the
+    /// 360 pass needs the size the preview decodes at, or it would draw every frame scaled up to
+    /// the original's. mpv knows it a moment after the load: asked every 25 ms, for 1.5 s at most.
+    fn watch_preview_size(self: &Rc<Self>, path: String) {
+        let weak = Rc::downgrade(self);
+        let mut polls = 0;
+        glib::timeout_add_local(Duration::from_millis(25), move || {
+            let Some(i) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            polls += 1;
+            let still_preview = i
+                .controller
+                .media()
+                .is_some_and(|m| m.insta360_preview && m.path == path);
+            if !still_preview || polls > 60 {
+                return glib::ControlFlow::Break;
+            }
+            let read = |name: &str| {
+                i.controller
+                    .player()
+                    .and_then(|p| p.mpv_property(name).ok())
+                    .and_then(|v| v.parse::<u32>().ok())
+                    .filter(|&n| n > 0)
+            };
+            let (Some(w), Some(h)) = (read("video-params/w"), read("video-params/h")) else {
+                return glib::ControlFlow::Continue;
+            };
+            log::debug!("the preview decodes at {w}x{h}");
+            i.s.borrow_mut().video_size = (w, h);
+            i.sync_render();
+            i.redraw();
+            glib::ControlFlow::Break
+        });
+    }
+
+    fn on_state(self: &Rc<Self>) {
+        let st = self.controller.state();
+        let (wanted, paused_changed, eof_started) = {
+            let mut s = self.s.borrow_mut();
+            let old = s.last_paused.replace(st.paused);
+            let eof_started = st.eof_reached && !s.last_eof;
+            s.last_eof = st.eof_reached;
+            (s.wanted, old.is_some_and(|o| o != st.paused), eof_started)
+        };
+        if wanted && paused_changed {
+            if !st.eof_reached && !self.cast_active() {
+                self.pop_glyph(!st.paused);
+            }
+            if st.paused {
+                self.show_cursor();
+                self.show_controls();
+            } else {
+                self.s.borrow_mut().last_activity = Instant::now();
+            }
+            self.schedule_idle();
+        }
+        if wanted && eof_started {
+            self.show_cursor();
+            self.show_controls();
+        }
+        self.speech_state();
+        self.translate_state();
+        self.sync_bar();
+        self.sync_working();
+    }
+}

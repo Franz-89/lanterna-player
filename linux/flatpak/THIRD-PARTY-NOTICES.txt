@@ -1,0 +1,80 @@
+Lanterna - third-party notices
+=============================
+
+Lanterna plays video through libmpv. In this Flatpak, libmpv and the libraries listed below are
+built from unmodified source releases and installed as shared libraries in /app/lib. As a whole
+they are licensed under the GNU Lesser General Public License, version 2.1 or (at your option) any
+later version (LGPL-2.1-or-later); mpv is built with -Dgpl=false and FFmpeg without any GPL or
+non-free component. The full licence texts are in the "licenses" folder next to this file
+(licenses/README.txt describes them and lists the build flags; the manifest is
+linux/flatpak/io.github.franz_89.lanterna-player.yml in Lanterna's repository).
+
+Components built into this Flatpak
+----------------------------------
+mpv 0.42.0                 LGPL-2.1-or-later   https://github.com/mpv-player/mpv/archive/v0.42.0.tar.gz
+FFmpeg 9.1                 LGPL-2.1-or-later   https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+libplacebo 7.387.0         LGPL-2.1-or-later   https://github.com/haasn/libplacebo/tree/v7.387.0
+  fast_float               MIT / Apache-2.0    https://github.com/fastfloat/fast_float
+libdisplay-info 0.4.0      MIT                 https://gitlab.freedesktop.org/emersion/libdisplay-info/-/releases/0.4.0/downloads/libdisplay-info-0.4.0.tar.xz
+libass 0.17.5              ISC                 https://github.com/libass/libass/releases/download/0.17.5/libass-0.17.5.tar.xz
+uchardet 0.0.8             MPL-1.1 / GPL-2.0+ / LGPL-2.1+ (used under LGPL-2.1+)   https://www.freedesktop.org/software/uchardet/releases/uchardet-0.0.8.tar.xz
+whisper.cpp 1.9.6          MIT                 https://github.com/ggml-org/whisper.cpp/tree/v1.9.6 (the separate whisper-server program in /app/bin, which generates subtitles; not linked into libmpv)
+
+Rust crates linked into the lanterna executable (gtk4, libadwaita, glib, toml, libc and their
+dependencies, as listed in linux/Cargo.lock): the copyright notices and licence texts of the third-party
+crates are in THIRD-PARTY-RUST.txt, next to this file.
+
+Everything else (GTK, libadwaita, GLib, HarfBuzz, FreeType, FriBidi, fontconfig, dav1d, libva,
+libdrm, Mesa, PipeWire, PulseAudio, glibc) comes from the GNOME 51 Flatpak runtime, which carries
+its own licences.
+
+Lanterna itself
+---------------
+Lanterna is free software, licensed under the GNU General Public License, version 3 or (at your option)
+any later version (GPL-3.0-or-later). The licence text is the file LICENSE in
+/app/share/licenses/io.github.franz_89.lanterna-player/. The source code of this version is at
+https://github.com/Franz-89/lanterna-player (the tag vX.Y.Z of the version you installed).
+Website: https://lanternaplayer.com/
+
+Source code
+-----------
+The URLs above are the exact sources used. The manifest and the build steps are in the repository's
+linux/flatpak folder. You may modify and rebuild any of these libraries and use your build with Lanterna
+(change the module in the manifest and run flatpak-builder again).
+
+Written offer: for at least three years from the release of this version of Lanterna, you may ask for the
+corresponding source code of the LGPL components above, on any physical medium customarily used for
+software interchange, for a charge no more than the cost of performing that distribution, by opening an
+issue at https://github.com/Franz-89/lanterna-player/issues
+
+Downloaded on request
+---------------------
+These components are not part of the Flatpak. Lanterna downloads them, after asking you, when you use
+speech recognition (generating subtitles) or subtitle translation. They are stored in your Lanterna data
+folder and are not linked into libmpv. Inside the Flatpak only the Whisper models are downloaded: the
+Flatpak ships whisper-server itself (above) and no llama.cpp. The rest applies to builds of Lanterna for
+Linux outside the Flatpak, which also download the engines.
+
+Whisper models   MIT   Copyright (c) OpenAI and The ggml authors
+  ggml-large-v3-turbo-q5_0.bin and ggml-small-q5_1.bin (converted weights of OpenAI's Whisper),
+  from https://huggingface.co/ggerganov/whisper.cpp
+whisper.cpp runtime (whisper-server)   MIT   Copyright (c) 2023-2026 The ggml authors
+  Built by this project's GitHub Actions from whisper.cpp v1.9.6 (outside the Flatpak only).
+  https://github.com/Franz-89/lanterna-player/releases/tag/whisper-runtime-3
+  Source: https://github.com/ggml-org/whisper.cpp
+llama.cpp (llama-server)   MIT   Copyright (c) 2023-2026 The ggml authors
+  Built by this project's GitHub Actions from llama.cpp release b13435 (outside the Flatpak only).
+  https://github.com/Franz-89/lanterna-player/releases/tag/whisper-runtime-3
+  Source: https://github.com/ggml-org/llama.cpp/releases/tag/b13435
+Hy-MT3 1.8B (Hy-MT3-1.8B-Q4_K_M.gguf)   Apache-2.0   Copyright (C) 2026 Tencent. All rights reserved.
+  Tencent's Hy-MT3 translation model, quantized (GGUF), from
+  https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF
+  Licence: Apache License 2.0, with no additional restrictions:
+  https://www.apache.org/licenses/LICENSE-2.0
+  The model is downloaded by you onto your computer; Lanterna does not redistribute it.
+Hy-MT3 7B (Hy-MT3-7B-Q4_K_M.gguf)   Apache-2.0   Copyright (C) 2026 Tencent. All rights reserved.
+  Tencent's Hy-MT3 translation model, quantized (GGUF), from
+  https://huggingface.co/tencent/Hy-MT3-7B-GGUF
+  Licence: Apache License 2.0, with no additional restrictions:
+  https://www.apache.org/licenses/LICENSE-2.0
+  The model is downloaded by you onto your computer; Lanterna does not redistribute it.

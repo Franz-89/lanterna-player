@@ -1,0 +1,43 @@
+---
+type: Agent Card
+title: 360 video
+description: How Lanterna shows 360 and dual-fisheye video: projection detection, view state and look maths in core, the equirect shader (Windows) or host sphere pass (macOS, Linux), per-platform look and orient widgets.
+tags: [360, projection, view, shader]
+status: active
+source_kind: agent-written
+timestamp: 2026-12-19T15:57:15+01:00
+covers: [core/src/video360.rs, core/src/video360/projection.rs, core/src/video360/projection/detection.rs, core/src/video360/projection/matroska.rs, core/src/video360/projection/mp4.rs, core/src/video360/projection/types.rs, core/src/video360/projection/tests.rs, core/src/video360/view360.rs, core/src/video360/view360/**, core/src/video360/look.rs, core/src/video360/look/**, core/shaders/**, core/tests/integration/projection.rs, windows/src/view360.rs, windows/src/view360/**, macos/Sources/Lanterna/view360/**, macos/Tests/LanternaTests/view360/**, macos/ffi/src/view360.rs, linux/src/view360.rs, linux/src/view360/**]
+src_hash: 885dcdd13f9e
+---
+PURPOSE: play 360 videos (equirectangular, VR180, stereo, Insta360/DJI dual fisheye) as a perspective view the user drags, zooms and resets, on all three apps. Flat video is untouched.
+ENTRY: core `video360::projection::detect(path)` (per file, from the load hook) → `Projection`; `Player::projection`, `shown_projection`, `set_projection`, `view`, `sphere_view`, `set_view`, `rotate_view`, `zoom_view`, `reset_view` (engine/player/view.rs); `video360::view360::shader_opts`; `video360::look` maths. App side: windows/src/view360/look_ui.rs, linux/src/view360/look.rs, macos/Sources/Lanterna/view360/LookController.swift.
+FLOW:
+1. Load: `spawn_detection` (engine/player.rs) runs `projection::detect` on a thread; `on_preloaded` waits ≤3 s and stores it with `V360::set_detected`; no answer = flat. Camera files go to `detect_insta360` (features/camera-formats).
+2. `Shared::apply_projection` picks override > metadata > flat, resets the view to `ViewState::initial` (metadata yaw/pitch/roll, fov 90) unless `keep_view`, and reports it in `MediaInfo.projection`; changes by the user fire `on_projection_changed`.
+3. Windows (mpv draws, `render_api` false): `activate_360` adds the user shader `<data_dir>/shaders/equirect.glsl` (installed from `core/shaders/equirect.glsl` by `install_shader`) to `glsl-shaders`, forces `keepaspect=no`, `panscan=0`, zoom/pan 0 (`FORCED_OPTIONS`, restored afterwards) and pushes the view as `glsl-shader-opts` (`shader_opts`: eq_yaw/pitch/roll/fov, eq_stereo, eq_cov_h/v, eq_mode, lens params eq_l1_*, eq_l2_*, level matrix eq_lv_ij). View setters only store; thread `lanterna-view` (`run_view`) pushes the latest value, so 60-120 Hz drags coalesce.
+4. macOS and Linux (`render_api` true): libmpv's old renderer rejects the shader's `//!TYPE DYNAMIC` parameters, so the core only keeps state and forced options; the host renders the flat picture into an offscreen texture sized as the video, then draws a second pass that is a GLSL port of equirect.glsl: macOS `SpherePass` (+GL, +Shaders), Linux `view360/sphere.rs` + `sphere/shaders.rs`. Input each frame: `Player::view()`, `shown_projection()` (or `sphere_view()` → view, projection, level rotation).
+5. Interaction (same on all three, maths in core `video360::look`): drag → `drag_to_angles`, release → `Inertia::from_release` (tau 0.35 s, stop 3°/s, max 600°/s), keys turn 15° (`KEY_STEP_DEG`), wheel/keys zoom ×1.1 (`ZOOM_STEP`), reset = animated `lerp_view` back to initial. Orient sphere widget (X red, Y up green, Z blue) shows the view and resets on click.
+DATA:
+- `Projection{kind: Flat|Equirectangular|Cubemap|Mesh|DualFisheye, stereo, yaw, pitch, roll, coverage_h, coverage_v, source: None|Metadata|Override, lenses}`; `ProjectionOverride`: Flat, Equirectangular{stereo}, Equirectangular180{stereo} (half sphere, 180x180).
+- `ViewState{yaw (-180,180], pitch ±90, roll ±180, fov 30..=120}` (`FOV_MIN/MAX/DEFAULT`, `PITCH_LIMIT`).
+- Metadata read: MP4/MOV Spherical V2 (`st3d`, `sv3d`/`svhd`/`proj`/`prhd`/`equi`/`cbmp`/`mshp`) and Google V1 (`uuid` XMP `GSpherical`); Matroska/WebM `StereoMode` + `Projection`; Insta360/DJI by name. Cubemap and mesh are detected but not rendered (`is_unsupported`: plays flat, logs).
+CONTRACT:
+- UniFFI: macos/ffi/src/view360.rs mirrors Projection, FisheyeLens, DualFisheye, ProjectionOverride and ViewState as records/enums (features/playback-engine, integrations/uniffi-bridge). The look maths is not exported: macOS re-implements it in `Look360` (View360.swift) with the same constants.
+- Listener: `PlayerListener::on_projection_changed`; settings `level_horizon` feeds `V360::level` (features/settings-core).
+- Menus (projection choice, level horizon, reset) live in features/menus; keys and gestures in features/input-shortcuts.
+RULES:
+- Detection reads bounded bytes: every length is checked, `MAX_STEPS` = 4096 header reads, small boxes ≤ 64 KiB; garbage returns `None`, never panics. Only extensions in `container_for_extension` (mp4 m4v mov qt 3gp 3g2 mkv webm mk3d) and Insta360/DJI names are opened.
+- A manual projection choice lasts one recording (`override_` cleared on the next file, kept for the LRV preview of the same recording) and restarts the view.
+- Stereo files show only one eye (top or left).
+- Coverage below 10° counts as the full sphere (`MIN_COVERAGE`).
+- Pitch is clamped, yaw wraps, fov clamped: setters never fail for out-of-range values, only for non-finite ones.
+- The 360 view does nothing (returns Ok) when the video is not 360.
+- Keyboard modifiers differ by platform: look = Ctrl+arrows (Windows, Linux) or ⌥+arrows (macOS); zoom = Ctrl+wheel/Ctrl +/- or ⌘ on macOS; Mac trackpad pinch zooms in 360 (full screen in flat video); Linux touchpad pinch zooms. Reset = R.
+- Notices for Insta360 files that load (preview in use, missing half of recording, unusable lens) are warnings: Windows `insta360_notice` (video/core_events.rs), macOS `Insta360Notice`, Linux view360/insta360.rs.
+GOTCHAS:
+- Two copies of the projection shader exist in GLSL: core/shaders/equirect.glsl (mpv user shader, Windows) and the macOS/Linux ports. A change in ray construction, coverage, stereo or filtering (Catmull-Rom when magnified, n×n grid when minified) must be made in all three.
+- The shader is written to the data dir at player start; if the folder is read-only the player still runs and mpv reports the missing shader only when 360 is turned on.
+- Thumbnails come from a separate headless mpv and show the flat frame.
+- No "gaze" (look by pointer position) on any platform: drag only.
+CHANGE: new projection kind → types.rs, detection, `shader_opts` + all three shader copies, UniFFI mirror, override menu. New interaction constant → core look.rs and macOS `Look360`. Verify: `cargo test -p lanterna-core video360`, core/tests/integration/projection.rs, Linux sphere render tests (`linux/src/view360/sphere/tests.rs`), `swift test` (macos/Tests/LanternaTests/view360).
+SEE: features/camera-formats, features/playback-engine, features/video-render-windows, features/video-render-macos, features/video-render-linux, features/menus, features/input-shortcuts, features/settings-core, integrations/libmpv-render

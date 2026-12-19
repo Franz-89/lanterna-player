@@ -1,0 +1,16 @@
+# Texts that exist only in the Linux app; the shared ones are in ../shared/i18n.
+menu_button = "Menu principal"
+pip_keep_on_top_hint = "Alt+Espaço → Sempre no topo"
+seek_value = "{position} de {duration}"
+
+# Audio output device (English until translated)
+output_device_default = "Padrão do sistema"
+output_device_missing = "Dispositivo de áudio indisponível. Usando o padrão do sistema."
+cast_no_ffmpeg = "Instale o FFmpeg para transmitir este arquivo para a TV"
+
+# Subtitle translation on Linux
+translation_local_unavailable = "A tradução neste computador não está disponível nesta versão."
+
+# Reasons shown by the session while it keeps the computer awake
+inhibit_playing = "Reproduzindo um vídeo"
+inhibit_casting = "Transmitindo para a TV"

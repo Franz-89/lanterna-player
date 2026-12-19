@@ -1,0 +1,50 @@
+---
+type: Agent Card
+title: Playback engine
+description: Player facade over libmpv in core: load, transport, options, state snapshot, listener callbacks and the Insta360 slow-playback watch.
+tags: [core, playback, mpv]
+status: active
+source_kind: agent-written
+timestamp: 2026-12-19T15:57:15+01:00
+covers: [core/src/engine.rs, core/src/engine/player.rs, core/src/engine/player/load.rs, core/src/engine/player/transport.rs, core/src/engine/player/options.rs, core/src/engine/player/types.rs, core/src/engine/player/media_info.rs, core/src/engine/player/speed_watch.rs, core/src/engine/player/level.rs, core/src/engine/player/dialogue.rs, core/src/engine/player/view.rs, core/src/engine/player/subtitle_style.rs, core/src/engine/player/tests.rs, core/src/common/time_format.rs, core/src/common/time_format/**, core/tests/integration/playback.rs]
+src_hash: 8ff4c91e1e43
+---
+PURPOSE: one UI-agnostic `Player` that all three apps drive. It owns one libmpv handle, one event thread, playback state, per-file track/option choice, resume, the folder playlist and the 360 view. Apps only draw and marshal callbacks; they never talk to libmpv directly.
+ENTRY: `core/src/engine/player.rs` Player::new(PlayerConfig, Arc<dyn PlayerListener>) → Arc<Player>; Player::shutdown (also on Drop)
+- Public API by file: transport.rs (open, open_files, set_selection, pause, seek, frame step, volume, speed, chapters, folder navigation, screenshot, save_resume_now), options.rs (audio/subtitle selection and delay, rotation, fill screen, A-B loop, aspect, subtitle files, update_settings, raw mpv_property/mpv_command, audio_devices, cast_media), view.rs (projection and 360 view), render.rs (GL render API, see integrations/libmpv-render), types.rs (config, state, MediaInfo, listener traits).
+- Event thread body (`Shared::run`) lives in events.rs, shared state in state.rs: both owned by system/threading.
+FLOW:
+1. Player::new loads libmpv from `PlayerConfig::libmpv_path` (MpvLib::load), creates `data_dir` and `data_dir/shader-cache`, builds the option list, creates `Mpv`, adds the dialogue filter if enabled, observes properties (time-pos, duration, pause, volume, mute, speed, aid, sid, eof-reached, paused-for-cache, path, demuxer-cache-time, track-list, audio channel counts), registers the `on_preloaded` hook, then spawns threads `lanterna-events` and `lanterna-view`.
+2. Player::open → require_file → FolderPlaylist::for_file → Shared::load → insta_plan (Insta360 files only) → load_file: `loadfile ... replace` (with the plan's options for Insta360), bumps `FileCtx::generation`, resets per-file state, starts projection detection on its own thread (`lanterna-detect`), stores the playlist. A failed `loadfile` is `CoreError::OpenRefused` and the playing file keeps its state.
+3. mpv fires `on_preloaded` before any decoder exists → Shared::on_preloaded: waits ≤3 s for detection (DETECT_TIMEOUT, else plays flat), reads `track-list`, applies stored per-file prefs (sub/audio delay, rotation), runs `choose_tracks_with_file_prefs` and sets `aid`/`sid`, prepares the dialogue filter, sets the projection, builds `MediaInfo`, sets `file-local-options/start` from the resume store, stores everything in `FileCtx::pending`. Choosing here costs no decoder restart.
+4. FILE_LOADED (events.rs) consumes `pending` → listener `on_file_loaded(MediaInfo)`; later property changes → `on_state_changed(PlaybackState)`; end of file → `on_end_of_file(EndReason)`.
+5. Insta360 merged files: `speed_watch.rs` samples the clock every 250 ms (WATCH_INTERVAL) and, when the PC cannot keep real time, `on_too_slow` switches to the LRV preview next to the file (`switch_to_preview`) or calls `on_slow_playback`; a failed preview reloads the original (`recover_from_failed_preview`). One action per opened file.
+DATA:
+- `PlaybackState` snapshot (Player::state): path, position, duration, paused, volume, muted, speed, audio/subtitle track ids, eof_reached, buffering, buffered.
+- `MediaInfo`: duration, kind (`MediaKind`), tags, video size, `video_rotation` (file metadata + user override via `combined_rotation`), tracks, chapters, resume_position, projection, insta360_* flags (missing twin/lens, preview).
+- `FileCtx` (state.rs) per loaded file; `V360` for projection/view/level; `ResumeStore` in `data_dir` for positions and per-file prefs (sub_delay, audio_delay, rotation, track choice).
+CONTRACT:
+- `PlayerListener` callbacks run on the event thread: on_state_changed, on_file_loaded, on_end_of_file, on_error required; on_playback_restarted, on_tracks_changed, on_projection_changed, on_slow_playback default to no-ops. Every call goes through `guarded`/`call_listener`: a panicking listener is logged, never kills the player.
+- `PlayerConfig`: `wid: Some` = mpv draws into a native window (Windows); `render_api: true` = libmpv render API, UI owns the GL context (macOS, Linux); neither = `vo=null`, `ao=null` (tests).
+- Consumers: windows/src/video/engine.rs, macos/ffi/src/player.rs (UniFFI wrapper, see integrations/uniffi-bridge), linux/src/app/startup.rs create_player.
+- Fixed mpv options: `vo=gpu-next` (replaced by `libmpv` with render API), `osc=no`, `osd-level=0`, `input-default-bindings=no`, `input-vo-keyboard=no`, `keep-open=yes`, `idle=yes`, `audio-display=no`, `sub-auto=fuzzy`, `sub-file-paths=subs:Subs:sub:Subtitles`, `deinterlace=auto`, `terminal=no`. Settings-driven: `hwdec` (`auto-safe`/`no`), `sub-scale`, `audio-device`, `volume`. Render API adds `vd-lavc-dr=no`.
+RULES:
+- Core UI-agnostic; no `unsafe` outside engine/mpv.rs. Bad input returns `CoreError`, never panics (`check_finite`, `path_str` require UTF-8).
+- Public methods start with `alive()?`: after shutdown they return `CoreError::Shutdown`.
+- Clamps: volume 0..=130, speed 0.25..=4.0, seek position ≥ 0. Seek precision: Default=`absolute`, Keyframes (scrubbing), Exact (on release).
+- Resuming on a file parked at its last frame (`keep-open`) restarts it from 0 (`restart_if_finished` asks mpv, not the cached state).
+- Resume applies only when `remember_position` is on and duration ≥ the rule minimum (audio uses AUDIO_MIN_RESUME_DURATION); seeks guard the stored position for RESUME_GUARD (3 s); periodic save every SAVE_INTERVAL (15 s).
+- Work done for a superseded load is dropped by comparing `generation`.
+- A manual projection override applies to one recording; the LRV preview and the reload of the original count as the same recording.
+- Dialogue filter label `@lanterna-dialogue`: compressor, or centre-weighted stereo downmix when source has >2 channels and output is stereo; re-evaluated when channel counts change.
+- Subtitle bottom inset uses `sub-pos` (moves text and ASS alike); `subtitle_pos_for_inset` converts pixels against a 720-high reference margin of 22.
+- `hardware_decoding` toggled during a merged Insta360 file is applied on the next ordinary file (`hwdec_resync`).
+- `format_clock` (core/src/common/time_format.rs): `mm:ss`, `h:mm:ss` from 1 h, floors, non-finite or negative → `00:00`.
+GOTCHAS:
+- The wakeup callback holds only the wake flag and condvar, never `Shared`: dropping the last `Arc<Shared>` inside libmpv's callback would deadlock on its wakeup lock.
+- mpv emits no `aid`/`sid` change when the new file's value equals the previous one: state is set from `FileCtx::chosen` at FILE_LOADED.
+- Per-file mpv values go through `file-local-options/...` so they reset with the next file.
+- `replace_external_subtitle` and `set_ab_loop`-style calls block on the player: call from a worker thread.
+- Tests need a libmpv; `core/tests/integration/playback.rs` uses `vo=null`.
+CHANGE: new transport/option call → the matching file in `engine/player/` (+ `macos/ffi/src/player.rs` wrapper, Windows `video/engine.rs` job, Linux call site); new mpv option at start → Player::new list; new listener hook → types.rs trait with a default body, then each app listener. Verify: `cargo test -p lanterna-core` (integration needs libmpv).
+SEE: features/tracks-subtitles, features/video-360, features/camera-formats, features/screenshots, features/resume-recent, features/playlist, system/threading, integrations/libmpv-api, integrations/libmpv-render, integrations/uniffi-bridge

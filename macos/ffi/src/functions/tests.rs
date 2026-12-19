@@ -1,0 +1,176 @@
+use super::*;
+
+fn scratch(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("lanterna-clean-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn cleaned(dir: &Path) -> bool {
+    lc::Settings::load(dir)
+        .map(|s| s.credentials_cleaned)
+        .unwrap_or(false)
+}
+
+#[test]
+fn the_real_cleanup_is_remembered_and_runs_only_once() {
+    let dir = scratch("once");
+    let real = speech::keychain::LEGACY_SERVICE;
+    assert_eq!(clean_saved_keys_with(&dir, real, |_| Ok(3)), 3);
+    assert!(cleaned(&dir));
+    assert_eq!(
+        clean_saved_keys_with(&dir, real, |_| panic!("must not run twice")),
+        0
+    );
+}
+
+#[test]
+fn a_failed_cleanup_is_not_remembered_so_it_runs_again() {
+    let dir = scratch("failed");
+    let real = speech::keychain::LEGACY_SERVICE;
+    assert_eq!(
+        clean_saved_keys_with(&dir, real, |_| Err("locked".into())),
+        0
+    );
+    assert!(!cleaned(&dir));
+    assert_eq!(clean_saved_keys_with(&dir, real, |_| Ok(1)), 1);
+    assert!(cleaned(&dir));
+}
+
+#[test]
+fn a_test_prefix_never_marks_the_real_cleanup_as_done() {
+    let dir = scratch("test-prefix");
+    assert_eq!(clean_saved_keys_with(&dir, "Lanterna/test", |_| Ok(2)), 2);
+    assert!(!cleaned(&dir));
+}
+
+#[test]
+fn an_empty_prefix_touches_nothing() {
+    let dir = scratch("empty");
+    assert_eq!(
+        clean_saved_keys_with(&dir, "", |_| panic!("must not run")),
+        0
+    );
+    assert!(!cleaned(&dir));
+}
+
+#[test]
+fn track_cycling_and_language_choices_reach_the_core_rules() {
+    assert_eq!(next_track_id(vec![1, 2, 3], Some(3), true), None);
+    assert_eq!(next_track_id(vec![1, 2, 3], Some(3), false), Some(1));
+    assert_eq!(next_track_id(vec![4, 5], Some(99), false), Some(4));
+    assert_eq!(preferred_languages().len(), 10);
+    let sv = preferred_language_options(Some("sv".into()));
+    assert_eq!(
+        (sv.selected, sv.codes[0].as_str(), sv.codes.len()),
+        (0, "sv", 11)
+    );
+    assert_eq!(preferred_language_options(None).selected, 10);
+    assert_eq!(
+        apply_preferred_language(vec!["it".into(), "en".into()], 1),
+        vec!["en", "it"]
+    );
+}
+
+#[test]
+fn screenshot_names_follow_the_rule_of_the_core() {
+    assert_eq!(
+        screenshot_file_name(
+            "a/b:c".into(),
+            "Lanterna".into(),
+            "2026-01-02 03-04-05".into()
+        ),
+        "a_b_c 2026-01-02 03-04-05.png"
+    );
+    assert_eq!(
+        screenshot_file_name("  ".into(), "Lanterna".into(), "t".into()),
+        "Lanterna t.png"
+    );
+    let hidden = screenshot_file_name(".hidden".into(), "Lanterna".into(), "t".into());
+    assert_eq!(hidden, "hidden t.png");
+    let long = screenshot_file_name("x".repeat(500), "Lanterna".into(), "t".into());
+    assert!(long.len() <= 255);
+}
+
+#[test]
+fn a_second_screenshot_of_the_same_second_gets_a_counter() {
+    let dir = std::env::temp_dir().join(format!("lanterna-shot-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = |t: &str| {
+        screenshot_file_path(
+            dir.to_string_lossy().into_owned(),
+            t.into(),
+            "Lanterna".into(),
+            "2026-01-02 03-04-05".into(),
+        )
+    };
+    let first = path("Film");
+    let second = path("Film");
+    assert!(first.ends_with("Film 2026-01-02 03-04-05.png"));
+    assert!(second.ends_with("Film 2026-01-02 03-04-05 (2).png"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_bridged_rules_follow_core() {
+    assert_eq!(repeat_next(Repeat::Folder), Repeat::Off);
+    assert!(can_step_in_folder(2, 3, true, Repeat::Folder));
+    assert!(!can_step_in_folder(2, 3, true, Repeat::Off));
+    let entry = RecentEntry {
+        path: "/v/a.mkv".into(),
+        position: 94.99999999,
+        duration: 100.0,
+        opened_at: 1,
+    };
+    assert!(
+        recent_is_finished(entry.clone(), 0.0),
+        "the fraction is compared in single precision, like the Rust apps"
+    );
+    assert_eq!(recent_continue_position(entry.clone(), 0.0), None);
+    assert!(recent_continue_entries(vec![entry], 0.0).is_empty());
+    assert_eq!(
+        prepare_open_files(vec![
+            "/v/b.mp4".into(),
+            "/v/notes.txt".into(),
+            "/v/a.mkv".into()
+        ]),
+        OpenSelection::Playlist {
+            paths: vec!["/v/b.mp4".into(), "/v/a.mkv".into()]
+        }
+    );
+    assert_eq!(
+        prepare_open_files(vec!["/v/notes.txt".into()]),
+        OpenSelection::Single {
+            path: "/v/notes.txt".into()
+        }
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn settings_that_cannot_be_written_load_as_defaults() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
+    // A user that can write anyway (root) cannot show the failure: nothing to check then.
+    let writable = std::fs::write(dir.path().join("probe"), b"").is_ok();
+    let loaded = load_settings(
+        dir.path().to_string_lossy().into_owned(),
+        Some("it-IT".into()),
+    );
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    if !writable {
+        let settings = loaded.expect("a read-only settings folder must not stop the app");
+        assert_eq!(
+            settings.audio_languages.first().map(String::as_str),
+            Some("it")
+        );
+    }
+}
+
+#[test]
+fn the_subtitle_picker_offers_the_core_list() {
+    let list = subtitle_extensions();
+    assert!(list.iter().any(|e| e == "smi"));
+    assert_eq!(list.len(), lc::media::formats::SUBTITLE_EXTENSIONS.len());
+}

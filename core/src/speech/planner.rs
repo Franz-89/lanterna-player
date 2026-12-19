@@ -27,7 +27,15 @@ pub struct PlanRequest<'a> {
 
 impl<'a> PlanRequest<'a> {
     pub fn new(position: f64, duration: f64, covered: &'a [(f64, f64)]) -> Self {
-        Self { position, duration, covered, in_flight: None, chunk_len: CHUNK_SECS, lookahead: LOOKAHEAD_SECS, complete_whole_file: true }
+        Self {
+            position,
+            duration,
+            covered,
+            in_flight: None,
+            chunk_len: CHUNK_SECS,
+            lookahead: LOOKAHEAD_SECS,
+            complete_whole_file: true,
+        }
     }
 }
 
@@ -83,7 +91,11 @@ pub fn next_chunk(req: &PlanRequest) -> Option<(f64, f64)> {
     let mut blocked = req.covered.to_vec();
     blocked.extend(req.in_flight);
     let blocked = merge_ranges(blocked, GAP_EPS);
-    let position = if req.position.is_finite() { req.position.clamp(0.0, duration) } else { 0.0 };
+    let position = if req.position.is_finite() {
+        req.position.clamp(0.0, duration)
+    } else {
+        0.0
+    };
     let from = (position - BACKTRACK_SECS).max(0.0);
     let window_end = position + req.lookahead;
     let start = match first_uncovered(&blocked, from, duration) {
@@ -109,92 +121,62 @@ pub fn clip_to_chunk(segments: Vec<Cue>, chunk_start: f64, chunk_end: f64) -> Ve
         .collect()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn plan(position: f64, duration: f64, covered: &[(f64, f64)]) -> Option<(f64, f64)> {
-        next_chunk(&PlanRequest { complete_whole_file: false, ..PlanRequest::new(position, duration, covered) })
+/// Percent of the file the generated subtitles cover.
+pub fn coverage_percent(covered: &[(f64, f64)], duration: f64) -> u8 {
+    if !(duration.is_finite() && duration > 0.0) {
+        return 0;
     }
-
-    #[test]
-    fn starts_at_the_position_with_a_two_second_backtrack() {
-        assert_eq!(plan(0.0, 600.0, &[]), Some((0.0, 30.0)));
-        assert_eq!(plan(100.0, 600.0, &[]), Some((98.0, 128.0)));
-    }
-
-    #[test]
-    fn continues_after_what_is_covered() {
-        assert_eq!(plan(0.0, 600.0, &[(0.0, 30.0)]), Some((30.0, 60.0)));
-        assert_eq!(plan(100.0, 600.0, &[(90.0, 130.0)]), Some((130.0, 160.0)));
-    }
-
-    #[test]
-    fn chunk_ends_where_the_next_covered_range_starts() {
-        assert_eq!(plan(0.0, 600.0, &[(0.0, 10.0), (25.0, 40.0)]), Some((10.0, 25.0)));
-    }
-
-    #[test]
-    fn a_seek_into_an_uncovered_area_restarts_there() {
-        let covered = [(0.0, 300.0)];
-        assert_eq!(plan(1000.0, 3600.0, &covered), Some((998.0, 1028.0)));
-    }
-
-    #[test]
-    fn stops_when_the_lookahead_is_covered() {
-        assert_eq!(plan(0.0, 3600.0, &[(0.0, 300.0)]), None);
-        assert_eq!(plan(0.0, 3600.0, &[(0.0, 299.0)]), Some((299.0, 329.0)));
-    }
-
-    #[test]
-    fn stops_at_the_end_and_takes_the_last_scrap() {
-        assert_eq!(plan(0.0, 100.0, &[(0.0, 100.0)]), None);
-        assert_eq!(plan(0.0, 100.0, &[(0.0, 99.9)]), None);
-        assert_eq!(plan(0.0, 30.5, &[]), Some((0.0, 30.5)));
-        assert_eq!(plan(90.0, 100.0, &[]), Some((88.0, 100.0)));
-    }
-
-    #[test]
-    fn in_flight_is_not_planned_twice() {
-        let req = PlanRequest { in_flight: Some((0.0, 30.0)), complete_whole_file: false, ..PlanRequest::new(0.0, 600.0, &[]) };
-        assert_eq!(next_chunk(&req), Some((30.0, 60.0)));
-    }
-
-    #[test]
-    fn completes_the_file_from_the_start_only_when_asked() {
-        let covered = [(98.0, 600.0)];
-        let mut req = PlanRequest::new(100.0, 600.0, &covered);
-        assert_eq!(next_chunk(&req), Some((0.0, 30.0)));
-        req.complete_whole_file = false;
-        assert_eq!(next_chunk(&req), None);
-        // The two seconds before a covered start are still cut as a short chunk.
-        let covered = [(100.0, 600.0)];
-        assert_eq!(plan(100.0, 600.0, &covered), Some((98.0, 100.0)));
-        let covered = [(0.0, 600.0)];
-        assert_eq!(next_chunk(&PlanRequest::new(100.0, 600.0, &covered)), None);
-    }
-
-    #[test]
-    fn bad_input_gives_nothing() {
-        assert_eq!(plan(0.0, 0.0, &[]), None);
-        assert_eq!(plan(0.0, f64::NAN, &[]), None);
-        assert_eq!(plan(f64::NAN, 100.0, &[]), Some((0.0, 30.0)));
-        assert_eq!(plan(500.0, 100.0, &[]), Some((98.0, 100.0)));
-        let req = PlanRequest { chunk_len: 0.0, ..PlanRequest::new(0.0, 100.0, &[]) };
-        assert_eq!(next_chunk(&req), None);
-    }
-
-    #[test]
-    fn merge_ranges_joins_overlaps_and_near_neighbours() {
-        let merged = merge_ranges(vec![(10.0, 20.0), (0.0, 5.0), (5.1, 8.0), (19.0, 25.0), (f64::NAN, 1.0), (3.0, 3.0)], 0.25);
-        assert_eq!(merged, vec![(0.0, 8.0), (10.0, 25.0)]);
-    }
-
-    #[test]
-    fn clip_shifts_and_cuts_at_the_chunk_edges() {
-        let segments = vec![Cue::new(-0.5, 2.0, "a"), Cue::new(28.0, 33.0, "b"), Cue::new(31.0, 32.0, "c"), Cue::new(29.99, 30.5, "d")];
-        let cues = clip_to_chunk(segments, 60.0, 90.0);
-        let got: Vec<_> = cues.iter().map(|c| (c.start, c.end, c.text.as_str())).collect();
-        assert_eq!(got, [(60.0, 62.0, "a"), (88.0, 90.0, "b")]);
-    }
+    let done: f64 = covered
+        .iter()
+        .map(|(s, e)| (e.min(duration) - s.max(0.0)).max(0.0))
+        .sum();
+    (done / duration * 100.0).floor().clamp(0.0, 100.0) as u8
 }
+
+/// The stretches of the chunk `(start, end)` that count as done when the lines in `failed` could not be
+/// translated: the chunk without those lines (clamped to the chunk). Empty when nothing is left.
+pub fn done_ranges(chunk: (f64, f64), failed: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut failed: Vec<(f64, f64)> = failed
+        .iter()
+        .map(|&(s, e)| (s.max(chunk.0), e.min(chunk.1)))
+        .filter(|r| r.1 > r.0)
+        .collect();
+    failed.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut out = Vec::new();
+    let mut at = chunk.0;
+    for (s, e) in failed {
+        if s > at {
+            out.push((at, s));
+        }
+        at = at.max(e);
+    }
+    if at < chunk.1 {
+        out.push((at, chunk.1));
+    }
+    out
+}
+
+/// Seconds not covered by `covered` inside `[0, duration]`, as ranges: what a translation cannot do
+/// yet because the text it translates has not been generated.
+pub fn gaps(covered: &[(f64, f64)], duration: f64) -> Vec<(f64, f64)> {
+    let mut out = Vec::new();
+    let mut at = 0.0;
+    for &(s, e) in covered {
+        if s > at {
+            out.push((at, s));
+        }
+        at = at.max(e);
+    }
+    if at < duration {
+        out.push((at, duration));
+    }
+    out
+}
+
+/// Speed of one chunk in times real time; `None` when the chunk is too short to tell.
+pub fn realtime_factor(chunk_secs: f64, took_secs: f64) -> Option<f64> {
+    (chunk_secs >= 10.0 && took_secs > 0.0).then(|| chunk_secs / took_secs)
+}
+
+#[cfg(test)]
+mod tests;

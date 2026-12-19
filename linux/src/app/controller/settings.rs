@@ -1,0 +1,176 @@
+//! The user's settings as the controller applies them: delays, repeat, the output device.
+
+use super::*;
+
+impl Controller {
+    // ---- settings
+
+    /// Applies new settings: the player re-applies what it can to the open file and the next ones,
+    /// and the file on disk follows after a short quiet time. The volume the settings hold is the
+    /// controller's own, so it is kept.
+    pub fn update_settings(&self, mut new: Settings) {
+        let old = {
+            let mut current = self.settings.borrow_mut();
+            new.volume = current.volume;
+            new.window = current.window;
+            std::mem::replace(&mut *current, new.clone())
+        };
+        let (device_changed, recent_changed) = (
+            old.audio_device != new.audio_device,
+            old.remember_recent != new.remember_recent,
+        );
+        let remember = new.remember_recent;
+        let level_changed = old.level_horizon != new.level_horizon;
+        let bridge = self.bridge.clone();
+        self.run("update settings", None, move |p| {
+            p.update_settings(new)?;
+            // The 360 pass reads the levelling from the player: drawn again only once it has it.
+            if level_changed {
+                bridge.push(Raw::LevelApplied);
+            }
+            Ok(())
+        });
+        self.schedule_save();
+        if device_changed {
+            self.device_fallback.set(false);
+            self.check_audio_device();
+        }
+        if recent_changed {
+            if remember {
+                self.refresh_recent();
+            } else {
+                self.clear_recent();
+            }
+        }
+        self.notify(&Update::Settings);
+    }
+
+    // ---- delays, repeat, output device
+
+    /// The open file's remembered delays and tracks.
+    pub fn file_preferences(&self) -> FilePrefs {
+        self.file_prefs.borrow().1
+    }
+
+    /// Reads the preferences the core holds for `path` on the worker thread.
+    pub(crate) fn read_file_preferences(&self, path: String) {
+        let bridge = self.bridge.clone();
+        self.run("read file preferences", None, move |p| {
+            bridge.push(Raw::FilePrefs {
+                path,
+                prefs: p.file_preferences(),
+            });
+            Ok(())
+        });
+    }
+
+    /// Moves the subtitle or audio delay of the open file by `step_ms` (`None` resets it) and
+    /// remembers it; the new value comes back as [`Update::Delay`].
+    pub fn change_delay(&self, audio: bool, step_ms: Option<i64>) {
+        // The file the key was pressed for: if another one is loading by the time the command runs,
+        // the delay is not applied to it.
+        let Some(path) = self.media.borrow().as_ref().map(|m| m.path.clone()) else {
+            return;
+        };
+        let bridge = self.bridge.clone();
+        self.run("change delay", None, move |p| {
+            if p.state().path.as_deref() != Some(path.as_str()) {
+                return Ok(());
+            }
+            let prefs = p.file_preferences();
+            let old = if audio {
+                prefs.audio_delay
+            } else {
+                prefs.sub_delay
+            }
+            .unwrap_or_default();
+            let ms = step_ms.map_or(0, |step| {
+                crate::menus::delay_millis(old).saturating_add(step)
+            });
+            let seconds = ms as f64 / 1000.0;
+            if audio {
+                p.set_audio_delay(seconds)?;
+            } else {
+                p.set_subtitle_delay(seconds)?;
+            }
+            bridge.push(Raw::Delay { path, audio, ms });
+            Ok(())
+        });
+    }
+
+    pub fn repeat(&self) -> Repeat {
+        self.repeat.get()
+    }
+
+    /// Repeat off, the file, or the folder (the playlist wraps round after the last file).
+    pub fn set_repeat(&self, mode: Repeat) {
+        if self.repeat.replace(mode) == mode {
+            return;
+        }
+        self.run("repeat", None, move |p| {
+            p.mpv_command(&[
+                "set",
+                "loop-file",
+                if mode == Repeat::File { "inf" } else { "no" },
+            ])?;
+            p.set_repeat(mode)
+        });
+        self.notify(&Update::Repeat(mode));
+    }
+
+    /// The output devices mpv lists now, as `(name, description)`.
+    pub fn audio_devices(&self) -> Vec<(String, String)> {
+        self.player()
+            .and_then(|p| p.audio_devices().ok())
+            .unwrap_or_default()
+    }
+
+    /// Checks, off the main thread and only when a device is remembered, that it is still there.
+    pub fn check_audio_device(&self) {
+        let Some(name) = self
+            .settings
+            .borrow()
+            .audio_device
+            .clone()
+            .filter(|name| name != "auto")
+        else {
+            self.device_fallback.set(false);
+            return;
+        };
+        if !self.persist {
+            return;
+        }
+        let bridge = self.bridge.clone();
+        self.run("check audio device", None, move |p| {
+            // A failed or empty list is a transient answer: it never counts as "missing".
+            if let Ok(list) = p.audio_devices()
+                && !list.is_empty()
+            {
+                let present = list.iter().any(|(n, _)| *n == name);
+                bridge.push(Raw::AudioDevice { name, present });
+            }
+            Ok(())
+        });
+    }
+
+    /// The remembered device stays in the settings: while it is absent playback uses the default
+    /// device, and the saved one is used again as soon as it is listed.
+    pub(crate) fn on_audio_device(&self, name: &str, present: bool) {
+        if self.closing.get() || self.settings.borrow().audio_device.as_deref() != Some(name) {
+            return;
+        }
+        if !present && !self.device_fallback.get() {
+            self.device_fallback.set(true);
+            self.run("audio device fallback", None, |p| {
+                p.mpv_command(&["set", "audio-device", "auto"])
+            });
+            self.notify(&Update::AudioDeviceMissing);
+        } else if present && self.device_fallback.get() {
+            self.device_fallback.set(false);
+            let name = name.to_owned();
+            self.run("audio device back", None, move |p| {
+                p.mpv_command(&["set", "audio-device", &name])
+            });
+        }
+    }
+}

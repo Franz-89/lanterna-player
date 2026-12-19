@@ -4,13 +4,17 @@
 
 use std::time::{Duration, Instant};
 
-use windows::Win32::UI::WindowsAndMessaging::{IsIconic, SW_RESTORE, SetForegroundWindow, SetTimer, ShowWindow};
+use windows::Win32::UI::WindowsAndMessaging::{
+    IsIconic, SW_RESTORE, SetForegroundWindow, SetTimer, ShowWindow,
+};
 
-use super::{App, TIMER_INTEGRATE};
+use crate::app::{App, TIMER_INTEGRATE};
+
+use crate::app::single;
 use crate::input::Command;
-use crate::single;
-use crate::smtc::{MediaKey, Smtc, Status};
-use crate::taskbar::{self, Taskbar, ThumbState};
+use crate::media_session::smtc::{MediaKey, Smtc, Status};
+use crate::platform::sleep_guard::{SleepGuard, hold_for};
+use crate::platform::taskbar::{self, Taskbar, ThumbState};
 use crate::window;
 
 /// The timeline is re-sent at least this often while playing (the system extrapolates between).
@@ -22,6 +26,8 @@ const SEEK_TOLERANCE: f64 = 1.5;
 pub struct Integrations {
     smtc: Option<Smtc>,
     taskbar: Option<Taskbar>,
+    /// Keeps the PC (and, for video, the screen) awake while a file plays.
+    sleep: Option<SleepGuard>,
     started: bool,
     button_created: bool,
     title_sent: Option<String>,
@@ -30,12 +36,12 @@ pub struct Integrations {
 }
 
 impl App {
-    pub(super) fn invalidate_audio_metadata(&mut self) {
+    pub(crate) fn invalidate_audio_metadata(&mut self) {
         self.integrations.title_sent = None;
         self.integrations.timeline_sent = None;
     }
 
-    pub(super) fn sync_smtc_cover(&self) {
+    pub(crate) fn sync_smtc_cover(&self) {
         if let Some(smtc) = &self.integrations.smtc {
             smtc.set_thumbnail(self.cover.as_ref().map(|cover| cover.path.as_path()));
         }
@@ -47,7 +53,7 @@ impl App {
         }
     }
 
-    pub(super) fn schedule_integrations(&mut self, delay_ms: u32) {
+    pub(crate) fn schedule_integrations(&mut self, delay_ms: u32) {
         if self.integrations.started {
             return;
         }
@@ -60,7 +66,10 @@ impl App {
     pub fn on_integrate_timer(&mut self) {
         // SAFETY: plain timer call.
         unsafe {
-            let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(Some(self.hwnd), TIMER_INTEGRATE);
+            let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(
+                Some(self.hwnd),
+                TIMER_INTEGRATE,
+            );
         }
         if self.integrations.started || self.shutting_down {
             return;
@@ -78,9 +87,9 @@ impl App {
     pub fn on_taskbar_button_created(&mut self) {
         self.integrations.button_created = true;
         if self.integrations.started {
-            if let Some(t) = self.integrations.taskbar.as_mut() {
-                t.invalidate_progress();
-            }
+            // A new taskbar button (Explorer restarted) has no thumbnail buttons: build the whole
+            // toolbar again instead of reusing the one registered for the old button.
+            self.integrations.taskbar = None;
             self.create_taskbar();
             self.sync_integrations();
         }
@@ -97,17 +106,35 @@ impl App {
     }
 
     /// Mirrors the playback state to the shell. Cheap when nothing changed.
-    pub(super) fn sync_integrations(&mut self) {
+    pub(crate) fn sync_integrations(&mut self) {
         if !self.integrations.started {
             return;
         }
         let playing = self.has_media && !self.st.paused && !self.st.eof_reached;
+        let has_video = self.info.as_ref().is_some_and(|i| i.video_width > 0);
+        let want = hold_for(playing, has_video);
+        if self.integrations.sleep.as_ref().map(SleepGuard::hold) != want {
+            self.integrations.sleep = want.map(SleepGuard::new);
+        }
         let (can_previous, can_next) = (self.can_step_file(false), self.can_step_file(true));
         if let Some(t) = self.integrations.taskbar.as_mut() {
-            t.update(ThumbState { playing, has_media: self.has_media, can_previous, can_next });
-            t.set_progress(taskbar::progress_for(self.has_media, self.st.paused, self.st.eof_reached, self.st.position, self.st.duration));
+            t.update(ThumbState {
+                playing,
+                has_media: self.has_media,
+                can_previous,
+                can_next,
+            });
+            t.set_progress(taskbar::progress_for(
+                self.has_media,
+                self.st.paused,
+                self.st.eof_reached,
+                self.st.position,
+                self.st.duration,
+            ));
         }
-        let Some(smtc) = self.integrations.smtc.as_mut() else { return };
+        let Some(smtc) = self.integrations.smtc.as_mut() else {
+            return;
+        };
         smtc.set_status(if !self.has_media {
             Status::Stopped
         } else if playing {
@@ -119,7 +146,12 @@ impl App {
         if self.integrations.title_sent.as_deref() != Some(self.title.as_str())
             && let Some(info) = &self.info
         {
-            smtc.set_metadata(info.kind, &self.title, info.artist.as_deref(), info.album.as_deref());
+            smtc.set_metadata(
+                info.kind,
+                &self.title,
+                info.artist.as_deref(),
+                info.album.as_deref(),
+            );
             self.integrations.title_sent = Some(self.title.clone());
             if let Some(cover) = &self.cover {
                 smtc.set_thumbnail(Some(&cover.path));
@@ -134,8 +166,14 @@ impl App {
         let due = match self.integrations.timeline_sent {
             None => true,
             Some((at, pos, was_playing)) => {
-                let expected = if was_playing { pos + at.elapsed().as_secs_f64() * self.st.speed } else { pos };
-                was_playing != playing || (position - expected).abs() > SEEK_TOLERANCE || (playing && at.elapsed() > TIMELINE_HEARTBEAT)
+                let expected = if was_playing {
+                    pos + at.elapsed().as_secs_f64() * self.st.speed
+                } else {
+                    pos
+                };
+                was_playing != playing
+                    || (position - expected).abs() > SEEK_TOLERANCE
+                    || (playing && at.elapsed() > TIMELINE_HEARTBEAT)
             }
         };
         if due && self.st.duration > 0.0 {
@@ -167,7 +205,8 @@ impl App {
             MediaKey::Next => self.execute(Command::NextFile),
             MediaKey::Previous => self.execute(Command::PreviousFile),
             MediaKey::Seek(secs) => {
-                self.engine.run_keyed("seek", move |p| p.seek_absolute(secs));
+                self.engine
+                    .run_keyed("seek", move |p| p.seek_absolute(secs));
             }
         }
         self.flush();

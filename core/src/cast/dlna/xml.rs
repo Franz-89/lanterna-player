@@ -1,7 +1,8 @@
 //! Minimal XML handling: enough to read UPnP descriptions and SOAP messages (no DTD, no validation).
 //! Element names are matched without their namespace prefix.
 
-/// Escapes text for an element body or an attribute value.
+/// Escapes text for an element body or an attribute value. Control characters that XML 1.0 cannot
+/// carry (the TV rejects the whole document) are dropped.
 pub(crate) fn escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 8);
     for c in s.chars() {
@@ -11,6 +12,8 @@ pub(crate) fn escape(s: &str) -> String {
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&apos;"),
+            '\t' | '\n' | '\r' => out.push(c),
+            c if c.is_control() && (c as u32) < 0x20 => {}
             c => out.push(c),
         }
     }
@@ -115,7 +118,12 @@ fn next_tag(xml: &str, mut pos: usize) -> Option<Tag<'_>> {
         };
         let full = body.split(char::is_whitespace).next().unwrap_or("");
         let name = full.rsplit(':').next().unwrap_or(full);
-        return Some(Tag { start: lt, end: end + 1, name, kind });
+        return Some(Tag {
+            start: lt,
+            end: end + 1,
+            name,
+            kind,
+        });
     }
 }
 
@@ -178,7 +186,10 @@ pub(crate) fn text(xml: &str, name: &str) -> Option<String> {
 /// Trimmed, unescaped text of an element body (a CDATA section is taken literally).
 pub(crate) fn text_of(inner: &str) -> String {
     let t = inner.trim();
-    match t.strip_prefix("<![CDATA[").and_then(|c| c.strip_suffix("]]>")) {
+    match t
+        .strip_prefix("<![CDATA[")
+        .and_then(|c| c.strip_suffix("]]>"))
+    {
         Some(c) => c.to_string(),
         None => unescape(t),
     }
@@ -205,35 +216,4 @@ pub(crate) fn children(xml: &str) -> Vec<(&str, &str)> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn escape_roundtrip() {
-        let s = "a & b < c > \"d\" 'e'";
-        assert_eq!(escape(s), "a &amp; b &lt; c &gt; &quot;d&quot; &apos;e&apos;");
-        assert_eq!(unescape(&escape(s)), s);
-    }
-
-    #[test]
-    fn unescape_numeric_and_unknown() {
-        assert_eq!(unescape("&#65;&#x42;&bogus; &amp"), "AB&bogus; &amp");
-        assert_eq!(unescape("&amp;lt;"), "&lt;");
-    }
-
-    #[test]
-    fn finds_elements_ignoring_prefixes_and_nesting() {
-        let xml = r#"<?xml version="1.0"?><a:r xmlns:a="x"><!-- c --><a:s><s>1</s></a:s><s>2 &amp; 3</s><e/></a:r>"#;
-        assert_eq!(elements(xml, "s"), vec!["<s>1</s>", "2 &amp; 3"]);
-        assert_eq!(text(xml, "e").as_deref(), Some(""));
-        let kids = children(first(xml, "r").unwrap());
-        assert_eq!(kids.iter().map(|k| k.0).collect::<Vec<_>>(), vec!["s", "s", "e"]);
-    }
-
-    #[test]
-    fn cdata_and_quoted_gt() {
-        let xml = r#"<a x="1>2"><b><![CDATA[<x>&]]></b></a>"#;
-        assert_eq!(text(xml, "b").as_deref(), Some("<x>&"));
-        assert!(first(xml, "a").is_some());
-    }
-}
+mod tests;

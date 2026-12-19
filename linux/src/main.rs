@@ -1,0 +1,485 @@
+//! Lanterna for Linux. Usage: `lanterna [file] [--measure]`.
+
+mod a11y;
+mod app;
+mod audio_mode;
+mod cast;
+mod controls;
+mod dialogs;
+mod draw;
+mod empty_state;
+mod i18n;
+mod input;
+mod media_session;
+mod menus;
+mod panels;
+mod pip;
+mod platform;
+mod speech;
+mod theme;
+mod tracks;
+mod video;
+mod view360;
+mod window;
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Duration;
+
+use crate::app::controller::{Bridge, Controller, Update};
+use crate::app::startup::{Event, Startup};
+use crate::app::{controller, session_end, startup};
+use crate::platform::{inhibit, logging, portal, timing, util};
+use crate::video::VideoView;
+use adw::prelude::*;
+use gtk::{gio, glib};
+use lanterna_core::{MediaKind, media::formats};
+
+/// Longest a `--measure` run with a file may take before it reports and quits.
+const MEASURE_WATCHDOG: Duration = Duration::from_secs(30);
+
+/// How long an audio file's window gets to be drawn before `--measure` reports.
+const MEASURE_AUDIO_SETTLE: Duration = Duration::from_millis(400);
+
+/// How long after the window is painted the desktop integrations start if no video frame came.
+const DESKTOP_FALLBACK: Duration = Duration::from_secs(2);
+
+const APP_ID: &str = "io.github.franz_89.lanterna-player";
+
+/// What the running application shares between its signal handlers (main thread only).
+#[derive(Clone)]
+struct Session {
+    startup: Rc<Startup>,
+    controller: Rc<Controller>,
+    video: Rc<RefCell<Option<VideoView>>>,
+    /// Media controls and sleep inhibition, started once the first frame is up.
+    desktop: Rc<RefCell<Option<Desktop>>>,
+}
+
+/// The parts that connect the player to the desktop session.
+struct Desktop {
+    mpris: media_session::Mpris,
+    inhibitor: inhibit::Inhibitor,
+}
+
+/// Starts the desktop integrations (once). Not part of the start-up path: it runs after the first
+/// frame, so registering on the session bus never delays it.
+fn start_desktop(app: &adw::Application, session: &Session) {
+    if session.desktop.borrow().is_some() {
+        return;
+    }
+    let Some(window) = app.active_window() else {
+        return;
+    };
+    let desktop = Desktop {
+        mpris: media_session::Mpris::start(&session.controller, &window),
+        inhibitor: inhibit::Inhibitor::start(app.upcast_ref(), &window, &session.controller),
+    };
+    *session.desktop.borrow_mut() = Some(desktop);
+}
+
+fn main() -> glib::ExitCode {
+    timing::init();
+    logging::init();
+    set_locale();
+
+    // `--measure` is ours: strip it before GApplication parses the command line.
+    let mut measure = false;
+    let args: Vec<String> = std::env::args()
+        .filter(|arg| {
+            let is_measure = arg == "--measure";
+            measure |= is_measure;
+            !is_measure
+        })
+        .collect();
+    // A file argument is a path or a URI (the desktop file passes `%U`, so a file manager sends
+    // `file://...`). Only local files can be played: any other URI is reported once the window exists.
+    // Several files are one playlist, in the order given.
+    let given: Vec<Option<PathBuf>> = args
+        .iter()
+        .skip(1)
+        .filter(|arg| !arg.starts_with('-'))
+        .map(|arg| {
+            // An existing file wins over URI parsing: `a:b.mkv` is a name, not a scheme.
+            if Path::new(arg).exists() {
+                Some(PathBuf::from(arg))
+            } else {
+                gio::File::for_commandline_arg(arg).path()
+            }
+        })
+        .collect();
+    let has_file = !given.is_empty();
+    // In the Flatpak a file from "Open with" arrives as a document portal path: use the real one.
+    let files: Vec<PathBuf> = given.into_iter().flatten().map(portal::host_path).collect();
+
+    // The player thread starts here and creates the player once the window has painted.
+    let (settings, config_dir, invalid_file) = controller::load_settings();
+    // Before anything is built: every label is read in the active language.
+    i18n::apply_setting(settings.ui_language.as_deref());
+    let bridge = Bridge::new();
+    let startup = Rc::new(Startup::begin(files, settings.clone(), bridge.listener()));
+    let controller = Controller::new(
+        bridge,
+        {
+            let startup = startup.clone();
+            move |paths| startup.request_open(paths)
+        },
+        settings,
+        config_dir,
+        invalid_file,
+        !measure,
+    );
+
+    let app = adw::Application::builder()
+        .application_id(APP_ID)
+        .flags(gio::ApplicationFlags::HANDLES_OPEN)
+        .build();
+    let session = Session {
+        startup: startup.clone(),
+        controller: controller.clone(),
+        video: Rc::default(),
+        desktop: Rc::default(),
+    };
+    app.connect_startup(|_| {
+        window::setup_style();
+        // The window and the dash show the installed icon of the same name.
+        gtk::Window::set_default_icon_name(APP_ID);
+    });
+    app.connect_activate({
+        let session = session.clone();
+        move |app| show(app, &session, &[], measure, has_file)
+    });
+    app.connect_open({
+        let session = session.clone();
+        move |app, files, _| show(app, &session, files, measure, has_file)
+    });
+    app.connect_shutdown(move |_| {
+        // The TV stops before the process goes. On a normal close it has its own few seconds before
+        // the cleanup deadline starts; when the session is ending that deadline already runs, so
+        // the TV gets less and the resume position is still saved in time.
+        app::state::stop_cast(session_end::deadline_armed());
+        // Whatever started the exit, the cleanup below has a deadline until it is done. It runs
+        // before the speech cleanup too: a recognizer that does not die must not hold the exit.
+        session_end::arm_deadline();
+        // The recognizer of generated subtitles goes with the window.
+        app::state::stop_speech();
+        // The preview worker has its own mpv: stop it before anything else frees libmpv.
+        app::state::stop_previews();
+        if let Some(desktop) = session.desktop.take() {
+            desktop.mpris.shutdown();
+            desktop.inhibitor.shutdown();
+        }
+        // Free the renderer while the GL context still exists, then stop the player.
+        if let Some(video) = session.video.take() {
+            video.release();
+        }
+        // Before the player: the start-up thread must not create or open anything from here on.
+        session.startup.quit();
+        session.controller.shutdown();
+        session_end::cleanup_done();
+    });
+
+    // Another instance already running means this process only forwards its file and exits.
+    if app.register(gio::Cancellable::NONE).is_ok() {
+        startup.decide(!app.is_remote());
+        // Only the instance that stays alive persists anything: a forwarding one has stale data.
+        if !app.is_remote() {
+            session_end::install(&app, &controller);
+        }
+    }
+    app.run_with_args(&args)
+}
+
+/// Runs `handler` on the main loop whenever the process gets `signal`. The glib bindings do not
+/// wrap `g_unix_signal_add`, so it is called directly; the handler lives as long as the process.
+pub(crate) fn on_unix_signal(signal: i32, handler: impl Fn() + 'static) {
+    unsafe extern "C" fn trampoline(data: *mut std::ffi::c_void) -> std::ffi::c_int {
+        // SAFETY: `data` is the leaked `Box<Box<dyn Fn()>>` made below, never freed; the source
+        // is attached to the default context, so this runs on the main thread that created it.
+        let handler = unsafe { &*(data as *const Box<dyn Fn()>) };
+        handler();
+        1 // G_SOURCE_CONTINUE
+    }
+    unsafe extern "C" {
+        fn g_unix_signal_add(
+            signum: std::ffi::c_int,
+            handler: unsafe extern "C" fn(*mut std::ffi::c_void) -> std::ffi::c_int,
+            user_data: *mut std::ffi::c_void,
+        ) -> std::ffi::c_uint;
+    }
+    let data = Box::into_raw(Box::new(Box::new(handler) as Box<dyn Fn()>));
+    // SAFETY: the symbol is in libglib, which is linked; `data` stays valid for the process lifetime.
+    unsafe { g_unix_signal_add(signal, trampoline, data.cast()) };
+}
+
+/// libmpv refuses to run unless numbers are formatted the C way, and GTK would otherwise reset the
+/// locale from the environment when it starts (possibly while the player thread is creating mpv).
+fn set_locale() {
+    // SAFETY: called first in `main`, before any other thread exists; the strings are NUL-terminated.
+    unsafe {
+        libc::setlocale(libc::LC_ALL, c"".as_ptr());
+        libc::setlocale(libc::LC_NUMERIC, c"C".as_ptr());
+    }
+    gtk::disable_setlocale();
+}
+
+/// In measure mode a failure means nothing will ever draw: report what was reached and stop.
+fn fail_measure(app: &adw::Application, measure: bool) {
+    if measure {
+        timing::emit();
+        app.quit();
+    }
+}
+
+/// Shows the window, creating it on first use; later calls (a second launch handing over a file)
+/// reuse it.
+fn show(
+    app: &adw::Application,
+    session: &Session,
+    files: &[gio::File],
+    measure: bool,
+    has_file: bool,
+) {
+    let file = files.first();
+    let title = window::title_for(file);
+    if let Some(existing) = app.active_window() {
+        // The title follows the file once it has loaded (a file that fails must not rename the window).
+        existing.present();
+        open_forwarded(&session.controller, files);
+        return;
+    }
+
+    let quit_app = app.clone();
+    let fail_app = app.clone();
+    let (desktop_app, desktop_session) = (app.clone(), session.clone());
+    let (attach_startup, attach_controller) = (session.startup.clone(), session.controller.clone());
+    let video = VideoView::new(
+        move || {
+            app::state::first_frame_shown();
+            if !measure {
+                let (app, session) = (desktop_app.clone(), desktop_session.clone());
+                glib::idle_add_local_once(move || start_desktop(&app, &session));
+            }
+            if timing::mark_first_frame() && measure {
+                // Off this render: the frame is still being presented.
+                let app = quit_app.clone();
+                glib::idle_add_local_once(move || {
+                    timing::emit();
+                    app.quit();
+                });
+            }
+        },
+        move || {
+            if let Some(paths) = attach_startup.renderer_attached() {
+                attach_controller.open_now(paths);
+            }
+        },
+        move |_| fail_measure(&fail_app, measure),
+    );
+    *session.video.borrow_mut() = Some(video.clone());
+
+    let startup_thread = session.startup.clone();
+    let quit_app = app.clone();
+    let initial = window::initial_size(
+        session.controller.settings().window.as_ref(),
+        window::first_monitor_size(),
+    );
+    // A music file opens the small player window at once, so the window does not open as a big
+    // video window and shrink. A video opened later gets the size the window would have had.
+    let remembered_width = audio_mode::set_audio_dir(session.controller.config_dir());
+    let initial = if file
+        .and_then(|f| f.path())
+        .is_some_and(|p| formats::kind_of_path(&p) == Some(MediaKind::Audio))
+    {
+        audio_mode::prime_audio(&initial, remembered_width);
+        audio_mode::audio_initial(remembered_width, window::first_monitor_size())
+    } else {
+        initial
+    };
+    let (late_app, late_session) = (app.clone(), session.clone());
+    let (window, sizing, parts) =
+        window::build(app, &title, video.widget(), initial, has_file, move || {
+            timing::mark_window();
+            if !measure {
+                // Nothing may ever draw a frame (the empty state): start the integrations anyway.
+                let (app, session) = (late_app.clone(), late_session.clone());
+                glib::timeout_add_local_once(DESKTOP_FALLBACK, move || {
+                    start_desktop(&app, &session)
+                });
+            }
+            if measure && !has_file {
+                // Nothing to play: report and leave without ever creating the player.
+                timing::emit();
+                quit_app.quit();
+            } else {
+                startup_thread.window_painted();
+            }
+        });
+
+    if measure && has_file {
+        // The measure must end even when no frame is ever drawn (no GL, a file that fails to
+        // load, audio only, ...): report what was reached.
+        let watchdog_app = app.clone();
+        glib::timeout_add_local_once(MEASURE_WATCHDOG, move || {
+            eprintln!("lanterna: --measure timed out");
+            timing::emit();
+            watchdog_app.quit();
+        });
+    }
+
+    // The controller keeps the controls alive, so the handle is not needed yet.
+    let _controls =
+        app::state::Controls::attach(&window, parts, &session.controller, video.clone());
+
+    window.connect_close_request({
+        let controller = session.controller.clone();
+        move |window| {
+            audio_mode::persist_audio_width();
+            controller.save_on_close(window::capture_geometry(window));
+            glib::Propagation::Proceed
+        }
+    });
+
+    let controller = session.controller.clone();
+    let size_controller = controller.clone();
+    controller.subscribe({
+        let (window, quit_app) = (window.clone(), app.clone());
+        move |_, update| match update {
+            Update::Loaded(info) => {
+                // Turned by the file's own rotation and the one remembered for it.
+                let coded =
+                    util::rotated_size((info.video_width, info.video_height), info.video_rotation);
+                let displayed = displayed_size(&size_controller);
+                sizing.load(
+                    &window,
+                    displayed.unwrap_or(coded),
+                    size_controller.settings().window_size,
+                );
+                if displayed.is_none() && coded.0 > 0 && coded.1 > 0 {
+                    // mpv knows the displayed picture only once the decoder is set up, a moment
+                    // after the file loads: size the window again then, before the first frame.
+                    watch_displayed_size(&size_controller, &window, &sizing, info.path.clone());
+                }
+                let title = window::media_title(info);
+                window.set_title(Some(&if info.kind == MediaKind::Audio {
+                    i18n::audio_window_title(&title, info.artist.as_deref())
+                } else {
+                    title
+                }));
+                if measure && info.kind == MediaKind::Audio {
+                    // No video frame ever comes: the compact window being drawn ends the run.
+                    let quit_app = quit_app.clone();
+                    glib::timeout_add_local_once(MEASURE_AUDIO_SETTLE, move || {
+                        if timing::mark_first_frame() {
+                            timing::emit();
+                        }
+                        quit_app.quit();
+                    });
+                }
+            }
+            Update::Settings => {
+                sizing.mode_changed(&window, size_controller.settings().window_size)
+            }
+            Update::Rotated { effective, .. } => {
+                // The picture changed shape: the window follows, from the size mpv reports for it
+                // or, while it does not, from the size of the file turned by the new rotation.
+                let coded = size_controller.media().map_or((0, 0), |info| {
+                    util::rotated_size((info.video_width, info.video_height), *effective)
+                });
+                let shown = displayed_size(&size_controller).unwrap_or(coded);
+                sizing.rotated(&window, shown, size_controller.settings().window_size);
+            }
+            Update::Failed(message) | Update::Error(message) => {
+                eprintln!("lanterna: {message}");
+                fail_measure(&quit_app, measure);
+            }
+            _ => {}
+        }
+    });
+    // A first launch with a file that is not local (the player opens local ones by itself).
+    if files.iter().any(|f| f.path().is_none()) {
+        open_forwarded(&controller, files);
+    }
+    startup::connect(move |event| match event {
+        Event::Ready(player) => {
+            // The controller first: attaching the renderer opens the first file through its queue.
+            controller.set_player(player.clone());
+            video.set_player(player);
+        }
+        Event::StartupFailed(message) => controller.set_failed(message),
+    });
+}
+
+/// Opens the files handed over by the desktop (several are one playlist). Only local files can be
+/// played: another kind of URI (a network share without a mounted path) shows the same "cannot
+/// open" message as a bad file.
+fn open_forwarded(controller: &Rc<Controller>, files: &[gio::File]) {
+    let mut local = Vec::new();
+    for file in files {
+        match file.path() {
+            Some(path) => local.push(path),
+            None => {
+                controller.report_error(format!("cannot open {}: not a local file", file.uri()))
+            }
+        }
+    }
+    controller.open_paths(local);
+}
+
+/// The picture the window should fit: mpv's displayed size (pixel aspect ratio applied) turned by
+/// the rotation of the file plus the user's. `None` while mpv does not know it yet.
+fn displayed_size(controller: &Controller) -> Option<(u32, u32)> {
+    let player = controller.player()?;
+    let read = |name: &str| player.mpv_property(name).ok();
+    let rotation = controller.media().map_or(0, |info| info.video_rotation);
+    parse_displayed(
+        read("video-params/dw").as_deref(),
+        read("video-params/dh").as_deref(),
+        Some(&rotation.to_string()),
+    )
+}
+
+/// How often and how long to wait for mpv to know the displayed size of a new file.
+const DISPLAYED_POLL: Duration = Duration::from_millis(25);
+const DISPLAYED_POLLS: u32 = 60;
+
+/// Waits for the displayed size of the file at `path` and sizes the window again with it.
+fn watch_displayed_size(
+    controller: &Rc<Controller>,
+    window: &adw::ApplicationWindow,
+    sizing: &Rc<window::Sizing>,
+    path: String,
+) {
+    let (controller, window, sizing) = (controller.clone(), window.clone(), sizing.clone());
+    let mut polls = 0;
+    glib::timeout_add_local(DISPLAYED_POLL, move || {
+        polls += 1;
+        // Another file took over, or mpv never says.
+        if controller.media().is_none_or(|m| m.path != path) || polls > DISPLAYED_POLLS {
+            return glib::ControlFlow::Break;
+        }
+        match displayed_size(&controller) {
+            Some(size) => {
+                sizing.load(&window, size, controller.settings().window_size);
+                glib::ControlFlow::Break
+            }
+            None => glib::ControlFlow::Continue,
+        }
+    });
+}
+
+/// `dw` and `dh` of mpv's `video-params` when both are whole numbers above zero, swapped when
+/// `rotate` (degrees, clockwise; none counts as 0) is a quarter turn.
+fn parse_displayed(dw: Option<&str>, dh: Option<&str>, rotate: Option<&str>) -> Option<(u32, u32)> {
+    let number = |v: Option<&str>| v?.trim().parse::<u32>().ok().filter(|n| *n > 0);
+    let (w, h) = (number(dw)?, number(dh)?);
+    let turns = rotate
+        .and_then(|r| r.trim().parse::<i64>().ok())
+        .unwrap_or(0)
+        .div_euclid(90);
+    Some(if turns % 2 == 1 { (h, w) } else { (w, h) })
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,37 @@
+---
+type: Agent Card
+title: Video render (macOS)
+description: macOS video output: libmpv render API into a CAOpenGLLayer, EDR/HDR switching, video view hosting, cover art and artwork generation.
+tags: [macos, video, hdr, opengl]
+status: active
+source_kind: agent-written
+timestamp: 2026-12-19T15:57:15+01:00
+covers: [macos/Sources/Lanterna/video/**, macos/Tests/LanternaTests/video/**]
+src_hash: 4ce4fd65f1fa
+---
+PURPOSE: draw mpv frames on macOS with the render API (no mpv window), keep HDR videos in extended dynamic range (EDR) on capable screens, and supply cover art for audio files and artwork for Now Playing.
+ENTRY: macos/Sources/Lanterna/video/VideoRenderer.swift `makeVideoRenderer` (called in app/Startup.swift off the main thread); GLRenderer (`LanternaGLRenderer`), GLVideoLayer, VideoView (created in app/AppDelegate.swift), CoverArtLoader (AppDelegate `covers`), ArtworkGenerator.shared, LibMpv.path.
+FLOW:
+1. Startup: `makeVideoRenderer()` finds `LanternaGLRenderer` by name (so only GLRenderer.swift carries the OpenGL deprecation). `attach(player:)` makes the CGL context (GL 3.2 core, 8-bit) and calls `player.attachGlRenderer(host:)`; must run before `Player.open`.
+2. `VideoView.show(renderer:)` adds `GLVideoLayer` (a `CAOpenGLLayer`, not asynchronous) as sublayer; `onFrameReady` (RenderHost callback from mpv threads) marks `frameReady` and `setNeedsDisplay` on main.
+3. `GLVideoLayer.draw` → `player.renderFrame(fbo, w, h, flipY: true)` into the layer's framebuffer. For 360 (`shownProjection().isSphere`) mpv renders the flat picture into `SpherePass`'s offscreen texture only when a new frame arrived, then the pass draws the perspective view (features/video-360).
+4. HDR: `fileLoaded(hasVideo, headroom)` marks colours unknown; the first frame triggers `checkColour` on `colourQueue` (reads `video-params/gamma`) → `decide` → `HDRPolicy.output(gamma, headroom)`. EDR → set mpv `target-trc=pq`, `target-prim=display-p3`, `target-peak=<headroom*100 nits, 101..10000>`, `dither-depth=no`; SDR → all `auto`. Pixel format changes (8-bit ↔ 16-bit float) → `onLayerChange` → `VideoView.replaceLayer` swaps the layer in one transaction.
+5. `VideoView` observes screen changes (`didChangeScreen`, `didChangeScreenParameters`) → `screenChanged(headroom:)`; headroom is the screen's `maximumPotentialExtendedDynamicRangeColorComponentValue`.
+6. Shutdown: `detach()` frees the sphere pass and the render context with the GL context current, before `Player.shutdown`.
+DATA: `ColourOutput` (`sdr`, `edr(peakNits)`), `ColourCheck` state machine (decided, unchecked, querying, switching, switched) under `frameLock`.
+CONTRACT: core Player render API (`attachGlRenderer`, `renderFrame`, `detachRenderer`, `mpvProperty`, `setMpvProperty`, `shownProjection`, `view`) through the UniFFI bridge; `RenderHost.getProcAddress` resolves GL symbols with `dlsym` on OpenGL.framework. `LANTERNA_MPV_DLL` overrides `LibMpv.path`; else the bundled `Contents/Frameworks/libmpv.2.dylib`; debug builds fall back to Homebrew, release never does.
+RULES:
+- Never call mpv from `onFrameReady` (libmpv forbids it): the colour query runs on `colourQueue`.
+- While colours are pending or the output switches (`colourPending`), frames are rendered but not shown, so an HDR video never flashes SDR; `waitForColour(timeout: 0.03)` bounds the wait on the main thread.
+- No EDR screen (headroom ≤ 1) → no colour check at all; mpv tone-maps HDR down.
+- Layer is opaque; `needsDisplayOnBoundsChange = true` because every draw gets a fresh buffer.
+- `VideoView` and `VideoAreaView` take no pointer events (`hitTest` nil). `VideoAreaView` only gives VoiceOver one group element named after the file.
+- `CoverArtLoader`: embedded picture, else `cover|folder|front|albumart` image next to the file (core ThumbnailGenerator.coverArt), decoded ≤ 1600 px with orientation; generation counter drops stale answers.
+- `ArtworkGenerator`: one shared `ThumbnailGenerator` (one libmpv instance), `MissCache` (256) remembers files without picture.
+GOTCHAS:
+- Apple marks OpenGL as obsolete, but mpv's render API on macOS uses it.
+- Context is made from the 8-bit pixel format; the EDR layer asks for the float format, so one context serves both.
+- mpv's video thread waits for each frame to be rendered; property reads on it can stall up to mpv's 200 ms timeout if frames are held back.
+- Tests: macos/Tests/LanternaTests/video (HDRTests for `HDRPolicy`, ArtworkGeneratorTests for `MissCache`).
+CHANGE: HDR policy → HDR.swift + HDRTests; new render behaviour → GLVideoLayer.draw/GLRenderer; cover sources → core thumbnails `coverArt`. Verify: `swift test` in macos/ (needs the Rust FFI build).
+SEE: features/playback-engine, features/video-render-windows, features/video-render-linux, features/video-360, features/audio-mode, features/thumbnails, features/media-session, integrations/libmpv-render, integrations/uniffi-bridge

@@ -8,54 +8,25 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use lanterna_core::{EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, ProjectionKind, SeekPrecision};
+use lanterna_core::{
+    EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, ProjectionKind,
+    SeekPrecision, Settings,
+};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, DispatchMessageW, GW_CHILD, GetWindow, IsWindow, MSG, PM_REMOVE, PeekMessageW, SW_SHOWNOACTIVATE,
-    ShowWindow, TranslateMessage, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
+    CreateWindowExW, DestroyWindow, DispatchMessageW, GW_CHILD, GetWindow, IsWindow, MSG,
+    PM_REMOVE, PeekMessageW, SW_SHOWNOACTIVATE, ShowWindow, TranslateMessage, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
 };
 use windows::core::w;
 
-static SERIAL: Mutex<()> = Mutex::new(());
+mod common;
+use common::mpv::run_mpv;
+use common::paths::{sample, sample_or_skip};
+use common::poll::poll_until;
 
 const WIN_W: i32 = 640;
 const WIN_H: i32 = 360;
-
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("core/ has a parent").to_path_buf()
-}
-
-fn dll() -> Option<PathBuf> {
-    let candidates = match std::env::var_os("LANTERNA_MPV_DLL") {
-        Some(p) => vec![PathBuf::from(p)],
-        None => vec![repo_root().join("vendor").join("libmpv").join("libmpv-2.dll")],
-    };
-    let found = candidates.iter().find(|p| p.is_file()).cloned();
-    if found.is_none() {
-        eprintln!("SKIPPED: libmpv not found (tried {candidates:?}); set LANTERNA_MPV_DLL");
-    }
-    found
-}
-
-fn sample(name: &str) -> PathBuf {
-    let dir = std::env::var_os("LANTERNA_SAMPLES").map(PathBuf::from).unwrap_or_else(|| repo_root().join("samples"));
-    dir.join(name)
-}
-
-/// Runs `f` on a fresh thread (the window and its message loop live there) under a timeout.
-fn run<F: FnOnce(PathBuf) + Send + 'static>(secs: u64, f: F) {
-    let Some(dll) = dll() else { return };
-    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-    let (tx, rx) = std::sync::mpsc::channel();
-    let handle = std::thread::spawn(move || {
-        f(dll);
-        let _ = tx.send(());
-    });
-    match rx.recv_timeout(Duration::from_secs(secs)) {
-        Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => handle.join().expect("test body panicked"),
-        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => panic!("test timed out after {secs}s (hang?)"),
-    }
-}
 
 /// Drains the calling thread's message queue.
 fn pump() {
@@ -71,15 +42,13 @@ fn pump() {
 
 /// Polls `cond` while pumping the window's messages.
 fn wait_for(secs: u64, what: &str, mut cond: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(secs);
-    while Instant::now() < end {
+    let found = poll_until(Duration::from_secs(secs), Duration::from_millis(15), || {
         pump();
-        if cond() {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(15));
+        cond()
+    });
+    if !found {
+        panic!("timed out waiting for: {what}");
     }
-    panic!("timed out waiting for: {what}");
 }
 
 fn settle(ms: u64) {
@@ -172,7 +141,7 @@ struct Rig {
     win: TestWindow,
 }
 
-/// Starts a player the way `windows/src/engine.rs` does: `wid` plus `gpu-api=d3d11` over the core
+/// Starts a player the way `windows/src/video/engine.rs` does: `wid` plus `gpu-api=d3d11` over the core
 /// defaults (`vo=gpu-next`, `hwdec=auto-safe`, shader cache in the data directory).
 fn start(dll: &Path) -> Rig {
     let win = TestWindow::new();
@@ -187,7 +156,12 @@ fn start(dll: &Path) -> Rig {
     ];
     let rec = Arc::new(Recorder::default());
     let player = Player::new(cfg, rec.clone()).expect("player");
-    Rig { player, rec, data, win }
+    Rig {
+        player,
+        rec,
+        data,
+        win,
+    }
 }
 
 impl Rig {
@@ -201,8 +175,10 @@ impl Rig {
 
     fn open(&self, name: &str) -> MediaInfo {
         let before = self.rec.loaded.lock().unwrap().len();
-        self.player.open(&sample(name)).unwrap();
-        wait_for(30, "file loaded", || self.rec.loaded.lock().unwrap().len() > before);
+        self.player.open(&sample(name, true)).unwrap();
+        wait_for(30, "file loaded", || {
+            self.rec.loaded.lock().unwrap().len() > before
+        });
         let info = self.rec.loaded.lock().unwrap().last().unwrap().clone();
         wait_for(30, "vo-configured", || self.prop("vo-configured") == "yes");
         info
@@ -210,7 +186,12 @@ impl Rig {
 
     /// Stops the player, returning how long that took, and checks the window is released.
     fn finish(self) -> (Duration, PathBuf) {
-        let Rig { player, rec, data, win } = self;
+        let Rig {
+            player,
+            rec,
+            data,
+            win,
+        } = self;
         let t = Instant::now();
         player.shutdown();
         drop(player);
@@ -230,14 +211,28 @@ impl Rig {
 fn assert_presents_frames(rig: &Rig, name: &str, expect_w: u32, expect_h: u32) {
     let info = rig.open(name);
     assert_eq!((info.video_width, info.video_height), (expect_w, expect_h));
-    wait_for(30, "playback started", || rig.rec.restarts.load(Ordering::SeqCst) > 0);
+    wait_for(30, "playback started", || {
+        rig.rec.restarts.load(Ordering::SeqCst) > 0
+    });
     let p = &rig.player;
     let t0 = rig.num("time-pos");
-    wait_for(30, "time advances by 1s", || rig.num("time-pos") - t0 >= 1.0 || p.state().position - t0 >= 1.0);
-    wait_for(10, "estimated-vf-fps > 0", || rig.num("estimated-vf-fps") > 0.0);
+    wait_for(30, "time advances by 1s", || {
+        rig.num("time-pos") - t0 >= 1.0 || p.state().position - t0 >= 1.0
+    });
+    wait_for(10, "estimated-vf-fps > 0", || {
+        rig.num("estimated-vf-fps") > 0.0
+    });
     assert_eq!(rig.prop("vo-configured"), "yes");
-    assert_eq!(rig.prop("video-out-params/w").parse::<u32>().unwrap(), expect_w, "video-out-params/w");
-    assert_eq!(rig.prop("video-out-params/h").parse::<u32>().unwrap(), expect_h, "video-out-params/h");
+    assert_eq!(
+        rig.prop("video-out-params/w").parse::<u32>().unwrap(),
+        expect_w,
+        "video-out-params/w"
+    );
+    assert_eq!(
+        rig.prop("video-out-params/h").parse::<u32>().unwrap(),
+        expect_h,
+        "video-out-params/h"
+    );
     assert_eq!(rig.prop("current-vo"), "gpu-next");
     let drops = rig.num("frame-drop-count") + rig.num("decoder-frame-drop-count");
     eprintln!(
@@ -247,7 +242,10 @@ fn assert_presents_frames(rig: &Rig, name: &str, expect_w: u32, expect_h: u32) {
         rig.prop("hwdec-interop"),
         rig.num("time-pos")
     );
-    assert!(drops <= 40.0, "too many dropped frames in the first seconds: {drops}");
+    assert!(
+        drops <= 40.0,
+        "too many dropped frames in the first seconds: {drops}"
+    );
     let hw = rig.prop("hwdec-current");
     if hw.is_empty() || hw == "no" {
         eprintln!("WARNING: {name} is not hardware decoded on this machine (hwdec-current={hw:?})");
@@ -256,21 +254,25 @@ fn assert_presents_frames(rig: &Rig, name: &str, expect_w: u32, expect_h: u32) {
 
 #[test]
 fn h264_1080p_presents_frames_and_fills_the_shader_cache() {
-    run(90, |dll| {
+    run_mpv(90, |dll| {
         let rig = start(&dll);
         assert_presents_frames(&rig, "h264-1080p.mp4", 1920, 1080);
         let (took, cache) = rig.finish();
         eprintln!("shutdown+drop took {took:?}");
         assert!(took < Duration::from_secs(8), "shutdown took {took:?}");
         let files = std::fs::read_dir(&cache).map(|d| d.count()).unwrap_or(0);
-        assert!(files > 0, "no files in the shader cache {}", cache.display());
+        assert!(
+            files > 0,
+            "no files in the shader cache {}",
+            cache.display()
+        );
         let _ = std::fs::remove_dir_all(cache.parent().unwrap());
     });
 }
 
 #[test]
 fn hevc10_hdr10_2160p_presents_frames() {
-    run(120, |dll| {
+    run_mpv(120, |dll| {
         let rig = start(&dll);
         assert_presents_frames(&rig, "hevc10-hdr10-2160p.mp4", 3840, 2160);
         let (took, cache) = rig.finish();
@@ -282,41 +284,59 @@ fn hevc10_hdr10_2160p_presents_frames() {
 
 #[test]
 fn seek_pause_and_frame_step_work_while_rendering() {
-    run(90, |dll| {
+    run_mpv(90, |dll| {
         let rig = start(&dll);
         rig.open("h264-1080p.mp4");
         let p = &rig.player;
         wait_for(30, "playing", || p.state().position > 0.3);
 
         p.set_paused(true).unwrap();
-        wait_for(10, "paused", || p.state().paused && rig.prop("pause") == "yes");
+        wait_for(10, "paused", || {
+            p.state().paused && rig.prop("pause") == "yes"
+        });
         let frozen = rig.num("time-pos");
         settle(500);
-        assert!((rig.num("time-pos") - frozen).abs() < 0.001, "time moved while paused");
+        assert!(
+            (rig.num("time-pos") - frozen).abs() < 0.001,
+            "time moved while paused"
+        );
 
         let restarts = rig.rec.restarts.load(Ordering::SeqCst);
         p.seek_absolute_with(5.0, SeekPrecision::Exact).unwrap();
         // Wait for the playback restart too: a frame step issued before it is swallowed by mpv.
         wait_for(20, "exact seek to 5s", || {
-            (rig.num("time-pos") - 5.0).abs() < 0.05 && rig.rec.restarts.load(Ordering::SeqCst) > restarts
+            (rig.num("time-pos") - 5.0).abs() < 0.05
+                && rig.rec.restarts.load(Ordering::SeqCst) > restarts
         });
         assert_eq!(rig.prop("vo-configured"), "yes");
 
         let before = rig.num("time-pos");
         p.frame_step().unwrap();
-        wait_for(10, "frame step forward", || rig.num("time-pos") > before + 0.001);
+        wait_for(10, "frame step forward", || {
+            rig.num("time-pos") > before + 0.001
+        });
         let after = rig.num("time-pos");
-        assert!(after - before < 0.2, "a frame step moved {}s", after - before);
+        assert!(
+            after - before < 0.2,
+            "a frame step moved {}s",
+            after - before
+        );
         assert!(p.state().paused, "frame-step must leave playback paused");
         p.frame_back_step().unwrap();
-        wait_for(10, "frame step back", || rig.num("time-pos") < after - 0.001);
+        wait_for(10, "frame step back", || {
+            rig.num("time-pos") < after - 0.001
+        });
         assert!(p.state().paused);
 
         // Seeking while playing keeps presenting frames.
         p.set_paused(false).unwrap();
         p.seek_absolute(10.0).unwrap();
-        wait_for(20, "playing after the seek", || rig.num("time-pos") > 10.5 && !rig.player.state().paused);
-        wait_for(10, "frames after the seek", || rig.num("estimated-vf-fps") > 0.0);
+        wait_for(20, "playing after the seek", || {
+            rig.num("time-pos") > 10.5 && !rig.player.state().paused
+        });
+        wait_for(10, "frames after the seek", || {
+            rig.num("estimated-vf-fps") > 0.0
+        });
         assert_eq!(rig.prop("vo-configured"), "yes");
         rig.finish();
     });
@@ -328,7 +348,8 @@ fn seek_pause_and_frame_step_work_while_rendering() {
 fn read_png(path: &Path) -> (usize, usize, Vec<[u8; 3]>) {
     let b = std::fs::read(path).unwrap();
     assert_eq!(&b[..8], b"\x89PNG\r\n\x1a\n", "not a PNG");
-    let (mut pos, mut w, mut h, mut bpp, mut depth, mut idat) = (8, 0usize, 0usize, 0usize, 1usize, Vec::new());
+    let (mut pos, mut w, mut h, mut bpp, mut depth, mut idat) =
+        (8, 0usize, 0usize, 0usize, 1usize, Vec::new());
     while pos + 8 <= b.len() {
         let len = u32::from_be_bytes(b[pos..pos + 4].try_into().unwrap()) as usize;
         let kind = &b[pos + 4..pos + 8];
@@ -355,7 +376,11 @@ fn read_png(path: &Path) -> (usize, usize, Vec<[u8; 3]>) {
     let mut i = 2;
     loop {
         let hdr = idat[i];
-        assert_eq!((hdr >> 1) & 3, 0, "PNG is compressed; screenshot-png-compression=0 not honoured");
+        assert_eq!(
+            (hdr >> 1) & 3,
+            0,
+            "PNG is compressed; screenshot-png-compression=0 not honoured"
+        );
         let len = u16::from_le_bytes([idat[i + 1], idat[i + 2]]) as usize;
         raw.extend_from_slice(&idat[i + 5..i + 5 + len]);
         i += 5 + len;
@@ -369,7 +394,11 @@ fn read_png(path: &Path) -> (usize, usize, Vec<[u8; 3]>) {
         let row = &raw[y * (stride + 1)..(y + 1) * (stride + 1)];
         assert_eq!(row[0], 0, "PNG row filter {}", row[0]);
         for x in 0..w {
-            px.push([row[1 + x * bpp], row[1 + x * bpp + depth], row[1 + x * bpp + 2 * depth]]);
+            px.push([
+                row[1 + x * bpp],
+                row[1 + x * bpp + depth],
+                row[1 + x * bpp + 2 * depth],
+            ]);
         }
     }
     (w, h, px)
@@ -378,7 +407,9 @@ fn read_png(path: &Path) -> (usize, usize, Vec<[u8; 3]>) {
 /// Mean colour of the square around the centre of a window screenshot.
 fn centre_colour(rig: &Rig, file: &Path) -> (usize, usize, [f64; 3]) {
     let _ = std::fs::remove_file(file);
-    rig.player.mpv_command(&["screenshot-to-file", file.to_str().unwrap(), "window"]).unwrap();
+    rig.player
+        .mpv_command(&["screenshot-to-file", file.to_str().unwrap(), "window"])
+        .unwrap();
     let (w, h, px) = read_png(file);
     let (cx, cy, r) = (w / 2, h / 2, 12);
     let mut sum = [0.0; 3];
@@ -402,13 +433,35 @@ fn is_green(c: [f64; 3]) -> bool {
     c[1] > 90.0 && c[1] > c[0] + 40.0 && c[1] > c[2] + 40.0
 }
 
+fn is_blue(c: [f64; 3]) -> bool {
+    c[2] > 120.0 && c[2] > c[0] + 60.0 && c[2] > c[1] + 40.0
+}
+
+fn is_yellow(c: [f64; 3]) -> bool {
+    c[0] > 180.0 && c[1] > 110.0 && c[0] > c[2] + 100.0 && c[1] > c[2] + 60.0
+}
+
+fn is_purple(c: [f64; 3]) -> bool {
+    c[0] > 70.0 && c[2] > 110.0 && c[0] > c[1] + 30.0 && c[2] > c[1] + 60.0
+}
+
+/// The grey-blue DOWN face of the test cube.
+fn is_grey(c: [f64; 3]) -> bool {
+    let (lo, hi) = (c[0].min(c[1]).min(c[2]), c[0].max(c[1]).max(c[2]));
+    lo > 40.0 && hi < 140.0 && hi - lo < 45.0
+}
+
 /// Takes window screenshots until the centre colour satisfies `ok` (a changed view needs a redraw).
 fn wait_for_centre(rig: &Rig, file: &Path, what: &str, ok: impl Fn([f64; 3]) -> bool) {
     let mut last = [0.0; 3];
     let end = Instant::now() + Duration::from_secs(15);
     while Instant::now() < end {
         let (w, h, c) = centre_colour(rig, file);
-        assert_eq!((w, h), (WIN_W as usize, WIN_H as usize), "window screenshot size");
+        assert_eq!(
+            (w, h),
+            (WIN_W as usize, WIN_H as usize),
+            "window screenshot size"
+        );
         last = c;
         if ok(c) {
             eprintln!("{what}: centre colour {c:?}");
@@ -421,14 +474,21 @@ fn wait_for_centre(rig: &Rig, file: &Path, what: &str, ok: impl Fn([f64; 3]) -> 
 
 #[test]
 fn projection_360_renders_the_perspective_view_and_set_view_changes_it() {
-    run(120, |dll| {
+    run_mpv(120, |dll| {
         let rig = start(&dll);
         let info = rig.open("360-equirect-mono.mp4");
         assert_eq!(info.projection.kind, ProjectionKind::Equirectangular);
         // The shader is installed and the view pushed to it.
-        wait_for(15, "shader options", || rig.prop("glsl-shader-opts").contains("eq_fov"));
-        assert!(!rig.prop("glsl-shaders").is_empty(), "the projection shader is not active");
-        wait_for(30, "playback started", || rig.rec.restarts.load(Ordering::SeqCst) > 0);
+        wait_for(15, "shader options", || {
+            rig.prop("glsl-shader-opts").contains("eq_fov")
+        });
+        assert!(
+            !rig.prop("glsl-shaders").is_empty(),
+            "the projection shader is not active"
+        );
+        wait_for(30, "playback started", || {
+            rig.rec.restarts.load(Ordering::SeqCst) > 0
+        });
         rig.player.set_paused(true).unwrap();
         wait_for(10, "paused", || rig.prop("pause") == "yes");
 
@@ -448,14 +508,140 @@ fn projection_360_renders_the_perspective_view_and_set_view_changes_it() {
     });
 }
 
+/// Levelling the horizon only turns dual fisheye videos: an equirectangular video draws exactly the
+/// same pixels with the setting on and off.
+#[test]
+fn levelling_the_horizon_leaves_equirectangular_videos_untouched() {
+    run_mpv(120, |dll| {
+        let rig = start(&dll);
+        let info = rig.open("360-equirect-mono.mp4");
+        assert_eq!(info.projection.kind, ProjectionKind::Equirectangular);
+        wait_for(15, "shader options", || {
+            rig.prop("glsl-shader-opts").contains("eq_fov")
+        });
+        wait_for(30, "playback started", || {
+            rig.rec.restarts.load(Ordering::SeqCst) > 0
+        });
+        rig.player.set_paused(true).unwrap();
+        wait_for(10, "paused", || rig.prop("pause") == "yes");
+        let shot = rig.data.path().join("window.png");
+        rig.player.set_view(30.0, 10.0, 90.0).unwrap();
+        wait_for_centre(&rig, &shot, "yaw 30", is_red);
+        let take = |on: bool| {
+            rig.player
+                .update_settings(Settings {
+                    level_horizon: on,
+                    ..Settings::default()
+                })
+                .unwrap();
+            settle(500);
+            let opts = rig.prop("glsl-shader-opts");
+            let _ = std::fs::remove_file(&shot);
+            rig.player
+                .mpv_command(&["screenshot-to-file", shot.to_str().unwrap(), "window"])
+                .unwrap();
+            (opts, read_png(&shot))
+        };
+        let (on_opts, on_px) = take(true);
+        let (off_opts, off_px) = take(false);
+        assert_eq!(on_opts, off_opts);
+        assert_eq!(on_px.0, WIN_W as usize);
+        assert!(
+            on_px == off_px,
+            "the picture changed when levelling was turned off"
+        );
+        rig.finish();
+    });
+}
+
+/// The synthetic Insta360 preview (both lens circles side by side, known geometry: lens 1 looks at the
+/// north face of the test cube, lens 2 at the south face) seen through the dual-fisheye shader: every
+/// direction shows the matching face.
+#[test]
+fn dual_fisheye_insta360_preview_shows_the_matching_cube_faces() {
+    cube_faces_of("insta360/LRV_20990101_000000_11_001.insv");
+}
+
+/// The same check with both lenses merged from two files, whichever of the two the user opens.
+#[test]
+fn dual_fisheye_insta360_pair_shows_the_matching_cube_faces() {
+    cube_faces_of("insta360/VID_20990101_000000_00_001.insv");
+    cube_faces_of("insta360/VID_20990101_000000_10_001.insv");
+}
+
+/// And with the two video tracks of one file.
+#[test]
+fn dual_fisheye_insta360_two_tracks_show_the_matching_cube_faces() {
+    cube_faces_of("insta360/VID_20990101_000001_00_002.insv");
+}
+
+fn cube_faces_of(name: &'static str) {
+    if !sample_or_skip(name, true) {
+        return;
+    }
+    run_mpv(120, move |dll| {
+        let rig = start(&dll);
+        let info = rig.open(name);
+        assert_eq!(info.projection.kind, ProjectionKind::DualFisheye);
+        wait_for(15, "shader options", || {
+            rig.prop("glsl-shader-opts").contains("eq_mode=1")
+        });
+        assert!(
+            !rig.prop("glsl-shaders").is_empty(),
+            "the projection shader is not active"
+        );
+        assert_eq!(rig.prop("keepaspect"), "no");
+        wait_for(30, "playback started", || {
+            rig.rec.restarts.load(Ordering::SeqCst) > 0
+        });
+        rig.player.set_paused(true).unwrap();
+        wait_for(10, "paused", || rig.prop("pause") == "yes");
+
+        let shot = rig.data.path().join("window.png");
+        type Face = (f64, f64, &'static str, fn([f64; 3]) -> bool);
+        let faces: [Face; 6] = [
+            (0.0, 0.0, "yaw 0: north (lens 1)", is_red),
+            (90.0, 0.0, "yaw 90: east (across the seam)", is_green),
+            (180.0, 0.0, "yaw 180: south (lens 2)", is_blue),
+            (
+                -90.0,
+                0.0,
+                "yaw -90: west (across the other seam)",
+                is_yellow,
+            ),
+            (0.0, 60.0, "pitch 60: up", is_purple),
+            (0.0, -60.0, "pitch -60: down", is_grey),
+        ];
+        for (yaw, pitch, what, ok) in faces {
+            rig.player.set_view(yaw, pitch, 90.0).unwrap();
+            wait_for_centre(&rig, &shot, what, ok);
+        }
+        // A screenshot of the merged picture works too.
+        let still = rig.data.path().join("still.png");
+        rig.player.screenshot(&still).unwrap();
+        wait_for(10, "screenshot file", || {
+            std::fs::metadata(&still).is_ok_and(|m| m.len() > 1000)
+        });
+        rig.finish();
+    });
+}
+
 #[test]
 fn dropping_the_player_releases_the_window() {
-    run(60, |dll| {
+    run_mpv(60, |dll| {
         let rig = start(&dll);
         rig.open("h264-1080p.mp4");
         settle(500);
-        assert!(rig.win.has_child(), "mpv should have created its video window inside ours");
-        let Rig { player, win, rec, data } = rig;
+        assert!(
+            rig.win.has_child(),
+            "mpv should have created its video window inside ours"
+        );
+        let Rig {
+            player,
+            win,
+            rec,
+            data,
+        } = rig;
         let t = Instant::now();
         drop(player); // no explicit shutdown: Drop must do it
         let took = t.elapsed();

@@ -1,0 +1,126 @@
+use std::collections::HashSet;
+
+use super::*;
+
+#[test]
+fn extensions_are_unique_lowercase_and_dotless() {
+    assert_eq!(VIDEO_EXTENSIONS.len(), 54);
+    assert_eq!(AUDIO_EXTENSIONS.len(), 48);
+    let mut seen = HashSet::new();
+    for &extension in VIDEO_EXTENSIONS.iter().chain(AUDIO_EXTENSIONS) {
+        assert!(!extension.is_empty() && !extension.contains('.'));
+        assert_eq!(extension, extension.to_ascii_lowercase());
+        assert!(seen.insert(extension), "duplicate extension: {extension}");
+    }
+}
+
+#[test]
+fn classifies_paths_by_case_insensitive_extension() {
+    for (name, kind) in [
+        ("A.FLAC", Some(MediaKind::Audio)),
+        ("x.MkV", Some(MediaKind::Video)),
+        ("x.txt", None),
+        ("x.dvr-ms", Some(MediaKind::Video)),
+        ("x", None),
+    ] {
+        let path = Path::new(name);
+        assert_eq!(kind_of_path(path), kind);
+        assert_eq!(is_media_file(path), kind.is_some());
+        assert_eq!(is_video_file(path), kind == Some(MediaKind::Video));
+        assert_eq!(is_audio_file(path), kind == Some(MediaKind::Audio));
+    }
+}
+
+#[test]
+fn recognises_insta360_insv_files_as_video_in_any_case() {
+    assert_eq!(
+        kind_of_path(Path::new("VID_20250901_103740_00_015.INSV")),
+        Some(MediaKind::Video)
+    );
+    assert_eq!(
+        kind_of_path(Path::new("VID_20250901_103740_00_015.insv")),
+        Some(MediaKind::Video)
+    );
+}
+
+#[test]
+fn recognises_dji_osmo_360_osv_files_as_video_in_any_case() {
+    assert_eq!(
+        kind_of_path(Path::new("CAM_20250715191201_0003_D.OSV")),
+        Some(MediaKind::Video)
+    );
+    assert_eq!(
+        kind_of_path(Path::new("CAM_20250715191201_0003_D.osv")),
+        Some(MediaKind::Video)
+    );
+}
+
+#[test]
+fn subtitle_extensions_are_unique_lowercase_and_dotless() {
+    assert_eq!(
+        SUBTITLE_EXTENSIONS,
+        ["srt", "ass", "ssa", "sub", "vtt", "sup", "smi", "idx"]
+    );
+    let mut seen = HashSet::new();
+    for &extension in SUBTITLE_EXTENSIONS {
+        assert_eq!(extension, extension.to_ascii_lowercase());
+        assert!(seen.insert(extension));
+    }
+}
+
+#[test]
+fn screenshot_base_is_the_same_on_every_platform() {
+    let base = |t: &str| screenshot_base(t, "Lanterna");
+    assert_eq!(base("a:b/c*d?"), "a_b_c_d_");
+    assert_eq!(base("a<b>|c\\d\"e\0f"), "a_b__c_d_e_f");
+    assert_eq!(base("  film.  "), "film");
+    assert_eq!(base(""), "Lanterna");
+    assert_eq!(base("tab\there"), "tab_here", "controls are replaced");
+    assert_eq!(base("..."), "Lanterna");
+    assert_eq!(base("   "), "Lanterna");
+}
+
+#[test]
+fn a_leading_dot_would_hide_the_file() {
+    assert_eq!(screenshot_base(".hidden", "Lanterna"), "hidden");
+    assert_eq!(screenshot_base(" . ..a", "Lanterna"), "a");
+    assert_eq!(
+        screenshot_base(&format!("{} y", "x".repeat(59)), "L"),
+        "x".repeat(59)
+    );
+}
+
+#[test]
+fn a_long_title_is_cut_in_characters_and_in_bytes() {
+    assert_eq!(screenshot_base(&"x".repeat(100), "L").len(), 60);
+    // 60 characters of 3 bytes would be 180 bytes: the byte cap cuts on a character boundary.
+    let cjk = screenshot_base(&"映".repeat(80), "L");
+    assert_eq!(cjk, "映".repeat(33));
+    assert!(cjk.len() <= 100);
+    let name = screenshot_name(&"😀".repeat(80), "L", "2026-01-02 03-04-05");
+    assert!(name.len() <= 255 - " (99)".len(), "{} bytes", name.len());
+}
+
+#[test]
+fn the_screenshot_name_ends_with_the_timestamp_and_png() {
+    assert_eq!(
+        screenshot_name("Film: 2", "Lanterna", "2026-01-02 03-04-05"),
+        "Film_ 2 2026-01-02 03-04-05.png"
+    );
+    assert_eq!(screenshot_name("", "Lanterna", "t"), "Lanterna t.png");
+}
+
+#[test]
+fn two_screenshots_in_one_second_get_two_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let stamp = "2026-01-02 03-04-05";
+    let first = screenshot_path(dir.path(), "Film", "L", stamp);
+    assert_eq!(first, dir.path().join("Film 2026-01-02 03-04-05.png"));
+    // The player has not written the first file yet.
+    let second = screenshot_path(dir.path(), "Film", "L", stamp);
+    assert_eq!(second, dir.path().join("Film 2026-01-02 03-04-05 (2).png"));
+    // A file already on disk is respected too.
+    std::fs::write(dir.path().join("Other 2026-01-02 03-04-05.png"), b"x").unwrap();
+    let third = screenshot_path(dir.path(), "Other", "L", stamp);
+    assert_eq!(third, dir.path().join("Other 2026-01-02 03-04-05 (2).png"));
+}

@@ -1,6 +1,7 @@
 /vendor/
 /samples/
 target/
+linux/target/
 bin/
 obj/
 *.user
@@ -18,5 +19,5 @@ site/.taste-skill/chrome-*/
 node_modules/
 docs/brief/
 
-# The installer binaries live in setup/src/bin
-!/setup/src/bin/
+# The installer binaries live in windows/setup/src/bin
+!/windows/setup/src/bin/

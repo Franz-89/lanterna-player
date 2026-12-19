@@ -1,0 +1,143 @@
+import AppKit
+import LanternaCore
+import XCTest
+@testable import Lanterna
+
+final class TooltipMathTests: XCTestCase {
+    func testAspectFitKeepsTheAspectInsideTheBox() {
+        let fit = TooltipMath.aspectFit(source: CGSize(width: 1920, height: 1080), in: CGSize(width: 208, height: 118))
+        XCTAssertEqual(fit.width, 208, accuracy: 0.01)
+        XCTAssertEqual(fit.height, 117, accuracy: 0.01)
+        let tall = TooltipMath.aspectFit(source: CGSize(width: 1080, height: 1920), in: CGSize(width: 208, height: 118))
+        XCTAssertEqual(tall.height, 118, accuracy: 0.01)
+        XCTAssertEqual(tall.width, 66.375, accuracy: 0.01)
+        XCTAssertEqual(TooltipMath.aspectFit(source: .zero, in: CGSize(width: 10, height: 10)), .zero)
+    }
+
+    func testThumbSizeIsCappedByWidthHeightAndRoom() {
+        XCTAssertEqual(TooltipMath.thumbSize(aspect: 16.0 / 9.0).height, 117, accuracy: 0.01)
+        let tall = TooltipMath.thumbSize(aspect: 0.5625)
+        XCTAssertEqual(tall.height, 118, accuracy: 0.01)
+        XCTAssertEqual(tall.width, 118 * 0.5625, accuracy: 0.01)
+        XCTAssertEqual(TooltipMath.thumbSize(aspect: 0).width, 208, accuracy: 0.01)
+        // Little room above the bar: 100 - 14 - 32 - 7 - 8 = 39 high.
+        XCTAssertEqual(TooltipMath.thumbSize(aspect: 16.0 / 9.0, barTop: 100).height, 39, accuracy: 0.01)
+    }
+
+    func testSizes() {
+        let pill = TooltipMath.size(textWidth: 40, withThumb: false, aspect: 1.78)
+        XCTAssertEqual(pill.size, CGSize(width: 72, height: 32))
+        XCTAssertFalse(pill.thumb)
+        let card = TooltipMath.size(textWidth: 40, withThumb: true, aspect: 16.0 / 9.0)
+        XCTAssertTrue(card.thumb)
+        XCTAssertEqual(card.size.width, 222, accuracy: 0.01)
+        XCTAssertEqual(card.size.height, 7 + 117 + 32, accuracy: 0.01)
+        XCTAssertLessThanOrEqual(card.size.width, Theme.tooltipMaxW)
+        // No room for a thumbnail: only the caption.
+        XCTAssertFalse(TooltipMath.size(textWidth: 40, withThumb: true, aspect: 1.78, barTop: 50).thumb)
+    }
+
+    func testFrameIsCentredAboveTheBarAndKeptInsideTheWindow() {
+        let size = CGSize(width: 100, height: 30)
+        let mid = TooltipMath.frame(anchorX: 400, size: size, barTop: 500, containerWidth: 800)
+        XCTAssertEqual(mid, CGRect(x: 350, y: 456, width: 100, height: 30))
+        XCTAssertEqual(TooltipMath.frame(anchorX: 0, size: size, barTop: 500, containerWidth: 800).minX, 8)
+        XCTAssertEqual(TooltipMath.frame(anchorX: 800, size: size, barTop: 500, containerWidth: 800).maxX, 792)
+        XCTAssertEqual(TooltipMath.frame(anchorX: 50, size: size, barTop: 20, containerWidth: 800).minY, 0)
+        // A window narrower than the tooltip: it starts at the inset.
+        XCTAssertEqual(TooltipMath.frame(anchorX: 50, size: size, barTop: 500, containerWidth: 90).minX, 8)
+    }
+}
+
+@MainActor
+final class ThumbnailLoaderTests: XCTestCase {
+    private func pump(_ seconds: TimeInterval) {
+        let e = expectation(description: "wait")
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { e.fulfill() }
+        wait(for: [e], timeout: seconds + 2)
+    }
+
+    func testBurstOfRequestsFetchesOnlyTheLast() {
+        let fetched = LockedBox<[Double]>([])
+        let loader = ThumbnailLoader<Double>(debounce: 0.03, queue: DispatchQueue(label: "t")) { s in
+            fetched.update { $0.append(s) }
+            return s
+        }
+        var got: [Double] = []
+        loader.onImage = { got.append($0) }
+        for s in [1.0, 2, 3, 4] { loader.request(seconds: s) }
+        pump(0.3)
+        XCTAssertEqual(fetched.value, [4])
+        XCTAssertEqual(got, [4])
+    }
+
+    func testCancelDropsPendingAndRunningResults() {
+        let loader = ThumbnailLoader<Double>(debounce: 0.03, queue: DispatchQueue(label: "t")) { s in
+            Thread.sleep(forTimeInterval: 0.1)
+            return s
+        }
+        var got: [Double] = []
+        loader.onImage = { got.append($0) }
+        loader.request(seconds: 1)
+        pump(0.08)  // the fetch is running
+        loader.cancel()
+        pump(0.3)
+        XCTAssertEqual(got, [])
+    }
+
+    func testNewestResultWinsOverAnOlderOneStillRunning() {
+        let loader = ThumbnailLoader<Double>(debounce: 0.01, queue: DispatchQueue(label: "t")) { s in
+            if s == 1 { Thread.sleep(forTimeInterval: 0.1) }
+            return s
+        }
+        var got: [Double] = []
+        loader.onImage = { got.append($0) }
+        loader.request(seconds: 1)
+        pump(0.05)
+        loader.request(seconds: 2)
+        pump(0.4)
+        XCTAssertEqual(got, [2])
+    }
+
+    func testUnsupportedStopsFurtherRequestsUntilReset() {
+        let count = LockedBox(0)
+        let loader = ThumbnailLoader<Double>(debounce: 0.01, queue: DispatchQueue(label: "t")) { _ in
+            count.update { $0 += 1 }
+            throw ThumbnailFailure.unsupported
+        }
+        var unsupported = 0
+        loader.onUnsupported = { unsupported += 1 }
+        loader.request(seconds: 1)
+        pump(0.15)
+        loader.request(seconds: 2)
+        pump(0.15)
+        XCTAssertEqual(count.value, 1)
+        XCTAssertEqual(unsupported, 1)
+        XCTAssertTrue(loader.isUnsupported)
+        loader.reset()
+        XCTAssertFalse(loader.isUnsupported)
+    }
+
+    func testAFailedFrameDoesNotStopLaterOnes() {
+        let loader = ThumbnailLoader<Double>(debounce: 0.01, queue: DispatchQueue(label: "t")) { s in
+            if s == 1 { throw ThumbnailFailure.failed }
+            return s
+        }
+        var got: [Double] = []
+        loader.onImage = { got.append($0) }
+        loader.request(seconds: 1)
+        pump(0.15)
+        loader.request(seconds: 2)
+        pump(0.15)
+        XCTAssertEqual(got, [2])
+        XCTAssertFalse(loader.isUnsupported)
+    }
+}
+
+final class LockedBox<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _value: T
+    init(_ v: T) { _value = v }
+    var value: T { lock.withLock { _value } }
+    func update(_ body: (inout T) -> Void) { lock.withLock { body(&_value) } }
+}

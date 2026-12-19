@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::cast::Quality;
+use crate::common::util::write_atomic;
 use crate::error::{CoreError, Result};
-use crate::speech::{ModelChoice, TranslationEngine};
-use crate::util::write_atomic;
+use crate::speech::{CpuCheck, ModelChoice, TranslationChoice};
 
 /// File name of the settings file inside the config directory.
 pub const SETTINGS_FILE: &str = "settings.toml";
@@ -83,6 +83,31 @@ pub struct WindowGeometry {
     pub maximized: bool,
 }
 
+/// What this version could not understand in the settings file, kept so that a save writes it back.
+/// Opening the file in an older version and going back to a newer one then loses nothing. Not part
+/// of the file format itself, and two settings are equal whatever they carry.
+#[derive(Debug, Clone, Default)]
+pub struct Preserved {
+    /// Keys this version does not know, as they were in the file.
+    unknown: toml::Table,
+    /// Keys whose value did not fit: the raw value, and the default that replaced it (`None` when
+    /// the key is absent by default). The raw value is written back unless the user changed that
+    /// setting since.
+    dropped: Vec<(String, toml::Value, Option<toml::Value>)>,
+}
+
+impl PartialEq for Preserved {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Preserved {
+    fn is_empty(&self) -> bool {
+        self.unknown.is_empty() && self.dropped.is_empty()
+    }
+}
+
 /// Application settings. Missing keys take their defaults, unknown keys are ignored.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -114,6 +139,8 @@ pub struct Settings {
     /// Quality of the video sent to a TV when it has to be converted.
     #[serde(default)]
     pub cast_quality: Quality,
+    /// Level the horizon of Insta360 360 videos with the camera's motion data.
+    pub level_horizon: bool,
     /// Which whisper model generates subtitles.
     #[serde(default)]
     pub speech_model: ModelChoice,
@@ -123,27 +150,30 @@ pub struct Settings {
     /// Speed of the turbo model measured on this PC, in times real time (decides `Auto`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speech_turbo_rtf: Option<f64>,
-    /// Where subtitles are translated.
+    /// Translate subtitles automatically when the selected track needs it.
+    pub translate_auto: bool,
+    /// The user chose not to be asked about automatic subtitle translation again.
+    pub translate_never_ask: bool,
+    /// Which local translation model to use (`auto`, `light`, `accurate`).
     #[serde(default)]
-    pub translation_engine: TranslationEngine,
-    /// Id of the online service (`openai`, `gemini`, `anthropic`, `ollama`, `lmstudio`, `other`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub translation_service: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub translation_address: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub translation_model: Option<String>,
-    /// Online services whose "only the text is sent" notice the user accepted.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub translation_notice: Vec<String>,
+    pub translation_choice: TranslationChoice,
+    /// Legacy online translation keys in Windows Credential Manager have been removed.
+    #[serde(default)]
+    pub credentials_cleaned: bool,
     /// TVs found before, most recent first (at most [`MAX_KNOWN_TVS`]): probed directly when the
     /// TV does not answer the network search.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cast_known_tvs: Vec<KnownTv>,
+    /// Last processor calibration result for local translation; `None` until measured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translation_cpu_check: Option<CpuCheck>,
     /// Restored window placement; `None` until the shell has saved one. Keep this the last
     /// field: TOML tables must follow plain values.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowGeometry>,
+    /// Parts of the file this version did not understand, written back by [`Settings::save`].
+    #[serde(skip)]
+    pub preserved: Preserved,
 }
 
 impl Default for Settings {
@@ -176,24 +206,36 @@ impl Settings {
             ui_language: None,
             window_size: WindowSize::default(),
             cast_quality: Quality::default(),
+            level_horizon: true,
             speech_model: ModelChoice::default(),
             speech_language: None,
             speech_turbo_rtf: None,
-            translation_engine: TranslationEngine::default(),
-            translation_service: None,
-            translation_address: None,
-            translation_model: None,
-            translation_notice: Vec::new(),
+            translate_auto: false,
+            translate_never_ask: false,
+            translation_choice: TranslationChoice::default(),
+            credentials_cleaned: false,
             cast_known_tvs: Vec::new(),
+            translation_cpu_check: None,
             window: None,
+            preserved: Preserved::default(),
         }
     }
 }
 
 fn default_languages(language: Option<&str>) -> Vec<String> {
-    let os = language.and_then(parse_locale).map(|l| crate::tracks::canonical_language(&l)).unwrap_or_else(os_language);
-    if os == "en" { vec![os] } else { vec![os, "en".to_string()] }
+    let os = language
+        .and_then(parse_locale)
+        .map(|l| crate::media::tracks::canonical_language(&l))
+        .unwrap_or_else(os_language);
+    if os == "en" {
+        vec![os]
+    } else {
+        vec![os, "en".to_string()]
+    }
 }
+
+/// A temporary file of an interrupted save older than this is removed at start-up.
+const STALE_TMP_AGE: std::time::Duration = std::time::Duration::from_secs(3600);
 
 impl Settings {
     /// Loads `<dir>/settings.toml`, creating it with defaults when missing.
@@ -206,9 +248,22 @@ impl Settings {
     /// `language` (see [`Settings::for_language`]). An existing valid file is never changed.
     pub fn load_with_language(dir: &Path, language: Option<&str>) -> Result<Settings> {
         let path = dir.join(SETTINGS_FILE);
+        // Temporary files of a save that was cut short by a crash or a power loss.
+        crate::common::util::sweep_stale_tmp(dir, STALE_TMP_AGE);
         match std::fs::read_to_string(&path) {
-            Ok(text) => match toml::from_str::<Settings>(&text) {
-                Ok(s) => Ok(s),
+            Ok(text) => match Settings::parse_lenient(&text, language) {
+                Ok((s, dropped)) => {
+                    if !dropped.is_empty() {
+                        // The file is left as it is: a save writes those values back (see
+                        // `Preserved`), so another version still finds them.
+                        log::warn!(
+                            "settings file {}: using defaults for {}",
+                            path.display(),
+                            dropped.join(", ")
+                        );
+                    }
+                    Ok(s)
+                }
                 Err(e) => {
                     log::warn!("invalid settings file {}: {e}", path.display());
                     let _ = std::fs::rename(&path, dir.join(format!("{SETTINGS_FILE}.bad")));
@@ -226,10 +281,85 @@ impl Settings {
         }
     }
 
+    /// Reads settings text without letting one bad value reset the rest. A file that is not TOML
+    /// at all is an error. Otherwise each key is applied on top of the defaults for `language`, and
+    /// a key whose value does not fit (a wrong type, or a choice written by a newer version) is
+    /// left at its default; the names of those keys are returned.
+    pub fn parse_lenient(
+        text: &str,
+        language: Option<&str>,
+    ) -> std::result::Result<(Settings, Vec<String>), toml::de::Error> {
+        if let Ok(settings) = toml::from_str::<Settings>(text) {
+            return Ok((settings, Vec::new()));
+        }
+        let file: toml::Table = toml::from_str(text)?;
+        let defaults = Settings::for_language(language);
+        let Ok(toml::Value::Table(mut merged)) = toml::Value::try_from(&defaults) else {
+            return Ok((defaults, file.keys().cloned().collect()));
+        };
+        let mut dropped = Vec::new();
+        let mut preserved = Preserved::default();
+        for (key, value) in file {
+            let mut trial = merged.clone();
+            trial.insert(key.clone(), value.clone());
+            let Ok(parsed) = toml::Value::Table(trial.clone()).try_into::<Settings>() else {
+                preserved
+                    .dropped
+                    .push((key.clone(), value, merged.get(&key).cloned()));
+                dropped.push(key);
+                continue;
+            };
+            // A key that does not come back when the settings are written is not one of ours.
+            let known = matches!(
+                toml::Value::try_from(&parsed),
+                Ok(toml::Value::Table(t)) if t.contains_key(&key)
+            );
+            if known {
+                merged = trial;
+            } else {
+                preserved.unknown.insert(key, value);
+            }
+        }
+        let mut settings = toml::Value::Table(merged)
+            .try_into::<Settings>()
+            .unwrap_or(defaults);
+        settings.preserved = preserved;
+        Ok((settings, dropped))
+    }
+
+    /// The file text: the settings, plus what [`Preserved`] holds. Unknown keys go back as they
+    /// were; a key whose value did not fit goes back raw unless the user changed it since.
+    fn to_toml(&self) -> Result<String> {
+        let err = |e: toml::ser::Error| CoreError::Settings(e.to_string());
+        if self.preserved.is_empty() {
+            return toml::to_string_pretty(self).map_err(err);
+        }
+        let toml::Value::Table(mut table) = toml::Value::try_from(self).map_err(err)? else {
+            return toml::to_string_pretty(self).map_err(err);
+        };
+        for (key, raw) in &self.preserved.unknown {
+            table.entry(key.clone()).or_insert_with(|| raw.clone());
+        }
+        for (key, raw, substituted) in &self.preserved.dropped {
+            if table.get(key) == substituted.as_ref() {
+                table.insert(key.clone(), raw.clone());
+            }
+        }
+        toml::to_string_pretty(&table).map_err(err)
+    }
+
     /// Writes `<dir>/settings.toml` atomically (temporary file, then rename).
     pub fn save(&self, dir: &Path) -> Result<()> {
-        let text = toml::to_string_pretty(self).map_err(|e| CoreError::Settings(e.to_string()))?;
-        write_atomic(&dir.join(SETTINGS_FILE), text.as_bytes())
+        let text = self.to_toml()?;
+        let path = dir.join(SETTINGS_FILE);
+        // A file that exists but cannot be read may hold settings that failed to load: do not
+        // replace it with this session's defaults.
+        if let Err(e) = std::fs::File::open(&path)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(e.into());
+        }
+        write_atomic(&path, text.as_bytes())
     }
 }
 
@@ -249,7 +379,11 @@ fn parse_locale(v: &str) -> Option<String> {
         .collect::<String>()
         .to_ascii_lowercase();
     if lang.len() == 2 || lang.len() == 3 {
-        if lang == "c" || lang == "posix" { None } else { Some(lang) }
+        if lang == "c" || lang == "posix" {
+            None
+        } else {
+            Some(lang)
+        }
     } else {
         None
     }
@@ -267,284 +401,13 @@ pub fn default_dirs() -> Dirs {
     let fallback = PathBuf::from(".lanterna");
     let config_dir = dirs::config_dir().map_or_else(|| fallback.clone(), |d| d.join("Lanterna"));
     let data_dir = dirs::data_dir().map_or(fallback, |d| d.join("Lanterna"));
-    Dirs { config_dir, data_dir }
+    Dirs {
+        config_dir,
+        data_dir,
+    }
 }
+
+pub mod ui_language;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn creates_file_with_defaults_when_missing() {
-        let dir = tempfile::tempdir().unwrap();
-        let s = Settings::load(dir.path()).unwrap();
-        assert_eq!(s.volume, 100);
-        assert_eq!(s.subtitle_mode, SubtitleMode::Auto);
-        assert!(s.audio_languages.contains(&"en".to_string()));
-        assert!(dir.path().join(SETTINGS_FILE).exists());
-        assert_eq!(Settings::load(dir.path()).unwrap(), s);
-    }
-
-    #[test]
-    fn fills_missing_and_ignores_unknown_keys() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join(SETTINGS_FILE),
-            "volume = 80\nsubtitle_mode = \"always\"\nfuture_key = true\n",
-        )
-        .unwrap();
-        let s = Settings::load(dir.path()).unwrap();
-        assert_eq!(s.volume, 80);
-        assert_eq!(s.subtitle_mode, SubtitleMode::Always);
-        assert_eq!(s.window_size, WindowSize::Original);
-        assert_eq!(s.seek_step_secs, 5);
-        assert!(s.remember_position);
-        assert_eq!(s.subtitle_scale, SubtitleSize::Normal);
-        assert!(!s.subtitle_background);
-        assert!(s.remember_recent);
-        assert!(!s.clearer_dialogue);
-        assert_eq!(s.audio_device, None);
-    }
-
-    #[test]
-    fn playback_preferences_roundtrip() {
-        let dir = tempfile::tempdir().unwrap();
-        for (subtitle_scale, name, scale) in [
-            (SubtitleSize::Small, "small", 0.75),
-            (SubtitleSize::Normal, "normal", 1.0),
-            (SubtitleSize::Large, "large", 1.25),
-            (SubtitleSize::ExtraLarge, "extralarge", 1.5),
-        ] {
-            let s = Settings {
-                subtitle_scale,
-                subtitle_background: true,
-                remember_recent: false,
-                clearer_dialogue: true,
-                audio_device: Some("wasapi/Device name".into()),
-                ..Settings::default()
-            };
-            assert_eq!(subtitle_scale.scale(), scale);
-            s.save(dir.path()).unwrap();
-            let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
-            assert!(text.contains(&format!("subtitle_scale = \"{name}\"")));
-            assert_eq!(Settings::load(dir.path()).unwrap(), s);
-        }
-        Settings::default().save(dir.path()).unwrap();
-        let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
-        assert!(!text.contains("audio_device"));
-    }
-
-    #[test]
-    fn known_tvs_round_trip_and_old_files_load() {
-        let dir = tempfile::tempdir().unwrap();
-        assert!(Settings::load(dir.path()).unwrap().cast_known_tvs.is_empty());
-        let tv = |n: &str| KnownTv { location: format!("http://192.168.50.9:1819/{n}"), udn: format!("uuid:{n}"), name: n.into() };
-        let s = Settings { cast_known_tvs: vec![tv("a"), tv("b")], ..Settings::default() };
-        s.save(dir.path()).unwrap();
-        assert_eq!(Settings::load(dir.path()).unwrap().cast_known_tvs, vec![tv("a"), tv("b")]);
-        std::fs::write(dir.path().join(SETTINGS_FILE), "volume = 70\n").unwrap();
-        assert!(Settings::load(dir.path()).unwrap().cast_known_tvs.is_empty());
-    }
-
-    #[test]
-    fn cast_quality_round_trips_and_defaults_to_auto() {
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(Settings::load(dir.path()).unwrap().cast_quality, Quality::Auto);
-        for quality in [Quality::Auto, Quality::P1080, Quality::P720, Quality::P2160] {
-            let s = Settings { cast_quality: quality, ..Settings::default() };
-            s.save(dir.path()).unwrap();
-            assert_eq!(Settings::load(dir.path()).unwrap().cast_quality, quality);
-        }
-        std::fs::write(dir.path().join(SETTINGS_FILE), "cast_quality = \"p720\"\n").unwrap();
-        assert_eq!(Settings::load(dir.path()).unwrap().cast_quality, Quality::P720);
-        std::fs::write(dir.path().join(SETTINGS_FILE), "volume = 70\n").unwrap();
-        assert_eq!(Settings::load(dir.path()).unwrap().cast_quality, Quality::Auto, "old files without the key");
-    }
-
-    #[test]
-    fn save_roundtrip_leaves_no_temp_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let s = Settings { volume: 42, audio_languages: vec!["fr".into()], ..Settings::default() };
-        s.save(dir.path()).unwrap();
-        assert_eq!(Settings::load(dir.path()).unwrap(), s);
-        let names: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
-        assert_eq!(names.len(), 1);
-    }
-
-    #[test]
-    fn window_geometry_roundtrips_and_old_files_still_load() {
-        let dir = tempfile::tempdir().unwrap();
-        let g = WindowGeometry { x: -20, y: 40, width: 1280, height: 720, maximized: true };
-        let s = Settings { window: Some(g), volume: 70, ..Settings::default() };
-        s.save(dir.path()).unwrap();
-        let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
-        assert!(text.contains("[window]"));
-        assert_eq!(Settings::load(dir.path()).unwrap(), s);
-        // A file written before the field existed has no window.
-        std::fs::write(dir.path().join(SETTINGS_FILE), "volume = 80\n").unwrap();
-        assert_eq!(Settings::load(dir.path()).unwrap().window, None);
-        // Default settings do not write an empty table.
-        Settings::default().save(dir.path()).unwrap();
-        let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
-        assert!(!text.contains("[window]"));
-    }
-
-    #[test]
-    fn window_size_roundtrips_as_lowercase() {
-        let dir = tempfile::tempdir().unwrap();
-        for (window_size, name) in [
-            (WindowSize::Half, "half"),
-            (WindowSize::Original, "original"),
-            (WindowSize::Double, "double"),
-            (WindowSize::Custom, "custom"),
-        ] {
-            let s = Settings { window_size, ..Settings::default() };
-            s.save(dir.path()).unwrap();
-            let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
-            assert!(text.contains(&format!("window_size = \"{name}\"")));
-            assert_eq!(Settings::load(dir.path()).unwrap(), s);
-        }
-    }
-
-    #[test]
-    fn unknown_setting_enum_uses_default_recovery() {
-        for key in ["window_size", "subtitle_mode", "subtitle_scale"] {
-            let dir = tempfile::tempdir().unwrap();
-            let text = format!("volume = 80\n{key} = \"unknown\"\n");
-            std::fs::write(dir.path().join(SETTINGS_FILE), &text).unwrap();
-            let s = Settings::load(dir.path()).unwrap();
-            assert_eq!(s.window_size, WindowSize::Original);
-            assert_eq!(s.volume, 100);
-            assert_eq!(std::fs::read_to_string(dir.path().join("settings.toml.bad")).unwrap(), text);
-        }
-    }
-
-    #[test]
-    fn corrupt_file_falls_back_to_defaults() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join(SETTINGS_FILE), "volume = [[[").unwrap();
-        let s = Settings::load(dir.path()).unwrap();
-        assert_eq!(s.volume, 100);
-        assert!(dir.path().join("settings.toml.bad").exists());
-    }
-
-    #[test]
-    fn defaults_follow_the_shell_language() {
-        assert_eq!(Settings::for_language(Some("it")).audio_languages, ["it", "en"]);
-        assert_eq!(Settings::for_language(Some("it-IT")).subtitle_languages, ["it", "en"]);
-        assert_eq!(Settings::for_language(Some("ita")).audio_languages, ["it", "en"]);
-        assert_eq!(Settings::for_language(Some("en-GB")).audio_languages, ["en"]);
-        assert_eq!(Settings::for_language(Some("en")).subtitle_languages, ["en"]);
-        // Garbage: same as no language given (environment, else English).
-        assert_eq!(Settings::for_language(Some("!!")), Settings::for_language(None));
-        assert_eq!(Settings::for_language(Some("")), Settings::for_language(None));
-    }
-
-    #[test]
-    fn load_with_language_only_affects_new_files() {
-        let dir = tempfile::tempdir().unwrap();
-        let s = Settings::load_with_language(dir.path(), Some("it-IT")).unwrap();
-        assert_eq!(s.audio_languages, ["it", "en"]);
-        let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
-        assert!(text.contains("\"it\""));
-        // An existing file keeps its own values.
-        std::fs::write(dir.path().join(SETTINGS_FILE), "audio_languages = [\"fr\"]\n").unwrap();
-        let s = Settings::load_with_language(dir.path(), Some("it")).unwrap();
-        assert_eq!(s.audio_languages, ["fr"]);
-    }
-
-    #[test]
-    fn locale_parsing() {
-        assert_eq!(parse_locale("it_IT.UTF-8").as_deref(), Some("it"));
-        assert_eq!(parse_locale("en_US").as_deref(), Some("en"));
-        assert_eq!(parse_locale("C"), None);
-        assert_eq!(parse_locale("POSIX"), None);
-        assert_eq!(parse_locale(""), None);
-    }
-
-    #[test]
-    fn default_dirs_end_with_lanterna() {
-        let d = default_dirs();
-        assert!(d.config_dir.ends_with("Lanterna") || d.config_dir.ends_with(".lanterna"));
-    }
-
-    #[test]
-    fn auto_update_defaults_to_none_and_roundtrips() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join(SETTINGS_FILE), "volume = 80\n").unwrap();
-        let s = Settings::load(dir.path()).unwrap();
-        assert_eq!(s.auto_update, None);
-
-        let s_off = Settings { auto_update: Some(false), ..Settings::default() };
-        s_off.save(dir.path()).unwrap();
-        let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
-        assert!(text.contains("auto_update = false"));
-        assert_eq!(Settings::load(dir.path()).unwrap().auto_update, Some(false));
-
-        Settings::default().save(dir.path()).unwrap();
-        let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
-        assert!(!text.contains("auto_update"));
-    }
-
-    #[test]
-    fn ui_language_defaults_to_none_and_roundtrips() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join(SETTINGS_FILE), "volume = 80\n").unwrap();
-        assert_eq!(Settings::load(dir.path()).unwrap().ui_language, None);
-
-        let s = Settings { ui_language: Some("de".into()), ..Settings::default() };
-        s.save(dir.path()).unwrap();
-        let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
-        assert!(text.contains("ui_language = \"de\""));
-        assert_eq!(Settings::load(dir.path()).unwrap().ui_language.as_deref(), Some("de"));
-
-        Settings::default().save(dir.path()).unwrap();
-        let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
-        assert!(!text.contains("ui_language"));
-    }
-
-    #[test]
-    fn translation_settings_default_and_round_trip() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join(SETTINGS_FILE), "volume = 80\n").unwrap();
-        let s = Settings::load(dir.path()).unwrap();
-        assert_eq!((s.translation_engine, s.translation_service.as_deref(), s.translation_notice.len()), (TranslationEngine::Local, None, 0));
-        let s = Settings {
-            translation_engine: TranslationEngine::Online,
-            translation_service: Some("openai".into()),
-            translation_address: Some("https://api.openai.com/v1".into()),
-            translation_model: Some("gpt-6-luna".into()),
-            translation_notice: vec!["openai".into()],
-            ..Settings::default()
-        };
-        s.save(dir.path()).unwrap();
-        assert_eq!(Settings::load(dir.path()).unwrap(), s);
-        let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
-        assert!(text.contains("translation_engine = \"online\"") && !text.to_lowercase().contains("key"));
-        Settings::default().save(dir.path()).unwrap();
-        let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
-        assert!(!text.contains("translation_service") && !text.contains("translation_notice"));
-    }
-
-    #[test]
-    fn speech_settings_default_and_round_trip() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join(SETTINGS_FILE), "volume = 80\n").unwrap();
-        let s = Settings::load(dir.path()).unwrap();
-        assert_eq!((s.speech_model, s.speech_language, s.speech_turbo_rtf), (ModelChoice::Auto, None, None));
-
-        for model in [ModelChoice::Auto, ModelChoice::Accurate, ModelChoice::Fast] {
-            let s = Settings { speech_model: model, speech_language: Some("it".into()), speech_turbo_rtf: Some(11.5), ..Settings::default() };
-            s.save(dir.path()).unwrap();
-            assert_eq!(Settings::load(dir.path()).unwrap(), s);
-        }
-        let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
-        assert!(text.contains("speech_model = \"fast\"") && text.contains("speech_language = \"it\""));
-
-        Settings::default().save(dir.path()).unwrap();
-        let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
-        assert!(!text.contains("speech_language") && !text.contains("speech_turbo_rtf"));
-        std::fs::write(dir.path().join(SETTINGS_FILE), "speech_model = \"nonsense\"\n").unwrap();
-        assert_eq!(Settings::load(dir.path()).unwrap().speech_model, ModelChoice::Auto, "an unknown value falls back");
-    }
-}
+mod tests;

@@ -1,0 +1,197 @@
+# The interface values that are the same in the three apps (Windows, Linux, macOS): colours, sizes and
+# durations. Windows (windows/kit/build.rs) and Linux (linux/build.rs) generate Rust constants from this file
+# through shared/build/theme_values.rs; macOS generates Swift ones with macos/tools/gen-theme.py (run by
+# macos/build.sh). Each constant keeps the name it has always had: KEY in upper case in Rust, key in
+# lowerCamelCase in Swift (glass_light, rim and shadow_pad are called glassWash, rim/glassRim and
+# glassShadowReach/glassShadowDrop in Swift, see macos/tools/gen-theme.py).
+# Values that differ between the apps, or exist on one or two of them only, stay in each app's theme file.
+#
+# Sections:
+#   [colors]        key = [red, green, blue, alpha], each 0.0 to 1.0, sRGB
+#   [stops_white]   key = four alphas of white, top to bottom (the glass look)
+#   [stops_black]   key = four alphas of black, top to bottom
+#   [sizes]         device-independent pixels (Windows, Linux), points (macOS); written as floats
+#   [sizes_u32]     whole sizes (Rust u32, Swift CGFloat)
+#   [window_ints]   whole window sizes (Rust i32, Swift Int)
+#   [durations_ms]  milliseconds (Swift gets seconds)
+
+[colors]
+# ---- colours
+text = [1.0, 1.0, 1.0, 0.98]
+text_dim = [1.0, 1.0, 1.0, 0.76]
+icon = [1.0, 1.0, 1.0, 0.97]
+icon_disabled = [1.0, 1.0, 1.0, 0.37]
+hover_bg = [1.0, 1.0, 1.0, 0.13]
+pressed_bg = [1.0, 1.0, 1.0, 0.23]
+# Warning icon: an amber triangle with a dark mark. At least 3:1 against the glass even over a white video.
+notice_warning = [1.0, 0.78, 0.16, 1.0]
+# Error icon: a red disc with a white mark (3:1 over the glass, whatever the video).
+notice_error = [1.0, 0.32, 0.3, 1.0]
+notice_error_mark = [1.0, 1.0, 1.0, 1.0]
+focus_ring = [1.0, 0.83, 0.52, 1.0]
+slider_rest = [1.0, 1.0, 1.0, 0.22]
+slider_buffered = [1.0, 1.0, 1.0, 0.34]
+slider_played = [1.0, 1.0, 1.0, 0.98]
+thumb_placeholder = [0.0, 0.0, 0.0, 0.32]
+warm = [1.0, 0.76, 0.39, 1.0]
+honey = [0.98, 0.59, 0.19, 1.0]
+cream = [1.0, 0.92, 0.74, 1.0]
+ink = [0.16, 0.09, 0.035, 1.0]
+warm_glow = [1.0, 0.53, 0.12, 0.24]
+button_bg = [1.0, 1.0, 1.0, 0.085]
+button_border = [1.0, 1.0, 1.0, 0.16]
+glass = [0.047, 0.055, 0.079, 0.68]
+floating_glass = [0.047, 0.055, 0.079, 0.78]
+# ---- bottom bar
+medallion = [1.0, 1.0, 1.0, 0.16]
+# ---- settings panel
+settings_bg = [0.045, 0.052, 0.073, 0.91]
+selected_bg = [1.0, 1.0, 1.0, 0.22]
+
+[stops_white]
+# ---- colours
+glass_light = [0.16, 0.045, 0.0, 0.055]
+rim = [0.61, 0.26, 0.11, 0.3]
+
+[stops_black]
+# ---- colours
+top_shade = [0.77, 0.64, 0.3, 0.0]
+
+[sizes]
+# ---- colours
+shadow_pad = 16.0
+shadow_drop = 4.0
+# ---- bottom bar
+audio_pad = 16.0
+audio_bar_h = 66.0
+audio_cover_radius = 10.0
+audio_cover_fraction = 0.4
+bar_max_w = 960.0
+bar_h = 60.0
+bar_margin = 16.0
+bar_pad = 12.0
+bar_gap = 4.0
+# Below this bar width the volume slider is dropped to make room.
+bar_compact_w = 640.0
+# Below this width previous, next and mute are dropped too.
+bar_narrow_w = 432.0
+# Below this width the elapsed and total times are dropped as well.
+bar_tiny_w = 308.0
+# The bar never gets narrower than this: play, a short seek track, subtitles and full screen.
+bar_min_w = 176.0
+button_size = 36.0
+play_size = 40.0
+time_w = 54.0
+total_w = 62.0
+volume_w = 84.0
+slider_hit_h = 28.0
+seek_track_h = 4.0
+seek_track_hover_h = 6.0
+volume_track_h = 4.0
+knob_r = 6.0
+chapter_gap = 2.0
+# How far the bar travels while it fades in and out.
+bar_slide = 11.0
+icon_size = 16.0
+play_icon_size = 20.0
+# ---- top bar
+top_h = 96.0
+top_pad_x = 24.0
+top_title_y = 13.0
+# ---- OSD, glyph, tooltip, empty state
+osd_top = 20.0
+osd_pill_h = 44.0
+osd_pad_x = 20.0
+working_h = 34.0
+working_pad_x = 12.0
+working_spinner = 16.0
+working_spinner_gap = 8.0
+working_subtitle_clearance = 26.0
+working_min_w = 200.0
+# Severity icon of a notice: about 1.2 times the cap height of `FONT_OSD`, and the gap before the text.
+osd_icon = 14.0
+osd_icon_gap = 10.0
+glyph_surface = 128.0
+glyph_diameter = 80.0
+glyph_icon_size = 30.0
+tooltip_max_w = 232.0
+tooltip_radius = 18.0
+tooltip_caption_h = 32.0
+tooltip_thumb_w = 208.0
+tooltip_thumb_max_h = 118.0
+tooltip_pad = 7.0
+tooltip_gap = 14.0
+lantern_size = 224.0
+lantern_top = 49.0
+lantern_base = 130.0
+empty_w = 448.0
+empty_h = 320.0
+empty_button_w = 154.0
+empty_button_h = 44.0
+# ---- Picture-in-Picture
+pip_w = 400.0
+pip_min_w = 240.0
+pip_margin = 16.0
+pip_bar_h = 48.0
+pip_bar_margin = 8.0
+pip_bar_max_w = 240.0
+# Width of the resize zone along the edges of the borderless window.
+pip_edge = 8.0
+pip_corner = 16.0
+# ---- settings panel
+settings_w = 360.0
+settings_inset = 12.0
+settings_radius = 24.0
+control_radius = 15.0
+settings_pad = 24.0
+settings_header_h = 76.0
+settings_row_h = 78.0
+settings_switch_row_h = 64.0
+settings_control_h = 40.0
+settings_slide = 30.0
+switch_w = 46.0
+switch_h = 26.0
+# ---- window
+# Share of the work area a freshly opened video may take.
+fit_fraction = 0.7
+# ---- fonts (first available family wins)
+font_body = 13.0
+font_small = 12.0
+font_title = 16.0
+font_osd = 16.0
+font_empty_name = 36.0
+
+[sizes_u32]
+# ---- bottom bar
+audio_client_w = 440
+audio_client_h = 160
+audio_min_w = 360
+
+[window_ints]
+# ---- window
+min_client_w = 480
+min_client_h = 270
+default_client_w = 1280
+default_client_h = 720
+
+[durations_ms]
+# ---- settings panel
+settings_fade = 260
+# ---- timing
+hide_after = 2000
+fade_in = 220
+fade_out = 240
+hover_anim = 120
+osd_fade_in = 150
+osd_hold = 1000
+# Plain notices that still have to be read (casting ended, accept on the TV).
+osd_hold_long = 4000
+# Warnings and errors: whole sentences that have to be read (slow PC, a failed open).
+osd_hold_notice = 8000
+osd_fade_out = 250
+working_fade = 120
+working_min_show = 400
+glyph_anim = 260
+thumb_debounce = 80
+# How long a scrubbed position is shown while the player catches up.
+seek_settle = 1200

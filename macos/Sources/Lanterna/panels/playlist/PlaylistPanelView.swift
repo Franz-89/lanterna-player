@@ -1,0 +1,162 @@
+import AppKit
+
+/// What the panel asks its owner to do.
+enum PlaylistOutcome: Equatable {
+    case none
+    case close
+    /// Play the row `index`, which holds `path` (the owner ignores a row that went stale).
+    case play(index: Int, path: String)
+}
+
+/// The playlist panel: the same glass layer as the settings, a title, a close button and the files of the
+/// playlist with the one that is playing highlighted. Paints `PlaylistPanelModel`; the model decides everything
+/// else. Port of `PlaylistPanel::draw` in `windows/src/panels/playlist/playlist_panel.rs`. Built on first open, never at launch.
+final class PlaylistPanelView: GlassPanelView {
+    let content: PlaylistContentView
+
+    var onOutcome: ((PlaylistOutcome) -> Void)? {
+        get { content.onOutcome }
+        set { content.onOutcome = newValue }
+    }
+
+    var model: PlaylistPanelModel {
+        get { content.model }
+        set { content.model = newValue }
+    }
+
+    init(model: PlaylistPanelModel) {
+        let content = PlaylistContentView(model: model)
+        self.content = content
+        super.init(content: content, accessibilityLabel: Strings.text(.playlistTitle))
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func setSize(width: CGFloat, height: CGFloat) {
+        content.model.setSize(width: width, height: height)
+        content.needsDisplay = true
+        content.refreshAccessibility()
+    }
+
+    func handle(key: PlaylistKey) {
+        if let part = content.model.key(key) { content.apply(part) }
+        content.needsDisplay = true
+        content.refreshAccessibility()
+    }
+
+    /// The playlist or the playing file changed: shown again, keeping a press that is still valid.
+    func update(paths: [String], current: Int) {
+        guard content.model.replace(paths: paths, current: current) else { return }
+        content.needsDisplay = true
+        content.refreshAccessibility()
+    }
+
+    /// Replaces the content (the panel opens again).
+    func reset(model: PlaylistPanelModel) {
+        content.model = model
+        refreshLanguage()
+    }
+
+    func refreshLanguage() {
+        setAccessibilityLabel(Strings.text(.playlistTitle))
+        content.needsDisplay = true
+        content.refreshAccessibility()
+    }
+}
+
+/// The painted part of the panel and its pointer events.
+final class PlaylistContentView: PaintedPanelContentView<PlaylistPanelModel> {
+    var onOutcome: ((PlaylistOutcome) -> Void)?
+    private var elements: [ActionAccessibilityElement] = []
+
+    private var bodyFont: NSFont { .systemFont(ofSize: Theme.fontBody, weight: .regular) }
+
+    /// Runs a part: the close button closes; a row other than the playing one is played.
+    func apply(_ part: PlaylistPart) {
+        switch part {
+        case .close: onOutcome?(.close)
+        case .file(let index):
+            guard index != model.current, let path = model.path(at: index) else { return }
+            onOutcome?(.play(index: index, path: path))
+        }
+    }
+
+    // MARK: Pointer
+
+    override func pointerWillPress() { model.focusVisible = false }
+
+    override func activate(_ part: PlaylistPart) {
+        model.focus(part)
+        model.focusVisible = false
+        apply(part)
+    }
+
+    // MARK: Accessibility
+
+    override func accessibilityChildren() -> [Any]? {
+        var out: [ActionAccessibilityElement] = []
+        let close = element(role: .button, label: Strings.text(.playlistClose), rect: model.closeRect)
+        close.press = { [weak self] in self?.apply(.close) }
+        out.append(close)
+        for index in model.names.indices {
+            guard let rect = model.visibleRowRect(index) else { continue }
+            let row = element(role: .button, label: model.names[index], rect: rect)
+            row.setAccessibilitySelected(index == model.current)
+            row.press = { [weak self] in self?.apply(.file(index)) }
+            out.append(row)
+        }
+        elements = out
+        return out
+    }
+
+    private func element(role: NSAccessibility.Role, label: String, rect: CGRect) -> ActionAccessibilityElement {
+        panelElement(role: role, label: label, rect: rect)
+    }
+
+    // MARK: Drawing
+
+    private func highlight(_ part: PlaylistPart) -> NSColor? {
+        PanelPaint.highlight(pressed: model.pressed == part, hovered: model.hot == part)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let hairline = Theme.hairline(scale: window?.backingScaleFactor ?? 2)
+        let w = model.width, x = Theme.settingsPad
+        PanelPaint.text(
+            Strings.text(.playlistTitle), in: CGRect(x: x, y: 18, width: max(w - 2 * x - 44, 0), height: 36), font: Theme.titleFont,
+            color: Theme.text, alignment: .left)
+        let close = model.closeRect
+        PanelPaint.closeButton(ctx, close, highlight: highlight(.close), focused: model.focusVisible && model.focus == .close, hairline: hairline)
+
+        let list = model.listRect
+        PanelPaint.fill(ctx, CGRect(x: list.minX, y: list.minY - 10, width: list.width, height: hairline), radius: 0, Theme.buttonBorder)
+        let rowH = PlaylistPanelModel.rowHeight
+        let first = Int((model.scroll / rowH).rounded(.down))
+        let end = min(Int(((model.scroll + list.height) / rowH).rounded(.up)), model.names.count)
+        ctx.saveGState()
+        ctx.clip(to: list)
+        if first < end {
+            for i in first..<end {
+                let r = model.rowRect(i).insetBy(dx: 1, dy: 2)
+                let part = PlaylistPart.file(i)
+                let current = i == model.current
+                if current {
+                    PanelPaint.fill(ctx, r, radius: 7, Theme.warm.withAlphaComponent(0.16))
+                    PanelPaint.fill(ctx, CGRect(x: r.minX + 3, y: r.minY + 6, width: 2, height: r.height - 12), radius: 1, Theme.warm)
+                }
+                if let color = highlight(part) { PanelPaint.fill(ctx, r, radius: 7, color) }
+                PanelPaint.text(
+                    model.names[i], in: CGRect(x: r.minX + 12, y: r.minY, width: max(r.width - 24, 0), height: r.height),
+                    font: bodyFont, color: current ? Theme.warm : Theme.text, alignment: .left)
+                if model.focusVisible, model.focus == part { PanelPaint.focus(ctx, r, radius: 7) }
+            }
+        }
+        ctx.restoreGState()
+        let max = model.maxScroll
+        if max > 0, list.height > 0 {
+            PanelPaint.scrollThumb(
+                ctx, x: w - 10, top: list.minY, viewport: list.height, offset: model.scroll, maximum: max, minimumHeight: Swift.min(12, list.height))
+        }
+    }
+}

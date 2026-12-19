@@ -1,0 +1,329 @@
+//! Transport and playlist: open, pause, seek, volume, chapters and folder navigation.
+
+use super::*;
+
+/// A path that is not a regular file cannot be opened; the refusal leaves the playing file alone.
+fn require_file(path: &Path) -> Result<()> {
+    if path.is_file() {
+        Ok(())
+    } else {
+        Err(CoreError::OpenRefused(format!(
+            "not a file: {}",
+            path.display()
+        )))
+    }
+}
+
+/// The file a selection starts with and the playlist around it, or a refusal when it has none.
+fn first_playable(playlist: FolderPlaylist) -> Result<(PathBuf, FolderPlaylist)> {
+    let path = playlist
+        .current()
+        .ok_or_else(|| CoreError::OpenRefused("no supported media files".into()))?
+        .to_path_buf();
+    require_file(&path)?;
+    Ok((path, playlist))
+}
+
+impl Shared {
+    /// Runs a command that moves the playback position, after flagging the seek so the playback restart
+    /// that follows it refreshes the position and the 360 level.
+    fn seek_command(&self, args: &[&str]) -> Result<()> {
+        lock(&self.file).seek_flag = true;
+        self.mpv.command(args)
+    }
+}
+
+impl Player {
+    /// Loads a file (replacing the current one) and builds its folder playlist. A request that cannot
+    /// start (not a file) fails with [`CoreError::OpenRefused`] before anything changes.
+    pub fn open(&self, path: &Path) -> Result<()> {
+        let s = self.alive()?;
+        require_file(path)?;
+        let playlist = FolderPlaylist::for_file(path);
+        s.load(path, Some(playlist))
+    }
+
+    /// Replaces the playlist with the supported files in the selection and opens the first one.
+    pub fn open_files(&self, paths: impl IntoIterator<Item = impl AsRef<Path>>) -> Result<()> {
+        let s = self.alive()?;
+        let (path, playlist) = first_playable(FolderPlaylist::from_files(paths))?;
+        s.load(&path, Some(playlist))
+    }
+
+    /// Replaces the playlist with an ordered selection without reloading: the file that is playing
+    /// stays current. Used to grow a selection while its first file is already playing.
+    pub fn set_selection(&self, paths: &[PathBuf]) -> Result<()> {
+        let s = self.alive()?;
+        let mut f = lock(&s.file);
+        let current = f
+            .playlist
+            .as_ref()
+            .and_then(|p| p.current())
+            .map(Path::to_path_buf);
+        let present: Vec<&PathBuf> = paths.iter().filter(|p| p.is_file()).collect();
+        let mut playlist = FolderPlaylist::from_selection(present, current.as_deref());
+        playlist.set_repeat(f.repeat);
+        playlist.set_shuffle(f.shuffle);
+        f.playlist = Some(playlist);
+        Ok(())
+    }
+
+    /// Sets playlist repeat for the current and future playlists. The shell handles
+    /// [`Repeat::File`] through mpv's `loop-file`.
+    pub fn set_repeat(&self, repeat: Repeat) -> Result<()> {
+        let mut f = lock(&self.alive()?.file);
+        f.repeat = repeat;
+        if let Some(playlist) = &mut f.playlist {
+            playlist.set_repeat(repeat);
+        }
+        Ok(())
+    }
+
+    /// Sets shuffle for the current and future playlists.
+    pub fn set_shuffle(&self, enabled: bool) -> Result<()> {
+        let mut f = lock(&self.alive()?.file);
+        f.shuffle = enabled;
+        if let Some(playlist) = &mut f.playlist {
+            playlist.set_shuffle(enabled);
+        }
+        Ok(())
+    }
+
+    /// Pauses or resumes. Resuming on the last frame of a finished file plays it again from the start.
+    pub fn toggle_pause(&self) -> Result<()> {
+        let s = self.alive()?;
+        if s.mpv.get_property_bool("pause").unwrap_or(false) && self.restart_if_finished()? {
+            return Ok(());
+        }
+        s.mpv.command(&["cycle", "pause"])
+    }
+
+    /// Pauses or resumes. Resuming on the last frame of a finished file plays it again from the start.
+    pub fn set_paused(&self, paused: bool) -> Result<()> {
+        if !paused && self.restart_if_finished()? {
+            return Ok(());
+        }
+        self.alive()?.mpv.set_property_bool("pause", paused)
+    }
+
+    /// With `keep-open` the player stays paused on the last frame at the end of a file, and plain
+    /// unpausing would do nothing there. Asks mpv directly, not the cached state, so a resume right
+    /// after the end is not missed. Returns whether playback restarted.
+    fn restart_if_finished(&self) -> Result<bool> {
+        let s = self.alive()?;
+        if !s.mpv.get_property_bool("eof-reached").unwrap_or(false) {
+            return Ok(false);
+        }
+        s.mpv.command(&["seek", "0", "absolute", "exact"])?;
+        s.mpv.set_property_bool("pause", false)?;
+        Ok(true)
+    }
+
+    pub fn seek_absolute(&self, secs: f64) -> Result<()> {
+        self.seek_absolute_with(secs, SeekPrecision::Default)
+    }
+
+    /// Seeks to an absolute position with the given precision (keyframe-only while scrubbing,
+    /// exact on release).
+    pub fn seek_absolute_with(&self, secs: f64, precision: SeekPrecision) -> Result<()> {
+        let s = self.alive()?;
+        check_finite(secs)?;
+        s.seek_command(&["seek", &format!("{:.3}", secs.max(0.0)), precision.flags()])
+    }
+
+    /// Steps one frame forward (pauses playback).
+    pub fn frame_step(&self) -> Result<()> {
+        let s = self.alive()?;
+        s.seek_command(&["frame-step"])
+    }
+
+    /// Steps one frame back (pauses playback).
+    pub fn frame_back_step(&self) -> Result<()> {
+        let s = self.alive()?;
+        s.seek_command(&["frame-back-step"])
+    }
+
+    /// `(index, count)` of the current file in the playlist (`None` before any file).
+    pub fn folder_position(&self) -> Option<(usize, usize)> {
+        lock(&self.shared.file)
+            .playlist
+            .as_ref()
+            .map(|p| (p.index(), p.items().len()))
+    }
+
+    /// Whether the current playlist is being played in shuffled order.
+    pub fn is_shuffled(&self) -> bool {
+        lock(&self.shared.file)
+            .playlist
+            .as_ref()
+            .is_some_and(|p| p.is_shuffled())
+    }
+
+    /// A snapshot in playback order, for a shell that is displaying the playlist.
+    pub fn playlist(&self) -> Option<FolderPlaylist> {
+        lock(&self.shared.file).playlist.clone()
+    }
+
+    /// Plays the selected row without replacing its playlist. Stale rows are ignored.
+    pub fn play_playlist_item(&self, index: usize, path: &Path) -> Result<bool> {
+        let s = self.alive()?;
+        let stale = |f: &FileCtx| {
+            f.playlist.as_ref().is_none_or(|playlist| {
+                playlist.index() == index
+                    || playlist.items().get(index).is_none_or(|item| item != path)
+            })
+        };
+        if stale(&lock(&s.file)) {
+            return Ok(false);
+        }
+        if !path.is_file() {
+            return Err(CoreError::Io(format!("not a file: {}", path.display())));
+        }
+        // Reads the files, so it runs without the lock; the checks are repeated once it is taken.
+        let plan = s.insta_plan(path);
+        {
+            let mut f = lock(&s.file);
+            if stale(&f) {
+                return Ok(false);
+            }
+            if !path.is_file() {
+                return Err(CoreError::Io(format!("not a file: {}", path.display())));
+            }
+            let played = plan
+                .as_ref()
+                .map_or_else(|| path.to_path_buf(), |p| p.main.clone());
+            s.load_file(&mut f, path, None, plan, false)?;
+            if let Some(playlist) = &mut f.playlist {
+                playlist.select(index);
+                // The entry names the file that plays (the `_10_` file when its pair cannot be used).
+                playlist.set_current_path(&played);
+            }
+        }
+        s.flush_resume();
+        Ok(true)
+    }
+
+    pub fn seek_relative(&self, secs: f64) -> Result<()> {
+        let s = self.alive()?;
+        check_finite(secs)?;
+        s.seek_command(&["seek", &format!("{secs:.3}"), "relative+exact"])
+    }
+
+    /// Volume in percent, clamped to 0..=130.
+    pub fn set_volume(&self, volume: f64) -> Result<()> {
+        check_finite(volume)?;
+        self.alive()?
+            .mpv
+            .set_property_f64("volume", volume.clamp(0.0, 130.0))
+    }
+
+    pub fn set_muted(&self, muted: bool) -> Result<()> {
+        self.alive()?.mpv.set_property_bool("mute", muted)
+    }
+
+    /// Speed factor, clamped to 0.25..=4.0.
+    pub fn set_speed(&self, speed: f64) -> Result<()> {
+        check_finite(speed)?;
+        self.alive()?
+            .mpv
+            .set_property_f64("speed", speed.clamp(0.25, 4.0))
+    }
+
+    pub fn next_chapter(&self) -> Result<()> {
+        self.step_chapter(1)
+    }
+
+    pub fn previous_chapter(&self) -> Result<()> {
+        self.step_chapter(-1)
+    }
+
+    fn step_chapter(&self, delta: i64) -> Result<()> {
+        let s = self.alive()?;
+        let count = s.mpv.get_property_i64("chapters").unwrap_or(0);
+        if count == 0 {
+            return Ok(());
+        }
+        let current = s.mpv.get_property_i64("chapter").unwrap_or(0);
+        if delta > 0 && current + 1 >= count {
+            return Ok(());
+        }
+        s.seek_command(&["add", "chapter", &delta.to_string()])
+    }
+
+    /// Saves the current video frame (without subtitles) to `path`.
+    pub fn screenshot(&self, path: &Path) -> Result<()> {
+        let p = path_str(path)?;
+        self.alive()?
+            .mpv
+            .command(&["screenshot-to-file", p, "video"])
+    }
+
+    /// Plays the next file in the playlist. `Ok(false)` when there is no next file.
+    pub fn next_in_folder(&self) -> Result<bool> {
+        self.step_folder(true)
+    }
+
+    /// Plays the previous file in the playlist. `Ok(false)` when there is no previous file.
+    pub fn previous_in_folder(&self) -> Result<bool> {
+        self.step_folder(false)
+    }
+
+    fn step_folder(&self, forward: bool) -> Result<bool> {
+        let s = self.alive()?;
+        let target = {
+            let mut f = lock(&s.file);
+            let Some(pl) = f.playlist.as_mut() else {
+                return Ok(false);
+            };
+            let next = if forward { pl.next() } else { pl.previous() };
+            next.map(Path::to_path_buf)
+        };
+        match target {
+            Some(p) => {
+                s.load(&p, None)?;
+                Ok(true)
+            }
+            None => Ok(false),
+        }
+    }
+
+    /// Writes the current position of the loaded file to the resume store now, with the same
+    /// rules as the periodic save and the one in [`Player::shutdown`], and keeps playing. For a host
+    /// that may be killed soon after (a session about to end) but is not stopping yet.
+    pub fn save_resume_now(&self) {
+        if !self.shared.stop.load(Ordering::SeqCst) {
+            self.shared.save_resume();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_directory_is_refused_not_failed() {
+        let dir = std::env::temp_dir();
+        let err = require_file(&dir).expect_err("a folder is not a file");
+        assert!(err.is_open_refused(), "{err}");
+    }
+
+    #[test]
+    fn a_missing_path_is_refused() {
+        let err = require_file(Path::new("/definitely/not/here.mkv")).expect_err("missing");
+        assert!(err.is_open_refused(), "{err}");
+    }
+
+    #[test]
+    fn a_selection_without_media_is_refused() {
+        let err = first_playable(FolderPlaylist::from_files(["notes.txt", "dir/readme.md"]))
+            .expect_err("nothing playable");
+        assert!(err.is_open_refused(), "{err}");
+    }
+
+    #[test]
+    fn other_errors_are_not_refusals() {
+        assert!(!CoreError::Io("x".into()).is_open_refused());
+        assert!(!CoreError::Shutdown.is_open_refused());
+    }
+}

@@ -1,0 +1,296 @@
+import AppKit
+import LanternaCore
+
+/// TV casting on the window side: the list of TVs, starting and stopping, and the cast mode in which the window
+/// is a remote control. Everything that talks to the network lives in the core (`CastCoordinator`); this class
+/// turns its reports into what the window shows and the window's commands into calls on it. Port of
+/// `windows/src/cast/cast_ui.rs`. Main thread only, except the observer methods the core calls from its workers.
+final class CastController: NSObject, CastObserver, @unchecked Sendable {
+    /// First search after the start of the application.
+    static let firstSearchDelay: TimeInterval = 3
+    /// Searches while not casting.
+    static let searchEvery: TimeInterval = 5 * 60
+    /// Opening the cast button's list searches again when the last search is older than this.
+    static let buttonSearchAge: TimeInterval = 10
+    /// Same for the menus.
+    static let menuSearchAge: TimeInterval = 60
+    /// A track change casts again after this quiet time (several quick changes make one load).
+    static let recastDebounce: TimeInterval = 0.4
+
+    private unowned let controls: ControlsController
+    private var coordinator: CastCoordinator?
+    /// The last report of the core: the list, the search and the running cast.
+    private(set) var snapshot = CastSnapshot(devices: [], searching: false, session: nil, seq: 0)
+    /// The newest `seq` seen in a snapshot or a leave: anything numbered below it is stale.
+    private var lastSeq: UInt64 = 0
+    /// A new file is being opened and the cast is on its way out: the window and the transport are local already.
+    private var leavingForNewFile = false
+    /// Keep the look of ASS subtitles by burning them in (a menu choice, kept for the session).
+    private(set) var keepSubStyle = false
+    private var lastSearch: Date?
+    private var searchTimer: Timer?
+    private var recastTimer: Timer?
+    private var sleepActivity: NSObjectProtocol?
+    /// Reports that the list or the cast mode changed, so the bar and the status line are redrawn.
+    var onChange: (() -> Void)?
+
+    init(controls: ControlsController) {
+        self.controls = controls
+        super.init()
+    }
+
+    var session: CastSessionInfo? { leavingForNewFile ? nil : snapshot.session }
+    var isActive: Bool { session != nil }
+    var devices: [CastDeviceItem] { snapshot.devices }
+
+    /// The cast button is shown: a TV is known and a file is loaded.
+    var isAvailable: Bool { controls.hasMedia && !snapshot.devices.isEmpty }
+
+    var menuState: CastMenuState { CastMenuState(devices: snapshot.devices, casting: isActive, searching: snapshot.searching) }
+
+    // MARK: Search
+
+    /// Makes the core and, when a TV was found before, starts looking for the TVs after a short delay and then
+    /// every few minutes. Without a remembered TV nothing touches the network until the user opens the cast list:
+    /// the first search is what makes macOS ask for permission to use the local network, and it should come
+    /// from something the user did.
+    func connect(rememberedTvs: [KnownTv]) {
+        coordinator = CastCoordinator(observer: self, ffmpegPath: FfmpegLocator.find())
+        guard !rememberedTvs.isEmpty else { return }
+        searchTimer = Timer.scheduledTimer(withTimeInterval: Self.firstSearchDelay, repeats: false) { [weak self] _ in
+            self?.searchTimerFired()
+        }
+    }
+
+    private func searchTimerFired() {
+        searchTimer = Timer.scheduledTimer(withTimeInterval: Self.searchEvery, repeats: true) { [weak self] _ in
+            guard let self, !isActive else { return }
+            search()
+        }
+        if !isActive { search() }
+    }
+
+    func search() {
+        guard let coordinator else { return }
+        let known = controls.rememberedTvs
+        if coordinator.search(known: known) { lastSearch = Date() }
+    }
+
+    /// The list is about to open: search again unless the last search is recent.
+    func searchBeforeMenu(fromButton: Bool) {
+        guard !isActive else { return }
+        let age = fromButton ? Self.buttonSearchAge : Self.menuSearchAge
+        if lastSearch.map({ Date().timeIntervalSince($0) >= age }) ?? true { search() }
+    }
+
+    // MARK: Observer (core worker threads)
+
+    func onSnapshot(snapshot: CastSnapshot) {
+        DispatchQueue.main.async { [self] in accept(snapshot) }
+    }
+
+    /// Reports come from several threads, so an old one can arrive late: it is dropped, and so is any session
+    /// while the cast is leaving (the leave decides the end).
+    private func accept(_ new: CastSnapshot) {
+        guard new.seq > lastSeq else { return }
+        lastSeq = new.seq
+        var new = new
+        // The core says there is no cast (a leave it never had to report): nothing is left to wait for.
+        if new.session == nil { leavingForNewFile = false }
+        if leavingForNewFile { new.session = nil }
+        snapshot = new
+        onChange?()
+    }
+
+    func onNotice(notice: CastNotice) {
+        DispatchQueue.main.async { [self] in show(notice) }
+    }
+
+    func onLeft(left: CastLeft) {
+        DispatchQueue.main.async { [self] in finish(left) }
+    }
+
+    func onKnownTvs(tvs: [KnownTv]) {
+        DispatchQueue.main.async { [self] in controls.rememberTvs(tvs) }
+    }
+
+    private func show(_ notice: CastNotice) {
+        let shown = CastModel.notice(notice)
+        controls.osd(shown.text, severity: shown.severity, hold: shown.hold)
+    }
+
+    /// The cast mode ended: the local playback goes on as told, and the notice, if any, is shown.
+    private func finish(_ left: CastLeft) {
+        // The list may arrive after the end: the mode is over already.
+        lastSeq = max(lastSeq, left.seq)
+        snapshot.session = nil
+        let castPath = self.castPath
+        let forNewFile = leavingForNewFile
+        leavingForNewFile = false
+        self.castPath = nil
+        recastTimer?.invalidate()
+        if let activity = sleepActivity {
+            ProcessInfo.processInfo.endActivity(activity)
+            sleepActivity = nil
+        }
+        let player = controls.castPlayer
+        // Another file is loaded already (or being opened): the old position and pause state are not its own.
+        let sameFile = !forNewFile && castPath != nil && controls.info?.path == castPath
+        switch sameFile ? left.resume : nil {
+        case nil: break
+        case .play, .pause:
+            let play = left.resume == .play
+            let position = left.position
+            player?.run("resume after casting") {
+                try $0.seekAbsolute(secs: position)
+                try $0.setPaused(paused: !play)
+            }
+        case .restore:
+            let paused = left.wasPaused
+            player?.run("resume after casting") { try $0.setPaused(paused: paused) }
+        }
+        if let notice = left.notice {
+            let shown = CastModel.notice(notice)
+            controls.osd(shown.text, severity: shown.severity, hold: max(shown.hold ?? shown.severity.hold, Theme.osdHoldLong))
+        }
+        onChange?()
+    }
+
+    // MARK: Starting and stopping
+
+    func start(deviceId: UInt64) {
+        guard !isActive, controls.hasMedia, let coordinator, let info = controls.info, let player = controls.castPlayer?.player else { return }
+        let local = controls.localState
+        let title = controls.castTitle
+        let request = CastRequest(
+            deviceId: deviceId, path: info.path, title: title, position: local.position, duration: local.duration,
+            volume: min(max(local.volume, 0), 100), paused: local.paused, quality: controls.castQuality,
+            audioTrack: local.audioTrack, subTrack: local.subtitleTrack, keepSubStyle: keepSubStyle)
+        guard coordinator.start(player: player, request: request) else { return }
+        // The mode is on from here on, before the core's own report arrives.
+        castPath = info.path
+        leavingForNewFile = false
+        accept(coordinator.snapshot())
+        // The picture stays where it is while the TV plays; the file is not unloaded.
+        controls.castPlayer?.run("pause for casting") { try $0.setPaused(paused: true) }
+        sleepActivity = ProcessInfo.processInfo.beginActivity(
+            options: [.idleSystemSleepDisabled, .userInitiated], reason: "Casting to a TV")
+        onChange?()
+        controls.showControlsForCast()
+    }
+
+    /// The user asks to stop: the TV is stopped on a worker and playback resumes here from where it was.
+    func stop() {
+        coordinator?.stop()
+    }
+
+    /// Another file is being opened: the TV stops, the new file plays here.
+    func leaveForNewFile() {
+        guard isActive else { return }
+        leavingForNewFile = true
+        coordinator?.leave()
+    }
+
+    /// A file finished loading: if it is not the one being cast, the cast is over.
+    func fileLoaded(path: String) {
+        guard let current = castPath, current != path else { return }
+        leaveForNewFile()
+    }
+
+    private var castPath: String?
+
+    /// Closing the application: the TV is stopped before the process goes, within a few seconds.
+    func shutdown() {
+        searchTimer?.invalidate()
+        recastTimer?.invalidate()
+        coordinator?.shutdown()
+        snapshot.session = nil
+    }
+
+    // MARK: Commands (the window's transport acts on the TV while casting)
+
+    func togglePause() { coordinator?.togglePause() }
+    func play() { coordinator?.play() }
+    func pause() { coordinator?.pause() }
+    func seek(to seconds: Double) { coordinator?.seek(secs: seconds) }
+    func seekRelative(_ seconds: Double) {
+        guard let session else { return }
+        coordinator?.seek(secs: session.position + seconds)
+    }
+    func setVolume(_ volume: Double) { coordinator?.setVolume(volume: volume) }
+    func setMuted(_ muted: Bool) {
+        guard let session, session.muted != muted else { return }
+        coordinator?.toggleMute()
+    }
+
+    /// The audio or subtitle track changed: the TV plays the file again from where it is, with the new choice.
+    func tracksChanged() {
+        guard isActive, !(session?.leaving ?? false) else { return }
+        // Restarting the timer on every change: the load happens once, with the latest choices.
+        recastTimer?.invalidate()
+        recastTimer = Timer.scheduledTimer(withTimeInterval: Self.recastDebounce, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            let local = controls.localState
+            coordinator?.recast(audioTrack: local.audioTrack, subTrack: local.subtitleTrack, keepSubStyle: keepSubStyle)
+        }
+    }
+
+    /// The choice is kept for the session; while casting the TV plays again from where it is.
+    func toggleKeepSubStyle() {
+        keepSubStyle.toggle()
+        tracksChanged()
+    }
+
+    /// The entry that keeps the look of ASS subtitles: shown when the selected track is ASS/SSA and a TV is
+    /// being cast to (or could be).
+    func subStyleState(info: MediaInfo?, subtitleTrack: Int64?) -> SubStyleMenuState {
+        let ass = subtitleTrack.map { id in
+            info?.tracks.contains { $0.kind == .subtitle && $0.id == id && ["ass", "ssa"].contains($0.codec?.lowercased() ?? "") } ?? false
+        } ?? false
+        return SubStyleMenuState(
+            shown: ass && (isActive || isAvailable), on: keepSubStyle, noEncoder: coordinator?.encodersKnownMissing() ?? false)
+    }
+
+    // MARK: The list from the bar's button
+
+    func showMenu(from anchor: NSView) {
+        searchBeforeMenu(fromButton: true)
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for entry in MenuModel.cast(menuState) {
+            switch entry {
+            case .separator: menu.addItem(.separator())
+            case .item(let action, let title, _, let enabled, _):
+                let item = NSMenuItem(title: title, action: #selector(pick(_:)), keyEquivalent: "")
+                item.target = self
+                item.isEnabled = enabled
+                item.representedObject = CastPick(action: action)
+                menu.addItem(item)
+            case .submenu: break
+            }
+        }
+        // Opens above the button so the bar stays in view.
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: anchor.bounds.maxY + menu.size.height + 6), in: anchor)
+    }
+
+    private final class CastPick: NSObject {
+        let action: MenuAction
+        init(action: MenuAction) { self.action = action }
+    }
+
+    @objc private func pick(_ sender: NSMenuItem) {
+        guard let action = (sender.representedObject as? CastPick)?.action else { return }
+        run(action)
+    }
+
+    /// The cast entries of the menus (the list and the bar's button share them).
+    func run(_ action: MenuAction) {
+        switch action {
+        case .castTo(let id): start(deviceId: id)
+        case .castStop: stop()
+        case .castSearch: search()
+        case .toggleKeepSubStyle: toggleKeepSubStyle()
+        default: break
+        }
+    }
+}

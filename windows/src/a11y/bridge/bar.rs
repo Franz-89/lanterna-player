@@ -1,0 +1,192 @@
+//! UI Automation: the bottom bar and the orientation sphere.
+
+use crate::a11y::uia::{Info, Range, Role};
+use crate::app::App;
+use crate::controls::bar::Playback;
+use crate::draw::widgets::{Kind, Widget, WidgetId};
+use crate::platform::util::Rect;
+use crate::strings;
+
+/// The most the player allows for its own volume, in percent. The TV's volume stops at 100.
+const LOCAL_VOLUME_MAX: f64 = 130.0;
+
+/// The volume slider as a screen reader sees it: muted reads as zero, and the range ends where
+/// the player's limit does, so a volume above 100 is not reported as 100.
+pub(crate) fn volume_range(playback: &Playback, casting: bool, step: f64) -> Range {
+    let max = if casting { 100.0 } else { LOCAL_VOLUME_MAX };
+    Range {
+        value: if playback.muted {
+            0.0
+        } else {
+            playback.volume.clamp(0.0, max)
+        },
+        min: 0.0,
+        max,
+        small: step,
+        large: 10.0,
+    }
+}
+
+impl App {
+    fn bar_widget_rect_px(&self, w: &Widget) -> Rect {
+        let Some(ui) = self.ui.as_ref() else {
+            return w.rect;
+        };
+        let s = self.scale;
+        let bar = if w.id.is_empty_state() {
+            ui.empty_rect_px()
+        } else {
+            ui.bar_rect_px()
+        };
+        Rect::new(
+            bar.x + w.rect.x * s,
+            bar.y + w.rect.y * s,
+            w.rect.w * s,
+            w.rect.h * s,
+        )
+    }
+
+    fn bar_name(&self, w: &Widget, playback: &Playback) -> String {
+        match w.id {
+            WidgetId::PlayPause => if playback.paused {
+                strings::acc_play()
+            } else {
+                strings::acc_pause()
+            }
+            .to_string(),
+            WidgetId::Previous => strings::acc_previous().to_string(),
+            WidgetId::Next => strings::acc_next().to_string(),
+            WidgetId::Elapsed | WidgetId::Total => {
+                let text = match &w.kind {
+                    Kind::Label { text, .. } => text.as_str(),
+                    _ => "",
+                };
+                let label = if w.id == WidgetId::Elapsed {
+                    strings::acc_elapsed()
+                } else {
+                    strings::acc_total()
+                };
+                strings::accessibility_time(label, text)
+            }
+            WidgetId::Seek => strings::acc_seek().to_string(),
+            WidgetId::Mute => if playback.muted {
+                strings::acc_unmute()
+            } else {
+                strings::acc_mute()
+            }
+            .to_string(),
+            WidgetId::Volume => strings::acc_volume().to_string(),
+            WidgetId::Subtitles => strings::acc_subtitles().to_string(),
+            WidgetId::Cast => strings::text(strings::Key::AccCast).to_string(),
+            WidgetId::Fullscreen => if self.win.fullscreen {
+                strings::acc_windowed()
+            } else {
+                strings::acc_fullscreen()
+            }
+            .to_string(),
+            WidgetId::OpenFile => strings::open_file().to_string(),
+            WidgetId::Recent(_) => match &w.kind {
+                Kind::Label { text, .. } => text.clone(),
+                _ => String::new(),
+            },
+            WidgetId::Restore => strings::pip_restore().to_string(),
+            WidgetId::Close => strings::pip_close().to_string(),
+        }
+    }
+
+    pub(crate) fn bar_info(&self, id: WidgetId) -> Option<Info> {
+        // An overlay is modal: the controls behind it are not exposed.
+        if self.settings_open {
+            return None;
+        }
+        let ui = self.ui.as_ref()?;
+        let w = if id.is_empty_state() {
+            if !self.empty_visible() {
+                return None;
+            }
+            ui.empty_widgets.iter().find(|w| w.id == id)?
+        } else {
+            ui.bar.widget(id)?
+        };
+        if !w.visible {
+            return None;
+        }
+        let role = match &w.kind {
+            Kind::Slider(_) => Role::Slider,
+            Kind::Label { .. } if !w.clickable => Role::Text,
+            _ => Role::Button,
+        };
+        let playback = self.playback_view();
+        let mut info = Info::new(self.bar_name(w, &playback), role, format!("{id:?}"));
+        info.rect = self.screen_rect(self.bar_widget_rect_px(w));
+        info.enabled = w.enabled;
+        info.focusable = w.is_interactive();
+        info.focused = self.focus == Some(id);
+        info.offscreen = !id.is_empty_state() && !self.controls_visible;
+        info.invoke = role == Role::Button;
+        info.range = match id {
+            WidgetId::Seek => Some(Range {
+                value: playback.position.clamp(0.0, playback.duration.max(0.0)),
+                min: 0.0,
+                max: playback.duration.max(0.0),
+                small: f64::from(self.settings.seek_step_secs),
+                large: 60.0,
+            }),
+            WidgetId::Volume => Some(volume_range(
+                &playback,
+                self.cast_active(),
+                f64::from(self.settings.volume_step),
+            )),
+            _ => None,
+        };
+        Some(info)
+    }
+
+    /// The orient: a button that resets the view, with the heading as its value.
+    pub(crate) fn orient_info(&self) -> Option<Info> {
+        if self.settings_open {
+            return None;
+        }
+        let (heading, fov) = self.orient_state()?;
+        let r = self.orient_rect_px()?;
+        let mut info = Info::new(strings::reset_view(), Role::Button, "Orient");
+        info.rect = self.screen_rect(r);
+        info.offscreen = !self.controls_visible;
+        info.invoke = true;
+        info.value = Some(strings::heading(heading));
+        info.help = Some(strings::compass_help(heading, fov));
+        Some(info)
+    }
+}
+
+#[cfg(test)]
+mod volume_tests {
+    use super::*;
+
+    fn playback(volume: f64, muted: bool) -> Playback {
+        Playback {
+            position: 0.0,
+            duration: 0.0,
+            paused: false,
+            volume,
+            muted,
+        }
+    }
+
+    #[test]
+    fn volume_above_100_is_reported_as_it_is() {
+        let r = volume_range(&playback(120.0, false), false, 5.0);
+        assert_eq!((r.value, r.max), (120.0, 130.0));
+    }
+
+    #[test]
+    fn muted_reads_as_zero() {
+        assert_eq!(volume_range(&playback(80.0, true), false, 5.0).value, 0.0);
+    }
+
+    #[test]
+    fn the_tv_volume_stops_at_100() {
+        let r = volume_range(&playback(120.0, false), true, 5.0);
+        assert_eq!((r.value, r.max), (100.0, 100.0));
+    }
+}

@@ -1,0 +1,41 @@
+use super::*;
+
+fn paths(names: &[&str]) -> Vec<PathBuf> {
+    names.iter().map(PathBuf::from).collect()
+}
+
+#[test]
+fn the_filter_lists_the_core_video_extensions() {
+    let list = video_suffixes();
+    for ext in ["mkv", "mp4", "webm", "avi", "mov"] {
+        assert!(list.contains(&ext), "{ext}");
+    }
+    assert!(
+        list.iter()
+            .all(|e| !e.starts_with('.') && *e == e.to_lowercase())
+    );
+}
+
+#[test]
+fn the_audio_filter_lists_the_core_audio_extensions() {
+    let list = audio_suffixes();
+    for ext in ["mp3", "flac", "m4b", "opus", "wav", "ogg"] {
+        assert!(list.contains(&ext), "{ext}");
+    }
+    assert!(
+        list.iter()
+            .all(|e| !e.starts_with('.') && *e == e.to_lowercase())
+    );
+    // Video and audio never share an extension, so each filter shows its own kind.
+    assert!(list.iter().all(|e| !video_suffixes().contains(e)));
+}
+
+#[test]
+fn a_drop_keeps_media_in_order_and_skips_folders() {
+    let p = paths(&["/a/notes.txt", "/a/ep10.MKV", "/a/ep2.mkv", "/a/song.flac"]);
+    assert_eq!(
+        files_to_open(&p),
+        paths(&["/a/ep10.MKV", "/a/ep2.mkv", "/a/song.flac"])
+    );
+    assert!(files_to_open(&[std::env::temp_dir()]).is_empty());
+}

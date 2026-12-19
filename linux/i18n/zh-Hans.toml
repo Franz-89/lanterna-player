@@ -1,0 +1,16 @@
+# Texts that exist only in the Linux app; the shared ones are in ../shared/i18n.
+menu_button = "主菜单"
+pip_keep_on_top_hint = "Alt+空格 → 总在最前"
+seek_value = "{position}，共 {duration}"
+
+# Audio output device (English until translated)
+output_device_default = "系统默认"
+output_device_missing = "音频设备不可用。正在使用系统默认设备。"
+cast_no_ffmpeg = "安装 FFmpeg 以将此文件投放到电视"
+
+# Subtitle translation on Linux
+translation_local_unavailable = "此版本不支持在这台计算机上翻译。"
+
+# Reasons shown by the session while it keeps the computer awake
+inhibit_playing = "正在播放视频"
+inhibit_casting = "正在投放到电视"

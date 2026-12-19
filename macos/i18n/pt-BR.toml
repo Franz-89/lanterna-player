@@ -1,0 +1,67 @@
+# Texts of the Mac app that Windows does not have (keys start with mac_) and Mac versions of shared
+# texts (same key as in shared/i18n, no prefix). Italian is the reference language.
+
+# Shared texts that name a shortcut: the Mac one is Command, not Ctrl
+empty_hint = "Arraste um vídeo para cá ou pressione ⌘O"
+windows_default = "Padrão do sistema"
+audio_device_missing = "Saída de áudio indisponível. Usando a do sistema."
+
+# Menu bar: application menu
+mac_hide = "Ocultar Lanterna"
+mac_hide_others = "Ocultar Outros"
+mac_show_all = "Mostrar Tudo"
+mac_quit = "Finalizar Lanterna"
+
+# Menu bar: File
+mac_file_menu = "Arquivo"
+mac_open = "Abrir…"
+mac_open_recent = "Abrir Recentes"
+mac_clear_recents = "Limpar Menu"
+mac_close = "Fechar"
+
+# Menu bar: Playback, Audio, Video
+mac_playback_menu = "Reprodução"
+mac_audio_menu = "Áudio"
+mac_video_menu = "Vídeo"
+mac_next_chapter = "Próximo capítulo"
+mac_previous_chapter = "Capítulo anterior"
+mac_speed_up = "Aumentar velocidade"
+mac_speed_down = "Reduzir velocidade"
+mac_speed_normal = "Velocidade normal"
+mac_volume_up = "Aumentar volume"
+mac_volume_down = "Diminuir volume"
+mac_mute_item = "Silenciar"
+mac_seek_forward = "Avançar {secs} s"
+mac_seek_back = "Voltar {secs} s"
+mac_screenshot = "Captura de tela"
+
+# Menu bar: Window and Help
+mac_window_menu = "Janela"
+mac_minimize = "Minimizar"
+mac_zoom = "Ampliar"
+mac_bring_all_to_front = "Trazer Tudo para Frente"
+mac_help_menu = "Ajuda"
+
+# Open and subtitle panels
+mac_open_panel_message = "Escolha um arquivo para reproduzir"
+mac_open_filter_label = "Formato:"
+mac_load_subtitles_message = "Escolha um arquivo de legendas"
+
+# Accessibility
+mac_previous_value = "Valor anterior"
+mac_next_value = "Próximo valor"
+mac_remaining = "Tempo restante"
+mac_subtitles_active = "ativadas"
+mac_subtitles_inactive = "desativadas"
+mac_seek_value = "{position} de {duration}"
+mac_percent_spoken = "{value} por cento"
+mac_video_area = "Vídeo"
+mac_video_area_titled = "Vídeo: {title}"
+
+# Local translation on this Mac: Mac wording of shared texts, and the reason an Intel Mac gets
+translation_unavailable = "A tradução local não está disponível neste Mac: {reason}."
+translation_needs_gpu = "requer um Mac com {size} GB de memória"
+graphics_card_none = "Sem chip da Apple: a tradução não está disponível neste Mac"
+translation_confirm_download = "Para traduzir legendas neste Mac, o Lanterna baixa:\n{items}\nTotal de {total} MB, salvos em\n{folder}\nAs legendas nunca saem deste Mac."
+setting_translate_auto_hint = "Tudo fica neste Mac."
+mac_translation_needs_apple_chip = "requer um Mac com chip da Apple"

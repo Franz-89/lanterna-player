@@ -11,6 +11,7 @@ param(
   [string]$OutPng = (Join-Path $env:TEMP "sdr-white.png")
 )
 $ErrorActionPreference = "Stop"
+. "$PSScriptRoot\Harness.ps1"
 $Exe = (Resolve-Path $Exe).Path
 if (-not $Video) {
   $Video = Join-Path $env:TEMP "sdr-patches.mp4"
@@ -25,17 +26,11 @@ if (-not $Video) {
 }
 $Video = (Resolve-Path $Video).Path
 $bin = "$PSScriptRoot\bin"; New-Item -ItemType Directory -Force $bin | Out-Null
-$csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $toggle = "$bin\HdrToggle.exe"; $cap = "$bin\HdrCapture.exe"
-if (-not (Test-Path $toggle) -or (Get-Item $toggle).LastWriteTime -lt (Get-Item "$PSScriptRoot\harness\HdrToggle.cs").LastWriteTime) {
-  & $csc -nologo -target:exe -out:$toggle "$PSScriptRoot\harness\HdrToggle.cs"
-}
-if (-not (Test-Path $cap) -or (Get-Item $cap).LastWriteTime -lt (Get-Item "$PSScriptRoot\harness\HdrCapture.cs").LastWriteTime) {
-  & $csc -nologo -target:exe -r:System.Windows.Forms.dll -r:System.Drawing.dll -out:$cap "$PSScriptRoot\harness\HdrCapture.cs"
-}
-function Hdr-State { $o = & $toggle status; ($o | Select-String '^HDR=(\w+)').Matches[0].Groups[1].Value }
+Build-CSharpHarness "$PSScriptRoot\harness\HdrToggle.cs" $toggle
+Build-CSharpHarness "$PSScriptRoot\harness\HdrCapture.cs" $cap "exe" @("System.Windows.Forms.dll", "System.Drawing.dll")
 
-$initial = Hdr-State
+$initial = Get-HdrState $toggle
 Write-Host "initial HDR state: $initial"
 if ($initial -eq "unsupported") { Write-Host "display does not support HDR"; exit 1 }
 
@@ -44,7 +39,7 @@ $prof = $null
 try {
   & $toggle $Hdr | Out-Host
   Start-Sleep 3
-  Write-Host "HDR now: $(Hdr-State)"
+  Write-Host "HDR now: $(Get-HdrState $toggle)"
   $prof = Join-Path $env:TEMP "lanterna-sdrwhite-profile-$PID"
   $a = @("--profile-dir", "`"$prof`"", "--mpv-opt", "loop-file=inf")
   foreach ($o in $MpvOpt) { $a += @("--mpv-opt", "`"$o`"") }
@@ -86,8 +81,6 @@ try {
   foreach ($id in $started) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }   # only PIDs this script started
   Start-Sleep -Milliseconds 500
   if ($prof) { Remove-Item $prof -Recurse -Force -ErrorAction SilentlyContinue }
-  $want = if ($initial -eq "on") { "on" } else { "off" }
-  & $toggle $want | Out-Host
-  $final = Hdr-State
+  $final = Restore-HdrState $toggle $initial
   Write-Host "HDR restored to initial state ($initial): $(if ($final -eq $initial) { 'PASS' } else { 'FAIL' })"
 }

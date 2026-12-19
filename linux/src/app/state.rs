@@ -1,0 +1,354 @@
+//! The central state of the player window: what the controls know (`State`), the controls themselves (`Inner`) and how they attach to the window.
+
+use crate::app::controller::Controller;
+use crate::controls::layer::Layer;
+use crate::controls::layout;
+use crate::controls::layout::WidgetId;
+use crate::controls::model::AbLoop;
+use crate::controls::scrub::Throttle;
+use crate::controls::thumb::{ThumbCache, ThumbWorker};
+use crate::draw::anim::Animator;
+use crate::empty_state::widget::Empty;
+use crate::input::WheelSteps;
+use crate::panels::about::licences::Licences;
+use crate::theme;
+use adw::prelude::*;
+use gtk::{gdk, glib};
+use lanterna_core::{Projection, ProjectionOverride, ViewState};
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+use std::time::Instant;
+
+thread_local! {
+    /// The first video frame has been drawn.
+    pub(crate) static FIRST_FRAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Runs when it is: the controls wait for it before drawing anything, so they never delay it.
+    pub(crate) static ON_FIRST_FRAME: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+}
+
+/// The video drew a frame. The first one lets the controls appear.
+pub fn first_frame_shown() {
+    if FIRST_FRAME.replace(true) {
+        return;
+    }
+    if let Some(hook) = ON_FIRST_FRAME.take() {
+        // Off this render: the frame is still being presented.
+        glib::idle_add_local_once(hook);
+    }
+}
+
+/// The window pieces the controls attach to.
+pub struct Parts {
+    pub overlay: gtk::Overlay,
+    pub header: adw::HeaderBar,
+    pub layer: Layer,
+    pub empty: Empty,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Drag {
+    None,
+    Seek,
+    Volume,
+}
+
+pub(crate) struct State {
+    pub(crate) anim: Animator,
+    pub(crate) ticking: bool,
+    /// A file is loaded, so the controls exist.
+    pub(crate) wanted: bool,
+    pub(crate) controls_visible: bool,
+    pub(crate) last_activity: Instant,
+    /// Pointer position in window coordinates while it is inside the window.
+    pub(crate) mouse: Option<(f32, f32)>,
+    pub(crate) cursor_hidden: bool,
+    pub(crate) hot: Option<WidgetId>,
+    pub(crate) pressed: Option<WidgetId>,
+    pub(crate) drag: Drag,
+    /// Position under the pointer while the seek bar is dragged.
+    pub(crate) scrub: Option<f64>,
+    /// Position the seek bar keeps showing after a release until the player catches up.
+    pub(crate) seek_shown: Option<(f64, Instant)>,
+    pub(crate) show_remaining: bool,
+    pub(crate) last_paused: Option<bool>,
+    pub(crate) last_eof: bool,
+    pub(crate) last_subtitle: Option<i64>,
+    pub(crate) folder: Option<(usize, usize)>,
+    pub(crate) chapters: Vec<f64>,
+    pub(crate) chapter_titles: Vec<String>,
+    /// The open file, for the previews; None for a file without video.
+    pub(crate) media_path: Option<std::path::PathBuf>,
+    pub(crate) has_video: bool,
+    /// The open file is audio: the compact player window, and no video tools.
+    pub(crate) audio: bool,
+    pub(crate) thumb_aspect: f32,
+    /// Second mpv that makes the previews, created on the first hover.
+    pub(crate) thumbs: Option<ThumbWorker>,
+    pub(crate) thumb_cache: ThumbCache<gdk::Texture>,
+    /// Preview asked for (and waiting for the debounce), by 5 s bucket.
+    pub(crate) thumb_wanted: Option<u64>,
+    /// Buckets whose preview could not be made: time-only, not asked for again.
+    pub(crate) thumb_failed: std::collections::HashSet<u64>,
+    pub(crate) thumb_timer: Option<glib::SourceId>,
+    pub(crate) tooltip_visible: bool,
+    /// Rate limit of the keyframe seeks while dragging, and the trailing one.
+    pub(crate) scrub_throttle: Throttle,
+    pub(crate) scrub_timer: Option<glib::SourceId>,
+    pub(crate) popover_open: bool,
+    /// Aspect ratio chosen from the menu for the open file.
+    pub(crate) aspect: crate::menus::Aspect,
+    /// The A-B repeat of the open file, as drawn on the seek bar.
+    pub(crate) ab_loop: AbLoop,
+    /// Another file was asked for and has not loaded: what needs the open file waits (the old media
+    /// is still there meanwhile).
+    pub(crate) loading: u32,
+    /// The playlist plays in shuffled order (read back from the player).
+    pub(crate) shuffled: bool,
+    /// "Fill screen": the picture crops the black bars (a session setting).
+    pub(crate) fill_screen: bool,
+    /// Effective orientation of the open video in degrees clockwise: the file's own rotation plus
+    /// the user's.
+    pub(crate) rotation: u32,
+    /// The video showed its first frame; before that nothing of the controls is drawn.
+    pub(crate) ready: bool,
+    /// Keys that are down (lower-cased keyvals), to tell auto-repeat from a new press.
+    pub(crate) held: std::collections::HashSet<u32>,
+    /// The control with the keyboard focus ring (Tab), if any.
+    pub(crate) focus: Option<WidgetId>,
+    pub(crate) wheel: WheelSteps,
+    /// Where a press on the video started, while it may still become a window drag.
+    pub(crate) window_drag_from: Option<(f32, f32)>,
+    /// The press became a window drag: it is not a click.
+    pub(crate) window_dragged: bool,
+    pub(crate) idle_timer: Option<glib::SourceId>,
+    pub(crate) osd_timer: Option<glib::SourceId>,
+    /// Builds the text of the last playback message in the active language.
+    pub(crate) osd_render: Option<Rc<dyn Fn() -> String>>,
+    pub(crate) click_timer: Option<glib::SourceId>,
+    /// The open dialog is on screen.
+    pub(crate) dialog_open: bool,
+    /// The settings or the about panel is open (or sliding in).
+    pub(crate) panel_open: bool,
+    /// The part of the panel the button went down on.
+    pub(crate) panel_pressed: Option<crate::panels::ui::PanelPart>,
+    /// Where the licence texts were found when the about panel opened.
+    pub(crate) licences: Option<Licences>,
+    /// The `sub-pos` (percent) the player was last told to use for the subtitles.
+    pub(crate) sub_pos: i64,
+    /// How the open file is drawn: a sphere (360) or flat.
+    pub(crate) projection: Projection,
+    /// The hint about keeping the window on top was shown (once per session).
+    pub(crate) pip_hint_shown: bool,
+    /// The 360 mode chosen from the menu for the open file (`None`: automatic).
+    pub(crate) proj_choice: Option<ProjectionOverride>,
+    /// A drag on the video that turns a 360 view.
+    pub(crate) look: Option<crate::view360::look::LookDrag>,
+    /// The view keeps turning after a drag was released.
+    pub(crate) inertia: Option<lanterna_core::video360::look::Inertia>,
+    pub(crate) inertia_t: Instant,
+    pub(crate) inertia_ticking: bool,
+    /// The animated return to the initial view: where it starts and ends.
+    pub(crate) view_reset: Option<(ViewState, ViewState)>,
+    /// The button went down on the orientation sphere (a click there resets the view).
+    pub(crate) orient_pressed: bool,
+    /// Scale of the touchpad pinch at the last step.
+    pub(crate) pinch_last: f64,
+    /// Origin of the clock of the drag samples.
+    pub(crate) epoch: Instant,
+    /// Output devices the player listed when a menu last opened, as `(name, description)`.
+    pub(crate) audio_devices: Vec<(String, String)>,
+    /// Makes the thumbnails of Continue watching; it lives only while the start screen shows.
+    pub(crate) recent_thumbs: Option<ThumbWorker>,
+    /// Size in pixels of the open video.
+    pub(crate) video_size: (u32, u32),
+    /// mpv's own subtitles are hidden and the layer draws them (a 360 video).
+    pub(crate) sub_hidden: bool,
+    /// The crop mpv was told to apply (the first eye of a stereo sphere) or restore.
+    pub(crate) crop: Option<(u32, u32)>,
+}
+
+pub(crate) struct Inner {
+    /// The video path, told when a 360 view turns without a new frame.
+    pub(crate) video: crate::video::VideoView,
+    pub(crate) layer: Layer,
+    pub(crate) window: adw::ApplicationWindow,
+    pub(crate) header: adw::HeaderBar,
+    pub(crate) overlay: gtk::Overlay,
+    pub(crate) empty: Empty,
+    pub(crate) controller: Rc<Controller>,
+    pub(crate) menus: std::cell::OnceCell<crate::menus::ui::Menus>,
+    pub(crate) s: RefCell<State>,
+    /// The TVs found and the cast mode.
+    pub(crate) cast: RefCell<crate::cast::CastState>,
+    /// What the cast worker threads report, for the main loop.
+    pub(crate) cast_events: std::sync::Arc<crate::cast::Events>,
+    /// The generated subtitles: the run, the track and what the worker threads report.
+    pub(crate) speech: RefCell<crate::speech::speech_ui::SpeechUi>,
+    /// The translation of subtitles: the run and the translated track.
+    pub(crate) translate: RefCell<crate::speech::translate_ui::TranslateUi>,
+    /// Automatic translation: the question, the option's runs and the indicator.
+    pub(crate) auto: RefCell<crate::speech::auto_translate_ui::AutoUi>,
+}
+
+pub struct Controls {
+    /// Held to keep the controls alive.
+    #[allow(dead_code)]
+    inner: Rc<Inner>,
+}
+
+thread_local! {
+    /// The controls of the main thread, for `stop_previews`.
+    pub(crate) static ACTIVE: RefCell<Weak<Inner>> = const { RefCell::new(Weak::new()) };
+}
+
+/// Stops the preview worker and waits for it (main thread): call before libmpv goes away.
+pub fn stop_previews() {
+    let worker = ACTIVE
+        .with(|a| a.borrow().upgrade())
+        .and_then(|i| i.s.borrow_mut().thumbs.take());
+    drop(worker);
+}
+
+/// Stops the TV if one is playing the file (main thread): call when the application shuts down.
+/// Waits a few seconds at most, one when the session is ending (`session_ending`).
+pub fn stop_cast(session_ending: bool) {
+    if let Some(inner) = ACTIVE.with(|a| a.borrow().upgrade()) {
+        inner.cast_shutdown(session_ending);
+    }
+}
+
+/// Stops the generation of subtitles and its recognizer (main thread): call when the application
+/// shuts down.
+pub fn stop_speech() {
+    if let Some(inner) = ACTIVE.with(|a| a.borrow().upgrade()) {
+        inner.speech_shutdown();
+        inner.translate_shutdown();
+    }
+}
+
+impl Controls {
+    /// Wires the layer, the pointer and key controllers and the controller updates together.
+    pub fn attach(
+        window: &adw::ApplicationWindow,
+        parts: Parts,
+        controller: &Rc<Controller>,
+        video: crate::video::VideoView,
+    ) -> Controls {
+        let inner = Rc::new(Inner {
+            video,
+            layer: parts.layer,
+            window: window.clone(),
+            header: parts.header,
+            overlay: parts.overlay,
+            empty: parts.empty,
+            controller: controller.clone(),
+            menus: std::cell::OnceCell::new(),
+            cast: RefCell::new(crate::cast::CastState::new()),
+            cast_events: crate::cast::Events::new(),
+            speech: RefCell::new(crate::speech::speech_ui::SpeechUi::new(
+                crate::speech::Dirs::resolve(),
+            )),
+            translate: RefCell::new(crate::speech::translate_ui::TranslateUi::new()),
+            auto: RefCell::default(),
+            s: RefCell::new(State {
+                anim: Animator::default(),
+                ticking: false,
+                wanted: false,
+                controls_visible: false,
+                last_activity: Instant::now(),
+                mouse: None,
+                cursor_hidden: false,
+                hot: None,
+                pressed: None,
+                drag: Drag::None,
+                scrub: None,
+                seek_shown: None,
+                show_remaining: false,
+                last_paused: None,
+                last_eof: false,
+                last_subtitle: None,
+                folder: None,
+                chapters: Vec::new(),
+                chapter_titles: Vec::new(),
+                media_path: None,
+                has_video: false,
+                audio: false,
+                thumb_aspect: 16.0 / 9.0,
+                thumbs: None,
+                thumb_cache: ThumbCache::textures(),
+                thumb_wanted: None,
+                thumb_failed: std::collections::HashSet::new(),
+                thumb_timer: None,
+                tooltip_visible: false,
+                scrub_throttle: Throttle::new(theme::SCRUB_INTERVAL),
+                scrub_timer: None,
+                popover_open: false,
+                aspect: crate::menus::Aspect::Auto,
+                ab_loop: AbLoop::Off,
+                loading: 0,
+                shuffled: false,
+                fill_screen: false,
+                rotation: 0,
+                ready: false,
+                held: std::collections::HashSet::new(),
+                focus: None,
+                wheel: WheelSteps::default(),
+                window_drag_from: None,
+                window_dragged: false,
+                idle_timer: None,
+                osd_timer: None,
+                osd_render: None,
+                click_timer: None,
+                projection: Projection::flat(),
+                proj_choice: None,
+                pip_hint_shown: false,
+                look: None,
+                inertia: None,
+                inertia_t: Instant::now(),
+                inertia_ticking: false,
+                view_reset: None,
+                orient_pressed: false,
+                pinch_last: 1.0,
+                epoch: Instant::now(),
+                video_size: (0, 0),
+                audio_devices: Vec::new(),
+                recent_thumbs: None,
+                sub_hidden: false,
+                crop: None,
+                dialog_open: false,
+                panel_open: false,
+                panel_pressed: None,
+                licences: None,
+                sub_pos: layout::SUB_POS_DEFAULT,
+            }),
+        });
+        let empty_shown = inner.empty.is_shown();
+        inner.layer.with(|m| m.empty = empty_shown);
+        ACTIVE.with(|a| *a.borrow_mut() = Rc::downgrade(&inner));
+        inner.connect();
+        inner.install_menus();
+        inner.install_cast();
+        inner.install_speech();
+        inner.install_credentials_cleanup();
+        let weak = Rc::downgrade(&inner);
+        let ready = move || {
+            alive(&weak, |i| {
+                i.s.borrow_mut().ready = true;
+                i.sync_subtitle_inset();
+                i.layer.queue_draw();
+            })
+        };
+        if FIRST_FRAME.get() {
+            ready();
+        } else {
+            ON_FIRST_FRAME.set(Some(Box::new(ready)));
+        }
+        Controls { inner }
+    }
+}
+
+pub(crate) fn alive(weak: &Weak<Inner>, f: impl FnOnce(&Rc<Inner>)) {
+    if let Some(inner) = weak.upgrade() {
+        f(&inner);
+    }
+}

@@ -1,0 +1,174 @@
+import AppKit
+import LanternaCore
+import UniformTypeIdentifiers
+
+extension MainMenu {
+    var seekStep: Int { Int(player()?.settings?.seekStepSecs ?? 5) }
+    private var volumeStep: Double { Double(player()?.settings?.volumeStep ?? 5) }
+
+    // MARK: Actions
+
+    @objc func showAbout(_ sender: Any?) { controls.showAbout() }
+    /// The submenu's own item: it only needs an action so that it can be enabled and disabled.
+    @objc func openSubmenu(_ sender: Any?) {}
+    @objc func runMenuAction(_ sender: NSMenuItem) {
+        guard let action = (sender as? ActionItem)?.menuAction else { return }
+        switch action {
+        case .audio(let id): pickAudio(id)
+        case .subtitle(let id): pickSubtitle(id)
+        case .loadSubtitles: loadSubtitles(nil)
+        case .delayValue: break
+        case .resetSubtitleDelay: controls.changeDelay(audio: false, step: nil)
+        case .resetAudioDelay: controls.changeDelay(audio: true, step: nil)
+        case .subtitleSize(let size): controls.changeSettings { $0.subtitleScale = size }
+        case .toggleSubtitleBackground: controls.changeSettings { $0.subtitleBackground.toggle() }
+        case .repeatMode(let mode): controls.setRepeat(mode)
+        case .repeatAb: controls.cycleAbLoop()
+        case .toggleShuffle: controls.toggleShuffle()
+        case .openPlaylist: controls.togglePlaylist()
+        case .toggleFillScreen: controls.toggleFillScreen()
+        case .rotate(let degrees): controls.rotateVideo(degrees)
+        case .outputDevice(let name): controls.chooseOutputDevice(name)
+        case .toggleClearerDialogue: controls.toggleClearerDialogue()
+        case .speed(let value): setSpeed(value)
+        case .aspect(let choice): setAspect(choice)
+        case .projection(let choice): controls.look.choose(choice)
+        case .resetView: controls.look.resetView()
+        case .toggleLevelHorizon: toggleLevelHorizon()
+        case .screenshot: takeScreenshot(nil)
+        case .toggleTopmost: toggleTopmost(nil)
+        case .togglePip: togglePip(nil)
+        case .openFile: openFile()
+        case .openSettings: showSettings(nil)
+        case .openAbout: showAbout(nil)
+        case .openRecent(let url): openPath(url.path)
+        case .clearRecents: recents.clear()
+        case .castTo, .castStop, .castSearch, .toggleKeepSubStyle: controls.cast.run(action)
+        case .speechToggle: controls.speech.toggleGeneration()
+        case .spokenLanguage(let code): controls.speech.setSpokenLanguage(code)
+        case .translateToggle: controls.speech.toggleTranslation()
+        }
+    }
+
+    @objc func cycleRepeat(_ sender: Any?) { controls.cycleRepeat() }
+    @objc func repeatAb(_ sender: Any?) { controls.cycleAbLoop() }
+    @objc func toggleShuffle(_ sender: Any?) { controls.toggleShuffle() }
+    @objc func showPlaylist(_ sender: Any?) { controls.togglePlaylist() }
+    @objc func toggleFillScreen(_ sender: Any?) { controls.toggleFillScreen() }
+    @objc func showSettings(_ sender: Any?) { controls.toggleSettings() }
+    @objc func showShortcuts(_ sender: Any?) { controls.toggleShortcuts() }
+    @objc func openDocument(_ sender: Any?) { openFile() }
+    /// A compact (Picture-in-Picture) window has no close button, so `performClose` would only beep.
+    @objc func closeWindow(_ sender: Any?) {
+        if window.isPip { window.close() } else { window.performClose(nil) }
+    }
+
+    @objc func playPause(_ sender: Any?) { player()?.togglePause() }
+    @objc func seekForward(_ sender: Any?) { seek(Double(seekStep)) }
+    @objc func seekBack(_ sender: Any?) { seek(-Double(seekStep)) }
+    @objc func nextFile(_ sender: Any?) { player()?.stepFile(forward: true) }
+    @objc func previousFile(_ sender: Any?) { player()?.stepFile(forward: false) }
+    @objc func nextChapter(_ sender: Any?) { player()?.nextChapter() }
+    @objc func previousChapter(_ sender: Any?) { player()?.previousChapter() }
+    @objc func speedUp(_ sender: Any?) { setSpeed(controls.state.speed + 0.25) }
+    @objc func speedDown(_ sender: Any?) { setSpeed(controls.state.speed - 0.25) }
+    @objc func speedReset(_ sender: Any?) { setSpeed(1) }
+    @objc func volumeUp(_ sender: Any?) { setVolume(controls.state.volume + volumeStep) }
+    @objc func volumeDown(_ sender: Any?) { setVolume(controls.state.volume - volumeStep) }
+    @objc func toggleFullscreen(_ sender: Any?) { window.toggleFullScreen(nil) }
+
+    @objc func toggleMute(_ sender: Any?) {
+        let muted = !controls.state.muted
+        player()?.setMuted(muted)
+        controls.osd(muted ? Strings.muted : Strings.unmuted)
+    }
+
+    private func pickAudio(_ id: Int64) {
+        player()?.selectAudio(id)
+        if let track = controls.info?.tracks.first(where: { $0.id == id }) { controls.osd(Strings.audioTrack(label(track))) }
+    }
+
+    private func pickSubtitle(_ id: Int64?) {
+        player()?.selectSubtitle(id)
+        if let id, let track = controls.info?.tracks.first(where: { $0.id == id }) {
+            controls.osd(Strings.subtitleTrack(label(track)))
+        } else {
+            controls.osd(Strings.subtitlesOff)
+        }
+    }
+
+    private func setAspect(_ choice: AspectChoice) {
+        guard !controls.isAudio else { return }
+        aspect = choice
+        let ratio = choice.ratio
+        player()?.run("aspect ratio") { try $0.setAspectOverride(ratio: ratio) }
+        controls.osd(Strings.aspectRatio(choice.label))
+    }
+
+    @objc func togglePip(_ sender: Any?) { controls.togglePip() }
+
+    var isTopmost: Bool { window.level == .floating }
+
+    @objc func toggleTopmost(_ sender: Any?) {
+        // The compact window always floats; the menu item is off there, this guards the other paths.
+        guard !window.isPip else { return }
+        window.level = isTopmost ? .normal : .floating
+    }
+
+    @objc private func loadSubtitles(_ sender: Any?) {
+        let panel = NSOpenPanel()
+        panel.message = Strings.loadSubtitlesMessage
+        panel.allowedContentTypes = SubtitleFiles.extensions.compactMap { UTType(filenameExtension: $0) }
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        // Not modal: playback keeps running while the panel is open.
+        panel.begin { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            self?.player()?.addSubtitleFile(url.path) { error in
+                if let error { Log.error("subtitles: \(error)") }
+                self?.controls.osd(error == nil ? Strings.subtitlesLoaded : Strings.subtitlesFailed)
+            }
+        }
+    }
+
+    @objc func takeScreenshot(_ sender: Any?) {
+        guard !controls.isAudio else { return }
+        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Pictures/Lanterna", isDirectory: true)
+        let title = WindowTitle.make(mediaTitle: controls.info?.title, path: controls.info?.path)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        } catch {
+            Log.error("screenshot folder: \(error)")
+            controls.osd(Strings.screenshotFailed)
+            return
+        }
+        player()?.screenshot(to: ScreenshotName.path(in: dir, title: title, date: Date())) { [weak self] error in
+            if let error { Log.error("screenshot: \(error)") }
+            self?.controls.osd(error == nil ? Strings.screenshotSaved : Strings.screenshotFailed)
+        }
+    }
+
+    private func seek(_ seconds: Double) {
+        player()?.seekRelative(seconds)
+        controls.osd(Strings.seekOffset(seconds))
+    }
+
+    /// "Level horizon": flips the setting (the core levels the picture again at once and the choice is saved).
+    private func toggleLevelHorizon() {
+        guard let player = player(), var settings = player.settings else { return }
+        settings.levelHorizon.toggle()
+        player.updateSettings(settings)
+    }
+
+    private func setSpeed(_ speed: Double) {
+        let clamped = min(max(speed, 0.25), 4)
+        player()?.setSpeed(clamped)
+        controls.osd(Strings.speed(clamped))
+    }
+
+    private func setVolume(_ volume: Double) {
+        let clamped = min(max(volume, 0), 100)
+        player()?.setVolume(clamped)
+        controls.osd(Strings.volume(clamped))
+    }
+}

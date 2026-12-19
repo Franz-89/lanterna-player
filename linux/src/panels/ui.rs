@@ -1,0 +1,268 @@
+//! The side panel on the controls' side: opening and closing the settings and about panels, the
+//! pointer and keyboard routing while one is open, persisting what the user changes, and keeping the
+//! subtitles above the bar (windows/src/panels/settings/settings_ui.rs and about_ui.rs are the models).
+
+use std::path::Path;
+use std::rc::Rc;
+
+use adw::prelude::*;
+use gtk::{gdk, gio};
+
+use crate::app::state::Inner;
+use crate::controls::layout;
+use crate::controls::layout::Rect;
+use crate::draw::anim::Target;
+use crate::draw::paint;
+use crate::draw::paint::Font;
+use crate::i18n;
+use crate::input::Key;
+use crate::panels::about;
+use crate::panels::about::AboutPanel;
+use crate::panels::about::licences::discover_licences;
+use crate::panels::about::licences::licence_bases;
+use crate::panels::panel::Panel;
+use crate::panels::playlist;
+use crate::panels::settings;
+use crate::panels::settings::{PanelKey, SettingsPanel};
+use crate::panels::shortcuts;
+use crate::panels::shortcuts::ShortcutsPanel;
+use crate::theme;
+use lanterna_core::Settings;
+
+mod keyboard;
+mod outcomes;
+mod pointer;
+
+/// Pixels scrolled per wheel notch.
+const WHEEL_STEP: f32 = 48.0;
+/// Height of the header bar when it has not been measured yet.
+const HEADER_FALLBACK: f32 = 47.0;
+
+/// A clickable part of whichever panel is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PanelPart {
+    Settings(settings::Part),
+    About(about::Part),
+    Shortcuts(shortcuts::Part),
+    Playlist(playlist::Part),
+}
+
+fn open_path(path: &Path) {
+    let uri = gio::File::for_path(path).uri();
+    if let Err(e) = gio::AppInfo::launch_default_for_uri(&uri, gio::AppLaunchContext::NONE) {
+        eprintln!("lanterna: cannot open {}: {e}", path.display());
+    }
+}
+
+impl Inner {
+    pub(crate) fn panel_open(&self) -> bool {
+        self.s.borrow().panel_open
+    }
+
+    /// Where the panel sits when fully shown, in layer coordinates.
+    fn panel_at(&self) -> Rect {
+        let top = self.layer.read(|m| m.panel_top);
+        let w = self.layer.width() as f32;
+        let panel_w = self.layer.read(|m| m.panel_width(w));
+        layout::panel_rect(w, self.layer.height() as f32, top, panel_w)
+    }
+
+    /// Top of the panel: below the header bar while that is on screen.
+    pub(super) fn panel_top(&self) -> f32 {
+        if self.window.is_fullscreen() {
+            return 0.0;
+        }
+        let h = self.header.height() as f32;
+        if h > 1.0 { h } else { HEADER_FALLBACK }
+    }
+
+    /// Brings the bar width and the panel height in line with the layer after any change.
+    pub(crate) fn sync_panel_geometry(&self) {
+        let (w, h) = (self.layer.width() as f32, self.layer.height() as f32);
+        let top = self.panel_top();
+        self.layer.with(|m| {
+            m.panel_top = top;
+            m.sync_geometry(w, h);
+        });
+    }
+
+    // ------------------------------------------------------------------ opening and closing
+
+    /// Closes the panel when it is the one `is_shown` recognises, otherwise runs `open`.
+    pub(crate) fn toggle_panel(
+        self: &Rc<Self>,
+        is_shown: impl FnOnce(&Panel) -> bool,
+        open: impl FnOnce(&Rc<Self>),
+    ) {
+        let showing =
+            self.panel_open() && self.layer.read(|m| m.panel.as_ref().is_some_and(is_shown));
+        if showing {
+            self.close_panel();
+        } else {
+            open(self);
+        }
+    }
+
+    pub(crate) fn toggle_settings(self: &Rc<Self>) {
+        self.toggle_panel(|p| matches!(p, Panel::Settings(_)), Self::open_settings);
+    }
+
+    pub(crate) fn open_settings(self: &Rc<Self>) {
+        if crate::pip::is_pip() {
+            return;
+        }
+        self.hardware_wanted();
+        let rows = settings::rows_with(
+            &self.controller.settings(),
+            self.speech_space(),
+            &self.models_view(),
+        );
+        self.show_panel(|height| Panel::Settings(SettingsPanel::new(rows, height)));
+        self.measure_footnote();
+    }
+
+    /// Builds the rows of the open settings panel again (the space the speech models use changed).
+    pub(crate) fn refresh_settings_rows(self: &Rc<Self>) {
+        if self.refresh_settings_rows_for(&self.controller.settings()) {
+            self.layer.queue_draw();
+        }
+    }
+
+    /// Builds the rows of the open settings panel again from `settings`; false when that panel is not showing.
+    pub(crate) fn refresh_settings_rows_for(&self, settings: &Settings) -> bool {
+        let speech_bytes = self.speech_space();
+        let view = self.models_view_for(settings);
+        self.layer.with(|m| {
+            if let Some(Panel::Settings(s)) = &mut m.panel {
+                s.refresh(settings, speech_bytes, &view);
+                true
+            } else {
+                false
+            }
+        })
+    }
+
+    /// Measures the wrapped settings footnote in the active language and gives its height to the
+    /// panel, so that the scroll extent includes all of it.
+    fn measure_footnote(self: &Rc<Self>) {
+        let height = paint::wrapped_height(
+            self.layer.upcast_ref(),
+            i18n::settings_footnote(),
+            Font::NOTE,
+            SettingsPanel::inner_w(),
+        );
+        self.layer.with(|m| {
+            if let Some(Panel::Settings(s)) = &mut m.panel {
+                s.set_footnote_height(height);
+            }
+        });
+    }
+
+    /// F1 and Ctrl+?: opens the shortcuts panel, or closes it when it is the one showing.
+    pub(crate) fn toggle_shortcuts(self: &Rc<Self>) {
+        self.toggle_panel(|p| matches!(p, Panel::Shortcuts(_)), Self::open_shortcuts);
+    }
+
+    pub(super) fn open_shortcuts(self: &Rc<Self>) {
+        if crate::pip::is_pip() {
+            return;
+        }
+        // The widths come from Pango, once, so the long texts of other languages fit.
+        let widget = self.layer.upcast_ref::<gtk::Widget>().clone();
+        let measure = |text: &str, face: shortcuts::Face| match face {
+            shortcuts::Face::Cap => paint::text_width(&widget, text, Font::BUTTON),
+            shortcuts::Face::Desc => paint::text_width(&widget, text, Font::NOTE),
+        };
+        let width = ShortcutsPanel::width_for(self.layer.width() as f32);
+        self.show_panel(|height| Panel::Shortcuts(ShortcutsPanel::new(width, height, &measure)));
+    }
+
+    pub(crate) fn open_about(self: &Rc<Self>) {
+        if crate::pip::is_pip() {
+            return;
+        }
+        // Looked up once: the files do not change while the app runs.
+        let cached = self.s.borrow().licences.clone();
+        let found = cached.unwrap_or_else(|| discover_licences(&licence_bases()));
+        let (has_folder, has_notices) = (found.folder.is_some(), found.notices.is_some());
+        self.s.borrow_mut().licences = Some(found.clone());
+        self.show_panel(|height| {
+            Panel::About(AboutPanel::new(
+                found.components,
+                has_folder,
+                has_notices,
+                height,
+            ))
+        });
+    }
+
+    /// Puts a panel in the side slot. From another panel it replaces it without a new animation.
+    pub(super) fn show_panel(self: &Rc<Self>, make: impl FnOnce(f32) -> Panel) {
+        let was_open = std::mem::replace(&mut self.s.borrow_mut().panel_open, true);
+        self.focus_clear();
+        self.set_hot(None);
+        self.hide_tooltip();
+        self.s.borrow_mut().panel_pressed = None;
+        let (w, h) = (self.layer.width() as f32, self.layer.height() as f32);
+        let top = self.panel_top();
+        let height = layout::panel_rect(w, h, top, theme::SETTINGS_W).h;
+        self.layer.start_a11y();
+        self.layer.with(|m| {
+            m.panel_top = top;
+            m.panel = Some(make(height));
+            m.panel_open = true;
+        });
+        if !was_open {
+            self.animate(Target::Panel, 1.0, theme::SETTINGS_FADE);
+        }
+        self.sync_panel_geometry();
+        self.show_controls();
+        self.layer.queue_draw();
+    }
+
+    pub(crate) fn close_panel(self: &Rc<Self>) {
+        if !std::mem::replace(&mut self.s.borrow_mut().panel_open, false) {
+            return;
+        }
+        self.s.borrow_mut().panel_pressed = None;
+        self.layer.with(|m| m.panel_open = false);
+        self.animate(Target::Panel, 0.0, theme::SETTINGS_FADE);
+        self.schedule_idle();
+        self.layer.queue_draw();
+        // The question waited for the panel to close.
+        self.auto_check();
+    }
+
+    // ------------------------------------------------------------------ subtitles above the bar
+
+    /// Sends the player the strip the subtitles must stay above: the bar's footprint while it is
+    /// shown, following its fade, nothing once it is gone. Only a change is sent.
+    pub(crate) fn sync_subtitle_inset(&self) {
+        // Nothing is sent before the first frame: the first picture must not wait for it.
+        if !self.s.borrow().ready {
+            return;
+        }
+        let (wanted, t, pip) = self.layer.read(|m| (m.wanted, m.controls_t, m.pip));
+        let scale = self.layer.scale_factor().max(1) as f32;
+        let height_px = (self.layer.height() as f32 * scale).round() as u32;
+        if height_px == 0 {
+            return;
+        }
+        let inset = if wanted {
+            layout::subtitle_inset_px(t, scale, pip)
+        } else {
+            None
+        };
+        // What mpv is told is a whole percentage: many steps of the fade give the same one.
+        let pos = layout::sub_pos_for_inset(inset, height_px);
+        let changed = std::mem::replace(&mut self.s.borrow_mut().sub_pos, pos) != pos;
+        if changed {
+            self.controller.set_subtitle_inset(inset, height_px);
+        }
+    }
+
+    /// A new file replaces the player's state: send the inset again.
+    pub(crate) fn forget_subtitle_inset(&self) {
+        self.s.borrow_mut().sub_pos = layout::SUB_POS_DEFAULT;
+    }
+}

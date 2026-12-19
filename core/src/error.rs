@@ -26,12 +26,24 @@ pub enum CoreError {
     /// The feature does not work with this libmpv build.
     #[error("unsupported: {0}")]
     Unsupported(String),
+    /// An open request was refused before the engine touched the playing file (not a file, nothing
+    /// playable in the selection, or the engine rejected the load): the file that was playing is
+    /// still loaded and still plays, so the shell keeps its media state and only reports the failure.
+    #[error("cannot open: {0}")]
+    OpenRefused(String),
     /// The request was superseded by a newer one.
     #[error("request cancelled")]
     Cancelled,
     /// The player or generator was already shut down.
     #[error("already shut down")]
     Shutdown,
+}
+
+impl CoreError {
+    /// Whether this is an open request that was refused while the previous media stayed loaded.
+    pub fn is_open_refused(&self) -> bool {
+        matches!(self, CoreError::OpenRefused(_))
+    }
 }
 
 impl From<std::io::Error> for CoreError {

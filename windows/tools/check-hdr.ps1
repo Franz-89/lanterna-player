@@ -8,20 +8,17 @@ param(
   [string[]]$Hint = @(),
   [string]$LogDir = (Join-Path $env:TEMP "lanterna-hdr-logs")
 )
+. "$PSScriptRoot\Harness.ps1"
 $Exe = (Resolve-Path $Exe).Path
 $samples = (Resolve-Path "$PSScriptRoot\..\..\samples").Path
 $bin = "$PSScriptRoot\bin"; New-Item -ItemType Directory -Force $bin | Out-Null
 $toggle = "$bin\HdrToggle.exe"
-$src = "$PSScriptRoot\harness\HdrToggle.cs"
-if (-not (Test-Path $toggle) -or (Get-Item $toggle).LastWriteTime -lt (Get-Item $src).LastWriteTime) {
-  & C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe -nologo -target:exe -out:$toggle $src
-}
+Build-CSharpHarness "$PSScriptRoot\harness\HdrToggle.cs" $toggle
 New-Item -ItemType Directory -Force $LogDir | Out-Null
 $script:Fails = 0
 function Check($name, $ok) { if ($ok) { "PASS $name" } else { "FAIL $name"; $script:Fails++ } }
-function Hdr-State { $o = & $toggle status; ($o | Select-String '^HDR=(\w+)').Matches[0].Groups[1].Value }
 
-$initial = Hdr-State
+$initial = Get-HdrState $toggle
 Write-Host "initial HDR state: $initial"
 if ($initial -eq "unsupported") { Check "display supports advanced color" $false; exit 1 }
 
@@ -32,7 +29,7 @@ foreach ($h in $Hint) { foreach ($s in @("hevc10-hdr10-2160p.mp4", "h264-1080p.m
 $started = New-Object System.Collections.Generic.List[int]
 try {
   & $toggle on | Out-Host
-  Check "HDR turned on" ((Hdr-State) -eq "on")
+  Check "HDR turned on" ((Get-HdrState $toggle) -eq "on")
   Start-Sleep 3
   $n = 0
   foreach ($c in $cases) {
@@ -56,9 +53,7 @@ try {
   }
 } finally {
   foreach ($id in $started) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }   # only PIDs this script started
-  $want = if ($initial -eq "on") { "on" } else { "off" }
-  & $toggle $want | Out-Host
-  $final = Hdr-State
+  $final = Restore-HdrState $toggle $initial
   Check "HDR restored to initial state ($initial)" ($final -eq $initial)
 }
 "logs: $LogDir"

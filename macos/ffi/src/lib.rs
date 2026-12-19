@@ -1,0 +1,60 @@
+//! Swift bridge for `lanterna-core`, generated with UniFFI (proc-macro style, no UDL).
+//!
+//! The types below are *mirror types*: plain copies of the core's data with `From` conversions
+//! in both directions, so the core stays free of UniFFI. Paths cross the boundary as `String`.
+//!
+//! Swift-facing API (names are the Swift names):
+//!
+//! - Records and enums: `PlaybackState`, `MediaInfo`, `MediaKind`, `Track`, `TrackKind`, `Chapter`, `EndReason`,
+//!   `SeekPrecision`, `Settings`, `SubtitleMode`, `WindowSize`, `WindowGeometry`, `Dirs`, `MpvOption`, and for 360
+//!   video `Projection`, `ProjectionKind`, `StereoLayout`, `ProjectionSource`, `ProjectionOverride`,
+//!   `ViewState`, and for two-lens cameras `DualFisheye`, `FisheyeLens`.
+//! - Error: `LanternaError` (thrown by every fallible call).
+//! - Object `Player`: `Player(libmpvPath:dataDir:renderApi:mpvOptions:settings:listener:)` plus every
+//!   core command (`open`, `togglePause`, `seekAbsolute`, ..., `shutdown`) and the render methods
+//!   (`attachGlRenderer`, `renderFrame`, `reportSwap`, `detachRenderer`).
+//! - Object `ThumbnailGenerator`: `ThumbnailGenerator(libmpvPath:cacheDir:)`, `thumbnailAt(path:secs:)`, `coverArt(path:)`.
+//! - Callback interfaces implemented in Swift: `PlayerListener` and `RenderHost`.
+//! - Free functions: `loadSettings(dir:language:)`, `saveSettings(settings:dir:)`, `defaultDirs()`, `osLanguage()`,
+//!   `initialView(projection:)`, `videoExtensions()`, `audioExtensions()`, `mediaKindOfPath(path:)`,
+//!   `isMediaFile(path:)`, `insta360TwinOf(path:)`, `nextTrackId(ids:current:allowOff:)`, `preferredLanguages()`,
+//!   `preferredLanguageOptions(current:)`, `applyPreferredLanguage(list:index:)`, `screenshotFileName(title:fallback:timestamp:)`.
+
+mod about;
+mod error;
+mod functions;
+mod listener;
+mod media;
+mod mirror;
+mod playback;
+mod player;
+mod recent;
+mod settings;
+mod sync;
+mod thumbnail;
+mod ui_language;
+mod view360;
+mod window_rules;
+
+pub mod cast;
+mod speech;
+mod speech_ctl;
+mod strings;
+
+pub use about::*;
+pub use cast::*;
+pub use error::*;
+pub use functions::*;
+pub use listener::*;
+pub use media::*;
+pub use playback::*;
+pub use player::*;
+pub use recent::*;
+pub use settings::*;
+pub use speech_ctl::*;
+pub use thumbnail::*;
+pub use ui_language::*;
+pub use view360::*;
+pub use window_rules::*;
+
+uniffi::setup_scaffolding!();

@@ -1,0 +1,16 @@
+# Texts that exist only in the Linux app; the shared ones are in ../shared/i18n.
+menu_button = "기본 메뉴"
+pip_keep_on_top_hint = "Alt+스페이스 → 항상 위에"
+seek_value = "{duration} 중 {position}"
+
+# Audio output device (English until translated)
+output_device_default = "시스템 기본값"
+output_device_missing = "오디오 장치를 사용할 수 없습니다. 시스템 기본값을 사용합니다."
+cast_no_ffmpeg = "이 파일을 TV로 전송하려면 FFmpeg를 설치하세요"
+
+# Subtitle translation on Linux
+translation_local_unavailable = "이 버전에서는 이 컴퓨터에서 번역할 수 없습니다."
+
+# Reasons shown by the session while it keeps the computer awake
+inhibit_playing = "동영상 재생 중"
+inhibit_casting = "TV로 전송 중"

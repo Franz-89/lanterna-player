@@ -1,0 +1,66 @@
+import AppKit
+import LanternaCore
+
+extension ControlsController {
+    // MARK: Settings panel
+
+    var settingsOpen: Bool { settingsPanel?.isOpen ?? false }
+
+    /// ⌘, and the menu item: opens the panel, or closes it when it is open (over the About panel it swaps).
+    #if DEBUG
+    func debugScrollSettings(_ delta: CGFloat) { overlay().debugScroll(delta) }
+    #endif
+
+    func toggleSettings() {
+        guard !window.isPip else { return }
+        overlay().toggle()
+    }
+
+    /// F1 and the Help item: opens the keyboard shortcuts panel, or closes it when it is open.
+    func toggleShortcuts() {
+        guard !window.isPip else { return }
+        overlay().toggleShortcuts()
+    }
+
+    /// "Informazioni su Lanterna": opens the About panel in the settings' place.
+    func showAbout() {
+        guard !window.isPip else { return }
+        overlay().openAbout()
+    }
+
+    /// The panel controller the settings and the About panel share, built the first time one is needed.
+    func overlay() -> SettingsController {
+        if let settingsPanel { return settingsPanel }
+        let created = SettingsController(window: window, player: { [weak self] in self?.player })
+        created.onProgress = { [weak self] progress in
+            self?.view.setSettingsProgress(progress, reservesSpace: created.reservesSpace)
+            self?.onSettingsProgress?(progress)
+        }
+        created.onOpenChanged = { [weak self] open in
+            guard let self else { return }
+            if open { showControls() } else { lastActivity = Date() }
+            speech.settingsOpenChanged(open)
+            reschedule()
+        }
+        created.onPlayPlaylistItem = { [weak self] index, path in self?.playPlaylistItem(index: index, path: path) }
+        created.onLanguageChanged = { [weak self] in self?.onLanguageChanged?() }
+        created.onSettingChanged = { [weak self] row in self?.onSettingChanged?(row) }
+        created.speechRows = { [weak self] in
+            self?.speech.spaceUsed ?? 0
+        }
+        created.onAction = { [weak self] row in
+            if row == .speechSpace { self?.speech.deleteModels() }
+        }
+        settingsPanel = created
+        return created
+    }
+
+    /// The interface language changed: every text this controller owns is set again in the new language
+    /// (the bar names, the compass, the empty state's neighbours, the open panels, the audio details).
+    func refreshLanguage() {
+        view.refreshLanguage()
+        speech.languageChanged()
+        settingsPanel?.languageChanged()
+        if isAudio, let info { view.audio.details = Strings.audioDetails(artist: info.artist, album: info.album) }
+    }
+}

@@ -1,0 +1,80 @@
+Lanterna - third-party notices
+==============================
+
+Lanterna itself
+---------------
+Lanterna is free software, licensed under the GNU General Public License, version 3 or (at your option)
+any later version (GPL-3.0-or-later). The licence text is the file LICENSE in this folder. The source code
+of Lanterna @VERSION@ is at https://github.com/Franz-89/lanterna-player (tag v@VERSION@).
+Website: https://lanternaplayer.com/
+
+libmpv and the libraries it uses
+--------------------------------
+Lanterna plays video through libmpv. libmpv and the libraries below are bundled as separate dynamic
+libraries (Contents/Frameworks), built from their official source releases by macos/tools/build-deps.sh.
+mpv carries one upstream patch (commit f32e7ef of mpv, a CAMetalLayer cast in video/out/mac/view.swift,
+macos/tools/patches/mpv-0.42.0-view-without-vulkan.patch); the other libraries are unmodified. libmpv,
+FFmpeg, libplacebo and FriBidi are under the GNU Lesser General Public License, version 2.1 or (at your
+option) any later version; you may replace them with your own builds. The full licence texts and the
+build notes are in this folder (README.txt describes them).
+
+Components (name, version, licence, source)
+-------------------------------------------
+@COMPONENTS@
+
+Built into libplacebo (from the commits its release pins; unmodified): glad (MIT; see its licence for the
+generated loader), jinja and markupsafe (BSD-3-Clause, build-time code generators), fast_float (MIT /
+Apache-2.0 / BSL-1.0, header-only), Vulkan-Headers (Apache-2.0 / MIT, headers only). Their licence texts
+are in this folder.
+
+Portions of this software are copyright (C) The FreeType Project (www.freetype.org). All rights reserved.
+
+Source code and written offer
+-----------------------------
+The corresponding source of every library above is the release archive at the URL listed next to it, plus
+the patch named above. The same archives, the patch, the script that builds them (versions, flags) and
+their SHA-256 sums are published as one package, the source for this version of Lanterna, attached to
+the release:
+
+  https://github.com/Franz-89/lanterna-player/releases/tag/v@VERSION@
+  (file Lanterna-@VERSION@-macOS-libmpv-sources.zip)
+
+Written offer: for at least three years from the release of this version of Lanterna, you may ask for
+the corresponding source code of the LGPL components above, on any physical medium customarily used for
+software interchange, for a charge no more than the cost of performing that distribution, by opening an
+issue at https://github.com/Franz-89/lanterna-player/issues
+
+Rust crates linked into Lanterna
+--------------------------------
+The attribution notices (copyright and licence text) of the third-party Rust crates compiled into the app
+are in THIRD-PARTY-RUST.txt in this folder.
+
+Downloaded on request
+---------------------
+These components are not part of the app. Lanterna downloads them, after asking you, when you use speech
+recognition (generating subtitles) or subtitle translation on this Mac. They are stored in your Lanterna
+data folder and are not linked into libmpv.
+
+whisper.cpp runtime   MIT   Copyright (c) 2023-2026 The ggml authors
+  whisper-server (macOS, Metal), built by this project's GitHub Actions from whisper.cpp v1.9.6
+  (macos/tools/build-speech-runtime.sh); the licence is the file LICENSE in the downloaded folder.
+  https://github.com/Franz-89/lanterna-player/releases/tag/whisper-runtime-4
+  Source: https://github.com/ggml-org/whisper.cpp
+Whisper models   MIT   Copyright (c) OpenAI and The ggml authors
+  ggml-large-v3-turbo-q5_0.bin and ggml-small-q5_1.bin (converted weights of OpenAI's Whisper),
+  from https://huggingface.co/ggerganov/whisper.cpp
+llama.cpp (llama-server)   MIT   Copyright (c) 2023-2026 The ggml authors
+  Official release b13435 (macOS arm64, Metal), from
+  https://github.com/ggml-org/llama.cpp/releases/tag/b13435
+Hy-MT3 1.8B (Hy-MT3-1.8B-Q4_K_M.gguf)   Apache-2.0   Copyright (C) 2026 Tencent. All rights reserved.
+  Tencent's Hy-MT3 translation model, quantized (GGUF), from
+  https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF
+  Licence: Apache License 2.0, with no additional restrictions:
+  https://www.apache.org/licenses/LICENSE-2.0
+  The model is downloaded by you onto your Mac; Lanterna does not redistribute it.
+Hy-MT3 7B (Hy-MT3-7B-Q4_K_M.gguf)   Apache-2.0   Copyright (C) 2026 Tencent. All rights reserved.
+  Tencent's Hy-MT3 translation model, quantized (GGUF), from
+  https://huggingface.co/tencent/Hy-MT3-7B-GGUF
+  Licence: Apache License 2.0, with no additional restrictions:
+  https://www.apache.org/licenses/LICENSE-2.0
+  The model is downloaded by you onto your Mac; Lanterna does not redistribute it.
