@@ -1,0 +1,162 @@
+//! The state shared between the API thread and the event thread.
+
+use super::*;
+
+#[derive(Default)]
+pub(super) struct FileCtx {
+    pub(super) playlist: Option<FolderPlaylist>,
+    pub(super) repeat: Repeat,
+    pub(super) shuffle: bool,
+    pub(super) key: Option<String>,
+    /// Incremented on each load request, so work done in a superseded hook is discarded.
+    pub(super) generation: u64,
+    pub(super) loaded: bool,
+    pub(super) kind: Option<MediaKind>,
+    /// Resume target just applied; saves are skipped until the position gets there.
+    pub(super) guard: Option<(f64, Instant)>,
+    pub(super) seek_flag: bool,
+    pub(super) eof_notified: bool,
+    /// Media info gathered inside the `on_preloaded` hook, consumed at FILE_LOADED.
+    pub(super) pending: Option<MediaInfo>,
+    /// Tracks selected in the hook. mpv emits no `aid`/`sid` change when the value equals the
+    /// previous file's, so the state is set from this at FILE_LOADED.
+    pub(super) chosen: Option<TrackChoice>,
+    /// Last track list known to the listener.
+    pub(super) tracks: Vec<Track>,
+    /// Latest `track-list` seen from mpv for the current file (`None` until the first update).
+    pub(super) observed_tracks: Option<Vec<Track>>,
+    /// Result of the projection detection started by `load` (taken by the `on_preloaded` hook).
+    pub(super) detect: Option<Receiver<Option<Projection>>>,
+    /// What `load_file` decided for an Insta360 file (all false/None for any other file).
+    pub(super) insta: InstaFile,
+    /// `hardware_decoding` changed while a merged file played, whose `hwdec` is a per-file option
+    /// mpv puts back at the end of the file: the next ordinary file sets the new value again.
+    pub(super) hwdec_resync: bool,
+    /// Watches a merged Insta360 file while it plays, for a PC that cannot play it in real time.
+    pub(super) watch: Option<SpeedWatch>,
+    /// The `_00_` (or single) file of the merged Insta360 file that is loaded.
+    pub(super) merged_main: Option<PathBuf>,
+    /// How the merged Insta360 file that is loaded was opened (also tells where its LRV preview is).
+    pub(super) merged_plan: Option<insta360_open::OpenPlan>,
+    /// Set while the LRV preview stands in for the original.
+    pub(super) preview: Option<PreviewSwitch>,
+    /// The LRV preview could not be loaded and the original was loaded again: the preview is not
+    /// tried a second time for this file.
+    pub(super) preview_failed: bool,
+    /// The file starts at the position the previous one had (set with `start`), so the stored
+    /// resume position does not apply.
+    pub(super) position_carried: bool,
+    /// The slow-playback notice waits for the file that was loaded again after a failed preview.
+    pub(super) slow_notice_pending: bool,
+    /// The original was loaded again after its preview failed: it keeps the live view and
+    /// projection choice, and gets back what the preview held (A-B loop, added subtitles).
+    pub(super) returned: Option<Returned>,
+    /// The Insta360 file whose motion data levels the current one continuously (`None` for any
+    /// other file).
+    pub(super) level_source: Option<PathBuf>,
+    /// The up track of the file `(generation, path)` is to be built (taken by the event thread,
+    /// which starts the loader).
+    pub(super) level_request: Option<(u64, PathBuf)>,
+}
+
+/// The state of a preview that failed to load, handed back to the original.
+pub(super) struct Returned {
+    pub(super) carried: Option<Carried>,
+}
+
+/// The A-B loop and the added subtitle files of the original, for its LRV preview.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(super) struct Carried {
+    pub(super) ab_loop: Option<(f64, f64)>,
+    pub(super) subtitles: Vec<CarriedSubtitle>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct CarriedSubtitle {
+    pub(super) path: String,
+    pub(super) title: Option<String>,
+    pub(super) selected: bool,
+}
+
+impl Carried {
+    /// Reads what mpv holds for the file that plays.
+    pub(super) fn read(mpv: &Mpv) -> Self {
+        let a = mpv.get_property_f64("ab-loop-a").ok();
+        let b = mpv.get_property_f64("ab-loop-b").ok();
+        let list = mpv.get_property_node("track-list").unwrap_or(MpvNode::None);
+        Carried { ab_loop: a.zip(b), subtitles: external_subtitles(&list) }
+    }
+
+    /// Applies it to the file that has just loaded.
+    pub(super) fn apply(&self, mpv: &Mpv) {
+        if let Some((a, b)) = self.ab_loop {
+            for (name, value) in [("file-local-options/ab-loop-a", a), ("file-local-options/ab-loop-b", b)] {
+                if let Err(e) = mpv.set_property_f64(name, value) {
+                    log::warn!("cannot carry the A-B loop over to the preview: {e}");
+                }
+            }
+        }
+        for sub in &self.subtitles {
+            let flag = if sub.selected { "select" } else { "auto" };
+            let mut args = vec!["sub-add", sub.path.as_str(), flag];
+            args.extend(sub.title.as_deref());
+            if let Err(e) = mpv.command(&args) {
+                log::warn!("cannot carry the subtitles {} over to the preview: {e}", sub.path);
+            }
+        }
+    }
+}
+
+/// The subtitle files added to the file that plays (dropped, picked, generated or found next to it),
+/// in track order.
+pub(super) fn external_subtitles(list: &MpvNode) -> Vec<CarriedSubtitle> {
+    list.as_array()
+        .unwrap_or(&[])
+        .iter()
+        .filter(|t| t.get("type").and_then(MpvNode::as_str) == Some("sub"))
+        .filter(|t| t.get("external").and_then(MpvNode::as_bool) == Some(true))
+        .filter_map(|t| {
+            let path = t.get("external-filename").and_then(MpvNode::as_str).filter(|p| !p.is_empty())?;
+            Some(CarriedSubtitle {
+                path: path.to_string(),
+                title: t.get("title").and_then(MpvNode::as_str).filter(|s| !s.is_empty()).map(str::to_string),
+                selected: t.get("selected").and_then(MpvNode::as_bool).unwrap_or(false),
+            })
+        })
+        .collect()
+}
+
+pub(super) struct Shared {
+    // Declared before `mpv`: fields drop in order and libmpv requires the render context to be
+    // freed before its mpv handle is destroyed.
+    pub(super) render: Mutex<Option<GlRenderContext>>,
+    /// The host of the attached renderer, asked to draw again when the picture it projects
+    /// changes without a new frame (the continuous level while paused). `None` once detached.
+    pub(super) render_host: Mutex<Option<Arc<dyn RenderHost>>>,
+    pub(super) render_api: bool,
+    pub(super) mpv: Mpv,
+    pub(super) listener: Arc<dyn PlayerListener>,
+    pub(super) settings: Mutex<Settings>,
+    pub(super) rules: ResumeRules,
+    pub(super) state: Mutex<PlaybackState>,
+    pub(super) file: Mutex<FileCtx>,
+    pub(super) resume: Mutex<ResumeStore>,
+    pub(super) dialogue_filter: Mutex<Option<&'static str>>,
+    pub(super) sub_style: SubStyle,
+    pub(super) wake: Mutex<bool>,
+    pub(super) wake_cv: Condvar,
+    pub(super) stop: AtomicBool,
+    pub(super) v360: Mutex<V360>,
+    /// Serialises changes of the 360 mode in mpv (hook thread and `set_projection`).
+    pub(super) v360_apply: Mutex<()>,
+    /// Path of the installed shader, in the form mpv takes.
+    pub(super) shader_path: String,
+    /// The view changed: the view thread must push it to mpv.
+    pub(super) view_dirty: Mutex<bool>,
+    pub(super) view_cv: Condvar,
+    /// A projection change to report to the listener from the event thread, with the generation of
+    /// the file it is about: dropped when another file was loaded before it was reported.
+    pub(super) projection_notice: Mutex<Option<(u64, Projection)>>,
+    /// The thread building the continuous level of the current file, if any (one at a time).
+    pub(super) level_loader: Mutex<Option<LevelLoader>>,
+}

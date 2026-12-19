@@ -69,7 +69,7 @@ struct St {
 
 struct Shared {
     renderer: Arc<Renderer>,
-    listener: Arc<dyn SessionListener>,
+    pub(super) listener: Arc<dyn SessionListener>,
     st: Mutex<St>,
     worker_cv: Condvar,
     poll_cv: Condvar,

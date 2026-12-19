@@ -1,0 +1,352 @@
+//! Loading a file on the event thread: media, projection, resume, preferences and track choice.
+
+use super::*;
+
+impl Shared {
+    /// What the loaded file looks like to the casting table. While the LRV preview plays it is what
+    /// was read from the original, whose path and identity the cast serves.
+    pub(super) fn cast_media(&self) -> Result<crate::cast::CastMedia> {
+        let (cached, loaded) = {
+            let f = lock(&self.file);
+            (f.preview.as_ref().map(|p| p.cast.clone()), f.loaded)
+        };
+        match cached {
+            Some(Some(mut media)) => {
+                // The host picks subtitles by the preview's track ids: the ones it can pick are those
+                // added to the recording (the original's own have no twin in the preview), as the
+                // preview lists them now, with their ids and files.
+                if loaded && let Ok(tracks) = self.mpv.get_property_node("track-list") {
+                    let now = crate::cast::CastMedia::from_mpv("", None, &tracks, None, None);
+                    media.subtitles = now.subtitles.into_iter().filter(|s| s.external).collect();
+                }
+                return Ok(media);
+            }
+            Some(None) => return Err(CoreError::Unsupported("the original of the preview was not described".into())),
+            None => {}
+        }
+        self.read_cast_media()
+    }
+
+    /// The casting description of the file mpv has loaded, from mpv's properties.
+    pub(super) fn read_cast_media(&self) -> Result<crate::cast::CastMedia> {
+        let mpv = &self.mpv;
+        let format = mpv.get_property_string("file-format")?;
+        let duration = mpv.get_property_f64("duration").ok();
+        let tracks = mpv.get_property_node("track-list")?;
+        let params = mpv.get_property_node("video-params").unwrap_or(MpvNode::None);
+        let param = |k: &str| params.get(k).and_then(MpvNode::as_str).map(str::to_string);
+        // With hardware decoding `pixelformat` is the surface type (`d3d11`); the real format is `hw-pixelformat`.
+        let pixel_format = param("hw-pixelformat").or_else(|| param("pixelformat"));
+        Ok(crate::cast::CastMedia::from_mpv(&format, duration, &tracks, pixel_format.as_deref(), param("gamma").as_deref()))
+    }
+
+    pub(super) fn load(&self, path: &Path, playlist: Option<FolderPlaylist>) -> Result<()> {
+        let plan = self.insta_plan(path);
+        let result = self.load_file(&mut lock(&self.file), path, playlist, plan, false);
+        self.flush_resume();
+        result
+    }
+
+    /// How to open `path` if it is an Insta360 file. Reads the files, so it runs before `file` is locked.
+    pub(super) fn insta_plan(&self, path: &Path) -> Option<insta360_open::OpenPlan> {
+        let hardware = lock(&self.settings).hardware_decoding;
+        insta360_open::plan(path, hardware)
+    }
+
+    /// `same_recording`: the file stands in for the one that plays (the LRV preview, or the original
+    /// loaded again after it), so the manual projection choice stays.
+    pub(super) fn load_file(
+        &self,
+        f: &mut FileCtx,
+        path: &Path,
+        playlist: Option<FolderPlaylist>,
+        plan: Option<insta360_open::OpenPlan>,
+        same_recording: bool,
+    ) -> Result<()> {
+        if self.stop.load(Ordering::SeqCst) {
+            return Err(CoreError::Shutdown);
+        }
+        // Insta360 files load as one picture with both lenses; any other file loads with no options.
+        let target = plan.as_ref().map_or(path, |p| p.main.as_path());
+        let target_str = path_str(target)?;
+        self.record_resume(f);
+        let previous = f.insta;
+        let new = InstaFile::from_plan(plan.as_ref());
+        f.insta = new;
+        let loaded = match plan.as_ref().filter(|p| !p.options.is_empty()) {
+            Some(plan) => self.mpv.command(&["loadfile", target_str, "replace", "-1", &plan.options]),
+            None => self.mpv.command(&["loadfile", target_str, "replace"]),
+        };
+        if let Err(e) = loaded {
+            // The plan does not apply to a file that did not load; the one still playing keeps its state.
+            f.insta = InstaFile::after_load(previous, new, false);
+            return Err(e);
+        }
+        // Only a file that did load supersedes the playing one's level track; a failed load keeps it.
+        self.cancel_level_track();
+        f.generation += 1;
+        f.merged_main = plan.as_ref().filter(|p| p.merged).map(|p| p.main.clone());
+        f.merged_plan = plan.as_ref().filter(|p| p.merged).cloned();
+        f.watch = f.merged_main.is_some().then(|| SpeedWatch::new(f.generation));
+        f.preview = None;
+        f.preview_failed = false;
+        f.position_carried = false;
+        f.slow_notice_pending = false;
+        f.returned = None;
+        f.loaded = false;
+        f.key = None;
+        f.guard = None;
+        f.pending = None;
+        f.chosen = None;
+        f.detect = spawn_detection(target);
+        f.level_source = plan.as_ref().map(|_| target.to_path_buf());
+        f.level_request = None;
+        f.seek_flag = false;
+        f.eof_notified = false;
+        if let Some(mut playlist) = playlist {
+            // The entry stands for the file that plays (the `_10_` file when its pair cannot be used).
+            playlist.set_current_path(target);
+            playlist.set_repeat(f.repeat);
+            playlist.set_shuffle(f.shuffle);
+            f.playlist = Some(playlist);
+        }
+        // A manual projection choice applies to one recording only.
+        let mut v = lock(&self.v360);
+        if !same_recording {
+            v.override_ = None;
+        }
+        v.detected = None;
+        v.track = None;
+        v.dynamic = None;
+        Ok(())
+    }
+
+    pub(super) fn resume_rules(&self, kind: MediaKind) -> ResumeRules {
+        match kind {
+            MediaKind::Audio => ResumeRules { min_duration: AUDIO_MIN_RESUME_DURATION, ..self.rules },
+            MediaKind::Video => self.rules,
+        }
+    }
+
+    /// Sets the per-file start position before playback can produce its first frame.
+    fn apply_resume(&self, key: Option<&str>, info: &MediaInfo) -> Option<f64> {
+        let rules = self.resume_rules(info.kind);
+        if !lock(&self.settings).remember_position || info.duration < rules.min_duration {
+            return None;
+        }
+        let start = lock(&self.resume).resume_position(key?, &rules)?;
+        if let Err(e) = self.mpv.set_property_string("file-local-options/start", &format!("{start:.3}")) {
+            log::warn!("cannot set the resume position: {e}");
+            return None;
+        }
+        Some(start)
+    }
+
+    fn track_prefs(&self) -> TrackPrefs {
+        let s = lock(&self.settings);
+        TrackPrefs {
+            audio_languages: s.audio_languages.clone(),
+            subtitle_languages: s.subtitle_languages.clone(),
+            subtitle_mode: s.subtitle_mode,
+        }
+    }
+
+    pub(super) fn file_preferences(&self, key: Option<&str>) -> FilePrefs {
+        key.map_or_else(FilePrefs::default, |key| lock(&self.resume).preferences_for_key(key))
+    }
+
+    pub(super) fn change_file_preferences(
+        &self, apply: impl FnOnce(&Mpv) -> Result<()>, update: impl FnOnce(&mut FilePrefs),
+    ) -> Result<()> {
+        let f = lock(&self.file);
+        if self.stop.load(Ordering::SeqCst) {
+            return Err(CoreError::Shutdown);
+        }
+        if !f.loaded {
+            return Ok(());
+        }
+        // The load command takes the same lock, so it cannot replace the file between these steps.
+        apply(&self.mpv)?;
+        if let Some(key) = f.key.as_deref() {
+            let mut store = lock(&self.resume);
+            let mut prefs = store.preferences_for_key(key);
+            update(&mut prefs);
+            store.set_preferences_for_key(key, prefs);
+        }
+        Ok(())
+    }
+
+    fn apply_file_preferences(&self, prefs: FilePrefs) {
+        for (name, delay) in [
+            ("file-local-options/sub-delay", prefs.sub_delay),
+            ("file-local-options/audio-delay", prefs.audio_delay),
+        ] {
+            if let Some(delay) = delay
+                && let Err(e) = self.mpv.set_property_f64(name, delay)
+            {
+                log::warn!("cannot restore {name}: {e}");
+            }
+        }
+        if let Some(degrees) = prefs.rotation
+            && let Err(e) = apply_rotation(&self.mpv, degrees)
+        {
+            log::warn!("cannot restore video rotation: {e}");
+        }
+    }
+
+    pub(super) fn update_dialogue_filter(&self, allow_downmix: bool) -> Result<()> {
+        let mut active = lock(&self.dialogue_filter);
+        let enabled = lock(&self.settings).clearer_dialogue;
+        let (source, output) = if enabled && allow_downmix {
+            (
+                self.mpv.get_property_i64(AUDIO_SOURCE_CHANNELS).ok(),
+                self.mpv.get_property_i64(AUDIO_OUTPUT_CHANNELS).ok(),
+            )
+        } else {
+            (None, None)
+        };
+        // Audio parameters can briefly disappear while the output is being reconfigured.
+        if enabled && allow_downmix && *active == Some(DIALOGUE_STEREO_DOWNMIX)
+            && (source.is_none() || (source.is_some_and(|n| n > 2) && output.is_none()))
+        {
+            return Ok(());
+        }
+        let next = dialogue_filter(enabled, source, output);
+        if *active != next {
+            match next {
+                // mpv replaces a filter with the same label in place.
+                Some(filter) => self.mpv.command(&["af", "add", filter])?,
+                None => self.mpv.command(&["af", "remove", DIALOGUE_FILTER_LABEL])?,
+            }
+            *active = next;
+        }
+        Ok(())
+    }
+
+    pub(super) fn refresh_dialogue_filter(&self) {
+        let f = lock(&self.file);
+        if f.loaded && let Err(e) = self.update_dialogue_filter(true) {
+            log::warn!("cannot update the dialogue audio filter: {e}");
+        }
+    }
+
+    /// Chooses and applies the audio and subtitle track. Runs inside the `on_preloaded` hook, so
+    /// mpv has not created any decoder yet and the choice costs nothing.
+    fn apply_choice(&self, tracks: &[Track], prefs: FilePrefs) -> TrackChoice {
+        let choice = choose_tracks_with_file_prefs(tracks, &self.track_prefs(), prefs);
+        if let Some(a) = choice.audio
+            && let Err(e) = self.mpv.set_property_i64("aid", a)
+        {
+            log::warn!("cannot select audio track {a}: {e}");
+        }
+        self.apply_subtitle(choice.subtitle);
+        choice
+    }
+
+    fn apply_subtitle(&self, id: Option<i64>) {
+        let result = match id {
+            Some(s) => self.mpv.set_property_i64("sid", s),
+            None => self.mpv.set_property_string("sid", "no"),
+        };
+        if let Err(e) = result {
+            log::warn!("cannot select subtitle track: {e}");
+        }
+    }
+
+    /// Re-runs the subtitle choice for the loaded file. The audio track in use stays: the choice
+    /// is made as if it were the only audio track.
+    pub(super) fn rechoose_subtitle(&self, key: Option<&str>) -> Result<()> {
+        let mut tracks = parse_tracks(&self.mpv.get_property_node("track-list")?);
+        let current_audio = self.mpv.get_property_string("aid").ok().and_then(|v| v.parse::<i64>().ok());
+        tracks.retain(|t| t.kind != TrackKind::Audio || Some(t.id) == current_audio);
+        let prefs = self.file_preferences(key);
+        let choice = choose_tracks_with_file_prefs(&tracks, &self.track_prefs(), prefs);
+        self.apply_subtitle(choice.subtitle);
+        Ok(())
+    }
+
+    /// `on_preloaded` hook: pick the tracks and collect what the listener will be told.
+    pub(super) fn on_preloaded(&self) {
+        let (generation, detect) = {
+            let mut f = lock(&self.file);
+            // A replace can remove the playing entry before its queued hook arrives.
+            if self.mpv.get_property_i64("playlist-playing-pos").is_ok_and(|pos| pos < 0) {
+                return;
+            }
+            (f.generation, f.detect.take())
+        };
+        let detected = detect.and_then(|rx| rx.recv_timeout(DETECT_TIMEOUT).ok()).flatten();
+        let mut f = lock(&self.file);
+        if f.generation != generation {
+            return;
+        }
+        let list = self.mpv.get_property_node("track-list").unwrap_or(MpvNode::None);
+        let insta = f.insta;
+        if f.hwdec_resync && !insta.merged {
+            f.hwdec_resync = false;
+            let value = hwdec_value(lock(&self.settings).hardware_decoding);
+            if let Err(e) = self.mpv.set_property_string("hwdec", value) {
+                log::warn!("cannot set hwdec={value}: {e}");
+            }
+        }
+        let tracks = visible_tracks(parse_tracks(&list), insta);
+        let preview = f.preview.as_ref().map(|p| (p.identity.clone(), p.size));
+        // A preview, or the original loaded again after its preview failed, keeps the view.
+        let keeps_view = preview.is_some() || f.returned.is_some();
+        let preview_missing_twin = f.preview.as_ref().is_some_and(|p| p.missing_twin);
+        let preview_missing_lens = f.preview.as_ref().is_some_and(|p| p.missing_lens);
+        let path = match &preview {
+            Some((identity, ..)) => identity.clone(),
+            None => self.mpv.get_property_string("path").unwrap_or_default(),
+        };
+        let key = file_key(Path::new(&path)).ok();
+        let prefs = self.file_preferences(key.as_deref());
+        if let Err(e) = self.mpv.set_property_string("sub-visibility", "yes") {
+            log::warn!("cannot restore subtitle visibility: {e}");
+        }
+        self.apply_file_preferences(prefs);
+        let choice = self.apply_choice(&tracks, prefs);
+        // Allow the audio output to negotiate its layout before selecting a downmix.
+        if let Err(e) = self.update_dialogue_filter(false) {
+            log::warn!("cannot prepare the dialogue audio filter: {e}");
+        }
+        // The preview (or the original loaded again after its preview failed) looks the way the
+        // file before it does now, from its first frame: the view and the projection choice are the
+        // live ones, with any turn or choice made while it loaded.
+        {
+            let mut v = lock(&self.v360);
+            // The preview is filmed by the same camera and seen in the same frame (the view carries
+            // over): without motion data of its own it keeps the original's levelling, so the
+            // horizon does not jump and the menu item stays.
+            let original_level = v.projection.lenses.and_then(|l| l.level);
+            let detected = match (preview.is_some(), detected) {
+                (true, Some(mut d)) if d.kind == crate::projection::ProjectionKind::DualFisheye => {
+                    if let Some(lenses) = d.lenses.as_mut().filter(|l| l.level.is_none()) {
+                        lenses.level = original_level;
+                    }
+                    Some(d)
+                }
+                (_, d) => d,
+            };
+            // A file without a fixed level takes the one from the track it already has (a preview
+            // carries its original's).
+            v.set_detected(detected);
+        }
+        let projection = self.apply_projection(keeps_view);
+        let mut info = read_media_info(&self.mpv, path, tracks, &list, projection);
+        info.insta360_missing_twin = insta.missing_twin || preview_missing_twin;
+        info.insta360_missing_lens = insta.missing_lens || preview_missing_lens;
+        info.insta360_preview = preview.is_some();
+        if let Some((w, h)) = preview.as_ref().and_then(|p| p.1).or(insta.size) {
+            (info.video_width, info.video_height) = (w, h);
+        }
+        // The file's own rotation metadata plus the user's override, so portrait clips fit upright.
+        info.video_rotation = combined_rotation(info.video_rotation, prefs.rotation.unwrap_or_default());
+        // The preview carries on from where the original was; the stored position is not applied.
+        info.resume_position = if preview.is_some() || f.position_carried { None } else { self.apply_resume(key.as_deref(), &info) };
+        f.key = key;
+        f.guard = info.resume_position.map(|s| (s, Instant::now()));
+        f.pending = Some(info);
+        f.chosen = Some(choice);
+    }
+}

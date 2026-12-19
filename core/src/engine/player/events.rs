@@ -1,0 +1,418 @@
+//! The event thread: mpv events, property changes, end of file and saving the resume position.
+
+use super::*;
+
+impl Shared {
+    pub(super) fn call_listener<F: FnOnce(&dyn PlayerListener)>(&self, what: &str, f: F) {
+        guarded(what, || f(self.listener.as_ref()));
+    }
+
+    fn notify_state(&self) {
+        let snapshot = lock(&self.state).clone();
+        self.call_listener("on_state_changed", |l| l.on_state_changed(snapshot));
+    }
+
+    pub(super) fn record_resume(&self, f: &FileCtx) {
+        if !f.loaded || f.eof_notified || f.guard.is_some() || !lock(&self.settings).remember_position {
+            return;
+        }
+        let (Some(key), Some(kind)) = (f.key.as_deref(), f.kind) else { return };
+        let (position, duration) = {
+            let st = lock(&self.state);
+            (st.position, st.duration)
+        };
+        if self.resume_rules(kind).accepts_duration(duration) && position.is_finite() && position >= 0.0 {
+            lock(&self.resume).set(key, position, duration);
+        }
+    }
+
+    pub(super) fn flush_resume(&self) {
+        if let Err(e) = lock(&self.resume).flush() {
+            log::warn!("cannot save resume data: {e}");
+        }
+    }
+
+    pub(super) fn save_resume(&self) {
+        self.record_resume(&lock(&self.file));
+        self.flush_resume();
+    }
+
+    pub(super) fn stop_and_save(&self) {
+        {
+            let f = lock(&self.file);
+            if self.stop.swap(true, Ordering::SeqCst) {
+                return;
+            }
+            self.record_resume(&f);
+        }
+        self.cancel_level_track();
+        self.flush_resume();
+    }
+
+    pub(super) fn run(self: Arc<Self>) {
+        let mut last_save = Instant::now();
+        while !self.stop.load(Ordering::SeqCst) {
+            {
+                let mut w = lock(&self.wake);
+                if !*w {
+                    w = self.wake_cv.wait_timeout(w, Duration::from_millis(500)).unwrap_or_else(|e| e.into_inner()).0;
+                }
+                *w = false;
+            }
+            if self.stop.load(Ordering::SeqCst) {
+                break;
+            }
+            let mut dirty = false;
+            loop {
+                match self.mpv.wait_event(Duration::ZERO) {
+                    MpvEvent::None => break,
+                    MpvEvent::Shutdown => {
+                        self.stop_and_save();
+                        break;
+                    }
+                    ev => self.handle(ev, &mut dirty),
+                }
+            }
+            if dirty {
+                self.notify_state();
+            }
+            self.start_level_track();
+            let notice = lock(&self.projection_notice).take();
+            if let Some((generation, p)) = notice
+                && generation == lock(&self.file).generation
+            {
+                self.call_listener("on_projection_changed", |l| l.on_projection_changed(p));
+            }
+            self.expire_guard();
+            self.watch_speed();
+            if last_save.elapsed() >= SAVE_INTERVAL {
+                last_save = Instant::now();
+                let paused = lock(&self.state).paused;
+                if paused {
+                    self.flush_resume();
+                } else {
+                    self.save_resume();
+                }
+            }
+        }
+    }
+
+    /// Asks the host of the render API to draw again: the picture it projects changed (the level)
+    /// though mpv has no new frame. The shader path needs nothing (the view thread pushes the
+    /// options and mpv redraws).
+    pub(super) fn repaint(&self) {
+        if let Some(host) = lock(&self.render_host).as_ref() {
+            guarded("RenderHost::on_frame_ready", || host.on_frame_ready());
+        }
+    }
+
+    fn expire_guard(&self) {
+        let mut f = lock(&self.file);
+        if f.guard.is_some_and(|(_, at)| at.elapsed() > RESUME_GUARD) {
+            f.guard = None;
+        }
+    }
+
+    fn handle(&self, ev: MpvEvent, dirty: &mut bool) {
+        match ev {
+            MpvEvent::StartFile => {
+                let mut f = lock(&self.file);
+                f.loaded = false;
+                f.observed_tracks = None;
+                let mut st = lock(&self.state);
+                st.position = 0.0;
+                st.duration = 0.0;
+                st.eof_reached = false;
+                st.audio_track = None;
+                st.subtitle_track = None;
+                st.buffered = 0.0;
+                *dirty = true;
+            }
+            MpvEvent::Hook { name, id } => {
+                if name == HOOK_PRELOADED
+                    && catch_unwind(AssertUnwindSafe(|| self.on_preloaded())).is_err()
+                {
+                    log::error!("panic in the {name} hook");
+                }
+                // Always release mpv, whatever happened above.
+                if let Err(e) = self.mpv.hook_continue(id) {
+                    log::warn!("cannot continue hook {name}: {e}");
+                }
+            }
+            MpvEvent::FileLoaded => {
+                self.on_file_loaded();
+                *dirty = true;
+            }
+            MpvEvent::EndFile { reason, error } => self.on_end_file(reason, error, dirty),
+            MpvEvent::PlaybackRestart => {
+                // Tell the listener first: it marks the first frame, and the property read below
+                // is a round trip to mpv's busy playloop.
+                self.call_listener("on_playback_restarted", |l| l.on_playback_restarted());
+                // The speed window starts again after every seek and start. A restart before the file
+                // loaded belongs to the previous file.
+                {
+                    let mut f = lock(&self.file);
+                    let loaded = f.loaded;
+                    if let Some(w) = f.watch.as_mut() {
+                        w.started |= loaded;
+                        w.window.clear();
+                    }
+                }
+                self.refresh_dialogue_filter();
+                // Every restart is a completed seek (or the start of playback): refresh the position
+                // even when a seek flag was already consumed by an earlier restart, because mpv does
+                // not reliably emit a time-pos change after a seek while paused and back-to-back
+                // seeks can leave `seek_flag` set only once. A pending resume guard owns the position:
+                // the restart of the load's own seek to the stored position may still report the
+                // start, so the position is left alone while the guard runs. The level follows the
+                // reported time either way: it is the frame on screen.
+                let (seeked, guarded) = {
+                    let mut f = lock(&self.file);
+                    (std::mem::take(&mut f.seek_flag), f.guard.is_some())
+                };
+                if let Ok(pos) = self.mpv.get_property_f64("time-pos") {
+                    if !guarded {
+                        lock(&self.state).position = pos;
+                        *dirty = true;
+                    }
+                    // A seek lands on a new moment of the ride: level it at once.
+                    let generation = lock(&self.file).generation;
+                    self.follow_level(generation, pos);
+                }
+                if seeked {
+                    self.save_resume();
+                }
+            }
+            MpvEvent::PropertyChange { name, value, .. } => {
+                if name == "track-list" {
+                    self.on_track_list(&value);
+                } else if self.on_property(&name, &value) {
+                    *dirty = true;
+                }
+                if matches!(name.as_str(), "pause" | "speed")
+                    && let Some(w) = lock(&self.file).watch.as_mut()
+                {
+                    w.window.clear();
+                }
+                if matches!(name.as_str(), "aid" | AUDIO_SOURCE_CHANNELS | AUDIO_OUTPUT_CHANNELS) {
+                    self.refresh_dialogue_filter();
+                }
+            }
+            MpvEvent::LogMessage { prefix, level, text } => {
+                log::log!(target: "mpv", log_level(&level), "[{prefix}] {}", text.trim_end());
+            }
+            MpvEvent::CommandReply { reply_id, error: Some(e) } => {
+                log::warn!("async mpv command {reply_id} failed: {e}");
+            }
+            _ => {}
+        }
+    }
+
+    fn on_property(&self, name: &str, value: &MpvNode) -> bool {
+        // The LRV preview reports the original's path. Taken before the state lock (file, then state).
+        let identity = if name == "path" { lock(&self.file).preview.as_ref().map(|p| p.identity.clone()) } else { None };
+        let mut notify_eof = false;
+        let mut save_now = false;
+        let mut rearm_watch = false;
+        {
+            let mut st = lock(&self.state);
+            match (name, value) {
+                ("time-pos", MpvNode::Double(v)) => {
+                    st.position = *v;
+                    drop(st);
+                    let generation = {
+                        let mut f = lock(&self.file);
+                        if f.guard.is_some_and(|(target, _)| (*v - target).abs() < 5.0) {
+                            f.guard = None;
+                        }
+                        f.generation
+                    };
+                    self.follow_level(generation, *v);
+                    return true;
+                }
+                ("duration", MpvNode::Double(v)) => st.duration = *v,
+                ("pause", MpvNode::Flag(v)) => {
+                    save_now = *v && !st.paused;
+                    st.paused = *v;
+                }
+                ("volume", MpvNode::Double(v)) => st.volume = *v,
+                ("mute", MpvNode::Flag(v)) => st.muted = *v,
+                ("speed", MpvNode::Double(v)) => st.speed = *v,
+                ("aid", v) => st.audio_track = track_id(v),
+                ("sid", v) => st.subtitle_track = track_id(v),
+                ("eof-reached", MpvNode::Flag(v)) => {
+                    st.eof_reached = *v;
+                    notify_eof = *v;
+                    rearm_watch = !*v;
+                }
+                ("paused-for-cache", MpvNode::Flag(v)) => st.buffering = *v,
+                ("demuxer-cache-time", MpvNode::Double(v)) => {
+                    if (*v - st.buffered).abs() < 0.5 {
+                        return false;
+                    }
+                    st.buffered = *v;
+                }
+                ("path", MpvNode::String(v)) => st.path = Some(identity.unwrap_or_else(|| v.clone())),
+                ("path", MpvNode::None) => st.path = None,
+                _ => return false,
+            }
+        }
+        if rearm_watch {
+            // Playing again after the end (a seek back): the speed watch looks at it again.
+            if let Some(w) = lock(&self.file).watch.as_mut() {
+                w.ended = false;
+                w.window.clear();
+            }
+        }
+        if save_now {
+            self.save_resume();
+        }
+        if notify_eof {
+            self.on_eof();
+        }
+        true
+    }
+
+    /// Playback reached the end of the file (`keep-open` keeps the player alive on the last frame).
+    fn on_eof(&self) {
+        {
+            let mut f = lock(&self.file);
+            if !f.loaded {
+                return;
+            }
+            // The speed watch rests at every end, also at one reached again after a seek back
+            // (the listener hears of the first only).
+            if let Some(w) = f.watch.as_mut() {
+                w.ended = true;
+            }
+            if f.eof_notified {
+                return;
+            }
+            f.eof_notified = true;
+            if let Some(key) = f.key.as_deref() {
+                lock(&self.resume).clear_position(key);
+            }
+        }
+        self.flush_resume();
+        self.call_listener("on_end_of_file", |l| l.on_end_of_file(EndReason::Eof));
+    }
+
+    fn on_end_file(&self, reason: EndFileReason, error: Option<String>, dirty: &mut bool) {
+        match reason {
+            EndFileReason::Eof => self.on_eof(),
+            EndFileReason::Error => {
+                let recovered = {
+                    let mut f = lock(&self.file);
+                    let was_loaded = std::mem::replace(&mut f.loaded, false);
+                    self.recover_from_failed_preview(&mut f, was_loaded)
+                };
+                if recovered {
+                    *dirty = true;
+                    return;
+                }
+                let msg = error.unwrap_or_else(|| "unknown error".to_string());
+                self.call_listener("on_error", |l| l.on_error(format!("cannot play file: {msg}")));
+                self.call_listener("on_end_of_file", |l| l.on_end_of_file(EndReason::Error));
+            }
+            EndFileReason::Quit => {
+                self.call_listener("on_end_of_file", |l| l.on_end_of_file(EndReason::Quit));
+            }
+            // Stop is caused by our own loadfile/replace; nothing to report.
+            EndFileReason::Stop | EndFileReason::Redirect | EndFileReason::Unknown(_) => {}
+        }
+        *dirty = true;
+    }
+
+    /// FILE_LOADED publishes the information prepared by the hook unless another load superseded it.
+    fn on_file_loaded(&self) {
+        let loaded_at = Instant::now();
+        let info = {
+            let mut f = lock(&self.file);
+            let Some(mut info) = f.pending.take() else { return };
+            info.loaded_at = loaded_at;
+            // Tracks added between the hook and now (sub-auto) are already in the observed list.
+            if let Some(t) = &f.observed_tracks
+                && !t.is_empty()
+            {
+                info.tracks = t.clone();
+            }
+            if info.video_width == 0 && info.kind == MediaKind::Video {
+                // Rare: the demuxer gave no size. Only this case asks mpv synchronously.
+                info.video_width = self.mpv.get_property_i64("width").unwrap_or(0).max(0) as u32;
+                info.video_height = self.mpv.get_property_i64("height").unwrap_or(0).max(0) as u32;
+            }
+            f.loaded = true;
+            f.kind = Some(info.kind);
+            f.eof_notified = false;
+            f.tracks = info.tracks.clone();
+            let mut st = lock(&self.state);
+            if info.path.is_empty() {
+                info.path = st.path.clone().unwrap_or_default();
+                f.key = file_key(Path::new(&info.path)).ok();
+            }
+            if info.duration > 0.0 {
+                st.duration = info.duration;
+            }
+            if let Some(start) = info.resume_position {
+                st.position = start;
+            }
+            if let Some(c) = f.chosen.take() {
+                st.audio_track = c.audio;
+                st.subtitle_track = c.subtitle;
+            }
+            drop(st);
+            // A levelled Insta360 picture gets its continuous level built in the background,
+            // unless the preview carried the original's.
+            let wants_track = {
+                let v = lock(&self.v360);
+                v.detected.is_some_and(|p| p.kind == ProjectionKind::DualFisheye) && v.track.as_ref().is_none_or(|(g, _)| *g != f.generation)
+            };
+            if wants_track && let Some(source) = f.level_source.clone() {
+                f.level_request = Some((f.generation, source));
+            }
+            // Put back under the lock that marked the file loaded, so neither another load nor a
+            // loop the user sets meanwhile meets it half done, and before the listener hears of the
+            // file, so no command it sends meets the preview (or the original loaded again) without
+            // the loop and subtitles it had. The subtitles reach the listener as a track change
+            // after this event.
+            let carried = f.preview.as_mut().and_then(|p| p.carried.take()).or_else(|| f.returned.as_mut().and_then(|r| r.carried.take()));
+            if let Some(carried) = carried {
+                carried.apply(&self.mpv);
+            }
+            (info, f.generation)
+        };
+        let (info, generation) = info;
+        self.call_listener("on_file_loaded", |l| l.on_file_loaded(info));
+        let notice = {
+            let mut f = lock(&self.file);
+            f.generation == generation && std::mem::take(&mut f.slow_notice_pending)
+        };
+        if notice {
+            self.notify_slow(generation);
+        }
+    }
+
+    /// `track-list` changed: remember it, and tell the listener when the loaded file's tracks differ
+    /// from what it knows.
+    fn on_track_list(&self, value: &MpvNode) {
+        let tracks = visible_tracks(parse_tracks(value), lock(&self.file).insta);
+        let changed = {
+            let mut f = lock(&self.file);
+            // The added subtitles of a loaded preview, for the original if the preview fails.
+            if f.loaded
+                && let Some(p) = f.preview.as_mut()
+            {
+                p.holds.subtitles = external_subtitles(value);
+            }
+            f.observed_tracks = Some(tracks.clone());
+            let changed = f.loaded && f.tracks != tracks;
+            if changed {
+                f.tracks = tracks.clone();
+            }
+            changed
+        };
+        if changed {
+            self.call_listener("on_tracks_changed", |l| l.on_tracks_changed(tracks));
+        }
+    }
+}
