@@ -3,6 +3,7 @@
 #[cfg(not(any(test, feature = "test-support")))]
 use std::sync::atomic::{AtomicU8, Ordering};
 
+use lanterna_core::tracks::{TrackLabelParts, TrackLanguage, track_label_parts, track_language_key};
 use crate::util::fmt_time;
 
 include!(concat!(env!("OUT_DIR"), "/i18n.rs"));
@@ -406,45 +407,40 @@ pub const UI_LANGUAGES: [(Lang, &str); 10] = [
 
 /// Localised name of an ISO 639-1/639-2 language code, when known.
 pub fn language_name(code: &str) -> Option<&'static str> {
-    let key = match code.to_ascii_lowercase().as_str() {
-        "it" | "ita" => Key::LangIt,
-        "en" | "eng" => Key::LangEn,
-        "fr" | "fre" | "fra" => Key::LangFr,
-        "de" | "ger" | "deu" => Key::LangDe,
-        "es" | "spa" => Key::LangEs,
-        "pt" | "por" => Key::LangPt,
-        "ja" | "jpn" => Key::LangJa,
-        "zh" | "chi" | "zho" => Key::LangZh,
-        "ru" | "rus" => Key::LangRu,
-        "ko" | "kor" => Key::LangKo,
-        "nl" | "dut" | "nld" => Key::LangNl,
-        "pl" | "pol" => Key::LangPl,
-        "sv" | "swe" => Key::LangSv,
-        "tr" | "tur" => Key::LangTr,
-        "ar" | "ara" => Key::LangAr,
-        "hi" | "hin" => Key::LangHi,
-        "el" | "gre" | "ell" => Key::LangEl,
-        "cs" | "cze" | "ces" => Key::LangCs,
-        "uk" | "ukr" => Key::LangUk,
-        "ro" | "rum" | "ron" => Key::LangRo,
-        _ => return None,
+    let key = match track_language_key(code)? {
+        TrackLanguage::Italian => Key::LangIt,
+        TrackLanguage::English => Key::LangEn,
+        TrackLanguage::French => Key::LangFr,
+        TrackLanguage::German => Key::LangDe,
+        TrackLanguage::Spanish => Key::LangEs,
+        TrackLanguage::Portuguese => Key::LangPt,
+        TrackLanguage::Japanese => Key::LangJa,
+        TrackLanguage::Chinese => Key::LangZh,
+        TrackLanguage::Russian => Key::LangRu,
+        TrackLanguage::Korean => Key::LangKo,
+        TrackLanguage::Dutch => Key::LangNl,
+        TrackLanguage::Polish => Key::LangPl,
+        TrackLanguage::Swedish => Key::LangSv,
+        TrackLanguage::Turkish => Key::LangTr,
+        TrackLanguage::Arabic => Key::LangAr,
+        TrackLanguage::Hindi => Key::LangHi,
+        TrackLanguage::Greek => Key::LangEl,
+        TrackLanguage::Czech => Key::LangCs,
+        TrackLanguage::Ukrainian => Key::LangUk,
+        TrackLanguage::Romanian => Key::LangRo,
     };
     Some(text(key))
 }
 
 /// Label of a track for the OSD, with a fallback based on its ID.
 pub fn track_label(title: Option<&str>, lang: Option<&str>, id: i64) -> String {
-    if let Some(l) = lang {
-        let name = language_name(l).map_or_else(|| l.to_uppercase(), str::to_string);
-        return match title {
-            Some(t) if !t.eq_ignore_ascii_case(&name) && !t.eq_ignore_ascii_case(l) =>
-                format_text(Key::TrackLabelWithTitle, &[("name", &name), ("title", t)]),
-            _ => name,
-        };
-    }
-    match title {
-        Some(t) => t.to_string(),
-        None => format_text(Key::TrackLabel, &[("id", &id.to_string())]),
+    match track_label_parts(title, lang, id, lang.and_then(language_name)) {
+        TrackLabelParts::NameWithTitle { name, title } => {
+            format_text(Key::TrackLabelWithTitle, &[("name", &name), ("title", &title)])
+        }
+        TrackLabelParts::Name(name) => name,
+        TrackLabelParts::Title(title) => title,
+        TrackLabelParts::Numbered(id) => format_text(Key::TrackLabel, &[("id", &id.to_string())]),
     }
 }
 
