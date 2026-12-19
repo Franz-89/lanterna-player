@@ -139,14 +139,7 @@ pub enum Entry {
 }
 
 pub(super) fn radio(action: Action, label: impl Into<String>, checked: bool) -> Entry {
-    Entry::Item {
-        action,
-        label: label.into(),
-        checked,
-        radio: true,
-        enabled: true,
-        accel: None,
-    }
+    radio_when(action, label, checked, true)
 }
 
 /// A radio entry that can be greyed out.

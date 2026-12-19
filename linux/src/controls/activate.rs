@@ -3,7 +3,6 @@
 use crate::app::state::Inner;
 use crate::controls::layout::WidgetId;
 use crate::input::Command;
-use crate::{i18n, theme};
 use adw::prelude::*;
 use std::rc::Rc;
 
@@ -17,20 +16,7 @@ impl Inner {
             WidgetId::Next => self.controller.next_in_folder(),
             WidgetId::Cast => self.cast_button_pressed(),
             WidgetId::Mute if self.cast_command(Command::ToggleMute) => {}
-            WidgetId::Mute => {
-                self.controller.toggle_mute();
-                let muted = self.controller.state().muted;
-                self.osd(
-                    move || {
-                        if muted {
-                            i18n::muted().to_owned()
-                        } else {
-                            i18n::unmuted().to_owned()
-                        }
-                    },
-                    theme::OSD_HOLD,
-                );
-            }
+            WidgetId::Mute => self.toggle_mute_with_osd(),
             WidgetId::Subtitles => self.toggle_subtitles(),
             WidgetId::Fullscreen => self.toggle_fullscreen(),
             WidgetId::Total => {

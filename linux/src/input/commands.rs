@@ -217,20 +217,7 @@ impl Inner {
                 self.osd(move || i18n::volume(v), theme::OSD_HOLD);
                 self.sync_bar();
             }
-            Command::ToggleMute => {
-                self.controller.toggle_mute();
-                let muted = self.controller.state().muted;
-                self.osd(
-                    move || {
-                        if muted {
-                            i18n::muted().to_owned()
-                        } else {
-                            i18n::unmuted().to_owned()
-                        }
-                    },
-                    theme::OSD_HOLD,
-                );
-            }
+            Command::ToggleMute => self.toggle_mute_with_osd(),
             Command::SpeedStep(d) => self.set_speed(input::stepped_speed(st.speed, d)),
             Command::SpeedReset => self.set_speed(1.0),
             Command::NextChapter => self.step_chapter(1, st.position),
@@ -272,6 +259,22 @@ impl Inner {
                 }
             }
         }
+    }
+
+    /// Mutes or unmutes and says which of the two happened.
+    pub(crate) fn toggle_mute_with_osd(self: &Rc<Self>) {
+        self.controller.toggle_mute();
+        let muted = self.controller.state().muted;
+        self.osd(
+            move || {
+                if muted {
+                    i18n::muted().to_owned()
+                } else {
+                    i18n::unmuted().to_owned()
+                }
+            },
+            theme::OSD_HOLD,
+        );
     }
 
     pub(crate) fn toggle_fullscreen(&self) {
