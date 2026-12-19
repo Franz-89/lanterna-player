@@ -162,8 +162,10 @@ pub(super) struct Shared {
     pub(super) resume: Mutex<ResumeStore>,
     pub(super) dialogue_filter: Mutex<Option<&'static str>>,
     pub(super) sub_style: SubStyle,
-    pub(super) wake: Mutex<bool>,
-    pub(super) wake_cv: Condvar,
+    /// Event-thread wake flag and its condition variable; shared with libmpv's wakeup callback,
+    /// which must not own the rest of the state.
+    pub(super) wake: Arc<Mutex<bool>>,
+    pub(super) wake_cv: Arc<Condvar>,
     pub(super) stop: AtomicBool,
     pub(super) v360: Mutex<V360>,
     /// Serialises changes of the 360 mode in mpv (hook thread and `set_projection`).

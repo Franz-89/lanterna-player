@@ -171,7 +171,7 @@ impl Player {
         // nothing is cached and warm starts lose ~190 ms.
         let shader_cache = config.data_dir.join("shader-cache");
         std::fs::create_dir_all(&shader_cache)?;
-        let shader_path = view360::install_shader(&config.data_dir)?;
+        let shader_path = view360::install_shader_or_path(&config.data_dir);
         let opt = |k: &str, v: &str| (k.to_string(), v.to_string());
         let mut options = vec![
             opt("vo", "gpu-next"),
@@ -275,8 +275,8 @@ impl Player {
             resume: Mutex::new(ResumeStore::load(&config.data_dir)),
             dialogue_filter: Mutex::new(dialogue_filter),
             sub_style,
-            wake: Mutex::new(false),
-            wake_cv: Condvar::new(),
+            wake: Arc::new(Mutex::new(false)),
+            wake_cv: Arc::new(Condvar::new()),
             stop: AtomicBool::new(false),
             v360: Mutex::new(V360 {
                 override_: None,
@@ -297,12 +297,14 @@ impl Player {
             level_loader: Mutex::new(None),
         });
 
-        let weak = Arc::downgrade(&shared);
+        // The callback holds only the wake flag and its condition variable, never the player
+        // state: libmpv can run it on its own thread at the very moment the last reference to the
+        // state is released, and dropping the state (and with it the mpv handle) from inside that
+        // callback would deadlock on libmpv's own wakeup lock.
+        let (wake, wake_cv) = (Arc::clone(&shared.wake), Arc::clone(&shared.wake_cv));
         shared.mpv.set_wakeup_callback(Box::new(move || {
-            if let Some(s) = weak.upgrade() {
-                *lock(&s.wake) = true;
-                s.wake_cv.notify_one();
-            }
+            *lock(&wake) = true;
+            wake_cv.notify_one();
         }));
 
         let worker = Arc::clone(&shared);

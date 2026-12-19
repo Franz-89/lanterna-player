@@ -316,7 +316,15 @@ impl Shared {
             (f.generation, f.detect.take())
         };
         let detected = detect
-            .and_then(|rx| rx.recv_timeout(DETECT_TIMEOUT).ok())
+            .and_then(|rx| {
+                let r = rx.recv_timeout(DETECT_TIMEOUT);
+                if matches!(r, Err(std::sync::mpsc::RecvTimeoutError::Timeout)) {
+                    log::warn!(
+                        "360 detection took longer than {DETECT_TIMEOUT:?}; playing as flat video"
+                    );
+                }
+                r.ok()
+            })
             .flatten();
         let mut f = lock(&self.file);
         if f.generation != generation {

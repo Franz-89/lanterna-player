@@ -134,11 +134,30 @@ pub(crate) const SHADER_SOURCE: &str = include_str!("../../shaders/equirect.glsl
 /// Writes the shader under `<data_dir>/shaders` (only when missing or different) and returns the
 /// path in the form mpv takes (forward slashes).
 pub(crate) fn install_shader(data_dir: &Path) -> Result<String> {
-    let path: PathBuf = data_dir.join("shaders").join("equirect.glsl");
+    let path = shader_file(data_dir);
     if std::fs::read_to_string(&path).map_or(true, |on_disk| on_disk != SHADER_SOURCE) {
         write_atomic(&path, SHADER_SOURCE.as_bytes())?;
     }
-    Ok(path.to_string_lossy().replace('\\', "/"))
+    Ok(shader_arg(&path))
+}
+
+/// [`install_shader`] for the player's start: when the file cannot be written (a read-only data
+/// folder, another instance holding the file open) it logs a warning and returns the path anyway.
+/// Only the Windows 360 view reads the file, so everything else must keep playing; there mpv
+/// reports the missing shader when 360 is switched on.
+pub(crate) fn install_shader_or_path(data_dir: &Path) -> String {
+    install_shader(data_dir).unwrap_or_else(|e| {
+        log::warn!("360 shader not installed ({e}); 360 view may be unavailable");
+        shader_arg(&shader_file(data_dir))
+    })
+}
+
+fn shader_file(data_dir: &Path) -> PathBuf {
+    data_dir.join("shaders").join("equirect.glsl")
+}
+
+fn shader_arg(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
 }
 
 /// mpv options the 360 mode overrides: `(name, value while in 360 mode)`.
