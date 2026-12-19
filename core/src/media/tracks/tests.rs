@@ -288,8 +288,18 @@ fn track_label_parts_pick_name_title_or_number() {
         Title("Main".into())
     );
     assert_eq!(track_label_parts(None, None, 4, None), Numbered(4));
-    // An empty language still counts as a language (the apps filter empty text themselves).
-    assert_eq!(track_label_parts(None, Some(""), 5, None), name(""));
+    // Empty text is absent: an empty language or title never makes a label.
+    assert_eq!(track_label_parts(None, Some(""), 5, None), Numbered(5));
+    assert_eq!(track_label_parts(Some(""), Some(""), 5, None), Numbered(5));
+    assert_eq!(track_label_parts(Some(""), None, 6, None), Numbered(6));
+    assert_eq!(
+        track_label_parts(Some(""), Some("ita"), 7, Some("Italiano")),
+        name("Italiano")
+    );
+    assert_eq!(
+        track_label_parts(Some("Main"), Some(""), 8, None),
+        Title("Main".into())
+    );
     // Non-ASCII titles compare byte-wise for case: "É" and "é" differ.
     assert_eq!(
         track_label_parts(Some("é"), Some("fr"), 1, Some("É")),

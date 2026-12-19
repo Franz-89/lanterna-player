@@ -256,6 +256,7 @@ fn run(
                 starts_with_media,
                 measure,
                 dpi_override: args.dpi,
+                updates_allowed: update::updates_allowed(args.profile_dir.is_some()),
             },
             settings,
             config_dir: dirs.config_dir,

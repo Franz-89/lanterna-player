@@ -77,7 +77,7 @@ fn bar_controls_have_the_windows_names_roles_and_values() {
         .unwrap();
     assert_eq!(
         (volume.min, volume.max, volume.now, volume.text),
-        (0.0, 100.0, 40.0, None)
+        (0.0, 130.0, 40.0, None)
     );
     assert!(
         !find(&specs, Key::Bar(WidgetId::Elapsed)).focusable,
@@ -391,7 +391,7 @@ fn settings_rows_mirror_the_windows_controls() {
             (
                 Key::Row(2),
                 settings,
-                Role::CheckBox,
+                Role::Switch,
                 "Riprendi",
                 Some(true),
                 false
@@ -558,4 +558,63 @@ fn playlist_panel_lists_the_close_button_the_list_and_its_rows() {
     let focused: Vec<_> = specs.iter().filter(|s| s.focused).map(|s| s.key).collect();
     assert_eq!(focused, [Key::PlaylistItem(2)]);
     assert!(specs[3..].iter().all(|s| s.focusable));
+}
+
+#[test]
+fn volume_slider_reaches_130_locally_and_100_while_casting() {
+    let mut m = playing();
+    m.bar.apply_view(&BarView {
+        has_media: true,
+        duration: 600.0,
+        volume: 125.0,
+        ..BarView::default()
+    });
+    let specs = describe(&m, 1280.0, 720.0);
+    let r = find(&specs, Key::Bar(WidgetId::Volume))
+        .range
+        .clone()
+        .unwrap();
+    assert_eq!((r.max, r.now), (130.0, 125.0));
+    m.bar.apply_view(&BarView {
+        has_media: true,
+        duration: 600.0,
+        volume: 80.0,
+        casting: true,
+        ..BarView::default()
+    });
+    let specs = describe(&m, 1280.0, 720.0);
+    let r = find(&specs, Key::Bar(WidgetId::Volume))
+        .range
+        .clone()
+        .unwrap();
+    assert_eq!((r.max, r.now), (100.0, 80.0));
+    assert_eq!((volume_max(false), volume_max(true)), (130.0, 100.0));
+}
+
+#[test]
+fn messages_are_announced_politely_and_empty_ones_not_at_all() {
+    assert_eq!(announcement("", false), None);
+    assert_eq!(announcement("  \n", false), None);
+    assert_eq!(
+        announcement(" Volume 40% ", false),
+        Some(("Volume 40%".to_owned(), Priority::Medium))
+    );
+    assert_eq!(
+        announcement("Volume 40%", true),
+        None,
+        "not while a slider is dragged"
+    );
+    // Every message, an error included, is queued after the speech in progress.
+    assert_eq!(
+        Priority::Medium.gtk(),
+        gtk::AccessibleAnnouncementPriority::Medium
+    );
+}
+
+#[test]
+fn drawn_controls_expose_the_role_and_state_a_screen_reader_acts_on() {
+    assert_eq!(Role::Switch.gtk(), gtk::AccessibleRole::Switch);
+    assert_eq!(Role::Radio.gtk(), gtk::AccessibleRole::Radio);
+    assert_eq!(Role::ListItem.gtk(), gtk::AccessibleRole::ListItem);
+    assert_eq!(Role::Button.gtk(), gtk::AccessibleRole::Button);
 }

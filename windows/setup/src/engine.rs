@@ -5,9 +5,11 @@ mod uninstall;
 
 use super::cancel::CLOSE_TIMEOUT;
 use super::cancel::CancelHandle;
+use super::options::DowngradeRefused;
 use super::options::PreviousChoices;
 use super::options::SilentOptions;
 use super::options::choose_silent;
+use super::options::is_downgrade;
 use super::paths::Environment;
 use super::paths::LINK;
 use super::paths::PLAYER;
@@ -17,6 +19,7 @@ use super::pathutil::normalize;
 use super::pathutil::path_key;
 use crate::fs_ops;
 use crate::fs_ops::Scratch;
+use crate::ownership;
 use crate::registry::Registry;
 use crate::registry::{INNO_KEY, PRODUCT_KEY, UNINSTALL_KEY, Value};
 use lanterna_core::Settings;
@@ -34,6 +37,8 @@ pub struct Engine {
     close_timeout: Duration,
     /// Set in test mode: every folder the engine touches must really lie below it.
     test_root: Option<PathBuf>,
+    /// Silent installs may replace a newer version (`/ALLOW-DOWNGRADE`).
+    allow_downgrade: bool,
 }
 
 impl Engine {
@@ -79,6 +84,7 @@ impl Engine {
             cancel: CancelHandle::default(),
             close_timeout: CLOSE_TIMEOUT,
             test_root: None,
+            allow_downgrade: false,
         })
     }
 
@@ -128,6 +134,49 @@ impl Engine {
         let mut engine = Self::new(paths, registry)?;
         engine.test_root = test_root;
         Ok(engine)
+    }
+
+    /// Lets a silent install replace a newer version with an older one.
+    #[must_use]
+    pub fn with_allow_downgrade(mut self, allow: bool) -> Self {
+        self.allow_downgrade = allow;
+        self
+    }
+
+    /// The version already installed: `None` when nothing is installed, `Some(None)` when the
+    /// install is there but its version is unknown.
+    pub(crate) fn installed_version(&self) -> io::Result<Option<Option<String>>> {
+        for key in [UNINSTALL_KEY, INNO_KEY] {
+            if self.registered_here(key)? {
+                if let Some(Value::String(version)) = self.registry.get(key, "DisplayVersion")?
+                    && !version.trim().is_empty()
+                {
+                    return Ok(Some(Some(version)));
+                }
+                return Ok(Some(ownership::installed_version(&self.paths.install_dir)));
+            }
+        }
+        let dir = &self.paths.install_dir;
+        Ok(dir
+            .join(PLAYER)
+            .is_file()
+            .then(|| ownership::installed_version(dir)))
+    }
+
+    /// Refuses, before anything is changed, to put an older version over a newer one.
+    fn check_downgrade(&self, offered: &str, allowed: bool) -> io::Result<()> {
+        if allowed {
+            return Ok(());
+        }
+        if let Some(Some(installed)) = self.installed_version()?
+            && is_downgrade(offered, &installed)
+        {
+            return Err(io::Error::other(DowngradeRefused {
+                installed,
+                offered: offered.to_owned(),
+            }));
+        }
+        Ok(())
     }
 
     /// Makes the engine treat `root` as a test root (see `for_environment`).

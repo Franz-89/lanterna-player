@@ -1,5 +1,7 @@
 //! The on-screen messages and the play/pause glyph.
 
+use crate::a11y;
+use crate::app::state::Drag;
 use crate::app::state::Inner;
 use crate::app::state::alive;
 use crate::controls::notice::Severity;
@@ -37,8 +39,14 @@ impl Inner {
         render: impl Fn() -> String + 'static,
         hold: Duration,
     ) {
+        let text = render();
+        // The picture is not enough for a screen reader user: say the message too.
+        let dragged = self.s.borrow().drag != Drag::None;
+        if let Some((say, priority)) = a11y::announcement(&text, dragged) {
+            self.layer.announce(&say, priority.gtk());
+        }
         self.layer.with(|m| {
-            m.osd_text = render();
+            m.osd_text = text;
             m.osd_severity = severity;
         });
         self.s.borrow_mut().osd_render = Some(Rc::new(render));

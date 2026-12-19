@@ -77,6 +77,9 @@ pub struct Options {
     pub starts_with_media: bool,
     pub measure: bool,
     pub dpi_override: Option<u32>,
+    /// This is the copy Setup registered and no `--profile-dir` was given: only then does the
+    /// app check for, download or install updates.
+    pub updates_allowed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

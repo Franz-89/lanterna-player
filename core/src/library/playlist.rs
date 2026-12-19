@@ -289,17 +289,20 @@ impl FolderPlaylist {
                 .unwrap_or_default()
         };
         let target = name_of(path);
-        let known = items
-            .iter()
-            .any(|p| name_of(p).eq_ignore_ascii_case(&target));
-        if !known {
+        // The exact name wins; the case-insensitive match only covers a name the file system reports
+        // with another case (Windows, default macOS volumes).
+        let find = |items: &[PathBuf]| {
+            items.iter().position(|p| name_of(p) == target).or_else(|| {
+                items
+                    .iter()
+                    .position(|p| name_of(p).eq_ignore_ascii_case(&target))
+            })
+        };
+        if find(&items).is_none() {
             items.push(path.to_path_buf());
         }
         items.sort_by(|a, b| natural_cmp(&name_of(a), &name_of(b)).then_with(|| a.cmp(b)));
-        let index = items
-            .iter()
-            .position(|p| name_of(p).eq_ignore_ascii_case(&target))
-            .unwrap_or(0);
+        let index = find(&items).unwrap_or(0);
         Self::new(items, index)
     }
 

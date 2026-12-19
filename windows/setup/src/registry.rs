@@ -128,6 +128,12 @@ pub fn uninstall_plan() -> Vec<Removal> {
     let mut removals: Vec<_> = extensions()
         .map(|(ext, id)| Removal::Value(open_with(&ext), id.into()))
         .collect();
+    // Install creates these keys when they are missing; remove the ones that end up empty. A key
+    // another program uses still holds something, and `EmptyKey` leaves it alone.
+    for (ext, _) in extensions() {
+        removals.push(Removal::EmptyKey(open_with(&ext)));
+        removals.push(Removal::EmptyKey(format!(r"{CLASSES}\{ext}")));
+    }
     removals.extend([
         Removal::Tree(format!(r"{CLASSES}\{VIDEO}")),
         Removal::Tree(format!(r"{CLASSES}\{AUDIO}")),

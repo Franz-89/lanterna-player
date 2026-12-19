@@ -11,7 +11,7 @@ impl App {
     pub fn exit_update_info(&self) -> (PathBuf, bool, bool) {
         (
             self.data_dir.clone(),
-            self.auto_update_enabled() || self.manual_update_ready,
+            self.opts.updates_allowed && (self.auto_update_enabled() || self.manual_update_ready),
             self.opts.measure,
         )
     }
@@ -39,7 +39,10 @@ impl App {
             return;
         }
         let need_version = !self.startup_version_checked;
-        let need_feed = check_feed && !self.update_checked && self.auto_update_enabled();
+        let need_feed = check_feed
+            && !self.update_checked
+            && self.opts.updates_allowed
+            && self.auto_update_enabled();
         if check_feed {
             self.update_checked = true;
         }

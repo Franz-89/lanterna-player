@@ -6,14 +6,14 @@ import LanternaCore
 enum WindowMemory {
     /// A saved frame is used only when it is at least half visible on a connected screen and not smaller
     /// than the minimum window size; otherwise the default size applies. `screens` are visible frames.
+    /// The rule is the core's, the same on every platform.
     static func restoredFrame(saved: NSRect, screens: [NSRect], minimum: NSSize) -> NSRect? {
-        guard saved.width >= minimum.width, saved.height >= minimum.height else { return nil }
-        let area = saved.width * saved.height
-        let visible = screens.map { screen -> CGFloat in
-            let overlap = saved.intersection(screen)
-            return overlap.isNull ? 0 : overlap.width * overlap.height
-        }.max() ?? 0
-        return visible * 2 >= area ? saved : nil
+        let areas = screens.map { ScreenArea(left: $0.minX, top: $0.minY, right: $0.maxX, bottom: $0.maxY) }
+        let usable = savedWindowIsUsable(
+            saved: geometry(for: saved, maximized: false), screens: areas,
+            minWidth: UInt32(clamping: Int(minimum.width.rounded(.up))),
+            minHeight: UInt32(clamping: Int(minimum.height.rounded(.up))))
+        return usable ? saved : nil
     }
 
     static func geometry(for frame: NSRect, maximized: Bool) -> WindowGeometry {

@@ -234,6 +234,9 @@ fn default_languages(language: Option<&str>) -> Vec<String> {
     }
 }
 
+/// A temporary file of an interrupted save older than this is removed at start-up.
+const STALE_TMP_AGE: std::time::Duration = std::time::Duration::from_secs(3600);
+
 impl Settings {
     /// Loads `<dir>/settings.toml`, creating it with defaults when missing.
     /// An unreadable (invalid TOML) file is moved to `settings.toml.bad` and defaults are used.
@@ -245,6 +248,8 @@ impl Settings {
     /// `language` (see [`Settings::for_language`]). An existing valid file is never changed.
     pub fn load_with_language(dir: &Path, language: Option<&str>) -> Result<Settings> {
         let path = dir.join(SETTINGS_FILE);
+        // Temporary files of a save that was cut short by a crash or a power loss.
+        crate::common::util::sweep_stale_tmp(dir, STALE_TMP_AGE);
         match std::fs::read_to_string(&path) {
             Ok(text) => match Settings::parse_lenient(&text, language) {
                 Ok((s, dropped)) => {

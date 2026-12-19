@@ -493,3 +493,19 @@ fn request_right_after_publishing_the_controller_does_not_start_a_second_load() 
     );
     assert!(!recasts.lock().running);
 }
+
+#[test]
+fn start_position_keeps_the_local_position_in_the_middle() {
+    assert_eq!(start_position(600.0, 3600.0), 600.0);
+    assert_eq!(start_position(0.0, 3600.0), 0.0);
+    // Unknown duration: nothing says it is near the end.
+    assert_eq!(start_position(100.0, 0.0), 100.0);
+}
+
+#[test]
+fn start_position_restarts_a_finished_file_from_the_beginning() {
+    // In the last margin, at 99 %, and at the very end: the TV would stop at once.
+    assert_eq!(start_position(3575.0, 3600.0), 0.0);
+    assert_eq!(start_position(3564.0, 3600.0), 0.0);
+    assert_eq!(start_position(3600.0, 3600.0), 0.0);
+}

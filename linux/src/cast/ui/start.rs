@@ -63,13 +63,8 @@ impl Inner {
         };
         let path = PathBuf::from(&info.path);
         let st = self.controller.state();
-        // Near the end (the limit the resume uses) the TV starts from the beginning.
-        let start_at =
-            if lanterna_core::ResumeRules::default().is_near_end(st.position, st.duration) {
-                0.0
-            } else {
-                st.position
-            };
+        // A file that has just ended starts from the beginning on the TV (same rule on every platform).
+        let start_at = lanterna_core::cast::jobs::start_position(st.position, st.duration);
         let id = {
             let mut c = self.cast.borrow_mut();
             let id = c.next_session;

@@ -311,6 +311,8 @@ setup_error_space = "Es ist nicht genügend Speicherplatz verfügbar."
 setup_error_payload = "Die Installationsdateien sind beschädigt."
 setup_error_restart = "Es konnte nicht geprüft werden, ob die Lanterna-Dateien verwendet werden."
 setup_reinstall = "Neu installieren"
+setup_downgrade = "Downgrade"
+setup_downgrade_confirm = "Lanterna {version} ist installiert und neuer als dieses Setup. Die ältere Version trotzdem installieren?"
 setup_error_foreign = "Im Installationsordner ist bereits eine Datei vorhanden, die nicht zu Lanterna gehört."
 setup_error_generic = "Die Installation konnte nicht abgeschlossen werden. Details finden Sie im Protokoll."
 

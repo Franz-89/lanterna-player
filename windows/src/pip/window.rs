@@ -2,7 +2,7 @@
 
 use crate::theme;
 use crate::window::{WindowState, is_topmost};
-use lanterna_core::common::window_geometry::{self, AspectRule, PipLimits, Precision, Rect};
+use lanterna_core::common::window_geometry::{self, PipLimits, Precision, Rect};
 use lanterna_kit::window::{dpi_of, monitor_info, set_dwm_i32};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use windows::Win32::Foundation::{HWND, RECT};
@@ -34,16 +34,16 @@ pub fn pip_active() -> bool {
 }
 
 pub fn pip_aspect() -> f32 {
-    let a = f32::from_bits(PIP_ASPECT.load(Ordering::Relaxed));
-    if a.is_finite() && a > 0.1 {
-        a
-    } else {
-        16.0 / 9.0
-    }
+    window_geometry::pip_aspect(f64::from(f32::from_bits(
+        PIP_ASPECT.load(Ordering::Relaxed),
+    ))) as f32
 }
 
 fn set_pip_aspect(aspect: f32) {
-    PIP_ASPECT.store(aspect.clamp(0.25, 4.0).to_bits(), Ordering::Relaxed);
+    PIP_ASPECT.store(
+        (window_geometry::pip_aspect(f64::from(aspect)) as f32).to_bits(),
+        Ordering::Relaxed,
+    );
 }
 
 const DWMWA_WINDOW_CORNER_PREFERENCE: i32 = 33;
@@ -56,23 +56,35 @@ fn set_corner_preference(hwnd: HWND, preference: i32) {
     set_dwm_i32(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, preference);
 }
 
-/// Outer size in pixels of the compact window for a video of `aspect` (width / height).
-pub fn pip_size(dpi: u32, aspect: f32, width_dip: f32) -> (i32, i32) {
+/// Largest share of the monitor's work area height a tall (portrait) compact window takes.
+const PIP_MAX_SCREEN_H: f64 = 0.8;
+
+/// Outer size in pixels of the compact window for a video of `aspect` (width / height), at most
+/// `max_h` tall.
+pub fn pip_size(dpi: u32, aspect: f32, width_dip: f32, max_h: Option<i32>) -> (i32, i32) {
     let w = (width_dip * dpi as f32 / 96.0).round();
-    fit_height(f64::from(w), aspect)
+    fit_height(f64::from(w), aspect, max_h)
 }
 
-/// Size of the compact window `width` pixels wide for a video of `aspect`: aspects below 0.1 count as 0.1.
-fn fit_height(width: f64, aspect: f32) -> (i32, i32) {
-    const LIMITS: PipLimits = PipLimits {
-        aspect: AspectRule::Floor(0.1),
+/// Size of the compact window `width` pixels wide for a video of `aspect` (the shared rule of
+/// `window_geometry::pip_aspect`), narrowed when the height would pass `max_h`.
+fn fit_height(width: f64, aspect: f32, max_h: Option<i32>) -> (i32, i32) {
+    let limits = PipLimits {
         precision: Precision::F32,
         min_width: 0.0,
         min_height: 1.0,
-        max_height: None,
+        max_height: max_h.map(f64::from),
     };
-    let (w, h) = window_geometry::pip_size(width, f64::from(aspect), &LIMITS);
+    let (w, h) = window_geometry::pip_size(width, f64::from(aspect), &limits);
     (w as i32, h as i32)
+}
+
+/// The tallest compact window on the monitor `hwnd` is on.
+fn max_pip_height(hwnd: HWND) -> i32 {
+    // SAFETY: plain monitor lookup.
+    let mon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+    let work = monitor_info(mon).unwrap_or_default().rcWork;
+    (f64::from(work.bottom - work.top) * PIP_MAX_SCREEN_H) as i32
 }
 
 /// Top left corner of a `size` window whose bottom right corner is `margin` inside that of `area`.
@@ -114,7 +126,7 @@ pub fn enter_pip(hwnd: HWND, state: &mut WindowState, aspect: f32) {
         let work = monitor_info(mon).unwrap_or_default().rcWork;
         set_pip_aspect(aspect);
         PIP_ACTIVE.store(true, Ordering::Relaxed);
-        let (w, h) = pip_size(dpi, aspect, theme::PIP_W);
+        let (w, h) = pip_size(dpi, aspect, theme::PIP_W, Some(max_pip_height(hwnd)));
         let margin = (theme::PIP_MARGIN * dpi as f32 / 96.0).round() as i32;
         let (x, y) = corner_origin(work, (w, h), margin);
         SetWindowLongPtrW(
@@ -173,7 +185,11 @@ pub fn refit_pip(hwnd: HWND, aspect: f32) {
         if GetWindowRect(hwnd, &mut r).is_err() {
             return;
         }
-        let (w, h) = fit_height(f64::from(r.right - r.left), aspect);
+        let (w, h) = fit_height(
+            f64::from(r.right - r.left),
+            aspect,
+            Some(max_pip_height(hwnd)),
+        );
         let (x, y) = corner_origin(r, (w, h), 0);
         let _ = SetWindowPos(hwnd, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
     }

@@ -38,3 +38,12 @@ pub fn allow_outcome<E>(result: &Result<bool, E>) -> AllowOutcome {
         Err(_) => AllowOutcome::Failed,
     }
 }
+
+/// What the status read right after the rule was added says: a rule that still leaves the TV
+/// blocked (a block rule of the same program outranks an allow rule) is a failure, not a go-ahead.
+pub fn allowed_after_prompt(status: &FirewallStatus) -> AllowOutcome {
+    match status {
+        FirewallStatus::Allowed | FirewallStatus::Unknown(_) => AllowOutcome::Proceed,
+        FirewallStatus::NotAllowed | FirewallStatus::PublicNetwork => AllowOutcome::Failed,
+    }
+}

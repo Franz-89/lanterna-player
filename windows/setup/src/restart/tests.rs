@@ -19,6 +19,16 @@ fn only_the_installed_player_image_is_ours() {
         Path::new(r"C:\Sandbox\Programs\Lanterna\lanterna.exe.bak"),
         player
     ));
+    // The install's own ffmpeg.exe (casting) is ours; one from another folder is not.
+    assert!(is_player_image(
+        Path::new(r"c:\sandbox\programs\lanterna\FFmpeg.exe"),
+        player
+    ));
+    assert!(!is_player_image(Path::new(r"C:\Other\ffmpeg.exe"), player));
+    assert!(!is_player_image(
+        Path::new(r"C:\Sandbox\Programs\Lanterna\sub\ffmpeg.exe"),
+        player
+    ));
     assert!(!is_player_image(
         Path::new(r"relative\lanterna.exe"),
         player

@@ -67,6 +67,19 @@ pub fn resolve_url(base: &str, reference: &str) -> String {
     format!("{authority}{dir}{reference}")
 }
 
+/// Host part of an absolute `http(s)` URL (no port, user info or brackets), `None` for anything else.
+pub fn url_host(url: &str) -> Option<&str> {
+    let rest = url.split_once("://")?.1;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let authority = authority.rsplit_once('@').map_or(authority, |(_, a)| a);
+    let host = if let Some(v6) = authority.strip_prefix('[') {
+        v6.split(']').next()?
+    } else {
+        authority.split(':').next()?
+    };
+    (!host.is_empty()).then_some(host)
+}
+
 /// Parses a device description fetched from `location`.
 pub fn parse(xml_text: &str, location: &str, server: &str) -> Result<RendererInfo> {
     let device = xml::first(xml_text, "device")
@@ -79,9 +92,20 @@ pub fn parse(xml_text: &str, location: &str, server: &str) -> Result<RendererInf
         .filter_map(|s| {
             let service_type = xml::text(s, "serviceType")?;
             let control = xml::text(s, "controlURL").filter(|c| !c.is_empty())?;
+            let control_url = resolve_url(base, &control);
+            // The device must not send us to another machine (a service of the user's PC, another
+            // host on the LAN): the commands only go to the host the description came from.
+            let same_host = matches!(
+                (url_host(&control_url), url_host(location)),
+                (Some(a), Some(b)) if a.eq_ignore_ascii_case(b)
+            );
+            if !same_host {
+                log::warn!("cast: ignoring {service_type} control URL {control_url}: other host than {location}");
+                return None;
+            }
             Some(ServiceInfo {
                 service_type,
-                control_url: resolve_url(base, &control),
+                control_url,
             })
         })
         .collect();

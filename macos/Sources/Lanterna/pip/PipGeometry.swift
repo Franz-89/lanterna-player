@@ -1,4 +1,5 @@
 import CoreGraphics
+import LanternaCore
 
 /// Where the Picture-in-Picture window sits and how big it is. Pure geometry (AppKit coordinates: the
 /// origin is the bottom left, y grows upwards), shared by the window and the tests.
@@ -46,5 +47,7 @@ enum PipGeometry {
         return out
     }
 
-    private static func safe(_ aspect: CGFloat) -> CGFloat { aspect.isFinite && aspect > 0.1 ? aspect : 16.0 / 9.0 }
+    /// The shape every app gives the window for a video of this aspect: 16:9 for an unusable value, otherwise
+    /// kept between 1:4 and 4:1 (the rule is in the core, shared with Windows and Linux).
+    private static func safe(_ aspect: CGFloat) -> CGFloat { CGFloat(pipAspect(aspect: Double(aspect))) }
 }

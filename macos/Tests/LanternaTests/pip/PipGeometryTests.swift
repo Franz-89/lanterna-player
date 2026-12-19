@@ -23,6 +23,12 @@ final class PipGeometryTests: XCTestCase {
         XCTAssertEqual(f.minY, screen.minY + 16)
     }
 
+    func testExtremeShapesAreClampedLikeOnTheOtherPlatforms() {
+        XCTAssertEqual(PipGeometry.size(width: 400, aspect: 0.05), CGSize(width: 400, height: 1600))
+        XCTAssertEqual(PipGeometry.size(width: 400, aspect: 100), CGSize(width: 400, height: 100))
+        XCTAssertEqual(PipGeometry.size(width: 400, aspect: -2), CGSize(width: 400, height: 225))
+    }
+
     func testCornerFrameStaysInsideASmallScreenAndAVeryTallVideo() {
         let small = CGRect(x: 0, y: 0, width: 300, height: 200)
         let f = PipGeometry.cornerFrame(in: small, aspect: 0.25)

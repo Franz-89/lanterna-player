@@ -336,7 +336,7 @@ fn show(
         let controller = session.controller.clone();
         move |window| {
             audio_mode::persist_audio_width();
-            controller.save_on_close(Some(window::capture_geometry(window)));
+            controller.save_on_close(window::capture_geometry(window));
             glib::Propagation::Proceed
         }
     });

@@ -37,5 +37,6 @@ pub use crate::win::random_id;
 /// environment, with the user's previous choices kept.
 pub fn run_silent_install(args: &cli::Args, payload: &[u8]) -> io::Result<Manifest> {
     Engine::for_environment(args.test_root.as_deref(), args.dir.clone())?
+        .with_allow_downgrade(args.allow_downgrade)
         .install_silent(payload, args.language.as_deref())
 }

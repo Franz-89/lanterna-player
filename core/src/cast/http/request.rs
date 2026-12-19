@@ -140,7 +140,7 @@ fn route(inner: &Arc<Inner>, id: u64, stream: &mut TcpStream, req: &Request) -> 
                 duration,
                 features,
             } => serve_live(
-                inner,
+                (inner, id),
                 stream,
                 &m,
                 source,
@@ -350,7 +350,7 @@ fn peer_closes_within(stream: &mut TcpStream, grace: Duration, cancel: &AtomicBo
 }
 
 fn serve_live(
-    inner: &Arc<Inner>,
+    (inner, id): (&Arc<Inner>, u64),
     stream: &mut TcpStream,
     m: &Media,
     source: &Arc<dyn LiveSource>,
@@ -410,6 +410,8 @@ fn serve_live(
         }
     }
     let t = offset_to_time(duration, est_len, start, hint);
+    // Only the newest request of the media encodes: the older ones are closed (their producers die).
+    let _live = inner.begin_live(id);
     let mut reader = match source.open(t) {
         Ok(r) => r,
         Err(e) => {

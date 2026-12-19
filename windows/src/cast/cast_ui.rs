@@ -264,7 +264,10 @@ impl App {
         };
         let id = self.cast.next_session;
         self.cast.next_session += 1;
-        let machine = Machine::new(self.st.position, self.st.duration);
+        // A file that has just ended starts from the beginning on the TV (same rule on every platform).
+        let start_at =
+            lanterna_core::cast::jobs::start_position(self.st.position, self.st.duration);
+        let machine = Machine::new(start_at, self.st.duration);
         let active = Active::new(
             id,
             known.device.clone(),
@@ -279,7 +282,7 @@ impl App {
             path,
             &active.slot,
             &active.cancel,
-            self.st.position,
+            start_at,
         ) else {
             log::warn!("cast: cannot find the program folder");
             self.osd(Osd::error(Key::CastFailed));
@@ -294,7 +297,7 @@ impl App {
             "cast: starting on {} ({}) at {:.1} s",
             known.device.name,
             known.device.ip,
-            self.st.position
+            start_at
         );
         // Casting and the speech work compete for the same disk, ffmpeg and graphics card: whatever generates
         // or translates subtitles stops (with its servers), and does not come back by itself.

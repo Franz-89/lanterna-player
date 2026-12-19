@@ -62,7 +62,6 @@ pub const SUBTITLE_BAR_GAP: f32 = 8.0;
 pub const AUDIO_BAR_RADIUS: f32 = 12.0;
 
 // ---- OSD, glyph, tooltip, empty state
-// Differs on the Mac: `Theme.osdW` is 520 there (a possible drift, listed in the pull request that moved the shared values).
 pub const OSD_W: f32 = 760.0;
 
 // ---- 360 orientation sphere

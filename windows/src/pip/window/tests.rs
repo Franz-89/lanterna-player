@@ -43,5 +43,16 @@ fn pip_edges_and_corners_are_hit() {
     assert_eq!(hit(12, 2), HTTOPLEFT);
     assert_eq!(hit(397, 222), HTBOTTOMRIGHT);
     assert_eq!(hit(12, 12), HTCLIENT);
-    assert_eq!(pip_size(144, 16.0 / 9.0, 400.0), (600, 338));
+}
+
+#[test]
+fn pip_size_follows_the_shared_aspect_rule() {
+    assert_eq!(pip_size(144, 16.0 / 9.0, 400.0, None), (600, 338));
+    // The shared aspect rule: unusable values give 16:9, extreme ones are clamped to 1:4 and 4:1.
+    assert_eq!(pip_size(96, 0.0, 400.0, None), (400, 225));
+    assert_eq!(pip_size(96, f32::NAN, 400.0, None), (400, 225));
+    assert_eq!(pip_size(96, 0.05, 400.0, None), (400, 1600));
+    assert_eq!(pip_size(96, 100.0, 400.0, None), (400, 100));
+    // A tall window never passes the height cap: the width shrinks instead.
+    assert_eq!(pip_size(96, 9.0 / 16.0, 400.0, Some(500)), (281, 500));
 }

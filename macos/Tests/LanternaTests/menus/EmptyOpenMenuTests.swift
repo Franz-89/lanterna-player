@@ -45,8 +45,8 @@ import Testing
     @Test func screenshotNameIsSafeAndStamped() {
         let date = Date(timeIntervalSince1970: 0)
         let utc = TimeZone(identifier: "UTC")!
-        #expect(ScreenshotName.make(title: "a/b:c", date: date, timeZone: utc) == "a-b-c 1970-01-01 00.00.00.png")
-        #expect(ScreenshotName.make(title: " ", date: date, timeZone: utc) == "Lanterna 1970-01-01 00.00.00.png")
+        #expect(ScreenshotName.make(title: "a/b:c", date: date, timeZone: utc) == "a_b_c 1970-01-01 00-00-00.png")
+        #expect(ScreenshotName.make(title: " ", date: date, timeZone: utc) == "Lanterna 1970-01-01 00-00-00.png")
     }
 }
 

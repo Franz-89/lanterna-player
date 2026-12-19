@@ -1,6 +1,7 @@
 //! Media formats recognised by file extension.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 /// Kind of a media file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -56,83 +57,73 @@ pub fn is_audio_file(path: &Path) -> bool {
     kind_of_path(path) == Some(MediaKind::Audio)
 }
 
-/// How an app turns a media title into the text of a screenshot file name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ScreenshotNamePolicy {
-    /// Characters a file name cannot hold on the platform; each becomes `replacement`.
-    pub forbidden: &'static str,
-    /// Control characters become `replacement` too.
-    pub replace_controls: bool,
-    pub replacement: char,
-    /// Trailing dots are dropped (Windows refuses them), after trimming.
-    pub trim_trailing_dots: bool,
-    /// The title is cut to this many characters.
-    pub max_chars: Option<usize>,
-}
+/// Characters a screenshot name cannot hold on some platform (Windows' set, which covers the other two).
+const SCREENSHOT_FORBIDDEN: &str = "<>:\"/\\|?*";
+/// The title part is cut to this many characters...
+const SCREENSHOT_MAX_CHARS: usize = 60;
+/// ...and to this many UTF-8 bytes, so that title, timestamp, a ` (n)` counter and `.png` stay far
+/// below the 255-byte file name limit of APFS, ext4 and the like, whatever the script of the title.
+const SCREENSHOT_MAX_BYTES: usize = 100;
 
-impl ScreenshotNamePolicy {
-    /// Windows and Linux: Windows' forbidden characters and controls become `_`, at most 60 characters.
-    pub const WINDOWS_LINUX: Self = Self {
-        forbidden: "<>:\"/\\|?*",
-        replace_controls: true,
-        replacement: '_',
-        trim_trailing_dots: true,
-        max_chars: Some(60),
-    };
-    /// macOS: only `/`, `:`, `\` and NUL become `-`; the title keeps its length.
-    pub const MACOS: Self = Self {
-        forbidden: "/:\\\0",
-        replace_controls: false,
-        replacement: '-',
-        trim_trailing_dots: false,
-        max_chars: None,
-    };
-}
-
-/// The title part of a screenshot file name: `title` made safe by `policy`, or `fallback` (the app name)
-/// when nothing is left.
-pub fn screenshot_base(title: &str, fallback: &str, policy: ScreenshotNamePolicy) -> String {
+/// The title part of a screenshot file name, the same rule on every platform: `title` with the
+/// characters a file name cannot hold (and control characters) turned into `_`, without spaces or
+/// dots at either end (a leading dot hides the file, a trailing one is refused on Windows), cut to
+/// 60 characters and 100 bytes. `fallback` (the app name) when nothing is left.
+pub fn screenshot_base(title: &str, fallback: &str) -> String {
     let cleaned: String = title
         .chars()
         .map(|c| {
-            if policy.forbidden.contains(c) || (policy.replace_controls && c.is_control()) {
-                policy.replacement
+            if SCREENSHOT_FORBIDDEN.contains(c) || c.is_control() {
+                '_'
             } else {
                 c
             }
         })
         .collect();
-    let mut base = cleaned.trim();
-    if policy.trim_trailing_dots {
-        base = base.trim_end_matches('.');
+    let edge = |c: char| c == '.' || c.is_whitespace();
+    let mut end = 0;
+    let mut chars = 0;
+    for (i, c) in cleaned.trim_matches(edge).char_indices() {
+        let next = i + c.len_utf8();
+        chars += 1;
+        if chars > SCREENSHOT_MAX_CHARS || next > SCREENSHOT_MAX_BYTES {
+            break;
+        }
+        end = next;
     }
-    let base = match policy.max_chars {
-        Some(max) => base
-            .chars()
-            .take(max)
-            .collect::<String>()
-            .trim()
-            .to_string(),
-        None => base.to_string(),
-    };
+    let base = cleaned.trim_matches(edge)[..end].trim_matches(edge);
     if base.is_empty() {
         fallback.to_string()
     } else {
-        base
+        base.to_string()
     }
 }
 
-/// File name of a screenshot: `<title> <timestamp>.png`. The app formats `timestamp` in its own way.
-pub fn screenshot_name(
-    title: &str,
-    fallback: &str,
-    timestamp: &str,
-    policy: ScreenshotNamePolicy,
-) -> String {
-    format!(
-        "{} {timestamp}.png",
-        screenshot_base(title, fallback, policy)
-    )
+/// File name of a screenshot: `<title> <timestamp>.png`. The app formats `timestamp` (the same
+/// `yyyy-MM-dd HH-mm-ss` on every platform).
+pub fn screenshot_name(title: &str, fallback: &str, timestamp: &str) -> String {
+    format!("{} {timestamp}.png", screenshot_base(title, fallback))
+}
+
+/// Where a screenshot is saved: `<title> <timestamp>.png` in `dir`, or `<title> <timestamp> (2).png`,
+/// `(3)`... when that name is taken. mpv overwrites an existing file without a word, and two shots
+/// can come within the same second. A name handed out is remembered for a while, because the file
+/// appears only when the player has written it.
+pub fn screenshot_path(dir: &Path, title: &str, fallback: &str, timestamp: &str) -> PathBuf {
+    static HANDED_OUT: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+    let base = screenshot_base(title, fallback);
+    let mut handed = crate::common::util::lock(&HANDED_OUT);
+    let mut path = dir.join(format!("{base} {timestamp}.png"));
+    let mut n = 2;
+    while path.exists() || handed.contains(&path) {
+        path = dir.join(format!("{base} {timestamp} ({n}).png"));
+        n += 1;
+    }
+    if handed.len() >= 32 {
+        handed.remove(0);
+    }
+    handed.push(path.clone());
+    path
 }
 
 #[cfg(test)]

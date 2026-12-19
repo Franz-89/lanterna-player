@@ -56,7 +56,6 @@ pub const NOTICE_WARNING_MARK: Color = INK;
 pub const SUBTITLE_BAR_GAP: f32 = 8.0;
 
 // ---- OSD, glyph, tooltip, empty state
-// Differs on the Mac: `Theme.osdW` is 520 there (a possible drift, listed in the pull request that moved the shared values).
 pub const OSD_W: f32 = 760.0;
 // Windows and Mac (`Theme.osdTopBelowTitle`, same 54) only: the Linux theme has no such constant.
 pub const OSD_BELOW_TITLE_TOP: f32 = 54.0;

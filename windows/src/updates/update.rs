@@ -9,7 +9,9 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS};
-use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+use windows::Win32::System::Registry::{
+    HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
+};
 use windows::Win32::System::Threading::{
     CREATE_NO_WINDOW, CreateProcessW, DETACHED_PROCESS, PROCESS_INFORMATION, STARTF_USESHOWWINDOW,
     STARTUPINFOW,
@@ -146,7 +148,9 @@ fn parse_sha256_digest(digest: &str) -> Option<[u8; 32]> {
 pub fn check_due(now: u64, last_check: Option<u64>) -> bool {
     match last_check {
         None => true,
-        Some(prev) => now.saturating_sub(prev) >= CHECK_INTERVAL_SECS,
+        // A stored time in the future (the clock was wrong at that check) must not postpone
+        // checks until the clock catches up: treat it as unknown and check now.
+        Some(prev) => prev > now || now - prev >= CHECK_INTERVAL_SECS,
     }
 }
 
@@ -167,6 +171,73 @@ pub fn read_registry_auto_update() -> Option<bool> {
         )
     };
     (err == ERROR_SUCCESS).then_some(val != 0)
+}
+
+/// Reads a string value of `HKCU\<subkey>`. Returns `None` if missing, empty or unreadable.
+fn read_registry_string(subkey: PCWSTR, name: PCWSTR) -> Option<String> {
+    let mut buf = vec![0u16; 1024];
+    let mut size = (buf.len() * 2) as u32;
+    // SAFETY: reading a string value from HKCU into a buffer whose byte size is passed in `size`.
+    let err = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            subkey,
+            name,
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr().cast::<c_void>()),
+            Some(&mut size),
+        )
+    };
+    if err != ERROR_SUCCESS {
+        return None;
+    }
+    let chars = (size as usize / 2).min(buf.len());
+    let text = String::from_utf16_lossy(&buf[..chars]);
+    let text = text.trim_end_matches('\0');
+    (!text.is_empty()).then(|| text.to_string())
+}
+
+/// Lowercased components of a folder path, without the `\\?\` prefix and trailing separators.
+fn folder_key(path: &str) -> Vec<String> {
+    path.trim()
+        .trim_start_matches(r"\\?\")
+        .split(['\\', '/'])
+        .filter(|c| !c.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// True when `exe` is a file directly inside the install folder Setup registered.
+pub(crate) fn exe_in_install_folder(exe: &Path, install_location: &str) -> bool {
+    let Some(dir) = exe.parent() else {
+        return false;
+    };
+    let install = folder_key(install_location);
+    !install.is_empty() && folder_key(&dir.to_string_lossy()) == install
+}
+
+/// Whether this run may check for and install updates: only the copy Setup registered
+/// (`InstallLocation` of its uninstall entry), and never with `--profile-dir`, which marks a
+/// test or sandbox run. A portable, extracted or developer copy must not install the release.
+pub(crate) fn updates_allowed(has_profile_dir: bool) -> bool {
+    if has_profile_dir {
+        return false;
+    }
+    let exe = std::env::current_exe().ok();
+    let install = read_registry_string(
+        w!("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Lanterna"),
+        w!("InstallLocation"),
+    );
+    updates_allowed_for(has_profile_dir, exe.as_deref(), install.as_deref())
+}
+
+fn updates_allowed_for(has_profile_dir: bool, exe: Option<&Path>, install: Option<&str>) -> bool {
+    !has_profile_dir
+        && match (exe, install) {
+            (Some(exe), Some(install)) => exe_in_install_folder(exe, install),
+            _ => false,
+        }
 }
 
 /// Effective auto-update setting: user setting if set, else installer registry value, else on.
@@ -341,11 +412,26 @@ pub fn check_startup_version(data_dir: &Path) -> Option<String> {
         .as_deref()
         .and_then(parse_version)
         .is_some_and(|prev| running > prev);
+    let mut changed = false;
+    // The installer launched at the last exit did its job (or is obsolete): forget it.
+    if state
+        .pending
+        .as_deref()
+        .and_then(parse_version)
+        .is_none_or(|p| p <= running)
+        && state.pending.is_some()
+    {
+        state.pending = None;
+        state.pending_sha256 = None;
+        cleanup_other_installers(&updates, None);
+        changed = true;
+    }
     if state.last_version.as_deref() != Some(&running_str) {
         state.last_version = Some(running_str.clone());
-        if let Err(e) = state.save(&updates) {
-            log::warn!("cannot save update state: {e}");
-        }
+        changed = true;
+    }
+    if changed && let Err(e) = state.save(&updates) {
+        log::warn!("cannot save update state: {e}");
     }
     upgraded.then_some(running_str)
 }
@@ -568,10 +654,10 @@ pub fn install_on_exit(data_dir: &Path, enabled: bool) {
     };
     match sha256_file(&installer) {
         Ok(actual) if actual == expected => match launch_installer_detached(&installer) {
-            Ok(()) => {
-                log::info!("launched pending installer {}", installer.display());
-                clear_pending(&updates);
-            }
+            // `pending` stays: the installer runs hidden and may fail (a lock held by an
+            // antivirus, another Setup running). The next start clears it once the running
+            // version has caught up (`check_startup_version`); until then the next exit retries.
+            Ok(()) => log::info!("launched pending installer {}", installer.display()),
             Err(e) => log::warn!(
                 "cannot launch installer {}: {e}; will retry on next exit",
                 installer.display()

@@ -8,6 +8,7 @@ use super::firewall::FirewallStatus;
 use super::firewall_step::AllowOutcome;
 use super::firewall_step::FirewallStep;
 use super::firewall_step::allow_outcome;
+use super::firewall_step::allowed_after_prompt;
 use super::firewall_step::firewall_step;
 use crate::strings::Key;
 use std::net::Ipv4Addr;
@@ -90,6 +91,27 @@ fn adapters_keep_real_lan_interfaces_only() {
         usable_addresses(&adapters),
         vec![ip("192.168.50.218"), ip("10.0.0.7")]
     );
+}
+
+#[test]
+fn an_external_hyper_v_switch_keeps_the_lan_address() {
+    let adapters = vec![
+        adapter(
+            "vEthernet (External)",
+            "Hyper-V Virtual Ethernet Adapter #2",
+            6,
+            true,
+            &["192.168.1.20"],
+        ),
+        adapter(
+            "vEthernet (Default Switch)",
+            "Hyper-V Virtual Ethernet Adapter",
+            6,
+            true,
+            &["172.20.0.1"],
+        ),
+    ];
+    assert_eq!(usable_addresses(&adapters), vec![ip("192.168.1.20")]);
 }
 
 #[test]
@@ -180,6 +202,26 @@ fn the_windows_prompt_outcome_decides_whether_to_go_on() {
     assert_eq!(allow_outcome::<()>(&Ok(true)), AllowOutcome::Proceed);
     assert_eq!(allow_outcome::<()>(&Ok(false)), AllowOutcome::Declined);
     assert_eq!(allow_outcome(&Err("netsh failed")), AllowOutcome::Failed);
+}
+
+#[test]
+fn a_rule_that_does_not_let_the_tv_in_after_the_prompt_is_a_failure() {
+    assert_eq!(
+        allowed_after_prompt(&FirewallStatus::Allowed),
+        AllowOutcome::Proceed
+    );
+    assert_eq!(
+        allowed_after_prompt(&FirewallStatus::Unknown("x".into())),
+        AllowOutcome::Proceed
+    );
+    assert_eq!(
+        allowed_after_prompt(&FirewallStatus::NotAllowed),
+        AllowOutcome::Failed
+    );
+    assert_eq!(
+        allowed_after_prompt(&FirewallStatus::PublicNetwork),
+        AllowOutcome::Failed
+    );
 }
 
 #[test]

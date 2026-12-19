@@ -134,7 +134,7 @@ pub fn cleanup_done() {
 fn geometry_of(app: &adw::Application) -> Option<lanterna_core::WindowGeometry> {
     app.active_window()
         .and_then(|w| w.downcast::<adw::ApplicationWindow>().ok())
-        .map(|w| window::capture_geometry(&w))
+        .and_then(|w| window::capture_geometry(&w))
 }
 
 /// The process was asked to stop: hide the window, save the settings and quit the main loop; the

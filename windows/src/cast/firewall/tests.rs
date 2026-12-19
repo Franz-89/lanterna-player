@@ -66,11 +66,16 @@ fn disabled_outbound_other_app_and_block_rules() {
 fn command_line_quotes_the_path() {
     let args =
         add_rule_arguments(r"C:\Users\A B\AppData\Local\Programs\Lanterna\lanterna.exe").unwrap();
-    assert!(args.starts_with("/d /s /c \"") && args.ends_with("protocol=any\""));
+    assert!(args.starts_with("/d /s /c \"") && args.ends_with("remoteip=localsubnet\""));
     assert!(
         args.contains(r#"program="C:\Users\A B\AppData\Local\Programs\Lanterna\lanterna.exe""#)
     );
-    assert!(args.contains(&format!("delete rule name=\"{RULE_NAME}\"")));
+    // Older rules (ours and cancelled-prompt block rules) go by program, never by the shared name.
+    assert!(args.contains(
+        r#"delete rule name=all dir=in program="C:\Users\A B\AppData\Local\Programs\Lanterna\lanterna.exe""#
+    ));
+    assert!(!args.contains(&format!("delete rule name=\"{RULE_NAME}\"")));
+    assert!(args.contains("remoteip=localsubnet"));
     assert!(args.contains("profile=private,domain"));
     assert_eq!(args.matches("netsh").count(), 2);
 }

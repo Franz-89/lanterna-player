@@ -3,7 +3,7 @@
 use crate::app::App;
 use crate::controls::osd::Osd;
 use crate::strings::{self, Key};
-use lanterna_core::media::formats::{ScreenshotNamePolicy, screenshot_name};
+use lanterna_core::media::formats::screenshot_path;
 use std::path::PathBuf;
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::SystemInformation::GetLocalTime;
@@ -18,13 +18,8 @@ impl App {
             self.osd(Osd::error(Key::ScreenshotFailed));
             return;
         };
-        let name = screenshot_name(
-            &self.title,
-            strings::app_name(),
-            &local_timestamp(),
-            ScreenshotNamePolicy::WINDOWS_LINUX,
-        );
-        let path = dir.join(name);
+        // Two shots in one second get two names (the folder may not exist yet; then nothing is taken).
+        let path = screenshot_path(&dir, &self.title, strings::app_name(), &local_timestamp());
         self.engine.run_notify(
             "screenshot",
             Key::ScreenshotSaved,
