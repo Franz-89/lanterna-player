@@ -1,157 +1,157 @@
-# Revisione generale di Lanterna
+# General review of Lanterna
 
-Revisione in quattro passate, ognuna divisa per sezione: **core** (Rust comune), **shared** (risorse comuni a tutte le piattaforme), **Windows**, **macOS**, **Linux**.
+Review in four passes, each divided by section: **core** (shared Rust), **shared** (resources shared across all platforms), **Windows**, **macOS**, **Linux**.
 
-- Fase 1 riordina i file senza cambiare la logica; fase 2 elimina i duplicati; fase 3 cerca bug e problemi veri; fase 4 scrive le card `docs/agent/`.
-- Decisioni prese (2026-12-19):
-  - cartelle alla radice: `core/`, `shared/`, `windows/`, `macos/`, `linux/`; `windows-kit/`, `setup/` e `installer/` finiscono dentro `windows/`;
-  - dentro ogni piattaforma stesse sottocartelle e stessi nomi di modulo per la stessa funzionalità (Swift sul Mac, Rust su Windows e Linux, ma la mappa è la stessa);
-  - il riordino parte solo dopo aver allineato i branch in `initial-development` e congelato lo sviluppo di funzionalità;
-  - dopo i duplicati interni a ogni sezione, un passaggio tra piattaforme sposta nel core la logica non grafica ripetuta;
-  - controlli aggiuntivi inclusi: sicurezza e licenze, parità tra piattaforme, CI/test/lint, igiene del repo.
-- Regole di lavoro:
-  - un PR per passo (skill `plan-step-prs`) verso `initial-development`: Claude apre il PR, lo revisiona e lo fonde (merge commit), poi passa al passo successivo senza aspettare; chiede all'utente solo ciò che non può fare da solo;
-  - fasi 1 e 2: nessun cambio di comportamento; spostamenti con `git mv` per tenere la storia; ogni passo chiuso con build e test verdi e uno smoke test della piattaforma toccata;
-  - Windows si verifica dalla CI (runner Windows) o sul PC Windows; Linux nella VM UTM o in CI; macOS in locale;
-  - dimensione dei file: oltre ~600 righe si valuta la divisione, decidendo per coesione e non per soglia fissa;
-  - lettura larga, ricerche e report ai subagenti (Codex/Sonnet/Haiku secondo le regole globali); le modifiche ai file le fanno Sonnet o il modello principale.
+- Phase 1 reorganizes files without changing logic; phase 2 removes duplicates; phase 3 looks for bugs and real problems; phase 4 writes the `docs/agent/` cards.
+- Decisions made (2026-12-19):
+  - root folders: `core/`, `shared/`, `windows/`, `macos/`, `linux/`; `windows-kit/`, `setup/` and `installer/` go inside `windows/`;
+  - each platform uses the same subfolders and module names for the same functionality (Swift on Mac, Rust on Windows and Linux, but the map is the same);
+  - reorganization starts only after the branches are aligned in `initial-development` and feature development is frozen;
+  - after removing duplicates within each section, a cross-platform pass moves repeated non-UI logic into core;
+  - additional checks included: security and licenses, cross-platform parity, CI/test/lint, repo hygiene.
+- Working rules:
+  - one PR per step (skill `plan-step-prs`) targeting `initial-development`: Claude opens, reviews and merges the PR (merge commit), then moves to the next step without waiting; it asks the user only for what it cannot do on its own;
+  - phases 1 and 2: no behavior changes; use `git mv` for moves to preserve history; close each step with green builds and tests and a smoke test of the affected platform;
+  - verify Windows in CI (Windows runner) or on the Windows PC; Linux in the UTM VM or in CI; macOS locally;
+  - file size: consider splitting files over ~600 lines, deciding based on cohesion rather than a fixed threshold;
+  - assign broad reading, searches and reports to subagents (Codex/Sonnet/Haiku according to global rules); Sonnet or the main model makes file changes.
 
-## Fase 0 — Preparazione
+## Phase 0 — Preparation
 
-- [ ] Portare `linux-development` e `macos-development` in `initial-development` e verificare che i tre branch siano allineati
-- [ ] Concordare con il lato Windows il congelamento delle funzionalità per la durata delle fasi 1-2
-- [ ] CI sui PR per tutte e tre le piattaforme: build + test di core, Windows, macOS (Swift + `macos/ffi`) e Linux
-- [ ] Fotografia di partenza: build e test verdi su tutte le piattaforme, numero di test per sezione, checklist di smoke test per piattaforma (apri video, play/pausa, seek, tracce, impostazioni, 360°, PiP, cast, chiusura e riapertura)
+- [ ] Bring `linux-development` and `macos-development` into `initial-development` and verify that the three branches are aligned
+- [ ] Agree with the Windows team on a feature freeze for the duration of phases 1-2
+- [ ] CI on PRs for all three platforms: build + test for core, Windows, macOS (Swift + `macos/ffi`) and Linux
+- [ ] Baseline snapshot: green builds and tests on all platforms, test count per section, smoke test checklist per platform (open video, play/pause, seek, tracks, settings, 360°, PiP, cast, close and reopen)
 
-## Fase 1 — Organizzazione dei file
+## Phase 1 — File organization
 
-### 1.1 Mappa e albero di destinazione
+### 1.1 Map and target tree
 
-- [x] Inventario: per ogni funzionalità, i file che la implementano in core, Windows, macOS e Linux (es. impostazioni, barra in basso, menu, input/scorciatoie, 360°, PiP, cast, sessione media SMTC/MPRIS/Now Playing, aggiornamenti, accessibilità UIA/AT-SPI/AX, stringhe, tema)
-- [x] Nomi canonici di cartelle e moduli comuni alle tre piattaforme, ed elenco dei file da dividere
-- [x] Albero di destinazione completo (core, shared, ogni piattaforma) scritto in `docs/plans/revisione/struttura.md`
+- [x] Inventory: for each feature, the files that implement it in core, Windows, macOS and Linux (e.g. settings, bottom bar, menus, input/shortcuts, 360°, PiP, cast, SMTC/MPRIS/Now Playing media session, updates, UIA/AT-SPI/AX accessibility, strings, theme)
+- [x] Canonical folder and module names shared across the three platforms, and list of files to split
+- [x] Complete target tree (core, shared, each platform) written in `docs/plans/revisione/struttura.md`
 
-### 1.2 Radice del repo, workspace e igiene
+### 1.2 Repo root, workspace and hygiene
 
-- [x] Spostare `windows-kit/`, `setup/` e `installer/` dentro `windows/`; creare `shared/`
-- [x] Workspace Cargo: decidere se `linux/` e `macos/ffi` entrano nel workspace, aggiornare percorsi in CI, `release.yml`, script di build e Flatpak
-- [x] Igiene: destino di `prototypes/`, `samples/`, `video/`, `site/` (~1600 asset), `tools/`, `libmpv/`; binari pesanti nella storia git; `.gitignore`
-- Decisione sul workspace Cargo: `linux/` e `macos/ffi` restano fuori dal workspace della radice perché hanno un proprio `Cargo.lock` e aggiungerli cambierebbe la risoluzione delle dipendenze; i percorsi (CI, `release.yml`, script di build, Flatpak) sono stati aggiornati nel #148.
-- Igiene: `prototypes/` è stato rimosso nel #148; `samples/` (media di prova, ignorata da git), `video/` (progetto del video promozionale), `site/`, `tools/` e `libmpv/` restano dove sono; i binari pesanti nella storia git restano, perché riscriverla richiederebbe un force push.
+- [x] Move `windows-kit/`, `setup/` and `installer/` inside `windows/`; create `shared/`
+- [x] Cargo workspace: decide whether `linux/` and `macos/ffi` join the workspace, update paths in CI, `release.yml`, build scripts and Flatpak
+- [x] Hygiene: decide what to do with `prototypes/`, `samples/`, `video/`, `site/` (~1600 assets), `tools/`, `libmpv/`; large binaries in git history; `.gitignore`
+- Cargo workspace decision: `linux/` and `macos/ffi` remain outside the root workspace because they have their own `Cargo.lock` and adding them would change dependency resolution; paths (CI, `release.yml`, build scripts, Flatpak) were updated in #148.
+- Hygiene: `prototypes/` was removed in #148; `samples/` (test media, ignored by git), `video/` (promotional video project), `site/`, `tools/` and `libmpv/` remain where they are; large binaries remain in git history because rewriting it would require a force push.
 
 ### 1.3 Core
 
-- [x] Riordinare `core/` per funzionalità e dividere i file grandi (`player.rs`, `cast/transcode.rs`, `projection.rs`, `mpv.rs`, `cast/http.rs`, `cast/controller.rs`)
-- [ ] Riordinare `core/tests` e `core/examples` in modo coerente: passa alla fase 2.1 (divisione di `integration.rs` insieme agli helper di test duplicati)
+- [x] Reorganize `core/` by feature and split large files (`player.rs`, `cast/transcode.rs`, `projection.rs`, `mpv.rs`, `cast/http.rs`, `cast/controller.rs`)
+- [ ] Reorganize `core/tests` and `core/examples` consistently: moved to phase 2.1 (split `integration.rs` alongside the duplicate test helpers)
 
 ### 1.4 Shared
 
-- [x] Spostare `windows-kit/i18n` in `shared/i18n` (lo leggono tutte e tre le app) e aggiornare i lettori, senza cambiare formati
+- [x] Move `windows-kit/i18n` to `shared/i18n` (all three apps read it) and update the readers without changing formats
 
 ### 1.5 Windows
 
-- [x] Applicare l'albero a `windows/` e dividere i file grandi (`app.rs`, `cast.rs`, `update.rs`, `ui/settings_panel.rs`, `window.rs`, `ui/mod.rs`, `ui/bottom_bar.rs`, `uia.rs`, `setup/src/ui/window.rs`, `setup/src/lib.rs`)
+- [x] Apply the tree to `windows/` and split large files (`app.rs`, `cast.rs`, `update.rs`, `ui/settings_panel.rs`, `window.rs`, `ui/mod.rs`, `ui/bottom_bar.rs`, `uia.rs`, `setup/src/ui/window.rs`, `setup/src/lib.rs`)
 
 ### 1.6 macOS
 
-- [x] Applicare l'albero a `macos/Sources`, `macos/Tests` e `macos/ffi` (oggi quasi tutto piatto in `Sources/Lanterna/`)
+- [x] Apply the tree to `macos/Sources`, `macos/Tests` and `macos/ffi` (currently almost everything is flat in `Sources/Lanterna/`)
 
 ### 1.7 Linux
 
-- [x] Applicare l'albero a `linux/src` e dividere i file grandi (`ui/mod.rs`, `ui/a11y.rs`, `window.rs`, `mpris.rs`, `video/dmabuf.rs`, `ui/settings.rs`, `controller.rs`)
+- [x] Apply the tree to `linux/src` and split large files (`ui/mod.rs`, `ui/a11y.rs`, `window.rs`, `mpris.rs`, `video/dmabuf.rs`, `ui/settings.rs`, `controller.rs`)
 
-### 1.8 Chiusura fase 1
+### 1.8 Close phase 1
 
-- [x] Confronto finale: stessa struttura nelle tre piattaforme, eccezioni motivate (funzionalità solo di una piattaforma)
-- [x] Aggiornare percorsi in README, CONTRIBUTING e `docs/*-spec.md`
+- [x] Final comparison: same structure across the three platforms, with justified exceptions (platform-specific features)
+- [x] Update paths in README, CONTRIBUTING and `docs/*-spec.md`
 
-## Fase 2 — Codice duplicato
+## Phase 2 — Duplicate code
 
-- Ogni passo: report dei duplicati (funzioni, tipi, costanti, script), poi le unificazioni nello stesso PR; nessun cambio di comportamento.
+- Each step: report duplicates (functions, types, constants, scripts), then consolidate them in the same PR; no behavior changes.
 
 ### 2.1 Core
 
-- [ ] Duplicati dentro `core/`
+- [ ] Duplicates within `core/`
 
 ### 2.2 Windows
 
-- [ ] Duplicati dentro `windows/` (app, kit, setup, installer, script PowerShell)
+- [ ] Duplicates within `windows/` (app, kit, setup, installer, PowerShell scripts)
 
 ### 2.3 macOS
 
-- [ ] Duplicati dentro `macos/` (Swift e `macos/ffi`)
+- [ ] Duplicates within `macos/` (Swift and `macos/ffi`)
 
 ### 2.4 Linux
 
-- [ ] Duplicati dentro `linux/` (Rust, script, Flatpak)
+- [ ] Duplicates within `linux/` (Rust, scripts, Flatpak)
 
-### 2.5 Tra piattaforme
+### 2.5 Cross-platform
 
-- [ ] Elenco della logica non grafica ripetuta in due o tre piattaforme (formattazione tempi, regole dei menu, geometria PiP, memoria finestra, lingua di sistema…) e spostamento nel core dove conviene, esposto anche via FFI al Mac
-- [ ] Unica fonte per traduzioni (oggi `windows-kit/i18n`, `linux/i18n`, `Strings.swift`) e per colori/misure del tema in `shared/`, letta o generata per ogni piattaforma
+- [ ] List non-UI logic repeated in two or three platforms (time formatting, menu rules, PiP geometry, window state, system language…) and move it into core where appropriate, also exposing it to Mac via FFI
+- [ ] Single source for translations (currently `windows-kit/i18n`, `linux/i18n`, `Strings.swift`) and theme colors/dimensions in `shared/`, read or generated for each platform
 
-## Fase 3 — Revisione del codice
+## Phase 3 — Code review
 
-- Ogni passo produce un report dei problemi (gravità, file:riga, scenario); le correzioni vanno in PR separati con un test che riproduce il problema.
+- Each step produces a report of issues (severity, file:line, scenario); fixes go into separate PRs with a test that reproduces the issue.
 
-### 3.1 Preparazione
+### 3.1 Preparation
 
-- [ ] Matrice di parità: ogni funzionalità × Windows/macOS/Linux, con cosa manca o si comporta diversamente; chiavi di traduzione uguali ovunque
-- [ ] Lint in CI: clippy, rustfmt, swift-format, warning trattati come errori dove possibile
-- [ ] Elenco delle funzionalità da revisionare una per una, per sezione, dalla mappa della fase 1
+- [ ] Parity matrix: each feature × Windows/macOS/Linux, showing what is missing or behaves differently; identical translation keys everywhere
+- [ ] Lint in CI: clippy, rustfmt, swift-format, warnings treated as errors where possible
+- [ ] List of features to review one by one, by section, from the phase 1 map
 
 ### 3.2 Core
 
-- [ ] Revisione per funzionalità: player e mpv, proiezione/360°, cast (piano, transcodifica, HTTP, controller), impostazioni, il resto dalla lista
-- [ ] Blocchi `unsafe` e confine FFI core ↔ Swift (memoria, thread, errori)
+- [ ] Review by feature: player and mpv, projection/360°, cast (plan, transcoding, HTTP, controller), settings, the rest from the list
+- [ ] `unsafe` blocks and core ↔ Swift FFI boundary (memory, threads, errors)
 
 ### 3.3 Windows
 
-- [ ] Revisione per funzionalità dalla lista (finestra e wndproc, UI, input, menu, cast e firewall, SMTC, taskbar, UIA, aggiornamenti, setup e installer)
+- [ ] Review by feature from the list (window and wndproc, UI, input, menus, cast and firewall, SMTC, taskbar, UIA, updates, setup and installer)
 
 ### 3.4 macOS
 
-- [ ] Revisione per funzionalità dalla lista (finestra, video e HDR, controlli, menu, input, 360°, PiP, Now Playing, avvio)
+- [ ] Review by feature from the list (window, video and HDR, controls, menus, input, 360°, PiP, Now Playing, startup)
 
 ### 3.5 Linux
 
-- [ ] Revisione per funzionalità dalla lista (finestra, video e dmabuf/GL, UI, input, menu, 360°, MPRIS, portali, inibizione, a11y, Flatpak)
+- [ ] Review by feature from the list (window, video and dmabuf/GL, UI, input, menus, 360°, MPRIS, portals, inhibition, a11y, Flatpak)
 
-### 3.6 Sicurezza e licenze
+### 3.6 Security and licenses
 
-- [ ] Server HTTP del cast in LAN: indirizzo di ascolto, accesso ai file (path traversal), chi può collegarsi
-- [ ] Aggiornamenti Windows: verifica di firma o hash del download, HTTPS, rollback
-- [ ] Dipendenze: `cargo audit` / `cargo deny`, dipendenze inutilizzate o vecchie
-- [ ] Licenze: libmpv/FFmpeg (LGPL) e terze parti in installer, DMG e Flatpak (avvisi, sorgenti, linking)
+- [ ] Cast HTTP server on the LAN: listen address, file access (path traversal), who can connect
+- [ ] Windows updates: download signature or hash verification, HTTPS, rollback
+- [ ] Dependencies: `cargo audit` / `cargo deny`, unused or outdated dependencies
+- [ ] Licenses: libmpv/FFmpeg (LGPL) and third parties in installer, DMG and Flatpak (notices, sources, linking)
 
-### 3.7 Test
+### 3.7 Tests
 
-- [ ] Buchi di copertura per funzionalità, test mancanti per i bug trovati
+- [ ] Coverage gaps by feature, missing tests for bugs found
 
-### 3.8 Correzioni
+### 3.8 Fixes
 
-- [ ] Triage dei report con l'utente (cosa correggere, in che ordine)
-- [ ] Correzioni, una per PR o per gruppo coerente
+- [ ] Triage reports with the user (what to fix, in what order)
+- [ ] Fixes, one per PR or per coherent group
 
-## Fase 4 — Documentazione `docs/agent/`
+## Phase 4 — `docs/agent/` documentation
 
-- Stesso formato delle card Sapiens (scopo, punti di ingresso, flusso, dati, contratti, regole, insidie, ricetta di modifica), adattato a Lanterna.
+- Same format as the Sapiens cards (purpose, entry points, flow, data, contracts, rules, pitfalls, change recipe), adapted to Lanterna.
 
-- [ ] Indice e card di architettura (sezioni, come il Mac usa il core via FFI, build e rilascio per piattaforma)
-- [ ] Una card per funzionalità, con le parti core/Windows/macOS/Linux nella stessa card
-- [ ] Card per ciò che esiste su una sola piattaforma (installer e aggiornamenti Windows, DMG, Flatpak)
-- [ ] Card della matrice di parità, utile anche per il sito
-- [ ] Decidere il rapporto tra card e `docs/*-spec.md` (cosa resta nelle spec, cosa passa alle card)
-- [ ] `AGENTS.md` / `CLAUDE.md` di Lanterna che rimandano alle card, con la regola di aggiornarle a ogni modifica di codice
+- [ ] Index and architecture cards (sections, how Mac uses core via FFI, build and release per platform)
+- [ ] One card per feature, with core/Windows/macOS/Linux parts in the same card
+- [ ] Cards for platform-specific features (Windows installer and updates, DMG, Flatpak)
+- [ ] Parity matrix card, also useful for the site
+- [ ] Decide the relationship between cards and `docs/*-spec.md` (what stays in the specs, what moves to the cards)
+- [ ] Lanterna `AGENTS.md` / `CLAUDE.md` files that point to the cards, with a rule to update them with every code change
 
-## Fase 5 — Aggiornamento del sito
+## Phase 5 — Site update
 
-- Il sito (`site/`) racconta tutte le funzionalità e offre le ultime release di Windows, macOS e Linux. Deve essere esteso e spiegare molto, soprattutto ciò che VLC non fa o dove Lanterna si distingue (formati 360° Insta360 e DJI, livellamento dell'orizzonte, cast con transcodifica, sottotitoli trascritti e tradotti in locale, ripresa e memoria della finestra…).
-- La maggior parte delle informazioni resta in home, senza appesantirla; pagine nuove solo dove servono (es. dettagli 360°, formati supportati, cast, confronto).
-- Lavoro di interfaccia: si usa la skill `design-taste-frontend`; si parte dalle card `docs/agent/` e dalla matrice di parità della fase 4; si tiene conto di `docs/plans/sito-plan.md`.
+- The site (`site/`) describes all features and offers the latest Windows, macOS and Linux releases. It must be comprehensive and provide detailed explanations, especially of what VLC does not do or where Lanterna stands out (Insta360 and DJI 360° formats, horizon leveling, casting with transcoding, locally transcribed and translated subtitles, resume and window state…).
+- Most information stays on the home page without cluttering it; add new pages only where needed (e.g. 360° details, supported formats, cast, comparison).
+- Interface work: use the `design-taste-frontend` skill; start from the `docs/agent/` cards and the phase 4 parity matrix; take `docs/plans/sito-plan.md` into account.
 
-- [ ] Elenco completo delle funzionalità e dei punti di forza rispetto a VLC, dalle card e dalla matrice di parità (con verifica su VLC di cosa davvero non fa)
-- [ ] Struttura del sito: cosa va in home (sezioni compatte, rimandi) e quali pagine nuove servono
-- [ ] Download: ultime release di Windows, macOS e Linux, collegate alle release GitHub e aggiornate in automatico dove possibile
-- [ ] Contenuti e pagine: testi, immagini e video delle funzionalità, formati supportati (Insta360, DJI…), requisiti per piattaforma
-- [ ] Verifica nel browser (desktop e mobile), traduzioni del sito se previste, pubblicazione
+- [ ] Complete list of features and strengths compared with VLC, from the cards and parity matrix (verify what VLC actually cannot do)
+- [ ] Site structure: what goes on the home page (compact sections, links) and which new pages are needed
+- [ ] Downloads: latest Windows, macOS and Linux releases, linked to GitHub releases and updated automatically where possible
+- [ ] Content and pages: text, images and videos of features, supported formats (Insta360, DJI…), platform requirements
+- [ ] Browser verification (desktop and mobile), site translations if planned, publication

@@ -1,71 +1,71 @@
-# Verifiche che servono all'utente
+# Checks requiring the user
 
-Cose che Claude non può fare da solo: ascolto, dispositivi fisici, voce dell'Assistente vocale. Si spuntano qui quando sono fatte; le prove riuscite vanno poi annotate nel piano.
+Things Claude cannot do alone: listen, use physical devices, or test the screen reader's voice. Check them off here when done; successful tests should then be recorded in the plan.
 
-## Trasmissione alla TV (3.L)
+## Casting to TV (3.L)
 
-- [ ] Conversione con una scheda video NVIDIA (NVENC) e invio in 4K quando il video va convertito: il PC di prova ha una AMD.
-- [ ] Google Cast (3.N): serve un dispositivo Google (Chromecast con Google TV o simile).
+- [ ] Convert with an NVIDIA graphics card (NVENC) and send in 4K when the video needs conversion: the test PC has an AMD card.
+- [ ] Google Cast (3.N): requires a Google device (Chromecast with Google TV or similar).
 
-## Interfaccia (3.O)
+## Interface (3.O)
 
-- [ ] Assistente vocale sulla finestra di conferma (prova: `lanterna.exe --debug-ask` da una build di debug): legge il messaggio e i due pulsanti?
-- [ ] Assistente vocale sul riquadro F1: legge il titolo, le righe ("Ctrl+O: Apri file") e il pulsante Chiudi?
+- [ ] Screen reader on the confirmation window (test: `lanterna.exe --debug-ask` from a debug build): does it read the message and both buttons?
+- [ ] Screen reader on the F1 panel: does it read the title, the rows ("Ctrl+O: Apri file") and the Close button?
 
-## Funzioni di uso comune (3.P)
+## Common features (3.P)
 
-- [ ] Dialoghi più chiari: prova d'ascolto su un film vero, con uscita stereo e traccia 5.1; il filtro scelto è da confermare o correggere.
-- [ ] Ritardo dell'audio con cuffie o casse Bluetooth.
-- [ ] Uscita audio HDMI scelta dal menu Dispositivo.
+- [ ] Clearer dialogue: listen to a real movie with stereo output and a 5.1 track; the selected filter needs to be confirmed or adjusted.
+- [ ] Audio delay with Bluetooth headphones or speakers.
+- [ ] HDMI audio output selected from the Device menu.
 
 ## Release 0.5.0
 
-- [ ] Aggiornamento automatico dalla 0.4.0 alla 0.5.0 sulla Lanterna installata: entro un giorno la si apre e la si chiude, poi da Impostazioni o dal pannello Informazioni si controlla che la versione sia 0.5.0.
+- [ ] Automatic update from 0.4.0 to 0.5.0 on the installed Lanterna: within a day, open and close it, then check in Settings or the About panel that the version is 0.5.0.
 
 ## Release 0.6.0
 
-- [ ] Aggiornamento automatico dalla 0.5.0 alla 0.6.0 (come per la 0.5.0).
-- [ ] Un video girato col telefono in verticale si apre in una finestra verticale; un DVD o una registrazione TV interlacciata non mostra le righe "a pettine" nelle scene in movimento.
+- [ ] Automatic update from 0.5.0 to 0.6.0 (as for 0.5.0).
+- [ ] A video shot vertically on a phone opens in a vertical window; a DVD or interlaced TV recording shows no "a pettine" lines in moving scenes.
 
-## Sottotitoli generati e tradotti (3.R)
+## Generated and translated subtitles (3.R)
 
-- [ ] Genera sottotitoli su due o tre film veri (uno in italiano, uno in inglese, uno con molta musica o rumore): che le frasi siano sensate, a tempo, e che nei tratti di sola musica non compaiano frasi inventate.
-- [ ] Traduci in italiano i sottotitoli inglesi di un film: che la traduzione locale sia accettabile come "traduzione approssimativa".
-- [ ] Inizia una trasmissione al televisore mentre i sottotitoli si stanno generando: la generazione deve fermarsi.
-- [ ] Trasmetti al televisore un MKV con sottotitoli ASS stilizzati (anime o cartelli colorati), accendi Sottotitoli ▸ "Mantieni lo stile dei sottotitoli": lo stile deve comparire sul televisore.
+- [ ] Generate subtitles for two or three real movies (one in Italian, one in English, one with lots of music or noise): check that the sentences make sense, are in time, and that no invented sentences appear during music-only sections.
+- [ ] Translate a movie's English subtitles into Italian: check that the local translation is acceptable as a "traduzione approssimativa".
+- [ ] Start casting to the TV while subtitles are being generated: generation must stop.
+- [ ] Cast an MKV with styled ASS subtitles (anime or colored signs) to the TV, turn on Subtitles ▸ "Mantieni lo stile dei sottotitoli": the style must appear on the TV.
 
-## Traduzione automatica dei sottotitoli (3.U)
+## Automatic subtitle translation (3.U)
 
-- [ ] Imposta l'italiano come lingua preferita dei sottotitoli, metti Sottotitoli su «Sempre» e lascia spenta la traduzione automatica. Apri un film vero con soli sottotitoli inglesi incorporati e controlla che Lanterna proponga di tradurli in italiano. Apri un film con sottotitoli già in italiano e controlla che la domanda non compaia.
-- [ ] Su un altro film in inglese, genera i sottotitoli dal menu. La domanda deve comparire quando Lanterna riconosce l'inglese. Con la traduzione automatica già attiva e il motore pronto, la traduzione deve partire da sola.
-- [ ] Rispondi «No», poi riapri lo stesso film senza chiudere Lanterna. La domanda non deve tornare. Su un altro film, spunta «Non chiedere più» e rispondi «No». Riapri Lanterna e prova un altro film in inglese. La domanda deve restare nascosta e la traduzione manuale deve essere disponibile.
-- [ ] Con un profilo in cui la domanda è ancora attiva e il motore non è configurato, rispondi «Sì, traduci» e annulla la configurazione. Controlla in Impostazioni che la traduzione automatica sia di nuovo spenta.
-- [ ] Completa la configurazione e lascia partire la traduzione automatica. Durante l'attesa si deve vedere l'indicatore e non si devono vedere i sottotitoli originali. Appena arrivano le prime righe in italiano, controlla che siano visibili. Salta avanti in un punto ancora da tradurre e controlla che l'indicatore ricompaia fino all'arrivo della traduzione.
-- [ ] Riapri un film con una traduzione già salvata. Con l'opzione attiva, la traccia tradotta deve essere selezionata e visibile da subito. Con l'opzione spenta, deve comparire nel menu delle tracce senza essere selezionata automaticamente. Durante una traduzione, scegli a mano un'altra traccia e controlla che Lanterna rispetti la scelta.
+- [ ] Set Italian as the preferred subtitle language, set Subtitles to «Sempre» and leave automatic translation off. Open a real movie with only embedded English subtitles and check that Lanterna offers to translate them into Italian. Open a movie with Italian subtitles and check that the prompt does not appear.
+- [ ] On another English-language movie, generate subtitles from the menu. The prompt must appear when Lanterna recognizes English. With automatic translation already on and the engine ready, translation must start automatically.
+- [ ] Answer «No», then reopen the same movie without closing Lanterna. The prompt must not return. On another movie, check «Non chiedere più» and answer «No». Reopen Lanterna and try another English-language movie. The prompt must remain hidden and manual translation must be available.
+- [ ] With a profile where the prompt is still enabled and the engine is not configured, answer «Sì, traduci» and cancel setup. Check in Settings that automatic translation is off again.
+- [ ] Complete setup and let automatic translation start. While waiting, the indicator must be visible and the original subtitles must not be visible. As soon as the first Italian lines arrive, check that they are visible. Seek forward to a point that has not yet been translated and check that the indicator reappears until the translation arrives.
+- [ ] Reopen a movie with a saved translation. With the option on, the translated track must be selected and visible immediately. With the option off, it must appear in the track menu without being selected automatically. During translation, manually select another track and check that Lanterna respects the choice.
 
-## Modelli di traduzione (3.V)
+## Translation models (3.V)
 
-- [ ] Impostazioni ▸ Sottotitoli: compaiono, in quest'ordine, "Modello dei sottotitoli generati", "Scheda grafica" (nome e memoria della scheda, oppure "Nessuna scheda grafica per l'IA: la traduzione usa il processore"), "Modello di traduzione" (Automatico / Leggero / Accurato) e "Traduci automaticamente i sottotitoli". Non c'è più nessuna riga sui servizi online, sulle chiavi o sul credito.
-- [ ] Su un PC con una scheda grafica dedicata da 8 GB: "Accurato" si può scegliere e la riga avvisa che può rallentare mentre si generano i sottotitoli; con "Automatico" Lanterna usa il modello Leggero.
-- [ ] Su un PC con una scheda grafica integrata o senza scheda: la riga "Scheda grafica" dice che la traduzione usa il processore; "Accurato" è attenuato, non si seleziona e la riga dà il motivo (serve una scheda con 7,5 GB); "Accurato" del modello dei sottotitoli generati è attenuato se non c'è scheda o ha meno di 2 GB.
-- [ ] Su un portatile con due schede (integrata e dedicata): la scheda riportata è quella dedicata; durante una traduzione e durante la generazione dei sottotitoli, Gestione attività mostra il carico sulla stessa scheda dedicata e non su quella integrata.
-- [ ] Traduzione sul processore (PC senza scheda dedicata, o con quella dedicata disattivata): dopo il download del modello Leggero compare la riga "Controllo del processore" con il risultato (per esempio "11 s per 10 righe: OK") e il pulsante "Ripeti"; la prova dura al massimo una ventina di secondi e non si ripete a ogni avvio.
-- [ ] Su un PC troppo lento per la traduzione sul processore: dopo la prova (oltre 20 s per 10 righe) compare la domanda "Elimina il modello" / "Tieni", con "Elimina il modello" già selezionato; la traduzione automatica resta spenta e la riga del controllo mostra "troppo lento". Se il processore non ha AVX2 o ha meno di 4 processori logici o 4 GB di RAM, non parte nessun download e il messaggio dice quale requisito manca.
-- [ ] Traduci in italiano i sottotitoli inglesi di un film con il modello scelto: la traduzione è sensata e a tempo. Prova una volta con la rete esterna scollegata (modelli già scaricati): le righe nuove si traducono comunque.
-- [ ] Al primo avvio dopo l'aggiornamento, su un PC dove in passato era stata salvata una chiave di traduzione online: la chiave non c'è più in Windows ▸ Gestione credenziali ▸ Credenziali Windows (voci "Lanterna/translation…"). Se c'era il vecchio modello di traduzione (Gemma), sparisce solo dopo che il nuovo è stato scaricato e verificato, e la conferma del download lo dice.
+- [ ] Settings ▸ Subtitles: the following appear in this order: "Modello dei sottotitoli generati", "Scheda grafica" (card name and memory, or "Nessuna scheda grafica per l'IA: la traduzione usa il processore"), "Modello di traduzione" (Automatico / Leggero / Accurato) and "Traduci automaticamente i sottotitoli". There are no longer any rows about online services, keys or credit.
+- [ ] On a PC with a dedicated 8 GB graphics card: "Accurato" can be selected and the row warns that it may slow down while subtitles are being generated; with "Automatico" Lanterna uses the Leggero model.
+- [ ] On a PC with integrated graphics or no graphics card: the "Scheda grafica" row says that translation uses the processor; "Accurato" is dimmed, cannot be selected and the row gives the reason (a card with 7.5 GB is required); "Accurato" for the generated subtitle model is dimmed if there is no card or it has less than 2 GB.
+- [ ] On a laptop with two graphics cards (integrated and dedicated): the reported card is the dedicated one; during translation and subtitle generation, Task Manager shows the load on the same dedicated card and not on the integrated one.
+- [ ] Translation on the processor (PC without a dedicated graphics card, or with the dedicated card disabled): after the Leggero model downloads, the "Controllo del processore" row appears with the result (for example "11 s per 10 righe: OK") and the "Ripeti" button; the test takes at most about twenty seconds and does not repeat on every startup.
+- [ ] On a PC that is too slow for translation on the processor: after the test (more than 20 s for 10 lines), the prompt "Elimina il modello" / "Tieni" appears, with "Elimina il modello" already selected; automatic translation remains off and the check row shows "troppo lento". If the processor does not have AVX2 or has fewer than 4 logical processors or 4 GB of RAM, no download starts and the message says which requirement is missing.
+- [ ] Translate a movie's English subtitles into Italian with the selected model: the translation makes sense and is in time. Try once with the external network disconnected (models already downloaded): new lines are still translated.
+- [ ] On the first startup after the update, on a PC where an online translation key was previously saved: the key is no longer in Windows ▸ Credential Manager ▸ Windows Credentials ("Lanterna/translation…" entries). If the old translation model (Gemma) was present, it disappears only after the new one has been downloaded and verified, and the download confirmation says so.
 
 ## Release 0.7.0
 
-- [ ] Aggiornamento automatico dalla 0.6.0 alla 0.7.0 (come per le versioni precedenti).
+- [ ] Automatic update from 0.6.0 to 0.7.0 (as for previous versions).
 
 ## Release 0.7.1
 
-- [ ] Aggiornamento automatico dalla 0.7.0 alla 0.7.1 (come per le versioni precedenti).
-- [ ] Pulsante "Controlla ora" in Impostazioni ▸ Aggiornamenti: con una versione più vecchia installata trova e scarica la nuova, e la installa quando si chiude Lanterna, anche con gli aggiornamenti automatici spenti.
-- [ ] Dopo l'aggiornamento da una 0.4.0, un DVD o una registrazione TV (per esempio un file VOB) non mostra più le righe "a pettine" nelle scene in movimento.
+- [ ] Automatic update from 0.7.0 to 0.7.1 (as for previous versions).
+- [ ] "Controlla ora" button in Settings ▸ Updates: with an older version installed, it finds and downloads the new one and installs it when Lanterna closes, even with automatic updates off.
+- [ ] After updating from 0.4.0, a DVD or TV recording (for example a VOB file) no longer shows "a pettine" lines in moving scenes.
 
-## Rimasti aperti nel piano e che dipendono da te
+## Items still open in the plan that depend on you
 
-- [ ] Barra delle applicazioni (fase 3, Windows): guardare le icone dei pulsanti nell'anteprima e l'avanzamento sul pulsante di Lanterna. Su questo PC la barra è nascosta; lo script pronto è `windows/tools/check-taskbar.ps1`.
-- [ ] Certificato di firma del codice: acquistarlo, poi si firmano installer e programma per la prima versione pubblica.
-- [ ] Fase 4 (macOS) e binding UniFFI per Swift: servono il Mac per compilare e provare.
+- [ ] Taskbar (phase 3, Windows): check the button icons in the preview and the progress on the Lanterna button. The taskbar is hidden on this PC; the ready-to-use script is `windows/tools/check-taskbar.ps1`.
+- [ ] Code signing certificate: purchase it, then sign the installer and program for the first public release.
+- [ ] Phase 4 (macOS) and UniFFI bindings for Swift: a Mac is needed to build and test.

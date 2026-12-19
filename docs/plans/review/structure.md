@@ -1,8 +1,8 @@
-# Struttura di destinazione — revisione generale
+# Target structure — general review
 
-Documento di lavoro della fase 1 (riordino senza cambi di logica). Decisioni prese da Claude il 2026-12-19 sulla base degli inventari di core, Windows, macOS, Linux e radice.
+Phase 1 working document (reorganization without logic changes). Decisions made by Claude on 2026-12-19 based on the core, Windows, macOS, Linux, and root inventories.
 
-## Radice
+## Root
 
 ```
 core/        crate Rust condiviso (lanterna-core); shaders/ resta qui
@@ -14,44 +14,44 @@ linux/       app Linux: Cargo.toml, src/, i18n/ (solo chiavi proprie di Linux), 
 docs/  site/  video/  libmpv/  samples/  tools/   (invariati, salvo la pulizia della fase 1.2)
 ```
 
-- `prototypes/` viene rimosso (nessun build lo usa; resta nella storia git).
-- `libmpv/build-libmpv.sh` e `windows/tools/build-libmpv.sh` sono identici: ne resta uno solo in fase 2.
+- `prototypes/` is removed (no build uses it; it remains in git history).
+- `libmpv/build-libmpv.sh` and `windows/tools/build-libmpv.sh` are identical: only one will remain in phase 2.
 
-## Cartelle per funzionalità, uguali sulle tre piattaforme
+## Feature folders, consistent across all three platforms
 
-Stessi nomi (snake_case anche in Swift) in `windows/src/`, `linux/src/` e `macos/Sources/Lanterna/`. Una cartella esiste solo se la piattaforma ha quella funzionalità.
+The same names (snake_case in Swift too) in `windows/src/`, `linux/src/`, and `macos/Sources/Lanterna/`. A folder exists only if the platform has that feature.
 
-| Cartella | Contenuto |
+| Folder | Contents |
 |---|---|
-| `app/` | avvio, ciclo di vita, istanza singola, riga di comando, fine sessione, stato centrale (`App` su Windows, `Inner` + controller su Linux, `AppDelegate` + `PlayerController` sul Mac) |
-| `window/` | cornice, geometria, dimensioni, schermo intero, memoria della finestra, trascinamento file |
-| `video/` | pipeline di rendering, HDR, interop GPU (D3D, GL/dmabuf, Metal/GL) |
-| `controls/` | barra in basso, barra in alto, barra di avanzamento con anteprime, OSD e avvisi, comparsa/scomparsa automatica |
-| `panels/` | `settings/`, `about/`, `shortcuts/`, `playlist/` e il codice comune dei pannelli |
-| `empty_state/` | schermata vuota e file recenti |
-| `dialogs/` | conferme, apertura file, filtri |
-| `menus/` | modello dei menu e loro costruzione |
-| `input/` | tastiera, mouse, rotellina, mappa delle scorciatoie |
-| `tracks/` | tracce audio e sottotitoli, sottotitoli esterni |
-| `speech/` | trascrizione e traduzione dei sottotitoli (logica + interfaccia) |
-| `view360/` | vista 360°, sguardo, bussola/sfera di orientamento, passata della sfera |
+| `app/` | startup, lifecycle, single instance, command line, session end, central state (`App` on Windows, `Inner` + controller on Linux, `AppDelegate` + `PlayerController` on Mac) |
+| `window/` | frame, geometry, dimensions, full screen, window state persistence, file drag and drop |
+| `video/` | rendering pipeline, HDR, GPU interop (D3D, GL/dmabuf, Metal/GL) |
+| `controls/` | bottom bar, top bar, progress bar with previews, OSD and notices, automatic show/hide |
+| `panels/` | `settings/`, `about/`, `shortcuts/`, `playlist/` and shared panel code |
+| `empty_state/` | empty screen and recent files |
+| `dialogs/` | confirmations, file opening, filters |
+| `menus/` | menu model and construction |
+| `input/` | keyboard, mouse, scroll wheel, shortcut map |
+| `tracks/` | audio and subtitle tracks, external subtitles |
+| `speech/` | subtitle transcription and translation (logic + UI) |
+| `view360/` | 360° view, gaze, orientation compass/sphere, sphere pass |
 | `pip/` | picture-in-picture |
-| `audio_mode/` | modalità solo audio |
-| `cast/` | trasmissione su TV (logica della piattaforma + interfaccia) |
+| `audio_mode/` | audio-only mode |
+| `cast/` | casting to TV (platform logic + UI) |
 | `media_session/` | SMTC / MPRIS / Now Playing |
-| `a11y/` | accessibilità (UIA / AT-SPI / AX) |
-| `i18n/` | caricamento stringhe, lingua di sistema, formati |
-| `theme/` | colori, misure, movimento |
-| `draw/` | primitive di disegno, rasterizzazione, animazioni |
-| `platform/` | log, temporizzazione, blocco sospensione, associazioni file, taskbar/dock, portali, firewall, utilità |
-| `updates/` | aggiornamenti (solo Windows) |
+| `a11y/` | accessibility (UIA / AT-SPI / AX) |
+| `i18n/` | string loading, system language, formats |
+| `theme/` | colors, dimensions, motion |
+| `draw/` | drawing primitives, rasterization, animations |
+| `platform/` | logging, timing, sleep inhibition, file associations, taskbar/dock, portals, firewall, utilities |
+| `updates/` | updates (Windows only) |
 
-Regole:
-- Una funzionalità vive tutta nella sua cartella, logica e interfaccia insieme (`cast/` contiene anche la barra del cast).
-- Il codice che estende lo stato centrale (`impl App`, `impl Inner`, extension Swift) va nella cartella della funzionalità; per permetterlo i campi e i metodi usati diventano `pub(crate)` in Rust e perdono `private`/`fileprivate` in Swift. È un cambio di visibilità, non di logica.
-- I test unitari inline (`#[cfg(test)] mod tests`) passano in un file `tests.rs` accanto al modulo; i test Swift in `macos/Tests/` rispecchiano le stesse cartelle.
-- File oltre ~600 righe (Swift ~400) si dividono per responsabilità, seguendo le proposte degli inventari.
-- Eccezioni ammesse, da scrivere in questo documento: `windows/kit/` resta un crate a sé (lo usa anche `setup/`), quindi su Windows `draw/`, `theme/` e parte di `i18n/` stanno nel kit; `main.rs` / `main.swift` restano alla radice dei sorgenti.
+Rules:
+- Each feature lives entirely in its folder, with logic and UI together (`cast/` also contains the cast bar).
+- Code that extends the central state (`impl App`, `impl Inner`, Swift extension) goes in the feature folder; to allow this, fields and methods used become `pub(crate)` in Rust and lose `private`/`fileprivate` in Swift. This changes visibility, not logic.
+- Inline unit tests (`#[cfg(test)] mod tests`) move to a `tests.rs` file next to the module; Swift tests in `macos/Tests/` mirror the same folders.
+- Files over ~600 lines (Swift ~400) are split by responsibility, following the inventory proposals.
+- Allowed exceptions, to be documented here: `windows/kit/` remains a separate crate (also used by `setup/`), so on Windows `draw/`, `theme/`, and part of `i18n/` live in the kit; `main.rs` / `main.swift` remain at the source root.
 
 ## Core
 
@@ -69,19 +69,19 @@ core/src/
 core/tests/      common/ (repo_root, dll, wait_for, server finto), test divisi per funzionalità
 ```
 
-- I vecchi percorsi pubblici restano validi con `pub use` in `lib.rs`: le app importano moduli interni (`speech::catalog`, `formats`, `settings::WindowSize`, `mpv::MpvLib`, `dji::Calibration`, `projection::level_rotation`, `playlist::natural_cmp`…). I rimandi si tolgono in fase 2, aggiornando le app.
-- `release.yml` nomina `integration.rs`, `rendering.rs`, `cast_controller.rs`: va aggiornato se cambiano.
+- The old public paths remain valid through `pub use` in `lib.rs`: the apps import internal modules (`speech::catalog`, `formats`, `settings::WindowSize`, `mpv::MpvLib`, `dji::Calibration`, `projection::level_rotation`, `playlist::natural_cmp`…). The re-exports will be removed in phase 2, with the apps updated accordingly.
+- `release.yml` names `integration.rs`, `rendering.rs`, `cast_controller.rs`: it must be updated if those names change.
 
-## Ordine dei passi della fase 1
+## Phase 1 step order
 
-1. Radice: `windows-kit/` → `windows/kit/`, `setup/` → `windows/setup/`, `installer/` → `windows/installer/`, `windows-kit/i18n/` → `shared/i18n/` (lettori: `linux/build.rs:41`, `macos/tools/gen-strings.py:194`, `macos/ffi/src/strings.rs:98`, `linux.yml`, `release.yml`), rimozione di `prototypes/`.
-2. Per ogni sezione (core, Windows, macOS, Linux), dal meno rischioso al più rischioso: test inline in `tests.rs`; moduli puri nelle cartelle; divisione dei file grandi; spostamento del codice che estende lo stato centrale.
+1. Root: `windows-kit/` → `windows/kit/`, `setup/` → `windows/setup/`, `installer/` → `windows/installer/`, `windows-kit/i18n/` → `shared/i18n/` (readers: `linux/build.rs:41`, `macos/tools/gen-strings.py:194`, `macos/ffi/src/strings.rs:98`, `linux.yml`, `release.yml`), removal of `prototypes/`.
+2. For each section (core, Windows, macOS, Linux), from least to most risky: inline tests into `tests.rs`; pure modules into folders; split large files; move code that extends the central state.
 
-## Stato dopo la fase 1
+## State after phase 1
 
-Percorsi reali, letti con `find -maxdepth 2 -type d` sui sorgenti. Windows: `windows/src/` (app) e `windows/kit/src/` (kit condiviso con `setup/`). macOS: `macos/Sources/Lanterna/`. Linux: `linux/src/`. Tutti i nomi delle cartelle sono già uguali sulle tre piattaforme: nessuna cartella è stata rinominata tra piattaforme in questo passo.
+Actual paths, read with `find -maxdepth 2 -type d` on the source trees. Windows: `windows/src/` (app) and `windows/kit/src/` (kit shared with `setup/`). macOS: `macos/Sources/Lanterna/`. Linux: `linux/src/`. All folder names are already consistent across the three platforms: no folders were renamed across platforms in this step.
 
-| Funzionalità | Windows | macOS | Linux |
+| Feature | Windows | macOS | Linux |
 |---|---|---|---|
 | `app/` | `windows/src/app/` | `macos/Sources/Lanterna/app/` | `linux/src/app/` |
 | `window/` | `windows/src/window/` (+ `kit/src/window.rs`) | `macos/Sources/Lanterna/window/` | `linux/src/window/` |
@@ -101,18 +101,18 @@ Percorsi reali, letti con `find -maxdepth 2 -type d` sui sorgenti. Windows: `win
 | `media_session/` | `windows/src/media_session/` | `macos/Sources/Lanterna/media_session/` | `linux/src/media_session/` |
 | `a11y/` | `windows/src/a11y/` (+ `windows/kit/src/a11y/`) | `macos/Sources/Lanterna/a11y/` | `linux/src/a11y/` |
 | `i18n/` | `windows/src/i18n/` (+ `windows/kit/src/i18n/`) | `macos/Sources/Lanterna/i18n/` | `linux/src/i18n/` |
-| `theme/` | `windows/kit/src/theme/` | `macos/Sources/Lanterna/theme/` | `linux/src/theme.rs` (file unico, 265 righe) |
+| `theme/` | `windows/kit/src/theme/` | `macos/Sources/Lanterna/theme/` | `linux/src/theme.rs` (single file, 265 lines) |
 | `draw/` | `windows/src/draw/` (+ `windows/kit/src/draw/`) | `macos/Sources/Lanterna/draw/` | `linux/src/draw/` |
 | `platform/` | `windows/src/platform/` (+ `windows/kit/src/platform/`) | `macos/Sources/Lanterna/platform/` | `linux/src/platform/` |
-| `updates/` | `windows/src/updates/` | — (nessun aggiornamento integrato) | — (nessun aggiornamento integrato) |
+| `updates/` | `windows/src/updates/` | — (no built-in updates) | — (no built-in updates) |
 
-Scostamenti rimasti e motivo:
+Remaining differences and reasons:
 
-- `windows/kit/` è un crate a sé, usato anche da `windows/setup/`: perciò su Windows `theme/` sta solo nel kit e `a11y/`, `draw/`, `i18n/`, `platform/` sono divisi tra `src/` e `kit/src/`.
-- `Sources/Lanterna/Generated/StringTables.swift` sul Mac è generato da `macos/tools/gen-strings.py` a ogni build ed è ignorato da git: non è un sorgente da riordinare. Le sue tabelle vengono dalle lingue in `shared/i18n/`.
-- `main.rs` (Windows, Linux) e `main.swift` (Mac) restano alla radice dei sorgenti; lo stesso vale per `tests.rs` alla radice di `windows/src` e `linux/src`.
-- Il Mac ha tre pacchetti Swift (`Lanterna`, `LanternaCore`, `LanternaFFI`) e il crate Rust `macos/ffi`: le cartelle per funzionalità vivono in `Lanterna`, mentre `LanternaCore` e `LanternaFFI` contengono solo i binding generati (ignorati da git). Il crate `ffi` ha una struttura propria (`cast/`, `speech_ctl/`, `functions/`, `strings/`…), non per piattaforma.
-- `linux/src/theme.rs` è un file, non una cartella: non c'è abbastanza codice da dividere (265 righe), e Windows ha lo stesso modulo (`theme.rs` + `theme/notice/`) nel kit.
-- `speech/mod.rs` resta con la forma `mod.rs` in `windows/src`, `linux/src` e `macos/ffi/src` (e `cast/mod.rs`, `cast/dlna/mod.rs`, `speech/mod.rs` nel core): sono moduli con molti sotto-moduli già in cartella; la forma `foo.rs` + `foo/` si applica ai moduli nuovi o toccati. `windows/src/draw/mod.rs` è stato invece rinominato `windows/src/draw.rs` in questo passo.
-- `updates/` esiste solo su Windows: Mac e Linux non hanno un aggiornamento integrato.
-- Aggiunto in questo passo: `macos/ffi/src/cast.rs` è diviso in `cast/{types,devices,machine,workers,state,commands}.rs` e `speech_ctl.rs` in `speech_ctl/{types,playback,generation,translation,events}.rs`, senza cambiare l'API C verso Swift.
+- `windows/kit/` is a separate crate, also used by `windows/setup/`: therefore on Windows `theme/` lives only in the kit, and `a11y/`, `draw/`, `i18n/`, `platform/` are split between `src/` and `kit/src/`.
+- `Sources/Lanterna/Generated/StringTables.swift` on Mac is generated by `macos/tools/gen-strings.py` on every build and is ignored by git: it is not source code to reorganize. Its tables come from the languages in `shared/i18n/`.
+- `main.rs` (Windows, Linux) and `main.swift` (Mac) remain at the source root; the same applies to `tests.rs` at the root of `windows/src` and `linux/src`.
+- Mac has three Swift packages (`Lanterna`, `LanternaCore`, `LanternaFFI`) and the Rust crate `macos/ffi`: feature folders live in `Lanterna`, while `LanternaCore` and `LanternaFFI` contain only generated bindings (ignored by git). The `ffi` crate has its own structure (`cast/`, `speech_ctl/`, `functions/`, `strings/`…), not organized by platform.
+- `linux/src/theme.rs` is a file, not a folder: there is not enough code to split (265 lines), and Windows has the same module (`theme.rs` + `theme/notice/`) in the kit.
+- `speech/mod.rs` keeps the `mod.rs` form in `windows/src`, `linux/src`, and `macos/ffi/src` (and `cast/mod.rs`, `cast/dlna/mod.rs`, `speech/mod.rs` in core): these modules have many submodules already in a folder; the `foo.rs` + `foo/` form applies to new or modified modules. `windows/src/draw/mod.rs` was renamed to `windows/src/draw.rs` in this step.
+- `updates/` exists only on Windows: Mac and Linux have no built-in updates.
+- Added in this step: `macos/ffi/src/cast.rs` is split into `cast/{types,devices,machine,workers,state,commands}.rs` and `speech_ctl.rs` into `speech_ctl/{types,playback,generation,translation,events}.rs`, without changing the C API exposed to Swift.
