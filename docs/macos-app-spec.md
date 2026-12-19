@@ -5,7 +5,7 @@ The macOS player: a native Swift + AppKit app built on `lanterna-core`, reached 
 ## Goals and limits
 
 - Same functions as the Windows app, and the same startup speed: warm-cache first frame in the same range as Windows (~230 ms for 1080p).
-- Two layers: the window frame and the system integration are pure Mac (traffic lights, menu bar, native fullscreen, `NSMenu` menus, Mac shortcuts, trackpad gestures); everything Lanterna draws over the video (bars, seek bar, OSD, centre glyph, empty state, settings panel, PiP bar) reproduces the Windows design from `windows/kit/src/theme.rs` and `windows/src/ui/` (chosen 2026-12-16).
+- Two layers: the window frame and the system integration are pure Mac (traffic lights, menu bar, native fullscreen, `NSMenu` menus, Mac shortcuts, trackpad gestures); everything Lanterna draws over the video (bars, seek bar, OSD, centre glyph, empty state, settings panel, PiP bar) reproduces the Windows design from `shared/theme/theme.toml`, `windows/kit/src/theme.rs` and `windows/src/ui/` (chosen 2026-12-16).
 - When speed and look conflict, speed wins, but the look is never neglected: prefer the cheaper effect that still looks finished (for example a static tint instead of a live blur if the blur costs frames or startup time).
 - Visual changes made on the Windows app (layout, sizes, colours, animations, new controls) are reviewed as they arrive and brought to the Mac with the same values; only the parts listed under "Mac differences" below are adapted.
 - macOS 14 or later. The release app is universal (Apple Silicon and Intel, decided in 4.C, step 23).
@@ -59,7 +59,7 @@ The macOS player: a native Swift + AppKit app built on `lanterna-core`, reached 
 
 ## Interface
 
-Dark, minimal, quiet. The video is the interface; controls appear only when needed. In-window elements use the Windows values below (dips on Windows = points on macOS), drawn with Core Animation layers / AppKit views; `Theme.swift` mirrors `windows/kit/src/theme.rs` constant by constant, with the same names in camelCase, so later Windows changes can be ported line by line.
+Dark, minimal, quiet. The video is the interface; controls appear only when needed. In-window elements use the Windows values below (dips on Windows = points on macOS), drawn with Core Animation layers / AppKit views; the values shared by the three apps are generated into `Generated/ThemeValues.swift` from `shared/theme/theme.toml` by `tools/gen-theme.py` (same names in camelCase), and `Theme.swift` keeps the rest.
 
 ### Visual identity (shared with Windows)
 

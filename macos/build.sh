@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds Lanterna.app: the Rust FFI library, the generated Swift bindings, the Swift package and the app bundle.
 # Usage: build.sh [debug|release] [--bundle|--no-bundle]   (default: release)
-#        build.sh --check   runs the tests of the string-table generator (tools/test_gen_strings.py) and stops
+#        build.sh --check   runs the tests of the string-table and theme generators (tools/test_gen_strings.py,
+#                           tools/test_gen_theme.py), checks that shared/theme/theme.toml generates, and stops
 # A release build is universal (arm64 + x86_64): the Rust library, the Swift executable and the bundled libmpv. It builds
 # libmpv and its libraries from source the first time (tools/build-deps.sh, cached in ~/Library/Caches/lanterna-deps, about
 # 4 minutes once, then a second) and copies them into Contents/Frameworks (tools/bundle-libmpv.py), so the app runs without
@@ -10,7 +11,12 @@
 set -euo pipefail
 
 if [ "${1:-}" = "--check" ]; then
-  exec python3 "$(cd "$(dirname "$0")" && pwd)/tools/test_gen_strings.py"
+  here="$(cd "$(dirname "$0")" && pwd)"
+  python3 "$here/tools/test_gen_strings.py"
+  python3 "$here/tools/test_gen_theme.py"
+  # The shared theme values must generate cleanly: gen-theme.py fails on a bad section, key or type.
+  python3 "$here/tools/gen-theme.py" --out "$(mktemp -d)/ThemeValues.swift"
+  exit 0
 fi
 
 profile="${1:-release}"
@@ -36,6 +42,9 @@ cd "$here"
 # The interface texts: shared/i18n + macos/i18n become static Swift tables. Fails the build when a language
 # misses a key or a placeholder differs from Italian.
 python3 tools/gen-strings.py
+
+# The interface values shared with Windows and Linux (shared/theme/theme.toml) become Swift constants.
+python3 tools/gen-theme.py
 
 deps_lib="${LANTERNA_DEPS_DIR:-$HOME/Library/Caches/lanterna-deps}/universal/lib"
 if [ "$profile" = release ]; then
