@@ -267,25 +267,11 @@ impl Shared {
     /// where the TV was as soon as the stop went out.
     pub(super) fn stop_in_background(self: &Arc<Self>, controller: Option<Arc<CastController>>, id: u64, report: bool) {
         let me = Arc::clone(self);
-        let ticket = StopTicket::new(&self.stops_in_flight);
-        // If the thread cannot start, the controller must not be dropped here (closing it could
-        // block the caller): this extra reference keeps it alive for good, a small leak in a case
-        // that only happens when the process is out of threads.
-        let keep = controller.clone();
-        let spawned = std::thread::Builder::new().name("lanterna-cast-stop".into()).spawn(move || {
-            let _ticket = ticket;
-            let position = controller.as_ref().and_then(|c| c.stop());
+        jobs::stop_in_background(controller, StopTicket::new(&self.stops_in_flight), move |position| {
             if report {
                 me.on_event(CastEvent::Stopped { id, position });
             }
-            if let Some(c) = controller {
-                c.disconnect();
-            }
         });
-        if let Err(e) = spawned {
-            log::warn!("cast: cannot start the stop thread: {e}");
-            std::mem::forget(keep);
-        }
     }
 
     // ------------------------------------------------------------------ ticker

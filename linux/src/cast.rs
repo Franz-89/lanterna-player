@@ -10,7 +10,6 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -18,10 +17,9 @@ use gtk::glib;
 use gtk::prelude::*;
 use lanterna_core::Player;
 use lanterna_core::cast::discovery::unique_private_ipv4;
-use lanterna_core::cast::dlna::{CommandKind, DlnaError};
 use lanterna_core::cast::{
-    CastController, CastError, CastListener, CastPrefs, CastSource, ControllerConfig, EncoderCaps,
-    FfmpegObserver, Reason, Renderer, TransportState, local_ip_towards,
+    CastController, CastError, CastPrefs, CastSource, ControllerConfig, EncoderCaps,
+    FfmpegObserver, Reason, Renderer, local_ip_towards,
 };
 use lanterna_core::settings::KnownTv;
 
