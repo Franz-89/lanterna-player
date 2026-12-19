@@ -273,6 +273,9 @@ struct TestJob {
     /// Called inside `cast`, to queue another request while this one runs.
     during: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     failed: Arc<AtomicBool>,
+    /// Called the first time `cancelled` is asked: a request that lands right after the controller
+    /// was published, before the start begins to cast.
+    on_cancel_check: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl TestJob {
@@ -288,6 +291,7 @@ impl TestJob {
             log: Arc::clone(log),
             during: Mutex::new(None),
             failed: Arc::new(AtomicBool::new(false)),
+            on_cancel_check: Mutex::new(None),
         }
     }
 }
@@ -295,6 +299,9 @@ impl TestJob {
 impl RecastJob for TestJob {
     type Controller = Fake;
     fn cancelled(&self) -> bool {
+        if let Some(f) = self.on_cancel_check.lock().unwrap().take() {
+            f();
+        }
         self.cancel.load(Ordering::SeqCst)
     }
     fn slot(&self) -> &ControllerSlot<Fake> {
@@ -458,4 +465,31 @@ fn stop_in_background_keeps_the_sink_alive_until_after_the_disconnect() {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(fake.calls(), ["stop", "disconnect", "sink dropped"]);
+}
+
+#[test]
+fn request_right_after_publishing_the_controller_does_not_start_a_second_load() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let slot: ControllerSlot<Fake> = Arc::new(Mutex::new(None));
+    let recasts = Recasts::new();
+    let start = TestJob::new("start", &slot, &log);
+    {
+        let (r, s, l) = (Arc::clone(&recasts), Arc::clone(&slot), Arc::clone(&log));
+        *start.on_cancel_check.lock().unwrap() = Some(Box::new(move || {
+            r.request(TestJob::new("newer", &s, &l));
+            // If the request started its own worker, give it the time to load first.
+            let end = Instant::now() + Duration::from_millis(200);
+            while l.lock().unwrap().is_empty() && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }));
+    }
+    recasts.run_connected(&start, Arc::new(Fake::default()));
+    settle(&recasts);
+    assert_eq!(
+        *log.lock().unwrap(),
+        ["newer"],
+        "one load only, with the latest choices"
+    );
+    assert!(!recasts.lock().running);
 }

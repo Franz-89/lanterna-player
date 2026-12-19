@@ -279,6 +279,13 @@ impl Drop for CastServer {
     }
 }
 
+/// Refuses on a short-lived thread, so a slow or hostile client never holds the accept loop.
+fn refuse_in_background(stream: TcpStream, status: u16) {
+    let _ = thread::Builder::new()
+        .name("cast-http-refuse".into())
+        .spawn(move || refuse(stream, status));
+}
+
 fn accept_loop(listener: TcpListener, inner: Arc<Inner>) {
     for conn in listener.incoming() {
         if inner.stopping.load(Ordering::SeqCst) {
@@ -288,6 +295,7 @@ fn accept_loop(listener: TcpListener, inner: Arc<Inner>) {
             Ok(s) => s,
             Err(e) => {
                 log::debug!("cast http accept failed: {e}");
+                thread::sleep(ACCEPT_ERROR_PAUSE);
                 continue;
             }
         };
@@ -297,14 +305,14 @@ fn accept_loop(listener: TcpListener, inner: Arc<Inner>) {
         let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
         if !peer_allowed(&inner.allowed, peer.ip()) {
             log::warn!("cast http: refused connection from {} (403)", peer.ip());
-            refuse(stream, 403);
+            refuse_in_background(stream, 403);
             continue;
         }
         inner.requests.fetch_add(1, Ordering::SeqCst);
         if inner.active.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
             inner.active.fetch_sub(1, Ordering::SeqCst);
             log::warn!("cast http: too many connections, {} gets 503", peer.ip());
-            refuse(stream, 503);
+            refuse_in_background(stream, 503);
             continue;
         }
         let id = inner.next_id.fetch_add(1, Ordering::SeqCst);

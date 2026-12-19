@@ -462,3 +462,17 @@ fn run_capture_kills_a_slow_process_and_returns_output_of_a_fast_one() {
     assert!(t.elapsed() < Duration::from_secs(3));
     stopper.join().unwrap();
 }
+
+#[test]
+fn srt_file_over_the_limit_is_refused_and_a_normal_one_is_read() {
+    let dir = std::env::temp_dir().join(format!("lanterna-srt-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let small = dir.join("small.srt");
+    std::fs::write(&small, b"1\n00:00:01,000 --> 00:00:02,000\nhi\n").unwrap();
+    assert_eq!(read_srt_file(&small).unwrap().len(), 35);
+    let big = dir.join("big.srt");
+    std::fs::write(&big, vec![b'x'; MAX_SRT_BYTES as usize + 1]).unwrap();
+    assert!(read_srt_file(&big).unwrap_err().contains("too large"));
+    assert!(read_srt_file(&dir.join("missing.srt")).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}

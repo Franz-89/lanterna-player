@@ -17,15 +17,20 @@ fn reason(status: u16) -> &'static str {
     }
 }
 
-/// Answers `status` and closes without serving. The request is drained first (at most 16 KiB, 100 ms):
-/// closing a socket with unread data makes Windows send a reset, and the client can lose the answer.
+/// Answers `status` and closes without serving. The request is drained first: closing a socket with
+/// unread data makes Windows send a reset, and the client can lose the answer. The drain is capped
+/// in bytes (16 KiB) and in total time, so a client that trickles bytes cannot hold the thread.
 pub(super) fn refuse(mut stream: TcpStream, status: u16) {
     let _ = stream.write_all(&build_head(status, &[("Content-Length", "0".into())]));
     let _ = stream.shutdown(Shutdown::Write);
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
+    let deadline = Instant::now() + REFUSE_DRAIN_LIMIT;
     let mut buf = [0u8; 4096];
     let mut left: usize = 16 * 1024;
     while left > 0 {
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            break;
+        };
+        let _ = stream.set_read_timeout(Some(remaining.max(Duration::from_millis(1))));
         match stream.read(&mut buf) {
             Ok(0) | Err(_) => break,
             Ok(n) => left = left.saturating_sub(n),
