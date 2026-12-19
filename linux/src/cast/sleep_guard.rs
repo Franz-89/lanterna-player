@@ -20,7 +20,7 @@ impl SleepGuard {
             app.inhibit(
                 window,
                 gtk::ApplicationInhibitFlags::SUSPEND,
-                Some("Casting to a TV"),
+                Some(crate::i18n::text(crate::i18n::Key::InhibitCasting)),
             )
         });
         if app.is_some() && cookie == 0 {

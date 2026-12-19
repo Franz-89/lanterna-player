@@ -1,6 +1,6 @@
 import AppKit
 
-/// What a key press asks the player to do. The table is the one in `docs/macos-app-spec.md` (Input).
+/// What a key press asks the player to do. The table is `KeyBindings.swift`.
 enum KeyAction: Equatable {
     case togglePause
     case toggleFullscreen

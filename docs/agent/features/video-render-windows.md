@@ -1,0 +1,39 @@
+---
+type: Agent Card
+title: Video render (Windows)
+description: How the Windows app shows video: mpv draws into a child window, and a worker thread plus an event queue bridge the UI thread to the core player.
+tags: [windows, video, mpv]
+status: active
+source_kind: agent-written
+timestamp: 2026-12-19T15:57:15+01:00
+covers: [windows/src/video.rs, windows/src/video/engine.rs, windows/src/video/core_events.rs, windows/src/video/engine/**, windows/src/video/core_events/**]
+src_hash: 1dc79b0387e5
+---
+PURPOSE: Windows shows video through mpv's own window (`wid`), and keeps the UI thread free of libmpv: all player calls run on one worker thread, all core callbacks come back as queued events handled on the UI thread.
+ENTRY: windows/src/video/engine.rs `start` (worker spawn), `Engine::run`, `Engine::run_keyed`, `Engine::run_notify`, `Engine::open`; `Events::push`/`drain`; windows/src/video/core_events.rs `App::on_core_events`; window setup in windows/src/window.rs `create_windows`; boot in windows/src/main.rs `run`.
+FLOW:
+1. Process start: `engine::start(libmpv, events)` spawns the worker, which maps libmpv into the process (`LIBMPV` static, ~30 ms) while the UI creates its windows.
+2. main.rs `window::create_windows` makes the main window and a child "container" (class `LanternaVideo`, black, `WS_DISABLED`). The container handle is sent as `BootParams.wid`.
+3. Worker builds `PlayerConfig` with `wid`, `gpu-api=d3d11`, `audio-fallback-to-null=yes` plus CLI `--mpv` options, creates `Player` with `UiListener`, opens the files from the command line, publishes the player and pushes `CoreEvent::Ready`. Then it pops jobs from the queue until `shutdown`, stops the player and posts `ShutdownDone`.
+4. UI thread → `Engine::run*(closure)`: job queue under a mutex + condvar. A keyed job (`run_keyed`, e.g. seek while scrubbing) replaces a not-yet-started job with the same key.
+5. Core thread → `UiListener` → `Events::push(CoreEvent)`; first push posts `WM_CORE` to the main window; wndproc calls `App::on_core_events`, which drains and dispatches (`on_state`, `on_loaded`, `on_ended`, `on_error`, ...).
+DATA:
+- `CoreEvent` variants carry state, loaded `MediaInfo`, track changes, projection, notices (`Notice(Key, Severity)`), per-file preference echoes (`DelayChanged`, `Rotated`, `FilePreferences`), audio devices, recents, update, cast, speech and translate events.
+- `Events` queue: `pending` flag so one `WM_CORE` is outstanding at a time; `drain` clears the flag first so nothing pushed meanwhile is lost.
+CONTRACT:
+- Core: `lanterna_core::Player` + `PlayerListener` (features/playback-engine). Windows uses `wid`, not the render API.
+- `OPEN_BURST_WINDOW` (1.5 s): Explorer starts one process per selected file (up to 15) and each forwards its file; requests inside the window grow one selection (`plan_open`, `merge_selection` in natural order) instead of replacing it.
+RULES:
+- UI thread never calls a blocking player method. Cheap setters that must not queue (360 view drag) use `Engine::player()` directly.
+- `Events::push` coalesces: consecutive `State` events keep only the newest; consecutive cast position events too.
+- Mouse never reaches mpv's child window (`WS_DISABLED` container): hit-testing falls to the main window, which owns all input.
+- `Loaded` carries `audio_width` read from config only for audio files (audio-mode frame width).
+- A refused open (`OpenRefused`) keeps the playing file and its controls; any other load failure means nothing plays (`open_failure`).
+- Insta360 preview: loading the same recording as its preview only shows the OSD warning (`on_loaded` early return); a missing twin or lens shows `insta360_notice`.
+- First frame time comes from `on_playback_restarted` once (`timing::mark_first_frame`).
+GOTCHAS:
+- HDR: no code. mpv `gpu-next` on d3d11 with defaults decides tone mapping; Windows HDR is not handled explicitly (macOS is: features/video-render-macos).
+- Dropping `Player` must happen on the worker (`shutdown` sets the queue closed; the UI waits for `ShutdownDone`).
+- Core callbacks run on the core event thread: never touch UI from `UiListener`, only push events.
+CHANGE: new player action → closure through `Engine::run*` from the App method; new core callback → `CoreEvent` variant in engine.rs, `UiListener` method, arm in `on_core_events`. Verify: `cargo test -p lanterna` (windows/src/video/engine/tests.rs covers burst/selection planning).
+SEE: features/playback-engine, features/video-render-macos, features/video-render-linux, features/video-360, features/screenshots, features/audio-mode, system/threading

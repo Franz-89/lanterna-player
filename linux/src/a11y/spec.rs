@@ -444,6 +444,9 @@ pub(super) fn shortcuts_specs(s: &ShortcutsPanel, at: Rect, out: &mut Vec<Spec>)
     }
 }
 
+/// Rows described beyond the visible ones on each side of the playlist.
+const DESCRIBED_ROW_MARGIN: usize = 10;
+
 pub(super) fn playlist_specs(l: &PlaylistPanel, at: Rect, out: &mut Vec<Spec>) {
     let title = i18n::text(i18n::Key::PlaylistTitle);
     out.push(Spec::new(Key::Playlist, None, Role::Group, title, at));
@@ -463,7 +466,8 @@ pub(super) fn playlist_specs(l: &PlaylistPanel, at: Rect, out: &mut Vec<Spec>) {
         l.list_rect(),
     ));
     let list = l.list_rect();
-    for (index, name) in l.names().iter().enumerate() {
+    for index in l.described_rows(DESCRIBED_ROW_MARGIN) {
+        let name = &l.names()[index];
         // Relative to the list. A row scrolled out of it has no place on screen: it keeps an empty one.
         let bounds = l.visible_row_rect(index).map_or_else(Rect::default, |r| {
             Rect::new(r.x - list.x, r.y - list.y, r.w, r.h)

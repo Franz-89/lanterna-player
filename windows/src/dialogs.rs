@@ -1,5 +1,5 @@
-//! System dialogs and folders: the open-file dialog (run on its own thread so the message loop
-//! never re-enters application code) and the Pictures folder for screenshots.
+//! System dialogs: the open-file dialog (run on its own thread so the message loop
+//! never re-enters application code).
 
 mod open_files;
 mod picker;

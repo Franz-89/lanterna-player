@@ -1,6 +1,6 @@
 import AppKit
 
-/// Speaks the on-screen messages (the pill at the top of the video) to VoiceOver. Windows has no live region
+/// Speaks the on-screen messages (the pill at the top of the video) to VoiceOver. Windows raises UIA notifications
 /// for them; on the Mac the announcement is the only way a message reaches someone who cannot see it.
 enum Announcer {
     /// Replaces the delivery for tests (nothing is spoken then).

@@ -370,12 +370,10 @@ impl Inner {
                 theme::OSD_HOLD,
             );
         } else if forward {
-            self.cast_leave_for_new_file();
             self.clear_ab_loop();
             self.begin_loading();
             self.controller.next_in_folder();
         } else {
-            self.cast_leave_for_new_file();
             self.clear_ab_loop();
             self.begin_loading();
             self.controller.previous_in_folder();

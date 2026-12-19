@@ -632,6 +632,25 @@ pub fn disconnect(hwnd: HWND) {
     }
 }
 
+/// Tells listening clients that the children of the window changed: an overlay opened or closed, so the
+/// controls behind it appeared or went away. Without it a screen reader keeps the old tree.
+pub fn raise_root_structure_changed(hwnd: HWND) {
+    if clients_are_listening() {
+        let provider = root(hwnd.0 as isize);
+        // SAFETY: the provider outlives the event; invalidating all children needs no child runtime id.
+        if let Err(e) = unsafe {
+            UiaRaiseStructureChangedEvent(
+                &provider,
+                StructureChangeType_ChildrenInvalidated,
+                std::ptr::null_mut(),
+                0,
+            )
+        } {
+            log::debug!("cannot raise the window structure event: {e}");
+        }
+    }
+}
+
 pub fn raise_playlist_changed(hwnd: HWND) {
     if clients_are_listening() {
         let provider = element(hwnd.0 as isize, ElemId::PlaylistList);

@@ -68,6 +68,16 @@ impl Inner {
             }
             m.bar.apply_view(&view) || status_changed
         });
+        // A focused control that is now hidden or disabled (last file reached, Picture-in-Picture,
+        // cast) must not keep the keyboard focus, or Space and Enter would act on it unseen.
+        let lost = self
+            .s
+            .borrow()
+            .focus
+            .is_some_and(|id| !self.layer.read(|m| m.bar.can_focus(id)));
+        if lost {
+            self.focus_clear();
+        }
         if changed {
             self.redraw();
         }

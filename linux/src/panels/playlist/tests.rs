@@ -105,3 +105,26 @@ fn an_empty_list_keeps_the_close_button_as_the_only_stop() {
     p.key(PanelKey::End);
     assert_eq!(p.hit(40.0, 100.0), None);
 }
+
+#[test]
+fn only_the_rows_near_the_visible_ones_are_described() {
+    let mut p = PlaylistPanel::new(theme::SETTINGS_W, 400.0, paths(5000), 3);
+    let rows = p.described_rows(10);
+    assert!(rows.len() < 60, "{} rows", rows.len());
+    assert_eq!(rows[0], 0);
+    assert!(rows.contains(&3));
+    // Scrolled far down: the rows there, plus the playing one at the top.
+    p.scroll = 2500.0 * ROW_H;
+    let rows = p.described_rows(10);
+    assert!(rows.len() < 60, "{} rows", rows.len());
+    assert!(rows.contains(&2500) && rows.contains(&3));
+    assert!(
+        rows.windows(2).all(|w| w[0] < w[1]),
+        "sorted, no duplicates"
+    );
+    // A short list is described whole.
+    assert_eq!(
+        PlaylistPanel::new(360.0, 400.0, paths(3), 1).described_rows(10),
+        vec![0, 1, 2]
+    );
+}

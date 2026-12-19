@@ -5,7 +5,7 @@
 //! app keeps its own units (Windows: device pixels, Linux: logical pixels, macOS: points), its
 //! coordinate orientation and its native placement calls. Where the apps round or limit in
 //! different ways, the rule takes a parameter ([`DeviceSnap`], [`WholePixels`], [`Precision`],
-//! [`AspectRule`], [`RestorePolicy`], [`RememberPolicy`]) instead of picking one behaviour.
+//! [`RestorePolicy`]) instead of picking one behaviour.
 
 use crate::settings::WindowGeometry;
 

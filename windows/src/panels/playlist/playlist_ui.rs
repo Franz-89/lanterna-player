@@ -110,7 +110,6 @@ impl App {
                 if self.playlist_ref().is_some_and(|p| p.current == index) {
                     return true;
                 }
-                self.cast_leave_for_new_file();
                 self.clear_ab_loop();
                 let at_eof = self.st.eof_reached;
                 let events = std::sync::Arc::clone(&self.events);

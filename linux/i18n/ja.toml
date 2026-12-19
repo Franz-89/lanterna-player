@@ -10,3 +10,7 @@ cast_no_ffmpeg = "このファイルをテレビにキャストするにはFFmpe
 
 # Subtitle translation on Linux
 translation_local_unavailable = "このバージョンでは、このコンピューターでの翻訳は利用できません。"
+
+# Reasons shown by the session while it keeps the computer awake
+inhibit_playing = "動画を再生中"
+inhibit_casting = "テレビにキャスト中"

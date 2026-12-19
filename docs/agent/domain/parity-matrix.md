@@ -1,0 +1,39 @@
+---
+type: Agent Card
+title: Platform parity matrix
+description: What differs between the Windows, macOS and Linux apps today, which gaps are open and which differences are by design.
+tags: [parity, platforms]
+status: active
+source_kind: agent-written
+timestamp: 2026-12-19T15:57:15+01:00
+covers: []
+src_hash: e3b0c44298fc
+---
+PURPOSE: before adding or changing a user-visible feature, know what the other two apps do. Every playback, library, speech, cast and 360 feature of core is meant to behave the same on all three apps; the rows below are the exceptions. Anything not listed is the same behaviour (keys, menus' commands, panels, languages, accessibility, command line, file associations, media sessions).
+RULES:
+- A listed difference marked "by design" must stay; "open" is a gap a change may close. Closing or opening one means editing the platform apps and this card together.
+- The three apps share core, i18n catalogs (`shared/i18n` for all, `linux/i18n` and `macos/i18n` for own keys), key meaning and OSD text; only OS conventions differ.
+- Modifier mapping is by design: app commands use ⌘ on macOS and Ctrl on Windows/Linux (open, playlist panel, repeat, settings, zoom 360); 360 look uses Option+arrows on macOS (Ctrl+arrows is Mission Control); screenshot is ⇧⌘S on macOS (Ctrl+S, Print elsewhere); macOS has no F11, Alt+Enter, bare Q or bare Print.
+- All three apps are always dark; no theme setting.
+GOTCHAS:
+- Open gaps (fix on the named platform):
+  - macOS has no keyboard focus over the bottom bar (no Tab/Shift+Tab, no Space/Enter activation, no "Focus" group in the shortcuts panel) and no Menu key / Shift+F10 for the context menu (macos/Sources/Lanterna/input/KeyBindings.swift; Windows `Topic::Focus` in windows/src/input/types.rs, Linux linux/src/input.rs have them). Mouse right/Ctrl-click works.
+  - macOS shows no chapter title in the seek tooltip and no OSD on a chapter jump (ticks only); Windows (`Osd::Chapter`, controls/scrub.rs) and Linux have both.
+  - macOS has no processor-check or CPU-limit rows in Settings: translation needs an Apple chip (`noAppleChip` in macos panels/settings/SettingsRows.swift); Windows and Linux show the processor check.
+  - Taskbar/Dock progress on the app icon: Windows only (windows/src/platform/taskbar.rs, ITaskbarList3); macOS has a Dock menu but no Dock tile progress, Linux has no launcher progress.
+  - HDR output is explicit only on macOS (EDR in macos/Sources/Lanterna/video/GLRenderer.swift, HDR.swift); Windows and Linux play HDR with mpv defaults and no tone-mapping options.
+  - Pinch: macOS pinch toggles full screen on flat video and zooms 360 (InputController.magnify); Linux pinch zooms 360 only; Windows has no pinch handler. Wheel with Ctrl (⌘ on macOS) zooms 360 everywhere.
+  - Open URL and "open a folder as a playlist" exist nowhere: file pickers only, dropped folders are skipped (Linux `files_to_open` skips directories; macOS `canChooseDirectories = false`); siblings of the opened file form the playlist. 360 "look by pointer position" and Google Cast are not built (DLNA is).
+- Differences by design:
+  - Updates: Windows only (windows/src/updates, features/windows-updates); macOS ships a dmg, Linux a Flatpak/package; the auto-update setting and rows exist only on Windows.
+  - Cast firewall and public-network prompts: Windows only (windows/src/cast/firewall.rs, Defender Firewall); macOS and Linux need none.
+  - Always on top: unavailable on Wayland, so Linux shows a hint (`pip_keep_on_top_hint`, linux/src/pip/ui.rs) and PiP is not pinned; the app cannot read or set its window position on Wayland, so Linux saves size and maximised state only, x/y stay 0 (linux/src/window/geometry.rs).
+  - Window chrome: Windows uses the native caption and has no in-window top bar nor menu bar (context popup, taskbar thumbnail buttons); macOS has a custom top bar (TopBarView.swift), a full menu bar and a Dock menu; Linux has a libadwaita header bar (hidden in full screen and PiP) with a menu button and F10.
+  - Single instance: Windows tags the window and forwards files (windows/src/app/single.rs); Linux uses GApplication; macOS relies on LaunchServices.
+  - Video surface: Windows embeds mpv in a native window (`wid`), macOS and Linux use the libmpv render API; Linux can switch to dmabuf offload with `LANTERNA_VIDEO=offload` (linux/src/video.rs).
+  - Media sessions: SMTC (Windows), Now Playing (macOS), MPRIS (Linux): same feature, other OS API.
+  - Sleep inhibition: a playing video keeps the display awake on all three (Windows `Hold::Display` in windows/src/platform/sleep_guard.rs, macOS platform/SleepInhibitor.swift, Linux idle+suspend in linux/src/platform/inhibit.rs); a playing audio file holds the system awake on Windows and Linux, nothing on macOS (open gap: music can idle-sleep a Mac); paused holds nothing; casting holds the system awake on all three.
+  - macOS-only strings `mac_*` (menu bar, Mac wording) and Linux-only keys (`menu_button`, `pip_keep_on_top_hint`, `seek_value`, `cast_no_ffmpeg`, `output_device_*`, `translation_local_unavailable`).
+  - OSD and notice pills are 760 wide at most on all three (`OSD_W`).
+CHANGE: new user-visible feature → core first, then one app each; if one app lags, add its row here under open gaps, with the file to touch. Check parity by comparing the menus, key tables (windows/src/input/table.rs, macos KeyBindings.swift, linux/src/input/bindings.rs) and i18n key usage across the three apps. Manual checks that need a person and devices are in docs/user-checks.md.
+SEE: domain/glossary, domain/lifecycles, features/input-shortcuts, features/shortcuts-panel, features/menus, features/window-management, features/windows-updates, features/cast-ui-windows, features/video-render-windows, features/video-render-macos, features/video-render-linux

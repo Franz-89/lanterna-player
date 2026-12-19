@@ -262,6 +262,11 @@ impl Bar {
             .collect()
     }
 
+    /// Whether Tab can reach `id` now: it is shown and enabled.
+    pub fn can_focus(&self, id: WidgetId) -> bool {
+        self.widget(id).is_some_and(Widget::is_interactive)
+    }
+
     /// Copies the playback view into the widgets. Returns true when anything visible changed.
     pub fn apply_view(&mut self, v: &BarView) -> bool {
         let before = self.widgets.clone();

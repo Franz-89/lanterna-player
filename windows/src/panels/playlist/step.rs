@@ -17,7 +17,6 @@ impl App {
             });
             return;
         }
-        self.cast_leave_for_new_file();
         self.clear_ab_loop();
         if self.win.audio {
             self.clear_cover();

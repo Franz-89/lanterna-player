@@ -1,0 +1,32 @@
+---
+type: Agent Card
+title: Settings panel (macOS)
+description: macOS settings overlay panel in Swift, its rows and changes, the shared overlay slot, and the helpers for delays, repeat modes and recent rows.
+tags: [settings, macos, panel]
+status: active
+source_kind: agent-written
+timestamp: 2026-12-19T15:57:15+01:00
+covers: [macos/Sources/Lanterna/panels/settings/**, macos/Tests/LanternaTests/panels/settings/**]
+src_hash: d0fc6fc0d943
+---
+PURPOSE: the settings overlay of the Mac app (⌘,), a Swift port of the Windows panel with the same rows, minus the update and processor-check rows. Changes apply at once and the file is written. It is an overlay on the video window, not a separate window.
+ENTRY: `SettingsController.toggle` / `open` / `close` in `macos/Sources/Lanterna/panels/settings/SettingsController.swift`; rows `SettingsRows.rows(for:hardware:speechBytes:)`; change `SettingsRows.apply(_:to:)`; save `PlayerController.updateSettings` (`macos/Sources/Lanterna/app/PlayerController.swift`) → `AppSettingsFile.save`.
+FLOW:
+1. `open` builds `SettingsPanelView` on first use (never at launch) from `SettingsRows.rows(for: settings)`; `SettingsPanelModel` (`SettingsModel.swift`) holds layout, hit testing and focus; `SettingsPanelView`/`SettingsContentView` only paint (glass layer shared via `panels/GlassPanelView.swift`).
+2. Pointer/keys → model → `SettingsOutcome` → `SettingsContentView.apply` → controller → `SettingsRows.apply(change, to: &settings)`; when it returns true, `PlayerController.updateSettings(new)`.
+3. `updateSettings`: stores settings, tells speech (`settingsChanged`), posts `.lanternaSphereChanged` when `levelHorizon` changed, `player.updateSettings` on the player queue, then `AppSettingsFile.save(new)` (log on failure, app keeps running).
+4. 260 ms fade and slide (`animate(to:)`, display link); `SettingsLayout` reserves `settingsW + settingsInset` of width from the video area, dims bar and empty state while open.
+5. Interface language: `languageChanged()` rebuilds rows and the About, Playlist and Shortcuts panels in the new language.
+DATA: `Settings` is the UniFFI mirror (see settings-core). File: `settings.toml` via `AppSettingsFile.load` (first-run defaults from `SystemLanguage.current`). `SettingsRowID` order = row order; headings: Playback (`rememberPosition`), Audio, Subtitles, Window (`uiLanguage`).
+CONTRACT: `SettingsController` shares one overlay slot with About, Shortcuts and Playlist (`content: Content`): opening one while another shows swaps content in place, no new animation; Esc, keys and outside click work for all. `PlaybackPrefs.swift` holds `DelayFormat` (ms steps, signed text), `SubtitleSizes`, `RepeatModes` (next via FFI `repeatNext`), `RecentRules` (limits and start-screen layout constants; finished/continue logic delegates to FFI `recent_is_finished`, `recent_continue_position`, `recent_continue_entries`).
+RULES:
+- Interface language options come from `InterfaceLanguage.pickerOrder`; index 0 = automatic (`uiLanguage = nil`).
+- No automatic-update rows (no updater on Mac), no processor-check row: translation needs an Apple chip (`mac_translation_needs_apple_chip`).
+- Speech/translation rows show the effective choice for this Mac's hardware (`effectiveSpeechModel`, `effectiveTranslationChoice`), with a reason when a model is unavailable.
+- Rows with `disabled` options skip them when stepping (`enabledOption`).
+GOTCHAS:
+- Never save with a `Settings` built from defaults: the mirror lacks fields; go through `AppSettingsFile.save` (FFI overlays on the file).
+- `SettingsController` is also the owner of the other three panels (`aboutPanel`, `shortcutsPanel`, `playlistPanel`); their `SettingsController+*.swift` extensions live in their own folders.
+- `Theme.settingsW`/`settingsInset` change width of everything laid out beside the panel.
+CHANGE: new row → case in `SettingsRowID` + `SettingsRows.rows`/`apply` + strings (`shared/i18n` or `macos/i18n` for Mac wording) + `SettingsModelTests`; core field first (see settings-core). Verify `swift test` in `macos/`.
+SEE: features/settings-core, features/settings-panel-windows, features/i18n, features/theme, features/panels-scaffold, features/about-panel, features/playlist, features/empty-state

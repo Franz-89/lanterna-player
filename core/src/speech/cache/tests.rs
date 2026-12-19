@@ -396,3 +396,28 @@ fn a_translation_is_found_only_when_its_entry_has_cues_and_says_whether_it_is_co
         "the whole file is covered"
     );
 }
+
+#[test]
+fn opening_an_entry_removes_old_temporary_files_of_cut_short_saves() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = dir.path().join("abc.srt.4242-1.tmp");
+    let fresh = dir.path().join("abc.json.4242-2.tmp");
+    let entry = dir.path().join("keep.srt");
+    for f in [&old, &fresh, &entry] {
+        std::fs::write(f, b"x").unwrap();
+    }
+    let two_hours_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
+    std::fs::File::options()
+        .write(true)
+        .open(&old)
+        .unwrap()
+        .set_modified(two_hours_ago)
+        .unwrap();
+    let _ = open(dir.path());
+    assert!(!old.exists(), "an old leftover goes");
+    assert!(
+        fresh.exists(),
+        "a fresh one may belong to a save in progress"
+    );
+    assert!(entry.exists());
+}
