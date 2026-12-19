@@ -1,7 +1,7 @@
 //! Engine: installing and upgrading, with rollback of a failed swap.
 
 use crate::Engine;
-use crate::fs_ops::{Scratch, operation_lock, remove_dir};
+use crate::fs_ops::{Scratch, operation_lock, remove_dir, retry_busy};
 use crate::ownership;
 use crate::payload;
 use crate::payload::Manifest;
@@ -29,7 +29,9 @@ impl Engine {
             options.install.language,
             options.association_language
         );
-        self.install_locked(data, &options.install, false, &mut |_| {})
+        let mut install = options.install;
+        install.allow_downgrade |= self.allow_downgrade;
+        self.install_locked(data, &install, false, &mut |_| {})
     }
 
     pub fn install(&self, data: &[u8], options: &InstallOptions) -> io::Result<Manifest> {
@@ -136,6 +138,7 @@ impl Engine {
         self.check_sandbox()?;
         let retire_inno = self.inno_uninstaller()?.is_some();
         self_delete::clean_stale(&self.paths.temp_dir, None);
+        self.clean_stale_shortcut_stages();
         let stage = Scratch::new(parent, &format!("{name}.new-"))?;
         log::info!("Extracting to {}", stage.path().display());
         let mut last = None::<Instant>;
@@ -147,6 +150,7 @@ impl Engine {
             }
             Ok(())
         })?;
+        self.check_downgrade(&manifest.version, options.allow_downgrade)?;
         let files = ownership::write_manifest(stage.path(), &manifest)?;
         let layout = self.inspect_install_dir(&files)?;
         let start = Shortcut::prepare(self.paths.start_menu_dir.join(LINK), dir, true)?;
@@ -212,13 +216,15 @@ impl Engine {
             Layout::Absent | Layout::Whole => {
                 let old = if matches!(layout, Layout::Whole) {
                     let from = parent.join(format!("{name}.old-{}", random_id()?));
-                    fs::rename(dir, &from)
+                    // An antivirus scan or the search indexer may still hold the freshly closed
+                    // folder for a moment: retry briefly instead of failing the update.
+                    retry_busy(|| fs::rename(dir, &from))
                         .map_err(|error| with_rollback(swap_error(dir, error), true))?;
                     Some(from)
                 } else {
                     None
                 };
-                if let Err(error) = fs::rename(stage, dir) {
+                if let Err(error) = retry_busy(|| fs::rename(stage, dir)) {
                     return Err(with_rollback(
                         swap_error(dir, error),
                         restore_old(dir, old.as_deref()),

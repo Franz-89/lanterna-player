@@ -1032,3 +1032,95 @@ fn an_update_started_from_the_install_folder_leaves_nothing_behind() {
         "the previous folder must be removed by the same setup run"
     );
 }
+
+/// The fixture payload with its version text changed (the text is outside the compressed data).
+fn fixture_version(version: &[u8; 5]) -> Vec<u8> {
+    let mut payload = FIXTURE.to_vec();
+    let at = payload
+        .windows(5)
+        .position(|bytes| bytes == b"0.0.0")
+        .unwrap();
+    payload[at..at + 5].copy_from_slice(version);
+    payload
+}
+
+#[test]
+fn an_older_setup_does_not_replace_a_newer_install_unless_allowed() {
+    let (sandbox, paths, engine) = shared_sandbox();
+    let newer = fixture_version(b"0.2.0");
+    engine.install_silent(&newer, None).unwrap();
+    let error = engine.install_silent(FIXTURE, None).unwrap_err();
+    assert!(
+        error
+            .get_ref()
+            .is_some_and(|inner| inner.is::<lanterna_setup::DowngradeRefused>()),
+        "{error}"
+    );
+    // Nothing changed.
+    assert_eq!(
+        sandbox
+            .registry
+            .get(UNINSTALL_KEY, "DisplayVersion")
+            .unwrap(),
+        Some(Value::String("0.2.0".into()))
+    );
+    assert!(paths.install_dir.join("lanterna.exe").is_file());
+    // The same version still reinstalls, and a newer one still upgrades.
+    engine.install_silent(&newer, None).unwrap();
+    engine
+        .install_silent(&fixture_version(b"0.3.0"), None)
+        .unwrap();
+    // The explicit switch allows going back.
+    let engine = Engine::new(paths.clone(), sandbox.registry.clone())
+        .unwrap()
+        .with_allow_downgrade(true);
+    engine.install_silent(FIXTURE, None).unwrap();
+    assert_eq!(
+        sandbox
+            .registry
+            .get(UNINSTALL_KEY, "DisplayVersion")
+            .unwrap(),
+        Some(Value::String("0.0.0".into()))
+    );
+}
+
+#[test]
+fn uninstall_leaves_no_empty_extension_keys_behind() {
+    let (sandbox, _paths, engine) = shared_sandbox();
+    // `.mkv` belongs to another program and must stay; `.avi` did not exist before the install.
+    sandbox.set(MKV, "", Value::String("Other.Player".into()));
+    assert!(
+        !sandbox
+            .registry
+            .key_exists(r"Software\Classes\.avi")
+            .unwrap()
+    );
+    engine.install_silent(FIXTURE, None).unwrap();
+    assert!(
+        sandbox
+            .registry
+            .key_exists(r"Software\Classes\.avi\OpenWithProgids")
+            .unwrap()
+    );
+    engine.uninstall(UninstallOptions::default()).unwrap();
+    assert!(
+        !sandbox
+            .registry
+            .key_exists(r"Software\Classes\.avi")
+            .unwrap()
+    );
+    assert!(sandbox.registry.key_exists(MKV).unwrap());
+}
+
+#[test]
+fn a_shortcut_staging_folder_left_by_a_killed_setup_is_removed_by_the_next_one() {
+    let (_sandbox, paths, engine) = shared_sandbox();
+    let stale = paths.start_menu_dir.join(".Lanterna.link-1234");
+    fs::create_dir_all(&stale).unwrap();
+    fs::write(stale.join("Lanterna.lnk"), b"x").unwrap();
+    let other = paths.start_menu_dir.join("Keep this folder");
+    fs::create_dir_all(&other).unwrap();
+    engine.install_silent(FIXTURE, None).unwrap();
+    assert!(!stale.exists());
+    assert!(other.is_dir());
+}

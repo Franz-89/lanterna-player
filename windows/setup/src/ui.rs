@@ -10,8 +10,8 @@ use std::io;
 use lanterna_kit::strings::{Key, Lang, choose_language, text_in};
 
 use crate::cli::Args;
-use crate::registry::{INNO_KEY, PRODUCT_KEY, UNINSTALL_KEY, Value};
-use crate::{Engine, match_language, ownership, payload};
+use crate::registry::{PRODUCT_KEY, Value};
+use crate::{Engine, match_language, payload};
 
 use model::{Mode, Page, Setup};
 
@@ -44,33 +44,13 @@ fn registry_language(engine: &Engine) -> io::Result<Option<String>> {
     })
 }
 
-fn installed_version(engine: &Engine) -> io::Result<Option<Option<String>>> {
-    for key in [UNINSTALL_KEY, INNO_KEY] {
-        if engine.registered_here(key)? {
-            if let Some(Value::String(version)) = engine.registry.get(key, "DisplayVersion")?
-                && !version.trim().is_empty()
-            {
-                return Ok(Some(Some(version)));
-            }
-            return Ok(Some(ownership::installed_version(
-                &engine.paths.install_dir,
-            )));
-        }
-    }
-    let dir = &engine.paths.install_dir;
-    Ok(dir
-        .join(crate::PLAYER)
-        .is_file()
-        .then(|| ownership::installed_version(dir)))
-}
-
 /// Opens the setup window. The fixture build shows its welcome page but cannot install.
 pub fn install(args: &Args, data: &'static [u8], fixture: bool) -> io::Result<()> {
     let mode = Mode::Install { data, fixture };
     let mut lang = system_language(args.language.as_deref());
     let mut prepare = || -> io::Result<_> {
         let engine = Engine::for_environment(args.test_root.as_deref(), args.dir.clone())?;
-        let installed = installed_version(&engine)?;
+        let installed = engine.installed_version()?;
         let settings = if installed.is_some() {
             engine.app_settings().unwrap_or_else(|error| {
                 log::warn!("Could not read the app preferences: {error}");

@@ -151,6 +151,12 @@ impl App {
         {
             return;
         }
+        if !self.opts.updates_allowed {
+            // A portable, developer or `--profile-dir` copy never installs a release.
+            self.update_check = UpdateCheckStatus::Failed;
+            self.dirty_settings = true;
+            return;
+        }
         self.update_check = UpdateCheckStatus::Running;
         let (data_dir, events) = (self.data_dir.clone(), Arc::clone(&self.events));
         let spawned = std::thread::Builder::new()

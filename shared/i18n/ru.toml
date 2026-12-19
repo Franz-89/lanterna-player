@@ -311,6 +311,8 @@ setup_error_space = "Недостаточно места на диске."
 setup_error_payload = "Установочные файлы повреждены."
 setup_error_restart = "Не удалось проверить, используются ли файлы Lanterna."
 setup_reinstall = "Переустановить"
+setup_downgrade = "Понизить"
+setup_downgrade_confirm = "Установлена версия Lanterna {version}, которая новее этой программы установки. Все равно установить более старую версию?"
 setup_error_foreign = "В папке установки уже существует файл, который не относится к Lanterna."
 setup_error_generic = "Не удалось завершить установку. Подробности см. в журнале."
 

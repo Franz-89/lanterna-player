@@ -2,7 +2,7 @@
 
 Per-user installer written in Rust (crate `windows/setup/`: `lanterna-setup`, `lanterna-uninstall`, `lanterna-pack`). It needs no administrator rights and installs to `%LOCALAPPDATA%\Programs\Lanterna`. No third-party installer tool is needed to build it: the only requirements are the Rust toolchain and, optionally, `signtool` for signing.
 
-- `lanterna-setup.exe`: the installer, with the payload (program files) embedded. Interactive wizard, or silent with the Inno-compatible switches `/SILENT`, `/VERYSILENT`, `/SUPPRESSMSGBOXES`, `/NORESTART`, `/SP-` (the last three are accepted and ignored), `/DIR=<folder>`, `/LOG=<file>`, `/LANG=<code>`, so the in-app updater and existing scripts keep working.
+- `lanterna-setup.exe`: the installer, with the payload (program files) embedded. Interactive wizard, or silent with the Inno-compatible switches `/SILENT`, `/VERYSILENT`, `/SUPPRESSMSGBOXES`, `/NORESTART`, `/SP-` (the last three are accepted and ignored), `/DIR=<folder>`, `/LOG=<file>`, `/LANG=<code>`, so the in-app updater and existing scripts keep working. Setup never installs an older version over a newer one on its own: the wizard asks for confirmation first, and a silent run stops with exit code 3 and changes nothing unless `/ALLOW-DOWNGRADE` is given.
 - `lanterna-uninstall.exe`: the uninstaller copied into the install folder.
 - `lanterna-pack.exe`: a build tool that turns the staging folder into the payload (not shipped).
 - `--test-root <folder>`: runs the installer or uninstaller entirely inside a sandbox (install folder, Start menu, desktop, user data and registry under `HKCU\Software\LanternaSetupTest\<id>`). Used by `test-install.ps1`; never use it for a real install.

@@ -54,7 +54,9 @@ fn check_due_respects_24_hours() {
     assert!(!check_due(1_000_000, Some(1_000_000)));
     assert!(!check_due(1_000_000, Some(1_000_000 - 86_399)));
     assert!(check_due(1_000_000, Some(1_000_000 - 86_400)));
-    assert!(!check_due(500, Some(1_000)));
+    // A `last_check` in the future (wrong clock at that check) never blocks the next check.
+    assert!(check_due(1_000, Some(5_000_000)));
+    assert!(check_due(500, Some(1_000)));
 }
 
 #[test]
@@ -189,6 +191,85 @@ fn disabling_updates_clears_pending_installer_on_exit() {
     let after = State::load(&updates);
     assert_eq!(after.pending, None);
     assert_eq!(after.pending_sha256, None);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn only_the_registered_install_may_update() {
+    let install = r"C:\Users\Ana\AppData\Local\Programs\Lanterna";
+    let exe = Path::new(r"C:\Users\Ana\AppData\Local\Programs\Lanterna\lanterna.exe");
+    assert!(updates_allowed_for(false, Some(exe), Some(install)));
+    // Case, a trailing separator and a verbatim prefix do not matter.
+    assert!(updates_allowed_for(
+        false,
+        Some(exe),
+        Some(r"c:\users\ana\appdata\local\programs\lanterna\")
+    ));
+    assert!(updates_allowed_for(
+        false,
+        Some(Path::new(
+            r"\\?\C:\Users\Ana\AppData\Local\Programs\Lanterna\lanterna.exe"
+        )),
+        Some(install)
+    ));
+    // A portable or developer copy elsewhere.
+    assert!(!updates_allowed_for(
+        false,
+        Some(Path::new(r"D:\tools\lanterna\lanterna.exe")),
+        Some(install)
+    ));
+    // A sub-folder or a sibling with the same prefix is not the install folder.
+    assert!(!updates_allowed_for(
+        false,
+        Some(Path::new(
+            r"C:\Users\Ana\AppData\Local\Programs\Lanterna\bin\lanterna.exe"
+        )),
+        Some(install)
+    ));
+    assert!(!updates_allowed_for(
+        false,
+        Some(Path::new(
+            r"C:\Users\Ana\AppData\Local\Programs\Lanterna2\lanterna.exe"
+        )),
+        Some(install)
+    ));
+    // Not registered at all.
+    assert!(!updates_allowed_for(false, Some(exe), None));
+    assert!(!updates_allowed_for(false, Some(exe), Some("")));
+    // `--profile-dir` switches updates off even for the registered install.
+    assert!(!updates_allowed_for(true, Some(exe), Some(install)));
+}
+
+#[test]
+fn startup_forgets_a_pending_installer_the_running_version_has_caught_up_with() {
+    let dir = std::env::temp_dir().join(format!("lanterna-upd-pend-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let updates = updates_dir(&dir);
+    std::fs::create_dir_all(&updates).unwrap();
+    let done = updates.join("Lanterna-Setup-0.0.1-x64.exe");
+    std::fs::write(&done, b"dummy").unwrap();
+    State {
+        pending: Some("0.0.1".into()),
+        pending_sha256: Some("0".repeat(64)),
+        ..State::default()
+    }
+    .save(&updates)
+    .unwrap();
+    check_startup_version(&dir);
+    assert_eq!(State::load(&updates).pending, None);
+    assert!(!done.exists());
+
+    // A newer pending installer (the last launch failed) is kept for the next exit.
+    let wanted = updates.join("Lanterna-Setup-9.9.9-x64.exe");
+    std::fs::write(&wanted, b"dummy").unwrap();
+    let mut st = State::load(&updates);
+    st.pending = Some("9.9.9".into());
+    st.pending_sha256 = Some("0".repeat(64));
+    st.save(&updates).unwrap();
+    check_startup_version(&dir);
+    assert_eq!(State::load(&updates).pending.as_deref(), Some("9.9.9"));
+    assert!(wanted.exists());
 
     let _ = std::fs::remove_dir_all(&dir);
 }

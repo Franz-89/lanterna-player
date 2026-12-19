@@ -92,3 +92,34 @@ fn uninstall_keeps_user_data_by_default_and_can_remove_it() {
     setup.completed(Ok(None), false);
     assert!(matches!(setup.page, Page::Done));
 }
+
+#[test]
+fn an_older_setup_over_a_newer_install_asks_before_installing() {
+    let welcome = |version: &str, installed: &str| {
+        Setup::new(
+            INSTALL,
+            Lang::En,
+            Page::welcome(
+                version.into(),
+                Some(Some(installed.into())),
+                false,
+                Some(true),
+            ),
+        )
+    };
+    assert_eq!(welcome("0.2.1", "0.2.2").downgrade_from(), Some("0.2.2"));
+    assert_eq!(welcome("0.2.2", "0.2.2").downgrade_from(), None);
+    assert_eq!(welcome("0.3.0", "0.2.2").downgrade_from(), None);
+    let fresh = Setup::new(
+        INSTALL,
+        Lang::En,
+        Page::welcome("0.2.1".into(), None, false, None),
+    );
+    assert_eq!(fresh.downgrade_from(), None);
+    // What the window starts after the user said yes carries the permission.
+    let mut setup = welcome("0.2.1", "0.2.2");
+    let Some(Operation::Install(options)) = setup.begin() else {
+        panic!("expected install")
+    };
+    assert!(options.allow_downgrade);
+}
