@@ -1,20 +1,10 @@
 import AppKit
 
-/// An accessibility stand-in for a part of the panel, which is drawn rather than made of views.
-private final class ShortcutsElement: NSAccessibilityElement {
-    var press: (() -> Void)?
-    override func accessibilityPerformPress() -> Bool {
-        press?()
-        return press != nil
-    }
-}
-
 /// The keyboard shortcuts panel: the same glass layer as the settings, wider, with the topics of
 /// `KeyBindings` listed in columns and the keys drawn as small key caps. Paints `ShortcutsPanelModel`; the
 /// model decides everything else. Port of `ShortcutsPanel::draw` in `windows/src/panels/shortcuts/shortcuts_panel.rs`.
 /// Built on first open, never at launch.
-final class ShortcutsPanelView: NSView {
-    private let glass = GlassLayer(tint: Theme.settingsBg, radius: Theme.settingsRadius)
+final class ShortcutsPanelView: GlassPanelView {
     let content: ShortcutsContentView
 
     var onOutcome: ((ShortcutsOutcome) -> Void)? {
@@ -27,32 +17,13 @@ final class ShortcutsPanelView: NSView {
         set { content.model = newValue }
     }
 
-    override var isFlipped: Bool { true }
-
     init(model: ShortcutsPanelModel) {
-        content = ShortcutsContentView(model: model)
-        super.init(frame: .zero)
-        wantsLayer = true
-        layer?.addSublayer(glass)
-        addSubview(content)
-        content.autoresizingMask = [.width, .height]
-        setAccessibilityElement(true)
-        setAccessibilityRole(.group)
-        setAccessibilityLabel(Strings.text(.shortcutsTitle))
+        let content = ShortcutsContentView(model: model)
+        self.content = content
+        super.init(content: content, accessibilityLabel: Strings.text(.shortcutsTitle))
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
-
-    override func viewDidChangeBackingProperties() {
-        super.viewDidChangeBackingProperties()
-        glass.setScale(window?.backingScaleFactor ?? 2)
-    }
-
-    override func layout() {
-        super.layout()
-        withoutActions { glass.frame = bounds }
-        content.frame = bounds
-    }
 
     /// Takes a new size (the window was resized).
     func setSize(width: CGFloat, height: CGFloat) {
@@ -67,7 +38,7 @@ final class ShortcutsPanelView: NSView {
         content.refreshAccessibility()
     }
 
-    func handle(scroll: AboutScroll) {
+    func handle(scroll: PanelScrollKey) {
         content.model.scrollKey(scroll)
         content.needsDisplay = true
         content.refreshAccessibility()
@@ -94,27 +65,13 @@ final class ShortcutsPanelView: NSView {
 }
 
 /// The painted part of the panel and its pointer events.
-final class ShortcutsContentView: NSView {
-    var model: ShortcutsPanelModel
+final class ShortcutsContentView: PaintedPanelContentView<ShortcutsPanelModel> {
     var onOutcome: ((ShortcutsOutcome) -> Void)?
-    private var elements: [ShortcutsElement] = []
+    private var elements: [ActionAccessibilityElement] = []
 
     static var capFont: NSFont { .systemFont(ofSize: Theme.fontBody, weight: .semibold) }
     static var descFont: NSFont { .systemFont(ofSize: Theme.fontSmall, weight: .regular) }
     private var bodyFont: NSFont { .systemFont(ofSize: Theme.fontBody, weight: .regular) }
-
-    override var isFlipped: Bool { true }
-
-    init(model: ShortcutsPanelModel) {
-        self.model = model
-        super.init(frame: .zero)
-        addTrackingArea(NSTrackingArea(
-            rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
-    }
-
-    required init?(coder: NSCoder) { fatalError("not used") }
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     func apply(_ outcome: ShortcutsOutcome) {
         if outcome != .none { onOutcome?(outcome) }
@@ -122,65 +79,12 @@ final class ShortcutsContentView: NSView {
 
     // MARK: Pointer
 
-    private func hit(_ event: NSEvent) -> ShortcutsPart? {
-        let p = convert(event.locationInWindow, from: nil)
-        return model.hit(p.x, p.y)
-    }
-
-    override func mouseMoved(with event: NSEvent) {
-        let part = hit(event)
-        guard part != model.hot, model.pressed == nil else { return }
-        model.hot = part
-        needsDisplay = true
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        guard model.hot != nil else { return }
-        model.hot = nil
-        needsDisplay = true
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        model.pressed = hit(event)
-        needsDisplay = true
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        // The pressed part stays pressed; releasing away from it does nothing.
-        let part = hit(event)
-        let hot = part == model.pressed ? part : nil
-        if hot != model.hot {
-            model.hot = hot
-            needsDisplay = true
-        }
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        guard let pressed = model.pressed else { return }
-        model.pressed = nil
-        let over = hit(event) == pressed
-        model.hot = hit(event)
-        if over { apply(model.click(pressed)) }
-        needsDisplay = true
-    }
-
-    override func scrollWheel(with event: NSEvent) {
-        guard model.maxScroll > 0 else { return }
-        let delta = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.scrollingDeltaY * 12
-        model.scrollBy(-delta)
-        model.hot = hit(event)
-        needsDisplay = true
-        refreshAccessibility()
-    }
+    override func activate(_ part: ShortcutsPart) { apply(model.click(part)) }
 
     // MARK: Accessibility
 
-    func refreshAccessibility() {
-        NSAccessibility.post(element: self, notification: .layoutChanged)
-    }
-
     override func accessibilityChildren() -> [Any]? {
-        var out: [ShortcutsElement] = []
+        var out: [ActionAccessibilityElement] = []
         out.append(element(role: .button, label: Strings.text(.shortcutsClose), rect: model.closeRect, closes: true))
         for item in model.items {
             out.append(element(role: .staticText, label: item.name, rect: item.rect, closes: false))
@@ -189,34 +93,17 @@ final class ShortcutsContentView: NSView {
         return out
     }
 
-    private func element(role: NSAccessibility.Role, label: String, rect: CGRect, closes: Bool) -> ShortcutsElement {
-        let element = ShortcutsElement()
-        element.setAccessibilityParent(self)
-        element.setAccessibilityFrame(screenFrame(of: rect))
-        element.setAccessibilityRole(role)
-        element.setAccessibilityLabel(label)
-        element.setAccessibilityEnabled(true)
-        if closes {
-            element.press = { [weak self] in
-                guard let self else { return }
-                self.apply(self.model.click(.close))
-            }
-        }
-        return element
-    }
-
-    /// A rectangle of this (flipped) view in screen coordinates.
-    func screenFrame(of rect: CGRect) -> CGRect {
-        let inWindow = convert(rect, to: nil)
-        return window?.convertToScreen(inWindow) ?? inWindow
+    private func element(role: NSAccessibility.Role, label: String, rect: CGRect, closes: Bool) -> ActionAccessibilityElement {
+        panelElement(role: role, label: label, rect: rect, press: closes ? { [weak self] in
+            guard let self else { return }
+            self.apply(self.model.click(.close))
+        } : nil)
     }
 
     // MARK: Drawing
 
     private func highlight(_ part: ShortcutsPart) -> NSColor? {
-        if model.pressed == part { return Theme.pressedBg }
-        if model.hot == part { return Theme.hoverBg }
-        return nil
+        PanelPaint.highlight(pressed: model.pressed == part, hovered: model.hot == part)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -230,10 +117,7 @@ final class ShortcutsContentView: NSView {
             Strings.text(.shortcutsTitle), in: CGRect(x: x, y: 18, width: w - 2 * x - 44, height: 36), font: Theme.titleFont,
             color: Theme.text, alignment: .left)
         let close = model.closeRect
-        PanelPaint.fill(ctx, close, radius: close.height / 2, highlight(.close) ?? Theme.buttonBg)
-        PanelPaint.stroke(ctx, close, radius: close.height / 2, width: hairline, Theme.buttonBorder)
-        PanelPaint.symbol(Theme.symbolClose, in: close)
-        if model.focusVisible { PanelPaint.focus(ctx, close, radius: close.height / 2) }
+        PanelPaint.closeButton(ctx, close, highlight: highlight(.close), focused: model.focusVisible, hairline: hairline)
         PanelPaint.fill(ctx, CGRect(x: x, y: head - 10, width: model.innerW, height: hairline), radius: 0, Theme.buttonBorder)
 
         let viewport = model.viewportHeight
@@ -256,9 +140,7 @@ final class ShortcutsContentView: NSView {
                 PanelPaint.fill(ctx, CGRect(x: 0, y: head + k, width: w, height: band), radius: 0, tint)
             }
         }
-        let h = viewport * viewport / (viewport + model.maxScroll)
-        let y = head + (viewport - h) * model.scroll / model.maxScroll
-        PanelPaint.fill(ctx, CGRect(x: w - 9, y: y, width: 3, height: h), radius: 1.5, Theme.sliderBuffered)
+        PanelPaint.scrollThumb(ctx, x: w - 9, top: head, viewport: viewport, offset: model.scroll, maximum: model.maxScroll)
     }
 
     private func drawContent(_ ctx: CGContext, hairline: CGFloat) {

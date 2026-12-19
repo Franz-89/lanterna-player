@@ -20,6 +20,7 @@ use std::time::Duration;
 
 use libloading::Library;
 
+use crate::common::util::lock;
 use crate::error::{CoreError, Result};
 
 mod node;
@@ -492,7 +493,7 @@ impl Mpv {
     pub fn set_wakeup_callback(&self, cb: Box<dyn Fn() + Send + Sync>) {
         let boxed: Box<WakeCallback> = Box::new(cb);
         let ptr = (&*boxed as *const WakeCallback).cast_mut().cast::<c_void>();
-        let mut slot = self.wakeup.lock().unwrap_or_else(|e| e.into_inner());
+        let mut slot = lock(&self.wakeup);
         // SAFETY: the box stays alive in `slot` until the callback is unregistered or replaced.
         unsafe { (self.lib.f.set_wakeup_callback)(self.handle, Some(wakeup_trampoline), ptr) };
         *slot = Some(boxed);

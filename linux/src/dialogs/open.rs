@@ -56,7 +56,7 @@ pub fn dropped_paths(value: &glib::Value) -> (Vec<PathBuf>, usize) {
 }
 
 /// A file filter named `name` that accepts the given extensions.
-fn filter(name: &str, extensions: &[&[&str]]) -> gtk::FileFilter {
+pub(crate) fn filter(name: &str, extensions: &[&[&str]]) -> gtk::FileFilter {
     let filter = gtk::FileFilter::new();
     filter.set_name(Some(name));
     for ext in extensions.iter().flat_map(|list| list.iter()) {
@@ -65,24 +65,35 @@ fn filter(name: &str, extensions: &[&[&str]]) -> gtk::FileFilter {
     filter
 }
 
+/// The "All files" filter every file dialog ends with.
+pub(crate) fn all_files_filter() -> gtk::FileFilter {
+    let all = gtk::FileFilter::new();
+    all.set_name(Some(i18n::all_files()));
+    all.add_pattern("*");
+    all
+}
+
+/// A modal file dialog titled `title` offering `filters` in order; the first one is the default.
+pub(crate) fn file_dialog(title: &str, filters: &[&gtk::FileFilter]) -> gtk::FileDialog {
+    let list = gio::ListStore::new::<gtk::FileFilter>();
+    for f in filters {
+        list.append(*f);
+    }
+    gtk::FileDialog::builder()
+        .title(title)
+        .modal(true)
+        .filters(&list)
+        .default_filter(filters[0])
+        .build()
+}
+
 /// The open dialog: "All media files" (the default), "Video", "Audio" and "All files".
 pub fn dialog() -> gtk::FileDialog {
     let media = filter(i18n::media_files(), &[video_suffixes(), audio_suffixes()]);
     let video = filter(i18n::video_files(), &[video_suffixes()]);
     let audio = filter(i18n::audio_files(), &[audio_suffixes()]);
-    let all = gtk::FileFilter::new();
-    all.set_name(Some(i18n::all_files()));
-    all.add_pattern("*");
-    let filters = gio::ListStore::new::<gtk::FileFilter>();
-    for f in [&media, &video, &audio, &all] {
-        filters.append(f);
-    }
-    gtk::FileDialog::builder()
-        .title(i18n::open_dialog_title())
-        .modal(true)
-        .filters(&filters)
-        .default_filter(&media)
-        .build()
+    let all = all_files_filter();
+    file_dialog(i18n::open_dialog_title(), &[&media, &video, &audio, &all])
 }
 
 #[cfg(test)]

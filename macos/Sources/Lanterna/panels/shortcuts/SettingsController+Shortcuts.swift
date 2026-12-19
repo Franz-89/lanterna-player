@@ -6,35 +6,18 @@ extension SettingsController {
     func openShortcuts() {
         guard let host else { return }
         if isOpen, content == .shortcuts { return }
-        panel?.isHidden = true
-        aboutPanel?.isHidden = true
-        playlistPanel?.isHidden = true
-        let wasOpen = isOpen
-        content = .shortcuts
-        isOpen = true
         let client = host.bounds.size
         let model = ShortcutsPanelModel(
             groups: ShortcutGroups.from(KeyBindings.all), width: ShortcutsPanelModel.width(forClient: client.width),
             height: SettingsLayout.panelFrame(client: client).height, measure: ShortcutsPanelView.measure)
-        let view: ShortcutsPanelView
-        if let shortcutsPanel {
-            view = shortcutsPanel
-            view.reset(model: model)
-        } else {
-            view = ShortcutsPanelView(model: model)
-            view.onOutcome = { [weak self] in self?.apply($0) }
-            host.addSubview(view)
-            shortcutsPanel = view
-        }
-        view.isHidden = false
-        place(view)
-        if !wasOpen {
-            onOpenChanged?(true)
-            animate(to: 1)
-        } else {
-            onProgress?(CGFloat(progress))
-        }
-        window.makeFirstResponder(nil)
+        presentPanel(
+            .shortcuts, in: host, slot: \.shortcutsPanel,
+            make: {
+                let view = ShortcutsPanelView(model: model)
+                view.onOutcome = { [weak self] in self?.apply($0) }
+                return view
+            },
+            reset: { $0.reset(model: model) })
     }
 
     /// The panel's lines depend on the language: make the model again for the open panel.

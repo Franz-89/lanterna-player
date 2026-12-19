@@ -5,5 +5,7 @@ pub(crate) mod logging;
 #[cfg(test)]
 pub(crate) mod mime;
 pub(crate) mod portal;
+#[cfg(test)]
+pub(crate) mod test_support;
 pub(crate) mod timing;
 pub(crate) mod util;

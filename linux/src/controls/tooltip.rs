@@ -1,6 +1,5 @@
 //! The seek tooltip and the thumbnails shown in it.
 
-use crate::app::startup;
 use crate::app::state::Drag;
 use crate::app::state::Inner;
 use crate::app::state::alive;
@@ -145,12 +144,7 @@ impl Inner {
         let Some(path) = s.media_path.clone() else {
             return;
         };
-        let worker = s.thumbs.get_or_insert_with(|| {
-            ThumbWorker::spawn(
-                startup::libmpv_path(),
-                lanterna_core::default_dirs().data_dir.join("thumbnails"),
-            )
-        });
+        let worker = s.thumbs.get_or_insert_with(ThumbWorker::spawn_default);
         worker.request(ThumbRequest {
             path,
             bucket,

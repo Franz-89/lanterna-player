@@ -38,20 +38,27 @@ pub fn is_second_lens_file(path: &Path) -> bool {
     matches!(pair_parts(path), Some((false, _)))
 }
 
-/// The full-quality recording an LRV preview belongs to: `LRV_<date>_<time>_11_NNN.insv` (or `.lrv`)
-/// maps to `VID_<date>_<time>_00_NNN.insv` in the same folder. The returned path is not checked against
-/// the disk. `None` for any other name.
-pub fn lrv_original_of(path: &Path) -> Option<PathBuf> {
+/// Splits `<head>_<lens>_<digits>.<ext>` into `(head, lens, digits, ext)`; `digits` is a non-empty run of
+/// ASCII digits. `None` for any other name. The callers apply their own rules to the parts.
+fn recording_name_parts(path: &Path) -> Option<(&str, &str, &str, &str)> {
     let name = path.file_name()?.to_str()?;
     let (stem, ext) = name.rsplit_once('.')?;
-    if !(ext.eq_ignore_ascii_case("insv") || ext.eq_ignore_ascii_case("lrv")) {
-        return None;
-    }
     let (head, digits) = stem.rsplit_once('_')?;
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     let (head, lens) = head.rsplit_once('_')?;
+    Some((head, lens, digits, ext))
+}
+
+/// The full-quality recording an LRV preview belongs to: `LRV_<date>_<time>_11_NNN.insv` (or `.lrv`)
+/// maps to `VID_<date>_<time>_00_NNN.insv` in the same folder. The returned path is not checked against
+/// the disk. `None` for any other name.
+pub fn lrv_original_of(path: &Path) -> Option<PathBuf> {
+    let (head, lens, digits, ext) = recording_name_parts(path)?;
+    if !(ext.eq_ignore_ascii_case("insv") || ext.eq_ignore_ascii_case("lrv")) {
+        return None;
+    }
     if lens != "11" || !head.get(..4)?.eq_ignore_ascii_case("LRV_") || head.len() == 4 {
         return None;
     }
@@ -75,16 +82,10 @@ pub fn lrv_of(original: &Path) -> Option<PathBuf> {
 
 /// `(is_primary, partner file name)` for a pair file name.
 pub(super) fn pair_parts(path: &Path) -> Option<(bool, String)> {
-    let name = path.file_name()?.to_str()?;
-    let (stem, ext) = name.rsplit_once('.')?;
+    let (head, lens, digits, ext) = recording_name_parts(path)?;
     if !ext.eq_ignore_ascii_case("insv") {
         return None;
     }
-    let (head, digits) = stem.rsplit_once('_')?;
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let (head, lens) = head.rsplit_once('_')?;
     let (primary, other) = match lens {
         "00" => (true, "10"),
         "10" => (false, "00"),

@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::error::Result;
-use crate::util::dir_size;
+use crate::util::{dir_size, remove_dir_if_exists};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ComponentKind {
@@ -235,34 +235,34 @@ pub const MACOS_COMPONENTS: [Component; 2] = [WHISPER_RUNTIME_MACOS_ARM64, LLAMA
 pub fn find(id: &str) -> Option<&'static Component> {
     COMPONENTS.iter().chain(LINUX_COMPONENTS.iter()).chain(MACOS_COMPONENTS.iter()).find(|c| c.id == id)
 }
-/// The speech engine to download for this platform and processor, if there is one.
-pub fn whisper_runtime() -> Option<&'static Component> {
+/// Picks the entry for this platform and processor out of the four supported ones.
+fn runtime_for_host(
+    windows_x64: &'static Component,
+    linux_x64: &'static Component,
+    linux_arm64: &'static Component,
+    mac_arm64: &'static Component,
+) -> Option<&'static Component> {
     if cfg!(all(windows, target_arch = "x86_64")) {
-        Some(&COMPONENTS[0])
+        Some(windows_x64)
     } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        Some(&LINUX_COMPONENTS[0])
+        Some(linux_x64)
     } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
-        Some(&LINUX_COMPONENTS[1])
+        Some(linux_arm64)
     } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        Some(&MACOS_COMPONENTS[0])
+        Some(mac_arm64)
     } else {
         None
     }
 }
 
+/// The speech engine to download for this platform and processor, if there is one.
+pub fn whisper_runtime() -> Option<&'static Component> {
+    runtime_for_host(&COMPONENTS[0], &LINUX_COMPONENTS[0], &LINUX_COMPONENTS[1], &MACOS_COMPONENTS[0])
+}
+
 /// The translation engine to download for this platform and processor, if there is one.
 pub fn llama_runtime() -> Option<&'static Component> {
-    if cfg!(all(windows, target_arch = "x86_64")) {
-        Some(&COMPONENTS[3])
-    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        Some(&LINUX_COMPONENTS[2])
-    } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
-        Some(&LINUX_COMPONENTS[3])
-    } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        Some(&MACOS_COMPONENTS[1])
-    } else {
-        None
-    }
+    runtime_for_host(&COMPONENTS[3], &LINUX_COMPONENTS[2], &LINUX_COMPONENTS[3], &MACOS_COMPONENTS[1])
 }
 
 /// `%LOCALAPPDATA%\Lanterna\models` (the local, non-roaming data folder; large files must not roam);
@@ -311,10 +311,7 @@ pub fn space_used(root: &Path) -> u64 {
 
 /// Deletes everything under the models root. A missing folder is not an error.
 pub fn remove_all(root: &Path) -> Result<()> {
-    match std::fs::remove_dir_all(root) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
-        _ => Ok(()),
-    }
+    Ok(remove_dir_if_exists(root)?)
 }
 
 /// The two whisper models.

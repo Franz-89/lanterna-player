@@ -1,4 +1,5 @@
 use super::*;
+use crate::video360::test_support::{camera_sample_root, mp4_box as bx, mp4_full_box as full, put_varint};
 use std::io::Cursor;
 
 #[test]
@@ -21,17 +22,9 @@ const ONE_RS: &str = "2_1632.300_1605.970_1629.610_-0.045_-0.138_179.385_1629.17
 const X3: &str = "2_2886.200_2971.070_3001.140_0.050_-0.146_90.082_2896.550_8929.650_2980.540_-0.056_-0.187_90.277_11904_5952_2887";
 const X4: &str = "2_2899.550_4000.090_2998.810_-0.589_0.120_89.441_2893.330_12000.570_3004.390_0.499_0.036_90.032_16000_6000_1095";
 
-fn put_varint(out: &mut Vec<u8>, mut v: usize) {
-    while v >= 0x80 {
-        out.push((v & 0x7f) as u8 | 0x80);
-        v >>= 7;
-    }
-    out.push(v as u8);
-}
-
 fn field(out: &mut Vec<u8>, number: u8, s: &str) {
     out.push(number << 3 | 2);
-    put_varint(out, s.len());
+    put_varint(out, s.len() as u64);
     out.extend_from_slice(s.as_bytes());
 }
 
@@ -245,17 +238,6 @@ fn name_check_accepts_insv_and_lrv_in_any_case() {
 
 // --- synthetic MP4 -------------------------------------------------------------------
 
-fn bx(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
-    let mut v = ((8 + payload.len()) as u32).to_be_bytes().to_vec();
-    v.extend_from_slice(kind);
-    v.extend_from_slice(payload);
-    v
-}
-
-fn full(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
-    bx(kind, &[&[0u8; 4][..], payload].concat())
-}
-
 fn trak(handler: &[u8; 4], entry_kind: &[u8; 4], w: u16, h: u16) -> Vec<u8> {
     let mut body = vec![0u8; 24];
     body.extend_from_slice(&w.to_be_bytes());
@@ -399,32 +381,24 @@ fn osv_with_two_equal_tracks_is_two_tracks_without_a_trailer() {
 
 // --- motion data -------------------------------------------------------------------------
 
-fn put_varint64(out: &mut Vec<u8>, mut v: u64) {
-    while v >= 0x80 {
-        out.push((v & 0x7f) as u8 | 0x80);
-        v >>= 7;
-    }
-    out.push(v as u8);
-}
-
 /// Metadata protobuf with the motion fields: first frame (24), 16-bit samples (62) and the
 /// accelerometer range (65.1), each only when given.
 fn imu_metadata(model: &str, first_frame: Option<u64>, raw: bool, acc_range: Option<u64>) -> Vec<u8> {
     let mut m = metadata(model, X5);
     if let Some(t) = first_frame {
-        put_varint64(&mut m, 24 << 3);
-        put_varint64(&mut m, t);
+        put_varint(&mut m, 24 << 3);
+        put_varint(&mut m, t);
     }
-    put_varint64(&mut m, 62 << 3);
-    put_varint64(&mut m, u64::from(raw));
+    put_varint(&mut m, 62 << 3);
+    put_varint(&mut m, u64::from(raw));
     if let Some(range) = acc_range {
         let mut inner = Vec::new();
-        put_varint64(&mut inner, 1 << 3);
-        put_varint64(&mut inner, range);
-        put_varint64(&mut inner, 2 << 3);
-        put_varint64(&mut inner, 2000);
-        put_varint64(&mut m, 65 << 3 | 2);
-        put_varint64(&mut m, inner.len() as u64);
+        put_varint(&mut inner, 1 << 3);
+        put_varint(&mut inner, range);
+        put_varint(&mut inner, 2 << 3);
+        put_varint(&mut inner, 2000);
+        put_varint(&mut m, 65 << 3 | 2);
+        put_varint(&mut m, inner.len() as u64);
         m.extend_from_slice(&inner);
     }
     m
@@ -538,6 +512,27 @@ fn records_listed_only_in_the_record_index_are_found() {
     assert!(up_of(&[body.clone(), footer(body.len(), 3)].concat()).is_none());
 }
 
+/// Feeds `try_read` every prefix and every suffix of `bytes` cut at multiples of `step`.
+fn try_truncations(bytes: &[u8], step: usize, mut try_read: impl FnMut(&[u8])) {
+    for cut in (0..bytes.len()).step_by(step) {
+        try_read(&bytes[..cut]);
+        try_read(&bytes[cut..]);
+    }
+}
+
+/// `len` deterministic pseudo-random bytes (xorshift32 from `seed`).
+fn noise_bytes(seed: u32, len: usize) -> Vec<u8> {
+    let mut x = seed;
+    (0..len)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x as u8
+        })
+        .collect()
+}
+
 #[test]
 fn missing_truncated_or_garbage_motion_data_gives_no_up_and_never_panics() {
     let meta = record(1, 1, &imu_metadata("Insta360 X3", None, true, Some(32)));
@@ -550,19 +545,10 @@ fn missing_truncated_or_garbage_motion_data_gives_no_up_and_never_panics() {
     // Every truncation of a good file, and garbage samples.
     let good = with_trailer(&[0u8; 32], &[meta.clone(), full], 3);
     assert!(up_of(&good).is_some());
-    for cut in (0..good.len()).step_by(997) {
-        let _ = up_of(&good[..cut]);
-        let _ = up_of(&good[cut..]);
-    }
-    let mut x = 0x1234_5678u32;
-    let noise: Vec<u8> = (0..60_000)
-        .map(|_| {
-            x ^= x << 13;
-            x ^= x >> 17;
-            x ^= x << 5;
-            x as u8
-        })
-        .collect();
+    try_truncations(&good, 997, |bytes| {
+        let _ = up_of(bytes);
+    });
+    let noise = noise_bytes(0x1234_5678, 60_000);
     let _ = up_of(&with_trailer(&[], &[meta.clone(), record(3, 0, &noise)], 3));
     let doubles = record(1, 1, &imu_metadata("Insta360 ONE X2", Some(u64::MAX), false, None));
     let _ = up_of(&with_trailer(&[], &[doubles, record(3, 0, &noise)], 3));
@@ -680,19 +666,10 @@ fn missing_truncated_or_garbage_motion_records_give_none_and_never_panic() {
     let in_time: Vec<(u64, [i32; 3], [i32; 3])> = s.iter().map(|(t, a, g)| (t + 12_500_000, *a, *g)).collect();
     assert_eq!(motion_of(&with_trailer(&[], &[late, record(3, 0, &raw_motion(&in_time))], 3)).expect("2.5 s late").samples[0].t, 2.5);
     // Every truncation, and noise.
-    for cut in (0..good.len()).step_by(499) {
-        let _ = motion_of(&good[..cut]);
-        let _ = motion_of(&good[cut..]);
-    }
-    let mut x = 0x9e37_79b9u32;
-    let noise: Vec<u8> = (0..40_000)
-        .map(|_| {
-            x ^= x << 13;
-            x ^= x >> 17;
-            x ^= x << 5;
-            x as u8
-        })
-        .collect();
+    try_truncations(&good, 499, |bytes| {
+        let _ = motion_of(bytes);
+    });
+    let noise = noise_bytes(0x9e37_79b9, 40_000);
     let _ = motion_of(&with_trailer(&[], &[meta.clone(), record(3, 0, &noise)], 3));
     let doubles = record(1, 1, &imu_metadata("Insta360 ONE X2", Some(u64::MAX), false, None));
     assert!(motion_of(&with_trailer(&[], &[doubles.clone(), record(3, 0, &noise)], 3)).is_none_or(|m| m.samples.iter().all(|s| s.t.is_finite() && s.acc.iter().chain(&s.gyro).all(|v| v.is_finite()))));
@@ -729,7 +706,7 @@ fn a_cancelled_motion_read_stops_between_chunks_and_a_refused_format_reads_nothi
 // --- real files (skipped when the sample folder is missing) --------------------------------
 
 fn samples() -> Option<PathBuf> {
-    let dir = std::env::var_os("LANTERNA_CAMPIONI").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\WebDev\campioni-360"));
+    let dir = camera_sample_root();
     if dir.is_dir() {
         Some(dir)
     } else {

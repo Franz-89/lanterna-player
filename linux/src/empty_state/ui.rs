@@ -1,6 +1,5 @@
 //! The start screen on the controls side: showing it, leaving it and the Continue watching list.
 
-use crate::app::startup;
 use crate::app::state::Inner;
 use crate::controls::model::AbLoop;
 use crate::controls::thumb::ThumbWorker;
@@ -81,12 +80,9 @@ impl Inner {
             let missing = self.empty.missing_images();
             if !missing.is_empty() {
                 let mut s = self.s.borrow_mut();
-                let worker = s.recent_thumbs.get_or_insert_with(|| {
-                    ThumbWorker::spawn(
-                        startup::libmpv_path(),
-                        lanterna_core::default_dirs().data_dir.join("thumbnails"),
-                    )
-                });
+                let worker = s
+                    .recent_thumbs
+                    .get_or_insert_with(ThumbWorker::spawn_default);
                 worker.request_recent(missing);
             }
         }

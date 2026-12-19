@@ -189,7 +189,7 @@ struct ShortcutsPanelModel {
         self.placed = placed
         columns = count
         contentHeight = content + Self.bottomPad
-        scroll = min(max(scroll, 0), maxScroll)
+        scroll = PanelScroll.clamped(scroll, maximum: maxScroll)
     }
 
     var maxScroll: CGFloat { max(contentHeight - height, 0) }
@@ -202,20 +202,15 @@ struct ShortcutsPanelModel {
         width = newWidth
         height = newHeight
         if changed { relayout() }
-        scroll = min(max(scroll, 0), maxScroll)
+        scroll = PanelScroll.clamped(scroll, maximum: maxScroll)
     }
 
     mutating func scrollBy(_ delta: CGFloat) {
-        scroll = min(max(scroll + delta, 0), maxScroll)
+        scroll = PanelScroll.clamped(scroll + delta, maximum: maxScroll)
     }
 
-    mutating func scrollKey(_ key: AboutScroll) {
-        switch key {
-        case .line(let d): scrollBy(CGFloat(d) * Self.line)
-        case .page(let d): scrollBy(CGFloat(d) * max(viewportHeight - Self.line, Self.line))
-        case .home: scroll = 0
-        case .end: scroll = maxScroll
-        }
+    mutating func scrollKey(_ key: PanelScrollKey) {
+        scroll = PanelScroll.position(after: key, from: scroll, maximum: maxScroll, viewport: viewportHeight, line: Self.line)
     }
 
     /// True when a scrolled rectangle shows at least partly under the header.

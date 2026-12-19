@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::planner::{GAP_EPS, merge_ranges};
 use super::srt::{self, Cue};
 use crate::error::{CoreError, Result};
-use crate::util::{canonical_media_path, dir_size, fnv1a64, normalize_media_separators, write_atomic};
+use crate::util::{dir_size, file_identity, fnv1a64, normalize_media_separators, remove_dir_if_exists, write_atomic};
 
 const SIDECAR_VERSION: u32 = 1;
 
@@ -31,10 +31,8 @@ pub fn cache_key(media: &Path, size: u64, mtime_nanos: u128, audio_track: i64, l
 
 /// [`cache_key`] of a file on disk: canonical path, size and modification time.
 pub fn cache_key_for_file(media: &Path, audio_track: i64, language: &str) -> Result<String> {
-    let abs = canonical_media_path(media).or_else(|_| std::path::absolute(media).map(|p| normalize_media_separators(&p)))?;
-    let meta = std::fs::metadata(&abs)?;
-    let mtime = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
-    Ok(cache_key(&abs, meta.len(), mtime, audio_track, language))
+    let (abs, size, mtime) = file_identity(media)?;
+    Ok(cache_key(&abs, size, mtime, audio_track, language))
 }
 
 /// Chunks that must agree on a language before it is fixed for the rest of the file.
@@ -279,10 +277,7 @@ impl SubtitleCache {
 
     /// Deletes all generated subtitles. A missing folder is not an error.
     pub fn remove_all(dir: &Path) -> Result<()> {
-        match std::fs::remove_dir_all(dir) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
-            _ => Ok(()),
-        }
+        Ok(remove_dir_if_exists(dir)?)
     }
 }
 

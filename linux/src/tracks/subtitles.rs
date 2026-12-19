@@ -16,14 +16,16 @@ pub(crate) fn track_osd(
 }
 
 impl Inner {
+    /// The tracks of one kind in the loaded file.
+    pub(crate) fn tracks_of(&self, kind: TrackKind) -> Vec<lanterna_core::Track> {
+        let mut tracks = self.controller.tracks();
+        tracks.retain(|t| t.kind == kind);
+        tracks
+    }
+
     /// Subtitles off when on; otherwise the last track used, or the first one.
     pub(crate) fn toggle_subtitles(self: &Rc<Self>) {
-        let tracks: Vec<_> = self
-            .controller
-            .tracks()
-            .into_iter()
-            .filter(|t| t.kind == TrackKind::Subtitle)
-            .collect();
+        let tracks = self.tracks_of(TrackKind::Subtitle);
         if tracks.is_empty() {
             self.osd(|| i18n::no_subtitles().to_owned(), theme::OSD_HOLD);
             return;

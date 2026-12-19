@@ -58,7 +58,7 @@ enum InterfaceLanguage {
     /// Picks the language before the first window is built. Reads the settings file (a few lines) by itself
     /// because the player, which owns the settings, is still starting on its own thread.
     static func applyAtLaunch() {
-        let settings = try? loadSettings(dir: defaultDirs().configDir, language: SystemLanguage.current)
+        let settings = try? AppSettingsFile.load()
         AppLanguagePreference.syncAtLaunch(setting: settings?.uiLanguage)
         Strings.setLanguage(resolve(settings))
     }

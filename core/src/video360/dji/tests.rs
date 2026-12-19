@@ -1,31 +1,17 @@
 use super::*;
+use crate::video360::test_support::{existing_camera_sample, mp4_box as bx, mp4_full_box as full, put_varint};
 use std::io::Cursor;
 
-const SAMPLE: &str = r"C:\WebDev\campioni-360\dji-osmo360\CAM_20250715191201_0003_D.OSV";
-
 fn real_sample() -> Option<std::path::PathBuf> {
-    let dir = std::env::var_os("LANTERNA_CAMPIONI").map(std::path::PathBuf::from);
-    let p = dir.map_or_else(|| std::path::PathBuf::from(SAMPLE), |d| d.join("dji-osmo360/CAM_20250715191201_0003_D.OSV"));
-    if !p.is_file() {
-        println!("SKIPPED: {} not found", p.display());
-        return None;
-    }
-    Some(p)
+    existing_camera_sample("dji-osmo360/CAM_20250715191201_0003_D.OSV")
 }
 
 // ---- protobuf and MP4 builders
 
-fn var(mut v: u64) -> Vec<u8> {
+fn var(v: u64) -> Vec<u8> {
     let mut out = Vec::new();
-    loop {
-        let b = (v & 0x7f) as u8;
-        v >>= 7;
-        if v == 0 {
-            out.push(b);
-            return out;
-        }
-        out.push(b | 0x80);
-    }
+    put_varint(&mut out, v);
+    out
 }
 
 fn vi(n: u32, v: u64) -> Vec<u8> {
@@ -75,14 +61,6 @@ fn frame_sample(stamp: u32, quaternions: &[[f32; 4]]) -> Vec<u8> {
     let fused = len(1, &att);
     let imu = len(2, &fused);
     len(3, &len(3, &imu))
-}
-
-fn bx(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
-    [(payload.len() as u32 + 8).to_be_bytes().to_vec(), kind.to_vec(), payload.to_vec()].concat()
-}
-
-fn full(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
-    bx(kind, &[vec![0u8; 4], payload.to_vec()].concat())
 }
 
 fn be(v: u32) -> Vec<u8> {
@@ -444,17 +422,9 @@ fn the_real_osmo_360_clip_has_its_motion() {
     assert!((22.0..25.0).contains(&seconds), "{seconds}");
 }
 
-const SAMPLE_II: &str = r"C:\WebDev\campioni-360\dji-osmo360-ii\CAM_20260822131942_0016_D_1.osv";
-
 /// The Osmo 360 II sample: a level motorbike ride, 10.3 s.
 fn real_sample_ii() -> Option<std::path::PathBuf> {
-    let dir = std::env::var_os("LANTERNA_CAMPIONI").map(std::path::PathBuf::from);
-    let p = dir.map_or_else(|| std::path::PathBuf::from(SAMPLE_II), |d| d.join("dji-osmo360-ii/CAM_20260822131942_0016_D_1.osv"));
-    if !p.is_file() {
-        println!("SKIPPED: {} not found", p.display());
-        return None;
-    }
-    Some(p)
+    existing_camera_sample("dji-osmo360-ii/CAM_20260822131942_0016_D_1.osv")
 }
 
 #[test]

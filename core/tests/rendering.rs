@@ -16,46 +16,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::w;
 
-static SERIAL: Mutex<()> = Mutex::new(());
+mod common;
+use common::mpv::run_mpv;
+use common::paths::{sample, sample_or_skip};
+use common::poll::poll_until;
 
 const WIN_W: i32 = 640;
 const WIN_H: i32 = 360;
-
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("core/ has a parent").to_path_buf()
-}
-
-fn dll() -> Option<PathBuf> {
-    let candidates = match std::env::var_os("LANTERNA_MPV_DLL") {
-        Some(p) => vec![PathBuf::from(p)],
-        None => vec![repo_root().join("vendor").join("libmpv").join("libmpv-2.dll")],
-    };
-    let found = candidates.iter().find(|p| p.is_file()).cloned();
-    if found.is_none() {
-        eprintln!("SKIPPED: libmpv not found (tried {candidates:?}); set LANTERNA_MPV_DLL");
-    }
-    found
-}
-
-fn sample(name: &str) -> PathBuf {
-    let dir = std::env::var_os("LANTERNA_SAMPLES").map(PathBuf::from).unwrap_or_else(|| repo_root().join("samples"));
-    dir.join(name)
-}
-
-/// Runs `f` on a fresh thread (the window and its message loop live there) under a timeout.
-fn run<F: FnOnce(PathBuf) + Send + 'static>(secs: u64, f: F) {
-    let Some(dll) = dll() else { return };
-    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-    let (tx, rx) = std::sync::mpsc::channel();
-    let handle = std::thread::spawn(move || {
-        f(dll);
-        let _ = tx.send(());
-    });
-    match rx.recv_timeout(Duration::from_secs(secs)) {
-        Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => handle.join().expect("test body panicked"),
-        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => panic!("test timed out after {secs}s (hang?)"),
-    }
-}
 
 /// Drains the calling thread's message queue.
 fn pump() {
@@ -71,15 +38,13 @@ fn pump() {
 
 /// Polls `cond` while pumping the window's messages.
 fn wait_for(secs: u64, what: &str, mut cond: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(secs);
-    while Instant::now() < end {
+    let found = poll_until(Duration::from_secs(secs), Duration::from_millis(15), || {
         pump();
-        if cond() {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(15));
+        cond()
+    });
+    if !found {
+        panic!("timed out waiting for: {what}");
     }
-    panic!("timed out waiting for: {what}");
 }
 
 fn settle(ms: u64) {
@@ -201,7 +166,7 @@ impl Rig {
 
     fn open(&self, name: &str) -> MediaInfo {
         let before = self.rec.loaded.lock().unwrap().len();
-        self.player.open(&sample(name)).unwrap();
+        self.player.open(&sample(name, true)).unwrap();
         wait_for(30, "file loaded", || self.rec.loaded.lock().unwrap().len() > before);
         let info = self.rec.loaded.lock().unwrap().last().unwrap().clone();
         wait_for(30, "vo-configured", || self.prop("vo-configured") == "yes");
@@ -256,7 +221,7 @@ fn assert_presents_frames(rig: &Rig, name: &str, expect_w: u32, expect_h: u32) {
 
 #[test]
 fn h264_1080p_presents_frames_and_fills_the_shader_cache() {
-    run(90, |dll| {
+    run_mpv(90, |dll| {
         let rig = start(&dll);
         assert_presents_frames(&rig, "h264-1080p.mp4", 1920, 1080);
         let (took, cache) = rig.finish();
@@ -270,7 +235,7 @@ fn h264_1080p_presents_frames_and_fills_the_shader_cache() {
 
 #[test]
 fn hevc10_hdr10_2160p_presents_frames() {
-    run(120, |dll| {
+    run_mpv(120, |dll| {
         let rig = start(&dll);
         assert_presents_frames(&rig, "hevc10-hdr10-2160p.mp4", 3840, 2160);
         let (took, cache) = rig.finish();
@@ -282,7 +247,7 @@ fn hevc10_hdr10_2160p_presents_frames() {
 
 #[test]
 fn seek_pause_and_frame_step_work_while_rendering() {
-    run(90, |dll| {
+    run_mpv(90, |dll| {
         let rig = start(&dll);
         rig.open("h264-1080p.mp4");
         let p = &rig.player;
@@ -439,7 +404,7 @@ fn wait_for_centre(rig: &Rig, file: &Path, what: &str, ok: impl Fn([f64; 3]) -> 
 
 #[test]
 fn projection_360_renders_the_perspective_view_and_set_view_changes_it() {
-    run(120, |dll| {
+    run_mpv(120, |dll| {
         let rig = start(&dll);
         let info = rig.open("360-equirect-mono.mp4");
         assert_eq!(info.projection.kind, ProjectionKind::Equirectangular);
@@ -470,7 +435,7 @@ fn projection_360_renders_the_perspective_view_and_set_view_changes_it() {
 /// same pixels with the setting on and off.
 #[test]
 fn levelling_the_horizon_leaves_equirectangular_videos_untouched() {
-    run(120, |dll| {
+    run_mpv(120, |dll| {
         let rig = start(&dll);
         let info = rig.open("360-equirect-mono.mp4");
         assert_eq!(info.projection.kind, ProjectionKind::Equirectangular);
@@ -520,11 +485,10 @@ fn dual_fisheye_insta360_two_tracks_show_the_matching_cube_faces() {
 }
 
 fn cube_faces_of(name: &'static str) {
-    if !sample(name).is_file() {
-        eprintln!("SKIPPED: sample {name} missing (run tools/make-samples.sh)");
+    if !sample_or_skip(name, true) {
         return;
     }
-    run(120, move |dll| {
+    run_mpv(120, move |dll| {
         let rig = start(&dll);
         let info = rig.open(name);
         assert_eq!(info.projection.kind, ProjectionKind::DualFisheye);
@@ -559,7 +523,7 @@ fn cube_faces_of(name: &'static str) {
 
 #[test]
 fn dropping_the_player_releases_the_window() {
-    run(60, |dll| {
+    run_mpv(60, |dll| {
         let rig = start(&dll);
         rig.open("h264-1080p.mp4");
         settle(500);

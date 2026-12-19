@@ -36,10 +36,8 @@ impl Aspect {
     pub fn label(self) -> &'static str {
         match self {
             Aspect::Auto => i18n::aspect_auto(),
-            Aspect::Wide16x9 => "16:9",
-            Aspect::Standard4x3 => "4:3",
-            Aspect::Cinema21x9 => "21:9",
-            Aspect::Square => "1:1",
+            // The ratios read the same as their keys.
+            _ => self.key(),
         }
     }
 

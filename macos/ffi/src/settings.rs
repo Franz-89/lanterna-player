@@ -2,6 +2,8 @@ use std::path::Path;
 
 use lanterna_core as lc;
 
+use crate::mirror::mirror_enum;
+use crate::sync::lock_unpoisoned;
 use crate::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -11,25 +13,7 @@ pub enum SubtitleMode {
     Off,
 }
 
-impl From<lc::SubtitleMode> for SubtitleMode {
-    fn from(m: lc::SubtitleMode) -> Self {
-        match m {
-            lc::SubtitleMode::Auto => SubtitleMode::Auto,
-            lc::SubtitleMode::Always => SubtitleMode::Always,
-            lc::SubtitleMode::Off => SubtitleMode::Off,
-        }
-    }
-}
-
-impl From<SubtitleMode> for lc::SubtitleMode {
-    fn from(m: SubtitleMode) -> Self {
-        match m {
-            SubtitleMode::Auto => lc::SubtitleMode::Auto,
-            SubtitleMode::Always => lc::SubtitleMode::Always,
-            SubtitleMode::Off => lc::SubtitleMode::Off,
-        }
-    }
-}
+mirror_enum!(lc::SubtitleMode, SubtitleMode; Auto, Always, Off);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct WindowGeometry {
@@ -61,29 +45,7 @@ pub enum WindowSize {
     Custom,
 }
 
-impl From<lc::settings::WindowSize> for WindowSize {
-    fn from(w: lc::settings::WindowSize) -> Self {
-        use lc::settings::WindowSize as W;
-        match w {
-            W::Half => WindowSize::Half,
-            W::Original => WindowSize::Original,
-            W::Double => WindowSize::Double,
-            W::Custom => WindowSize::Custom,
-        }
-    }
-}
-
-impl From<WindowSize> for lc::settings::WindowSize {
-    fn from(w: WindowSize) -> Self {
-        use lc::settings::WindowSize as W;
-        match w {
-            WindowSize::Half => W::Half,
-            WindowSize::Original => W::Original,
-            WindowSize::Double => W::Double,
-            WindowSize::Custom => W::Custom,
-        }
-    }
-}
+mirror_enum!(lc::settings::WindowSize, WindowSize; Half, Original, Double, Custom);
 
 /// Text subtitle size (mpv `sub-scale` 0.75, 1, 1.25, 1.5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -94,27 +56,7 @@ pub enum SubtitleSize {
     ExtraLarge,
 }
 
-impl From<lc::SubtitleSize> for SubtitleSize {
-    fn from(s: lc::SubtitleSize) -> Self {
-        match s {
-            lc::SubtitleSize::Small => SubtitleSize::Small,
-            lc::SubtitleSize::Normal => SubtitleSize::Normal,
-            lc::SubtitleSize::Large => SubtitleSize::Large,
-            lc::SubtitleSize::ExtraLarge => SubtitleSize::ExtraLarge,
-        }
-    }
-}
-
-impl From<SubtitleSize> for lc::SubtitleSize {
-    fn from(s: SubtitleSize) -> Self {
-        match s {
-            SubtitleSize::Small => lc::SubtitleSize::Small,
-            SubtitleSize::Normal => lc::SubtitleSize::Normal,
-            SubtitleSize::Large => lc::SubtitleSize::Large,
-            SubtitleSize::ExtraLarge => lc::SubtitleSize::ExtraLarge,
-        }
-    }
-}
+mirror_enum!(lc::SubtitleSize, SubtitleSize; Small, Normal, Large, ExtraLarge);
 
 /// How playback repeats: not at all, the current file, or the whole folder playlist.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -187,25 +129,7 @@ pub enum SpeechModel {
     Fast,
 }
 
-impl From<lc::speech::ModelChoice> for SpeechModel {
-    fn from(m: lc::speech::ModelChoice) -> Self {
-        match m {
-            lc::speech::ModelChoice::Auto => SpeechModel::Auto,
-            lc::speech::ModelChoice::Accurate => SpeechModel::Accurate,
-            lc::speech::ModelChoice::Fast => SpeechModel::Fast,
-        }
-    }
-}
-
-impl From<SpeechModel> for lc::speech::ModelChoice {
-    fn from(m: SpeechModel) -> Self {
-        match m {
-            SpeechModel::Auto => lc::speech::ModelChoice::Auto,
-            SpeechModel::Accurate => lc::speech::ModelChoice::Accurate,
-            SpeechModel::Fast => lc::speech::ModelChoice::Fast,
-        }
-    }
-}
+mirror_enum!(lc::speech::ModelChoice, SpeechModel; Auto, Accurate, Fast);
 
 /// The local translation model: automatic (from this Mac's memory), Hy-MT3 1.8B (light) or Hy-MT3 7B (accurate).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -215,25 +139,7 @@ pub enum TranslationChoice {
     Accurate,
 }
 
-impl From<lc::speech::TranslationChoice> for TranslationChoice {
-    fn from(c: lc::speech::TranslationChoice) -> Self {
-        match c {
-            lc::speech::TranslationChoice::Auto => TranslationChoice::Auto,
-            lc::speech::TranslationChoice::Light => TranslationChoice::Light,
-            lc::speech::TranslationChoice::Accurate => TranslationChoice::Accurate,
-        }
-    }
-}
-
-impl From<TranslationChoice> for lc::speech::TranslationChoice {
-    fn from(c: TranslationChoice) -> Self {
-        match c {
-            TranslationChoice::Auto => lc::speech::TranslationChoice::Auto,
-            TranslationChoice::Light => lc::speech::TranslationChoice::Light,
-            TranslationChoice::Accurate => lc::speech::TranslationChoice::Accurate,
-        }
-    }
-}
+mirror_enum!(lc::speech::TranslationChoice, TranslationChoice; Auto, Light, Accurate);
 
 impl From<lc::Settings> for Settings {
     fn from(s: lc::Settings) -> Self {
@@ -315,11 +221,11 @@ impl Settings {
 pub(crate) static LAST_CORE: std::sync::Mutex<Option<lc::Settings>> = std::sync::Mutex::new(None);
 
 pub(crate) fn last_core_settings() -> lc::Settings {
-    LAST_CORE.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default()
+    lock_unpoisoned(&LAST_CORE).clone().unwrap_or_default()
 }
 
 pub(crate) fn remember_core_settings(settings: &lc::Settings) {
-    *LAST_CORE.lock().unwrap_or_else(|e| e.into_inner()) = Some(settings.clone());
+    *lock_unpoisoned(&LAST_CORE) = Some(settings.clone());
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]

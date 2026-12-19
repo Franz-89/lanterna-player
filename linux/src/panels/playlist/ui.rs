@@ -13,15 +13,7 @@ use crate::panels::playlist::{Outcome, PanelKey, PlaylistPanel};
 impl Inner {
     /// Ctrl+P and the menu: opens the playlist, or closes it when it is the panel showing.
     pub(crate) fn toggle_playlist(self: &Rc<Self>) {
-        let showing = self.panel_open()
-            && self
-                .layer
-                .read(|m| matches!(m.panel, Some(Panel::Playlist(_))));
-        if showing {
-            self.close_panel();
-        } else {
-            self.open_playlist();
-        }
+        self.toggle_panel(|p| matches!(p, Panel::Playlist(_)), Self::open_playlist);
     }
 
     pub(super) fn open_playlist(self: &Rc<Self>) {

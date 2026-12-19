@@ -258,7 +258,7 @@ Cross-platform i18n consumers (must change if windows-kit/i18n moves; recommende
 - macos/build.sh:36 (comment); macos/tools/gen-strings.py:5 (doc), :158 (generated header text), :194 `root.parent / "windows-kit" / "i18n"`; macos/ffi/src/strings.rs:98 `include_str!("../../../windows-kit/i18n/en.toml")`; macos/i18n/*.toml:2 (comments in 10 files); macos Swift doc comments: Strings.swift:3, InterfaceLanguage.swift:5, Theme.swift:143, Controls/NoticeSeverity.swift:4, Controls/OSDView.swift:94.
 - Generated Swift file header at macos gen output (line 158 of gen-strings.py) would change text of a generated file.
 
-Docs mentioning these paths (text only): README.md:34,58 (mentions `windows/`, `windows/tools/build-libmpv.sh`), docs/windows-app-spec.md, docs/macos-app-spec.md, docs/linux-app-spec.md, docs/verifiche-utente.md, docs/plans/lanterna-plan.md, docs/plans/sito-plan.md, docs/superpowers/specs/2026-12-18-*.md.
+Docs mentioning these paths (text only): README.md:34,58 (mentions `windows/`, `windows/tools/build-libmpv.sh`), docs/windows-app-spec.md, docs/macos-app-spec.md, docs/linux-app-spec.md, docs/user-checks.md, docs/plans/lanterna-plan.md, docs/plans/site-plan.md, docs/superpowers/specs/2026-12-18-*.md.
 
 ### Risks / flags summary
 - Moving crates is path-only, but the three build scripts (windows/build.rs:62, setup/build.rs:12,32, installer scripts `$root`) and the shared i18n readers (linux/build.rs:41, macos gen-strings.py:194, macos/ffi/src/strings.rs:98, linux.yml:6,9) are the load-bearing edits.

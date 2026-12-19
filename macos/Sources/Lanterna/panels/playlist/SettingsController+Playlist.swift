@@ -11,35 +11,18 @@ extension SettingsController {
     func openPlaylist(paths: [String], current: Int) {
         guard let host, !paths.isEmpty else { return }
         if isOpen, content == .playlist { return }
-        panel?.isHidden = true
-        aboutPanel?.isHidden = true
-        shortcutsPanel?.isHidden = true
-        let wasOpen = isOpen
-        content = .playlist
-        isOpen = true
         let client = host.bounds.size
         let model = PlaylistPanelModel(
             width: PlaylistPanelModel.width(forClient: client.width), height: SettingsLayout.panelFrame(client: client).height,
             paths: paths, current: current)
-        let view: PlaylistPanelView
-        if let playlistPanel {
-            view = playlistPanel
-            view.reset(model: model)
-        } else {
-            view = PlaylistPanelView(model: model)
-            view.onOutcome = { [weak self] in self?.apply($0) }
-            host.addSubview(view)
-            playlistPanel = view
-        }
-        view.isHidden = false
-        place(view)
-        if !wasOpen {
-            onOpenChanged?(true)
-            animate(to: 1)
-        } else {
-            onProgress?(CGFloat(progress))
-        }
-        window.makeFirstResponder(nil)
+        presentPanel(
+            .playlist, in: host, slot: \.playlistPanel,
+            make: {
+                let view = PlaylistPanelView(model: model)
+                view.onOutcome = { [weak self] in self?.apply($0) }
+                return view
+            },
+            reset: { $0.reset(model: model) })
     }
 
     /// The playlist or the playing file changed while the panel is open.

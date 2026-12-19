@@ -129,6 +129,20 @@ impl Spec {
             bounds,
         }
     }
+
+    /// A button the keyboard can reach; `focused` when it has the keyboard focus.
+    fn button(
+        key: Key,
+        parent: Option<Key>,
+        name: impl Into<String>,
+        bounds: Rect,
+        focused: bool,
+    ) -> Spec {
+        let mut s = Spec::new(key, parent, Role::Button, name, bounds);
+        s.focusable = true;
+        s.focused = focused;
+        s
+    }
 }
 
 /// What the layer shows, as a screen reader should see it, in tree order (a parent before its
@@ -291,16 +305,13 @@ pub(super) fn settings_specs(p: &SettingsPanel, at: Rect, out: &mut Vec<Spec>) {
         at,
     ));
     let parent = Some(Key::Settings);
-    let mut close = Spec::new(
+    out.push(Spec::button(
         Key::SettingsClose,
         parent,
-        Role::Button,
         i18n::settings_close(),
         SettingsPanel::close_rect(),
-    );
-    close.focusable = true;
-    close.focused = p.focus == Stop::Close;
-    out.push(close);
+        p.focus == Stop::Close,
+    ));
     let parts = p.parts();
     for (i, row) in p.rows.iter().enumerate() {
         let control = p.control_rect(i);
@@ -366,12 +377,8 @@ pub(super) fn about_specs(a: &AboutPanel, at: Rect, out: &mut Vec<Spec>) {
     ));
     let parent = Some(Key::About);
     let button = |key: Key, part: AboutPart, name: &str| {
-        a.part_rect(part).map(|r| {
-            let mut s = Spec::new(key, parent, Role::Button, name, r);
-            s.focusable = true;
-            s.focused = a.focus == part;
-            s
-        })
+        a.part_rect(part)
+            .map(|r| Spec::button(key, parent, name, r, a.focus == part))
     };
     out.extend(button(
         Key::AboutClose,
@@ -419,16 +426,13 @@ pub(super) fn shortcuts_specs(s: &ShortcutsPanel, at: Rect, out: &mut Vec<Spec>)
         at,
     ));
     let parent = Some(Key::Shortcuts);
-    let mut close = Spec::new(
+    out.push(Spec::button(
         Key::ShortcutsClose,
         parent,
-        Role::Button,
         i18n::shortcuts_close(),
         s.close_rect(),
-    );
-    close.focusable = true;
-    close.focused = s.focus_visible;
-    out.push(close);
+        s.focus_visible,
+    ));
     for (n, item) in s.items().into_iter().enumerate() {
         out.push(Spec::new(
             Key::ShortcutsLine(n),
@@ -444,16 +448,13 @@ pub(super) fn playlist_specs(l: &PlaylistPanel, at: Rect, out: &mut Vec<Spec>) {
     let title = i18n::text(i18n::Key::PlaylistTitle);
     out.push(Spec::new(Key::Playlist, None, Role::Group, title, at));
     let parent = Some(Key::Playlist);
-    let mut close = Spec::new(
+    out.push(Spec::button(
         Key::PlaylistClose,
         parent,
-        Role::Button,
         i18n::text(i18n::Key::PlaylistClose),
         l.close_rect(),
-    );
-    close.focusable = true;
-    close.focused = l.focus_visible && l.focus == PlaylistPart::Close;
-    out.push(close);
+        l.focus_visible && l.focus == PlaylistPart::Close,
+    ));
     out.push(Spec::new(
         Key::PlaylistList,
         parent,

@@ -19,16 +19,7 @@ final class RecentRowsView: NSView {
     private var hot: Int?
     private var pressed: Int?
     private var tracking: NSTrackingArea?
-    private var elements: [RowElement] = []
-
-    /// One row for assistive technology: a button that opens the file.
-    private final class RowElement: NSAccessibilityElement {
-        var press: (() -> Void)?
-        override func accessibilityPerformPress() -> Bool {
-            press?()
-            return true
-        }
-    }
+    private var elements: [ActionAccessibilityElement] = []
 
     override var isFlipped: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -167,7 +158,8 @@ final class RecentRowsView: NSView {
 
     private func rebuildAccessibility() {
         elements = entries.enumerated().map { i, entry in
-            let element = RowElement()
+            let element = ActionAccessibilityElement()
+            element.alwaysReportsPress = true
             element.setAccessibilityRole(.button)
             element.setAccessibilityLabel(RecentRules.name(entry))
             element.setAccessibilityParent(self)

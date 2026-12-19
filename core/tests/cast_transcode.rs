@@ -13,14 +13,14 @@ use lanterna_core::cast::{
 };
 use lanterna_core::cast::{HwEncoder, LiveSource, Reason};
 
-fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
-}
+mod common;
+use common::assert_ts_sync;
+use common::paths::sample;
 
 fn ffmpeg() -> PathBuf {
     #[cfg(windows)]
     {
-        root().join("vendor").join("libmpv").join("ffmpeg.exe")
+        common::paths::repo_root().join("vendor").join("libmpv").join("ffmpeg.exe")
     }
     // On Linux there is no bundled ffmpeg: use the one on PATH. On a Mac these tests skip themselves:
     // the app ships its own ffmpeg and Homebrew's differs in the subtitle and HDR output they check.
@@ -36,13 +36,9 @@ fn ffmpeg() -> PathBuf {
     }
 }
 
-fn sample(name: &str) -> PathBuf {
-    root().join("samples").join(name)
-}
-
 /// The tools and the sample, or a message saying why the test is skipped.
 fn needs(sample_name: &str) -> Option<PathBuf> {
-    let file = sample(sample_name);
+    let file = sample(sample_name, false);
     if !ffmpeg().is_file() || !file.is_file() {
         eprintln!("SKIPPED: {} or {} is missing", ffmpeg().display(), file.display());
         return None;
@@ -96,16 +92,6 @@ fn convert_plan(media: &CastMedia, caps: &EncoderCaps, prefs: &CastPrefs) -> Cas
     let plan = decide(media, &device, prefs, caps).expect("a plan");
     assert_eq!(plan.mode, CastMode::Convert, "{plan:?}");
     plan
-}
-
-/// Checks `data` is a clean MPEG-TS: sync byte 0x47 every 188 bytes.
-fn assert_ts(data: &[u8]) {
-    assert!(data.len() >= 188, "only {} bytes", data.len());
-    for (i, packet) in data.chunks(188).enumerate() {
-        if packet.len() == 188 {
-            assert_eq!(packet[0], 0x47, "no sync byte at packet {i}");
-        }
-    }
 }
 
 /// PTS (seconds) of the first video PES packet.
@@ -169,7 +155,7 @@ fn remux_h264_from_the_start_and_from_the_middle() {
     let estimate = estimate_len(&plan, &media, std::fs::metadata(&file).unwrap().len());
 
     let whole = run(&src, 0.0, usize::MAX);
-    assert_ts(&whole.data);
+    assert_ts_sync(&whole.data, 1);
     assert!(whole.data.len() as u64 <= estimate, "{} bytes of stream, {estimate} announced", whole.data.len());
     let pts = first_video_pts(&whole.data).expect("a video PES packet");
     assert!(pts < 2.5, "starts near 0, not at {pts}");
@@ -184,7 +170,7 @@ fn remux_h264_from_the_start_and_from_the_middle() {
     );
 
     let mid = run(&src, 15.0, usize::MAX);
-    assert_ts(&mid.data);
+    assert_ts_sync(&mid.data, 1);
     assert!(mid.data.len() as u64 <= estimate);
     assert!(mid.data.len() < whole.data.len() * 3 / 4, "about half of the stream");
     let pts = first_video_pts(&mid.data).expect("a video PES packet");
@@ -230,7 +216,7 @@ fn convert_hevc_hdr_4k_to_1080p_from_the_start_and_from_the_middle() {
     let src = source(&plan, &media, &file, caps).on_open(move |info| seen.lock().unwrap().push(info.clone()));
 
     let whole = run(&src, 0.0, usize::MAX);
-    assert_ts(&whole.data);
+    assert_ts_sync(&whole.data, 1);
     assert!(whole.data.len() as u64 <= estimate, "{} bytes of stream, {estimate} announced", whole.data.len());
     let pts = first_video_pts(&whole.data).expect("a video PES packet");
     assert!(pts < 2.5, "{pts}");
@@ -245,7 +231,7 @@ fn convert_hevc_hdr_4k_to_1080p_from_the_start_and_from_the_middle() {
     );
 
     let mid = run(&src, 7.0, usize::MAX);
-    assert_ts(&mid.data);
+    assert_ts_sync(&mid.data, 1);
     assert!(mid.data.len() as u64 <= estimate);
     let pts = first_video_pts(&mid.data).expect("a video PES packet");
     assert!((6.5..=8.5).contains(&pts), "-ss 7 -copyts: first video PTS {pts}");
@@ -286,7 +272,7 @@ fn a_failing_ffmpeg_gives_a_clean_error_after_trying_both_pipelines() {
 fn burn_in_text_subtitles_embedded_and_external_with_a_difficult_path() {
     let Some(file) = needs("multi-audio-subs.mkv") else { return };
     let Some(caps) = caps_or_skip() else { return };
-    let ass = sample("subs.ass");
+    let ass = sample("subs.ass", false);
     if !ass.is_file() {
         eprintln!("SKIPPED: {} missing", ass.display());
         return;
@@ -316,7 +302,7 @@ fn burn_in_text_subtitles_embedded_and_external_with_a_difficult_path() {
         assert_eq!(plan.subtitles, SubAction::BurnIn { track_id: sub.id }, "{name}");
         let src = source(&plan, &m, &file, caps);
         let r = run(&src, 6.5, 3_000_000);
-        assert_ts(&r.data);
+        assert_ts_sync(&r.data, 1);
         let pts = first_video_pts(&r.data).expect("video");
         assert!((6.0..=7.5).contains(&pts), "{name}: first PTS {pts}");
         println!("burn-in {name}: {} bytes, first byte {:?}, first PTS {pts:.2}", r.data.len(), r.first_byte);
@@ -343,13 +329,13 @@ fn keeping_the_subtitle_style_burns_embedded_ass_in_for_a_tv_that_would_get_srt(
     assert!(plan.reasons.contains(&Reason::SubtitleStyleKept));
     let src = source(&plan, &media, &file, caps);
     let r = run(&src, 2.0, 2_000_000);
-    assert_ts(&r.data);
+    assert_ts_sync(&r.data, 1);
     println!("keep-style: {} bytes, first PTS {:?}", r.data.len(), first_video_pts(&r.data));
 }
 
 #[test]
 fn audio_only_remux_is_adts() {
-    let file = sample("audio/no-cover.opus");
+    let file = sample("audio/no-cover.opus", false);
     if !ffmpeg().is_file() || !file.is_file() {
         eprintln!("SKIPPED: ffmpeg or {} missing", file.display());
         return;

@@ -1,26 +1,10 @@
-use std::time::Instant;
-
 use super::*;
+use crate::platform::test_support::media_info;
 
 fn info(path: &str, preview: bool) -> MediaInfo {
     MediaInfo {
-        path: path.into(),
-        duration: 3.0,
-        title: None,
-        kind: lanterna_core::MediaKind::Video,
-        artist: None,
-        album: None,
-        video_width: 1920,
-        video_height: 960,
-        video_rotation: 0,
-        tracks: Vec::new(),
-        chapters: Vec::new(),
-        resume_position: None,
-        projection: Projection::flat(),
-        insta360_missing_twin: false,
-        insta360_missing_lens: false,
         insta360_preview: preview,
-        loaded_at: Instant::now(),
+        ..media_info(path)
     }
 }
 

@@ -2,6 +2,7 @@ use std::path::Path;
 
 use lanterna_core as lc;
 
+use crate::sync::lock_unpoisoned;
 use crate::*;
 
 /// Loads `<dir>/settings.toml`, creating it with defaults when missing. `language` is the user's
@@ -25,7 +26,7 @@ static SETTINGS_FILE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Saves the mirrored fields over the settings stored in `dir`: every other stored field stays as it is.
 fn save_settings_in(settings: Settings, dir: &Path) -> Res<()> {
-    let _file = SETTINGS_FILE.lock().unwrap_or_else(|e| e.into_inner());
+    let _file = lock_unpoisoned(&SETTINGS_FILE);
     let base = if dir.join(lc::settings::SETTINGS_FILE).is_file() { lc::Settings::load(dir).ok() } else { None };
     let core = settings.overlay(base.unwrap_or_else(last_core_settings));
     core.save(dir)?;
@@ -45,7 +46,7 @@ pub fn clean_saved_keys(dir: String) -> u32 {
 
 fn clean_saved_keys_with(dir: &Path, prefix: &str, delete: impl FnOnce(&str) -> Result<usize, String>) -> u32 {
     {
-        let _file = SETTINGS_FILE.lock().unwrap_or_else(|e| e.into_inner());
+        let _file = lock_unpoisoned(&SETTINGS_FILE);
         match lc::Settings::load(dir) {
             Ok(settings) if settings.credentials_cleaned => return 0,
             Ok(_) => {}
@@ -68,13 +69,13 @@ fn clean_saved_keys_with(dir: &Path, prefix: &str, delete: impl FnOnce(&str) -> 
     log::info!("keychain cleanup: removed {removed} saved key(s)");
     // Only the real cleanup is remembered: a test prefix must not stop the real one from running later.
     if prefix == speech::keychain::LEGACY_SERVICE {
-        let _file = SETTINGS_FILE.lock().unwrap_or_else(|e| e.into_inner());
+        let _file = lock_unpoisoned(&SETTINGS_FILE);
         match lc::Settings::load(dir) {
             Ok(mut settings) => {
                 settings.credentials_cleaned = true;
                 match settings.save(dir) {
                     Ok(()) => {
-                        if let Some(last) = LAST_CORE.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                        if let Some(last) = lock_unpoisoned(&LAST_CORE).as_mut() {
                             last.credentials_cleaned = true;
                         }
                     }

@@ -2,6 +2,15 @@
 
 use super::*;
 
+impl Shared {
+    /// Runs a command that moves the playback position, after flagging the seek so the playback restart
+    /// that follows it refreshes the position and the 360 level.
+    fn seek_command(&self, args: &[&str]) -> Result<()> {
+        lock(&self.file).seek_flag = true;
+        self.mpv.command(args)
+    }
+}
+
 impl Player {
     /// Loads a file (replacing the current one) and builds its folder playlist.
     pub fn open(&self, path: &Path) -> Result<()> {
@@ -101,22 +110,19 @@ impl Player {
     pub fn seek_absolute_with(&self, secs: f64, precision: SeekPrecision) -> Result<()> {
         let s = self.alive()?;
         check_finite(secs)?;
-        lock(&s.file).seek_flag = true;
-        s.mpv.command(&["seek", &format!("{:.3}", secs.max(0.0)), precision.flags()])
+        s.seek_command(&["seek", &format!("{:.3}", secs.max(0.0)), precision.flags()])
     }
 
     /// Steps one frame forward (pauses playback).
     pub fn frame_step(&self) -> Result<()> {
         let s = self.alive()?;
-        lock(&s.file).seek_flag = true;
-        s.mpv.command(&["frame-step"])
+        s.seek_command(&["frame-step"])
     }
 
     /// Steps one frame back (pauses playback).
     pub fn frame_back_step(&self) -> Result<()> {
         let s = self.alive()?;
-        lock(&s.file).seek_flag = true;
-        s.mpv.command(&["frame-back-step"])
+        s.seek_command(&["frame-back-step"])
     }
 
     /// `(index, count)` of the current file in the playlist (`None` before any file).
@@ -173,8 +179,7 @@ impl Player {
     pub fn seek_relative(&self, secs: f64) -> Result<()> {
         let s = self.alive()?;
         check_finite(secs)?;
-        lock(&s.file).seek_flag = true;
-        s.mpv.command(&["seek", &format!("{secs:.3}"), "relative+exact"])
+        s.seek_command(&["seek", &format!("{secs:.3}"), "relative+exact"])
     }
 
     /// Volume in percent, clamped to 0..=130.
@@ -211,8 +216,7 @@ impl Player {
         if delta > 0 && current + 1 >= count {
             return Ok(());
         }
-        lock(&s.file).seek_flag = true;
-        s.mpv.command(&["add", "chapter", &delta.to_string()])
+        s.seek_command(&["add", "chapter", &delta.to_string()])
     }
 
     /// Saves the current video frame (without subtitles) to `path`.

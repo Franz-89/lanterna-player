@@ -23,10 +23,12 @@ mod error;
 mod functions;
 mod listener;
 mod media;
+mod mirror;
 mod playback;
 mod player;
 mod recent;
 mod settings;
+mod sync;
 mod thumbnail;
 mod view360;
 

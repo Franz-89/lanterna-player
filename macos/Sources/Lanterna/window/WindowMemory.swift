@@ -29,7 +29,7 @@ enum WindowMemory {
 
     /// The saved frame, read synchronously before the window exists: the settings file is a few lines.
     static func loadSavedFrame() -> NSRect? {
-        guard let settings = try? loadSettings(dir: defaultDirs().configDir, language: SystemLanguage.current), let saved = settings.window else { return nil }
+        guard let settings = try? AppSettingsFile.load(), let saved = settings.window else { return nil }
         return frame(of: saved)
     }
 
@@ -38,10 +38,6 @@ enum WindowMemory {
         var updated = settings
         if let volume { updated.volume = UInt32(min(max(volume.rounded(), 0), 130)) }
         if let window { updated.window = window }
-        do {
-            try saveSettings(settings: updated, dir: defaultDirs().configDir)
-        } catch {
-            Log.error("cannot save settings: \(error)")
-        }
+        AppSettingsFile.save(updated)
     }
 }

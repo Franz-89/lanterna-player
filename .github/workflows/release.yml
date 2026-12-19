@@ -182,7 +182,7 @@ jobs:
         # d3d11 and hardware decoding, which a headless runner cannot do. The core tests run
         # one at a time because they share libmpv and are timing-sensitive (as in
         # CONTRIBUTING.md). Also excluded: core/tests/cast_controller.rs and
-        # core/tests/integration.rs, which mostly open files from samples/ (not in git), and
+        # core/tests/integration/ (one test target, `integration`), which mostly open files from samples/ (not in git), and
         # windows/setup/tests/lifecycle.rs, which runs real
         # install and uninstall flows (sandboxed registry, shell links, COM) and makes the test
         # process exit without a report on the hosted runner: run it locally before a release.

@@ -30,26 +30,23 @@ impl Inner {
             let inner = self.clone();
             move |_, update| inner.on_update(update)
         });
+        // Fullscreen and maximised both change what the bar and the audio window must show.
+        let window_state_changed = {
+            let weak = weak.clone();
+            move || {
+                alive(&weak, |i| {
+                    i.audio_window_changed();
+                    i.sync_bar();
+                    i.apply_controls();
+                })
+            }
+        };
         self.window.connect_fullscreened_notify({
-            let weak = weak.clone();
-            move |_| {
-                alive(&weak, |i| {
-                    i.audio_window_changed();
-                    i.sync_bar();
-                    i.apply_controls();
-                })
-            }
+            let changed = window_state_changed.clone();
+            move |_| changed()
         });
-        self.window.connect_maximized_notify({
-            let weak = weak.clone();
-            move |_| {
-                alive(&weak, |i| {
-                    i.audio_window_changed();
-                    i.sync_bar();
-                    i.apply_controls();
-                })
-            }
-        });
+        self.window
+            .connect_maximized_notify(move |_| window_state_changed());
 
         // The window changed size: the panel and the bar fit it again, and the subtitles keep their
         // place above the bar (the strip is in pixels of the new height).

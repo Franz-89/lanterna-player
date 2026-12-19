@@ -45,6 +45,12 @@ impl Recorder {
             g = self.cv.wait_timeout(g, left).unwrap().0;
         }
     }
+
+    /// Opens the sample `name` on `player` and waits until the file is reported loaded.
+    fn open_and_wait(&self, player: &Player, name: &str) {
+        player.open(sample(name)).unwrap();
+        self.wait("file loaded", |e| !e.loaded.is_empty());
+    }
 }
 
 impl PlayerListener for Recorder {
@@ -93,8 +99,7 @@ fn opens_file_and_converts_media_info() {
     let dir = tempfile::tempdir().unwrap();
     let rec = Arc::new(Recorder::default());
     let player = make(&mpv, dir.path(), &rec);
-    player.open(sample("h264-1080p.mp4")).unwrap();
-    rec.wait("file loaded", |e| !e.loaded.is_empty());
+    rec.open_and_wait(&player, "h264-1080p.mp4");
     {
         let e = rec.ev.lock().unwrap();
         let info = &e.loaded[0];
@@ -112,8 +117,7 @@ fn multi_track_file_reports_tracks() {
     let dir = tempfile::tempdir().unwrap();
     let rec = Arc::new(Recorder::default());
     let player = make(&mpv, dir.path(), &rec);
-    player.open(sample("multi-audio-subs.mkv")).unwrap();
-    rec.wait("file loaded", |e| !e.loaded.is_empty());
+    rec.open_and_wait(&player, "multi-audio-subs.mkv");
     {
         let e = rec.ev.lock().unwrap();
         let tracks = &e.loaded[0].tracks;
@@ -130,8 +134,7 @@ fn pause_and_seek_are_reflected_in_state() {
     let dir = tempfile::tempdir().unwrap();
     let rec = Arc::new(Recorder::default());
     let player = make(&mpv, dir.path(), &rec);
-    player.open(sample("h264-1080p.mp4")).unwrap();
-    rec.wait("file loaded", |e| !e.loaded.is_empty());
+    rec.open_and_wait(&player, "h264-1080p.mp4");
     player.set_paused(true).unwrap();
     rec.wait("paused", |e| e.states.last().is_some_and(|s| s.paused));
     assert!(player.state().paused);
@@ -167,8 +170,7 @@ fn update_settings_applies_live() {
     s.subtitle_mode = SubtitleMode::Always;
     s.volume = 35;
     player.update_settings(s).unwrap();
-    player.open(sample("h264-1080p.mp4")).unwrap();
-    rec.wait("file loaded", |e| !e.loaded.is_empty());
+    rec.open_and_wait(&player, "h264-1080p.mp4");
     player.shutdown();
 }
 
@@ -350,8 +352,7 @@ fn subtitle_bottom_inset_moves_sub_pos() {
     let dir = tempfile::tempdir().unwrap();
     let rec = Arc::new(Recorder::default());
     let player = make(&mpv, dir.path(), &rec);
-    player.open(sample("multi-audio-subs.mkv")).unwrap();
-    rec.wait("file loaded", |e| !e.loaded.is_empty());
+    rec.open_and_wait(&player, "multi-audio-subs.mkv");
     let sub_pos = || player.mpv_property("sub-pos".into()).unwrap().parse::<f64>().unwrap();
     player.set_subtitle_bottom_inset(Some(168), 1200).unwrap();
     assert!(sub_pos() < 99.0, "sub-pos {}", sub_pos());
@@ -366,8 +367,7 @@ fn view_and_projection_api_on_a_360_file() {
     let dir = tempfile::tempdir().unwrap();
     let rec = Arc::new(Recorder::default());
     let player = make(&mpv, dir.path(), &rec);
-    player.open(sample("360-equirect-mono.mp4")).unwrap();
-    rec.wait("file loaded", |e| !e.loaded.is_empty());
+    rec.open_and_wait(&player, "360-equirect-mono.mp4");
     {
         let e = rec.ev.lock().unwrap();
         let p = e.loaded[0].projection.clone();

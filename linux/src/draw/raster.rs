@@ -133,15 +133,7 @@ pub fn glass(w: f32, h: f32, radius: f32, tint: Color, scale: i32) -> gdk::Textu
         1.0,
         Color::black(0.15),
     );
-    let rim = (1.0 / scale as f32).max(0.75);
-    rrect_path(
-        &cr,
-        body.inflate(-rim / 2.0, -rim / 2.0),
-        (radius - rim / 2.0).max(0.0),
-    );
-    cr.set_line_width(f64::from(rim));
-    let _ = cr.set_source(vertical_gradient(body, theme::RIM));
-    let _ = cr.stroke();
+    rim(&cr, body, radius, scale);
     drop(cr);
     texture_from(s)
 }
@@ -151,15 +143,7 @@ pub fn medallion(d: f32, fill: Color, scale: i32) -> gdk::Texture {
     let (s, cr) = surface(d, d, scale);
     let body = Rect::new(0.0, 0.0, d, d);
     fill_rrect(&cr, body, d / 2.0, fill);
-    let rim = (1.0 / scale as f32).max(0.75);
-    rrect_path(
-        &cr,
-        body.inflate(-rim / 2.0, -rim / 2.0),
-        d / 2.0 - rim / 2.0,
-    );
-    cr.set_line_width(f64::from(rim));
-    let _ = cr.set_source(vertical_gradient(body, theme::RIM));
-    let _ = cr.stroke();
+    rim(&cr, body, d / 2.0, scale);
     drop(cr);
     texture_from(s)
 }

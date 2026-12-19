@@ -26,10 +26,8 @@ extension SettingsContentView {
             font: small, color: Theme.textDim, alignment: .left, wrap: true)
         ctx.restoreGState()
         if model.maxScroll > 0 {
-            let viewport = model.viewportHeight
-            let h = viewport * viewport / (viewport + model.maxScroll)
-            let y = Theme.settingsHeaderH + (viewport - h) * model.scroll / model.maxScroll
-            fill(ctx, CGRect(x: Theme.settingsW - 9, y: y, width: 3, height: h), radius: 1.5, Theme.sliderBuffered)
+            PanelPaint.scrollThumb(
+                ctx, x: Theme.settingsW - 9, top: Theme.settingsHeaderH, viewport: model.viewportHeight, offset: model.scroll, maximum: model.maxScroll)
         }
     }
 
@@ -41,17 +39,12 @@ extension SettingsContentView {
         let x = Theme.settingsPad
         drawText(Strings.settingsTitle, in: CGRect(x: x, y: 18, width: 220, height: 36), font: Theme.titleFont, color: Theme.text, alignment: .left)
         let close = SettingsPanelModel.closeRect
-        fill(ctx, close, radius: close.height / 2, highlight(.close) ?? Theme.buttonBg)
-        stroke(ctx, close, radius: close.height / 2, width: hairline, Theme.buttonBorder)
-        drawSymbol(Theme.symbolClose, in: close)
-        if model.focusVisible && model.focus == .close { drawFocus(ctx, close, radius: close.height / 2) }
+        PanelPaint.closeButton(ctx, close, highlight: highlight(.close), focused: model.focusVisible && model.focus == .close, hairline: hairline)
         fill(ctx, CGRect(x: x, y: Theme.settingsHeaderH - 10, width: Theme.settingsW - 2 * x, height: hairline), radius: 0, Theme.buttonBorder)
     }
 
     private func highlight(_ part: SettingsPart) -> NSColor? {
-        if model.pressed == part { return Theme.pressedBg }
-        if model.hot == part { return Theme.hoverBg }
-        return nil
+        PanelPaint.highlight(pressed: model.pressed == part, hovered: model.hot == part)
     }
 
     private func drawRow(_ ctx: CGContext, _ i: Int, _ row: SettingsRow, hairline: CGFloat) {
