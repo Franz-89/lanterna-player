@@ -35,7 +35,7 @@ uniform float uL1K5, uL2K5;
 uniform vec3 uLv0, uLv1, uLv2;
 out vec4 fragColor;
 
-pub(super) const float PI = 3.14159265358979;
+const float PI = 3.14159265358979;
 
 vec2 eye_scale() { return vec2(uStereo == 2 ? 0.5 : 1.0, uStereo == 1 ? 0.5 : 1.0); }
 
