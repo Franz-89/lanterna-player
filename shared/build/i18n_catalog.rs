@@ -37,9 +37,9 @@ pub fn load_dir(dir: &Path) -> Catalog {
 }
 
 /// Checks every catalog of `dir` against its Italian one: the same keys, the same placeholders, no
-/// encoding damage. Italian itself always gets its placeholders checked; its encoding damage is checked
-/// only when `check_italian_damage` is set (the Linux build does, the Windows kit does not).
-pub fn validate(dir: &Path, catalogs: &Catalog, check_italian_damage: bool) {
+/// encoding damage. Italian itself is checked for placeholders and encoding damage too, as the macOS
+/// string generator does.
+pub fn validate(dir: &Path, catalogs: &Catalog) {
     let italian_path = dir.join("it.toml");
     let italian = catalogs
         .get("it")
@@ -49,9 +49,6 @@ pub fn validate(dir: &Path, catalogs: &Catalog, check_italian_damage: bool) {
         .map(|(key, value)| (key, placeholders(&italian_path, key, value)))
         .collect();
     for (code, table) in catalogs {
-        if code == "it" && !check_italian_damage {
-            continue;
-        }
         let path = dir.join(format!("{code}.toml"));
         let missing: Vec<_> = italian
             .keys()

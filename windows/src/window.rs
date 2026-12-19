@@ -8,15 +8,14 @@ use std::sync::atomic::Ordering;
 
 use lanterna_core::WindowGeometry;
 use lanterna_core::common::window_geometry::{
-    self, DeviceSnap, ModeMemory, Rect, RememberPolicy, RestorePolicy, Visibility, WholePixels,
-    WindowMode,
+    self, DeviceSnap, ModeMemory, Rect, RestorePolicy, Visibility, WholePixels, WindowMode,
 };
 use lanterna_core::settings::WindowSize;
 use lanterna_kit::window::{monitor_info, outer_size_for_client, top_level_class};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BLACK_BRUSH, GetStockObject, HBRUSH, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL,
-    MonitorFromRect, MonitorFromWindow,
+    BLACK_BRUSH, EnumDisplayMonitors, GetStockObject, HBRUSH, HDC, HMONITOR,
+    MONITOR_DEFAULTTONEAREST, MonitorFromRect, MonitorFromWindow,
 };
 use windows::Win32::UI::HiDpi::GetSystemMetricsForDpi;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -129,6 +128,34 @@ pub(crate) fn work_area(rect: &RECT) -> RECT {
     monitor_info(mon).unwrap_or_default().rcWork
 }
 
+/// Work areas of all connected monitors.
+fn monitor_work_areas() -> Vec<Rect> {
+    unsafe extern "system" fn collect(
+        monitor: HMONITOR,
+        _hdc: HDC,
+        _rect: *mut RECT,
+        data: LPARAM,
+    ) -> windows::core::BOOL {
+        // SAFETY: `data` is the vector passed below, alive for the whole enumeration.
+        let areas = unsafe { &mut *(data.0 as *mut Vec<Rect>) };
+        if let Some(info) = monitor_info(monitor) {
+            areas.push(core_rect(info.rcWork));
+        }
+        true.into()
+    }
+    let mut areas: Vec<Rect> = Vec::new();
+    // SAFETY: the callback only runs during the call and the pointer outlives it.
+    let _ = unsafe {
+        EnumDisplayMonitors(
+            None,
+            None,
+            Some(collect),
+            LPARAM(&mut areas as *mut Vec<Rect> as isize),
+        )
+    };
+    areas
+}
+
 /// Where to open: the saved geometry when it is still on a monitor, otherwise a default size.
 pub fn initial_placement(saved: Option<&WindowGeometry>, dpi: u32) -> Placement {
     let scale = dpi as f32 / 96.0;
@@ -139,22 +166,14 @@ pub fn initial_placement(saved: Option<&WindowGeometry>, dpi: u32) -> Placement 
             right: g.x + g.width as i32,
             bottom: g.y + g.height as i32,
         };
-        // SAFETY: plain query.
-        let monitor = unsafe { MonitorFromRect(&rect, MONITOR_DEFAULTTONULL) };
-        // The monitor the saved window touches, if any: the rule then only checks the size limits.
-        let screens: Vec<Rect> = if monitor.is_invalid() {
-            Vec::new()
-        } else {
-            monitor_info(monitor)
-                .map(|mi| core_rect(mi.rcMonitor))
-                .into_iter()
-                .collect()
-        };
+        // The saved window is used again when at least half of it is on one monitor (the work areas,
+        // as the macOS rule does with the visible frames).
+        let screens = monitor_work_areas();
         let work = work_area(&rect);
         let policy = RestorePolicy {
             min_size: (200, 150),
             max_size: None,
-            visibility: Visibility::Touches,
+            visibility: Visibility::HalfOnOneScreen,
             fit_into: Some((work.right - work.left, work.bottom - work.top)),
         };
         if let Some(r) = window_geometry::restore_geometry(g, &screens, &policy) {
@@ -343,8 +362,9 @@ fn placement_geometry(wp: &WINDOWPLACEMENT) -> Option<WindowGeometry> {
     })
 }
 
-/// Position and size to remember: the normal (restored) rectangle, in screen pixels. Full screen and
-/// Picture-in-Picture give back the placement saved when they began.
+/// Position and size to remember: the normal (restored) rectangle, in screen pixels. Picture-in-Picture
+/// and full screen give back the placement saved when they began (the shared order of
+/// `window_geometry::remember_geometry`; the audio window is left to the caller, which does not save then).
 pub fn capture_geometry(hwnd: HWND, state: &WindowState) -> Option<WindowGeometry> {
     let mut wp = WINDOWPLACEMENT {
         length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
@@ -369,14 +389,8 @@ pub fn capture_geometry(hwnd: HWND, state: &WindowState) -> Option<WindowGeometr
             before: placement_geometry(&p.place),
         });
     }
-    window_geometry::remember_geometry(&active, current, &REMEMBER)
+    window_geometry::remember_geometry(&active, current)
 }
-
-/// Full screen wins over Picture-in-Picture; the audio window is left to the caller, which does not save then.
-const REMEMBER: RememberPolicy = RememberPolicy {
-    priority: &[WindowMode::Fullscreen, WindowMode::Pip],
-    audio_without_video_saves_nothing: false,
-};
 
 /// Switches between fullscreen (borderless, covering the monitor) and the previous placement.
 pub fn toggle_fullscreen(hwnd: HWND, state: &mut WindowState) {

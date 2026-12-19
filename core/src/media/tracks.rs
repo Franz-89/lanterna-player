@@ -265,13 +265,15 @@ pub enum TrackLabelParts {
 
 /// Parts of the label of a track. `language_name` is the interface name of `language` when the app knows
 /// it (see [`track_language_key`]); otherwise the code in capitals stands in. A title that only repeats the
-/// name or the code (ASCII case ignored) is left out.
+/// name or the code (ASCII case ignored) is left out. An empty title or language counts as absent.
 pub fn track_label_parts(
     title: Option<&str>,
     language: Option<&str>,
     id: i64,
     language_name: Option<&str>,
 ) -> TrackLabelParts {
+    let title = title.filter(|t| !t.is_empty());
+    let language = language.filter(|l| !l.is_empty());
     if let Some(code) = language {
         let name = language_name.map_or_else(|| code.to_uppercase(), str::to_string);
         return match title {
