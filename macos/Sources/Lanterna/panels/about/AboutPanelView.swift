@@ -61,23 +61,9 @@ final class AboutPanelView: GlassPanelView {
 }
 
 /// The painted part of the panel and its pointer events.
-final class AboutContentView: NSView {
-    var model: AboutPanelModel
+final class AboutContentView: PaintedPanelContentView<AboutPanelModel> {
     var onOutcome: ((AboutOutcome) -> Void)?
     private var elements: [ActionAccessibilityElement] = []
-
-    override var isFlipped: Bool { true }
-
-    init(model: AboutPanelModel) {
-        self.model = model
-        super.init(frame: .zero)
-        addTrackingArea(NSTrackingArea(
-            rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
-    }
-
-    required init?(coder: NSCoder) { fatalError("not used") }
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     func apply(_ outcome: AboutOutcome) {
         if outcome != .none { onOutcome?(outcome) }
@@ -85,63 +71,10 @@ final class AboutContentView: NSView {
 
     // MARK: Pointer
 
-    private func hit(_ event: NSEvent) -> AboutPart? {
-        let p = convert(event.locationInWindow, from: nil)
-        return model.hit(p.x, p.y)
-    }
-
-    override func mouseMoved(with event: NSEvent) {
-        let part = hit(event)
-        guard part != model.hot, model.pressed == nil else { return }
-        model.hot = part
-        needsDisplay = true
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        guard model.hot != nil else { return }
-        model.hot = nil
-        needsDisplay = true
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        model.pressed = hit(event)
-        needsDisplay = true
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        // The pressed part stays pressed; releasing away from it does nothing.
-        let part = hit(event)
-        let hot = part == model.pressed ? part : nil
-        if hot != model.hot {
-            model.hot = hot
-            needsDisplay = true
-        }
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        guard let pressed = model.pressed else { return }
-        model.pressed = nil
-        let over = hit(event) == pressed
-        model.hot = hit(event)
-        if over { apply(model.click(pressed)) }
-        needsDisplay = true
-        refreshAccessibility()
-    }
-
-    override func scrollWheel(with event: NSEvent) {
-        guard model.maxScroll > 0 else { return }
-        let delta = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.scrollingDeltaY * 12
-        model.scrollBy(-delta)
-        model.hot = hit(event)
-        needsDisplay = true
-        refreshAccessibility()
-    }
+    override func activate(_ part: AboutPart) { apply(model.click(part)) }
+    override var refreshesAccessibilityAfterRelease: Bool { true }
 
     // MARK: Accessibility
-
-    func refreshAccessibility() {
-        NSAccessibility.post(element: self, notification: .layoutChanged)
-    }
 
     override func accessibilityChildren() -> [Any]? {
         var out: [ActionAccessibilityElement] = []

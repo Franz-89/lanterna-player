@@ -3,10 +3,6 @@ import AppKit
 extension SettingsContentView {
     // MARK: Accessibility
 
-    func refreshAccessibility() {
-        NSAccessibility.post(element: self, notification: .layoutChanged)
-    }
-
     override func accessibilityChildren() -> [Any]? {
         var out: [ActionAccessibilityElement] = []
         for entry in model.parts() {
