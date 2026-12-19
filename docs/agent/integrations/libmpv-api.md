@@ -5,7 +5,7 @@ description: How core loads and drives libmpv through its C client API: dynamic 
 tags: [libmpv, ffi, unsafe, mpv]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:49:51+01:00
+timestamp: 2026-12-19T15:57:15+01:00
 covers: [core/src/engine/mpv.rs, core/src/engine/mpv/node.rs, core/src/engine/mpv/tests.rs, core/tests/common/mpv.rs]
 src_hash: d19c904192ed
 ---

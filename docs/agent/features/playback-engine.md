@@ -5,7 +5,7 @@ description: Player facade over libmpv in core: load, transport, options, state 
 tags: [core, playback, mpv]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:47:27+01:00
+timestamp: 2026-12-19T15:57:15+01:00
 covers: [core/src/engine.rs, core/src/engine/player.rs, core/src/engine/player/load.rs, core/src/engine/player/transport.rs, core/src/engine/player/options.rs, core/src/engine/player/types.rs, core/src/engine/player/media_info.rs, core/src/engine/player/speed_watch.rs, core/src/engine/player/level.rs, core/src/engine/player/dialogue.rs, core/src/engine/player/view.rs, core/src/engine/player/subtitle_style.rs, core/src/engine/player/tests.rs, core/src/common/time_format.rs, core/src/common/time_format/**, core/tests/integration/playback.rs]
 src_hash: 8ff4c91e1e43
 ---

@@ -5,7 +5,7 @@ description: The static lanternaplayer.com site in site/ (published with GitHub 
 tags: [website, video, pages, release]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:45:35+01:00
+timestamp: 2026-12-19T15:57:15+01:00
 covers: [site/**, video/**, .github/workflows/pages.yml]
 src_hash: eb180eade911
 ---

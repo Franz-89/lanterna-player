@@ -5,7 +5,7 @@ description: How a file moves through the player, how the cast mode state machin
 tags: [lifecycle, state-machine, player, cast, speech]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:45:47+01:00
+timestamp: 2026-12-19T15:57:15+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---

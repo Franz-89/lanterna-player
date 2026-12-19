@@ -5,7 +5,7 @@ description: Per-user Rust installer and uninstaller of the Windows player: payl
 tags: [windows, installer, release]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:45:35+01:00
+timestamp: 2026-12-19T15:57:15+01:00
 covers: [windows/setup/**, windows/installer/**, windows/src/platform/associations.rs, windows/src/platform/associations/**]
 src_hash: 5440d7bec52c
 ---

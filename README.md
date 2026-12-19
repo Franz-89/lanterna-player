@@ -41,7 +41,7 @@ The app is not notarized by Apple yet, so macOS blocks it on first launch: open 
 
 Third-party binaries (libmpv) go in `vendor/`, which is not versioned.
 
-The work plan is in [docs/plans/lanterna-plan.md](docs/plans/lanterna-plan.md). Specifications: [core](docs/core-spec.md), [Windows app](docs/windows-app-spec.md), [macOS app](docs/macos-app-spec.md), [Linux app](docs/linux-app-spec.md).
+The work plan is in [docs/plans/lanterna-plan.md](docs/plans/lanterna-plan.md). Specifications: [agent cards](docs/agent/), [Windows app](docs/windows-app-spec.md), [macOS app](docs/macos-app-spec.md), [Linux app](docs/linux-app-spec.md).
 
 ## Development setup
 

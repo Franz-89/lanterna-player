@@ -5,7 +5,7 @@ description: The macOS side of casting to a TV - Swift CastController and status
 tags: [cast, macos, swift, uniffi]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:47:51+01:00
+timestamp: 2026-12-19T15:57:15+01:00
 covers: [macos/Sources/Lanterna/cast/**, macos/Tests/LanternaTests/cast/**]
 src_hash: 1c34e9a44372
 ---

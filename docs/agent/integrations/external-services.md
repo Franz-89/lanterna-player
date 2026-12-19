@@ -5,9 +5,9 @@ description: Every outside source Lanterna downloads from or talks to: the GitHu
 tags: [network, downloads, catalog, github, huggingface]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:49:51+01:00
-covers: [core/src/speech/catalog.rs]
-src_hash: 22efc08e6cc1
+timestamp: 2026-12-19T15:57:15+01:00
+covers: [core/src/speech/catalog.rs, core/src/speech/catalog/tests.rs]
+src_hash: f0a05f1ae7d4
 ---
 PURPOSE: One list of what leaves the machine or is fetched from outside, and how each piece is pinned, verified and stored. Subtitle generation and translation run locally: the only network use is downloading components (after the user confirms), the Windows update check, and casting to a TV on the LAN.
 ENTRY: `core/src/speech/catalog.rs` (pinned components, model policy enums, models folder); install flow `core/src/speech/install.rs` (`install`, `InstallBackend`); downloads `core/src/common/download.rs` (`fetch_verified`, Linux/macOS) and `windows/src/updates/download.rs` (Windows); updates `windows/src/updates/update.rs`

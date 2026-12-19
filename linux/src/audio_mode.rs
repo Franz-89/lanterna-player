@@ -8,7 +8,7 @@ use adw::prelude::*;
 
 // ---------------------------------------------------------------------------------- audio window
 
-/// Audio window state: the small player window an audio file gets (see `docs/linux-app-spec.md`).
+/// Audio window state: the small player window an audio file gets (see `docs/agent/features/audio-mode.md`).
 /// Like Picture-in-Picture it is the same window with another size; the video window it replaced
 /// is kept to be given back. Wayland gives an app no say over where its window is, so it stays
 /// where the compositor has it.

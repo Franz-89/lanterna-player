@@ -5,9 +5,9 @@ description: GitHub workflows (CI, DCO, Linux, release, pages, whisper-runtime),
 tags: [ci, release, github-actions, libmpv, whisper]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:50:33+01:00
+timestamp: 2026-12-19T15:57:15+01:00
 covers: [.github/workflows/ci.yml, .github/workflows/dco.yml, .github/workflows/linux.yml, .github/workflows/release.yml, .github/workflows/whisper-runtime.yml, .github/ISSUE_TEMPLATE/**, .github/PULL_REQUEST_TEMPLATE.md, libmpv/**, tools/whisper-runtime/**, CONTRIBUTING.md]
-src_hash: 0de6d3e984d4
+src_hash: 84fef2d3b35d
 ---
 PURPOSE: Every PR is built and tested on the three platforms; a merge to `main` with a new version publishes the GitHub release (Windows installer, macOS DMG, two Flatpak bundles); service builds publish the libmpv bundle and the speech engines the apps download. This card is the map of those pipelines.
 ENTRY: `.github/workflows/ci.yml`, `dco.yml`, `linux.yml`, `release.yml`, `pages.yml`, `whisper-runtime.yml`; `libmpv/build-libmpv.sh`; `CONTRIBUTING.md`

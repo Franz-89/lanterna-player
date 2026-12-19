@@ -5,7 +5,7 @@ description: Which threads exist in core and in each app, which callbacks arrive
 tags: [threading, libmpv, callbacks]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:49:51+01:00
+timestamp: 2026-12-19T15:57:15+01:00
 covers: [core/src/engine/player/events.rs, core/src/engine/player/state.rs, core/src/common/util.rs, core/src/common/util/**]
 src_hash: 4c39daac5efe
 ---
