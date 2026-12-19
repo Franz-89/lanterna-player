@@ -144,7 +144,7 @@ pub(crate) struct State {
     /// A drag on the video that turns a 360 view.
     pub(crate) look: Option<crate::view360::look::LookDrag>,
     /// The view keeps turning after a drag was released.
-    pub(crate) inertia: Option<crate::view360::look360::Inertia>,
+    pub(crate) inertia: Option<lanterna_core::look::Inertia>,
     pub(crate) inertia_t: Instant,
     pub(crate) inertia_ticking: bool,
     /// The animated return to the initial view: where it starts and ends.

@@ -19,7 +19,7 @@ mod video360;
 pub use engine::{mpv, player};
 pub use library::{playlist, recent, resume};
 pub use media::{formats, thumbnails, tracks};
-pub use video360::{dji, horizon, insta360, projection, view360};
+pub use video360::{dji, horizon, insta360, look, projection, view360};
 
 #[cfg(feature = "https-download")]
 pub use common::download;

@@ -4,6 +4,7 @@
 pub mod dji;
 pub mod horizon;
 pub mod insta360;
+pub mod look;
 pub mod projection;
 pub mod view360;
 

@@ -10,7 +10,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 use crate::app::{App, LookDrag};
 use crate::controls::osd::Osd;
 
-use crate::view360::look360::{self, Inertia, Sample};
+use lanterna_core::look::{self as look360, Inertia, Sample};
 use crate::strings::Key;
 use crate::theme;
 use crate::draw::anim::Target;
