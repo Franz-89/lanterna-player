@@ -5,9 +5,9 @@ use std::sync::Arc;
 use lanterna_core::Repeat;
 
 use crate::app::App;
-use crate::video::engine::CoreEvent;
 use crate::menus::menu::{AudioDevice, delay_millis};
 use crate::strings::Key;
+use crate::video::engine::CoreEvent;
 
 pub(crate) use lanterna_core::library::playlist::AbLoop;
 
@@ -46,7 +46,10 @@ impl App {
         }
         let Some(info) = &self.info else { return };
         let path = info.path.clone();
-        let pos = self.seek_shown.map_or(self.st.position, |(target, _)| target).clamp(0.0, self.view_duration());
+        let pos = self
+            .seek_shown
+            .map_or(self.st.position, |(target, _)| target)
+            .clamp(0.0, self.view_duration());
         let old = self.ab_loop;
         self.ab_loop = old.advance(pos);
         let range = self.ab_loop.range();
@@ -69,8 +72,13 @@ impl App {
         }
         self.fill_screen = !self.fill_screen;
         let enabled = self.fill_screen;
-        self.engine.run("fill screen", move |p| p.set_fill_screen(enabled));
-        self.osd(if enabled { Key::FillScreenOn } else { Key::FillScreenOff });
+        self.engine
+            .run("fill screen", move |p| p.set_fill_screen(enabled));
+        self.osd(if enabled {
+            Key::FillScreenOn
+        } else {
+            Key::FillScreenOff
+        });
     }
 
     pub(crate) fn rotate_video(&self, degrees: u32) {
@@ -81,19 +89,26 @@ impl App {
         let path = info.path.clone();
         let events = Arc::clone(&self.events);
         self.engine.run("video rotation", move |p| {
-            if p.state().path.as_deref() == Some(&path) && !p.projection().is_360()
+            if p.state().path.as_deref() == Some(&path)
+                && !p.projection().is_360()
                 && p.file_preferences().rotation.unwrap_or_default() != degrees
             {
                 p.set_rotation(degrees)?;
                 let effective = (p.source_rotation()? + degrees) % 360;
-                events.push(CoreEvent::Rotated { path, degrees, effective });
+                events.push(CoreEvent::Rotated {
+                    path,
+                    degrees,
+                    effective,
+                });
             }
             Ok(())
         });
     }
 
     pub(crate) fn on_rotated(&mut self, path: String, degrees: u32, effective: u32) {
-        let Some(info) = self.info.as_mut().filter(|info| info.path == path) else { return };
+        let Some(info) = self.info.as_mut().filter(|info| info.path == path) else {
+            return;
+        };
         info.video_rotation = effective;
         let size = crate::app::video_dimensions(info);
         self.file_prefs.rotation = (degrees != 0).then_some(degrees);
@@ -117,20 +132,31 @@ impl App {
             events.push(CoreEvent::PlaylistChanged { merged: false });
             Ok(())
         });
-        self.osd(if enabled { Key::ShuffleOn } else { Key::ShuffleOff });
+        self.osd(if enabled {
+            Key::ShuffleOn
+        } else {
+            Key::ShuffleOff
+        });
     }
 
     pub(crate) fn read_file_preferences(&self, path: String) {
         let events = Arc::clone(&self.events);
         self.engine.run("read file preferences", move |p| {
-            events.push(CoreEvent::FilePreferences { path, prefs: p.file_preferences() });
+            events.push(CoreEvent::FilePreferences {
+                path,
+                prefs: p.file_preferences(),
+            });
             Ok(())
         });
     }
 
     pub(crate) fn change_delay(&self, audio: bool, step: Option<i64>) {
         let Some(info) = &self.info else { return };
-        if !self.has_media || self.loading || (audio && self.st.audio_track.is_none()) || (!audio && self.win.audio) {
+        if !self.has_media
+            || self.loading
+            || (audio && self.st.audio_track.is_none())
+            || (!audio && self.win.audio)
+        {
             return;
         }
         let path = info.path.clone();
@@ -140,7 +166,12 @@ impl App {
                 return Ok(());
             }
             let prefs = p.file_preferences();
-            let old = if audio { prefs.audio_delay } else { prefs.sub_delay }.unwrap_or_default();
+            let old = if audio {
+                prefs.audio_delay
+            } else {
+                prefs.sub_delay
+            }
+            .unwrap_or_default();
             let ms = step.map_or(0, |step| delay_millis(old).saturating_add(step));
             let seconds = ms as f64 / 1000.0;
             if audio {
@@ -163,7 +194,11 @@ impl App {
         }
         self.repeat = mode;
         self.engine.run("repeat", move |p| {
-            p.mpv_command(&["set", "loop-file", if mode == Repeat::File { "inf" } else { "no" }])?;
+            p.mpv_command(&[
+                "set",
+                "loop-file",
+                if mode == Repeat::File { "inf" } else { "no" },
+            ])?;
             p.set_repeat(mode)
         });
         self.sync_bar();
@@ -178,19 +213,34 @@ impl App {
     }
 
     pub(super) fn clearer_dialogue_notice(&mut self) {
-        self.osd(if self.settings.clearer_dialogue { Key::ClearerDialogueOn } else { Key::ClearerDialogueOff });
+        self.osd(if self.settings.clearer_dialogue {
+            Key::ClearerDialogueOn
+        } else {
+            Key::ClearerDialogueOff
+        });
     }
 
     /// The devices mpv lists now. An empty or failed read gives an empty list.
     pub(crate) fn audio_devices(&self) -> Vec<AudioDevice> {
-        let Some(player) = self.engine.player() else { return Vec::new() };
-        player.audio_devices().unwrap_or_default().into_iter()
-            .map(|(name, description)| AudioDevice { name, description }).collect()
+        let Some(player) = self.engine.player() else {
+            return Vec::new();
+        };
+        player
+            .audio_devices()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(name, description)| AudioDevice { name, description })
+            .collect()
     }
 
     /// Checks, off the UI thread and only when a device is remembered, that it is still there.
     pub(crate) fn check_remembered_device(&mut self) {
-        let Some(name) = self.settings.audio_device.clone().filter(|name| name != "auto") else {
+        let Some(name) = self
+            .settings
+            .audio_device
+            .clone()
+            .filter(|name| name != "auto")
+        else {
             self.devices.fallback = false;
             return;
         };
@@ -200,7 +250,9 @@ impl App {
         let events = Arc::clone(&self.events);
         self.engine.run("check audio device", move |p| {
             // A failed or empty list is a transient answer: it never counts as "missing".
-            if let Ok(list) = p.audio_devices() && !list.is_empty() {
+            if let Ok(list) = p.audio_devices()
+                && !list.is_empty()
+            {
                 let present = list.iter().any(|(n, _)| *n == name);
                 events.push(CoreEvent::AudioDevice { name, present });
             }
@@ -224,11 +276,15 @@ impl App {
         }
         if !present && !self.devices.fallback {
             self.devices.fallback = true;
-            self.engine.run("audio device fallback", |p| p.mpv_command(&["set", "audio-device", "auto"]));
+            self.engine.run("audio device fallback", |p| {
+                p.mpv_command(&["set", "audio-device", "auto"])
+            });
             self.osd(crate::controls::osd::Osd::warning(Key::AudioDeviceMissing));
         } else if present && self.devices.fallback {
             self.devices.fallback = false;
-            self.engine.run("audio device back", move |p| p.mpv_command(&["set", "audio-device", &name]));
+            self.engine.run("audio device back", move |p| {
+                p.mpv_command(&["set", "audio-device", &name])
+            });
         }
     }
 }

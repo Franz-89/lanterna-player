@@ -1,7 +1,7 @@
 //! The picture-in-picture switch of the compositor.
 
-use crate::draw::Ui;
 use crate::controls::bottom_bar::BarMode;
+use crate::draw::Ui;
 use crate::draw::gfx::Result;
 
 impl Ui {

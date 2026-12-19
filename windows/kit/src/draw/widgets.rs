@@ -114,10 +114,15 @@ impl Widget {
 
     /// Hover lives on its own visual. Only compare pixels in the base layer.
     pub fn same_paint(&self, other: &Self) -> bool {
-        self.id == other.id && self.visible == other.visible && (!self.visible || (
-            self.rect == other.rect && self.kind == other.kind && self.enabled == other.enabled
-            && self.pressed == other.pressed && self.focused == other.focused && self.active == other.active
-        ))
+        self.id == other.id
+            && self.visible == other.visible
+            && (!self.visible
+                || (self.rect == other.rect
+                    && self.kind == other.kind
+                    && self.enabled == other.enabled
+                    && self.pressed == other.pressed
+                    && self.focused == other.focused
+                    && self.active == other.active))
     }
 
     /// Area that reacts to the pointer; sliders get a taller target than their track.
@@ -125,7 +130,12 @@ impl Widget {
         match self.kind {
             Kind::Slider(_) => {
                 let (_, cy) = self.rect.center();
-                Rect::new(self.rect.x - 6.0, cy - slider_hit_h / 2.0, self.rect.w + 12.0, slider_hit_h)
+                Rect::new(
+                    self.rect.x - 6.0,
+                    cy - slider_hit_h / 2.0,
+                    self.rect.w + 12.0,
+                    slider_hit_h,
+                )
             }
             _ => self.rect,
         }
@@ -144,19 +154,31 @@ impl Widget {
 
     /// Maps a panel-local x to 0..1 along a slider track.
     pub fn fraction_at(&self, x: f32) -> f32 {
-        if self.rect.w <= 0.0 { 0.0 } else { ((x - self.rect.x) / self.rect.w).clamp(0.0, 1.0) }
+        if self.rect.w <= 0.0 {
+            0.0
+        } else {
+            ((x - self.rect.x) / self.rect.w).clamp(0.0, 1.0)
+        }
     }
 }
 
 /// Topmost enabled interactive widget under the point (panel-local dip).
 pub fn hit_test(widgets: &[Widget], x: f32, y: f32, slider_hit_h: f32) -> Option<WidgetId> {
-    widgets.iter().rev().find(|w| w.is_interactive() && w.hit_rect(slider_hit_h).contains(x, y)).map(|w| w.id)
+    widgets
+        .iter()
+        .rev()
+        .find(|w| w.is_interactive() && w.hit_rect(slider_hit_h).contains(x, y))
+        .map(|w| w.id)
 }
 
 /// Segments of a slider track split at chapter ticks, as `(start, end)` fractions.
 /// Ticks outside (0, 1) and duplicates are ignored.
 pub fn track_segments(ticks: &[f32]) -> Vec<(f32, f32)> {
-    let mut cuts: Vec<f32> = ticks.iter().copied().filter(|t| *t > 0.001 && *t < 0.999).collect();
+    let mut cuts: Vec<f32> = ticks
+        .iter()
+        .copied()
+        .filter(|t| *t > 0.001 && *t < 0.999)
+        .collect();
     cuts.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     cuts.dedup_by(|a, b| (*a - *b).abs() < 0.001);
     let mut out = Vec::with_capacity(cuts.len() + 1);

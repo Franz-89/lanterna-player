@@ -27,7 +27,9 @@ pub(crate) fn put_varint(out: &mut Vec<u8>, mut v: u64) {
 
 /// The folder of real camera recordings: `LANTERNA_CAMPIONI`, else the author's Windows folder.
 pub(crate) fn camera_sample_root() -> PathBuf {
-    std::env::var_os("LANTERNA_CAMPIONI").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\WebDev\campioni-360"))
+    std::env::var_os("LANTERNA_CAMPIONI")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\WebDev\campioni-360"))
 }
 
 /// A real recording under [`camera_sample_root`], or `None` (after printing why) so the test skips itself.

@@ -1,7 +1,10 @@
 use super::*;
 
 fn plan(position: f64, duration: f64, covered: &[(f64, f64)]) -> Option<(f64, f64)> {
-    next_chunk(&PlanRequest { complete_whole_file: false, ..PlanRequest::new(position, duration, covered) })
+    next_chunk(&PlanRequest {
+        complete_whole_file: false,
+        ..PlanRequest::new(position, duration, covered)
+    })
 }
 
 #[test]
@@ -18,7 +21,10 @@ fn continues_after_what_is_covered() {
 
 #[test]
 fn chunk_ends_where_the_next_covered_range_starts() {
-    assert_eq!(plan(0.0, 600.0, &[(0.0, 10.0), (25.0, 40.0)]), Some((10.0, 25.0)));
+    assert_eq!(
+        plan(0.0, 600.0, &[(0.0, 10.0), (25.0, 40.0)]),
+        Some((10.0, 25.0))
+    );
 }
 
 #[test]
@@ -43,7 +49,11 @@ fn stops_at_the_end_and_takes_the_last_scrap() {
 
 #[test]
 fn in_flight_is_not_planned_twice() {
-    let req = PlanRequest { in_flight: Some((0.0, 30.0)), complete_whole_file: false, ..PlanRequest::new(0.0, 600.0, &[]) };
+    let req = PlanRequest {
+        in_flight: Some((0.0, 30.0)),
+        complete_whole_file: false,
+        ..PlanRequest::new(0.0, 600.0, &[])
+    };
     assert_eq!(next_chunk(&req), Some((30.0, 60.0)));
 }
 
@@ -67,21 +77,42 @@ fn bad_input_gives_nothing() {
     assert_eq!(plan(0.0, f64::NAN, &[]), None);
     assert_eq!(plan(f64::NAN, 100.0, &[]), Some((0.0, 30.0)));
     assert_eq!(plan(500.0, 100.0, &[]), Some((98.0, 100.0)));
-    let req = PlanRequest { chunk_len: 0.0, ..PlanRequest::new(0.0, 100.0, &[]) };
+    let req = PlanRequest {
+        chunk_len: 0.0,
+        ..PlanRequest::new(0.0, 100.0, &[])
+    };
     assert_eq!(next_chunk(&req), None);
 }
 
 #[test]
 fn merge_ranges_joins_overlaps_and_near_neighbours() {
-    let merged = merge_ranges(vec![(10.0, 20.0), (0.0, 5.0), (5.1, 8.0), (19.0, 25.0), (f64::NAN, 1.0), (3.0, 3.0)], 0.25);
+    let merged = merge_ranges(
+        vec![
+            (10.0, 20.0),
+            (0.0, 5.0),
+            (5.1, 8.0),
+            (19.0, 25.0),
+            (f64::NAN, 1.0),
+            (3.0, 3.0),
+        ],
+        0.25,
+    );
     assert_eq!(merged, vec![(0.0, 8.0), (10.0, 25.0)]);
 }
 
 #[test]
 fn clip_shifts_and_cuts_at_the_chunk_edges() {
-    let segments = vec![Cue::new(-0.5, 2.0, "a"), Cue::new(28.0, 33.0, "b"), Cue::new(31.0, 32.0, "c"), Cue::new(29.99, 30.5, "d")];
+    let segments = vec![
+        Cue::new(-0.5, 2.0, "a"),
+        Cue::new(28.0, 33.0, "b"),
+        Cue::new(31.0, 32.0, "c"),
+        Cue::new(29.99, 30.5, "d"),
+    ];
     let cues = clip_to_chunk(segments, 60.0, 90.0);
-    let got: Vec<_> = cues.iter().map(|c| (c.start, c.end, c.text.as_str())).collect();
+    let got: Vec<_> = cues
+        .iter()
+        .map(|c| (c.start, c.end, c.text.as_str()))
+        .collect();
     assert_eq!(got, [(60.0, 62.0, "a"), (88.0, 90.0, "b")]);
 }
 

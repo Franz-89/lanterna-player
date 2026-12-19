@@ -5,11 +5,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use lanterna_core::{
-    EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, Projection, ResumeRules, Settings, Track,
-};
-use crate::common::poll::poll_until;
 use crate::common::paths::sample;
+use crate::common::poll::poll_until;
+use lanterna_core::{
+    EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, Projection,
+    ResumeRules, Settings, Track,
+};
 
 #[derive(Default)]
 pub struct Recorder {
@@ -47,11 +48,17 @@ impl PlayerListener for Recorder {
         self.errors.lock().unwrap().push(message);
     }
     fn on_playback_restarted(&self) {
-        self.log.lock().unwrap().push((Instant::now(), Ev::Restarted));
+        self.log
+            .lock()
+            .unwrap()
+            .push((Instant::now(), Ev::Restarted));
         self.restarts.fetch_add(1, Ordering::SeqCst);
     }
     fn on_tracks_changed(&self, tracks: Vec<Track>) {
-        self.log.lock().unwrap().push((Instant::now(), Ev::TracksChanged));
+        self.log
+            .lock()
+            .unwrap()
+            .push((Instant::now(), Ev::TracksChanged));
         self.tracks_changed.lock().unwrap().push(tracks);
     }
     fn on_projection_changed(&self, projection: Projection) {
@@ -82,12 +89,18 @@ pub fn start(dll: &Path, tweak: impl FnOnce(&mut PlayerConfig)) -> Fixture {
 pub fn open_and_wait(f: &Fixture, name: &str) -> MediaInfo {
     let before = f.rec.loaded.lock().unwrap().len();
     f.player.open(&sample(name, true)).unwrap();
-    wait_for(20, "file loaded", || f.rec.loaded.lock().unwrap().len() > before);
+    wait_for(20, "file loaded", || {
+        f.rec.loaded.lock().unwrap().len() > before
+    });
     f.rec.loaded.lock().unwrap().last().unwrap().clone()
 }
 
 pub fn settings_of(_f: &Fixture, tweak: impl FnOnce(&mut Settings)) -> Settings {
-    let mut s = Settings { audio_languages: vec!["en".into()], subtitle_languages: vec!["it".into()], ..Settings::default() };
+    let mut s = Settings {
+        audio_languages: vec!["en".into()],
+        subtitle_languages: vec!["it".into()],
+        ..Settings::default()
+    };
     tweak(&mut s);
     s
 }
@@ -101,7 +114,12 @@ pub fn wait_for(secs: u64, what: &str, cond: impl FnMut() -> bool) {
 }
 
 /// Resume rules of most resume tests: a position past 5 s is kept until 3 s before the end.
-pub const TEST_RESUME_RULES: ResumeRules = ResumeRules { min_duration: 0.0, min_position: 5.0, end_margin: 3.0, max_fraction: 0.95 };
+pub const TEST_RESUME_RULES: ResumeRules = ResumeRules {
+    min_duration: 0.0,
+    min_position: 5.0,
+    end_margin: 3.0,
+    max_fraction: 0.95,
+};
 
 /// A config over `data` that saves and restores positions under `rules`.
 pub fn resume_config(dll: &Path, data: &Path, rules: ResumeRules) -> PlayerConfig {

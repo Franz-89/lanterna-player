@@ -28,8 +28,22 @@ pub struct FfmpegSource {
 }
 
 impl FfmpegSource {
-    pub fn new(ffmpeg: impl Into<PathBuf>, input: impl Into<PathBuf>, plan: CastPlan, media: CastMedia, caps: EncoderCaps) -> FfmpegSource {
-        FfmpegSource { ffmpeg: ffmpeg.into(), input: input.into(), plan, media, caps, observer: None, last_pid: AtomicU32::new(0) }
+    pub fn new(
+        ffmpeg: impl Into<PathBuf>,
+        input: impl Into<PathBuf>,
+        plan: CastPlan,
+        media: CastMedia,
+        caps: EncoderCaps,
+    ) -> FfmpegSource {
+        FfmpegSource {
+            ffmpeg: ffmpeg.into(),
+            input: input.into(),
+            plan,
+            media,
+            caps,
+            observer: None,
+            last_pid: AtomicU32::new(0),
+        }
     }
 
     /// Calls `f` every time `ffmpeg` is started (to print the command line).
@@ -44,17 +58,38 @@ impl FfmpegSource {
     }
 
     fn start_process(&self, start: f64, pipeline: Pipeline) -> io::Result<FfmpegReader> {
-        let args = FfmpegArgs::build_with(&self.plan, &self.media, &self.input, start, &self.caps, pipeline)
-            .map_err(|e| io::Error::other(e.to_string()))?;
-        let command_line = format!("{} {}", self.ffmpeg.display(), args.iter().map(|a| quote_for_display(a)).collect::<Vec<_>>().join(" "));
+        let args = FfmpegArgs::build_with(
+            &self.plan,
+            &self.media,
+            &self.input,
+            start,
+            &self.caps,
+            pipeline,
+        )
+        .map_err(|e| io::Error::other(e.to_string()))?;
+        let command_line = format!(
+            "{} {}",
+            self.ffmpeg.display(),
+            args.iter()
+                .map(|a| quote_for_display(a))
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
         log::info!("cast: ffmpeg from {start:.2}s: {command_line}");
         if let Some(observer) = &self.observer {
-            let actual = if pipeline == Pipeline::Gpu && FfmpegArgs::preferred_pipeline(&self.plan, &self.media, &self.caps) == Pipeline::Gpu {
+            let actual = if pipeline == Pipeline::Gpu
+                && FfmpegArgs::preferred_pipeline(&self.plan, &self.media, &self.caps)
+                    == Pipeline::Gpu
+            {
                 Pipeline::Gpu
             } else {
                 Pipeline::Safe
             };
-            observer(&OpenInfo { start, pipeline: actual, command_line });
+            observer(&OpenInfo {
+                start,
+                pipeline: actual,
+                command_line,
+            });
         }
         let reader = FfmpegReader::spawn(&self.ffmpeg, &args)?;
         self.last_pid.store(reader.child.id(), Ordering::SeqCst);
@@ -84,11 +119,18 @@ impl LiveSource for FfmpegSource {
 
 /// The first line of a failure, for messages.
 fn first_line(text: &str) -> &str {
-    text.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim()
+    text.lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("")
+        .trim()
 }
 
 fn quote_for_display(arg: &str) -> String {
-    if arg.is_empty() || arg.contains([' ', '[', ']', ';']) { format!("\"{arg}\"") } else { arg.to_string() }
+    if arg.is_empty() || arg.contains([' ', '[', ']', ';']) {
+        format!("\"{arg}\"")
+    } else {
+        arg.to_string()
+    }
 }
 
 /// stdout of a running `ffmpeg`. Dropping it kills the process.
@@ -105,30 +147,50 @@ struct FfmpegReader {
 impl FfmpegReader {
     fn spawn(ffmpeg: &Path, args: &[String]) -> io::Result<FfmpegReader> {
         let mut cmd = Command::new(ffmpeg);
-        cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        cmd.args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         }
-        let mut child = cmd.spawn().map_err(|e| io::Error::new(e.kind(), format!("cannot run {}: {e}", ffmpeg.display())))?;
-        let stdout = child.stdout.take().ok_or_else(|| io::Error::other("no stdout"))?;
-        let mut err = child.stderr.take().ok_or_else(|| io::Error::other("no stderr"))?;
+        let mut child = cmd.spawn().map_err(|e| {
+            io::Error::new(e.kind(), format!("cannot run {}: {e}", ffmpeg.display()))
+        })?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| io::Error::other("no stdout"))?;
+        let mut err = child
+            .stderr
+            .take()
+            .ok_or_else(|| io::Error::other("no stderr"))?;
         let stderr = Arc::new(Mutex::new(String::new()));
         let sink = stderr.clone();
-        let stderr_thread = thread::Builder::new().name("cast-ffmpeg-stderr".into()).spawn(move || {
-            let mut buf = [0u8; 4096];
-            while let Ok(n) = err.read(&mut buf) {
-                if n == 0 {
-                    break;
+        let stderr_thread = thread::Builder::new()
+            .name("cast-ffmpeg-stderr".into())
+            .spawn(move || {
+                let mut buf = [0u8; 4096];
+                while let Ok(n) = err.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    let mut text = lock(&sink);
+                    if text.len() < 16 * 1024 {
+                        text.push_str(&String::from_utf8_lossy(&buf[..n]));
+                    }
                 }
-                let mut text = lock(&sink);
-                if text.len() < 16 * 1024 {
-                    text.push_str(&String::from_utf8_lossy(&buf[..n]));
-                }
-            }
-        })?;
-        Ok(FfmpegReader { child, stdout, primed: Vec::new(), primed_pos: 0, stderr, stderr_thread: Some(stderr_thread) })
+            })?;
+        Ok(FfmpegReader {
+            child,
+            stdout,
+            primed: Vec::new(),
+            primed_pos: 0,
+            stderr,
+            stderr_thread: Some(stderr_thread),
+        })
     }
 
     /// Reads the first chunk. An error (with the `ffmpeg` message) when the process ends without output.
@@ -142,7 +204,10 @@ impl FfmpegReader {
                         let _ = t.join();
                     }
                     let message = lock(&self.stderr).clone();
-                    return Err(io::Error::other(format!("ffmpeg produced nothing ({status}): {}", first_line(&message))));
+                    return Err(io::Error::other(format!(
+                        "ffmpeg produced nothing ({status}): {}",
+                        first_line(&message)
+                    )));
                 }
                 Ok(n) => {
                     buf.truncate(n);

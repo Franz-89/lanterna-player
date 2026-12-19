@@ -9,16 +9,28 @@ fn fake(t: &str, f: Face) -> f32 {
 /// 683 x 384 dip client area at 200 % of a 1366 x 768 screen: panel width and height.
 fn small() -> ShortcutsPanel {
     strings::set_language(strings::Lang::En);
-    ShortcutsPanel::new(ShortcutsPanel::width_for(683.0), 384.0 - 2.0 * theme::SETTINGS_INSET, &fake)
+    ShortcutsPanel::new(
+        ShortcutsPanel::width_for(683.0),
+        384.0 - 2.0 * theme::SETTINGS_INSET,
+        &fake,
+    )
 }
 
 fn large() -> ShortcutsPanel {
     strings::set_language(strings::Lang::En);
-    ShortcutsPanel::new(ShortcutsPanel::width_for(1920.0), 1080.0 - 2.0 * theme::SETTINGS_INSET, &fake)
+    ShortcutsPanel::new(
+        ShortcutsPanel::width_for(1920.0),
+        1080.0 - 2.0 * theme::SETTINGS_INSET,
+        &fake,
+    )
 }
 
 fn entry<'a>(groups: &'a [Group], description: &str) -> &'a Entry {
-    groups.iter().flat_map(|g| &g.entries).find(|e| e.description == description).unwrap()
+    groups
+        .iter()
+        .flat_map(|g| &g.entries)
+        .find(|e| e.description == description)
+        .unwrap()
 }
 
 #[test]
@@ -28,28 +40,48 @@ fn the_table_becomes_groups_and_lines() {
     assert_eq!(groups.len(), Topic::ALL.len());
     assert_eq!(groups[0].title, "Playback");
     let play = entry(&groups, "Play / pause");
-    assert_eq!(play.alternatives, vec![vec!["Space".to_string()], vec!["K".to_string()]]);
+    assert_eq!(
+        play.alternatives,
+        vec![vec!["Space".to_string()], vec!["K".to_string()]]
+    );
     assert_eq!(play.spoken, "Space or K: Play / pause");
     assert_eq!(entry(&groups, "Open file").spoken, "Ctrl+O: Open file");
-    assert_eq!(entry(&groups, "Open file").alternatives, vec![vec!["Ctrl".to_string(), "O".to_string()]]);
+    assert_eq!(
+        entry(&groups, "Open file").alternatives,
+        vec![vec!["Ctrl".to_string(), "O".to_string()]]
+    );
     // The numpad plus looks like the plus key: one chord.
-    assert_eq!(entry(&groups, "Zoom in").alternatives, vec![vec!["Ctrl".to_string(), "+".to_string()]]);
+    assert_eq!(
+        entry(&groups, "Zoom in").alternatives,
+        vec![vec!["Ctrl".to_string(), "+".to_string()]]
+    );
     assert_eq!(entry(&groups, "Turn the view").alternatives.len(), 4);
     assert_eq!(
         entry(&groups, "Turn the view").spoken,
         "Ctrl+Left arrow or Ctrl+Right arrow or Ctrl+Up arrow or Ctrl+Down arrow: Turn the view"
     );
-    assert_eq!(entry(&groups, "Keyboard shortcuts").alternatives, vec![vec!["F1".to_string()]]);
+    assert_eq!(
+        entry(&groups, "Keyboard shortcuts").alternatives,
+        vec![vec!["F1".to_string()]]
+    );
 }
 
 #[test]
 fn every_binding_shows_up_exactly_once() {
     strings::set_language(strings::Lang::En);
     let groups = groups_from(input::BINDINGS);
-    let chords: usize = groups.iter().flat_map(|g| &g.entries).map(|e| e.alternatives.len()).sum();
+    let chords: usize = groups
+        .iter()
+        .flat_map(|g| &g.entries)
+        .map(|e| e.alternatives.len())
+        .sum();
     // Only the two numpad keys are folded into their twins.
     assert_eq!(chords, input::BINDINGS.len() - 2);
-    assert!(groups.iter().all(|g| !g.title.is_empty() && g.entries.iter().all(|e| !e.description.is_empty())));
+    assert!(
+        groups
+            .iter()
+            .all(|g| !g.title.is_empty() && g.entries.iter().all(|e| !e.description.is_empty()))
+    );
 }
 
 #[test]
@@ -58,7 +90,12 @@ fn a_small_window_scrolls_in_two_columns() {
     assert_eq!(p.width, 659.0);
     assert_eq!(p.columns(), 2);
     assert!(p.max_scroll() > 0.0, "{}", p.content_height());
-    let widest = p.layout.placed.iter().map(|q| q.rect.right()).fold(0.0, f32::max);
+    let widest = p
+        .layout
+        .placed
+        .iter()
+        .map(|q| q.rect.right())
+        .fold(0.0, f32::max);
     assert!(widest <= p.width - theme::SETTINGS_PAD + 0.01, "{widest}");
 }
 
@@ -73,7 +110,12 @@ fn a_large_window_fits_without_scrolling() {
 #[test]
 fn columns_keep_groups_whole_and_in_order() {
     for p in [small(), large()] {
-        let titles: Vec<&Placed> = p.layout.placed.iter().filter(|q| q.entry.is_none()).collect();
+        let titles: Vec<&Placed> = p
+            .layout
+            .placed
+            .iter()
+            .filter(|q| q.entry.is_none())
+            .collect();
         assert_eq!(titles.len(), p.groups.len());
         let mut last = (-1.0_f32, 0usize);
         for (i, t) in titles.iter().enumerate() {
@@ -141,7 +183,11 @@ fn hit_testing_finds_the_close_button_only() {
     assert_eq!(p.hit(cx, cy), Some(Part::Close));
     assert_eq!(p.hit(30.0, 200.0), None);
     p.scroll_by(1000.0);
-    assert_eq!(p.hit(cx, cy), Some(Part::Close), "the button does not scroll away");
+    assert_eq!(
+        p.hit(cx, cy),
+        Some(Part::Close),
+        "the button does not scroll away"
+    );
     p.focus_visible = true;
     assert_eq!(p.click(Part::Close), Outcome::Close);
     assert!(!p.focus_visible, "a click hides the ring");
@@ -151,13 +197,28 @@ fn hit_testing_finds_the_close_button_only() {
 fn items_follow_the_scroll_and_read_in_order() {
     let mut p = small();
     let items = p.items();
-    assert_eq!(items[0], Item { name: "Playback".into(), is_title: true, rect: items[0].rect });
+    assert_eq!(
+        items[0],
+        Item {
+            name: "Playback".into(),
+            is_title: true,
+            rect: items[0].rect
+        }
+    );
     assert!(items[1].name.starts_with("Space or K"));
     let before = items[1].rect.y;
     p.scroll_by(100.0);
     assert_eq!(p.items()[1].rect.y, before - 100.0);
-    assert_eq!(items.iter().filter(|i| i.is_title).count(), Topic::ALL.len());
-    assert!(items.iter().filter(|i| !i.is_title).all(|i| i.name.contains(": ")));
+    assert_eq!(
+        items.iter().filter(|i| i.is_title).count(),
+        Topic::ALL.len()
+    );
+    assert!(
+        items
+            .iter()
+            .filter(|i| !i.is_title)
+            .all(|i| i.name.contains(": "))
+    );
 }
 
 #[test]
@@ -169,28 +230,62 @@ fn keys_sit_right_of_the_description_and_long_lists_drop_below() {
     assert_eq!(play.height, ENTRY_H);
     assert_eq!(play.chips.len(), 2);
     assert_eq!(play.slashes.len(), 1);
-    assert!(play.chips.iter().all(|(_, r)| r.x >= play.desc.right()), "keys do not overlap the description");
+    assert!(
+        play.chips.iter().all(|(_, r)| r.x >= play.desc.right()),
+        "keys do not overlap the description"
+    );
     let last = play.chips.last().unwrap().1;
-    assert!((last.right() - col).abs() < 0.01, "keys end at the column edge");
-    assert!(play.chips.iter().all(|(_, r)| (r.y + r.h / 2.0 - ENTRY_H / 2.0).abs() < 0.01), "keys are centred");
+    assert!(
+        (last.right() - col).abs() < 0.01,
+        "keys end at the column edge"
+    );
+    assert!(
+        play.chips
+            .iter()
+            .all(|(_, r)| (r.y + r.h / 2.0 - ENTRY_H / 2.0).abs() < 0.01),
+        "keys are centred"
+    );
     let turn = layout_entry(entry(&groups, "Turn the view"), col, &fake);
     assert!(turn.height > ENTRY_H);
     assert_eq!(turn.desc.y, 0.0, "the description stays on the first line");
-    assert!(turn.chips.iter().all(|(_, r)| r.y >= DESC_H && r.x >= 0.0 && r.right() <= col + 0.01));
-    let lines: std::collections::BTreeSet<i32> = turn.chips.iter().map(|(_, r)| r.y as i32).collect();
+    assert!(
+        turn.chips
+            .iter()
+            .all(|(_, r)| r.y >= DESC_H && r.x >= 0.0 && r.right() <= col + 0.01)
+    );
+    let lines: std::collections::BTreeSet<i32> =
+        turn.chips.iter().map(|(_, r)| r.y as i32).collect();
     assert!(lines.len() >= 2);
     for y in lines {
-        let right = turn.chips.iter().filter(|(_, r)| r.y as i32 == y).map(|(_, r)| r.right()).fold(0.0, f32::max);
-        assert!((right - col).abs() < 0.01, "every key line is right-aligned");
+        let right = turn
+            .chips
+            .iter()
+            .filter(|(_, r)| r.y as i32 == y)
+            .map(|(_, r)| r.right())
+            .fold(0.0, f32::max);
+        assert!(
+            (right - col).abs() < 0.01,
+            "every key line is right-aligned"
+        );
     }
 }
 
 #[test]
 fn wide_descriptions_widen_the_columns() {
     strings::set_language(strings::Lang::En);
-    let long = |t: &str, f: Face| if f == Face::Desc && t.len() > 8 { 400.0 } else { fake(t, f) };
+    let long = |t: &str, f: Face| {
+        if f == Face::Desc && t.len() > 8 {
+            400.0
+        } else {
+            fake(t, f)
+        }
+    };
     let p = ShortcutsPanel::new(1000.0, 800.0, &long);
-    assert_eq!(p.columns(), 2, "a 400 dip description leaves room for two columns only");
+    assert_eq!(
+        p.columns(),
+        2,
+        "a 400 dip description leaves room for two columns only"
+    );
 }
 
 #[test]

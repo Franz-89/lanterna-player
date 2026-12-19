@@ -4,8 +4,8 @@ use lanterna_core::{Repeat, Track};
 use lanterna_kit::notice::Severity;
 
 use crate::menus::menu::Aspect;
-use crate::strings::{self, Key};
 use crate::platform::util::fmt_time;
+use crate::strings::{self, Key};
 
 use crate::panels::settings::preferences::AbLoop;
 use crate::speech::Part;
@@ -22,7 +22,10 @@ pub(crate) enum Osd {
     Aspect(Aspect),
     AudioTrack(Option<Track>),
     SubtitleTrack(Option<Track>),
-    Delay { audio: bool, ms: i64 },
+    Delay {
+        audio: bool,
+        ms: i64,
+    },
     Repeat(Repeat),
     AbLoop(AbLoop),
     Rotation(u32),
@@ -73,21 +76,39 @@ impl Osd {
             Self::AudioTrack(track) => strings::audio_track(&track_label(track)),
             Self::SubtitleTrack(track) => strings::subtitle_track(&track_label(track)),
             Self::Delay { audio, ms } => {
-                let key = if *audio { Key::OsdAudioDelay } else { Key::OsdSubtitleDelay };
+                let key = if *audio {
+                    Key::OsdAudioDelay
+                } else {
+                    Key::OsdSubtitleDelay
+                };
                 strings::text_with(key, &[("value", &strings::delay_ms(*ms))])
             }
-            Self::Repeat(mode) => strings::text_with(Key::OsdRepeat, &[("value", crate::menus::menu::repeat_label(*mode))]),
+            Self::Repeat(mode) => strings::text_with(
+                Key::OsdRepeat,
+                &[("value", crate::menus::menu::repeat_label(*mode))],
+            ),
             Self::AbLoop(AbLoop::Off) => strings::text(Key::AbCleared).into(),
-            Self::AbLoop(AbLoop::Point(a)) => strings::text_with(Key::AbPoint, &[("a", &fmt_time(*a))]),
+            Self::AbLoop(AbLoop::Point(a)) => {
+                strings::text_with(Key::AbPoint, &[("a", &fmt_time(*a))])
+            }
             Self::AbLoop(AbLoop::Range(a, b)) => {
                 strings::text_with(Key::AbRange, &[("a", &fmt_time(*a)), ("b", &fmt_time(*b))])
             }
-            Self::Rotation(degrees) => strings::text_with(Key::OsdRotation, &[("degrees", &degrees.to_string())]),
-            Self::TranslateDownload(percent) => strings::text_with(Key::OsdTranslateDownloading, &[("percent", &percent.to_string())]),
+            Self::Rotation(degrees) => {
+                strings::text_with(Key::OsdRotation, &[("degrees", &degrees.to_string())])
+            }
+            Self::TranslateDownload(percent) => strings::text_with(
+                Key::OsdTranslateDownloading,
+                &[("percent", &percent.to_string())],
+            ),
             Self::Message(text) => text.clone(),
             Self::Flagged(_, inner) => inner.text(),
             Self::SpeechDownload(part, percent) => {
-                let key = if *part == Part::Engine { Key::OsdSpeechDownloadingEngine } else { Key::OsdSpeechDownloadingModel };
+                let key = if *part == Part::Engine {
+                    Key::OsdSpeechDownloadingEngine
+                } else {
+                    Key::OsdSpeechDownloadingModel
+                };
                 strings::text_with(key, &[("percent", &percent.to_string())])
             }
         }

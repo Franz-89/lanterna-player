@@ -9,13 +9,23 @@ fn s(items: &[&str]) -> Vec<String> {
 
 #[test]
 fn urls() {
-    assert_eq!(chat_url("http://127.0.0.1:8081"), "http://127.0.0.1:8081/v1/chat/completions");
-    assert_eq!(chat_url("http://127.0.0.1:8081/v1/"), "http://127.0.0.1:8081/v1/chat/completions");
+    assert_eq!(
+        chat_url("http://127.0.0.1:8081"),
+        "http://127.0.0.1:8081/v1/chat/completions"
+    );
+    assert_eq!(
+        chat_url("http://127.0.0.1:8081/v1/"),
+        "http://127.0.0.1:8081/v1/chat/completions"
+    );
 }
 
 #[test]
 fn prompt_has_rules_context_and_numbered_lines() {
-    let p = build_prompt(&s(&["Before one", "Before\ntwo"]), &s(&["Hello", "Two\nlines"]), "Italian");
+    let p = build_prompt(
+        &s(&["Before one", "Before\ntwo"]),
+        &s(&["Hello", "Two\nlines"]),
+        "Italian",
+    );
     assert!(p.starts_with("Translate these numbered subtitle lines into Italian."));
     assert!(p.contains("exactly 2 lines"));
     assert!(p.contains("Context (do not translate):\n> Before one\n> Before / two\n"));
@@ -38,20 +48,41 @@ fn tolerates_preamble_fences_blank_lines_and_wrapped_lines() {
 #[test]
 fn a_single_line_may_come_back_unnumbered() {
     assert_eq!(parse_batch("Ciao a tutti", 1).unwrap(), ["Ciao a tutti"]);
-    assert!(matches!(parse_batch("Ciao a tutti", 2), Err(SpeechError::BadBatch(_))));
+    assert!(matches!(
+        parse_batch("Ciao a tutti", 2),
+        Err(SpeechError::BadBatch(_))
+    ));
 }
 
 #[test]
 fn broken_answers_are_bad_batches() {
-    for (answer, n) in [("1. a\n2. b", 3), ("1. a\n2. b\n3. c", 2), ("1. a\n3. c", 2), ("2. a\n1. b", 2), ("1. a\n2.", 2), ("", 1), ("nothing numbered", 2)] {
-        assert!(matches!(parse_batch(answer, n), Err(SpeechError::BadBatch(_))), "{answer:?}");
+    for (answer, n) in [
+        ("1. a\n2. b", 3),
+        ("1. a\n2. b\n3. c", 2),
+        ("1. a\n3. c", 2),
+        ("2. a\n1. b", 2),
+        ("1. a\n2.", 2),
+        ("", 1),
+        ("nothing numbered", 2),
+    ] {
+        assert!(
+            matches!(parse_batch(answer, n), Err(SpeechError::BadBatch(_))),
+            "{answer:?}"
+        );
     }
 }
 
 #[test]
 fn prose_after_an_empty_entry_does_not_fill_it() {
-    for (answer, n) in [("1. a\n2.\nsome prose\n3. c", 3), ("1.\nprose", 1), ("1. a\n2.\n", 2)] {
-        assert!(matches!(parse_batch(answer, n), Err(SpeechError::BadBatch(_))), "{answer:?}");
+    for (answer, n) in [
+        ("1. a\n2.\nsome prose\n3. c", 3),
+        ("1.\nprose", 1),
+        ("1. a\n2.\n", 2),
+    ] {
+        assert!(
+            matches!(parse_batch(answer, n), Err(SpeechError::BadBatch(_))),
+            "{answer:?}"
+        );
     }
     // A wrapped line after a filled entry still joins it.
     assert_eq!(parse_batch("1. a\nb", 1).unwrap(), ["a\nb"]);
@@ -61,16 +92,37 @@ fn prose_after_an_empty_entry_does_not_fill_it() {
 fn a_truncated_answer_is_a_bad_batch_even_with_the_right_count() {
     struct Fixed(Vec<u8>);
     impl HttpTransport for Fixed {
-        fn post_json(&self, _: &str, _: &[(String, String)], _: &[u8], _: Duration) -> Result<HttpResponse, SpeechError> {
-            Ok(HttpResponse { status: 200, headers: vec![], body: self.0.clone() })
+        fn post_json(
+            &self,
+            _: &str,
+            _: &[(String, String)],
+            _: &[u8],
+            _: Duration,
+        ) -> Result<HttpResponse, SpeechError> {
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: self.0.clone(),
+            })
         }
     }
-    let full = (1..=10).map(|i| format!("{i}. riga {i}")).collect::<Vec<_>>().join("\n");
+    let full = (1..=10)
+        .map(|i| format!("{i}. riga {i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
     let lines: Vec<String> = (1..=10).map(|i| format!("line {i}")).collect();
-    let reply = |finish: &str| json!({"choices": [{"message": {"content": full}, "finish_reason": finish}]}).to_string().into_bytes();
+    let reply = |finish: &str| {
+        json!({"choices": [{"message": {"content": full}, "finish_reason": finish}]})
+            .to_string()
+            .into_bytes()
+    };
     assert!(parse_chat_reply(&reply("length")).unwrap().truncated);
     assert!(!parse_chat_reply(&reply("stop")).unwrap().truncated);
-    assert!(!parse_chat_reply(br#"{"choices":[{"message":{"content":"x"}}]}"#).unwrap().truncated);
+    assert!(
+        !parse_chat_reply(br#"{"choices":[{"message":{"content":"x"}}]}"#)
+            .unwrap()
+            .truncated
+    );
     for (finish, ok) in [("length", false), ("stop", true)] {
         let client = ChatClient::new(Arc::new(Fixed(reply(finish))), "http://x", "m");
         let got = client.translate_batch(&[], &lines, "Italian");
@@ -85,17 +137,37 @@ fn a_truncated_answer_is_a_bad_batch_even_with_the_right_count() {
 fn body_and_content() {
     let body: Value = serde_json::from_slice(&chat_body("gemma", "hi", 300)).unwrap();
     assert_eq!(body["model"], "gemma");
-    assert_eq!(body["messages"][0], json!({"role": "user", "content": "hi"}));
-    assert_eq!((body["temperature"].as_f64(), body["max_tokens"].as_u64()), (Some(0.1), Some(300)));
-    assert_eq!(parse_chat_content(br#"{"choices":[{"message":{"role":"assistant","content":"1. x"}}]}"#).unwrap(), "1. x");
+    assert_eq!(
+        body["messages"][0],
+        json!({"role": "user", "content": "hi"})
+    );
+    assert_eq!(
+        (body["temperature"].as_f64(), body["max_tokens"].as_u64()),
+        (Some(0.1), Some(300))
+    );
+    assert_eq!(
+        parse_chat_content(br#"{"choices":[{"message":{"role":"assistant","content":"1. x"}}]}"#)
+            .unwrap(),
+        "1. x"
+    );
     assert!(parse_chat_content(br#"{"choices":[]}"#).is_err());
 }
 
 #[test]
 fn local_transport_refuses_remote_and_https() {
-    let err = |url: &str| LocalHttp.post_json(url, &[], b"{}", Duration::from_secs(1)).unwrap_err();
-    assert!(matches!(err("https://127.0.0.1/v1"), SpeechError::Unsupported(_)));
-    assert!(matches!(err("http://example.com/v1"), SpeechError::Unsupported(_)));
+    let err = |url: &str| {
+        LocalHttp
+            .post_json(url, &[], b"{}", Duration::from_secs(1))
+            .unwrap_err()
+    };
+    assert!(matches!(
+        err("https://127.0.0.1/v1"),
+        SpeechError::Unsupported(_)
+    ));
+    assert!(matches!(
+        err("http://example.com/v1"),
+        SpeechError::Unsupported(_)
+    ));
     assert!(matches!(err("nonsense"), SpeechError::Unsupported(_)));
 }
 
@@ -104,11 +176,19 @@ fn local_transport_does_not_follow_redirects() {
     let raw = b"HTTP/1.1 307 Temporary Redirect\r\nLocation: http://127.0.0.1:9/other\r\nContent-Length: 0\r\n\r\n".to_vec();
     let (port, server) = serve_once(raw);
     let resp = LocalHttp
-        .post_json(&format!("http://127.0.0.1:{port}/v1/chat/completions"), &[], b"{}", Duration::from_secs(5))
+        .post_json(
+            &format!("http://127.0.0.1:{port}/v1/chat/completions"),
+            &[],
+            b"{}",
+            Duration::from_secs(5),
+        )
         .unwrap();
     assert_eq!(resp.status, 307);
     assert_eq!(resp.header("location"), Some("http://127.0.0.1:9/other"));
-    assert!(matches!(resp.error_for_status(), Err(SpeechError::Status { code: 307, .. })));
+    assert!(matches!(
+        resp.error_for_status(),
+        Err(SpeechError::Status { code: 307, .. })
+    ));
     let req = String::from_utf8_lossy(&server.join().unwrap()).into_owned();
     assert!(req.starts_with("POST /v1/chat/completions HTTP/1.1"));
 }
@@ -117,8 +197,14 @@ fn local_transport_does_not_follow_redirects() {
 fn chat_client_over_a_real_local_socket() {
     let reply = json!({"choices": [{"message": {"content": "1. Ciao\n2. Addio"}}]}).to_string();
     let (port, server) = serve_once(ok_json(&reply));
-    let client = ChatClient::new(Arc::new(LocalHttp), &format!("http://127.0.0.1:{port}"), "gemma");
-    let got = client.translate_batch(&s(&["ctx"]), &s(&["Hello", "Bye"]), "Italian").unwrap();
+    let client = ChatClient::new(
+        Arc::new(LocalHttp),
+        &format!("http://127.0.0.1:{port}"),
+        "gemma",
+    );
+    let got = client
+        .translate_batch(&s(&["ctx"]), &s(&["Hello", "Bye"]), "Italian")
+        .unwrap();
     assert_eq!(got, ["Ciao", "Addio"]);
     let req = String::from_utf8_lossy(&server.join().unwrap()).into_owned();
     assert!(req.starts_with("POST /v1/chat/completions HTTP/1.1"));
@@ -128,10 +214,29 @@ fn chat_client_over_a_real_local_socket() {
 struct Scripted(Mutex<Vec<Result<String, SpeechError>>>, Mutex<Vec<String>>);
 
 impl HttpTransport for Scripted {
-    fn post_json(&self, _url: &str, _headers: &[(String, String)], body: &[u8], _timeout: Duration) -> Result<HttpResponse, SpeechError> {
+    fn post_json(
+        &self,
+        _url: &str,
+        _headers: &[(String, String)],
+        body: &[u8],
+        _timeout: Duration,
+    ) -> Result<HttpResponse, SpeechError> {
         let v: Value = serde_json::from_slice(body).unwrap();
-        self.1.lock().unwrap().push(v["messages"][0]["content"].as_str().unwrap().to_string());
-        self.0.lock().unwrap().remove(0).map(|content| HttpResponse { status: 200, headers: vec![], body: json!({"choices": [{"message": {"content": content}}]}).to_string().into_bytes() })
+        self.1
+            .lock()
+            .unwrap()
+            .push(v["messages"][0]["content"].as_str().unwrap().to_string());
+        self.0
+            .lock()
+            .unwrap()
+            .remove(0)
+            .map(|content| HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: json!({"choices": [{"message": {"content": content}}]})
+                    .to_string()
+                    .into_bytes(),
+            })
     }
 }
 
@@ -141,55 +246,99 @@ fn scripted(answers: Vec<Result<String, SpeechError>>) -> (ChatClient, Arc<Scrip
 }
 
 fn cues(n: usize) -> Vec<Cue> {
-    (0..n).map(|i| Cue::new(i as f64, i as f64 + 0.5, format!("line {i}"))).collect()
+    (0..n)
+        .map(|i| Cue::new(i as f64, i as f64 + 0.5, format!("line {i}")))
+        .collect()
 }
 
 #[test]
 fn translate_cues_batches_ten_with_two_lines_of_context_and_keeps_timings() {
-    let answer = |n: usize, from: usize| Ok((1..=n).map(|i| format!("{i}. riga {}", from + i - 1)).collect::<Vec<_>>().join("\n"));
+    let answer = |n: usize, from: usize| {
+        Ok((1..=n)
+            .map(|i| format!("{i}. riga {}", from + i - 1))
+            .collect::<Vec<_>>()
+            .join("\n"))
+    };
     let (client, t) = scripted(vec![answer(10, 0), answer(3, 10)]);
     let mut done = Vec::new();
-    let out = client.translate_cues(&cues(13), "Italian", |n| done.push(n)).unwrap();
+    let out = client
+        .translate_cues(&cues(13), "Italian", |n| done.push(n))
+        .unwrap();
     assert_eq!(done, [10, 13]);
-    assert_eq!((out[12].start, out[12].end, out[12].text.as_str()), (12.0, 12.5, "riga 12"));
+    assert_eq!(
+        (out[12].start, out[12].end, out[12].text.as_str()),
+        (12.0, 12.5, "riga 12")
+    );
     let prompts = t.1.lock().unwrap();
     assert!(!prompts[0].contains("Context (do not translate)"));
-    assert!(prompts[1].contains("Context (do not translate):\n> line 8\n> line 9\n\nLines to translate:\n1. line 10\n"));
+    assert!(prompts[1].contains(
+        "Context (do not translate):\n> line 8\n> line 9\n\nLines to translate:\n1. line 10\n"
+    ));
 }
 
 #[test]
 fn earlier_lines_are_sent_as_context() {
     let (client, t) = scripted(vec![Ok("1. uno".into())]);
     let before = cues(2);
-    let out = client.translate_cues_after(&before, &[Cue::new(9.0, 9.5, "next")], "Italian", |_| {}).unwrap();
+    let out = client
+        .translate_cues_after(&before, &[Cue::new(9.0, 9.5, "next")], "Italian", |_| {})
+        .unwrap();
     assert_eq!(out[0].text, "uno");
     assert!(t.1.lock().unwrap()[0].contains("> line 0\n> line 1\n"));
 }
 
 #[test]
 fn a_broken_batch_is_redone_line_by_line() {
-    let (client, t) = scripted(vec![Ok("1. only one".into()), Ok("1. uno".into()), Ok("garbage\n7. x".into())]);
+    let (client, t) = scripted(vec![
+        Ok("1. only one".into()),
+        Ok("1. uno".into()),
+        Ok("garbage\n7. x".into()),
+    ]);
     let out = client.translate_cues(&cues(2), "Italian", |_| {}).unwrap();
     // The second single line also fails to map: it is kept untranslated.
-    assert_eq!(out.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["uno", "line 1"]);
+    assert_eq!(
+        out.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(),
+        ["uno", "line 1"]
+    );
     assert_eq!(t.1.lock().unwrap().len(), 3);
 }
 
 #[test]
 fn a_line_that_stays_untranslated_is_flagged_so_that_it_can_be_retried() {
-    let (client, _t) = scripted(vec![Ok("1. only one".into()), Ok("1. uno".into()), Ok("garbage\n7. x".into())]);
-    let out = client.translate_cues_detailed(&[], &cues(2), "Italian", |_| {}).unwrap();
-    assert_eq!(out.iter().map(|t| (t.cue.text.as_str(), t.done)).collect::<Vec<_>>(), [("uno", true), ("line 1", false)]);
+    let (client, _t) = scripted(vec![
+        Ok("1. only one".into()),
+        Ok("1. uno".into()),
+        Ok("garbage\n7. x".into()),
+    ]);
+    let out = client
+        .translate_cues_detailed(&[], &cues(2), "Italian", |_| {})
+        .unwrap();
+    assert_eq!(
+        out.iter()
+            .map(|t| (t.cue.text.as_str(), t.done))
+            .collect::<Vec<_>>(),
+        [("uno", true), ("line 1", false)]
+    );
     let (client, _t) = scripted(vec![Ok("1. uno\n2. due".into())]);
-    assert!(client.translate_cues_detailed(&[], &cues(2), "Italian", |_| {}).unwrap().iter().all(|t| t.done));
+    assert!(
+        client
+            .translate_cues_detailed(&[], &cues(2), "Italian", |_| {})
+            .unwrap()
+            .iter()
+            .all(|t| t.done)
+    );
 }
 
 #[test]
 fn transport_errors_stop_the_translation() {
     let (client, _t) = scripted(vec![Err(SpeechError::Timeout)]);
-    assert_eq!(client.translate_cues(&cues(3), "Italian", |_| {}).unwrap_err(), SpeechError::Timeout);
+    assert_eq!(
+        client
+            .translate_cues(&cues(3), "Italian", |_| {})
+            .unwrap_err(),
+        SpeechError::Timeout
+    );
 }
-
 
 #[test]
 fn the_log_gets_the_status_and_a_fixed_reason_never_the_answer() {
@@ -197,34 +346,104 @@ fn the_log_gets_the_status_and_a_fixed_reason_never_the_answer() {
     let none = |_| None;
     // A platform may word some statuses itself.
     let own = |code| (code == 401).then_some("key refused");
-    let text = describe_failure(&E::Status { code: 401, body: "invalid key sk-secret-123".into() }, own);
+    let text = describe_failure(
+        &E::Status {
+            code: 401,
+            body: "invalid key sk-secret-123".into(),
+        },
+        own,
+    );
     assert_eq!(text, "status 401 (key refused)");
-    let text = describe_failure(&E::Status { code: 400, body: "invalid key sk-secret-123".into() }, none);
+    let text = describe_failure(
+        &E::Status {
+            code: 400,
+            body: "invalid key sk-secret-123".into(),
+        },
+        none,
+    );
     assert_eq!(text, "status 400 (request refused)");
-    assert_eq!(describe_failure(&E::Status { code: 401, body: String::new() }, none), "status 401 (request refused)");
-    assert!(!describe_failure(&E::Status { code: 400, body: "the prompt was: hello".into() }, own).contains("prompt"));
     assert_eq!(
-        describe_failure(&E::Status { code: 307, body: String::new() }, none),
+        describe_failure(
+            &E::Status {
+                code: 401,
+                body: String::new()
+            },
+            none
+        ),
+        "status 401 (request refused)"
+    );
+    assert!(
+        !describe_failure(
+            &E::Status {
+                code: 400,
+                body: "the prompt was: hello".into()
+            },
+            own
+        )
+        .contains("prompt")
+    );
+    assert_eq!(
+        describe_failure(
+            &E::Status {
+                code: 307,
+                body: String::new()
+            },
+            none
+        ),
         "status 307 (redirect not followed)"
     );
-    assert_eq!(describe_failure(&E::Status { code: 500, body: "secret".into() }, none), "status 500 (server error)");
+    assert_eq!(
+        describe_failure(
+            &E::Status {
+                code: 500,
+                body: "secret".into()
+            },
+            none
+        ),
+        "status 500 (server error)"
+    );
     assert_eq!(describe_failure(&E::Timeout, none), "timed out");
     // The error itself no longer carries the body either.
-    assert!(!E::Status { code: 500, body: "secret".into() }.to_string().contains("secret"));
+    assert!(
+        !E::Status {
+            code: 500,
+            body: "secret".into()
+        }
+        .to_string()
+        .contains("secret")
+    );
 }
 
 #[test]
 fn failures_are_named_by_what_the_user_can_do() {
     use super::SpeechError as E;
-    let status = |code| E::Status { code, body: String::new() };
+    let status = |code| E::Status {
+        code,
+        body: String::new(),
+    };
     assert_eq!(translate_failure(&status(400)), TranslateFail::Server(400));
     assert_eq!(translate_failure(&status(502)), TranslateFail::Server(502));
     assert_eq!(translate_failure(&E::Timeout), TranslateFail::Timeout);
-    assert_eq!(translate_failure(&E::Http("x".into())), TranslateFail::Network);
-    assert_eq!(translate_failure(&E::Io("x".into())), TranslateFail::Network);
-    assert_eq!(translate_failure(&E::Parse("x".into())), TranslateFail::Other);
-    assert_eq!(translate_failure(&E::BadBatch("x".into())), TranslateFail::Other);
-    assert_eq!(translate_failure(&E::Unsupported("x".into())), TranslateFail::Other);
+    assert_eq!(
+        translate_failure(&E::Http("x".into())),
+        TranslateFail::Network
+    );
+    assert_eq!(
+        translate_failure(&E::Io("x".into())),
+        TranslateFail::Network
+    );
+    assert_eq!(
+        translate_failure(&E::Parse("x".into())),
+        TranslateFail::Other
+    );
+    assert_eq!(
+        translate_failure(&E::BadBatch("x".into())),
+        TranslateFail::Other
+    );
+    assert_eq!(
+        translate_failure(&E::Unsupported("x".into())),
+        TranslateFail::Other
+    );
     assert!(is_final(TranslateFail::Other, &[]) && !is_final(TranslateFail::Network, &[]));
     assert!(!is_final(TranslateFail::Timeout, &[]) && !is_final(TranslateFail::Server(401), &[]));
     // A platform lists the statuses whose refusal means "stop".
@@ -233,6 +452,8 @@ fn failures_are_named_by_what_the_user_can_do() {
     assert!(is_final(TranslateFail::Server(403), &refused));
     assert!(is_final(TranslateFail::Server(404), &refused));
     assert!(!is_final(TranslateFail::Server(500), &refused));
-    assert!(!is_final(TranslateFail::Network, &refused) && !is_final(TranslateFail::Timeout, &refused));
+    assert!(
+        !is_final(TranslateFail::Network, &refused) && !is_final(TranslateFail::Timeout, &refused)
+    );
     assert!(is_final(TranslateFail::Other, &refused));
 }

@@ -55,7 +55,10 @@ pub(super) fn peer_allowed(allowed: &[IpAddr], ip: IpAddr) -> bool {
 }
 
 pub(super) fn random_token() -> String {
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
     let local = 0u8;
     let mut out = String::with_capacity(32);
     for i in 0..2u64 {

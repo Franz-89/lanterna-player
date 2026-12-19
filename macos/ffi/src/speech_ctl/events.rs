@@ -10,10 +10,14 @@ impl Shared {
             SpeechEvent::Phase { session, phase } if self.run_is(session) => {
                 let announce = {
                     let mut inner = lock(&self.inner);
-                    let Some(run) = inner.run.as_mut() else { return };
+                    let Some(run) = inner.run.as_mut() else {
+                        return;
+                    };
                     let was_generating = matches!(run.phase, Phase::Generating | Phase::Waiting);
                     run.phase = phase;
-                    if matches!(phase, Phase::Preparing | Phase::Downloading(_)) || (phase == Phase::Generating && !was_generating && run.percent == 100) {
+                    if matches!(phase, Phase::Preparing | Phase::Downloading(_))
+                        || (phase == Phase::Generating && !was_generating && run.percent == 100)
+                    {
                         run.percent = 0;
                     }
                     phase == Phase::Generating && !was_generating
@@ -38,7 +42,11 @@ impl Shared {
                 }
                 self.menu_changed();
             }
-            SpeechEvent::Track { session, srt, language } if self.run_is(session) => {
+            SpeechEvent::Track {
+                session,
+                srt,
+                language,
+            } if self.run_is(session) => {
                 let stream = lock(&self.inner).run.as_ref().map(|r| r.audio_index);
                 self.show_track(srt, language, stream, true);
                 // A translation that had caught up with this text goes on.
@@ -55,16 +63,26 @@ impl Shared {
                 lock(&self.inner).run = None;
                 match outcome {
                     Outcome::Complete => self.message(SpeechMessage::Done),
-                    Outcome::Failed(fail) => self.error(SpeechMessage::Failed { fail: fail.into() }),
+                    Outcome::Failed(fail) => {
+                        self.error(SpeechMessage::Failed { fail: fail.into() })
+                    }
                     Outcome::Cancelled | Outcome::Declined => {}
                 }
                 self.menu_changed();
             }
             SpeechEvent::Ask { session, question } => {
-                let current = if question.translation { self.t_run_is(session) } else { self.run_is(session) };
+                let current = if question.translation {
+                    self.t_run_is(session)
+                } else {
+                    self.run_is(session)
+                };
                 if current {
                     let id = self.next_question.fetch_add(1, Ordering::SeqCst);
-                    let (answers, text, link) = (question.kind.into(), question.text.clone(), question.link.clone());
+                    let (answers, text, link) = (
+                        question.kind.into(),
+                        question.text.clone(),
+                        question.link.clone(),
+                    );
                     lock(&self.questions).insert(id, question);
                     self.host.ask(id, answers, text, link);
                 } else {
@@ -79,8 +97,18 @@ impl Shared {
             }
             // A late answer for an earlier load (of another file, or of this one before a reload).
             SpeechEvent::Cached { file, .. } if file != speech::file_session() => {}
-            SpeechEvent::Cached { path, srt, language, audio_index, spoken, .. } => {
-                let current = lock(&self.inner).media.as_ref().is_some_and(|m| m.path == path);
+            SpeechEvent::Cached {
+                path,
+                srt,
+                language,
+                audio_index,
+                spoken,
+                ..
+            } => {
+                let current = lock(&self.inner)
+                    .media
+                    .as_ref()
+                    .is_some_and(|m| m.path == path);
                 if current && !self.cache_lookup_is_current(&path, audio_index, &spoken) {
                     // The audio track or the spoken language changed while the lookup ran: look again.
                     lock(&self.inner).check_for = Some(path);
@@ -88,10 +116,15 @@ impl Shared {
                 } else if let Some(srt) = srt.filter(|_| current) {
                     let show = {
                         let inner = lock(&self.inner);
-                        logic::shows_cached(inner.run.as_ref().map(|r| r.audio_index), inner.stream, audio_index)
+                        logic::shows_cached(
+                            inner.run.as_ref().map(|r| r.audio_index),
+                            inner.stream,
+                            audio_index,
+                        )
                     };
                     if show {
-                        let select = self.player.state().subtitle_track.is_none() && self.settings().subtitle_mode != lc::SubtitleMode::Off;
+                        let select = self.player.state().subtitle_track.is_none()
+                            && self.settings().subtitle_mode != lc::SubtitleMode::Off;
                         self.show_track(srt, language, Some(audio_index), select);
                         self.auto_check();
                     }
@@ -124,8 +157,14 @@ impl Shared {
                         inner.pending = None;
                     }
                     again.then(|| {
-                        let (language, stream) = inner.pending.clone().unwrap_or_else(|| (inner.language.clone(), inner.stream));
-                        inner.track.as_ref().map(|t| (t.srt.clone(), language, stream))
+                        let (language, stream) = inner
+                            .pending
+                            .clone()
+                            .unwrap_or_else(|| (inner.language.clone(), inner.stream));
+                        inner
+                            .track
+                            .as_ref()
+                            .map(|t| (t.srt.clone(), language, stream))
                     })
                 };
                 if let Some(Some((srt, language, stream))) = again {
@@ -149,9 +188,18 @@ impl Shared {
         }
     }
 
-    pub(super) fn cache_lookup_is_current(&self, path: &str, audio_index: u32, spoken: &Option<String>) -> bool {
+    pub(super) fn cache_lookup_is_current(
+        &self,
+        path: &str,
+        audio_index: u32,
+        spoken: &Option<String>,
+    ) -> bool {
         let st = self.player.state();
-        let tracks = lock(&self.inner).media.as_ref().map(lc_tracks).unwrap_or_default();
+        let tracks = lock(&self.inner)
+            .media
+            .as_ref()
+            .map(lc_tracks)
+            .unwrap_or_default();
         st.path.as_deref() == Some(path)
             && logic::audio_stream_index(&tracks, st.audio_track) == Some(audio_index)
             && self.settings().speech_language == *spoken
@@ -159,16 +207,25 @@ impl Shared {
 
     pub(super) fn on_translate_event(&self, event: TranslateEvent) {
         match event {
-            TranslateEvent::Source { session, file, source } if self.t_run_is(session) => {
+            TranslateEvent::Source {
+                session,
+                file,
+                source,
+            } if self.t_run_is(session) => {
                 if file != speech::file_session() {
                     self.cancel_translate(false);
                     return;
                 }
-                let pending = lock(&self.inner).t_pending.take().filter(|c| c.session == session);
+                let pending = lock(&self.inner)
+                    .t_pending
+                    .take()
+                    .filter(|c| c.session == session);
                 match (source, pending) {
-                    (Ok((source, tag)), Some(config)) => {
-                        self.translate_spawn(translate::Config { source: Source::Track(source), source_tag: tag, ..config })
-                    }
+                    (Ok((source, tag)), Some(config)) => self.translate_spawn(translate::Config {
+                        source: Source::Track(source),
+                        source_tag: tag,
+                        ..config
+                    }),
                     (Err(why), _) => {
                         log::warn!("translate: {why}");
                         lock(&self.inner).t_run = None;
@@ -184,7 +241,8 @@ impl Shared {
                     if phase == TPhase::Preparing || phase == TPhase::Downloading {
                         run.percent = 0;
                     }
-                    let downloaded = run.phase == TPhase::Downloading && phase != TPhase::Downloading;
+                    let downloaded =
+                        run.phase == TPhase::Downloading && phase != TPhase::Downloading;
                     run.phase = phase;
                     if downloaded {
                         self.auto_downloaded();
@@ -199,7 +257,9 @@ impl Shared {
                     run.phase
                 });
                 if phase == Some(TPhase::Downloading) {
-                    self.message(SpeechMessage::TranslateDownloading { percent: percent.into() });
+                    self.message(SpeechMessage::TranslateDownloading {
+                        percent: percent.into(),
+                    });
                 }
                 self.menu_changed();
             }
@@ -211,7 +271,13 @@ impl Shared {
                 let automatic = lock(&self.inner).auto.session == Some(session);
                 let setup_only = self.auto_finished(session, outcome, false);
                 let run = lock(&self.inner).t_run.take();
-                let generated = run.and_then(|r| r.generated.map(|key| Follow { automatic, path: r.path, key }));
+                let generated = run.and_then(|r| {
+                    r.generated.map(|key| Follow {
+                        automatic,
+                        path: r.path,
+                        key,
+                    })
+                });
                 match outcome {
                     TOutcome::Complete if setup_only => self.check(),
                     TOutcome::Complete => self.message(SpeechMessage::TranslateDone),
@@ -234,7 +300,8 @@ impl Shared {
                             if id.is_some() {
                                 track.loaded = added;
                             }
-                            (std::mem::take(&mut track.reload) && id.is_some()).then(|| track.srt.clone())
+                            (std::mem::take(&mut track.reload) && id.is_some())
+                                .then(|| track.srt.clone())
                         }
                         None => None,
                     }
@@ -248,11 +315,14 @@ impl Shared {
             }
             TranslateEvent::Readiness { request, missing } => self.auto_readiness(request, missing),
             TranslateEvent::Covered { session, ranges } => self.auto_covered(session, ranges),
-            TranslateEvent::Cached { request, path, target, srt, complete } => {
-                self.auto_cached(request, path, target, srt, complete)
-            }
+            TranslateEvent::Cached {
+                request,
+                path,
+                target,
+                srt,
+                complete,
+            } => self.auto_cached(request, path, target, srt, complete),
             _ => {}
         }
     }
-
 }

@@ -13,8 +13,9 @@ use std::time::Duration;
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-    JobObjectExtendedLimitInformation, SetInformationJobObject, TerminateJobObject,
+    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+    SetInformationJobObject, TerminateJobObject,
 };
 use windows::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
 
@@ -73,7 +74,9 @@ fn join_job_and_resume(child: &mut Child, job: HANDLE) -> io::Result<()> {
     // SAFETY: as above; the process was created suspended and nothing else resumes it.
     let resumed = joined.and_then(|()| match unsafe { NtResumeProcess(process) } {
         status if status >= 0 => Ok(()),
-        status => Err(io::Error::other(format!("NtResumeProcess failed: 0x{status:08x}"))),
+        status => Err(io::Error::other(format!(
+            "NtResumeProcess failed: 0x{status:08x}"
+        ))),
     });
     if resumed.is_err() {
         let _ = child.kill();
@@ -101,7 +104,9 @@ impl Server {
         let job = Job::new_kill_on_close()?;
         let mut cmd = Command::new(exe);
         // Suspended until it is in the job, so that it never runs outside it.
-        cmd.args(args).stdin(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0 | CREATE_SUSPENDED.0);
+        cmd.args(args)
+            .stdin(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW.0 | CREATE_SUSPENDED.0);
         for (key, value) in envs {
             match value {
                 Some(val) => cmd.env(key, val),
@@ -165,8 +170,17 @@ pub fn extract_chunk(
     stop: &AtomicBool,
     timeout: Duration,
 ) -> Result<Vec<u8>, ExtractError> {
-    let request = ChunkRequest { ffmpeg, media, start, duration, audio_index, timeout };
-    extract_chunk_cancellable(&request, stop, |cmd| cmd.creation_flags(CREATE_NO_WINDOW.0).spawn())
+    let request = ChunkRequest {
+        ffmpeg,
+        media,
+        start,
+        duration,
+        audio_index,
+        timeout,
+    };
+    extract_chunk_cancellable(&request, stop, |cmd| {
+        cmd.creation_flags(CREATE_NO_WINDOW.0).spawn()
+    })
 }
 
 #[cfg(test)]

@@ -37,7 +37,10 @@ fn load_from(target: &str) -> Option<String> {
     unsafe {
         CredReadW(PCWSTR(name.as_ptr()), CRED_TYPE_GENERIC, None, &mut found).ok()?;
         let credential = &*found;
-        let bytes = std::slice::from_raw_parts(credential.CredentialBlob, credential.CredentialBlobSize as usize);
+        let bytes = std::slice::from_raw_parts(
+            credential.CredentialBlob,
+            credential.CredentialBlobSize as usize,
+        );
         let key = String::from_utf8(bytes.to_vec()).ok();
         CredFree(found.cast());
         key.filter(|k| !k.is_empty())
@@ -137,9 +140,17 @@ fn the_real_prefix_is_used_in_release() {
     };
     assert_eq!(legacy_prefix_for(false, env), LEGACY_TARGET);
     assert_eq!(legacy_prefix_for(true, env), "Lanterna/test-override");
-    assert_eq!(legacy_prefix_for(true, |_| None), "", "a debug build without the override cleans nothing");
+    assert_eq!(
+        legacy_prefix_for(true, |_| None),
+        "",
+        "a debug build without the override cleans nothing"
+    );
     assert_eq!(legacy_prefix_for(true, |_| Some("   ".into())), "");
-    assert_eq!(legacy_prefix_for(true, |_| Some("Lanterna/translation".into())), "", "only a test root is accepted");
+    assert_eq!(
+        legacy_prefix_for(true, |_| Some("Lanterna/translation".into())),
+        "",
+        "only a test root is accepted"
+    );
 
     let expected = legacy_prefix_for(cfg!(debug_assertions), |key| std::env::var(key).ok());
     assert_eq!(legacy_prefix(), expected);

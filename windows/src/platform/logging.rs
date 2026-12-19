@@ -32,7 +32,11 @@ impl Log for FileLogger {
             if std::fs::metadata(&self.path).is_ok_and(|m| m.len() > MAX_BYTES) {
                 let _ = std::fs::remove_file(&self.path);
             }
-            *guard = std::fs::OpenOptions::new().create(true).append(true).open(&self.path).ok();
+            *guard = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&self.path)
+                .ok();
         }
         if let Some(f) = guard.as_mut() {
             let tag = match r.level() {
@@ -42,7 +46,13 @@ impl Log for FileLogger {
                 Level::Debug => "DEBUG",
                 Level::Trace => "TRACE",
             };
-            let _ = writeln!(f, "[{:>6} ms] {tag} {}: {}", crate::platform::timing::now_ms(), r.target(), r.args());
+            let _ = writeln!(
+                f,
+                "[{:>6} ms] {tag} {}: {}",
+                crate::platform::timing::now_ms(),
+                r.target(),
+                r.args()
+            );
         }
     }
 
@@ -51,8 +61,16 @@ impl Log for FileLogger {
 
 /// Installs the logger. Safe to call once; later calls are ignored.
 pub fn init(data_dir: PathBuf, verbose: bool) {
-    let level = if verbose { LevelFilter::Debug } else { LevelFilter::Warn };
-    let logger = Box::new(FileLogger { path: data_dir.join("lanterna.log"), level, file: Mutex::new(None) });
+    let level = if verbose {
+        LevelFilter::Debug
+    } else {
+        LevelFilter::Warn
+    };
+    let logger = Box::new(FileLogger {
+        path: data_dir.join("lanterna.log"),
+        level,
+        file: Mutex::new(None),
+    });
     if log::set_boxed_logger(logger).is_ok() {
         log::set_max_level(level);
     }

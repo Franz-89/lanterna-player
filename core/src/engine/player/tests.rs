@@ -3,12 +3,19 @@ use super::*;
 #[test]
 fn the_speed_watch_waits_for_the_first_frame() {
     let w = SpeedWatch::new(3);
-    assert!(!w.started, "readings before the first frame measure loading, not playback");
+    assert!(
+        !w.started,
+        "readings before the first frame measure loading, not playback"
+    );
     assert_eq!(w.generation, 3);
 }
 
 fn levelled_view(track: Option<(u64, Arc<UpTrack>)>) -> V360 {
-    let lenses = crate::video360::projection::DualFisheye::nominal(190.0).with_level(Some("Insta360 X5"), (10752, 5376), [-1.0, 0.0, 0.0]);
+    let lenses = crate::video360::projection::DualFisheye::nominal(190.0).with_level(
+        Some("Insta360 X5"),
+        (10752, 5376),
+        [-1.0, 0.0, 0.0],
+    );
     let projection = Projection::dual_fisheye(lenses);
     V360 {
         override_: None,
@@ -25,7 +32,15 @@ fn levelled_view(track: Option<(u64, Arc<UpTrack>)>) -> V360 {
 
 /// The `eq_lv_*` values of shader options.
 fn level_in(opts: &str) -> Vec<f64> {
-    (0..9).map(|i| opts.split(',').find_map(|kv| kv.strip_prefix(&format!("eq_lv_{}{}=", i / 3, i % 3))).expect("param").parse().expect("number")).collect()
+    (0..9)
+        .map(|i| {
+            opts.split(',')
+                .find_map(|kv| kv.strip_prefix(&format!("eq_lv_{}{}=", i / 3, i % 3)))
+                .expect("param")
+                .parse()
+                .expect("number")
+        })
+        .collect()
 }
 
 fn rows(r: &Rotation) -> Vec<f64> {
@@ -35,10 +50,21 @@ fn rows(r: &Rotation) -> Vec<f64> {
 #[test]
 fn the_time_hook_levels_by_the_track_of_the_file_that_plays_only() {
     let tilt = 30f64.to_radians();
-    let track = Arc::new(UpTrack::new(0.0, 1.0, vec![[0.0, 1.0, 0.0], [tilt.sin(), tilt.cos(), 0.0]]).expect("track"));
+    let track = Arc::new(
+        UpTrack::new(
+            0.0,
+            1.0,
+            vec![[0.0, 1.0, 0.0], [tilt.sin(), tilt.cos(), 0.0]],
+        )
+        .expect("track"),
+    );
     // Until the track arrives the fixed level is shown.
     let mut v = levelled_view(None);
-    let fixed = v.projection.lenses.and_then(|l| l.level).expect("fixed level");
+    let fixed = v
+        .projection
+        .lenses
+        .and_then(|l| l.level)
+        .expect("fixed level");
     assert!(!v.follow_track(7, 0.5));
     assert_eq!(level_in(&v.opts()), rows(&fixed));
     // A track built for another file is never applied.
@@ -51,34 +77,73 @@ fn the_time_hook_levels_by_the_track_of_the_file_that_plays_only() {
     assert!(v.follow_track(7, 0.5));
     let want = level_rotation(track.at(0.5)).expect("level");
     assert_eq!(v.dynamic, Some(want));
-    assert!(level_in(&v.opts()).iter().zip(rows(&want)).all(|(a, b)| (a - b).abs() < 1e-6));
+    assert!(
+        level_in(&v.opts())
+            .iter()
+            .zip(rows(&want))
+            .all(|(a, b)| (a - b).abs() < 1e-6)
+    );
     // A move of less than LEVEL_PUSH_DEGREES is not pushed; a larger one is.
     assert!(!v.follow_track(7, 0.5 + 0.001));
     assert_eq!(v.dynamic, Some(want));
     assert!(v.follow_track(7, 0.6));
     // Seeking back to the start follows the track there.
     assert!(v.follow_track(7, 0.0));
-    assert!(turn_degrees(&v.dynamic.expect("level"), &crate::video360::projection::IDENTITY) < 1e-6);
+    assert!(
+        turn_degrees(
+            &v.dynamic.expect("level"),
+            &crate::video360::projection::IDENTITY
+        ) < 1e-6
+    );
     // With levelling off nothing is pushed, but the level stays current for when it comes back.
     v.level = false;
     assert!(!v.follow_track(7, 1.0));
-    assert!((turn_degrees(&v.dynamic.expect("level"), &crate::video360::projection::IDENTITY) - 30.0).abs() < 1e-6);
-    assert_eq!(level_in(&v.opts()), rows(&crate::video360::projection::IDENTITY));
+    assert!(
+        (turn_degrees(
+            &v.dynamic.expect("level"),
+            &crate::video360::projection::IDENTITY
+        ) - 30.0)
+            .abs()
+            < 1e-6
+    );
+    assert_eq!(
+        level_in(&v.opts()),
+        rows(&crate::video360::projection::IDENTITY)
+    );
     // A projection chosen by hand (not a dual fisheye) is not levelled either.
     v.level = true;
-    v.projection = ProjectionOverride::Equirectangular { stereo: crate::video360::projection::StereoLayout::Mono }.to_projection();
+    v.projection = ProjectionOverride::Equirectangular {
+        stereo: crate::video360::projection::StereoLayout::Mono,
+    }
+    .to_projection();
     assert!(!v.follow_track(7, 0.0));
-    assert_eq!(level_in(&v.opts()), rows(&crate::video360::projection::IDENTITY));
+    assert_eq!(
+        level_in(&v.opts()),
+        rows(&crate::video360::projection::IDENTITY)
+    );
 }
 
 #[test]
 fn the_render_api_gets_the_level_the_shader_gets() {
     let tilt = 30f64.to_radians();
-    let track = Arc::new(UpTrack::new(0.0, 1.0, vec![[0.0, 1.0, 0.0], [tilt.sin(), tilt.cos(), 0.0]]).expect("track"));
+    let track = Arc::new(
+        UpTrack::new(
+            0.0,
+            1.0,
+            vec![[0.0, 1.0, 0.0], [tilt.sin(), tilt.cos(), 0.0]],
+        )
+        .expect("track"),
+    );
     let same = |v: &V360| {
-        let host = rows(&v.render_level().unwrap_or(crate::video360::projection::IDENTITY));
+        let host = rows(
+            &v.render_level()
+                .unwrap_or(crate::video360::projection::IDENTITY),
+        );
         let shader = level_in(&v.opts());
-        assert!(host.iter().zip(&shader).all(|(a, b)| (a - b).abs() < 1e-6), "{host:?} {shader:?}");
+        assert!(
+            host.iter().zip(&shader).all(|(a, b)| (a - b).abs() < 1e-6),
+            "{host:?} {shader:?}"
+        );
     };
     // The fixed level, before the track arrives.
     let v = levelled_view(None);
@@ -91,8 +156,15 @@ fn the_render_api_gets_the_level_the_shader_gets() {
         same(&v);
     }
     v.follow_track(7, 1.0);
-    let fixed = v.projection.lenses.and_then(|l| l.level).expect("fixed level");
-    assert!(turn_degrees(&v.render_level().expect("level"), &fixed) > 1.0, "the track's level, not the fixed one");
+    let fixed = v
+        .projection
+        .lenses
+        .and_then(|l| l.level)
+        .expect("fixed level");
+    assert!(
+        turn_degrees(&v.render_level().expect("level"), &fixed) > 1.0,
+        "the track's level, not the fixed one"
+    );
     // Levelling off: none.
     v.level = false;
     assert_eq!(v.render_level(), None);
@@ -102,7 +174,10 @@ fn the_render_api_gets_the_level_the_shader_gets() {
 /// A dual fisheye whose first seconds were not still: no fixed level.
 fn unlevelled_view(track: Option<(u64, Arc<UpTrack>)>) -> V360 {
     let mut v = levelled_view(track);
-    for p in [v.detected.as_mut(), Some(&mut v.projection)].into_iter().flatten() {
+    for p in [v.detected.as_mut(), Some(&mut v.projection)]
+        .into_iter()
+        .flatten()
+    {
         if let Some(l) = p.lenses.as_mut() {
             l.level = None;
         }
@@ -112,7 +187,14 @@ fn unlevelled_view(track: Option<(u64, Arc<UpTrack>)>) -> V360 {
 
 fn tilted_track() -> Arc<UpTrack> {
     let tilt = 30f64.to_radians();
-    Arc::new(UpTrack::new(0.0, 1.0, vec![[0.0, 1.0, 0.0], [tilt.sin(), tilt.cos(), 0.0]]).expect("track"))
+    Arc::new(
+        UpTrack::new(
+            0.0,
+            1.0,
+            vec![[0.0, 1.0, 0.0], [tilt.sin(), tilt.cos(), 0.0]],
+        )
+        .expect("track"),
+    )
 }
 
 #[test]
@@ -123,20 +205,42 @@ fn a_track_arriving_for_a_file_without_a_fixed_level_levels_it_and_reports_the_p
     let mut v = unlevelled_view(None);
     assert_eq!(v.adopt_track(8, 7, Arc::clone(&track), 1.0), Adopted::Stale);
     assert!(v.track.is_none() && v.dynamic.is_none());
-    assert!(v.detected.and_then(|p| p.lenses).is_some_and(|l| l.level.is_none()));
+    assert!(
+        v.detected
+            .and_then(|p| p.lenses)
+            .is_some_and(|l| l.level.is_none())
+    );
     assert!(v.projection.lenses.is_some_and(|l| l.level.is_none()));
     // The playing file's track: the file now has a level, and the projection is reported with it.
-    let Adopted::Levelled(reported) = v.adopt_track(7, 7, Arc::clone(&track), 1.0) else { panic!("a level to report") };
+    let Adopted::Levelled(reported) = v.adopt_track(7, 7, Arc::clone(&track), 1.0) else {
+        panic!("a level to report")
+    };
     assert_eq!(reported.lenses.and_then(|l| l.level), Some(want));
     assert_eq!(v.projection, *reported);
-    assert_eq!(v.detected.and_then(|p| p.lenses).and_then(|l| l.level), Some(want));
-    assert!(level_in(&v.opts()).iter().zip(rows(&want)).all(|(a, b)| (a - b).abs() < 1e-6));
+    assert_eq!(
+        v.detected.and_then(|p| p.lenses).and_then(|l| l.level),
+        Some(want)
+    );
+    assert!(
+        level_in(&v.opts())
+            .iter()
+            .zip(rows(&want))
+            .all(|(a, b)| (a - b).abs() < 1e-6)
+    );
     // A file with a fixed level keeps it in its metadata: nothing to report, the track is shown.
     let mut v = levelled_view(None);
     let fixed = v.detected.and_then(|p| p.lenses).and_then(|l| l.level);
     assert_eq!(v.adopt_track(7, 7, Arc::clone(&track), 1.0), Adopted::Kept);
-    assert_eq!(v.detected.and_then(|p| p.lenses).and_then(|l| l.level), fixed);
-    assert!(level_in(&v.opts()).iter().zip(rows(&want)).all(|(a, b)| (a - b).abs() < 1e-6));
+    assert_eq!(
+        v.detected.and_then(|p| p.lenses).and_then(|l| l.level),
+        fixed
+    );
+    assert!(
+        level_in(&v.opts())
+            .iter()
+            .zip(rows(&want))
+            .all(|(a, b)| (a - b).abs() < 1e-6)
+    );
 }
 
 #[test]
@@ -152,7 +256,10 @@ fn a_preview_carrying_the_track_of_an_original_without_a_fixed_level_is_levelled
     // The preview's metadata is read: a dual fisheye without a fixed level of its own.
     let preview = unlevelled_view(None).detected;
     v.set_detected(preview);
-    assert_eq!(v.detected.and_then(|p| p.lenses).and_then(|l| l.level), Some(want));
+    assert_eq!(
+        v.detected.and_then(|p| p.lenses).and_then(|l| l.level),
+        Some(want)
+    );
     // The projection in effect (what MediaInfo reports and the level toggle reads) has it.
     let effective = v.effective();
     assert_eq!(effective.lenses.and_then(|l| l.level), Some(want));
@@ -164,7 +271,12 @@ fn a_preview_carrying_the_track_of_an_original_without_a_fixed_level_is_levelled
 
 #[test]
 fn a_failed_load_keeps_the_state_of_the_file_still_playing() {
-    let playing = InstaFile { merged: true, missing_twin: true, missing_lens: false, size: Some((10, 5)) };
+    let playing = InstaFile {
+        merged: true,
+        missing_twin: true,
+        missing_lens: false,
+        size: Some((10, 5)),
+    };
     let kept = InstaFile::after_load(playing, InstaFile::default(), false);
     assert!(kept.merged && kept.missing_twin && kept.size == Some((10, 5)));
     assert!(!InstaFile::after_load(playing, InstaFile::default(), true).merged);
@@ -193,7 +305,10 @@ fn the_preview_carries_the_added_subtitle_files_in_track_order() {
         ])
     };
     let list = MpvNode::Array(vec![
-        map(vec![("type", MpvNode::String("video".into())), ("id", MpvNode::Int(1))]),
+        map(vec![
+            ("type", MpvNode::String("video".into())),
+            ("id", MpvNode::Int(1)),
+        ]),
         sub(1, false, "", "embedded", false),
         sub(2, true, "C:/a b/speech.srt", "Speech", false),
         sub(3, true, "C:/x.ass", "", true),
@@ -202,8 +317,16 @@ fn the_preview_carries_the_added_subtitle_files_in_track_order() {
     assert_eq!(
         external_subtitles(&list),
         vec![
-            CarriedSubtitle { path: "C:/a b/speech.srt".into(), title: Some("Speech".into()), selected: false },
-            CarriedSubtitle { path: "C:/x.ass".into(), title: None, selected: true },
+            CarriedSubtitle {
+                path: "C:/a b/speech.srt".into(),
+                title: Some("Speech".into()),
+                selected: false
+            },
+            CarriedSubtitle {
+                path: "C:/x.ass".into(),
+                title: None,
+                selected: true
+            },
         ]
     );
     assert!(external_subtitles(&MpvNode::None).is_empty());
@@ -220,20 +343,49 @@ fn rotation_adds_source_and_user_modulo_a_turn() {
 #[test]
 fn container_rotation_comes_from_the_first_real_video_track() {
     let video = |rot: i64, cover: bool| {
-        map(vec![("type", MpvNode::String("video".into())), ("albumart", MpvNode::Flag(cover)), ("demux-rotation", MpvNode::Int(rot))])
+        map(vec![
+            ("type", MpvNode::String("video".into())),
+            ("albumart", MpvNode::Flag(cover)),
+            ("demux-rotation", MpvNode::Int(rot)),
+        ])
     };
-    assert_eq!(rotation_from_tracks(&MpvNode::Array(vec![video(90, true), video(270, false)])), 270);
-    assert_eq!(rotation_from_tracks(&MpvNode::Array(vec![video(-90, false)])), 270);
-    assert_eq!(rotation_from_tracks(&MpvNode::Array(vec![map(vec![("type", MpvNode::String("video".into()))])])), 0);
+    assert_eq!(
+        rotation_from_tracks(&MpvNode::Array(vec![video(90, true), video(270, false)])),
+        270
+    );
+    assert_eq!(
+        rotation_from_tracks(&MpvNode::Array(vec![video(-90, false)])),
+        270
+    );
+    assert_eq!(
+        rotation_from_tracks(&MpvNode::Array(vec![map(vec![(
+            "type",
+            MpvNode::String("video".into())
+        )])])),
+        0
+    );
     assert_eq!(rotation_from_tracks(&MpvNode::None), 0);
 }
 
 #[test]
 fn parses_track_list_and_ignores_garbage() {
     let list = MpvNode::Array(vec![
-        map(vec![("type", MpvNode::String("audio".into())), ("id", MpvNode::Int(2)), ("lang", MpvNode::String("ita".into())), ("default", MpvNode::Flag(true))]),
-        map(vec![("type", MpvNode::String("sub".into())), ("id", MpvNode::Int(1)), ("forced", MpvNode::Flag(true)), ("external", MpvNode::Flag(true))]),
-        map(vec![("type", MpvNode::String("weird".into())), ("id", MpvNode::Int(9))]),
+        map(vec![
+            ("type", MpvNode::String("audio".into())),
+            ("id", MpvNode::Int(2)),
+            ("lang", MpvNode::String("ita".into())),
+            ("default", MpvNode::Flag(true)),
+        ]),
+        map(vec![
+            ("type", MpvNode::String("sub".into())),
+            ("id", MpvNode::Int(1)),
+            ("forced", MpvNode::Flag(true)),
+            ("external", MpvNode::Flag(true)),
+        ]),
+        map(vec![
+            ("type", MpvNode::String("weird".into())),
+            ("id", MpvNode::Int(9)),
+        ]),
         map(vec![("type", MpvNode::String("audio".into()))]),
         MpvNode::None,
     ]);
@@ -249,9 +401,19 @@ fn parses_track_list_and_ignores_garbage() {
 #[test]
 fn only_a_real_video_track_makes_media_video() {
     let list = MpvNode::Array(vec![
-        map(vec![("type", MpvNode::String("audio".into())), ("id", MpvNode::Int(1))]),
-        map(vec![("type", MpvNode::String("video".into())), ("id", MpvNode::Int(1)), ("albumart", MpvNode::Flag(true))]),
-        map(vec![("type", MpvNode::String("video".into())), ("id", MpvNode::Int(2))]),
+        map(vec![
+            ("type", MpvNode::String("audio".into())),
+            ("id", MpvNode::Int(1)),
+        ]),
+        map(vec![
+            ("type", MpvNode::String("video".into())),
+            ("id", MpvNode::Int(1)),
+            ("albumart", MpvNode::Flag(true)),
+        ]),
+        map(vec![
+            ("type", MpvNode::String("video".into())),
+            ("id", MpvNode::Int(2)),
+        ]),
     ]);
     let tracks = parse_tracks(&list);
     assert!(tracks[1].albumart);
@@ -264,9 +426,17 @@ fn only_a_real_video_track_makes_media_video() {
 
 #[test]
 fn metadata_prefers_artist_then_album_artist_and_ignores_empty_tags() {
-    let tags = [("ALBUM_ARTIST", "Various"), ("ARTIST", "Lanterna"), ("Album", "Samples")];
+    let tags = [
+        ("ALBUM_ARTIST", "Various"),
+        ("ARTIST", "Lanterna"),
+        ("Album", "Samples"),
+    ];
     assert_eq!(artist_and_album(&tags), (Some("Lanterna"), Some("Samples")));
-    let tags = [("Artist", ""), ("Album Artist", "Compilation"), ("ALBUM", "")];
+    let tags = [
+        ("Artist", ""),
+        ("Album Artist", "Compilation"),
+        ("ALBUM", ""),
+    ];
     assert_eq!(artist_and_album(&tags), (Some("Compilation"), None));
     let tags = [("album artist", "Other"), ("ALBUM_ARTIST", "Various")];
     assert_eq!(artist_and_album(&tags), (Some("Various"), None));
@@ -276,7 +446,10 @@ fn metadata_prefers_artist_then_album_artist_and_ignores_empty_tags() {
 #[test]
 fn parses_chapters() {
     let list = MpvNode::Array(vec![
-        map(vec![("title", MpvNode::String("Intro".into())), ("time", MpvNode::Double(0.0))]),
+        map(vec![
+            ("title", MpvNode::String("Intro".into())),
+            ("time", MpvNode::Double(0.0)),
+        ]),
         map(vec![("time", MpvNode::Int(60))]),
     ]);
     let c = parse_chapters(&list);
@@ -306,8 +479,20 @@ fn aid_values() {
 #[test]
 fn clearer_dialogue_downmix_requires_a_multichannel_source_and_stereo_output() {
     assert_eq!(dialogue_filter(false, Some(6), Some(2)), None);
-    for (source, output) in [(None, None), (Some(1), Some(2)), (Some(2), Some(2)), (Some(6), Some(6)), (Some(6), None)] {
-        assert_eq!(dialogue_filter(true, source, output), Some(DIALOGUE_COMPRESSOR));
+    for (source, output) in [
+        (None, None),
+        (Some(1), Some(2)),
+        (Some(2), Some(2)),
+        (Some(6), Some(6)),
+        (Some(6), None),
+    ] {
+        assert_eq!(
+            dialogue_filter(true, source, output),
+            Some(DIALOGUE_COMPRESSOR)
+        );
     }
-    assert_eq!(dialogue_filter(true, Some(6), Some(2)), Some(DIALOGUE_STEREO_DOWNMIX));
+    assert_eq!(
+        dialogue_filter(true, Some(6), Some(2)),
+        Some(DIALOGUE_STEREO_DOWNMIX)
+    );
 }

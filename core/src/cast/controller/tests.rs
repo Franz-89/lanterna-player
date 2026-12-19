@@ -16,7 +16,13 @@ fn video_media(container: Container) -> CastMedia {
             fps: Some(25.0),
             hdr: Hdr::Sdr,
         }),
-        audio: vec![AudioStream { id: 1, ff_index: Some(1), codec: AudioCodec::Aac, channels: 2, default: true }],
+        audio: vec![AudioStream {
+            id: 1,
+            ff_index: Some(1),
+            codec: AudioCodec::Aac,
+            channels: 2,
+            default: true,
+        }],
         subtitles: Vec::new(),
     }
 }
@@ -26,13 +32,31 @@ fn audio_media(codec: AudioCodec) -> CastMedia {
         container: Container::Other("x".into()),
         duration: Some(10.0),
         video: None,
-        audio: vec![AudioStream { id: 1, ff_index: Some(0), codec, channels: 2, default: true }],
+        audio: vec![AudioStream {
+            id: 1,
+            ff_index: Some(0),
+            codec,
+            channels: 2,
+            default: true,
+        }],
         subtitles: Vec::new(),
     }
 }
 
-fn sub(id: i64, codec: SubCodec, external_path: Option<&str>, ff_index: Option<i64>) -> SubtitleStream {
-    SubtitleStream { id, ff_index, codec, external: external_path.is_some(), external_path: external_path.map(PathBuf::from), default: false }
+fn sub(
+    id: i64,
+    codec: SubCodec,
+    external_path: Option<&str>,
+    ff_index: Option<i64>,
+) -> SubtitleStream {
+    SubtitleStream {
+        id,
+        ff_index,
+        codec,
+        external: external_path.is_some(),
+        external_path: external_path.map(PathBuf::from),
+        default: false,
+    }
 }
 
 #[test]
@@ -67,7 +91,11 @@ fn mime_of_audio_files_follows_the_codec_then_the_extension() {
         (AudioCodec::Opus, "audio/x-ogg"),
         (AudioCodec::Wma, "audio/x-ms-wma"),
     ] {
-        assert_eq!(mime_for(&audio_media(codec.clone()), Path::new("t.bin")), mime, "{codec:?}");
+        assert_eq!(
+            mime_for(&audio_media(codec.clone()), Path::new("t.bin")),
+            mime,
+            "{codec:?}"
+        );
     }
     // The container wins when it is an audio one.
     let mut m = audio_media(AudioCodec::Aac);
@@ -86,7 +114,10 @@ fn mime_of_audio_files_follows_the_codec_then_the_extension() {
     let unknown = audio_media(AudioCodec::Other("alac".into()));
     assert_eq!(mime_for(&unknown, Path::new("t.m4a")), "audio/mp4");
     assert_eq!(mime_for(&unknown, Path::new("t.wav")), "audio/wav");
-    assert_eq!(mime_for(&unknown, Path::new("t.aac")), "audio/vnd.dlna.adts");
+    assert_eq!(
+        mime_for(&unknown, Path::new("t.aac")),
+        "audio/vnd.dlna.adts"
+    );
     assert_eq!(mime_for(&unknown, Path::new("t.xyz")), "audio/mpeg");
 }
 
@@ -99,13 +130,33 @@ fn subtitle_source_selection() {
         sub(3, SubCodec::Ass, Some("C:/m/a.ass"), None),
         sub(4, SubCodec::Srt, None, None),
     ];
-    let side = |id| SubAction::Sidecar { track_id: id, convert_to_srt: true };
+    let side = |id| SubAction::Sidecar {
+        track_id: id,
+        convert_to_srt: true,
+    };
     assert_eq!(subtitle_source(&m, &SubAction::None), Ok(None));
-    assert_eq!(subtitle_source(&m, &SubAction::Embedded { track_id: 1 }), Ok(None));
-    assert_eq!(subtitle_source(&m, &side(1)), Ok(Some(SubSource::Embedded { ff_index: 3 })));
-    assert_eq!(subtitle_source(&m, &side(2)), Ok(Some(SubSource::ExternalSrt(PathBuf::from("C:/m/a.srt")))));
-    assert_eq!(subtitle_source(&m, &side(3)), Ok(Some(SubSource::ExternalConvert(PathBuf::from("C:/m/a.ass")))));
-    assert!(subtitle_source(&m, &side(4)).is_err(), "embedded track without ff-index");
+    assert_eq!(
+        subtitle_source(&m, &SubAction::Embedded { track_id: 1 }),
+        Ok(None)
+    );
+    assert_eq!(
+        subtitle_source(&m, &side(1)),
+        Ok(Some(SubSource::Embedded { ff_index: 3 }))
+    );
+    assert_eq!(
+        subtitle_source(&m, &side(2)),
+        Ok(Some(SubSource::ExternalSrt(PathBuf::from("C:/m/a.srt"))))
+    );
+    assert_eq!(
+        subtitle_source(&m, &side(3)),
+        Ok(Some(SubSource::ExternalConvert(PathBuf::from(
+            "C:/m/a.ass"
+        ))))
+    );
+    assert!(
+        subtitle_source(&m, &side(4)).is_err(),
+        "embedded track without ff-index"
+    );
     assert!(subtitle_source(&m, &side(9)).is_err(), "unknown track");
     assert!(subtitle_source(&m, &SubAction::BurnIn { track_id: 1 }).is_err());
 }
@@ -113,7 +164,10 @@ fn subtitle_source_selection() {
 #[test]
 fn srt_decoding() {
     assert_eq!(decode_srt(b"plain"), b"plain");
-    assert_eq!(decode_srt(b"\xEF\xBB\xBFcaff\xC3\xA8"), "caff\u{e8}".as_bytes());
+    assert_eq!(
+        decode_srt(b"\xEF\xBB\xBFcaff\xC3\xA8"),
+        "caff\u{e8}".as_bytes()
+    );
     // Latin-1: 0xE8 is e-grave, 0xFC is u-umlaut.
     assert_eq!(decode_srt(b"caff\xE8 \xFC"), "caff\u{e8} \u{fc}".as_bytes());
     // A BOM followed by Latin-1 text still works.
@@ -123,45 +177,130 @@ fn srt_decoding() {
 #[test]
 fn srt_decoding_of_utf16_and_old_code_pages() {
     let utf16 = |text: &str, big: bool| -> Vec<u8> {
-        let mut out = if big { vec![0xFE, 0xFF] } else { vec![0xFF, 0xFE] };
+        let mut out = if big {
+            vec![0xFE, 0xFF]
+        } else {
+            vec![0xFF, 0xFE]
+        };
         for u in text.encode_utf16() {
-            out.extend(if big { u.to_be_bytes() } else { u.to_le_bytes() });
+            out.extend(if big {
+                u.to_be_bytes()
+            } else {
+                u.to_le_bytes()
+            });
         }
         out
     };
-    assert_eq!(decode_srt(&utf16("1\n00:00:01,000 --> 00:00:02,000\ncaff\u{e8} \u{43f}\u{440}\n", false)), "1\n00:00:01,000 --> 00:00:02,000\ncaff\u{e8} \u{43f}\u{440}\n".as_bytes());
-    assert_eq!(decode_srt(&utf16("caff\u{e8}", true)), "caff\u{e8}".as_bytes());
+    assert_eq!(
+        decode_srt(&utf16(
+            "1\n00:00:01,000 --> 00:00:02,000\ncaff\u{e8} \u{43f}\u{440}\n",
+            false
+        )),
+        "1\n00:00:01,000 --> 00:00:02,000\ncaff\u{e8} \u{43f}\u{440}\n".as_bytes()
+    );
+    assert_eq!(
+        decode_srt(&utf16("caff\u{e8}", true)),
+        "caff\u{e8}".as_bytes()
+    );
     // Windows-1251: "Привет, мир!" and the 0x93/0x94 quotes shared with Windows-1252.
     let russian = b"\xCF\xF0\xE8\xE2\xE5\xF2, \xEC\xE8\xF0! \x93\xE4\xE0\x94";
-    assert_eq!(String::from_utf8(decode_srt(russian)).unwrap(), "\u{41f}\u{440}\u{438}\u{432}\u{435}\u{442}, \u{43c}\u{438}\u{440}! \u{201c}\u{434}\u{430}\u{201d}");
+    assert_eq!(
+        String::from_utf8(decode_srt(russian)).unwrap(),
+        "\u{41f}\u{440}\u{438}\u{432}\u{435}\u{442}, \u{43c}\u{438}\u{440}! \u{201c}\u{434}\u{430}\u{201d}"
+    );
     // Windows-1252 keeps its punctuation, and an Italian sentence with accents stays Latin.
-    assert_eq!(String::from_utf8(decode_srt(b"E' cos\xEC, perch\xE9 \x93s\xEC\x94 \x96 \xE0 \xF2")).unwrap(), "E' cos\u{ec}, perch\u{e9} \u{201c}s\u{ec}\u{201d} \u{2013} \u{e0} \u{f2}");
+    assert_eq!(
+        String::from_utf8(decode_srt(
+            b"E' cos\xEC, perch\xE9 \x93s\xEC\x94 \x96 \xE0 \xF2"
+        ))
+        .unwrap(),
+        "E' cos\u{ec}, perch\u{e9} \u{201c}s\u{ec}\u{201d} \u{2013} \u{e0} \u{f2}"
+    );
     // Valid UTF-8 is never touched.
-    assert_eq!(decode_srt("\u{41f}\u{440}\u{438}\u{432}\u{435}\u{442}".as_bytes()), "\u{41f}\u{440}\u{438}\u{432}\u{435}\u{442}".as_bytes());
+    assert_eq!(
+        decode_srt("\u{41f}\u{440}\u{438}\u{432}\u{435}\u{442}".as_bytes()),
+        "\u{41f}\u{440}\u{438}\u{432}\u{435}\u{442}".as_bytes()
+    );
 }
 
 #[test]
 fn plan_for_direct_files_maps_to_actions() {
     use super::super::device::DeviceProfile;
-    let profile = DeviceProfile::from_protocol_info("http-get:*:video/mp4:*,http-get:*:audio/mp4:*");
+    let profile =
+        DeviceProfile::from_protocol_info("http-get:*:video/mp4:*,http-get:*:audio/mp4:*");
     let mut m = video_media(Container::Mp4);
-    m.subtitles = vec![sub(1, SubCodec::Srt, Some("C:/m/a.srt"), None), sub(2, SubCodec::Ass, None, Some(2))];
+    m.subtitles = vec![
+        sub(1, SubCodec::Srt, Some("C:/m/a.srt"), None),
+        sub(2, SubCodec::Ass, None, Some(2)),
+    ];
     let plan = decide(&m, &profile, &CastPrefs::default(), &EncoderCaps::default()).unwrap();
     assert_eq!(plan.mode, CastMode::Direct);
     assert_eq!(plan.subtitles, SubAction::None);
     // External SRT: served as it is. Embedded text track: extracted to SRT.
-    let p = decide(&m, &profile, &CastPrefs { sub_track: Some(1), ..Default::default() }, &EncoderCaps::default()).unwrap();
-    assert_eq!((p.mode, &p.subtitles), (CastMode::Direct, &SubAction::Sidecar { track_id: 1, convert_to_srt: false }));
-    assert_eq!(subtitle_source(&m, &p.subtitles), Ok(Some(SubSource::ExternalSrt(PathBuf::from("C:/m/a.srt")))));
-    let p = decide(&m, &profile, &CastPrefs { sub_track: Some(2), ..Default::default() }, &EncoderCaps::default()).unwrap();
+    let p = decide(
+        &m,
+        &profile,
+        &CastPrefs {
+            sub_track: Some(1),
+            ..Default::default()
+        },
+        &EncoderCaps::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        (p.mode, &p.subtitles),
+        (
+            CastMode::Direct,
+            &SubAction::Sidecar {
+                track_id: 1,
+                convert_to_srt: false
+            }
+        )
+    );
+    assert_eq!(
+        subtitle_source(&m, &p.subtitles),
+        Ok(Some(SubSource::ExternalSrt(PathBuf::from("C:/m/a.srt"))))
+    );
+    let p = decide(
+        &m,
+        &profile,
+        &CastPrefs {
+            sub_track: Some(2),
+            ..Default::default()
+        },
+        &EncoderCaps::default(),
+    )
+    .unwrap();
     assert_eq!(p.mode, CastMode::Direct);
-    assert_eq!(subtitle_source(&m, &p.subtitles), Ok(Some(SubSource::Embedded { ff_index: 2 })));
+    assert_eq!(
+        subtitle_source(&m, &p.subtitles),
+        Ok(Some(SubSource::Embedded { ff_index: 2 }))
+    );
 }
 
 #[test]
 fn embedded_extraction_args_and_cache_key() {
-    let args: Vec<String> = extract_srt_args(Path::new("C:/m/a.mkv"), 3).iter().map(|a| a.to_string_lossy().into_owned()).collect();
-    assert_eq!(args, ["-nostdin", "-v", "error", "-i", "C:/m/a.mkv", "-map", "0:3", "-c:s", "srt", "-f", "srt", "pipe:1"]);
+    let args: Vec<String> = extract_srt_args(Path::new("C:/m/a.mkv"), 3)
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        args,
+        [
+            "-nostdin",
+            "-v",
+            "error",
+            "-i",
+            "C:/m/a.mkv",
+            "-map",
+            "0:3",
+            "-c:s",
+            "srt",
+            "-f",
+            "srt",
+            "pipe:1"
+        ]
+    );
     let dir = std::env::temp_dir().join(format!("lanterna-subkey-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let f = dir.join("a.bin");
@@ -184,32 +323,65 @@ fn watchdog_fires_only_without_requests() {
     assert!(t.elapsed() >= timeout);
     // A request that arrived before the baseline does not count; one after does, at once.
     let t = Instant::now();
-    assert!(!watch_for_request(|| 8, 7, Duration::from_secs(5), poll, || false));
+    assert!(!watch_for_request(
+        || 8,
+        7,
+        Duration::from_secs(5),
+        poll,
+        || false
+    ));
     assert!(t.elapsed() < Duration::from_secs(1));
     // A request that arrives while waiting.
     let polls = AtomicUsize::new(0);
-    assert!(!watch_for_request(|| 7 + (polls.fetch_add(1, Ordering::SeqCst) >= 3) as u64, 7, Duration::from_secs(5), poll, || false));
+    assert!(!watch_for_request(
+        || 7 + (polls.fetch_add(1, Ordering::SeqCst) >= 3) as u64,
+        7,
+        Duration::from_secs(5),
+        poll,
+        || false
+    ));
     // Cancelled: does not fire.
-    assert!(!watch_for_request(|| 7, 7, Duration::from_secs(5), poll, || true));
+    assert!(!watch_for_request(
+        || 7,
+        7,
+        Duration::from_secs(5),
+        poll,
+        || true
+    ));
 }
 
 #[test]
 fn tv_address_from_the_description_url() {
-    assert_eq!(tv_address("http://192.168.1.20:1234/desc.xml").unwrap(), "192.168.1.20".parse::<IpAddr>().unwrap());
-    assert_eq!(tv_address("http://[::1]:80/d").unwrap(), "::1".parse::<IpAddr>().unwrap());
-    assert!(matches!(tv_address("ftp://x"), Err(CastError::BadRenderer(_))));
+    assert_eq!(
+        tv_address("http://192.168.1.20:1234/desc.xml").unwrap(),
+        "192.168.1.20".parse::<IpAddr>().unwrap()
+    );
+    assert_eq!(
+        tv_address("http://[::1]:80/d").unwrap(),
+        "::1".parse::<IpAddr>().unwrap()
+    );
+    assert!(matches!(
+        tv_address("ftp://x"),
+        Err(CastError::BadRenderer(_))
+    ));
 }
 
 #[test]
 fn run_capture_reports_a_missing_program() {
-    let missing = run_capture(Path::new("Z:/no/such/ffmpeg.exe"), &[], Duration::from_secs(1));
+    let missing = run_capture(
+        Path::new("Z:/no/such/ffmpeg.exe"),
+        &[],
+        Duration::from_secs(1),
+    );
     assert!(missing.unwrap_err().contains("cannot run"));
 }
 
 #[cfg(windows)]
 #[test]
 fn run_capture_cancellable_stops_a_running_process_when_the_flag_is_set() {
-    let ping = Path::new(&std::env::var_os("SystemRoot").unwrap_or_else(|| "C:/Windows".into())).join("System32").join("PING.EXE");
+    let ping = Path::new(&std::env::var_os("SystemRoot").unwrap_or_else(|| "C:/Windows".into()))
+        .join("System32")
+        .join("PING.EXE");
     let args: Vec<OsString> = ["-n", "30", "127.0.0.1"].map(OsString::from).to_vec();
     let cancel = std::sync::Arc::new(AtomicBool::new(false));
     let flag = std::sync::Arc::clone(&cancel);
@@ -218,11 +390,22 @@ fn run_capture_cancellable_stops_a_running_process_when_the_flag_is_set() {
         flag.store(true, Ordering::SeqCst);
     });
     let t = Instant::now();
-    assert_eq!(run_capture_cancellable(&ping, &args, Duration::from_secs(60), &cancel), Err(CANCELLED.to_string()));
+    assert_eq!(
+        run_capture_cancellable(&ping, &args, Duration::from_secs(60), &cancel),
+        Err(CANCELLED.to_string())
+    );
     assert!(t.elapsed() < Duration::from_secs(5));
     stopper.join().unwrap();
     // A flag that is already set kills it before it can finish.
-    assert_eq!(run_capture_cancellable(&ping, &args, Duration::from_secs(60), &AtomicBool::new(true)), Err(CANCELLED.to_string()));
+    assert_eq!(
+        run_capture_cancellable(
+            &ping,
+            &args,
+            Duration::from_secs(60),
+            &AtomicBool::new(true)
+        ),
+        Err(CANCELLED.to_string())
+    );
 }
 
 #[test]
@@ -232,7 +415,11 @@ fn run_capture_kills_a_slow_process_and_returns_output_of_a_fast_one() {
         root.join("vendor/libmpv/ffmpeg.exe")
     } else {
         std::env::var_os("PATH")
-            .and_then(|p| std::env::split_paths(&p).map(|d| d.join("ffmpeg")).find(|c| c.is_file()))
+            .and_then(|p| {
+                std::env::split_paths(&p)
+                    .map(|d| d.join("ffmpeg"))
+                    .find(|c| c.is_file())
+            })
             .unwrap_or_default()
     };
     let sample = root.join("samples/h264-1080p.mp4");
@@ -256,7 +443,10 @@ fn run_capture_kills_a_slow_process_and_returns_output_of_a_fast_one() {
     assert!(t.elapsed() < Duration::from_secs(2));
     // At full speed it finishes well within the timeout and the bytes come back.
     let out = run_capture(&ffmpeg, &args(false), Duration::from_secs(20)).unwrap();
-    assert!(out.len() > 1000 && out[0] == 0x47, "MPEG-TS starts with the sync byte");
+    assert!(
+        out.len() > 1000 && out[0] == 0x47,
+        "MPEG-TS starts with the sync byte"
+    );
     // Setting the flag ends the run at once instead of waiting for the timeout.
     let cancel = std::sync::Arc::new(AtomicBool::new(false));
     let flag = std::sync::Arc::clone(&cancel);
@@ -265,7 +455,10 @@ fn run_capture_kills_a_slow_process_and_returns_output_of_a_fast_one() {
         flag.store(true, Ordering::SeqCst);
     });
     let t = Instant::now();
-    assert_eq!(run_capture_cancellable(&ffmpeg, &args(true), Duration::from_secs(30), &cancel), Err(CANCELLED.to_string()));
+    assert_eq!(
+        run_capture_cancellable(&ffmpeg, &args(true), Duration::from_secs(30), &cancel),
+        Err(CANCELLED.to_string())
+    );
     assert!(t.elapsed() < Duration::from_secs(3));
     stopper.join().unwrap();
 }

@@ -1,13 +1,17 @@
 //! Audio-only mode: the compact window frame and the remembered width.
 
-use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use lanterna_kit::window::dpi_of;
-use windows::Win32::Foundation::{HWND, RECT};
-use lanterna_kit::window::outer_size_for_client;
-use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, GetWindowRect, GWL_STYLE, SetWindowLongPtrW, SetWindowPos, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, WINDOW_EX_STYLE, WS_MAXIMIZEBOX};
 use crate::theme;
 use crate::window::{MAIN_STYLE, WindowState, normal, work_area};
+use lanterna_kit::window::dpi_of;
+use lanterna_kit::window::outer_size_for_client;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GWL_STYLE, GetWindowLongPtrW, GetWindowRect, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, WINDOW_EX_STYLE,
+    WS_MAXIMIZEBOX,
+};
 
 /// Audio resize rules apply to the framed window, including while its placement is restored.
 pub(crate) static AUDIO_FRAMED: AtomicBool = AtomicBool::new(false);
@@ -16,7 +20,11 @@ const AUDIO_WIDTH_FILE: &str = "audio-width";
 
 /// Read only when the first audio file is classified, on the core listener thread.
 pub fn load_audio_width(dir: &Path) -> Option<u32> {
-    std::fs::read_to_string(dir.join(AUDIO_WIDTH_FILE)).ok()?.trim().parse::<u32>().ok()
+    std::fs::read_to_string(dir.join(AUDIO_WIDTH_FILE))
+        .ok()?
+        .trim()
+        .parse::<u32>()
+        .ok()
         .filter(|&w| w >= theme::AUDIO_MIN_W)
 }
 
@@ -57,8 +65,20 @@ fn set_maximize_box(hwnd: HWND, enabled: bool) {
         let updated = if enabled { style | mask } else { style & !mask };
         if updated != style {
             SetWindowLongPtrW(hwnd, GWL_STYLE, updated);
-            let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0,
-                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_FRAMECHANGED
+                    | SWP_NOMOVE
+                    | SWP_NOSIZE
+                    | SWP_NOZORDER
+                    | SWP_NOACTIVATE
+                    | SWP_NOOWNERZORDER,
+            );
         }
     }
 }
@@ -83,10 +103,21 @@ pub fn fit_to_audio(hwnd: HWND, state: &mut WindowState) {
         let work_width = work.right - work.left;
         // Limit the request before computing the framed size, including for hand-edited settings.
         let max_dip = ((work_width.max(0) as f64 * 96.0) / f64::from(dpi)).ceil() as u32;
-        let (w, h) = audio_outer_size(dpi, requested.clamp(theme::AUDIO_MIN_W, max_dip.max(theme::AUDIO_MIN_W)));
+        let (w, h) = audio_outer_size(
+            dpi,
+            requested.clamp(theme::AUDIO_MIN_W, max_dip.max(theme::AUDIO_MIN_W)),
+        );
         let w = w.min(work_width.max(min));
         let x = r.left.clamp(work.left, (work.right - w).max(work.left));
         let y = r.top.clamp(work.top, (work.bottom - h).max(work.top));
-        let _ = SetWindowPos(hwnd, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            x,
+            y,
+            w,
+            h,
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+        );
     }
 }

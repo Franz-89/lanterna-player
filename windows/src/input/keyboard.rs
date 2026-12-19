@@ -1,15 +1,21 @@
 //! Keyboard input and keyboard focus.
 
 use crate::app::App;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_SHIFT};
 use crate::input::{self, Command, Mods};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_SHIFT,
+};
 
 impl App {
     pub(crate) fn mods() -> Mods {
         // SAFETY: plain key state queries.
         unsafe {
             let down = |vk: VIRTUAL_KEY| GetKeyState(i32::from(vk.0)) < 0;
-            Mods { ctrl: down(VK_CONTROL), shift: down(VK_SHIFT), alt: down(VK_MENU) }
+            Mods {
+                ctrl: down(VK_CONTROL),
+                shift: down(VK_SHIFT),
+                alt: down(VK_MENU),
+            }
         }
     }
 
@@ -65,7 +71,11 @@ impl App {
     pub(crate) fn move_focus(&mut self, backwards: bool) {
         let Some(ui) = &self.ui else { return };
         let order = if self.empty_visible() {
-            ui.empty_widgets.iter().filter(|w| w.is_interactive()).map(|w| w.id).collect()
+            ui.empty_widgets
+                .iter()
+                .filter(|w| w.is_interactive())
+                .map(|w| w.id)
+                .collect()
         } else if self.controls_visible && self.has_media {
             ui.bar.focus_order()
         } else {
@@ -74,7 +84,9 @@ impl App {
         if order.is_empty() {
             return;
         }
-        let current = self.focus.and_then(|f| order.iter().position(|id| *id == f));
+        let current = self
+            .focus
+            .and_then(|f| order.iter().position(|id| *id == f));
         let next = match (current, backwards) {
             (None, false) => 0,
             (None, true) => order.len() - 1,

@@ -13,7 +13,9 @@ use std::sync::{Mutex, OnceLock};
 use windows::Win32::Foundation::ERROR_SUCCESS;
 use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-use windows::Win32::System::Threading::{IsProcessorFeaturePresent, PF_AVX2_INSTRUCTIONS_AVAILABLE};
+use windows::Win32::System::Threading::{
+    IsProcessorFeaturePresent, PF_AVX2_INSTRUCTIONS_AVAILABLE,
+};
 use windows::core::w;
 
 pub use lanterna_core::speech::model_policy::{CpuInfo, GIB, Gpu, GpuInfo, Hardware};
@@ -76,7 +78,10 @@ impl MemoryProperties {
     const fn zeroed() -> Self {
         Self {
             memory_type_count: 0,
-            memory_types: [MemoryType { property_flags: 0, heap_index: 0 }; VK_MAX_MEMORY_TYPES],
+            memory_types: [MemoryType {
+                property_flags: 0,
+                heap_index: 0,
+            }; VK_MAX_MEMORY_TYPES],
             memory_heap_count: 0,
             memory_heaps: [MemoryHeap { size: 0, flags: 0 }; VK_MAX_MEMORY_HEAPS],
         }
@@ -124,7 +129,8 @@ const _: () = {
     assert!(std::mem::size_of::<PhysicalDeviceProperties>() == 824);
 };
 
-type CreateInstance = unsafe extern "system" fn(*const InstanceCreateInfo, *const c_void, *mut *mut c_void) -> i32;
+type CreateInstance =
+    unsafe extern "system" fn(*const InstanceCreateInfo, *const c_void, *mut *mut c_void) -> i32;
 type DestroyInstance = unsafe extern "system" fn(*mut c_void, *const c_void);
 type EnumerateDevices = unsafe extern "system" fn(*mut c_void, *mut u32, *mut *mut c_void) -> i32;
 type GetProperties = unsafe extern "system" fn(*mut c_void, *mut PhysicalDeviceProperties);
@@ -132,7 +138,12 @@ type GetMemoryProperties = unsafe extern "system" fn(*mut c_void, *mut MemoryPro
 
 impl From<&DeviceInfo> for GpuInfo {
     fn from(d: &DeviceInfo) -> Self {
-        Self { kind: d.kind, name: d.name.clone(), vram: d.vram, index: d.index }
+        Self {
+            kind: d.kind,
+            name: d.name.clone(),
+            vram: d.vram,
+            index: d.index,
+        }
     }
 }
 
@@ -160,7 +171,11 @@ struct InstanceGuard<'lib> {
 
 impl<'lib> InstanceGuard<'lib> {
     fn new<T: ?Sized>(_owner: &'lib T, instance: *mut c_void, destroy: DestroyInstance) -> Self {
-        Self { instance, destroy, _lib: PhantomData }
+        Self {
+            instance,
+            destroy,
+            _lib: PhantomData,
+        }
     }
 
     fn raw(&self) -> *mut c_void {
@@ -185,7 +200,10 @@ struct HardwareCache {
 
 impl HardwareCache {
     const fn new() -> Self {
-        Self { gpu: Mutex::new(None), cpu: OnceLock::new() }
+        Self {
+            gpu: Mutex::new(None),
+            cpu: OnceLock::new(),
+        }
     }
 
     #[cfg(test)]
@@ -207,17 +225,34 @@ impl HardwareCache {
         let cpu = self.cpu.get_or_init(probe_cpu).clone();
         let mut slot = self.gpu.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(gpu) = slot.as_ref() {
-            return (Hardware { gpu: gpu.clone(), cpu }, true);
+            return (
+                Hardware {
+                    gpu: gpu.clone(),
+                    cpu,
+                },
+                true,
+            );
         }
         match probe_gpu() {
             VulkanProbe::Ready(gpu) => {
-                let hw = Hardware { gpu: gpu.clone(), cpu };
+                let hw = Hardware {
+                    gpu: gpu.clone(),
+                    cpu,
+                };
                 *slot = Some(gpu);
                 (hw, true)
             }
             VulkanProbe::Retryable => {
-                log::warn!("speech: vulkan device enumeration hit retry limit; using CPU fallback for now");
-                (Hardware { gpu: GpuInfo::none(), cpu }, false)
+                log::warn!(
+                    "speech: vulkan device enumeration hit retry limit; using CPU fallback for now"
+                );
+                (
+                    Hardware {
+                        gpu: GpuInfo::none(),
+                        cpu,
+                    },
+                    false,
+                )
             }
         }
     }
@@ -261,7 +296,11 @@ pub fn hardware_status() -> (Hardware, bool) {
 /// Calls `probe` until its answer is definitive, at most `attempts` times with `pause` between them,
 /// and returns the last answer. A retryable enumeration failure is thus settled in the background
 /// before anyone decides that this PC has no graphics card.
-pub fn probe_until_definitive(attempts: usize, pause: std::time::Duration, mut probe: impl FnMut() -> (Hardware, bool)) -> (Hardware, bool) {
+pub fn probe_until_definitive(
+    attempts: usize,
+    pause: std::time::Duration,
+    mut probe: impl FnMut() -> (Hardware, bool),
+) -> (Hardware, bool) {
     let mut answer = probe();
     for _ in 1..attempts {
         if answer.1 {
@@ -304,10 +343,14 @@ fn probe_vulkan(library: &str) -> VulkanProbe {
         let Ok(lib) = libloading::Library::new(library) else {
             return VulkanProbe::Ready(GpuInfo::none());
         };
-        let Ok(create): Result<libloading::Symbol<CreateInstance>, _> = lib.get(b"vkCreateInstance\0") else {
+        let Ok(create): Result<libloading::Symbol<CreateInstance>, _> =
+            lib.get(b"vkCreateInstance\0")
+        else {
             return VulkanProbe::Ready(GpuInfo::none());
         };
-        let Ok(destroy): Result<libloading::Symbol<DestroyInstance>, _> = lib.get(b"vkDestroyInstance\0") else {
+        let Ok(destroy): Result<libloading::Symbol<DestroyInstance>, _> =
+            lib.get(b"vkDestroyInstance\0")
+        else {
             return VulkanProbe::Ready(GpuInfo::none());
         };
         let Ok(enumerate): Result<libloading::Symbol<EnumerateDevices>, _> =
@@ -346,7 +389,11 @@ fn probe_vulkan(library: &str) -> VulkanProbe {
             Err(EnumerateError::Failed) => return VulkanProbe::Ready(GpuInfo::none()),
         };
         let devices = query_devices(&handles, *properties, *mem_properties);
-        VulkanProbe::Ready(pick_device(&devices).map(GpuInfo::from).unwrap_or_else(GpuInfo::none))
+        VulkanProbe::Ready(
+            pick_device(&devices)
+                .map(GpuInfo::from)
+                .unwrap_or_else(GpuInfo::none),
+        )
     }
 }
 
@@ -366,7 +413,9 @@ unsafe fn enumerate_devices(
     enumerate: EnumerateDevices,
     instance: *mut c_void,
 ) -> Result<Vec<*mut c_void>, EnumerateError> {
-    unsafe { enumerate_devices_with_limit(enumerate, instance, MAX_PHYSICAL_DEVICES, MAX_ENUM_ATTEMPTS) }
+    unsafe {
+        enumerate_devices_with_limit(enumerate, instance, MAX_PHYSICAL_DEVICES, MAX_ENUM_ATTEMPTS)
+    }
 }
 
 unsafe fn enumerate_devices_with_limit(
@@ -470,7 +519,12 @@ fn probe_cpu() -> CpuInfo {
     // SAFETY: pure query of a documented processor feature flag.
     let avx2 = unsafe { IsProcessorFeaturePresent(PF_AVX2_INSTRUCTIONS_AVAILABLE).as_bool() };
     let ram_total = memory_status().map_or(0, |m| m.ullTotalPhys);
-    CpuInfo { name: read_cpu_name(), logical, avx2, ram_total }
+    CpuInfo {
+        name: read_cpu_name(),
+        logical,
+        avx2,
+        ram_total,
+    }
 }
 
 fn memory_status() -> Option<MEMORYSTATUSEX> {
@@ -479,7 +533,9 @@ fn memory_status() -> Option<MEMORYSTATUSEX> {
         ..Default::default()
     };
     // SAFETY: `dwLength` matches the size of `MEMORYSTATUSEX`.
-    unsafe { GlobalMemoryStatusEx(&mut status) }.ok().map(|()| status)
+    unsafe { GlobalMemoryStatusEx(&mut status) }
+        .ok()
+        .map(|()| status)
 }
 
 fn read_cpu_name() -> String {
@@ -536,12 +592,15 @@ fn gpu_rank(kind: Gpu) -> u8 {
 /// Picks the discrete card with the most device-local memory (lowest index on a tie), else the
 /// integrated card with the most memory (lowest index on a tie), else `None`.
 fn pick_device(devices: &[DeviceInfo]) -> Option<&DeviceInfo> {
-    devices.iter().filter(|d| d.kind != Gpu::None).max_by(|a, b| {
-        gpu_rank(a.kind)
-            .cmp(&gpu_rank(b.kind))
-            .then_with(|| a.vram.cmp(&b.vram))
-            .then_with(|| b.index.cmp(&a.index))
-    })
+    devices
+        .iter()
+        .filter(|d| d.kind != Gpu::None)
+        .max_by(|a, b| {
+            gpu_rank(a.kind)
+                .cmp(&gpu_rank(b.kind))
+                .then_with(|| a.vram.cmp(&b.vram))
+                .then_with(|| b.index.cmp(&a.index))
+        })
 }
 
 /// The class of a `VkPhysicalDeviceType`: discrete and integrated cards count, the rest (virtual,

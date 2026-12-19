@@ -56,14 +56,21 @@ impl Shared {
             inner.audio = None;
             inner.track = None;
             inner.local = logic::is_local_file(&path);
-            let lookup = inner.run.is_none() && media.is_video && logic::has_audio(&lc_tracks(&media)) && inner.local;
+            let lookup = inner.run.is_none()
+                && media.is_video
+                && logic::has_audio(&lc_tracks(&media))
+                && inner.local;
             inner.check_for = lookup.then(|| path.clone());
             // The translation: the tracks of the earlier file are gone.
             if inner.t_track.as_ref().is_some_and(|t| t.path != path) {
                 inner.t_target = None;
             }
             inner.t_track = None;
-            if inner.follow.as_ref().is_some_and(|f| f.automatic || f.path != path) {
+            if inner
+                .follow
+                .as_ref()
+                .is_some_and(|f| f.automatic || f.path != path)
+            {
                 inner.follow = None;
             }
             inner.media = Some(media);
@@ -82,7 +89,8 @@ impl Shared {
                 self.position.store(st.position.to_bits(), Ordering::SeqCst);
             }
             if inner.t_run.is_some() {
-                self.t_position.store(st.position.to_bits(), Ordering::SeqCst);
+                self.t_position
+                    .store(st.position.to_bits(), Ordering::SeqCst);
             }
         }
         let Some(aid) = st.audio_track else { return };
@@ -92,7 +100,11 @@ impl Shared {
         };
         // Called for every change of the playback state: the stream is looked up only when the audio
         // track changes, and again while the track list does not know the track yet.
-        if lock(&self.inner).audio_id != Some(aid) && tracks.iter().any(|t| t.id == aid && t.kind == lc::TrackKind::Audio) {
+        if lock(&self.inner).audio_id != Some(aid)
+            && tracks
+                .iter()
+                .any(|t| t.id == aid && t.kind == lc::TrackKind::Audio)
+        {
             let now = logic::audio_stream_index(&tracks, Some(aid));
             let (left, switched) = {
                 let mut inner = lock(&self.inner);
@@ -113,14 +125,21 @@ impl Shared {
         // A pending cache lookup starts once the audio track is known.
         let (check, current) = {
             let inner = lock(&self.inner);
-            let current = inner.media.as_ref().is_some_and(|m| st.path.as_deref() == Some(m.path.as_str()));
+            let current = inner
+                .media
+                .as_ref()
+                .is_some_and(|m| st.path.as_deref() == Some(m.path.as_str()));
             (inner.check_for.is_some(), current)
         };
         if check && current {
-            let Some(index) = logic::audio_stream_index(&tracks, Some(aid)) else { return };
+            let Some(index) = logic::audio_stream_index(&tracks, Some(aid)) else {
+                return;
+            };
             let path = {
                 let mut inner = lock(&self.inner);
-                let Some(path) = inner.check_for.take() else { return };
+                let Some(path) = inner.check_for.take() else {
+                    return;
+                };
                 if inner.media.as_ref().is_none_or(|m| m.path != path) {
                     return;
                 }
@@ -129,13 +148,22 @@ impl Shared {
             let spoken = self.settings().speech_language;
             let file = speech::file_session();
             let (events, dirs) = (Arc::clone(&self.events), self.dirs.clone());
-            let spawned = std::thread::Builder::new().name("lanterna-speech-cache".into()).spawn(move || {
-                worker::check_cache(&events, &dirs, Path::new(&path), &path, file, index, spoken.as_deref());
-            });
+            let spawned = std::thread::Builder::new()
+                .name("lanterna-speech-cache".into())
+                .spawn(move || {
+                    worker::check_cache(
+                        &events,
+                        &dirs,
+                        Path::new(&path),
+                        &path,
+                        file,
+                        index,
+                        spoken.as_deref(),
+                    );
+                });
             if let Err(e) = spawned {
                 log::warn!("speech: cannot look for generated subtitles: {e}");
             }
         }
     }
-
 }

@@ -1,14 +1,14 @@
-use std::collections::BTreeSet;
-use super::registry::Value;
-use super::registry::UNINSTALL_KEY;
 use super::fs_ops::Scratch;
-use super::registry::Removal;
-use super::registry::PRODUCT_KEY;
-use super::ownership::Owned;
-use lanterna_kit::strings::{Key, Lang, text_in};
-use super::registry::INNO_KEY;
-use super::options::choose_silent;
 use super::options::PreviousChoices;
+use super::options::choose_silent;
+use super::ownership::Owned;
+use super::registry::INNO_KEY;
+use super::registry::PRODUCT_KEY;
+use super::registry::Removal;
+use super::registry::UNINSTALL_KEY;
+use super::registry::Value;
+use lanterna_kit::strings::{Key, Lang, text_in};
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
 use std::path::Path;
@@ -27,7 +27,10 @@ fn cancelling_at_finishing_is_too_late_for_the_file_swap() {
     let cancel = engine.cancel_handle();
     let result = engine.install_with_progress(FIXTURE, &InstallOptions::default(), &mut |event| {
         if event == Progress::Finishing {
-            assert!(!cancel.request(), "a cancellation after the commit must be refused");
+            assert!(
+                !cancel.request(),
+                "a cancellation after the commit must be refused"
+            );
         }
     });
     // Finishing is announced after the last cancellation check: the swap runs to the end.
@@ -41,26 +44,45 @@ fn cancelling_at_finishing_is_too_late_for_the_file_swap() {
 fn a_cancellation_and_the_commit_exclude_each_other() {
     let handle = CancelHandle::default();
     assert!(handle.request());
-    assert!(handle.request(), "asking again keeps the accepted cancellation");
+    assert!(
+        handle.request(),
+        "asking again keeps the accepted cancellation"
+    );
     let committed = CancelHandle::default();
     assert!(committed.commit());
     assert!(!committed.request(), "too late once committed");
     assert!(committed.is_committed());
-    assert!(!handle.commit(), "a commit after an accepted cancellation fails");
+    assert!(
+        !handle.commit(),
+        "a commit after an accepted cancellation fails"
+    );
     assert!(!handle.is_committed());
 }
 #[test]
 fn command_line_accepts_inno_flags() {
     let parse = |args: &[&str]| cli::parse(args.iter().map(OsString::from));
     let args = parse(&[
-        "/vErYsIlEnT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/LANG=pt-BR",
-        r"/LOG=C:\some folder\install.log", r"/DIR=C:\some folder\Lanterna",
-        "/UNKNOWN", "/UNRECOGNIZED=anything",
-    ]).unwrap();
+        "/vErYsIlEnT",
+        "/SUPPRESSMSGBOXES",
+        "/NORESTART",
+        "/SP-",
+        "/LANG=pt-BR",
+        r"/LOG=C:\some folder\install.log",
+        r"/DIR=C:\some folder\Lanterna",
+        "/UNKNOWN",
+        "/UNRECOGNIZED=anything",
+    ])
+    .unwrap();
     assert!(args.silent);
     assert_eq!(args.language.as_deref(), Some("pt-BR"));
-    assert_eq!(args.log.as_deref(), Some(Path::new(r"C:\some folder\install.log")));
-    assert_eq!(args.dir.as_deref(), Some(Path::new(r"C:\some folder\Lanterna")));
+    assert_eq!(
+        args.log.as_deref(),
+        Some(Path::new(r"C:\some folder\install.log"))
+    );
+    assert_eq!(
+        args.dir.as_deref(),
+        Some(Path::new(r"C:\some folder\Lanterna"))
+    );
     assert!(parse(&["/SILENT", "/LOG"]).unwrap().silent);
     assert_eq!(parse(&["/LOG"]).unwrap().log, None);
     assert_eq!(parse(&[]).unwrap(), cli::Args::default());
@@ -71,9 +93,16 @@ fn command_line_accepts_inno_flags() {
 #[test]
 fn test_root_switches_every_location_to_the_sandbox() {
     let parse = |args: &[&str]| cli::parse(args.iter().map(OsString::from)).unwrap();
-    assert_eq!(parse(&["--test-root", r"C:\sandbox", "/VERYSILENT"]).test_root.as_deref(),
-        Some(Path::new(r"C:\sandbox")));
-    assert_eq!(parse(&[r"--test-root=C:\sandbox"]).test_root.as_deref(), Some(Path::new(r"C:\sandbox")));
+    assert_eq!(
+        parse(&["--test-root", r"C:\sandbox", "/VERYSILENT"])
+            .test_root
+            .as_deref(),
+        Some(Path::new(r"C:\sandbox"))
+    );
+    assert_eq!(
+        parse(&[r"--test-root=C:\sandbox"]).test_root.as_deref(),
+        Some(Path::new(r"C:\sandbox"))
+    );
     assert!(parse(&["/VERYSILENT"]).test_root.is_none());
     assert!(cli::parse(["--test-root"].map(OsString::from)).is_err());
 
@@ -81,27 +110,54 @@ fn test_root_switches_every_location_to_the_sandbox() {
     let env = Environment::test(scratch.path()).unwrap();
     let root = std::path::absolute(scratch.path()).unwrap();
     let paths = &env.paths;
-    for dir in [&paths.install_dir, &paths.start_menu_dir, &paths.desktop_dir, &paths.roaming_data_dir,
-        &paths.local_data_dir, &paths.settings_dir, &paths.temp_dir]
-    {
-        assert!(dir.starts_with(&root), "{} escapes the test root", dir.display());
+    for dir in [
+        &paths.install_dir,
+        &paths.start_menu_dir,
+        &paths.desktop_dir,
+        &paths.roaming_data_dir,
+        &paths.local_data_dir,
+        &paths.settings_dir,
+        &paths.temp_dir,
+    ] {
+        assert!(
+            dir.starts_with(&root),
+            "{} escapes the test root",
+            dir.display()
+        );
     }
     assert!(!env.registry.is_production());
     // The same root reuses its registry sandbox, so a later uninstall run finds the install.
     let again = Environment::test(scratch.path()).unwrap();
-    env.registry.set(&Entry { key: "Software\\Probe".into(), name: "x".into(), value: Value::Dword(7) }).unwrap();
-    assert_eq!(again.registry.get("Software\\Probe", "x").unwrap(), Some(Value::Dword(7)));
+    env.registry
+        .set(&Entry {
+            key: "Software\\Probe".into(),
+            name: "x".into(),
+            value: Value::Dword(7),
+        })
+        .unwrap();
+    assert_eq!(
+        again.registry.get("Software\\Probe", "x").unwrap(),
+        Some(Value::Dword(7))
+    );
     env.registry.clear_sandbox().unwrap();
-    assert!(Environment::test(scratch.path()).unwrap()
-        .with_install_dir(Some(std::env::temp_dir().join("elsewhere"))).is_err());
+    assert!(
+        Environment::test(scratch.path())
+            .unwrap()
+            .with_install_dir(Some(std::env::temp_dir().join("elsewhere")))
+            .is_err()
+    );
 }
 
 #[test]
 fn silent_defaults_and_preservation() {
     let windows = |codes: &[&str]| codes.iter().map(ToString::to_string).collect::<Vec<_>>();
     for (tags, expected) in [
-        (&["it-IT"][..], "it"), (&["pt-PT"], "pt-BR"), (&["zh-CN"], "zh-Hans"),
-        (&["nl-NL", "fr-CA"], "fr"), (&["zh-Hant-HK"], "en"), (&[], "en"),
+        (&["it-IT"][..], "it"),
+        (&["pt-PT"], "pt-BR"),
+        (&["zh-CN"], "zh-Hans"),
+        (&["nl-NL", "fr-CA"], "fr"),
+        (&["zh-Hant-HK"], "en"),
+        (&[], "en"),
     ] {
         let options = choose_silent(PreviousChoices::default(), None, &windows(tags));
         assert_eq!(options.install.language, expected);
@@ -110,22 +166,38 @@ fn silent_defaults_and_preservation() {
         assert!(!options.install.desktop_shortcut);
     }
     let previous = PreviousChoices {
-        desktop: true, auto_update: Some(false),
-        registry_language: Some("it".into()), app_language: Some("zh-Hans-CN".into()),
+        desktop: true,
+        auto_update: Some(false),
+        registry_language: Some("it".into()),
+        app_language: Some("zh-Hans-CN".into()),
     };
     let options = choose_silent(previous, Some("english"), &windows(&["fr-FR"]));
     assert!(!options.install.auto_update);
     assert!(options.install.desktop_shortcut);
     assert_eq!(options.install.language, "it");
     assert_eq!(options.association_language, "zh-Hans");
-    let previous = PreviousChoices { app_language: Some("xx".into()), registry_language: Some("es".into()),
-        ..PreviousChoices::default() };
-    assert_eq!(choose_silent(previous, None, &windows(&["de-DE"])).association_language, "es");
-    let previous = PreviousChoices { registry_language: Some("zz".into()), ..PreviousChoices::default() };
+    let previous = PreviousChoices {
+        app_language: Some("xx".into()),
+        registry_language: Some("es".into()),
+        ..PreviousChoices::default()
+    };
+    assert_eq!(
+        choose_silent(previous, None, &windows(&["de-DE"])).association_language,
+        "es"
+    );
+    let previous = PreviousChoices {
+        registry_language: Some("zz".into()),
+        ..PreviousChoices::default()
+    };
     let options = choose_silent(previous, None, &windows(&["ja-JP"]));
     assert_eq!(options.install.language, "zz");
     assert_eq!(options.association_language, "ja");
-    assert_eq!(choose_silent(PreviousChoices::default(), Some("italian"), &[]).install.language, "it");
+    assert_eq!(
+        choose_silent(PreviousChoices::default(), Some("italian"), &[])
+            .install
+            .language,
+        "it"
+    );
 }
 
 #[test]
@@ -144,12 +216,21 @@ fn pack_round_trip_and_reject_corruption() {
     assert_eq!(manifest.files[2].sha256, known);
     let bytes = fs::read(&out).unwrap();
     let stage = Scratch::new(scratch.path(), "extract-").unwrap();
-    assert_eq!(payload::extract(bytes.as_slice(), stage.path()).unwrap(), manifest);
+    assert_eq!(
+        payload::extract(bytes.as_slice(), stage.path()).unwrap(),
+        manifest
+    );
     for entry in &manifest.files {
-        assert_eq!(fs::read(source.join(&entry.path)).unwrap(), fs::read(stage.path().join(&entry.path)).unwrap());
+        assert_eq!(
+            fs::read(source.join(&entry.path)).unwrap(),
+            fs::read(stage.path().join(&entry.path)).unwrap()
+        );
     }
     let mut bad_hash = bytes.clone();
-    let index = bad_hash.windows(known.len()).position(|slice| slice == known.as_bytes()).unwrap();
+    let index = bad_hash
+        .windows(known.len())
+        .position(|slice| slice == known.as_bytes())
+        .unwrap();
     bad_hash[index] = b'0';
     assert!(extract_error(scratch.path(), &bad_hash).contains("SHA-256 mismatch"));
     assert!(!extract_error(scratch.path(), &bytes[..bytes.len() - 3]).is_empty());
@@ -162,8 +243,17 @@ fn pack_round_trip_and_reject_corruption() {
 fn payload_rejects_windows_aliases_and_traversal() {
     let scratch = Scratch::new(&std::env::temp_dir(), "LanternaSetupTest-paths-").unwrap();
     let old = b"lanterna.exe";
-    let at = FIXTURE.windows(old.len()).position(|bytes| bytes == old).unwrap();
-    for path in [b"../test1.exe", b"COM1.abc.exe", b"test:abc.exe", b"test.exe    ", b"/foo/bar.exe"] {
+    let at = FIXTURE
+        .windows(old.len())
+        .position(|bytes| bytes == old)
+        .unwrap();
+    for path in [
+        b"../test1.exe",
+        b"COM1.abc.exe",
+        b"test:abc.exe",
+        b"test.exe    ",
+        b"/foo/bar.exe",
+    ] {
         let mut bytes = FIXTURE.to_vec();
         bytes[at..at + path.len()].copy_from_slice(path);
         assert!(extract_error(scratch.path(), &bytes).contains("invalid payload path"));
@@ -173,18 +263,27 @@ fn payload_rejects_windows_aliases_and_traversal() {
 
 fn extract_error(root: &Path, bytes: &[u8]) -> String {
     let stage = Scratch::new(root, "bad-").unwrap();
-    payload::extract(bytes, stage.path()).unwrap_err().to_string()
+    payload::extract(bytes, stage.path())
+        .unwrap_err()
+        .to_string()
 }
 
 fn inno_registry() -> impl Iterator<Item = &'static str> {
-    INNO.lines().skip_while(|line| *line != "[Registry]")
-        .skip(1).take_while(|line| !line.starts_with('[')).filter(|line| line.starts_with("Root: HKA;"))
+    INNO.lines()
+        .skip_while(|line| *line != "[Registry]")
+        .skip(1)
+        .take_while(|line| !line.starts_with('['))
+        .filter(|line| line.starts_with("Root: HKA;"))
 }
 
 fn field<'a>(line: &'a str, name: &str) -> Option<&'a str> {
     let (_, part) = line.split_once(&format!("{name}: "))?;
     let text = part.split(';').next().unwrap();
-    Some(text.strip_prefix('"').and_then(|value| value.strip_suffix('"')).unwrap_or(text))
+    Some(
+        text.strip_prefix('"')
+            .and_then(|value| value.strip_suffix('"'))
+            .unwrap_or(text),
+    )
 }
 
 fn expand(text: &str, dir: &Path, options: &InstallOptions) -> String {
@@ -203,12 +302,18 @@ fn expand(text: &str, dir: &Path, options: &InstallOptions) -> String {
 fn registry_plan_matches_inno_and_uninstall_metadata() {
     let dir = Path::new(r"C:\Users\Test with spaces\Lanterna");
     let options = InstallOptions {
-        auto_update: false, language: "ja".into(), file_type_video: "Video".into(),
-        file_type_audio: "Audio".into(), app_description: "Player".into(), ..InstallOptions::default()
+        auto_update: false,
+        language: "ja".into(),
+        file_type_video: "Video".into(),
+        file_type_audio: "Audio".into(),
+        app_description: "Player".into(),
+        ..InstallOptions::default()
     };
     let mut expected = BTreeSet::new();
     for line in inno_registry() {
-        let Some(name) = field(line, "ValueName") else { continue };
+        let Some(name) = field(line, "ValueName") else {
+            continue;
+        };
         if field(line, "Tasks") == Some("autoupdate") {
             continue;
         }
@@ -224,29 +329,55 @@ fn registry_plan_matches_inno_and_uninstall_metadata() {
             "dword" => Value::Dword(data.parse().unwrap()),
             kind => panic!("unexpected Inno registry type {kind}"),
         };
-        assert!(expected.insert(Entry { key, name: expand(name, dir, &options), value }));
+        assert!(expected.insert(Entry {
+            key,
+            name: expand(name, dir, &options),
+            value
+        }));
     }
-    expected.insert(Entry { key: PRODUCT_KEY.into(), name: "Language".into(), value: Value::String("ja".into()) });
+    expected.insert(Entry {
+        key: PRODUCT_KEY.into(),
+        name: "Language".into(),
+        value: Value::String("ja".into()),
+    });
     let uninstall = format!(r#""{}\lanterna-uninstall.exe""#, dir.display());
     for (name, value) in [
         ("DisplayName", Value::String("Lanterna".into())),
         ("DisplayVersion", Value::String("1.2.3".into())),
         ("Publisher", Value::String("Lanterna".into())),
-        ("DisplayIcon", Value::String(format!(r#""{}\lanterna.exe",0"#, dir.display()))),
+        (
+            "DisplayIcon",
+            Value::String(format!(r#""{}\lanterna.exe",0"#, dir.display())),
+        ),
         ("InstallLocation", Value::String(dir.display().to_string())),
         ("UninstallString", Value::String(uninstall.clone())),
-        ("QuietUninstallString", Value::String(format!("{uninstall} /VERYSILENT"))),
+        (
+            "QuietUninstallString",
+            Value::String(format!("{uninstall} /VERYSILENT")),
+        ),
         ("EstimatedSize", Value::Dword(43)),
         ("NoModify", Value::Dword(1)),
         ("NoRepair", Value::Dword(1)),
     ] {
-        expected.insert(Entry { key: UNINSTALL_KEY.into(), name: name.into(), value });
+        expected.insert(Entry {
+            key: UNINSTALL_KEY.into(),
+            name: name.into(),
+            value,
+        });
     }
     let actual = registry::install_plan(dir, &options, "1.2.3", 43);
     assert_eq!(actual.len(), expected.len());
     let actual = actual.into_iter().collect::<BTreeSet<_>>();
-    assert_eq!(actual.difference(&expected).collect::<Vec<_>>(), Vec::<&Entry>::new(), "extra");
-    assert_eq!(expected.difference(&actual).collect::<Vec<_>>(), Vec::<&Entry>::new(), "missing");
+    assert_eq!(
+        actual.difference(&expected).collect::<Vec<_>>(),
+        Vec::<&Entry>::new(),
+        "extra"
+    );
+    assert_eq!(
+        expected.difference(&actual).collect::<Vec<_>>(),
+        Vec::<&Entry>::new(),
+        "missing"
+    );
 }
 
 #[test]
@@ -257,7 +388,10 @@ fn uninstall_plan_matches_inno_ownership_flags() {
     for line in inno_registry() {
         let key = expand(field(line, "Subkey").unwrap(), dir, &options);
         let removal = match field(line, "Flags") {
-            Some("uninsdeletevalue") => Removal::Value(key, expand(field(line, "ValueName").unwrap(), dir, &options)),
+            Some("uninsdeletevalue") => Removal::Value(
+                key,
+                expand(field(line, "ValueName").unwrap(), dir, &options),
+            ),
             Some("uninsdeletekey") => Removal::Tree(key),
             Some("uninsdeletekeyifempty") => Removal::EmptyKey(key),
             _ => continue,
@@ -269,7 +403,10 @@ fn uninstall_plan_matches_inno_ownership_flags() {
     let actual = registry::uninstall_plan();
     assert_eq!(actual.len(), expected.len());
     assert_eq!(actual.iter().cloned().collect::<BTreeSet<_>>(), expected);
-    let empty = actual.iter().position(|op| *op == Removal::EmptyKey(PRODUCT_KEY.into())).unwrap();
+    let empty = actual
+        .iter()
+        .position(|op| *op == Removal::EmptyKey(PRODUCT_KEY.into()))
+        .unwrap();
     assert!(actual[..empty].contains(&Removal::Value(PRODUCT_KEY.into(), "Language".into())));
     assert!(actual[..empty].contains(&Removal::Tree(r"Software\Lanterna\Capabilities".into())));
 }
@@ -277,25 +414,44 @@ fn uninstall_plan_matches_inno_ownership_flags() {
 #[test]
 fn verbatim_and_device_paths_are_normalised() {
     let plain = path_key(Path::new(r"C:\Users\Alice\AppData\Roaming\Lanterna")).unwrap();
-    assert_eq!(path_key(Path::new(r"\\?\C:\Users\Alice\AppData\Roaming\Lanterna")).unwrap(), plain);
-    assert_eq!(path_key(Path::new(r"\\?\c:\users\alice\..\alice\appdata\roaming\lanterna")).unwrap(), plain);
-    assert_eq!(path_key(Path::new(r"\\?\UNC\server\share\x")).unwrap(), path_key(Path::new(r"\\server\share\x")).unwrap());
+    assert_eq!(
+        path_key(Path::new(r"\\?\C:\Users\Alice\AppData\Roaming\Lanterna")).unwrap(),
+        plain
+    );
+    assert_eq!(
+        path_key(Path::new(
+            r"\\?\c:\users\alice\..\alice\appdata\roaming\lanterna"
+        ))
+        .unwrap(),
+        plain
+    );
+    assert_eq!(
+        path_key(Path::new(r"\\?\UNC\server\share\x")).unwrap(),
+        path_key(Path::new(r"\\server\share\x")).unwrap()
+    );
     assert!(path_key(Path::new(r"\\.\C:\Users")).is_err());
     assert!(path_key(Path::new(r"\\?\GLOBALROOT\Device\x")).is_err());
     assert!(path_key(Path::new(r"\\?\Volume{1234}\x")).is_err());
-    for bypass in [r"\\?\UNC\?\C:\Users\Alice\AppData\Roaming\Lanterna", r"\\?\UNC\.\C:\Users",
-        r"\\?\UNC\?\UNC\server\share", r"\\?\\?\C:\x"]
-    {
+    for bypass in [
+        r"\\?\UNC\?\C:\Users\Alice\AppData\Roaming\Lanterna",
+        r"\\?\UNC\.\C:\Users",
+        r"\\?\UNC\?\UNC\server\share",
+        r"\\?\\?\C:\x",
+    ] {
         assert!(normalize(Path::new(bypass)).is_err(), "{bypass}");
     }
 
     // A verbatim /DIR cannot slip past the protected-directory checks.
     let mut paths = Paths::sandbox(Path::new(r"C:\Users\Alice\Sandbox"));
     paths.install_dir = PathBuf::from(r"\\?\C:\Users\Alice\Sandbox\AppData\Lanterna");
-    let error = Engine::new(paths.clone(), Registry::current_user()).err().unwrap();
+    let error = Engine::new(paths.clone(), Registry::current_user())
+        .err()
+        .unwrap();
     assert!(error.to_string().contains("protected"), "{error}");
     paths.install_dir = PathBuf::from(r"\\?\C:\Users\Alice\Sandbox\AppData\Lanterna\inside");
-    let error = Engine::new(paths.clone(), Registry::current_user()).err().unwrap();
+    let error = Engine::new(paths.clone(), Registry::current_user())
+        .err()
+        .unwrap();
     assert!(error.to_string().contains("overlaps"), "{error}");
     paths.install_dir = PathBuf::from(r"\\?\C:\Users\Alice\Sandbox");
     assert!(Engine::new(paths.clone(), Registry::current_user()).is_err());
@@ -309,36 +465,69 @@ fn test_mode_refuses_registered_folders_outside_the_root() {
     let env = Environment::test(scratch.path()).unwrap();
     let outside = std::env::temp_dir().join("LanternaSetupTest-not-the-root");
     for key in [UNINSTALL_KEY, INNO_KEY] {
-        env.registry.set(&Entry { key: key.into(), name: "InstallLocation".into(),
-            value: Value::String(outside.display().to_string()) }).unwrap();
-        let error = Engine::for_environment(Some(scratch.path()), None).err().unwrap();
-        assert!(error.to_string().contains("inside the test root"), "{error}");
+        env.registry
+            .set(&Entry {
+                key: key.into(),
+                name: "InstallLocation".into(),
+                value: Value::String(outside.display().to_string()),
+            })
+            .unwrap();
+        let error = Engine::for_environment(Some(scratch.path()), None)
+            .err()
+            .unwrap();
+        assert!(
+            error.to_string().contains("inside the test root"),
+            "{error}"
+        );
         env.registry.remove(&Removal::Tree(key.into())).unwrap();
     }
     // A registered folder inside the root is followed.
     let inside = scratch.path().join("Elsewhere").join("Lanterna");
-    env.registry.set(&Entry { key: UNINSTALL_KEY.into(), name: "InstallLocation".into(),
-        value: Value::String(inside.display().to_string()) }).unwrap();
+    env.registry
+        .set(&Entry {
+            key: UNINSTALL_KEY.into(),
+            name: "InstallLocation".into(),
+            value: Value::String(inside.display().to_string()),
+        })
+        .unwrap();
     let engine = Engine::for_environment(Some(scratch.path()), None).unwrap();
-    assert_eq!(path_key(&engine.paths().install_dir).unwrap(), path_key(&inside).unwrap());
+    assert_eq!(
+        path_key(&engine.paths().install_dir).unwrap(),
+        path_key(&inside).unwrap()
+    );
     env.registry.clear_sandbox().unwrap();
 }
 
 #[test]
 fn registry_texts_follow_the_association_language() {
     let italian = choose_silent(PreviousChoices::default(), Some("it"), &[]);
-    assert_eq!(italian.install.file_type_video, text_in(Lang::It, Key::FileTypeVideo));
-    assert_eq!(italian.install.app_description, text_in(Lang::It, Key::AppDescription));
+    assert_eq!(
+        italian.install.file_type_video,
+        text_in(Lang::It, Key::FileTypeVideo)
+    );
+    assert_eq!(
+        italian.install.app_description,
+        text_in(Lang::It, Key::AppDescription)
+    );
     let english = InstallOptions::default();
     assert_eq!(english.language, "en");
-    assert_eq!(english.file_type_audio, text_in(Lang::En, Key::FileTypeAudio));
+    assert_eq!(
+        english.file_type_audio,
+        text_in(Lang::En, Key::FileTypeAudio)
+    );
     assert_ne!(english.app_description, italian.install.app_description);
     // The saved installer language stays as it was while the app language decides the texts.
-    let previous = PreviousChoices { registry_language: Some("it".into()), app_language: Some("de".into()),
-        ..PreviousChoices::default() };
+    let previous = PreviousChoices {
+        registry_language: Some("it".into()),
+        app_language: Some("de".into()),
+        ..PreviousChoices::default()
+    };
     let options = choose_silent(previous, None, &[]);
     assert_eq!(options.install.language, "it");
-    assert_eq!(options.install.file_type_video, text_in(Lang::De, Key::FileTypeVideo));
+    assert_eq!(
+        options.install.file_type_video,
+        text_in(Lang::De, Key::FileTypeVideo)
+    );
 }
 
 #[test]
@@ -346,10 +535,18 @@ fn ownership_tells_our_files_from_others() {
     let scratch = Scratch::new(&std::env::temp_dir(), "LanternaSetupTest-owned-").unwrap();
     let dir = scratch.path();
     fs::create_dir_all(dir.join("licenses")).unwrap();
-    for file in ["lanterna.exe", "licenses/a.txt", "unins000.exe", "UNINS000.DAT"] {
+    for file in [
+        "lanterna.exe",
+        "licenses/a.txt",
+        "unins000.exe",
+        "UNINS000.DAT",
+    ] {
         fs::write(dir.join(file), "x").unwrap();
     }
-    let inno = Owned::Inno(ownership::inno_uninstaller(&format!("\"{}\"", dir.join("unins000.exe").display()), dir).unwrap());
+    let inno = Owned::Inno(
+        ownership::inno_uninstaller(&format!("\"{}\"", dir.join("unins000.exe").display()), dir)
+            .unwrap(),
+    );
     let scan = ownership::scan(dir, &inno).unwrap();
     assert!(!scan.foreign);
     assert_eq!(scan.known.len(), 4);
@@ -378,9 +575,16 @@ fn only_a_lanterna_manifest_claims_files() {
     assert!(!owned.contains("unins000.exe") && !owned.contains("licenses/x.txt"));
     // Without a manifest, a plain Lanterna folder owns only the payload's names.
     let names = Owned::names(&["Extra.dll".into()]);
-    assert!(names.contains("lanterna.exe") && names.contains("extra.dll") && names.contains("lanterna-uninstall.exe"));
-    assert!(!names.contains("unins000.exe") && !names.contains("licenses/x.txt")
-        && !names.contains(ownership::MANIFEST_FILE));
+    assert!(
+        names.contains("lanterna.exe")
+            && names.contains("extra.dll")
+            && names.contains("lanterna-uninstall.exe")
+    );
+    assert!(
+        !names.contains("unins000.exe")
+            && !names.contains("licenses/x.txt")
+            && !names.contains(ownership::MANIFEST_FILE)
+    );
 }
 
 #[test]
@@ -391,8 +595,13 @@ fn reparse_point_ancestors_are_refused() {
     fs::create_dir_all(&dir).unwrap();
     fs::create_dir_all(&outside).unwrap();
     assert!(ownership::check_ancestors(&dir, &dir.join("licenses").join("a.txt")).is_ok());
-    let status = std::process::Command::new("cmd").args(["/C", "mklink", "/J"])
-        .arg(dir.join("licenses")).arg(&outside).output().unwrap().status;
+    let status = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(dir.join("licenses"))
+        .arg(&outside)
+        .output()
+        .unwrap()
+        .status;
     assert!(status.success());
     assert!(ownership::check_ancestors(&dir, &dir.join("licenses").join("a.txt")).is_err());
     fs::write(dir.join("plain"), "x").unwrap();
@@ -403,8 +612,13 @@ fn reparse_point_ancestors_are_refused() {
 #[test]
 fn inno_uninstaller_comes_from_the_uninstall_string() {
     let dir = Path::new(r"C:\Apps\Lanterna");
-    let names = |text: &str| ownership::inno_uninstaller(text, dir).map(|set| set.into_iter().collect::<Vec<_>>());
-    assert_eq!(names(r#""C:\Apps\Lanterna\unins001.exe""#).unwrap(), ["unins001.dat", "unins001.exe", "unins001.msg"]);
+    let names = |text: &str| {
+        ownership::inno_uninstaller(text, dir).map(|set| set.into_iter().collect::<Vec<_>>())
+    };
+    assert_eq!(
+        names(r#""C:\Apps\Lanterna\unins001.exe""#).unwrap(),
+        ["unins001.dat", "unins001.exe", "unins001.msg"]
+    );
     assert!(names(r"c:\apps\LANTERNA\UNINS000.EXE /SILENT").is_some());
     assert!(names(r#""C:\Apps\Other\unins000.exe""#).is_none());
     assert!(names(r#""C:\Apps\Lanterna\evil.exe""#).is_none());

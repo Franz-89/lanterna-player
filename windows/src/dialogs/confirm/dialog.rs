@@ -1,24 +1,24 @@
 //! The dialog state, its message dispatch and the button subclass.
 
-use windows::Win32::UI::WindowsAndMessaging::*;
-use super::{CONTROL_EVENT, MOUSE_LEAVE};
-use super::layout::pixels;
-use super::draw::draw_check;
-use super::draw::draw;
-use super::draw::Look;
-use super::layout::Layout;
 use super::draw::CheckBox;
+use super::draw::Look;
+use super::draw::draw;
+use super::draw::draw_check;
 use super::layout::CHECK;
-use std::cell::RefCell;
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use super::layout::Layout;
+use super::layout::pixels;
+use super::{CONTROL_EVENT, MOUSE_LEAVE};
 use lanterna_kit::gfx::{Gfx, Panel};
 use lanterna_kit::util::Rect;
 use lanterna_kit::window::{client_size, forward_control_event};
+use std::cell::RefCell;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::DirectWrite::IDWriteTextFormat;
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
+use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub(crate) struct Dialog {
     pub(crate) hwnd: HWND,
@@ -53,7 +53,11 @@ thread_local! {
 }
 
 pub(crate) fn with_dialog<T>(f: impl FnOnce(&mut Dialog) -> T) -> Option<T> {
-    DIALOG.with(|cell| cell.try_borrow_mut().ok().and_then(|mut slot| slot.as_mut().map(f)))
+    DIALOG.with(|cell| {
+        cell.try_borrow_mut()
+            .ok()
+            .and_then(|mut slot| slot.as_mut().map(f))
+    })
 }
 
 pub(crate) fn dispatch(f: impl FnOnce(&mut Dialog) -> windows::core::Result<()>) {
@@ -103,7 +107,10 @@ impl Dialog {
         }
         // SAFETY: plain queries.
         let (focus, hover) = unsafe {
-            let mut point = POINT { x: -32000, y: -32000 };
+            let mut point = POINT {
+                x: -32000,
+                y: -32000,
+            };
             let _ = GetCursorPos(&mut point);
             (GetFocus(), WindowFromPoint(point))
         };
@@ -112,10 +119,20 @@ impl Dialog {
         }
         let look = |hwnd| Look::read(hwnd, hover, focus, self.keyboard_focus);
         let looks = self.buttons.map(look);
-        let check = self.check.as_ref().map(|check| (&check.label, check.ticked(), look(check.hwnd)));
+        let check = self
+            .check
+            .as_ref()
+            .map(|check| (&check.label, check.ticked(), look(check.hwnd)));
         let size = (w as f32 / scale, h as f32 / scale);
         self.panel.paint(&self.gfx, size, scale, true, |c| {
-            draw(c, &self.layout, &self.text, &self.format, &self.labels, looks)?;
+            draw(
+                c,
+                &self.layout,
+                &self.text,
+                &self.format,
+                &self.labels,
+                looks,
+            )?;
             if let (Some(r), Some((label, ticked, look))) = (self.layout.check, check) {
                 draw_check(c, r, label, ticked, look);
             }
@@ -125,13 +142,21 @@ impl Dialog {
     }
 
     pub(crate) fn control_index(&self, hwnd: HWND) -> Option<usize> {
-        self.buttons.iter().position(|b| *b == hwnd)
-            .or_else(|| self.check.as_ref().is_some_and(|check| check.hwnd == hwnd).then_some(CHECK))
+        self.buttons.iter().position(|b| *b == hwnd).or_else(|| {
+            self.check
+                .as_ref()
+                .is_some_and(|check| check.hwnd == hwnd)
+                .then_some(CHECK)
+        })
     }
 
     /// Gives the keyboard focus to a child control instead of the frame.
     pub(crate) fn focus_control(&mut self, index: usize) {
-        let hwnd = if index == CHECK { self.check.as_ref().map(|check| check.hwnd) } else { self.buttons.get(index).copied() };
+        let hwnd = if index == CHECK {
+            self.check.as_ref().map(|check| check.hwnd)
+        } else {
+            self.buttons.get(index).copied()
+        };
         if let Some(hwnd) = hwnd {
             self.focus = index;
             // SAFETY: plain call on a live child window.
@@ -164,7 +189,14 @@ pub(crate) fn track_mouse(hwnd: HWND) {
 }
 
 /// Subclass of the buttons: tells the dialog when their look may have changed.
-pub(crate) unsafe extern "system" fn button_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, id: usize, parent: usize) -> LRESULT {
+pub(crate) unsafe extern "system" fn button_proc(
+    hwnd: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    id: usize,
+    parent: usize,
+) -> LRESULT {
     if msg == WM_MOUSEMOVE {
         track_mouse(hwnd);
     } else if msg == WM_NCDESTROY {
@@ -177,7 +209,15 @@ pub(crate) unsafe extern "system" fn button_proc(hwnd: HWND, msg: u32, wp: WPARA
         parent,
         CONTROL_EVENT,
         msg,
-        &[WM_MOUSEMOVE, MOUSE_LEAVE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_CAPTURECHANGED, WM_SETFOCUS, WM_KILLFOCUS],
+        &[
+            WM_MOUSEMOVE,
+            MOUSE_LEAVE,
+            WM_LBUTTONDOWN,
+            WM_LBUTTONUP,
+            WM_CAPTURECHANGED,
+            WM_SETFOCUS,
+            WM_KILLFOCUS,
+        ],
     );
     value
 }

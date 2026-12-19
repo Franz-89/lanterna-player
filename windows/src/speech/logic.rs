@@ -9,14 +9,13 @@ use std::path::Path;
 use lanterna_core::speech::catalog::{self, Component, TranslationModel, WhisperModel};
 
 pub use lanterna_core::speech::catalog::{
-    cleanup_legacy, legacy_translation_bytes, legacy_translation_files,
-    megabytes, total_bytes,
+    cleanup_legacy, legacy_translation_bytes, legacy_translation_files, megabytes, total_bytes,
 };
 pub use lanterna_core::speech::model_policy::{Gpu, pick_model};
 pub use lanterna_core::speech::process::{llama_args, server_args, server_env, thread_count};
 pub use lanterna_core::speech::source::{
-    TranslateAvail, audio_stream_index, follows_audio, has_audio, is_image_codec,
-    translate_avail, translation_target,
+    TranslateAvail, audio_stream_index, follows_audio, has_audio, is_image_codec, translate_avail,
+    translation_target,
 };
 pub use lanterna_core::speech::translate::{TranslateFail, translate_failure};
 
@@ -27,7 +26,10 @@ pub fn missing_components(root: &Path, model: WhisperModel) -> Vec<&'static Comp
 }
 
 /// The components a local translation needs that are not installed, the engine first.
-pub fn missing_translation_components(root: &Path, model: TranslationModel) -> Vec<&'static Component> {
+pub fn missing_translation_components(
+    root: &Path,
+    model: TranslationModel,
+) -> Vec<&'static Component> {
     catalog::missing_components(root, Some(&catalog::LLAMA_SERVER), model.component())
 }
 
@@ -36,8 +38,12 @@ pub fn missing_translation_components(root: &Path, model: TranslationModel) -> V
 /// alone, so it is cheap enough for the window thread; the player loaded the file, so it is there.
 pub fn is_local_file(path: &str) -> bool {
     let b = path.as_bytes();
-    let drive = b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/');
-    let unc = path.starts_with("\\\\") && !path.starts_with("\\\\?\\pipe") && path[2..].contains('\\');
+    let drive = b.len() >= 3
+        && b[0].is_ascii_alphabetic()
+        && b[1] == b':'
+        && (b[2] == b'\\' || b[2] == b'/');
+    let unc =
+        path.starts_with("\\\\") && !path.starts_with("\\\\?\\pipe") && path[2..].contains('\\');
     !path.contains("://") && (drive || unc)
 }
 
@@ -58,8 +64,13 @@ pub fn describe_failure(e: &lanterna_core::speech::SpeechError) -> String {
 /// playback to move, or for the text to translate, is stopped for the deletion instead.
 pub fn models_busy(generating: Option<super::Phase>, translating: Option<super::TPhase>) -> bool {
     use super::{Phase, TPhase};
-    matches!(generating, Some(Phase::Preparing | Phase::Downloading(_) | Phase::Generating))
-        || matches!(translating, Some(TPhase::Preparing | TPhase::Downloading | TPhase::Starting | TPhase::Translating))
+    matches!(
+        generating,
+        Some(Phase::Preparing | Phase::Downloading(_) | Phase::Generating)
+    ) || matches!(
+        translating,
+        Some(TPhase::Preparing | TPhase::Downloading | TPhase::Starting | TPhase::Translating)
+    )
 }
 
 #[cfg(test)]

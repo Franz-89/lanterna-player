@@ -1,8 +1,8 @@
 //! Opening and replacing the overlay that the settings, About, shortcuts and playlist panels share.
 
 use crate::app::App;
-use crate::draw::gfx::Result;
 use crate::draw::anim::Target;
+use crate::draw::gfx::Result;
 use crate::draw::{SettingsUi, Ui};
 use crate::panels::settings::settings_panel::SettingsPanel;
 use crate::theme;
@@ -19,14 +19,23 @@ pub(crate) enum OverlayKind {
 impl SettingsUi {
     /// An overlay with only `model` (the settings, or an empty one behind another panel), at animation progress `t`.
     pub(crate) fn bare(model: SettingsPanel, t: f32) -> SettingsUi {
-        SettingsUi { model, about: None, shortcuts: None, playlist: None, t }
+        SettingsUi {
+            model,
+            about: None,
+            shortcuts: None,
+            playlist: None,
+            t,
+        }
     }
 }
 
 impl Ui {
     /// Installs the overlay `build` makes from the one shown now (if any) and the current animation progress, so
     /// that a switch between panels keeps the fade where it is. Re-lays out when the content width changed.
-    pub(crate) fn replace_overlay(&mut self, build: impl FnOnce(Option<SettingsUi>, f32) -> SettingsUi) -> Result<()> {
+    pub(crate) fn replace_overlay(
+        &mut self,
+        build: impl FnOnce(Option<SettingsUi>, f32) -> SettingsUi,
+    ) -> Result<()> {
         let t = self.settings_t();
         let before = self.content_width_px();
         self.settings = Some(build(self.settings.take(), t));

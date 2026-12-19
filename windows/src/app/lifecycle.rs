@@ -1,27 +1,45 @@
 //! Start-up, teardown and the UI rebuild of the application.
 
 use crate::app::integrations;
-use crate::i18n::language;
-use crate::panels::settings::preferences::{self, AbLoop};
-use crate::empty_state::recent_ui;
-use crate::speech::{auto_translate_ui, speech_ui, translate_ui};
-use std::cell::OnceCell;
-use std::time::{Duration, Instant};
-use lanterna_core::{PlaybackState, Projection, Repeat};
-use windows::Win32::Foundation::{LPARAM, WPARAM};
-use windows::Win32::System::Threading::ExitProcess;
-use windows::Win32::UI::WindowsAndMessaging::{DestroyWindow, KillTimer, PostMessageW, SetTimer, ShowWindow, SW_HIDE, WM_CLOSE};
+use crate::app::{
+    App, AppInit, Drag, EndSessionAction, TIMER_ANIM, TIMER_CAST_RECAST, TIMER_CAST_SEARCH,
+    TIMER_CAST_TICK, TIMER_CLICK, TIMER_IDLE, TIMER_INTEGRATE, TIMER_MEASURE, TIMER_MEASURE_LIMIT,
+    TIMER_OSD, TIMER_THUMB, TIMER_UPDATE, TIMER_WORKING, end_session_action,
+};
 use crate::draw::Ui;
 use crate::draw::anim::Animator;
+use crate::empty_state::recent_ui;
+use crate::i18n::language;
 use crate::menus::menu::Aspect;
+use crate::panels::settings::preferences::{self, AbLoop};
 use crate::platform::timing;
+use crate::speech::{auto_translate_ui, speech_ui, translate_ui};
 use crate::video::engine::CoreEvent;
 use crate::window::{self};
-use crate::app::{App, AppInit, Drag, EndSessionAction, TIMER_ANIM, TIMER_CAST_RECAST, TIMER_CAST_SEARCH, TIMER_CAST_TICK, TIMER_CLICK, TIMER_IDLE, TIMER_INTEGRATE, TIMER_MEASURE, TIMER_MEASURE_LIMIT, TIMER_OSD, TIMER_THUMB, TIMER_UPDATE, TIMER_WORKING, end_session_action};
+use lanterna_core::{PlaybackState, Projection, Repeat};
+use std::cell::OnceCell;
+use std::time::{Duration, Instant};
+use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::System::Threading::ExitProcess;
+use windows::Win32::UI::WindowsAndMessaging::{
+    DestroyWindow, KillTimer, PostMessageW, SW_HIDE, SetTimer, ShowWindow, WM_CLOSE,
+};
 
 impl App {
     pub fn new(init: AppInit) -> App {
-        let AppInit { hwnd, container, opts, settings, config_dir, data_dir, speech_dirs, libmpv, engine, events, win } = init;
+        let AppInit {
+            hwnd,
+            container,
+            opts,
+            settings,
+            config_dir,
+            data_dir,
+            speech_dirs,
+            libmpv,
+            engine,
+            events,
+            win,
+        } = init;
         let loading = opts.starts_with_media;
         let dpi = opts.dpi_override.unwrap_or_else(|| window::dpi_of(hwnd));
         let center_first_video = settings.window.is_none();
@@ -75,7 +93,10 @@ impl App {
             shortcuts_open: false,
             playlist_open: false,
             dirty_settings: false,
-            st: PlaybackState { speed: 1.0, ..PlaybackState::default() },
+            st: PlaybackState {
+                speed: 1.0,
+                ..PlaybackState::default()
+            },
             file_prefs: lanterna_core::FilePrefs::default(),
             info: None,
             has_media: false,
@@ -202,8 +223,19 @@ impl App {
         // SAFETY: plain window calls on our own window.
         unsafe {
             for id in [
-                TIMER_ANIM, TIMER_IDLE, TIMER_CLICK, TIMER_OSD, TIMER_THUMB, TIMER_MEASURE, TIMER_MEASURE_LIMIT, TIMER_INTEGRATE,
-                TIMER_UPDATE, TIMER_CAST_SEARCH, TIMER_CAST_TICK, TIMER_CAST_RECAST, TIMER_WORKING,
+                TIMER_ANIM,
+                TIMER_IDLE,
+                TIMER_CLICK,
+                TIMER_OSD,
+                TIMER_THUMB,
+                TIMER_MEASURE,
+                TIMER_MEASURE_LIMIT,
+                TIMER_INTEGRATE,
+                TIMER_UPDATE,
+                TIMER_CAST_SEARCH,
+                TIMER_CAST_TICK,
+                TIMER_CAST_RECAST,
+                TIMER_WORKING,
             ] {
                 let _ = KillTimer(Some(self.hwnd), id);
             }
@@ -244,7 +276,18 @@ impl App {
             self.save_settings();
             // SAFETY: plain window calls on our own window.
             unsafe {
-                for id in [TIMER_ANIM, TIMER_IDLE, TIMER_CLICK, TIMER_OSD, TIMER_THUMB, TIMER_MEASURE, TIMER_MEASURE_LIMIT, TIMER_INTEGRATE, TIMER_UPDATE, TIMER_WORKING] {
+                for id in [
+                    TIMER_ANIM,
+                    TIMER_IDLE,
+                    TIMER_CLICK,
+                    TIMER_OSD,
+                    TIMER_THUMB,
+                    TIMER_MEASURE,
+                    TIMER_MEASURE_LIMIT,
+                    TIMER_INTEGRATE,
+                    TIMER_UPDATE,
+                    TIMER_WORKING,
+                ] {
                     let _ = KillTimer(Some(self.hwnd), id);
                 }
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
@@ -289,7 +332,8 @@ impl App {
             return;
         }
         self.settings.volume = self.st.volume.round().clamp(0.0, 130.0) as u32;
-        if !self.win.audio && self.video_fit_pending.is_none()
+        if !self.win.audio
+            && self.video_fit_pending.is_none()
             && let Some(g) = window::capture_geometry(self.hwnd, &self.win)
         {
             self.settings.window = Some(g);
@@ -299,7 +343,9 @@ impl App {
         }
         if let Some(width) = self.win.audio_width {
             let dir = self.config_dir.clone();
-            self.engine.run("save audio width", move |_| Ok(crate::audio_mode::frame::save_audio_width(&dir, width)?));
+            self.engine.run("save audio width", move |_| {
+                Ok(crate::audio_mode::frame::save_audio_width(&dir, width)?)
+            });
         }
     }
 
@@ -318,7 +364,10 @@ impl App {
 
 fn is_device_lost(code: windows::core::HRESULT) -> bool {
     // DXGI_ERROR_DEVICE_REMOVED, DEVICE_HUNG, DEVICE_RESET and D2DERR_RECREATE_TARGET.
-    matches!(code.0 as u32, 0x887A0005 | 0x887A0006 | 0x887A0007 | 0x8899000C)
+    matches!(
+        code.0 as u32,
+        0x887A0005 | 0x887A0006 | 0x887A0007 | 0x8899000C
+    )
 }
 
 #[cfg(test)]

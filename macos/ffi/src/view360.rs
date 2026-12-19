@@ -73,7 +73,16 @@ pub struct DualFisheye {
 
 impl From<lc::FisheyeLens> for FisheyeLens {
     fn from(l: lc::FisheyeLens) -> Self {
-        FisheyeLens { u: l.u, v: l.v, radius: l.radius, yaw: l.yaw, pitch: l.pitch, roll: l.roll, half_fov: l.half_fov, k: l.k.to_vec() }
+        FisheyeLens {
+            u: l.u,
+            v: l.v,
+            radius: l.radius,
+            yaw: l.yaw,
+            pitch: l.pitch,
+            roll: l.roll,
+            half_fov: l.half_fov,
+            k: l.k.to_vec(),
+        }
     }
 }
 
@@ -83,7 +92,16 @@ impl From<FisheyeLens> for lc::FisheyeLens {
         for (slot, v) in k.iter_mut().zip(&l.k) {
             *slot = *v;
         }
-        lc::FisheyeLens { u: l.u, v: l.v, radius: l.radius, yaw: l.yaw, pitch: l.pitch, roll: l.roll, half_fov: l.half_fov, k }
+        lc::FisheyeLens {
+            u: l.u,
+            v: l.v,
+            radius: l.radius,
+            yaw: l.yaw,
+            pitch: l.pitch,
+            roll: l.roll,
+            half_fov: l.half_fov,
+            k,
+        }
     }
 }
 
@@ -99,8 +117,14 @@ impl From<lc::DualFisheye> for DualFisheye {
 
 impl From<DualFisheye> for lc::DualFisheye {
     fn from(d: DualFisheye) -> Self {
-        let level = d.level.filter(|m| m.len() == 9).map(|m| [[m[0], m[1], m[2]], [m[3], m[4], m[5]], [m[6], m[7], m[8]]]);
-        lc::DualFisheye { lenses: [d.first.into(), d.second.into()], level }
+        let level = d
+            .level
+            .filter(|m| m.len() == 9)
+            .map(|m| [[m[0], m[1], m[2]], [m[3], m[4], m[5]], [m[6], m[7], m[8]]]);
+        lc::DualFisheye {
+            lenses: [d.first.into(), d.second.into()],
+            level,
+        }
     }
 }
 
@@ -148,9 +172,15 @@ impl From<ProjectionOverride> for lc::ProjectionOverride {
     fn from(o: ProjectionOverride) -> Self {
         match o {
             ProjectionOverride::Flat => lc::ProjectionOverride::Flat,
-            ProjectionOverride::Equirectangular { stereo } => lc::ProjectionOverride::Equirectangular { stereo: stereo.into() },
+            ProjectionOverride::Equirectangular { stereo } => {
+                lc::ProjectionOverride::Equirectangular {
+                    stereo: stereo.into(),
+                }
+            }
             ProjectionOverride::Equirectangular180 { stereo } => {
-                lc::ProjectionOverride::Equirectangular180 { stereo: stereo.into() }
+                lc::ProjectionOverride::Equirectangular180 {
+                    stereo: stereo.into(),
+                }
             }
         }
     }
@@ -167,6 +197,11 @@ pub struct ViewState {
 
 impl From<lc::ViewState> for ViewState {
     fn from(v: lc::ViewState) -> Self {
-        ViewState { yaw: v.yaw, pitch: v.pitch, roll: v.roll, fov: v.fov }
+        ViewState {
+            yaw: v.yaw,
+            pitch: v.pitch,
+            roll: v.roll,
+            fov: v.fov,
+        }
     }
 }

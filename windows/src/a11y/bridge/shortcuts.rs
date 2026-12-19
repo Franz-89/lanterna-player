@@ -1,7 +1,7 @@
 //! UI Automation: the shortcuts panel.
 
-use crate::app::App;
 use crate::a11y::uia::{ElemId, Info, Role};
+use crate::app::App;
 use crate::panels::shortcuts::shortcuts_panel;
 use crate::platform::util::Rect;
 use crate::strings;

@@ -29,30 +29,59 @@ pub struct OverlayHeader<'a> {
 /// Title, close button (with its focus ring) and the divider under the header.
 pub fn draw_header(c: &Canvas, h: OverlayHeader<'_>) {
     let x = theme::SETTINGS_PAD;
-    c.text(h.title, Rect::new(x, 18.0, h.title_w, 36.0), &c.fonts.title, theme::TEXT);
+    c.text(
+        h.title,
+        Rect::new(x, 18.0, h.title_w, 36.0),
+        &c.fonts.title,
+        theme::TEXT,
+    );
     let close = close_rect(h.panel_w, h.clamp_close);
-    c.fill_rrect(close, close.h / 2.0, h.close_fill.unwrap_or(theme::BUTTON_BG));
+    c.fill_rrect(
+        close,
+        close.h / 2.0,
+        h.close_fill.unwrap_or(theme::BUTTON_BG),
+    );
     c.stroke_rrect(close, close.h / 2.0, c.hairline(), theme::BUTTON_BORDER);
     c.icon(glyph::CLOSE, close, theme::CHEVRON_SIZE, theme::ICON);
     if h.close_focused {
         c.focus(close, close.h / 2.0);
     }
-    let divider = Rect::new(x, theme::SETTINGS_HEADER_H - 10.0, (h.panel_w - 2.0 * x).max(0.0), c.hairline());
+    let divider = Rect::new(
+        x,
+        theme::SETTINGS_HEADER_H - 10.0,
+        (h.panel_w - 2.0 * x).max(0.0),
+        c.hairline(),
+    );
     c.fill_rrect(divider, 0.0, theme::BUTTON_BORDER);
 }
 
 /// Top and height of the scroll-bar thumb of a track starting at `top` and `viewport` tall, or `None` when
 /// everything fits. `min_thumb` is the shortest thumb allowed (never more than the track).
-fn thumb(top: f32, viewport: f32, scroll: f32, max_scroll: f32, min_thumb: f32) -> Option<(f32, f32)> {
+fn thumb(
+    top: f32,
+    viewport: f32,
+    scroll: f32,
+    max_scroll: f32,
+    min_thumb: f32,
+) -> Option<(f32, f32)> {
     if max_scroll <= 0.0 {
         return None;
     }
-    let h = (viewport * viewport / (viewport + max_scroll)).clamp(min_thumb.min(viewport), viewport);
+    let h =
+        (viewport * viewport / (viewport + max_scroll)).clamp(min_thumb.min(viewport), viewport);
     Some((top + (viewport - h) * scroll / max_scroll, h))
 }
 
 /// The thin proportional scroll bar at `x`.
-pub fn draw_scrollbar(c: &Canvas, top: f32, viewport: f32, x: f32, scroll: f32, max_scroll: f32, min_thumb: f32) {
+pub fn draw_scrollbar(
+    c: &Canvas,
+    top: f32,
+    viewport: f32,
+    x: f32,
+    scroll: f32,
+    max_scroll: f32,
+    min_thumb: f32,
+) {
     if let Some((y, h)) = thumb(top, viewport, scroll, max_scroll, min_thumb) {
         c.fill_rrect(Rect::new(x, y, 3.0, h), 1.5, theme::SLIDER_BUFFERED);
     }
@@ -73,7 +102,10 @@ mod tests {
     #[test]
     fn close_rect_sits_in_the_top_right_corner() {
         let r = close_rect(400.0, false);
-        assert_eq!((r.x, r.y, r.w, r.h), (400.0 - theme::SETTINGS_PAD - 36.0, 18.0, 36.0, 36.0));
+        assert_eq!(
+            (r.x, r.y, r.w, r.h),
+            (400.0 - theme::SETTINGS_PAD - 36.0, 18.0, 36.0, 36.0)
+        );
         assert_eq!(close_rect(400.0, true).x, r.x);
     }
 

@@ -1,8 +1,8 @@
 use super::*;
-use lanterna_core::speech::{Cue, SubtitleCache, cache_key_for_file};
 use crate::speech::gpu;
 use crate::speech::logic::Gpu;
 use crate::strings::Lang;
+use lanterna_core::speech::{Cue, SubtitleCache, cache_key_for_file};
 
 #[test]
 fn the_confirmation_names_the_parts_the_size_and_the_folder() {
@@ -21,7 +21,10 @@ fn the_confirmation_names_the_parts_the_size_and_the_folder() {
     );
     assert!(text.contains("1.8B") && !text.contains("7B"), "{text}");
     let accurate = confirm_text(&[&catalog::HY_MT3_ACCURATE], Path::new("/models"));
-    assert!(accurate.contains("7B") && accurate.contains("5146 MB"), "{accurate}");
+    assert!(
+        accurate.contains("7B") && accurate.contains("5146 MB"),
+        "{accurate}"
+    );
     assert!(!accurate.contains("will be deleted"), "{accurate}");
 }
 
@@ -29,11 +32,17 @@ fn the_confirmation_names_the_parts_the_size_and_the_folder() {
 fn the_confirmation_says_the_old_model_goes_when_one_is_on_disk() {
     strings::set_language(Lang::En);
     let dir = tempfile::tempdir().unwrap();
-    let old = dir.path().join("translation").join(catalog::LEGACY_TRANSLATION_FILES[0]);
+    let old = dir
+        .path()
+        .join("translation")
+        .join(catalog::LEGACY_TRANSLATION_FILES[0]);
     std::fs::create_dir_all(old.parent().unwrap()).unwrap();
     std::fs::write(&old, vec![0u8; 3 << 20]).unwrap();
     let text = confirm_text(&[&catalog::HY_MT3_LIGHT], dir.path());
-    assert!(text.contains("old translation model (3 MB) will be deleted"), "{text}");
+    assert!(
+        text.contains("old translation model (3 MB) will be deleted"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -41,8 +50,16 @@ fn a_mac_without_an_apple_chip_is_told_why_and_nothing_is_downloaded() {
     strings::set_language(Lang::En);
     let dir = tempfile::tempdir().unwrap();
     let events = Events::new();
-    let mut cfg = config(dir.path(), &events, Source::Generated { key: "k".into() }, 100.0);
-    cfg.capacity = Capacity { gpu: Gpu::None, vram: 0 };
+    let mut cfg = config(
+        dir.path(),
+        &events,
+        Source::Generated { key: "k".into() },
+        100.0,
+    );
+    cfg.capacity = Capacity {
+        gpu: Gpu::None,
+        vram: 0,
+    };
     // Nobody answers: the question ends with "no" as soon as the run is stopped.
     let stop = Arc::clone(&cfg.stop);
     std::thread::spawn(move || {
@@ -59,13 +76,22 @@ fn a_mac_without_an_apple_chip_is_told_why_and_nothing_is_downloaded() {
         })
         .collect();
     assert_eq!(asked.len(), 1);
-    assert!(asked[0].kind == AskKind::Ok && asked[0].text.contains("not available on this"), "{}", asked[0].text);
+    assert!(
+        asked[0].kind == AskKind::Ok && asked[0].text.contains("not available on this"),
+        "{}",
+        asked[0].text
+    );
     assert!(!cfg.dirs.models.exists());
     // A background run asks nothing.
     cfg.silent = true;
     cfg.stop.store(false, Ordering::SeqCst);
     assert_eq!(run(&cfg), TOutcome::Declined);
-    assert!(events.take().iter().all(|e| !matches!(e, SpeechEvent::Ask { .. })));
+    assert!(
+        events
+            .take()
+            .iter()
+            .all(|e| !matches!(e, SpeechEvent::Ask { .. }))
+    );
 }
 
 #[test]
@@ -91,12 +117,7 @@ fn the_reasons_name_the_chip_or_the_memory() {
     assert!(memory.contains("16"), "{memory}");
 }
 
-fn config(
-    dir: &std::path::Path,
-    events: &Arc<Events>,
-    source: Source,
-    duration: f64,
-) -> Config {
+fn config(dir: &std::path::Path, events: &Arc<Events>, source: Source, duration: f64) -> Config {
     let media = dir.join("film.mkv");
     std::fs::write(&media, b"x").unwrap();
     Config {
@@ -113,7 +134,10 @@ fn config(
             data: dir.to_path_buf(),
         },
         choice: TranslationChoice::Auto,
-        capacity: Capacity { gpu: Gpu::Discrete, vram: 16 * gpu::GIB },
+        capacity: Capacity {
+            gpu: Gpu::Discrete,
+            vram: 16 * gpu::GIB,
+        },
         source,
         source_tag: "t".into(),
         target: "it".into(),
@@ -268,9 +292,8 @@ fn cache_lookup_finds_only_the_requested_translation_with_cues() {
         Source::Generated { key: "gen0".into() },
         60.0,
     );
-    let lookup = |target, source_tag| {
-        check_cache(&cfg.dirs, &cfg.media, target, source_tag, cfg.duration)
-    };
+    let lookup =
+        |target, source_tag| check_cache(&cfg.dirs, &cfg.media, target, source_tag, cfg.duration);
     assert_eq!(lookup("it", "t"), None);
 
     std::fs::create_dir_all(&cfg.dirs.subtitles).unwrap();
@@ -442,8 +465,7 @@ fn a_stopped_run_never_writes_after_a_new_one_took_over() {
 }
 
 #[test]
-fn a_line_the_model_cannot_give_back_is_kept_but_not_counted_as_done_and_tried_a_couple_of_times()
- {
+fn a_line_the_model_cannot_give_back_is_kept_but_not_counted_as_done_and_tried_a_couple_of_times() {
     let dir = tempfile::tempdir().unwrap();
     let srt = dir.path().join("a.srt");
     std::fs::write(&srt, "1\n00:00:01,000 --> 00:00:03,000\nHello\n\n").unwrap();

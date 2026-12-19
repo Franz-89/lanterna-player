@@ -1,11 +1,11 @@
 //! Showing and fading the on-screen display.
 
+use crate::app::{App, TIMER_OSD};
 use crate::controls::osd::Osd;
-use std::time::Duration;
-use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 use crate::draw::anim::Target;
 use crate::theme;
-use crate::app::{App, TIMER_OSD};
+use std::time::Duration;
+use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
 impl App {
     /// Shows a notice; warnings and errors stay longer than plain changes.

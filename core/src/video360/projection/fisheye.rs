@@ -19,8 +19,18 @@ struct CameraQuirk {
 /// for the roll: the ONE RS 1-inch 360 stores its frames upside down when the camera stands upright,
 /// which the calibration angles do not say.
 const CAMERA_QUIRKS: [CameraQuirk; 2] = [
-    CameraQuirk { model: "onex2", eq_size: (6080, 3040), half_fov: Some(91.0), roll: 0.0 },
-    CameraQuirk { model: "oners", eq_size: (6528, 3264), half_fov: None, roll: 90.0 },
+    CameraQuirk {
+        model: "onex2",
+        eq_size: (6080, 3040),
+        half_fov: Some(91.0),
+        roll: 0.0,
+    },
+    CameraQuirk {
+        model: "oners",
+        eq_size: (6528, 3264),
+        half_fov: None,
+        roll: 90.0,
+    },
 ];
 
 /// Half field of view of the lenses when nothing says otherwise.
@@ -30,7 +40,12 @@ const DEFAULT_HALF_FOV: f64 = 95.0;
 /// the trailer has no model name; a named camera needs to be the one the quirk is for.
 fn camera_quirk(model: Option<&str>, eq_size: (u32, u32)) -> Option<&'static CameraQuirk> {
     let wanted: Option<String> = model
-        .map(|m| m.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_lowercase()).collect::<String>())
+        .map(|m| {
+            m.chars()
+                .filter(char::is_ascii_alphanumeric)
+                .map(|c| c.to_ascii_lowercase())
+                .collect::<String>()
+        })
         .filter(|m| !m.is_empty());
     CAMERA_QUIRKS
         .iter()
@@ -41,16 +56,41 @@ impl DualFisheye {
     /// A camera without calibration: both circles centred in their half and filling its height,
     /// `fov` degrees across, lens 2 looking backward, nothing rotated.
     pub fn nominal(fov: f64) -> DualFisheye {
-        let half_fov = if fov.is_finite() { (fov * 0.5).clamp(60.0, 140.0) } else { 100.0 };
-        let lens = |u: f64, yaw: f64| FisheyeLens { u, v: 0.5, radius: 0.5, yaw, pitch: 0.0, roll: 0.0, half_fov, k: [0.0; 5] };
-        DualFisheye { lenses: [lens(0.25, 0.0), lens(0.75, 180.0)], level: None }
+        let half_fov = if fov.is_finite() {
+            (fov * 0.5).clamp(60.0, 140.0)
+        } else {
+            100.0
+        };
+        let lens = |u: f64, yaw: f64| FisheyeLens {
+            u,
+            v: 0.5,
+            radius: 0.5,
+            yaw,
+            pitch: 0.0,
+            roll: 0.0,
+            half_fov,
+            k: [0.0; 5],
+        };
+        DualFisheye {
+            lenses: [lens(0.25, 0.0), lens(0.75, 180.0)],
+            level: None,
+        }
     }
 
     /// The same geometry levelled by the camera's up direction `imu_up`, given in the frame of its
     /// motion sensor (see [`insta360::read_up`]); unchanged (no level) when the axes of the sensor of
     /// `model` with calibration space `eq_size` are not known.
-    pub fn with_level(self, model: Option<&str>, eq_size: (u32, u32), imu_up: [f64; 3]) -> DualFisheye {
-        let level = imu_axes(model, eq_size).and_then(|m| level_rotation(m.map(|row| row[0] * imu_up[0] + row[1] * imu_up[1] + row[2] * imu_up[2])));
+    pub fn with_level(
+        self,
+        model: Option<&str>,
+        eq_size: (u32, u32),
+        imu_up: [f64; 3],
+    ) -> DualFisheye {
+        let level = imu_axes(model, eq_size).and_then(|m| {
+            level_rotation(
+                m.map(|row| row[0] * imu_up[0] + row[1] * imu_up[1] + row[2] * imu_up[2]),
+            )
+        });
         DualFisheye { level, ..self }
     }
 
@@ -127,8 +167,14 @@ impl DualFisheye {
         let nominal = DualFisheye::nominal(200.0);
         let mut out = nominal;
         for (i, l) in cal.lenses.iter().enumerate() {
-            let Some(half_fov) = l.usable_half_fov() else { return nominal };
-            let (cx, cy, radius) = (l.cx / l.width, l.cy / l.height, l.fx * half_fov.to_radians() / l.height);
+            let Some(half_fov) = l.usable_half_fov() else {
+                return nominal;
+            };
+            let (cx, cy, radius) = (
+                l.cx / l.width,
+                l.cy / l.height,
+                l.fx * half_fov.to_radians() / l.height,
+            );
             let (yaw, pitch, roll) = dji::view_angles(l.yaw, l.pitch, l.roll);
             let sane = (0.25..=0.75).contains(&cx)
                 && (0.25..=0.75).contains(&cy)

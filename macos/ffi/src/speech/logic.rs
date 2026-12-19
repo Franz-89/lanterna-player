@@ -11,14 +11,13 @@ use lanterna_core::speech::catalog::{Component, TranslationModel, WhisperModel};
 use lanterna_core::speech::model_policy::Placement;
 
 pub use lanterna_core::speech::catalog::{
-    cleanup_legacy, legacy_translation_bytes, legacy_translation_files,
-    megabytes, total_bytes,
+    cleanup_legacy, legacy_translation_bytes, legacy_translation_files, megabytes, total_bytes,
 };
 pub use lanterna_core::speech::model_policy::{Gpu, pick_model};
 pub use lanterna_core::speech::process::{server_args, thread_count};
 pub use lanterna_core::speech::source::{
-    TranslateAvail, audio_stream_index, follows_audio, generated_source, has_audio, is_image_codec, is_local_file,
-    shows_cached, translate_avail, translation_target,
+    TranslateAvail, audio_stream_index, follows_audio, generated_source, has_audio, is_image_codec,
+    is_local_file, shows_cached, translate_avail, translation_target,
 };
 pub use lanterna_core::speech::translate::TranslateFail;
 

@@ -1,13 +1,13 @@
 //! The translation model files and the server process that serves them.
 
 use super::config::Config;
-use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use lanterna_core::speech::catalog::Component;
+use super::{TOutcome, install};
 use crate::speech::logic::{self};
 use crate::speech::models::Plan;
 use crate::speech::procs::ServerSlot;
-use super::{install, TOutcome};
+use lanterna_core::speech::catalog::Component;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Held while a model file is verified and the legacy one is removed on its account, and while a model
 /// is deleted: runs of different sessions never see one of them half done.
@@ -16,12 +16,21 @@ static MODEL_FILES: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// Removes legacy translation files only after `model_component` has been verified by SHA-256
 /// (either just downloaded via `fetch_verified`, and still there, or verified on disk here) and the run
 /// was not cancelled meanwhile. Never trusts size alone.
-pub(crate) fn cleanup_legacy_if_verified(root: &Path, model_component: &Component, just_downloaded: bool, stop: &AtomicBool) -> u64 {
+pub(crate) fn cleanup_legacy_if_verified(
+    root: &Path,
+    model_component: &Component,
+    just_downloaded: bool,
+    stop: &AtomicBool,
+) -> u64 {
     if logic::legacy_translation_files(root).is_empty() {
         return 0;
     }
     let _files = MODEL_FILES.lock().unwrap_or_else(|e| e.into_inner());
-    let verified = if just_downloaded { model_component.main_file(root).is_file() } else { install::verify_component(root, model_component) };
+    let verified = if just_downloaded {
+        model_component.main_file(root).is_file()
+    } else {
+        install::verify_component(root, model_component)
+    };
     // Hashing takes long: a cancellation that came meanwhile leaves the old model where it is.
     logic::cleanup_legacy(root, verified && !stop.load(Ordering::SeqCst))
 }
@@ -29,7 +38,12 @@ pub(crate) fn cleanup_legacy_if_verified(root: &Path, model_component: &Componen
 /// Stops the running `llama-server` and waits for it to exit before removing `model_path`,
 /// leaving the engine binary untouched. Returns true when the file is gone. A run that is
 /// cancelled meanwhile (its cancellation may have emptied the slot already) deletes nothing.
-pub(crate) fn delete_model_after_stopping_server(slot: &ServerSlot, stop: &AtomicBool, backend: &mut Backend, model_path: &Path) -> bool {
+pub(crate) fn delete_model_after_stopping_server(
+    slot: &ServerSlot,
+    stop: &AtomicBool,
+    backend: &mut Backend,
+    model_path: &Path,
+) -> bool {
     slot.stop_and_wait();
     backend.port = None;
     let _files = MODEL_FILES.lock().unwrap_or_else(|e| e.into_inner());

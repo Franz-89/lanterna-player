@@ -15,7 +15,10 @@ pub fn set_language(_: Lang) {
         .filter_map(|line| {
             let (key, value) = line.split_once(" = ")?;
             let value = value.trim().strip_prefix('"')?.strip_suffix('"')?;
-            Some((key.trim().to_string(), value.replace("\\n", "\n").replace("\\\"", "\"")))
+            Some((
+                key.trim().to_string(),
+                value.replace("\\n", "\n").replace("\\\"", "\""),
+            ))
         })
         .collect();
     set_texts(texts);
@@ -24,5 +27,11 @@ pub fn set_language(_: Lang) {
 #[test]
 fn placeholders_are_filled() {
     set_language(Lang::En);
-    assert_eq!(text_with(Key::SpeechDownloadItem, &[("name", "Engine"), ("size", "20")]), "• Engine: 20 MB");
+    assert_eq!(
+        text_with(
+            Key::SpeechDownloadItem,
+            &[("name", "Engine"), ("size", "20")]
+        ),
+        "• Engine: 20 MB"
+    );
 }

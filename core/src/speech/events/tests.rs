@@ -26,9 +26,17 @@ fn events_keep_their_order_and_wake_once_per_burst() {
     events.set_waker(move || {
         w.fetch_add(1, Ordering::SeqCst);
     });
-    assert_eq!(woken.load(Ordering::SeqCst), 1, "what was queued before is announced");
+    assert_eq!(
+        woken.load(Ordering::SeqCst),
+        1,
+        "what was queued before is announced"
+    );
     events.push(Ev::Number(2));
-    assert_eq!(woken.load(Ordering::SeqCst), 1, "the burst has been announced already");
+    assert_eq!(
+        woken.load(Ordering::SeqCst),
+        1,
+        "the burst has been announced already"
+    );
     assert_eq!(events.take(), [Ev::Number(1), Ev::Number(2)]);
     events.push(Ev::Ask("x".into()));
     assert_eq!(woken.load(Ordering::SeqCst), 2);

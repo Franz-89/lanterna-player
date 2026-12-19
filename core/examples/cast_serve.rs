@@ -29,11 +29,22 @@ fn main() {
     let live = rest.iter().any(|a| a == "--live");
 
     let bind_ip = local_ip_towards(tv).expect("local ip");
-    let server = CastServer::start(ServerConfig { bind_ip, allowed_peers: vec![tv] }).expect("server");
+    let server = CastServer::start(ServerConfig {
+        bind_ip,
+        allowed_peers: vec![tv],
+    })
+    .expect("server");
     let url = if live {
         let duration = duration_of(file).expect("ffprobe on PATH");
-        let est_len = std::fs::metadata(file).expect("file").len() + (duration * 256_000.0 / 8.0) as u64;
-        server.set_live(Box::new(FfmpegTs { path: file.clone() }), "video/mpeg", est_len, duration, srt)
+        let est_len =
+            std::fs::metadata(file).expect("file").len() + (duration * 256_000.0 / 8.0) as u64;
+        server.set_live(
+            Box::new(FfmpegTs { path: file.clone() }),
+            "video/mpeg",
+            est_len,
+            duration,
+            srt,
+        )
     } else {
         server.set_file(file, mime, srt)
     };

@@ -27,7 +27,11 @@ static SETTINGS_FILE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// Saves the mirrored fields over the settings stored in `dir`: every other stored field stays as it is.
 fn save_settings_in(settings: Settings, dir: &Path) -> Res<()> {
     let _file = lock_unpoisoned(&SETTINGS_FILE);
-    let base = if dir.join(lc::settings::SETTINGS_FILE).is_file() { lc::Settings::load(dir).ok() } else { None };
+    let base = if dir.join(lc::settings::SETTINGS_FILE).is_file() {
+        lc::Settings::load(dir).ok()
+    } else {
+        None
+    };
     let core = settings.overlay(base.unwrap_or_else(last_core_settings));
     core.save(dir)?;
     remember_core_settings(&core);
@@ -41,10 +45,18 @@ fn save_settings_in(settings: Settings, dir: &Path) -> Res<()> {
 /// test entry under `Lanterna/test`. Blocks on the Keychain: call it off the main thread.
 #[uniffi::export]
 pub fn clean_saved_keys(dir: String) -> u32 {
-    clean_saved_keys_with(Path::new(&dir), &speech::keychain::legacy_prefix(), speech::keychain::delete_legacy_keys)
+    clean_saved_keys_with(
+        Path::new(&dir),
+        &speech::keychain::legacy_prefix(),
+        speech::keychain::delete_legacy_keys,
+    )
 }
 
-fn clean_saved_keys_with(dir: &Path, prefix: &str, delete: impl FnOnce(&str) -> Result<usize, String>) -> u32 {
+fn clean_saved_keys_with(
+    dir: &Path,
+    prefix: &str,
+    delete: impl FnOnce(&str) -> Result<usize, String>,
+) -> u32 {
     {
         let _file = lock_unpoisoned(&SETTINGS_FILE);
         match lc::Settings::load(dir) {
@@ -115,13 +127,19 @@ pub fn os_language() -> String {
 /// Extensions treated as video, lowercase without the dot.
 #[uniffi::export]
 pub fn video_extensions() -> Vec<String> {
-    lc::media::formats::VIDEO_EXTENSIONS.iter().map(|e| e.to_string()).collect()
+    lc::media::formats::VIDEO_EXTENSIONS
+        .iter()
+        .map(|e| e.to_string())
+        .collect()
 }
 
 /// Extensions treated as audio, lowercase without the dot.
 #[uniffi::export]
 pub fn audio_extensions() -> Vec<String> {
-    lc::media::formats::AUDIO_EXTENSIONS.iter().map(|e| e.to_string()).collect()
+    lc::media::formats::AUDIO_EXTENSIONS
+        .iter()
+        .map(|e| e.to_string())
+        .collect()
 }
 
 /// Kind of media a path is by its extension, `None` when it is not a media file.
@@ -146,7 +164,10 @@ pub fn next_track_id(ids: Vec<i64>, current: Option<i64>, allow_off: bool) -> Op
 /// ISO 639-1 codes of the languages offered for the preferred audio and subtitle languages, in list order.
 #[uniffi::export]
 pub fn preferred_languages() -> Vec<String> {
-    lc::media::tracks::PREFERRED_LANGUAGES.iter().map(|c| c.to_string()).collect()
+    lc::media::tracks::PREFERRED_LANGUAGES
+        .iter()
+        .map(|c| c.to_string())
+        .collect()
 }
 
 /// The choices of a preferred-language row: the language codes in display order (a current language that
@@ -162,7 +183,10 @@ pub struct LanguageOptions {
 #[uniffi::export]
 pub fn preferred_language_options(current: Option<String>) -> LanguageOptions {
     let options = lc::media::tracks::preferred_language_options(current.as_deref());
-    LanguageOptions { selected: u32::try_from(options.selected).unwrap_or(u32::MAX), codes: options.codes }
+    LanguageOptions {
+        selected: u32::try_from(options.selected).unwrap_or(u32::MAX),
+        codes: options.codes,
+    }
 }
 
 /// Preferred-language list after choosing option `index` of a row built from `preferred_language_options`
@@ -176,7 +200,12 @@ pub fn apply_preferred_language(list: Vec<String>, index: u32) -> Vec<String> {
 /// (`fallback` when nothing is left).
 #[uniffi::export]
 pub fn screenshot_file_name(title: String, fallback: String, timestamp: String) -> String {
-    lc::media::formats::screenshot_name(&title, &fallback, &timestamp, lc::media::formats::ScreenshotNamePolicy::MACOS)
+    lc::media::formats::screenshot_name(
+        &title,
+        &fallback,
+        &timestamp,
+        lc::media::formats::ScreenshotNamePolicy::MACOS,
+    )
 }
 
 /// Seconds before the end from which a file counts as watched to the end.
@@ -205,17 +234,29 @@ pub fn repeat_next(mode: Repeat) -> Repeat {
 /// repeat always allows it (the playlist wraps), otherwise the ends have no neighbour.
 #[uniffi::export]
 pub fn can_step_in_folder(index: u32, count: u32, forward: bool, repeat: Repeat) -> bool {
-    lc::library::playlist::can_step(Some((index as usize, count as usize)), forward, repeat.into())
+    lc::library::playlist::can_step(
+        Some((index as usize, count as usize)),
+        forward,
+        repeat.into(),
+    )
 }
 
 fn continue_policy(end_margin: f64) -> lc::library::recent::ContinuePolicy {
     // Swift compares the watched fraction as a `CGFloat` (a `Double`), not as `Float`.
-    lc::library::recent::ContinuePolicy { end_margin, wide_progress: true }
+    lc::library::recent::ContinuePolicy {
+        end_margin,
+        wide_progress: true,
+    }
 }
 
 impl From<RecentEntry> for lc::RecentEntry {
     fn from(e: RecentEntry) -> Self {
-        lc::RecentEntry { path: e.path.into(), position: e.position, duration: e.duration, opened_at: e.opened_at }
+        lc::RecentEntry {
+            path: e.path.into(),
+            position: e.position,
+            duration: e.duration,
+            opened_at: e.opened_at,
+        }
     }
 }
 
@@ -236,7 +277,10 @@ pub fn recent_continue_position(entry: RecentEntry, end_margin: f64) -> Option<f
 #[uniffi::export]
 pub fn recent_continue_entries(entries: Vec<RecentEntry>, end_margin: f64) -> Vec<RecentEntry> {
     let entries: Vec<lc::RecentEntry> = entries.into_iter().map(Into::into).collect();
-    lc::library::recent::continue_entries(&entries, continue_policy(end_margin)).iter().map(Into::into).collect()
+    lc::library::recent::continue_entries(&entries, continue_policy(end_margin))
+        .iter()
+        .map(Into::into)
+        .collect()
 }
 
 /// What opening a set of files does.
@@ -252,12 +296,17 @@ pub enum OpenSelection {
 /// (several become a playlist), else the first file. Folders and missing files are not filtered.
 #[uniffi::export]
 pub fn prepare_open_files(paths: Vec<String>) -> OpenSelection {
-    let policy = lc::library::playlist::OpenSelectionPolicy { media_first: true, ..Default::default() };
+    let policy = lc::library::playlist::OpenSelectionPolicy {
+        media_first: true,
+        ..Default::default()
+    };
     match lc::library::playlist::prepare_open(paths.into_iter().map(Into::into).collect(), policy) {
-        lc::library::playlist::OpenSelection::Single(path) => OpenSelection::Single { path: path_string(&path) },
-        lc::library::playlist::OpenSelection::Playlist(paths) => {
-            OpenSelection::Playlist { paths: paths.iter().map(|p| path_string(p)).collect() }
-        }
+        lc::library::playlist::OpenSelection::Single(path) => OpenSelection::Single {
+            path: path_string(&path),
+        },
+        lc::library::playlist::OpenSelection::Playlist(paths) => OpenSelection::Playlist {
+            paths: paths.iter().map(|p| path_string(p)).collect(),
+        },
     }
 }
 

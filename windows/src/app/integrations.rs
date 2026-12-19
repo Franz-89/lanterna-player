@@ -4,12 +4,14 @@
 
 use std::time::{Duration, Instant};
 
-use windows::Win32::UI::WindowsAndMessaging::{IsIconic, SW_RESTORE, SetForegroundWindow, SetTimer, ShowWindow};
+use windows::Win32::UI::WindowsAndMessaging::{
+    IsIconic, SW_RESTORE, SetForegroundWindow, SetTimer, ShowWindow,
+};
 
 use crate::app::{App, TIMER_INTEGRATE};
 
-use crate::input::Command;
 use crate::app::single;
+use crate::input::Command;
 use crate::media_session::smtc::{MediaKey, Smtc, Status};
 use crate::platform::taskbar::{self, Taskbar, ThumbState};
 use crate::window;
@@ -61,7 +63,10 @@ impl App {
     pub fn on_integrate_timer(&mut self) {
         // SAFETY: plain timer call.
         unsafe {
-            let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(Some(self.hwnd), TIMER_INTEGRATE);
+            let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(
+                Some(self.hwnd),
+                TIMER_INTEGRATE,
+            );
         }
         if self.integrations.started || self.shutting_down {
             return;
@@ -105,10 +110,23 @@ impl App {
         let playing = self.has_media && !self.st.paused && !self.st.eof_reached;
         let (can_previous, can_next) = (self.can_step_file(false), self.can_step_file(true));
         if let Some(t) = self.integrations.taskbar.as_mut() {
-            t.update(ThumbState { playing, has_media: self.has_media, can_previous, can_next });
-            t.set_progress(taskbar::progress_for(self.has_media, self.st.paused, self.st.eof_reached, self.st.position, self.st.duration));
+            t.update(ThumbState {
+                playing,
+                has_media: self.has_media,
+                can_previous,
+                can_next,
+            });
+            t.set_progress(taskbar::progress_for(
+                self.has_media,
+                self.st.paused,
+                self.st.eof_reached,
+                self.st.position,
+                self.st.duration,
+            ));
         }
-        let Some(smtc) = self.integrations.smtc.as_mut() else { return };
+        let Some(smtc) = self.integrations.smtc.as_mut() else {
+            return;
+        };
         smtc.set_status(if !self.has_media {
             Status::Stopped
         } else if playing {
@@ -120,7 +138,12 @@ impl App {
         if self.integrations.title_sent.as_deref() != Some(self.title.as_str())
             && let Some(info) = &self.info
         {
-            smtc.set_metadata(info.kind, &self.title, info.artist.as_deref(), info.album.as_deref());
+            smtc.set_metadata(
+                info.kind,
+                &self.title,
+                info.artist.as_deref(),
+                info.album.as_deref(),
+            );
             self.integrations.title_sent = Some(self.title.clone());
             if let Some(cover) = &self.cover {
                 smtc.set_thumbnail(Some(&cover.path));
@@ -135,8 +158,14 @@ impl App {
         let due = match self.integrations.timeline_sent {
             None => true,
             Some((at, pos, was_playing)) => {
-                let expected = if was_playing { pos + at.elapsed().as_secs_f64() * self.st.speed } else { pos };
-                was_playing != playing || (position - expected).abs() > SEEK_TOLERANCE || (playing && at.elapsed() > TIMELINE_HEARTBEAT)
+                let expected = if was_playing {
+                    pos + at.elapsed().as_secs_f64() * self.st.speed
+                } else {
+                    pos
+                };
+                was_playing != playing
+                    || (position - expected).abs() > SEEK_TOLERANCE
+                    || (playing && at.elapsed() > TIMELINE_HEARTBEAT)
             }
         };
         if due && self.st.duration > 0.0 {
@@ -168,7 +197,8 @@ impl App {
             MediaKey::Next => self.execute(Command::NextFile),
             MediaKey::Previous => self.execute(Command::PreviousFile),
             MediaKey::Seek(secs) => {
-                self.engine.run_keyed("seek", move |p| p.seek_absolute(secs));
+                self.engine
+                    .run_keyed("seek", move |p| p.seek_absolute(secs));
             }
         }
         self.flush();

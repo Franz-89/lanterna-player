@@ -19,7 +19,10 @@ pub struct CancelHandle(Arc<AtomicU8>);
 impl CancelHandle {
     /// Asks the operation to stop. False when it has already committed to the file swap.
     pub fn request(&self) -> bool {
-        match self.0.compare_exchange(IDLE, CANCEL_REQUESTED, Ordering::SeqCst, Ordering::SeqCst) {
+        match self
+            .0
+            .compare_exchange(IDLE, CANCEL_REQUESTED, Ordering::SeqCst, Ordering::SeqCst)
+        {
             Ok(_) | Err(CANCEL_REQUESTED) => true,
             Err(_) => false,
         }
@@ -32,7 +35,9 @@ impl CancelHandle {
 
     /// Makes an engine that already went through a swap cancellable again.
     pub(crate) fn begin(&self) {
-        let _ = self.0.compare_exchange(COMMITTED, IDLE, Ordering::SeqCst, Ordering::SeqCst);
+        let _ = self
+            .0
+            .compare_exchange(COMMITTED, IDLE, Ordering::SeqCst, Ordering::SeqCst);
     }
 
     /// The error for an accepted cancellation, which is used up so that the engine can run again.
@@ -46,7 +51,11 @@ impl CancelHandle {
     }
 
     pub(crate) fn commit(&self) -> bool {
-        matches!(self.0.compare_exchange(IDLE, COMMITTED, Ordering::SeqCst, Ordering::SeqCst), Ok(_) | Err(COMMITTED))
+        matches!(
+            self.0
+                .compare_exchange(IDLE, COMMITTED, Ordering::SeqCst, Ordering::SeqCst),
+            Ok(_) | Err(COMMITTED)
+        )
     }
 }
 

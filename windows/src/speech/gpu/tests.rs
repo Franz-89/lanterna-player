@@ -1,7 +1,12 @@
 use super::*;
 
 fn device(kind: Gpu, name: &str, vram: u64, index: u32) -> DeviceInfo {
-    DeviceInfo { kind, name: name.into(), vram, index }
+    DeviceInfo {
+        kind,
+        name: name.into(),
+        vram,
+        index,
+    }
 }
 
 #[test]
@@ -9,7 +14,11 @@ fn device_types_map_to_classes() {
     assert_eq!(classify(2), Gpu::Discrete);
     assert_eq!(classify(1), Gpu::Integrated);
     for other in [0, 3, 4, 99] {
-        assert_eq!(classify(other), Gpu::None, "type {other} is not a usable card");
+        assert_eq!(
+            classify(other),
+            Gpu::None,
+            "type {other} is not a usable card"
+        );
     }
 }
 
@@ -17,9 +26,18 @@ fn device_types_map_to_classes() {
 fn heap_is_the_largest_device_local_one() {
     let mut props = MemoryProperties::zeroed();
     props.memory_heap_count = 3;
-    props.memory_heaps[0] = MemoryHeap { size: 16 * GIB, flags: 0 };
-    props.memory_heaps[1] = MemoryHeap { size: 12 * GIB, flags: VK_MEMORY_HEAP_DEVICE_LOCAL_BIT };
-    props.memory_heaps[2] = MemoryHeap { size: 256 * (1 << 20), flags: VK_MEMORY_HEAP_DEVICE_LOCAL_BIT };
+    props.memory_heaps[0] = MemoryHeap {
+        size: 16 * GIB,
+        flags: 0,
+    };
+    props.memory_heaps[1] = MemoryHeap {
+        size: 12 * GIB,
+        flags: VK_MEMORY_HEAP_DEVICE_LOCAL_BIT,
+    };
+    props.memory_heaps[2] = MemoryHeap {
+        size: 256 * (1 << 20),
+        flags: VK_MEMORY_HEAP_DEVICE_LOCAL_BIT,
+    };
     assert_eq!(parse_heaps(&props), 12 * GIB);
 }
 
@@ -27,8 +45,14 @@ fn heap_is_the_largest_device_local_one() {
 fn heap_ignores_host_only_heaps() {
     let mut props = MemoryProperties::zeroed();
     props.memory_heap_count = 2;
-    props.memory_heaps[0] = MemoryHeap { size: 32 * GIB, flags: 0 };
-    props.memory_heaps[1] = MemoryHeap { size: 16 * GIB, flags: 2 };
+    props.memory_heaps[0] = MemoryHeap {
+        size: 32 * GIB,
+        flags: 0,
+    };
+    props.memory_heaps[1] = MemoryHeap {
+        size: 16 * GIB,
+        flags: 2,
+    };
     assert_eq!(parse_heaps(&props), 0);
 }
 
@@ -36,7 +60,10 @@ fn heap_ignores_host_only_heaps() {
 fn garbled_heap_count_gives_zero() {
     let mut props = MemoryProperties::zeroed();
     props.memory_heap_count = 17;
-    props.memory_heaps[0] = MemoryHeap { size: 12 * GIB, flags: VK_MEMORY_HEAP_DEVICE_LOCAL_BIT };
+    props.memory_heaps[0] = MemoryHeap {
+        size: 12 * GIB,
+        flags: VK_MEMORY_HEAP_DEVICE_LOCAL_BIT,
+    };
     assert_eq!(parse_heaps(&props), 0);
     props.memory_heap_count = u32::MAX;
     assert_eq!(parse_heaps(&props), 0);
@@ -69,7 +96,8 @@ fn integrated_is_picked_only_without_a_discrete_card() {
         device(Gpu::Integrated, "iGPU-Small", 2 * GIB, 0),
         device(Gpu::Integrated, "iGPU-Big", 4 * GIB, 1),
     ];
-    let picked = pick_device(&only_integrated).expect("integrated card is picked when no discrete exists");
+    let picked =
+        pick_device(&only_integrated).expect("integrated card is picked when no discrete exists");
     assert_eq!(picked.name, "iGPU-Big");
     assert_eq!(picked.index, 1);
 
@@ -106,12 +134,21 @@ fn hybrid_laptop_keeps_the_discrete_cards_own_index() {
 fn struct_layout_matches_the_vulkan_abi() {
     assert_eq!(std::mem::size_of::<MemoryProperties>(), 520);
     assert_eq!(std::mem::align_of::<MemoryProperties>(), 8);
-    assert_eq!(std::mem::offset_of!(MemoryProperties, memory_heap_count), 260);
+    assert_eq!(
+        std::mem::offset_of!(MemoryProperties, memory_heap_count),
+        260
+    );
     assert_eq!(std::mem::offset_of!(MemoryProperties, memory_heaps), 264);
     assert_eq!(std::mem::size_of::<MemoryHeap>(), 16);
     assert_eq!(std::mem::align_of::<MemoryHeap>(), 8);
-    assert_eq!(std::mem::offset_of!(PhysicalDeviceProperties, device_type), 16);
-    assert_eq!(std::mem::offset_of!(PhysicalDeviceProperties, device_name), 20);
+    assert_eq!(
+        std::mem::offset_of!(PhysicalDeviceProperties, device_type),
+        16
+    );
+    assert_eq!(
+        std::mem::offset_of!(PhysicalDeviceProperties, device_name),
+        20
+    );
     assert_eq!(std::mem::align_of::<PhysicalDeviceProperties>(), 8);
     assert_eq!(std::mem::size_of::<PhysicalDeviceProperties>(), 824);
 }
@@ -156,11 +193,17 @@ fn bogus_device_count_is_rejected_without_allocating() {
     }
 
     for bogus in [MAX_PHYSICAL_DEVICES as u32 + 1, u32::MAX] {
-        let mut state = State { reported: bogus, fill_calls: 0 };
+        let mut state = State {
+            reported: bogus,
+            fill_calls: 0,
+        };
         let ptr = (&mut state as *mut State).cast::<c_void>();
         let res = unsafe { enumerate_devices(mock_enum, ptr) };
         assert_eq!(res, Err(EnumerateError::Failed));
-        assert_eq!(state.fill_calls, 0, "bogus count {bogus} must not reach fill");
+        assert_eq!(
+            state.fill_calls, 0,
+            "bogus count {bogus} must not reach fill"
+        );
     }
 }
 
@@ -191,27 +234,25 @@ fn instance_guard_destroys_instance_before_library_unloads_including_on_unwind()
     let events = Arc::new(StdMutex::new(Vec::new()));
     {
         let lib = FakeLib(Arc::clone(&events));
-        let _guard = InstanceGuard::new(
-            &lib,
-            Arc::as_ptr(&events) as *mut c_void,
-            mock_destroy,
-        );
+        let _guard = InstanceGuard::new(&lib, Arc::as_ptr(&events) as *mut c_void, mock_destroy);
     }
-    assert_eq!(*events.lock().unwrap(), vec!["vkDestroyInstance", "lib_unload"]);
+    assert_eq!(
+        *events.lock().unwrap(),
+        vec!["vkDestroyInstance", "lib_unload"]
+    );
 
     // Panic unwind between instance creation and library drop.
     let events = Arc::new(StdMutex::new(Vec::new()));
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let lib = FakeLib(Arc::clone(&events));
-        let _guard = InstanceGuard::new(
-            &lib,
-            Arc::as_ptr(&events) as *mut c_void,
-            mock_destroy,
-        );
+        let _guard = InstanceGuard::new(&lib, Arc::as_ptr(&events) as *mut c_void, mock_destroy);
         panic!("simulated panic while Vulkan instance is live");
     }));
     assert!(res.is_err());
-    assert_eq!(*events.lock().unwrap(), vec!["vkDestroyInstance", "lib_unload"]);
+    assert_eq!(
+        *events.lock().unwrap(),
+        vec!["vkDestroyInstance", "lib_unload"]
+    );
 }
 
 #[test]
@@ -293,9 +334,15 @@ fn null_and_stale_handles_are_rejected_before_querying_properties() {
         }
         VK_SUCCESS
     }
-    let mut stale = StaleState { fill_calls: 0, slot1_was_cleared: false };
+    let mut stale = StaleState {
+        fill_calls: 0,
+        slot1_was_cleared: false,
+    };
     let res = unsafe { enumerate_devices(mock_stale_enum, (&mut stale as *mut StaleState).cast()) };
-    assert!(stale.slot1_was_cleared, "buffer must be cleared before each fill attempt");
+    assert!(
+        stale.slot1_was_cleared,
+        "buffer must be cleared before each fill attempt"
+    );
     assert_eq!(res, Err(EnumerateError::Failed));
 }
 
@@ -346,12 +393,27 @@ fn incomplete_enumeration_grows_buffer_and_preserves_original_indices() {
         let d = unsafe { &*dev.cast::<FakeDev>() };
         let out = unsafe { &mut *mem };
         out.memory_heap_count = 1;
-        out.memory_heaps[0] = MemoryHeap { size: d.vram, flags: VK_MEMORY_HEAP_DEVICE_LOCAL_BIT };
+        out.memory_heaps[0] = MemoryHeap {
+            size: d.vram,
+            flags: VK_MEMORY_HEAP_DEVICE_LOCAL_BIT,
+        };
     }
 
-    let mut d0 = FakeDev { device_type: VK_DEVICE_TYPE_INTEGRATED_GPU, name: b"iGPU\0", vram: 4 * GIB };
-    let mut d1 = FakeDev { device_type: 0, name: b"llvmpipe\0", vram: 16 * GIB };
-    let mut d2 = FakeDev { device_type: VK_DEVICE_TYPE_DISCRETE_GPU, name: b"RX 6700 XT\0", vram: 12 * GIB };
+    let mut d0 = FakeDev {
+        device_type: VK_DEVICE_TYPE_INTEGRATED_GPU,
+        name: b"iGPU\0",
+        vram: 4 * GIB,
+    };
+    let mut d1 = FakeDev {
+        device_type: 0,
+        name: b"llvmpipe\0",
+        vram: 16 * GIB,
+    };
+    let mut d2 = FakeDev {
+        device_type: VK_DEVICE_TYPE_DISCRETE_GPU,
+        name: b"RX 6700 XT\0",
+        vram: 12 * GIB,
+    };
     let mut state = EnumState {
         handles: [
             (&mut d0 as *mut FakeDev).cast(),
@@ -369,7 +431,10 @@ fn incomplete_enumeration_grows_buffer_and_preserves_original_indices() {
     let devices = unsafe { query_devices(&handles, mock_props, mock_mem) };
     let picked = pick_device(&devices).expect("discrete card should be picked");
     assert_eq!(picked.name, "RX 6700 XT");
-    assert_eq!(picked.index, 2, "original Vulkan enumeration index must be preserved");
+    assert_eq!(
+        picked.index, 2,
+        "original Vulkan enumeration index must be preserved"
+    );
 }
 
 #[test]
@@ -391,7 +456,12 @@ fn retry_limit_on_incomplete_is_retryable_and_preserves_cpu_fallback() {
     // Cache must not poison the session with Gpu::None on a retryable failure,
     // while still returning valid CPU facts for fallback.
     let cache = HardwareCache::new();
-    let cpu = || CpuInfo { name: "Ryzen 5 3600".into(), logical: 12, avx2: true, ram_total: 16 * GIB };
+    let cpu = || CpuInfo {
+        name: "Ryzen 5 3600".into(),
+        logical: 12,
+        avx2: true,
+        ram_total: 16 * GIB,
+    };
     let mut probe_calls = 0usize;
 
     let first = cache.get_or_probe(
@@ -406,7 +476,12 @@ fn retry_limit_on_incomplete_is_retryable_and_preserves_cpu_fallback() {
     assert_eq!(probe_calls, 1);
 
     // Next call retries Vulkan and caches the discovered card.
-    let card = GpuInfo { kind: Gpu::Discrete, name: "RX 6700 XT".into(), vram: 12 * GIB, index: 0 };
+    let card = GpuInfo {
+        kind: Gpu::Discrete,
+        name: "RX 6700 XT".into(),
+        vram: 12 * GIB,
+        index: 0,
+    };
     let second = cache.get_or_probe(
         || {
             probe_calls += 1;
@@ -432,27 +507,58 @@ fn retry_limit_on_incomplete_is_retryable_and_preserves_cpu_fallback() {
 #[test]
 fn a_retryable_probe_is_not_definitive_until_the_card_is_found() {
     let cache = HardwareCache::new();
-    let cpu = || CpuInfo { name: "Ryzen".into(), logical: 12, avx2: true, ram_total: 16 * GIB };
+    let cpu = || CpuInfo {
+        name: "Ryzen".into(),
+        logical: 12,
+        avx2: true,
+        ram_total: 16 * GIB,
+    };
     let (hw, definitive) = cache.get_or_probe_status(|| VulkanProbe::Retryable, cpu);
     assert!(!definitive);
     assert_eq!(hw.gpu, GpuInfo::none());
-    let card = GpuInfo { kind: Gpu::Discrete, name: "RX 6700 XT".into(), vram: 12 * GIB, index: 0 };
+    let card = GpuInfo {
+        kind: Gpu::Discrete,
+        name: "RX 6700 XT".into(),
+        vram: 12 * GIB,
+        index: 0,
+    };
     let (hw, definitive) = cache.get_or_probe_status(|| VulkanProbe::Ready(card.clone()), cpu);
     assert!(definitive && hw.gpu == card);
     assert!(cache.get_or_probe_status(|| unreachable!("cached"), cpu).1);
     // Finding no card at all is also definitive.
     let empty = HardwareCache::new();
-    assert!(empty.get_or_probe_status(|| VulkanProbe::Ready(GpuInfo::none()), cpu).1);
+    assert!(
+        empty
+            .get_or_probe_status(|| VulkanProbe::Ready(GpuInfo::none()), cpu)
+            .1
+    );
 }
 
 #[test]
 fn the_background_probe_retries_until_definitive_and_then_gives_the_last_answer() {
-    let hw = |gpu: GpuInfo| Hardware { gpu, cpu: CpuInfo { name: "Ryzen".into(), logical: 12, avx2: true, ram_total: 16 * GIB } };
-    let card = GpuInfo { kind: Gpu::Discrete, name: "RX 6700 XT".into(), vram: 12 * GIB, index: 0 };
+    let hw = |gpu: GpuInfo| Hardware {
+        gpu,
+        cpu: CpuInfo {
+            name: "Ryzen".into(),
+            logical: 12,
+            avx2: true,
+            ram_total: 16 * GIB,
+        },
+    };
+    let card = GpuInfo {
+        kind: Gpu::Discrete,
+        name: "RX 6700 XT".into(),
+        vram: 12 * GIB,
+        index: 0,
+    };
     let mut calls = 0;
     let (found, definitive) = probe_until_definitive(5, std::time::Duration::ZERO, || {
         calls += 1;
-        if calls < 3 { (hw(GpuInfo::none()), false) } else { (hw(card.clone()), true) }
+        if calls < 3 {
+            (hw(GpuInfo::none()), false)
+        } else {
+            (hw(card.clone()), true)
+        }
     });
     assert!(definitive && found.gpu == card);
     assert_eq!(calls, 3, "stops at the first definitive answer");
@@ -462,5 +568,8 @@ fn the_background_probe_retries_until_definitive_and_then_gives_the_last_answer(
         (hw(GpuInfo::none()), false)
     });
     assert!(!definitive && last.gpu == GpuInfo::none());
-    assert_eq!(calls, 4, "gives up after the attempts and reports it as provisional");
+    assert_eq!(
+        calls, 4,
+        "gives up after the attempts and reports it as provisional"
+    );
 }

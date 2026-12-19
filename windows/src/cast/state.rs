@@ -1,16 +1,16 @@
 //! State of the cast mode kept by the application.
 
-use super::job::Recasts;
-use super::machine::Machine;
+use super::discovery::CastDevice;
 use super::discovery::KnownDevice;
 use super::job::ControllerSlot;
-use super::discovery::CastDevice;
+use super::job::Recasts;
+use super::machine::Machine;
+use crate::platform::sleep_guard::SleepGuard;
+use lanterna_core::cast::EncoderCaps;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
-use lanterna_core::cast::EncoderCaps;
-use crate::platform::sleep_guard::SleepGuard;
 
 /// The cast mode of the window: one TV, one file.
 pub struct Active {
@@ -37,7 +37,14 @@ pub struct Active {
 }
 
 impl Active {
-    pub fn new(id: u64, device: CastDevice, path: PathBuf, machine: Machine, volume: f64, was_paused: bool) -> Active {
+    pub fn new(
+        id: u64,
+        device: CastDevice,
+        path: PathBuf,
+        machine: Machine,
+        volume: f64,
+        was_paused: bool,
+    ) -> Active {
         Active {
             id,
             device,

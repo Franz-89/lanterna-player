@@ -10,16 +10,22 @@ impl Player {
     pub fn attach_gl_renderer(&self, host: Arc<dyn RenderHost>) -> Result<()> {
         let sh = self.alive()?;
         if !sh.render_api {
-            return Err(CoreError::InvalidArgument("the player was not created with render_api".into()));
+            return Err(CoreError::InvalidArgument(
+                "the player was not created with render_api".into(),
+            ));
         }
         let mut slot = lock(&sh.render);
         if slot.is_some() {
-            return Err(CoreError::InvalidArgument("a renderer is already attached".into()));
+            return Err(CoreError::InvalidArgument(
+                "a renderer is already attached".into(),
+            ));
         }
         let proc_host = Arc::clone(&host);
         let update_host = Arc::clone(&host);
         let callbacks = GlRenderCallbacks {
-            get_proc_address: Box::new(move |name| proc_host.get_proc_address(name.to_string()) as usize),
+            get_proc_address: Box::new(move |name| {
+                proc_host.get_proc_address(name.to_string()) as usize
+            }),
             on_update: Box::new(move || update_host.on_frame_ready()),
         };
         *slot = Some(GlRenderContext::new(&sh.mpv, callbacks)?);
@@ -40,7 +46,9 @@ impl Player {
             return Err(CoreError::InvalidArgument("no renderer attached".into()));
         };
         if width <= 0 || height <= 0 || fbo < 0 {
-            return Err(CoreError::InvalidArgument(format!("bad render target {fbo} {width}x{height}")));
+            return Err(CoreError::InvalidArgument(format!(
+                "bad render target {fbo} {width}x{height}"
+            )));
         }
         // libmpv requires update() before render(); its flags tell whether the frame is new.
         let new_frame = ctx.update();

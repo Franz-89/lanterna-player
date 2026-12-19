@@ -5,18 +5,33 @@ use std::cell::RefCell;
 #[test]
 fn only_the_prefix_and_its_children_are_under_it() {
     assert!(is_under("Lanterna/translation", "Lanterna/translation"));
-    assert!(is_under("Lanterna/translation", "Lanterna/translation/openai/api.openai.com"));
+    assert!(is_under(
+        "Lanterna/translation",
+        "Lanterna/translation/openai/api.openai.com"
+    ));
     assert!(!is_under("Lanterna/translation", "Lanterna/translations"));
     assert!(!is_under("Lanterna/translation", "Lanterna"));
-    assert!(!is_under("Lanterna/translation", "Other/Lanterna/translation"));
+    assert!(!is_under(
+        "Lanterna/translation",
+        "Other/Lanterna/translation"
+    ));
 }
 
 #[test]
 fn a_release_build_cleans_the_real_name_and_a_debug_build_only_a_test_one() {
-    assert_eq!(legacy_prefix_for(false, |_| Some("Lanterna/test/x".into())), LEGACY_SERVICE);
+    assert_eq!(
+        legacy_prefix_for(false, |_| Some("Lanterna/test/x".into())),
+        LEGACY_SERVICE
+    );
     assert_eq!(legacy_prefix_for(true, |_| None), "");
-    assert_eq!(legacy_prefix_for(true, |_| Some("Lanterna/translation".into())), "");
-    assert_eq!(legacy_prefix_for(true, |_| Some(" Lanterna/test/run1 ".into())), "Lanterna/test/run1");
+    assert_eq!(
+        legacy_prefix_for(true, |_| Some("Lanterna/translation".into())),
+        ""
+    );
+    assert_eq!(
+        legacy_prefix_for(true, |_| Some(" Lanterna/test/run1 ".into())),
+        "Lanterna/test/run1"
+    );
 }
 
 #[test]
@@ -40,13 +55,21 @@ fn the_cleanup_deletes_the_exact_name_and_the_children_and_nothing_else() {
     assert_eq!(count, Ok(3));
     assert_eq!(
         deleted.into_inner(),
-        ["Lanterna/translation", "Lanterna/translation/openai/api.openai.com", "Lanterna/translation/other/127.0.0.1:1234"]
+        [
+            "Lanterna/translation",
+            "Lanterna/translation/openai/api.openai.com",
+            "Lanterna/translation/other/127.0.0.1:1234"
+        ]
     );
 }
 
 #[test]
 fn an_empty_prefix_cleans_nothing_and_does_not_even_look() {
-    let result = clean_with("", || panic!("must not list"), |_| panic!("must not delete"));
+    let result = clean_with(
+        "",
+        || panic!("must not list"),
+        |_| panic!("must not delete"),
+    );
     assert_eq!(result, Ok(0));
 }
 
@@ -55,20 +78,44 @@ fn a_failed_deletion_is_reported_after_the_others_were_tried() {
     let tried = RefCell::new(0);
     let result = clean_with(
         "Lanterna/test/a",
-        || Ok(vec!["Lanterna/test/a/one".into(), "Lanterna/test/a/two".into(), "Lanterna/test/a/three".into()]),
+        || {
+            Ok(vec![
+                "Lanterna/test/a/one".into(),
+                "Lanterna/test/a/two".into(),
+                "Lanterna/test/a/three".into(),
+            ])
+        },
         |s| {
             *tried.borrow_mut() += 1;
-            if s.ends_with("two") { Err("denied".into()) } else { Ok(true) }
+            if s.ends_with("two") {
+                Err("denied".into())
+            } else {
+                Ok(true)
+            }
         },
     );
     assert_eq!(result, Err("denied".to_string()));
     assert_eq!(*tried.borrow(), 3);
-    assert_eq!(clean_with("Lanterna/test/a", || Err("no keychain".into()), |_| Ok(true)), Err("no keychain".to_string()));
+    assert_eq!(
+        clean_with(
+            "Lanterna/test/a",
+            || Err("no keychain".into()),
+            |_| Ok(true)
+        ),
+        Err("no keychain".to_string())
+    );
 }
 
 #[test]
 fn missing_entries_count_as_zero() {
-    assert_eq!(clean_with("Lanterna/test/a", || Ok(vec!["Lanterna/test/a".into()]), |_| Ok(false)), Ok(0));
+    assert_eq!(
+        clean_with(
+            "Lanterna/test/a",
+            || Ok(vec!["Lanterna/test/a".into()]),
+            |_| Ok(false)
+        ),
+        Ok(0)
+    );
 }
 
 /// Touches the real login Keychain, with names under `Lanterna/test/` only.

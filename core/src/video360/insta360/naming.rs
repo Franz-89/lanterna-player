@@ -5,13 +5,17 @@ use super::*;
 /// Whether the extension is `insv`, `lrv` or `osv` (case-insensitive). `osv` is the DJI Osmo 360
 /// dual-fisheye file: it has no Insta360 trailer but is played the same way as a two-track `.insv`.
 pub fn is_insta360_name(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("insv") || e.eq_ignore_ascii_case("lrv") || e.eq_ignore_ascii_case("osv"))
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        e.eq_ignore_ascii_case("insv")
+            || e.eq_ignore_ascii_case("lrv")
+            || e.eq_ignore_ascii_case("osv")
+    })
 }
 
 pub(super) fn is_osv_name(path: &Path) -> bool {
-    path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("osv"))
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("osv"))
 }
 
 /// The name-based partner of a `..._00_NNN.insv` / `..._10_NNN.insv` file (`_00_` <-> `_10_`). The
@@ -27,7 +31,11 @@ pub fn primary_of(path: &Path) -> PathBuf {
     match pair_parts(path) {
         Some((false, other)) => {
             let primary = path.with_file_name(other);
-            if primary.is_file() { primary } else { path.to_path_buf() }
+            if primary.is_file() {
+                primary
+            } else {
+                path.to_path_buf()
+            }
         }
         _ => path.to_path_buf(),
     }
@@ -70,14 +78,26 @@ pub fn lrv_original_of(path: &Path) -> Option<PathBuf> {
 /// [`lrv_original_of`] and ignoring letter case. `None` when there is no such file.
 pub fn lrv_of(original: &Path) -> Option<PathBuf> {
     let wanted = original.file_name()?.to_str()?;
-    let dir = original.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let dir = original
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
     // A folder of recordings has a few hundred files; the cap only guards against absurd ones.
-    std::fs::read_dir(dir).ok()?.take(100_000).filter_map(Result::ok).map(|e| e.path()).find(|candidate| {
-        lrv_original_of(candidate)
-            .and_then(|o| o.file_name().and_then(|n| n.to_str()).map(|n| n.eq_ignore_ascii_case(wanted)))
-            .unwrap_or(false)
-            && candidate.is_file()
-    })
+    std::fs::read_dir(dir)
+        .ok()?
+        .take(100_000)
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .find(|candidate| {
+            lrv_original_of(candidate)
+                .and_then(|o| {
+                    o.file_name()
+                        .and_then(|n| n.to_str())
+                        .map(|n| n.eq_ignore_ascii_case(wanted))
+                })
+                .unwrap_or(false)
+                && candidate.is_file()
+        })
 }
 
 /// `(is_primary, partner file name)` for a pair file name.

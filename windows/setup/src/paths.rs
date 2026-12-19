@@ -1,14 +1,16 @@
 //! Where the player lives: install, data and shortcut folders, and the sandbox for tests.
 
-use super::pathutil::normalize;
 use super::pathutil::is_inside;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
-use std::{fs, io};
-use windows::Win32::UI::Shell::{FOLDERID_Desktop, FOLDERID_LocalAppData, FOLDERID_Programs, FOLDERID_RoamingAppData};
+use super::pathutil::normalize;
 use crate::registry::Registry;
 use crate::win::known_folder;
 use crate::win::random_id;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+use std::{fs, io};
+use windows::Win32::UI::Shell::{
+    FOLDERID_Desktop, FOLDERID_LocalAppData, FOLDERID_Programs, FOLDERID_RoamingAppData,
+};
 
 pub(crate) const LINK: &str = "Lanterna.lnk";
 
@@ -80,7 +82,11 @@ pub struct Environment {
 
 impl Environment {
     pub fn production() -> io::Result<Self> {
-        Ok(Self { paths: Paths::for_current_user()?, registry: Registry::current_user(), test_root: None })
+        Ok(Self {
+            paths: Paths::for_current_user()?,
+            registry: Registry::current_user(),
+            test_root: None,
+        })
     }
 
     pub fn test(root: &Path) -> io::Result<Self> {
@@ -97,7 +103,11 @@ impl Environment {
             }
             Err(error) => return Err(error),
         };
-        Ok(Self { paths: Paths::sandbox(&root), registry: Registry::sandbox(&id)?, test_root: Some(root) })
+        Ok(Self {
+            paths: Paths::sandbox(&root),
+            registry: Registry::sandbox(&id)?,
+            test_root: Some(root),
+        })
     }
 
     pub fn select(test_root: Option<&Path>) -> io::Result<Self> {
@@ -111,7 +121,9 @@ impl Environment {
             if let Some(root) = &self.test_root
                 && !is_inside(&dir, root)?
             {
-                return Err(io::Error::other("In test mode /DIR must be inside the test root"));
+                return Err(io::Error::other(
+                    "In test mode /DIR must be inside the test root",
+                ));
             }
             self.paths.install_dir = dir;
         }

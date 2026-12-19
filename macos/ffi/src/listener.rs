@@ -51,7 +51,8 @@ impl lc::PlayerListener for ListenerAdapter {
         self.0.on_playback_restarted();
     }
     fn on_tracks_changed(&self, tracks: Vec<lc::Track>) {
-        self.0.on_tracks_changed(tracks.into_iter().map(Into::into).collect());
+        self.0
+            .on_tracks_changed(tracks.into_iter().map(Into::into).collect());
     }
     fn on_projection_changed(&self, projection: lc::Projection) {
         self.0.on_projection_changed(projection.into());

@@ -1,5 +1,5 @@
 use super::*;
-use crate::cast::{CastMode, Container, AudioAction, SubAction, VideoAction};
+use crate::cast::{AudioAction, CastMode, Container, SubAction, VideoAction};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
@@ -24,15 +24,33 @@ impl Fake {
 }
 
 fn plan(reasons: Vec<Reason>) -> CastPlan {
-    CastPlan { mode: CastMode::Direct, video: VideoAction::Copy, audio: AudioAction::None, subtitles: SubAction::None, container: Container::Mp4, reasons }
+    CastPlan {
+        mode: CastMode::Direct,
+        video: VideoAction::Copy,
+        audio: AudioAction::None,
+        subtitles: SubAction::None,
+        container: Container::Mp4,
+        reasons,
+    }
 }
 
 fn media() -> CastMedia {
-    CastMedia { container: Container::Mp4, duration: None, video: None, audio: Vec::new(), subtitles: Vec::new() }
+    CastMedia {
+        container: Container::Mp4,
+        duration: None,
+        video: None,
+        audio: Vec::new(),
+        subtitles: Vec::new(),
+    }
 }
 
 fn source() -> CastSource {
-    CastSource { path: PathBuf::from("a.mp4"), title: "a".into(), cover: None, start_at: 0.0 }
+    CastSource {
+        path: PathBuf::from("a.mp4"),
+        title: "a".into(),
+        cover: None,
+        start_at: 0.0,
+    }
 }
 
 impl CastTarget for Fake {
@@ -41,7 +59,11 @@ impl CastTarget for Fake {
         if let Some(flag) = &self.cancel_during_cast {
             flag.store(true, Ordering::SeqCst);
         }
-        if self.fail_cast { Err(CastError::NoEncoder) } else { Ok(plan(vec![Reason::VideoBitDepth(10)])) }
+        if self.fail_cast {
+            Err(CastError::NoEncoder)
+        } else {
+            Ok(plan(vec![Reason::VideoBitDepth(10)]))
+        }
     }
     fn stop(&self) -> Option<f64> {
         self.calls.lock().unwrap().push("stop");
@@ -62,15 +84,36 @@ impl CastTarget for Fake {
 
 fn load(controller: &Fake, cancel: &Arc<AtomicBool>) -> Vec<String> {
     let mut out = Vec::new();
-    load_current(controller, &media(), source(), &CastPrefs::default(), || cancel.load(Ordering::SeqCst), &mut |e| out.push(format!("{e:?}")));
+    load_current(
+        controller,
+        &media(),
+        source(),
+        &CastPrefs::default(),
+        || cancel.load(Ordering::SeqCst),
+        &mut |e| out.push(format!("{e:?}")),
+    );
     out
 }
 
 #[test]
 fn load_reports_started_before_volume() {
-    let fake = Fake { volume: Some(30), ..Fake::default() };
+    let fake = Fake {
+        volume: Some(30),
+        ..Fake::default()
+    };
     let out = load(&fake, &Arc::new(AtomicBool::new(false)));
-    assert_eq!(out, vec![format!("{:?}", JobEvent::Started { reasons: vec![Reason::VideoBitDepth(10)] }), "Volume(30)".to_string()]);
+    assert_eq!(
+        out,
+        vec![
+            format!(
+                "{:?}",
+                JobEvent::Started {
+                    reasons: vec![Reason::VideoBitDepth(10)]
+                }
+            ),
+            "Volume(30)".to_string()
+        ]
+    );
     assert_eq!(fake.calls(), ["cast", "volume"]);
 }
 
@@ -84,7 +127,11 @@ fn load_without_volume_reports_only_started() {
 #[test]
 fn cancelled_while_loading_stops_the_tv_and_reports_nothing() {
     let cancel = Arc::new(AtomicBool::new(false));
-    let fake = Fake { cancel_during_cast: Some(Arc::clone(&cancel)), volume: Some(10), ..Fake::default() };
+    let fake = Fake {
+        cancel_during_cast: Some(Arc::clone(&cancel)),
+        volume: Some(10),
+        ..Fake::default()
+    };
     let out = load(&fake, &cancel);
     assert!(out.is_empty());
     assert_eq!(fake.calls(), ["cast", "stop"]);
@@ -92,12 +139,26 @@ fn cancelled_while_loading_stops_the_tv_and_reports_nothing() {
 
 #[test]
 fn failure_is_reported_unless_cancelled() {
-    let fake = Fake { fail_cast: true, ..Fake::default() };
-    assert_eq!(load(&fake, &Arc::new(AtomicBool::new(false))), vec![format!("{:?}", JobEvent::Failed(CastError::NoEncoder))]);
+    let fake = Fake {
+        fail_cast: true,
+        ..Fake::default()
+    };
+    assert_eq!(
+        load(&fake, &Arc::new(AtomicBool::new(false))),
+        vec![format!("{:?}", JobEvent::Failed(CastError::NoEncoder))]
+    );
     let cancel = Arc::new(AtomicBool::new(false));
-    let fake = Fake { fail_cast: true, cancel_during_cast: Some(Arc::clone(&cancel)), ..Fake::default() };
+    let fake = Fake {
+        fail_cast: true,
+        cancel_during_cast: Some(Arc::clone(&cancel)),
+        ..Fake::default()
+    };
     assert!(load(&fake, &cancel).is_empty());
-    assert_eq!(fake.calls(), ["cast"], "a failed load leaves nothing to stop");
+    assert_eq!(
+        fake.calls(),
+        ["cast"],
+        "a failed load leaves nothing to stop"
+    );
 }
 
 #[test]
@@ -110,7 +171,10 @@ fn disconnect_within_waits_for_the_close() {
 #[test]
 fn disconnect_within_gives_up_after_the_limit_but_the_close_goes_on() {
     let (release, gate) = channel();
-    let fake = Arc::new(Fake { disconnect_gate: Mutex::new(Some(gate)), ..Fake::default() });
+    let fake = Arc::new(Fake {
+        disconnect_gate: Mutex::new(Some(gate)),
+        ..Fake::default()
+    });
     let counter = Arc::new(AtomicUsize::new(0));
     struct Ticket(Arc<AtomicUsize>);
     impl Drop for Ticket {
@@ -124,23 +188,39 @@ fn disconnect_within_gives_up_after_the_limit_but_the_close_goes_on() {
         held.fetch_add(1, Ordering::SeqCst);
         Ticket(held)
     });
-    assert!(fake.calls().is_empty(), "returned at the limit, the close has not finished");
-    assert_eq!(counter.load(Ordering::SeqCst), 1, "ticket still held while the close runs");
+    assert!(
+        fake.calls().is_empty(),
+        "returned at the limit, the close has not finished"
+    );
+    assert_eq!(
+        counter.load(Ordering::SeqCst),
+        1,
+        "ticket still held while the close runs"
+    );
     release.send(()).unwrap();
     let end = Instant::now() + Duration::from_secs(5);
     while counter.load(Ordering::SeqCst) > 0 && Instant::now() < end {
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert_eq!(counter.load(Ordering::SeqCst), 0, "ticket dropped when the close ends");
+    assert_eq!(
+        counter.load(Ordering::SeqCst),
+        0,
+        "ticket dropped when the close ends"
+    );
     assert_eq!(fake.calls(), ["disconnect"]);
 }
 
 #[test]
 fn stop_in_background_stops_reports_then_disconnects() {
-    let fake = Arc::new(Fake { position: Some(12.5), ..Fake::default() });
+    let fake = Arc::new(Fake {
+        position: Some(12.5),
+        ..Fake::default()
+    });
     let (tx, rx) = channel();
     let seen = Arc::clone(&fake);
-    stop_in_background(Some(Arc::clone(&fake)), (), move |p| tx.send((p, seen.calls())).unwrap());
+    stop_in_background(Some(Arc::clone(&fake)), (), move |p| {
+        tx.send((p, seen.calls())).unwrap()
+    });
     let (position, calls_at_report) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!(position, Some(12.5));
     assert_eq!(calls_at_report, ["stop"], "reported before the disconnect");
@@ -196,8 +276,19 @@ struct TestJob {
 }
 
 impl TestJob {
-    fn new(name: &'static str, slot: &ControllerSlot<Fake>, log: &Arc<Mutex<Vec<String>>>) -> TestJob {
-        TestJob { name, slot: Arc::clone(slot), cancel: Arc::new(AtomicBool::new(false)), log: Arc::clone(log), during: Mutex::new(None), failed: Arc::new(AtomicBool::new(false)) }
+    fn new(
+        name: &'static str,
+        slot: &ControllerSlot<Fake>,
+        log: &Arc<Mutex<Vec<String>>>,
+    ) -> TestJob {
+        TestJob {
+            name,
+            slot: Arc::clone(slot),
+            cancel: Arc::new(AtomicBool::new(false)),
+            log: Arc::clone(log),
+            during: Mutex::new(None),
+            failed: Arc::new(AtomicBool::new(false)),
+        }
     }
 }
 
@@ -245,7 +336,10 @@ fn request_while_connecting_waits_for_the_start() {
     let recasts = Recasts::new();
     recasts.request(TestJob::new("a", &slot, &log));
     std::thread::sleep(Duration::from_millis(50));
-    assert!(log.lock().unwrap().is_empty(), "no controller yet: nothing runs");
+    assert!(
+        log.lock().unwrap().is_empty(),
+        "no controller yet: nothing runs"
+    );
     assert!(!recasts.lock().running);
     // The start finishes connecting: the request that came meanwhile wins over the start's own job.
     let start = TestJob::new("start", &slot, &log);
@@ -260,7 +354,10 @@ fn start_casts_its_own_job_when_nothing_was_requested() {
     let log = Arc::new(Mutex::new(Vec::new()));
     let slot: ControllerSlot<Fake> = Arc::new(Mutex::new(None));
     let recasts = Recasts::new();
-    recasts.run_connected(&TestJob::new("start", &slot, &log), Arc::new(Fake::default()));
+    recasts.run_connected(
+        &TestJob::new("start", &slot, &log),
+        Arc::new(Fake::default()),
+    );
     assert_eq!(*log.lock().unwrap(), ["start"]);
     assert!(!recasts.lock().running);
 }
@@ -295,7 +392,11 @@ fn requests_during_a_cast_coalesce_to_the_latest() {
     recasts.request(first);
     wait_for(&log, 2);
     settle(&recasts);
-    assert_eq!(*log.lock().unwrap(), ["first", "third"], "the middle request is replaced, the order kept");
+    assert_eq!(
+        *log.lock().unwrap(),
+        ["first", "third"],
+        "the middle request is replaced, the order kept"
+    );
     assert!(!recasts.lock().running);
 }
 

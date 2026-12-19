@@ -16,23 +16,23 @@ use lanterna_core::RecentEntry;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 
-use crate::audio_mode::ui_audio::AudioView;
-use crate::controls::ui_bar::Working;
-use crate::controls::bottom_bar::{BarMode, BarView, BottomBar, bar_width};
-use crate::view360::orient_sphere::OrientView;
 use self::gfx::{Gfx, Result};
 use self::scene::Scene;
-use crate::panels::about::about_panel::AboutPanel;
-use crate::panels::settings::settings_panel::{Row, SettingsPanel};
-use crate::panels::shortcuts::shortcuts_panel::ShortcutsPanel;
-use crate::panels::playlist::playlist_panel::PlaylistPanel;
-use crate::controls::thumb::Image;
 use self::widgets::{Kind, Widget, WidgetId};
 use crate::audio_mode::layout as audio;
+use crate::audio_mode::ui_audio::AudioView;
+use crate::controls::bottom_bar::{BarMode, BarView, BottomBar, bar_width};
+use crate::controls::thumb::Image;
+use crate::controls::ui_bar::Working;
 use crate::empty_state::empty;
-use crate::theme;
-use lanterna_kit::notice::Severity;
+use crate::panels::about::about_panel::AboutPanel;
+use crate::panels::playlist::playlist_panel::PlaylistPanel;
+use crate::panels::settings::settings_panel::{Row, SettingsPanel};
+use crate::panels::shortcuts::shortcuts_panel::ShortcutsPanel;
 use crate::platform::util::Rect;
+use crate::theme;
+use crate::view360::orient_sphere::OrientView;
+use lanterna_kit::notice::Severity;
 
 /// Content of the seek tooltip.
 #[derive(Debug, Clone, PartialEq)]
@@ -52,9 +52,17 @@ pub(crate) struct ThumbBitmap {
 
 impl ThumbBitmap {
     pub(crate) fn new(gfx: &Gfx, image: &Image) -> Result<Self> {
-        let Image { width: w, height: h, bgra } = image;
+        let Image {
+            width: w,
+            height: h,
+            bgra,
+        } = image;
         let pitch = w * 4;
-        Ok(Self { bitmap: gfx.bitmap_from_bgra(*w, *h, bgra, pitch)?, w: *w, h: *h })
+        Ok(Self {
+            bitmap: gfx.bitmap_from_bgra(*w, *h, bgra, pitch)?,
+            w: *w,
+            h: *h,
+        })
     }
 }
 
@@ -112,22 +120,47 @@ pub struct Ui {
 impl Ui {
     pub fn new(hwnd: HWND, scale: f32, client_px: (i32, i32)) -> Result<Ui> {
         let mut ui = Ui {
-            hwnd, scale, client_px, scene: RefCell::new(None),
-            bar: BottomBar::new(), empty_widgets: empty::widgets(),
-            recent_entries: Vec::new(), recent_images: HashMap::new(), recent_version: 0,
-            controls_t: 0.0, empty_visible: false, title: String::new(), audio: None,
-            osd_text: String::new(), osd_severity: Severity::Info, osd_alpha: 0.0, status: String::new(), working: None, playing: false, glyph_progress: 1.0,
-            thumb: None, thumb_aspect: 16.0 / 9.0, tooltip_view: None, settings: None,
-            orient: None, orient_hot: false, orient_dirty: Cell::new(true),
-            bar_dirty: Cell::new(true), empty_dirty: Cell::new(true),
-            settings_dirty: Cell::new(true), tooltip_dirty: Cell::new(true),
+            hwnd,
+            scale,
+            client_px,
+            scene: RefCell::new(None),
+            bar: BottomBar::new(),
+            empty_widgets: empty::widgets(),
+            recent_entries: Vec::new(),
+            recent_images: HashMap::new(),
+            recent_version: 0,
+            controls_t: 0.0,
+            empty_visible: false,
+            title: String::new(),
+            audio: None,
+            osd_text: String::new(),
+            osd_severity: Severity::Info,
+            osd_alpha: 0.0,
+            status: String::new(),
+            working: None,
+            playing: false,
+            glyph_progress: 1.0,
+            thumb: None,
+            thumb_aspect: 16.0 / 9.0,
+            tooltip_view: None,
+            settings: None,
+            orient: None,
+            orient_hot: false,
+            orient_dirty: Cell::new(true),
+            bar_dirty: Cell::new(true),
+            empty_dirty: Cell::new(true),
+            settings_dirty: Cell::new(true),
+            tooltip_dirty: Cell::new(true),
         };
         ui.layout();
         Ok(ui)
     }
 
     pub fn client_dip(&self) -> (f32, f32) {
-        (self.client_px.0 as f32 / self.scale, self.client_px.1 as f32 / self.scale)
+        (
+            self.client_px.0 as f32 / self.scale,
+            self.client_px.1 as f32 / self.scale,
+        )
     }
 
     pub fn commit(&self) -> Result<()> {
@@ -139,8 +172,11 @@ impl Ui {
             // Loading and resume notifications only update the model. Empty/error
             // launches have no playback restart to wait for. Explicit settings
             // and scrubbing requests must also work during a slow open.
-            if !crate::platform::timing::first_frame_done() && !self.empty_visible
-                && self.settings.is_none() && self.tooltip_view.is_none() && self.audio.is_none()
+            if !crate::platform::timing::first_frame_done()
+                && !self.empty_visible
+                && self.settings.is_none()
+                && self.tooltip_view.is_none()
+                && self.audio.is_none()
             {
                 return Ok(());
             }
@@ -157,7 +193,11 @@ impl Ui {
             self.scale = scale;
             self.client_px = client_px;
             self.layout();
-            empty::layout_recent(&mut self.empty_widgets, &self.recent_entries, (client_px.0 as f32 / scale, client_px.1 as f32 / scale));
+            empty::layout_recent(
+                &mut self.empty_widgets,
+                &self.recent_entries,
+                (client_px.0 as f32 / scale, client_px.1 as f32 / scale),
+            );
             self.empty_dirty.set(true);
             if let Some(audio) = &self.audio {
                 audio.dirty.set(true);
@@ -213,8 +253,10 @@ impl Ui {
         };
         Rect::new(
             x.round().max(0.0),
-            (self.client_px.1 as f32 - (self.bar.mode.margin() + self.bar.mode.height()) * s).round(),
-            w, self.bar.mode.height() * s,
+            (self.client_px.1 as f32 - (self.bar.mode.margin() + self.bar.mode.height()) * s)
+                .round(),
+            w,
+            self.bar.mode.height() * s,
         )
     }
 
@@ -231,7 +273,11 @@ impl Ui {
     }
 
     pub fn refresh_language(&mut self, rows: Vec<Row>) -> Result<()> {
-        if let Some(Widget { kind: Kind::TextButton { label }, .. }) = self.widget_mut(WidgetId::OpenFile) {
+        if let Some(Widget {
+            kind: Kind::TextButton { label },
+            ..
+        }) = self.widget_mut(WidgetId::OpenFile)
+        {
             *label = crate::strings::open_file();
         }
         if let Some(settings) = &mut self.settings {
@@ -251,21 +297,36 @@ impl Ui {
     /// Width of the overlay in dip: the settings width, or the shortcuts panel's own.
     pub fn overlay_width(&self) -> f32 {
         self.settings.as_ref().map_or(theme::SETTINGS_W, |s| {
-            s.shortcuts.as_ref().map(|p| p.width).or_else(|| s.playlist.as_ref().map(|p| p.width)).unwrap_or(theme::SETTINGS_W)
+            s.shortcuts
+                .as_ref()
+                .map(|p| p.width)
+                .or_else(|| s.playlist.as_ref().map(|p| p.width))
+                .unwrap_or(theme::SETTINGS_W)
         })
     }
 
     /// Widgets of the bar or of the empty state, by id.
     pub fn widget_mut(&mut self, id: WidgetId) -> Option<&mut Widget> {
-        if id.is_empty_state() { self.empty_widgets.iter_mut().find(|w| w.id == id) } else { self.bar.widget_mut(id) }
+        if id.is_empty_state() {
+            self.empty_widgets.iter_mut().find(|w| w.id == id)
+        } else {
+            self.bar.widget_mut(id)
+        }
     }
 
     pub fn apply_bar_view(&mut self, v: &BarView) -> bool {
-        self.bar.apply_view(v) || (self.scene.borrow().is_none() && crate::platform::timing::first_frame_done())
+        self.bar.apply_view(v)
+            || (self.scene.borrow().is_none() && crate::platform::timing::first_frame_done())
     }
 
     /// Hit test in client pixels for the bar (when `bar_active`) and the empty state (when `empty_active`).
-    pub fn hit(&self, x_px: i32, y_px: i32, bar_active: bool, empty_active: bool) -> Option<WidgetId> {
+    pub fn hit(
+        &self,
+        x_px: i32,
+        y_px: i32,
+        bar_active: bool,
+        empty_active: bool,
+    ) -> Option<WidgetId> {
         let s = self.scale;
         let (x, y) = (x_px as f32, y_px as f32);
         if bar_active {
@@ -276,7 +337,12 @@ impl Ui {
         }
         if empty_active {
             let r = self.empty_rect_px();
-            return widgets::hit_test(&self.empty_widgets, (x - r.x) / s, (y - r.y) / s, theme::SLIDER_HIT_H);
+            return widgets::hit_test(
+                &self.empty_widgets,
+                (x - r.x) / s,
+                (y - r.y) / s,
+                theme::SLIDER_HIT_H,
+            );
         }
         None
     }

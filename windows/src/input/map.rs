@@ -1,14 +1,18 @@
 //! Mapping keys and characters to commands, key names and stepped values.
 
-use super::types::Mods;
-use super::types::Modifier;
-use super::types::KeyCode;
-use super::types::Command;
-use super::types::Binding;
 use super::table::BINDINGS;
-use Modifier::{Alt, Ctrl, None as Plain, Shift};
-use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_ADD, VK_APPS, VK_BACK, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_NEXT, VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PLUS, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SNAPSHOT, VK_SPACE, VK_SUBTRACT, VK_TAB, VK_UP};
+use super::types::Binding;
+use super::types::Command;
+use super::types::KeyCode;
+use super::types::Modifier;
+use super::types::Mods;
 use crate::strings::{self, Key as Text};
+use Modifier::{Alt, Ctrl, None as Plain, Shift};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    VIRTUAL_KEY, VK_ADD, VK_APPS, VK_BACK, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_NEXT, VK_OEM_COMMA,
+    VK_OEM_MINUS, VK_OEM_PLUS, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SNAPSHOT, VK_SPACE, VK_SUBTRACT,
+    VK_TAB, VK_UP,
+};
 
 /// Maps a key press to a command. `focus_active` is true while a control has the keyboard focus.
 pub fn map_key(vk: VIRTUAL_KEY, m: Mods, focus_active: bool) -> Option<Command> {
@@ -57,8 +61,11 @@ pub fn caps(b: &Binding, spoken: bool) -> Vec<String> {
 
 /// Adds menu shortcuts from the same bindings shown by F1.
 pub fn menu_keys(label: &str, commands: &[Command]) -> String {
-    let keys: Vec<_> = commands.iter().filter_map(|cmd| BINDINGS.iter().find(|b| b.command == *cmd))
-        .map(|b| caps(b, false).join("+")).collect();
+    let keys: Vec<_> = commands
+        .iter()
+        .filter_map(|cmd| BINDINGS.iter().find(|b| b.command == *cmd))
+        .map(|b| caps(b, false).join("+"))
+        .collect();
     strings::menu_shortcut(label, &keys.join(" / "))
 }
 

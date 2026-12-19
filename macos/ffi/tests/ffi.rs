@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 use lanterna_ffi::*;
 
 fn mpv_path() -> Option<String> {
-    let p = std::env::var("LANTERNA_MPV_DLL").unwrap_or_else(|_| "/opt/homebrew/lib/libmpv.2.dylib".into());
+    let p = std::env::var("LANTERNA_MPV_DLL")
+        .unwrap_or_else(|_| "/opt/homebrew/lib/libmpv.2.dylib".into());
     if Path::new(&p).exists() {
         Some(p)
     } else {
@@ -17,7 +18,11 @@ fn mpv_path() -> Option<String> {
 }
 
 fn sample(name: &str) -> String {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../samples").join(name).to_string_lossy().into_owned()
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../samples")
+        .join(name)
+        .to_string_lossy()
+        .into_owned()
 }
 
 #[derive(Default)]
@@ -86,7 +91,10 @@ fn make(mpv: &str, dir: &Path, rec: &Arc<Recorder>) -> Arc<Player> {
         mpv.to_string(),
         dir.to_string_lossy().into_owned(),
         false,
-        vec![MpvOption { key: "ao".into(), value: "null".into() }],
+        vec![MpvOption {
+            key: "ao".into(),
+            value: "null".into(),
+        }],
         settings,
         rec.clone(),
     )
@@ -138,8 +146,14 @@ fn pause_and_seek_are_reflected_in_state() {
     player.set_paused(true).unwrap();
     rec.wait("paused", |e| e.states.last().is_some_and(|s| s.paused));
     assert!(player.state().paused);
-    player.seek_absolute_with(1.0, SeekPrecision::Exact).unwrap();
-    rec.wait("seek", |e| e.states.last().is_some_and(|s| (s.position - 1.0).abs() < 0.2));
+    player
+        .seek_absolute_with(1.0, SeekPrecision::Exact)
+        .unwrap();
+    rec.wait("seek", |e| {
+        e.states
+            .last()
+            .is_some_and(|s| (s.position - 1.0).abs() < 0.2)
+    });
     player.set_paused(false).unwrap();
     rec.wait("resumed", |e| e.states.last().is_some_and(|s| !s.paused));
     player.shutdown();
@@ -154,7 +168,9 @@ fn truncated_file_does_not_load_cleanly() {
     // Either open() fails with a mapped error, or the failure arrives through the listener.
     match player.open(sample("truncated.mp4")) {
         Err(e) => assert!(!e.to_string().is_empty()),
-        Ok(()) => rec.wait("error or end", |e| !e.errors.is_empty() || e.ends.contains(&EndReason::Error)),
+        Ok(()) => rec.wait("error or end", |e| {
+            !e.errors.is_empty() || e.ends.contains(&EndReason::Error)
+        }),
     }
     player.shutdown();
 }
@@ -192,7 +208,10 @@ fn errors_are_mapped() {
     let rec = Arc::new(Recorder::default());
     let player = make(&mpv, dir.path(), &rec);
     player.shutdown();
-    assert!(matches!(player.toggle_pause(), Err(LanternaError::Shutdown)));
+    assert!(matches!(
+        player.toggle_pause(),
+        Err(LanternaError::Shutdown)
+    ));
 }
 
 #[test]
@@ -208,7 +227,10 @@ fn render_api_requires_a_player_with_render_api() {
     let dir = tempfile::tempdir().unwrap();
     let rec = Arc::new(Recorder::default());
     let player = make(&mpv, dir.path(), &rec);
-    assert!(matches!(player.attach_gl_renderer(Arc::new(NoHost)), Err(LanternaError::InvalidArgument { .. })));
+    assert!(matches!(
+        player.attach_gl_renderer(Arc::new(NoHost)),
+        Err(LanternaError::InvalidArgument { .. })
+    ));
     player.shutdown();
 }
 
@@ -216,8 +238,11 @@ fn render_api_requires_a_player_with_render_api() {
 fn thumbnail_generator_produces_a_file() {
     let Some(mpv) = mpv_path() else { return };
     let dir = tempfile::tempdir().unwrap();
-    let generator = ThumbnailGenerator::new(mpv, dir.path().to_string_lossy().into_owned()).unwrap();
-    let thumb = generator.thumbnail_at(sample("h264-1080p.mp4"), 1.0).unwrap();
+    let generator =
+        ThumbnailGenerator::new(mpv, dir.path().to_string_lossy().into_owned()).unwrap();
+    let thumb = generator
+        .thumbnail_at(sample("h264-1080p.mp4"), 1.0)
+        .unwrap();
     assert!(Path::new(&thumb).exists(), "{thumb}");
     generator.shutdown();
 }
@@ -234,7 +259,13 @@ fn settings_round_trip_through_mirror_types() {
     s.auto_update = Some(false);
     s.ui_language = Some("pt-BR".into());
     s.window_size = WindowSize::Double;
-    s.window = Some(WindowGeometry { x: 10, y: 20, width: 800, height: 600, maximized: true });
+    s.window = Some(WindowGeometry {
+        x: 10,
+        y: 20,
+        width: 800,
+        height: 600,
+        maximized: true,
+    });
     save_settings(s.clone(), d.clone()).unwrap();
     assert_eq!(load_settings(d, None).unwrap(), s);
     assert!(!default_dirs().config_dir.is_empty());
@@ -246,7 +277,10 @@ fn the_mirror_carries_the_automatic_translation_settings() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path().to_string_lossy().into_owned();
     let mut s = load_settings(d.clone(), None).unwrap();
-    assert!(!s.translate_auto && !s.translate_never_ask, "both start off");
+    assert!(
+        !s.translate_auto && !s.translate_never_ask,
+        "both start off"
+    );
     s.translate_auto = true;
     s.translate_never_ask = true;
     save_settings(s, d.clone()).unwrap();
@@ -256,7 +290,10 @@ fn the_mirror_carries_the_automatic_translation_settings() {
     off.translate_auto = false;
     save_settings(off, d.clone()).unwrap();
     let last = load_settings(d, None).unwrap();
-    assert!(!last.translate_auto && last.translate_never_ask, "each one is saved on its own");
+    assert!(
+        !last.translate_auto && last.translate_never_ask,
+        "each one is saved on its own"
+    );
 }
 
 #[test]
@@ -308,7 +345,10 @@ fn recent_history_records_orders_and_clears() {
     history.touch(a.clone(), 20.0, 60.0).unwrap();
     let entries = history.entries();
     assert_eq!(entries.len(), 2);
-    assert_eq!((entries[0].path.as_str(), entries[0].position), (a.as_str(), 20.0));
+    assert_eq!(
+        (entries[0].path.as_str(), entries[0].position),
+        (a.as_str(), 20.0)
+    );
     assert_eq!(entries[1].path, b);
     assert_eq!(RecentHistory::new(d.clone()).entries().len(), 2);
     history.clear().unwrap();
@@ -320,8 +360,14 @@ fn recent_history_records_orders_and_clears() {
 fn format_helpers_expose_the_core_lists() {
     assert!(video_extensions().contains(&"mp4".to_string()));
     assert!(audio_extensions().contains(&"mp3".to_string()));
-    assert_eq!(media_kind_of_path("/x/clip.MP4".into()), Some(MediaKind::Video));
-    assert_eq!(media_kind_of_path("/x/song.mp3".into()), Some(MediaKind::Audio));
+    assert_eq!(
+        media_kind_of_path("/x/clip.MP4".into()),
+        Some(MediaKind::Video)
+    );
+    assert_eq!(
+        media_kind_of_path("/x/song.mp3".into()),
+        Some(MediaKind::Audio)
+    );
     assert_eq!(media_kind_of_path("/x/notes.txt".into()), None);
     assert!(is_media_file("/x/song.mp3".into()));
     assert!(!is_media_file("/x/notes.txt".into()));
@@ -340,10 +386,27 @@ fn initial_view_comes_from_the_projection() {
         source: ProjectionSource::None,
         lenses: None,
     };
-    assert_eq!(initial_view(flat.clone()), ViewState { yaw: 0.0, pitch: 0.0, roll: 0.0, fov: 90.0 });
-    let turned = Projection { kind: ProjectionKind::Equirectangular, yaw: 270.0, pitch: 10.0, ..flat };
+    assert_eq!(
+        initial_view(flat.clone()),
+        ViewState {
+            yaw: 0.0,
+            pitch: 0.0,
+            roll: 0.0,
+            fov: 90.0
+        }
+    );
+    let turned = Projection {
+        kind: ProjectionKind::Equirectangular,
+        yaw: 270.0,
+        pitch: 10.0,
+        ..flat
+    };
     let v = initial_view(turned);
-    assert_eq!((v.yaw, v.pitch, v.fov), (-90.0, 10.0, 90.0), "yaw wrapped to -180..180");
+    assert_eq!(
+        (v.yaw, v.pitch, v.fov),
+        (-90.0, 10.0, 90.0),
+        "yaw wrapped to -180..180"
+    );
 }
 
 #[test]
@@ -353,7 +416,13 @@ fn subtitle_bottom_inset_moves_sub_pos() {
     let rec = Arc::new(Recorder::default());
     let player = make(&mpv, dir.path(), &rec);
     rec.open_and_wait(&player, "multi-audio-subs.mkv");
-    let sub_pos = || player.mpv_property("sub-pos".into()).unwrap().parse::<f64>().unwrap();
+    let sub_pos = || {
+        player
+            .mpv_property("sub-pos".into())
+            .unwrap()
+            .parse::<f64>()
+            .unwrap()
+    };
     player.set_subtitle_bottom_inset(Some(168), 1200).unwrap();
     assert!(sub_pos() < 99.0, "sub-pos {}", sub_pos());
     player.set_subtitle_bottom_inset(None, 1200).unwrap();
@@ -383,7 +452,11 @@ fn view_and_projection_api_on_a_360_file() {
     assert_eq!((v.yaw, v.pitch, v.fov), (30.0, 10.0, 60.0));
     player.rotate_view(200.0, 100.0).unwrap();
     let v = player.view();
-    assert_eq!((v.yaw, v.pitch), (-130.0, 90.0), "yaw wraps, pitch stops at the pole");
+    assert_eq!(
+        (v.yaw, v.pitch),
+        (-130.0, 90.0),
+        "yaw wraps, pitch stops at the pole"
+    );
     player.zoom_view(2.0).unwrap();
     assert_eq!(player.view().fov, 30.0, "clamped to the narrowest field");
     assert!(player.zoom_view(0.0).is_err());
@@ -392,9 +465,14 @@ fn view_and_projection_api_on_a_360_file() {
     assert_eq!(player.view(), initial_view(player.projection()));
 
     // A manual choice is reported to the listener, and `None` goes back to the file.
-    player.set_projection(Some(ProjectionOverride::Flat)).unwrap();
+    player
+        .set_projection(Some(ProjectionOverride::Flat))
+        .unwrap();
     rec.wait("projection change", |e| !e.projections.is_empty());
-    assert_eq!(rec.ev.lock().unwrap().projections[0].kind, ProjectionKind::Flat);
+    assert_eq!(
+        rec.ev.lock().unwrap().projections[0].kind,
+        ProjectionKind::Flat
+    );
     assert_eq!(player.projection().source, ProjectionSource::Override);
     player.set_projection(None).unwrap();
     rec.wait("projection back", |e| e.projections.len() >= 2);
@@ -408,7 +486,10 @@ fn first_run_languages_follow_the_given_language() {
     let d = dir.path().to_string_lossy().into_owned();
     let s = load_settings(d.clone(), Some("it-IT".into())).unwrap();
     assert_eq!(s.audio_languages, vec!["it".to_string(), "en".to_string()]);
-    assert_eq!(s.subtitle_languages, vec!["it".to_string(), "en".to_string()]);
+    assert_eq!(
+        s.subtitle_languages,
+        vec!["it".to_string(), "en".to_string()]
+    );
     // The file now exists: a later load with another language keeps what was saved.
     let again = load_settings(d, Some("fr-FR".into())).unwrap();
     assert_eq!(again.audio_languages, s.audio_languages);

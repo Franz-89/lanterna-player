@@ -1,10 +1,10 @@
 //! Start menu and desktop shortcuts (COM).
 
 use super::paths::LINK;
+use crate::fs_ops::{Scratch, missing_ok};
+use crate::win::save_shortcut;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
-use crate::fs_ops::{missing_ok, Scratch};
-use crate::win::save_shortcut;
 
 pub(crate) struct Shortcut {
     path: PathBuf,
@@ -32,7 +32,12 @@ impl Shortcut {
         } else {
             None
         };
-        Ok(Self { path, stage, previous, create })
+        Ok(Self {
+            path,
+            stage,
+            previous,
+            create,
+        })
     }
 
     pub(crate) fn apply(&self) -> io::Result<()> {
@@ -47,7 +52,10 @@ impl Shortcut {
 
     pub(crate) fn restore(&self) -> bool {
         let result = if self.previous.is_some() {
-            fs::rename(self.stage.as_ref().unwrap().path().join("previous.lnk"), &self.path)
+            fs::rename(
+                self.stage.as_ref().unwrap().path().join("previous.lnk"),
+                &self.path,
+            )
         } else if self.create {
             missing_ok(fs::remove_file(&self.path))
         } else {

@@ -83,7 +83,13 @@ fn steady(wall: f64, playback: f64, secs: f64, step: f64, rate: f64) -> Vec<Samp
     (0..=n)
         .map(|i| {
             let t = i as f64 * step;
-            Sample { wall: wall + t, playback: playback + t * rate, avsync: 0.0, speed: 1.0, dropped: 0.0 }
+            Sample {
+                wall: wall + t,
+                playback: playback + t * rate,
+                avsync: 0.0,
+                speed: 1.0,
+                dropped: 0.0,
+            }
         })
         .collect()
 }
@@ -118,7 +124,15 @@ const X5: [(f64, f64, f64); 24] = [
 ];
 
 fn x5() -> Vec<Sample> {
-    X5.iter().map(|&(wall, playback, avsync)| Sample { wall, playback, avsync, speed: 1.0, dropped: 0.0 }).collect()
+    X5.iter()
+        .map(|&(wall, playback, avsync)| Sample {
+            wall,
+            playback,
+            avsync,
+            speed: 1.0,
+            dropped: 0.0,
+        })
+        .collect()
 }
 
 #[test]
@@ -131,7 +145,10 @@ fn the_real_x5_is_too_slow_a_few_seconds_after_it_falls_behind() {
     assert!(slow_at <= 10.6, "too slow after {slow_at} s");
     // Its rate alone is enough, without the audio-video offset.
     let mut w = Window::default();
-    let no_offset: Vec<Sample> = x5().into_iter().map(|s| Sample { avsync: 0.0, ..s }).collect();
+    let no_offset: Vec<Sample> = x5()
+        .into_iter()
+        .map(|s| Sample { avsync: 0.0, ..s })
+        .collect();
     assert!(feed(&mut w, &no_offset).0.is_some_and(|t| t <= 11.5));
 }
 
@@ -146,13 +163,26 @@ fn a_file_slow_from_the_start_is_too_slow_within_a_few_seconds() {
 #[test]
 fn a_window_keeps_only_the_readings_it_needs() {
     let mut w = Window::default();
-    assert_eq!(feed(&mut w, &steady(0.0, 0.0, 600.0, 0.25, 1.0)), (None, true));
-    assert!(w.len() <= (WINDOW / 0.25) as usize + 3, "{} readings kept", w.len());
+    assert_eq!(
+        feed(&mut w, &steady(0.0, 0.0, 600.0, 0.25, 1.0)),
+        (None, true)
+    );
+    assert!(
+        w.len() <= (WINDOW / 0.25) as usize + 3,
+        "{} readings kept",
+        w.len()
+    );
 }
 
 #[test]
 fn a_window_starts_again_after_a_clear_a_gap_or_a_speed_change() {
-    let at = |wall: f64, speed: f64| Sample { wall, playback: wall * speed, avsync: 0.0, speed, dropped: 0.0 };
+    let at = |wall: f64, speed: f64| Sample {
+        wall,
+        playback: wall * speed,
+        avsync: 0.0,
+        speed,
+        dropped: 0.0,
+    };
     let mut w = Window::default();
     for t in [0.0, 0.25, 0.5] {
         w.push(at(t, 1.0));
@@ -163,24 +193,68 @@ fn a_window_starts_again_after_a_clear_a_gap_or_a_speed_change() {
     w.push(at(1.0, 1.0));
     w.push(at(1.25, 1.0));
     w.push(at(5.0, 1.0));
-    assert_eq!(w.len(), 1, "a gap of seconds between readings means a stall: start again");
+    assert_eq!(
+        w.len(),
+        1,
+        "a gap of seconds between readings means a stall: start again"
+    );
     w.push(at(5.25, 2.0));
     assert_eq!(w.len(), 1, "another playback speed starts again");
 }
 
 #[test]
 fn a_seek_in_the_window_starts_a_new_window() {
-    let a = Sample { wall: 10.0, playback: 5.0, avsync: 0.0, speed: 1.0, dropped: 0.0 };
-    let at = |wall: f64, playback: f64| Sample { wall, playback, ..a };
+    let a = Sample {
+        wall: 10.0,
+        playback: 5.0,
+        avsync: 0.0,
+        speed: 1.0,
+        dropped: 0.0,
+    };
+    let at = |wall: f64, playback: f64| Sample {
+        wall,
+        playback,
+        ..a
+    };
     assert!(continues(&a, &at(10.25, 5.25)));
-    assert!(continues(&a, &at(10.25, 5.4)), "a frame boundary or a late reading is not a seek");
+    assert!(
+        continues(&a, &at(10.25, 5.4)),
+        "a frame boundary or a late reading is not a seek"
+    );
     assert!(!continues(&a, &at(10.25, 9.0)), "forward seek");
     assert!(!continues(&a, &at(10.25, 3.0)), "backward seek");
     assert!(!continues(&a, &at(12.5, 7.5)), "a gap in the readings");
-    assert!(!continues(&a, &Sample { speed: 2.0, ..at(10.25, 5.5) }), "another speed");
+    assert!(
+        !continues(
+            &a,
+            &Sample {
+                speed: 2.0,
+                ..at(10.25, 5.5)
+            }
+        ),
+        "another speed"
+    );
     let counted = Sample { dropped: 40.0, ..a };
-    assert!(continues(&counted, &Sample { dropped: 52.0, ..at(10.25, 5.25) }), "drops accumulate");
-    assert!(!continues(&counted, &Sample { dropped: 0.0, ..at(10.25, 5.25) }), "the count went down");
+    assert!(
+        continues(
+            &counted,
+            &Sample {
+                dropped: 52.0,
+                ..at(10.25, 5.25)
+            }
+        ),
+        "drops accumulate"
+    );
+    assert!(
+        !continues(
+            &counted,
+            &Sample {
+                dropped: 0.0,
+                ..at(10.25, 5.25)
+            }
+        ),
+        "the count went down"
+    );
 
     // Forward: the slow X5 seeked ahead 20 s early on must not count as fast playback.
     let mut w = Window::default();
@@ -206,7 +280,10 @@ fn with_drops(secs: f64, drops: impl Fn(usize) -> f64) -> Vec<Sample> {
         .enumerate()
         .map(|(i, s)| {
             total += drops(i);
-            Sample { dropped: total, ..s }
+            Sample {
+                dropped: total,
+                ..s
+            }
         })
         .collect()
 }
@@ -214,27 +291,54 @@ fn with_drops(secs: f64, drops: impl Fn(usize) -> f64) -> Vec<Sample> {
 #[test]
 fn dropped_frames_in_every_interval_are_too_slow_even_when_the_clock_is_fine() {
     // The Osmo 360: about 11 frames a second, clock and audio in step.
-    assert_eq!(judge(&with_drops(4.0, |i| if i == 0 { 0.0 } else { 3.0 })), Verdict::TooSlow);
+    assert_eq!(
+        judge(&with_drops(4.0, |i| if i == 0 { 0.0 } else { 3.0 })),
+        Verdict::TooSlow
+    );
 }
 
 #[test]
 fn one_burst_of_drops_in_a_smooth_window_is_fine() {
     // A shader compile dropping 8 frames at once.
-    assert_eq!(judge(&with_drops(4.0, |i| if i == 10 { 8.0 } else { 0.0 })), Verdict::Fine);
-    assert_eq!(judge(&with_drops(4.0, |i| if i == 10 || i == 11 { 4.0 } else { 0.0 })), Verdict::Fine);
+    assert_eq!(
+        judge(&with_drops(4.0, |i| if i == 10 { 8.0 } else { 0.0 })),
+        Verdict::Fine
+    );
+    assert_eq!(
+        judge(&with_drops(4.0, |i| if i == 10 || i == 11 {
+            4.0
+        } else {
+            0.0
+        })),
+        Verdict::Fine
+    );
 }
 
 #[test]
 fn a_smooth_file_is_never_too_slow() {
     let mut w = Window::default();
     // Cold first open: the clock stands still until the first frame at 1.6 s.
-    let mut r: Vec<Sample> = (0..7).map(|i| Sample { wall: i as f64 * 0.25, playback: 0.0, avsync: 0.0, speed: 1.0, dropped: 0.0 }).collect();
+    let mut r: Vec<Sample> = (0..7)
+        .map(|i| Sample {
+            wall: i as f64 * 0.25,
+            playback: 0.0,
+            avsync: 0.0,
+            speed: 1.0,
+            dropped: 0.0,
+        })
+        .collect();
     r.extend(steady(1.75, 0.04, 10.0, 0.25, 1.0));
     // A one-second hiccup (another program, a shader compile) with the audio running on.
     let hiccup_from = r.last().unwrap().wall;
     for i in 1..=4 {
         let t = i as f64 * 0.25;
-        r.push(Sample { wall: hiccup_from + t, playback: 10.04, avsync: t, speed: 1.0, dropped: 0.0 });
+        r.push(Sample {
+            wall: hiccup_from + t,
+            playback: 10.04,
+            avsync: t,
+            speed: 1.0,
+            dropped: 0.0,
+        });
     }
     r.extend(steady(hiccup_from + 1.25, 11.3, 10.0, 0.25, 1.0));
     // Readings every 0.3-0.45 s (a busy event loop), at 30 fps playback steps.
@@ -244,20 +348,32 @@ fn a_smooth_file_is_never_too_slow() {
         let step = [0.3, 0.45, 0.35][i % 3];
         wall += step;
         playback = ((playback + step) * 30.0).floor() / 30.0;
-        r.push(Sample { wall, playback, avsync: 0.01, speed: 1.0, dropped: 0.0 });
+        r.push(Sample {
+            wall,
+            playback,
+            avsync: 0.01,
+            speed: 1.0,
+            dropped: 0.0,
+        });
     }
     assert_eq!(feed(&mut w, &r).0, None);
 
     // After a pause or a speed change the player clears the window; a speed change that went
     // unseen starts a new one by itself.
     let last = *r.last().unwrap();
-    let fast: Vec<Sample> = steady(last.wall + 0.25, last.playback, 10.0, 0.25, 2.0).into_iter().map(|s| Sample { speed: 2.0, ..s }).collect();
+    let fast: Vec<Sample> = steady(last.wall + 0.25, last.playback, 10.0, 0.25, 2.0)
+        .into_iter()
+        .map(|s| Sample { speed: 2.0, ..s })
+        .collect();
     assert_eq!(feed(&mut w, &fast).0, None);
 }
 
 #[test]
 fn a_file_too_slow_for_its_speed_setting_is_too_slow() {
     let mut w = Window::default();
-    let r: Vec<Sample> = steady(0.0, 0.0, 6.0, 0.25, 1.0).into_iter().map(|s| Sample { speed: 2.0, ..s }).collect();
+    let r: Vec<Sample> = steady(0.0, 0.0, 6.0, 0.25, 1.0)
+        .into_iter()
+        .map(|s| Sample { speed: 2.0, ..s })
+        .collect();
     assert!(feed(&mut w, &r).0.is_some());
 }

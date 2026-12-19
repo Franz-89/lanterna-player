@@ -40,13 +40,25 @@ pub(super) fn read_tracks<R: Read + Seek>(r: &mut R, len: u64) -> Option<Mp4Trac
     Some(out)
 }
 
-fn read_trak<R: Read + Seek>(r: &mut R, trak: &BoxHdr, len: u64, steps: &mut usize, out: &mut Mp4Tracks) {
+fn read_trak<R: Read + Seek>(
+    r: &mut R,
+    trak: &BoxHdr,
+    len: u64,
+    steps: &mut usize,
+    out: &mut Mp4Tracks,
+) {
     let kids = children(r, trak.content(), trak.end(), len, steps, 32);
-    let Some(mdia) = kids.iter().find(|k| &k.kind == b"mdia") else { return };
+    let Some(mdia) = kids.iter().find(|k| &k.kind == b"mdia") else {
+        return;
+    };
     let kids = children(r, mdia.content(), mdia.end(), len, steps, 16);
-    let Some(hdlr) = kids.iter().find(|k| &k.kind == b"hdlr") else { return };
+    let Some(hdlr) = kids.iter().find(|k| &k.kind == b"hdlr") else {
+        return;
+    };
     // full box (4) + pre_defined (4) + handler_type (4)
-    let Some(h) = read_at(r, hdlr.content(), 12, len) else { return };
+    let Some(h) = read_at(r, hdlr.content(), 12, len) else {
+        return;
+    };
     match &h[8..12] {
         b"soun" => out.audio = true,
         b"vide" => match read_video_entry(r, &kids, len, steps) {
@@ -70,7 +82,12 @@ enum VideoEntry {
     Unreadable,
 }
 
-fn read_video_entry<R: Read + Seek>(r: &mut R, mdia_kids: &[BoxHdr], len: u64, steps: &mut usize) -> VideoEntry {
+fn read_video_entry<R: Read + Seek>(
+    r: &mut R,
+    mdia_kids: &[BoxHdr],
+    len: u64,
+    steps: &mut usize,
+) -> VideoEntry {
     let entry = (|| {
         let minf = mdia_kids.iter().find(|k| &k.kind == b"minf")?;
         let kids = children(r, minf.content(), minf.end(), len, steps, 16);
@@ -80,16 +97,24 @@ fn read_video_entry<R: Read + Seek>(r: &mut R, mdia_kids: &[BoxHdr], len: u64, s
         // full box (4) + entry count (4), then the first sample entry.
         box_header(r, stsd.content() + 8, stsd.end(), len)
     })();
-    let Some(entry) = entry else { return VideoEntry::Unreadable };
+    let Some(entry) = entry else {
+        return VideoEntry::Unreadable;
+    };
     // Cover images are tracks too; skip them.
     if matches!(&entry.kind, b"jpeg" | b"mjpg" | b"png ") {
         return VideoEntry::Cover;
     }
     // 6 reserved + 2 data reference index + 16 predefined/reserved, then width and height (u16 BE).
-    let Some(b) = read_at(r, entry.content() + 24, 4, len) else { return VideoEntry::Unreadable };
+    let Some(b) = read_at(r, entry.content() + 24, 4, len) else {
+        return VideoEntry::Unreadable;
+    };
     let width = u32::from(u16::from_be_bytes([b[0], b[1]]));
     let height = u32::from(u16::from_be_bytes([b[2], b[3]]));
-    if width > 0 && height > 0 { VideoEntry::Picture(VideoTrack { width, height }) } else { VideoEntry::Unreadable }
+    if width > 0 && height > 0 {
+        VideoEntry::Picture(VideoTrack { width, height })
+    } else {
+        VideoEntry::Unreadable
+    }
 }
 
 /// Everything the player needs to know about an Insta360 file; `None` when `path` is not one (wrong
@@ -110,7 +135,8 @@ pub fn inspect(path: &Path) -> Option<InsvInfo> {
     let tracks = read_tracks(&mut f, len)?;
     if is_osv_name(path) {
         // DJI Osmo 360: one MP4 with a fisheye video track per lens and no Insta360 trailer.
-        let same_size = tracks.video.len() >= 2 && tracks.video.iter().all(|t| *t == tracks.video[0]);
+        let same_size =
+            tracks.video.len() >= 2 && tracks.video.iter().all(|t| *t == tracks.video[0]);
         return same_size.then_some(InsvInfo {
             layout: Layout::TwoTracks,
             trailer: None,
@@ -133,22 +159,39 @@ pub fn inspect(path: &Path) -> Option<InsvInfo> {
             } else {
                 (path.to_path_buf(), None)
             };
-            let trailer = if primary == path { read_trailer_reader(&mut f, len) } else { read_trailer(&primary) };
+            let trailer = if primary == path {
+                read_trailer_reader(&mut f, len)
+            } else {
+                read_trailer(&primary)
+            };
             let audio = tracks.audio || (primary != path && has_audio_track(&primary));
             (Layout::PairOfFiles { primary, twin }, trailer, audio)
         }
         None => {
             let trailer = read_trailer_reader(&mut f, len);
             trailer.as_ref()?;
-            let layout = if tracks.declared_video >= 2 { Layout::TwoTracks } else { Layout::SideBySide };
+            let layout = if tracks.declared_video >= 2 {
+                Layout::TwoTracks
+            } else {
+                Layout::SideBySide
+            };
             (layout, trailer, tracks.audio)
         }
     };
-    Some(InsvInfo { layout, trailer, video_tracks: tracks.video, has_audio })
+    Some(InsvInfo {
+        layout,
+        trailer,
+        video_tracks: tracks.video,
+        has_audio,
+    })
 }
 
 fn has_audio_track(path: &Path) -> bool {
-    let Ok(mut f) = File::open(path) else { return false };
-    let Some(len) = f.metadata().ok().map(|m| m.len()) else { return false };
+    let Ok(mut f) = File::open(path) else {
+        return false;
+    };
+    let Some(len) = f.metadata().ok().map(|m| m.len()) else {
+        return false;
+    };
     read_tracks(&mut f, len).is_some_and(|t| t.audio)
 }

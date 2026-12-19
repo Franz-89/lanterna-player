@@ -101,7 +101,11 @@ fn parse_packet(sample: &[u8], schema: Schema) -> Option<Packet> {
             raw.push(([x[0], x[1], x[2]], [x[3], x[4], x[5]]));
         }
     }
-    (fused.is_some() || !raw.is_empty()).then_some(Packet { stamp, quaternions, raw })
+    (fused.is_some() || !raw.is_empty()).then_some(Packet {
+        stamp,
+        quaternions,
+        raw,
+    })
 }
 
 fn quaternion_product(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
@@ -144,7 +148,14 @@ pub fn read_motion_reader<R: Read + Seek>(r: &mut R, len: u64) -> Option<Motion>
     let mut last: Option<(i64, [f64; 4])> = None;
     let mut last_t: Option<i64> = None;
     for (frame, packet) in packets.iter().enumerate() {
-        let Some(Packet { stamp, quaternions, raw }) = parse_packet(packet, schema) else { continue };
+        let Some(Packet {
+            stamp,
+            quaternions,
+            raw,
+        }) = parse_packet(packet, schema)
+        else {
+            continue;
+        };
         if let Some(previous) = last_stamp {
             base += i64::from(stamp.wrapping_sub(previous));
         }
@@ -173,7 +184,9 @@ pub fn read_motion_reader<R: Read + Seek>(r: &mut R, len: u64) -> Option<Motion>
             }
             // Same hemisphere as the previous reading, so the difference is the short way round.
             let continuous = q.map(|q| match last {
-                Some((_, p)) if p.iter().zip(&q).map(|(a, b)| a * b).sum::<f64>() < 0.0 => q.map(|x| -x),
+                Some((_, p)) if p.iter().zip(&q).map(|(a, b)| a * b).sum::<f64>() < 0.0 => {
+                    q.map(|x| -x)
+                }
                 _ => q,
             });
             let derived = match (last, continuous) {
@@ -196,7 +209,10 @@ pub fn read_motion_reader<R: Read + Seek>(r: &mut R, len: u64) -> Option<Motion>
             }
         }
     }
-    (!samples.is_empty()).then_some(Motion { rate_hz: rate, samples })
+    (!samples.is_empty()).then_some(Motion {
+        rate_hz: rate,
+        samples,
+    })
 }
 
 /// The camera's motion data over the whole clip: one `djmd` sample per frame, read one by one. Meant

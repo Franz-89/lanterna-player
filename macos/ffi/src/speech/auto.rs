@@ -5,12 +5,12 @@ use lanterna_core::speech::TranslationModel;
 use super::logic::is_local_file;
 use super::{TFail, TOutcome, TPhase};
 
-pub use lanterna_core::speech::auto_translate::{
-    Answer, AutoAction, CacheLookup, EnableResult, FileState, FollowAction, Inputs, Need, answer, decide,
-    feedback_active, follow_action, may_setup, need_with_cache, needs_translation, position_covered,
-    retry_cache_hit, select_cached, select_produced, takes_over,
-};
 use lanterna_core::speech::auto_translate as shared;
+pub use lanterna_core::speech::auto_translate::{
+    Answer, AutoAction, CacheLookup, EnableResult, FileState, FollowAction, Inputs, Need, answer,
+    decide, feedback_active, follow_action, may_setup, need_with_cache, needs_translation,
+    position_covered, retry_cache_hit, select_cached, select_produced, takes_over,
+};
 
 /// Whether the translation engine can start without a download or a prompt: `model` is the model the
 /// settings and this Mac's memory pick (`None` when the Mac cannot translate locally), `missing` whether
@@ -29,11 +29,20 @@ pub enum EnableAction {
 }
 
 pub fn enable_action(model: Option<TranslationModel>) -> EnableAction {
-    if model.is_some() { EnableAction::Start } else { EnableAction::Unavailable }
+    if model.is_some() {
+        EnableAction::Start
+    } else {
+        EnableAction::Unavailable
+    }
 }
 
 /// Playback is of a local file on this computer, and it is the file the player holds.
-pub fn available(has_media: bool, casting: bool, loaded: Option<&str>, playing: Option<&str>) -> bool {
+pub fn available(
+    has_media: bool,
+    casting: bool,
+    loaded: Option<&str>,
+    playing: Option<&str>,
+) -> bool {
     shared::available(has_media, casting, loaded, playing, is_local_file)
 }
 
@@ -41,7 +50,12 @@ pub fn begins_feedback(phase: TPhase, setup_only: bool, reached_translation: boo
     phase == TPhase::Translating && !setup_only && !reached_translation
 }
 
-pub fn enable_result(enabling: bool, outcome: TOutcome, stopped: bool, shutting_down: bool) -> EnableResult {
+pub fn enable_result(
+    enabling: bool,
+    outcome: TOutcome,
+    stopped: bool,
+    shutting_down: bool,
+) -> EnableResult {
     if !enabling || shutting_down {
         return EnableResult::Done;
     }

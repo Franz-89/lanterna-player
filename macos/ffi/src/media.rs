@@ -57,7 +57,10 @@ pub struct Chapter {
 
 impl From<lc::Chapter> for Chapter {
     fn from(c: lc::Chapter) -> Self {
-        Chapter { title: c.title, start: c.start }
+        Chapter {
+            title: c.title,
+            start: c.start,
+        }
     }
 }
 

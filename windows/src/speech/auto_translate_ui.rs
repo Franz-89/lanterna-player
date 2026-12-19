@@ -8,19 +8,9 @@ mod state;
 
 pub(crate) use state::*;
 
-
-
 use crate::app::App;
 
-
-
-
-
-
-
-
-impl App {
-}
+impl App {}
 
 #[cfg(test)]
 mod tests;

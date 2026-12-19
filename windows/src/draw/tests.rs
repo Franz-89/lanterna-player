@@ -7,8 +7,12 @@ use lanterna_core::Settings;
 #[test]
 fn language_refresh_keeps_the_open_panel_and_replaces_the_button_label() {
     let mut ui = Ui::new(HWND::default(), 1.0, (800, 350)).unwrap();
-    let settings = Settings { audio_languages: vec!["fr".into()], ..Settings::default() };
-    ui.open_settings(settings_panel::rows_for(&settings, true)).unwrap();
+    let settings = Settings {
+        audio_languages: vec!["fr".into()],
+        ..Settings::default()
+    };
+    ui.open_settings(settings_panel::rows_for(&settings, true))
+        .unwrap();
     ui.set_settings_t(1.0).unwrap();
     let model = &mut ui.settings.as_mut().unwrap().model;
     model.focus = settings_panel::Stop::Row(2);
@@ -17,15 +21,25 @@ fn language_refresh_keeps_the_open_panel_and_replaces_the_button_label() {
     ui.empty_widgets[0].hover_t = 0.5;
 
     strings::set_language(Lang::De);
-    ui.refresh_language(settings_panel::rows_for(&settings, true)).unwrap();
+    ui.refresh_language(settings_panel::rows_for(&settings, true))
+        .unwrap();
 
     assert_eq!(ui.settings_t(), 1.0);
     let model = &ui.settings.as_ref().unwrap().model;
     assert_eq!(model.scroll, scroll);
     assert_eq!(model.focus, settings_panel::Stop::Row(2));
-    let audio = model.rows.iter().find(|row| row.id == settings_panel::RowId::AudioLanguage).unwrap();
+    let audio = model
+        .rows
+        .iter()
+        .find(|row| row.id == settings_panel::RowId::AudioLanguage)
+        .unwrap();
     assert_eq!(audio.selected_label(), "Französisch");
-    assert_eq!(ui.empty_widgets[0].kind, Kind::TextButton { label: "Datei öffnen" });
+    assert_eq!(
+        ui.empty_widgets[0].kind,
+        Kind::TextButton {
+            label: "Datei öffnen"
+        }
+    );
     assert_eq!(ui.empty_widgets[0].hover_t, 0.5);
 }
 
@@ -43,7 +57,9 @@ fn layout_is_available_without_a_graphics_device() {
 #[test]
 fn playlist_fits_and_hits_rows_at_two_hundred_percent_scale() {
     let mut ui = Ui::new(HWND::default(), 2.0, (1366, 768)).unwrap();
-    let paths = (0..20).map(|i| std::path::PathBuf::from(format!("clip {i}.mp4"))).collect();
+    let paths = (0..20)
+        .map(|i| std::path::PathBuf::from(format!("clip {i}.mp4")))
+        .collect();
     ui.open_playlist(paths, 14).unwrap();
     ui.set_settings_t(1.0).unwrap();
     let rect = ui.settings_rect_px();
@@ -51,7 +67,10 @@ fn playlist_fits_and_hits_rows_at_two_hundred_percent_scale() {
     assert_eq!(ui.playlist_hit(25, 30), None);
     let row = ui.playlist_ref().unwrap().visible_row_rect(14).unwrap();
     let (x, y) = ui.overlay_rect_to_px(row).center();
-    assert_eq!(ui.playlist_hit(x as i32, y as i32), Some(Some(playlist_panel::Part::File(14))));
+    assert_eq!(
+        ui.playlist_hit(x as i32, y as i32),
+        Some(Some(playlist_panel::Part::File(14)))
+    );
     ui.set_geometry(2.0, (640, 480)).unwrap();
     ui.sync_settings_height();
     let narrow = ui.settings_rect_px();
@@ -67,15 +86,23 @@ fn client_bounds_and_hit_testing_agree_at_fractional_dpi() {
         let x = (client.0 as f32 - theme::EMPTY_W * s) / 2.0 + open.center().0 * s;
         let y = (client.1 as f32 - theme::EMPTY_H * s) / 2.0 + open.center().1 * s;
         assert!(y + open.h * s / 2.0 <= client.1 as f32);
-        assert_eq!(ui.hit(x as i32, y as i32, false, true), Some(WidgetId::OpenFile));
+        assert_eq!(
+            ui.hit(x as i32, y as i32, false, true),
+            Some(WidgetId::OpenFile)
+        );
 
-        ui.open_settings(settings_panel::rows_for(&Settings::default(), true)).unwrap();
+        ui.open_settings(settings_panel::rows_for(&Settings::default(), true))
+            .unwrap();
         for part in [Part::Close, Part::Toggle(0), Part::Toggle(1)] {
             let (x, y) = ui.settings_part_rect_px(part).unwrap().center();
             assert_eq!(ui.settings_hit(x as i32, y as i32), Some(Some(part)));
         }
         let model = &mut ui.settings.as_mut().unwrap().model;
-        let last_segmented_row = model.rows.iter().position(|row| row.id == settings_panel::RowId::CastQuality).unwrap();
+        let last_segmented_row = model
+            .rows
+            .iter()
+            .position(|row| row.id == settings_panel::RowId::CastQuality)
+            .unwrap();
         for _ in 0..last_segmented_row {
             model.key(settings_panel::PanelKey::Down);
         }
@@ -89,7 +116,10 @@ fn client_bounds_and_hit_testing_agree_at_fractional_dpi() {
             let bar = ui.bar_rect_px();
             for widget in ui.bar.widgets.iter().filter(|w| w.is_interactive()) {
                 let (x, y) = widget.rect.center();
-                assert_eq!(ui.hit((bar.x + x * s) as i32, (bar.y + y * s) as i32, true, false), Some(widget.id));
+                assert_eq!(
+                    ui.hit((bar.x + x * s) as i32, (bar.y + y * s) as i32, true, false),
+                    Some(widget.id)
+                );
             }
         }
     }

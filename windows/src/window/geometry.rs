@@ -1,15 +1,17 @@
 //! Window geometry: resizing, fitting the video, DPI changes, full screen and the title.
 
 use crate::app::App;
+use crate::app::{VideoFit, video_dimensions};
+use crate::platform::util::wide;
+use crate::strings;
+use crate::theme;
+use crate::window;
 use lanterna_core::settings::WindowSize;
 use windows::Win32::Foundation::RECT;
-use windows::Win32::UI::WindowsAndMessaging::{IsIconic, MoveWindow, SetWindowPos, SetWindowTextW, SWP_NOACTIVATE, SWP_NOZORDER};
+use windows::Win32::UI::WindowsAndMessaging::{
+    IsIconic, MoveWindow, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, SetWindowTextW,
+};
 use windows::core::PCWSTR;
-use crate::platform::util::wide;
-use crate::strings::self;
-use crate::theme;
-use crate::window::self;
-use crate::app::{VideoFit, video_dimensions};
 
 impl App {
     pub fn on_size(&mut self) {
@@ -43,7 +45,12 @@ impl App {
     }
 
     pub(crate) fn apply_video_fit(&self, fit: VideoFit) {
-        window::fit_to_video(self.hwnd, fit.size, self.settings.window_size, fit.center_on_monitor);
+        window::fit_to_video(
+            self.hwnd,
+            fit.size,
+            self.settings.window_size,
+            fit.center_on_monitor,
+        );
     }
 
     pub(crate) fn refit_current_video(&mut self) {
@@ -58,7 +65,10 @@ impl App {
         if info.video_width == 0 || info.video_height == 0 {
             return;
         }
-        let fit = VideoFit { size: video_dimensions(info), center_on_monitor: false };
+        let fit = VideoFit {
+            size: video_dimensions(info),
+            center_on_monitor: false,
+        };
         if self.can_fit_video() {
             self.video_fit_pending = None;
             self.apply_video_fit(fit);
@@ -104,7 +114,9 @@ impl App {
             return;
         }
         self.sub_inset = (inset, height);
-        self.engine.run_keyed("subtitle inset", move |p| p.set_subtitle_bottom_inset(inset, height));
+        self.engine.run_keyed("subtitle inset", move |p| {
+            p.set_subtitle_bottom_inset(inset, height)
+        });
     }
 
     pub fn on_dpi_changed(&mut self, dpi: u32, suggested: RECT) {
@@ -141,7 +153,11 @@ impl App {
 
     pub fn on_exit_size_move(&mut self) {
         let width = self.audio_width_dip();
-        if self.audio_resize_start.take().is_some_and(|start| start != width) {
+        if self
+            .audio_resize_start
+            .take()
+            .is_some_and(|start| start != width)
+        {
             self.win.audio_width = Some(width);
         }
     }
@@ -161,7 +177,10 @@ impl App {
 
     pub(crate) fn set_window_title(&self) {
         let title = if self.win.audio {
-            strings::audio_window_title(&self.title, self.info.as_ref().and_then(|i| i.artist.as_deref()))
+            strings::audio_window_title(
+                &self.title,
+                self.info.as_ref().and_then(|i| i.artist.as_deref()),
+            )
         } else {
             strings::window_title(Some(&self.title))
         };

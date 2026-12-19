@@ -40,8 +40,17 @@ pub(crate) fn installed_version(dir: &Path) -> Option<String> {
 /// Writes `install-manifest.json` into a staged folder. Returns every relative path that belongs to
 /// the install, the manifest included.
 pub(crate) fn write_manifest(dir: &Path, payload: &payload::Manifest) -> io::Result<Vec<String>> {
-    let mut files: Vec<String> = payload.files.iter().map(|entry| entry.path.clone()).collect();
-    let manifest = InstallManifest { product: PRODUCT.into(), schema: SCHEMA, version: payload.version.clone(), files: files.clone() };
+    let mut files: Vec<String> = payload
+        .files
+        .iter()
+        .map(|entry| entry.path.clone())
+        .collect();
+    let manifest = InstallManifest {
+        product: PRODUCT.into(),
+        schema: SCHEMA,
+        version: payload.version.clone(),
+        files: files.clone(),
+    };
     let json = serde_json::to_vec_pretty(&manifest).map_err(io::Error::other)?;
     fs::write(dir.join(MANIFEST_FILE), json)?;
     files.push(MANIFEST_FILE.to_owned());
@@ -65,35 +74,60 @@ impl Owned {
     /// A manifest tagged as Lanterna's, or `None` when it is missing, corrupt or foreign.
     pub(crate) fn from_manifest(dir: &Path) -> Option<Self> {
         let manifest = read_manifest(dir)?;
-        Some(Self::Manifest(manifest.files.iter().map(|file| file.to_lowercase()).collect()))
+        Some(Self::Manifest(
+            manifest
+                .files
+                .iter()
+                .map(|file| file.to_lowercase())
+                .collect(),
+        ))
     }
 
     /// Top-level Lanterna file names, plus the payload's own names when known.
     pub(crate) fn names(payload: &[String]) -> Self {
-        Self::Names(payload.iter().map(|file| file.to_lowercase())
-            .chain([PLAYER_FILE.to_owned(), UNINSTALLER_FILE.to_owned()]).collect())
+        Self::Names(
+            payload
+                .iter()
+                .map(|file| file.to_lowercase())
+                .chain([PLAYER_FILE.to_owned(), UNINSTALLER_FILE.to_owned()])
+                .collect(),
+        )
     }
 
     pub(crate) fn contains(&self, rel: &str) -> bool {
         let key = rel.to_lowercase();
         match self {
             Self::Nothing => false,
-            Self::Manifest(files) => key == MANIFEST_FILE || key == UNINSTALLER_FILE || files.contains(&key),
+            Self::Manifest(files) => {
+                key == MANIFEST_FILE || key == UNINSTALLER_FILE || files.contains(&key)
+            }
             Self::Names(names) => names.contains(&key),
-            Self::Inno(uninstaller) => INNO_FILES.contains(&key.as_str()) || key.starts_with("licenses/")
-                || uninstaller.contains(&key),
+            Self::Inno(uninstaller) => {
+                INNO_FILES.contains(&key.as_str())
+                    || key.starts_with("licenses/")
+                    || uninstaller.contains(&key)
+            }
         }
     }
 }
 
 /// Rejects a target below `dir` when an existing ancestor is a junction, symlink or file.
 pub(crate) fn check_ancestors(dir: &Path, target: &Path) -> io::Result<()> {
-    let mut ancestors: Vec<&Path> = target.ancestors().skip(1).take_while(|path| *path != dir).collect();
+    let mut ancestors: Vec<&Path> = target
+        .ancestors()
+        .skip(1)
+        .take_while(|path| *path != dir)
+        .collect();
     ancestors.reverse();
     for path in ancestors {
         match fs::symlink_metadata(path) {
             Ok(meta) if meta.is_dir() && !is_reparse_point(&meta) => {}
-            Ok(_) => return Err(io::Error::other(format!("{} is not a plain folder", path.display()))),
+            Ok(_) => {
+                return Err(io::Error::other(format!(
+                    "{} is not a plain folder",
+                    path.display()
+                )));
+            }
             Err(error) if error.kind() == io::ErrorKind::NotFound => break,
             Err(error) => return Err(error),
         }
@@ -108,7 +142,10 @@ pub(crate) struct Scan {
 }
 
 pub(crate) fn scan(dir: &Path, owned: &Owned) -> io::Result<Scan> {
-    let mut scan = Scan { known: Vec::new(), foreign: false };
+    let mut scan = Scan {
+        known: Vec::new(),
+        foreign: false,
+    };
     walk(dir, "", owned, &mut scan)?;
     Ok(scan)
 }
@@ -122,7 +159,11 @@ fn walk(dir: &Path, prefix: &str, owned: &Owned, scan: &mut Scan) -> io::Result<
             scan.foreign = true;
             continue;
         };
-        let rel = if prefix.is_empty() { name } else { format!("{prefix}/{name}") };
+        let rel = if prefix.is_empty() {
+            name
+        } else {
+            format!("{prefix}/{name}")
+        };
         let meta = fs::symlink_metadata(entry.path())?;
         if is_reparse_point(&meta) {
             scan.foreign = true;
@@ -151,7 +192,8 @@ pub(crate) fn retire(dir: &Path, backup: &Path, known: &[String]) -> io::Result<
     let mut done = Retired::default();
     for rel in known {
         let (from, to) = (dir.join(rel), backup.join(rel));
-        let moved = check_ancestors(dir, &from).and_then(|()| fs::create_dir_all(to.parent().unwrap()))
+        let moved = check_ancestors(dir, &from)
+            .and_then(|()| fs::create_dir_all(to.parent().unwrap()))
             .and_then(|()| retry_busy(|| fs::rename(&from, &to)));
         match moved {
             Ok(()) => done.0.push((from, to)),
@@ -173,10 +215,15 @@ impl Retired {
     pub(crate) fn restore(&self) -> bool {
         let mut all = true;
         for (from, to) in self.0.iter().rev() {
-            let result = fs::create_dir_all(from.parent().unwrap()).and_then(|()| fs::rename(to, from));
+            let result =
+                fs::create_dir_all(from.parent().unwrap()).and_then(|()| fs::rename(to, from));
             if let Err(error) = result {
                 all = false;
-                log::error!("Could not restore {} from {}: {error}", from.display(), to.display());
+                log::error!(
+                    "Could not restore {} from {}: {error}",
+                    from.display(),
+                    to.display()
+                );
             }
         }
         all
@@ -208,7 +255,8 @@ impl Placed {
         let mut restored = true;
         for (file, rel) in self.files.iter().rev() {
             let target = failed.join(rel);
-            let moved = fs::create_dir_all(target.parent().unwrap()).and_then(|()| fs::rename(file, &target));
+            let moved = fs::create_dir_all(target.parent().unwrap())
+                .and_then(|()| fs::rename(file, &target));
             if let Err(error) = moved {
                 restored = false;
                 log::error!("Could not move {} away: {error}", file.display());
@@ -222,7 +270,12 @@ impl Placed {
 }
 
 /// Moves staged files into the install folder one by one, never replacing anything.
-pub(crate) fn place(stage: &Path, dir: &Path, files: &[String], failed: &Path) -> io::Result<Placed> {
+pub(crate) fn place(
+    stage: &Path,
+    dir: &Path,
+    files: &[String],
+    failed: &Path,
+) -> io::Result<Placed> {
     let mut placed = Placed::default();
     for rel in files {
         let to = dir.join(rel);
@@ -233,12 +286,17 @@ pub(crate) fn place(stage: &Path, dir: &Path, files: &[String], failed: &Path) -
             let mut path = parent;
             while !path.try_exists()? {
                 missing.push(path.to_path_buf());
-                path = path.parent().ok_or_else(|| io::Error::other("no parent folder"))?;
+                path = path
+                    .parent()
+                    .ok_or_else(|| io::Error::other("no parent folder"))?;
             }
             fs::create_dir_all(parent)?;
             placed.dirs.extend(missing.into_iter().rev());
             if fs::symlink_metadata(&to).is_ok() {
-                return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("{} already exists", to.display())));
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    format!("{} already exists", to.display()),
+                ));
             }
             fs::rename(stage.join(rel), &to)?;
             placed.files.push((to, rel.clone()));
@@ -270,5 +328,13 @@ pub(crate) fn inno_uninstaller(command: &str, dir: &Path) -> Option<BTreeSet<Str
     if digits.len() != 3 || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
-    Some([format!("{stem}.exe"), format!("{stem}.dat"), format!("{stem}.msg")].into_iter().collect())
+    Some(
+        [
+            format!("{stem}.exe"),
+            format!("{stem}.dat"),
+            format!("{stem}.msg"),
+        ]
+        .into_iter()
+        .collect(),
+    )
 }

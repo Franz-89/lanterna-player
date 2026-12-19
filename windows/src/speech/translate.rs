@@ -12,40 +12,7 @@ mod text;
 pub use config::*;
 pub use text::*;
 
-
-
 use super::{TOutcome, install};
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 #[cfg(test)]
 mod tests;

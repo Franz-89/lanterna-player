@@ -233,10 +233,22 @@ pub(super) fn disconnect(hwnd: HWND) {
 
 /// A change that clients of UI Automation have to hear about, raised once the UI state is not borrowed.
 pub(super) enum Change {
-    Value { hwnd: HWND, old: String, new: String },
-    Name { hwnd: HWND },
-    Toggle { hwnd: HWND, on: bool },
-    Announce { hwnd: HWND, text: String },
+    Value {
+        hwnd: HWND,
+        old: String,
+        new: String,
+    },
+    Name {
+        hwnd: HWND,
+    },
+    Toggle {
+        hwnd: HWND,
+        on: bool,
+    },
+    Announce {
+        hwnd: HWND,
+        text: String,
+    },
 }
 
 pub(super) fn raise(change: Change) {

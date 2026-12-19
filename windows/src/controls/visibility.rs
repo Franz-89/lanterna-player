@@ -1,11 +1,11 @@
 //! Showing and hiding the controls and the mouse cursor.
 
 use crate::app::App;
-use std::time::{Duration, Instant};
-use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
+use crate::app::{Drag, TIMER_IDLE};
 use crate::draw::anim::Target;
 use crate::theme;
-use crate::app::{Drag, TIMER_IDLE};
+use std::time::{Duration, Instant};
+use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
 impl App {
     pub(crate) fn show_cursor(&mut self) {
@@ -69,7 +69,12 @@ impl App {
     }
 
     fn pointer_on_controls(&self) -> bool {
-        self.mouse_inside && self.controls_visible && self.ui.as_ref().is_some_and(|u| u.over_bar(self.mouse.0, self.mouse.1))
+        self.mouse_inside
+            && self.controls_visible
+            && self
+                .ui
+                .as_ref()
+                .is_some_and(|u| u.over_bar(self.mouse.0, self.mouse.1))
     }
 
     pub(crate) fn schedule_idle(&mut self) {
@@ -79,8 +84,15 @@ impl App {
         // SAFETY: plain timer calls on our own window.
         unsafe {
             if self.can_auto_hide() {
-                let remaining = theme::HIDE_AFTER.saturating_sub(self.last_activity.elapsed()).max(Duration::from_millis(30));
-                SetTimer(Some(self.hwnd), TIMER_IDLE, remaining.as_millis() as u32, None);
+                let remaining = theme::HIDE_AFTER
+                    .saturating_sub(self.last_activity.elapsed())
+                    .max(Duration::from_millis(30));
+                SetTimer(
+                    Some(self.hwnd),
+                    TIMER_IDLE,
+                    remaining.as_millis() as u32,
+                    None,
+                );
             } else {
                 let _ = KillTimer(Some(self.hwnd), TIMER_IDLE);
             }
@@ -100,7 +112,14 @@ impl App {
             || self.orient_pressed;
         if busy || self.last_activity.elapsed() < theme::HIDE_AFTER {
             // Check again later; a pointer resting on the controls keeps them.
-            let wait = if busy { 500 } else { theme::HIDE_AFTER.saturating_sub(self.last_activity.elapsed()).as_millis().max(30) as u32 };
+            let wait = if busy {
+                500
+            } else {
+                theme::HIDE_AFTER
+                    .saturating_sub(self.last_activity.elapsed())
+                    .as_millis()
+                    .max(30) as u32
+            };
             // SAFETY: plain timer call.
             unsafe {
                 SetTimer(Some(self.hwnd), TIMER_IDLE, wait, None);

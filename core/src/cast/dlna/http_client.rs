@@ -23,7 +23,10 @@ pub struct HttpResponse {
 impl HttpResponse {
     /// A header value, name compared case-insensitively.
     pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+        self.headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
     }
 
     /// The body as text (invalid UTF-8 is replaced).
@@ -43,15 +46,27 @@ pub struct ParsedUrl {
 
 impl ParsedUrl {
     fn host_header(&self) -> String {
-        let host = if self.host.contains(':') { format!("[{}]", self.host) } else { self.host.clone() };
-        if self.port == 80 { host } else { format!("{host}:{}", self.port) }
+        let host = if self.host.contains(':') {
+            format!("[{}]", self.host)
+        } else {
+            self.host.clone()
+        };
+        if self.port == 80 {
+            host
+        } else {
+            format!("{host}:{}", self.port)
+        }
     }
 }
 
 /// Splits `http://host[:port][/path]` (IPv6 hosts in brackets).
 pub fn parse_url(url: &str) -> Result<ParsedUrl> {
     let bad = || DlnaError::InvalidUrl(url.to_string());
-    let rest = url.get(..7).filter(|p| p.eq_ignore_ascii_case("http://")).map(|_| &url[7..]).ok_or_else(bad)?;
+    let rest = url
+        .get(..7)
+        .filter(|p| p.eq_ignore_ascii_case("http://"))
+        .map(|_| &url[7..])
+        .ok_or_else(bad)?;
     let (authority, path) = match rest.find(['/', '?']) {
         Some(i) if rest.as_bytes()[i] == b'/' => (&rest[..i], rest[i..].to_string()),
         Some(i) => (&rest[..i], format!("/{}", &rest[i..])),
@@ -83,11 +98,22 @@ pub fn get(url: &str, timeout: Duration) -> Result<HttpResponse> {
 }
 
 /// POST `body` to `url` with extra headers.
-pub fn post(url: &str, headers: &[(&str, &str)], body: &[u8], timeout: Duration) -> Result<HttpResponse> {
+pub fn post(
+    url: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+    timeout: Duration,
+) -> Result<HttpResponse> {
     request("POST", url, headers, body, timeout)
 }
 
-fn request(method: &str, url: &str, headers: &[(&str, &str)], body: &[u8], timeout: Duration) -> Result<HttpResponse> {
+fn request(
+    method: &str,
+    url: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+    timeout: Duration,
+) -> Result<HttpResponse> {
     let u = parse_url(url)?;
     let deadline = Instant::now() + timeout;
     let addrs: Vec<_> = (u.host.as_str(), u.port).to_socket_addrs()?.collect();
@@ -108,7 +134,11 @@ fn request(method: &str, url: &str, headers: &[(&str, &str)], body: &[u8], timeo
     }
     let mut stream = stream.ok_or(last)?;
     let _ = stream.set_nodelay(true);
-    let mut head = format!("{method} {} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nUser-Agent: Lanterna UPnP/1.0\r\n", u.path, u.host_header());
+    let mut head = format!(
+        "{method} {} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nUser-Agent: Lanterna UPnP/1.0\r\n",
+        u.path,
+        u.host_header()
+    );
     for (k, v) in headers {
         head.push_str(&format!("{k}: {v}\r\n"));
     }
@@ -137,7 +167,12 @@ pub(crate) fn decode_chunked(data: &[u8]) -> Option<Vec<u8>> {
         pos = line_end + 2;
         if size == 0 {
             // Trailers (if any) end with an empty line.
-            return if data[pos..].starts_with(b"\r\n") || find(&data[pos..], b"\r\n\r\n").is_some() { Some(out) } else { None };
+            return if data[pos..].starts_with(b"\r\n") || find(&data[pos..], b"\r\n\r\n").is_some()
+            {
+                Some(out)
+            } else {
+                None
+            };
         }
         if out.len() + size > MAX_BODY || data.len() < pos + size + 2 {
             return None;
@@ -151,7 +186,11 @@ pub(crate) fn decode_chunked(data: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
-fn read_response(stream: &mut TcpStream, deadline: Instant, head_only: bool) -> Result<HttpResponse> {
+fn read_response(
+    stream: &mut TcpStream,
+    deadline: Instant,
+    head_only: bool,
+) -> Result<HttpResponse> {
     let mut buf: Vec<u8> = Vec::new();
     let mut chunk = [0u8; 16 * 1024];
     let mut head_len = None;
@@ -166,23 +205,36 @@ fn read_response(stream: &mut TcpStream, deadline: Instant, head_only: bool) -> 
             }
         }
         if let (Some(hl), Some((status, headers))) = (head_len, parsed.as_ref()) {
-            let get = |n: &str| headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(n)).map(|(_, v)| v.as_str());
-            let body = &buf[hl..];
-            let chunked = get("transfer-encoding").is_some_and(|v| v.to_ascii_lowercase().contains("chunked"));
-            let done = if head_only || (100..200).contains(status) || *status == 204 || *status == 304 {
-                Some(Vec::new())
-            } else if chunked {
-                decode_chunked(body)
-            } else if let Some(len) = get("content-length").and_then(|v| v.trim().parse::<usize>().ok()) {
-                if len > MAX_BODY {
-                    return Err(DlnaError::Parse("response body too large".into()));
-                }
-                (body.len() >= len).then(|| body[..len].to_vec())
-            } else {
-                None
+            let get = |n: &str| {
+                headers
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(n))
+                    .map(|(_, v)| v.as_str())
             };
+            let body = &buf[hl..];
+            let chunked = get("transfer-encoding")
+                .is_some_and(|v| v.to_ascii_lowercase().contains("chunked"));
+            let done =
+                if head_only || (100..200).contains(status) || *status == 204 || *status == 304 {
+                    Some(Vec::new())
+                } else if chunked {
+                    decode_chunked(body)
+                } else if let Some(len) =
+                    get("content-length").and_then(|v| v.trim().parse::<usize>().ok())
+                {
+                    if len > MAX_BODY {
+                        return Err(DlnaError::Parse("response body too large".into()));
+                    }
+                    (body.len() >= len).then(|| body[..len].to_vec())
+                } else {
+                    None
+                };
             if let Some(body) = done {
-                return Ok(HttpResponse { status: *status, headers: parsed.take().map(|p| p.1).unwrap_or_default(), body });
+                return Ok(HttpResponse {
+                    status: *status,
+                    headers: parsed.take().map(|p| p.1).unwrap_or_default(),
+                    body,
+                });
             }
         }
         let left = deadline.saturating_duration_since(Instant::now());
@@ -194,15 +246,25 @@ fn read_response(stream: &mut TcpStream, deadline: Instant, head_only: bool) -> 
         if n == 0 {
             // Connection closed: whatever follows the head is the body.
             let (Some(hl), Some((status, headers))) = (head_len, parsed) else {
-                return Err(DlnaError::Parse("connection closed before the response header".into()));
+                return Err(DlnaError::Parse(
+                    "connection closed before the response header".into(),
+                ));
             };
-            let chunked = headers.iter().any(|(k, v)| k.eq_ignore_ascii_case("transfer-encoding") && v.to_ascii_lowercase().contains("chunked"));
+            let chunked = headers.iter().any(|(k, v)| {
+                k.eq_ignore_ascii_case("transfer-encoding")
+                    && v.to_ascii_lowercase().contains("chunked")
+            });
             let body = if chunked {
-                decode_chunked(&buf[hl..]).ok_or_else(|| DlnaError::Parse("truncated chunked body".into()))?
+                decode_chunked(&buf[hl..])
+                    .ok_or_else(|| DlnaError::Parse("truncated chunked body".into()))?
             } else {
                 buf[hl..].to_vec()
             };
-            return Ok(HttpResponse { status, headers, body });
+            return Ok(HttpResponse {
+                status,
+                headers,
+                body,
+            });
         }
         buf.extend_from_slice(&chunk[..n]);
         if buf.len() > MAX_BODY + MAX_HEAD {
@@ -220,7 +282,10 @@ fn parse_head(head: &[u8]) -> Result<(u16, Vec<(String, String)>)> {
         .and_then(|s| s.split_whitespace().nth(1))
         .and_then(|s| s.parse::<u16>().ok())
         .ok_or_else(|| DlnaError::Parse(format!("bad status line: {status_line}")))?;
-    let headers = lines.filter_map(|l| l.split_once(':')).map(|(k, v)| (k.trim().to_string(), v.trim().to_string())).collect();
+    let headers = lines
+        .filter_map(|l| l.split_once(':'))
+        .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
+        .collect();
     Ok((status, headers))
 }
 

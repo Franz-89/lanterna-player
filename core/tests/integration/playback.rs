@@ -1,18 +1,18 @@
 //! Opening, transport controls, lifecycle, thumbnails and the cast description of a loaded file.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use lanterna_core::engine::mpv::{Mpv, MpvLib, MpvNode};
-use lanterna_core::{
-    CoreError, EndReason, MediaInfo, MediaKind, PlaybackState, Player, PlayerConfig, PlayerListener, SeekPrecision,
-    ThumbnailGenerator, TrackKind,
-};
 use crate::common::mpv::run_mpv;
 use crate::common::paths::{sample, sample_or_skip};
 use crate::support::*;
+use lanterna_core::engine::mpv::{Mpv, MpvLib, MpvNode};
+use lanterna_core::{
+    CoreError, EndReason, MediaInfo, MediaKind, PlaybackState, Player, PlayerConfig,
+    PlayerListener, SeekPrecision, ThumbnailGenerator, TrackKind,
+};
 
 #[test]
 fn lib_loads_and_reports_version() {
@@ -20,7 +20,10 @@ fn lib_loads_and_reports_version() {
         let lib = MpvLib::load(&dll).unwrap();
         assert!(lib.client_api_version() >> 16 >= 2);
         assert!(!lib.error_string(-4).is_empty());
-        assert!(matches!(MpvLib::load(Path::new("Z:/nope/libmpv.dll")), Err(CoreError::LibraryLoad(_))));
+        assert!(matches!(
+            MpvLib::load(Path::new("Z:/nope/libmpv.dll")),
+            Err(CoreError::LibraryLoad(_))
+        ));
     });
 }
 
@@ -29,28 +32,129 @@ fn bundled_libmpv_has_the_declared_demuxers_and_decoders() {
     run_mpv(30, |dll| {
         let mpv = Mpv::new(MpvLib::load(&dll).unwrap(), &[]).unwrap();
         let demuxers = mpv.get_property_node("demuxer-lavf-list").unwrap();
-        let demuxers: std::collections::HashSet<_> = demuxers.as_array().unwrap().iter()
-            .filter_map(MpvNode::as_str).flat_map(|names| names.split(',')).collect();
+        let demuxers: std::collections::HashSet<_> = demuxers
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(MpvNode::as_str)
+            .flat_map(|names| names.split(','))
+            .collect();
         let decoders = mpv.get_property_node("decoder-list").unwrap();
-        let decoders: std::collections::HashSet<_> = decoders.as_array().unwrap().iter()
-            .filter_map(|decoder| decoder.get("codec").and_then(MpvNode::as_str)).collect();
+        let decoders: std::collections::HashSet<_> = decoders
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|decoder| decoder.get("codec").and_then(MpvNode::as_str))
+            .collect();
         // FFmpeg calls the Shorten demuxer `shn` and the MPEG program-stream demuxer `mpeg`.
         let expected_demuxers = [
-            "matroska", "mov", "mp3", "aac", "flac", "wav", "w64", "aiff", "caf", "au", "ogg", "asf", "ape", "wv",
-            "tta", "tak", "mpc8", "shn", "ac3", "eac3", "dts", "truehd", "mlp", "mpeg", "mpegts", "amr", "rm",
-            "dsf", "iff", "wtv", "ivf", "nut", "yuv4mpegpipe", "avi", "bink", "flv", "mxf", "dv", "m4v", "mpegvideo",
-            "dhav", "nsv", "nuv", "gxf", "dtshd", "gsm", "voc", "vqf",
+            "matroska",
+            "mov",
+            "mp3",
+            "aac",
+            "flac",
+            "wav",
+            "w64",
+            "aiff",
+            "caf",
+            "au",
+            "ogg",
+            "asf",
+            "ape",
+            "wv",
+            "tta",
+            "tak",
+            "mpc8",
+            "shn",
+            "ac3",
+            "eac3",
+            "dts",
+            "truehd",
+            "mlp",
+            "mpeg",
+            "mpegts",
+            "amr",
+            "rm",
+            "dsf",
+            "iff",
+            "wtv",
+            "ivf",
+            "nut",
+            "yuv4mpegpipe",
+            "avi",
+            "bink",
+            "flv",
+            "mxf",
+            "dv",
+            "m4v",
+            "mpegvideo",
+            "dhav",
+            "nsv",
+            "nuv",
+            "gxf",
+            "dtshd",
+            "gsm",
+            "voc",
+            "vqf",
         ];
         let expected_decoders = [
-            "mp3", "aac", "flac", "opus", "vorbis", "wmav2", "ape", "wavpack", "tta", "tak", "musepack8", "shorten",
-            "ac3", "eac3", "dts", "truehd", "mlp", "mp2", "amr_nb", "amr_wb", "cook", "dsd_lsbf", "dsd_msbf", "speex",
-            "alac", "pcm_s16le", "h264", "hevc", "av1", "vp9", "mpeg2video", "mpeg4", "wmv3", "vc1", "binkvideo",
-            "amv", "rv40", "dvvideo", "theora", "mp1", "jpeg2000", "gsm", "twinvq", "pcm_u8",
+            "mp3",
+            "aac",
+            "flac",
+            "opus",
+            "vorbis",
+            "wmav2",
+            "ape",
+            "wavpack",
+            "tta",
+            "tak",
+            "musepack8",
+            "shorten",
+            "ac3",
+            "eac3",
+            "dts",
+            "truehd",
+            "mlp",
+            "mp2",
+            "amr_nb",
+            "amr_wb",
+            "cook",
+            "dsd_lsbf",
+            "dsd_msbf",
+            "speex",
+            "alac",
+            "pcm_s16le",
+            "h264",
+            "hevc",
+            "av1",
+            "vp9",
+            "mpeg2video",
+            "mpeg4",
+            "wmv3",
+            "vc1",
+            "binkvideo",
+            "amv",
+            "rv40",
+            "dvvideo",
+            "theora",
+            "mp1",
+            "jpeg2000",
+            "gsm",
+            "twinvq",
+            "pcm_u8",
         ];
-        let missing_demuxers: Vec<_> = expected_demuxers.into_iter().filter(|name| !demuxers.contains(name)).collect();
-        let missing_decoders: Vec<_> = expected_decoders.into_iter().filter(|name| !decoders.contains(name)).collect();
-        assert!(missing_demuxers.is_empty() && missing_decoders.is_empty(),
-            "missing demuxers: {missing_demuxers:?}; missing decoders: {missing_decoders:?}");
+        let missing_demuxers: Vec<_> = expected_demuxers
+            .into_iter()
+            .filter(|name| !demuxers.contains(name))
+            .collect();
+        let missing_decoders: Vec<_> = expected_decoders
+            .into_iter()
+            .filter(|name| !decoders.contains(name))
+            .collect();
+        assert!(
+            missing_demuxers.is_empty() && missing_decoders.is_empty(),
+            "missing demuxers: {missing_demuxers:?}; missing decoders: {missing_decoders:?}"
+        );
     });
 }
 
@@ -59,7 +163,11 @@ fn open_reports_file_loaded_and_duration() {
     run_mpv(60, |dll| {
         let f = start(&dll, |_| {});
         let info = open_and_wait(&f, "h264-1080p.mp4");
-        assert!((info.duration - 30.0).abs() < 1.0, "duration {}", info.duration);
+        assert!(
+            (info.duration - 30.0).abs() < 1.0,
+            "duration {}",
+            info.duration
+        );
         assert_eq!((info.video_width, info.video_height), (1920, 1080));
         assert_eq!(info.kind, MediaKind::Video);
         assert!(info.tracks.iter().any(|t| t.kind == TrackKind::Video));
@@ -97,14 +205,20 @@ fn pause_seek_volume_speed_mute_reflected_in_state() {
         wait_for(10, "paused again", || p.state().paused);
 
         p.seek_absolute(20.0).unwrap();
-        wait_for(10, "seek absolute", || (p.state().position - 20.0).abs() < 1.5);
+        wait_for(10, "seek absolute", || {
+            (p.state().position - 20.0).abs() < 1.5
+        });
         p.seek_relative(-10.0).unwrap();
-        wait_for(10, "seek relative", || (p.state().position - 10.0).abs() < 1.5);
+        wait_for(10, "seek relative", || {
+            (p.state().position - 10.0).abs() < 1.5
+        });
 
         p.set_volume(55.0).unwrap();
         wait_for(10, "volume", || (p.state().volume - 55.0).abs() < 0.01);
         p.set_volume(500.0).unwrap();
-        wait_for(10, "volume clamped", || (p.state().volume - 130.0).abs() < 0.01);
+        wait_for(10, "volume clamped", || {
+            (p.state().volume - 130.0).abs() < 0.01
+        });
         p.set_muted(true).unwrap();
         wait_for(10, "muted", || p.state().muted);
 
@@ -113,7 +227,10 @@ fn pause_seek_volume_speed_mute_reflected_in_state() {
         p.set_speed(100.0).unwrap();
         wait_for(10, "speed clamped", || (p.state().speed - 4.0).abs() < 0.01);
 
-        assert!(matches!(p.set_volume(f64::NAN), Err(CoreError::InvalidArgument(_))));
+        assert!(matches!(
+            p.set_volume(f64::NAN),
+            Err(CoreError::InvalidArgument(_))
+        ));
         p.shutdown();
     });
 }
@@ -123,12 +240,23 @@ fn mkv_media_info_lists_tracks() {
     run_mpv(60, |dll| {
         let f = start(&dll, |_| {});
         let info = open_and_wait(&f, "multi-audio-subs.mkv");
-        let audio: Vec<_> = info.tracks.iter().filter(|t| t.kind == TrackKind::Audio).collect();
-        let subs: Vec<_> = info.tracks.iter().filter(|t| t.kind == TrackKind::Subtitle).collect();
+        let audio: Vec<_> = info
+            .tracks
+            .iter()
+            .filter(|t| t.kind == TrackKind::Audio)
+            .collect();
+        let subs: Vec<_> = info
+            .tracks
+            .iter()
+            .filter(|t| t.kind == TrackKind::Subtitle)
+            .collect();
         assert_eq!(audio.len(), 2, "{:?}", info.tracks);
         assert_eq!(subs.len(), 1);
         let langs: Vec<_> = audio.iter().filter_map(|t| t.lang.as_deref()).collect();
-        assert!(langs.contains(&"ita") && langs.contains(&"eng"), "{langs:?}");
+        assert!(
+            langs.contains(&"ita") && langs.contains(&"eng"),
+            "{langs:?}"
+        );
         assert_eq!(subs[0].lang.as_deref(), Some("ita"));
         assert!(!subs[0].external);
         assert!((info.duration - 20.0).abs() < 1.0);
@@ -175,7 +303,9 @@ fn ab_loop_is_active_only_for_its_file() {
     run_mpv(60, |dll| {
         let f = start(&dll, |_| {});
         let info = open_and_wait(&f, "h264-1080p.mp4");
-        wait_for(10, "first frame", || f.rec.restarts.load(Ordering::SeqCst) != 0);
+        wait_for(10, "first frame", || {
+            f.rec.restarts.load(Ordering::SeqCst) != 0
+        });
         let prop = |name| f.player.mpv_property(name).unwrap();
         f.player.set_ab_loop(&info.path, Some((1.0, 2.0))).unwrap();
         assert_eq!(prop("ab-loop-a").parse::<f64>().unwrap(), 1.0);
@@ -183,10 +313,16 @@ fn ab_loop_is_active_only_for_its_file() {
         f.player.set_ab_loop("stale path", None).unwrap();
         assert_eq!(prop("ab-loop-a").parse::<f64>().unwrap(), 1.0);
         f.player.set_ab_loop(&info.path, None).unwrap();
-        assert_eq!((prop("ab-loop-a"), prop("ab-loop-b")), ("no".into(), "no".into()));
+        assert_eq!(
+            (prop("ab-loop-a"), prop("ab-loop-b")),
+            ("no".into(), "no".into())
+        );
         f.player.set_ab_loop(&info.path, Some((1.0, 2.0))).unwrap();
         open_and_wait(&f, "multi-audio-subs.mkv");
-        assert_eq!((prop("ab-loop-a"), prop("ab-loop-b")), ("no".into(), "no".into()));
+        assert_eq!(
+            (prop("ab-loop-a"), prop("ab-loop-b")),
+            ("no".into(), "no".into())
+        );
     });
 }
 
@@ -194,18 +330,27 @@ fn ab_loop_is_active_only_for_its_file() {
 fn automatic_deinterlacing_only_activates_for_interlaced_video() {
     let interlaced = "mpeg2-interlaced.ts";
     let progressive = "h264-1080p.mp4";
-    if ![interlaced, progressive].into_iter().all(|n| sample_or_skip(n, true)) {
+    if ![interlaced, progressive]
+        .into_iter()
+        .all(|n| sample_or_skip(n, true))
+    {
         return;
     }
     run_mpv(60, move |dll| {
         let f = start(&dll, |_| {});
         assert_eq!(f.player.mpv_property("deinterlace").unwrap(), "auto");
-        for (sample, expected) in [(progressive, "no"), (interlaced, "yes"), (progressive, "no")] {
+        for (sample, expected) in [
+            (progressive, "no"),
+            (interlaced, "yes"),
+            (progressive, "no"),
+        ] {
             let restarts = f.rec.restarts.load(Ordering::SeqCst);
             open_and_wait(&f, sample);
             wait_for(10, "automatic deinterlacing", || {
                 f.rec.restarts.load(Ordering::SeqCst) > restarts
-                    && f.player.mpv_property("deinterlace-active").is_ok_and(|value| value == expected)
+                    && f.player
+                        .mpv_property("deinterlace-active")
+                        .is_ok_and(|value| value == expected)
             });
             eprintln!("{sample}: deinterlace-active={expected}");
         }
@@ -245,9 +390,16 @@ fn shutdown_is_clean_idempotent_and_blocks_further_use() {
         let t = Instant::now();
         f.player.shutdown();
         f.player.shutdown();
-        assert!(t.elapsed() < Duration::from_secs(10), "shutdown took {:?}", t.elapsed());
+        assert!(
+            t.elapsed() < Duration::from_secs(10),
+            "shutdown took {:?}",
+            t.elapsed()
+        );
         assert!(matches!(f.player.toggle_pause(), Err(CoreError::Shutdown)));
-        assert!(matches!(f.player.open(&sample("h264-1080p.mp4", true)), Err(CoreError::Shutdown)));
+        assert!(matches!(
+            f.player.open(&sample("h264-1080p.mp4", true)),
+            Err(CoreError::Shutdown)
+        ));
 
         // Dropping without an explicit shutdown must not hang either.
         let g = start(&dll, |_| {});
@@ -273,9 +425,15 @@ fn listener_panic_does_not_kill_the_player() {
     run_mpv(60, |dll| {
         let data = tempfile::tempdir().unwrap();
         let bad = Arc::new(Bad(AtomicUsize::new(0)));
-        let p = Player::new(PlayerConfig::new(dll, data.path().to_path_buf()), bad.clone()).unwrap();
+        let p = Player::new(
+            PlayerConfig::new(dll, data.path().to_path_buf()),
+            bad.clone(),
+        )
+        .unwrap();
         p.open(&sample("multi-audio-subs.mkv", true)).unwrap();
-        wait_for(20, "events keep flowing", || bad.0.load(Ordering::SeqCst) > 5);
+        wait_for(20, "events keep flowing", || {
+            bad.0.load(Ordering::SeqCst) > 5
+        });
         p.shutdown();
     });
 }
@@ -322,14 +480,20 @@ fn thumbnails_are_produced_cached_and_cancelled() {
         }
         assert!(results.iter().any(|(_, r)| r.is_ok()));
 
-        assert!(matches!(gen_.thumbnail_at(&video, -1.0), Err(CoreError::InvalidArgument(_))));
+        assert!(matches!(
+            gen_.thumbnail_at(&video, -1.0),
+            Err(CoreError::InvalidArgument(_))
+        ));
         assert!(gen_.thumbnail_at(Path::new("Z:/missing.mp4"), 1.0).is_err());
         // A time past the end is clamped by mpv to the last frame; either outcome is acceptable, no panic.
         if let Ok(p) = gen_.thumbnail_at(&video, 5000.0) {
             assert!(p.is_file());
         }
         gen_.shutdown();
-        assert!(matches!(gen_.thumbnail_at(&video, 40.0), Err(CoreError::Shutdown)));
+        assert!(matches!(
+            gen_.thumbnail_at(&video, 40.0),
+            Err(CoreError::Shutdown)
+        ));
     });
 }
 
@@ -339,12 +503,17 @@ fn seek_precision_frame_step_and_restart_notification() {
         let f = start(&dll, |_| {});
         open_and_wait(&f, "h264-1080p.mp4");
         let p = &f.player;
-        wait_for(10, "first restart", || f.rec.restarts.load(Ordering::SeqCst) > 0);
+        wait_for(10, "first restart", || {
+            f.rec.restarts.load(Ordering::SeqCst) > 0
+        });
         p.set_paused(true).unwrap();
         wait_for(10, "paused", || p.state().paused);
 
-        p.seek_absolute_with(10.0, SeekPrecision::Keyframes).unwrap();
-        wait_for(10, "keyframe seek", || (p.state().position - 10.0).abs() < 3.0);
+        p.seek_absolute_with(10.0, SeekPrecision::Keyframes)
+            .unwrap();
+        wait_for(10, "keyframe seek", || {
+            (p.state().position - 10.0).abs() < 3.0
+        });
         p.seek_absolute_with(12.0, SeekPrecision::Exact).unwrap();
         wait_for(10, "exact seek", || (p.state().position - 12.0).abs() < 0.1);
 
@@ -375,7 +544,10 @@ fn folder_position_and_resume_position_are_reported() {
         wait_for(20, "loaded", || !rec.loaded.lock().unwrap().is_empty());
         let (idx, count) = p.folder_position().expect("playlist after open");
         assert!(count >= 1 && idx < count);
-        assert_eq!(rec.loaded.lock().unwrap().last().unwrap().resume_position, None);
+        assert_eq!(
+            rec.loaded.lock().unwrap().last().unwrap().resume_position,
+            None
+        );
         p.seek_absolute(20.0).unwrap();
         wait_for(10, "seek", || (p.state().position - 20.0).abs() < 1.5);
         p.shutdown();
@@ -386,7 +558,14 @@ fn folder_position_and_resume_position_are_reported() {
         let p = Player::new(config(&dll), rec.clone()).unwrap();
         p.open(&sample("h264-1080p.mp4", true)).unwrap();
         wait_for(20, "loaded", || !rec.loaded.lock().unwrap().is_empty());
-        let r = rec.loaded.lock().unwrap().last().unwrap().resume_position.expect("resume position");
+        let r = rec
+            .loaded
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .resume_position
+            .expect("resume position");
         assert!((r - 20.0).abs() < 2.5, "{r}");
         p.shutdown();
     });
@@ -407,17 +586,28 @@ fn load_notification_is_prompt_and_ordered() {
     run_mpv(90, |dll| {
         let f = start(&dll, |_| {});
         let info = open_and_wait(&f, "hevc10-hdr10-2160p.mp4");
-        wait_for(20, "first restart", || f.rec.restarts.load(Ordering::SeqCst) > 0);
+        wait_for(20, "first restart", || {
+            f.rec.restarts.load(Ordering::SeqCst) > 0
+        });
         let log = f.rec.log.lock().unwrap().clone();
         let loaded_at = log.iter().find(|(_, e)| *e == Ev::Loaded).unwrap().0;
         let restart_at = log.iter().find(|(_, e)| *e == Ev::Restarted).unwrap().0;
-        assert!(loaded_at <= restart_at, "loaded must come before the first restart: {log:?}");
+        assert!(
+            loaded_at <= restart_at,
+            "loaded must come before the first restart: {log:?}"
+        );
         // The listener is called right after the core received FILE_LOADED: no mpv call in between.
         let lag = loaded_at.saturating_duration_since(info.loaded_at);
-        assert!(lag < Duration::from_millis(50), "listener called {lag:?} after FILE_LOADED");
+        assert!(
+            lag < Duration::from_millis(50),
+            "listener called {lag:?} after FILE_LOADED"
+        );
         assert!(info.duration > 14.0 && info.video_width == 3840 && !info.tracks.is_empty());
         // Track changes are never reported before the file is loaded.
-        assert!(log.first().map(|(_, e)| *e) != Some(Ev::TracksChanged), "{log:?}");
+        assert!(
+            log.first().map(|(_, e)| *e) != Some(Ev::TracksChanged),
+            "{log:?}"
+        );
         f.player.shutdown();
     });
 }
@@ -425,7 +615,9 @@ fn load_notification_is_prompt_and_ordered() {
 #[test]
 fn cast_media_describes_the_loaded_file() {
     use lanterna_core::cast::{AudioCodec, Container, Hdr, SubCodec, VideoCodec};
-    if !sample_or_skip("multi-audio-subs.mkv", true) || !sample_or_skip("hevc10-hdr10-2160p.mp4", true) {
+    if !sample_or_skip("multi-audio-subs.mkv", true)
+        || !sample_or_skip("hevc10-hdr10-2160p.mp4", true)
+    {
         return;
     }
     run_mpv(60, |dll| {
@@ -438,24 +630,45 @@ fn cast_media_describes_the_loaded_file() {
         assert_eq!(v.codec, VideoCodec::H264);
         assert_eq!(v.bit_depth, 8);
         assert_eq!(v.hdr, Hdr::Sdr);
-        let audio_tracks = info.tracks.iter().filter(|t| t.kind == TrackKind::Audio).count();
-        let sub_tracks = info.tracks.iter().filter(|t| t.kind == TrackKind::Subtitle).count();
-        assert_eq!((m.audio.len(), m.subtitles.len()), (audio_tracks, sub_tracks));
+        let audio_tracks = info
+            .tracks
+            .iter()
+            .filter(|t| t.kind == TrackKind::Audio)
+            .count();
+        let sub_tracks = info
+            .tracks
+            .iter()
+            .filter(|t| t.kind == TrackKind::Subtitle)
+            .count();
+        assert_eq!(
+            (m.audio.len(), m.subtitles.len()),
+            (audio_tracks, sub_tracks)
+        );
         assert!(m.audio.len() >= 2 && m.audio.iter().all(|a| a.channels >= 1));
-        assert!(m.audio.iter().any(|a| matches!(a.codec, AudioCodec::Aac | AudioCodec::Ac3 | AudioCodec::Mp3 | AudioCodec::Opus)));
+        assert!(m.audio.iter().any(|a| matches!(
+            a.codec,
+            AudioCodec::Aac | AudioCodec::Ac3 | AudioCodec::Mp3 | AudioCodec::Opus
+        )));
         assert!(m.subtitles.iter().any(|s| s.is_text()));
         eprintln!("multi-audio-subs.mkv: {m:?}");
 
         open_and_wait(&f, "hevc10-hdr10-2160p.mp4");
         // The decoder reports the pixel format and the transfer function a little after the file is loaded.
         wait_for(10, "10-bit HDR10 video parameters", || {
-            f.player.cast_media().ok().and_then(|m| m.video).is_some_and(|v| v.bit_depth == 10 && v.hdr == Hdr::Hdr10)
+            f.player
+                .cast_media()
+                .ok()
+                .and_then(|m| m.video)
+                .is_some_and(|v| v.bit_depth == 10 && v.hdr == Hdr::Hdr10)
         });
         let m = f.player.cast_media().unwrap();
         eprintln!("hevc10-hdr10-2160p.mp4: {m:?}");
         assert_eq!(m.container, Container::Mp4);
         let v = m.video.as_ref().expect("video");
-        assert_eq!((v.codec.clone(), v.width, v.height, v.bit_depth, v.hdr), (VideoCodec::Hevc, 3840, 2160, 10, Hdr::Hdr10));
+        assert_eq!(
+            (v.codec.clone(), v.width, v.height, v.bit_depth, v.hdr),
+            (VideoCodec::Hevc, 3840, 2160, 10, Hdr::Hdr10)
+        );
         let _ = SubCodec::Srt;
         f.player.shutdown();
     });
@@ -464,7 +677,12 @@ fn cast_media_describes_the_loaded_file() {
 #[test]
 fn cast_media_container_of_audio_samples() {
     use lanterna_core::cast::{AudioCodec, Container};
-    let names = ["audio/cover-embedded.mp3", "audio/flac-folder/track.flac", "audio/audiobook.m4b", "audio/no-cover.opus"];
+    let names = [
+        "audio/cover-embedded.mp3",
+        "audio/flac-folder/track.flac",
+        "audio/audiobook.m4b",
+        "audio/no-cover.opus",
+    ];
     if !names.iter().all(|n| sample_or_skip(n, true)) {
         return;
     }
@@ -475,7 +693,12 @@ fn cast_media_container_of_audio_samples() {
             open_and_wait(&f, n);
             let format = f.player.mpv_property("file-format").unwrap();
             let m = f.player.cast_media().unwrap();
-            eprintln!("{n}: file-format={format:?} -> {:?} audio={:?} video={:?}", m.container, m.audio.iter().map(|a| a.codec.clone()).collect::<Vec<_>>(), m.video.is_some());
+            eprintln!(
+                "{n}: file-format={format:?} -> {:?} audio={:?} video={:?}",
+                m.container,
+                m.audio.iter().map(|a| a.codec.clone()).collect::<Vec<_>>(),
+                m.video.is_some()
+            );
             assert!(m.video.is_none(), "cover art is not video: {n}");
             got.push((m.container, m.audio[0].codec.clone()));
         }

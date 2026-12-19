@@ -17,7 +17,14 @@ fn comps() -> Vec<Component> {
 fn the_readme_lines_become_components() {
     let c = comps();
     assert_eq!(c.len(), 5, "intro and header lines are skipped");
-    assert_eq!(c[0], Component { name: "mpv".into(), version: "0.42.0".into(), licence: "LGPL-2.1-or-later".into() });
+    assert_eq!(
+        c[0],
+        Component {
+            name: "mpv".into(),
+            version: "0.42.0".into(),
+            licence: "LGPL-2.1-or-later".into()
+        }
+    );
     assert_eq!(c[2].version, "d1af466", "commit ids are shortened");
     assert_eq!(c[3].licence, "MPL-1.1 / GPL-2.0+ / LGPL-2.1+");
     assert_eq!(c[4].licence, "MIT");
@@ -28,10 +35,17 @@ fn the_readme_lines_become_components() {
 
 #[test]
 fn the_real_readme_parses_when_present() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../vendor/libmpv/licenses/README.txt");
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../vendor/libmpv/licenses/README.txt"
+    );
     if let Ok(text) = std::fs::read_to_string(path) {
         let c = parse_components(&text);
-        assert!(c.iter().any(|c| c.name == "mpv" && c.licence.starts_with("LGPL")), "{c:?}");
+        assert!(
+            c.iter()
+                .any(|c| c.name == "mpv" && c.licence.starts_with("LGPL")),
+            "{c:?}"
+        );
         assert!(c.len() > 15);
     }
 }
@@ -39,11 +53,17 @@ fn the_real_readme_parses_when_present() {
 #[test]
 fn buttons_follow_what_is_available() {
     let both = AboutPanel::new(comps(), true, true, 700.0);
-    assert_eq!(both.stops(), vec![Part::Close, Part::Licences, Part::Notices]);
+    assert_eq!(
+        both.stops(),
+        vec![Part::Close, Part::Licences, Part::Notices]
+    );
     assert_eq!(both.focus, Part::Licences, "the first button has the focus");
     let none = AboutPanel::new(Vec::new(), false, false, 700.0);
     assert_eq!(none.stops(), vec![Part::Close]);
-    assert_eq!(none.item_texts(), vec![strings::about_no_licenses().to_string()]);
+    assert_eq!(
+        none.item_texts(),
+        vec![strings::about_no_licenses().to_string()]
+    );
     let only_notes = AboutPanel::new(comps(), false, true, 700.0);
     assert!(only_notes.part_rect(Part::Licences).is_none());
     assert_eq!(only_notes.part_rect(Part::Notices).unwrap().y, 250.0);
@@ -76,7 +96,10 @@ fn focusing_a_scrolled_away_button_brings_it_back() {
     p.focus = Part::Close;
     p.key(PanelKey::Tab { backwards: false });
     let r = p.part_rect(Part::Licences).unwrap();
-    assert!(r.y >= theme::SETTINGS_HEADER_H && r.bottom() <= 300.0, "{r:?}");
+    assert!(
+        r.y >= theme::SETTINGS_HEADER_H && r.bottom() <= 300.0,
+        "{r:?}"
+    );
 }
 
 #[test]

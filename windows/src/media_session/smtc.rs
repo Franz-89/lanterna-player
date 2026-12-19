@@ -10,8 +10,9 @@ use std::sync::{Arc, Mutex};
 use lanterna_core::media::formats::MediaKind;
 use windows::Foundation::{TimeSpan, TypedEventHandler};
 use windows::Media::{
-    MediaPlaybackStatus, MediaPlaybackType, PlaybackPositionChangeRequestedEventArgs, SystemMediaTransportControls,
-    SystemMediaTransportControlsButton, SystemMediaTransportControlsButtonPressedEventArgs,
+    MediaPlaybackStatus, MediaPlaybackType, PlaybackPositionChangeRequestedEventArgs,
+    SystemMediaTransportControls, SystemMediaTransportControlsButton,
+    SystemMediaTransportControlsButtonPressedEventArgs,
     SystemMediaTransportControlsTimelineProperties,
 };
 use windows::Storage::{StorageFile, Streams::RandomAccessStreamReference};
@@ -47,7 +48,9 @@ pub fn key_of(wparam: WPARAM) -> Option<MediaKey> {
         2 => Some(MediaKey::Stop),
         6 => Some(MediaKey::Next),
         7 => Some(MediaKey::Previous),
-        KEY_SEEK => Some(MediaKey::Seek(SEEK_MS.load(Ordering::Relaxed) as f64 / 1000.0)),
+        KEY_SEEK => Some(MediaKey::Seek(
+            SEEK_MS.load(Ordering::Relaxed) as f64 / 1000.0,
+        )),
         _ => None,
     }
 }
@@ -79,7 +82,9 @@ impl Drop for Smtc {
     fn drop(&mut self) {
         // Stop the callbacks (they post to a window that is going away) and leave the flyout.
         let _ = self.controls.RemoveButtonPressed(self.button_token);
-        let _ = self.controls.RemovePlaybackPositionChangeRequested(self.seek_token);
+        let _ = self
+            .controls
+            .RemovePlaybackPositionChangeRequested(self.seek_token);
         let _ = self.controls.SetIsEnabled(false);
     }
 }
@@ -87,7 +92,10 @@ impl Drop for Smtc {
 impl Smtc {
     /// Registers the window with the system's media controls. Must run on the UI thread.
     pub fn new(hwnd: HWND) -> windows::core::Result<Smtc> {
-        let interop = windows::core::factory::<SystemMediaTransportControls, ISystemMediaTransportControlsInterop>()?;
+        let interop = windows::core::factory::<
+            SystemMediaTransportControls,
+            ISystemMediaTransportControlsInterop,
+        >()?;
         // SAFETY: `hwnd` is our live top-level window.
         let controls: SystemMediaTransportControls = unsafe { interop.GetForWindow(hwnd)? };
         controls.SetIsEnabled(true)?;
@@ -103,38 +111,57 @@ impl Smtc {
                 let _ = PostMessageW(Some(HWND(raw as *mut _)), WM_SMTC, WPARAM(key), LPARAM(0));
             }
         };
-        let button_token = controls.ButtonPressed(&TypedEventHandler::<SystemMediaTransportControls, SystemMediaTransportControlsButtonPressedEventArgs>::new(
-            move |_, args| {
-                if let Some(args) = args.as_ref() {
-                    let b = args.Button()?;
-                    if b == SystemMediaTransportControlsButton::Play
-                        || b == SystemMediaTransportControlsButton::Pause
-                        || b == SystemMediaTransportControlsButton::Stop
-                        || b == SystemMediaTransportControlsButton::Next
-                        || b == SystemMediaTransportControlsButton::Previous
-                    {
-                        post(b.0 as usize);
-                    }
-                }
-                Ok(())
-            },
-        ))?;
-        let post_seek = post;
-        let seek_token = controls.PlaybackPositionChangeRequested(&TypedEventHandler::<
+        let button_token = controls.ButtonPressed(&TypedEventHandler::<
             SystemMediaTransportControls,
-            PlaybackPositionChangeRequestedEventArgs,
+            SystemMediaTransportControlsButtonPressedEventArgs,
         >::new(move |_, args| {
             if let Some(args) = args.as_ref() {
-                SEEK_MS.store(args.RequestedPlaybackPosition()?.whole_millis(), Ordering::Relaxed);
-                post_seek(KEY_SEEK);
+                let b = args.Button()?;
+                if b == SystemMediaTransportControlsButton::Play
+                    || b == SystemMediaTransportControlsButton::Pause
+                    || b == SystemMediaTransportControlsButton::Stop
+                    || b == SystemMediaTransportControlsButton::Next
+                    || b == SystemMediaTransportControlsButton::Previous
+                {
+                    post(b.0 as usize);
+                }
             }
             Ok(())
         }))?;
-        Ok(Smtc { hwnd, controls, buttons: None, status: None, button_token, seek_token, thumbnail: RefCell::new(None) })
+        let post_seek = post;
+        let seek_token =
+            controls.PlaybackPositionChangeRequested(&TypedEventHandler::<
+                SystemMediaTransportControls,
+                PlaybackPositionChangeRequestedEventArgs,
+            >::new(move |_, args| {
+                if let Some(args) = args.as_ref() {
+                    SEEK_MS.store(
+                        args.RequestedPlaybackPosition()?.whole_millis(),
+                        Ordering::Relaxed,
+                    );
+                    post_seek(KEY_SEEK);
+                }
+                Ok(())
+            }))?;
+        Ok(Smtc {
+            hwnd,
+            controls,
+            buttons: None,
+            status: None,
+            button_token,
+            seek_token,
+            thumbnail: RefCell::new(None),
+        })
     }
 
     /// Metadata shown in the flyout.
-    pub fn set_metadata(&self, kind: MediaKind, title: &str, artist: Option<&str>, album: Option<&str>) {
+    pub fn set_metadata(
+        &self,
+        kind: MediaKind,
+        title: &str,
+        artist: Option<&str>,
+        album: Option<&str>,
+    ) {
         let result = (|| {
             let updater = self.controls.DisplayUpdater()?;
             match kind {
@@ -170,18 +197,26 @@ impl Smtc {
         let slot: ThumbnailSlot = Arc::default();
         let result = Arc::clone(&slot);
         let raw = self.hwnd.0 as isize;
-        let started = StorageFile::GetFileFromPathAsync(&HSTRING::from(path.as_os_str())).and_then(|op| {
-            op.when(move |file| match file.and_then(|file| RandomAccessStreamReference::CreateFromFile(&file)) {
-                Ok(thumbnail) => {
-                    *result.lock().unwrap_or_else(|e| e.into_inner()) = Some(thumbnail);
-                    // SAFETY: posting to a window handle; a destroyed window only makes the call fail.
-                    unsafe {
-                        let _ = PostMessageW(Some(HWND(raw as *mut _)), WM_SMTC_THUMBNAIL, WPARAM(0), LPARAM(0));
+        let started =
+            StorageFile::GetFileFromPathAsync(&HSTRING::from(path.as_os_str())).and_then(|op| {
+                op.when(move |file| {
+                    match file.and_then(|file| RandomAccessStreamReference::CreateFromFile(&file)) {
+                        Ok(thumbnail) => {
+                            *result.lock().unwrap_or_else(|e| e.into_inner()) = Some(thumbnail);
+                            // SAFETY: posting to a window handle; a destroyed window only makes the call fail.
+                            unsafe {
+                                let _ = PostMessageW(
+                                    Some(HWND(raw as *mut _)),
+                                    WM_SMTC_THUMBNAIL,
+                                    WPARAM(0),
+                                    LPARAM(0),
+                                );
+                            }
+                        }
+                        Err(e) => log::debug!("cannot open the now-playing cover: {e}"),
                     }
-                }
-                Err(e) => log::debug!("cannot open the now-playing cover: {e}"),
-            })
-        });
+                })
+            });
         match started {
             Ok(()) => *self.thumbnail.borrow_mut() = Some(slot),
             Err(e) => log::debug!("cannot request the now-playing cover: {e}"),
@@ -189,7 +224,11 @@ impl Smtc {
     }
 
     pub fn on_thumbnail_ready(&self) {
-        let thumbnail = self.thumbnail.borrow().as_ref().and_then(|s| s.lock().unwrap_or_else(|e| e.into_inner()).take());
+        let thumbnail = self
+            .thumbnail
+            .borrow()
+            .as_ref()
+            .and_then(|s| s.lock().unwrap_or_else(|e| e.into_inner()).take());
         if let Some(thumbnail) = thumbnail {
             self.apply_thumbnail(Some(&thumbnail));
         }
@@ -224,7 +263,10 @@ impl Smtc {
             return;
         }
         self.buttons = Some((previous, next));
-        let result = self.controls.SetIsPreviousEnabled(previous).and_then(|()| self.controls.SetIsNextEnabled(next));
+        let result = self
+            .controls
+            .SetIsPreviousEnabled(previous)
+            .and_then(|()| self.controls.SetIsNextEnabled(next));
         if let Err(e) = result {
             log::debug!("cannot update the media buttons: {e}");
         }

@@ -43,7 +43,13 @@ fn animates_then_finishes_and_goes_idle() {
 #[test]
 fn unchanged_opacity_needs_no_ticks() {
     let mut a = Animator::default();
-    a.start(Target::Osd, 1.0, 1.0, Duration::from_millis(100), Instant::now());
+    a.start(
+        Target::Osd,
+        1.0,
+        1.0,
+        Duration::from_millis(100),
+        Instant::now(),
+    );
     assert!(!a.is_active());
 }
 
@@ -59,7 +65,11 @@ fn restarting_replaces_and_cancel_removes() {
     a.cancel(Target::ViewReset);
     let values = a.tick(t0);
     assert!(values.contains(&(Target::Glyph, 1.0)));
-    assert!(values.iter().any(|(t, v)| *t == Target::Osd && (*v - 0.4).abs() < 1e-6));
+    assert!(
+        values
+            .iter()
+            .any(|(t, v)| *t == Target::Osd && (*v - 0.4).abs() < 1e-6)
+    );
     assert!(a.is_active(), "the OSD animation is still running");
     a.tick(t0 + Duration::from_secs(1));
     assert!(!a.is_active());

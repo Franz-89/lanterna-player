@@ -4,33 +4,38 @@ mod geometry;
 
 pub mod wndproc;
 
-
 use std::sync::atomic::Ordering;
 
 use lanterna_core::WindowGeometry;
-use lanterna_core::common::window_geometry::{self, DeviceSnap, ModeMemory, Rect, RememberPolicy, RestorePolicy, Visibility, WholePixels, WindowMode};
+use lanterna_core::common::window_geometry::{
+    self, DeviceSnap, ModeMemory, Rect, RememberPolicy, RestorePolicy, Visibility, WholePixels,
+    WindowMode,
+};
 use lanterna_core::settings::WindowSize;
+use lanterna_kit::window::{monitor_info, outer_size_for_client, top_level_class};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BLACK_BRUSH, GetStockObject, HBRUSH, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MonitorFromRect, MonitorFromWindow};
-use lanterna_kit::window::{monitor_info, outer_size_for_client, top_level_class};
+    BLACK_BRUSH, GetStockObject, HBRUSH, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL,
+    MonitorFromRect, MonitorFromWindow,
+};
 use windows::Win32::UI::HiDpi::GetSystemMetricsForDpi;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CS_DBLCLKS, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, GWL_STYLE, GetWindowLongPtrW,
-    GetWindowPlacement, GetWindowRect, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, GWL_EXSTYLE, IDC_ARROW, LoadCursorW,
-    IsIconic, IsZoomed, WS_EX_TOPMOST,
-    RegisterClassExW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, WINDOW_EX_STYLE,
-    WINDOWPLACEMENT, WNDCLASSEXW, WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_DISABLED, WS_OVERLAPPEDWINDOW,
-    WS_POPUP, WS_VISIBLE, WPF_RESTORETOMAXIMIZED, SW_SHOWMAXIMIZED};
+    CS_DBLCLKS, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, GWL_EXSTYLE, GWL_STYLE,
+    GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST,
+    IDC_ARROW, IsIconic, IsZoomed, LoadCursorW, RegisterClassExW, SW_SHOWMAXIMIZED,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
+    SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, WINDOW_EX_STYLE, WINDOWPLACEMENT,
+    WNDCLASSEXW, WNDPROC, WPF_RESTORETOMAXIMIZED, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+    WS_DISABLED, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
+};
 use windows::core::{PCWSTR, w};
 
 pub use lanterna_kit::window::{client_size, dpi_of, style_frame};
 
 use crate::audio_mode::frame::{AUDIO_FRAMED, fit_to_audio};
 use crate::pip::window::PipSaved;
-use crate::theme;
 use crate::platform::util::wide;
+use crate::theme;
 
 const MAIN_CLASS: PCWSTR = w!("LanternaMain");
 const VIDEO_CLASS: PCWSTR = w!("LanternaVideo");
@@ -49,12 +54,17 @@ pub struct WindowState {
     pub(crate) pip: Option<PipSaved>,
 }
 
-
 impl WindowState {
     pub fn new(user_shaped: bool) -> WindowState {
         WindowState {
-            fullscreen: false, audio: false, audio_width: None, audio_size_pending: false,
-            saved_style: 0, saved_place: WINDOWPLACEMENT::default(), user_shaped, pip: None,
+            fullscreen: false,
+            audio: false,
+            audio_width: None,
+            audio_size_pending: false,
+            saved_style: 0,
+            saved_place: WINDOWPLACEMENT::default(),
+            user_shaped,
+            pip: None,
         }
     }
 
@@ -62,10 +72,6 @@ impl WindowState {
         self.pip.is_some()
     }
 }
-
-
-
-
 
 /// Registers the window classes. Both paint black so no frame is ever white.
 pub fn register_classes(hinst: HINSTANCE, main_proc: WNDPROC) -> windows::core::Result<()> {
@@ -98,20 +104,14 @@ unsafe extern "system" fn container_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: L
 }
 
 pub(crate) const MAIN_STYLE: windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE =
-    windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(WS_OVERLAPPEDWINDOW.0 | WS_CLIPCHILDREN.0);
-
-
-
-
-
+    windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(
+        WS_OVERLAPPEDWINDOW.0 | WS_CLIPCHILDREN.0,
+    );
 
 pub fn normal(hwnd: HWND) -> bool {
     // SAFETY: plain queries.
     unsafe { !IsIconic(hwnd).as_bool() && !IsZoomed(hwnd).as_bool() }
 }
-
-
-
 
 /// Requested placement of the main window in physical pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -133,11 +133,23 @@ pub(crate) fn work_area(rect: &RECT) -> RECT {
 pub fn initial_placement(saved: Option<&WindowGeometry>, dpi: u32) -> Placement {
     let scale = dpi as f32 / 96.0;
     if let Some(g) = saved {
-        let rect = RECT { left: g.x, top: g.y, right: g.x + g.width as i32, bottom: g.y + g.height as i32 };
+        let rect = RECT {
+            left: g.x,
+            top: g.y,
+            right: g.x + g.width as i32,
+            bottom: g.y + g.height as i32,
+        };
         // SAFETY: plain query.
         let monitor = unsafe { MonitorFromRect(&rect, MONITOR_DEFAULTTONULL) };
         // The monitor the saved window touches, if any: the rule then only checks the size limits.
-        let screens: Vec<Rect> = if monitor.is_invalid() { Vec::new() } else { monitor_info(monitor).map(|mi| core_rect(mi.rcMonitor)).into_iter().collect() };
+        let screens: Vec<Rect> = if monitor.is_invalid() {
+            Vec::new()
+        } else {
+            monitor_info(monitor)
+                .map(|mi| core_rect(mi.rcMonitor))
+                .into_iter()
+                .collect()
+        };
         let work = work_area(&rect);
         let policy = RestorePolicy {
             min_size: (200, 150),
@@ -146,12 +158,23 @@ pub fn initial_placement(saved: Option<&WindowGeometry>, dpi: u32) -> Placement 
             fit_into: Some((work.right - work.left, work.bottom - work.top)),
         };
         if let Some(r) = window_geometry::restore_geometry(g, &screens, &policy) {
-            return Placement { pos: Some((g.x, g.y)), size: (r.width as i32, r.height as i32), maximized: g.maximized };
+            return Placement {
+                pos: Some((g.x, g.y)),
+                size: (r.width as i32, r.height as i32),
+                maximized: g.maximized,
+            };
         }
     }
-    let client = ((theme::DEFAULT_CLIENT_W as f32 * scale) as i32, (theme::DEFAULT_CLIENT_H as f32 * scale) as i32);
+    let client = (
+        (theme::DEFAULT_CLIENT_W as f32 * scale) as i32,
+        (theme::DEFAULT_CLIENT_H as f32 * scale) as i32,
+    );
     let size = outer_size_for_client(client, MAIN_STYLE, WINDOW_EX_STYLE(0), dpi).unwrap_or(client);
-    Placement { pos: None, size, maximized: false }
+    Placement {
+        pos: None,
+        size,
+        maximized: false,
+    }
 }
 
 /// Creates the (hidden) main window and its disabled video container child.
@@ -160,7 +183,20 @@ pub fn create_windows(hinst: HINSTANCE, p: &Placement) -> windows::core::Result<
     // SAFETY: classes are registered; all pointers outlive the calls.
     unsafe {
         let (x, y) = p.pos.unwrap_or((CW_USEDEFAULT, CW_USEDEFAULT));
-        let hwnd = CreateWindowExW(WINDOW_EX_STYLE(0), MAIN_CLASS, PCWSTR(title.as_ptr()), MAIN_STYLE, x, y, p.size.0, p.size.1, None, None, Some(hinst), None)?;
+        let hwnd = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            MAIN_CLASS,
+            PCWSTR(title.as_ptr()),
+            MAIN_STYLE,
+            x,
+            y,
+            p.size.0,
+            p.size.1,
+            None,
+            None,
+            Some(hinst),
+            None,
+        )?;
         style_frame(hwnd);
         let (w, h) = client_size(hwnd);
         // Hit-testing skips disabled windows, so mouse input reaches the main window instead of
@@ -186,12 +222,20 @@ pub fn create_windows(hinst: HINSTANCE, p: &Placement) -> windows::core::Result<
 /// Smallest outer window size for the minimum client size at `dpi`.
 pub fn min_outer_size(dpi: u32) -> (i32, i32) {
     let s = dpi as f32 / 96.0;
-    let client = ((theme::MIN_CLIENT_W as f32 * s) as i32, (theme::MIN_CLIENT_H as f32 * s) as i32);
+    let client = (
+        (theme::MIN_CLIENT_W as f32 * s) as i32,
+        (theme::MIN_CLIENT_H as f32 * s) as i32,
+    );
     outer_size_for_client(client, MAIN_STYLE, WINDOW_EX_STYLE(0), dpi).unwrap_or(client)
 }
 
 /// Scales video pixels to client pixels, subject to the minimum size and available work area.
-pub fn scaled_client_size(video: (u32, u32), scale: f64, available: (i32, i32), min: (i32, i32)) -> (i32, i32) {
+pub fn scaled_client_size(
+    video: (u32, u32),
+    scale: f64,
+    available: (i32, i32),
+    min: (i32, i32),
+) -> (i32, i32) {
     let (w, h) = window_geometry::scaled_size(
         (f64::from(video.0), f64::from(video.1)),
         scale,
@@ -203,7 +247,12 @@ pub fn scaled_client_size(video: (u32, u32), scale: f64, available: (i32, i32), 
 }
 
 fn core_rect(r: RECT) -> Rect {
-    Rect::new(f64::from(r.left), f64::from(r.top), f64::from(r.right), f64::from(r.bottom))
+    Rect::new(
+        f64::from(r.left),
+        f64::from(r.top),
+        f64::from(r.right),
+        f64::from(r.bottom),
+    )
 }
 
 /// Places an outer window around a centre while keeping it inside the work area.
@@ -225,7 +274,8 @@ pub fn fit_to_video(hwnd: HWND, video: (u32, u32), mode: WindowSize, center_on_m
         let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
         let Some(mi) = monitor_info(mon) else { return };
         let work = mi.rcWork;
-        let (fw, fh) = outer_size_for_client((0, 0), MAIN_STYLE, WINDOW_EX_STYLE(0), dpi).unwrap_or_default();
+        let (fw, fh) =
+            outer_size_for_client((0, 0), MAIN_STYLE, WINDOW_EX_STYLE(0), dpi).unwrap_or_default();
         let avail = ((work.right - work.left) - fw, (work.bottom - work.top) - fh);
         let min = (
             (theme::MIN_CLIENT_W as f32 * dpi as f32 / 96.0) as i32,
@@ -238,17 +288,32 @@ pub fn fit_to_video(hwnd: HWND, video: (u32, u32), mode: WindowSize, center_on_m
         };
         let (ow, oh) = (cw + fw, ch + fh);
         let (x, y) = if center_on_monitor || mode == WindowSize::Custom {
-            let (x, y) = window_geometry::centered_origin(&core_rect(work), (f64::from(ow), f64::from(oh)), WholePixels::Truncate);
+            let (x, y) = window_geometry::centered_origin(
+                &core_rect(work),
+                (f64::from(ow), f64::from(oh)),
+                WholePixels::Truncate,
+            );
             (x as i32, y as i32)
         } else {
             let mut r = RECT::default();
             if GetWindowRect(hwnd, &mut r).is_err() {
                 return;
             }
-            let center = (r.left + (r.right - r.left) / 2, r.top + (r.bottom - r.top) / 2);
+            let center = (
+                r.left + (r.right - r.left) / 2,
+                r.top + (r.bottom - r.top) / 2,
+            );
             place_around_center(center, (ow, oh), work)
         };
-        let _ = SetWindowPos(hwnd, None, x, y, ow, oh, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            x,
+            y,
+            ow,
+            oh,
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+        );
     }
 }
 
@@ -259,35 +324,59 @@ fn placement_geometry(wp: &WINDOWPLACEMENT) -> Option<WindowGeometry> {
     // SAFETY: plain monitor lookup.
     let mon = unsafe { MonitorFromRect(&normal, MONITOR_DEFAULTTONEAREST) };
     let mi = monitor_info(mon).unwrap_or_default();
-    let (dx, dy) = (mi.rcWork.left - mi.rcMonitor.left, mi.rcWork.top - mi.rcMonitor.top);
-    let maximized = wp.showCmd == SW_SHOWMAXIMIZED.0 as u32 || (wp.flags.0 & WPF_RESTORETOMAXIMIZED.0) != 0;
+    let (dx, dy) = (
+        mi.rcWork.left - mi.rcMonitor.left,
+        mi.rcWork.top - mi.rcMonitor.top,
+    );
+    let maximized =
+        wp.showCmd == SW_SHOWMAXIMIZED.0 as u32 || (wp.flags.0 & WPF_RESTORETOMAXIMIZED.0) != 0;
     let (w, h) = (normal.right - normal.left, normal.bottom - normal.top);
     if w <= 0 || h <= 0 {
         return None;
     }
-    Some(WindowGeometry { x: normal.left + dx, y: normal.top + dy, width: w as u32, height: h as u32, maximized })
+    Some(WindowGeometry {
+        x: normal.left + dx,
+        y: normal.top + dy,
+        width: w as u32,
+        height: h as u32,
+        maximized,
+    })
 }
 
 /// Position and size to remember: the normal (restored) rectangle, in screen pixels. Full screen and
 /// Picture-in-Picture give back the placement saved when they began.
 pub fn capture_geometry(hwnd: HWND, state: &WindowState) -> Option<WindowGeometry> {
-    let mut wp = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+    let mut wp = WINDOWPLACEMENT {
+        length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+        ..Default::default()
+    };
     // SAFETY: valid out pointer.
-    let current = unsafe { GetWindowPlacement(hwnd, &mut wp) }.is_ok().then(|| placement_geometry(&wp)).flatten();
+    let current = unsafe { GetWindowPlacement(hwnd, &mut wp) }
+        .is_ok()
+        .then(|| placement_geometry(&wp))
+        .flatten();
     let mut active = Vec::new();
     if state.fullscreen {
         // The placement of a fullscreen window was saved when entering.
-        active.push(ModeMemory { mode: WindowMode::Fullscreen, before: placement_geometry(&state.saved_place) });
+        active.push(ModeMemory {
+            mode: WindowMode::Fullscreen,
+            before: placement_geometry(&state.saved_place),
+        });
     }
     if let Some(p) = &state.pip {
-        active.push(ModeMemory { mode: WindowMode::Pip, before: placement_geometry(&p.place) });
+        active.push(ModeMemory {
+            mode: WindowMode::Pip,
+            before: placement_geometry(&p.place),
+        });
     }
     window_geometry::remember_geometry(&active, current, &REMEMBER)
 }
 
 /// Full screen wins over Picture-in-Picture; the audio window is left to the caller, which does not save then.
-const REMEMBER: RememberPolicy =
-    RememberPolicy { priority: &[WindowMode::Fullscreen, WindowMode::Pip], audio_without_video_saves_nothing: false };
+const REMEMBER: RememberPolicy = RememberPolicy {
+    priority: &[WindowMode::Fullscreen, WindowMode::Pip],
+    audio_without_video_saves_nothing: false,
+};
 
 /// Switches between fullscreen (borderless, covering the monitor) and the previous placement.
 pub fn toggle_fullscreen(hwnd: HWND, state: &mut WindowState) {
@@ -302,8 +391,20 @@ pub fn toggle_fullscreen(hwnd: HWND, state: &mut WindowState) {
             state.saved_style = GetWindowLongPtrW(hwnd, GWL_STYLE);
             let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
             let r = monitor_info(mon).unwrap_or_default().rcMonitor;
-            SetWindowLongPtrW(hwnd, GWL_STYLE, (WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN).0 as isize);
-            let _ = SetWindowPos(hwnd, Some(HWND_TOP), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
+            SetWindowLongPtrW(
+                hwnd,
+                GWL_STYLE,
+                (WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN).0 as isize,
+            );
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_TOP),
+                r.left,
+                r.top,
+                r.right - r.left,
+                r.bottom - r.top,
+                SWP_FRAMECHANGED | SWP_NOOWNERZORDER,
+            );
             state.fullscreen = true;
         } else {
             SetWindowLongPtrW(hwnd, GWL_STYLE, state.saved_style);
@@ -330,7 +431,6 @@ pub fn toggle_fullscreen(hwnd: HWND, state: &mut WindowState) {
     }
 }
 
-
 // ---------------------------------------------------------------------------- always on top
 
 pub fn is_topmost(hwnd: HWND) -> bool {
@@ -355,17 +455,11 @@ pub fn set_topmost(hwnd: HWND, on: bool) {
 
 // ---------------------------------------------------------------------------- Picture-in-Picture
 
-
-
-
-
-
-
-
-
-
 /// System metric at the DPI of `hwnd` (drag threshold and similar).
-pub fn metric(hwnd: HWND, index: windows::Win32::UI::WindowsAndMessaging::SYSTEM_METRICS_INDEX) -> i32 {
+pub fn metric(
+    hwnd: HWND,
+    index: windows::Win32::UI::WindowsAndMessaging::SYSTEM_METRICS_INDEX,
+) -> i32 {
     // SAFETY: plain query.
     unsafe { GetSystemMetricsForDpi(index, dpi_of(hwnd)) }
 }

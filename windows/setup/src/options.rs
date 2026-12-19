@@ -1,7 +1,7 @@
 //! Install and uninstall options, language choice and the rollback error.
 
-use std::io;
 use lanterna_kit::strings::{Key, Lang, text_in};
+use std::io;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct InstallOptions {
@@ -77,7 +77,9 @@ pub(crate) fn with_rollback(error: io::Error, restored: bool) -> io::Error {
 }
 
 pub(crate) fn rolled_back(error: &io::Error) -> bool {
-    error.get_ref().is_some_and(|inner| inner.is::<RolledBack>())
+    error
+        .get_ref()
+        .is_some_and(|inner| inner.is::<RolledBack>())
 }
 
 /// The kit's matching, plus the language names Inno Setup accepts for `/LANG`.
@@ -90,12 +92,28 @@ pub(crate) fn match_language(tag: &str) -> Option<Lang> {
     lanterna_kit::strings::match_language(named.unwrap_or(tag))
 }
 
-pub(crate) fn choose_silent(previous: PreviousChoices, requested: Option<&str>, windows: &[String]) -> SilentOptions {
-    let system = || windows.iter().find_map(|tag| match_language(tag)).unwrap_or(Lang::En);
+pub(crate) fn choose_silent(
+    previous: PreviousChoices,
+    requested: Option<&str>,
+    windows: &[String],
+) -> SilentOptions {
+    let system = || {
+        windows
+            .iter()
+            .find_map(|tag| match_language(tag))
+            .unwrap_or(Lang::En)
+    };
     let requested = requested.and_then(match_language);
-    let installer = previous.registry_language.filter(|tag| !tag.trim().is_empty());
-    let language = installer.clone().unwrap_or_else(|| requested.unwrap_or_else(system).code().into());
-    let association = previous.app_language.as_deref().and_then(match_language)
+    let installer = previous
+        .registry_language
+        .filter(|tag| !tag.trim().is_empty());
+    let language = installer
+        .clone()
+        .unwrap_or_else(|| requested.unwrap_or_else(system).code().into());
+    let association = previous
+        .app_language
+        .as_deref()
+        .and_then(match_language)
         .or_else(|| installer.as_deref().and_then(match_language))
         .or(requested)
         .unwrap_or_else(system);

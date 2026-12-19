@@ -33,10 +33,18 @@ fn parse_line(line: &str) -> Option<Component> {
         return None;
     }
     // A commit id is too long to read: keep its start.
-    let version = if version.len() >= 20 && version.chars().all(|c| c.is_ascii_hexdigit()) { &version[..7] } else { version };
+    let version = if version.len() >= 20 && version.chars().all(|c| c.is_ascii_hexdigit()) {
+        &version[..7]
+    } else {
+        version
+    };
     // "MIT; Rust crates ..." and "LGPL-2.1-or-later, -Dgpl=false" are long: the first licence says enough.
     let licence = inside.split([',', ';']).next().unwrap_or(inside).trim();
-    Some(Component { name: name.to_string(), version: version.to_string(), licence: licence.to_string() })
+    Some(Component {
+        name: name.to_string(),
+        version: version.to_string(),
+        licence: licence.to_string(),
+    })
 }
 
 #[cfg(test)]
@@ -55,8 +63,22 @@ libdovi 3.4.0 (MIT; Rust crates dolby_vision, bitvec ... MIT/Apache-2.0)  https:
     fn the_readme_lines_become_components() {
         let c = parse_components(README);
         assert_eq!(c.len(), 5, "intro and header lines are skipped");
-        assert_eq!(c[0], Component { name: "mpv".into(), version: "0.42.0".into(), licence: "LGPL-2.1-or-later".into() });
-        assert_eq!(c[1], Component { name: "libass".into(), version: "0.17.5".into(), licence: "ISC".into() });
+        assert_eq!(
+            c[0],
+            Component {
+                name: "mpv".into(),
+                version: "0.42.0".into(),
+                licence: "LGPL-2.1-or-later".into()
+            }
+        );
+        assert_eq!(
+            c[1],
+            Component {
+                name: "libass".into(),
+                version: "0.17.5".into(),
+                licence: "ISC".into()
+            }
+        );
         assert_eq!(c[2].version, "d1af466", "commit ids are shortened");
         assert_eq!(c[3].licence, "MPL-1.1 / GPL-2.0+ / LGPL-2.1+");
         assert_eq!(c[4].licence, "MIT");
@@ -79,12 +101,21 @@ libdovi 3.4.0 (MIT; Rust crates dolby_vision, bitvec ... MIT/Apache-2.0)  https:
     #[test]
     fn a_name_without_a_version_keeps_an_empty_version() {
         let c = parse_components("zlib (Zlib) https://zlib.net/x.tar.gz");
-        assert_eq!(c, [Component { name: "zlib".into(), version: String::new(), licence: "Zlib".into() }]);
+        assert_eq!(
+            c,
+            [Component {
+                name: "zlib".into(),
+                version: String::new(),
+                licence: "Zlib".into()
+            }]
+        );
     }
 
     #[test]
     fn only_long_hexadecimal_versions_are_shortened() {
-        let c = parse_components("a 0123456789abcdef0123 (MIT) https://x\nb 0123456789abcdef012 (MIT) https://x\nc 0123456789abcdef0123g (MIT) https://x");
+        let c = parse_components(
+            "a 0123456789abcdef0123 (MIT) https://x\nb 0123456789abcdef012 (MIT) https://x\nc 0123456789abcdef0123g (MIT) https://x",
+        );
         assert_eq!(c[0].version, "0123456");
         assert_eq!(c[1].version, "0123456789abcdef012");
         assert_eq!(c[2].version, "0123456789abcdef0123g");

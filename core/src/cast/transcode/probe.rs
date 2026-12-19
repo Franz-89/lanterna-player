@@ -19,7 +19,8 @@ pub(crate) fn parse_encoder_list(text: &str) -> HashSet<String> {
             let flags = words.next()?;
             let name = words.next()?;
             // " V....D h264_amf   description": six flag characters, the first is the media type.
-            (flags.len() == 6 && flags.starts_with(['V', 'A', 'S']) && name != "=").then(|| name.to_string())
+            (flags.len() == 6 && flags.starts_with(['V', 'A', 'S']) && name != "=")
+                .then(|| name.to_string())
         })
         .collect()
 }
@@ -42,9 +43,17 @@ pub(crate) fn probe_cases_on(host: Host, available: &HashSet<String>) -> Vec<Pro
             if !encoder.makes(codec) || !available.contains(encoder.ffmpeg_name(codec)) {
                 continue;
             }
-            cases.push(ProbeCase { encoder, codec, ten_bit: false });
+            cases.push(ProbeCase {
+                encoder,
+                codec,
+                ten_bit: false,
+            });
             if codec == OutVideo::Hevc {
-                cases.push(ProbeCase { encoder, codec, ten_bit: true });
+                cases.push(ProbeCase {
+                    encoder,
+                    codec,
+                    ten_bit: true,
+                });
             }
         }
     }
@@ -58,7 +67,9 @@ pub(crate) fn probe_cases_on(host: Host, available: &HashSet<String>) -> Vec<Pro
 /// `yuv420p`. A VA-API driver without an encoder for the codec makes the probe fail, as it should.
 pub(crate) fn probe_args(case: ProbeCase) -> Vec<String> {
     let format = pixel_format(case.encoder, case.ten_bit);
-    let mut a: Vec<String> = ["-hide_banner", "-nostdin", "-v", "error"].map(String::from).to_vec();
+    let mut a: Vec<String> = ["-hide_banner", "-nostdin", "-v", "error"]
+        .map(String::from)
+        .to_vec();
     let upload = if case.encoder == HwEncoder::Vaapi {
         a.extend(VAAPI_DEVICE.map(String::from));
         ",hwupload"
@@ -66,7 +77,9 @@ pub(crate) fn probe_args(case: ProbeCase) -> Vec<String> {
         ""
     };
     a.push("-filter_complex".into());
-    a.push(format!("color=c=black:s=256x144:r=25:d=0.2,format={format}{upload}[v]"));
+    a.push(format!(
+        "color=c=black:s=256x144:r=25:d=0.2,format={format}{upload}[v]"
+    ));
     a.extend(["-map", "[v]", "-c:v"].map(String::from));
     a.push(case.encoder.ffmpeg_name(case.codec).to_string());
     if case.ten_bit {
@@ -80,7 +93,10 @@ pub(crate) fn probe_args(case: ProbeCase) -> Vec<String> {
 pub(crate) fn caps_from_results(results: &[(ProbeCase, bool)]) -> EncoderCaps {
     let mut support = [HwSupport::NONE; HwEncoder::PREFERRED.len()];
     for (case, _) in results.iter().filter(|(_, ok)| *ok) {
-        let s = &mut support[HwEncoder::PREFERRED.iter().position(|e| *e == case.encoder).unwrap_or(0)];
+        let s = &mut support[HwEncoder::PREFERRED
+            .iter()
+            .position(|e| *e == case.encoder)
+            .unwrap_or(0)];
         match (case.codec, case.ten_bit) {
             (OutVideo::H264, _) => s.h264 = true,
             (OutVideo::Hevc, false) => s.hevc = true,
@@ -88,15 +104,19 @@ pub(crate) fn caps_from_results(results: &[(ProbeCase, bool)]) -> EncoderCaps {
         }
     }
     // 10-bit HEVC means nothing without 8-bit HEVC on the same encoder.
-    HwEncoder::PREFERRED.into_iter().zip(support).fold(EncoderCaps::default(), |caps, (encoder, mut s)| {
-        s.hevc_10bit &= s.hevc;
-        caps.with(encoder, s)
-    })
+    HwEncoder::PREFERRED.into_iter().zip(support).fold(
+        EncoderCaps::default(),
+        |caps, (encoder, mut s)| {
+            s.hevc_10bit &= s.hevc;
+            caps.with(encoder, s)
+        },
+    )
 }
 
 /// The VA-API device of a probe or a conversion: the default one (the first render node), named `va`, and
 /// the device of `hwupload`.
-pub(super) const VAAPI_DEVICE: [&str; 4] = ["-init_hw_device", "vaapi=va", "-filter_hw_device", "va"];
+pub(super) const VAAPI_DEVICE: [&str; 4] =
+    ["-init_hw_device", "vaapi=va", "-filter_hw_device", "va"];
 
 /// The pixel format the encoder takes from the CPU filters (VA-API uploads it afterwards).
 pub(super) fn pixel_format(encoder: HwEncoder, ten_bit: bool) -> &'static str {
@@ -112,7 +132,11 @@ impl EncoderCaps {
     /// encode (timeout 10 s), all at the same time. Takes a fraction of a second; the UI should cache the
     /// result. An `ffmpeg` that cannot run gives no encoders at all.
     pub fn probe(ffmpeg: &Path) -> EncoderCaps {
-        let list = match run_capture(ffmpeg, &["-hide_banner", "-encoders"].map(OsString::from), PROBE_TIMEOUT) {
+        let list = match run_capture(
+            ffmpeg,
+            &["-hide_banner", "-encoders"].map(OsString::from),
+            PROBE_TIMEOUT,
+        ) {
             Ok(out) => String::from_utf8_lossy(&out).into_owned(),
             Err(e) => {
                 log::warn!("cast: cannot list the encoders: {e}");
@@ -125,7 +149,8 @@ impl EncoderCaps {
                 .iter()
                 .map(|case| {
                     scope.spawn(move || {
-                        let args: Vec<OsString> = probe_args(*case).into_iter().map(OsString::from).collect();
+                        let args: Vec<OsString> =
+                            probe_args(*case).into_iter().map(OsString::from).collect();
                         let result = run_capture(ffmpeg, &args, PROBE_TIMEOUT);
                         if let Err(e) = &result {
                             log::debug!("cast: probe {:?} failed: {e}", case);

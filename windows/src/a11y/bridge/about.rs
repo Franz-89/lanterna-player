@@ -1,7 +1,7 @@
 //! UI Automation: the About panel.
 
-use crate::app::App;
 use crate::a11y::uia::{ElemId, Info, Role};
+use crate::app::App;
 use crate::panels::about::about_panel;
 use crate::platform::util::Rect;
 use crate::strings;
@@ -11,7 +11,9 @@ impl App {
     pub(crate) fn about_item_at(&self, x: i32, y: i32) -> Option<ElemId> {
         let a = self.about_ref()?;
         let (lx, ly) = self.ui.as_ref()?.overlay_local_point(x, y);
-        (0..a.item_texts().len()).find(|i| a.item_rect(*i).contains(lx, ly) && a.is_visible(a.item_rect(*i))).map(ElemId::AboutItem)
+        (0..a.item_texts().len())
+            .find(|i| a.item_rect(*i).contains(lx, ly) && a.is_visible(a.item_rect(*i)))
+            .map(ElemId::AboutItem)
     }
 
     pub(crate) fn about_info(&mut self, id: ElemId) -> Option<Info> {
@@ -26,21 +28,41 @@ impl App {
             }
             ElemId::AboutVersion => {
                 let r = a.version_rect();
-                let mut i = Info::new(strings::about_version_label(&a.version), Role::Text, "AboutVersion");
+                let mut i = Info::new(
+                    strings::about_version_label(&a.version),
+                    Role::Text,
+                    "AboutVersion",
+                );
                 i.rect = to_screen(r);
                 i.offscreen = !a.is_visible(r);
                 return Some(i);
             }
             ElemId::AboutItem(n) => {
                 let r = a.item_rect(n);
-                let mut i = Info::new(a.item_texts().get(n)?.clone(), Role::Text, format!("AboutItem{n}"));
+                let mut i = Info::new(
+                    a.item_texts().get(n)?.clone(),
+                    Role::Text,
+                    format!("AboutItem{n}"),
+                );
                 i.rect = to_screen(r);
                 i.offscreen = !a.is_visible(r);
                 return Some(i);
             }
-            ElemId::AboutClose => (about_panel::Part::Close, strings::about_close(), "AboutClose"),
-            ElemId::AboutLicences => (about_panel::Part::Licences, strings::about_open_licenses(), "AboutLicences"),
-            ElemId::AboutNotices => (about_panel::Part::Notices, strings::about_open_notices(), "AboutNotices"),
+            ElemId::AboutClose => (
+                about_panel::Part::Close,
+                strings::about_close(),
+                "AboutClose",
+            ),
+            ElemId::AboutLicences => (
+                about_panel::Part::Licences,
+                strings::about_open_licenses(),
+                "AboutLicences",
+            ),
+            ElemId::AboutNotices => (
+                about_panel::Part::Notices,
+                strings::about_open_notices(),
+                "AboutNotices",
+            ),
             _ => return None,
         };
         let (part, name, auto) = spec;

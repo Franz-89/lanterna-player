@@ -20,8 +20,13 @@ use std::time::{Duration, Instant};
 
 use super::device::DeviceProfile;
 use super::dlna::http_client::parse_url;
-use super::dlna::{CastSession, CommandKind, DidlItem, DlnaError, Renderer, SessionListener, TransportState, didl};
-use super::http::{CastServer, FEATURES_FILE, FEATURES_LIVE, FEATURES_LIVE_AUDIO, ServerConfig, SidecarSub, local_ip_towards};
+use super::dlna::{
+    CastSession, CommandKind, DidlItem, DlnaError, Renderer, SessionListener, TransportState, didl,
+};
+use super::http::{
+    CastServer, FEATURES_FILE, FEATURES_LIVE, FEATURES_LIVE_AUDIO, ServerConfig, SidecarSub,
+    local_ip_towards,
+};
 use super::media::{AudioCodec, CastMedia, Container, SubCodec};
 use super::plan::{CastError, CastMode, CastPlan, CastPrefs, EncoderCaps, SubAction, decide};
 use super::transcode::{FfmpegSource, OpenInfo, estimate_len, is_audio_only, live_mime};
@@ -104,15 +109,15 @@ pub trait CastListener: Send + Sync {
 
 use crate::common::util::lock;
 
-mod relay;
 mod mime;
-mod subtitles;
 mod process;
+mod relay;
+mod subtitles;
 
-use relay::*;
 pub(crate) use mime::*;
-pub(crate) use subtitles::*;
 pub(crate) use process::*;
+use relay::*;
+pub(crate) use subtitles::*;
 
 /// What the server exposes for the item being cast.
 struct Served {
@@ -145,7 +150,11 @@ pub struct CastController {
 impl CastController {
     /// Reads what the TV can play, starts the server on the network card that faces the TV (only the
     /// TV may connect to it) and opens the session. Blocks for the `GetProtocolInfo` call.
-    pub fn connect(renderer: Renderer, config: ControllerConfig, listener: Arc<dyn CastListener>) -> Result<CastController> {
+    pub fn connect(
+        renderer: Renderer,
+        config: ControllerConfig,
+        listener: Arc<dyn CastListener>,
+    ) -> Result<CastController> {
         let sink = match renderer.protocol_info() {
             Ok(s) => s,
             // No ConnectionManager: fall back to the cautious profile.
@@ -155,8 +164,15 @@ impl CastController {
         let profile = renderer.info().profile(&sink);
         let tv_ip = tv_address(&renderer.info().location)?;
         let bind_ip = local_ip_towards(tv_ip).map_err(|e| CastError::Server(e.to_string()))?;
-        let server = CastServer::start(ServerConfig { bind_ip, allowed_peers: vec![tv_ip] }).map_err(|e| CastError::Server(e.to_string()))?;
-        let relay = Arc::new(Relay { listener: listener.clone(), pos: Mutex::new(PosState::default()) });
+        let server = CastServer::start(ServerConfig {
+            bind_ip,
+            allowed_peers: vec![tv_ip],
+        })
+        .map_err(|e| CastError::Server(e.to_string()))?;
+        let relay = Arc::new(Relay {
+            listener: listener.clone(),
+            pos: Mutex::new(PosState::default()),
+        });
         let session = CastSession::new(renderer, relay.clone());
         Ok(CastController {
             server: Arc::new(server),
@@ -188,7 +204,12 @@ impl CastController {
     ///
     /// A subtitle that cannot be prepared does not fail the call: the file is cast without it and
     /// [`CastListener::subtitle_unavailable`] is called.
-    pub fn cast(&self, media: &CastMedia, source: CastSource, prefs: &CastPrefs) -> Result<CastPlan> {
+    pub fn cast(
+        &self,
+        media: &CastMedia,
+        source: CastSource,
+        prefs: &CastPrefs,
+    ) -> Result<CastPlan> {
         if self.down.load(Ordering::SeqCst) {
             return Err(CastError::Disconnected);
         }
@@ -197,25 +218,56 @@ impl CastController {
         let mut source = source;
         let served = match plan.mode {
             CastMode::Direct => {
-                let size = std::fs::metadata(&source.path).map_err(|e| CastError::Io(format!("{}: {e}", source.path.display())))?.len();
+                let size = std::fs::metadata(&source.path)
+                    .map_err(|e| CastError::Io(format!("{}: {e}", source.path.display())))?
+                    .len();
                 let sub = self.prepare_subtitle(&plan, media, &source);
                 let mime = mime_for(media, &source.path);
                 let url = self.server.set_file(&source.path, mime, sub);
-                Served { url, mime: mime.to_string(), features: FEATURES_FILE, size: Some(size) }
+                Served {
+                    url,
+                    mime: mime.to_string(),
+                    features: FEATURES_FILE,
+                    size: Some(size),
+                }
             }
             CastMode::Remux | CastMode::Convert => {
-                let file_size = std::fs::metadata(&source.path).map_err(|e| CastError::Io(format!("{}: {e}", source.path.display())))?.len();
+                let file_size = std::fs::metadata(&source.path)
+                    .map_err(|e| CastError::Io(format!("{}: {e}", source.path.display())))?
+                    .len();
                 let sub = self.prepare_subtitle(&plan, media, &source);
-                let mut live = FfmpegSource::new(self.config.ffmpeg.clone(), &source.path, plan.clone(), media.clone(), self.config.encoders);
+                let mut live = FfmpegSource::new(
+                    self.config.ffmpeg.clone(),
+                    &source.path,
+                    plan.clone(),
+                    media.clone(),
+                    self.config.encoders,
+                );
                 if let Some(observer) = self.config.on_ffmpeg.clone() {
                     live = live.on_open(move |info| (observer.0)(info));
                 }
                 let mime = live_mime(media);
-                let features = if is_audio_only(media) { FEATURES_LIVE_AUDIO } else { FEATURES_LIVE };
+                let features = if is_audio_only(media) {
+                    FEATURES_LIVE_AUDIO
+                } else {
+                    FEATURES_LIVE
+                };
                 let est_len = estimate_len(&plan, media, file_size);
-                let url = self.server.set_live_with(Box::new(live), mime, features, est_len, media.duration.unwrap_or(0.0), sub);
+                let url = self.server.set_live_with(
+                    Box::new(live),
+                    mime,
+                    features,
+                    est_len,
+                    media.duration.unwrap_or(0.0),
+                    sub,
+                );
                 // The length is only an estimate: it is left out of the metadata.
-                Served { url, mime: mime.to_string(), features, size: None }
+                Served {
+                    url,
+                    mime: mime.to_string(),
+                    features,
+                    size: None,
+                }
             }
         };
 
@@ -227,7 +279,10 @@ impl CastController {
         item.duration_secs = media.duration;
         item.size = served.size;
         item.subtitle_url = self.server.subtitle_url();
-        item.album_art_url = source.cover.take().map(|(bytes, mime)| self.server.set_cover(bytes, &mime));
+        item.album_art_url = source
+            .cover
+            .take()
+            .map(|(bytes, mime)| self.server.set_cover(bytes, &mime));
 
         let start_at = (source.start_at > MIN_START_AT).then_some(source.start_at);
         if self.epoch.load(Ordering::SeqCst) != epoch || self.down.load(Ordering::SeqCst) {
@@ -239,7 +294,8 @@ impl CastController {
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let baseline = self.server.requests_served();
         self.casting.store(true, Ordering::SeqCst);
-        self.session.load(&served.url, &didl::build(&item), start_at);
+        self.session
+            .load(&served.url, &didl::build(&item), start_at);
         self.spawn_watchdog(generation, baseline);
         Ok(plan)
     }
@@ -295,12 +351,20 @@ impl CastController {
         self.server.stop();
     }
 
-    fn prepare_subtitle(&self, plan: &CastPlan, media: &CastMedia, source: &CastSource) -> Option<SidecarSub> {
+    fn prepare_subtitle(
+        &self,
+        plan: &CastPlan,
+        media: &CastMedia,
+        source: &CastSource,
+    ) -> Option<SidecarSub> {
         // Burnt-in subtitles are made by ffmpeg with the video: nothing to serve.
         if matches!(plan.subtitles, SubAction::BurnIn { .. }) {
             return None;
         }
-        let result = subtitle_source(media, &plan.subtitles).and_then(|src| src.map(|s| self.load_subtitle(&s, &source.path)).transpose());
+        let result = subtitle_source(media, &plan.subtitles).and_then(|src| {
+            src.map(|s| self.load_subtitle(&s, &source.path))
+                .transpose()
+        });
         match result {
             Ok(srt) => srt.map(|srt| SidecarSub { srt }),
             Err(reason) => {
@@ -311,12 +375,24 @@ impl CastController {
         }
     }
 
-    fn load_subtitle(&self, src: &SubSource, media_path: &Path) -> std::result::Result<Vec<u8>, String> {
+    fn load_subtitle(
+        &self,
+        src: &SubSource,
+        media_path: &Path,
+    ) -> std::result::Result<Vec<u8>, String> {
         let timeout = self.config.subtitle_timeout;
         let ffmpeg_srt = |args: Vec<OsString>| run_capture(&self.config.ffmpeg, &args, timeout);
-        let base = |input: &Path| -> Vec<OsString> { ["-nostdin", "-v", "error", "-i"].iter().map(OsString::from).chain([input.as_os_str().to_owned()]).collect() };
+        let base = |input: &Path| -> Vec<OsString> {
+            ["-nostdin", "-v", "error", "-i"]
+                .iter()
+                .map(OsString::from)
+                .chain([input.as_os_str().to_owned()])
+                .collect()
+        };
         let srt = match src {
-            SubSource::ExternalSrt(path) => decode_srt(&std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?),
+            SubSource::ExternalSrt(path) => {
+                decode_srt(&std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?)
+            }
             SubSource::ExternalConvert(path) => {
                 let mut args = base(path);
                 args.extend(["-f", "srt", "pipe:1"].map(OsString::from));
@@ -324,7 +400,9 @@ impl CastController {
             }
             SubSource::Embedded { ff_index } => {
                 let key = SubCacheKey::new(media_path, *ff_index);
-                let cached = key.as_ref().and_then(|k| self.sub_cache.lock().ok()?.get(k).cloned());
+                let cached = key
+                    .as_ref()
+                    .and_then(|k| self.sub_cache.lock().ok()?.get(k).cloned());
                 match cached {
                     Some(srt) => srt,
                     None => {
@@ -346,21 +424,30 @@ impl CastController {
     }
 
     fn spawn_watchdog(&self, generation: u64, baseline: u64) {
-        let (server, current, listener) = (self.server.clone(), self.generation.clone(), self.listener.clone());
+        let (server, current, listener) = (
+            self.server.clone(),
+            self.generation.clone(),
+            self.listener.clone(),
+        );
         let timeout = self.config.connect_timeout;
-        let spawned = thread::Builder::new().name("cast-watchdog".into()).spawn(move || {
-            let silent = watch_for_request(
-                || server.requests_served(),
-                baseline,
-                timeout,
-                WATCHDOG_POLL,
-                || current.load(Ordering::SeqCst) != generation,
-            );
-            if silent {
-                log::warn!("cast: the TV made no request within {} s", timeout.as_secs_f32());
-                listener.no_connection();
-            }
-        });
+        let spawned = thread::Builder::new()
+            .name("cast-watchdog".into())
+            .spawn(move || {
+                let silent = watch_for_request(
+                    || server.requests_served(),
+                    baseline,
+                    timeout,
+                    WATCHDOG_POLL,
+                    || current.load(Ordering::SeqCst) != generation,
+                );
+                if silent {
+                    log::warn!(
+                        "cast: the TV made no request within {} s",
+                        timeout.as_secs_f32()
+                    );
+                    listener.no_connection();
+                }
+            });
         if let Err(e) = spawned {
             log::warn!("cast: cannot start the watchdog: {e}");
         }
@@ -380,7 +467,12 @@ fn tv_address(location: &str) -> Result<IpAddr> {
     if let Ok(ip) = url.host.parse::<IpAddr>() {
         return Ok(ip);
     }
-    (url.host.as_str(), url.port).to_socket_addrs().ok().and_then(|mut a| a.next()).map(|a| a.ip()).ok_or_else(bad)
+    (url.host.as_str(), url.port)
+        .to_socket_addrs()
+        .ok()
+        .and_then(|mut a| a.next())
+        .map(|a| a.ip())
+        .ok_or_else(bad)
 }
 
 #[cfg(test)]

@@ -9,7 +9,9 @@ fn main() {
     println!("cargo:rerun-if-changed=lanterna.manifest");
     println!("cargo:rerun-if-changed=assets/lanterna.ico");
     let rc = write_version_rc();
-    embed_resource::compile(rc, embed_resource::NONE).manifest_required().unwrap();
+    embed_resource::compile(rc, embed_resource::NONE)
+        .manifest_required()
+        .unwrap();
     copy_libmpv();
     copy_licences();
 }
@@ -21,22 +23,43 @@ fn copy_libmpv() {
     let src = manifest.join("../vendor/libmpv/libmpv-2.dll");
     println!("cargo:rerun-if-changed={}", src.display());
     if !src.is_file() {
-        println!("cargo:warning=libmpv-2.dll not found at {}; the player will not start", src.display());
+        println!(
+            "cargo:warning=libmpv-2.dll not found at {}; the player will not start",
+            src.display()
+        );
         return;
     }
     let out = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     // OUT_DIR = target/<profile>/build/<package>-<hash>/out
-    let Some(profile_dir) = out.ancestors().find(|p| p.file_name().is_some_and(|n| n == "build")).and_then(|p| p.parent()) else {
-        println!("cargo:warning=cannot locate the target directory from {}", out.display());
+    let Some(profile_dir) = out
+        .ancestors()
+        .find(|p| p.file_name().is_some_and(|n| n == "build"))
+        .and_then(|p| p.parent())
+    else {
+        println!(
+            "cargo:warning=cannot locate the target directory from {}",
+            out.display()
+        );
         return;
     };
     copy_if_changed(&src, &profile_dir.join("libmpv-2.dll"));
     // The other binaries of the libmpv build: FFmpeg's DLLs and the ffmpeg program.
-    let Ok(entries) = fs::read_dir(src.parent().expect("vendor/libmpv")) else { return };
+    let Ok(entries) = fs::read_dir(src.parent().expect("vendor/libmpv")) else {
+        return;
+    };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
         let is_ffmpeg_dll = name.ends_with(".dll")
-            && ["avcodec-", "avformat-", "avutil-", "avfilter-", "swscale-", "swresample-"].iter().any(|p| name.starts_with(p));
+            && [
+                "avcodec-",
+                "avformat-",
+                "avutil-",
+                "avfilter-",
+                "swscale-",
+                "swresample-",
+            ]
+            .iter()
+            .any(|p| name.starts_with(p));
         if is_ffmpeg_dll || name == "ffmpeg.exe" {
             println!("cargo:rerun-if-changed={}", entry.path().display());
             copy_if_changed(&entry.path(), &profile_dir.join(entry.file_name()));
@@ -50,7 +73,11 @@ fn copy_if_changed(src: &std::path::Path, dst: &std::path::Path) {
         _ => false,
     };
     if !up_to_date && let Err(e) = fs::copy(src, dst) {
-        println!("cargo:warning=cannot copy {} to {}: {e}", src.display(), dst.display());
+        println!(
+            "cargo:warning=cannot copy {} to {}: {e}",
+            src.display(),
+            dst.display()
+        );
     }
 }
 
@@ -63,14 +90,28 @@ fn copy_licences() {
     println!("cargo:rerun-if-changed={}", licences.display());
     println!("cargo:rerun-if-changed={}", notices.display());
     let out = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
-    let Some(profile_dir) = out.ancestors().find(|p| p.file_name().is_some_and(|n| n == "build")).and_then(|p| p.parent()) else {
+    let Some(profile_dir) = out
+        .ancestors()
+        .find(|p| p.file_name().is_some_and(|n| n == "build"))
+        .and_then(|p| p.parent())
+    else {
         return;
     };
-    if licences.is_dir() && let Err(e) = copy_dir(&licences, &profile_dir.join("licenses")) {
-        println!("cargo:warning=cannot copy the licences to {}: {e}", profile_dir.display());
+    if licences.is_dir()
+        && let Err(e) = copy_dir(&licences, &profile_dir.join("licenses"))
+    {
+        println!(
+            "cargo:warning=cannot copy the licences to {}: {e}",
+            profile_dir.display()
+        );
     }
-    if notices.is_file() && let Err(e) = fs::copy(&notices, profile_dir.join("THIRD-PARTY-NOTICES.txt")) {
-        println!("cargo:warning=cannot copy THIRD-PARTY-NOTICES.txt to {}: {e}", profile_dir.display());
+    if notices.is_file()
+        && let Err(e) = fs::copy(&notices, profile_dir.join("THIRD-PARTY-NOTICES.txt"))
+    {
+        println!(
+            "cargo:warning=cannot copy THIRD-PARTY-NOTICES.txt to {}: {e}",
+            profile_dir.display()
+        );
     }
 }
 
@@ -93,12 +134,24 @@ fn copy_dir(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()>
 fn write_version_rc() -> PathBuf {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let version = env::var("CARGO_PKG_VERSION").expect("CARGO_PKG_VERSION");
-    let mut nums = version.split(['.', '-', '+']).map(|p| p.parse::<u32>().unwrap_or(0));
-    let (a, b, c) = (nums.next().unwrap_or(0), nums.next().unwrap_or(0), nums.next().unwrap_or(0));
+    let mut nums = version
+        .split(['.', '-', '+'])
+        .map(|p| p.parse::<u32>().unwrap_or(0));
+    let (a, b, c) = (
+        nums.next().unwrap_or(0),
+        nums.next().unwrap_or(0),
+        nums.next().unwrap_or(0),
+    );
     let base = fs::read_to_string(manifest.join("lanterna.rc")).expect("lanterna.rc");
     let dir = manifest.to_string_lossy().replace('\\', "/");
-    let base = base.replace("\"lanterna.manifest\"", &format!("\"{dir}/lanterna.manifest\""));
-    let base = base.replace("\"assets/lanterna.ico\"", &format!("\"{dir}/assets/lanterna.ico\""));
+    let base = base.replace(
+        "\"lanterna.manifest\"",
+        &format!("\"{dir}/lanterna.manifest\""),
+    );
+    let base = base.replace(
+        "\"assets/lanterna.ico\"",
+        &format!("\"{dir}/assets/lanterna.ico\""),
+    );
     let text = format!(
         r#"{base}
 1 VERSIONINFO

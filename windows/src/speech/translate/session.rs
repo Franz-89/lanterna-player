@@ -6,7 +6,8 @@ use lanterna_core::speech::catalog;
 use lanterna_core::speech::generation::StartFailure;
 use lanterna_core::speech::translate::TranslateFail;
 use lanterna_core::speech::translation::{
-    TranslationConfig, TranslationEvent, TranslationFailure, TranslationOutcome, TranslationPhase, TranslationRuntime, TranslationSource, run_translation,
+    TranslationConfig, TranslationEvent, TranslationFailure, TranslationOutcome, TranslationPhase,
+    TranslationRuntime, TranslationSource, run_translation,
 };
 use lanterna_core::speech::whisper::wait_ready;
 use lanterna_core::speech::{ChatClient, HttpTransport, LocalHttp, SpeechError};
@@ -40,12 +41,19 @@ pub(crate) fn start_llama(cfg: &Config, plan: Plan) -> Result<u16, TOutcome> {
         }
         match wait_ready(port, Duration::from_millis(500)) {
             Ok(()) => {
-                log::info!("translate: llama-server ready in {:.1} s", began.elapsed().as_secs_f64());
+                log::info!(
+                    "translate: llama-server ready in {:.1} s",
+                    began.elapsed().as_secs_f64()
+                );
                 return Ok(port);
             }
             Err(_) if cfg.slot.exited() || Instant::now() >= deadline => {
                 log::warn!("translate: llama-server did not become ready");
-                return Err(if stopped(cfg) { TOutcome::Cancelled } else { TOutcome::Failed(TFail::Engine) });
+                return Err(if stopped(cfg) {
+                    TOutcome::Cancelled
+                } else {
+                    TOutcome::Failed(TFail::Engine)
+                });
             }
             Err(_) => {}
         }
@@ -82,8 +90,15 @@ pub(crate) fn translate_with(
         stamp_model: Some(plan.model.id()),
         covered_after_progress: true,
     };
-    let mut runtime = Runtime { cfg, plan, backend, start_server };
-    let outcome = run_translation(&config, &mut runtime, |event| send(cfg, translate_event(cfg.session, event)));
+    let mut runtime = Runtime {
+        cfg,
+        plan,
+        backend,
+        start_server,
+    };
+    let outcome = run_translation(&config, &mut runtime, |event| {
+        send(cfg, translate_event(cfg.session, event))
+    });
     match outcome {
         TranslationOutcome::Complete => TOutcome::Complete,
         TranslationOutcome::UpTo => TOutcome::UpTo,
@@ -109,12 +124,19 @@ struct Runtime<'a, S> {
 
 impl<S: FnMut(&Config, Plan) -> Result<u16, TOutcome>> TranslationRuntime for Runtime<'_, S> {
     fn client(&mut self) -> Result<(ChatClient, bool), StartFailure> {
-        let (port, started_new) = ensure_server(self.cfg, self.plan, self.backend, &mut self.start_server).map_err(|outcome| match outcome {
-            TOutcome::Cancelled => StartFailure::Cancelled,
-            _ => StartFailure::Failed,
-        })?;
+        let (port, started_new) =
+            ensure_server(self.cfg, self.plan, self.backend, &mut self.start_server).map_err(
+                |outcome| match outcome {
+                    TOutcome::Cancelled => StartFailure::Cancelled,
+                    _ => StartFailure::Failed,
+                },
+            )?;
         let transport: Arc<dyn HttpTransport> = Arc::new(LocalHttp);
-        let mut client = ChatClient::new(transport, &format!("http://127.0.0.1:{port}"), self.plan.model.id());
+        let mut client = ChatClient::new(
+            transport,
+            &format!("http://127.0.0.1:{port}"),
+            self.plan.model.id(),
+        );
         client.timeout = Duration::from_secs(180);
         Ok((client, started_new))
     }
@@ -144,8 +166,14 @@ impl<S: FnMut(&Config, Plan) -> Result<u16, TOutcome>> TranslationRuntime for Ru
 /// What the loop reports, as the event of this run.
 fn translate_event(session: u64, event: TranslationEvent) -> TranslateEvent {
     match event {
-        TranslationEvent::Phase(TranslationPhase::Translating) => TranslateEvent::Phase { session, phase: TPhase::Translating },
-        TranslationEvent::Phase(TranslationPhase::Waiting) => TranslateEvent::Phase { session, phase: TPhase::Waiting },
+        TranslationEvent::Phase(TranslationPhase::Translating) => TranslateEvent::Phase {
+            session,
+            phase: TPhase::Translating,
+        },
+        TranslationEvent::Phase(TranslationPhase::Waiting) => TranslateEvent::Phase {
+            session,
+            phase: TPhase::Waiting,
+        },
         TranslationEvent::Progress(percent) => TranslateEvent::Progress { session, percent },
         TranslationEvent::Covered(ranges) => TranslateEvent::Covered { session, ranges },
         TranslationEvent::Track(srt) => TranslateEvent::Track { session, srt },

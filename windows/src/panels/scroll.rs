@@ -39,27 +39,54 @@ mod tests {
 
     #[test]
     fn line_and_page_keys_move_by_their_distance() {
-        assert_eq!(scroll_key_offset(100.0, Scroll::Line(1), 300.0, 1000.0, 48.0), 148.0);
-        assert_eq!(scroll_key_offset(100.0, Scroll::Line(-1), 300.0, 1000.0, 48.0), 52.0);
+        assert_eq!(
+            scroll_key_offset(100.0, Scroll::Line(1), 300.0, 1000.0, 48.0),
+            148.0
+        );
+        assert_eq!(
+            scroll_key_offset(100.0, Scroll::Line(-1), 300.0, 1000.0, 48.0),
+            52.0
+        );
         // A page is the viewport less one line.
-        assert_eq!(scroll_key_offset(100.0, Scroll::Page(1), 300.0, 1000.0, 48.0), 352.0);
-        assert_eq!(scroll_key_offset(400.0, Scroll::Page(-1), 300.0, 1000.0, 48.0), 148.0);
+        assert_eq!(
+            scroll_key_offset(100.0, Scroll::Page(1), 300.0, 1000.0, 48.0),
+            352.0
+        );
+        assert_eq!(
+            scroll_key_offset(400.0, Scroll::Page(-1), 300.0, 1000.0, 48.0),
+            148.0
+        );
     }
 
     #[test]
     fn a_short_viewport_still_pages_by_one_line() {
-        assert_eq!(scroll_key_offset(0.0, Scroll::Page(1), 20.0, 1000.0, 48.0), 48.0);
+        assert_eq!(
+            scroll_key_offset(0.0, Scroll::Page(1), 20.0, 1000.0, 48.0),
+            48.0
+        );
     }
 
     #[test]
     fn home_and_end_jump_to_the_ends() {
-        assert_eq!(scroll_key_offset(500.0, Scroll::Home, 300.0, 1000.0, 48.0), 0.0);
-        assert_eq!(scroll_key_offset(500.0, Scroll::End, 300.0, 1000.0, 48.0), 1000.0);
+        assert_eq!(
+            scroll_key_offset(500.0, Scroll::Home, 300.0, 1000.0, 48.0),
+            0.0
+        );
+        assert_eq!(
+            scroll_key_offset(500.0, Scroll::End, 300.0, 1000.0, 48.0),
+            1000.0
+        );
     }
 
     #[test]
     fn keys_do_not_leave_the_content() {
-        assert_eq!(scroll_key_offset(990.0, Scroll::Page(1), 300.0, 1000.0, 48.0), 1000.0);
-        assert_eq!(scroll_key_offset(10.0, Scroll::Line(-1), 300.0, 1000.0, 48.0), 0.0);
+        assert_eq!(
+            scroll_key_offset(990.0, Scroll::Page(1), 300.0, 1000.0, 48.0),
+            1000.0
+        );
+        assert_eq!(
+            scroll_key_offset(10.0, Scroll::Line(-1), 300.0, 1000.0, 48.0),
+            0.0
+        );
     }
 }

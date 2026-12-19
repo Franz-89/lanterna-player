@@ -46,25 +46,39 @@ pub enum SpeechMessage {
     Done,
     Stopped,
     DownloadCancelled,
-    DownloadingEngine { percent: u32 },
-    DownloadingModel { percent: u32 },
-    Failed { fail: SpeechFail },
+    DownloadingEngine {
+        percent: u32,
+    },
+    DownloadingModel {
+        percent: u32,
+    },
+    Failed {
+        fail: SpeechFail,
+    },
     Deleted,
     DeleteFailed,
     DeleteBusy,
     TranslateStarting,
     TranslateStopped,
     TranslateDone,
-    TranslateDownloading { percent: u32 },
+    TranslateDownloading {
+        percent: u32,
+    },
     /// A failed translation; `reason` is already in words.
-    TranslateFailed { reason: String },
-    TranslateDownloadFailed { fail: SpeechFail },
+    TranslateFailed {
+        reason: String,
+    },
+    TranslateDownloadFailed {
+        fail: SpeechFail,
+    },
     TranslateEngineFailed,
     TranslateSourceFailed,
     TranslateUnknown,
     MissingFfmpeg,
     /// Local translation cannot run on this Mac; `reason` is already in words.
-    TranslateUnavailable { reason: String },
+    TranslateUnavailable {
+        reason: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -169,4 +183,3 @@ pub struct SpeechMenuState {
     pub translate_target: String,
     pub translate: TranslateAvailability,
 }
-

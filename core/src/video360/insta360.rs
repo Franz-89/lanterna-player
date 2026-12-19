@@ -30,7 +30,7 @@ use std::fs::File;
 use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 
-use crate::video360::projection::{box_header, children, read_at, BoxHdr, MAX_STEPS};
+use crate::video360::projection::{BoxHdr, MAX_STEPS, box_header, children, read_at};
 
 /// Magic closing every Insta360 trailer.
 const MAGIC: &[u8; 32] = b"8db42d694ccc418790edff439fe026bf";
@@ -84,7 +84,10 @@ pub enum Layout {
     ///
     /// `primary` is always the `_00_` file when it exists. When the user opened the `_10_` file and its
     /// `_00_` partner is missing, `primary` is the opened file and `twin` is `None`.
-    PairOfFiles { primary: PathBuf, twin: Option<PathBuf> },
+    PairOfFiles {
+        primary: PathBuf,
+        twin: Option<PathBuf>,
+    },
     /// One file with two video tracks (one lens each).
     TwoTracks,
     /// One video track holding both circles side by side (LRV preview).
@@ -115,7 +118,12 @@ impl Calibration {
     pub fn scaled(&self, lens: usize, video_side: u32) -> LensCalibration {
         let l = self.in_own_image(lens);
         let s = f64::from(video_side) / f64::from(self.eq_height);
-        LensCalibration { radius: l.radius * s, cx: l.cx * s, cy: l.cy * s, angles: l.angles }
+        LensCalibration {
+            radius: l.radius * s,
+            cx: l.cx * s,
+            cy: l.cy * s,
+            angles: l.angles,
+        }
     }
 
     /// The calibration of `lens` (0 or 1; above 1 is treated as 1) in the coordinates of the lens's
@@ -127,22 +135,29 @@ impl Calibration {
         let lens = lens.min(1);
         let l = self.lenses[lens];
         let (width, side) = (f64::from(self.eq_width) / 2.0, f64::from(self.eq_height));
-        let shift = if width > side { lens as f64 * width + (width - side) / 2.0 } else { lens as f64 * side };
-        LensCalibration { cx: l.cx - shift, ..l }
+        let shift = if width > side {
+            lens as f64 * width + (width - side) / 2.0
+        } else {
+            lens as f64 * side
+        };
+        LensCalibration {
+            cx: l.cx - shift,
+            ..l
+        }
     }
 }
 
+mod motion;
+mod naming;
 pub(crate) mod open;
 pub(crate) mod speed;
-mod naming;
-mod trailer;
-mod motion;
 mod tracks;
+mod trailer;
 
-pub use naming::*;
-pub use trailer::*;
 pub use motion::*;
+pub use naming::*;
 pub use tracks::*;
+pub use trailer::*;
 
 #[cfg(test)]
 mod tests;

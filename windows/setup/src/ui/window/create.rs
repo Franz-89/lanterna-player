@@ -1,31 +1,33 @@
 //! Registering the window class, creating the window and running its message loop.
 
-use super::wndproc::{FIT, UI};
-use windows::Win32::UI::WindowsAndMessaging::*;
-use super::wndproc::work_size;
-use super::wndproc::with_ui;
-use super::wndproc::window_proc;
-use super::wndproc::frame_size;
-use super::wndproc::dispatch;
-use super::wndproc::client_dips;
-use super::ui::Ui;
-use super::STYLE;
-use super::EX_STYLE;
+use super::super::model::{Page, Setup};
+use super::super::view::Scene;
 use super::CLASS;
-use std::io;
-use std::path::PathBuf;
+use super::EX_STYLE;
+use super::STYLE;
+use super::ui::Ui;
+use super::wndproc::client_dips;
+use super::wndproc::dispatch;
+use super::wndproc::frame_size;
+use super::wndproc::window_proc;
+use super::wndproc::with_ui;
+use super::wndproc::work_size;
+use super::wndproc::{FIT, UI};
+use crate::Engine;
 use lanterna_kit::gfx::{Gfx, Panel};
 use lanterna_kit::strings::{self, text_in};
 use lanterna_kit::util::wide;
 use lanterna_kit::window::{monitor_dpi, style_frame, top_level_class};
+use std::io;
+use std::path::PathBuf;
 use windows::Win32::Foundation::{HINSTANCE, HWND, POINT};
 use windows::Win32::Graphics::Gdi::{InvalidateRect, MONITOR_DEFAULTTONEAREST, MonitorFromPoint};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Controls::{ICC_PROGRESS_CLASS, InitCommonControlsEx, INITCOMMONCONTROLSEX};
+use windows::Win32::UI::Controls::{
+    ICC_PROGRESS_CLASS, INITCOMMONCONTROLSEX, InitCommonControlsEx,
+};
+use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{Error, PCWSTR};
-use crate::Engine;
-use super::super::model::{Page, Setup};
-use super::super::view::Scene;
 
 /// The registered window class and the icons it owns, released together.
 struct WindowClass {
@@ -36,8 +38,17 @@ struct WindowClass {
 impl WindowClass {
     fn register(instance: HINSTANCE) -> windows::core::Result<Self> {
         let cursor = unsafe { LoadCursorW(None, IDC_ARROW) }.unwrap_or_default();
-        let class = top_level_class(instance, CLASS, Some(window_proc), WNDCLASS_STYLES(0), cursor);
-        let owner = Self { instance, icons: [class.hIcon, class.hIconSm] };
+        let class = top_level_class(
+            instance,
+            CLASS,
+            Some(window_proc),
+            WNDCLASS_STYLES(0),
+            cursor,
+        );
+        let owner = Self {
+            instance,
+            icons: [class.hIcon, class.hIconSm],
+        };
         if unsafe { RegisterClassExW(&class) } == 0 {
             // Dropping `owner` releases the icons, which no class owns yet.
             return Err(Error::from_thread());

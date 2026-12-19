@@ -1,56 +1,95 @@
-use windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY;
-use crate::strings;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_UP;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_TAB;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_SUBTRACT;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_SPACE;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_SNAPSHOT;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_RIGHT;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_RETURN;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_PRIOR;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_OEM_PLUS;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_OEM_MINUS;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_OEM_COMMA;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_NEXT;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_LEFT;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_F10;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_F1;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_DOWN;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_BACK;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_APPS;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_ADD;
 use super::*;
+use crate::strings;
+use windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_ADD;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_APPS;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_BACK;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_DOWN;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_F1;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_F10;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_LEFT;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_NEXT;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_OEM_COMMA;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_OEM_MINUS;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_OEM_PLUS;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_PRIOR;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_RETURN;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_RIGHT;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_SNAPSHOT;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_SPACE;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_SUBTRACT;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_TAB;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_UP;
 
 fn key(c: char) -> VIRTUAL_KEY {
     VIRTUAL_KEY(c as u16)
 }
-const NONE: Mods = Mods { ctrl: false, shift: false, alt: false };
-const SHIFT: Mods = Mods { ctrl: false, shift: true, alt: false };
-const CTRL: Mods = Mods { ctrl: true, shift: false, alt: false };
+const NONE: Mods = Mods {
+    ctrl: false,
+    shift: false,
+    alt: false,
+};
+const SHIFT: Mods = Mods {
+    ctrl: false,
+    shift: true,
+    alt: false,
+};
+const CTRL: Mods = Mods {
+    ctrl: true,
+    shift: false,
+    alt: false,
+};
 
 #[test]
 fn follows_the_specification_table() {
     assert_eq!(map_key(VK_SPACE, NONE, false), Some(Command::TogglePause));
     assert_eq!(map_key(key('K'), NONE, false), Some(Command::TogglePause));
-    assert_eq!(map_key(key('F'), NONE, false), Some(Command::ToggleFullscreen));
-    assert_eq!(map_key(VK_RETURN, NONE, false), Some(Command::ToggleFullscreen));
-    assert_eq!(map_key(VK_ESCAPE, NONE, false), Some(Command::LeaveFullscreen));
+    assert_eq!(
+        map_key(key('F'), NONE, false),
+        Some(Command::ToggleFullscreen)
+    );
+    assert_eq!(
+        map_key(VK_RETURN, NONE, false),
+        Some(Command::ToggleFullscreen)
+    );
+    assert_eq!(
+        map_key(VK_ESCAPE, NONE, false),
+        Some(Command::LeaveFullscreen)
+    );
     assert_eq!(map_key(VK_LEFT, NONE, false), Some(Command::SeekStep(-1)));
     assert_eq!(map_key(VK_RIGHT, NONE, false), Some(Command::SeekStep(1)));
-    assert_eq!(map_key(VK_LEFT, SHIFT, false), Some(Command::FrameOrMinute(-1)));
-    assert_eq!(map_key(VK_RIGHT, SHIFT, false), Some(Command::FrameOrMinute(1)));
-    assert_eq!(map_key(key('J'), NONE, false), Some(Command::SeekSecs(-10.0)));
-    assert_eq!(map_key(key('L'), NONE, false), Some(Command::SeekSecs(10.0)));
+    assert_eq!(
+        map_key(VK_LEFT, SHIFT, false),
+        Some(Command::FrameOrMinute(-1))
+    );
+    assert_eq!(
+        map_key(VK_RIGHT, SHIFT, false),
+        Some(Command::FrameOrMinute(1))
+    );
+    assert_eq!(
+        map_key(key('J'), NONE, false),
+        Some(Command::SeekSecs(-10.0))
+    );
+    assert_eq!(
+        map_key(key('L'), NONE, false),
+        Some(Command::SeekSecs(10.0))
+    );
     assert_eq!(map_key(VK_UP, NONE, false), Some(Command::VolumeStep(1)));
     assert_eq!(map_key(VK_DOWN, NONE, false), Some(Command::VolumeStep(-1)));
     assert_eq!(map_key(key('M'), NONE, false), Some(Command::ToggleMute));
     assert_eq!(map_key(VK_BACK, NONE, false), Some(Command::SpeedReset));
-    assert_eq!(map_key(VK_PRIOR, NONE, false), Some(Command::PreviousChapter));
+    assert_eq!(
+        map_key(VK_PRIOR, NONE, false),
+        Some(Command::PreviousChapter)
+    );
     assert_eq!(map_key(VK_NEXT, NONE, false), Some(Command::NextChapter));
     assert_eq!(map_key(key('N'), NONE, false), Some(Command::NextFile));
     assert_eq!(map_key(key('P'), NONE, false), Some(Command::PreviousFile));
-    assert_eq!(map_key(key('S'), NONE, false), Some(Command::CycleSubtitles));
+    assert_eq!(
+        map_key(key('S'), NONE, false),
+        Some(Command::CycleSubtitles)
+    );
     assert_eq!(map_key(key('A'), NONE, false), Some(Command::CycleAudio));
     assert_eq!(map_key(key('O'), CTRL, false), Some(Command::OpenFile));
     assert_eq!(map_key(key('S'), CTRL, false), Some(Command::Screenshot));
@@ -58,7 +97,10 @@ fn follows_the_specification_table() {
     assert_eq!(map_key(key('Q'), NONE, false), Some(Command::Quit));
     assert_eq!(map_key(key('W'), CTRL, false), Some(Command::Quit));
     assert_eq!(map_key(key('I'), NONE, false), Some(Command::TogglePip));
-    assert_eq!(map_key(VK_OEM_COMMA, CTRL, false), Some(Command::OpenSettings));
+    assert_eq!(
+        map_key(VK_OEM_COMMA, CTRL, false),
+        Some(Command::OpenSettings)
+    );
     assert_eq!(map_key(VK_APPS, NONE, false), Some(Command::ShowMenu));
     assert_eq!(map_key(VK_F10, SHIFT, false), Some(Command::ShowMenu));
 }
@@ -70,20 +112,44 @@ fn ignores_unmapped_and_modified_keys() {
     assert_eq!(map_key(key('K'), CTRL, false), None);
     assert_eq!(map_key(VK_PRIOR, CTRL, false), None);
     assert_eq!(map_key(key('R'), Mods { alt: true, ..NONE }, false), None);
-    assert_eq!(map_key(VK_RETURN, Mods { alt: true, ..NONE }, false), Some(Command::ToggleFullscreen));
+    assert_eq!(
+        map_key(VK_RETURN, Mods { alt: true, ..NONE }, false),
+        Some(Command::ToggleFullscreen)
+    );
     assert_eq!(map_key(key('F'), Mods { alt: true, ..NONE }, false), None);
 }
 
 #[test]
 fn view_keys_for_360_video() {
-    assert_eq!(map_key(VK_LEFT, CTRL, false), Some(Command::LookStep { yaw: -1, pitch: 0 }));
-    assert_eq!(map_key(VK_RIGHT, CTRL, false), Some(Command::LookStep { yaw: 1, pitch: 0 }));
-    assert_eq!(map_key(VK_UP, CTRL, false), Some(Command::LookStep { yaw: 0, pitch: 1 }));
-    assert_eq!(map_key(VK_DOWN, CTRL, false), Some(Command::LookStep { yaw: 0, pitch: -1 }));
-    assert_eq!(map_key(VK_OEM_PLUS, CTRL, false), Some(Command::ZoomView(1)));
-    assert_eq!(map_key(VK_OEM_MINUS, CTRL, false), Some(Command::ZoomView(-1)));
+    assert_eq!(
+        map_key(VK_LEFT, CTRL, false),
+        Some(Command::LookStep { yaw: -1, pitch: 0 })
+    );
+    assert_eq!(
+        map_key(VK_RIGHT, CTRL, false),
+        Some(Command::LookStep { yaw: 1, pitch: 0 })
+    );
+    assert_eq!(
+        map_key(VK_UP, CTRL, false),
+        Some(Command::LookStep { yaw: 0, pitch: 1 })
+    );
+    assert_eq!(
+        map_key(VK_DOWN, CTRL, false),
+        Some(Command::LookStep { yaw: 0, pitch: -1 })
+    );
+    assert_eq!(
+        map_key(VK_OEM_PLUS, CTRL, false),
+        Some(Command::ZoomView(1))
+    );
+    assert_eq!(
+        map_key(VK_OEM_MINUS, CTRL, false),
+        Some(Command::ZoomView(-1))
+    );
     assert_eq!(map_key(VK_ADD, CTRL, false), Some(Command::ZoomView(1)));
-    assert_eq!(map_key(VK_SUBTRACT, CTRL, false), Some(Command::ZoomView(-1)));
+    assert_eq!(
+        map_key(VK_SUBTRACT, CTRL, false),
+        Some(Command::ZoomView(-1))
+    );
     assert_eq!(map_key(key('R'), NONE, false), Some(Command::ResetView));
     // the plain arrows keep seeking and the volume
     assert_eq!(map_key(VK_LEFT, NONE, false), Some(Command::SeekStep(-1)));
@@ -92,10 +158,22 @@ fn view_keys_for_360_video() {
 
 #[test]
 fn focus_changes_what_space_and_enter_do() {
-    assert_eq!(map_key(VK_SPACE, NONE, true), Some(Command::ActivateFocused));
-    assert_eq!(map_key(VK_RETURN, NONE, true), Some(Command::ActivateFocused));
-    assert_eq!(map_key(VK_TAB, NONE, false), Some(Command::MoveFocus { backwards: false }));
-    assert_eq!(map_key(VK_TAB, SHIFT, false), Some(Command::MoveFocus { backwards: true }));
+    assert_eq!(
+        map_key(VK_SPACE, NONE, true),
+        Some(Command::ActivateFocused)
+    );
+    assert_eq!(
+        map_key(VK_RETURN, NONE, true),
+        Some(Command::ActivateFocused)
+    );
+    assert_eq!(
+        map_key(VK_TAB, NONE, false),
+        Some(Command::MoveFocus { backwards: false })
+    );
+    assert_eq!(
+        map_key(VK_TAB, SHIFT, false),
+        Some(Command::MoveFocus { backwards: true })
+    );
 }
 
 #[test]
@@ -159,16 +237,28 @@ fn f1_toggles_the_shortcuts_panel() {
 #[test]
 fn playback_preference_shortcuts_use_the_expected_modifiers() {
     for (letter, sub, audio) in [('G', -100, -50), ('H', 100, 50)] {
-        assert_eq!(map_key(key(letter), NONE, false), Some(Command::SubtitleDelay(sub)));
-        assert_eq!(map_key(key(letter), SHIFT, false), Some(Command::AudioDelay(audio)));
+        assert_eq!(
+            map_key(key(letter), NONE, false),
+            Some(Command::SubtitleDelay(sub))
+        );
+        assert_eq!(
+            map_key(key(letter), SHIFT, false),
+            Some(Command::AudioDelay(audio))
+        );
     }
-    assert_eq!(map_key(key('D'), NONE, false), Some(Command::ToggleClearerDialogue));
+    assert_eq!(
+        map_key(key('D'), NONE, false),
+        Some(Command::ToggleClearerDialogue)
+    );
     assert_eq!(map_key(key('R'), CTRL, false), Some(Command::CycleRepeat));
     assert_eq!(map_key(key('R'), NONE, false), Some(Command::ResetView));
     assert_eq!(map_key(key('B'), NONE, false), Some(Command::RepeatAb));
     assert_eq!(map_key(key('P'), CTRL, false), Some(Command::ShowPlaylist));
     assert_eq!(map_key(key('P'), NONE, false), Some(Command::PreviousFile));
-    assert_eq!(map_key(key('Z'), NONE, false), Some(Command::ToggleFillScreen));
+    assert_eq!(
+        map_key(key('Z'), NONE, false),
+        Some(Command::ToggleFillScreen)
+    );
 }
 
 #[test]

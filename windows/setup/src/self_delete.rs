@@ -6,9 +6,12 @@ use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use windows::Win32::Foundation::{CloseHandle, DuplicateHandle, DUPLICATE_HANDLE_OPTIONS, HANDLE, WAIT_OBJECT_0};
-use windows::Win32::System::Threading::{CREATE_NO_WINDOW, GetCurrentProcess, PROCESS_SYNCHRONIZE,
-    WaitForSingleObject};
+use windows::Win32::Foundation::{
+    CloseHandle, DUPLICATE_HANDLE_OPTIONS, DuplicateHandle, HANDLE, WAIT_OBJECT_0,
+};
+use windows::Win32::System::Threading::{
+    CREATE_NO_WINDOW, GetCurrentProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+};
 
 use crate::fs_ops::Scratch;
 use crate::win::com_error;
@@ -20,7 +23,11 @@ const WAIT_MILLISECONDS: u32 = 120_000;
 
 /// Copies `exe` into a new folder under `temp_dir` and starts the copy hidden. The copy receives an
 /// inheritable handle of this process and waits for it to end before it removes anything.
-pub(crate) fn relaunch(exe: &Path, temp_dir: &Path, args: impl IntoIterator<Item = OsString>) -> io::Result<()> {
+pub(crate) fn relaunch(
+    exe: &Path,
+    temp_dir: &Path,
+    args: impl IntoIterator<Item = OsString>,
+) -> io::Result<()> {
     let scratch = Scratch::new(temp_dir, STALE_PREFIX)?;
     let copy = scratch.path().join("lanterna-uninstall.exe");
     fs::copy(exe, &copy)?;
@@ -28,15 +35,25 @@ pub(crate) fn relaunch(exe: &Path, temp_dir: &Path, args: impl IntoIterator<Item
     // A real, inheritable, synchronize-only handle of this very process. Child processes inherit it.
     unsafe {
         let current = GetCurrentProcess();
-        DuplicateHandle(current, current, current, &mut inheritable, PROCESS_SYNCHRONIZE.0, true,
-            DUPLICATE_HANDLE_OPTIONS(0)).map_err(com_error)?;
+        DuplicateHandle(
+            current,
+            current,
+            current,
+            &mut inheritable,
+            PROCESS_SYNCHRONIZE.0,
+            true,
+            DUPLICATE_HANDLE_OPTIONS(0),
+        )
+        .map_err(com_error)?;
     }
     let spawned = Command::new(&copy)
         .args(args)
         .arg(format!("{WAIT_FLAG}={}", inheritable.0 as usize))
         .current_dir(temp_dir)
         .creation_flags(CREATE_NO_WINDOW.0)
-        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .spawn();
     // The child owns its inherited copy. This process no longer needs its own.
     let _ = unsafe { CloseHandle(inheritable) };
@@ -55,21 +72,35 @@ pub(crate) fn wait_for_exit(handle: usize) -> io::Result<()> {
     if status == WAIT_OBJECT_0 {
         Ok(())
     } else {
-        Err(io::Error::other("The original uninstaller did not exit in time"))
+        Err(io::Error::other(
+            "The original uninstaller did not exit in time",
+        ))
     }
 }
 
 /// Best-effort removal of copies left by earlier uninstallations. Running copies stay.
 pub(crate) fn clean_stale(temp_dir: &Path, keep: Option<&OsStr>) {
-    let Ok(entries) = fs::read_dir(temp_dir) else { return };
+    let Ok(entries) = fs::read_dir(temp_dir) else {
+        return;
+    };
     for entry in entries.flatten() {
         let name = entry.file_name();
-        let is_copy = name.to_str().and_then(|name| name.strip_prefix(STALE_PREFIX))
+        let is_copy = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(STALE_PREFIX))
             .is_some_and(|id| id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()));
-        let old = entry.metadata().and_then(|meta| meta.modified()).ok()
-            .and_then(|time| time.elapsed().ok()).is_some_and(|age| age > STALE_AFTER);
-        if is_copy && old && keep != Some(name.as_os_str())
-            && entry.file_type().is_ok_and(|kind| kind.is_dir() && !kind.is_symlink())
+        let old = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|time| time.elapsed().ok())
+            .is_some_and(|age| age > STALE_AFTER);
+        if is_copy
+            && old
+            && keep != Some(name.as_os_str())
+            && entry
+                .file_type()
+                .is_ok_and(|kind| kind.is_dir() && !kind.is_symlink())
         {
             let _ = fs::remove_dir_all(entry.path());
         }

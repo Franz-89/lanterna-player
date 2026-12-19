@@ -12,17 +12,20 @@ use windows::core::{PCWSTR, w};
 
 use crate::app::App;
 use crate::draw::Ui;
-use crate::panels::overlay::OverlayKind;
-use crate::panels::overlay_input::{nav_key, scroll_key, OverlayModel};
 use crate::input::Mods;
 use crate::panels::about::about_panel::{self, AboutPanel, Component, Outcome, Part};
+use crate::panels::overlay::OverlayKind;
+use crate::panels::overlay_input::{OverlayModel, nav_key, scroll_key};
 use crate::platform::util::wide;
 
 /// Name of the third-party notices file installed next to the executable.
 pub const NOTICES_FILE: &str = "THIRD-PARTY-NOTICES.txt";
 
 fn exe_dir() -> Option<PathBuf> {
-    std::env::current_exe().ok()?.parent().map(Path::to_path_buf)
+    std::env::current_exe()
+        .ok()?
+        .parent()
+        .map(Path::to_path_buf)
 }
 
 /// Components listed in `<dir>\licenses\README.txt`; empty when the file is missing.
@@ -36,9 +39,22 @@ fn read_components(dir: &Path) -> Vec<Component> {
 fn shell_open(hwnd: HWND, path: &Path) {
     let target = wide(&path.to_string_lossy());
     // SAFETY: `target` is NUL terminated and outlives the call; values above 32 mean success.
-    let result = unsafe { ShellExecuteW(Some(hwnd), w!("open"), PCWSTR(target.as_ptr()), None, None, SW_SHOWNORMAL) };
+    let result = unsafe {
+        ShellExecuteW(
+            Some(hwnd),
+            w!("open"),
+            PCWSTR(target.as_ptr()),
+            None,
+            None,
+            SW_SHOWNORMAL,
+        )
+    };
     if (result.0 as isize) <= 32 {
-        log::warn!("cannot open {}: ShellExecute returned {}", path.display(), result.0 as isize);
+        log::warn!(
+            "cannot open {}: ShellExecute returned {}",
+            path.display(),
+            result.0 as isize
+        );
     }
 }
 
@@ -74,7 +90,10 @@ impl App {
     }
 
     pub(crate) fn about_ref(&self) -> Option<&AboutPanel> {
-        self.ui.as_ref().and_then(|u| u.settings.as_ref()).and_then(|s| s.about.as_ref())
+        self.ui
+            .as_ref()
+            .and_then(|u| u.settings.as_ref())
+            .and_then(|s| s.about.as_ref())
     }
 
     /// Performs what the panel asked for.
@@ -88,7 +107,10 @@ impl App {
                 }
             }
             Outcome::OpenNotices => {
-                if let Some(file) = exe_dir().map(|d| d.join(NOTICES_FILE)).filter(|f| f.is_file()) {
+                if let Some(file) = exe_dir()
+                    .map(|d| d.join(NOTICES_FILE))
+                    .filter(|f| f.is_file())
+                {
                     shell_open(self.hwnd, &file);
                 }
             }
@@ -100,7 +122,9 @@ impl App {
         if !self.about_open {
             return false;
         }
-        let Some(outcome) = self.about_model().map(|m| m.click(part)) else { return false };
+        let Some(outcome) = self.about_model().map(|m| m.click(part)) else {
+            return false;
+        };
         self.about_outcome(outcome);
         true
     }
@@ -114,7 +138,10 @@ impl App {
     }
 
     pub(crate) fn about_button_up(&mut self, x: i32, y: i32) -> bool {
-        let Some((part, still_over)) = self.overlay_release(x, y, Ui::about_hit, Self::about_model) else { return false };
+        let Some((part, still_over)) = self.overlay_release(x, y, Ui::about_hit, Self::about_model)
+        else {
+            return false;
+        };
         self.dirty_settings = true;
         if still_over {
             self.about_click(part);

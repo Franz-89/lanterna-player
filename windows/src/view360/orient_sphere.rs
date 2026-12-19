@@ -4,9 +4,9 @@
 //! The glass itself is drawn once by the scene; only this content is redrawn when the view changes.
 
 use crate::draw::gfx::{Canvas, Result};
+use crate::platform::util::Rect;
 use crate::strings::{self, Key};
 use crate::theme::{self, Color};
-use crate::platform::util::Rect;
 
 /// Where the view points, as the sphere shows it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -24,7 +24,12 @@ pub struct OrientView {
 /// The widget square in client pixels: the top right of a content area `content_w_px` wide.
 pub fn rect_px(content_w_px: f32, scale: f32) -> Rect {
     let d = theme::ORIENT_SIZE * scale;
-    Rect::new((content_w_px - d - theme::ORIENT_MARGIN * scale).round(), (theme::ORIENT_MARGIN * scale).round(), d, d)
+    Rect::new(
+        (content_w_px - d - theme::ORIENT_MARGIN * scale).round(),
+        (theme::ORIENT_MARGIN * scale).round(),
+        d,
+        d,
+    )
 }
 
 /// True when the pixel lies on the widget square.
@@ -77,7 +82,9 @@ struct Arm {
 
 /// Segments `(from, to)` of a closed curve in the seen frame, `n` steps round.
 fn circle(view: &OrientView, point: impl Fn(f32) -> [f32; 3], n: usize) -> Vec<(Seen, Seen)> {
-    let pts: Vec<Seen> = (0..=n).map(|i| project(view, point(i as f32 / n as f32 * std::f32::consts::TAU))).collect();
+    let pts: Vec<Seen> = (0..=n)
+        .map(|i| project(view, point(i as f32 / n as f32 * std::f32::consts::TAU)))
+        .collect();
     pts.windows(2).map(|w| (w[0], w[1])).collect()
 }
 
@@ -96,7 +103,12 @@ pub fn draw(c: &Canvas, d: f32, view: OrientView, hot: bool) -> Result<()> {
     for i in 0..rim {
         let a = i as f32 / rim as f32 * std::f32::consts::TAU;
         let b = (i + 1) as f32 / rim as f32 * std::f32::consts::TAU;
-        c.line((mid + a.cos() * radius, mid - a.sin() * radius), (mid + b.cos() * radius, mid - b.sin() * radius), 1.0, edge.with_alpha(0.20));
+        c.line(
+            (mid + a.cos() * radius, mid - a.sin() * radius),
+            (mid + b.cos() * radius, mid - b.sin() * radius),
+            1.0,
+            edge.with_alpha(0.20),
+        );
     }
 
     // great circles: the horizon (equator) and one meridian through the front and the top
@@ -112,13 +124,26 @@ pub fn draw(c: &Canvas, d: f32, view: OrientView, hot: bool) -> Result<()> {
             if !front && i % 2 == 1 {
                 continue;
             }
-            c.line(at(mid, radius, *a), at(mid, radius, *b), width, edge.with_alpha(alpha));
+            c.line(
+                at(mid, radius, *a),
+                at(mid, radius, *b),
+                width,
+                edge.with_alpha(alpha),
+            );
         }
     };
     let mut arms: Vec<Arm> = Vec::new();
     for (axis, colour) in [(AXIS_X, RED), (AXIS_Y, GREEN), (AXIS_Z, BLUE)] {
-        arms.push(Arm { end: project(&view, axis), colour, positive: true });
-        arms.push(Arm { end: project(&view, axis.map(|v| -v)), colour, positive: false });
+        arms.push(Arm {
+            end: project(&view, axis),
+            colour,
+            positive: true,
+        });
+        arms.push(Arm {
+            end: project(&view, axis.map(|v| -v)),
+            colour,
+            positive: false,
+        });
     }
     arms.sort_by(|a, b| a.end.z.total_cmp(&b.end.z));
     let mut z_tip = None;
@@ -135,8 +160,17 @@ pub fn draw(c: &Canvas, d: f32, view: OrientView, hot: bool) -> Result<()> {
             }
         } else {
             // negative ends are short faint stubs
-            let stub = Seen { x: a.end.x * 0.34, y: a.end.y * 0.34, z: a.end.z };
-            c.line((mid, mid), at(mid, radius, stub), 1.2, a.colour.with_alpha(0.34 * alpha));
+            let stub = Seen {
+                x: a.end.x * 0.34,
+                y: a.end.y * 0.34,
+                z: a.end.z,
+            };
+            c.line(
+                (mid, mid),
+                at(mid, radius, stub),
+                1.2,
+                a.colour.with_alpha(0.34 * alpha),
+            );
         }
     };
     // depth order: the far half of the sphere (rings, then arms) first, the near half over it
@@ -155,16 +189,29 @@ pub fn draw(c: &Canvas, d: f32, view: OrientView, hot: bool) -> Result<()> {
     if let Some(((x, y), alpha)) = z_tip {
         let (dx, dy) = (x - mid, y - mid);
         let len = dx.hypot(dy);
-        let (ux, uy) = if len > 4.0 { (dx / len, dy / len) } else { (0.7, -0.7) };
+        let (ux, uy) = if len > 4.0 {
+            (dx / len, dy / len)
+        } else {
+            (0.7, -0.7)
+        };
         let off = 7.5;
         let (lx, ly) = (x + ux * off, y + uy * off);
         let lim = mid - 8.0;
         let (lx, ly) = {
             let (ox, oy) = (lx - mid, ly - mid);
             let l = ox.hypot(oy);
-            if l > lim { (mid + ox / l * lim, mid + oy / l * lim) } else { (lx, ly) }
+            if l > lim {
+                (mid + ox / l * lim, mid + oy / l * lim)
+            } else {
+                (lx, ly)
+            }
         };
-        c.text(strings::text(Key::CompassNorth), Rect::new(lx - 7.0, ly - 7.0, 14.0, 14.0), &c.fonts.compass, BLUE.with_alpha(alpha.max(0.65)));
+        c.text(
+            strings::text(Key::CompassNorth),
+            Rect::new(lx - 7.0, ly - 7.0, 14.0, 14.0),
+            &c.fonts.compass,
+            BLUE.with_alpha(alpha.max(0.65)),
+        );
     }
     // where the view points
     c.fill_circle(mid, mid, 1.5, theme::TEXT);

@@ -16,7 +16,12 @@ pub struct RecentEntry {
 
 impl From<&lc::RecentEntry> for RecentEntry {
     fn from(e: &lc::RecentEntry) -> Self {
-        RecentEntry { path: path_string(&e.path), position: e.position, duration: e.duration, opened_at: e.opened_at }
+        RecentEntry {
+            path: path_string(&e.path),
+            position: e.position,
+            duration: e.duration,
+            opened_at: e.opened_at,
+        }
     }
 }
 
@@ -37,12 +42,18 @@ impl RecentHistory {
 impl RecentHistory {
     #[uniffi::constructor]
     pub fn new(data_dir: String) -> Arc<RecentHistory> {
-        Arc::new(RecentHistory { list: std::sync::Mutex::new(lc::RecentList::load(Path::new(&data_dir))) })
+        Arc::new(RecentHistory {
+            list: std::sync::Mutex::new(lc::RecentList::load(Path::new(&data_dir))),
+        })
     }
 
     /// The files, newest first, without those that no longer exist.
     pub fn entries(&self) -> Vec<RecentEntry> {
-        self.locked().entries_existing().iter().map(Into::into).collect()
+        self.locked()
+            .entries_existing()
+            .iter()
+            .map(Into::into)
+            .collect()
     }
 
     /// Records a file with its position and duration (seconds) and saves the list.

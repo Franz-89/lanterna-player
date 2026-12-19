@@ -22,7 +22,10 @@ pub struct HttpResponse {
 
 impl HttpResponse {
     pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers.iter().find(|(k, _)| k == &name.to_ascii_lowercase()).map(|(_, v)| v.as_str())
+        self.headers
+            .iter()
+            .find(|(k, _)| k == &name.to_ascii_lowercase())
+            .map(|(_, v)| v.as_str())
     }
 
     pub fn is_success(&self) -> bool {
@@ -31,12 +34,22 @@ impl HttpResponse {
 
     /// The body as text, cut to `max` characters, for error messages.
     pub fn body_excerpt(&self, max: usize) -> String {
-        String::from_utf8_lossy(&self.body).chars().take(max).collect()
+        String::from_utf8_lossy(&self.body)
+            .chars()
+            .take(max)
+            .collect()
     }
 
     /// Turns a non-2xx answer into an error.
     pub fn error_for_status(self) -> Result<Self, SpeechError> {
-        if self.is_success() { Ok(self) } else { Err(SpeechError::Status { code: self.status, body: self.body_excerpt(300) }) }
+        if self.is_success() {
+            Ok(self)
+        } else {
+            Err(SpeechError::Status {
+                code: self.status,
+                body: self.body_excerpt(300),
+            })
+        }
     }
 }
 
@@ -51,7 +64,12 @@ pub struct Field<'a> {
 
 impl<'a> Field<'a> {
     pub fn text(name: &'a str, value: &'a str) -> Self {
-        Self { name, filename: None, content_type: None, data: value.as_bytes() }
+        Self {
+            name,
+            filename: None,
+            content_type: None,
+            data: value.as_bytes(),
+        }
     }
 }
 
@@ -59,7 +77,13 @@ impl<'a> Field<'a> {
 pub fn build_multipart(boundary: &str, fields: &[Field]) -> Vec<u8> {
     let mut out = Vec::new();
     for f in fields {
-        out.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{}\"", f.name).as_bytes());
+        out.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{}\"",
+                f.name
+            )
+            .as_bytes(),
+        );
         if let Some(name) = f.filename {
             out.extend_from_slice(format!("; filename=\"{name}\"").as_bytes());
         }
@@ -82,7 +106,11 @@ struct Deadline(Instant);
 impl Deadline {
     fn left(self) -> Result<Duration, SpeechError> {
         let left = self.0.saturating_duration_since(Instant::now());
-        if left.is_zero() { Err(SpeechError::Timeout) } else { Ok(left) }
+        if left.is_zero() {
+            Err(SpeechError::Timeout)
+        } else {
+            Ok(left)
+        }
     }
 }
 
@@ -94,7 +122,10 @@ struct Limited {
 
 impl Read for Limited {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let left = self.deadline.left().map_err(|_| std::io::ErrorKind::TimedOut)?;
+        let left = self
+            .deadline
+            .left()
+            .map_err(|_| std::io::ErrorKind::TimedOut)?;
         self.stream.set_read_timeout(Some(left))?;
         self.stream.read(buf)
     }
@@ -102,7 +133,10 @@ impl Read for Limited {
 
 impl Write for Limited {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        let left = self.deadline.left().map_err(|_| std::io::ErrorKind::TimedOut)?;
+        let left = self
+            .deadline
+            .left()
+            .map_err(|_| std::io::ErrorKind::TimedOut)?;
         self.stream.set_write_timeout(Some(left))?;
         self.stream.write(buf)
     }
@@ -113,9 +147,15 @@ impl Write for Limited {
 }
 
 /// Reads up to and including `\n`, failing when the line is longer than `budget`.
-fn read_line_limited<R: BufRead>(reader: &mut R, budget: &mut usize) -> Result<Vec<u8>, SpeechError> {
+fn read_line_limited<R: BufRead>(
+    reader: &mut R,
+    budget: &mut usize,
+) -> Result<Vec<u8>, SpeechError> {
     let mut line = Vec::new();
-    let n = reader.by_ref().take(*budget as u64 + 1).read_until(b'\n', &mut line)?;
+    let n = reader
+        .by_ref()
+        .take(*budget as u64 + 1)
+        .read_until(b'\n', &mut line)?;
     if n > *budget {
         return Err(SpeechError::Http("header too large".into()));
     }
@@ -129,22 +169,34 @@ fn read_line_limited<R: BufRead>(reader: &mut R, budget: &mut usize) -> Result<V
     Ok(line)
 }
 
-fn read_exact_capped<R: Read>(reader: &mut R, out: &mut Vec<u8>, len: usize) -> Result<(), SpeechError> {
+fn read_exact_capped<R: Read>(
+    reader: &mut R,
+    out: &mut Vec<u8>,
+    len: usize,
+) -> Result<(), SpeechError> {
     if out.len() + len > MAX_BODY_BYTES {
         return Err(SpeechError::Http("body too large".into()));
     }
     let start = out.len();
     out.resize(start + len, 0);
     reader.read_exact(&mut out[start..]).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::UnexpectedEof { SpeechError::Http("connection closed early".into()) } else { e.into() }
+        if e.kind() == std::io::ErrorKind::UnexpectedEof {
+            SpeechError::Http("connection closed early".into())
+        } else {
+            e.into()
+        }
     })
 }
 
 fn read_response<R: BufRead>(reader: &mut R) -> Result<HttpResponse, SpeechError> {
     let mut budget = MAX_HEADER_BYTES;
-    let status_line = String::from_utf8_lossy(&read_line_limited(reader, &mut budget)?).into_owned();
+    let status_line =
+        String::from_utf8_lossy(&read_line_limited(reader, &mut budget)?).into_owned();
     let mut parts = status_line.split_whitespace();
-    let status = match (parts.next(), parts.next().and_then(|c| c.parse::<u16>().ok())) {
+    let status = match (
+        parts.next(),
+        parts.next().and_then(|c| c.parse::<u16>().ok()),
+    ) {
         (Some(v), Some(code)) if v.starts_with("HTTP/1.") => code,
         _ => return Err(SpeechError::Http(format!("bad status line: {status_line}"))),
     };
@@ -159,15 +211,24 @@ fn read_response<R: BufRead>(reader: &mut R) -> Result<HttpResponse, SpeechError
             headers.push((k.trim().to_ascii_lowercase(), v.trim().to_string()));
         }
     }
-    let header = |name: &str| headers.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str());
+    let header = |name: &str| {
+        headers
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
+    };
     let mut body = Vec::new();
     if status == 204 || status == 304 || (100..200).contains(&status) {
-    } else if header("transfer-encoding").is_some_and(|v| v.to_ascii_lowercase().contains("chunked")) {
+    } else if header("transfer-encoding")
+        .is_some_and(|v| v.to_ascii_lowercase().contains("chunked"))
+    {
         loop {
             let mut budget = 1024;
-            let line = String::from_utf8_lossy(&read_line_limited(reader, &mut budget)?).into_owned();
+            let line =
+                String::from_utf8_lossy(&read_line_limited(reader, &mut budget)?).into_owned();
             let size_text = line.split(';').next().unwrap_or("").trim();
-            let size = usize::from_str_radix(size_text, 16).map_err(|_| SpeechError::Http(format!("bad chunk size: {size_text}")))?;
+            let size = usize::from_str_radix(size_text, 16)
+                .map_err(|_| SpeechError::Http(format!("bad chunk size: {size_text}")))?;
             if size == 0 {
                 // Trailers, up to the blank line.
                 let mut budget = MAX_HEADER_BYTES;
@@ -181,26 +242,48 @@ fn read_response<R: BufRead>(reader: &mut R) -> Result<HttpResponse, SpeechError
             }
         }
     } else if let Some(len) = header("content-length") {
-        let len: usize = len.parse().map_err(|_| SpeechError::Http(format!("bad content-length: {len}")))?;
+        let len: usize = len
+            .parse()
+            .map_err(|_| SpeechError::Http(format!("bad content-length: {len}")))?;
         read_exact_capped(reader, &mut body, len)?;
     } else {
-        reader.by_ref().take(MAX_BODY_BYTES as u64 + 1).read_to_end(&mut body)?;
+        reader
+            .by_ref()
+            .take(MAX_BODY_BYTES as u64 + 1)
+            .read_to_end(&mut body)?;
         if body.len() > MAX_BODY_BYTES {
             return Err(SpeechError::Http("body too large".into()));
         }
     }
-    Ok(HttpResponse { status, headers, body })
+    Ok(HttpResponse {
+        status,
+        headers,
+        body,
+    })
 }
 
 /// One request to `127.0.0.1:<port>`. `Connection: close`; the whole exchange must finish within `timeout`.
-fn request(port: u16, method: &str, path: &str, headers: &[(&str, &str)], body: &[u8], timeout: Duration) -> Result<HttpResponse, SpeechError> {
+fn request(
+    port: u16,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+    timeout: Duration,
+) -> Result<HttpResponse, SpeechError> {
     let deadline = Deadline(Instant::now() + timeout);
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let stream = TcpStream::connect_timeout(&addr, deadline.left()?).map_err(|e| {
-        if crate::common::util::is_timeout(e.kind()) { SpeechError::Timeout } else { SpeechError::Io(format!("cannot connect to 127.0.0.1:{port}: {e}")) }
+        if crate::common::util::is_timeout(e.kind()) {
+            SpeechError::Timeout
+        } else {
+            SpeechError::Io(format!("cannot connect to 127.0.0.1:{port}: {e}"))
+        }
     })?;
     let _ = stream.set_nodelay(true);
-    let mut head = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nAccept: */*\r\n");
+    let mut head = format!(
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nAccept: */*\r\n"
+    );
     for (k, v) in headers {
         head.push_str(&format!("{k}: {v}\r\n"));
     }
@@ -216,19 +299,36 @@ fn request(port: u16, method: &str, path: &str, headers: &[(&str, &str)], body: 
 }
 
 /// `GET path`.
-pub fn http_get(port: u16, path: &str, headers: &[(&str, &str)], timeout: Duration) -> Result<HttpResponse, SpeechError> {
+pub fn http_get(
+    port: u16,
+    path: &str,
+    headers: &[(&str, &str)],
+    timeout: Duration,
+) -> Result<HttpResponse, SpeechError> {
     request(port, "GET", path, headers, &[], timeout)
 }
 
 /// `POST path` with a JSON body.
-pub fn http_post_json(port: u16, path: &str, headers: &[(&str, &str)], json: &[u8], timeout: Duration) -> Result<HttpResponse, SpeechError> {
+pub fn http_post_json(
+    port: u16,
+    path: &str,
+    headers: &[(&str, &str)],
+    json: &[u8],
+    timeout: Duration,
+) -> Result<HttpResponse, SpeechError> {
     let mut all = vec![("Content-Type", "application/json")];
     all.extend_from_slice(headers);
     request(port, "POST", path, &all, json, timeout)
 }
 
 /// `POST path` with multipart/form-data.
-pub fn http_post_multipart(port: u16, path: &str, headers: &[(&str, &str)], fields: &[Field], timeout: Duration) -> Result<HttpResponse, SpeechError> {
+pub fn http_post_multipart(
+    port: u16,
+    path: &str,
+    headers: &[(&str, &str)],
+    fields: &[Field],
+    timeout: Duration,
+) -> Result<HttpResponse, SpeechError> {
     let boundary = format!("----lanterna{:016x}", super::boundary_seed());
     let body = build_multipart(&boundary, fields);
     let content_type = format!("multipart/form-data; boundary={boundary}");
@@ -265,13 +365,25 @@ pub fn parse_url(url: &str) -> Option<ParsedUrl> {
     let default_port = if https { 443 } else { 80 };
     let (host, port) = if let Some(v6) = authority.strip_prefix('[') {
         let (host, after) = v6.split_once(']')?;
-        (host, if after.is_empty() { default_port } else { after.strip_prefix(':')?.parse().ok()? })
+        (
+            host,
+            if after.is_empty() {
+                default_port
+            } else {
+                after.strip_prefix(':')?.parse().ok()?
+            },
+        )
     } else if let Some((host, port)) = authority.rsplit_once(':') {
         (host, port.parse().ok()?)
     } else {
         (authority, default_port)
     };
-    (!host.is_empty() && port != 0).then(|| ParsedUrl { https, host: host.to_string(), port, path: path.split('#').next().unwrap_or("/").to_string() })
+    (!host.is_empty() && port != 0).then(|| ParsedUrl {
+        https,
+        host: host.to_string(),
+        port,
+        path: path.split('#').next().unwrap_or("/").to_string(),
+    })
 }
 
 /// True for the hosts a plain-HTTP transport may talk to.
@@ -283,12 +395,23 @@ pub fn safe_url(url: &str) -> String {
     let (scheme, rest) = url.split_once("://").map_or(("", url), |(s, r)| (s, r));
     let (authority, path) = rest.split_once('/').map_or((rest, ""), |(a, p)| (a, p));
     let host = authority.rsplit('@').next().unwrap_or("");
-    let prefix = if scheme.is_empty() { String::new() } else { format!("{scheme}://") };
-    if path.is_empty() { format!("{prefix}{host}") } else { format!("{prefix}{host}/{path}") }
+    let prefix = if scheme.is_empty() {
+        String::new()
+    } else {
+        format!("{scheme}://")
+    };
+    if path.is_empty() {
+        format!("{prefix}{host}")
+    } else {
+        format!("{prefix}{host}/{path}")
+    }
 }
 
 pub fn is_loopback_host(host: &str) -> bool {
-    matches!(host.to_ascii_lowercase().as_str(), "127.0.0.1" | "localhost" | "::1")
+    matches!(
+        host.to_ascii_lowercase().as_str(),
+        "127.0.0.1" | "localhost" | "::1"
+    )
 }
 
 #[cfg(test)]
@@ -314,7 +437,11 @@ pub(crate) mod test_server {
                 req.extend_from_slice(&buf[..n]);
                 if let Some(end) = req.windows(4).position(|w| w == b"\r\n\r\n") {
                     let head = String::from_utf8_lossy(&req[..end]).to_lowercase();
-                    let len = head.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0);
+                    let len = head
+                        .lines()
+                        .find_map(|l| l.strip_prefix("content-length:"))
+                        .and_then(|v| v.trim().parse::<usize>().ok())
+                        .unwrap_or(0);
                     if req.len() >= end + 4 + len {
                         break;
                     }
@@ -328,7 +455,11 @@ pub(crate) mod test_server {
     }
 
     pub fn ok_json(body: &str) -> Vec<u8> {
-        format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()).into_bytes()
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .into_bytes()
     }
 }
 

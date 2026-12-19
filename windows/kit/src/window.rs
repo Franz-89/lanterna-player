@@ -3,13 +3,20 @@
 use std::ffi::c_void;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWINDOWATTRIBUTE, DwmSetWindowAttribute};
-use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForMonitor, GetDpiForSystem, GetDpiForWindow, MDT_EFFECTIVE_DPI};
+use windows::Win32::Graphics::Gdi::{
+    BLACK_BRUSH, BeginPaint, EndPaint, GetMonitorInfoW, GetStockObject, HBRUSH, HMONITOR,
+    MONITORINFO, PAINTSTRUCT,
+};
+use windows::Win32::UI::HiDpi::{
+    AdjustWindowRectExForDpi, GetDpiForMonitor, GetDpiForSystem, GetDpiForWindow, MDT_EFFECTIVE_DPI,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
 use windows::Win32::UI::Shell::{SUBCLASSPROC, SetWindowSubclass};
-use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, BeginPaint, EndPaint, GetMonitorInfoW, GetStockObject, HBRUSH, HMONITOR, MONITORINFO, PAINTSTRUCT};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DispatchMessageW, GetMessageW, PostMessageW, GetSystemMetrics, HCURSOR, HICON, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, MSG, SM_CXICON, SM_CXSMICON,
-    SM_CYICON, SM_CYSMICON, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WNDCLASS_STYLES, WNDCLASSEXW, WNDPROC, WS_CHILD, WS_VISIBLE,
+    CreateWindowExW, DispatchMessageW, GetMessageW, GetSystemMetrics, HCURSOR, HICON, IMAGE_ICON,
+    LR_DEFAULTCOLOR, LoadImageW, MSG, PostMessageW, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON,
+    TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WNDCLASS_STYLES, WNDCLASSEXW, WNDPROC,
+    WS_CHILD, WS_VISIBLE,
 };
 use windows::core::{Error, PCWSTR};
 
@@ -82,8 +89,18 @@ pub fn track_mouse_leave(hwnd: HWND) -> windows::core::Result<()> {
 
 /// Outer window size in pixels for a client area of `client_px` (no menu) at `dpi`. Passing
 /// `(0, 0)` measures the frame itself.
-pub fn outer_size_for_client(client_px: (i32, i32), style: WINDOW_STYLE, ex_style: WINDOW_EX_STYLE, dpi: u32) -> windows::core::Result<(i32, i32)> {
-    let mut r = RECT { left: 0, top: 0, right: client_px.0, bottom: client_px.1 };
+pub fn outer_size_for_client(
+    client_px: (i32, i32),
+    style: WINDOW_STYLE,
+    ex_style: WINDOW_EX_STYLE,
+    dpi: u32,
+) -> windows::core::Result<(i32, i32)> {
+    let mut r = RECT {
+        left: 0,
+        top: 0,
+        right: client_px.0,
+        bottom: client_px.1,
+    };
     // SAFETY: valid RECT for the call.
     unsafe { AdjustWindowRectExForDpi(&mut r, style, false, ex_style, dpi)? };
     Ok((r.right - r.left, r.bottom - r.top))
@@ -127,9 +144,14 @@ pub fn run_message_loop(mut intercept: impl FnMut(&MSG) -> bool) -> windows::cor
 
 /// Bounds and work area of `monitor`, or `None` when the query fails.
 pub fn monitor_info(monitor: HMONITOR) -> Option<MONITORINFO> {
-    let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
     // SAFETY: a valid structure with its size set.
-    unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool().then_some(info)
+    unsafe { GetMonitorInfoW(monitor, &mut info) }
+        .as_bool()
+        .then_some(info)
 }
 
 /// Effective DPI of `monitor`; the system DPI when the query fails.
@@ -145,7 +167,13 @@ pub fn monitor_dpi(monitor: HMONITOR) -> u32 {
 
 /// The class of a top-level window: standard-size icons from the module's resources, `cursor` and a black
 /// background so that no frame is ever white. The caller registers it and owns the icons.
-pub fn top_level_class(instance: HINSTANCE, name: PCWSTR, proc: WNDPROC, style: WNDCLASS_STYLES, cursor: HCURSOR) -> WNDCLASSEXW {
+pub fn top_level_class(
+    instance: HINSTANCE,
+    name: PCWSTR,
+    proc: WNDPROC,
+    style: WNDCLASS_STYLES,
+    cursor: HCURSOR,
+) -> WNDCLASSEXW {
     // SAFETY: loads resources of this module and a stock brush, which is never freed.
     unsafe {
         WNDCLASSEXW {
@@ -153,8 +181,16 @@ pub fn top_level_class(instance: HINSTANCE, name: PCWSTR, proc: WNDPROC, style: 
             style,
             lpfnWndProc: proc,
             hInstance: instance,
-            hIcon: load_icon(instance, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON)),
-            hIconSm: load_icon(instance, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON)),
+            hIcon: load_icon(
+                instance,
+                GetSystemMetrics(SM_CXICON),
+                GetSystemMetrics(SM_CYICON),
+            ),
+            hIconSm: load_icon(
+                instance,
+                GetSystemMetrics(SM_CXSMICON),
+                GetSystemMetrics(SM_CYSMICON),
+            ),
             hCursor: cursor,
             hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0),
             lpszClassName: name,
@@ -176,7 +212,11 @@ pub struct ChildWindowSpec<'a> {
 }
 
 /// Creates the child window of `parent` described by `spec` and installs its subclass.
-pub fn create_child(parent: HWND, instance: HINSTANCE, spec: ChildWindowSpec<'_>) -> windows::core::Result<HWND> {
+pub fn create_child(
+    parent: HWND,
+    instance: HINSTANCE,
+    spec: ChildWindowSpec<'_>,
+) -> windows::core::Result<HWND> {
     let text = crate::util::wide(spec.text);
     let [x, y, w, h] = spec.rect;
     // SAFETY: the text is NUL terminated and outlives the call.
@@ -197,7 +237,9 @@ pub fn create_child(parent: HWND, instance: HINSTANCE, spec: ChildWindowSpec<'_>
         )?
     };
     // SAFETY: the subclass procedure lives as long as the process.
-    if spec.subclass.is_some() && !unsafe { SetWindowSubclass(hwnd, spec.subclass, 1, parent.0 as usize) }.as_bool() {
+    if spec.subclass.is_some()
+        && !unsafe { SetWindowSubclass(hwnd, spec.subclass, 1, parent.0 as usize) }.as_bool()
+    {
         return Err(Error::from_thread());
     }
     Ok(hwnd)
@@ -208,6 +250,13 @@ pub fn create_child(parent: HWND, instance: HINSTANCE, spec: ChildWindowSpec<'_>
 pub fn forward_control_event(parent: usize, notification: u32, message: u32, watched: &[u32]) {
     if watched.contains(&message) {
         // SAFETY: posting to the parent window; a destroyed window only makes the call fail.
-        let _ = unsafe { PostMessageW(Some(HWND(parent as *mut _)), notification, WPARAM(message as usize), LPARAM(0)) };
+        let _ = unsafe {
+            PostMessageW(
+                Some(HWND(parent as *mut _)),
+                notification,
+                WPARAM(message as usize),
+                LPARAM(0),
+            )
+        };
     }
 }

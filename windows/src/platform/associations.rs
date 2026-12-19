@@ -1,11 +1,16 @@
 //! File-association registry values: the display strings follow the interface language.
 
-use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS, WIN32_ERROR};
-use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SAM_FLAGS, REG_SZ, RegCloseKey, RegOpenKeyExW, RegSetValueExW};
-use windows::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
-use windows::core::PCWSTR;
 use crate::platform::util::wide;
 use crate::strings::{self, Key, Lang};
+use windows::Win32::Foundation::{
+    ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS, WIN32_ERROR,
+};
+use windows::Win32::System::Registry::{
+    HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SAM_FLAGS, REG_SZ, RegCloseKey,
+    RegOpenKeyExW, RegSetValueExW,
+};
+use windows::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
+use windows::core::PCWSTR;
 
 const VIDEO_CLASS: &str = "Software\\Classes\\Lanterna.VideoFile";
 
@@ -20,15 +25,39 @@ impl RegistryKey {
         let path = wide(path);
         let mut key = HKEY::default();
         // SAFETY: path is NUL-terminated and key receives a handle to an existing subkey.
-        let status = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(path.as_ptr()), None, access, &mut key) };
-        if status == ERROR_SUCCESS { Ok(Self(key)) } else { Err(status) }
+        let status = unsafe {
+            RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                PCWSTR(path.as_ptr()),
+                None,
+                access,
+                &mut key,
+            )
+        };
+        if status == ERROR_SUCCESS {
+            Ok(Self(key))
+        } else {
+            Err(status)
+        }
     }
 
     fn set(&self, path: &str, name: &str, value: &str) {
         let name_wide = wide(name);
-        let data: Vec<u8> = value.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
+        let data: Vec<u8> = value
+            .encode_utf16()
+            .chain([0])
+            .flat_map(u16::to_le_bytes)
+            .collect();
         // SAFETY: the handle is valid, and the name and value are NUL-terminated UTF-16.
-        let status = unsafe { RegSetValueExW(self.0, PCWSTR(name_wide.as_ptr()), None, REG_SZ, Some(&data)) };
+        let status = unsafe {
+            RegSetValueExW(
+                self.0,
+                PCWSTR(name_wide.as_ptr()),
+                None,
+                REG_SZ,
+                Some(&data),
+            )
+        };
         if status != ERROR_SUCCESS {
             log::warn!("cannot write HKCU\\{path} value {name:?}: {status:?}");
         }
@@ -38,7 +67,9 @@ impl RegistryKey {
 impl Drop for RegistryKey {
     fn drop(&mut self) {
         // SAFETY: this is an owned handle from RegOpenKeyExW.
-        unsafe { let _ = RegCloseKey(self.0); }
+        unsafe {
+            let _ = RegCloseKey(self.0);
+        }
     }
 }
 
@@ -51,7 +82,10 @@ fn association_values(lang: Lang) -> Vec<(&'static str, Vec<(&'static str, &'sta
     vec![
         (VIDEO_CLASS, vec![("", video), ("FriendlyTypeName", video)]),
         (AUDIO_CLASS, vec![("", audio), ("FriendlyTypeName", audio)]),
-        (CAPABILITIES_KEY, vec![("ApplicationDescription", description)]),
+        (
+            CAPABILITIES_KEY,
+            vec![("ApplicationDescription", description)],
+        ),
     ]
 }
 

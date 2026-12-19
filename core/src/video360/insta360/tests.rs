@@ -1,12 +1,18 @@
 use super::*;
-use crate::video360::test_support::{camera_sample_root, mp4_box as bx, mp4_full_box as full, put_varint};
+use crate::video360::test_support::{
+    camera_sample_root, mp4_box as bx, mp4_full_box as full, put_varint,
+};
 use std::io::Cursor;
 
 #[test]
 fn the_second_file_of_a_pair_maps_to_the_first_only_when_the_first_exists() {
     let dir = tempfile::tempdir().unwrap();
     let p = |n: &str| dir.path().join(n);
-    for n in ["VID_1_00_001.insv", "VID_1_10_001.insv", "VID_2_10_002.insv"] {
+    for n in [
+        "VID_1_00_001.insv",
+        "VID_1_10_001.insv",
+        "VID_2_10_002.insv",
+    ] {
         std::fs::write(p(n), b"x").unwrap();
     }
     assert_eq!(primary_of(&p("VID_1_10_001.insv")), p("VID_1_00_001.insv"));
@@ -102,7 +108,11 @@ fn garbage_truncated_wrong_magic_and_absurd_length_give_none() {
     assert!(read(&[]).is_none());
     assert!(read(&[0u8; 71]).is_none());
     assert!(read(&[0xabu8; 5000]).is_none());
-    let good = with_trailer(&[0u8; 100], &[record(1, 1, &metadata("Insta360 X3", X3))], 3);
+    let good = with_trailer(
+        &[0u8; 100],
+        &[record(1, 1, &metadata("Insta360 X3", X3))],
+        3,
+    );
     // Wrong magic.
     let mut bad = good.clone();
     let n = bad.len();
@@ -121,7 +131,10 @@ fn garbage_truncated_wrong_magic_and_absurd_length_give_none() {
     let mut bad = good.clone();
     bad[n - 78 + 2..n - 78 + 6].copy_from_slice(&u32::MAX.to_le_bytes());
     let t = read(&bad).expect("trailer");
-    assert!(t.calibration.is_some(), "the scan still finds the calibration");
+    assert!(
+        t.calibration.is_some(),
+        "the scan still finds the calibration"
+    );
     // Truncated at every length: never a panic.
     for cut in 0..good.len() {
         let _ = read(&good[..cut]);
@@ -132,7 +145,15 @@ fn garbage_truncated_wrong_magic_and_absurd_length_give_none() {
 fn calibration_of_the_four_real_cameras_parses() {
     let c = parse_calibration(X2).expect("x2");
     assert_eq!((c.eq_width, c.eq_height), (6080, 3040));
-    assert_eq!(c.lenses[0], LensCalibration { radius: 1482.470, cx: 1513.140, cy: 1518.280, angles: [0.492, -1.413, -178.142] });
+    assert_eq!(
+        c.lenses[0],
+        LensCalibration {
+            radius: 1482.470,
+            cx: 1513.140,
+            cy: 1518.280,
+            angles: [0.492, -1.413, -178.142]
+        }
+    );
     assert_eq!(c.lenses[1].cx, 4550.0);
     let c = parse_calibration(X5).expect("x5");
     assert_eq!((c.eq_width, c.eq_height), (10752, 5376));
@@ -182,9 +203,15 @@ fn scaled_calibration_maps_the_sensor_space_onto_the_video() {
 #[test]
 fn twin_of_swaps_the_lens_number_of_pair_files() {
     let p = Path::new(r"C:\clips\VID_20250901_103740_00_015.insv");
-    assert_eq!(twin_of(p), Some(PathBuf::from(r"C:\clips\VID_20250901_103740_10_015.insv")));
+    assert_eq!(
+        twin_of(p),
+        Some(PathBuf::from(r"C:\clips\VID_20250901_103740_10_015.insv"))
+    );
     let q = Path::new("VID_20250901_103740_10_015.INSV");
-    assert_eq!(twin_of(q), Some(PathBuf::from("VID_20250901_103740_00_015.INSV")));
+    assert_eq!(
+        twin_of(q),
+        Some(PathBuf::from("VID_20250901_103740_00_015.INSV"))
+    );
     assert_eq!(twin_of(Path::new("LRV_20220625_140410_11_008.insv")), None);
     assert_eq!(twin_of(Path::new("LRV_20220625_140410_11_008.lrv")), None);
     assert_eq!(twin_of(Path::new("holiday.insv")), None);
@@ -198,11 +225,26 @@ fn twin_of_swaps_the_lens_number_of_pair_files() {
 fn an_lrv_preview_maps_to_its_full_quality_recording() {
     // Forward slashes: a separator on every platform, so the test runs on Linux too.
     let original = PathBuf::from("clips/VID_20220625_140410_00_008.insv");
-    assert_eq!(lrv_original_of(Path::new("clips/LRV_20220625_140410_11_008.insv")), Some(original.clone()));
-    assert_eq!(lrv_original_of(Path::new("clips/LRV_20220625_140410_11_008.lrv")), Some(original));
-    assert_eq!(lrv_original_of(Path::new("lrv_1_2_11_3.LRV")), Some(PathBuf::from("VID_1_2_00_3.insv")));
-    assert_eq!(lrv_original_of(Path::new("VID_20220625_140410_00_008.insv")), None);
-    assert_eq!(lrv_original_of(Path::new("LRV_20220625_140410_10_008.insv")), None);
+    assert_eq!(
+        lrv_original_of(Path::new("clips/LRV_20220625_140410_11_008.insv")),
+        Some(original.clone())
+    );
+    assert_eq!(
+        lrv_original_of(Path::new("clips/LRV_20220625_140410_11_008.lrv")),
+        Some(original)
+    );
+    assert_eq!(
+        lrv_original_of(Path::new("lrv_1_2_11_3.LRV")),
+        Some(PathBuf::from("VID_1_2_00_3.insv"))
+    );
+    assert_eq!(
+        lrv_original_of(Path::new("VID_20220625_140410_00_008.insv")),
+        None
+    );
+    assert_eq!(
+        lrv_original_of(Path::new("LRV_20220625_140410_10_008.insv")),
+        None
+    );
     assert_eq!(lrv_original_of(Path::new("LRV__11_008.insv")), None);
     assert_eq!(lrv_original_of(Path::new("LRV_11_008.insv")), None);
     assert_eq!(lrv_original_of(Path::new("LRV_x_11_.insv")), None);
@@ -224,8 +266,14 @@ fn the_lrv_next_to_a_recording_is_found_by_date_time_and_number() {
     }
     assert_eq!(lrv_of(&original), None);
     std::fs::write(dir.path().join("LRV_20220625_140410_11_008.insv"), b"x").unwrap();
-    assert_eq!(lrv_of(&original), Some(dir.path().join("LRV_20220625_140410_11_008.insv")));
-    assert_eq!(lrv_of(&dir.path().join("missing_dir").join("VID_1_2_00_3.insv")), None);
+    assert_eq!(
+        lrv_of(&original),
+        Some(dir.path().join("LRV_20220625_140410_11_008.insv"))
+    );
+    assert_eq!(
+        lrv_of(&dir.path().join("missing_dir").join("VID_1_2_00_3.insv")),
+        None
+    );
 }
 
 #[test]
@@ -253,8 +301,16 @@ fn trak(handler: &[u8; 4], entry_kind: &[u8; 4], w: u16, h: u16) -> Vec<u8> {
 }
 
 fn mp4(traks: &[Vec<u8>]) -> Vec<u8> {
-    let moov = bx(b"moov", &[full(b"mvhd", &[0u8; 96]), traks.concat()].concat());
-    [bx(b"ftyp", b"isom\0\0\0\0isom"), bx(b"mdat", &vec![0u8; 20_000]), moov].concat()
+    let moov = bx(
+        b"moov",
+        &[full(b"mvhd", &[0u8; 96]), traks.concat()].concat(),
+    );
+    [
+        bx(b"ftyp", b"isom\0\0\0\0isom"),
+        bx(b"mdat", &vec![0u8; 20_000]),
+        moov,
+    ]
+    .concat()
 }
 
 fn tracks_of(b: &[u8]) -> Option<Mp4Tracks> {
@@ -270,7 +326,16 @@ fn mp4_with_two_video_tracks_audio_and_a_cover_lists_only_the_videos() {
         trak(b"vide", b"hvc1", 3840, 3840),
     ]);
     let t = tracks_of(&b).expect("tracks");
-    assert_eq!(t.video, vec![VideoTrack { width: 3840, height: 3840 }; 2]);
+    assert_eq!(
+        t.video,
+        vec![
+            VideoTrack {
+                width: 3840,
+                height: 3840
+            };
+            2
+        ]
+    );
     assert!(t.audio);
 }
 
@@ -278,7 +343,13 @@ fn mp4_with_two_video_tracks_audio_and_a_cover_lists_only_the_videos() {
 fn mp4_without_audio_and_truncated_mp4_do_not_panic() {
     let b = mp4(&[trak(b"vide", b"avc1", 736, 368)]);
     let t = tracks_of(&b).expect("tracks");
-    assert_eq!(t.video, vec![VideoTrack { width: 736, height: 368 }]);
+    assert_eq!(
+        t.video,
+        vec![VideoTrack {
+            width: 736,
+            height: 368
+        }]
+    );
     assert!(!t.audio);
     for cut in 0..b.len() {
         let _ = tracks_of(&b[..cut]);
@@ -292,7 +363,10 @@ fn inspect_classifies_files_on_disk() {
     std::fs::create_dir_all(&dir).unwrap();
     let meta = record(1, 1, &metadata("Insta360 ONE X2", X2));
     let video = |n: usize| mp4(&vec![trak(b"vide", b"avc1", 2880, 2880); n]);
-    let with_audio = mp4(&[trak(b"vide", b"avc1", 2880, 2880), trak(b"soun", b"mp4a", 0, 0)]);
+    let with_audio = mp4(&[
+        trak(b"vide", b"avc1", 2880, 2880),
+        trak(b"soun", b"mp4a", 0, 0),
+    ]);
     let write = |name: &str, data: Vec<u8>| {
         let p = dir.join(name);
         std::fs::write(&p, data).unwrap();
@@ -300,39 +374,87 @@ fn inspect_classifies_files_on_disk() {
     };
 
     // Pair: primary has the trailer.
-    let p00 = write("VID_20231218_150323_00_022.insv", with_trailer(&with_audio, std::slice::from_ref(&meta), 3));
+    let p00 = write(
+        "VID_20231218_150323_00_022.insv",
+        with_trailer(&with_audio, std::slice::from_ref(&meta), 3),
+    );
     let i = inspect(&p00).expect("pair");
-    assert_eq!(i.layout, Layout::PairOfFiles { primary: p00.clone(), twin: None });
+    assert_eq!(
+        i.layout,
+        Layout::PairOfFiles {
+            primary: p00.clone(),
+            twin: None
+        }
+    );
     assert!(i.has_audio && i.trailer.is_some());
     let p10 = write("VID_20231218_150323_10_022.insv", with_audio.clone());
     let i = inspect(&p00).unwrap();
-    assert_eq!(i.layout, Layout::PairOfFiles { primary: p00.clone(), twin: Some(p10.clone()) });
+    assert_eq!(
+        i.layout,
+        Layout::PairOfFiles {
+            primary: p00.clone(),
+            twin: Some(p10.clone())
+        }
+    );
     // Opening the other lens reports the same primary and its trailer.
     let i = inspect(&p10).unwrap();
-    assert_eq!(i.layout, Layout::PairOfFiles { primary: p00.clone(), twin: Some(p10.clone()) });
+    assert_eq!(
+        i.layout,
+        Layout::PairOfFiles {
+            primary: p00.clone(),
+            twin: Some(p10.clone())
+        }
+    );
     assert_eq!(i.trailer.unwrap().model.as_deref(), Some("Insta360 ONE X2"));
     assert_eq!(i.video_tracks.len(), 1);
     std::fs::remove_file(&p00).unwrap();
     let i = inspect(&p10).unwrap();
-    assert_eq!(i.layout, Layout::PairOfFiles { primary: p10.clone(), twin: None });
+    assert_eq!(
+        i.layout,
+        Layout::PairOfFiles {
+            primary: p10.clone(),
+            twin: None
+        }
+    );
     assert!(i.trailer.is_none());
 
     // Two tracks in one file.
     // An X5-style name (`_00_`) holding two tracks is one file, not a pair.
-    let x5 = write("VID_20250416_143628_00_005.insv", with_trailer(&video(2), std::slice::from_ref(&meta), 3));
+    let x5 = write(
+        "VID_20250416_143628_00_005.insv",
+        with_trailer(&video(2), std::slice::from_ref(&meta), 3),
+    );
     assert_eq!(inspect(&x5).unwrap().layout, Layout::TwoTracks);
-    let two = write("VID_20250416_143628_00_005b.insv", with_trailer(&video(2), std::slice::from_ref(&meta), 3));
+    let two = write(
+        "VID_20250416_143628_00_005b.insv",
+        with_trailer(&video(2), std::slice::from_ref(&meta), 3),
+    );
     assert_eq!(inspect(&two).unwrap().layout, Layout::TwoTracks);
     // The second lens cannot be read: still one file with two tracks (one usable), not a pair
     // whose twin is missing.
-    let broken = mp4(&[trak(b"vide", b"avc1", 2880, 2880), trak(b"vide", b"avc1", 0, 0)]);
-    let broken = write("VID_20250416_143628_00_006.insv", with_trailer(&broken, std::slice::from_ref(&meta), 3));
+    let broken = mp4(&[
+        trak(b"vide", b"avc1", 2880, 2880),
+        trak(b"vide", b"avc1", 0, 0),
+    ]);
+    let broken = write(
+        "VID_20250416_143628_00_006.insv",
+        with_trailer(&broken, std::slice::from_ref(&meta), 3),
+    );
     let i = inspect(&broken).unwrap();
     assert_eq!(i.layout, Layout::TwoTracks);
-    assert_eq!(i.video_tracks, vec![VideoTrack { width: 2880, height: 2880 }]);
+    assert_eq!(
+        i.video_tracks,
+        vec![VideoTrack {
+            width: 2880,
+            height: 2880
+        }]
+    );
     // Side-by-side preview.
     let lrv = mp4(&[trak(b"vide", b"avc1", 736, 368)]);
-    let lrv = write("LRV_20220625_140410_11_008.insv", with_trailer(&lrv, std::slice::from_ref(&meta), 3));
+    let lrv = write(
+        "LRV_20220625_140410_11_008.insv",
+        with_trailer(&lrv, std::slice::from_ref(&meta), 3),
+    );
     assert_eq!(inspect(&lrv).unwrap().layout, Layout::SideBySide);
     // Not Insta360: no trailer, wrong extension, missing file.
     let plain = write("plain.insv", video(1));
@@ -368,14 +490,36 @@ fn osv_with_two_equal_tracks_is_two_tracks_without_a_trailer() {
         std::fs::write(&p, data).unwrap();
         p
     };
-    let two = mp4(&[trak(b"vide", b"hvc1", 3840, 3840), trak(b"vide", b"hvc1", 3840, 3840), trak(b"soun", b"mp4a", 0, 0)]);
+    let two = mp4(&[
+        trak(b"vide", b"hvc1", 3840, 3840),
+        trak(b"vide", b"hvc1", 3840, 3840),
+        trak(b"soun", b"mp4a", 0, 0),
+    ]);
     let i = inspect(&write("CAM_20250715191201_0003_D.OSV", two)).expect("osv");
     assert_eq!(i.layout, Layout::TwoTracks);
     assert!(i.trailer.is_none() && i.has_audio);
-    assert_eq!(i.video_tracks, vec![VideoTrack { width: 3840, height: 3840 }; 2]);
+    assert_eq!(
+        i.video_tracks,
+        vec![
+            VideoTrack {
+                width: 3840,
+                height: 3840
+            };
+            2
+        ]
+    );
     // One track, or lenses of different sizes: not a dual fisheye.
-    assert!(inspect(&write("one.osv", mp4(&[trak(b"vide", b"hvc1", 3840, 3840)]))).is_none());
-    let odd = mp4(&[trak(b"vide", b"hvc1", 3840, 3840), trak(b"vide", b"hvc1", 1920, 1920)]);
+    assert!(
+        inspect(&write(
+            "one.osv",
+            mp4(&[trak(b"vide", b"hvc1", 3840, 3840)])
+        ))
+        .is_none()
+    );
+    let odd = mp4(&[
+        trak(b"vide", b"hvc1", 3840, 3840),
+        trak(b"vide", b"hvc1", 1920, 1920),
+    ]);
     assert!(inspect(&write("odd.osv", odd)).is_none());
 }
 
@@ -383,7 +527,12 @@ fn osv_with_two_equal_tracks_is_two_tracks_without_a_trailer() {
 
 /// Metadata protobuf with the motion fields: first frame (24), 16-bit samples (62) and the
 /// accelerometer range (65.1), each only when given.
-fn imu_metadata(model: &str, first_frame: Option<u64>, raw: bool, acc_range: Option<u64>) -> Vec<u8> {
+fn imu_metadata(
+    model: &str,
+    first_frame: Option<u64>,
+    raw: bool,
+    acc_range: Option<u64>,
+) -> Vec<u8> {
     let mut m = metadata(model, X5);
     if let Some(t) = first_frame {
         put_varint(&mut m, 24 << 3);
@@ -410,7 +559,11 @@ fn raw_samples(samples: &[(u64, [f64; 3])]) -> Vec<u8> {
     for (t, a) in samples {
         out.extend_from_slice(&t.to_le_bytes());
         for v in a {
-            out.extend_from_slice(&((v * 1024.0).round() as i32 + 32768).clamp(0, 65535).to_le_bytes()[..2]);
+            out.extend_from_slice(
+                &((v * 1024.0).round() as i32 + 32768)
+                    .clamp(0, 65535)
+                    .to_le_bytes()[..2],
+            );
         }
         out.extend_from_slice(&[0x00, 0x80, 0x00, 0x80, 0x00, 0x80]);
     }
@@ -440,7 +593,10 @@ fn up_of(b: &[u8]) -> Option<[f64; 3]> {
 
 fn assert_close(got: [f64; 3], want: [f64; 3]) {
     let n = norm(want);
-    assert!(got.iter().zip(want).all(|(g, w)| (g - w / n).abs() < 2e-3), "{got:?} != {want:?}");
+    assert!(
+        got.iter().zip(want).all(|(g, w)| (g - w / n).abs() < 2e-3),
+        "{got:?} != {want:?}"
+    );
 }
 
 #[test]
@@ -450,18 +606,35 @@ fn sixteen_bit_samples_give_the_up_direction_from_the_first_frame_on() {
     let mut s = steady(5_000_000, 1000, 2000, [0.0, 1.0, 0.0]);
     s.extend(steady(7_000_000, 1000, 12_000, tilted));
     let recs = [
-        record(1, 1, &imu_metadata("Insta360 X3", Some(7_000_000), true, Some(32))),
+        record(
+            1,
+            1,
+            &imu_metadata("Insta360 X3", Some(7_000_000), true, Some(32)),
+        ),
         record(3, 0, &raw_samples(&s)),
         record(10, 0, &[0u8; 35]),
     ];
-    assert_close(up_of(&with_trailer(&[0u8; 100], &recs, 3)).expect("up"), tilted);
+    assert_close(
+        up_of(&with_trailer(&[0u8; 100], &recs, 3)).expect("up"),
+        tilted,
+    );
     // Without the first frame the window starts with the samples and mixes both directions,
     // which disagree too much to give a level.
-    let recs = [record(1, 1, &imu_metadata("Insta360 X3", None, true, Some(32))), record(3, 0, &raw_samples(&s))];
+    let recs = [
+        record(1, 1, &imu_metadata("Insta360 X3", None, true, Some(32))),
+        record(3, 0, &raw_samples(&s)),
+    ];
     assert!(up_of(&with_trailer(&[0u8; 100], &recs, 3)).is_none());
     // A first frame after the last sample means the clocks do not match: no level, rather than
     // one from the pre-roll.
-    let recs = [record(1, 1, &imu_metadata("Insta360 X3", Some(20_000_000), true, Some(32))), record(3, 0, &raw_samples(&s))];
+    let recs = [
+        record(
+            1,
+            1,
+            &imu_metadata("Insta360 X3", Some(20_000_000), true, Some(32)),
+        ),
+        record(3, 0, &raw_samples(&s)),
+    ];
     assert!(up_of(&with_trailer(&[0u8; 100], &recs, 3)).is_none());
 }
 
@@ -471,14 +644,24 @@ fn the_first_frame_is_found_even_when_the_sample_rate_is_uneven() {
     let tilted = [-0.8, 0.0, 0.6];
     let mut s = steady(0, 1000, 5000, [0.0, 1.0, 0.0]);
     s.extend(steady(1_000_000_000, 1000, 12_000, tilted));
-    let recs = [record(1, 1, &imu_metadata("Insta360 X5", Some(1_000_000_000), true, Some(32))), record(3, 0, &raw_samples(&s))];
+    let recs = [
+        record(
+            1,
+            1,
+            &imu_metadata("Insta360 X5", Some(1_000_000_000), true, Some(32)),
+        ),
+        record(3, 0, &raw_samples(&s)),
+    ];
     assert_close(up_of(&with_trailer(&[], &recs, 3)).expect("up"), tilted);
 }
 
 #[test]
 fn sixteen_bit_samples_without_a_range_are_measured_against_their_own_one_g() {
     let up = [0.2, -0.9, 0.1];
-    let recs = [record(1, 1, &imu_metadata("Insta360 X5", None, true, None)), record(3, 0, &raw_samples(&steady(0, 1000, 3000, up)))];
+    let recs = [
+        record(1, 1, &imu_metadata("Insta360 X5", None, true, None)),
+        record(3, 0, &raw_samples(&steady(0, 1000, 3000, up))),
+    ];
     assert_close(up_of(&with_trailer(&[], &recs, 3)).expect("up"), up);
 }
 
@@ -486,7 +669,14 @@ fn sixteen_bit_samples_without_a_range_are_measured_against_their_own_one_g() {
 fn double_samples_in_milliseconds_give_the_up_direction() {
     // ONE X2: 500 Hz, timestamps in milliseconds, readings in g.
     let up = [0.7, -0.7, 0.1];
-    let recs = [record(1, 1, &imu_metadata("Insta360 ONE X2", Some(4414), false, None)), record(3, 0, &double_samples(&steady(2808, 2, 9000, up)))];
+    let recs = [
+        record(
+            1,
+            1,
+            &imu_metadata("Insta360 ONE X2", Some(4414), false, None),
+        ),
+        record(3, 0, &double_samples(&steady(2808, 2, 9000, up))),
+    ];
     assert_close(up_of(&with_trailer(&[1u8; 10], &recs, 3)).expect("up"), up);
 }
 
@@ -550,13 +740,25 @@ fn missing_truncated_or_garbage_motion_data_gives_no_up_and_never_panics() {
     });
     let noise = noise_bytes(0x1234_5678, 60_000);
     let _ = up_of(&with_trailer(&[], &[meta.clone(), record(3, 0, &noise)], 3));
-    let doubles = record(1, 1, &imu_metadata("Insta360 ONE X2", Some(u64::MAX), false, None));
+    let doubles = record(
+        1,
+        1,
+        &imu_metadata("Insta360 ONE X2", Some(u64::MAX), false, None),
+    );
     let _ = up_of(&with_trailer(&[], &[doubles, record(3, 0, &noise)], 3));
     // NaN readings are skipped, not averaged.
     let mut s = steady(0, 2, 6000, [1.0, 0.0, 0.0]);
     s[10].1 = [f64::NAN; 3];
     let nan = record(1, 1, &imu_metadata("Insta360 ONE X2", None, false, None));
-    assert_close(up_of(&with_trailer(&[], &[nan, record(3, 0, &double_samples(&s))], 3)).expect("up"), [1.0, 0.0, 0.0]);
+    assert_close(
+        up_of(&with_trailer(
+            &[],
+            &[nan, record(3, 0, &double_samples(&s))],
+            3,
+        ))
+        .expect("up"),
+        [1.0, 0.0, 0.0],
+    );
 }
 
 #[test]
@@ -564,7 +766,9 @@ fn vibration_averages_out_and_accelerating_blocks_are_dropped() {
     // 1 kHz, gravity along -x with a strong 250 Hz vibration on every axis (a motorbike).
     let up = [-0.93, 0.17, 0.32];
     let shake = |i: u64| if i % 4 < 2 { 1.5 } else { -1.5 };
-    let mut s: Vec<(u64, [f64; 3])> = (0..10_000).map(|i| (i * 1000, up.map(|v| v + shake(i)))).collect();
+    let mut s: Vec<(u64, [f64; 3])> = (0..10_000)
+        .map(|i| (i * 1000, up.map(|v| v + shake(i))))
+        .collect();
     // 2 s of hard braking (an extra 0.5 g forward) are left out of the average.
     for (_, a) in &mut s[3000..5000] {
         a[1] += 0.5;
@@ -612,21 +816,45 @@ fn motion_of(b: &[u8]) -> Option<Motion> {
         format = Some(f);
         Some(|s| s)
     })?;
-    Some(Motion { format: format?, samples })
+    Some(Motion {
+        format: format?,
+        samples,
+    })
 }
 
 #[test]
 fn the_whole_motion_record_gives_times_accelerations_and_rotations() {
     // 16-bit at 1 kHz in microseconds, 32 g and 2000 degrees per second full scale; the video
     // starts 1 ms after the second sample.
-    let s: Vec<(u64, [i32; 3], [i32; 3])> = (0..5).map(|i| (7_000_000 + i * 1000, [-1024, 512, 0], [i as i32 * 100, -32768, 32767])).collect();
-    let recs = [record(1, 1, &imu_metadata("Insta360 X3", Some(7_002_000), true, Some(32))), record(3, 0, &raw_motion(&s))];
+    let s: Vec<(u64, [i32; 3], [i32; 3])> = (0..5)
+        .map(|i| {
+            (
+                7_000_000 + i * 1000,
+                [-1024, 512, 0],
+                [i as i32 * 100, -32768, 32767],
+            )
+        })
+        .collect();
+    let recs = [
+        record(
+            1,
+            1,
+            &imu_metadata("Insta360 X3", Some(7_002_000), true, Some(32)),
+        ),
+        record(3, 0, &raw_motion(&s)),
+    ];
     let m = motion_of(&with_trailer(&[0u8; 100], &recs, 3)).expect("motion");
     assert!(m.format.sixteen_bit);
     assert_eq!(m.format.gyro_range, Some(2000.0));
     assert_eq!(m.samples.len(), 5);
     let times: Vec<f64> = m.samples.iter().map(|x| x.t).collect();
-    assert!(times.iter().zip([-0.002, -0.001, 0.0, 0.001, 0.002]).all(|(a, b)| (a - b).abs() < 1e-9), "{times:?}");
+    assert!(
+        times
+            .iter()
+            .zip([-0.002, -0.001, 0.0, 0.001, 0.002])
+            .all(|(a, b)| (a - b).abs() < 1e-9),
+        "{times:?}"
+    );
     assert_eq!(m.samples[3].acc, [-1.0, 0.5, 0.0]);
     assert_eq!(m.samples[3].gyro, [300.0, -32768.0, 32767.0]);
     // Doubles in milliseconds (ONE X2): as stored; without a first frame the clock starts at
@@ -638,58 +866,143 @@ fn the_whole_motion_record_gives_times_accelerations_and_rotations() {
             d.extend_from_slice(&f64::to_le_bytes(v));
         }
     }
-    let recs = [record(1, 1, &imu_metadata("Insta360 ONE X2", None, false, None)), record(3, 0, &d)];
+    let recs = [
+        record(1, 1, &imu_metadata("Insta360 ONE X2", None, false, None)),
+        record(3, 0, &d),
+    ];
     let m = motion_of(&with_trailer(&[1u8; 10], &recs, 3)).expect("motion");
     assert!(!m.format.sixteen_bit);
     assert_eq!(m.format.gyro_range, None);
-    assert_eq!(m.samples.iter().map(|x| x.t).collect::<Vec<_>>(), vec![0.0, 0.002, 0.004, 0.006]);
+    assert_eq!(
+        m.samples.iter().map(|x| x.t).collect::<Vec<_>>(),
+        vec![0.0, 0.002, 0.004, 0.006]
+    );
     assert_eq!(m.samples[2].acc, [0.1, -0.9, 0.2]);
     assert_eq!(m.samples[2].gyro, [1.0, -1.25, 3.0]);
 }
 
 #[test]
 fn missing_truncated_or_garbage_motion_records_give_none_and_never_panic() {
-    let s: Vec<(u64, [i32; 3], [i32; 3])> = (0..3000).map(|i| (i * 1000, [0, -1024, 0], [5, -5, 0])).collect();
+    let s: Vec<(u64, [i32; 3], [i32; 3])> = (0..3000)
+        .map(|i| (i * 1000, [0, -1024, 0], [5, -5, 0]))
+        .collect();
     let meta = record(1, 1, &imu_metadata("Insta360 X5", None, true, Some(32)));
-    let good = with_trailer(&[0u8; 32], &[meta.clone(), record(3, 0, &raw_motion(&s))], 3);
+    let good = with_trailer(
+        &[0u8; 32],
+        &[meta.clone(), record(3, 0, &raw_motion(&s))],
+        3,
+    );
     assert_eq!(motion_of(&good).expect("motion").samples.len(), 3000);
     // No motion record, one sample, no accelerometer range for 16-bit samples, a first frame
     // after the last sample, a first sample more than MAX_MOTION_LATE after the first frame.
     assert!(motion_of(&with_trailer(&[], std::slice::from_ref(&meta), 3)).is_none());
-    assert!(motion_of(&with_trailer(&[], &[meta.clone(), record(3, 0, &raw_motion(&s[..1]))], 3)).is_none());
+    assert!(
+        motion_of(&with_trailer(
+            &[],
+            &[meta.clone(), record(3, 0, &raw_motion(&s[..1]))],
+            3
+        ))
+        .is_none()
+    );
     let no_range = record(1, 1, &imu_metadata("Insta360 X5", None, true, None));
-    assert!(motion_of(&with_trailer(&[], &[no_range, record(3, 0, &raw_motion(&s))], 3)).is_none());
-    let late = record(1, 1, &imu_metadata("Insta360 X5", Some(10_000_000), true, Some(32)));
-    assert!(motion_of(&with_trailer(&[], &[late.clone(), record(3, 0, &raw_motion(&s))], 3)).is_none());
-    let shifted: Vec<(u64, [i32; 3], [i32; 3])> = s.iter().map(|(t, a, g)| (t + 13_500_000, *a, *g)).collect();
-    assert!(motion_of(&with_trailer(&[], &[late.clone(), record(3, 0, &raw_motion(&shifted))], 3)).is_none(), "3.5 s late: mismatched clocks");
-    let in_time: Vec<(u64, [i32; 3], [i32; 3])> = s.iter().map(|(t, a, g)| (t + 12_500_000, *a, *g)).collect();
-    assert_eq!(motion_of(&with_trailer(&[], &[late, record(3, 0, &raw_motion(&in_time))], 3)).expect("2.5 s late").samples[0].t, 2.5);
+    assert!(
+        motion_of(&with_trailer(
+            &[],
+            &[no_range, record(3, 0, &raw_motion(&s))],
+            3
+        ))
+        .is_none()
+    );
+    let late = record(
+        1,
+        1,
+        &imu_metadata("Insta360 X5", Some(10_000_000), true, Some(32)),
+    );
+    assert!(
+        motion_of(&with_trailer(
+            &[],
+            &[late.clone(), record(3, 0, &raw_motion(&s))],
+            3
+        ))
+        .is_none()
+    );
+    let shifted: Vec<(u64, [i32; 3], [i32; 3])> =
+        s.iter().map(|(t, a, g)| (t + 13_500_000, *a, *g)).collect();
+    assert!(
+        motion_of(&with_trailer(
+            &[],
+            &[late.clone(), record(3, 0, &raw_motion(&shifted))],
+            3
+        ))
+        .is_none(),
+        "3.5 s late: mismatched clocks"
+    );
+    let in_time: Vec<(u64, [i32; 3], [i32; 3])> =
+        s.iter().map(|(t, a, g)| (t + 12_500_000, *a, *g)).collect();
+    assert_eq!(
+        motion_of(&with_trailer(
+            &[],
+            &[late, record(3, 0, &raw_motion(&in_time))],
+            3
+        ))
+        .expect("2.5 s late")
+        .samples[0]
+            .t,
+        2.5
+    );
     // Every truncation, and noise.
     try_truncations(&good, 499, |bytes| {
         let _ = motion_of(bytes);
     });
     let noise = noise_bytes(0x9e37_79b9, 40_000);
     let _ = motion_of(&with_trailer(&[], &[meta.clone(), record(3, 0, &noise)], 3));
-    let doubles = record(1, 1, &imu_metadata("Insta360 ONE X2", Some(u64::MAX), false, None));
-    assert!(motion_of(&with_trailer(&[], &[doubles.clone(), record(3, 0, &noise)], 3)).is_none_or(|m| m.samples.iter().all(|s| s.t.is_finite() && s.acc.iter().chain(&s.gyro).all(|v| v.is_finite()))));
+    let doubles = record(
+        1,
+        1,
+        &imu_metadata("Insta360 ONE X2", Some(u64::MAX), false, None),
+    );
+    assert!(
+        motion_of(&with_trailer(
+            &[],
+            &[doubles.clone(), record(3, 0, &noise)],
+            3
+        ))
+        .is_none_or(|m| m
+            .samples
+            .iter()
+            .all(|s| s.t.is_finite() && s.acc.iter().chain(&s.gyro).all(|v| v.is_finite())))
+    );
     assert!(motion_of(&noise).is_none());
 }
 
 #[test]
 fn a_cancelled_motion_read_stops_between_chunks_and_a_refused_format_reads_nothing() {
     // More than one MOTION_CHUNK of 16-bit samples.
-    let s: Vec<(u64, [i32; 3], [i32; 3])> = (0..220_000).map(|i| (i * 1000, [0, -1024, 0], [5, -5, 0])).collect();
+    let s: Vec<(u64, [i32; 3], [i32; 3])> = (0..220_000)
+        .map(|i| (i * 1000, [0, -1024, 0], [5, -5, 0]))
+        .collect();
     assert!(s.len() as u64 * 20 > MOTION_CHUNK);
-    let file = with_trailer(&[0u8; 32], &[record(1, 1, &imu_metadata("Insta360 X3", None, true, Some(32))), record(3, 0, &raw_motion(&s))], 3);
+    let file = with_trailer(
+        &[0u8; 32],
+        &[
+            record(1, 1, &imu_metadata("Insta360 X3", None, true, Some(32))),
+            record(3, 0, &raw_motion(&s)),
+        ],
+        3,
+    );
     let read = |cancel_after: Option<usize>| {
         let seen = std::cell::Cell::new(0usize);
-        let out = read_motion_reader(&mut Cursor::new(&file[..]), file.len() as u64, &|| cancel_after.is_some_and(|n| seen.get() >= n), |_| {
-            Some(|m: RawMotion| {
-                seen.set(seen.get() + 1);
-                m.t
-            })
-        });
+        let out = read_motion_reader(
+            &mut Cursor::new(&file[..]),
+            file.len() as u64,
+            &|| cancel_after.is_some_and(|n| seen.get() >= n),
+            |_| {
+                Some(|m: RawMotion| {
+                    seen.set(seen.get() + 1);
+                    m.t
+                })
+            },
+        );
         (out.map(|v| v.len()), seen.get())
     };
     assert_eq!(read(None), (Some(220_000), 220_000));
@@ -699,7 +1012,12 @@ fn a_cancelled_motion_read_stops_between_chunks_and_a_refused_format_reads_nothi
     // Cancelled before anything was read.
     assert_eq!(read(Some(0)), (None, 0));
     // A caller that does not want this format stops the read before any sample.
-    let refused = read_motion_reader(&mut Cursor::new(&file[..]), file.len() as u64, &|| false, |f| f.gyro_range.is_none().then_some(|m: RawMotion| m.t));
+    let refused = read_motion_reader(
+        &mut Cursor::new(&file[..]),
+        file.len() as u64,
+        &|| false,
+        |f| f.gyro_range.is_none().then_some(|m: RawMotion| m.t),
+    );
     assert_eq!(refused, None);
 }
 
@@ -728,21 +1046,41 @@ fn real_insta360_files_are_recognised() {
     let x3 = dir.join("zenodo").join("VID_20231218_150323_00_022.insv");
     if x3.is_file() {
         let i = timed(&x3);
-        assert!(matches!(&i.layout, Layout::PairOfFiles { twin: Some(_), .. }), "{:?}", i.layout);
+        assert!(
+            matches!(&i.layout, Layout::PairOfFiles { twin: Some(_), .. }),
+            "{:?}",
+            i.layout
+        );
         let t = i.trailer.expect("trailer");
         assert!(t.calibration.is_some());
         assert_eq!(t.model.as_deref(), Some("Insta360 X3"));
         assert_eq!(i.video_tracks.len(), 1);
         assert!(i.has_audio);
     }
-    let x5 = dir.join("insta360-x5").join("VID_20250416_143628_00_005.insv");
+    let x5 = dir
+        .join("insta360-x5")
+        .join("VID_20250416_143628_00_005.insv");
     if x5.is_file() {
         let i = timed(&x5);
         assert_eq!(i.layout, Layout::TwoTracks);
-        assert_eq!(i.video_tracks, vec![VideoTrack { width: 3840, height: 3840 }; 2]);
-        assert_eq!(i.trailer.expect("trailer").model.as_deref(), Some("Insta360 X5"));
+        assert_eq!(
+            i.video_tracks,
+            vec![
+                VideoTrack {
+                    width: 3840,
+                    height: 3840
+                };
+                2
+            ]
+        );
+        assert_eq!(
+            i.trailer.expect("trailer").model.as_deref(),
+            Some("Insta360 X5")
+        );
     }
-    let lrv = dir.join("insta360-oners-1inch").join("LRV_20220625_140410_11_008.insv");
+    let lrv = dir
+        .join("insta360-oners-1inch")
+        .join("LRV_20220625_140410_11_008.insv");
     if lrv.is_file() {
         let i = timed(&lrv);
         assert_eq!(i.layout, Layout::SideBySide);
@@ -756,10 +1094,22 @@ fn real_insta360_files_give_the_up_direction_of_their_motion_data() {
     let Some(dir) = samples() else { return };
     // Measured with an independent script over the first 10 s from the first frame.
     for (file, want) in [
-        ("insta360-x5/VID_20250416_143628_00_005.insv", [-0.933, 0.173, 0.316]),
-        ("zenodo/VID_20231218_150323_00_022.insv", [-0.999, 0.018, 0.039]),
-        ("insta360-oners-1inch/VID_20220625_140410_00_008.insv", [-0.999, 0.016, 0.031]),
-        ("insta360-oners-1inch/LRV_20220625_140410_11_008.insv", [-0.999, 0.016, 0.031]),
+        (
+            "insta360-x5/VID_20250416_143628_00_005.insv",
+            [-0.933, 0.173, 0.316],
+        ),
+        (
+            "zenodo/VID_20231218_150323_00_022.insv",
+            [-0.999, 0.018, 0.039],
+        ),
+        (
+            "insta360-oners-1inch/VID_20220625_140410_00_008.insv",
+            [-0.999, 0.016, 0.031],
+        ),
+        (
+            "insta360-oners-1inch/LRV_20220625_140410_11_008.insv",
+            [-0.999, 0.016, 0.031],
+        ),
     ] {
         let p = dir.join(file);
         if !p.is_file() {
@@ -768,6 +1118,9 @@ fn real_insta360_files_give_the_up_direction_of_their_motion_data() {
         let t = std::time::Instant::now();
         let up = read_up(&p).unwrap_or_else(|| panic!("no up direction in {file}"));
         println!("read_up {file} took {:?}: {up:?}", t.elapsed());
-        assert!(up.iter().zip(want).all(|(g, w)| (g - w).abs() < 0.01), "{file}: {up:?}");
+        assert!(
+            up.iter().zip(want).all(|(g, w)| (g - w).abs() < 0.01),
+            "{file}: {up:?}"
+        );
     }
 }

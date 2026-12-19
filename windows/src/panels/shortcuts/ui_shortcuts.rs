@@ -1,11 +1,11 @@
 //! The shortcuts panel of the compositor.
 
+use crate::draw::SettingsUi;
 use crate::draw::Ui;
-pub use lanterna_kit::gfx;
+use crate::draw::gfx::Result;
 use crate::panels::settings::settings_panel::SettingsPanel;
 use crate::panels::shortcuts::shortcuts_panel::{self, ShortcutsPanel};
-use crate::draw::gfx::Result;
-use crate::draw::SettingsUi;
+pub use lanterna_kit::gfx;
 
 impl Ui {
     /// Width of the shortcuts panel for the current window, in dip.
@@ -29,8 +29,16 @@ impl Ui {
         };
         let panel = ShortcutsPanel::new(self.shortcuts_width(), height, &measure);
         self.replace_overlay(|prev, t| match prev {
-            Some(s) => SettingsUi { about: None, shortcuts: Some(panel), playlist: None, ..s },
-            None => SettingsUi { shortcuts: Some(panel), ..SettingsUi::bare(SettingsPanel::new(Vec::new(), height), t) },
+            Some(s) => SettingsUi {
+                about: None,
+                shortcuts: Some(panel),
+                playlist: None,
+                ..s
+            },
+            None => SettingsUi {
+                shortcuts: Some(panel),
+                ..SettingsUi::bare(SettingsPanel::new(Vec::new(), height), t)
+            },
         })
     }
 

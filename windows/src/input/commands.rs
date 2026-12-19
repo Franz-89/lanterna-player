@@ -1,11 +1,11 @@
 //! Running player commands.
 
-use crate::controls::osd::Osd;
 use crate::app::App;
+use crate::app::WM_FILE_PICKED;
+use crate::controls::osd::Osd;
 use crate::dialogs::{self, PickKind};
 use crate::input::{self, Command};
 use crate::strings::Key;
-use crate::app::{WM_FILE_PICKED};
 
 impl App {
     pub fn execute(&mut self, cmd: Command) {
@@ -56,7 +56,9 @@ impl App {
             Command::ShowShortcuts => self.toggle_shortcuts(),
             Command::TogglePip => self.toggle_pip(),
             Command::SeekSecs(s) => self.seek_relative(s),
-            Command::SeekStep(d) => self.seek_relative(f64::from(d) * f64::from(self.settings.seek_step_secs)),
+            Command::SeekStep(d) => {
+                self.seek_relative(f64::from(d) * f64::from(self.settings.seek_step_secs))
+            }
             Command::FrameOrMinute(d) => {
                 if self.st.paused {
                     if self.win.audio {
@@ -134,13 +136,19 @@ impl App {
     }
 
     fn step_chapter(&mut self, delta: i32) {
-        let Some(info) = self.info.as_ref() else { return };
+        let Some(info) = self.info.as_ref() else {
+            return;
+        };
         if info.chapters.is_empty() {
             return;
         }
         let pos = self.st.position;
         // Chapter playing now; going back more than 3 s into it restarts it instead of going to the previous one.
-        let current = info.chapters.iter().rposition(|c| c.start <= pos + 0.05).unwrap_or(0);
+        let current = info
+            .chapters
+            .iter()
+            .rposition(|c| c.start <= pos + 0.05)
+            .unwrap_or(0);
         let target = if delta > 0 {
             if current + 1 >= info.chapters.len() {
                 return;
@@ -155,7 +163,8 @@ impl App {
         if delta > 0 {
             self.engine.run("next chapter", |p| p.next_chapter());
         } else {
-            self.engine.run("previous chapter", |p| p.previous_chapter());
+            self.engine
+                .run("previous chapter", |p| p.previous_chapter());
         }
         self.osd(Osd::Chapter(target, title));
     }

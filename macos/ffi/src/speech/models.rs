@@ -29,14 +29,21 @@ pub struct Capacity {
 
 impl Capacity {
     fn shared(self) -> model_policy::Capacity {
-        model_policy::Capacity { gpu: self.gpu, vram: self.vram, cpu: CpuState::Untested }
+        model_policy::Capacity {
+            gpu: self.gpu,
+            vram: self.vram,
+            cpu: CpuState::Untested,
+        }
     }
 }
 
 /// What the GPU of this Mac offers (read once for the session).
 pub fn capacity() -> Capacity {
     let hardware = gpu::hardware();
-    Capacity { gpu: hardware.gpu, vram: hardware.vram }
+    Capacity {
+        gpu: hardware.gpu,
+        vram: hardware.vram,
+    }
 }
 
 /// Why a translation model cannot run on this Mac.
@@ -53,11 +60,13 @@ pub fn availability(model: TranslationModel, cap: &Capacity) -> Result<(), Why> 
     if cap.gpu != Gpu::Discrete {
         return Err(Why::NoAppleChip);
     }
-    model_policy::availability(model, &cap.shared(), POLICY).map(|_| ()).map_err(|_| match model {
-        TranslationModel::Light => Why::NeedsMemory { ram_gib: 8 },
-        // The GPU gets two thirds of the RAM: 7.5 GiB of it asks for 12 GiB, the next size sold is 16.
-        TranslationModel::Accurate => Why::NeedsMemory { ram_gib: 16 },
-    })
+    model_policy::availability(model, &cap.shared(), POLICY)
+        .map(|_| ())
+        .map_err(|_| match model {
+            TranslationModel::Light => Why::NeedsMemory { ram_gib: 8 },
+            // The GPU gets two thirds of the RAM: 7.5 GiB of it asks for 12 GiB, the next size sold is 16.
+            TranslationModel::Accurate => Why::NeedsMemory { ram_gib: 16 },
+        })
 }
 
 /// The model to translate with for `choice`, or `None` when this Mac cannot translate locally.

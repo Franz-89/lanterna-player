@@ -63,7 +63,10 @@ fn force_skips_the_24_hour_gate() {
     let _ = std::fs::remove_dir_all(&dir);
     let updates = updates_dir(&dir);
     std::fs::create_dir_all(&updates).unwrap();
-    let state = State { last_check: Some(unix_now()), ..State::default() };
+    let state = State {
+        last_check: Some(unix_now()),
+        ..State::default()
+    };
     state.save(&updates).unwrap();
     // Not forced: the recent check wins and nothing is fetched.
     assert_eq!(check_and_download(&dir, false), CheckOutcome::Skipped);
@@ -109,11 +112,20 @@ fn download_urls_are_restricted() {
     let good = "https://github.com/Franz-89/lanterna-player/releases/download/v0.2.0/Lanterna-Setup-0.2.0-x64.exe";
     assert!(download_url_allowed(good, false));
     assert!(!download_url_allowed("https://example.com/a.exe", false));
-    assert!(!download_url_allowed("https://github.com/Other/repo/releases/download/v1/a.exe", false));
-    assert!(!download_url_allowed("http://github.com/Franz-89/lanterna-player/releases/download/v1/a.exe", false));
+    assert!(!download_url_allowed(
+        "https://github.com/Other/repo/releases/download/v1/a.exe",
+        false
+    ));
+    assert!(!download_url_allowed(
+        "http://github.com/Franz-89/lanterna-player/releases/download/v1/a.exe",
+        false
+    ));
     assert!(!download_url_allowed("http://127.0.0.1:8000/a.exe", false));
     assert!(download_url_allowed("http://127.0.0.1:8000/a.exe", true));
-    assert!(!download_url_allowed("http://127.0.0.1.evil.com/a.exe", true));
+    assert!(!download_url_allowed(
+        "http://127.0.0.1.evil.com/a.exe",
+        true
+    ));
 }
 
 #[test]
@@ -133,7 +145,10 @@ fn startup_version_records_first_run_and_detects_upgrade() {
 
     // First run: records current version with no notice.
     assert_eq!(check_startup_version(&dir), None);
-    assert_eq!(State::load(&updates).last_version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
+    assert_eq!(
+        State::load(&updates).last_version.as_deref(),
+        Some(env!("CARGO_PKG_VERSION"))
+    );
 
     // Same version: no notice.
     assert_eq!(check_startup_version(&dir), None);
@@ -142,8 +157,14 @@ fn startup_version_records_first_run_and_detects_upgrade() {
     let mut st = State::load(&updates);
     st.last_version = Some("0.0.1".into());
     st.save(&updates).unwrap();
-    assert_eq!(check_startup_version(&dir).as_deref(), Some(env!("CARGO_PKG_VERSION")));
-    assert_eq!(State::load(&updates).last_version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
+    assert_eq!(
+        check_startup_version(&dir).as_deref(),
+        Some(env!("CARGO_PKG_VERSION"))
+    );
+    assert_eq!(
+        State::load(&updates).last_version.as_deref(),
+        Some(env!("CARGO_PKG_VERSION"))
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

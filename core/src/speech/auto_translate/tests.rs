@@ -325,10 +325,34 @@ fn coverage_includes_both_borders_with_tolerance() {
 #[test]
 fn runs_require_local_playback() {
     let local = |p: &str| p.starts_with('/');
-    assert!(available(true, false, Some("/a.mkv"), Some("/a.mkv"), local));
-    assert!(!available(false, false, Some("/a.mkv"), Some("/a.mkv"), local), "no media");
-    assert!(!available(true, true, Some("/a.mkv"), Some("/a.mkv"), local), "casting");
-    assert!(!available(true, false, Some("/a.mkv"), Some("/b.mkv"), local), "not the file the player holds");
-    assert!(!available(true, false, Some("https://x/a.mkv"), Some("https://x/a.mkv"), local), "a stream");
+    assert!(available(
+        true,
+        false,
+        Some("/a.mkv"),
+        Some("/a.mkv"),
+        local
+    ));
+    assert!(
+        !available(false, false, Some("/a.mkv"), Some("/a.mkv"), local),
+        "no media"
+    );
+    assert!(
+        !available(true, true, Some("/a.mkv"), Some("/a.mkv"), local),
+        "casting"
+    );
+    assert!(
+        !available(true, false, Some("/a.mkv"), Some("/b.mkv"), local),
+        "not the file the player holds"
+    );
+    assert!(
+        !available(
+            true,
+            false,
+            Some("https://x/a.mkv"),
+            Some("https://x/a.mkv"),
+            local
+        ),
+        "a stream"
+    );
     assert!(!available(true, false, None, None, local));
 }

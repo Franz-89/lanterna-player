@@ -6,14 +6,14 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_OEM_COMMA};
 use std::sync::Arc;
 
 use crate::app::App;
-use crate::video::engine::CoreEvent;
-use crate::input::Mods;
-use crate::theme;
 use crate::draw::Ui;
-use crate::panels::overlay::OverlayKind;
 use crate::draw::anim::Target;
-use crate::panels::overlay_input::{nav_key, OverlayModel};
+use crate::input::Mods;
+use crate::panels::overlay::OverlayKind;
+use crate::panels::overlay_input::{OverlayModel, nav_key};
 use crate::panels::settings::settings_panel::{self, Outcome, Part, RowId, SettingsPanel};
+use crate::theme;
+use crate::video::engine::CoreEvent;
 
 /// Dip scrolled per wheel notch.
 pub(crate) const WHEEL_STEP: f32 = 48.0;
@@ -90,7 +90,10 @@ impl App {
     }
 
     pub(crate) fn settings_model(&mut self) -> Option<&mut settings_panel::SettingsPanel> {
-        self.ui.as_mut().and_then(|u| u.settings.as_mut()).map(|s| &mut s.model)
+        self.ui
+            .as_mut()
+            .and_then(|u| u.settings.as_mut())
+            .map(|s| &mut s.model)
     }
 
     /// Applies what the panel reported: persists a change, closes on request.
@@ -98,9 +101,13 @@ impl App {
         match outcome {
             Outcome::None => {}
             Outcome::Close => self.close_settings(),
-            Outcome::Changed(change) if change.row == RowId::SpeechSpace => self.speech_delete_models(),
+            Outcome::Changed(change) if change.row == RowId::SpeechSpace => {
+                self.speech_delete_models()
+            }
             Outcome::Changed(change) if change.row == RowId::UpdateCheck => self.update_check_now(),
-            Outcome::Changed(change) if change.row == RowId::ProcessorCheck => self.translation_rerun_calibration(),
+            Outcome::Changed(change) if change.row == RowId::ProcessorCheck => {
+                self.translation_rerun_calibration()
+            }
             Outcome::Changed(change) => {
                 if settings_panel::apply_change(&mut self.settings, change) {
                     if change.row == RowId::SubtitleMode {
@@ -122,7 +129,9 @@ impl App {
                     }
                     match change.row {
                         RowId::UiLanguage => self.change_ui_language(),
-                        RowId::RememberRecent if !self.settings.remember_recent => self.clear_recent(),
+                        RowId::RememberRecent if !self.settings.remember_recent => {
+                            self.clear_recent()
+                        }
                         RowId::RememberRecent => self.refresh_recent(),
                         RowId::ClearerDialogue => self.clearer_dialogue_notice(),
                         _ => {}
@@ -136,14 +145,21 @@ impl App {
     /// The "check now" button: asks the feed regardless of the 24 h wait and of the automatic setting.
     fn update_check_now(&mut self) {
         use settings_panel::UpdateCheckStatus;
-        if self.update_check == UpdateCheckStatus::Running || self.opts.measure || self.shutting_down {
+        if self.update_check == UpdateCheckStatus::Running
+            || self.opts.measure
+            || self.shutting_down
+        {
             return;
         }
         self.update_check = UpdateCheckStatus::Running;
         let (data_dir, events) = (self.data_dir.clone(), Arc::clone(&self.events));
-        let spawned = std::thread::Builder::new().name("lanterna-update-manual".into()).spawn(move || {
-            events.push(CoreEvent::UpdateCheck(crate::updates::update::check_and_download(&data_dir, true)));
-        });
+        let spawned = std::thread::Builder::new()
+            .name("lanterna-update-manual".into())
+            .spawn(move || {
+                events.push(CoreEvent::UpdateCheck(
+                    crate::updates::update::check_and_download(&data_dir, true),
+                ));
+            });
         if let Err(e) = spawned {
             log::warn!("cannot start the manual update check: {e}");
             self.update_check = UpdateCheckStatus::Failed;
@@ -180,10 +196,13 @@ impl App {
     pub(crate) fn commit_settings(&mut self, live: bool) {
         if live {
             let new = self.settings.clone();
-            self.engine.run("update settings", move |p| p.update_settings(new));
+            self.engine
+                .run("update settings", move |p| p.update_settings(new));
             self.refresh_settings_rows();
         }
-        if !self.opts.measure && let Err(e) = self.settings.save(&self.config_dir) {
+        if !self.opts.measure
+            && let Err(e) = self.settings.save(&self.config_dir)
+        {
             log::warn!("cannot save settings: {e}");
         }
     }
@@ -226,7 +245,9 @@ impl App {
         if self.playlist_open {
             return self.playlist_button_up(x, y);
         }
-        let Some((part, still_over)) = self.overlay_release(x, y, Ui::settings_hit, Self::settings_model) else {
+        let Some((part, still_over)) =
+            self.overlay_release(x, y, Ui::settings_hit, Self::settings_model)
+        else {
             return false;
         };
         self.dirty_settings = true;

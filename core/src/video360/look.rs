@@ -24,7 +24,9 @@ pub fn vertical_fov(fov_h: f64, w: f64, h: f64) -> f64 {
     if w <= 0.0 || h <= 0.0 {
         return fov_h;
     }
-    2.0 * ((fov_h.to_radians() / 2.0).tan() * h / w).atan().to_degrees()
+    2.0 * ((fov_h.to_radians() / 2.0).tan() * h / w)
+        .atan()
+        .to_degrees()
 }
 
 /// View change `(dyaw, dpitch)` for a pointer move of `(dx, dy)` pixels, so that the scene follows the
@@ -62,18 +64,33 @@ impl Inertia {
         if now - newest.t > VELOCITY_REST {
             return None;
         }
-        let recent: Vec<&Sample> = samples.iter().filter(|s| newest.t - s.t <= VELOCITY_WINDOW).collect();
+        let recent: Vec<&Sample> = samples
+            .iter()
+            .filter(|s| newest.t - s.t <= VELOCITY_WINDOW)
+            .collect();
         let first = recent.first()?;
         let span = newest.t - first.t;
         if recent.len() < 2 || span < 0.008 {
             return None;
         }
         // The first sample only marks the start of the interval: its own movement happened before it.
-        let (yaw, pitch) = recent[1..].iter().fold((0.0, 0.0), |(y, p), s| (y + s.dyaw, p + s.dpitch));
-        let v = Inertia { vyaw: yaw / span, vpitch: pitch / span };
+        let (yaw, pitch) = recent[1..]
+            .iter()
+            .fold((0.0, 0.0), |(y, p), s| (y + s.dyaw, p + s.dpitch));
+        let v = Inertia {
+            vyaw: yaw / span,
+            vpitch: pitch / span,
+        };
         let speed = v.speed();
-        let k = if speed > INERTIA_MAX { INERTIA_MAX / speed } else { 1.0 };
-        let v = Inertia { vyaw: v.vyaw * k, vpitch: v.vpitch * k };
+        let k = if speed > INERTIA_MAX {
+            INERTIA_MAX / speed
+        } else {
+            1.0
+        };
+        let v = Inertia {
+            vyaw: v.vyaw * k,
+            vpitch: v.vpitch * k,
+        };
         v.is_moving().then_some(v)
     }
 

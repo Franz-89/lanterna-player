@@ -44,13 +44,21 @@ pub struct KnownTv {
 
 impl From<CoreKnownTv> for KnownTv {
     fn from(t: CoreKnownTv) -> Self {
-        KnownTv { location: t.location, udn: t.udn, name: t.name }
+        KnownTv {
+            location: t.location,
+            udn: t.udn,
+            name: t.name,
+        }
     }
 }
 
 impl From<KnownTv> for CoreKnownTv {
     fn from(t: KnownTv) -> Self {
-        CoreKnownTv { location: t.location, udn: t.udn, name: t.name }
+        CoreKnownTv {
+            location: t.location,
+            udn: t.udn,
+            name: t.name,
+        }
     }
 }
 
@@ -175,4 +183,3 @@ pub trait CastObserver: Send + Sync {
     /// The list of remembered TVs changed: store it in the settings.
     fn on_known_tvs(&self, tvs: Vec<KnownTv>);
 }
-

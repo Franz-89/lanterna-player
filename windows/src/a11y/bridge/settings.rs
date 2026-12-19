@@ -1,7 +1,7 @@
 //! UI Automation: the settings panel.
 
-use crate::app::App;
 use crate::a11y::uia::{ElemId, Info, Role};
+use crate::app::App;
 use crate::panels::settings::settings_panel::{Control, Outcome, Part, RowId, SettingsPanel, Stop};
 use crate::platform::util::Rect;
 use crate::strings;
@@ -37,7 +37,9 @@ impl App {
         if !self.settings_open {
             return false;
         }
-        let Some(outcome) = self.settings_model().map(|m| m.click(part)) else { return false };
+        let Some(outcome) = self.settings_model().map(|m| m.click(part)) else {
+            return false;
+        };
         if outcome == Outcome::None {
             return false;
         }
@@ -57,7 +59,11 @@ pub(crate) fn settings_elem_children(panel: &SettingsPanel, id: ElemId) -> Vec<E
             };
             match &row.control {
                 Control::Segmented { options, .. } => (0..options.len())
-                    .filter_map(|j| u8::try_from(j).ok().map(|j| ElemId::SettingSegment(row_id, j)))
+                    .filter_map(|j| {
+                        u8::try_from(j)
+                            .ok()
+                            .map(|j| ElemId::SettingSegment(row_id, j))
+                    })
                     .collect(),
                 _ => Vec::new(),
             }
@@ -79,9 +85,15 @@ pub(crate) fn settings_elem_parent(panel: &SettingsPanel, id: ElemId) -> Option<
     }
 }
 
-pub(crate) fn settings_elem_info(panel: &SettingsPanel, id: ElemId) -> Option<(Info, Option<Rect>)> {
+pub(crate) fn settings_elem_info(
+    panel: &SettingsPanel,
+    id: ElemId,
+) -> Option<(Info, Option<Rect>)> {
     match id {
-        ElemId::SettingsPane => Some((Info::new(strings::settings_title(), Role::Pane, "SettingsPanel"), None)),
+        ElemId::SettingsPane => Some((
+            Info::new(strings::settings_title(), Role::Pane, "SettingsPanel"),
+            None,
+        )),
         ElemId::SettingsClose => {
             let mut info = Info::new(strings::settings_close(), Role::Button, "SettingsClose");
             info.invoke = true;
@@ -92,7 +104,11 @@ pub(crate) fn settings_elem_info(panel: &SettingsPanel, id: ElemId) -> Option<(I
         ElemId::SettingRow(row_id) => {
             let i = panel.rows.iter().position(|r| r.id == row_id)?;
             let row = &panel.rows[i];
-            let mut info = Info::new(row.label, Role::Group, format!("Setting{}", row.id as usize));
+            let mut info = Info::new(
+                row.label,
+                Role::Group,
+                format!("Setting{}", row.id as usize),
+            );
             let focused = panel.focus == Stop::Row(i);
             match &row.control {
                 Control::Switch { on } => {
@@ -106,7 +122,10 @@ pub(crate) fn settings_elem_info(panel: &SettingsPanel, id: ElemId) -> Option<(I
                     info.role = Role::Button;
                     info.invoke = true;
                     info.value = Some(row.selected_label());
-                    info.help = row.hint_text().map(str::to_string).or_else(|| info.value.clone());
+                    info.help = row
+                        .hint_text()
+                        .map(str::to_string)
+                        .or_else(|| info.value.clone());
                     info.enabled = !matches!(row.control, Control::Action { enabled: false, .. });
                     info.focusable = true;
                     info.focused = focused;
@@ -130,11 +149,20 @@ pub(crate) fn settings_elem_info(panel: &SettingsPanel, id: ElemId) -> Option<(I
         ElemId::SettingSegment(row_id, j) => {
             let i = panel.rows.iter().position(|r| r.id == row_id)?;
             let row = &panel.rows[i];
-            let Control::Segmented { options, selected, .. } = &row.control else { return None };
+            let Control::Segmented {
+                options, selected, ..
+            } = &row.control
+            else {
+                return None;
+            };
             let idx = usize::from(j);
             let label = options.get(idx)?.clone();
             let disabled = row.is_disabled(idx);
-            let mut info = Info::new(label, Role::RadioButton, format!("Setting{}Choice{j}", row.id as usize));
+            let mut info = Info::new(
+                label,
+                Role::RadioButton,
+                format!("Setting{}Choice{j}", row.id as usize),
+            );
             info.enabled = !disabled;
             info.focusable = !disabled;
             info.selected = Some(!disabled && *selected == idx);

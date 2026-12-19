@@ -38,7 +38,14 @@ pub(super) struct PreviewSwitch {
 
 impl SpeedWatch {
     pub(super) fn new(generation: u64) -> Self {
-        SpeedWatch { generation, started: false, ended: false, window: Window::default(), last_read: None, last_dropped: 0.0 }
+        SpeedWatch {
+            generation,
+            started: false,
+            ended: false,
+            window: Window::default(),
+            last_read: None,
+            last_dropped: 0.0,
+        }
     }
 }
 
@@ -53,7 +60,12 @@ impl Shared {
         let generation = {
             let f = lock(&self.file);
             match &f.watch {
-                Some(w) if f.loaded && w.started && !w.ended && w.last_read.is_none_or(|t| t.elapsed() >= WATCH_INTERVAL) => {
+                Some(w)
+                    if f.loaded
+                        && w.started
+                        && !w.ended
+                        && w.last_read.is_none_or(|t| t.elapsed() >= WATCH_INTERVAL) =>
+                {
                     w.generation
                 }
                 _ => return,
@@ -65,7 +77,8 @@ impl Shared {
         };
         // While a seek runs mpv reports its target as the playback time; waiting for the network or
         // a disk is not this PC's decoding speed.
-        let playing = !paused && !buffering && self.mpv.get_property_bool("seeking").is_ok_and(|s| !s);
+        let playing =
+            !paused && !buffering && self.mpv.get_property_bool("seeking").is_ok_and(|s| !s);
         let sample = playing
             .then(|| {
                 let playback = self.mpv.get_property_f64("playback-time").ok()?;
@@ -77,13 +90,26 @@ impl Shared {
                 let dropped = self
                     .mpv
                     .get_property_f64("frame-drop-count")
-                    .unwrap_or_else(|_| lock(&self.file).watch.as_ref().map_or(0.0, |w| w.last_dropped));
-                Some(Sample { wall, playback, avsync, speed, dropped })
+                    .unwrap_or_else(|_| {
+                        lock(&self.file)
+                            .watch
+                            .as_ref()
+                            .map_or(0.0, |w| w.last_dropped)
+                    });
+                Some(Sample {
+                    wall,
+                    playback,
+                    avsync,
+                    speed,
+                    dropped,
+                })
             })
             .flatten();
         let verdict = {
             let mut f = lock(&self.file);
-            let Some(w) = f.watch.as_mut().filter(|w| w.generation == generation) else { return };
+            let Some(w) = f.watch.as_mut().filter(|w| w.generation == generation) else {
+                return;
+            };
             w.last_read = Some(Instant::now());
             let Some(s) = sample else {
                 // Not playing (or no clock): the window starts again when playback does.
@@ -136,7 +162,9 @@ impl Shared {
     /// True when the LRV preview of the file `plan` opened (`generation`) is now loading.
     fn switch_to_preview(&self, plan: &insta360_open::OpenPlan, generation: u64) -> bool {
         // The preview was found when the file was opened: no disk is read here.
-        let Some(lrv) = plan.preview.clone() else { return false };
+        let Some(lrv) = plan.preview.clone() else {
+            return false;
+        };
         // The preview is one picture with both circles: no graph, only the start position.
         let mut preview_plan = insta360_open::OpenPlan {
             main: lrv.clone(),
@@ -161,12 +189,22 @@ impl Shared {
             let st = lock(&self.state);
             (st.position.max(0.0), st.path.clone())
         };
-        let Some(identity) = reported.or_else(|| path_str(&plan.main).ok().map(str::to_owned)) else { return false };
+        let Some(identity) = reported.or_else(|| path_str(&plan.main).ok().map(str::to_owned))
+        else {
+            return false;
+        };
         preview_plan.options = format!("start={position:.3}");
-        let (size, missing_twin, missing_lens) = (f.insta.size, f.insta.missing_twin, f.insta.missing_lens);
+        let (size, missing_twin, missing_lens) =
+            (f.insta.size, f.insta.missing_twin, f.insta.missing_lens);
         let (track, dynamic) = {
             let v = lock(&self.v360);
-            (v.track.clone().filter(|(g, _)| *g == generation).map(|(_, t)| t), v.dynamic)
+            (
+                v.track
+                    .clone()
+                    .filter(|(g, _)| *g == generation)
+                    .map(|(_, t)| t),
+                v.dynamic,
+            )
         };
         let playlist = None;
         // The manual projection choice belongs to the recording, not to the file mpv plays: it
@@ -203,15 +241,26 @@ impl Shared {
     /// `loaded`: the preview had loaded before it failed (its position is then the failure position).
     /// Runs under the file lock taken by the caller, which read `loaded` under the same lock.
     pub(super) fn recover_from_failed_preview(&self, f: &mut FileCtx, loaded: bool) -> bool {
-        let Some(p) = f.preview.as_mut() else { return false };
+        let Some(p) = f.preview.as_mut() else {
+            return false;
+        };
         let mut plan = p.original.clone();
         // What the preview holds now: the original's loop and subtitles, with the changes made
         // while the preview played.
-        let returned = Returned { carried: Some(p.holds.clone()) };
-        let position = if loaded { lock(&self.state).position.max(0.0) } else { p.position };
+        let returned = Returned {
+            carried: Some(p.holds.clone()),
+        };
+        let position = if loaded {
+            lock(&self.state).position.max(0.0)
+        } else {
+            p.position
+        };
         let main = plan.main.clone();
         plan.options = format!("{},start={position:.3}", plan.options);
-        log::warn!("the LRV preview cannot play: loading {} again at {position:.1} s", main.display());
+        log::warn!(
+            "the LRV preview cannot play: loading {} again at {position:.1} s",
+            main.display()
+        );
         // As for the preview: the projection choice made on the recording stays with it.
         if let Err(e) = self.load_file(f, &main, None, Some(plan), true) {
             log::warn!("cannot load the original again: {e}");

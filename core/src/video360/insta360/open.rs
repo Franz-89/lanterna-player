@@ -101,11 +101,18 @@ fn build(
     // One lens image and a black half: also the picture for a pair whose other file cannot be
     // used, so the lens geometry of the 360 view still matches the frame.
     // `lens` is the size of the lens image of the file that plays.
-    let one_lens = |main: &Path, lens: &VideoTrack, has_audio: bool, missing_twin: bool, missing_lens: bool| {
+    let one_lens = |main: &Path,
+                    lens: &VideoTrack,
+                    has_audio: bool,
+                    missing_twin: bool,
+                    missing_lens: bool| {
         let audio = if has_audio { GRAPH_AUDIO } else { "" };
         OpenPlan {
             main: main.to_path_buf(),
-            options: format!("lavfi-complex={},hwdec={hwdec}", mpv_quote(&format!("{GRAPH_ONE_VIDEO}{audio}"))),
+            options: format!(
+                "lavfi-complex={},hwdec={hwdec}",
+                mpv_quote(&format!("{GRAPH_ONE_VIDEO}{audio}"))
+            ),
             missing_twin,
             missing_lens,
             merged_size: Some((lens.width * 2, lens.height)),
@@ -115,9 +122,15 @@ fn build(
     };
     let two_lenses = |main: &Path, external: Option<&Path>, has_audio: bool| {
         let audio = if has_audio { GRAPH_AUDIO } else { "" };
-        let graph = format!("lavfi-complex={},hwdec={hwdec}", mpv_quote(&format!("{GRAPH_TWO_VIDEOS}{audio}")));
+        let graph = format!(
+            "lavfi-complex={},hwdec={hwdec}",
+            mpv_quote(&format!("{GRAPH_TWO_VIDEOS}{audio}"))
+        );
         let options = match external {
-            Some(e) => format!("external-files-append={},{graph}", mpv_quote(&e.to_string_lossy())),
+            Some(e) => format!(
+                "external-files-append={},{graph}",
+                mpv_quote(&e.to_string_lossy())
+            ),
             None => graph,
         };
         OpenPlan {
@@ -147,13 +160,20 @@ fn build(
             // The second track is in the same file: there is no other file to name.
             _ => Some(one_lens(opened, first, info.has_audio, false, true)),
         },
-        Layout::PairOfFiles { primary, twin: Some(twin) } => {
+        Layout::PairOfFiles {
+            primary,
+            twin: Some(twin),
+        } => {
             // The graph reads the audio of the `_00_` file (the main one), which is not the opened file
             // when the user opened the `_10_` file.
             let opened_is_main = primary == opened;
             let other_path = if opened_is_main { twin } else { primary };
             let other = inspect_other(other_path);
-            let main_audio = if opened_is_main { info.has_audio } else { other.as_ref().is_some_and(|o| o.has_audio) };
+            let main_audio = if opened_is_main {
+                info.has_audio
+            } else {
+                other.as_ref().is_some_and(|o| o.has_audio)
+            };
             let same_size = other
                 .as_ref()
                 .and_then(|o| o.video_tracks.first())
@@ -163,14 +183,21 @@ fn build(
             } else {
                 // Unreadable twin or lens images of different sizes: show one lens. The `_00_` file is the
                 // identity of the pair, so it is the one played when it can be read; its audio decides the graph.
-                let primary_lens = if opened_is_main { Some(first) } else { other.as_ref().and_then(|o| o.video_tracks.first()) };
+                let primary_lens = if opened_is_main {
+                    Some(first)
+                } else {
+                    other.as_ref().and_then(|o| o.video_tracks.first())
+                };
                 match primary_lens {
                     Some(lens) => Some(one_lens(primary, lens, main_audio, true, false)),
                     None => Some(one_lens(opened, first, info.has_audio, true, false)),
                 }
             }
         }
-        Layout::PairOfFiles { primary, twin: None } => Some(one_lens(primary, first, info.has_audio, true, false)),
+        Layout::PairOfFiles {
+            primary,
+            twin: None,
+        } => Some(one_lens(primary, first, info.has_audio, true, false)),
     }
 }
 

@@ -30,7 +30,11 @@ pub(crate) fn parse_range(value: &str) -> Option<RangeSpec> {
         (false, true) => Some(RangeSpec::From(a.parse().ok()?)),
         (false, false) => {
             let (a, b): (u64, u64) = (a.parse().ok()?, b.parse().ok()?);
-            if b < a { None } else { Some(RangeSpec::FromTo(a, b)) }
+            if b < a {
+                None
+            } else {
+                Some(RangeSpec::FromTo(a, b))
+            }
         }
     }
 }
@@ -54,8 +58,12 @@ pub(crate) fn resolve_range(spec: RangeSpec, total: u64) -> Option<(u64, u64)> {
 pub(crate) fn live_start(range: Option<RangeSpec>, est_len: u64) -> Option<(u64, bool)> {
     match range {
         None => Some((0, false)),
-        Some(RangeSpec::From(a)) | Some(RangeSpec::FromTo(a, _)) => (a < est_len).then_some((a, true)),
-        Some(RangeSpec::Suffix(n)) => (n > 0 && est_len > 0).then(|| (est_len.saturating_sub(n), true)),
+        Some(RangeSpec::From(a)) | Some(RangeSpec::FromTo(a, _)) => {
+            (a < est_len).then_some((a, true))
+        }
+        Some(RangeSpec::Suffix(n)) => {
+            (n > 0 && est_len > 0).then(|| (est_len.saturating_sub(n), true))
+        }
     }
 }
 
@@ -80,7 +88,12 @@ pub(crate) fn hint_matches(hint_t: f64, duration: f64, est_len: u64, start: u64)
 }
 
 /// Maps a start byte to a time. A hint younger than [`HINT_WINDOW`] (`hint_age`) wins.
-pub(crate) fn offset_to_time(duration: f64, est_len: u64, start: u64, hint: Option<(f64, Duration)>) -> f64 {
+pub(crate) fn offset_to_time(
+    duration: f64,
+    est_len: u64,
+    start: u64,
+    hint: Option<(f64, Duration)>,
+) -> f64 {
     if let Some((t, age)) = hint
         && age < HINT_WINDOW
     {

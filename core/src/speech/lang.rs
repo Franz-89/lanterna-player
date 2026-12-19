@@ -3,14 +3,36 @@
 use crate::media::tracks::{canonical_language, lang_matches};
 
 /// The interface languages; also the targets offered for translation.
-pub const UI_LANGUAGES: [&str; 10] = ["it", "en", "es", "fr", "de", "pt-BR", "ru", "zh-Hans", "ja", "ko"];
+pub const UI_LANGUAGES: [&str; 10] = [
+    "it", "en", "es", "fr", "de", "pt-BR", "ru", "zh-Hans", "ja", "ko",
+];
 
 /// English names of whisper's languages, by ISO 639-1 code.
 const NAMES: &[(&str, &str)] = &[
-    ("it", "Italian"), ("en", "English"), ("es", "Spanish"), ("fr", "French"), ("de", "German"), ("pt", "Portuguese"),
-    ("ru", "Russian"), ("zh", "Chinese"), ("ja", "Japanese"), ("ko", "Korean"), ("nl", "Dutch"), ("sv", "Swedish"),
-    ("no", "Norwegian"), ("da", "Danish"), ("fi", "Finnish"), ("pl", "Polish"), ("cs", "Czech"), ("tr", "Turkish"),
-    ("ar", "Arabic"), ("hi", "Hindi"), ("el", "Greek"), ("he", "Hebrew"), ("hu", "Hungarian"), ("ro", "Romanian"),
+    ("it", "Italian"),
+    ("en", "English"),
+    ("es", "Spanish"),
+    ("fr", "French"),
+    ("de", "German"),
+    ("pt", "Portuguese"),
+    ("ru", "Russian"),
+    ("zh", "Chinese"),
+    ("ja", "Japanese"),
+    ("ko", "Korean"),
+    ("nl", "Dutch"),
+    ("sv", "Swedish"),
+    ("no", "Norwegian"),
+    ("da", "Danish"),
+    ("fi", "Finnish"),
+    ("pl", "Polish"),
+    ("cs", "Czech"),
+    ("tr", "Turkish"),
+    ("ar", "Arabic"),
+    ("hi", "Hindi"),
+    ("el", "Greek"),
+    ("he", "Hebrew"),
+    ("hu", "Hungarian"),
+    ("ro", "Romanian"),
     ("uk", "Ukrainian"),
 ];
 
@@ -30,7 +52,10 @@ pub fn english_name(tag: &str) -> Option<&'static str> {
 /// The interface language that matches a whisper code (`pt` → `pt-BR`, `zh` → `zh-Hans`).
 pub fn ui_language_for(code: &str) -> Option<&'static str> {
     let code = canonical_language(code);
-    UI_LANGUAGES.iter().copied().find(|ui| canonical_language(ui) == code)
+    UI_LANGUAGES
+        .iter()
+        .copied()
+        .find(|ui| canonical_language(ui) == code)
 }
 
 /// True when the speech is already in the target language, so no translation is needed.

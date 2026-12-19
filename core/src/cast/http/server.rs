@@ -5,7 +5,12 @@ use super::*;
 #[derive(Clone)]
 pub(super) enum MediaKind {
     File(PathBuf),
-    Live { source: Arc<dyn LiveSource>, est_len: u64, duration: f64, features: &'static str },
+    Live {
+        source: Arc<dyn LiveSource>,
+        est_len: u64,
+        duration: f64,
+        features: &'static str,
+    },
 }
 
 #[derive(Clone)]
@@ -105,7 +110,10 @@ impl CastServer {
             .spawn(move || accept_loop(listener, inner2))
             .map_err(|e| CoreError::Io(e.to_string()))?;
         log::info!("cast http server listening on {}", inner.base);
-        Ok(CastServer { inner, listener: Mutex::new(Some(handle)) })
+        Ok(CastServer {
+            inner,
+            listener: Mutex::new(Some(handle)),
+        })
     }
 
     /// Base URL (`http://ip:port`).
@@ -120,7 +128,12 @@ impl CastServer {
     }
 
     /// Serves a file with byte ranges, replacing the current media (and its subtitle).
-    pub fn set_file(&self, path: impl AsRef<Path>, mime: &str, subtitle: Option<SidecarSub>) -> Url {
+    pub fn set_file(
+        &self,
+        path: impl AsRef<Path>,
+        mime: &str,
+        subtitle: Option<SidecarSub>,
+    ) -> Url {
         let path = path.as_ref().to_path_buf();
         let rel = self.inner.rel("media", &safe_ext(&path, "bin"));
         self.install_media(rel, mime, MediaKind::File(path), subtitle)
@@ -149,9 +162,18 @@ impl CastServer {
         duration: f64,
         subtitle: Option<SidecarSub>,
     ) -> Url {
-        let ext = if features == FEATURES_LIVE_AUDIO { "aac" } else { "ts" };
+        let ext = if features == FEATURES_LIVE_AUDIO {
+            "aac"
+        } else {
+            "ts"
+        };
         let rel = self.inner.rel("stream", ext);
-        let kind = MediaKind::Live { source: Arc::from(source), est_len, duration, features };
+        let kind = MediaKind::Live {
+            source: Arc::from(source),
+            est_len,
+            duration,
+            features,
+        };
         self.install_media(rel, mime, kind, subtitle)
     }
 
@@ -159,14 +181,21 @@ impl CastServer {
     pub fn set_cover(&self, bytes: Vec<u8>, mime: &str) -> Url {
         let ext = if mime.contains("png") { "png" } else { "jpg" };
         let rel = self.inner.rel("cover", ext);
-        let blob = Blob { rel: rel.clone(), mime: mime.to_string(), bytes: Arc::new(bytes) };
+        let blob = Blob {
+            rel: rel.clone(),
+            mime: mime.to_string(),
+            bytes: Arc::new(bytes),
+        };
         lock(&self.inner.state).cover = Some(blob);
         self.inner.url(&rel)
     }
 
     /// URL of the current sidecar subtitle, if any.
     pub fn subtitle_url(&self) -> Option<Url> {
-        lock(&self.inner.state).sub.as_ref().map(|s| self.inner.url(&s.rel))
+        lock(&self.inner.state)
+            .sub
+            .as_ref()
+            .map(|s| self.inner.url(&s.rel))
     }
 
     /// Tells the server that Lanterna itself just asked the TV to seek to `t` seconds, so the next
@@ -211,9 +240,19 @@ impl CastServer {
         log::info!("cast http server stopped");
     }
 
-    fn install_media(&self, rel: String, mime: &str, kind: MediaKind, subtitle: Option<SidecarSub>) -> Url {
+    fn install_media(
+        &self,
+        rel: String,
+        mime: &str,
+        kind: MediaKind,
+        subtitle: Option<SidecarSub>,
+    ) -> Url {
         let inner = &self.inner;
-        let sub = subtitle.map(|s| Blob { rel: inner.rel("sub", "srt"), mime: "text/srt;charset=utf-8".into(), bytes: Arc::new(s.srt) });
+        let sub = subtitle.map(|s| Blob {
+            rel: inner.rel("sub", "srt"),
+            mime: "text/srt;charset=utf-8".into(),
+            bytes: Arc::new(s.srt),
+        });
         let media = Media {
             rel: rel.clone(),
             mime: mime.to_string(),
@@ -252,7 +291,9 @@ fn accept_loop(listener: TcpListener, inner: Arc<Inner>) {
                 continue;
             }
         };
-        let Ok(peer) = stream.peer_addr() else { continue };
+        let Ok(peer) = stream.peer_addr() else {
+            continue;
+        };
         let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
         if !peer_allowed(&inner.allowed, peer.ip()) {
             log::warn!("cast http: refused connection from {} (403)", peer.ip());
@@ -271,11 +312,13 @@ fn accept_loop(listener: TcpListener, inner: Arc<Inner>) {
             lock(&inner.conns).insert(id, (clone, None));
         }
         let inner2 = inner.clone();
-        let spawned = thread::Builder::new().name("cast-http-conn".into()).spawn(move || {
-            handle_connection(&inner2, id, stream, peer);
-            lock(&inner2.conns).remove(&id);
-            inner2.active.fetch_sub(1, Ordering::SeqCst);
-        });
+        let spawned = thread::Builder::new()
+            .name("cast-http-conn".into())
+            .spawn(move || {
+                handle_connection(&inner2, id, stream, peer);
+                lock(&inner2.conns).remove(&id);
+                inner2.active.fetch_sub(1, Ordering::SeqCst);
+            });
         if spawned.is_err() {
             lock(&inner.conns).remove(&id);
             inner.active.fetch_sub(1, Ordering::SeqCst);

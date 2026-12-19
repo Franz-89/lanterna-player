@@ -13,7 +13,9 @@ fn main() -> ExitCode {
             return ui::install(&args, PAYLOAD, cfg!(lanterna_fixture));
         }
         if cfg!(lanterna_fixture) {
-            return Err(io::Error::other("This build contains the test payload. Build with LANTERNA_PAYLOAD to install Lanterna."));
+            return Err(io::Error::other(
+                "This build contains the test payload. Build with LANTERNA_PAYLOAD to install Lanterna.",
+            ));
         }
         run_silent_install(&args, PAYLOAD)?;
         Ok(())

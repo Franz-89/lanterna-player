@@ -21,7 +21,12 @@ impl BoxHdr {
 }
 
 /// Reads the header of the box at `pos` inside a parent ending at `end`.
-pub(crate) fn box_header<R: Read + Seek>(r: &mut R, pos: u64, end: u64, len: u64) -> Option<BoxHdr> {
+pub(crate) fn box_header<R: Read + Seek>(
+    r: &mut R,
+    pos: u64,
+    end: u64,
+    len: u64,
+) -> Option<BoxHdr> {
     if pos.checked_add(8)? > end {
         return None;
     }
@@ -40,16 +45,30 @@ pub(crate) fn box_header<R: Read + Seek>(r: &mut R, pos: u64, end: u64, len: u64
     if size < hdr || pos.checked_add(size).is_none() {
         return None;
     }
-    Some(BoxHdr { pos, size, kind, hdr })
+    Some(BoxHdr {
+        pos,
+        size,
+        kind,
+        hdr,
+    })
 }
 
 /// Direct children of `parent` (a box whose content is a plain list of boxes), at most `max` of them.
-pub(crate) fn children<R: Read + Seek>(r: &mut R, content: u64, end: u64, len: u64, steps: &mut usize, max: usize) -> Vec<BoxHdr> {
+pub(crate) fn children<R: Read + Seek>(
+    r: &mut R,
+    content: u64,
+    end: u64,
+    len: u64,
+    steps: &mut usize,
+    max: usize,
+) -> Vec<BoxHdr> {
     let mut out = Vec::new();
     let mut pos = content;
     while out.len() < max && *steps < MAX_STEPS {
         *steps += 1;
-        let Some(h) = box_header(r, pos, end, len) else { break };
+        let Some(h) = box_header(r, pos, end, len) else {
+            break;
+        };
         if h.end() > end {
             break;
         }
@@ -78,7 +97,12 @@ pub(super) fn detect_mp4<R: Read + Seek>(r: &mut R, len: u64) -> Option<Projecti
     None
 }
 
-fn parse_moov<R: Read + Seek>(r: &mut R, moov: &BoxHdr, len: u64, steps: &mut usize) -> Option<Projection> {
+fn parse_moov<R: Read + Seek>(
+    r: &mut R,
+    moov: &BoxHdr,
+    len: u64,
+    steps: &mut usize,
+) -> Option<Projection> {
     let kids = children(r, moov.content(), moov.end(), len, steps, 64);
     let mut xmp = None;
     for k in &kids {
@@ -104,7 +128,12 @@ fn read_xmp<R: Read + Seek>(r: &mut R, h: &BoxHdr, len: u64) -> Option<Projectio
     parse_xmp_uuid(&data)
 }
 
-fn parse_trak<R: Read + Seek>(r: &mut R, trak: &BoxHdr, len: u64, steps: &mut usize) -> Option<Projection> {
+fn parse_trak<R: Read + Seek>(
+    r: &mut R,
+    trak: &BoxHdr,
+    len: u64,
+    steps: &mut usize,
+) -> Option<Projection> {
     let kids = children(r, trak.content(), trak.end(), len, steps, 32);
     let mut v1 = None;
     let mut v2 = None;
@@ -118,7 +147,12 @@ fn parse_trak<R: Read + Seek>(r: &mut R, trak: &BoxHdr, len: u64, steps: &mut us
     v2.or(v1)
 }
 
-fn parse_mdia<R: Read + Seek>(r: &mut R, mdia: &BoxHdr, len: u64, steps: &mut usize) -> Option<Projection> {
+fn parse_mdia<R: Read + Seek>(
+    r: &mut R,
+    mdia: &BoxHdr,
+    len: u64,
+    steps: &mut usize,
+) -> Option<Projection> {
     let kids = children(r, mdia.content(), mdia.end(), len, steps, 16);
     let hdlr = kids.iter().find(|k| &k.kind == b"hdlr")?;
     // full box (4) + pre_defined (4) + handler_type (4)
@@ -175,8 +209,14 @@ fn mem_boxes(buf: &[u8]) -> Vec<([u8; 4], &[u8])> {
         };
         let (size, hdr) = match size {
             0 => (buf.len() - pos, 8),
-            1 => match buf.get(pos + 8..pos + 16).and_then(|b| <[u8; 8]>::try_from(b).ok()) {
-                Some(b) => (usize::try_from(u64::from_be_bytes(b)).unwrap_or(usize::MAX), 16),
+            1 => match buf
+                .get(pos + 8..pos + 16)
+                .and_then(|b| <[u8; 8]>::try_from(b).ok())
+            {
+                Some(b) => (
+                    usize::try_from(u64::from_be_bytes(b)).unwrap_or(usize::MAX),
+                    16,
+                ),
                 None => break,
             },
             n => (n as usize, 8),
@@ -201,7 +241,10 @@ pub(crate) fn parse_st3d(payload: &[u8]) -> Option<StereoLayout> {
 
 /// Payload of an `sv3d` box (after its header): `svhd`, then `proj` with `prhd` and the projection box.
 pub(crate) fn parse_sv3d(payload: &[u8]) -> Option<Projection> {
-    let proj = mem_boxes(payload).into_iter().find(|(k, _)| k == b"proj")?.1;
+    let proj = mem_boxes(payload)
+        .into_iter()
+        .find(|(k, _)| k == b"proj")?
+        .1;
     let mut pose = (0.0, 0.0, 0.0);
     let mut kind = None;
     let mut coverage = (360.0, 180.0);
@@ -216,7 +259,9 @@ pub(crate) fn parse_sv3d(payload: &[u8]) -> Option<Projection> {
                 kind = Some(ProjectionKind::Equirectangular);
                 // version/flags (4) + top, bottom, left, right bounds as 0.32 fractions of the full
                 // sphere that are cut away. All zero: the full sphere.
-                if let (Some(t), Some(b), Some(l), Some(rt)) = (be32(p, 4), be32(p, 8), be32(p, 12), be32(p, 16)) {
+                if let (Some(t), Some(b), Some(l), Some(rt)) =
+                    (be32(p, 4), be32(p, 8), be32(p, 12), be32(p, 16))
+                {
                     let frac = |a: u32, b: u32| (f64::from(a) + f64::from(b)) / 4_294_967_296.0;
                     coverage = (360.0 * (1.0 - frac(l, rt)), 180.0 * (1.0 - frac(t, b)));
                 }
@@ -229,7 +274,9 @@ pub(crate) fn parse_sv3d(payload: &[u8]) -> Option<Projection> {
     finish(kind?, StereoLayout::Mono, pose, coverage)
 }
 
-pub(super) const V1_UUID: [u8; 16] = [0xff, 0xcc, 0x82, 0x63, 0xf8, 0x55, 0x4a, 0x93, 0x88, 0x14, 0x58, 0x7a, 0x02, 0x52, 0x1f, 0xdd];
+pub(super) const V1_UUID: [u8; 16] = [
+    0xff, 0xcc, 0x82, 0x63, 0xf8, 0x55, 0x4a, 0x93, 0x88, 0x14, 0x58, 0x7a, 0x02, 0x52, 0x1f, 0xdd,
+];
 
 /// Payload of a `uuid` box (after its header): the Google V1 XMP packet, if that is what it holds.
 pub(crate) fn parse_xmp_uuid(payload: &[u8]) -> Option<Projection> {
@@ -263,7 +310,10 @@ pub(crate) fn parse_xmp(xml: &str) -> Option<Projection> {
         Some(_) => ProjectionKind::Mesh,
         None => ProjectionKind::Equirectangular, // V1 files are equirectangular
     };
-    let stereo = match xmp_value(xml, "GSpherical:StereoMode").map(str::to_ascii_lowercase).as_deref() {
+    let stereo = match xmp_value(xml, "GSpherical:StereoMode")
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
         Some("top-bottom") => StereoLayout::TopBottom,
         Some("left-right") => StereoLayout::LeftRight,
         _ => StereoLayout::Mono,
@@ -280,8 +330,18 @@ pub(crate) fn parse_xmp(xml: &str) -> Option<Projection> {
         _ => None,
     };
     let coverage = (
-        360.0 * ratio("GSpherical:CroppedAreaImageWidthPixels", "GSpherical:FullPanoWidthPixels").unwrap_or(1.0),
-        180.0 * ratio("GSpherical:CroppedAreaImageHeightPixels", "GSpherical:FullPanoHeightPixels").unwrap_or(1.0),
+        360.0
+            * ratio(
+                "GSpherical:CroppedAreaImageWidthPixels",
+                "GSpherical:FullPanoWidthPixels",
+            )
+            .unwrap_or(1.0),
+        180.0
+            * ratio(
+                "GSpherical:CroppedAreaImageHeightPixels",
+                "GSpherical:FullPanoHeightPixels",
+            )
+            .unwrap_or(1.0),
     );
     finish(kind, stereo, pose, coverage)
 }

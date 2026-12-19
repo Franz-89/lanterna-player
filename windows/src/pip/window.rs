@@ -1,13 +1,19 @@
 //! Picture-in-picture window: compact frame, aspect-locked resizing and edge hit testing.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use lanterna_kit::window::{dpi_of, monitor_info, set_dwm_i32};
-use windows::Win32::Foundation::{HWND, RECT};
-use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
-use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, GWL_STYLE, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_NOTOPMOST, HWND_TOPMOST, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, WINDOWPLACEMENT, WS_CLIPCHILDREN, WS_POPUP, WS_THICKFRAME, WS_VISIBLE};
-use lanterna_core::common::window_geometry::{self, AspectRule, PipLimits, Precision, Rect};
 use crate::theme;
 use crate::window::{WindowState, is_topmost};
+use lanterna_core::common::window_geometry::{self, AspectRule, PipLimits, Precision, Rect};
+use lanterna_kit::window::{dpi_of, monitor_info, set_dwm_i32};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GWL_STYLE, GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, HTBOTTOM, HTBOTTOMLEFT,
+    HTBOTTOMRIGHT, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_NOTOPMOST,
+    HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+    SWP_NOZORDER, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, WINDOWPLACEMENT,
+    WS_CLIPCHILDREN, WS_POPUP, WS_THICKFRAME, WS_VISIBLE,
+};
 
 /// The window as it was before Picture-in-Picture.
 pub(crate) struct PipSaved {
@@ -29,7 +35,11 @@ pub fn pip_active() -> bool {
 
 pub fn pip_aspect() -> f32 {
     let a = f32::from_bits(PIP_ASPECT.load(Ordering::Relaxed));
-    if a.is_finite() && a > 0.1 { a } else { 16.0 / 9.0 }
+    if a.is_finite() && a > 0.1 {
+        a
+    } else {
+        16.0 / 9.0
+    }
 }
 
 fn set_pip_aspect(aspect: f32) {
@@ -54,16 +64,30 @@ pub fn pip_size(dpi: u32, aspect: f32, width_dip: f32) -> (i32, i32) {
 
 /// Size of the compact window `width` pixels wide for a video of `aspect`: aspects below 0.1 count as 0.1.
 fn fit_height(width: f64, aspect: f32) -> (i32, i32) {
-    const LIMITS: PipLimits =
-        PipLimits { aspect: AspectRule::Floor(0.1), precision: Precision::F32, min_width: 0.0, min_height: 1.0, max_height: None };
+    const LIMITS: PipLimits = PipLimits {
+        aspect: AspectRule::Floor(0.1),
+        precision: Precision::F32,
+        min_width: 0.0,
+        min_height: 1.0,
+        max_height: None,
+    };
     let (w, h) = window_geometry::pip_size(width, f64::from(aspect), &LIMITS);
     (w as i32, h as i32)
 }
 
 /// Top left corner of a `size` window whose bottom right corner is `margin` inside that of `area`.
 fn corner_origin(area: RECT, size: (i32, i32), margin: i32) -> (i32, i32) {
-    let area = Rect::new(f64::from(area.left), f64::from(area.top), f64::from(area.right), f64::from(area.bottom));
-    let (x, y) = window_geometry::bottom_right_origin(&area, (f64::from(size.0), f64::from(size.1)), f64::from(margin));
+    let area = Rect::new(
+        f64::from(area.left),
+        f64::from(area.top),
+        f64::from(area.right),
+        f64::from(area.bottom),
+    );
+    let (x, y) = window_geometry::bottom_right_origin(
+        &area,
+        (f64::from(size.0), f64::from(size.1)),
+        f64::from(margin),
+    );
     (x as i32, y as i32)
 }
 
@@ -76,9 +100,16 @@ pub fn enter_pip(hwnd: HWND, state: &mut WindowState, aspect: f32) {
     let dpi = dpi_of(hwnd);
     // SAFETY: standard window style/placement manipulation on our own window.
     unsafe {
-        let mut place = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        let mut place = WINDOWPLACEMENT {
+            length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+            ..Default::default()
+        };
         let _ = GetWindowPlacement(hwnd, &mut place);
-        state.pip = Some(PipSaved { style: GetWindowLongPtrW(hwnd, GWL_STYLE), place, topmost: is_topmost(hwnd) });
+        state.pip = Some(PipSaved {
+            style: GetWindowLongPtrW(hwnd, GWL_STYLE),
+            place,
+            topmost: is_topmost(hwnd),
+        });
         let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
         let work = monitor_info(mon).unwrap_or_default().rcWork;
         set_pip_aspect(aspect);
@@ -86,15 +117,29 @@ pub fn enter_pip(hwnd: HWND, state: &mut WindowState, aspect: f32) {
         let (w, h) = pip_size(dpi, aspect, theme::PIP_W);
         let margin = (theme::PIP_MARGIN * dpi as f32 / 96.0).round() as i32;
         let (x, y) = corner_origin(work, (w, h), margin);
-        SetWindowLongPtrW(hwnd, GWL_STYLE, (WS_POPUP | WS_THICKFRAME | WS_VISIBLE | WS_CLIPCHILDREN).0 as isize);
+        SetWindowLongPtrW(
+            hwnd,
+            GWL_STYLE,
+            (WS_POPUP | WS_THICKFRAME | WS_VISIBLE | WS_CLIPCHILDREN).0 as isize,
+        );
         set_corner_preference(hwnd, DWMWCP_ROUND);
-        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_TOPMOST),
+            x,
+            y,
+            w,
+            h,
+            SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+        );
     }
 }
 
 /// Returns to the window as it was before [`enter_pip`].
 pub fn leave_pip(hwnd: HWND, state: &mut WindowState) {
-    let Some(saved) = state.pip.take() else { return };
+    let Some(saved) = state.pip.take() else {
+        return;
+    };
     PIP_ACTIVE.store(false, Ordering::Relaxed);
     // SAFETY: standard window style/placement manipulation on our own window.
     unsafe {
@@ -103,7 +148,11 @@ pub fn leave_pip(hwnd: HWND, state: &mut WindowState) {
         let _ = SetWindowPlacement(hwnd, &saved.place);
         let _ = SetWindowPos(
             hwnd,
-            Some(if saved.topmost { HWND_TOPMOST } else { HWND_NOTOPMOST }),
+            Some(if saved.topmost {
+                HWND_TOPMOST
+            } else {
+                HWND_NOTOPMOST
+            }),
             0,
             0,
             0,
@@ -146,7 +195,12 @@ const WMSZ_BOTTOMLEFT: u32 = 7;
 /// wide. The edge being dragged decides which side moves.
 pub fn constrain_aspect(r: &mut RECT, edge: u32, aspect: f32, min_w: i32) {
     let (w, h) = ((r.right - r.left) as f32, (r.bottom - r.top) as f32);
-    let target_w = if edge == WMSZ_TOP || edge == WMSZ_BOTTOM { (h * aspect).round() } else { w }.max(min_w as f32);
+    let target_w = if edge == WMSZ_TOP || edge == WMSZ_BOTTOM {
+        (h * aspect).round()
+    } else {
+        w
+    }
+    .max(min_w as f32);
     let (tw, th) = (target_w as i32, (target_w / aspect).round() as i32);
     if matches!(edge, WMSZ_LEFT | WMSZ_TOPLEFT | WMSZ_BOTTOMLEFT) {
         r.left = r.right - tw;

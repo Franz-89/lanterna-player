@@ -13,15 +13,24 @@ impl Shared {
     }
 
     pub(super) fn record_resume(&self, f: &FileCtx) {
-        if !f.loaded || f.eof_notified || f.guard.is_some() || !lock(&self.settings).remember_position {
+        if !f.loaded
+            || f.eof_notified
+            || f.guard.is_some()
+            || !lock(&self.settings).remember_position
+        {
             return;
         }
-        let (Some(key), Some(kind)) = (f.key.as_deref(), f.kind) else { return };
+        let (Some(key), Some(kind)) = (f.key.as_deref(), f.kind) else {
+            return;
+        };
         let (position, duration) = {
             let st = lock(&self.state);
             (st.position, st.duration)
         };
-        if self.resume_rules(kind).accepts_duration(duration) && position.is_finite() && position >= 0.0 {
+        if self.resume_rules(kind).accepts_duration(duration)
+            && position.is_finite()
+            && position >= 0.0
+        {
             lock(&self.resume).set(key, position, duration);
         }
     }
@@ -55,7 +64,11 @@ impl Shared {
             {
                 let mut w = lock(&self.wake);
                 if !*w {
-                    w = self.wake_cv.wait_timeout(w, Duration::from_millis(500)).unwrap_or_else(|e| e.into_inner()).0;
+                    w = self
+                        .wake_cv
+                        .wait_timeout(w, Duration::from_millis(500))
+                        .unwrap_or_else(|e| e.into_inner())
+                        .0;
                 }
                 *w = false;
             }
@@ -194,14 +207,24 @@ impl Shared {
                 {
                     w.window.clear();
                 }
-                if matches!(name.as_str(), "aid" | AUDIO_SOURCE_CHANNELS | AUDIO_OUTPUT_CHANNELS) {
+                if matches!(
+                    name.as_str(),
+                    "aid" | AUDIO_SOURCE_CHANNELS | AUDIO_OUTPUT_CHANNELS
+                ) {
                     self.refresh_dialogue_filter();
                 }
             }
-            MpvEvent::LogMessage { prefix, level, text } => {
+            MpvEvent::LogMessage {
+                prefix,
+                level,
+                text,
+            } => {
                 log::log!(target: "mpv", log_level(&level), "[{prefix}] {}", text.trim_end());
             }
-            MpvEvent::CommandReply { reply_id, error: Some(e) } => {
+            MpvEvent::CommandReply {
+                reply_id,
+                error: Some(e),
+            } => {
                 log::warn!("async mpv command {reply_id} failed: {e}");
             }
             _ => {}
@@ -210,7 +233,14 @@ impl Shared {
 
     fn on_property(&self, name: &str, value: &MpvNode) -> bool {
         // The LRV preview reports the original's path. Taken before the state lock (file, then state).
-        let identity = if name == "path" { lock(&self.file).preview.as_ref().map(|p| p.identity.clone()) } else { None };
+        let identity = if name == "path" {
+            lock(&self.file)
+                .preview
+                .as_ref()
+                .map(|p| p.identity.clone())
+        } else {
+            None
+        };
         let mut notify_eof = false;
         let mut save_now = false;
         let mut rearm_watch = false;
@@ -252,7 +282,9 @@ impl Shared {
                     }
                     st.buffered = *v;
                 }
-                ("path", MpvNode::String(v)) => st.path = Some(identity.unwrap_or_else(|| v.clone())),
+                ("path", MpvNode::String(v)) => {
+                    st.path = Some(identity.unwrap_or_else(|| v.clone()))
+                }
                 ("path", MpvNode::None) => st.path = None,
                 _ => return false,
             }
@@ -311,7 +343,9 @@ impl Shared {
                     return;
                 }
                 let msg = error.unwrap_or_else(|| "unknown error".to_string());
-                self.call_listener("on_error", |l| l.on_error(format!("cannot play file: {msg}")));
+                self.call_listener("on_error", |l| {
+                    l.on_error(format!("cannot play file: {msg}"))
+                });
                 self.call_listener("on_end_of_file", |l| l.on_end_of_file(EndReason::Error));
             }
             EndFileReason::Quit => {
@@ -328,7 +362,9 @@ impl Shared {
         let loaded_at = Instant::now();
         let info = {
             let mut f = lock(&self.file);
-            let Some(mut info) = f.pending.take() else { return };
+            let Some(mut info) = f.pending.take() else {
+                return;
+            };
             info.loaded_at = loaded_at;
             // Tracks added between the hook and now (sub-auto) are already in the observed list.
             if let Some(t) = &f.observed_tracks
@@ -365,7 +401,9 @@ impl Shared {
             // unless the preview carried the original's.
             let wants_track = {
                 let v = lock(&self.v360);
-                v.detected.is_some_and(|p| p.kind == ProjectionKind::DualFisheye) && v.track.as_ref().is_none_or(|(g, _)| *g != f.generation)
+                v.detected
+                    .is_some_and(|p| p.kind == ProjectionKind::DualFisheye)
+                    && v.track.as_ref().is_none_or(|(g, _)| *g != f.generation)
             };
             if wants_track && let Some(source) = f.level_source.clone() {
                 f.level_request = Some((f.generation, source));
@@ -375,7 +413,11 @@ impl Shared {
             // file, so no command it sends meets the preview (or the original loaded again) without
             // the loop and subtitles it had. The subtitles reach the listener as a track change
             // after this event.
-            let carried = f.preview.as_mut().and_then(|p| p.carried.take()).or_else(|| f.returned.as_mut().and_then(|r| r.carried.take()));
+            let carried = f
+                .preview
+                .as_mut()
+                .and_then(|p| p.carried.take())
+                .or_else(|| f.returned.as_mut().and_then(|r| r.carried.take()));
             if let Some(carried) = carried {
                 carried.apply(&self.mpv);
             }

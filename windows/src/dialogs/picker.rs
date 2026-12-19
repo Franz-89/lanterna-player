@@ -1,17 +1,21 @@
 //! The file picker: opens the system dialog on its own thread and hands the choice back.
 
-use std::path::PathBuf;
-use std::sync::Mutex;
-use lanterna_core::media::formats::{AUDIO_EXTENSIONS, SUBTITLE_EXTENSIONS, VIDEO_EXTENSIONS};
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, COINIT_APARTMENTTHREADED, CoTaskMemFree};
-use lanterna_kit::platform::com::Apartment;
-use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
-use windows::Win32::UI::Shell::{FileOpenDialog, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, IFileOpenDialog, SIGDN_FILESYSPATH};
-use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
-use windows::core::PCWSTR;
 use crate::platform::util::wide;
 use crate::strings;
+use lanterna_core::media::formats::{AUDIO_EXTENSIONS, SUBTITLE_EXTENSIONS, VIDEO_EXTENSIONS};
+use lanterna_kit::platform::com::Apartment;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoTaskMemFree,
+};
+use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+use windows::Win32::UI::Shell::{
+    FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH,
+};
+use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+use windows::core::PCWSTR;
 
 /// Path picked in the dialog, waiting for the UI thread to collect it.
 static PICKED: Mutex<Option<(PickKind, PathBuf)>> = Mutex::new(None);
@@ -23,20 +27,22 @@ pub fn take_picked() -> Option<(PickKind, PathBuf)> {
 /// Opens the file dialog on a worker thread; posts `message` to `hwnd` when a file was chosen.
 pub fn pick_file(hwnd: HWND, message: u32, kind: PickKind) {
     let raw = hwnd.0 as isize;
-    let spawned = std::thread::Builder::new().name("lanterna-open-dialog".into()).spawn(move || {
-        let owner = HWND(raw as *mut _);
-        match show(owner, kind) {
-            Ok(Some(path)) => {
-                *PICKED.lock().unwrap_or_else(|e| e.into_inner()) = Some((kind, path));
-                // SAFETY: posting to a window handle; a destroyed window only makes the call fail.
-                unsafe {
-                    let _ = PostMessageW(Some(owner), message, WPARAM(0), LPARAM(0));
+    let spawned = std::thread::Builder::new()
+        .name("lanterna-open-dialog".into())
+        .spawn(move || {
+            let owner = HWND(raw as *mut _);
+            match show(owner, kind) {
+                Ok(Some(path)) => {
+                    *PICKED.lock().unwrap_or_else(|e| e.into_inner()) = Some((kind, path));
+                    // SAFETY: posting to a window handle; a destroyed window only makes the call fail.
+                    unsafe {
+                        let _ = PostMessageW(Some(owner), message, WPARAM(0), LPARAM(0));
+                    }
                 }
+                Ok(None) => {}
+                Err(e) => log::warn!("open dialog failed: {e}"),
             }
-            Ok(None) => {}
-            Err(e) => log::warn!("open dialog failed: {e}"),
-        }
-    });
+        });
     if let Err(e) = spawned {
         log::warn!("cannot start the open dialog thread: {e}");
     }
@@ -48,23 +54,45 @@ fn show(owner: HWND, kind: PickKind) -> windows::core::Result<Option<PathBuf>> {
     unsafe {
         let apartment = Apartment::enter_best_effort(COINIT_APARTMENTTHREADED);
         let result = (|| {
-            let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
-            let pattern = |extensions: &[&str]| extensions.iter().map(|e| format!("*.{e}")).collect::<Vec<_>>().join(";");
+            let dialog: IFileOpenDialog =
+                CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+            let pattern = |extensions: &[&str]| {
+                extensions
+                    .iter()
+                    .map(|e| format!("*.{e}"))
+                    .collect::<Vec<_>>()
+                    .join(";")
+            };
             let mut types = if kind == PickKind::Media {
                 let video = pattern(VIDEO_EXTENSIONS);
                 let audio = pattern(AUDIO_EXTENSIONS);
-                vec![(strings::media_files(), format!("{video};{audio}")), (strings::video_files(), video), (strings::audio_files(), audio)]
+                vec![
+                    (strings::media_files(), format!("{video};{audio}")),
+                    (strings::video_files(), video),
+                    (strings::audio_files(), audio),
+                ]
             } else {
                 vec![(strings::subtitle_files(), pattern(SUBTITLE_EXTENSIONS))]
             };
             types.push((strings::all_files(), "*.*".into()));
-            let types: Vec<_> = types.into_iter().map(|(name, spec)| (wide(name), wide(&spec))).collect();
-            let filters: Vec<_> = types.iter().map(|(name, spec)| COMDLG_FILTERSPEC {
-                pszName: PCWSTR(name.as_ptr()), pszSpec: PCWSTR(spec.as_ptr()),
-            }).collect();
+            let types: Vec<_> = types
+                .into_iter()
+                .map(|(name, spec)| (wide(name), wide(&spec)))
+                .collect();
+            let filters: Vec<_> = types
+                .iter()
+                .map(|(name, spec)| COMDLG_FILTERSPEC {
+                    pszName: PCWSTR(name.as_ptr()),
+                    pszSpec: PCWSTR(spec.as_ptr()),
+                })
+                .collect();
             dialog.SetFileTypes(&filters)?;
             dialog.SetFileTypeIndex(1)?;
-            let title = wide(if kind == PickKind::Media { strings::open_dialog_title() } else { strings::load_subtitles_title() });
+            let title = wide(if kind == PickKind::Media {
+                strings::open_dialog_title()
+            } else {
+                strings::load_subtitles_title()
+            });
             dialog.SetTitle(PCWSTR(title.as_ptr()))?;
             let options = dialog.GetOptions()?;
             dialog.SetOptions(options | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST)?;

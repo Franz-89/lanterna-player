@@ -23,7 +23,11 @@ fn main() {
     let payload = if let Some(path) = env::var_os("LANTERNA_PAYLOAD") {
         let path = PathBuf::from(path);
         // Cargo runs build scripts in the crate, while pack and cargo are run at the workspace root.
-        let path = if path.is_absolute() { path } else { PathBuf::from("../..").join(path) };
+        let path = if path.is_absolute() {
+            path
+        } else {
+            PathBuf::from("../..").join(path)
+        };
         println!("cargo:rerun-if-changed={}", path.display());
         path.canonicalize().expect("resolve LANTERNA_PAYLOAD")
     } else {
@@ -31,7 +35,10 @@ fn main() {
         fixture
     };
     println!("cargo:rustc-check-cfg=cfg(lanterna_fixture)");
-    println!("cargo:rustc-env=LANTERNA_EMBEDDED_PAYLOAD={}", payload.display());
+    println!(
+        "cargo:rustc-env=LANTERNA_EMBEDDED_PAYLOAD={}",
+        payload.display()
+    );
 
     let root = env::current_dir().expect("crate directory");
     let manifest = root.join("setup.manifest");

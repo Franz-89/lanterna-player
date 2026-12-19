@@ -1,14 +1,14 @@
 //! Automatic translation: hardware probe, model readiness and the plan.
 
 use crate::app::App;
-use std::sync::Arc;
+use crate::speech::auto::{self, CacheLookup, FileState, Need};
+use crate::speech::gpu::Hardware;
+use crate::speech::{TranslateEvent, gpu, logic, models};
+use crate::video::engine::CoreEvent;
 use lanterna_core::speech::TranslationModel;
 use lanterna_core::speech::catalog::CpuCheck;
 use lanterna_core::{Track, TrackKind};
-use crate::speech::auto::{self, CacheLookup, FileState, Need};
-use crate::speech::gpu::Hardware;
-use crate::speech::{gpu, logic, models, TranslateEvent};
-use crate::video::engine::CoreEvent;
+use std::sync::Arc;
 
 impl App {
     pub(crate) fn auto_loaded(&mut self) {
@@ -16,7 +16,10 @@ impl App {
         self.auto_show_subtitles();
         self.auto.took_over = Arc::default();
         self.auto.file = FileState {
-            declined: self.info.as_ref().is_some_and(|i| self.auto.declined.contains(&i.path)),
+            declined: self
+                .info
+                .as_ref()
+                .is_some_and(|i| self.auto.declined.contains(&i.path)),
             ..FileState::default()
         };
         self.auto.lookup = CacheLookup::default();
@@ -49,21 +52,36 @@ impl App {
         std::thread::spawn(move || {
             // A retryable Vulkan enumeration is tried again here, off the window thread, before the
             // window is told that the card is not known.
-            let (raw, definitive) = gpu::probe_until_definitive(6, std::time::Duration::from_millis(1500), gpu::hardware_status);
+            let (raw, definitive) = gpu::probe_until_definitive(
+                6,
+                std::time::Duration::from_millis(1500),
+                gpu::hardware_status,
+            );
             let hw = models::apply(&models::DebugOverrides::from_env(), &raw);
-            events.push(CoreEvent::Translate(TranslateEvent::Hardware { hardware: Arc::new(hw), definitive }));
+            events.push(CoreEvent::Translate(TranslateEvent::Hardware {
+                hardware: Arc::new(hw),
+                definitive,
+            }));
         });
     }
 
     /// The processor check in force: with the calibration-time debug override active the saved one is
     /// not consulted and the one of this session (never saved) is.
     pub(crate) fn translation_cpu_check(&self) -> Option<&CpuCheck> {
-        models::effective_cpu_check(&models::DebugOverrides::from_env(), self.settings.translation_cpu_check.as_ref(), self.auto.session_check.as_ref())
+        models::effective_cpu_check(
+            &models::DebugOverrides::from_env(),
+            self.settings.translation_cpu_check.as_ref(),
+            self.auto.session_check.as_ref(),
+        )
     }
 
     pub(crate) fn translation_capacity(&self) -> Option<models::Capacity> {
         let hw = self.auto.hardware.as_ref()?;
-        Some(models::capacity(hw, gpu::available_ram(), self.translation_cpu_check()))
+        Some(models::capacity(
+            hw,
+            gpu::available_ram(),
+            self.translation_cpu_check(),
+        ))
     }
 
     fn translation_plan(&self) -> Option<models::Plan> {
@@ -86,10 +104,18 @@ impl App {
         let Some(request) = self.auto.readiness.begin(plan.model) else {
             return;
         };
-        let (events, models_dir, model) = (Arc::clone(&self.events), self.speech.dirs.models.clone(), plan.model);
+        let (events, models_dir, model) = (
+            Arc::clone(&self.events),
+            self.speech.dirs.models.clone(),
+            plan.model,
+        );
         std::thread::spawn(move || {
             let missing = !logic::missing_translation_components(&models_dir, model).is_empty();
-            events.push(CoreEvent::Translate(TranslateEvent::Readiness { request, model, missing }));
+            events.push(CoreEvent::Translate(TranslateEvent::Readiness {
+                request,
+                model,
+                missing,
+            }));
         });
     }
 
@@ -112,7 +138,9 @@ impl App {
             return false;
         };
         let plan = models::choose(self.settings.translation_choice, &cap);
-        let missing = plan.and_then(|p| self.auto.readiness.missing_for(p.model)).unwrap_or(true);
+        let missing = plan
+            .and_then(|p| self.auto.readiness.missing_for(p.model))
+            .unwrap_or(true);
         auto::engine_ready(plan, missing, cap.cpu)
     }
 
@@ -131,15 +159,24 @@ impl App {
         Need {
             selected_lang: selected.and_then(|t| self.subtitle_language(t)),
             selected_is_text: selected.is_some_and(|t| !logic::is_image_codec(t.codec.as_deref())),
-            other_langs: self.info.iter().flat_map(|i| &i.tracks)
+            other_langs: self
+                .info
+                .iter()
+                .flat_map(|i| &i.tracks)
                 .filter(|t| t.kind == TrackKind::Subtitle && Some(t.id) != self.st.subtitle_track)
-                .map(|t| self.subtitle_language(t)).collect(),
+                .map(|t| self.subtitle_language(t))
+                .collect(),
             target: target.to_string(),
             available,
         }
     }
 
     pub(crate) fn auto_available(&self) -> bool {
-        auto::available(self.has_media, self.cast_active(), self.info.as_ref().map(|i| i.path.as_str()), self.st.path.as_deref())
+        auto::available(
+            self.has_media,
+            self.cast_active(),
+            self.info.as_ref().map(|i| i.path.as_str()),
+            self.st.path.as_deref(),
+        )
     }
 }

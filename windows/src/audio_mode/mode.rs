@@ -3,13 +3,15 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use windows::Win32::UI::WindowsAndMessaging::{KillTimer, MoveWindow, SW_HIDE, SW_SHOWNA, ShowWindow};
+use windows::Win32::UI::WindowsAndMessaging::{
+    KillTimer, MoveWindow, SW_HIDE, SW_SHOWNA, ShowWindow,
+};
 
 use crate::app::{App, TIMER_CLICK, TIMER_IDLE, TIMER_THUMB};
 
-use crate::strings;
-use crate::draw::anim::Target;
 use crate::controls::thumb::{CoverArt, ThumbRequest};
+use crate::draw::anim::Target;
+use crate::strings;
 use crate::window;
 
 impl App {
@@ -71,7 +73,10 @@ impl App {
         if let Some(info) = &self.info
             && let Some(ui) = &mut self.ui
         {
-            ui.set_audio_details(&strings::audio_details(info.artist.as_deref(), info.album.as_deref()));
+            ui.set_audio_details(&strings::audio_details(
+                info.artist.as_deref(),
+                info.album.as_deref(),
+            ));
         }
     }
 

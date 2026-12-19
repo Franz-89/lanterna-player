@@ -92,7 +92,11 @@ fn enumerate_generic_children(filter: &str) -> Result<Vec<String>, u32> {
     // SAFETY: `wide_filter` is NUL-terminated and outlives the call; `creds` is freed below.
     let res = unsafe { CredEnumerateW(PCWSTR(wide_filter.as_ptr()), None, &mut count, &mut creds) };
     if let Err(e) = res {
-        return if e.code() == ERROR_NOT_FOUND.to_hresult() { Ok(Vec::new()) } else { Err(win32_code(&e)) };
+        return if e.code() == ERROR_NOT_FOUND.to_hresult() {
+            Ok(Vec::new())
+        } else {
+            Err(win32_code(&e))
+        };
     }
     let mut targets = Vec::new();
     if !creds.is_null() {

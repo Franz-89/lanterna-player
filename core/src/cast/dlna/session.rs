@@ -7,8 +7,8 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use super::renderer::{Renderer, TransportState};
 use super::DlnaError;
+use super::renderer::{Renderer, TransportState};
 
 const POLL_LOADED: Duration = Duration::from_millis(500);
 const POLL_IDLE: Duration = Duration::from_secs(2);
@@ -34,7 +34,11 @@ pub enum CommandKind {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     /// Stop, `SetAVTransportURI`, `Play`, then seek to `start_at`. Supersedes everything still queued.
-    Load { url: String, didl: String, start_at: Option<f64> },
+    Load {
+        url: String,
+        didl: String,
+        start_at: Option<f64>,
+    },
     Play,
     Pause,
     /// Consecutive seeks are coalesced: only the last one runs.
@@ -116,17 +120,30 @@ impl CastSession {
         let shared = Arc::new(Shared {
             renderer: Arc::new(renderer),
             listener,
-            st: Mutex::new(St { queue: VecDeque::new(), loaded: false, poke: false, force_state: false, shutdown: false, load_seq: 0 }),
+            st: Mutex::new(St {
+                queue: VecDeque::new(),
+                loaded: false,
+                poke: false,
+                force_state: false,
+                shutdown: false,
+                load_seq: 0,
+            }),
             worker_cv: Condvar::new(),
             poll_cv: Condvar::new(),
             down: AtomicBool::new(false),
         });
         let spawn = |name: &str, f: fn(Arc<Shared>)| {
             let s = shared.clone();
-            thread::Builder::new().name(name.into()).spawn(move || f(s)).expect("spawn dlna thread")
+            thread::Builder::new()
+                .name(name.into())
+                .spawn(move || f(s))
+                .expect("spawn dlna thread")
         };
         let threads = vec![spawn("dlna-worker", worker), spawn("dlna-poller", poller)];
-        CastSession { shared, threads: Mutex::new(threads) }
+        CastSession {
+            shared,
+            threads: Mutex::new(threads),
+        }
     }
 
     /// The renderer, for direct (blocking) calls the session does not wrap.
@@ -152,7 +169,9 @@ impl CastSession {
                 g.queue.push_back(cmd);
             }
             Command::Seek(_) | Command::SetVolume(_) => {
-                let same = |a: &Command, b: &Command| std::mem::discriminant(a) == std::mem::discriminant(b);
+                let same = |a: &Command, b: &Command| {
+                    std::mem::discriminant(a) == std::mem::discriminant(b)
+                };
                 match g.queue.back_mut() {
                     Some(last) if same(last, &cmd) => *last = cmd,
                     _ => g.queue.push_back(cmd),
@@ -167,7 +186,11 @@ impl CastSession {
     }
 
     pub fn load(&self, url: &str, didl: &str, start_at: Option<f64>) {
-        self.send(Command::Load { url: url.into(), didl: didl.into(), start_at });
+        self.send(Command::Load {
+            url: url.into(),
+            didl: didl.into(),
+            start_at,
+        });
     }
 
     pub fn play(&self) {
@@ -241,7 +264,11 @@ fn run(sh: &Shared, cmd: Command, seq: u64) {
         }
     };
     match cmd {
-        Command::Load { url, didl, start_at } => {
+        Command::Load {
+            url,
+            didl,
+            start_at,
+        } => {
             // A renderer that is already stopped answers 701: nothing to report.
             let _ = r.stop();
             // The TV refusing an item that a newer load already replaced is not an error: the newer load decides.
@@ -297,7 +324,11 @@ fn poller(sh: Arc<Shared>) {
             }
             if !g.poke {
                 let interval = if g.loaded { POLL_LOADED } else { POLL_IDLE };
-                g = sh.poll_cv.wait_timeout(g, interval).unwrap_or_else(|e| e.into_inner()).0;
+                g = sh
+                    .poll_cv
+                    .wait_timeout(g, interval)
+                    .unwrap_or_else(|e| e.into_inner())
+                    .0;
                 if g.shutdown {
                     return;
                 }
@@ -311,7 +342,12 @@ fn poller(sh: Arc<Shared>) {
         match sh.renderer.transport() {
             Ok(state) => {
                 failures = 0;
-                let active = matches!(state, TransportState::Playing | TransportState::Paused | TransportState::Transitioning);
+                let active = matches!(
+                    state,
+                    TransportState::Playing
+                        | TransportState::Paused
+                        | TransportState::Transitioning
+                );
                 if last.as_ref() != Some(&state) {
                     last = Some(state.clone());
                     if !sh.quiet() {

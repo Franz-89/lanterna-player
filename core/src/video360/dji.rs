@@ -46,7 +46,7 @@ use std::io::{Read, Seek};
 use std::path::Path;
 
 use crate::video360::insta360::find_moov;
-use crate::video360::projection::{be32, box_header, children, read_at, BoxHdr};
+use crate::video360::projection::{BoxHdr, be32, box_header, children, read_at};
 
 /// Largest sample read (the first one is about 6.7 KB).
 const MAX_SAMPLE: u64 = 1024 * 1024;
@@ -57,15 +57,15 @@ const MAX_STSC: u64 = 65_536;
 /// Slots in `PanoDewarpParams`.
 const SLOTS: usize = 24;
 
-mod protobuf;
 mod calibration;
-mod samples;
 mod motion;
+mod protobuf;
+mod samples;
 
-use protobuf::*;
 pub use calibration::*;
-use samples::*;
 pub use motion::*;
+use protobuf::*;
+use samples::*;
 
 #[cfg(test)]
 mod tests;

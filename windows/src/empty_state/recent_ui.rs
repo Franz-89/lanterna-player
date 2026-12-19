@@ -11,10 +11,10 @@ use lanterna_core::{MediaInfo, PlaybackState, RecentEntry, RecentList};
 use crate::app::{App, WM_RECENT_THUMBS};
 use crate::controls::osd::Osd;
 
-use crate::video::engine::{CoreEvent, Events};
-use crate::empty_state::empty::resume_position;
 use crate::controls::thumb::{ThumbRequest, ThumbResult, ThumbWorker};
 use crate::draw::widgets::WidgetId;
+use crate::empty_state::empty::resume_position;
+use crate::video::engine::{CoreEvent, Events};
 
 enum Request {
     Refresh(u64),
@@ -41,34 +41,39 @@ fn recent_now() -> Duration {
 
 fn start_history(dir: PathBuf, events: Arc<Events>) -> Option<Sender<Request>> {
     let (tx, rx) = mpsc::channel();
-    let worker = std::thread::Builder::new().name("lanterna-recent".into()).spawn(move || {
-        let mut list = RecentList::load(&dir);
-        while let Ok(request) = rx.recv() {
-            let (generation, changed) = match request {
-                Request::Refresh(generation) => {
-                    let before = list.entries().len();
-                    let after = list.entries_existing().len();
-                    (generation, before != after)
+    let worker = std::thread::Builder::new()
+        .name("lanterna-recent".into())
+        .spawn(move || {
+            let mut list = RecentList::load(&dir);
+            while let Ok(request) = rx.recv() {
+                let (generation, changed) = match request {
+                    Request::Refresh(generation) => {
+                        let before = list.entries().len();
+                        let after = list.entries_existing().len();
+                        (generation, before != after)
+                    }
+                    Request::Touch(progress, generation) => {
+                        let path = std::path::absolute(&progress.path).unwrap_or(progress.path);
+                        list.touch(&path, progress.position, progress.duration);
+                        list.entries_existing();
+                        (generation, true)
+                    }
+                    Request::Clear(generation) => {
+                        list.clear();
+                        (generation, true)
+                    }
+                    Request::Stop => break,
+                };
+                if changed && let Err(e) = list.save() {
+                    log::warn!("cannot save recent files: {e}");
                 }
-                Request::Touch(progress, generation) => {
-                    let path = std::path::absolute(&progress.path).unwrap_or(progress.path);
-                    list.touch(&path, progress.position, progress.duration);
-                    list.entries_existing();
-                    (generation, true)
-                }
-                Request::Clear(generation) => {
-                    list.clear();
-                    (generation, true)
-                }
-                Request::Stop => break,
-            };
-            if changed && let Err(e) = list.save() {
-                log::warn!("cannot save recent files: {e}");
+                events.push(CoreEvent::Recent {
+                    generation,
+                    entries: list.entries().to_vec(),
+                });
             }
-            events.push(CoreEvent::Recent { generation, entries: list.entries().to_vec() });
-        }
-        events.push(CoreEvent::RecentStopped);
-    });
+            events.push(CoreEvent::RecentStopped);
+        });
     match worker {
         Ok(_) => Some(tx),
         Err(e) => {
@@ -80,7 +85,10 @@ fn start_history(dir: PathBuf, events: Arc<Events>) -> Option<Sender<Request>> {
 
 /// The rows of Continue watching: unfinished files, newest first. Finished ones stay in Open recent.
 fn continue_entries(entries: &[RecentEntry]) -> Vec<RecentEntry> {
-    lanterna_core::library::recent::continue_entries(entries, lanterna_core::library::recent::ContinuePolicy::default())
+    lanterna_core::library::recent::continue_entries(
+        entries,
+        lanterna_core::library::recent::ContinuePolicy::default(),
+    )
 }
 
 impl App {
@@ -110,11 +118,20 @@ impl App {
     }
 
     pub(crate) fn on_recent(&mut self, generation: u64, entries: Vec<RecentEntry>) {
-        if self.shutting_down || generation != self.recent.generation || self.recent.entries == entries {
+        if self.shutting_down
+            || generation != self.recent.generation
+            || self.recent.entries == entries
+        {
             return;
         }
-        let entries = if self.settings.remember_recent { entries } else { Vec::new() };
-        let old_paths = continue_entries(&self.recent.entries).into_iter().map(|e| e.path);
+        let entries = if self.settings.remember_recent {
+            entries
+        } else {
+            Vec::new()
+        };
+        let old_paths = continue_entries(&self.recent.entries)
+            .into_iter()
+            .map(|e| e.path);
         let new_paths = continue_entries(&entries).into_iter().map(|e| e.path);
         let paths_changed = old_paths.ne(new_paths);
         if paths_changed {
@@ -142,14 +159,26 @@ impl App {
         self.needs_commit = true;
         if !request.is_empty() {
             // One worker renders the rows one after the other; it is dropped as soon as a file opens.
-            self.recent.thumbs.get_or_insert_with(|| {
-                ThumbWorker::spawn(self.libmpv.clone(), self.thumb_dir.clone(), self.hwnd, WM_RECENT_THUMBS)
-            }).request(ThumbRequest::Recent(request));
+            self.recent
+                .thumbs
+                .get_or_insert_with(|| {
+                    ThumbWorker::spawn(
+                        self.libmpv.clone(),
+                        self.thumb_dir.clone(),
+                        self.hwnd,
+                        WM_RECENT_THUMBS,
+                    )
+                })
+                .request(ThumbRequest::Recent(request));
         }
     }
 
     pub fn on_recent_thumbs(&mut self) {
-        if let Some(ThumbResult::Recent(images)) = self.recent.thumbs.as_ref().and_then(ThumbWorker::take_result)
+        if let Some(ThumbResult::Recent(images)) = self
+            .recent
+            .thumbs
+            .as_ref()
+            .and_then(ThumbWorker::take_result)
             && let Some(ui) = self.ui.as_mut()
         {
             ui.set_recent_images(images);
@@ -166,7 +195,9 @@ impl App {
     }
 
     pub(crate) fn track_recent_progress(&mut self, state: &PlaybackState) {
-        if let Some(progress) = self.recent.tracker.track(state, recent_now()) && self.settings.remember_recent {
+        if let Some(progress) = self.recent.tracker.track(state, recent_now())
+            && self.settings.remember_recent
+        {
             self.send_recent(Request::Touch(progress, self.recent.generation));
         }
     }
@@ -178,7 +209,9 @@ impl App {
 
     pub(crate) fn record_recent_progress(&mut self) {
         self.recent.pending_first_touch = false;
-        if let Some(progress) = self.recent.tracker.finish() && self.settings.remember_recent {
+        if let Some(progress) = self.recent.tracker.finish()
+            && self.settings.remember_recent
+        {
             self.send_recent(Request::Touch(progress, self.recent.generation));
         }
     }
@@ -189,7 +222,8 @@ impl App {
         let remember = self.settings.remember_recent && !self.opts.measure;
         let loaded = self.recent.tracker.loaded(info, remember, recent_now());
         if let Some(pos) = loaded.seek_to {
-            self.engine.run("continue watching", move |p| p.seek_absolute(pos));
+            self.engine
+                .run("continue watching", move |p| p.seek_absolute(pos));
             self.osd(Osd::Resume(pos));
         }
         if loaded.current.is_some() {
@@ -201,13 +235,17 @@ impl App {
     }
 
     pub(crate) fn touch_first_recent(&mut self) {
-        if std::mem::take(&mut self.recent.pending_first_touch) && let Some(progress) = self.recent.tracker.current() {
+        if std::mem::take(&mut self.recent.pending_first_touch)
+            && let Some(progress) = self.recent.tracker.current()
+        {
             self.send_recent(Request::Touch(progress, self.recent.generation));
         }
     }
 
     pub(crate) fn open_recent(&mut self, index: usize) {
-        if self.empty_visible() && let Some(entry) = continue_entries(&self.recent.entries).get(index) {
+        if self.empty_visible()
+            && let Some(entry) = continue_entries(&self.recent.entries).get(index)
+        {
             let path = entry.path.clone();
             let resume = resume_position(entry);
             self.open_path(path.clone());
@@ -225,6 +263,9 @@ impl App {
         }
         self.record_recent_progress();
         self.stop_recent_thumbs();
-        self.recent.worker.take().is_some_and(|tx| tx.send(Request::Stop).is_ok())
+        self.recent
+            .worker
+            .take()
+            .is_some_and(|tx| tx.send(Request::Stop).is_ok())
     }
 }

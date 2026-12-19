@@ -28,27 +28,44 @@ pub fn parse_response(status: u16, body: &str) -> Result<HashMap<String, String>
     if !(200..300).contains(&status) {
         return Err(DlnaError::Http { status });
     }
-    let (_, response) = top.ok_or_else(|| DlnaError::Parse("no SOAP body in the response".into()))?;
-    Ok(xml::children(response).into_iter().map(|(k, v)| (k.to_string(), xml::text_of(v))).collect())
+    let (_, response) =
+        top.ok_or_else(|| DlnaError::Parse("no SOAP body in the response".into()))?;
+    Ok(xml::children(response)
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), xml::text_of(v)))
+        .collect())
 }
 
 fn parse_fault(fault: &str) -> DlnaError {
     match xml::text(fault, "errorCode").and_then(|c| c.parse::<u32>().ok()) {
-        Some(code) => {
-            DlnaError::Upnp { code, description: xml::text(fault, "errorDescription").unwrap_or_default() }
-        }
-        None => DlnaError::Upnp { code: 0, description: xml::text(fault, "faultstring").unwrap_or_else(|| "SOAP fault".into()) },
+        Some(code) => DlnaError::Upnp {
+            code,
+            description: xml::text(fault, "errorDescription").unwrap_or_default(),
+        },
+        None => DlnaError::Upnp {
+            code: 0,
+            description: xml::text(fault, "faultstring").unwrap_or_else(|| "SOAP fault".into()),
+        },
     }
 }
 
 /// Calls `action` of `service_type` at `control_url` and returns its output arguments.
-pub fn call(control_url: &str, service_type: &str, action: &str, args: &[(&str, &str)], timeout: Duration) -> Result<HashMap<String, String>> {
+pub fn call(
+    control_url: &str,
+    service_type: &str,
+    action: &str,
+    args: &[(&str, &str)],
+    timeout: Duration,
+) -> Result<HashMap<String, String>> {
     let body = build_envelope(service_type, action, args);
     let soap_action = format!("\"{service_type}#{action}\"");
     log::debug!("soap {action} -> {control_url}");
     let resp = http_client::post(
         control_url,
-        &[("Content-Type", "text/xml; charset=\"utf-8\""), ("SOAPAction", &soap_action)],
+        &[
+            ("Content-Type", "text/xml; charset=\"utf-8\""),
+            ("SOAPAction", &soap_action),
+        ],
         body.as_bytes(),
         timeout,
     )?;

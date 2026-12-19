@@ -1,19 +1,19 @@
 //! Window procedures and the helpers they share.
 
-use super::{CONTROL_EVENT, TIMER, WORK_EVENT};
-use windows::Win32::UI::WindowsAndMessaging::*;
+use super::super::view::{HEIGHT, Item, WIDTH};
+use super::EX_STYLE;
+use super::STYLE;
 use super::accessibility;
 use super::ui::Ui;
-use super::STYLE;
-use super::EX_STYLE;
-use std::cell::RefCell;
+use super::{CONTROL_EVENT, TIMER, WORK_EVENT};
 use lanterna_kit::window::{client_size, dpi_of, forward_control_event, monitor_info};
+use std::cell::RefCell;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromRect};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
-use super::super::view::{HEIGHT, Item, WIDTH};
+use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub(crate) fn pixels(item: &Item, scale: f32) -> [i32; 4] {
     let r = item.rect;
@@ -140,7 +140,12 @@ pub(crate) fn dispatch(f: impl FnOnce(&mut Ui) -> windows::core::Result<()>) {
     }
 }
 
-pub(crate) unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+pub(crate) unsafe extern "system" fn window_proc(
+    hwnd: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+) -> LRESULT {
     match msg {
         WM_PAINT => {
             lanterna_kit::window::validate_paint(hwnd);
@@ -168,9 +173,7 @@ pub(crate) unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARA
                 x = x.clamp(work.left, (work.right - w).max(work.left));
                 y = y.clamp(work.top, (work.bottom - h).max(work.top));
             }
-            let _ = unsafe {
-                SetWindowPos(hwnd, None, x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER)
-            };
+            let _ = unsafe { SetWindowPos(hwnd, None, x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER) };
             dispatch(|ui| ui.build_scene(false));
         }
         WM_ACTIVATE => {
@@ -184,7 +187,11 @@ pub(crate) unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARA
             dispatch(|ui| {
                 if inactive {
                     let focus = unsafe { GetFocus() };
-                    ui.last_focus = ui.children.iter().find(|child| child.hwnd == focus).map(|child| child.hwnd);
+                    ui.last_focus = ui
+                        .children
+                        .iter()
+                        .find(|child| child.hwnd == focus)
+                        .map(|child| child.hwnd);
                 } else {
                     // Windows would give the focus to the frame itself, which has no keyboard actions.
                     match ui.last_focus.take() {

@@ -21,7 +21,9 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// A free TCP port on the loopback interface.
 pub fn free_port() -> io::Result<u16> {
-    Ok(std::net::TcpListener::bind(("127.0.0.1", 0))?.local_addr()?.port())
+    Ok(std::net::TcpListener::bind(("127.0.0.1", 0))?
+        .local_addr()?
+        .port())
 }
 
 /// A child process the [`ServerSlot`] holds. Dropping it must kill the process and wait for it.
@@ -116,12 +118,24 @@ pub fn extract_chunk_cancellable(
     stop: &AtomicBool,
     spawn: impl FnOnce(&mut Command) -> io::Result<Child>,
 ) -> Result<Vec<u8>, ExtractError> {
-    let args = chunk_wav_args(&request.media.to_string_lossy(), request.start, request.duration, request.audio_index);
+    let args = chunk_wav_args(
+        &request.media.to_string_lossy(),
+        request.start,
+        request.duration,
+        request.audio_index,
+    );
     let mut cmd = Command::new(request.ffmpeg);
-    cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
-    let mut child = spawn(&mut cmd)
-        .map_err(|e| ExtractError::Failed(format!("cannot run {}: {e}", request.ffmpeg.display())))?;
-    let mut out = child.stdout.take().ok_or_else(|| ExtractError::Failed("no stdout".into()))?;
+    cmd.args(&args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = spawn(&mut cmd).map_err(|e| {
+        ExtractError::Failed(format!("cannot run {}: {e}", request.ffmpeg.display()))
+    })?;
+    let mut out = child
+        .stdout
+        .take()
+        .ok_or_else(|| ExtractError::Failed("no stdout".into()))?;
     let reader = std::thread::spawn(move || {
         let mut wav = Vec::new();
         let _ = out.read_to_end(&mut wav);
@@ -152,7 +166,11 @@ pub fn extract_chunk_cancellable(
         return Err(ExtractError::Failed(format!("ffmpeg failed ({status})")));
     }
     // A WAV header alone is 44 bytes.
-    if wav.len() <= 44 { Err(ExtractError::Empty) } else { Ok(wav) }
+    if wav.len() <= 44 {
+        Err(ExtractError::Empty)
+    } else {
+        Ok(wav)
+    }
 }
 
 /// Silence after which whisper-server is stopped, seconds.

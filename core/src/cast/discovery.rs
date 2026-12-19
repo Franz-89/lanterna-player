@@ -30,9 +30,23 @@ pub fn describe_device(info: RendererInfo, ip: IpAddr) -> CastDevice {
         .find(|s| !s.is_empty())
         .map_or_else(|| ip.to_string(), str::to_string);
     let model = info.model_name.trim();
-    let model = if model.eq_ignore_ascii_case(&name) { String::new() } else { model.to_string() };
-    let key = if info.udn.is_empty() { info.location.clone() } else { info.udn.clone() };
-    CastDevice { key, name, model, ip, info }
+    let model = if model.eq_ignore_ascii_case(&name) {
+        String::new()
+    } else {
+        model.to_string()
+    };
+    let key = if info.udn.is_empty() {
+        info.location.clone()
+    } else {
+        info.udn.clone()
+    };
+    CastDevice {
+        key,
+        name,
+        model,
+        ip,
+        info,
+    }
 }
 
 /// The private IPv4 addresses of `addrs` (10/8, 172.16/12, 192.168/16), each once, in the order they
@@ -80,21 +94,42 @@ fn probe(tv: &KnownTv) -> Option<CastDevice> {
 ///
 /// Without addresses nothing is searched; `probe_without_adapters` says whether the remembered TVs
 /// are probed all the same (`true`) or the search ends at once, returning `known` unchanged (`false`).
-pub fn discover(addrs: &[Ipv4Addr], known: &[KnownTv], probe_without_adapters: bool) -> (Vec<CastDevice>, Vec<KnownTv>) {
+pub fn discover(
+    addrs: &[Ipv4Addr],
+    known: &[KnownTv],
+    probe_without_adapters: bool,
+) -> (Vec<CastDevice>, Vec<KnownTv>) {
     if addrs.is_empty() && !probe_without_adapters {
         return (Vec::new(), known.to_vec());
     }
     let (searched, probed) = std::thread::scope(|scope| {
-        let probes: Vec<_> = known.iter().map(|tv| scope.spawn(move || probe(tv))).collect();
-        let found = if addrs.is_empty() { Vec::new() } else { ssdp::discover(addrs, Duration::from_secs(3)) };
+        let probes: Vec<_> = known
+            .iter()
+            .map(|tv| scope.spawn(move || probe(tv)))
+            .collect();
+        let found = if addrs.is_empty() {
+            Vec::new()
+        } else {
+            ssdp::discover(addrs, Duration::from_secs(3))
+        };
         let searched: Vec<CastDevice> = std::thread::scope(|inner| {
             let fetches: Vec<_> = found
                 .iter()
-                .map(|d| inner.spawn(move || fetch_device(&d.location, &d.server, d.from, Duration::from_secs(4))))
+                .map(|d| {
+                    inner.spawn(move || {
+                        fetch_device(&d.location, &d.server, d.from, Duration::from_secs(4))
+                    })
+                })
                 .collect();
-            fetches.into_iter().filter_map(|h| h.join().ok().flatten()).collect()
+            fetches
+                .into_iter()
+                .filter_map(|h| h.join().ok().flatten())
+                .collect()
         });
-        let probed: Vec<CastDevice> = probes.into_iter().filter_map(|h| h.join().ok().flatten()).collect();
+        let probed: Vec<CastDevice> = probes
+            .into_iter()
+            .filter_map(|h| h.join().ok().flatten())
+            .collect();
         (searched, probed)
     });
     merge_found(searched, probed, known)
@@ -103,7 +138,11 @@ pub fn discover(addrs: &[Ipv4Addr], known: &[KnownTv], probe_without_adapters: b
 /// Combines the search results, the probes of remembered TVs and the remembered list: the devices
 /// to list (a probed TV counts only when the search did not find it) and the new remembered list
 /// (every TV found first, most recent first, then the ones not found, capped).
-pub fn merge_found(searched: Vec<CastDevice>, probed: Vec<CastDevice>, known: &[KnownTv]) -> (Vec<CastDevice>, Vec<KnownTv>) {
+pub fn merge_found(
+    searched: Vec<CastDevice>,
+    probed: Vec<CastDevice>,
+    known: &[KnownTv],
+) -> (Vec<CastDevice>, Vec<KnownTv>) {
     let mut devices: Vec<CastDevice> = Vec::new();
     for d in searched.into_iter().chain(probed) {
         if !devices.iter().any(|o| o.key == d.key) {
@@ -113,7 +152,11 @@ pub fn merge_found(searched: Vec<CastDevice>, probed: Vec<CastDevice>, known: &[
     let mut list: Vec<KnownTv> = devices
         .iter()
         .filter(|d| !d.info.udn.is_empty())
-        .map(|d| KnownTv { location: d.info.location.clone(), udn: d.info.udn.clone(), name: d.name.clone() })
+        .map(|d| KnownTv {
+            location: d.info.location.clone(),
+            udn: d.info.udn.clone(),
+            name: d.name.clone(),
+        })
         .collect();
     for tv in known {
         if !list.iter().any(|t| t.udn == tv.udn) {
@@ -138,7 +181,12 @@ pub const DEVICE_TTL: Duration = Duration::from_secs(11 * 60);
 
 /// Folds a search result into the known devices: new ones get an id, known ones are refreshed, the
 /// ones not seen for [`DEVICE_TTL`] drop out.
-pub fn merge_devices(known: &mut Vec<KnownDevice>, found: Vec<CastDevice>, now: Instant, next_id: &mut u64) {
+pub fn merge_devices(
+    known: &mut Vec<KnownDevice>,
+    found: Vec<CastDevice>,
+    now: Instant,
+    next_id: &mut u64,
+) {
     for device in found {
         match known.iter_mut().find(|k| k.device.key == device.key) {
             Some(k) => {
@@ -146,7 +194,11 @@ pub fn merge_devices(known: &mut Vec<KnownDevice>, found: Vec<CastDevice>, now: 
                 k.seen = now;
             }
             None => {
-                known.push(KnownDevice { id: *next_id, device, seen: now });
+                known.push(KnownDevice {
+                    id: *next_id,
+                    device,
+                    seen: now,
+                });
                 *next_id += 1;
             }
         }

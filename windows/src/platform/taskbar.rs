@@ -8,22 +8,27 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Gdi::{
-    ANTIALIASED_QUALITY, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CLIP_DEFAULT_PRECIS, CreateBitmap, CreateCompatibleDC, CreateDIBSection,
-    CreateFontW, DEFAULT_CHARSET, DIB_RGB_COLORS, DT_CENTER, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW,
-    FF_DONTCARE, FW_NORMAL, GetTextFaceW, HGDIOBJ, OUT_DEFAULT_PRECIS, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+    ANTIALIASED_QUALITY, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CLIP_DEFAULT_PRECIS, CreateBitmap,
+    CreateCompatibleDC, CreateDIBSection, CreateFontW, DEFAULT_CHARSET, DIB_RGB_COLORS, DT_CENTER,
+    DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW, FF_DONTCARE,
+    FW_NORMAL, GetTextFaceW, HGDIOBJ, OUT_DEFAULT_PRECIS, SelectObject, SetBkMode, SetTextColor,
+    TRANSPARENT,
 };
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
-use windows::Win32::UI::Shell::{
-    ITaskbarList3, TBPF_NOPROGRESS, TBPF_NORMAL, TBPF_PAUSED, TaskbarList, THB_FLAGS, THB_ICON, THB_TOOLTIP, THBF_DISABLED, THBF_ENABLED, THUMBBUTTON, THUMBBUTTONFLAGS,
-};
 use windows::Win32::UI::HiDpi::GetSystemMetricsForDpi;
-use windows::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, DestroyIcon, HICON, ICONINFO, RegisterWindowMessageW, SM_CXSMICON};
+use windows::Win32::UI::Shell::{
+    ITaskbarList3, TBPF_NOPROGRESS, TBPF_NORMAL, TBPF_PAUSED, THB_FLAGS, THB_ICON, THB_TOOLTIP,
+    THBF_DISABLED, THBF_ENABLED, THUMBBUTTON, THUMBBUTTONFLAGS, TaskbarList,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateIconIndirect, DestroyIcon, HICON, ICONINFO, RegisterWindowMessageW, SM_CXSMICON,
+};
 use windows::core::{PCWSTR, w};
 
-use crate::strings;
-use crate::theme;
 use crate::draw::widgets::glyph;
 use crate::platform::util::wide;
+use crate::strings;
+use crate::theme;
 
 pub const BUTTON_PREVIOUS: u32 = 1;
 pub const BUTTON_PLAY_PAUSE: u32 = 2;
@@ -64,12 +69,22 @@ pub enum Progress {
 }
 
 /// Maps the playback state to the progress to show.
-pub fn progress_for(has_media: bool, paused: bool, ended: bool, position: f64, duration: f64) -> Progress {
+pub fn progress_for(
+    has_media: bool,
+    paused: bool,
+    ended: bool,
+    position: f64,
+    duration: f64,
+) -> Progress {
     if !has_media || ended || !duration.is_finite() || duration <= 0.0 || !position.is_finite() {
         return Progress::None;
     }
     let permille = (position / duration * 1000.0).round().clamp(0.0, 1000.0) as u32;
-    if paused { Progress::Paused(permille) } else { Progress::Normal(permille) }
+    if paused {
+        Progress::Paused(permille)
+    } else {
+        Progress::Normal(permille)
+    }
 }
 
 /// Minimum time between two value-only progress updates.
@@ -88,7 +103,10 @@ impl ProgressGate {
         let due = match self.sent {
             None => true,
             Some((last, _)) if last == p => false,
-            Some((last, at)) => std::mem::discriminant(&last) != std::mem::discriminant(&p) || now.duration_since(at) >= PROGRESS_INTERVAL,
+            Some((last, at)) => {
+                std::mem::discriminant(&last) != std::mem::discriminant(&p)
+                    || now.duration_since(at) >= PROGRESS_INTERVAL
+            }
         };
         due.then(|| {
             self.sent = Some((p, now));
@@ -129,13 +147,23 @@ impl Taskbar {
     /// Adds the three buttons. Call after the shell announced the taskbar button.
     pub fn new(hwnd: HWND, dpi: u32) -> windows::core::Result<Taskbar> {
         // SAFETY: COM is initialised on the UI thread; the interface is used on this thread only.
-        let list: ITaskbarList3 = unsafe { CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER)? };
+        let list: ITaskbarList3 =
+            unsafe { CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER)? };
         // SAFETY: plain COM call.
         unsafe { list.HrInit()? };
         // SAFETY: plain query.
         let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) }.max(16);
         let icon = |g: char| render_icon(g, size).ok_or_else(windows::core::Error::from_thread);
-        let t = Taskbar { hwnd, list, previous: icon(glyph::PREVIOUS)?, next: icon(glyph::NEXT)?, play: icon(glyph::PLAY)?, pause: icon(glyph::PAUSE)?, last: None, gate: ProgressGate::default() };
+        let t = Taskbar {
+            hwnd,
+            list,
+            previous: icon(glyph::PREVIOUS)?,
+            next: icon(glyph::NEXT)?,
+            play: icon(glyph::PLAY)?,
+            pause: icon(glyph::PAUSE)?,
+            last: None,
+            gate: ProgressGate::default(),
+        };
         // The buttons start disabled, until the first `update` brings them in line with the player.
         let buttons = t.buttons(ThumbState::default());
         // SAFETY: the array outlives the call.
@@ -154,11 +182,20 @@ impl Taskbar {
             dwFlags: flags(enabled),
         };
         [
-            button(BUTTON_PREVIOUS, self.previous, strings::acc_previous(), state.can_previous),
+            button(
+                BUTTON_PREVIOUS,
+                self.previous,
+                strings::acc_previous(),
+                state.can_previous,
+            ),
             button(
                 BUTTON_PLAY_PAUSE,
                 if state.playing { self.pause } else { self.play },
-                if state.playing { strings::acc_pause() } else { strings::acc_play() },
+                if state.playing {
+                    strings::acc_pause()
+                } else {
+                    strings::acc_play()
+                },
                 state.has_media,
             ),
             button(BUTTON_NEXT, self.next, strings::acc_next(), state.can_next),
@@ -167,15 +204,23 @@ impl Taskbar {
 
     /// Shows `progress` on the taskbar button, throttled (see [`ProgressGate`]).
     pub fn set_progress(&mut self, progress: Progress) {
-        let Some(p) = self.gate.next(progress, Instant::now()) else { return };
+        let Some(p) = self.gate.next(progress, Instant::now()) else {
+            return;
+        };
         log::debug!("taskbar progress: {p:?}");
         // SAFETY: plain COM calls on the UI thread.
         let result = unsafe {
             match p {
                 Progress::None => self.list.SetProgressState(self.hwnd, TBPF_NOPROGRESS),
                 Progress::Normal(v) | Progress::Paused(v) => {
-                    let flag = if matches!(p, Progress::Paused(_)) { TBPF_PAUSED } else { TBPF_NORMAL };
-                    self.list.SetProgressState(self.hwnd, flag).and_then(|()| self.list.SetProgressValue(self.hwnd, u64::from(v), 1000))
+                    let flag = if matches!(p, Progress::Paused(_)) {
+                        TBPF_PAUSED
+                    } else {
+                        TBPF_NORMAL
+                    };
+                    self.list
+                        .SetProgressState(self.hwnd, flag)
+                        .and_then(|()| self.list.SetProgressValue(self.hwnd, u64::from(v), 1000))
                 }
             }
         };
@@ -218,7 +263,10 @@ impl Drop for Taskbar {
 }
 
 /// Icon-font family installed on this system (first of the preferred list).
-fn pick_face(hdc: windows::Win32::Graphics::Gdi::HDC, size: i32) -> windows::Win32::Graphics::Gdi::HFONT {
+fn pick_face(
+    hdc: windows::Win32::Graphics::Gdi::HDC,
+    size: i32,
+) -> windows::Win32::Graphics::Gdi::HFONT {
     let mut fallback = windows::Win32::Graphics::Gdi::HFONT::default();
     for name in theme::ICON_FONTS {
         let face = wide(name);
@@ -292,8 +340,18 @@ fn render_glyph(g: char, size: i32) -> Option<Vec<u32>> {
         let old_font = SelectObject(hdc, HGDIOBJ(font.0));
         SetBkMode(hdc, TRANSPARENT);
         SetTextColor(hdc, windows::Win32::Foundation::COLORREF(0x00FF_FFFF));
-        let mut rect = RECT { left: 0, top: 0, right: size, bottom: size };
-        DrawTextW(hdc, &mut text[..1], &mut rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        let mut rect = RECT {
+            left: 0,
+            top: 0,
+            right: size,
+            bottom: size,
+        };
+        DrawTextW(
+            hdc,
+            &mut text[..1],
+            &mut rect,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+        );
         let pixels = std::slice::from_raw_parts(bits.cast::<u32>(), count)
             .iter()
             .map(|p| {
@@ -316,7 +374,13 @@ fn render_icon(g: char, size: i32) -> Option<HICON> {
     unsafe {
         let color = CreateBitmap(size, size, 1, 32, Some(pixels.as_ptr().cast()));
         let mask = CreateBitmap(size, size, 1, 1, None);
-        let info = ICONINFO { fIcon: true.into(), xHotspot: 0, yHotspot: 0, hbmMask: mask, hbmColor: color };
+        let info = ICONINFO {
+            fIcon: true.into(),
+            xHotspot: 0,
+            yHotspot: 0,
+            hbmMask: mask,
+            hbmColor: color,
+        };
         let icon = CreateIconIndirect(&info).ok();
         let _ = DeleteObject(HGDIOBJ(color.0));
         let _ = DeleteObject(HGDIOBJ(mask.0));

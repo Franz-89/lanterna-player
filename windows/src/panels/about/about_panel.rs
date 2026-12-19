@@ -4,13 +4,15 @@
 
 use windows_numerics::Matrix3x2;
 
-use crate::empty_state::empty;
 use crate::draw::gfx::{Align, Canvas, Result};
-use crate::strings;
+use crate::empty_state::empty;
+use crate::panels::overlay_draw::{
+    OverlayHeader, close_rect, draw_clipped, draw_header, draw_scrollbar,
+};
 use crate::panels::scroll::{clamp_scroll, scroll_key_offset};
-use crate::panels::overlay_draw::{close_rect, draw_clipped, draw_header, draw_scrollbar, OverlayHeader};
-use crate::theme;
 use crate::platform::util::Rect;
+use crate::strings;
+use crate::theme;
 
 /// A bundled library as listed in `licenses\README.txt`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,7 +43,11 @@ impl Component {
 pub fn parse_components(readme: &str) -> Vec<Component> {
     lanterna_core::common::components::parse_components(readme)
         .into_iter()
-        .map(|c| Component { name: c.name, version: c.version, licence: c.licence })
+        .map(|c| Component {
+            name: c.name,
+            version: c.version,
+            licence: c.licence,
+        })
         .collect()
 }
 
@@ -95,11 +101,23 @@ struct Layout {
 }
 
 impl AboutPanel {
-    pub fn new(components: Vec<Component>, has_licences: bool, has_notices: bool, height: f32) -> AboutPanel {
+    pub fn new(
+        components: Vec<Component>,
+        has_licences: bool,
+        has_notices: bool,
+        height: f32,
+    ) -> AboutPanel {
         let mut p = AboutPanel {
             version: env!("CARGO_PKG_VERSION").to_string(),
-            components, has_licences, has_notices, scroll: 0.0, height, hot: None, pressed: None,
-            focus: Part::Close, focus_visible: false,
+            components,
+            has_licences,
+            has_notices,
+            scroll: 0.0,
+            height,
+            hot: None,
+            pressed: None,
+            focus: Part::Close,
+            focus_visible: false,
         };
         p.focus = p.stops()[1.min(p.stops().len() - 1)];
         p
@@ -126,7 +144,13 @@ impl AboutPanel {
         let licences = button(self.has_licences);
         let notices = button(self.has_notices);
         let separator_y = y + 6.0;
-        Layout { licences, notices, separator_y, heading_y: separator_y + 14.0, list_y: separator_y + 14.0 + 30.0 }
+        Layout {
+            licences,
+            notices,
+            separator_y,
+            heading_y: separator_y + 14.0,
+            list_y: separator_y + 14.0 + 30.0,
+        }
     }
 
     /// The text lines of the list: one per component, or the fallback when there are none.
@@ -139,7 +163,11 @@ impl AboutPanel {
     }
 
     fn item_h(&self) -> f32 {
-        if self.components.is_empty() { 30.0 } else { ITEM_H }
+        if self.components.is_empty() {
+            30.0
+        } else {
+            ITEM_H
+        }
     }
 
     pub fn content_height(&self) -> f32 {
@@ -167,7 +195,12 @@ impl AboutPanel {
     /// Rectangle of a part, scrolled (the close button is fixed).
     pub fn part_rect(&self, part: Part) -> Option<Rect> {
         let l = self.layout();
-        let shift = |r: Option<Rect>| r.map(|r| Rect { y: r.y - self.scroll, ..r });
+        let shift = |r: Option<Rect>| {
+            r.map(|r| Rect {
+                y: r.y - self.scroll,
+                ..r
+            })
+        };
         match part {
             Part::Close => Some(Self::close_rect()),
             Part::Licences => shift(l.licences),
@@ -177,12 +210,22 @@ impl AboutPanel {
 
     /// Rectangle of the version line (scrolled).
     pub fn version_rect(&self) -> Rect {
-        Rect::new(theme::SETTINGS_PAD, 186.0 - self.scroll, Self::inner_w(), 22.0)
+        Rect::new(
+            theme::SETTINGS_PAD,
+            186.0 - self.scroll,
+            Self::inner_w(),
+            22.0,
+        )
     }
 
     /// Rectangle of list entry `i` (scrolled).
     pub fn item_rect(&self, i: usize) -> Rect {
-        Rect::new(theme::SETTINGS_PAD, self.layout().list_y + i as f32 * self.item_h() - self.scroll, Self::inner_w(), self.item_h())
+        Rect::new(
+            theme::SETTINGS_PAD,
+            self.layout().list_y + i as f32 * self.item_h() - self.scroll,
+            Self::inner_w(),
+            self.item_h(),
+        )
     }
 
     /// True when a scrolled rectangle shows at least partly under the header.
@@ -191,13 +234,19 @@ impl AboutPanel {
     }
 
     pub fn parts(&self) -> Vec<(Part, Rect)> {
-        [Part::Close, Part::Licences, Part::Notices].into_iter().filter_map(|p| self.part_rect(p).map(|r| (p, r))).collect()
+        [Part::Close, Part::Licences, Part::Notices]
+            .into_iter()
+            .filter_map(|p| self.part_rect(p).map(|r| (p, r)))
+            .collect()
     }
 
     /// The part under a panel-local point; controls scrolled under the header are not clickable there.
     pub fn hit(&self, x: f32, y: f32) -> Option<Part> {
         let in_rows = y >= theme::SETTINGS_HEADER_H && y < self.height - 8.0;
-        self.parts().into_iter().find(|(p, r)| r.contains(x, y) && (*p == Part::Close || in_rows)).map(|(p, _)| p)
+        self.parts()
+            .into_iter()
+            .find(|(p, r)| r.contains(x, y) && (*p == Part::Close || in_rows))
+            .map(|(p, _)| p)
     }
 
     pub fn stops(&self) -> Vec<Part> {
@@ -213,7 +262,12 @@ impl AboutPanel {
     }
 
     fn scroll_to_focus(&mut self) {
-        let Some(r) = self.part_rect(self.focus).filter(|_| self.focus != Part::Close) else { return };
+        let Some(r) = self
+            .part_rect(self.focus)
+            .filter(|_| self.focus != Part::Close)
+        else {
+            return;
+        };
         let (top, h) = (r.y + self.scroll, r.h);
         if top - self.scroll < theme::SETTINGS_HEADER_H {
             self.scroll = top - theme::SETTINGS_HEADER_H - 10.0;
@@ -258,25 +312,41 @@ impl AboutPanel {
     // ------------------------------------------------------------------ drawing
 
     fn highlight(&self, part: Part) -> Option<theme::Color> {
-        lanterna_kit::controls::interaction_highlight(self.hot == Some(part), self.pressed == Some(part))
+        lanterna_kit::controls::interaction_highlight(
+            self.hot == Some(part),
+            self.pressed == Some(part),
+        )
     }
 
     pub fn draw(&self, c: &Canvas) -> Result<()> {
         let w = theme::SETTINGS_W;
         let x = theme::SETTINGS_PAD;
         let head = theme::SETTINGS_HEADER_H;
-        draw_header(c, OverlayHeader {
-            title: strings::menu_about(),
-            title_w: w - 2.0 * x - 44.0,
-            panel_w: w,
-            clamp_close: false,
-            close_fill: self.highlight(Part::Close),
-            close_focused: self.focus_visible && self.focus == Part::Close,
-        });
+        draw_header(
+            c,
+            OverlayHeader {
+                title: strings::menu_about(),
+                title_w: w - 2.0 * x - 44.0,
+                panel_w: w,
+                clamp_close: false,
+                close_fill: self.highlight(Part::Close),
+                close_focused: self.focus_visible && self.focus == Part::Close,
+            },
+        );
 
         let viewport = (self.height - head - 8.0).max(0.0);
-        let result = draw_clipped(c, Rect::new(0.0, head, w, viewport), || self.draw_content(c));
-        draw_scrollbar(c, head, viewport, w - 9.0, self.scroll, self.max_scroll(), 0.0);
+        let result = draw_clipped(c, Rect::new(0.0, head, w, viewport), || {
+            self.draw_content(c)
+        });
+        draw_scrollbar(
+            c,
+            head,
+            viewport,
+            w - 9.0,
+            self.scroll,
+            self.max_scroll(),
+            0.0,
+        );
         result
     }
 
@@ -293,7 +363,14 @@ impl AboutPanel {
         let k = LANTERN_K;
         let tx = theme::SETTINGS_W / 2.0 - theme::LANTERN_SIZE / 2.0 * k;
         let ty = 84.0 - sy - theme::LANTERN_TOP * k;
-        let scaled = Matrix3x2 { m11: k, m12: 0.0, m21: 0.0, m22: k, m31: base.m31 + base.m11 * tx, m32: base.m32 + base.m22 * ty };
+        let scaled = Matrix3x2 {
+            m11: k,
+            m12: 0.0,
+            m21: 0.0,
+            m22: k,
+            m31: base.m31 + base.m11 * tx,
+            m32: base.m32 + base.m22 * ty,
+        };
         // SAFETY: the transform is restored below, also when the drawing fails.
         unsafe { c.dc.SetTransform(&scaled) };
         let lantern = empty::lantern(c);
@@ -301,27 +378,66 @@ impl AboutPanel {
         unsafe { c.dc.SetTransform(&base) };
         lantern?;
 
-        c.text(strings::app_name(), Rect::new(x, 140.0 - sy, iw, 44.0), &c.fonts.empty_name, theme::TEXT);
-        c.text(&strings::about_version_label(&self.version), self.version_rect(), &c.fonts.empty_hint, theme::TEXT_DIM);
-        c.text(strings::about_tagline(), Rect::new(x, 212.0 - sy, iw, 24.0), &c.fonts.empty_hint, theme::TEXT);
+        c.text(
+            strings::app_name(),
+            Rect::new(x, 140.0 - sy, iw, 44.0),
+            &c.fonts.empty_name,
+            theme::TEXT,
+        );
+        c.text(
+            &strings::about_version_label(&self.version),
+            self.version_rect(),
+            &c.fonts.empty_hint,
+            theme::TEXT_DIM,
+        );
+        c.text(
+            strings::about_tagline(),
+            Rect::new(x, 212.0 - sy, iw, 24.0),
+            &c.fonts.empty_hint,
+            theme::TEXT,
+        );
 
         let radius = theme::CONTROL_RADIUS;
-        for (part, label) in [(Part::Licences, strings::about_open_licenses()), (Part::Notices, strings::about_open_notices())] {
-            let Some(r) = self.part_rect(part) else { continue };
+        for (part, label) in [
+            (Part::Licences, strings::about_open_licenses()),
+            (Part::Notices, strings::about_open_notices()),
+        ] {
+            let Some(r) = self.part_rect(part) else {
+                continue;
+            };
             c.fill_rrect(r, radius, self.highlight(part).unwrap_or(theme::BUTTON_BG));
             c.stroke_rrect(r, radius, c.hairline(), theme::BUTTON_BORDER);
-            c.stroke_rrect(r.inflate(-1.0, -1.0), radius - 1.0, 1.0, theme::Color::black(0.15));
+            c.stroke_rrect(
+                r.inflate(-1.0, -1.0),
+                radius - 1.0,
+                1.0,
+                theme::Color::black(0.15),
+            );
             c.label(label, r, Align::Center, theme::TEXT);
             if self.focus_visible && self.focus == part {
                 c.focus(r, radius);
             }
         }
 
-        c.fill_rrect(Rect::new(x, l.separator_y - sy, iw, c.hairline()), 0.0, theme::BUTTON_BORDER);
-        c.text(strings::about_components(), Rect::new(x, l.heading_y - sy, iw, 22.0), &c.fonts.body, theme::TEXT);
+        c.fill_rrect(
+            Rect::new(x, l.separator_y - sy, iw, c.hairline()),
+            0.0,
+            theme::BUTTON_BORDER,
+        );
+        c.text(
+            strings::about_components(),
+            Rect::new(x, l.heading_y - sy, iw, 22.0),
+            &c.fonts.body,
+            theme::TEXT,
+        );
 
         if self.components.is_empty() {
-            c.text(strings::about_no_licenses(), self.item_rect(0), &c.fonts.note, theme::TEXT_DIM);
+            c.text(
+                strings::about_no_licenses(),
+                self.item_rect(0),
+                &c.fonts.note,
+                theme::TEXT_DIM,
+            );
             return Ok(());
         }
         for (i, comp) in self.components.iter().enumerate() {
@@ -329,8 +445,18 @@ impl AboutPanel {
             if !self.is_visible(r) {
                 continue;
             }
-            c.text(&comp.name, Rect::new(r.x, r.y + 3.0, r.w, 20.0), &c.fonts.body, theme::TEXT);
-            c.text(&comp.detail(), Rect::new(r.x, r.y + 22.0, r.w, 18.0), &c.fonts.note, theme::TEXT_DIM);
+            c.text(
+                &comp.name,
+                Rect::new(r.x, r.y + 3.0, r.w, 20.0),
+                &c.fonts.body,
+                theme::TEXT,
+            );
+            c.text(
+                &comp.detail(),
+                Rect::new(r.x, r.y + 22.0, r.w, 18.0),
+                &c.fonts.note,
+                theme::TEXT_DIM,
+            );
         }
         Ok(())
     }

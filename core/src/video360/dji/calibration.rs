@@ -76,7 +76,10 @@ impl Schema {
             Some(Value::Bytes(b)) => String::from_utf8_lossy(b).to_ascii_lowercase(),
             _ => String::new(),
         };
-        let product: String = text(10).chars().filter(char::is_ascii_alphanumeric).collect();
+        let product: String = text(10)
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .collect();
         match product.strip_prefix("dji").unwrap_or(&product) {
             "osmo360" => return Some(Schema::Oq101),
             "osmo360ii" | "osmo360air" | "avata360" => return Some(Schema::Wa530),
@@ -105,7 +108,11 @@ impl LensModel {
     /// decreasing) the search stops at the step before. `None` when no angle up to 180 degrees
     /// reaches the edge (the calibration is unusable). 99.146 and 98.556 degrees on the real clip.
     pub fn usable_half_fov(&self) -> Option<f64> {
-        let edge = self.cx.min(self.width - self.cx).min(self.cy).min(self.height - self.cy);
+        let edge = self
+            .cx
+            .min(self.width - self.cx)
+            .min(self.cy)
+            .min(self.height - self.cy);
         let target = edge / self.fx;
         if !(target.is_finite() && target > 0.0) {
             return None;
@@ -115,7 +122,10 @@ impl LensModel {
             let degrees = f64::from(step) * 0.01;
             let t = degrees.to_radians();
             let t2 = t * t;
-            let td = t * (1.0 + t2 * (self.k[0] + t2 * (self.k[1] + t2 * (self.k[2] + t2 * (self.k[3] + t2 * self.k[4])))));
+            let td = t
+                * (1.0
+                    + t2 * (self.k[0]
+                        + t2 * (self.k[1] + t2 * (self.k[2] + t2 * (self.k[3] + t2 * self.k[4])))));
             if !td.is_finite() || td < previous {
                 return (step > 1).then(|| f64::from(step - 1) * 0.01);
             }
@@ -160,7 +170,13 @@ fn multiply(a: &[[f64; 3]; 3], b: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
 /// Verified on the real clip against the seam between the lenses: turning either lens of the result
 /// by 0.75 degrees in yaw or roll made the overlap clearly worse.
 pub fn view_angles(yaw: f64, pitch: f64, roll: f64) -> (f64, f64, f64) {
-    let e = multiply(&multiply(&rotation_z(-roll.to_radians()), &rotation_y(-yaw.to_radians())), &rotation_x((pitch - 90.0).to_radians()));
+    let e = multiply(
+        &multiply(
+            &rotation_z(-roll.to_radians()),
+            &rotation_y(-yaw.to_radians()),
+        ),
+        &rotation_x((pitch - 90.0).to_radians()),
+    );
     let f = [1.0, -1.0, 1.0];
     let mut m = [[0.0; 3]; 3];
     for (i, row) in m.iter_mut().enumerate() {
@@ -185,7 +201,18 @@ pub fn view_angles(yaw: f64, pitch: f64, roll: f64) -> (f64, f64, f64) {
 
 /// One `DewarpParams` message (numbers that are missing or not finite stay 0).
 pub(super) fn parse_lens(buf: &[u8]) -> LensModel {
-    let mut l = LensModel { fx: 0.0, fy: 0.0, cx: 0.0, cy: 0.0, k: [0.0; 5], width: 0.0, height: 0.0, yaw: 0.0, pitch: 0.0, roll: 0.0 };
+    let mut l = LensModel {
+        fx: 0.0,
+        fy: 0.0,
+        cx: 0.0,
+        cy: 0.0,
+        k: [0.0; 5],
+        width: 0.0,
+        height: 0.0,
+        yaw: 0.0,
+        pitch: 0.0,
+        roll: 0.0,
+    };
     let mut tangential: Vec<f64> = Vec::new();
     for (n, v) in fields(buf) {
         let x = v.number().filter(|x| x.is_finite());
@@ -203,7 +230,12 @@ pub(super) fn parse_lens(buf: &[u8]) -> LensModel {
             (14, Some(x)) => l.roll = x,
             // Repeated float: packed (one length-delimited field) or one fixed32 field per value.
             (20, _) => match v {
-                Value::Bytes(b) => tangential.extend(b.as_chunks::<4>().0.iter().map(|c| f64::from(f32::from_le_bytes(*c)))),
+                Value::Bytes(b) => tangential.extend(
+                    b.as_chunks::<4>()
+                        .0
+                        .iter()
+                        .map(|c| f64::from(f32::from_le_bytes(*c))),
+                ),
                 other => tangential.extend(other.number()),
             },
             _ => {}
@@ -230,7 +262,11 @@ fn choose_pair(slots: &[Option<LensModel>; SLOTS], mode: u64) -> Option<[LensMod
         2 => Some(4),
         _ => None,
     };
-    wanted.and_then(pair).or_else(|| [0usize, 1, 5, 6, 7, 8, 9, 10, 11].into_iter().find_map(pair))
+    wanted.and_then(pair).or_else(|| {
+        [0usize, 1, 5, 6, 7, 8, 9, 10, 11]
+            .into_iter()
+            .find_map(pair)
+    })
 }
 
 /// The calibration in the first sample of the `djmd` track (a `ProductMeta` message). `None` when it
@@ -252,7 +288,11 @@ pub fn parse_calibration(sample: &[u8]) -> Option<Calibration> {
         }
     }
     let [slave, master] = choose_pair(&slots, mode)?;
-    let lenses = if schema.master_track() == 1 { [slave, master] } else { [master, slave] };
+    let lenses = if schema.master_track() == 1 {
+        [slave, master]
+    } else {
+        [master, slave]
+    };
     Some(Calibration { lenses })
 }
 

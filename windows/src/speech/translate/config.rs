@@ -1,16 +1,16 @@
 //! Translation job setup: source, configuration, cache tags and the worker thread spawn.
 
 use super::run::run;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use lanterna_core::speech::catalog::{CpuCheck, TranslationChoice};
-use lanterna_core::speech::source::TrackSource;
-use crate::video::engine::{CoreEvent, Events};
-use lanterna_core::speech::coord::Feed;
 use crate::speech::gpu::Hardware;
 use crate::speech::procs::ServerSlot;
 use crate::speech::{Dirs, TPhase, TranslateEvent};
+use crate::video::engine::{CoreEvent, Events};
+use lanterna_core::speech::catalog::{CpuCheck, TranslationChoice};
+use lanterna_core::speech::coord::Feed;
+use lanterna_core::speech::source::TrackSource;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// Where the lines to translate come from.
 #[derive(Debug, Clone)]
@@ -57,18 +57,36 @@ pub use lanterna_core::speech::cache::translation_cache_tag as cache_tag;
 pub use lanterna_core::speech::source::external_file_tag as file_tag;
 
 /// Finds the saved SRT for this translation when its cache entry has cues. Reads the disk on a worker thread.
-pub fn check_cache(dirs: &Dirs, media: &Path, target: &str, source_tag: &str, duration: f64) -> Option<(PathBuf, bool)> {
-    lanterna_core::speech::cache::lookup_translation(&dirs.subtitles, media, target, source_tag, duration)
+pub fn check_cache(
+    dirs: &Dirs,
+    media: &Path,
+    target: &str,
+    source_tag: &str,
+    duration: f64,
+) -> Option<(PathBuf, bool)> {
+    lanterna_core::speech::cache::lookup_translation(
+        &dirs.subtitles,
+        media,
+        target,
+        source_tag,
+        duration,
+    )
 }
 
 pub fn spawn(cfg: Config) -> std::io::Result<()> {
-    std::thread::Builder::new().name("lanterna-translate".into()).spawn(move || {
-        let (events, session, slot) = (Arc::clone(&cfg.events), cfg.session, Arc::clone(&cfg.slot));
-        let outcome = run(&cfg);
-        slot.kill();
-        log::info!("translate: run {session} ended: {outcome:?}");
-        events.push(CoreEvent::Translate(TranslateEvent::Finished { session, outcome }));
-    })?;
+    std::thread::Builder::new()
+        .name("lanterna-translate".into())
+        .spawn(move || {
+            let (events, session, slot) =
+                (Arc::clone(&cfg.events), cfg.session, Arc::clone(&cfg.slot));
+            let outcome = run(&cfg);
+            slot.kill();
+            log::info!("translate: run {session} ended: {outcome:?}");
+            events.push(CoreEvent::Translate(TranslateEvent::Finished {
+                session,
+                outcome,
+            }));
+        })?;
     Ok(())
 }
 
@@ -77,7 +95,13 @@ pub(crate) fn send(cfg: &Config, event: TranslateEvent) {
 }
 
 pub(crate) fn phase(cfg: &Config, phase: TPhase) {
-    send(cfg, TranslateEvent::Phase { session: cfg.session, phase });
+    send(
+        cfg,
+        TranslateEvent::Phase {
+            session: cfg.session,
+            phase,
+        },
+    );
 }
 
 pub(crate) fn stopped(cfg: &Config) -> bool {

@@ -20,7 +20,12 @@ impl InstaFile {
     }
 
     pub(super) fn from_plan(plan: Option<&insta360_open::OpenPlan>) -> InstaFile {
-        plan.map_or_else(InstaFile::default, |p| InstaFile { merged: p.merged, missing_twin: p.missing_twin, missing_lens: p.missing_lens, size: p.merged_size })
+        plan.map_or_else(InstaFile::default, |p| InstaFile {
+            merged: p.merged,
+            missing_twin: p.missing_twin,
+            missing_lens: p.missing_lens,
+            size: p.merged_size,
+        })
     }
 }
 
@@ -76,12 +81,19 @@ impl V360 {
     /// changed what the shader shows (a levelled dual-fisheye picture on screen), so the view must
     /// be pushed. A track of another file, or no track, changes nothing.
     pub(super) fn follow_track(&mut self, generation: u64, t: f64) -> bool {
-        let Some((built_for, track)) = &self.track else { return false };
+        let Some((built_for, track)) = &self.track else {
+            return false;
+        };
         if *built_for != generation || !t.is_finite() {
             return false;
         }
-        let Some(level) = level_rotation(track.at(t)) else { return false };
-        if self.dynamic.is_some_and(|before| turn_degrees(&before, &level) < LEVEL_PUSH_DEGREES) {
+        let Some(level) = level_rotation(track.at(t)) else {
+            return false;
+        };
+        if self
+            .dynamic
+            .is_some_and(|before| turn_degrees(&before, &level) < LEVEL_PUSH_DEGREES)
+        {
             return false;
         }
         self.dynamic = Some(level);
@@ -99,13 +111,23 @@ impl V360 {
     /// The track built for file `generation` arrived while file `current` plays, at playback time
     /// `t`: it is kept and followed unless it belongs to another file. A file without a fixed level
     /// takes the track's level as its own (see [`V360::level_from_track`]).
-    pub(super) fn adopt_track(&mut self, current: u64, generation: u64, track: Arc<UpTrack>, t: f64) -> Adopted {
+    pub(super) fn adopt_track(
+        &mut self,
+        current: u64,
+        generation: u64,
+        track: Arc<UpTrack>,
+        t: f64,
+    ) -> Adopted {
         if current != generation {
             return Adopted::Stale;
         }
         self.track = Some((generation, track));
         self.follow_track(generation, t);
-        if self.level_from_track() { Adopted::Levelled(Box::new(self.projection)) } else { Adopted::Kept }
+        if self.level_from_track() {
+            Adopted::Levelled(Box::new(self.projection))
+        } else {
+            Adopted::Kept
+        }
     }
 
     /// The file's spherical metadata, read when it loads. When the file already has a track (an
@@ -119,13 +141,23 @@ impl V360 {
     /// first seconds were not still), in the projection in effect too: the picture can then be
     /// levelled, and the listener must hear of it. True when it did.
     fn level_from_track(&mut self) -> bool {
-        let Some(level) = self.dynamic else { return false };
-        let unlevelled = |p: &Projection| p.kind == ProjectionKind::DualFisheye && p.lenses.is_some_and(|l| l.level.is_none());
+        let Some(level) = self.dynamic else {
+            return false;
+        };
+        let unlevelled = |p: &Projection| {
+            p.kind == ProjectionKind::DualFisheye && p.lenses.is_some_and(|l| l.level.is_none())
+        };
         if !self.detected.as_ref().is_some_and(unlevelled) {
             return false;
         }
         let shows_detected = self.override_.is_none();
-        for p in [self.detected.as_mut(), shows_detected.then_some(&mut self.projection)].into_iter().flatten() {
+        for p in [
+            self.detected.as_mut(),
+            shows_detected.then_some(&mut self.projection),
+        ]
+        .into_iter()
+        .flatten()
+        {
             if let Some(l) = p.lenses.as_mut() {
                 l.level = Some(level);
             }
@@ -148,7 +180,9 @@ pub(super) enum Adopted {
 /// The angle of the turn from rotation `a` to rotation `b`, degrees.
 pub(super) fn turn_degrees(a: &Rotation, b: &Rotation) -> f64 {
     // trace(a^T b) = 1 + 2 cos(angle)
-    let trace: f64 = (0..3).map(|i| (0..3).map(|k| a[k][i] * b[k][i]).sum::<f64>()).sum();
+    let trace: f64 = (0..3)
+        .map(|i| (0..3).map(|k| a[k][i] * b[k][i]).sum::<f64>())
+        .sum();
     ((trace - 1.0) / 2.0).clamp(-1.0, 1.0).acos().to_degrees()
 }
 
@@ -168,7 +202,11 @@ impl Shared {
         let (projection, opts, was_active) = {
             let mut v = lock(&self.v360);
             let projection = v.effective();
-            v.view = if keep_view { v.view.clamped() } else { ViewState::initial(&projection) };
+            v.view = if keep_view {
+                v.view.clamped()
+            } else {
+                ViewState::initial(&projection)
+            };
             v.projection = projection;
             (projection, v.opts(), v.active)
         };
@@ -208,7 +246,10 @@ impl Shared {
             (false, false) => {}
         }
         if projection.is_unsupported() {
-            log::info!("{:?} projection is not supported; playing the picture as it is", projection.kind);
+            log::info!(
+                "{:?} projection is not supported; playing the picture as it is",
+                projection.kind
+            );
         }
         projection
     }
@@ -235,7 +276,10 @@ impl Shared {
         let result = self
             .mpv
             .set_property_string("glsl-shader-opts", opts)
-            .and_then(|()| self.mpv.command(&["change-list", "glsl-shaders", "append", &self.shader_path]));
+            .and_then(|()| {
+                self.mpv
+                    .command(&["change-list", "glsl-shaders", "append", &self.shader_path])
+            });
         match result {
             Ok(()) => {
                 let mut v = lock(&self.v360);
@@ -250,7 +294,10 @@ impl Shared {
     }
 
     fn deactivate_360(&self) {
-        if let Err(e) = self.mpv.command(&["change-list", "glsl-shaders", "remove", &self.shader_path]) {
+        if let Err(e) =
+            self.mpv
+                .command(&["change-list", "glsl-shaders", "remove", &self.shader_path])
+        {
             log::warn!("cannot remove the 360 shader: {e}");
         }
         let saved = {
@@ -285,7 +332,11 @@ impl Shared {
             {
                 let mut d = lock(&self.view_dirty);
                 while !*d && !self.stop.load(Ordering::SeqCst) {
-                    d = self.view_cv.wait_timeout(d, Duration::from_millis(500)).unwrap_or_else(|e| e.into_inner()).0;
+                    d = self
+                        .view_cv
+                        .wait_timeout(d, Duration::from_millis(500))
+                        .unwrap_or_else(|e| e.into_inner())
+                        .0;
                 }
                 *d = false;
             }
@@ -313,7 +364,9 @@ impl Shared {
     /// works at a time: the new one waits for the one before it, which was cancelled when its file
     /// stopped playing, to finish.
     pub(super) fn start_level_track(self: &Arc<Self>) {
-        let Some((generation, path)) = lock(&self.file).level_request.take() else { return };
+        let Some((generation, path)) = lock(&self.file).level_request.take() else {
+            return;
+        };
         let mut slot = lock(&self.level_loader);
         let previous = slot.take();
         if let Some(p) = &previous {
@@ -322,23 +375,35 @@ impl Shared {
         let cancel = Arc::new(AtomicBool::new(false));
         let me = Arc::downgrade(self);
         let flag = Arc::clone(&cancel);
-        let spawned = std::thread::Builder::new().name("lanterna-level-track".into()).spawn(move || {
-            if let Some(p) = previous {
-                let _ = p.thread.join();
-            }
-            let started = Instant::now();
-            let cancelled = || flag.load(Ordering::SeqCst);
-            let track = catch_unwind(AssertUnwindSafe(|| projection::level_track(&path, &cancelled))).unwrap_or(None);
-            match (track, me.upgrade()) {
-                (Some(track), Some(s)) => {
-                    log::info!("continuous level of {} built in {:?} ({:.1} s)", path.display(), started.elapsed(), track.end() - track.start());
-                    s.store_track(generation, Arc::new(track));
+        let spawned = std::thread::Builder::new()
+            .name("lanterna-level-track".into())
+            .spawn(move || {
+                if let Some(p) = previous {
+                    let _ = p.thread.join();
                 }
-                (None, _) if cancelled() => log::info!("continuous level of {} cancelled", path.display()),
-                (None, _) => log::info!("no continuous level for {}", path.display()),
-                _ => {}
-            }
-        });
+                let started = Instant::now();
+                let cancelled = || flag.load(Ordering::SeqCst);
+                let track = catch_unwind(AssertUnwindSafe(|| {
+                    projection::level_track(&path, &cancelled)
+                }))
+                .unwrap_or(None);
+                match (track, me.upgrade()) {
+                    (Some(track), Some(s)) => {
+                        log::info!(
+                            "continuous level of {} built in {:?} ({:.1} s)",
+                            path.display(),
+                            started.elapsed(),
+                            track.end() - track.start()
+                        );
+                        s.store_track(generation, Arc::new(track));
+                    }
+                    (None, _) if cancelled() => {
+                        log::info!("continuous level of {} cancelled", path.display())
+                    }
+                    (None, _) => log::info!("no continuous level for {}", path.display()),
+                    _ => {}
+                }
+            });
         match spawned {
             Ok(thread) => *slot = Some(LevelLoader { cancel, thread }),
             Err(e) => log::warn!("cannot start the continuous level: {e}"),

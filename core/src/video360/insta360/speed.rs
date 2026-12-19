@@ -108,17 +108,28 @@ pub(crate) fn continues(last: &Sample, new: &Sample) -> bool {
 /// `samples` are the readings of one window, oldest first: the first is where playback (re)started.
 /// Judges the last [`WINDOW`] seconds, leaving out the first [`SETTLE`] seconds.
 pub(crate) fn judge(samples: &[Sample]) -> Verdict {
-    let Some(base) = base_index(samples) else { return Verdict::Wait };
+    let Some(base) = base_index(samples) else {
+        return Verdict::Wait;
+    };
     let window = &samples[base..];
-    let Some(last) = window.last() else { return Verdict::Wait };
+    let Some(last) = window.last() else {
+        return Verdict::Wait;
+    };
     let speed = if last.speed > 0.0 { last.speed } else { 1.0 };
     let pairs = || window.windows(2).filter(|p| p[1].wall > p[0].wall);
-    let rates = pairs().map(|p| (p[1].playback - p[0].playback) / (p[1].wall - p[0].wall) / speed).collect();
+    let rates = pairs()
+        .map(|p| (p[1].playback - p[0].playback) / (p[1].wall - p[0].wall) / speed)
+        .collect();
     let intervals = pairs().count();
     let dropping = pairs().filter(|p| p[1].dropped > p[0].dropped).count();
     let offsets = window.iter().map(|s| s.avsync.abs()).collect();
-    let (Some(rate), Some(offset)) = (median(rates), median(offsets)) else { return Verdict::Wait };
-    if rate < MIN_RATE || offset > MAX_AVSYNC || dropping as f64 > intervals as f64 * MAX_DROP_INTERVALS {
+    let (Some(rate), Some(offset)) = (median(rates), median(offsets)) else {
+        return Verdict::Wait;
+    };
+    if rate < MIN_RATE
+        || offset > MAX_AVSYNC
+        || dropping as f64 > intervals as f64 * MAX_DROP_INTERVALS
+    {
         Verdict::TooSlow
     } else {
         Verdict::Fine

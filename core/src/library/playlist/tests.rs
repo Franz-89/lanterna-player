@@ -12,14 +12,23 @@ fn natural_order() {
     assert_eq!(natural_cmp("EP2", "ep2"), Ordering::Equal);
     assert_eq!(natural_cmp("a01", "a1"), Ordering::Equal);
     assert_eq!(natural_cmp("a", "ab"), Ordering::Less);
-    assert_eq!(natural_cmp("file99999999999999999999", "file100000000000000000000"), Ordering::Less);
+    assert_eq!(
+        natural_cmp("file99999999999999999999", "file100000000000000000000"),
+        Ordering::Less
+    );
 }
 
 #[test]
 fn the_two_files_of_an_insta360_pair_are_one_playlist_entry() {
     let dir = tempfile::tempdir().unwrap();
-    let [a0, a1, b0, b1, lone] = ["VID_1_00_001.insv", "VID_1_10_001.insv", "VID_2_00_002.insv", "VID_2_10_002.insv", "VID_3_10_003.insv"]
-        .map(|n| touch(dir.path(), n));
+    let [a0, a1, b0, b1, lone] = [
+        "VID_1_00_001.insv",
+        "VID_1_10_001.insv",
+        "VID_2_00_002.insv",
+        "VID_2_10_002.insv",
+        "VID_3_10_003.insv",
+    ]
+    .map(|n| touch(dir.path(), n));
     // Opening the second file of a pair makes the first one current.
     let list = FolderPlaylist::for_file(&a1);
     assert_eq!(list.items(), [a0.clone(), b0.clone(), lone.clone()]);
@@ -32,7 +41,12 @@ fn the_two_files_of_an_insta360_pair_are_one_playlist_entry() {
 #[test]
 fn the_current_entry_names_the_file_that_plays() {
     let dir = tempfile::tempdir().unwrap();
-    let [a0, a1, b0] = ["VID_1_00_001.insv", "VID_1_10_001.insv", "VID_2_00_002.insv"].map(|n| touch(dir.path(), n));
+    let [a0, a1, b0] = [
+        "VID_1_00_001.insv",
+        "VID_1_10_001.insv",
+        "VID_2_00_002.insv",
+    ]
+    .map(|n| touch(dir.path(), n));
     // The pair is played from its `_10_` file (its `_00_ file cannot be used): the entry says so.
     let mut list = FolderPlaylist::for_file(&a1);
     list.set_current_path(&a1);
@@ -52,8 +66,13 @@ fn the_current_entry_names_the_file_that_plays() {
 #[test]
 fn an_lrv_preview_is_hidden_next_to_its_recording_but_stays_when_opened() {
     let dir = tempfile::tempdir().unwrap();
-    let [v0, _v1, lrv, other] = ["VID_20250101_100000_00_001.insv", "VID_20250101_100000_10_001.insv", "LRV_20250101_100000_11_001.insv", "zz clip.mp4"]
-        .map(|n| touch(dir.path(), n));
+    let [v0, _v1, lrv, other] = [
+        "VID_20250101_100000_00_001.insv",
+        "VID_20250101_100000_10_001.insv",
+        "LRV_20250101_100000_11_001.insv",
+        "zz clip.mp4",
+    ]
+    .map(|n| touch(dir.path(), n));
     touch(dir.path(), "LRV_20250101_100000_11_001.lrv");
     // Pair, both previews and another video: two entries.
     let list = FolderPlaylist::for_file(&v0);
@@ -75,7 +94,10 @@ fn an_lrv_preview_is_hidden_next_to_a_recording_in_upper_case() {
     let dir = tempfile::tempdir().unwrap();
     let v0 = touch(dir.path(), "VID_20250101_100000_00_001.INSV");
     touch(dir.path(), "LRV_20250101_100000_11_001.insv");
-    assert_eq!(FolderPlaylist::for_file(&v0).items(), std::slice::from_ref(&v0));
+    assert_eq!(
+        FolderPlaylist::for_file(&v0).items(),
+        std::slice::from_ref(&v0)
+    );
 }
 
 #[test]
@@ -85,18 +107,31 @@ fn an_lrv_preview_without_its_recording_is_listed() {
     let other = touch(dir.path(), "VID_20250101_100000_00_002.insv");
     let list = FolderPlaylist::for_file(&other);
     assert_eq!(list.items(), [lrv.clone(), other]);
-    assert_eq!(FolderPlaylist::for_file(&lrv).current(), Some(lrv.as_path()));
+    assert_eq!(
+        FolderPlaylist::for_file(&lrv).current(),
+        Some(lrv.as_path())
+    );
 }
 
 #[test]
 fn lists_sorted_videos_and_navigates_without_wrap() {
     let dir = tempfile::tempdir().unwrap();
-    for n in ["Show ep10.mkv", "show ep2.MKV", "show ep1.mp4", "notes.txt", "cover.jpg"] {
+    for n in [
+        "Show ep10.mkv",
+        "show ep2.MKV",
+        "show ep1.mp4",
+        "notes.txt",
+        "cover.jpg",
+    ] {
         touch(dir.path(), n);
     }
     std::fs::create_dir(dir.path().join("sub.mkv")).unwrap();
     let mut pl = FolderPlaylist::for_file(&dir.path().join("show ep2.MKV"));
-    let names: Vec<_> = pl.items().iter().map(|p| p.file_name().unwrap().to_str().unwrap().to_string()).collect();
+    let names: Vec<_> = pl
+        .items()
+        .iter()
+        .map(|p| p.file_name().unwrap().to_str().unwrap().to_string())
+        .collect();
     assert_eq!(names, ["show ep1.mp4", "show ep2.MKV", "Show ep10.mkv"]);
     assert_eq!(pl.index(), 1);
     assert!(pl.next().unwrap().ends_with("Show ep10.mkv"));
@@ -117,7 +152,10 @@ fn lists_siblings_of_the_opened_files_kind() {
     let txt = touch(dir.path(), "d.txt");
 
     assert_eq!(FolderPlaylist::for_file(&mp3).items(), &[mp3, flac]);
-    assert_eq!(FolderPlaylist::for_file(&mkv).items(), std::slice::from_ref(&mkv));
+    assert_eq!(
+        FolderPlaylist::for_file(&mkv).items(),
+        std::slice::from_ref(&mkv)
+    );
     assert_eq!(FolderPlaylist::for_file(&txt).items(), &[mkv, txt]);
 }
 
@@ -157,7 +195,8 @@ fn only_folder_repeat_wraps_in_both_directions() {
 #[test]
 fn shuffle_keeps_current_first_and_restores_order_at_current_item() {
     let dir = tempfile::tempdir().unwrap();
-    let paths = ["ep1.mkv", "ep2.mkv", "ep3.mkv", "ep10.mkv", "ep12.mkv"].map(|name| touch(dir.path(), name));
+    let paths = ["ep1.mkv", "ep2.mkv", "ep3.mkv", "ep10.mkv", "ep12.mkv"]
+        .map(|name| touch(dir.path(), name));
     let mut pl = FolderPlaylist::for_file(&paths[2]);
     let mut again = pl.clone();
     pl.enable_shuffle(0);
@@ -172,12 +211,19 @@ fn shuffle_keeps_current_first_and_restores_order_at_current_item() {
     assert_eq!(lap, sorted);
 
     pl.set_shuffle(true);
-    assert_eq!(pl.items(), again.items(), "enabling shuffle twice is a no-op");
+    assert_eq!(
+        pl.items(),
+        again.items(),
+        "enabling shuffle twice is a no-op"
+    );
     let current = pl.next().unwrap().to_path_buf();
     pl.set_shuffle(false);
     assert_eq!(pl.current(), Some(current.as_path()));
     assert_eq!(pl.items(), &paths);
-    assert_eq!(pl.index(), paths.iter().position(|p| *p == current).unwrap());
+    assert_eq!(
+        pl.index(),
+        paths.iter().position(|p| *p == current).unwrap()
+    );
 }
 
 #[test]
@@ -229,7 +275,12 @@ fn stepping_stops_at_the_ends_unless_the_folder_repeats() {
 
 #[test]
 fn media_session_neighbours_are_the_actual_ones() {
-    let can_go = |p| (can_step(p, false, Repeat::Off), can_step(p, true, Repeat::Off));
+    let can_go = |p| {
+        (
+            can_step(p, false, Repeat::Off),
+            can_step(p, true, Repeat::Off),
+        )
+    };
     assert_eq!(can_go(None), (false, false));
     assert_eq!(can_go(Some((0, 1))), (false, false));
     assert_eq!(can_go(Some((0, 3))), (false, true));
@@ -269,12 +320,19 @@ fn paths(names: &[&str]) -> Vec<PathBuf> {
     names.iter().map(PathBuf::from).collect()
 }
 
-const DROP: OpenSelectionPolicy = OpenSelectionPolicy { prune_missing: false, media_first: true, skip_directories: true };
+const DROP: OpenSelectionPolicy = OpenSelectionPolicy {
+    prune_missing: false,
+    media_first: true,
+    skip_directories: true,
+};
 
 #[test]
 fn a_drop_opens_a_song_as_well() {
     let p = paths(&["/a/notes.txt", "/a/Song.FLAC"]);
-    assert_eq!(prepare_open(p, DROP), OpenSelection::Single(PathBuf::from("/a/Song.FLAC")));
+    assert_eq!(
+        prepare_open(p, DROP),
+        OpenSelection::Single(PathBuf::from("/a/Song.FLAC"))
+    );
 }
 
 #[test]
@@ -289,18 +347,36 @@ fn several_dropped_files_are_one_playlist_in_the_order_received() {
 #[test]
 fn a_drop_without_media_opens_the_first_file() {
     let p = paths(&["/a/notes.txt", "/a/pic.png"]);
-    assert_eq!(prepare_open(p, DROP), OpenSelection::Single(PathBuf::from("/a/notes.txt")));
-    assert_eq!(prepare_open(Vec::new(), DROP), OpenSelection::Playlist(Vec::new()));
+    assert_eq!(
+        prepare_open(p, DROP),
+        OpenSelection::Single(PathBuf::from("/a/notes.txt"))
+    );
+    assert_eq!(
+        prepare_open(Vec::new(), DROP),
+        OpenSelection::Playlist(Vec::new())
+    );
 }
 
 #[test]
 fn a_drop_skips_folders_only_when_asked() {
     let dir = std::env::temp_dir();
     let p = vec![dir.clone(), PathBuf::from("/a/clip.mkv")];
-    assert_eq!(prepare_open(p.clone(), DROP), OpenSelection::Single(PathBuf::from("/a/clip.mkv")));
-    assert_eq!(prepare_open(vec![dir.clone()], DROP), OpenSelection::Playlist(Vec::new()));
-    let keep = OpenSelectionPolicy { skip_directories: false, ..DROP };
-    assert_eq!(prepare_open(vec![dir.clone()], keep), OpenSelection::Single(dir));
+    assert_eq!(
+        prepare_open(p.clone(), DROP),
+        OpenSelection::Single(PathBuf::from("/a/clip.mkv"))
+    );
+    assert_eq!(
+        prepare_open(vec![dir.clone()], DROP),
+        OpenSelection::Playlist(Vec::new())
+    );
+    let keep = OpenSelectionPolicy {
+        skip_directories: false,
+        ..DROP
+    };
+    assert_eq!(
+        prepare_open(vec![dir.clone()], keep),
+        OpenSelection::Single(dir)
+    );
 }
 
 #[test]
@@ -309,11 +385,29 @@ fn missing_files_are_pruned_unless_nothing_would_be_left() {
     let a = touch(dir.path(), "a.mkv");
     let b = touch(dir.path(), "b.mkv");
     let gone = dir.path().join("gone.mkv");
-    let prune = OpenSelectionPolicy { prune_missing: true, ..OpenSelectionPolicy::default() };
-    assert_eq!(prepare_open(vec![gone.clone(), b.clone(), a.clone()], prune), OpenSelection::Playlist(vec![b, a.clone()]));
-    assert_eq!(prepare_open(vec![gone.clone(), a.clone()], prune), OpenSelection::Single(a));
-    assert_eq!(prepare_open(vec![gone.clone()], prune), OpenSelection::Single(gone.clone()));
+    let prune = OpenSelectionPolicy {
+        prune_missing: true,
+        ..OpenSelectionPolicy::default()
+    };
+    assert_eq!(
+        prepare_open(vec![gone.clone(), b.clone(), a.clone()], prune),
+        OpenSelection::Playlist(vec![b, a.clone()])
+    );
+    assert_eq!(
+        prepare_open(vec![gone.clone(), a.clone()], prune),
+        OpenSelection::Single(a)
+    );
+    assert_eq!(
+        prepare_open(vec![gone.clone()], prune),
+        OpenSelection::Single(gone.clone())
+    );
     let other = dir.path().join("other.mkv");
-    assert_eq!(prepare_open(vec![gone.clone(), other.clone()], prune), OpenSelection::Playlist(vec![gone, other]));
-    assert_eq!(OpenSelection::Single(PathBuf::from("x")).into_paths(), paths(&["x"]));
+    assert_eq!(
+        prepare_open(vec![gone.clone(), other.clone()], prune),
+        OpenSelection::Playlist(vec![gone, other])
+    );
+    assert_eq!(
+        OpenSelection::Single(PathBuf::from("x")).into_paths(),
+        paths(&["x"])
+    );
 }

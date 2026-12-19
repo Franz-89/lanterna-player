@@ -84,7 +84,10 @@ pub(super) struct Interaction {
 
 impl Interaction {
     fn highlight(&self, id: Id) -> Option<Color> {
-        lanterna_kit::controls::interaction_highlight(self.hot == Some(id), self.pressed == Some(id))
+        lanterna_kit::controls::interaction_highlight(
+            self.hot == Some(id),
+            self.pressed == Some(id),
+        )
     }
 }
 
@@ -204,7 +207,10 @@ impl Scene {
                     theme::TEXT_DIM,
                 )?;
                 scene.glass = Some(Rect::new(INSET, top, width, bottom + 12.0 - top));
-                if installed.as_ref().is_some_and(|old| old.as_ref() == Some(version)) {
+                if installed
+                    .as_ref()
+                    .is_some_and(|old| old.as_ref() == Some(version))
+                {
                     Key::SetupReinstall
                 } else if installed.is_some() {
                     Key::SetupUpdate
@@ -445,7 +451,15 @@ impl Scene {
 
     /// Registers a text item named `name` (what accessibility reads); `shortened` is the text drawn when it
     /// had to be cut to fit.
-    fn push_text(&mut self, id: Id, name: &str, rect: Rect, format: &IDWriteTextFormat, color: Color, shortened: Option<String>) {
+    fn push_text(
+        &mut self,
+        id: Id,
+        name: &str,
+        rect: Rect,
+        format: &IDWriteTextFormat,
+        color: Color,
+        shortened: Option<String>,
+    ) {
         let item = self.item(id, Kind::Text, rect, name);
         self.texts.push(Text {
             item,

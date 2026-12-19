@@ -4,15 +4,14 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use lanterna_core::engine::mpv::MpvLib;
-use lanterna_core::{
-    CoreError, MediaKind, Player, PlayerConfig, ResumeStore, Settings, SubtitleMode,
-    SubtitleSize,
-    ThumbnailGenerator, TrackKind,
-};
 use crate::common::mpv::run_mpv;
 use crate::common::paths::{sample, sample_or_skip};
 use crate::support::*;
+use lanterna_core::engine::mpv::MpvLib;
+use lanterna_core::{
+    CoreError, MediaKind, Player, PlayerConfig, ResumeStore, Settings, SubtitleMode, SubtitleSize,
+    ThumbnailGenerator, TrackKind,
+};
 
 #[test]
 fn track_choice_is_applied_on_file_loaded() {
@@ -20,8 +19,19 @@ fn track_choice_is_applied_on_file_loaded() {
         // English audio preferred, Italian subtitles wanted: the audio is not Italian, so auto shows them.
         let f = start(&dll, |_| {});
         let info = open_and_wait(&f, "multi-audio-subs.mkv");
-        let id_of = |lang: &str| info.tracks.iter().find(|t| t.kind == TrackKind::Audio && t.lang.as_deref() == Some(lang)).unwrap().id;
-        let sub_id = info.tracks.iter().find(|t| t.kind == TrackKind::Subtitle).unwrap().id;
+        let id_of = |lang: &str| {
+            info.tracks
+                .iter()
+                .find(|t| t.kind == TrackKind::Audio && t.lang.as_deref() == Some(lang))
+                .unwrap()
+                .id
+        };
+        let sub_id = info
+            .tracks
+            .iter()
+            .find(|t| t.kind == TrackKind::Subtitle)
+            .unwrap()
+            .id;
         wait_for(10, "eng audio + ita sub", || {
             let s = f.player.state();
             s.audio_track == Some(id_of("eng")) && s.subtitle_track == Some(sub_id)
@@ -31,9 +41,18 @@ fn track_choice_is_applied_on_file_loaded() {
         // Italian audio preferred: the auto mode shows no subtitle.
         let f = start(&dll, |c| c.settings.audio_languages = vec!["it".into()]);
         let info = open_and_wait(&f, "multi-audio-subs.mkv");
-        let ita = info.tracks.iter().find(|t| t.kind == TrackKind::Audio && t.lang.as_deref() == Some("ita")).unwrap().id;
-        wait_for(10, "ita audio", || f.player.state().audio_track == Some(ita));
-        wait_for(10, "no subtitle", || f.player.state().subtitle_track.is_none());
+        let ita = info
+            .tracks
+            .iter()
+            .find(|t| t.kind == TrackKind::Audio && t.lang.as_deref() == Some("ita"))
+            .unwrap()
+            .id;
+        wait_for(10, "ita audio", || {
+            f.player.state().audio_track == Some(ita)
+        });
+        wait_for(10, "no subtitle", || {
+            f.player.state().subtitle_track.is_none()
+        });
         f.player.shutdown();
 
         // Always: subtitle shown whatever the audio.
@@ -42,9 +61,13 @@ fn track_choice_is_applied_on_file_loaded() {
             c.settings.subtitle_mode = SubtitleMode::Always;
         });
         open_and_wait(&f, "multi-audio-subs.mkv");
-        wait_for(10, "subtitle on", || f.player.state().subtitle_track.is_some());
+        wait_for(10, "subtitle on", || {
+            f.player.state().subtitle_track.is_some()
+        });
         f.player.select_subtitle(None).unwrap();
-        wait_for(10, "subtitle off", || f.player.state().subtitle_track.is_none());
+        wait_for(10, "subtitle off", || {
+            f.player.state().subtitle_track.is_none()
+        });
         f.player.shutdown();
     });
 }
@@ -61,7 +84,12 @@ fn file_preferences_restore_with_position_memory_off() {
             c.settings.subtitle_mode = SubtitleMode::Always;
         });
         let info = open_and_wait(&f, media);
-        let ita = info.tracks.iter().find(|t| t.kind == TrackKind::Audio && t.lang.as_deref() == Some("ita")).unwrap().id;
+        let ita = info
+            .tracks
+            .iter()
+            .find(|t| t.kind == TrackKind::Audio && t.lang.as_deref() == Some("ita"))
+            .unwrap()
+            .id;
         f.player.select_audio(ita).unwrap();
         f.player.select_subtitle(None).unwrap();
         f.player.set_subtitle_delay(-0.25).unwrap();
@@ -74,7 +102,10 @@ fn file_preferences_restore_with_position_memory_off() {
         assert_eq!(prefs.rotation, Some(90));
         assert!(ResumeStore::load(f.data.path()).is_empty());
         f.player.shutdown();
-        assert_eq!(ResumeStore::load(f.data.path()).preferences(&sample(media, true)), prefs);
+        assert_eq!(
+            ResumeStore::load(f.data.path()).preferences(&sample(media, true)),
+            prefs
+        );
 
         let mut cfg = PlayerConfig::new(dll, f.data.path().to_path_buf());
         cfg.settings.audio_languages = vec!["en".into()];
@@ -95,11 +126,18 @@ fn file_preferences_restore_with_position_memory_off() {
         p.set_rotation(0).unwrap();
         assert_eq!(p.file_preferences().rotation, None);
         p.open(&sample("h264-1080p.mp4", true)).unwrap();
-        wait_for(20, "different file loaded", || rec.loaded.lock().unwrap().len() == 2);
+        wait_for(20, "different file loaded", || {
+            rec.loaded.lock().unwrap().len() == 2
+        });
         assert_eq!(delay("sub-delay"), 0.0);
         assert_eq!(delay("audio-delay"), 0.0);
         assert_eq!(p.mpv_property("video-rotate").unwrap(), "0");
-        assert_eq!(ResumeStore::load(f.data.path()).preferences(&sample(media, true)).rotation, None);
+        assert_eq!(
+            ResumeStore::load(f.data.path())
+                .preferences(&sample(media, true))
+                .rotation,
+            None
+        );
         p.shutdown();
     });
 }
@@ -116,7 +154,9 @@ fn video_rotation_includes_the_files_own_rotation_metadata() {
         let info = open_and_wait(&f, media);
         // The decoder reports the rotation from its first frame on, which can come after the load
         // event on a busy machine.
-        wait_for(20, "first decoded frame", || f.player.mpv_property("video-dec-params/rotate").is_ok());
+        wait_for(20, "first decoded frame", || {
+            f.player.mpv_property("video-dec-params/rotate").is_ok()
+        });
         let source = f.player.source_rotation().unwrap();
         assert!(matches!(source, 90 | 270), "source rotation {source}");
         assert_eq!(info.video_rotation, source);
@@ -132,7 +172,8 @@ fn playback_settings_apply_at_startup_and_update_live() {
             c.settings.subtitle_background = true;
             c.settings.audio_device = Some("null/test-device".into());
             c.settings.clearer_dialogue = true;
-            c.mpv_options.push(("af".into(), "@other:volume=0.5".into()));
+            c.mpv_options
+                .push(("af".into(), "@other:volume=0.5".into()));
         });
         let property = |name| f.player.mpv_property(name).unwrap();
         assert_eq!(property("sub-scale").parse::<f64>().unwrap(), 1.25);
@@ -150,7 +191,12 @@ fn playback_settings_apply_at_startup_and_update_live() {
         assert!(property("af").contains("@other"));
         assert!(!property("af").contains("@lanterna-dialogue"));
 
-        f.player.update_settings(Settings { clearer_dialogue: true, ..Settings::default() }).unwrap();
+        f.player
+            .update_settings(Settings {
+                clearer_dialogue: true,
+                ..Settings::default()
+            })
+            .unwrap();
         assert!(property("af").contains("@other"));
         assert!(property("af").contains("@lanterna-dialogue"));
         f.player.shutdown();
@@ -182,7 +228,8 @@ fn clearer_dialogue_follows_the_audio_track_channel_count() {
     run_mpv(120, |dll| {
         let f = start(&dll, |c| {
             c.settings.clearer_dialogue = true;
-            c.mpv_options.push(("audio-channels".into(), "stereo".into()));
+            c.mpv_options
+                .push(("audio-channels".into(), "stereo".into()));
             c.mpv_options.push(("ad-lavc-downmix".into(), "no".into()));
             c.mpv_options.push(("pause".into(), "yes".into()));
         });
@@ -194,16 +241,26 @@ fn clearer_dialogue_follows_the_audio_track_channel_count() {
         let has_downmix = || f.player.mpv_property("af").unwrap().contains("pan=stereo");
         wait_for(30, "surround audio downmix", has_downmix);
         let surround_id = f.player.state().audio_track.unwrap();
-        f.player.mpv_command(&["audio-add", stereo.to_str().unwrap(), "select"]).unwrap();
+        f.player
+            .mpv_command(&["audio-add", stereo.to_str().unwrap(), "select"])
+            .unwrap();
         // The player is paused, so mpv only decodes (and reports the channel count of) a newly selected
         // audio track once it has been asked to seek: without the nudge the filter has nothing to
         // react to and the wait below depends on how fast mpv happens to get there.
-        f.player.mpv_command(&["seek", "0", "absolute+exact"]).unwrap();
+        f.player
+            .mpv_command(&["seek", "0", "absolute+exact"])
+            .unwrap();
         wait_for(30, "stereo audio compressor", || {
-            f.player.state().audio_track.is_some_and(|id| id != surround_id) && !has_downmix()
+            f.player
+                .state()
+                .audio_track
+                .is_some_and(|id| id != surround_id)
+                && !has_downmix()
         });
         f.player.select_audio(surround_id).unwrap();
-        f.player.mpv_command(&["seek", "0", "absolute+exact"]).unwrap();
+        f.player
+            .mpv_command(&["seek", "0", "absolute+exact"])
+            .unwrap();
         wait_for(30, "surround downmix restored", has_downmix);
         f.player.shutdown();
     });
@@ -214,9 +271,23 @@ fn subtitle_bottom_inset_sets_and_restores_the_position() {
     run_mpv(30, |dll| {
         let f = start(&dll, |_| {});
         f.player.set_subtitle_bottom_inset(Some(150), 1080).unwrap();
-        assert_eq!(f.player.mpv_property("sub-pos").unwrap().parse::<f64>().unwrap(), 89.0);
+        assert_eq!(
+            f.player
+                .mpv_property("sub-pos")
+                .unwrap()
+                .parse::<f64>()
+                .unwrap(),
+            89.0
+        );
         f.player.set_subtitle_bottom_inset(None, 1080).unwrap();
-        assert_eq!(f.player.mpv_property("sub-pos").unwrap().parse::<f64>().unwrap(), 100.0);
+        assert_eq!(
+            f.player
+                .mpv_property("sub-pos")
+                .unwrap()
+                .parse::<f64>()
+                .unwrap(),
+            100.0
+        );
     });
 }
 
@@ -248,8 +319,12 @@ fn external_subtitle_can_be_added() {
         let f = start(&dll, |c| c.settings.subtitle_mode = SubtitleMode::Off);
         open_and_wait(&f, "h264-1080p.mp4");
         assert!(f.player.state().subtitle_track.is_none());
-        f.player.add_subtitle_file(&sample("subs.ass", true)).unwrap();
-        wait_for(10, "external subtitle selected", || f.player.state().subtitle_track.is_some());
+        f.player
+            .add_subtitle_file(&sample("subs.ass", true))
+            .unwrap();
+        wait_for(10, "external subtitle selected", || {
+            f.player.state().subtitle_track.is_some()
+        });
         f.player.shutdown();
     });
 }
@@ -268,7 +343,11 @@ fn embedded_cover_stays_unselected_during_audio_playback() {
         assert_eq!(info.artist.as_deref(), Some("Lanterna"));
         assert_eq!(info.album.as_deref(), Some("Samples"));
         assert_eq!((info.video_width, info.video_height), (0, 0));
-        assert!(info.tracks.iter().any(|t| t.kind == TrackKind::Video && t.albumart));
+        assert!(
+            info.tracks
+                .iter()
+                .any(|t| t.kind == TrackKind::Video && t.albumart)
+        );
         wait_for(5, "audio playback", || f.player.state().position > 0.1);
         assert_eq!(f.player.mpv_property("vid").unwrap(), "no");
         assert!(f.player.mpv_property("current-vo").is_err());
@@ -291,7 +370,9 @@ fn short_audio_saves_no_position_but_an_audiobook_resumes() {
         });
         assert_eq!(open_and_wait(&f, short).kind, MediaKind::Audio);
         f.player.seek_absolute(2.0).unwrap();
-        wait_for(5, "seek in short audio", || (1.5..2.5).contains(&f.player.state().position));
+        wait_for(5, "seek in short audio", || {
+            (1.5..2.5).contains(&f.player.state().position)
+        });
         assert_eq!(open_and_wait(&f, short).resume_position, None);
         assert!(ResumeStore::load(f.data.path()).is_empty());
 
@@ -300,12 +381,19 @@ fn short_audio_saves_no_position_but_an_audiobook_resumes() {
         assert!((1499.0..1501.0).contains(&info.duration));
         f.player.seek_absolute(600.0).unwrap();
         wait_for(10, "audiobook position saved", || {
-            (599.0..601.0).contains(&f.player.state().position) && ResumeStore::load(f.data.path()).len() == 1
+            (599.0..601.0).contains(&f.player.state().position)
+                && ResumeStore::load(f.data.path()).len() == 1
         });
         let info = open_and_wait(&f, long);
-        assert!(info.resume_position.is_some_and(|p| (599.0..601.0).contains(&p)));
+        assert!(
+            info.resume_position
+                .is_some_and(|p| (599.0..601.0).contains(&p))
+        );
         wait_for(5, "audiobook playback starts at the saved position", || {
-            f.player.mpv_property("time-pos").ok().and_then(|p| p.parse::<f64>().ok())
+            f.player
+                .mpv_property("time-pos")
+                .ok()
+                .and_then(|p| p.parse::<f64>().ok())
                 .is_some_and(|p| (599.0..601.0).contains(&p))
         });
         f.player.shutdown();
@@ -319,7 +407,10 @@ fn cover_art_prefers_embedded_then_folder_and_ignores_video() {
     let folder = "audio/flac-folder/track.flac";
     let no_cover = "audio/no-cover.opus";
     let video = "h264-1080p.mp4";
-    if ![embedded, folder, no_cover, video].into_iter().all(|n| sample_or_skip(n, true)) {
+    if ![embedded, folder, no_cover, video]
+        .into_iter()
+        .all(|n| sample_or_skip(n, true))
+    {
         return;
     }
     run_mpv(60, move |dll| {
@@ -339,7 +430,10 @@ fn cover_art_prefers_embedded_then_folder_and_ignores_video() {
         assert!(art.starts_with(&cache));
         assert!(std::fs::read(&art).unwrap().starts_with(&[0xff, 0xd8]));
         assert_eq!(generator.cover_art(&mp3).unwrap(), Some(art));
-        assert_eq!(generator.cover_art(&sample(folder, true)).unwrap(), Some(sample("audio/flac-folder/cover.jpg", true)));
+        assert_eq!(
+            generator.cover_art(&sample(folder, true)).unwrap(),
+            Some(sample("audio/flac-folder/cover.jpg", true))
+        );
         assert_eq!(generator.cover_art(&flac).unwrap(), Some(cover));
         assert_eq!(generator.cover_art(&sample(no_cover, true)).unwrap(), None);
         assert_eq!(generator.cover_art(&video_copy).unwrap(), None);
@@ -352,36 +446,78 @@ fn update_settings_reapplies_subtitle_choice_on_current_file() {
     run_mpv(120, |dll| {
         let f = start(&dll, |_| {});
         let info = open_and_wait(&f, "multi-audio-subs.mkv");
-        let sub = info.tracks.iter().find(|t| t.kind == TrackKind::Subtitle).unwrap().id;
-        let ita = info.tracks.iter().find(|t| t.kind == TrackKind::Audio && t.lang.as_deref() == Some("ita")).unwrap().id;
+        let sub = info
+            .tracks
+            .iter()
+            .find(|t| t.kind == TrackKind::Subtitle)
+            .unwrap()
+            .id;
+        let ita = info
+            .tracks
+            .iter()
+            .find(|t| t.kind == TrackKind::Audio && t.lang.as_deref() == Some("ita"))
+            .unwrap()
+            .id;
         // English audio, Italian wanted, auto: subtitle on.
-        wait_for(10, "ita sub on", || f.player.state().subtitle_track == Some(sub));
+        wait_for(10, "ita sub on", || {
+            f.player.state().subtitle_track == Some(sub)
+        });
 
-        f.player.update_settings(settings_of(&f, |s| s.subtitle_mode = SubtitleMode::Off)).unwrap();
+        f.player
+            .update_settings(settings_of(&f, |s| s.subtitle_mode = SubtitleMode::Off))
+            .unwrap();
         wait_for(10, "sub off", || f.player.state().subtitle_track.is_none());
-        f.player.update_settings(settings_of(&f, |s| s.subtitle_mode = SubtitleMode::Always)).unwrap();
-        wait_for(10, "sub on again", || f.player.state().subtitle_track == Some(sub));
+        f.player
+            .update_settings(settings_of(&f, |s| s.subtitle_mode = SubtitleMode::Always))
+            .unwrap();
+        wait_for(10, "sub on again", || {
+            f.player.state().subtitle_track == Some(sub)
+        });
 
         // A manually chosen audio track is kept, and the choice follows it: Italian audio, auto -> no subtitle.
         f.player.select_audio(ita).unwrap();
-        wait_for(10, "ita audio", || f.player.state().audio_track == Some(ita));
-        f.player.update_settings(settings_of(&f, |s| s.subtitle_mode = SubtitleMode::Auto)).unwrap();
-        wait_for(10, "no sub for ita audio", || f.player.state().subtitle_track.is_none());
+        wait_for(10, "ita audio", || {
+            f.player.state().audio_track == Some(ita)
+        });
+        f.player
+            .update_settings(settings_of(&f, |s| s.subtitle_mode = SubtitleMode::Auto))
+            .unwrap();
+        wait_for(10, "no sub for ita audio", || {
+            f.player.state().subtitle_track.is_none()
+        });
         assert_eq!(f.player.state().audio_track, Some(ita));
 
         // hwdec is switched live and playback goes on.
-        f.player.update_settings(settings_of(&f, |s| s.hardware_decoding = false)).unwrap();
+        f.player
+            .update_settings(settings_of(&f, |s| s.hardware_decoding = false))
+            .unwrap();
         let before = f.player.state().position;
-        wait_for(10, "still playing", || f.player.state().position > before + 0.3);
-        f.player.update_settings(settings_of(&f, |s| s.hardware_decoding = true)).unwrap();
+        wait_for(10, "still playing", || {
+            f.player.state().position > before + 0.3
+        });
+        f.player
+            .update_settings(settings_of(&f, |s| s.hardware_decoding = true))
+            .unwrap();
 
         // The new preferences apply to the next file.
-        f.player.update_settings(settings_of(&f, |s| s.audio_languages = vec!["it".into()])).unwrap();
+        f.player
+            .update_settings(settings_of(&f, |s| s.audio_languages = vec!["it".into()]))
+            .unwrap();
         let info = open_and_wait(&f, "multi-audio-subs.mkv");
-        let ita = info.tracks.iter().find(|t| t.kind == TrackKind::Audio && t.lang.as_deref() == Some("ita")).unwrap().id;
-        wait_for(10, "next file uses the new audio language", || f.player.state().audio_track == Some(ita));
+        let ita = info
+            .tracks
+            .iter()
+            .find(|t| t.kind == TrackKind::Audio && t.lang.as_deref() == Some("ita"))
+            .unwrap()
+            .id;
+        wait_for(10, "next file uses the new audio language", || {
+            f.player.state().audio_track == Some(ita)
+        });
         f.player.shutdown();
-        assert!(matches!(f.player.update_settings(Settings::default()), Err(CoreError::Shutdown)));
+        assert!(matches!(
+            f.player.update_settings(Settings::default()),
+            Err(CoreError::Shutdown)
+        ));
     });
 }
 
@@ -390,7 +526,10 @@ fn update_settings_remember_position_applies_immediately() {
     run_mpv(90, |dll| {
         let data = tempfile::tempdir().unwrap();
         let (p, rec) = start_player(resume_config(&dll, data.path(), TEST_RESUME_RULES));
-        let s = Settings { remember_position: false, ..Settings::default() };
+        let s = Settings {
+            remember_position: false,
+            ..Settings::default()
+        };
         p.update_settings(s).unwrap();
         p.open(&sample("h264-1080p.mp4", true)).unwrap();
         wait_for(20, "loaded", || !rec.loaded.lock().unwrap().is_empty());
@@ -399,13 +538,18 @@ fn update_settings_remember_position_applies_immediately() {
         p.set_paused(true).unwrap();
         wait_for(10, "paused", || p.state().paused);
         std::thread::sleep(Duration::from_millis(300));
-        assert!(ResumeStore::load(data.path()).is_empty(), "saved although remember_position is off");
+        assert!(
+            ResumeStore::load(data.path()).is_empty(),
+            "saved although remember_position is off"
+        );
         // Turning it on is effective at once: the next pause saves.
         p.update_settings(Settings::default()).unwrap();
         p.set_paused(false).unwrap();
         wait_for(10, "unpaused", || !p.state().paused);
         p.set_paused(true).unwrap();
-        wait_for(10, "position stored", || ResumeStore::load(data.path()).len() == 1);
+        wait_for(10, "position stored", || {
+            ResumeStore::load(data.path()).len() == 1
+        });
         p.shutdown();
     });
 }
@@ -424,16 +568,32 @@ fn external_subtitle_replacement_keeps_the_selection_rules() {
         open_and_wait(&f, "h264-1080p.mp4");
         assert!(f.player.external_subtitle_tracks(&a).is_empty());
         // Nothing selected and not asked to select: the new track stays unselected.
-        let first = f.player.replace_external_subtitle(&[], &a, "A", false).unwrap().expect("track id");
+        let first = f
+            .player
+            .replace_external_subtitle(&[], &a, "A", false)
+            .unwrap()
+            .expect("track id");
         assert_eq!(f.player.external_subtitle_tracks(&a), vec![(first, false)]);
         assert_eq!(f.player.state().subtitle_track, None);
         // Asked to select: it is selected.
-        f.player.replace_external_subtitle(&[], &b, "B", true).unwrap().expect("track id");
-        wait_for(10, "B selected", || f.player.external_subtitle_tracks(&b).iter().any(|t| t.1));
+        f.player
+            .replace_external_subtitle(&[], &b, "B", true)
+            .unwrap()
+            .expect("track id");
+        wait_for(10, "B selected", || {
+            f.player.external_subtitle_tracks(&b).iter().any(|t| t.1)
+        });
         // Replacing the selected B: its replacement is selected, B is gone.
-        let replaced = f.player.replace_external_subtitle(std::slice::from_ref(&b), &c, "C", false).unwrap().expect("track id");
+        let replaced = f
+            .player
+            .replace_external_subtitle(std::slice::from_ref(&b), &c, "C", false)
+            .unwrap()
+            .expect("track id");
         assert!(f.player.external_subtitle_tracks(&b).is_empty());
-        assert_eq!(f.player.external_subtitle_tracks(&c), vec![(replaced, true)]);
+        assert_eq!(
+            f.player.external_subtitle_tracks(&c),
+            vec![(replaced, true)]
+        );
         f.player.shutdown();
     });
 }
@@ -444,17 +604,35 @@ fn track_list_refresh_after_external_subtitle() {
         let f = start(&dll, |c| c.settings.subtitle_mode = SubtitleMode::Off);
         let info = open_and_wait(&f, "h264-1080p.mp4");
         assert!(info.tracks.iter().all(|t| t.kind != TrackKind::Subtitle));
-        f.player.add_subtitle_file(&sample("subs.ass", true)).unwrap();
+        f.player
+            .add_subtitle_file(&sample("subs.ass", true))
+            .unwrap();
         wait_for(10, "tracks changed", || {
-            f.rec.tracks_changed.lock().unwrap().iter().any(|l| l.iter().any(|t| t.kind == TrackKind::Subtitle && t.external))
+            f.rec.tracks_changed.lock().unwrap().iter().any(|l| {
+                l.iter()
+                    .any(|t| t.kind == TrackKind::Subtitle && t.external)
+            })
         });
-        let list = f.rec.tracks_changed.lock().unwrap().iter().find(|l| l.iter().any(|t| t.external)).unwrap().clone();
+        let list = f
+            .rec
+            .tracks_changed
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|l| l.iter().any(|t| t.external))
+            .unwrap()
+            .clone();
         let ext = list.iter().find(|t| t.external).unwrap();
-        wait_for(10, "the new track is selected", || f.player.state().subtitle_track == Some(ext.id));
+        wait_for(10, "the new track is selected", || {
+            f.player.state().subtitle_track == Some(ext.id)
+        });
         // The notification came after the load one.
         let log = f.rec.log.lock().unwrap().clone();
         let loaded = log.iter().position(|(_, e)| *e == Ev::Loaded).unwrap();
-        let changed = log.iter().position(|(_, e)| *e == Ev::TracksChanged).unwrap();
+        let changed = log
+            .iter()
+            .position(|(_, e)| *e == Ev::TracksChanged)
+            .unwrap();
         assert!(loaded < changed, "{log:?}");
         f.player.shutdown();
     });
@@ -470,8 +648,15 @@ fn sidecar_subtitle_is_visible_to_the_track_choice() {
         f.player.open(&dir.path().join("movie.mp4")).unwrap();
         wait_for(20, "loaded", || !f.rec.loaded.lock().unwrap().is_empty());
         let info = f.rec.loaded.lock().unwrap()[0].clone();
-        let ext = info.tracks.iter().find(|t| t.kind == TrackKind::Subtitle && t.external).expect("sidecar in MediaInfo").id;
-        wait_for(10, "sidecar selected", || f.player.state().subtitle_track == Some(ext));
+        let ext = info
+            .tracks
+            .iter()
+            .find(|t| t.kind == TrackKind::Subtitle && t.external)
+            .expect("sidecar in MediaInfo")
+            .id;
+        wait_for(10, "sidecar selected", || {
+            f.player.state().subtitle_track == Some(ext)
+        });
         f.player.shutdown();
     });
 }

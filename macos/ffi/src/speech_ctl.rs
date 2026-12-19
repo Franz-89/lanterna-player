@@ -29,17 +29,17 @@ pub use hardware::*;
 pub use types::*;
 
 use crate::speech::auto::FollowAction;
-use lanterna_core::speech::coord::Feed;
-use auto_flow::{AutoState, SubtitleSource};
 use crate::speech::logic::{self, TranslateAvail};
 use crate::speech::models;
 use crate::speech::translate::{self, Source};
 use crate::speech::worker::{self, Handle};
 use crate::speech::{
-    self, AskKind, Dirs, Events, Fail, Outcome, Part, Phase, Question, SpeechEvent, TFail, TOutcome, TPhase,
-    TranslateEvent,
+    self, AskKind, Dirs, Events, Fail, Outcome, Part, Phase, Question, SpeechEvent, TFail,
+    TOutcome, TPhase, TranslateEvent,
 };
 use crate::{Player, Settings, Track};
+use auto_flow::{AutoState, SubtitleSource};
+use lanterna_core::speech::coord::Feed;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -171,7 +171,10 @@ fn lc_track(t: &Track) -> lc::Track {
 /// What the subtitle shown is, as a translation source: the generated text (by the key of its cache
 /// entry), or the track of the player. The generated track counts only once the player gave it a number.
 fn subtitle_source(inner: &Inner, st: &lc::PlaybackState) -> Option<SubtitleSource> {
-    let generated = inner.track.as_ref().filter(|t| t.id.is_some() && t.id == st.subtitle_track);
+    let generated = inner
+        .track
+        .as_ref()
+        .filter(|t| t.id.is_some() && t.id == st.subtitle_track);
     match generated {
         Some(track) => track
             .loaded
@@ -189,7 +192,9 @@ fn lc_tracks(media: &SpeechMedia) -> Vec<lc::Track> {
 
 fn failure_message(fail: TFail) -> SpeechMessage {
     match fail {
-        TFail::Service(f) => SpeechMessage::TranslateFailed { reason: translate::failure_text(f) },
+        TFail::Service(f) => SpeechMessage::TranslateFailed {
+            reason: translate::failure_text(f),
+        },
         TFail::Download(f) => SpeechMessage::TranslateDownloadFailed { fail: f.into() },
         TFail::Engine => SpeechMessage::TranslateEngineFailed,
         TFail::Source => SpeechMessage::TranslateSourceFailed,
@@ -221,7 +226,11 @@ impl SpeechController {
             ffmpeg: ffmpeg_path.filter(|p| !p.is_empty()).map(PathBuf::from),
             position: Arc::new(AtomicU64::new(0f64.to_bits())),
             t_position: Arc::new(AtomicU64::new(0f64.to_bits())),
-            inner: Mutex::new(Inner { next_session: 1, t_next: 1, ..Inner::default() }),
+            inner: Mutex::new(Inner {
+                next_session: 1,
+                t_next: 1,
+                ..Inner::default()
+            }),
             questions: Mutex::new(HashMap::new()),
             next_question: AtomicU64::new(1),
             swap: Mutex::new(()),
@@ -236,14 +245,16 @@ impl SpeechController {
             let _ = lock(&wake).send(());
         });
         let weak = Arc::downgrade(&shared);
-        let spawned = std::thread::Builder::new().name("lanterna-speech-events".into()).spawn(move || {
-            while woken.recv().is_ok() {
-                let Some(shared) = weak.upgrade() else { return };
-                for event in shared.events.take() {
-                    shared.on_event(event);
+        let spawned = std::thread::Builder::new()
+            .name("lanterna-speech-events".into())
+            .spawn(move || {
+                while woken.recv().is_ok() {
+                    let Some(shared) = weak.upgrade() else { return };
+                    for event in shared.events.take() {
+                        shared.on_event(event);
+                    }
                 }
-            }
-        });
+            });
         if let Err(e) = spawned {
             log::warn!("speech: cannot start the event thread: {e}");
         }
@@ -384,10 +395,15 @@ impl SpeechController {
     pub fn delete_models(&self) {
         let (speech_phase, translate_phase) = {
             let inner = lock(&self.shared.inner);
-            (inner.run.as_ref().map(|r| r.phase), inner.t_run.as_ref().map(|r| r.phase))
+            (
+                inner.run.as_ref().map(|r| r.phase),
+                inner.t_run.as_ref().map(|r| r.phase),
+            )
         };
         if logic::models_busy(speech_phase, translate_phase) {
-            self.shared.host.message(SpeechMessage::DeleteBusy, SpeechSeverity::Warning);
+            self.shared
+                .host
+                .message(SpeechMessage::DeleteBusy, SpeechSeverity::Warning);
             return;
         }
         // A run that only waits (for the playback, for the text) goes away with its server.
@@ -396,7 +412,9 @@ impl SpeechController {
         if std::mem::replace(&mut lock(&self.shared.inner).deleting, true) {
             return;
         }
-        self.shared.host.confirm_delete(logic::megabytes(self.space_used()));
+        self.shared
+            .host
+            .confirm_delete(logic::megabytes(self.space_used()));
     }
 
     /// The answer to `SpeechHost::confirm_delete`.
@@ -407,16 +425,18 @@ impl SpeechController {
             return;
         }
         let root = self.shared.dirs.models.clone();
-        let spawned = std::thread::Builder::new().name("lanterna-speech-delete".into()).spawn({
-            let events = Arc::clone(&events);
-            move || {
-                let removed = catalog::remove_all(&root);
-                if let Err(e) = &removed {
-                    log::warn!("speech: cannot delete {}: {e}", root.display());
+        let spawned = std::thread::Builder::new()
+            .name("lanterna-speech-delete".into())
+            .spawn({
+                let events = Arc::clone(&events);
+                move || {
+                    let removed = catalog::remove_all(&root);
+                    if let Err(e) = &removed {
+                        log::warn!("speech: cannot delete {}: {e}", root.display());
+                    }
+                    events.push(SpeechEvent::ModelsDeleted(Some(removed.is_ok())));
                 }
-                events.push(SpeechEvent::ModelsDeleted(Some(removed.is_ok())));
-            }
-        });
+            });
         if let Err(e) = spawned {
             log::warn!("speech: cannot start the deletion: {e}");
             events.push(SpeechEvent::ModelsDeleted(Some(false)));

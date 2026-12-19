@@ -8,7 +8,8 @@
 //! in flight (handed in as a guard).
 
 use super::{
-    CastController, CastError, CastListener, CastMedia, CastPlan, CastPrefs, CastSource, Reason, TransportState,
+    CastController, CastError, CastListener, CastMedia, CastPlan, CastPrefs, CastSource, Reason,
+    TransportState,
     dlna::{CommandKind, DlnaError},
     machine::Tv,
 };
@@ -32,7 +33,12 @@ pub fn controller_of<C>(slot: &ControllerSlot<C>) -> Option<Arc<C>> {
 /// What the jobs need from a controller. [`CastController`] is the real one; the tests use a fake.
 pub trait CastTarget: Send + Sync + 'static {
     /// Tells the TV to load the file.
-    fn cast(&self, media: &CastMedia, source: CastSource, prefs: &CastPrefs) -> Result<CastPlan, CastError>;
+    fn cast(
+        &self,
+        media: &CastMedia,
+        source: CastSource,
+        prefs: &CastPrefs,
+    ) -> Result<CastPlan, CastError>;
     /// Stops the TV; the position it was at, when known.
     fn stop(&self) -> Option<f64>;
     /// The TV's volume, when it says.
@@ -42,7 +48,12 @@ pub trait CastTarget: Send + Sync + 'static {
 }
 
 impl CastTarget for CastController {
-    fn cast(&self, media: &CastMedia, source: CastSource, prefs: &CastPrefs) -> Result<CastPlan, CastError> {
+    fn cast(
+        &self,
+        media: &CastMedia,
+        source: CastSource,
+        prefs: &CastPrefs,
+    ) -> Result<CastPlan, CastError> {
         CastController::cast(self, media, source, prefs)
     }
     fn stop(&self) -> Option<f64> {
@@ -110,13 +121,22 @@ pub fn load_current<C: CastTarget>(
 ) {
     match controller.cast(media, source, prefs) {
         Ok(plan) => {
-            log::info!("cast: plan {:?}, video {:?}, audio {:?}, subtitles {:?}, reasons {:?}", plan.mode, plan.video, plan.audio, plan.subtitles, plan.reasons);
+            log::info!(
+                "cast: plan {:?}, video {:?}, audio {:?}, subtitles {:?}, reasons {:?}",
+                plan.mode,
+                plan.video,
+                plan.audio,
+                plan.subtitles,
+                plan.reasons
+            );
             if cancelled() {
                 // Stopped while the TV was loading: do not leave it playing.
                 let _ = controller.stop();
                 return;
             }
-            emit(JobEvent::Started { reasons: plan.reasons });
+            emit(JobEvent::Started {
+                reasons: plan.reasons,
+            });
             if let Some(volume) = controller.volume() {
                 emit(JobEvent::Volume(volume));
             }
@@ -157,7 +177,12 @@ struct RecastsInner<J> {
 
 impl<J: RecastJob> Default for Recasts<J> {
     fn default() -> Self {
-        Recasts { inner: Mutex::new(RecastsInner { pending: None, running: false }) }
+        Recasts {
+            inner: Mutex::new(RecastsInner {
+                pending: None,
+                running: false,
+            }),
+        }
     }
 }
 
@@ -182,7 +207,10 @@ impl<J: RecastJob> Recasts<J> {
         inner.running = true;
         drop(inner);
         let me = Arc::clone(self);
-        if let Err(e) = std::thread::Builder::new().name("lanterna-cast".into()).spawn(move || me.drain()) {
+        if let Err(e) = std::thread::Builder::new()
+            .name("lanterna-cast".into())
+            .spawn(move || me.drain())
+        {
             log::warn!("cast: cannot start the worker: {e}");
             let mut inner = self.lock();
             inner.running = false;
@@ -252,14 +280,16 @@ pub fn stop_in_background<C: CastTarget>(
     // closing it could block): this extra reference keeps it alive for good, a small leak in a case
     // that only happens when the process is out of threads.
     let keep = controller.clone();
-    let spawned = std::thread::Builder::new().name("lanterna-cast-stop".into()).spawn(move || {
-        let _ticket = ticket;
-        let position = controller.as_ref().and_then(|c| c.stop());
-        on_stopped(position);
-        if let Some(c) = controller {
-            c.disconnect();
-        }
-    });
+    let spawned = std::thread::Builder::new()
+        .name("lanterna-cast-stop".into())
+        .spawn(move || {
+            let _ticket = ticket;
+            let position = controller.as_ref().and_then(|c| c.stop());
+            on_stopped(position);
+            if let Some(c) = controller {
+                c.disconnect();
+            }
+        });
     if let Err(e) = spawned {
         log::warn!("cast: cannot start the stop thread: {e}");
         std::mem::forget(keep);
@@ -269,16 +299,22 @@ pub fn stop_in_background<C: CastTarget>(
 /// Closes the controller (which stops the TV, within 3 s) and waits at most `limit`: for exit.
 /// `new_ticket` is called once, after the wait channel exists and before the worker starts; the
 /// guard it returns is dropped when the close is done, even after the wait gave up.
-pub fn disconnect_within<C: CastTarget, T: Send + 'static>(controller: Arc<C>, limit: Duration, new_ticket: impl FnOnce() -> T) {
+pub fn disconnect_within<C: CastTarget, T: Send + 'static>(
+    controller: Arc<C>,
+    limit: Duration,
+    new_ticket: impl FnOnce() -> T,
+) {
     let (tx, rx) = channel();
     let ticket = new_ticket();
     // Not dropped on this thread if the worker cannot start (see `stop_in_background`).
     let keep = Arc::clone(&controller);
-    let spawned = std::thread::Builder::new().name("lanterna-cast-stop".into()).spawn(move || {
-        let _ticket = ticket;
-        controller.disconnect();
-        let _ = tx.send(());
-    });
+    let spawned = std::thread::Builder::new()
+        .name("lanterna-cast-stop".into())
+        .spawn(move || {
+            let _ticket = ticket;
+            controller.disconnect();
+            let _ = tx.send(());
+        });
     match spawned {
         Ok(_) => {
             let _ = rx.recv_timeout(limit);

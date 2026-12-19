@@ -21,7 +21,12 @@ pub struct Rect {
 
 impl Rect {
     pub fn new(left: f64, top: f64, right: f64, bottom: f64) -> Self {
-        Rect { left, top, right, bottom }
+        Rect {
+            left,
+            top,
+            right,
+            bottom,
+        }
     }
 
     pub fn width(&self) -> f64 {
@@ -59,7 +64,12 @@ pub fn physical_scale(mode: crate::settings::WindowSize) -> Option<f64> {
 /// Size that shows a video of `video` pixels at `fraction` of the `available` size, keeping its
 /// aspect ratio, raised to `min` on the limiting side and capped by `available`. Single precision
 /// and whole pixels, as Windows and Linux have always computed it.
-pub fn fit_fraction_size(video: (u32, u32), available: (i32, i32), fraction: f32, min: (i32, i32)) -> (i32, i32) {
+pub fn fit_fraction_size(
+    video: (u32, u32),
+    available: (i32, i32),
+    fraction: f32,
+    min: (i32, i32),
+) -> (i32, i32) {
     let (vw, vh) = (video.0.max(1) as f32, video.1.max(1) as f32);
     let k = ((available.0 as f32 * fraction) / vw).min((available.1 as f32 * fraction) / vh);
     let mut w = (vw * k).round() as i32;
@@ -91,22 +101,33 @@ pub fn snap_to_device(exact: f64, device_scale: f64) -> f64 {
     let wanted = (exact * device_scale).round();
     let low = (wanted / device_scale).floor();
     let miss = |logical: f64| ((logical * device_scale).round() - wanted).abs();
-    if miss(low + 1.0) < miss(low) { low + 1.0 } else { low }
+    if miss(low + 1.0) < miss(low) {
+        low + 1.0
+    } else {
+        low
+    }
 }
 
 /// Size that shows `video` at `scale` (video units per size unit), never above `available` and
 /// never below `minimum`, keeping the aspect ratio. The area takes precedence if the minimum cannot
 /// fit at the video's aspect ratio. Sizes are whole numbers (as `f64`).
-pub fn scaled_size(video: (f64, f64), scale: f64, available: (f64, f64), minimum: (f64, f64), snap: DeviceSnap) -> (f64, f64) {
+pub fn scaled_size(
+    video: (f64, f64),
+    scale: f64,
+    available: (f64, f64),
+    minimum: (f64, f64),
+    snap: DeviceSnap,
+) -> (f64, f64) {
     let (vw, vh) = (video.0.max(1.0), video.1.max(1.0));
     let (aw, ah) = (available.0.max(0.0), available.1.max(0.0));
     let lowest = (minimum.0 / vw).max(minimum.1 / vh);
     let highest = (aw / vw).min(ah / vh);
     let limited = scale.max(lowest).min(highest);
     match snap {
-        DeviceSnap::Device(device_scale) if (limited - scale).abs() <= f64::EPSILON => {
-            (snap_to_device(vw * limited, device_scale).min(aw.max(1.0)), snap_to_device(vh * limited, device_scale).min(ah.max(1.0)))
-        }
+        DeviceSnap::Device(device_scale) if (limited - scale).abs() <= f64::EPSILON => (
+            snap_to_device(vw * limited, device_scale).min(aw.max(1.0)),
+            snap_to_device(vh * limited, device_scale).min(ah.max(1.0)),
+        ),
         // Held by the minimum or the area (or no snapping): the nearest whole size.
         _ => ((vw * limited).round(), (vh * limited).round()),
     }
@@ -127,7 +148,10 @@ pub fn centered_origin(work: &Rect, outer: (f64, f64), whole: WholePixels) -> (f
         WholePixels::Truncate => (free / 2.0).trunc(),
         WholePixels::Round => free / 2.0,
     };
-    let (x, y) = (work.left + half(work.width() - outer.0), work.top + half(work.height() - outer.1));
+    let (x, y) = (
+        work.left + half(work.width() - outer.0),
+        work.top + half(work.height() - outer.1),
+    );
     match whole {
         WholePixels::Truncate => (x, y),
         WholePixels::Round => (x.round(), y.round()),
@@ -136,7 +160,12 @@ pub fn centered_origin(work: &Rect, outer: (f64, f64), whole: WholePixels) -> (f
 
 /// Origin of a window of size `outer` around `center`, moved back inside `work` if it would leave it
 /// (a window larger than the area sticks to the top left).
-pub fn place_around_center(center: (f64, f64), outer: (f64, f64), work: &Rect, whole: WholePixels) -> (f64, f64) {
+pub fn place_around_center(
+    center: (f64, f64),
+    outer: (f64, f64),
+    work: &Rect,
+    whole: WholePixels,
+) -> (f64, f64) {
     let half = |v: f64| match whole {
         WholePixels::Truncate => (v / 2.0).trunc(),
         WholePixels::Round => v / 2.0,
@@ -167,9 +196,21 @@ pub enum AspectRule {
 impl AspectRule {
     fn apply(self, aspect: f64) -> f64 {
         match self {
-            AspectRule::Floor(floor) => if aspect.is_nan() { floor } else { aspect.max(floor) },
+            AspectRule::Floor(floor) => {
+                if aspect.is_nan() {
+                    floor
+                } else {
+                    aspect.max(floor)
+                }
+            }
             AspectRule::Clamp(lo, hi) => aspect.clamp(lo, hi),
-            AspectRule::FallbackBelow { min, fallback } => if aspect.is_finite() && aspect > min { aspect } else { fallback },
+            AspectRule::FallbackBelow { min, fallback } => {
+                if aspect.is_finite() && aspect > min {
+                    aspect
+                } else {
+                    fallback
+                }
+            }
         }
     }
 }
@@ -220,7 +261,10 @@ pub fn pip_size(width: f64, aspect: f64, limits: &PipLimits) -> (f64, f64) {
     if let Some(max_h) = limits.max_height
         && h > max_h
     {
-        w = limits.precision.multiply_round(max_h, aspect).max(limits.min_width);
+        w = limits
+            .precision
+            .multiply_round(max_h, aspect)
+            .max(limits.min_width);
         h = limits.precision.divide_round(w, aspect);
     }
     (w, h.max(limits.min_height))
@@ -262,7 +306,11 @@ pub struct RestorePolicy {
 
 /// The saved geometry as it should be reused, or `None` when it must be ignored (too small, too large,
 /// not enough on any of `screens`). The position is returned unchanged.
-pub fn restore_geometry(saved: &WindowGeometry, screens: &[Rect], policy: &RestorePolicy) -> Option<WindowGeometry> {
+pub fn restore_geometry(
+    saved: &WindowGeometry,
+    screens: &[Rect],
+    policy: &RestorePolicy,
+) -> Option<WindowGeometry> {
     if saved.width < policy.min_size.0 || saved.height < policy.min_size.1 {
         return None;
     }
@@ -271,12 +319,21 @@ pub fn restore_geometry(saved: &WindowGeometry, screens: &[Rect], policy: &Resto
     {
         return None;
     }
-    let frame = Rect::new(saved.x as f64, saved.y as f64, saved.x as f64 + saved.width as f64, saved.y as f64 + saved.height as f64);
+    let frame = Rect::new(
+        saved.x as f64,
+        saved.y as f64,
+        saved.x as f64 + saved.width as f64,
+        saved.y as f64 + saved.height as f64,
+    );
     let seen = |need_half: bool| {
         let area = frame.width() * frame.height();
         screens.iter().any(|s| {
             let overlap = frame.overlap_area(s);
-            if need_half { overlap * 2.0 >= area } else { overlap > 0.0 }
+            if need_half {
+                overlap * 2.0 >= area
+            } else {
+                overlap > 0.0
+            }
         })
     };
     let visible = match policy.visibility {
@@ -323,9 +380,15 @@ pub struct RememberPolicy {
 
 /// The geometry to save when the app closes: the normal video window as it was before the first active
 /// mode of `policy.priority` that knows it, otherwise `current` (the window as it is now).
-pub fn remember_geometry(active: &[ModeMemory], current: Option<WindowGeometry>, policy: &RememberPolicy) -> Option<WindowGeometry> {
+pub fn remember_geometry(
+    active: &[ModeMemory],
+    current: Option<WindowGeometry>,
+    policy: &RememberPolicy,
+) -> Option<WindowGeometry> {
     for mode in policy.priority {
-        let Some(memory) = active.iter().find(|m| m.mode == *mode) else { continue };
+        let Some(memory) = active.iter().find(|m| m.mode == *mode) else {
+            continue;
+        };
         if let Some(before) = memory.before {
             return Some(before);
         }

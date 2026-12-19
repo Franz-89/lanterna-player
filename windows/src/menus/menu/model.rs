@@ -1,9 +1,9 @@
 //! The data the context menu is built from, and the actions it can return.
 
-use std::path::PathBuf;
-use lanterna_core::{FilePrefs, ProjectionOverride, Repeat, SubtitleSize};
 use crate::panels::settings::preferences::AbLoop;
 use crate::strings::{self, Key};
+use lanterna_core::{FilePrefs, ProjectionOverride, Repeat, SubtitleSize};
+use std::path::PathBuf;
 
 /// Display aspect ratios the menu offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -17,7 +17,13 @@ pub enum Aspect {
 }
 
 impl Aspect {
-    pub const ALL: [Aspect; 5] = [Aspect::Auto, Aspect::Wide16x9, Aspect::Standard4x3, Aspect::Cinema21x9, Aspect::Square];
+    pub const ALL: [Aspect; 5] = [
+        Aspect::Auto,
+        Aspect::Wide16x9,
+        Aspect::Standard4x3,
+        Aspect::Cinema21x9,
+        Aspect::Square,
+    ];
 
     /// Width / height to force, `None` for the file's own.
     pub fn ratio(self) -> Option<f64> {
@@ -158,7 +164,11 @@ pub struct TranslateMenu {
 
 impl Default for TranslateMenu {
     fn default() -> Self {
-        TranslateMenu { run: TranslateRun::Idle, language: String::new(), avail: crate::speech::logic::TranslateAvail::NoSubtitle }
+        TranslateMenu {
+            run: TranslateRun::Idle,
+            language: String::new(),
+            avail: crate::speech::logic::TranslateAvail::NoSubtitle,
+        }
     }
 }
 
@@ -234,7 +244,6 @@ pub const REPEAT_MODES: [(Repeat, Key); 3] = [
     (Repeat::File, Key::RepeatFile),
     (Repeat::Folder, Key::RepeatFolder),
 ];
-
 
 pub fn repeat_label(repeat: Repeat) -> &'static str {
     strings::text(match repeat {

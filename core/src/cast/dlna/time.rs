@@ -3,7 +3,13 @@
 /// `H:MM:SS.mmm`, as used by the `duration` attribute of a DIDL-Lite `res`.
 pub fn format_duration(secs: f64) -> String {
     let ms = (secs.max(0.0) * 1000.0).round() as u64;
-    format!("{}:{:02}:{:02}.{:03}", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
+    format!(
+        "{}:{:02}:{:02}.{:03}",
+        ms / 3_600_000,
+        ms / 60_000 % 60,
+        ms / 1000 % 60,
+        ms % 1000
+    )
 }
 
 /// `H:MM:SS` (whole seconds, rounded down), as used by `Seek` with `REL_TIME`.

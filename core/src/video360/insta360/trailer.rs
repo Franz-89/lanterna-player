@@ -28,8 +28,17 @@ pub fn parse_calibration(s: &str) -> Option<Calibration> {
     if let Some(extra) = parts.get(15) {
         extra.parse::<i64>().ok()?;
     }
-    let lens = |n: &[f64]| LensCalibration { radius: n[0], cx: n[1], cy: n[2], angles: [n[3], n[4], n[5]] };
-    Some(Calibration { lenses: [lens(&nums[0..6]), lens(&nums[6..12])], eq_width, eq_height })
+    let lens = |n: &[f64]| LensCalibration {
+        radius: n[0],
+        cx: n[1],
+        cy: n[2],
+        angles: [n[3], n[4], n[5]],
+    };
+    Some(Calibration {
+        lenses: [lens(&nums[0..6]), lens(&nums[6..12])],
+        eq_width,
+        eq_height,
+    })
 }
 
 /// Reads the trailer of the file at `path`; `None` when it has none or it cannot be read.
@@ -50,7 +59,11 @@ pub fn read_trailer_reader<R: Read + Seek>(r: &mut R, len: u64) -> Option<Traile
     if size < FOOTER_LEN || size > len || size > MAX_TRAILER {
         return None;
     }
-    let mut info = TrailerInfo { model: None, calibration: None, version };
+    let mut info = TrailerInfo {
+        model: None,
+        calibration: None,
+        version,
+    };
     // Preferred: walk the record descriptors backwards and parse the metadata protobuf.
     if let Some(data) = find_metadata(r, len, size) {
         let (model, calibration) = parse_metadata(&data);
@@ -100,7 +113,9 @@ fn parse_metadata(data: &[u8]) -> (Option<String>, Option<Calibration>) {
     let mut calibration = None;
     let mut pos = 0usize;
     while pos < data.len() {
-        let Some((tag, n)) = varint(data, pos) else { break };
+        let Some((tag, n)) = varint(data, pos) else {
+            break;
+        };
         pos += n;
         let field = tag >> 3;
         match tag & 7 {
@@ -111,10 +126,16 @@ fn parse_metadata(data: &[u8]) -> (Option<String>, Option<Calibration>) {
             1 => pos += 8,
             5 => pos += 4,
             2 => {
-                let Some((l, n)) = varint(data, pos) else { break };
+                let Some((l, n)) = varint(data, pos) else {
+                    break;
+                };
                 pos += n;
-                let Some(end) = usize::try_from(l).ok().and_then(|l| pos.checked_add(l)) else { break };
-                let Some(bytes) = data.get(pos..end) else { break };
+                let Some(end) = usize::try_from(l).ok().and_then(|l| pos.checked_add(l)) else {
+                    break;
+                };
+                let Some(bytes) = data.get(pos..end) else {
+                    break;
+                };
                 pos = end;
                 if let Ok(s) = std::str::from_utf8(bytes) {
                     match field {
@@ -146,7 +167,11 @@ pub(super) fn varint(b: &[u8], mut pos: usize) -> Option<(u64, usize)> {
 
 /// Last resort: looks for the calibration string (`*` + length + `2_...`) and for `Insta360 ...` in
 /// the first and last [`SCAN_WINDOW`] bytes of the trailer.
-fn scan_trailer<R: Read + Seek>(r: &mut R, len: u64, size: u64) -> (Option<String>, Option<Calibration>) {
+fn scan_trailer<R: Read + Seek>(
+    r: &mut R,
+    len: u64,
+    size: u64,
+) -> (Option<String>, Option<Calibration>) {
     let start = len - size;
     let body = size - FOOTER_LEN;
     let mut windows = Vec::new();
@@ -159,7 +184,9 @@ fn scan_trailer<R: Read + Seek>(r: &mut R, len: u64, size: u64) -> (Option<Strin
     let mut model = None;
     let mut calibration = None;
     for (pos, n) in windows {
-        let Some(buf) = read_at(r, pos, n, len) else { continue };
+        let Some(buf) = read_at(r, pos, n, len) else {
+            continue;
+        };
         if model.is_none() {
             model = scan_model(&buf);
         }
@@ -175,7 +202,9 @@ fn scan_calibration(buf: &[u8]) -> Option<Calibration> {
     while i + 4 <= buf.len() {
         if buf[i] == b'*' && buf[i + 2] == b'2' && buf[i + 3] == b'_' {
             let n = usize::from(buf[i + 1]);
-            if let Some(s) = buf.get(i + 2..i + 2 + n).and_then(|b| std::str::from_utf8(b).ok())
+            if let Some(s) = buf
+                .get(i + 2..i + 2 + n)
+                .and_then(|b| std::str::from_utf8(b).ok())
                 && let Some(c) = parse_calibration(s)
             {
                 return Some(c);
@@ -190,10 +219,18 @@ fn scan_model(buf: &[u8]) -> Option<String> {
     const KEY: &[u8] = b"Insta360 ";
     // "Insta360 " followed by 2..=32 printable ASCII characters, then a non-printable byte (the next
     // protobuf tag) or the end of the buffer.
-    buf.windows(KEY.len()).enumerate().filter(|(_, w)| *w == KEY).find_map(|(at, _)| {
-        let tail = &buf[at + KEY.len()..];
-        let n = tail.iter().take_while(|b| (0x20..0x7f).contains(*b)).count();
-        let name = std::str::from_utf8(&tail[..n]).ok()?.trim_end();
-        (2..=32).contains(&name.len()).then(|| format!("Insta360 {name}"))
-    })
+    buf.windows(KEY.len())
+        .enumerate()
+        .filter(|(_, w)| *w == KEY)
+        .find_map(|(at, _)| {
+            let tail = &buf[at + KEY.len()..];
+            let n = tail
+                .iter()
+                .take_while(|b| (0x20..0x7f).contains(*b))
+                .count();
+            let name = std::str::from_utf8(&tail[..n]).ok()?.trim_end();
+            (2..=32)
+                .contains(&name.len())
+                .then(|| format!("Insta360 {name}"))
+        })
 }

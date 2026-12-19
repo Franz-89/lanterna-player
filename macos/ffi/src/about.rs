@@ -16,7 +16,11 @@ pub struct LicenceComponent {
 pub fn parse_licence_components(readme: String) -> Vec<LicenceComponent> {
     core::parse_components(&readme)
         .into_iter()
-        .map(|c| LicenceComponent { name: c.name, version: c.version, licence: c.licence })
+        .map(|c| LicenceComponent {
+            name: c.name,
+            version: c.version,
+            licence: c.licence,
+        })
         .collect()
 }
 
@@ -26,7 +30,16 @@ mod tests {
 
     #[test]
     fn the_readme_lines_become_components() {
-        let c = parse_licence_components("intro\nmpv 0.42.0 (LGPL-2.1-or-later, x)  https://example.org/a.tar.gz\n".into());
-        assert_eq!(c, [LicenceComponent { name: "mpv".into(), version: "0.42.0".into(), licence: "LGPL-2.1-or-later".into() }]);
+        let c = parse_licence_components(
+            "intro\nmpv 0.42.0 (LGPL-2.1-or-later, x)  https://example.org/a.tar.gz\n".into(),
+        );
+        assert_eq!(
+            c,
+            [LicenceComponent {
+                name: "mpv".into(),
+                version: "0.42.0".into(),
+                licence: "LGPL-2.1-or-later".into()
+            }]
+        );
     }
 }

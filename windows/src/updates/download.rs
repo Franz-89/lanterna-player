@@ -12,14 +12,15 @@ use windows::Win32::Networking::WinHttp::{
     WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_ADDREQ_FLAG_ADD, WINHTTP_ADDREQ_FLAG_REPLACE,
     WINHTTP_FLAG_SECURE, WINHTTP_OPEN_REQUEST_FLAGS, WINHTTP_QUERY_CONTENT_LENGTH,
     WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE, WinHttpAddRequestHeaders,
-    WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest,
-    WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse,
-    WinHttpSendRequest, WinHttpSetTimeouts,
+    WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable,
+    WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
+    WinHttpSetTimeouts,
 };
 use windows::Win32::Security::Cryptography::{
-    BCRYPT_ALG_HANDLE, BCRYPT_HASH_HANDLE, BCRYPT_OBJECT_LENGTH, BCRYPT_OPEN_ALGORITHM_PROVIDER_FLAGS,
-    BCRYPT_SHA256_ALGORITHM, BCryptCloseAlgorithmProvider, BCryptCreateHash, BCryptDestroyHash,
-    BCryptFinishHash, BCryptGetProperty, BCryptHashData, BCryptOpenAlgorithmProvider,
+    BCRYPT_ALG_HANDLE, BCRYPT_HASH_HANDLE, BCRYPT_OBJECT_LENGTH,
+    BCRYPT_OPEN_ALGORITHM_PROVIDER_FLAGS, BCRYPT_SHA256_ALGORITHM, BCryptCloseAlgorithmProvider,
+    BCryptCreateHash, BCryptDestroyHash, BCryptFinishHash, BCryptGetProperty, BCryptHashData,
+    BCryptOpenAlgorithmProvider,
 };
 use windows::core::{PCWSTR, w};
 
@@ -156,7 +157,10 @@ fn status_to_io(status: windows::Win32::Foundation::NTSTATUS, what: &str) -> io:
     if status.is_ok() {
         Ok(())
     } else {
-        Err(io::Error::other(format!("{what} failed: 0x{:08x}", status.0 as u32)))
+        Err(io::Error::other(format!(
+            "{what} failed: 0x{:08x}",
+            status.0 as u32
+        )))
     }
 }
 
@@ -190,7 +194,13 @@ pub fn parse_url(url: &str) -> Option<ParsedUrl> {
         let close = after_open.find(']')?;
         let host = &after_open[..close];
         let rem = &after_open[close + 1..];
-        let port = if let Some(p) = rem.strip_prefix(':') { p.parse::<u16>().ok()? } else if rem.is_empty() { default_port } else { return None };
+        let port = if let Some(p) = rem.strip_prefix(':') {
+            p.parse::<u16>().ok()?
+        } else if rem.is_empty() {
+            default_port
+        } else {
+            return None;
+        };
         (host, port)
     } else if let Some((h, p)) = authority.split_once(':') {
         (h, p.parse::<u16>().ok()?)
@@ -250,21 +260,37 @@ pub fn http_get(
             0,
         );
         if session.is_null() {
-            return Err(format!("WinHttpOpen failed: {}", windows::core::Error::from_thread()));
+            return Err(format!(
+                "WinHttpOpen failed: {}",
+                windows::core::Error::from_thread()
+            ));
         }
         let session = WinHttpHandle(session);
-        WinHttpSetTimeouts(session.0, HTTP_TIMEOUT_MS, HTTP_TIMEOUT_MS, HTTP_TIMEOUT_MS, HTTP_TIMEOUT_MS)
-            .map_err(|e| format!("WinHttpSetTimeouts failed: {e}"))?;
+        WinHttpSetTimeouts(
+            session.0,
+            HTTP_TIMEOUT_MS,
+            HTTP_TIMEOUT_MS,
+            HTTP_TIMEOUT_MS,
+            HTTP_TIMEOUT_MS,
+        )
+        .map_err(|e| format!("WinHttpSetTimeouts failed: {e}"))?;
 
         let host_w = wide(&parsed.host);
         let connect = WinHttpConnect(session.0, PCWSTR(host_w.as_ptr()), parsed.port, 0);
         if connect.is_null() {
-            return Err(format!("WinHttpConnect failed: {}", windows::core::Error::from_thread()));
+            return Err(format!(
+                "WinHttpConnect failed: {}",
+                windows::core::Error::from_thread()
+            ));
         }
         let connect = WinHttpHandle(connect);
 
         let path_w = wide(&parsed.path_and_query);
-        let flags = if parsed.https { WINHTTP_FLAG_SECURE } else { WINHTTP_OPEN_REQUEST_FLAGS(0) };
+        let flags = if parsed.https {
+            WINHTTP_FLAG_SECURE
+        } else {
+            WINHTTP_OPEN_REQUEST_FLAGS(0)
+        };
         let req = WinHttpOpenRequest(
             connect.0,
             w!("GET"),
@@ -275,14 +301,21 @@ pub fn http_get(
             flags,
         );
         if req.is_null() {
-            return Err(format!("WinHttpOpenRequest failed: {}", windows::core::Error::from_thread()));
+            return Err(format!(
+                "WinHttpOpenRequest failed: {}",
+                windows::core::Error::from_thread()
+            ));
         }
         let req = WinHttpHandle(req);
 
         if let Some(accept_val) = accept {
             let hdr_w = wide(&format!("Accept: {accept_val}\r\n"));
-            WinHttpAddRequestHeaders(req.0, &hdr_w[..hdr_w.len() - 1], WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE)
-                .map_err(|e| format!("WinHttpAddRequestHeaders failed: {e}"))?;
+            WinHttpAddRequestHeaders(
+                req.0,
+                &hdr_w[..hdr_w.len() - 1],
+                WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE,
+            )
+            .map_err(|e| format!("WinHttpAddRequestHeaders failed: {e}"))?;
         }
 
         WinHttpSendRequest(req.0, None, None, 0, 0, 0)
@@ -318,7 +351,9 @@ pub fn http_get(
         .is_ok()
             && u64::from(content_len) > max_bytes
         {
-            return Err(format!("response too large ({content_len} bytes > {max_bytes})"));
+            return Err(format!(
+                "response too large ({content_len} bytes > {max_bytes})"
+            ));
         }
         let announced = (content_len != 0).then_some(u64::from(content_len));
 
@@ -335,8 +370,13 @@ pub fn http_get(
             while remaining > 0 {
                 let to_read = remaining.min(buf.len());
                 let mut read = 0u32;
-                WinHttpReadData(req.0, buf.as_mut_ptr().cast::<c_void>(), to_read as u32, &mut read)
-                    .map_err(|e| format!("WinHttpReadData failed: {e}"))?;
+                WinHttpReadData(
+                    req.0,
+                    buf.as_mut_ptr().cast::<c_void>(),
+                    to_read as u32,
+                    &mut read,
+                )
+                .map_err(|e| format!("WinHttpReadData failed: {e}"))?;
                 if read == 0 {
                     break;
                 }
@@ -345,7 +385,8 @@ pub fn http_get(
                 if total > max_bytes {
                     return Err(format!("response exceeded {max_bytes} bytes"));
                 }
-                sink.write_all(&buf[..n]).map_err(|e| format!("write failed: {e}"))?;
+                sink.write_all(&buf[..n])
+                    .map_err(|e| format!("write failed: {e}"))?;
                 if !progress(total, announced) {
                     return Err(CANCELLED.into());
                 }
@@ -378,14 +419,20 @@ pub enum FetchError {
 fn unique_part(dest: &Path) -> PathBuf {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let mut name = dest.as_os_str().to_owned();
-    name.push(format!(".{}-{}.part", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
+    name.push(format!(
+        ".{}-{}.part",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
     PathBuf::from(name)
 }
 
 /// Deletes the `.part` files under `root` that were last written more than `older_than` ago: what a
 /// download that was killed left behind. Returns how many it removed. A missing folder is fine.
 pub fn remove_stale_parts(root: &Path, older_than: Duration) -> usize {
-    let Ok(entries) = std::fs::read_dir(root) else { return 0 };
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return 0;
+    };
     let mut removed = 0;
     for entry in entries.flatten() {
         let path = entry.path();
@@ -393,7 +440,11 @@ pub fn remove_stale_parts(root: &Path, older_than: Duration) -> usize {
         if meta.is_dir() {
             removed += remove_stale_parts(&path, older_than);
         } else if path.extension().is_some_and(|e| e == "part")
-            && meta.modified().ok().and_then(|m| SystemTime::now().duration_since(m).ok()).is_some_and(|age| age > older_than)
+            && meta
+                .modified()
+                .ok()
+                .and_then(|m| SystemTime::now().duration_since(m).ok())
+                .is_some_and(|age| age > older_than)
             && std::fs::remove_file(&path).is_ok()
         {
             removed += 1;
@@ -420,7 +471,10 @@ pub fn fetch_verified(
     let part = unique_part(dest);
     let result = (|| {
         let mut file = File::create(&part).map_err(|e| FetchError::Disk(e.to_string()))?;
-        http_get(url, version, None, size, &mut file, &mut |done, _| progress(done)).map_err(|e| match e.as_str() {
+        http_get(url, version, None, size, &mut file, &mut |done, _| {
+            progress(done)
+        })
+        .map_err(|e| match e.as_str() {
             CANCELLED => FetchError::Cancelled,
             e if e.starts_with("write failed") => FetchError::Disk(e.to_string()),
             e if e.starts_with("response ") => FetchError::Corrupt,
@@ -430,8 +484,12 @@ pub fn fetch_verified(
         })?;
         file.flush().map_err(|e| FetchError::Disk(e.to_string()))?;
         drop(file);
-        let on_disk = std::fs::metadata(&part).map_err(|e| FetchError::Disk(e.to_string()))?.len();
-        if on_disk != size || sha256_file(&part).map_err(|e| FetchError::Disk(e.to_string()))? != expected {
+        let on_disk = std::fs::metadata(&part)
+            .map_err(|e| FetchError::Disk(e.to_string()))?
+            .len();
+        if on_disk != size
+            || sha256_file(&part).map_err(|e| FetchError::Disk(e.to_string()))? != expected
+        {
             return Err(FetchError::Corrupt);
         }
         // Hashing a large file takes a while: a cancellation that came meanwhile must not publish it.

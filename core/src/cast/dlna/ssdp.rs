@@ -25,7 +25,9 @@ pub struct Discovered {
 
 /// The `M-SEARCH` datagram.
 pub fn msearch_request(target: &str, mx: u32) -> String {
-    format!("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: {mx}\r\nST: {target}\r\n\r\n")
+    format!(
+        "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: {mx}\r\nST: {target}\r\n\r\n"
+    )
 }
 
 /// Parses a search answer. `None` for anything that is not a `200 OK` with a `LOCATION`.
@@ -36,9 +38,12 @@ pub fn parse_response(data: &[u8], from: IpAddr) -> Option<Discovered> {
     if !status.starts_with("HTTP/1.") || status.split_whitespace().nth(1) != Some("200") {
         return None;
     }
-    let (mut location, mut server, mut usn, mut st) = (None, String::new(), String::new(), String::new());
+    let (mut location, mut server, mut usn, mut st) =
+        (None, String::new(), String::new(), String::new());
     for line in lines {
-        let Some((k, v)) = line.split_once(':') else { continue };
+        let Some((k, v)) = line.split_once(':') else {
+            continue;
+        };
         let v = v.trim();
         match k.trim().to_ascii_lowercase().as_str() {
             "location" => location = Some(v.to_string()),
@@ -54,7 +59,12 @@ pub fn parse_response(data: &[u8], from: IpAddr) -> Option<Discovered> {
         return None;
     }
     let location = location.filter(|l| !l.is_empty())?;
-    Some(Discovered { location, server, usn, from })
+    Some(Discovered {
+        location,
+        server,
+        usn,
+        from,
+    })
 }
 
 /// The device part of a USN (`uuid:...` before `::`), the identity of a device across its services.
@@ -98,7 +108,11 @@ fn search_on(local: Ipv4Addr, timeout: Duration) -> Vec<Discovered> {
                     found.push(d);
                 }
             }
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) => {}
             // Windows reports ICMP "port unreachable" of an earlier datagram as a reset.
             Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => {}
             Err(e) => {
@@ -115,14 +129,19 @@ fn search_on(local: Ipv4Addr, timeout: Duration) -> Vec<Discovered> {
 /// datagrams per address with MX 2; collects answers until `timeout`. Devices are deduplicated by
 /// USN and location.
 pub fn discover(local_ips: &[Ipv4Addr], timeout: Duration) -> Vec<Discovered> {
-    let handles: Vec<_> = local_ips.iter().map(|&ip| thread::spawn(move || search_on(ip, timeout))).collect();
+    let handles: Vec<_> = local_ips
+        .iter()
+        .map(|&ip| thread::spawn(move || search_on(ip, timeout)))
+        .collect();
     let mut seen_usn = HashSet::new();
     let mut seen_loc = HashSet::new();
     let mut out = Vec::new();
     for h in handles {
         for d in h.join().unwrap_or_default() {
             let device = usn_device(&d.usn).to_string();
-            if !seen_loc.insert(d.location.clone()) || (!device.is_empty() && !seen_usn.insert(device)) {
+            if !seen_loc.insert(d.location.clone())
+                || (!device.is_empty() && !seen_usn.insert(device))
+            {
                 continue;
             }
             out.push(d);

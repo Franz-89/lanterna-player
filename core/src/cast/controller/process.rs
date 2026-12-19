@@ -26,7 +26,11 @@ pub(crate) fn watch_for_request(
 
 /// Runs a program to the end, collecting stdout, within `timeout`; the process is killed when it
 /// runs out. The error is a short text for the user's log.
-pub(crate) fn run_capture(program: &Path, args: &[OsString], timeout: Duration) -> std::result::Result<Vec<u8>, String> {
+pub(crate) fn run_capture(
+    program: &Path,
+    args: &[OsString],
+    timeout: Duration,
+) -> std::result::Result<Vec<u8>, String> {
     run_capture_cancellable(program, args, timeout, &AtomicBool::new(false))
 }
 
@@ -34,15 +38,25 @@ pub(crate) fn run_capture(program: &Path, args: &[OsString], timeout: Duration) 
 pub(crate) const CANCELLED: &str = "cancelled";
 
 /// Like [`run_capture`], and the process is killed as soon as `cancel` is set: the error is then [`CANCELLED`].
-pub(crate) fn run_capture_cancellable(program: &Path, args: &[OsString], timeout: Duration, cancel: &AtomicBool) -> std::result::Result<Vec<u8>, String> {
+pub(crate) fn run_capture_cancellable(
+    program: &Path,
+    args: &[OsString],
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> std::result::Result<Vec<u8>, String> {
     let mut cmd = Command::new(program);
-    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    let mut child = cmd.spawn().map_err(|e| format!("cannot run {}: {e}", program.display()))?;
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("cannot run {}: {e}", program.display()))?;
     let mut out = child.stdout.take().ok_or("no stdout")?;
     let mut err = child.stderr.take().ok_or("no stderr")?;
     let out_thread = thread::spawn(move || {
@@ -79,7 +93,10 @@ pub(crate) fn run_capture_cancellable(program: &Path, args: &[OsString], timeout
     let stderr = err_thread.join().unwrap_or_default();
     match status {
         Ok(s) if s.success() => Ok(stdout),
-        Ok(s) => Err(format!("ffmpeg failed ({s}): {}", stderr.lines().next().unwrap_or(""))),
+        Ok(s) => Err(format!(
+            "ffmpeg failed ({s}): {}",
+            stderr.lines().next().unwrap_or("")
+        )),
         Err(e) => Err(e),
     }
 }

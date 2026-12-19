@@ -38,7 +38,10 @@ use std::time::Duration;
 use super::controller::run_capture;
 use super::http::LiveSource;
 use super::media::{AudioCodec, CastMedia, Hdr, SubtitleStream, VideoCodec};
-use super::plan::{AudioAction, CastError, CastPlan, EncoderCaps, HwEncoder, HwSupport, OutAudio, OutVideo, SubAction, VideoAction};
+use super::plan::{
+    AudioAction, CastError, CastPlan, EncoderCaps, HwEncoder, HwSupport, OutAudio, OutVideo,
+    SubAction, VideoAction,
+};
 
 /// MIME type of a live video stream (MPEG-TS).
 pub const MIME_VIDEO: &str = "video/mpeg";
@@ -64,14 +67,14 @@ const UNKNOWN_DURATION: f64 = 3.0 * 3600.0;
 /// Bytes per second assumed for a copied video of unknown size (25 Mb/s).
 const UNKNOWN_COPY_BYTES_PER_SEC: f64 = 25_000_000.0 / 8.0;
 
-mod probe;
-mod estimate;
 mod args;
+mod estimate;
+mod probe;
 mod source;
 
-use probe::*;
-pub use estimate::*;
 pub use args::*;
+pub use estimate::*;
+use probe::*;
 pub use source::*;
 
 #[cfg(test)]

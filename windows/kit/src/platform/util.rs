@@ -12,9 +12,6 @@ pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-
-
-
 /// `mm:ss`, or `h:mm:ss` from one hour on. Negative and non-finite values show as zero.
 pub use lanterna_core::common::time_format::format_clock as fmt_time;
 
@@ -44,7 +41,12 @@ impl Rect {
         px >= self.x && px < self.x + self.w && py >= self.y && py < self.y + self.h
     }
     pub fn inflate(&self, dx: f32, dy: f32) -> Rect {
-        Rect::new(self.x - dx, self.y - dy, self.w + 2.0 * dx, self.h + 2.0 * dy)
+        Rect::new(
+            self.x - dx,
+            self.y - dy,
+            self.w + 2.0 * dx,
+            self.h + 2.0 * dy,
+        )
     }
 }
 

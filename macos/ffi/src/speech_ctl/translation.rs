@@ -9,10 +9,22 @@ impl Shared {
         let st = self.player.state();
         let inner = lock(&self.inner);
         let selected = st.subtitle_track.and_then(|id| {
-            inner.media.as_ref()?.tracks.iter().find(|t| t.kind == crate::TrackKind::Subtitle && t.id == id).map(lc_track)
+            inner
+                .media
+                .as_ref()?
+                .tracks
+                .iter()
+                .find(|t| t.kind == crate::TrackKind::Subtitle && t.id == id)
+                .map(lc_track)
         });
-        let selected_is_translated = inner.t_track.as_ref().is_some_and(|t| t.id.is_some() && t.id == st.subtitle_track);
-        let selected_is_generated = inner.track.as_ref().is_some_and(|t| t.id.is_some() && t.id == st.subtitle_track);
+        let selected_is_translated = inner
+            .t_track
+            .as_ref()
+            .is_some_and(|t| t.id.is_some() && t.id == st.subtitle_track);
+        let selected_is_generated = inner
+            .track
+            .as_ref()
+            .is_some_and(|t| t.id.is_some() && t.id == st.subtitle_track);
         let spoken = if selected_is_translated {
             inner.t_target.clone()
         } else if selected_is_generated {
@@ -24,7 +36,10 @@ impl Shared {
     }
 
     pub(super) fn translation_target(&self) -> String {
-        logic::translation_target(&self.settings().subtitle_languages, &self.host.interface_language())
+        logic::translation_target(
+            &self.settings().subtitle_languages,
+            &self.host.interface_language(),
+        )
     }
 
     pub(super) fn translate_start(&self) {
@@ -33,7 +48,9 @@ impl Shared {
         }
         let target = self.translation_target();
         let (selected, spoken) = self.translation_inputs();
-        if logic::translate_avail(selected.as_ref(), spoken.as_deref(), &target) != TranslateAvail::Ready {
+        if logic::translate_avail(selected.as_ref(), spoken.as_deref(), &target)
+            != TranslateAvail::Ready
+        {
             return;
         }
         // The generated track is followed as it grows; any other is read once. The tag that tells the
@@ -50,16 +67,24 @@ impl Shared {
 
     /// Starts again on the generated text of `follow`, after the generation made more of it.
     pub(super) fn translate_follow(&self, follow: Follow) {
-        let current = lock(&self.inner).media.as_ref().is_some_and(|m| m.path == follow.path);
+        let current = lock(&self.inner)
+            .media
+            .as_ref()
+            .is_some_and(|m| m.path == follow.path);
         if self.host.cast_active() || lock(&self.inner).t_run.is_some() || !current {
             return;
         }
-        let target = lock(&self.inner).t_target.clone().unwrap_or_else(|| self.translation_target());
+        let target = lock(&self.inner)
+            .t_target
+            .clone()
+            .unwrap_or_else(|| self.translation_target());
         if follow.automatic {
             let _gate = lock(&self.auto_gate);
             match self.auto_follow() {
                 FollowAction::Retry => lock(&self.inner).follow = Some(follow),
-                FollowAction::Start => self.auto_start(target, SubtitleSource::Generated(follow.key)),
+                FollowAction::Start => {
+                    self.auto_start(target, SubtitleSource::Generated(follow.key))
+                }
                 FollowAction::Drop => {}
             }
             self.sync_working();
@@ -72,10 +97,13 @@ impl Shared {
     pub(super) fn generation_grew(&self) {
         let (follow, key) = {
             let inner = lock(&self.inner);
-            let key = inner
-                .track
-                .as_ref()
-                .and_then(|t| t.loaded.as_ref().unwrap_or(&t.srt).file_stem().map(|s| s.to_string_lossy().into_owned()));
+            let key = inner.track.as_ref().and_then(|t| {
+                t.loaded
+                    .as_ref()
+                    .unwrap_or(&t.srt)
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+            });
             (inner.follow.clone(), key)
         };
         let Some(follow) = follow else { return };
@@ -95,7 +123,13 @@ impl Shared {
     /// anything (an automatic run that finds something missing ends instead). `announce`: shows the
     /// starting message; the automatic translation has its own indicator. Returns the session of the
     /// run if it is under way.
-    pub(super) fn translate_begin(&self, target: String, source: SubtitleSource, silent: bool, announce: bool) -> Option<u64> {
+    pub(super) fn translate_begin(
+        &self,
+        target: String,
+        source: SubtitleSource,
+        silent: bool,
+        announce: bool,
+    ) -> Option<u64> {
         if self.deleting_notice() {
             return None;
         }
@@ -114,7 +148,8 @@ impl Shared {
             let mut inner = lock(&self.inner);
             let session = inner.t_next;
             inner.t_next += 1;
-            self.t_position.store(st.position.to_bits(), Ordering::SeqCst);
+            self.t_position
+                .store(st.position.to_bits(), Ordering::SeqCst);
             (
                 session,
                 translate::Config {
@@ -162,13 +197,19 @@ impl Shared {
         }
         self.menu_changed();
         match source {
-            SubtitleSource::Generated(key) => {
-                self.translate_spawn(translate::Config { source: Source::Generated { key: key.clone() }, source_tag: key, ..config })
-            }
+            SubtitleSource::Generated(key) => self.translate_spawn(translate::Config {
+                source: Source::Generated { key: key.clone() },
+                source_tag: key,
+                ..config
+            }),
             SubtitleSource::Track(id) => self.translate_resolve_source(config, id),
             SubtitleSource::Setup => self.translate_spawn(config),
         }
-        lock(&self.inner).t_run.as_ref().filter(|r| r.session == session).map(|r| r.session)
+        lock(&self.inner)
+            .t_run
+            .as_ref()
+            .filter(|r| r.session == session)
+            .map(|r| r.session)
     }
 
     /// An external or embedded track: ask the player which stream it is, then start.
@@ -177,15 +218,26 @@ impl Shared {
         let path = config.media.to_string_lossy().into_owned();
         let file_session = speech::file_session();
         lock(&self.inner).t_pending = Some(config);
-        let Some(me) = lock(&self.me).clone().and_then(|w| w.upgrade()) else { return };
-        let spawned = std::thread::Builder::new().name("lanterna-translate-source".into()).spawn(move || {
-            let found = if speech::file_session() != file_session || me.player.mpv_property("path").ok().as_deref() != Some(path.as_str()) {
-                Err("the file changed".to_string())
-            } else {
-                resolve_track_source(&me.player, id)
-            };
-            me.events.push(SpeechEvent::Translate(TranslateEvent::Source { session, file: file_session, source: found }));
-        });
+        let Some(me) = lock(&self.me).clone().and_then(|w| w.upgrade()) else {
+            return;
+        };
+        let spawned = std::thread::Builder::new()
+            .name("lanterna-translate-source".into())
+            .spawn(move || {
+                let found = if speech::file_session() != file_session
+                    || me.player.mpv_property("path").ok().as_deref() != Some(path.as_str())
+                {
+                    Err("the file changed".to_string())
+                } else {
+                    resolve_track_source(&me.player, id)
+                };
+                me.events
+                    .push(SpeechEvent::Translate(TranslateEvent::Source {
+                        session,
+                        file: file_session,
+                        source: found,
+                    }));
+            });
         if let Err(e) = spawned {
             log::warn!("translate: cannot start the source lookup: {e}");
         }
@@ -212,12 +264,21 @@ impl Shared {
         let Some(run) = run else { return };
         run.handle.cancel();
         // Stopping a translation by hand is a choice about the subtitles of this file.
-        if notice && lock(&self.inner).media.as_ref().is_some_and(|m| m.path == run.path) {
+        if notice
+            && lock(&self.inner)
+                .media
+                .as_ref()
+                .is_some_and(|m| m.path == run.path)
+        {
             self.auto_user_choice(true);
         }
         self.auto_finished(run.session, TOutcome::Cancelled, notice);
         if notice {
-            let message = if run.phase == TPhase::Downloading { SpeechMessage::DownloadCancelled } else { SpeechMessage::TranslateStopped };
+            let message = if run.phase == TPhase::Downloading {
+                SpeechMessage::DownloadCancelled
+            } else {
+                SpeechMessage::TranslateStopped
+            };
             self.message(message);
         }
         self.menu_changed();
@@ -233,22 +294,36 @@ impl Shared {
     }
 
     pub(super) fn t_run_is(&self, session: u64) -> bool {
-        lock(&self.inner).t_run.as_ref().is_some_and(|r| r.session == session)
+        lock(&self.inner)
+            .t_run
+            .as_ref()
+            .is_some_and(|r| r.session == session)
     }
 
     pub(super) fn translate_show_track(&self, srt: PathBuf, select: bool) {
-        let Some(path) = lock(&self.inner).media.as_ref().map(|m| m.path.clone()) else { return };
+        let Some(path) = lock(&self.inner).media.as_ref().map(|m| m.path.clone()) else {
+            return;
+        };
         let mut remove: Vec<String> = Vec::new();
         let (title, select) = {
             let mut inner = lock(&self.inner);
-            let select = select && !inner.t_track.as_ref().is_some_and(|t| t.path == path && t.loaded.is_some());
+            let select = select
+                && !inner
+                    .t_track
+                    .as_ref()
+                    .is_some_and(|t| t.path == path && t.loaded.is_some());
             if let Some(track) = inner.t_track.as_mut().filter(|t| t.path == path) {
                 track.srt = srt.clone();
                 if track.adding {
                     track.reload = true;
                     return;
                 }
-                remove.extend(track.loaded.iter().map(|p| p.to_string_lossy().into_owned()));
+                remove.extend(
+                    track
+                        .loaded
+                        .iter()
+                        .map(|p| p.to_string_lossy().into_owned()),
+                );
                 track.adding = true;
                 track.in_flight = Some(srt.clone());
             } else {
@@ -274,5 +349,4 @@ impl Shared {
             SpeechEvent::Translate(TranslateEvent::TrackAdded { path, file, id })
         });
     }
-
 }

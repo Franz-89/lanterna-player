@@ -17,7 +17,13 @@ pub const CONTEXT_LINES: usize = 2;
 
 /// Sends a JSON POST to a full URL.
 pub trait HttpTransport: Send + Sync {
-    fn post_json(&self, url: &str, headers: &[(String, String)], body: &[u8], timeout: Duration) -> Result<HttpResponse, SpeechError>;
+    fn post_json(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+        body: &[u8],
+        timeout: Duration,
+    ) -> Result<HttpResponse, SpeechError>;
 }
 
 /// Plain HTTP to this PC (`127.0.0.1`, `localhost`, `[::1]`); refuses everything else.
@@ -25,12 +31,24 @@ pub trait HttpTransport: Send + Sync {
 pub struct LocalHttp;
 
 impl HttpTransport for LocalHttp {
-    fn post_json(&self, url: &str, headers: &[(String, String)], body: &[u8], timeout: Duration) -> Result<HttpResponse, SpeechError> {
-        let parsed = parse_url(url).ok_or_else(|| SpeechError::Unsupported(format!("not a usable URL: {url}")))?;
+    fn post_json(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+        body: &[u8],
+        timeout: Duration,
+    ) -> Result<HttpResponse, SpeechError> {
+        let parsed = parse_url(url)
+            .ok_or_else(|| SpeechError::Unsupported(format!("not a usable URL: {url}")))?;
         if parsed.https || !is_loopback_host(&parsed.host) {
-            return Err(SpeechError::Unsupported("the built-in transport only speaks plain HTTP to this PC".into()));
+            return Err(SpeechError::Unsupported(
+                "the built-in transport only speaks plain HTTP to this PC".into(),
+            ));
         }
-        let headers: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        let headers: Vec<(&str, &str)> = headers
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
         http_post_json(parsed.port, &parsed.path, &headers, body, timeout)
     }
 }
@@ -38,11 +56,19 @@ impl HttpTransport for LocalHttp {
 /// `<base>/v1/chat/completions`; a base that already ends in `/v1` is not doubled.
 pub fn chat_url(base: &str) -> String {
     let base = base.trim().trim_end_matches('/');
-    if base.ends_with("/v1") { format!("{base}/chat/completions") } else { format!("{base}/v1/chat/completions") }
+    if base.ends_with("/v1") {
+        format!("{base}/chat/completions")
+    } else {
+        format!("{base}/v1/chat/completions")
+    }
 }
 
 fn flatten(text: &str) -> String {
-    text.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" / ")
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" / ")
 }
 
 /// The user message for one batch. Everything is in one message because Gemma has no system role.
@@ -87,7 +113,11 @@ pub fn parse_batch(answer: &str, expected: usize) -> Result<Vec<String>, SpeechE
     let bad = |why: String| Err(SpeechError::BadBatch(why));
     let mut out: Vec<String> = Vec::new();
     let mut plain: Vec<&str> = Vec::new();
-    for line in answer.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("```")) {
+    for line in answer
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with("```"))
+    {
         match numbered(line) {
             Some((n, text)) if n == out.len() + 1 => out.push(text.to_string()),
             Some((n, _)) => return bad(format!("expected line {}, got {n}", out.len() + 1)),
@@ -136,13 +166,17 @@ pub struct ChatReply {
 
 /// `choices[0].message.content` and `choices[0].finish_reason` of a chat completion answer.
 pub fn parse_chat_reply(body: &[u8]) -> Result<ChatReply, SpeechError> {
-    let json: Value = serde_json::from_slice(body).map_err(|e| SpeechError::Parse(e.to_string()))?;
+    let json: Value =
+        serde_json::from_slice(body).map_err(|e| SpeechError::Parse(e.to_string()))?;
     let content = json
         .pointer("/choices/0/message/content")
         .and_then(Value::as_str)
         .map(str::to_string)
         .ok_or_else(|| SpeechError::Parse("no message in the answer".into()))?;
-    let truncated = json.pointer("/choices/0/finish_reason").and_then(Value::as_str) == Some("length");
+    let truncated = json
+        .pointer("/choices/0/finish_reason")
+        .and_then(Value::as_str)
+        == Some("length");
     Ok(ChatReply { content, truncated })
 }
 
@@ -168,7 +202,12 @@ pub struct ChatClient {
 
 impl ChatClient {
     pub fn new(transport: Arc<dyn HttpTransport>, base_url: &str, model: &str) -> Self {
-        Self { transport, base_url: base_url.to_string(), model: model.to_string(), timeout: Duration::from_secs(120) }
+        Self {
+            transport,
+            base_url: base_url.to_string(),
+            model: model.to_string(),
+            timeout: Duration::from_secs(120),
+        }
     }
 
     /// One user message in, the answer text out.
@@ -179,14 +218,25 @@ impl ChatClient {
     /// Like [`Self::complete`], saying whether the answer was cut short.
     pub fn complete_reply(&self, prompt: &str, max_tokens: u32) -> Result<ChatReply, SpeechError> {
         let body = chat_body(&self.model, prompt, max_tokens);
-        let response = self.transport.post_json(&chat_url(&self.base_url), &[], &body, self.timeout)?.error_for_status()?;
+        let response = self
+            .transport
+            .post_json(&chat_url(&self.base_url), &[], &body, self.timeout)?
+            .error_for_status()?;
         parse_chat_reply(&response.body)
     }
 
     /// Translates a batch (up to [`BATCH_LINES`]) with the given context lines. `BadBatch` means
     /// the answer did not match; see [`parse_batch`].
-    pub fn translate_batch(&self, context: &[String], lines: &[String], target_name: &str) -> Result<Vec<String>, SpeechError> {
-        let reply = self.complete_reply(&build_prompt(context, lines, target_name), max_tokens_for(lines))?;
+    pub fn translate_batch(
+        &self,
+        context: &[String],
+        lines: &[String],
+        target_name: &str,
+    ) -> Result<Vec<String>, SpeechError> {
+        let reply = self.complete_reply(
+            &build_prompt(context, lines, target_name),
+            max_tokens_for(lines),
+        )?;
         if reply.truncated {
             return Err(SpeechError::BadBatch("the answer was cut short".into()));
         }
@@ -197,20 +247,41 @@ impl ChatClient {
     /// previous original lines as context. A batch that does not map back is redone one line at a
     /// time; a single line that still does not is kept as it was. Transport errors stop it.
     /// `progress` gets the number of cues done so far.
-    pub fn translate_cues(&self, cues: &[Cue], target_name: &str, progress: impl FnMut(usize)) -> Result<Vec<Cue>, SpeechError> {
+    pub fn translate_cues(
+        &self,
+        cues: &[Cue],
+        target_name: &str,
+        progress: impl FnMut(usize),
+    ) -> Result<Vec<Cue>, SpeechError> {
         self.translate_cues_after(&[], cues, target_name, progress)
     }
 
     /// Like [`Self::translate_cues`], with the lines that came `before` (already translated elsewhere)
     /// as context for the first batch. Only `cues` are translated and returned.
-    pub fn translate_cues_after(&self, before: &[Cue], cues: &[Cue], target_name: &str, progress: impl FnMut(usize)) -> Result<Vec<Cue>, SpeechError> {
-        Ok(self.translate_cues_detailed(before, cues, target_name, progress)?.into_iter().map(|t| t.cue).collect())
+    pub fn translate_cues_after(
+        &self,
+        before: &[Cue],
+        cues: &[Cue],
+        target_name: &str,
+        progress: impl FnMut(usize),
+    ) -> Result<Vec<Cue>, SpeechError> {
+        Ok(self
+            .translate_cues_detailed(before, cues, target_name, progress)?
+            .into_iter()
+            .map(|t| t.cue)
+            .collect())
     }
 
     /// Like [`Self::translate_cues_after`], saying for each line whether it was translated: a line that the
     /// model could not give back even on its own keeps its text and has `done == false`, so that the caller
     /// can try it again later instead of counting it as finished.
-    pub fn translate_cues_detailed(&self, before: &[Cue], cues: &[Cue], target_name: &str, mut progress: impl FnMut(usize)) -> Result<Vec<Translated>, SpeechError> {
+    pub fn translate_cues_detailed(
+        &self,
+        before: &[Cue],
+        cues: &[Cue],
+        target_name: &str,
+        mut progress: impl FnMut(usize),
+    ) -> Result<Vec<Translated>, SpeechError> {
         let mut out: Vec<Translated> = Vec::with_capacity(cues.len());
         let offset = before.len();
         let all: Vec<&Cue> = before.iter().chain(cues).collect();
@@ -218,16 +289,29 @@ impl ChatClient {
             let first = b * BATCH_LINES;
             let context_of = |at: usize| -> Vec<String> {
                 let at = at + offset;
-                all[at.saturating_sub(CONTEXT_LINES)..at].iter().map(|c| c.text.clone()).collect()
+                all[at.saturating_sub(CONTEXT_LINES)..at]
+                    .iter()
+                    .map(|c| c.text.clone())
+                    .collect()
             };
             let lines: Vec<String> = batch.iter().map(|c| c.text.clone()).collect();
-            let texts: Vec<(String, bool)> = match self.translate_batch(&context_of(first), &lines, target_name) {
+            let texts: Vec<(String, bool)> = match self.translate_batch(
+                &context_of(first),
+                &lines,
+                target_name,
+            ) {
                 Ok(texts) => texts.into_iter().map(|t| (t, true)).collect(),
                 Err(SpeechError::BadBatch(why)) => {
-                    log::warn!("translation batch at cue {first} did not match ({why}); going line by line");
+                    log::warn!(
+                        "translation batch at cue {first} did not match ({why}); going line by line"
+                    );
                     let mut texts = Vec::with_capacity(lines.len());
                     for (i, line) in lines.iter().enumerate() {
-                        let one = self.translate_batch(&context_of(first + i), std::slice::from_ref(line), target_name);
+                        let one = self.translate_batch(
+                            &context_of(first + i),
+                            std::slice::from_ref(line),
+                            target_name,
+                        );
                         texts.push(match one {
                             Ok(mut t) => (t.remove(0), true),
                             Err(SpeechError::BadBatch(_)) => (line.clone(), false),
@@ -238,7 +322,14 @@ impl ChatClient {
                 }
                 Err(e) => return Err(e),
             };
-            out.extend(batch.iter().zip(texts).map(|(c, (text, done))| Translated { cue: Cue { start: c.start, end: c.end, text }, done }));
+            out.extend(batch.iter().zip(texts).map(|(c, (text, done))| Translated {
+                cue: Cue {
+                    start: c.start,
+                    end: c.end,
+                    text,
+                },
+                done,
+            }));
             progress(out.len());
         }
         Ok(out)
@@ -287,7 +378,10 @@ pub fn is_final(fail: TranslateFail, final_statuses: &[u16]) -> bool {
 /// description of a transport error. Never the body of an answer, which may repeat what was sent.
 /// `reason_for` names the statuses the platform's server speaks about in its own words; the others
 /// get the common reason.
-pub fn describe_failure(e: &SpeechError, reason_for: impl Fn(u16) -> Option<&'static str>) -> String {
+pub fn describe_failure(
+    e: &SpeechError,
+    reason_for: impl Fn(u16) -> Option<&'static str>,
+) -> String {
     match e {
         SpeechError::Status { code, .. } => {
             let reason = reason_for(*code).unwrap_or(match code {

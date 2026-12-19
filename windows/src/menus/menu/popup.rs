@@ -2,14 +2,19 @@
 
 use super::build::Entry;
 use super::model::Action;
+use crate::platform::util::wide;
 use std::sync::Once;
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
-use windows::Win32::UI::WindowsAndMessaging::{CreatePopupMenu, DestroyMenu, HMENU, InsertMenuItemW, MENUITEMINFOW, MFS_CHECKED, MFS_DISABLED, MFT_RADIOCHECK, MFT_SEPARATOR, MFT_STRING, MIIM_FTYPE, MIIM_ID, MIIM_STATE, MIIM_STRING, MIIM_SUBMENU, PostMessageW, SetForegroundWindow, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TPM_TOPALIGN, TPMPARAMS, TrackPopupMenuEx, WM_NULL};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreatePopupMenu, DestroyMenu, HMENU, InsertMenuItemW, MENUITEMINFOW, MFS_CHECKED, MFS_DISABLED,
+    MFT_RADIOCHECK, MFT_SEPARATOR, MFT_STRING, MIIM_FTYPE, MIIM_ID, MIIM_STATE, MIIM_STRING,
+    MIIM_SUBMENU, PostMessageW, SetForegroundWindow, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD,
+    TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TPM_TOPALIGN, TPMPARAMS, TrackPopupMenuEx, WM_NULL,
+};
 use windows::core::{PCSTR, PWSTR, w};
-use crate::platform::util::wide;
 
 /// Where the menu opens.
 #[derive(Debug, Clone, Copy)]
@@ -40,10 +45,21 @@ fn fill(menu: HMENU, entries: &[Entry], actions: &mut Vec<Action>) {
         let size = std::mem::size_of::<MENUITEMINFOW>() as u32;
         match entry {
             Entry::Separator => {
-                let info = MENUITEMINFOW { cbSize: size, fMask: MIIM_FTYPE, fType: MFT_SEPARATOR, ..Default::default() };
+                let info = MENUITEMINFOW {
+                    cbSize: size,
+                    fMask: MIIM_FTYPE,
+                    fType: MFT_SEPARATOR,
+                    ..Default::default()
+                };
                 insert(menu, position as u32, &info);
             }
-            Entry::Item { action, label, checked, radio, enabled } => {
+            Entry::Item {
+                action,
+                label,
+                checked,
+                radio,
+                enabled,
+            } => {
                 actions.push(action.clone());
                 let mut text = wide(&menu_text(label));
                 let mut state = windows::Win32::UI::WindowsAndMessaging::MENU_ITEM_STATE(0);
@@ -56,7 +72,11 @@ fn fill(menu: HMENU, entries: &[Entry], actions: &mut Vec<Action>) {
                 let info = MENUITEMINFOW {
                     cbSize: size,
                     fMask: MIIM_FTYPE | MIIM_ID | MIIM_STATE | MIIM_STRING,
-                    fType: if *radio { MFT_STRING | MFT_RADIOCHECK } else { MFT_STRING },
+                    fType: if *radio {
+                        MFT_STRING | MFT_RADIOCHECK
+                    } else {
+                        MFT_STRING
+                    },
                     fState: state,
                     wID: actions.len() as u32,
                     dwTypeData: PWSTR(text.as_mut_ptr()),
@@ -64,16 +84,26 @@ fn fill(menu: HMENU, entries: &[Entry], actions: &mut Vec<Action>) {
                 };
                 insert(menu, position as u32, &info);
             }
-            Entry::Submenu { label, enabled, items } => {
+            Entry::Submenu {
+                label,
+                enabled,
+                items,
+            } => {
                 // SAFETY: creating a popup menu that the parent owns from now on.
-                let Ok(sub) = (unsafe { CreatePopupMenu() }) else { continue };
+                let Ok(sub) = (unsafe { CreatePopupMenu() }) else {
+                    continue;
+                };
                 fill(sub, items, actions);
                 let mut text = wide(&menu_text(label));
                 let info = MENUITEMINFOW {
                     cbSize: size,
                     fMask: MIIM_FTYPE | MIIM_STATE | MIIM_STRING | MIIM_SUBMENU,
                     fType: MFT_STRING,
-                    fState: if *enabled { windows::Win32::UI::WindowsAndMessaging::MENU_ITEM_STATE(0) } else { MFS_DISABLED },
+                    fState: if *enabled {
+                        windows::Win32::UI::WindowsAndMessaging::MENU_ITEM_STATE(0)
+                    } else {
+                        MFS_DISABLED
+                    },
                     hSubMenu: sub,
                     dwTypeData: PWSTR(text.as_mut_ptr()),
                     ..Default::default()
@@ -89,10 +119,17 @@ fn windows_build() -> u32 {
     type RtlGetVersion = unsafe extern "system" fn(*mut OSVERSIONINFOW) -> i32;
     // SAFETY: ntdll is always loaded; the function has the documented signature.
     unsafe {
-        let Ok(ntdll) = GetModuleHandleW(w!("ntdll.dll")) else { return 0 };
-        let Some(f) = GetProcAddress(ntdll, PCSTR(c"RtlGetVersion".as_ptr().cast())) else { return 0 };
+        let Ok(ntdll) = GetModuleHandleW(w!("ntdll.dll")) else {
+            return 0;
+        };
+        let Some(f) = GetProcAddress(ntdll, PCSTR(c"RtlGetVersion".as_ptr().cast())) else {
+            return 0;
+        };
         let f: RtlGetVersion = std::mem::transmute(f);
-        let mut v = OSVERSIONINFOW { dwOSVersionInfoSize: std::mem::size_of::<OSVERSIONINFOW>() as u32, ..Default::default() };
+        let mut v = OSVERSIONINFOW {
+            dwOSVersionInfoSize: std::mem::size_of::<OSVERSIONINFOW>() as u32,
+            ..Default::default()
+        };
         if f(&mut v) == 0 { v.dwBuildNumber } else { 0 }
     }
 }
@@ -108,7 +145,9 @@ fn enable_dark_menus() {
         }
         // SAFETY: both ordinals have been stable since 1903; the signatures are `int(int)` and `void()`.
         unsafe {
-            let Ok(ux) = LoadLibraryW(w!("uxtheme.dll")) else { return };
+            let Ok(ux) = LoadLibraryW(w!("uxtheme.dll")) else {
+                return;
+            };
             let set = GetProcAddress(ux, PCSTR(135usize as *const u8));
             let flush = GetProcAddress(ux, PCSTR(136usize as *const u8));
             if let (Some(set), Some(flush)) = (set, flush) {
@@ -132,7 +171,10 @@ pub fn show(hwnd: HWND, entries: &[Entry], anchor: Anchor) -> Option<Action> {
         fill(root, entries, &mut actions);
         let _ = SetForegroundWindow(hwnd);
         let mut flags = TPM_RETURNCMD | TPM_RIGHTBUTTON;
-        let mut params = TPMPARAMS { cbSize: std::mem::size_of::<TPMPARAMS>() as u32, ..Default::default() };
+        let mut params = TPMPARAMS {
+            cbSize: std::mem::size_of::<TPMPARAMS>() as u32,
+            ..Default::default()
+        };
         let exclude = match anchor.avoid {
             Some(r) => {
                 flags |= TPM_RIGHTALIGN | TPM_BOTTOMALIGN;
@@ -148,6 +190,9 @@ pub fn show(hwnd: HWND, entries: &[Entry], anchor: Anchor) -> Option<Action> {
         let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
         let _ = DestroyMenu(root);
         let _ = SetFocus(Some(hwnd));
-        usize::try_from(id).ok().and_then(|i| i.checked_sub(1)).and_then(|i| actions.into_iter().nth(i))
+        usize::try_from(id)
+            .ok()
+            .and_then(|i| i.checked_sub(1))
+            .and_then(|i| actions.into_iter().nth(i))
     }
 }

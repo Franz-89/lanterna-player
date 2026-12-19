@@ -16,7 +16,11 @@ impl App {
         self.sync_bar();
         self.sync_orient();
         let (title, empty) = (self.title.clone(), self.empty_visible());
-        let t = if self.controls_visible { 1.0 } else { self.ui.as_ref().map_or(0.0, Ui::controls_t) };
+        let t = if self.controls_visible {
+            1.0
+        } else {
+            self.ui.as_ref().map_or(0.0, Ui::controls_t)
+        };
         self.with_ui(|ui| {
             ui.set_title(&title)?;
             ui.set_empty_visible(empty)?;

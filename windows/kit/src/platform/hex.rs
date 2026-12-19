@@ -22,7 +22,10 @@ mod tests {
         let all: Vec<u8> = (0..=255).collect();
         let text = encode_hex(&all);
         assert_eq!(text.len(), 512);
-        assert!(text.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)));
+        assert!(
+            text.bytes()
+                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+        );
         assert_eq!(&text[510..], "ff");
     }
 }

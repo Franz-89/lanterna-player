@@ -11,11 +11,17 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{CloseHandle, ERROR_MORE_DATA, ERROR_SUCCESS, FILETIME, HANDLE, WAIT_OBJECT_0};
-use windows::Win32::System::RestartManager::{CCH_RM_SESSION_KEY, RM_PROCESS_INFO, RM_UNIQUE_PROCESS,
-    RmCancelCurrentTask, RmEndSession, RmGetList, RmRegisterResources, RmShutdown, RmStartSession};
-use windows::Win32::System::Threading::{GetProcessTimes, OpenProcess, PROCESS_NAME_WIN32,
-    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW, WaitForSingleObject};
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_MORE_DATA, ERROR_SUCCESS, FILETIME, HANDLE, WAIT_OBJECT_0,
+};
+use windows::Win32::System::RestartManager::{
+    CCH_RM_SESSION_KEY, RM_PROCESS_INFO, RM_UNIQUE_PROCESS, RmCancelCurrentTask, RmEndSession,
+    RmGetList, RmRegisterResources, RmShutdown, RmStartSession,
+};
+use windows::Win32::System::Threading::{
+    GetProcessTimes, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW, WaitForSingleObject,
+};
 use windows::core::{PCWSTR, PWSTR};
 
 use crate::fs_ops::is_reparse_point;
@@ -56,7 +62,12 @@ fn manager_error(error: io::Error) -> io::Error {
 /// Executables and libraries of the install that the swap replaces. `only` limits the list to
 /// these relative paths (any case, `/` separated), for a folder shared with other files.
 pub(crate) fn replaceable_files(dir: &Path, only: Option<&[String]>) -> io::Result<Vec<PathBuf>> {
-    fn walk(root: &Path, prefix: &str, only: Option<&[String]>, found: &mut Vec<PathBuf>) -> io::Result<()> {
+    fn walk(
+        root: &Path,
+        prefix: &str,
+        only: Option<&[String]>,
+        found: &mut Vec<PathBuf>,
+    ) -> io::Result<()> {
         let entries = match std::fs::read_dir(root) {
             Ok(entries) => entries,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -64,8 +75,14 @@ pub(crate) fn replaceable_files(dir: &Path, only: Option<&[String]>) -> io::Resu
         };
         for entry in entries {
             let entry = entry?;
-            let Ok(name) = entry.file_name().into_string() else { continue };
-            let rel = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            let rel = if prefix.is_empty() {
+                name.clone()
+            } else {
+                format!("{prefix}/{name}")
+            };
             let meta = std::fs::symlink_metadata(entry.path())?;
             if is_reparse_point(&meta) {
                 continue;
@@ -75,7 +92,9 @@ pub(crate) fn replaceable_files(dir: &Path, only: Option<&[String]>) -> io::Resu
             } else {
                 let key = rel.to_lowercase();
                 let program = key.ends_with(".exe") || key.ends_with(".dll");
-                if program && only.is_none_or(|list| list.iter().any(|known| known.to_lowercase() == key)) {
+                if program
+                    && only.is_none_or(|list| list.iter().any(|known| known.to_lowercase() == key))
+                {
                     found.push(entry.path());
                 }
             }
@@ -98,8 +117,14 @@ impl Session {
         let mut handle = 0u32;
         let mut key = [0u16; CCH_RM_SESSION_KEY as usize + 1];
         // SAFETY: both pointers refer to live locals, and `key` has the size the API requires.
-        win32(unsafe { RmStartSession(&mut handle, None, PWSTR(key.as_mut_ptr())) })
-            .map_err(|error| io::Error::new(error.kind(), format!("Cannot start the Restart Manager: {error}")))?;
+        win32(unsafe { RmStartSession(&mut handle, None, PWSTR(key.as_mut_ptr())) }).map_err(
+            |error| {
+                io::Error::new(
+                    error.kind(),
+                    format!("Cannot start the Restart Manager: {error}"),
+                )
+            },
+        )?;
         Ok(Self(handle))
     }
 
@@ -126,12 +151,19 @@ impl Session {
             let first = list.as_mut_ptr();
             // SAFETY: `list` holds `capacity` initialised entries and the counters match it.
             let status = unsafe {
-                RmGetList(self.0, &mut needed, &mut have, (capacity > 0).then_some(first), &mut reasons)
+                RmGetList(
+                    self.0,
+                    &mut needed,
+                    &mut have,
+                    (capacity > 0).then_some(first),
+                    &mut reasons,
+                )
             };
             if status == ERROR_SUCCESS {
                 if reasons != 0 {
                     return Err(io::Error::other(format!(
-                        "Windows would need a restart to replace files that are in use (reason {reasons})")));
+                        "Windows would need a restart to replace files that are in use (reason {reasons})"
+                    )));
                 }
                 list.truncate(have as usize);
                 return Ok(list);
@@ -142,7 +174,9 @@ impl Session {
             capacity = needed.saturating_add(4);
             list = vec![RM_PROCESS_INFO::default(); capacity as usize];
         }
-        Err(io::Error::other("The list of running programs keeps changing"))
+        Err(io::Error::other(
+            "The list of running programs keeps changing",
+        ))
     }
 }
 
@@ -155,7 +189,12 @@ impl Drop for Session {
 
 fn app_name(info: &RM_PROCESS_INFO) -> String {
     let name = &info.strAppName;
-    String::from_utf16_lossy(&name[..name.iter().position(|unit| *unit == 0).unwrap_or(name.len())])
+    String::from_utf16_lossy(
+        &name[..name
+            .iter()
+            .position(|unit| *unit == 0)
+            .unwrap_or(name.len())],
+    )
 }
 
 struct Process(HANDLE);
@@ -186,8 +225,14 @@ fn same_time(a: FILETIME, b: FILETIME) -> bool {
 fn verify(info: &RM_PROCESS_INFO, player: &Path) -> Option<Lanterna> {
     // SAFETY: plain query of a process by id; the handle is owned by `Process`.
     let handle = unsafe {
-        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, false, info.Process.dwProcessId)
-    }.ok().map(Process)?;
+        OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+            false,
+            info.Process.dwProcessId,
+        )
+    }
+    .ok()
+    .map(Process)?;
     let (mut created, mut unused) = (FILETIME::default(), FILETIME::default());
     let (mut kernel, mut user) = (FILETIME::default(), FILETIME::default());
     // SAFETY: the handle is open and the outputs are live locals.
@@ -198,9 +243,24 @@ fn verify(info: &RM_PROCESS_INFO, player: &Path) -> Option<Lanterna> {
     let mut buffer = [0u16; 1024];
     let mut length = buffer.len() as u32;
     // SAFETY: `buffer` and `length` describe the same live memory.
-    unsafe { QueryFullProcessImageNameW(handle.0, PROCESS_NAME_WIN32, PWSTR(buffer.as_mut_ptr()), &mut length) }.ok()?;
-    let image = PathBuf::from(<std::ffi::OsString as std::os::windows::ffi::OsStringExt>::from_wide(&buffer[..length as usize]));
-    is_player_image(&image, player).then_some(Lanterna { handle, id: info.Process })
+    unsafe {
+        QueryFullProcessImageNameW(
+            handle.0,
+            PROCESS_NAME_WIN32,
+            PWSTR(buffer.as_mut_ptr()),
+            &mut length,
+        )
+    }
+    .ok()?;
+    let image = PathBuf::from(
+        <std::ffi::OsString as std::os::windows::ffi::OsStringExt>::from_wide(
+            &buffer[..length as usize],
+        ),
+    );
+    is_player_image(&image, player).then_some(Lanterna {
+        handle,
+        id: info.Process,
+    })
 }
 
 fn busy(message: String) -> io::Error {
@@ -208,15 +268,21 @@ fn busy(message: String) -> io::Error {
 }
 
 fn still_running(cause: &str) -> io::Error {
-    busy(format!("Lanterna cannot be updated because it is still running. Close it and try again. ({cause})"))
+    busy(format!(
+        "Lanterna cannot be updated because it is still running. Close it and try again. ({cause})"
+    ))
 }
 
 /// Shuts the given processes down in a session of their own, which the worker ends.
-fn shutdown(processes: Vec<RM_UNIQUE_PROCESS>, timeout: Duration, check_cancelled: &dyn Fn() -> io::Result<()>)
-    -> io::Result<()>
-{
+fn shutdown(
+    processes: Vec<RM_UNIQUE_PROCESS>,
+    timeout: Duration,
+    check_cancelled: &dyn Fn() -> io::Result<()>,
+) -> io::Result<()> {
     if SHUTDOWN_ACTIVE.swap(true, Ordering::SeqCst) {
-        return Err(busy("A previous attempt to close Lanterna is still in progress".into()));
+        return Err(busy(
+            "A previous attempt to close Lanterna is still in progress".into(),
+        ));
     }
     let published = Arc::new(AtomicU32::new(0));
     let (sender, receiver) = mpsc::channel();
@@ -230,9 +296,14 @@ fn shutdown(processes: Vec<RM_UNIQUE_PROCESS>, timeout: Duration, check_cancelle
             session.register_processes(&processes)?;
             {
                 // Cancelling while the resources were still being registered must not close anything.
-                let mut state = worker_gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                let mut state = worker_gate
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
                 if state.stopped {
-                    return Err(io::Error::new(io::ErrorKind::Interrupted, "stopped before the shutdown"));
+                    return Err(io::Error::new(
+                        io::ErrorKind::Interrupted,
+                        "stopped before the shutdown",
+                    ));
                 }
                 state.started = true;
             }
@@ -248,7 +319,9 @@ fn shutdown(processes: Vec<RM_UNIQUE_PROCESS>, timeout: Duration, check_cancelle
     let deadline = Instant::now() + timeout;
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
-        let stop = check_cancelled().err().or_else(|| remaining.is_zero().then(|| still_running("timed out")));
+        let stop = check_cancelled()
+            .err()
+            .or_else(|| remaining.is_zero().then(|| still_running("timed out")));
         if let Some(error) = stop {
             let started = {
                 let mut state = gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -275,7 +348,9 @@ fn shutdown(processes: Vec<RM_UNIQUE_PROCESS>, timeout: Duration, check_cancelle
         match receiver.recv_timeout(remaining.min(POLL)) {
             Ok(result) => return result.map_err(|error| still_running(&error.to_string())),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(mpsc::RecvTimeoutError::Disconnected) => return Err(still_running("Restart Manager stopped unexpectedly")),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(still_running("Restart Manager stopped unexpectedly"));
+            }
         }
     }
 }
@@ -283,9 +358,13 @@ fn shutdown(processes: Vec<RM_UNIQUE_PROCESS>, timeout: Duration, check_cancelle
 /// Closes the Lanterna that uses `files`. `on_closing` runs once, when there is something to close.
 /// Returns at the deadline at the latest, and fails, leaving everything untouched, when anything
 /// else uses the files or Lanterna does not leave.
-pub(crate) fn close_users(files: &[PathBuf], player: &Path, timeout: Duration,
-    on_closing: &mut dyn FnMut(), check_cancelled: impl Fn() -> io::Result<()>) -> io::Result<()>
-{
+pub(crate) fn close_users(
+    files: &[PathBuf],
+    player: &Path,
+    timeout: Duration,
+    on_closing: &mut dyn FnMut(),
+    check_cancelled: impl Fn() -> io::Result<()>,
+) -> io::Result<()> {
     if files.is_empty() {
         return Ok(());
     }
@@ -309,16 +388,26 @@ pub(crate) fn close_users(files: &[PathBuf], player: &Path, timeout: Duration,
     if !others.is_empty() {
         return Err(busy(format!(
             "Lanterna cannot be updated because other programs use its files: {}. Close them and try again.",
-            others.join(", "))));
+            others.join(", ")
+        )));
     }
-    log::info!("Closing before the update: {}", found.iter().map(app_name).collect::<Vec<_>>().join(", "));
+    log::info!(
+        "Closing before the update: {}",
+        found.iter().map(app_name).collect::<Vec<_>>().join(", ")
+    );
     on_closing();
     check_cancelled()?;
-    shutdown(ours.iter().map(|process| process.id).collect(),
-        deadline.saturating_duration_since(Instant::now()), &check_cancelled)?;
+    shutdown(
+        ours.iter().map(|process| process.id).collect(),
+        deadline.saturating_duration_since(Instant::now()),
+        &check_cancelled,
+    )?;
     for process in &ours {
         check_cancelled()?;
-        let left = deadline.saturating_duration_since(Instant::now()).as_millis().min(u128::from(u32::MAX - 1)) as u32;
+        let left = deadline
+            .saturating_duration_since(Instant::now())
+            .as_millis()
+            .min(u128::from(u32::MAX - 1)) as u32;
         // SAFETY: waits on a handle this function owns.
         if unsafe { WaitForSingleObject(process.handle.0, left) } != WAIT_OBJECT_0 {
             return Err(still_running("it did not exit in time"));
@@ -331,7 +420,9 @@ pub(crate) fn close_users(files: &[PathBuf], player: &Path, timeout: Duration,
     if left.is_empty() {
         Ok(())
     } else {
-        Err(still_running(&left.iter().map(app_name).collect::<Vec<_>>().join(", ")))
+        Err(still_running(
+            &left.iter().map(app_name).collect::<Vec<_>>().join(", "),
+        ))
     }
 }
 

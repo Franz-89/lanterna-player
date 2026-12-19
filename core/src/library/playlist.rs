@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::media::formats::{MediaKind, is_media_file, kind_of_path};
+pub use crate::media::formats::{VIDEO_EXTENSIONS, is_video_file};
 use crate::video360::insta360::{lrv_original_of, primary_of};
-pub use crate::media::formats::{is_video_file, VIDEO_EXTENSIONS};
 
 /// Case-insensitive natural order: digit runs compare by value (`ep2` < `ep10`).
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
@@ -53,7 +53,8 @@ fn take_digits<I: Iterator<Item = char>>(it: &mut std::iter::Peekable<I>) -> Str
 /// An Insta360 file that folder playlists leave out because another entry stands for it: the `_10_`
 /// file of a pair (its `_00_` file exists) or an LRV preview (its `VID_..._00_` recording exists).
 fn is_hidden_insta360(path: &Path) -> bool {
-    primary_of(path) != path || lrv_original_of(path).is_some_and(|original| exists_ignoring_case(&original))
+    primary_of(path) != path
+        || lrv_original_of(path).is_some_and(|original| exists_ignoring_case(&original))
 }
 
 /// `path` is a file, or a file of the same folder has its name in other letter case: the recording
@@ -62,14 +63,21 @@ fn exists_ignoring_case(path: &Path) -> bool {
     if path.is_file() {
         return true;
     }
-    let Some(name) = path.file_name().and_then(|n| n.to_str()) else { return false };
-    let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    let dir = path
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
     // Same cap as the LRV lookup: a folder of recordings has a few hundred files.
     std::fs::read_dir(dir).is_ok_and(|entries| {
-        entries
-            .take(100_000)
-            .filter_map(Result::ok)
-            .any(|e| e.file_name().to_str().is_some_and(|n| n.eq_ignore_ascii_case(name)) && e.path().is_file())
+        entries.take(100_000).filter_map(Result::ok).any(|e| {
+            e.file_name()
+                .to_str()
+                .is_some_and(|n| n.eq_ignore_ascii_case(name))
+                && e.path().is_file()
+        })
     })
 }
 
@@ -97,7 +105,8 @@ impl Repeat {
 /// folder, [`Repeat::Folder`] always allows it because the playlist wraps round; otherwise the
 /// ends have no neighbour. Callers that never wrap (media-session controls) pass [`Repeat::Off`].
 pub fn can_step(position: Option<(usize, usize)>, forward: bool, repeat: Repeat) -> bool {
-    position.is_some_and(|(i, n)| repeat == Repeat::Folder || if forward { i + 1 < n } else { i > 0 })
+    position
+        .is_some_and(|(i, n)| repeat == Repeat::Folder || if forward { i + 1 < n } else { i > 0 })
 }
 
 /// The A-B repeat of the open file: nothing, a first point waiting for the second, or the range
@@ -123,7 +132,9 @@ impl AbLoop {
         }
         match self {
             Self::Off => Self::Point(position),
-            Self::Point(a) if (position - a).abs() >= 0.001 => Self::Range(a.min(position), a.max(position)),
+            Self::Point(a) if (position - a).abs() >= 0.001 => {
+                Self::Range(a.min(position), a.max(position))
+            }
             _ => self,
         }
     }
@@ -149,7 +160,11 @@ pub enum OpenSelection {
 impl OpenSelection {
     /// One path is a [`Single`](Self::Single) file, anything else a playlist.
     pub fn from_paths(mut paths: Vec<PathBuf>) -> Self {
-        if paths.len() == 1 { Self::Single(paths.remove(0)) } else { Self::Playlist(paths) }
+        if paths.len() == 1 {
+            Self::Single(paths.remove(0))
+        } else {
+            Self::Playlist(paths)
+        }
     }
 
     pub fn into_paths(self) -> Vec<PathBuf> {
@@ -181,7 +196,11 @@ pub fn prepare_open(paths: Vec<PathBuf>, policy: OpenSelectionPolicy) -> OpenSel
     }
     if policy.media_first {
         let media: Vec<PathBuf> = paths.iter().filter(|p| is_media_file(p)).cloned().collect();
-        paths = if media.is_empty() { paths.into_iter().take(1).collect() } else { media };
+        paths = if media.is_empty() {
+            paths.into_iter().take(1).collect()
+        } else {
+            media
+        };
     }
     if policy.prune_missing {
         let existing: Vec<PathBuf> = paths.iter().filter(|p| p.is_file()).cloned().collect();
@@ -233,7 +252,12 @@ pub struct FolderPlaylist {
 
 impl FolderPlaylist {
     fn new(items: Vec<PathBuf>, index: usize) -> Self {
-        Self { items, index, repeat: Repeat::Off, shuffle: None }
+        Self {
+            items,
+            index,
+            repeat: Repeat::Off,
+            shuffle: None,
+        }
     }
 
     /// Builds the playlist for `path`. Unknown extensions use video siblings.
@@ -244,19 +268,30 @@ impl FolderPlaylist {
     /// `VID_..._00_` recording is in the folder is hidden too; opening the LRV itself keeps it in the list.
     pub fn for_file(path: &Path) -> FolderPlaylist {
         let path = &primary_of(path);
-        let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        let dir = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
         let kind = kind_of_path(path).unwrap_or(MediaKind::Video);
         let mut items: Vec<PathBuf> = std::fs::read_dir(dir)
             .map(|rd| {
                 rd.filter_map(|e| e.ok())
                     .map(|e| e.path())
-                    .filter(|p| kind_of_path(p) == Some(kind) && p.is_file() && !is_hidden_insta360(p))
+                    .filter(|p| {
+                        kind_of_path(p) == Some(kind) && p.is_file() && !is_hidden_insta360(p)
+                    })
                     .collect()
             })
             .unwrap_or_default();
-        let name_of = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let name_of = |p: &Path| {
+            p.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
         let target = name_of(path);
-        let known = items.iter().any(|p| name_of(p).eq_ignore_ascii_case(&target));
+        let known = items
+            .iter()
+            .any(|p| name_of(p).eq_ignore_ascii_case(&target));
         if !known {
             items.push(path.to_path_buf());
         }
@@ -273,8 +308,13 @@ impl FolderPlaylist {
     /// names it (and names the `_00_` file again once that one plays). Any other path, or one that
     /// does not belong to the current entry's pair, is ignored.
     pub fn set_current_path(&mut self, played: &Path) {
-        let Some(current) = self.items.get_mut(self.index) else { return };
-        if current != played && crate::video360::insta360::is_insta360_name(played) && primary_of(played) == primary_of(current) {
+        let Some(current) = self.items.get_mut(self.index) else {
+            return;
+        };
+        if current != played
+            && crate::video360::insta360::is_insta360_name(played)
+            && primary_of(played) == primary_of(current)
+        {
             *current = played.to_path_buf();
         }
     }
@@ -300,7 +340,10 @@ impl FolderPlaylist {
 
     /// Builds a playlist from an already ordered selection (supported extensions only). `current`
     /// stays current when it is in the list; otherwise the first item is.
-    pub fn from_selection(paths: impl IntoIterator<Item = impl AsRef<Path>>, current: Option<&Path>) -> Self {
+    pub fn from_selection(
+        paths: impl IntoIterator<Item = impl AsRef<Path>>,
+        current: Option<&Path>,
+    ) -> Self {
         let mut playlist = Self::from_files(paths);
         if let Some(current) = current
             && let Some(index) = playlist.items.iter().position(|p| p == current)
@@ -325,10 +368,16 @@ impl FolderPlaylist {
     /// Shuffles with the current item first, or restores the original order at the current item.
     pub fn set_shuffle(&mut self, enabled: bool) {
         if enabled {
-            let seed = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_nanos() as u64);
+            let seed = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |time| time.as_nanos() as u64);
             self.enable_shuffle(seed);
         } else if let Some(mut shuffle) = self.shuffle.take() {
-            self.index = shuffle.natural_indices.get(self.index).copied().unwrap_or(0);
+            self.index = shuffle
+                .natural_indices
+                .get(self.index)
+                .copied()
+                .unwrap_or(0);
             for i in 0..self.items.len() {
                 while shuffle.natural_indices[i] != i {
                     let target = shuffle.natural_indices[i];
@@ -342,7 +391,10 @@ impl FolderPlaylist {
         if self.is_shuffled() {
             return;
         }
-        let mut shuffle = Shuffle { rng: seed, natural_indices: (0..self.items.len()).collect() };
+        let mut shuffle = Shuffle {
+            rng: seed,
+            natural_indices: (0..self.items.len()).collect(),
+        };
         if !self.items.is_empty() {
             shuffle.swap(&mut self.items, 0, self.index);
             shuffle.shuffle_from(&mut self.items, 1);

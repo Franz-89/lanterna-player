@@ -21,7 +21,16 @@ fn find_frame_accepts_any_frame_number_and_clear_removes_old_frames() {
 }
 
 fn lens(u: f64, v: f64, radius: f64, roll: f64) -> FisheyeLens {
-    FisheyeLens { u, v, radius, yaw: 0.0, pitch: 0.0, roll, half_fov: 95.0, k: [0.0; 5] }
+    FisheyeLens {
+        u,
+        v,
+        radius,
+        yaw: 0.0,
+        pitch: 0.0,
+        roll,
+        half_fov: 95.0,
+        k: [0.0; 5],
+    }
 }
 
 #[test]
@@ -43,11 +52,15 @@ fn the_crop_of_a_side_by_side_preview_stays_in_the_left_half() {
 
 #[test]
 fn a_turned_lens_is_cropped_sideways_and_turned_back() {
-    let crop = |roll| fisheye_crop_filter(&lens(0.25, 0.5, 0.5, roll), false, true, 1000, 1000).unwrap();
+    let crop =
+        |roll| fisheye_crop_filter(&lens(0.25, 0.5, 0.5, roll), false, true, 1000, 1000).unwrap();
     assert_eq!(crop(91.9), "crop=324:576:338:212,transpose=1,scale=320:-2");
     assert_eq!(crop(-90.2), "crop=324:576:338:212,transpose=2,scale=320:-2");
     assert_eq!(crop(179.4), "crop=576:324:212:338,hflip,vflip,scale=320:-2");
-    assert_eq!(crop(-179.3), "crop=576:324:212:338,hflip,vflip,scale=320:-2");
+    assert_eq!(
+        crop(-179.3),
+        "crop=576:324:212:338,hflip,vflip,scale=320:-2"
+    );
     assert_eq!(crop(44.0), "crop=576:324:212:338,scale=320:-2");
 }
 
@@ -56,22 +69,40 @@ fn a_crop_never_leaves_the_picture_and_nonsense_gives_no_filter() {
     let f = fisheye_crop_filter(&lens(0.04, 0.5, 0.7, 0.0), false, true, 400, 400).unwrap();
     // Centre x = 0.04 * 400 = 16 with radius 280: the crop is pushed back inside the 400 x 400 picture.
     assert!(f.starts_with("crop=320:180:0:110,"), "{f}");
-    assert_eq!(fisheye_crop_filter(&lens(0.25, 0.5, 0.5, 0.0), false, true, 10, 10), None);
-    assert_eq!(fisheye_crop_filter(&lens(f64::NAN, 0.5, 0.5, 0.0), false, true, 1000, 1000), None);
+    assert_eq!(
+        fisheye_crop_filter(&lens(0.25, 0.5, 0.5, 0.0), false, true, 10, 10),
+        None
+    );
+    assert_eq!(
+        fisheye_crop_filter(&lens(f64::NAN, 0.5, 0.5, 0.0), false, true, 1000, 1000),
+        None
+    );
 }
 
 #[test]
 fn only_insta360_thumbnails_get_a_versioned_cache_name() {
-    assert_eq!(thumbnail_version_tag(Path::new("a/VID_1_00_001.insv")), "-i360v1");
-    assert_eq!(thumbnail_version_tag(Path::new("a/LRV_1_11_001.LRV")), "-i360v1");
+    assert_eq!(
+        thumbnail_version_tag(Path::new("a/VID_1_00_001.insv")),
+        "-i360v1"
+    );
+    assert_eq!(
+        thumbnail_version_tag(Path::new("a/LRV_1_11_001.LRV")),
+        "-i360v1"
+    );
     assert_eq!(thumbnail_version_tag(Path::new("a/movie.mp4")), "");
-    assert_eq!(thumbnail_version_tag(Path::new("a/CAM_1_0003_D.OSV")), "-osvv3");
+    assert_eq!(
+        thumbnail_version_tag(Path::new("a/CAM_1_0003_D.OSV")),
+        "-osvv3"
+    );
 }
 
 #[test]
 fn the_filter_is_computed_once_per_file() {
     let mut cache = Some((PathBuf::from("a.insv"), Some("kept".to_string())));
-    assert_eq!(cached_filter(&mut cache, Path::new("a.insv")).as_deref(), Some("kept"));
+    assert_eq!(
+        cached_filter(&mut cache, Path::new("a.insv")).as_deref(),
+        Some("kept")
+    );
     // Another file replaces the remembered one.
     assert_eq!(cached_filter(&mut cache, Path::new("b.mp4")), None);
     assert_eq!(cache, Some((PathBuf::from("b.mp4"), None)));
@@ -93,7 +124,9 @@ fn the_front_lens_is_the_one_looking_nearest_to_yaw_0() {
 
 #[test]
 fn a_real_osmo_360_thumbnail_crops_the_front_lens_from_its_own_track() {
-    let Some(p) = existing_camera_sample("dji-osmo360/CAM_20250715191201_0003_D.OSV") else { return };
+    let Some(p) = existing_camera_sample("dji-osmo360/CAM_20250715191201_0003_D.OSV") else {
+        return;
+    };
     let f = insta360_filter(&p).expect("filter");
     // Track 1 (vid 2) holds the front lens; its circle is centred near (1911, 1916) of 3840 x 3840.
     assert!(f.starts_with("vid=2,vf="), "{f}");
@@ -107,7 +140,9 @@ fn a_real_osmo_360_thumbnail_crops_the_front_lens_from_its_own_track() {
 
 #[test]
 fn a_real_osmo_360_ii_thumbnail_crops_the_front_lens_from_the_first_track() {
-    let Some(p) = existing_camera_sample("dji-osmo360-ii/CAM_20260822131942_0016_D_1.osv") else { return };
+    let Some(p) = existing_camera_sample("dji-osmo360-ii/CAM_20260822131942_0016_D_1.osv") else {
+        return;
+    };
     // Track 0 holds the front lens, which is lens 1: no `vid`, the player's default first track.
     let f = insta360_filter(&p).expect("filter");
     assert!(f.starts_with("vf="), "{f}");
@@ -117,5 +152,8 @@ fn a_real_osmo_360_ii_thumbnail_crops_the_front_lens_from_the_first_track() {
 #[test]
 fn other_files_get_no_filter() {
     assert_eq!(insta360_filter(Path::new("movie.mp4")), None);
-    assert_eq!(insta360_filter(Path::new("Z:/missing/VID_1_00_001.insv")), None);
+    assert_eq!(
+        insta360_filter(Path::new("Z:/missing/VID_1_00_001.insv")),
+        None
+    );
 }

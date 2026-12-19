@@ -8,32 +8,37 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, FillRect, GetStockObject, HBRUSH, HDC, ScreenToClient};
+use windows::Win32::Graphics::Gdi::{
+    BLACK_BRUSH, FillRect, GetStockObject, HBRUSH, HDC, ScreenToClient,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_RETURN, VK_SNAPSHOT};
 use windows::Win32::UI::Shell::{DragFinish, DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, DestroyWindow, GetClientRect, GetWindowRect, HTBORDER, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION,
-    HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, IDC_ARROW, IDC_SIZEALL, LoadCursorW, MINMAXINFO, SC_MAXIMIZE,
-    PostMessageW, PostQuitMessage, SIZE_MINIMIZED, SendMessageW, SetCursor, SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER,
-    WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_COPYDATA, WM_DESTROY, WM_DPICHANGED, WM_DROPFILES,
-    WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCHITTEST, WM_GETOBJECT, WM_NCLBUTTONDOWN, WM_SETCURSOR, WM_SIZE, WM_SIZING, WM_SYSKEYDOWN,
-    WM_SYSCOMMAND, WM_TIMER, WM_QUERYENDSESSION, WM_ENDSESSION,
+    DefWindowProcW, DestroyWindow, GetClientRect, GetWindowRect, HTBORDER, HTBOTTOM, HTBOTTOMLEFT,
+    HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, IDC_ARROW,
+    IDC_SIZEALL, LoadCursorW, MINMAXINFO, PostMessageW, PostQuitMessage, SC_MAXIMIZE,
+    SIZE_MINIMIZED, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetCursor, SetWindowPos,
+    WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_COPYDATA, WM_DESTROY,
+    WM_DPICHANGED, WM_DROPFILES, WM_ENDSESSION, WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITSIZEMOVE,
+    WM_GETMINMAXINFO, WM_GETOBJECT, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDOWN,
+    WM_QUERYENDSESSION, WM_SETCURSOR, WM_SIZE, WM_SIZING, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_TIMER,
 };
 
-use crate::app::{
-    self, DEFER_SIZE, TIMER_ANIM, TIMER_CAST_RECAST, TIMER_CAST_SEARCH, TIMER_CAST_TICK, TIMER_CLICK, TIMER_IDLE, TIMER_INTEGRATE, TIMER_MEASURE,
-    TIMER_MEASURE_LIMIT, TIMER_OSD, TIMER_THUMB, TIMER_UPDATE, TIMER_WORKING, Unavailable, WM_EXTERNAL_REQUEST, WM_FILE_PICKED, WM_MENU_REQUEST,
-    WM_RECENT_THUMBS, WM_THUMB, with_app,
-};
-use crate::video::engine::WM_CORE;
-use crate::menus::menu;
-use crate::media_session::smtc::{self, WM_SMTC, WM_SMTC_THUMBNAIL};
-use crate::platform::util::{hiword, loword, point_of, wheel_delta};
 use crate::a11y::uia;
 use crate::app::single;
+use crate::app::{
+    self, DEFER_SIZE, TIMER_ANIM, TIMER_CAST_RECAST, TIMER_CAST_SEARCH, TIMER_CAST_TICK,
+    TIMER_CLICK, TIMER_IDLE, TIMER_INTEGRATE, TIMER_MEASURE, TIMER_MEASURE_LIMIT, TIMER_OSD,
+    TIMER_THUMB, TIMER_UPDATE, TIMER_WORKING, Unavailable, WM_EXTERNAL_REQUEST, WM_FILE_PICKED,
+    WM_MENU_REQUEST, WM_RECENT_THUMBS, WM_THUMB, with_app,
+};
+use crate::media_session::smtc::{self, WM_SMTC, WM_SMTC_THUMBNAIL};
+use crate::menus::menu;
 use crate::platform::taskbar;
+use crate::platform::util::{hiword, loword, point_of, wheel_delta};
 use crate::theme;
+use crate::video::engine::WM_CORE;
 use crate::window;
 
 /// `THBN_CLICKED`: a taskbar thumbnail toolbar button was pressed (high word of `WM_COMMAND`'s `wParam`).
@@ -69,7 +74,12 @@ pub fn set_cursor_hidden(hwnd: HWND, hidden: bool) {
     unsafe {
         let lparam = LPARAM((HTCLIENT as isize) | ((WM_MOUSEMOVE as isize) << 16));
         if hidden {
-            SendMessageW(hwnd, WM_SETCURSOR, Some(WPARAM(hwnd.0 as usize)), Some(lparam));
+            SendMessageW(
+                hwnd,
+                WM_SETCURSOR,
+                Some(WPARAM(hwnd.0 as usize)),
+                Some(lparam),
+            );
         } else {
             SetCursor(LoadCursorW(None, IDC_ARROW).ok());
         }
@@ -85,7 +95,12 @@ fn run_pending_drag(hwnd: HWND) {
     if let Ok(Some((x, y))) = with_app(|a| a.pending_window_drag.take()) {
         // SAFETY: enters the system move loop for our own window.
         unsafe {
-            SendMessageW(hwnd, WM_NCLBUTTONDOWN, Some(WPARAM(HTCAPTION as usize)), Some(make_lparam(x, y)));
+            SendMessageW(
+                hwnd,
+                WM_NCLBUTTONDOWN,
+                Some(WPARAM(HTCAPTION as usize)),
+                Some(make_lparam(x, y)),
+            );
         }
     }
 }
@@ -110,7 +125,11 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             WM_ERASEBKGND => {
                 let mut r = RECT::default();
                 let _ = GetClientRect(hwnd, &mut r);
-                FillRect(HDC(wp.0 as *mut c_void), &r, HBRUSH(GetStockObject(BLACK_BRUSH).0));
+                FillRect(
+                    HDC(wp.0 as *mut c_void),
+                    &r,
+                    HBRUSH(GetStockObject(BLACK_BRUSH).0),
+                );
                 LRESULT(1)
             }
             WM_NCCALCSIZE if crate::pip::window::pip_active() && wp.0 != 0 => {
@@ -134,7 +153,12 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             }
             WM_SIZING if crate::pip::window::pip_active() => {
                 let min = (theme::PIP_MIN_W * window::dpi_of(hwnd) as f32 / 96.0) as i32;
-                crate::pip::window::constrain_aspect(&mut *(lp.0 as *mut RECT), wp.0 as u32, crate::pip::window::pip_aspect(), min);
+                crate::pip::window::constrain_aspect(
+                    &mut *(lp.0 as *mut RECT),
+                    wp.0 as u32,
+                    crate::pip::window::pip_aspect(),
+                    min,
+                );
                 LRESULT(1)
             }
             WM_NCHITTEST if crate::audio_mode::frame::audio_framed() => {
@@ -146,15 +170,26 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                     _ => hit,
                 }
             }
-            WM_SYSCOMMAND if crate::audio_mode::frame::audio_framed() && (wp.0 as u32 & 0xFFF0) == SC_MAXIMIZE => LRESULT(0),
+            WM_SYSCOMMAND
+                if crate::audio_mode::frame::audio_framed()
+                    && (wp.0 as u32 & 0xFFF0) == SC_MAXIMIZE =>
+            {
+                LRESULT(0)
+            }
             WM_GETMINMAXINFO => {
                 let info = &mut *(lp.0 as *mut MINMAXINFO);
                 let (w, h) = if crate::pip::window::pip_active() {
                     let w = (theme::PIP_MIN_W * window::dpi_of(hwnd) as f32 / 96.0) as i32;
-                    (w, (w as f32 / crate::pip::window::pip_aspect()).ceil() as i32)
+                    (
+                        w,
+                        (w as f32 / crate::pip::window::pip_aspect()).ceil() as i32,
+                    )
                 } else if crate::audio_mode::frame::audio_framed() && window::normal(hwnd) {
                     // Not while maximized: the max track size would also clamp the maximized height.
-                    let size = crate::audio_mode::frame::audio_outer_size(window::dpi_of(hwnd), theme::AUDIO_MIN_W);
+                    let size = crate::audio_mode::frame::audio_outer_size(
+                        window::dpi_of(hwnd),
+                        theme::AUDIO_MIN_W,
+                    );
                     info.ptMaxTrackSize.y = size.1;
                     size
                 } else {
@@ -176,7 +211,15 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 let dpi = (wp.0 & 0xFFFF) as u32;
                 let r = *(lp.0 as *const RECT);
                 if with_app(|a| a.on_dpi_changed(dpi, r)).is_err() {
-                    let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+                    let _ = SetWindowPos(
+                        hwnd,
+                        None,
+                        r.left,
+                        r.top,
+                        r.right - r.left,
+                        r.bottom - r.top,
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
                 }
                 LRESULT(0)
             }
@@ -311,7 +354,10 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             WM_MOUSEWHEEL => {
                 let d = wheel_delta(wp);
                 // The wheel message carries SCREEN coordinates, unlike the other mouse messages.
-                let mut at = windows::Win32::Foundation::POINT { x: loword(lp.0), y: hiword(lp.0) };
+                let mut at = windows::Win32::Foundation::POINT {
+                    x: loword(lp.0),
+                    y: hiword(lp.0),
+                };
                 let _ = ScreenToClient(hwnd, &mut at);
                 call(|a| a.on_wheel(d, (at.x, at.y)));
                 LRESULT(0)
@@ -349,12 +395,18 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
 
                 let drop = HDROP(wp.0 as *mut c_void);
                 let count = DragQueryFileW(drop, u32::MAX, None);
-                let paths: Vec<_> = (0..count).filter_map(|index| {
-                    let len = DragQueryFileW(drop, index, None) as usize;
-                    let mut buf = vec![0u16; len + 1];
-                    let n = DragQueryFileW(drop, index, Some(&mut buf)) as usize;
-                    (n > 0).then(|| std::path::PathBuf::from(std::ffi::OsString::from_wide(&buf[..n.min(len)])))
-                }).collect();
+                let paths: Vec<_> = (0..count)
+                    .filter_map(|index| {
+                        let len = DragQueryFileW(drop, index, None) as usize;
+                        let mut buf = vec![0u16; len + 1];
+                        let n = DragQueryFileW(drop, index, Some(&mut buf)) as usize;
+                        (n > 0).then(|| {
+                            std::path::PathBuf::from(std::ffi::OsString::from_wide(
+                                &buf[..n.min(len)],
+                            ))
+                        })
+                    })
+                    .collect();
                 DragFinish(drop);
                 if !paths.is_empty() {
                     call(|a| a.open_paths(paths));

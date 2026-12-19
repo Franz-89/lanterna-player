@@ -15,9 +15,15 @@ fn the_gpu_may_use_two_thirds_of_the_ram() {
 #[test]
 fn an_intel_mac_has_no_gpu_for_the_engines() {
     let intel = hardware_from(false, "Intel(R) Core(TM) i7".into(), 16 * GIB);
-    assert_eq!((intel.gpu, intel.vram, intel.name.as_str(), intel.ram_total), (Gpu::None, 0, "", 16 * GIB));
+    assert_eq!(
+        (intel.gpu, intel.vram, intel.name.as_str(), intel.ram_total),
+        (Gpu::None, 0, "", 16 * GIB)
+    );
     let apple = hardware_from(true, "Apple M2".into(), 16 * GIB);
-    assert_eq!((apple.gpu, apple.vram), (Gpu::Discrete, gpu_budget(16 * GIB)));
+    assert_eq!(
+        (apple.gpu, apple.vram),
+        (Gpu::Discrete, gpu_budget(16 * GIB))
+    );
     assert_eq!(apple.name, "Apple M2");
 }
 
@@ -43,8 +49,14 @@ fn overrides_only_apply_in_debug_builds_and_change_what_they_name() {
     assert_eq!(on.vram_gib, Some(4.5));
     let base = hardware_from(true, "Apple M2".into(), 16 * GIB);
     assert_eq!(on.apply(&base).gpu, Gpu::None);
-    let only_memory = DebugOverrides { no_gpu: false, vram_gib: Some(4.0) };
+    let only_memory = DebugOverrides {
+        no_gpu: false,
+        vram_gib: Some(4.0),
+    };
     let small = only_memory.apply(&base);
     assert_eq!((small.gpu, small.vram), (Gpu::Discrete, 4 * GIB));
-    assert_eq!(DebugOverrides::parse(true, |_| Some("-3".into())).vram_gib, None);
+    assert_eq!(
+        DebugOverrides::parse(true, |_| Some("-3".into())).vram_gib,
+        None
+    );
 }

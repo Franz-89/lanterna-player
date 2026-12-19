@@ -3,11 +3,11 @@
 use std::path::{Path, PathBuf};
 
 use crate::draw::gfx::{Canvas, Result};
-use crate::strings::{self, Key};
+use crate::panels::overlay_draw::{OverlayHeader, close_rect, draw_header, draw_scrollbar};
 use crate::panels::scroll::clamp_scroll;
-use crate::panels::overlay_draw::{close_rect, draw_header, draw_scrollbar, OverlayHeader};
-use crate::theme;
 use crate::platform::util::Rect;
+use crate::strings::{self, Key};
+use crate::theme;
 
 const ROW_H: f32 = 34.0;
 
@@ -48,8 +48,17 @@ impl PlaylistPanel {
 
     pub fn new(width: f32, height: f32, paths: Vec<PathBuf>, current: usize) -> Self {
         let mut panel = Self {
-            width, height, paths: Vec::new(), names: Vec::new(), current: 0, selection: 0, focus: Part::Close,
-            focus_visible: false, hot: None, pressed: None, scroll: 0.0,
+            width,
+            height,
+            paths: Vec::new(),
+            names: Vec::new(),
+            current: 0,
+            selection: 0,
+            focus: Part::Close,
+            focus_visible: false,
+            hot: None,
+            pressed: None,
+            scroll: 0.0,
         };
         panel.replace(paths, current);
         panel
@@ -60,12 +69,24 @@ impl PlaylistPanel {
         if self.paths == paths && self.current == current {
             return false;
         }
-        self.names = paths.iter().map(|p| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().into_owned()).collect();
+        self.names = paths
+            .iter()
+            .map(|p| {
+                p.file_name()
+                    .unwrap_or(p.as_os_str())
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
         self.paths = paths;
         self.current = current;
         self.selection = current;
         if self.focus != Part::Close || !self.focus_visible {
-            self.focus = if self.paths.is_empty() { Part::Close } else { Part::File(current) };
+            self.focus = if self.paths.is_empty() {
+                Part::Close
+            } else {
+                Part::File(current)
+            };
         }
         self.hot = None;
         // A click that began in the previous order must not activate a different item on release.
@@ -97,12 +118,22 @@ impl PlaylistPanel {
     pub fn list_rect(&self) -> Rect {
         let pad = theme::SETTINGS_PAD;
         let top = theme::SETTINGS_HEADER_H;
-        Rect::new(pad, top, (self.width - 2.0 * pad).max(0.0), (self.height - top - 12.0).max(0.0))
+        Rect::new(
+            pad,
+            top,
+            (self.width - 2.0 * pad).max(0.0),
+            (self.height - top - 12.0).max(0.0),
+        )
     }
 
     fn row_rect(&self, index: usize) -> Rect {
         let list = self.list_rect();
-        Rect::new(list.x, list.y + index as f32 * ROW_H - self.scroll, list.w, ROW_H)
+        Rect::new(
+            list.x,
+            list.y + index as f32 * ROW_H - self.scroll,
+            list.w,
+            ROW_H,
+        )
     }
 
     /// Bounds of the visible part of a row, for hit testing and UI Automation.
@@ -111,7 +142,8 @@ impl PlaylistPanel {
         let row = self.row_rect(index);
         let top = row.y.max(list.y);
         let bottom = row.bottom().min(list.bottom());
-        (index < self.paths.len() && bottom > top).then(|| Rect::new(row.x, top, row.w, bottom - top))
+        (index < self.paths.len() && bottom > top)
+            .then(|| Rect::new(row.x, top, row.w, bottom - top))
     }
 
     pub fn hit(&self, x: f32, y: f32) -> Option<Part> {
@@ -161,7 +193,11 @@ impl PlaylistPanel {
                 // Two stops, in reading order: the Close button, then the list.
                 let stop = isize::from(self.focus != Part::Close);
                 let next = (stop + if backwards { -1 } else { 1 }).rem_euclid(2);
-                let part = if next == 1 && !self.paths.is_empty() { Part::File(self.selection) } else { Part::Close };
+                let part = if next == 1 && !self.paths.is_empty() {
+                    Part::File(self.selection)
+                } else {
+                    Part::Close
+                };
                 self.focus_part(part);
                 return None;
             }
@@ -180,14 +216,20 @@ impl PlaylistPanel {
 
     pub fn draw(&self, c: &Canvas) -> Result<()> {
         let pad = theme::SETTINGS_PAD;
-        draw_header(c, OverlayHeader {
-            title: strings::text(Key::PlaylistTitle),
-            title_w: (self.width - 2.0 * pad - 44.0).max(0.0),
-            panel_w: self.width,
-            clamp_close: true,
-            close_fill: lanterna_kit::controls::interaction_highlight(self.hot == Some(Part::Close), self.pressed == Some(Part::Close)),
-            close_focused: self.focus_visible && self.focus == Part::Close,
-        });
+        draw_header(
+            c,
+            OverlayHeader {
+                title: strings::text(Key::PlaylistTitle),
+                title_w: (self.width - 2.0 * pad - 44.0).max(0.0),
+                panel_w: self.width,
+                clamp_close: true,
+                close_fill: lanterna_kit::controls::interaction_highlight(
+                    self.hot == Some(Part::Close),
+                    self.pressed == Some(Part::Close),
+                ),
+                close_focused: self.focus_visible && self.focus == Part::Close,
+            },
+        );
         let list = self.list_rect();
         let first = (self.scroll / ROW_H).floor() as usize;
         let end = (((self.scroll + list.h) / ROW_H).ceil() as usize).min(self.names.len());
@@ -198,13 +240,25 @@ impl PlaylistPanel {
             let current = i == self.current;
             if current {
                 c.fill_rrect(r, 7.0, theme::WARM.with_alpha(0.16));
-                c.fill_rrect(Rect::new(r.x + 3.0, r.y + 6.0, 2.0, r.h - 12.0), 1.0, theme::WARM);
+                c.fill_rrect(
+                    Rect::new(r.x + 3.0, r.y + 6.0, 2.0, r.h - 12.0),
+                    1.0,
+                    theme::WARM,
+                );
             }
-            if let Some(bg) = lanterna_kit::controls::interaction_highlight(self.hot == Some(part), self.pressed == Some(part)) {
+            if let Some(bg) = lanterna_kit::controls::interaction_highlight(
+                self.hot == Some(part),
+                self.pressed == Some(part),
+            ) {
                 c.fill_rrect(r, 7.0, bg);
             }
             let text = Rect::new(r.x + 12.0, r.y, (r.w - 24.0).max(0.0), r.h);
-            c.text(&self.names[i], text, &c.fonts.body, if current { theme::WARM } else { theme::TEXT });
+            c.text(
+                &self.names[i],
+                text,
+                &c.fonts.body,
+                if current { theme::WARM } else { theme::TEXT },
+            );
             if self.focus_visible && self.focus == part {
                 c.focus(r, 7.0);
             }

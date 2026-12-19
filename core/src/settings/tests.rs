@@ -30,15 +30,25 @@ fn fills_missing_and_ignores_unknown_keys() {
     assert!(s.remember_recent);
     assert!(!s.clearer_dialogue);
     assert_eq!(s.audio_device, None);
-    assert!(s.level_horizon, "the horizon is levelled unless the user turns it off");
+    assert!(
+        s.level_horizon,
+        "the horizon is levelled unless the user turns it off"
+    );
 }
 
 #[test]
 fn turning_off_the_horizon_levelling_is_remembered() {
     let dir = tempfile::tempdir().unwrap();
-    let s = Settings { level_horizon: false, ..Settings::default() };
+    let s = Settings {
+        level_horizon: false,
+        ..Settings::default()
+    };
     s.save(dir.path()).unwrap();
-    assert!(std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap().contains("level_horizon = false"));
+    assert!(
+        std::fs::read_to_string(dir.path().join(SETTINGS_FILE))
+            .unwrap()
+            .contains("level_horizon = false")
+    );
     assert!(!Settings::load(dir.path()).unwrap().level_horizon);
 }
 
@@ -73,45 +83,95 @@ fn playback_preferences_roundtrip() {
 #[test]
 fn known_tvs_round_trip_and_old_files_load() {
     let dir = tempfile::tempdir().unwrap();
-    assert!(Settings::load(dir.path()).unwrap().cast_known_tvs.is_empty());
-    let tv = |n: &str| KnownTv { location: format!("http://192.168.50.9:1819/{n}"), udn: format!("uuid:{n}"), name: n.into() };
-    let s = Settings { cast_known_tvs: vec![tv("a"), tv("b")], ..Settings::default() };
+    assert!(
+        Settings::load(dir.path())
+            .unwrap()
+            .cast_known_tvs
+            .is_empty()
+    );
+    let tv = |n: &str| KnownTv {
+        location: format!("http://192.168.50.9:1819/{n}"),
+        udn: format!("uuid:{n}"),
+        name: n.into(),
+    };
+    let s = Settings {
+        cast_known_tvs: vec![tv("a"), tv("b")],
+        ..Settings::default()
+    };
     s.save(dir.path()).unwrap();
-    assert_eq!(Settings::load(dir.path()).unwrap().cast_known_tvs, vec![tv("a"), tv("b")]);
+    assert_eq!(
+        Settings::load(dir.path()).unwrap().cast_known_tvs,
+        vec![tv("a"), tv("b")]
+    );
     std::fs::write(dir.path().join(SETTINGS_FILE), "volume = 70\n").unwrap();
-    assert!(Settings::load(dir.path()).unwrap().cast_known_tvs.is_empty());
+    assert!(
+        Settings::load(dir.path())
+            .unwrap()
+            .cast_known_tvs
+            .is_empty()
+    );
 }
 
 #[test]
 fn cast_quality_round_trips_and_defaults_to_auto() {
     let dir = tempfile::tempdir().unwrap();
-    assert_eq!(Settings::load(dir.path()).unwrap().cast_quality, Quality::Auto);
+    assert_eq!(
+        Settings::load(dir.path()).unwrap().cast_quality,
+        Quality::Auto
+    );
     for quality in [Quality::Auto, Quality::P1080, Quality::P720, Quality::P2160] {
-        let s = Settings { cast_quality: quality, ..Settings::default() };
+        let s = Settings {
+            cast_quality: quality,
+            ..Settings::default()
+        };
         s.save(dir.path()).unwrap();
         assert_eq!(Settings::load(dir.path()).unwrap().cast_quality, quality);
     }
     std::fs::write(dir.path().join(SETTINGS_FILE), "cast_quality = \"p720\"\n").unwrap();
-    assert_eq!(Settings::load(dir.path()).unwrap().cast_quality, Quality::P720);
+    assert_eq!(
+        Settings::load(dir.path()).unwrap().cast_quality,
+        Quality::P720
+    );
     std::fs::write(dir.path().join(SETTINGS_FILE), "volume = 70\n").unwrap();
-    assert_eq!(Settings::load(dir.path()).unwrap().cast_quality, Quality::Auto, "old files without the key");
+    assert_eq!(
+        Settings::load(dir.path()).unwrap().cast_quality,
+        Quality::Auto,
+        "old files without the key"
+    );
 }
 
 #[test]
 fn save_roundtrip_leaves_no_temp_file() {
     let dir = tempfile::tempdir().unwrap();
-    let s = Settings { volume: 42, audio_languages: vec!["fr".into()], ..Settings::default() };
+    let s = Settings {
+        volume: 42,
+        audio_languages: vec!["fr".into()],
+        ..Settings::default()
+    };
     s.save(dir.path()).unwrap();
     assert_eq!(Settings::load(dir.path()).unwrap(), s);
-    let names: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+    let names: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
     assert_eq!(names.len(), 1);
 }
 
 #[test]
 fn window_geometry_roundtrips_and_old_files_still_load() {
     let dir = tempfile::tempdir().unwrap();
-    let g = WindowGeometry { x: -20, y: 40, width: 1280, height: 720, maximized: true };
-    let s = Settings { window: Some(g), volume: 70, ..Settings::default() };
+    let g = WindowGeometry {
+        x: -20,
+        y: 40,
+        width: 1280,
+        height: 720,
+        maximized: true,
+    };
+    let s = Settings {
+        window: Some(g),
+        volume: 70,
+        ..Settings::default()
+    };
     s.save(dir.path()).unwrap();
     let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
     assert!(text.contains("[window]"));
@@ -134,7 +194,10 @@ fn window_size_roundtrips_as_lowercase() {
         (WindowSize::Double, "double"),
         (WindowSize::Custom, "custom"),
     ] {
-        let s = Settings { window_size, ..Settings::default() };
+        let s = Settings {
+            window_size,
+            ..Settings::default()
+        };
         s.save(dir.path()).unwrap();
         let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
         assert!(text.contains(&format!("window_size = \"{name}\"")));
@@ -151,7 +214,10 @@ fn unknown_setting_enum_uses_default_recovery() {
         let s = Settings::load(dir.path()).unwrap();
         assert_eq!(s.window_size, WindowSize::Original);
         assert_eq!(s.volume, 100);
-        assert_eq!(std::fs::read_to_string(dir.path().join("settings.toml.bad")).unwrap(), text);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("settings.toml.bad")).unwrap(),
+            text
+        );
     }
 }
 
@@ -166,14 +232,35 @@ fn corrupt_file_falls_back_to_defaults() {
 
 #[test]
 fn defaults_follow_the_shell_language() {
-    assert_eq!(Settings::for_language(Some("it")).audio_languages, ["it", "en"]);
-    assert_eq!(Settings::for_language(Some("it-IT")).subtitle_languages, ["it", "en"]);
-    assert_eq!(Settings::for_language(Some("ita")).audio_languages, ["it", "en"]);
-    assert_eq!(Settings::for_language(Some("en-GB")).audio_languages, ["en"]);
-    assert_eq!(Settings::for_language(Some("en")).subtitle_languages, ["en"]);
+    assert_eq!(
+        Settings::for_language(Some("it")).audio_languages,
+        ["it", "en"]
+    );
+    assert_eq!(
+        Settings::for_language(Some("it-IT")).subtitle_languages,
+        ["it", "en"]
+    );
+    assert_eq!(
+        Settings::for_language(Some("ita")).audio_languages,
+        ["it", "en"]
+    );
+    assert_eq!(
+        Settings::for_language(Some("en-GB")).audio_languages,
+        ["en"]
+    );
+    assert_eq!(
+        Settings::for_language(Some("en")).subtitle_languages,
+        ["en"]
+    );
     // Garbage: same as no language given (environment, else English).
-    assert_eq!(Settings::for_language(Some("!!")), Settings::for_language(None));
-    assert_eq!(Settings::for_language(Some("")), Settings::for_language(None));
+    assert_eq!(
+        Settings::for_language(Some("!!")),
+        Settings::for_language(None)
+    );
+    assert_eq!(
+        Settings::for_language(Some("")),
+        Settings::for_language(None)
+    );
 }
 
 #[test]
@@ -184,7 +271,11 @@ fn load_with_language_only_affects_new_files() {
     let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
     assert!(text.contains("\"it\""));
     // An existing file keeps its own values.
-    std::fs::write(dir.path().join(SETTINGS_FILE), "audio_languages = [\"fr\"]\n").unwrap();
+    std::fs::write(
+        dir.path().join(SETTINGS_FILE),
+        "audio_languages = [\"fr\"]\n",
+    )
+    .unwrap();
     let s = Settings::load_with_language(dir.path(), Some("it")).unwrap();
     assert_eq!(s.audio_languages, ["fr"]);
 }
@@ -211,7 +302,10 @@ fn auto_update_defaults_to_none_and_roundtrips() {
     let s = Settings::load(dir.path()).unwrap();
     assert_eq!(s.auto_update, None);
 
-    let s_off = Settings { auto_update: Some(false), ..Settings::default() };
+    let s_off = Settings {
+        auto_update: Some(false),
+        ..Settings::default()
+    };
     s_off.save(dir.path()).unwrap();
     let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
     assert!(text.contains("auto_update = false"));
@@ -228,11 +322,17 @@ fn ui_language_defaults_to_none_and_roundtrips() {
     std::fs::write(dir.path().join(SETTINGS_FILE), "volume = 80\n").unwrap();
     assert_eq!(Settings::load(dir.path()).unwrap().ui_language, None);
 
-    let s = Settings { ui_language: Some("de".into()), ..Settings::default() };
+    let s = Settings {
+        ui_language: Some("de".into()),
+        ..Settings::default()
+    };
     s.save(dir.path()).unwrap();
     let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
     assert!(text.contains("ui_language = \"de\""));
-    assert_eq!(Settings::load(dir.path()).unwrap().ui_language.as_deref(), Some("de"));
+    assert_eq!(
+        Settings::load(dir.path()).unwrap().ui_language.as_deref(),
+        Some("de")
+    );
 
     Settings::default().save(dir.path()).unwrap();
     let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
@@ -258,10 +358,18 @@ fn speech_settings_default_and_round_trip() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join(SETTINGS_FILE), "volume = 80\n").unwrap();
     let s = Settings::load(dir.path()).unwrap();
-    assert_eq!((s.speech_model, s.speech_language, s.speech_turbo_rtf), (ModelChoice::Auto, None, None));
+    assert_eq!(
+        (s.speech_model, s.speech_language, s.speech_turbo_rtf),
+        (ModelChoice::Auto, None, None)
+    );
 
     for model in [ModelChoice::Auto, ModelChoice::Accurate, ModelChoice::Fast] {
-        let s = Settings { speech_model: model, speech_language: Some("it".into()), speech_turbo_rtf: Some(11.5), ..Settings::default() };
+        let s = Settings {
+            speech_model: model,
+            speech_language: Some("it".into()),
+            speech_turbo_rtf: Some(11.5),
+            ..Settings::default()
+        };
         s.save(dir.path()).unwrap();
         assert_eq!(Settings::load(dir.path()).unwrap(), s);
     }
@@ -271,8 +379,16 @@ fn speech_settings_default_and_round_trip() {
     Settings::default().save(dir.path()).unwrap();
     let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
     assert!(!text.contains("speech_language") && !text.contains("speech_turbo_rtf"));
-    std::fs::write(dir.path().join(SETTINGS_FILE), "speech_model = \"nonsense\"\n").unwrap();
-    assert_eq!(Settings::load(dir.path()).unwrap().speech_model, ModelChoice::Auto, "an unknown value falls back");
+    std::fs::write(
+        dir.path().join(SETTINGS_FILE),
+        "speech_model = \"nonsense\"\n",
+    )
+    .unwrap();
+    assert_eq!(
+        Settings::load(dir.path()).unwrap().speech_model,
+        ModelChoice::Auto,
+        "an unknown value falls back"
+    );
 }
 
 #[test]
@@ -301,7 +417,13 @@ fn new_fields_default_and_round_trip() {
         secs: 11.3,
         limit: 20.0,
     };
-    let window = WindowGeometry { x: 10, y: 20, width: 1280, height: 720, maximized: false };
+    let window = WindowGeometry {
+        x: 10,
+        y: 20,
+        width: 1280,
+        height: 720,
+        maximized: false,
+    };
     for (choice, name) in [
         (TranslationChoice::Auto, "auto"),
         (TranslationChoice::Light, "light"),
@@ -358,7 +480,13 @@ maximized = true
     assert!(s.translate_never_ask);
     assert_eq!(
         s.window,
-        Some(WindowGeometry { x: 120, y: 80, width: 1600, height: 900, maximized: true })
+        Some(WindowGeometry {
+            x: 120,
+            y: 80,
+            width: 1600,
+            height: 900,
+            maximized: true
+        })
     );
     assert_eq!(s.translation_choice, TranslationChoice::Auto);
     assert_eq!(s.translation_cpu_check, None);

@@ -2,8 +2,15 @@ use super::*;
 
 fn tree(e: ElemId) -> Vec<ElemId> {
     match e {
-        ElemId::Root => vec![ElemId::Bar(WidgetId::PlayPause), ElemId::Bar(WidgetId::Seek), ElemId::SettingsPane],
-        ElemId::SettingsPane => vec![ElemId::SettingsClose, ElemId::SettingRow(RowId::RememberPosition)],
+        ElemId::Root => vec![
+            ElemId::Bar(WidgetId::PlayPause),
+            ElemId::Bar(WidgetId::Seek),
+            ElemId::SettingsPane,
+        ],
+        ElemId::SettingsPane => vec![
+            ElemId::SettingsClose,
+            ElemId::SettingRow(RowId::RememberPosition),
+        ],
         _ => Vec::new(),
     }
 }
@@ -19,14 +26,47 @@ fn parent(e: ElemId) -> Option<ElemId> {
 #[test]
 fn navigation_walks_the_tree() {
     let go = |from, dir| navigate(from, dir, &parent, &tree);
-    assert_eq!(go(ElemId::Root, NavigateDirection_FirstChild), Some(ElemId::Bar(WidgetId::PlayPause)));
-    assert_eq!(go(ElemId::Root, NavigateDirection_LastChild), Some(ElemId::SettingsPane));
-    assert_eq!(go(ElemId::Bar(WidgetId::PlayPause), NavigateDirection_NextSibling), Some(ElemId::Bar(WidgetId::Seek)));
-    assert_eq!(go(ElemId::Bar(WidgetId::PlayPause), NavigateDirection_PreviousSibling), None);
-    assert_eq!(go(ElemId::SettingRow(RowId::RememberPosition), NavigateDirection_Parent), Some(ElemId::SettingsPane));
-    assert_eq!(go(ElemId::SettingRow(RowId::RememberPosition), NavigateDirection_NextSibling), None);
+    assert_eq!(
+        go(ElemId::Root, NavigateDirection_FirstChild),
+        Some(ElemId::Bar(WidgetId::PlayPause))
+    );
+    assert_eq!(
+        go(ElemId::Root, NavigateDirection_LastChild),
+        Some(ElemId::SettingsPane)
+    );
+    assert_eq!(
+        go(
+            ElemId::Bar(WidgetId::PlayPause),
+            NavigateDirection_NextSibling
+        ),
+        Some(ElemId::Bar(WidgetId::Seek))
+    );
+    assert_eq!(
+        go(
+            ElemId::Bar(WidgetId::PlayPause),
+            NavigateDirection_PreviousSibling
+        ),
+        None
+    );
+    assert_eq!(
+        go(
+            ElemId::SettingRow(RowId::RememberPosition),
+            NavigateDirection_Parent
+        ),
+        Some(ElemId::SettingsPane)
+    );
+    assert_eq!(
+        go(
+            ElemId::SettingRow(RowId::RememberPosition),
+            NavigateDirection_NextSibling
+        ),
+        None
+    );
     assert_eq!(go(ElemId::Root, NavigateDirection_Parent), None);
-    assert_eq!(go(ElemId::Bar(WidgetId::Seek), NavigateDirection_FirstChild), None);
+    assert_eq!(
+        go(ElemId::Bar(WidgetId::Seek), NavigateDirection_FirstChild),
+        None
+    );
 }
 
 #[test]

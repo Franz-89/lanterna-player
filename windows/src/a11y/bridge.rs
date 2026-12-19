@@ -7,32 +7,40 @@ mod playlist;
 mod settings;
 mod shortcuts;
 
-use self::settings::settings_elem_parent;
 use self::settings::settings_elem_children;
+use self::settings::settings_elem_parent;
 use std::time::Instant;
 
 use windows::Win32::Foundation::POINT;
 use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
 
-use crate::app::App;
-use crate::theme;
 use crate::a11y::uia::{self, ElemId, Info, Role};
+use crate::app::App;
+use crate::draw::widgets::WidgetId;
 use crate::panels::about::about_panel;
 use crate::panels::playlist::playlist_panel;
 use crate::panels::settings::settings_panel::{Control, Part, Stop};
 use crate::panels::shortcuts::shortcuts_panel;
-use crate::draw::widgets::WidgetId;
 use crate::platform::util::Rect;
+use crate::theme;
 
 impl App {
     /// Converts a rectangle in client pixels to a screen rectangle (left, top, width, height).
     fn screen_rect(&self, r: Rect) -> [f64; 4] {
-        let mut p = POINT { x: r.x.round() as i32, y: r.y.round() as i32 };
+        let mut p = POINT {
+            x: r.x.round() as i32,
+            y: r.y.round() as i32,
+        };
         // SAFETY: valid point for the conversion.
         unsafe {
             let _ = ClientToScreen(self.hwnd, &mut p);
         }
-        [f64::from(p.x), f64::from(p.y), f64::from(r.w), f64::from(r.h)]
+        [
+            f64::from(p.x),
+            f64::from(p.y),
+            f64::from(r.w),
+            f64::from(r.h),
+        ]
     }
 
     pub fn uia_children(&self, id: ElemId) -> Vec<ElemId> {
@@ -46,13 +54,26 @@ impl App {
                         out.extend(ui.audio_label(false).map(|_| ElemId::AudioTitle));
                         out.extend(ui.audio_label(true).map(|_| ElemId::AudioDetails));
                     }
-                    out.extend(ui.bar.widgets.iter().filter(|w| w.visible).map(|w| ElemId::Bar(w.id)));
+                    out.extend(
+                        ui.bar
+                            .widgets
+                            .iter()
+                            .filter(|w| w.visible)
+                            .map(|w| ElemId::Bar(w.id)),
+                    );
                 }
                 if self.orient_state().is_some() {
                     out.push(ElemId::Orient);
                 }
-                if self.empty_visible() && let Some(ui) = &self.ui {
-                    out.extend(ui.empty_widgets.iter().filter(|w| w.visible).map(|w| ElemId::Bar(w.id)));
+                if self.empty_visible()
+                    && let Some(ui) = &self.ui
+                {
+                    out.extend(
+                        ui.empty_widgets
+                            .iter()
+                            .filter(|w| w.visible)
+                            .map(|w| ElemId::Bar(w.id)),
+                    );
                 }
                 if self.settings_open {
                     out.push(if self.about_open {
@@ -68,7 +89,9 @@ impl App {
                 out
             }
             ElemId::AboutPane => {
-                let Some(a) = self.about_ref() else { return Vec::new() };
+                let Some(a) = self.about_ref() else {
+                    return Vec::new();
+                };
                 let mut out = vec![ElemId::AboutClose, ElemId::AboutVersion];
                 out.extend(a.has_licences.then_some(ElemId::AboutLicences));
                 out.extend(a.has_notices.then_some(ElemId::AboutNotices));
@@ -83,10 +106,14 @@ impl App {
                     .chain((0..p.items().len()).map(ElemId::ShortcutsItem))
                     .collect()
             }
-            ElemId::PlaylistPane if self.playlist_open => vec![ElemId::PlaylistClose, ElemId::PlaylistList],
-            ElemId::PlaylistList if self.playlist_open => self.playlist_ref().map_or_else(Vec::new, |p| {
-                (0..p.names().len()).map(ElemId::PlaylistItem).collect()
-            }),
+            ElemId::PlaylistPane if self.playlist_open => {
+                vec![ElemId::PlaylistClose, ElemId::PlaylistList]
+            }
+            ElemId::PlaylistList if self.playlist_open => {
+                self.playlist_ref().map_or_else(Vec::new, |p| {
+                    (0..p.names().len()).map(ElemId::PlaylistItem).collect()
+                })
+            }
             ElemId::SettingsPane | ElemId::SettingRow(_) => self
                 .ui
                 .as_ref()
@@ -156,7 +183,15 @@ impl App {
             ElemId::AudioTitle | ElemId::AudioDetails => {
                 let details = id == ElemId::AudioDetails;
                 let (text, r) = self.ui.as_ref()?.audio_label(details)?;
-                let mut info = Info::new(text, Role::Text, if details { "AudioDetails" } else { "AudioTitle" });
+                let mut info = Info::new(
+                    text,
+                    Role::Text,
+                    if details {
+                        "AudioDetails"
+                    } else {
+                        "AudioTitle"
+                    },
+                );
                 info.rect = self.screen_rect(r);
                 Some(info)
             }
@@ -170,7 +205,10 @@ impl App {
 
     /// Element under a screen point.
     pub fn uia_hit(&mut self, x: f64, y: f64) -> Option<ElemId> {
-        let mut p = POINT { x: x.round() as i32, y: y.round() as i32 };
+        let mut p = POINT {
+            x: x.round() as i32,
+            y: y.round() as i32,
+        };
         // SAFETY: valid point for the conversion.
         unsafe {
             let _ = ScreenToClient(self.hwnd, &mut p);
@@ -220,7 +258,11 @@ impl App {
                     .as_ref()
                     .and_then(|u| u.settings.as_ref())
                     .and_then(|s| s.model.rows.get(i))
-                    .and_then(|r| u8::try_from(j).ok().map(|j| ElemId::SettingSegment(r.id, j)))
+                    .and_then(|r| {
+                        u8::try_from(j)
+                            .ok()
+                            .map(|j| ElemId::SettingSegment(r.id, j))
+                    })
                     .unwrap_or(ElemId::SettingsPane),
                 Some(Part::Previous(i) | Part::Next(i) | Part::Toggle(i)) => self
                     .ui
@@ -234,9 +276,14 @@ impl App {
         if self.orient_hit(p.x, p.y) {
             return Some(ElemId::Orient);
         }
-        if self.win.audio && let Some(ui) = &self.ui {
+        if self.win.audio
+            && let Some(ui) = &self.ui
+        {
             for (details, id) in [(false, ElemId::AudioTitle), (true, ElemId::AudioDetails)] {
-                if ui.audio_label(details).is_some_and(|(_, r)| r.contains(p.x as f32, p.y as f32)) {
+                if ui
+                    .audio_label(details)
+                    .is_some_and(|(_, r)| r.contains(p.x as f32, p.y as f32))
+                {
                     return Some(id);
                 }
             }
@@ -262,10 +309,14 @@ impl App {
             });
         }
         if self.settings_open {
-            return self.ui.as_ref().and_then(|u| u.settings.as_ref()).and_then(|s| match s.model.focus {
-                Stop::Close => Some(ElemId::SettingsClose),
-                Stop::Row(i) => s.model.rows.get(i).map(|r| ElemId::SettingRow(r.id)),
-            });
+            return self
+                .ui
+                .as_ref()
+                .and_then(|u| u.settings.as_ref())
+                .and_then(|s| match s.model.focus {
+                    Stop::Close => Some(ElemId::SettingsClose),
+                    Stop::Row(i) => s.model.rows.get(i).map(|r| ElemId::SettingRow(r.id)),
+                });
         }
         self.focus.map(ElemId::Bar)
     }
@@ -295,11 +346,15 @@ impl App {
             }
             ElemId::SettingsClose => self.settings_click(Part::Close),
             ElemId::SettingRow(row_id) => {
-                let Some(i) = self.settings_row_index(row_id) else { return false };
+                let Some(i) = self.settings_row_index(row_id) else {
+                    return false;
+                };
                 let invokable = self
                     .settings_model()
                     .and_then(|m| m.rows.get(i))
-                    .is_some_and(|r| matches!(r.control, Control::Stepper { .. } | Control::Action { .. }));
+                    .is_some_and(|r| {
+                        matches!(r.control, Control::Stepper { .. } | Control::Action { .. })
+                    });
                 invokable && self.settings_click(Part::Next(i))
             }
             ElemId::AboutClose => self.about_click(about_panel::Part::Close),
@@ -307,7 +362,9 @@ impl App {
             ElemId::AboutNotices => self.about_click(about_panel::Part::Notices),
             ElemId::ShortcutsClose => self.shortcuts_click(shortcuts_panel::Part::Close),
             ElemId::PlaylistClose => self.playlist_activate(playlist_panel::Part::Close),
-            ElemId::PlaylistItem(index) => self.playlist_activate(playlist_panel::Part::File(index)),
+            ElemId::PlaylistItem(index) => {
+                self.playlist_activate(playlist_panel::Part::File(index))
+            }
             _ => false,
         };
         self.flush();
@@ -317,7 +374,9 @@ impl App {
     pub fn uia_toggle(&mut self, id: ElemId) -> bool {
         let done = match id {
             ElemId::SettingRow(row_id) => {
-                let Some(i) = self.settings_row_index(row_id) else { return false };
+                let Some(i) = self.settings_row_index(row_id) else {
+                    return false;
+                };
                 let toggleable = self
                     .settings_model()
                     .and_then(|m| m.rows.get(i))
@@ -335,7 +394,9 @@ impl App {
             ElemId::SettingSegment(row_id, j) => self
                 .settings_row_index(row_id)
                 .is_some_and(|i| self.settings_click(Part::Segment(i, usize::from(j)))),
-            ElemId::PlaylistItem(index) => self.playlist_activate(playlist_panel::Part::File(index)),
+            ElemId::PlaylistItem(index) => {
+                self.playlist_activate(playlist_panel::Part::File(index))
+            }
             _ => false,
         };
         self.flush();
@@ -368,7 +429,8 @@ impl App {
             }
             ElemId::Bar(WidgetId::Seek) if self.st.duration > 0.0 => {
                 let target = value.clamp(0.0, self.st.duration);
-                self.engine.run_keyed("seek", move |p| p.seek_absolute(target));
+                self.engine
+                    .run_keyed("seek", move |p| p.seek_absolute(target));
                 self.seek_shown = Some((target, Instant::now() + theme::SEEK_SETTLE));
                 self.sync_bar();
                 true
@@ -382,11 +444,7 @@ impl App {
         self.flush();
         done
     }
-
 }
-
-
-
 
 #[cfg(test)]
 mod tests;

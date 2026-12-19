@@ -10,10 +10,10 @@ use crate::app::{App, WM_FILE_PICKED, WM_MENU_REQUEST};
 use crate::controls::osd::Osd;
 
 use crate::dialogs::{self, PickKind};
+use crate::draw::widgets::WidgetId;
 use crate::input::Command;
 use crate::menus::menu::{self, Action, Anchor, Entry, MenuState, TrackItem};
 use crate::strings::{self, Key};
-use crate::draw::widgets::WidgetId;
 use crate::window;
 
 impl App {
@@ -28,7 +28,12 @@ impl App {
 
     /// Menu at a screen position (right click).
     pub fn request_menu_at(&mut self, screen: (i32, i32)) {
-        self.post_menu_request(Anchor { x: screen.0, y: screen.1, avoid: None, cast: false });
+        self.post_menu_request(Anchor {
+            x: screen.0,
+            y: screen.1,
+            avoid: None,
+            cast: false,
+        });
     }
 
     /// Menu opening above a control of the bar.
@@ -37,15 +42,31 @@ impl App {
         let Some(w) = ui.bar.widget(id) else { return };
         let bar = ui.bar_rect_px();
         let s = self.scale;
-        let mut tl = POINT { x: (bar.x + w.rect.x * s) as i32, y: (bar.y + w.rect.y * s) as i32 };
-        let mut br = POINT { x: (bar.x + w.rect.right() * s) as i32, y: (bar.y + (w.rect.y + w.rect.h) * s) as i32 };
+        let mut tl = POINT {
+            x: (bar.x + w.rect.x * s) as i32,
+            y: (bar.y + w.rect.y * s) as i32,
+        };
+        let mut br = POINT {
+            x: (bar.x + w.rect.right() * s) as i32,
+            y: (bar.y + (w.rect.y + w.rect.h) * s) as i32,
+        };
         // SAFETY: valid points for the conversion.
         unsafe {
             let _ = ClientToScreen(self.hwnd, &mut tl);
             let _ = ClientToScreen(self.hwnd, &mut br);
         }
-        let avoid = RECT { left: tl.x, top: tl.y, right: br.x, bottom: br.y };
-        self.post_menu_request(Anchor { x: br.x, y: tl.y, avoid: Some(avoid), cast: id == WidgetId::Cast });
+        let avoid = RECT {
+            left: tl.x,
+            top: tl.y,
+            right: br.x,
+            bottom: br.y,
+        };
+        self.post_menu_request(Anchor {
+            x: br.x,
+            y: tl.y,
+            avoid: Some(avoid),
+            cast: id == WidgetId::Cast,
+        });
     }
 
     /// Menu from the keyboard (menu key, Shift+F10): at the middle of the window.
@@ -60,16 +81,26 @@ impl App {
     }
 
     fn track_items(&self, kind: TrackKind) -> Vec<TrackItem> {
-        let Some(info) = self.info.as_ref() else { return Vec::new() };
+        let Some(info) = self.info.as_ref() else {
+            return Vec::new();
+        };
         info.tracks
             .iter()
             .filter(|t| t.kind == kind)
-            .map(|t| TrackItem { id: t.id, label: strings::track_label(t.title.as_deref(), t.lang.as_deref(), t.id) })
+            .map(|t| TrackItem {
+                id: t.id,
+                label: strings::track_label(t.title.as_deref(), t.lang.as_deref(), t.id),
+            })
             .collect()
     }
 
     fn track_for_notice(&self, kind: TrackKind, id: i64) -> Option<Track> {
-        self.info.as_ref()?.tracks.iter().find(|t| t.kind == kind && t.id == id).cloned()
+        self.info
+            .as_ref()?
+            .tracks
+            .iter()
+            .find(|t| t.kind == kind && t.id == id)
+            .cloned()
     }
 
     pub(super) fn menu_state(&self) -> MenuState {
@@ -103,9 +134,18 @@ impl App {
             shuffled: self.shuffled && self.folder.is_some_and(|(_, count)| count > 1),
             fill_screen: self.fill_screen,
             audio_devices: self.audio_devices(),
-            audio_device: self.settings.audio_device.clone().filter(|name| name != "auto"),
+            audio_device: self
+                .settings
+                .audio_device
+                .clone()
+                .filter(|name| name != "auto"),
             clearer_dialogue: self.settings.clearer_dialogue,
-            recent: self.recent.entries.iter().map(|entry| entry.path.clone()).collect(),
+            recent: self
+                .recent
+                .entries
+                .iter()
+                .map(|entry| entry.path.clone())
+                .collect(),
             remember_recent: self.settings.remember_recent,
             speech,
             translate,
@@ -153,15 +193,20 @@ impl App {
             Action::Subtitle(id) => {
                 self.auto_user_chose_subtitle();
                 self.st.subtitle_track = id;
-                self.engine.run("subtitle track", move |p| p.select_subtitle(id));
+                self.engine
+                    .run("subtitle track", move |p| p.select_subtitle(id));
                 self.sync_bar();
                 self.cast_tracks_changed();
                 match id {
-                    Some(id) => self.osd(Osd::SubtitleTrack(self.track_for_notice(TrackKind::Subtitle, id))),
+                    Some(id) => self.osd(Osd::SubtitleTrack(
+                        self.track_for_notice(TrackKind::Subtitle, id),
+                    )),
                     None => self.osd(Key::SubtitlesOff),
                 }
             }
-            Action::LoadSubtitles => dialogs::pick_file(self.hwnd, WM_FILE_PICKED, PickKind::Subtitles),
+            Action::LoadSubtitles => {
+                dialogs::pick_file(self.hwnd, WM_FILE_PICKED, PickKind::Subtitles)
+            }
             Action::DelayValue => {}
             Action::ResetSubtitleDelay => self.change_delay(false, None),
             Action::ResetAudioDelay => self.change_delay(true, None),
@@ -187,7 +232,8 @@ impl App {
             Action::Aspect(a) if !self.win.audio => {
                 self.aspect = a;
                 let ratio = a.ratio();
-                self.engine.run("aspect ratio", move |p| p.set_aspect_override(ratio));
+                self.engine
+                    .run("aspect ratio", move |p| p.set_aspect_override(ratio));
                 if self.win.is_pip() {
                     crate::pip::window::refit_pip(self.hwnd, self.display_aspect());
                 }
@@ -214,7 +260,9 @@ impl App {
             Action::OpenSettings => self.execute(Command::OpenSettings),
             Action::Screenshot => self.execute(Command::Screenshot),
             Action::OpenAbout => self.open_about(),
-            Action::CastTo(_) | Action::CastStop | Action::CastSearch => self.cast_menu_action(action),
+            Action::CastTo(_) | Action::CastStop | Action::CastSearch => {
+                self.cast_menu_action(action)
+            }
         }
     }
 }

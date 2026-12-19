@@ -26,13 +26,25 @@ pub struct WindowGeometry {
 
 impl From<lc::WindowGeometry> for WindowGeometry {
     fn from(g: lc::WindowGeometry) -> Self {
-        WindowGeometry { x: g.x, y: g.y, width: g.width, height: g.height, maximized: g.maximized }
+        WindowGeometry {
+            x: g.x,
+            y: g.y,
+            width: g.width,
+            height: g.height,
+            maximized: g.maximized,
+        }
     }
 }
 
 impl From<WindowGeometry> for lc::WindowGeometry {
     fn from(g: WindowGeometry) -> Self {
-        lc::WindowGeometry { x: g.x, y: g.y, width: g.width, height: g.height, maximized: g.maximized }
+        lc::WindowGeometry {
+            x: g.x,
+            y: g.y,
+            width: g.width,
+            height: g.height,
+            maximized: g.maximized,
+        }
     }
 }
 
@@ -240,7 +252,10 @@ pub(crate) fn path_string(p: &Path) -> String {
 
 impl From<lc::Dirs> for Dirs {
     fn from(d: lc::Dirs) -> Self {
-        Dirs { config_dir: path_string(&d.config_dir), data_dir: path_string(&d.data_dir) }
+        Dirs {
+            config_dir: path_string(&d.config_dir),
+            data_dir: path_string(&d.data_dir),
+        }
     }
 }
 

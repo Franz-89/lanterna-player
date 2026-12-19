@@ -33,7 +33,12 @@ pub struct GpuInfo {
 
 impl GpuInfo {
     pub fn none() -> Self {
-        Self { kind: Gpu::None, name: String::new(), vram: 0, index: 0 }
+        Self {
+            kind: Gpu::None,
+            name: String::new(),
+            vram: 0,
+            index: 0,
+        }
     }
 }
 
@@ -131,7 +136,7 @@ pub enum CpuReason {
 
 impl CpuReason {
     /// True when the failing check depends on transient system state rather than fixed hardware.
-        pub fn is_temporary(self) -> bool {
+    pub fn is_temporary(self) -> bool {
         matches!(self, CpuReason::LowFreeRam)
     }
 }
@@ -156,7 +161,7 @@ pub enum CpuState {
 
 impl CpuState {
     /// True when the processor can be tried or has already passed calibration.
-        pub fn usable(self) -> bool {
+    pub fn usable(self) -> bool {
         matches!(self, CpuState::Untested | CpuState::Passed)
     }
 }
@@ -204,7 +209,11 @@ pub fn effective_cpu_check<'a>(
 ///
 /// Integrated GPUs are treated as "no graphics card" for translation: their memory is shared and
 /// llama.cpp on them is often slower than the processor.
-pub fn availability(model: TranslationModel, cap: &Capacity, policy: TranslationPolicy) -> Result<Placement, Why> {
+pub fn availability(
+    model: TranslationModel,
+    cap: &Capacity,
+    policy: TranslationPolicy,
+) -> Result<Placement, Why> {
     let discrete_vram = if cap.gpu == Gpu::Discrete {
         cap.vram
     } else {
@@ -236,7 +245,11 @@ pub fn availability(model: TranslationModel, cap: &Capacity, policy: Translation
 
 /// What a saved choice acts as on `cap`: an explicit choice that no longer fits falls back to
 /// `Auto` without modifying the saved setting.
-pub fn effective_choice(saved: TranslationChoice, cap: &Capacity, policy: TranslationPolicy) -> TranslationChoice {
+pub fn effective_choice(
+    saved: TranslationChoice,
+    cap: &Capacity,
+    policy: TranslationPolicy,
+) -> TranslationChoice {
     match saved {
         TranslationChoice::Auto => TranslationChoice::Auto,
         TranslationChoice::Light => {
@@ -258,7 +271,11 @@ pub fn effective_choice(saved: TranslationChoice, cap: &Capacity, policy: Transl
 
 /// Picks the translation model and placement for `choice` on `cap`, or `None` when local translation
 /// cannot run on this PC.
-pub fn choose_translation(choice: TranslationChoice, cap: &Capacity, policy: TranslationPolicy) -> Option<Plan> {
+pub fn choose_translation(
+    choice: TranslationChoice,
+    cap: &Capacity,
+    policy: TranslationPolicy,
+) -> Option<Plan> {
     match effective_choice(choice, cap, policy) {
         TranslationChoice::Auto => {
             if cap.gpu == Gpu::Discrete && cap.vram >= AUTO_ACCURATE_VRAM {
@@ -283,14 +300,12 @@ pub fn choose_translation(choice: TranslationChoice, cap: &Capacity, policy: Tra
                     placement,
                 })
         }
-        TranslationChoice::Accurate => {
-            availability(TranslationModel::Accurate, cap, policy)
-                .ok()
-                .map(|placement| Plan {
-                    model: TranslationModel::Accurate,
-                    placement,
-                })
-        }
+        TranslationChoice::Accurate => availability(TranslationModel::Accurate, cap, policy)
+            .ok()
+            .map(|placement| Plan {
+                model: TranslationModel::Accurate,
+                placement,
+            }),
     }
 }
 
@@ -416,12 +431,12 @@ pub struct DebugOverrides {
 
 impl DebugOverrides {
     /// Reads overrides from the environment (no-op in release builds).
-        pub fn from_env() -> Self {
+    pub fn from_env() -> Self {
         Self::parse_for(cfg!(debug_assertions), |key| std::env::var(key).ok())
     }
 
     /// Parses overrides from a lookup closure (no-op in release builds).
-        pub fn parse<F>(get: F) -> Self
+    pub fn parse<F>(get: F) -> Self
     where
         F: FnMut(&str) -> Option<String>,
     {
@@ -452,12 +467,12 @@ impl DebugOverrides {
     }
 
     /// True when the calibration time is faked: only then a verdict is not a real measurement.
-        pub fn fakes_verdict(&self) -> bool {
+    pub fn fakes_verdict(&self) -> bool {
         self.calibration_max_secs.is_some()
     }
 
     /// True when any debug override is active.
-        pub fn is_active(&self) -> bool {
+    pub fn is_active(&self) -> bool {
         self.no_gpu || self.vram_gib.is_some() || self.calibration_max_secs.is_some()
     }
 }

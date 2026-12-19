@@ -99,19 +99,27 @@ pub(super) unsafe extern "C" fn no_fence_sync(_condition: u32, _flags: u32) -> *
     std::ptr::null_mut()
 }
 
-pub(super) unsafe extern "C" fn gl_proc_trampoline(ctx: *mut c_void, name: *const c_char) -> *mut c_void {
+pub(super) unsafe extern "C" fn gl_proc_trampoline(
+    ctx: *mut c_void,
+    name: *const c_char,
+) -> *mut c_void {
     if ctx.is_null() || name.is_null() {
         return std::ptr::null_mut();
     }
     // SAFETY: `ctx` is the `RenderShared` kept alive by `GlRenderContext` for as long as libmpv
     // can call this function; `name` is a NUL-terminated string owned by libmpv.
     let (shared, name) = unsafe { (&*(ctx as *const RenderShared), CStr::from_ptr(name)) };
-    let Ok(name) = name.to_str() else { return std::ptr::null_mut() };
+    let Ok(name) = name.to_str() else {
+        return std::ptr::null_mut();
+    };
     if name == "glFenceSync" {
         return no_fence_sync as *mut c_void;
     }
     // A panic must not unwind into C.
-    catch_unwind(AssertUnwindSafe(|| (shared.callbacks.get_proc_address)(name))).unwrap_or(0) as *mut c_void
+    catch_unwind(AssertUnwindSafe(|| {
+        (shared.callbacks.get_proc_address)(name)
+    }))
+    .unwrap_or(0) as *mut c_void
 }
 
 unsafe extern "C" fn render_update_trampoline(ctx: *mut c_void) {
@@ -156,16 +164,35 @@ impl GlRenderContext {
     pub fn new(mpv: &Mpv, callbacks: GlRenderCallbacks) -> Result<GlRenderContext> {
         let lib = Arc::clone(&mpv.lib);
         let Some(r) = lib.f.render.as_ref() else {
-            return Err(CoreError::Unsupported("this libmpv build has no render API".into()));
+            return Err(CoreError::Unsupported(
+                "this libmpv build has no render API".into(),
+            ));
         };
-        let shared = Box::new(RenderShared { callbacks, active: Mutex::new(true) });
-        let shared_ptr = (&*shared as *const RenderShared).cast_mut().cast::<c_void>();
-        let mut init = RawGlInitParams { get_proc_address: gl_proc_trampoline, get_proc_address_ctx: shared_ptr };
+        let shared = Box::new(RenderShared {
+            callbacks,
+            active: Mutex::new(true),
+        });
+        let shared_ptr = (&*shared as *const RenderShared)
+            .cast_mut()
+            .cast::<c_void>();
+        let mut init = RawGlInitParams {
+            get_proc_address: gl_proc_trampoline,
+            get_proc_address_ctx: shared_ptr,
+        };
         let mut api = *b"opengl\0";
         let mut params = [
-            RawRenderParam { kind: RENDER_PARAM_API_TYPE, data: api.as_mut_ptr().cast() },
-            RawRenderParam { kind: RENDER_PARAM_OPENGL_INIT_PARAMS, data: (&raw mut init).cast() },
-            RawRenderParam { kind: RENDER_PARAM_INVALID, data: std::ptr::null_mut() },
+            RawRenderParam {
+                kind: RENDER_PARAM_API_TYPE,
+                data: api.as_mut_ptr().cast(),
+            },
+            RawRenderParam {
+                kind: RENDER_PARAM_OPENGL_INIT_PARAMS,
+                data: (&raw mut init).cast(),
+            },
+            RawRenderParam {
+                kind: RENDER_PARAM_INVALID,
+                data: std::ptr::null_mut(),
+            },
         ];
         let mut ctx: *mut c_void = std::ptr::null_mut();
         // SAFETY: `params` is a valid INVALID-terminated array whose data pointers outlive the
@@ -173,7 +200,9 @@ impl GlRenderContext {
         let code = unsafe { (r.create)(&raw mut ctx, mpv.handle, params.as_mut_ptr()) };
         lib.check(code)?;
         if ctx.is_null() {
-            return Err(CoreError::Unsupported("mpv returned no render context".into()));
+            return Err(CoreError::Unsupported(
+                "mpv returned no render context".into(),
+            ));
         }
         // SAFETY: `ctx` is the context just created; `shared_ptr` outlives the registration
         // (it is unregistered in `free`, before `shared` is dropped).
@@ -183,7 +212,11 @@ impl GlRenderContext {
 
     fn fns(&self) -> &RenderFns {
         // Present: a context can only be created when the symbols were resolved.
-        self.lib.f.render.as_ref().expect("render symbols resolved at creation")
+        self.lib
+            .f
+            .render
+            .as_ref()
+            .expect("render symbols resolved at creation")
     }
 
     /// `true` when libmpv has a new frame that should be drawn with [`render`](Self::render).
@@ -195,12 +228,26 @@ impl GlRenderContext {
 
     /// Draws the current frame into framebuffer `fbo` of the given pixel size.
     pub fn render(&self, fbo: i32, width: i32, height: i32, flip_y: bool) -> Result<()> {
-        let mut target = RawGlFbo { fbo, w: width, h: height, internal_format: 0 };
+        let mut target = RawGlFbo {
+            fbo,
+            w: width,
+            h: height,
+            internal_format: 0,
+        };
         let mut flip: c_int = c_int::from(flip_y);
         let mut params = [
-            RawRenderParam { kind: RENDER_PARAM_OPENGL_FBO, data: (&raw mut target).cast() },
-            RawRenderParam { kind: RENDER_PARAM_FLIP_Y, data: (&raw mut flip).cast() },
-            RawRenderParam { kind: RENDER_PARAM_INVALID, data: std::ptr::null_mut() },
+            RawRenderParam {
+                kind: RENDER_PARAM_OPENGL_FBO,
+                data: (&raw mut target).cast(),
+            },
+            RawRenderParam {
+                kind: RENDER_PARAM_FLIP_Y,
+                data: (&raw mut flip).cast(),
+            },
+            RawRenderParam {
+                kind: RENDER_PARAM_INVALID,
+                data: std::ptr::null_mut(),
+            },
         ];
         // SAFETY: `self.ctx` is live; `params` is INVALID-terminated and its pointees outlive the
         // call.

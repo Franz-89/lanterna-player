@@ -16,14 +16,23 @@ fn timestamps_round_trip() {
 fn parses_bom_crlf_and_multiline_cues() {
     let text = "\u{feff}1\r\n00:00:01,000 --> 00:00:02,500\r\nHello\r\nthere\r\n\r\n2\r\n00:00:03,000 --> 00:00:04,000\r\nBye\r\n";
     let cues = parse(text);
-    assert_eq!(cues, vec![Cue::new(1.0, 2.5, "Hello\nthere"), Cue::new(3.0, 4.0, "Bye")]);
+    assert_eq!(
+        cues,
+        vec![
+            Cue::new(1.0, 2.5, "Hello\nthere"),
+            Cue::new(3.0, 4.0, "Bye")
+        ]
+    );
 }
 
 #[test]
 fn parses_without_blank_lines_or_indexes() {
     let text = "1\n00:00:01,000 --> 00:00:02,000\nOne\n2\n00:00:03,000 --> 00:00:04,000 X1:10\nTwo\n00:00:05,000 --> 00:00:06,000\nThree";
     let cues = parse(text);
-    assert_eq!(cues.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["One", "Two", "Three"]);
+    assert_eq!(
+        cues.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(),
+        ["One", "Two", "Three"]
+    );
     assert_eq!(cues[1].end, 4.0);
 }
 
@@ -35,7 +44,10 @@ fn keeps_a_number_that_is_the_text_of_a_cue() {
 
 #[test]
 fn drops_empty_and_backwards_cues_and_survives_garbage() {
-    assert!(parse("1\n00:00:05,000 --> 00:00:01,000\nx\n\n2\n00:00:01,000 --> 00:00:02,000\n\n").is_empty());
+    assert!(
+        parse("1\n00:00:05,000 --> 00:00:01,000\nx\n\n2\n00:00:01,000 --> 00:00:02,000\n\n")
+            .is_empty()
+    );
     assert!(parse("hello\nworld").is_empty());
     assert!(parse("").is_empty());
 }
@@ -51,7 +63,11 @@ fn write_then_parse_is_identity() {
 #[test]
 fn merge_sorts_and_drops_overlapping_duplicates() {
     let existing = vec![Cue::new(10.0, 12.0, "Hello"), Cue::new(0.0, 2.0, "First")];
-    let new = vec![Cue::new(11.0, 13.0, " hello "), Cue::new(5.0, 6.0, "Mid"), Cue::new(11.0, 12.0, "Other voice")];
+    let new = vec![
+        Cue::new(11.0, 13.0, " hello "),
+        Cue::new(5.0, 6.0, "Mid"),
+        Cue::new(11.0, 12.0, "Other voice"),
+    ];
     let merged = merge(existing, new);
     let texts: Vec<_> = merged.iter().map(|c| c.text.as_str()).collect();
     assert_eq!(texts, ["First", "Mid", "Hello", "Other voice"]);
@@ -59,6 +75,9 @@ fn merge_sorts_and_drops_overlapping_duplicates() {
 
 #[test]
 fn merge_keeps_same_text_that_does_not_overlap() {
-    let merged = merge(vec![Cue::new(0.0, 1.0, "No")], vec![Cue::new(1.0, 2.0, "No")]);
+    let merged = merge(
+        vec![Cue::new(0.0, 1.0, "No")],
+        vec![Cue::new(1.0, 2.0, "No")],
+    );
     assert_eq!(merged.len(), 2);
 }

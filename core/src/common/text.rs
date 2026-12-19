@@ -40,7 +40,10 @@ fn single_pass(template: &str, values: &[(&str, &str)]) -> String {
         if let Some((_, value)) = values.iter().find(|(arg, _)| *arg == name) {
             output.push_str(value);
         } else {
-            debug_assert!(false, "missing value for placeholder {name:?} in {template:?}");
+            debug_assert!(
+                false,
+                "missing value for placeholder {name:?} in {template:?}"
+            );
             output.push('{');
             output.push_str(name);
             output.push('}');
@@ -59,8 +62,14 @@ mod tests {
     #[test]
     fn named_placeholders_are_filled_in_both_modes() {
         for mode in [SinglePass, Sequential] {
-            assert_eq!(format_template("{a}: {b} of {a}", &[("a", "x"), ("b", "2")], mode), "x: 2 of x");
-            assert_eq!(format_template("no placeholders", &[("a", "x")], mode), "no placeholders");
+            assert_eq!(
+                format_template("{a}: {b} of {a}", &[("a", "x"), ("b", "2")], mode),
+                "x: 2 of x"
+            );
+            assert_eq!(
+                format_template("no placeholders", &[("a", "x")], mode),
+                "no placeholders"
+            );
             assert_eq!(format_template("", &[], mode), "");
             assert_eq!(format_template("{a}", &[("a", "")], mode), "");
         }
@@ -68,18 +77,30 @@ mod tests {
 
     #[test]
     fn single_pass_never_looks_inside_a_value() {
-        assert_eq!(format_template("{a} {b}", &[("a", "{b}"), ("b", "2")], SinglePass), "{b} 2");
+        assert_eq!(
+            format_template("{a} {b}", &[("a", "{b}"), ("b", "2")], SinglePass),
+            "{b} 2"
+        );
     }
 
     #[test]
     fn sequential_replaces_a_placeholder_brought_in_by_an_earlier_value() {
-        assert_eq!(format_template("{a} {b}", &[("a", "{b}"), ("b", "2")], Sequential), "2 2");
-        assert_eq!(format_template("{a} {b}", &[("b", "2"), ("a", "{b}")], Sequential), "{b} 2");
+        assert_eq!(
+            format_template("{a} {b}", &[("a", "{b}"), ("b", "2")], Sequential),
+            "2 2"
+        );
+        assert_eq!(
+            format_template("{a} {b}", &[("b", "2"), ("a", "{b}")], Sequential),
+            "{b} 2"
+        );
     }
 
     #[test]
     fn sequential_keeps_unknown_and_unclosed_placeholders() {
-        assert_eq!(format_template("{a} {z} {", &[("a", "1")], Sequential), "1 {z} {");
+        assert_eq!(
+            format_template("{a} {z} {", &[("a", "1")], Sequential),
+            "1 {z} {"
+        );
     }
 
     #[test]

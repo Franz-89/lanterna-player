@@ -42,13 +42,19 @@ pub fn choose_ui_language(
     fallback: String,
 ) -> UiLanguageChoice {
     let bundled = as_refs(&bundled);
-    let (code, source) = core::choose_ui_language(setting.as_deref(), None, &system, &bundled, &fallback);
+    let (code, source) =
+        core::choose_ui_language(setting.as_deref(), None, &system, &bundled, &fallback);
     let source = match source {
-        core::LanguageSource::Setting | core::LanguageSource::Installer => UiLanguageSource::Setting,
+        core::LanguageSource::Setting | core::LanguageSource::Installer => {
+            UiLanguageSource::Setting
+        }
         core::LanguageSource::System => UiLanguageSource::System,
         core::LanguageSource::Default => UiLanguageSource::Fallback,
     };
-    UiLanguageChoice { code: code.to_owned(), source }
+    UiLanguageChoice {
+        code: code.to_owned(),
+        source,
+    }
 }
 
 #[cfg(test)]
@@ -56,22 +62,51 @@ mod tests {
     use super::*;
 
     fn bundled() -> Vec<String> {
-        ["it", "en", "pt-BR", "zh-Hans"].iter().map(|c| (*c).to_owned()).collect()
+        ["it", "en", "pt-BR", "zh-Hans"]
+            .iter()
+            .map(|c| (*c).to_owned())
+            .collect()
     }
 
     #[test]
     fn matches_against_the_bundled_codes() {
-        assert_eq!(match_ui_language("pt_PT".into(), bundled()), Some("pt-BR".into()));
+        assert_eq!(
+            match_ui_language("pt_PT".into(), bundled()),
+            Some("pt-BR".into())
+        );
         assert_eq!(match_ui_language("zh-TW".into(), bundled()), None);
     }
 
     #[test]
     fn the_setting_wins_then_the_system_then_the_fallback() {
         let pick = |s: Option<&str>, sys: &[&str]| {
-            choose_ui_language(s.map(Into::into), sys.iter().map(|t| (*t).into()).collect(), bundled(), "en".into())
+            choose_ui_language(
+                s.map(Into::into),
+                sys.iter().map(|t| (*t).into()).collect(),
+                bundled(),
+                "en".into(),
+            )
         };
-        assert_eq!(pick(Some("it"), &["pt-BR"]), UiLanguageChoice { code: "it".into(), source: UiLanguageSource::Setting });
-        assert_eq!(pick(None, &["nl", "pt-PT"]), UiLanguageChoice { code: "pt-BR".into(), source: UiLanguageSource::System });
-        assert_eq!(pick(Some("xx"), &["nl"]), UiLanguageChoice { code: "en".into(), source: UiLanguageSource::Fallback });
+        assert_eq!(
+            pick(Some("it"), &["pt-BR"]),
+            UiLanguageChoice {
+                code: "it".into(),
+                source: UiLanguageSource::Setting
+            }
+        );
+        assert_eq!(
+            pick(None, &["nl", "pt-PT"]),
+            UiLanguageChoice {
+                code: "pt-BR".into(),
+                source: UiLanguageSource::System
+            }
+        );
+        assert_eq!(
+            pick(Some("xx"), &["nl"]),
+            UiLanguageChoice {
+                code: "en".into(),
+                source: UiLanguageSource::Fallback
+            }
+        );
     }
 }

@@ -4,7 +4,11 @@ use super::*;
 
 /// MIME type sent to the TV for a file that goes out as it is.
 pub(crate) fn mime_for(media: &CastMedia, path: &Path) -> &'static str {
-    let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
     if media.video.is_some() {
         return match &media.container {
             Container::Mp4 => "video/mp4",

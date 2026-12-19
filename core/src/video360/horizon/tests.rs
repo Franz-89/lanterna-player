@@ -2,7 +2,10 @@ use super::*;
 
 fn angle(a: [f64; 3], b: [f64; 3]) -> f64 {
     let (a, b) = (unit(a).unwrap(), unit(b).unwrap());
-    (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]).clamp(-1.0, 1.0).acos().to_degrees()
+    (a[0] * b[0] + a[1] * b[1] + a[2] * b[2])
+        .clamp(-1.0, 1.0)
+        .acos()
+        .to_degrees()
 }
 
 /// Samples at `rate` Hz over `secs` seconds from `t0`: `up(t)` the true up (view frame) read by
@@ -20,7 +23,11 @@ fn synth(
         .map(|i| {
             let t = t0 + i as f64 / rate;
             let (u, x) = (up(t), extra(t));
-            ImuSample { t, acc: [0, 1, 2].map(|k| u[k] + x[k]), gyro: gyro(t) }
+            ImuSample {
+                t,
+                acc: [0, 1, 2].map(|k| u[k] + x[k]),
+                gyro: gyro(t),
+            }
         })
         .collect()
 }
@@ -35,7 +42,14 @@ fn rolled(rate: f64, t: f64) -> [f64; 3] {
 #[test]
 fn a_camera_rolling_steadily_is_followed_within_a_degree_to_the_ends() {
     let rate = 20f64.to_radians();
-    let s = synth(0.0, 10.0, 1000.0, |t| rolled(rate, t), |_| [0.0; 3], |_| [0.0, 0.0, rate]);
+    let s = synth(
+        0.0,
+        10.0,
+        1000.0,
+        |t| rolled(rate, t),
+        |_| [0.0; 3],
+        |_| [0.0, 0.0, rate],
+    );
     let track = fuse(&s).expect("track");
     for t in [0.0, 0.005, 0.1, 2.5, 5.0, 7.77, 9.9, 9.995, 10.0] {
         let err = angle(track.at(t), rolled(rate, t));
@@ -61,7 +75,14 @@ fn a_still_tilted_camera_with_a_gyroscope_bias_stays_within_a_degree() {
     let up = [15f64.to_radians().sin(), 15f64.to_radians().cos(), 0.0];
     let bias = 1f64.to_radians();
     // The bias turns about the forward axis, the one that moves up the most.
-    let s = synth(-0.5, 10.0, 1000.0, |_| up, |_| [0.0; 3], |_| [0.0, 0.0, bias]);
+    let s = synth(
+        -0.5,
+        10.0,
+        1000.0,
+        |_| up,
+        |_| [0.0; 3],
+        |_| [0.0, 0.0, bias],
+    );
     let track = fuse(&s).expect("track");
     let end_bound = |t: f64| {
         let (a, c) = ((-(t + 0.5) / TAU).exp(), (-(9.5 - t) / TAU).exp());
@@ -73,18 +94,34 @@ fn a_still_tilted_camera_with_a_gyroscope_bias_stays_within_a_degree() {
         let err = angle(track.at(t), up);
         assert!(err < 1.0, "t={t}: {err} degrees");
         // The shape the bias predicts, to a few hundredths of a degree.
-        assert!((err - end_bound(t)).abs() < 0.05, "t={t}: {err} against {}", end_bound(t));
+        assert!(
+            (err - end_bound(t)).abs() < 0.05,
+            "t={t}: {err} against {}",
+            end_bound(t)
+        );
         t += 0.05;
     }
-    assert!(angle(track.at(4.5), up) < 0.01, "the passes cancel in the middle");
+    assert!(
+        angle(track.at(4.5), up) < 0.01,
+        "the passes cancel in the middle"
+    );
 }
 
 #[test]
 fn a_turn_pushing_sideways_does_not_pull_the_horizon() {
     // Upright and still; from 3 to 6 s the accelerometer reads 1.3 g leaning to the right.
-    let side = |t: f64| if (3.0..6.0).contains(&t) { [0.83, 0.0, 0.0] } else { [0.0; 3] };
+    let side = |t: f64| {
+        if (3.0..6.0).contains(&t) {
+            [0.83, 0.0, 0.0]
+        } else {
+            [0.0; 3]
+        }
+    };
     let s = synth(0.0, 9.0, 1000.0, |_| [0.0, 1.0, 0.0], side, |_| [0.0; 3]);
-    assert!(s.iter().any(|x| ((x.acc[0].powi(2) + x.acc[1].powi(2)).sqrt() - 1.3).abs() < 0.01));
+    assert!(
+        s.iter()
+            .any(|x| ((x.acc[0].powi(2) + x.acc[1].powi(2)).sqrt() - 1.3).abs() < 0.01)
+    );
     let track = fuse(&s).expect("track");
     let mut t = 0.0;
     while t <= 9.0 {
@@ -100,31 +137,71 @@ fn a_pause_in_the_samples_starts_the_filter_again_from_the_accelerometer() {
     // gyroscope saw nothing); then still. Without a restart the filter would take seconds to
     // get there; with one the new tilt is there from the first sample after the pause.
     let tipped = [60f64.to_radians().sin(), 60f64.to_radians().cos(), 0.0];
-    let mut s = synth(0.0, 5.0, 1000.0, |_| [0.0, 1.0, 0.0], |_| [0.0; 3], |_| [0.0; 3]);
-    s.extend(synth(6.0, 5.0, 1000.0, |_| tipped, |_| [0.0; 3], |_| [0.0; 3]));
+    let mut s = synth(
+        0.0,
+        5.0,
+        1000.0,
+        |_| [0.0, 1.0, 0.0],
+        |_| [0.0; 3],
+        |_| [0.0; 3],
+    );
+    s.extend(synth(
+        6.0,
+        5.0,
+        1000.0,
+        |_| tipped,
+        |_| [0.0; 3],
+        |_| [0.0; 3],
+    ));
     let track = fuse(&s).expect("track");
     for t in [0.0, 2.0, 4.99, 5.0] {
         assert!(angle(track.at(t), [0.0, 1.0, 0.0]) < 1.0, "t={t}");
     }
     for t in [6.0, 6.01, 6.2, 8.0, 11.0] {
-        assert!(angle(track.at(t), tipped) < 1.0, "t={t}: {}", angle(track.at(t), tipped));
+        assert!(
+            angle(track.at(t), tipped) < 1.0,
+            "t={t}: {}",
+            angle(track.at(t), tipped)
+        );
     }
     // A step back in time is a pause too.
-    let mut back = synth(0.0, 1.0, 1000.0, |_| [0.0, 1.0, 0.0], |_| [0.0; 3], |_| [0.0; 3]);
-    back.extend(synth(0.5, 1.0, 1000.0, |_| tipped, |_| [0.0; 3], |_| [0.0; 3]));
+    let mut back = synth(
+        0.0,
+        1.0,
+        1000.0,
+        |_| [0.0, 1.0, 0.0],
+        |_| [0.0; 3],
+        |_| [0.0; 3],
+    );
+    back.extend(synth(
+        0.5,
+        1.0,
+        1000.0,
+        |_| tipped,
+        |_| [0.0; 3],
+        |_| [0.0; 3],
+    ));
     assert_eq!(segments(&back).len(), 2);
     assert!(fuse(&back).is_some());
 }
 
 #[test]
 fn the_track_interpolates_and_clamps_and_short_input_gives_none() {
-    let t = UpTrack::new(1.0, 0.5, vec![[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 2.0]]).expect("track");
+    let t = UpTrack::new(
+        1.0,
+        0.5,
+        vec![[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 2.0]],
+    )
+    .expect("track");
     assert_eq!((t.start(), t.end()), (1.0, 2.0));
     assert_eq!(t.at(1.0), [0.0, 1.0, 0.0]);
     assert_eq!(t.at(1.5), [1.0, 0.0, 0.0]);
     let mid = t.at(1.25);
     let h = std::f64::consts::FRAC_1_SQRT_2;
-    assert!((mid[0] - h).abs() < 1e-12 && (mid[1] - h).abs() < 1e-12 && mid[2] == 0.0, "{mid:?}");
+    assert!(
+        (mid[0] - h).abs() < 1e-12 && (mid[1] - h).abs() < 1e-12 && mid[2] == 0.0,
+        "{mid:?}"
+    );
     // Normalised entries; the ends clamp; a time that is not a number takes the first entry.
     assert_eq!(t.at(2.0), [0.0, 0.0, 1.0]);
     assert_eq!(t.at(99.0), [0.0, 0.0, 1.0]);
@@ -136,7 +213,8 @@ fn the_track_interpolates_and_clamps_and_short_input_gives_none() {
     assert!(UpTrack::new(f64::NAN, 0.01, vec![[0.0, 1.0, 0.0]]).is_none());
     assert!(UpTrack::new(0.0, 0.01, vec![[0.0, 0.0, 0.0]]).is_none());
     // Empty, one sample, too short a span, an accelerometer reading nothing.
-    let still = |secs: f64, acc: [f64; 3]| synth(0.0, secs, 1000.0, |_| acc, |_| [0.0; 3], |_| [0.0; 3]);
+    let still =
+        |secs: f64, acc: [f64; 3]| synth(0.0, secs, 1000.0, |_| acc, |_| [0.0; 3], |_| [0.0; 3]);
     assert!(fuse(&[]).is_none());
     assert!(fuse(&still(0.0, [0.0, 1.0, 0.0])).is_none());
     assert!(fuse(&still(0.01, [0.0, 1.0, 0.0])).is_none());
@@ -153,8 +231,21 @@ fn the_track_interpolates_and_clamps_and_short_input_gives_none() {
 #[test]
 fn the_fit_residual_prefers_the_gyroscope_that_matches_the_accelerometer() {
     let rate = 30f64.to_radians();
-    let good = synth(0.0, 8.0, 500.0, |t| rolled(rate, t), |_| [0.0; 3], |_| [0.0, 0.0, rate]);
-    let flipped: Vec<ImuSample> = good.iter().map(|s| ImuSample { gyro: s.gyro.map(|x| -x), ..*s }).collect();
+    let good = synth(
+        0.0,
+        8.0,
+        500.0,
+        |t| rolled(rate, t),
+        |_| [0.0; 3],
+        |_| [0.0, 0.0, rate],
+    );
+    let flipped: Vec<ImuSample> = good
+        .iter()
+        .map(|s| ImuSample {
+            gyro: s.gyro.map(|x| -x),
+            ..*s
+        })
+        .collect();
     assert!(gyro_fit_residual(&good) < 1.0);
     assert!(gyro_fit_residual(&flipped) > 10.0 * gyro_fit_residual(&good).max(0.1));
 }

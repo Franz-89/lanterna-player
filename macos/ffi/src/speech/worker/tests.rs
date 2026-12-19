@@ -1,6 +1,6 @@
 use super::*;
-use lanterna_core::speech::{SubtitleCache, cache_key_for_file};
 use crate::strings::Lang;
+use lanterna_core::speech::{SubtitleCache, cache_key_for_file};
 
 #[test]
 fn the_confirmation_lists_the_parts_the_total_and_the_folder() {

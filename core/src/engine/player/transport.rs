@@ -41,7 +41,11 @@ impl Player {
     pub fn set_selection(&self, paths: &[PathBuf]) -> Result<()> {
         let s = self.alive()?;
         let mut f = lock(&s.file);
-        let current = f.playlist.as_ref().and_then(|p| p.current()).map(Path::to_path_buf);
+        let current = f
+            .playlist
+            .as_ref()
+            .and_then(|p| p.current())
+            .map(Path::to_path_buf);
         let present: Vec<&PathBuf> = paths.iter().filter(|p| p.is_file()).collect();
         let mut playlist = FolderPlaylist::from_selection(present, current.as_deref());
         playlist.set_repeat(f.repeat);
@@ -127,12 +131,18 @@ impl Player {
 
     /// `(index, count)` of the current file in the playlist (`None` before any file).
     pub fn folder_position(&self) -> Option<(usize, usize)> {
-        lock(&self.shared.file).playlist.as_ref().map(|p| (p.index(), p.items().len()))
+        lock(&self.shared.file)
+            .playlist
+            .as_ref()
+            .map(|p| (p.index(), p.items().len()))
     }
 
     /// Whether the current playlist is being played in shuffled order.
     pub fn is_shuffled(&self) -> bool {
-        lock(&self.shared.file).playlist.as_ref().is_some_and(|p| p.is_shuffled())
+        lock(&self.shared.file)
+            .playlist
+            .as_ref()
+            .is_some_and(|p| p.is_shuffled())
     }
 
     /// A snapshot in playback order, for a shell that is displaying the playlist.
@@ -145,7 +155,8 @@ impl Player {
         let s = self.alive()?;
         let stale = |f: &FileCtx| {
             f.playlist.as_ref().is_none_or(|playlist| {
-                playlist.index() == index || playlist.items().get(index).is_none_or(|item| item != path)
+                playlist.index() == index
+                    || playlist.items().get(index).is_none_or(|item| item != path)
             })
         };
         if stale(&lock(&s.file)) {
@@ -164,7 +175,9 @@ impl Player {
             if !path.is_file() {
                 return Err(CoreError::Io(format!("not a file: {}", path.display())));
             }
-            let played = plan.as_ref().map_or_else(|| path.to_path_buf(), |p| p.main.clone());
+            let played = plan
+                .as_ref()
+                .map_or_else(|| path.to_path_buf(), |p| p.main.clone());
             s.load_file(&mut f, path, None, plan, false)?;
             if let Some(playlist) = &mut f.playlist {
                 playlist.select(index);
@@ -185,7 +198,9 @@ impl Player {
     /// Volume in percent, clamped to 0..=130.
     pub fn set_volume(&self, volume: f64) -> Result<()> {
         check_finite(volume)?;
-        self.alive()?.mpv.set_property_f64("volume", volume.clamp(0.0, 130.0))
+        self.alive()?
+            .mpv
+            .set_property_f64("volume", volume.clamp(0.0, 130.0))
     }
 
     pub fn set_muted(&self, muted: bool) -> Result<()> {
@@ -195,7 +210,9 @@ impl Player {
     /// Speed factor, clamped to 0.25..=4.0.
     pub fn set_speed(&self, speed: f64) -> Result<()> {
         check_finite(speed)?;
-        self.alive()?.mpv.set_property_f64("speed", speed.clamp(0.25, 4.0))
+        self.alive()?
+            .mpv
+            .set_property_f64("speed", speed.clamp(0.25, 4.0))
     }
 
     pub fn next_chapter(&self) -> Result<()> {
@@ -222,7 +239,9 @@ impl Player {
     /// Saves the current video frame (without subtitles) to `path`.
     pub fn screenshot(&self, path: &Path) -> Result<()> {
         let p = path_str(path)?;
-        self.alive()?.mpv.command(&["screenshot-to-file", p, "video"])
+        self.alive()?
+            .mpv
+            .command(&["screenshot-to-file", p, "video"])
     }
 
     /// Plays the next file in the playlist. `Ok(false)` when there is no next file.
@@ -239,7 +258,9 @@ impl Player {
         let s = self.alive()?;
         let target = {
             let mut f = lock(&s.file);
-            let Some(pl) = f.playlist.as_mut() else { return Ok(false) };
+            let Some(pl) = f.playlist.as_mut() else {
+                return Ok(false);
+            };
             let next = if forward { pl.next() } else { pl.previous() };
             next.map(Path::to_path_buf)
         };

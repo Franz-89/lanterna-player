@@ -3,9 +3,9 @@
 use crate::draw::gfx::{Align, Canvas, Result};
 use crate::draw::widgets::{Kind, Slider, Widget, WidgetId, glyph, hit_test, track_segments};
 use crate::panels::settings::preferences::AbLoop;
+use crate::platform::util::{Rect, fmt_time};
 use crate::strings;
 use crate::theme;
-use crate::platform::util::{Rect, fmt_time};
 
 /// What the bar shows; built by the app from the playback state.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -74,8 +74,14 @@ pub fn compute_layout_with(width: f32, mode: BarMode, cast: bool) -> Vec<(Widget
     if mode == BarMode::Pip {
         return vec![
             (WidgetId::Restore, btn(6.0, BUTTON_SIZE, BUTTON_SIZE)),
-            (WidgetId::PlayPause, btn((width - PLAY_SIZE) / 2.0, PLAY_SIZE, PLAY_SIZE)),
-            (WidgetId::Close, btn(width - 6.0 - BUTTON_SIZE, BUTTON_SIZE, BUTTON_SIZE)),
+            (
+                WidgetId::PlayPause,
+                btn((width - PLAY_SIZE) / 2.0, PLAY_SIZE, PLAY_SIZE),
+            ),
+            (
+                WidgetId::Close,
+                btn(width - 6.0 - BUTTON_SIZE, BUTTON_SIZE, BUTTON_SIZE),
+            ),
         ];
     }
     if mode == BarMode::Audio {
@@ -92,13 +98,29 @@ pub fn compute_layout_with(width: f32, mode: BarMode, cast: bool) -> Vec<(Widget
         let vol_x = width - pad - vol_w;
         return vec![
             (WidgetId::Elapsed, elapsed),
-            (WidgetId::Seek, Rect::new(seek_x, time_y - SEEK_TRACK_H / 2.0, (total.x - seek_x - 8.0).max(1.0), SEEK_TRACK_H)),
+            (
+                WidgetId::Seek,
+                Rect::new(
+                    seek_x,
+                    time_y - SEEK_TRACK_H / 2.0,
+                    (total.x - seek_x - 8.0).max(1.0),
+                    SEEK_TRACK_H,
+                ),
+            ),
             (WidgetId::Total, total),
             (WidgetId::Previous, button(pad, small)),
             (WidgetId::PlayPause, button(pad + small, play)),
             (WidgetId::Next, button(pad + small + play, small)),
             (WidgetId::Mute, button(vol_x - small - 6.0, small)),
-            (WidgetId::Volume, Rect::new(vol_x, controls_y - VOLUME_TRACK_H / 2.0, vol_w, VOLUME_TRACK_H)),
+            (
+                WidgetId::Volume,
+                Rect::new(
+                    vol_x,
+                    controls_y - VOLUME_TRACK_H / 2.0,
+                    vol_w,
+                    VOLUME_TRACK_H,
+                ),
+            ),
         ];
     }
     // Least important elements go first: volume, then previous/next/mute, then the times.
@@ -137,7 +159,10 @@ pub fn compute_layout_with(width: f32, mode: BarMode, cast: bool) -> Vec<(Widget
     }
     if show_volume {
         rx -= 8.0 + VOLUME_W;
-        out.push((WidgetId::Volume, Rect::new(rx, cy - VOLUME_TRACK_H / 2.0, VOLUME_W, VOLUME_TRACK_H)));
+        out.push((
+            WidgetId::Volume,
+            Rect::new(rx, cy - VOLUME_TRACK_H / 2.0, VOLUME_W, VOLUME_TRACK_H),
+        ));
     }
     if show_skip {
         rx -= 8.0 + BUTTON_SIZE;
@@ -148,13 +173,20 @@ pub fn compute_layout_with(width: f32, mode: BarMode, cast: bool) -> Vec<(Widget
         out.push((WidgetId::Total, btn(rx, TOTAL_W, 24.0)));
     }
     let seek_w = (rx - 8.0 - seek_x).max(20.0);
-    out.push((WidgetId::Seek, Rect::new(seek_x, cy - SEEK_TRACK_H / 2.0, seek_w, SEEK_TRACK_H)));
+    out.push((
+        WidgetId::Seek,
+        Rect::new(seek_x, cy - SEEK_TRACK_H / 2.0, seek_w, SEEK_TRACK_H),
+    ));
     out
 }
 
 /// Width of the bar in dip for a client area `client_w` dip wide.
 pub fn bar_width(client_w: f32, mode: BarMode) -> f32 {
-    let max = if mode == BarMode::Pip { theme::PIP_BAR_MAX_W } else { theme::BAR_MAX_W };
+    let max = if mode == BarMode::Pip {
+        theme::PIP_BAR_MAX_W
+    } else {
+        theme::BAR_MAX_W
+    };
     (client_w - 2.0 * mode.margin()).clamp(0.0, max)
 }
 
@@ -168,30 +200,61 @@ pub struct BottomBar {
 
 fn slider(track_h: f32, hover_h: f32) -> Kind {
     Kind::Slider(Slider {
-        value: 0.0, buffered: 0.0, loop_points: None, ticks: Vec::new(), track_h, track_hover_h: hover_h,
+        value: 0.0,
+        buffered: 0.0,
+        loop_points: None,
+        ticks: Vec::new(),
+        track_h,
+        track_hover_h: hover_h,
     })
 }
 
 impl BottomBar {
     pub fn new() -> BottomBar {
         let icon = |g: char, size: f32| Kind::IconButton { glyph: g, size };
-        let label = |right_aligned: bool| Kind::Label { text: String::new(), right_aligned };
+        let label = |right_aligned: bool| Kind::Label {
+            text: String::new(),
+            right_aligned,
+        };
         let widgets = vec![
             Widget::new(WidgetId::Previous, icon(glyph::PREVIOUS, theme::ICON_SIZE)),
-            Widget::new(WidgetId::PlayPause, icon(glyph::PLAY, theme::PLAY_ICON_SIZE)),
+            Widget::new(
+                WidgetId::PlayPause,
+                icon(glyph::PLAY, theme::PLAY_ICON_SIZE),
+            ),
             Widget::new(WidgetId::Next, icon(glyph::NEXT, theme::ICON_SIZE)),
             Widget::new(WidgetId::Elapsed, label(true)),
-            Widget::new(WidgetId::Seek, slider(theme::SEEK_TRACK_H, theme::SEEK_TRACK_HOVER_H)),
-            Widget { clickable: true, ..Widget::new(WidgetId::Total, label(false)) },
+            Widget::new(
+                WidgetId::Seek,
+                slider(theme::SEEK_TRACK_H, theme::SEEK_TRACK_HOVER_H),
+            ),
+            Widget {
+                clickable: true,
+                ..Widget::new(WidgetId::Total, label(false))
+            },
             Widget::new(WidgetId::Mute, icon(glyph::VOLUME_HIGH, theme::ICON_SIZE)),
-            Widget::new(WidgetId::Volume, slider(theme::VOLUME_TRACK_H, theme::VOLUME_TRACK_H + 2.0)),
-            Widget::new(WidgetId::Subtitles, icon(glyph::SUBTITLES, theme::ICON_SIZE)),
+            Widget::new(
+                WidgetId::Volume,
+                slider(theme::VOLUME_TRACK_H, theme::VOLUME_TRACK_H + 2.0),
+            ),
+            Widget::new(
+                WidgetId::Subtitles,
+                icon(glyph::SUBTITLES, theme::ICON_SIZE),
+            ),
             Widget::new(WidgetId::Cast, icon(glyph::TV, theme::ICON_SIZE)),
-            Widget::new(WidgetId::Fullscreen, icon(glyph::FULLSCREEN, theme::ICON_SIZE)),
+            Widget::new(
+                WidgetId::Fullscreen,
+                icon(glyph::FULLSCREEN, theme::ICON_SIZE),
+            ),
             Widget::new(WidgetId::Restore, icon(glyph::WINDOWED, theme::ICON_SIZE)),
             Widget::new(WidgetId::Close, icon(glyph::CLOSE, theme::ICON_SIZE)),
         ];
-        let mut bar = BottomBar { widgets, width: 0.0, mode: BarMode::Full, cast: false };
+        let mut bar = BottomBar {
+            widgets,
+            width: 0.0,
+            mode: BarMode::Full,
+            cast: false,
+        };
         bar.set_width(theme::BAR_MAX_W);
         bar
     }
@@ -229,7 +292,11 @@ impl BottomBar {
 
     /// Ids of the widgets Tab can reach, in order.
     pub fn focus_order(&self) -> Vec<WidgetId> {
-        self.widgets.iter().filter(|w| w.is_interactive()).map(|w| w.id).collect()
+        self.widgets
+            .iter()
+            .filter(|w| w.is_interactive())
+            .map(|w| w.id)
+            .collect()
     }
 
     /// Copies the playback view into the widgets. Returns true when anything visible changed.
@@ -240,7 +307,13 @@ impl BottomBar {
             self.set_width(self.width);
         }
         let dur = v.duration.max(0.0);
-        let frac = |t: f64| if dur > 0.0 { (t / dur).clamp(0.0, 1.0) as f32 } else { 0.0 };
+        let frac = |t: f64| {
+            if dur > 0.0 {
+                (t / dur).clamp(0.0, 1.0) as f32
+            } else {
+                0.0
+            }
+        };
         let set = |bar: &mut BottomBar, id: WidgetId, f: &dyn Fn(&mut Widget)| {
             if let Some(w) = bar.widget_mut(id) {
                 f(w);
@@ -248,17 +321,30 @@ impl BottomBar {
         };
         set(self, WidgetId::PlayPause, &|w| {
             w.enabled = v.has_media;
-            w.kind = Kind::IconButton { glyph: if v.paused { glyph::PLAY } else { glyph::PAUSE }, size: theme::PLAY_ICON_SIZE };
+            w.kind = Kind::IconButton {
+                glyph: if v.paused { glyph::PLAY } else { glyph::PAUSE },
+                size: theme::PLAY_ICON_SIZE,
+            };
         });
         set(self, WidgetId::Previous, &|w| w.enabled = v.has_previous);
         set(self, WidgetId::Next, &|w| w.enabled = v.has_next);
         set(self, WidgetId::Elapsed, &|w| {
-            w.kind = Kind::Label { text: fmt_time(v.position), right_aligned: true };
+            w.kind = Kind::Label {
+                text: fmt_time(v.position),
+                right_aligned: true,
+            };
         });
         set(self, WidgetId::Total, &|w| {
-            let text = if v.show_remaining { strings::remaining_time(dur - v.position) } else { fmt_time(dur) };
+            let text = if v.show_remaining {
+                strings::remaining_time(dur - v.position)
+            } else {
+                fmt_time(dur)
+            };
             w.enabled = v.has_media;
-            w.kind = Kind::Label { text, right_aligned: false };
+            w.kind = Kind::Label {
+                text,
+                right_aligned: false,
+            };
         });
         set(self, WidgetId::Seek, &|w| {
             w.enabled = v.has_media && dur > 0.0;
@@ -293,11 +379,18 @@ impl BottomBar {
             } else {
                 glyph::VOLUME_HIGH
             };
-            w.kind = Kind::IconButton { glyph: g, size: theme::ICON_SIZE };
+            w.kind = Kind::IconButton {
+                glyph: g,
+                size: theme::ICON_SIZE,
+            };
         });
         set(self, WidgetId::Volume, &|w| {
             if let Some(s) = w.slider_mut() {
-                s.value = if v.muted { 0.0 } else { (v.volume / 100.0).clamp(0.0, 1.0) as f32 };
+                s.value = if v.muted {
+                    0.0
+                } else {
+                    (v.volume / 100.0).clamp(0.0, 1.0) as f32
+                };
             }
         });
         set(self, WidgetId::Subtitles, &|w| {
@@ -307,7 +400,11 @@ impl BottomBar {
         set(self, WidgetId::Cast, &|w| w.active = v.casting);
         set(self, WidgetId::Fullscreen, &|w| {
             w.kind = Kind::IconButton {
-                glyph: if v.fullscreen { glyph::WINDOWED } else { glyph::FULLSCREEN },
+                glyph: if v.fullscreen {
+                    glyph::WINDOWED
+                } else {
+                    glyph::FULLSCREEN
+                },
                 size: theme::ICON_SIZE,
             };
         });
@@ -325,7 +422,11 @@ impl BottomBar {
 /// Additional light above the base surface, faded by the compositor. The
 /// slider overlay contains its larger track and thumb at their final size.
 pub fn hover_bounds(w: &Widget) -> Rect {
-    if matches!(w.kind, Kind::Slider(_)) { w.rect.inflate(8.0, 8.0) } else { w.rect }
+    if matches!(w.kind, Kind::Slider(_)) {
+        w.rect.inflate(8.0, 8.0)
+    } else {
+        w.rect
+    }
 }
 
 pub fn draw_hover(c: &Canvas, w: &Widget) {
@@ -360,7 +461,10 @@ pub fn draw_widget(c: &Canvas, w: &Widget) -> Result<()> {
                 theme::ICON
             };
             // The visual centre of the triangular play glyph is left of its box centre.
-            let glyph_rect = Rect { x: r.x + if *icon == glyph::PLAY { 1.0 } else { 0.0 }, ..r };
+            let glyph_rect = Rect {
+                x: r.x + if *icon == glyph::PLAY { 1.0 } else { 0.0 },
+                ..r
+            };
             c.icon(*icon, glyph_rect, *size, color);
             if w.active {
                 let (x, y) = r.center();
@@ -371,15 +475,41 @@ pub fn draw_widget(c: &Canvas, w: &Widget) -> Result<()> {
             lanterna_kit::controls::draw_honey_face(c, r, false, w.pressed)?;
             let label_w = c.fonts.measure(label, &c.fonts.button);
             let x = r.center().0 - (label_w + 26.0) / 2.0;
-            c.icon(glyph::FOLDER, Rect::new(x, r.y, 18.0, r.h), theme::ICON_SIZE, theme::INK);
-            c.text(label, Rect::new(x + 24.0, r.y, label_w + 4.0, r.h), &c.fonts.button, theme::INK);
+            c.icon(
+                glyph::FOLDER,
+                Rect::new(x, r.y, 18.0, r.h),
+                theme::ICON_SIZE,
+                theme::INK,
+            );
+            c.text(
+                label,
+                Rect::new(x + 24.0, r.y, label_w + 4.0, r.h),
+                &c.fonts.button,
+                theme::INK,
+            );
         }
-        Kind::Label { text, right_aligned } => {
-            let color = if w.enabled && *right_aligned { theme::TEXT } else { theme::TEXT_DIM };
+        Kind::Label {
+            text,
+            right_aligned,
+        } => {
+            let color = if w.enabled && *right_aligned {
+                theme::TEXT
+            } else {
+                theme::TEXT_DIM
+            };
             if w.pressed && w.clickable {
                 c.fill_rrect(r, radius, theme::PRESSED_BG);
             }
-            c.label(text, r, if *right_aligned { Align::Right } else { Align::Left }, color);
+            c.label(
+                text,
+                r,
+                if *right_aligned {
+                    Align::Right
+                } else {
+                    Align::Left
+                },
+                color,
+            );
         }
         Kind::Slider(s) => {
             draw_slider(c, r, s, w.enabled, w.pressed || w.focused);
@@ -413,10 +543,18 @@ fn draw_slider(c: &Canvas, rect: Rect, s: &Slider, enabled: bool, expanded: bool
         c.push_clip(seg);
         c.fill_rrect(track, th / 2.0, theme::SLIDER_REST.faded(dim));
         if buffered_x > x0 {
-            c.fill_rrect(Rect::new(track.x, track.y, buffered_x - track.x, track.h), th / 2.0, theme::SLIDER_BUFFERED.faded(dim));
+            c.fill_rrect(
+                Rect::new(track.x, track.y, buffered_x - track.x, track.h),
+                th / 2.0,
+                theme::SLIDER_BUFFERED.faded(dim),
+            );
         }
         if played_x > x0 {
-            c.fill_rrect(Rect::new(track.x, track.y, played_x - track.x, track.h), th / 2.0, theme::SLIDER_PLAYED.faded(dim));
+            c.fill_rrect(
+                Rect::new(track.x, track.y, played_x - track.x, track.h),
+                th / 2.0,
+                theme::SLIDER_PLAYED.faded(dim),
+            );
         }
         c.pop_clip();
     }
@@ -425,9 +563,17 @@ fn draw_slider(c: &Canvas, rect: Rect, s: &Slider, enabled: bool, expanded: bool
             let ax = track.x + track.w * a;
             if let Some(b) = b {
                 let width = track.w * (b - a);
-                c.fill_rrect(Rect::new(ax, track.y, width.max(1.0), th), (width / 2.0).clamp(0.0, th / 2.0), theme::WARM);
+                c.fill_rrect(
+                    Rect::new(ax, track.y, width.max(1.0), th),
+                    (width / 2.0).clamp(0.0, th / 2.0),
+                    theme::WARM,
+                );
             } else {
-                c.fill_rrect(Rect::new(ax - 1.0, track.y - 4.0, 2.0, th + 8.0), 1.0, theme::WARM);
+                c.fill_rrect(
+                    Rect::new(ax - 1.0, track.y - 4.0, 2.0, th + 8.0),
+                    1.0,
+                    theme::WARM,
+                );
             }
         }
         let knob = if expanded { theme::KNOB_R } else { 3.5 };

@@ -19,10 +19,23 @@ fn every_component_is_pinned() {
 fn linux_engines_are_archives_named_after_their_url() {
     for c in LINUX_COMPONENTS {
         assert_eq!(find(c.id), Some(&c));
-        assert_eq!(LINUX_COMPONENTS.iter().chain(COMPONENTS.iter()).filter(|o| o.id == c.id).count(), 1);
+        assert_eq!(
+            LINUX_COMPONENTS
+                .iter()
+                .chain(COMPONENTS.iter())
+                .filter(|o| o.id == c.id)
+                .count(),
+            1
+        );
         assert!(c.zip && c.file_name.ends_with(".tar.gz") && c.url.ends_with(c.file_name));
-        assert!(c.url.starts_with("https://github.com/Franz-89/lanterna-player/releases/download/"));
-        assert!(matches!(c.kind, ComponentKind::Engine | ComponentKind::TranslationEngine));
+        assert!(
+            c.url
+                .starts_with("https://github.com/Franz-89/lanterna-player/releases/download/")
+        );
+        assert!(matches!(
+            c.kind,
+            ComponentKind::Engine | ComponentKind::TranslationEngine
+        ));
         assert!(!c.marker.unwrap().ends_with(".exe"));
     }
 }
@@ -33,10 +46,18 @@ fn macos_engines_are_archives_named_after_their_url() {
         assert_eq!(find(c.id), Some(&c));
         assert!(c.zip && c.file_name.ends_with(".tar.gz") && c.url.ends_with(c.file_name));
         assert!(c.url.starts_with("https://github.com/"));
-        assert!(matches!(c.kind, ComponentKind::Engine | ComponentKind::TranslationEngine));
+        assert!(matches!(
+            c.kind,
+            ComponentKind::Engine | ComponentKind::TranslationEngine
+        ));
     }
     // The llama.cpp build is the official one and pinned; the whisper build waits for its release.
-    assert!(LLAMA_SERVER_MACOS_ARM64.is_pinned() && LLAMA_SERVER_MACOS_ARM64.url.contains("/ggml-org/llama.cpp/releases/download/b13435/"));
+    assert!(
+        LLAMA_SERVER_MACOS_ARM64.is_pinned()
+            && LLAMA_SERVER_MACOS_ARM64
+                .url
+                .contains("/ggml-org/llama.cpp/releases/download/b13435/")
+    );
 }
 
 #[test]
@@ -52,7 +73,13 @@ fn platform_engines() {
         assert_eq!(whisper, Some(&WHISPER_RUNTIME_LINUX_X86_64));
         assert_eq!(llama, Some(&LLAMA_SERVER_LINUX_X86_64));
     } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        assert_eq!((whisper, llama), (Some(&WHISPER_RUNTIME_MACOS_ARM64), Some(&LLAMA_SERVER_MACOS_ARM64)));
+        assert_eq!(
+            (whisper, llama),
+            (
+                Some(&WHISPER_RUNTIME_MACOS_ARM64),
+                Some(&LLAMA_SERVER_MACOS_ARM64)
+            )
+        );
     } else {
         assert!(whisper.is_none() && llama.is_none());
     }
@@ -60,8 +87,14 @@ fn platform_engines() {
 
 #[test]
 fn hf_urls_use_the_pinned_revisions() {
-    assert!(WHISPER_TURBO.url.contains("/resolve/5359861c") && WHISPER_SMALL.url.contains("/resolve/5359861c"));
-    assert!(HY_MT3_LIGHT.url.contains("/resolve/02969629") && HY_MT3_ACCURATE.url.contains("/resolve/4447cb3f"));
+    assert!(
+        WHISPER_TURBO.url.contains("/resolve/5359861c")
+            && WHISPER_SMALL.url.contains("/resolve/5359861c")
+    );
+    assert!(
+        HY_MT3_LIGHT.url.contains("/resolve/02969629")
+            && HY_MT3_ACCURATE.url.contains("/resolve/4447cb3f")
+    );
     assert!(WHISPER_TURBO.url.ends_with(WHISPER_TURBO.file_name));
 }
 
@@ -81,8 +114,20 @@ fn installed_checks_size_and_marker() {
     std::fs::write(LLAMA_SERVER.main_file(root.path()), b"x").unwrap();
     assert!(LLAMA_SERVER.installed(root.path()));
     // An unpinned model is never reported as installed.
-    std::fs::write(WHISPER_TURBO.install_dir(root.path()).join(WHISPER_TURBO.file_name), b"x").unwrap();
-    assert!(!Component { size: UNPINNED_SIZE, ..WHISPER_TURBO }.installed(root.path()));
+    std::fs::write(
+        WHISPER_TURBO
+            .install_dir(root.path())
+            .join(WHISPER_TURBO.file_name),
+        b"x",
+    )
+    .unwrap();
+    assert!(
+        !Component {
+            size: UNPINNED_SIZE,
+            ..WHISPER_TURBO
+        }
+        .installed(root.path())
+    );
 }
 
 #[test]
@@ -106,15 +151,24 @@ fn model_choice_rules() {
     assert_eq!(auto_model(Some(1.9)), WhisperModel::Small);
     assert_eq!(auto_model(None), WhisperModel::Small);
     assert_eq!(auto_model(Some(f64::NAN)), WhisperModel::Small);
-    assert_eq!(ModelChoice::Accurate.resolve(Some(0.1)), WhisperModel::Turbo);
+    assert_eq!(
+        ModelChoice::Accurate.resolve(Some(0.1)),
+        WhisperModel::Turbo
+    );
     assert_eq!(ModelChoice::Fast.resolve(Some(50.0)), WhisperModel::Small);
     assert_eq!(ModelChoice::Auto.resolve(Some(3.0)), WhisperModel::Turbo);
-    assert_eq!(WhisperModel::Turbo.component().id, "whisper-large-v3-turbo-q5_0");
+    assert_eq!(
+        WhisperModel::Turbo.component().id,
+        "whisper-large-v3-turbo-q5_0"
+    );
 }
 
 #[test]
 fn default_models_dir_ends_with_lanterna_models() {
-    assert!(default_models_dir().ends_with("Lanterna/models") || default_models_dir().ends_with(".lanterna"));
+    assert!(
+        default_models_dir().ends_with("Lanterna/models")
+            || default_models_dir().ends_with(".lanterna")
+    );
 }
 
 #[test]
@@ -127,9 +181,17 @@ fn hy_mt3_models_and_translation_choice() {
     assert_eq!(TranslationModel::Accurate.component(), &HY_MT3_ACCURATE);
     assert_eq!(TranslationModel::Light.id(), "hy-mt3-1.8b-q4_k_m");
     assert_eq!(TranslationModel::Accurate.id(), "hy-mt3-7b-q4_k_m");
-    assert!(HY_MT3_LIGHT.url.contains("/resolve/02969629feae5b30a9c084179517a5de188f8862/"));
+    assert!(
+        HY_MT3_LIGHT
+            .url
+            .contains("/resolve/02969629feae5b30a9c084179517a5de188f8862/")
+    );
     assert!(HY_MT3_LIGHT.url.ends_with(HY_MT3_LIGHT.file_name));
-    assert!(HY_MT3_ACCURATE.url.contains("/resolve/4447cb3fa166b0a9b7219fe942a7fa979ac46423/"));
+    assert!(
+        HY_MT3_ACCURATE
+            .url
+            .contains("/resolve/4447cb3fa166b0a9b7219fe942a7fa979ac46423/")
+    );
     assert!(HY_MT3_ACCURATE.url.ends_with(HY_MT3_ACCURATE.file_name));
     assert_eq!(TranslationChoice::default(), TranslationChoice::Auto);
     for (choice, expected) in [
@@ -139,7 +201,10 @@ fn hy_mt3_models_and_translation_choice() {
     ] {
         let json = serde_json::to_string(&choice).unwrap();
         assert_eq!(json, expected);
-        assert_eq!(serde_json::from_str::<TranslationChoice>(&json).unwrap(), choice);
+        assert_eq!(
+            serde_json::from_str::<TranslationChoice>(&json).unwrap(),
+            choice
+        );
     }
 }
 
@@ -180,7 +245,10 @@ fn everything_is_missing_in_an_empty_folder_and_the_engine_comes_first() {
     let engine = Some(&WHISPER_RUNTIME);
     let small = WhisperModel::Small.component();
     let missing = missing_components(dir.path(), engine, small);
-    assert_eq!(missing.iter().map(|c| c.id).collect::<Vec<_>>(), ["whisper-runtime", "whisper-small-q5_1"]);
+    assert_eq!(
+        missing.iter().map(|c| c.id).collect::<Vec<_>>(),
+        ["whisper-runtime", "whisper-small-q5_1"]
+    );
     assert_eq!(total_bytes(&missing), 19_503_782 + 190_085_487);
     assert_eq!(
         missing_components(dir.path(), None, small).len(),
@@ -194,7 +262,11 @@ fn everything_is_missing_in_an_empty_folder_and_the_engine_comes_first() {
     assert_eq!(missing_components(dir.path(), engine, small).len(), 1);
     std::fs::create_dir_all(small.install_dir(dir.path())).unwrap();
     std::fs::write(small.main_file(dir.path()), b"too short").unwrap();
-    assert_eq!(missing_components(dir.path(), engine, small).len(), 1, "a partial model is still missing");
+    assert_eq!(
+        missing_components(dir.path(), engine, small).len(),
+        1,
+        "a partial model is still missing"
+    );
 }
 
 #[test]
@@ -202,12 +274,28 @@ fn the_translation_components_follow_the_model() {
     let dir = tempfile::tempdir().unwrap();
     let engine = Some(&LLAMA_SERVER);
     let ids = |model: TranslationModel, engine| {
-        missing_components(dir.path(), engine, model.component()).iter().map(|c| c.id).collect::<Vec<_>>()
+        missing_components(dir.path(), engine, model.component())
+            .iter()
+            .map(|c| c.id)
+            .collect::<Vec<_>>()
     };
-    assert_eq!(ids(TranslationModel::Light, engine), ["llama-server", "hy-mt3-1.8b-q4_k_m"]);
-    assert_eq!(ids(TranslationModel::Accurate, engine), ["llama-server", "hy-mt3-7b-q4_k_m"]);
-    assert_ne!(ids(TranslationModel::Accurate, engine)[1], ids(TranslationModel::Light, engine)[1]);
-    assert_eq!(ids(TranslationModel::Light, None).len(), 1, "an engine found on the system is not asked for");
+    assert_eq!(
+        ids(TranslationModel::Light, engine),
+        ["llama-server", "hy-mt3-1.8b-q4_k_m"]
+    );
+    assert_eq!(
+        ids(TranslationModel::Accurate, engine),
+        ["llama-server", "hy-mt3-7b-q4_k_m"]
+    );
+    assert_ne!(
+        ids(TranslationModel::Accurate, engine)[1],
+        ids(TranslationModel::Light, engine)[1]
+    );
+    assert_eq!(
+        ids(TranslationModel::Light, None).len(),
+        1,
+        "an engine found on the system is not asked for"
+    );
 }
 
 #[test]
@@ -234,10 +322,16 @@ fn legacy_files_are_listed_measured_and_removed_only_when_verified() {
 fn the_old_gemma_model_is_removed_only_when_the_new_one_is_verified() {
     let dir = tempfile::tempdir().unwrap();
     assert!(legacy_translation_files(dir.path()).is_empty());
-    let old = dir.path().join("translation").join(LEGACY_TRANSLATION_FILES[0]);
+    let old = dir
+        .path()
+        .join("translation")
+        .join(LEGACY_TRANSLATION_FILES[0]);
     std::fs::create_dir_all(old.parent().unwrap()).unwrap();
     std::fs::write(&old, vec![0u8; 1000]).unwrap();
-    assert_eq!(legacy_translation_files(dir.path()), std::slice::from_ref(&old));
+    assert_eq!(
+        legacy_translation_files(dir.path()),
+        std::slice::from_ref(&old)
+    );
     assert_eq!(legacy_translation_bytes(dir.path()), 1000);
     assert_eq!(cleanup_legacy(dir.path(), false), 0);
     assert!(old.is_file());

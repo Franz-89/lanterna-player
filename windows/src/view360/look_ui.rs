@@ -10,12 +10,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 use crate::app::{App, LookDrag};
 use crate::controls::osd::Osd;
 
-use lanterna_core::video360::look::{self as look360, Inertia, Sample};
+use crate::draw::anim::Target;
+use crate::platform::util::Rect;
 use crate::strings::Key;
 use crate::theme;
-use crate::draw::anim::Target;
 use crate::view360::orient_sphere::OrientView;
-use crate::platform::util::Rect;
+use lanterna_core::video360::look::{self as look360, Inertia, Sample};
 
 /// Samples older than this are dropped from a drag (only the last 100 ms matter for the release).
 const SAMPLE_KEEP: f64 = 0.25;
@@ -50,11 +50,17 @@ impl App {
     /// on screen and the view really changed.
     pub(crate) fn sync_orient(&mut self) {
         let view = if self.orient_shown() {
-            self.player().map(|p| p.view()).map(|v| OrientView { yaw: v.yaw as f32, pitch: v.pitch as f32, roll: v.roll as f32, fov: v.fov as f32 })
+            self.player().map(|p| p.view()).map(|v| OrientView {
+                yaw: v.yaw as f32,
+                pitch: v.pitch as f32,
+                roll: v.roll as f32,
+                fov: v.fov as f32,
+            })
         } else {
             None
         };
-        let visible = self.controls_visible || self.ui.as_ref().is_some_and(|u| u.controls_t() > 0.0);
+        let visible =
+            self.controls_visible || self.ui.as_ref().is_some_and(|u| u.controls_t() > 0.0);
         if self.ui.as_mut().is_some_and(|ui| ui.set_orient(view)) && visible {
             self.needs_commit = true;
         }
@@ -62,7 +68,9 @@ impl App {
 
     /// Whether the controls are showing and the pixel is on the orient.
     pub(crate) fn orient_hit(&self, x: i32, y: i32) -> bool {
-        self.controls_visible && self.orient_shown() && self.ui.as_ref().is_some_and(|u| u.over_orient(x, y))
+        self.controls_visible
+            && self.orient_shown()
+            && self.ui.as_ref().is_some_and(|u| u.over_orient(x, y))
     }
 
     pub(crate) fn set_orient_hot(&mut self, hot: bool) {
@@ -78,7 +86,10 @@ impl App {
     /// Heading and field of view (degrees) for UI Automation, `None` without a orient.
     pub(crate) fn orient_state(&self) -> Option<(u32, u32)> {
         let v = self.ui.as_ref()?.orient_view()?;
-        Some((look360::heading_degrees(f64::from(v.yaw)), look360::fov_degrees(f64::from(v.fov))))
+        Some((
+            look360::heading_degrees(f64::from(v.yaw)),
+            look360::fov_degrees(f64::from(v.fov)),
+        ))
     }
 
     // ------------------------------------------------------------------ view changes
@@ -106,7 +117,10 @@ impl App {
 
     pub(crate) fn look_step(&mut self, yaw: i32, pitch: i32) {
         self.cancel_view_motion();
-        self.rotate(f64::from(yaw) * look360::KEY_STEP_DEG, f64::from(pitch) * look360::KEY_STEP_DEG);
+        self.rotate(
+            f64::from(yaw) * look360::KEY_STEP_DEG,
+            f64::from(pitch) * look360::KEY_STEP_DEG,
+        );
     }
 
     /// Zooms by `steps` notches (positive: narrower field of view) and shows the new field.
@@ -138,7 +152,9 @@ impl App {
 
     /// One step of the reset animation; `t` is its eased progress.
     pub(crate) fn apply_view_reset(&mut self, t: f32) {
-        let Some((from, to)) = self.view_reset else { return };
+        let Some((from, to)) = self.view_reset else {
+            return;
+        };
         let Some(p) = self.player() else { return };
         if t >= 1.0 {
             self.view_reset = None;
@@ -170,7 +186,8 @@ impl App {
             return;
         }
         self.proj_choice = choice;
-        self.engine.run("360 mode", move |p| p.set_projection(choice));
+        self.engine
+            .run("360 mode", move |p| p.set_projection(choice));
     }
 
     /// The player reported a new projection for the current file.
@@ -187,7 +204,11 @@ impl App {
         self.cancel_view_motion();
         self.sync_orient();
         if p.is_360() != was_360 {
-            self.osd(if p.is_360() { Key::Osd360On } else { Key::Osd360Off });
+            self.osd(if p.is_360() {
+                Key::Osd360On
+            } else {
+                Key::Osd360Off
+            });
         }
     }
 
@@ -196,7 +217,10 @@ impl App {
     /// The press on the video moved past the drag threshold: start looking around from the press point.
     pub(crate) fn begin_look(&mut self, from: (i32, i32)) {
         self.cancel_view_motion();
-        self.look = Some(LookDrag { last: from, samples: Vec::new() });
+        self.look = Some(LookDrag {
+            last: from,
+            samples: Vec::new(),
+        });
         crate::window::wndproc::set_look_cursor(true);
         self.log_frame_counters("drag start");
     }
@@ -204,7 +228,9 @@ impl App {
     /// The pointer moved during a drag.
     pub(crate) fn look_move(&mut self, x: i32, y: i32) {
         let (w, h) = self.client();
-        let Some(fov) = self.player().map(|p| p.view().fov) else { return };
+        let Some(fov) = self.player().map(|p| p.view().fov) else {
+            return;
+        };
         let now = self.seconds();
         let Some(l) = self.look.as_mut() else { return };
         let (dx, dy) = (x - l.last.0, y - l.last.1);
@@ -212,15 +238,27 @@ impl App {
             return;
         }
         l.last = (x, y);
-        let (dyaw, dpitch) = look360::drag_to_angles(f64::from(dx), f64::from(dy), fov, f64::from(w), f64::from(h));
-        l.samples.push(Sample { t: now, dyaw, dpitch });
+        let (dyaw, dpitch) = look360::drag_to_angles(
+            f64::from(dx),
+            f64::from(dy),
+            fov,
+            f64::from(w),
+            f64::from(h),
+        );
+        l.samples.push(Sample {
+            t: now,
+            dyaw,
+            dpitch,
+        });
         l.samples.retain(|s| now - s.t <= SAMPLE_KEEP);
         self.rotate(dyaw, dpitch);
     }
 
     /// Ends a drag. With `coast` the release speed becomes inertia. True when a drag was running.
     pub(crate) fn end_look(&mut self, coast: bool) -> bool {
-        let Some(l) = self.look.take() else { return false };
+        let Some(l) = self.look.take() else {
+            return false;
+        };
         crate::window::wndproc::set_look_cursor(false);
         // SAFETY: releasing our own capture (a no-op when it is already gone).
         unsafe {

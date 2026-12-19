@@ -1,7 +1,12 @@
 use super::*;
 
 fn leftovers(dir: &Path) -> Vec<String> {
-    std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".tmp")).collect()
+    std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".tmp"))
+        .collect()
 }
 
 #[test]
@@ -22,7 +27,10 @@ fn writers_of_one_file_never_share_a_temporary_name() {
         w.join().unwrap();
     }
     let text = std::fs::read_to_string(&target).unwrap();
-    assert!(text.lines().all(|l| l == text.lines().next().unwrap()) && text.lines().count() == 500, "a torn file");
+    assert!(
+        text.lines().all(|l| l == text.lines().next().unwrap()) && text.lines().count() == 500,
+        "a torn file"
+    );
     assert!(leftovers(dir.path()).is_empty());
 }
 
@@ -43,7 +51,11 @@ fn a_busy_target_is_waited_for() {
     let dir = tempfile::tempdir().unwrap();
     let target = dir.path().join("a.srt");
     std::fs::write(&target, b"old").unwrap();
-    let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(&target).unwrap(); // FILE_SHARE_READ only
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(&target)
+        .unwrap(); // FILE_SHARE_READ only
     let release = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(120));
         drop(held);

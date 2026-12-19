@@ -12,8 +12,7 @@ use crate::win::{wide, win32};
 
 pub const PRODUCT_KEY: &str = r"Software\Lanterna";
 pub const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Lanterna";
-pub const INNO_KEY: &str =
-    r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{3F807093-0794-4001-88B8-4DE4A6C9125B}_is1";
+pub const INNO_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{3F807093-0794-4001-88B8-4DE4A6C9125B}_is1";
 const CLASSES: &str = r"Software\Classes";
 const APPLICATION: &str = r"Software\Classes\Applications\lanterna.exe";
 const CAPABILITIES: &str = r"Software\Lanterna\Capabilities";
@@ -52,17 +51,29 @@ fn open_with(ext: &str) -> String {
 }
 
 /// All values the installed player and the Windows shell use.
-pub fn install_plan(dir: &Path, options: &InstallOptions, version: &str, size_kib: u32) -> Vec<Entry> {
+pub fn install_plan(
+    dir: &Path,
+    options: &InstallOptions,
+    version: &str,
+    size_kib: u32,
+) -> Vec<Entry> {
     let exe = dir.join("lanterna.exe");
     let uninstaller = dir.join("lanterna-uninstall.exe");
     let command = format!(r#""{}" "%1""#, exe.display());
     let icon = format!(r#""{}",0"#, exe.display());
     let uninstall = format!(r#""{}""#, uninstaller.display());
     let mut entries = Vec::new();
-    let mut string = |key: &str, name: &str, data: &str| entries.push(Entry {
-        key: key.into(), name: name.into(), value: Value::String(data.into()),
-    });
-    for (id, description) in [(VIDEO, &options.file_type_video), (AUDIO, &options.file_type_audio)] {
+    let mut string = |key: &str, name: &str, data: &str| {
+        entries.push(Entry {
+            key: key.into(),
+            name: name.into(),
+            value: Value::String(data.into()),
+        })
+    };
+    for (id, description) in [
+        (VIDEO, &options.file_type_video),
+        (AUDIO, &options.file_type_audio),
+    ] {
         let key = format!(r"{CLASSES}\{id}");
         string(&key, "", description);
         string(&key, "FriendlyTypeName", description);
@@ -80,7 +91,11 @@ pub fn install_plan(dir: &Path, options: &InstallOptions, version: &str, size_ki
     }
     string(PRODUCT_KEY, "Language", &options.language);
     string(CAPABILITIES, "ApplicationName", "Lanterna");
-    string(CAPABILITIES, "ApplicationDescription", &options.app_description);
+    string(
+        CAPABILITIES,
+        "ApplicationDescription",
+        &options.app_description,
+    );
     string(REGISTERED, "Lanterna", CAPABILITIES);
     string(UNINSTALL_KEY, "DisplayName", "Lanterna");
     string(UNINSTALL_KEY, "DisplayVersion", version);
@@ -88,14 +103,22 @@ pub fn install_plan(dir: &Path, options: &InstallOptions, version: &str, size_ki
     string(UNINSTALL_KEY, "DisplayIcon", &icon);
     string(UNINSTALL_KEY, "InstallLocation", &dir.display().to_string());
     string(UNINSTALL_KEY, "UninstallString", &uninstall);
-    string(UNINSTALL_KEY, "QuietUninstallString", &format!("{uninstall} /VERYSILENT"));
+    string(
+        UNINSTALL_KEY,
+        "QuietUninstallString",
+        &format!("{uninstall} /VERYSILENT"),
+    );
     for (key, name, data) in [
         (PRODUCT_KEY, "AutoUpdate", u32::from(options.auto_update)),
         (UNINSTALL_KEY, "EstimatedSize", size_kib),
         (UNINSTALL_KEY, "NoModify", 1),
         (UNINSTALL_KEY, "NoRepair", 1),
     ] {
-        entries.push(Entry { key: key.into(), name: name.into(), value: Value::Dword(data) });
+        entries.push(Entry {
+            key: key.into(),
+            name: name.into(),
+            value: Value::Dword(data),
+        });
     }
     entries
 }
@@ -129,7 +152,9 @@ pub(crate) struct Key(HKEY);
 impl Drop for Key {
     fn drop(&mut self) {
         // This is an owned handle returned by RegOpenKeyExW or RegCreateKeyExW.
-        unsafe { let _ = RegCloseKey(self.0); }
+        unsafe {
+            let _ = RegCloseKey(self.0);
+        }
     }
 }
 
@@ -140,15 +165,22 @@ struct RawValue {
 
 impl Registry {
     pub fn current_user() -> Self {
-        Self { prefix: String::new() }
+        Self {
+            prefix: String::new(),
+        }
     }
 
     /// All reads and writes are scoped beneath HKCU\Software\LanternaSetupTest\<id>.
     pub fn sandbox(id: &str) -> io::Result<Self> {
         if id.is_empty() || !id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-') {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid registry sandbox ID"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid registry sandbox ID",
+            ));
         }
-        Ok(Self { prefix: format!(r"Software\LanternaSetupTest\{id}") })
+        Ok(Self {
+            prefix: format!(r"Software\LanternaSetupTest\{id}"),
+        })
     }
 
     pub(crate) fn is_production(&self) -> bool {
@@ -158,7 +190,10 @@ impl Registry {
     /// Deletes the private test subtree, including shared-key canaries created in it.
     pub fn clear_sandbox(&self) -> io::Result<()> {
         if self.is_production() {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "expected a registry sandbox"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "expected a registry sandbox",
+            ));
         }
         let prefix = wide(&self.prefix)?;
         // The subtree is the isolated prefix, never HKCU or HKCU\Software.
@@ -167,7 +202,10 @@ impl Registry {
 
     fn path(&self, key: &str) -> io::Result<Vec<u16>> {
         if key.is_empty() || key.split('\\').any(str::is_empty) {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid registry key"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid registry key",
+            ));
         }
         if self.is_production() {
             wide(key)
@@ -181,7 +219,13 @@ impl Registry {
         let mut handle = HKEY::default();
         // path is terminated and the output handle lives on the stack.
         let result = unsafe {
-            RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(path.as_ptr()), None, access, &mut handle)
+            RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                PCWSTR(path.as_ptr()),
+                None,
+                access,
+                &mut handle,
+            )
         };
         optional(result).map(|exists| exists.then(|| Key(handle)))
     }
@@ -191,8 +235,17 @@ impl Registry {
         let mut handle = HKEY::default();
         // path is terminated and the output handle lives on the stack.
         win32(unsafe {
-            RegCreateKeyExW(HKEY_CURRENT_USER, PCWSTR(path.as_ptr()), None, PCWSTR::null(),
-                REG_OPTION_NON_VOLATILE, KEY_SET_VALUE, None, &mut handle, None)
+            RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                PCWSTR(path.as_ptr()),
+                None,
+                PCWSTR::null(),
+                REG_OPTION_NON_VOLATILE,
+                KEY_SET_VALUE,
+                None,
+                &mut handle,
+                None,
+            )
         })?;
         Ok(Key(handle))
     }
@@ -202,20 +255,31 @@ impl Registry {
     }
 
     fn raw(&self, key: &str, name: &str) -> io::Result<Option<RawValue>> {
-        let Some(key) = self.open(key, KEY_QUERY_VALUE)? else { return Ok(None) };
+        let Some(key) = self.open(key, KEY_QUERY_VALUE)? else {
+            return Ok(None);
+        };
         let name = wide(name)?;
         loop {
             let mut size = 0;
             let name = PCWSTR(name.as_ptr());
             // Ask for the byte count without passing an output buffer.
-            if !optional(unsafe { RegQueryValueExW(key.0, name, None, None, None, Some(&mut size)) })? {
+            if !optional(unsafe {
+                RegQueryValueExW(key.0, name, None, None, None, Some(&mut size))
+            })? {
                 return Ok(None);
             }
             let mut kind = REG_VALUE_TYPE::default();
             let mut bytes = vec![0; size as usize];
             // The buffer has the size passed to RegQueryValueExW.
             let result = unsafe {
-                RegQueryValueExW(key.0, name, None, Some(&mut kind), Some(bytes.as_mut_ptr()), Some(&mut size))
+                RegQueryValueExW(
+                    key.0,
+                    name,
+                    None,
+                    Some(&mut kind),
+                    Some(bytes.as_mut_ptr()),
+                    Some(&mut size),
+                )
             };
             if result == ERROR_MORE_DATA {
                 continue;
@@ -230,11 +294,21 @@ impl Registry {
 
     pub fn get(&self, key: &str, name: &str) -> io::Result<Option<Value>> {
         Ok(self.raw(key, name)?.and_then(|raw| match raw.kind {
-            REG_DWORD => raw.bytes.try_into().ok().map(u32::from_le_bytes).map(Value::Dword),
+            REG_DWORD => raw
+                .bytes
+                .try_into()
+                .ok()
+                .map(u32::from_le_bytes)
+                .map(Value::Dword),
             REG_SZ if raw.bytes.len().is_multiple_of(2) => {
-                let units: Vec<_> = raw.bytes.as_chunks::<2>().0.iter()
+                let units: Vec<_> = raw
+                    .bytes
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
                     .map(|pair| u16::from_le_bytes(*pair))
-                    .take_while(|unit| *unit != 0).collect();
+                    .take_while(|unit| *unit != 0)
+                    .collect();
                 String::from_utf16(&units).ok().map(Value::String)
             }
             _ => None,
@@ -245,15 +319,27 @@ impl Registry {
         let name = wide(name)?;
         let key = self.create(key)?;
         // The registry copies the supplied bytes synchronously.
-        win32(unsafe { RegSetValueExW(key.0, PCWSTR(name.as_ptr()), None, value.kind, Some(&value.bytes)) })
+        win32(unsafe {
+            RegSetValueExW(
+                key.0,
+                PCWSTR(name.as_ptr()),
+                None,
+                value.kind,
+                Some(&value.bytes),
+            )
+        })
     }
 
     pub fn set(&self, entry: &Entry) -> io::Result<()> {
         let value = match &entry.value {
             Value::String(text) => RawValue {
-                kind: REG_SZ, bytes: wide(text)?.into_iter().flat_map(u16::to_le_bytes).collect(),
+                kind: REG_SZ,
+                bytes: wide(text)?.into_iter().flat_map(u16::to_le_bytes).collect(),
             },
-            Value::Dword(value) => RawValue { kind: REG_DWORD, bytes: value.to_le_bytes().to_vec() },
+            Value::Dword(value) => RawValue {
+                kind: REG_DWORD,
+                bytes: value.to_le_bytes().to_vec(),
+            },
         };
         self.set_raw(&entry.key, &entry.name, &value)
     }
@@ -261,7 +347,9 @@ impl Registry {
     pub fn remove(&self, action: &Removal) -> io::Result<()> {
         match action {
             Removal::Value(key, name) => {
-                let Some(key) = self.open(key, KEY_SET_VALUE)? else { return Ok(()) };
+                let Some(key) = self.open(key, KEY_SET_VALUE)? else {
+                    return Ok(());
+                };
                 let name = wide(name)?;
                 // The value name is valid UTF-16 for the duration of the call.
                 missing_ok(unsafe { RegDeleteValueW(key.0, PCWSTR(name.as_ptr())) })
@@ -272,30 +360,51 @@ impl Registry {
                 missing_ok(unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(path.as_ptr())) })
             }
             Removal::EmptyKey(key) => {
-                let Some(handle) = self.open(key, KEY_READ)? else { return Ok(()) };
+                let Some(handle) = self.open(key, KEY_READ)? else {
+                    return Ok(());
+                };
                 let (mut keys, mut values) = (0, 0);
                 // Only the two counts are requested from the open key.
                 win32(unsafe {
-                    RegQueryInfoKeyW(handle.0, None, None, None, Some(&mut keys), None, None,
-                        Some(&mut values), None, None, None, None)
+                    RegQueryInfoKeyW(
+                        handle.0,
+                        None,
+                        None,
+                        None,
+                        Some(&mut keys),
+                        None,
+                        None,
+                        Some(&mut values),
+                        None,
+                        None,
+                        None,
+                        None,
+                    )
                 })?;
                 if keys != 0 || values != 0 {
                     return Ok(());
                 }
                 let path = self.path(key)?;
                 // RegDeleteKeyExW also refuses to delete a key that has subkeys.
-                missing_ok(unsafe { RegDeleteKeyExW(HKEY_CURRENT_USER, PCWSTR(path.as_ptr()), 0, None) })
+                missing_ok(unsafe {
+                    RegDeleteKeyExW(HKEY_CURRENT_USER, PCWSTR(path.as_ptr()), 0, None)
+                })
             }
         }
     }
 
     /// Rolls back values already written if any registration step fails.
-    pub(crate) fn register(&self, entries: &[Entry], finalize: impl FnOnce() -> io::Result<()>)
-        -> Result<(), (io::Error, bool)>
-    {
+    pub(crate) fn register(
+        &self,
+        entries: &[Entry],
+        finalize: impl FnOnce() -> io::Result<()>,
+    ) -> Result<(), (io::Error, bool)> {
         let unchanged = |error| (error, true);
-        let previous = entries.iter().map(|e| self.raw(&e.key, &e.name))
-            .collect::<io::Result<Vec<_>>>().map_err(unchanged)?;
+        let previous = entries
+            .iter()
+            .map(|e| self.raw(&e.key, &e.name))
+            .collect::<io::Result<Vec<_>>>()
+            .map_err(unchanged)?;
         let mut absent_keys = std::collections::BTreeSet::new();
         for entry in entries {
             for (end, _) in entry.key.match_indices('\\').chain([(entry.key.len(), "")]) {
@@ -306,11 +415,18 @@ impl Registry {
             }
         }
         let mut attempted = 0;
-        let result = entries.iter().try_for_each(|entry| {
-            attempted += 1;
-            self.set(entry).map_err(|error| io::Error::new(error.kind(),
-                format!("registering {}\\{}: {error}", entry.key, entry.name)))
-        }).and_then(|()| finalize());
+        let result = entries
+            .iter()
+            .try_for_each(|entry| {
+                attempted += 1;
+                self.set(entry).map_err(|error| {
+                    io::Error::new(
+                        error.kind(),
+                        format!("registering {}\\{}: {error}", entry.key, entry.name),
+                    )
+                })
+            })
+            .and_then(|()| finalize());
         let Err(error) = result else { return Ok(()) };
         let mut restored = true;
         for (entry, old) in entries[..attempted].iter().zip(&previous).rev() {
@@ -320,7 +436,11 @@ impl Registry {
             };
             if let Err(rollback) = result {
                 restored = false;
-                log::error!("Could not restore registry value {}\\{}: {rollback}", entry.key, entry.name);
+                log::error!(
+                    "Could not restore registry value {}\\{}: {rollback}",
+                    entry.key,
+                    entry.name
+                );
             }
         }
         for key in absent_keys.into_iter().rev() {

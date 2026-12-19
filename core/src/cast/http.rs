@@ -9,7 +9,9 @@ use std::collections::hash_map::RandomState;
 use std::fs::File;
 use std::hash::{BuildHasher, Hasher};
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::net::{
+    IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket,
+};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -28,11 +30,13 @@ const MAX_REQUEST_HEAD: usize = 16 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(120);
 
-pub(crate) const FEATURES_FILE: &str = "DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000";
+pub(crate) const FEATURES_FILE: &str =
+    "DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000";
 /// DLNA features of a live MPEG-TS video stream (byte seeking on an estimated length).
 pub(crate) const FEATURES_LIVE: &str = "DLNA.ORG_PN=MPEG_TS_HD_NA;DLNA.ORG_OP=01;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=01700000000000000000000000000000";
 /// DLNA features of a live AAC (ADTS) audio stream: no profile name, only byte seeking.
-pub(crate) const FEATURES_LIVE_AUDIO: &str = "DLNA.ORG_OP=01;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=01700000000000000000000000000000";
+pub(crate) const FEATURES_LIVE_AUDIO: &str =
+    "DLNA.ORG_OP=01;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=01700000000000000000000000000000";
 
 /// Live requests starting from this share of the estimated length (percent) look like the TV probing
 /// the end of the stream (the LG asks for `bytes=90%-` right after the start).
@@ -70,21 +74,25 @@ pub trait LiveSource: Send + Sync {
 
 /// The local address on the interface that routes to `peer` (no packet is sent).
 pub fn local_ip_towards(peer: IpAddr) -> io::Result<IpAddr> {
-    let any: IpAddr = if peer.is_ipv4() { Ipv4Addr::UNSPECIFIED.into() } else { Ipv6Addr::UNSPECIFIED.into() };
+    let any: IpAddr = if peer.is_ipv4() {
+        Ipv4Addr::UNSPECIFIED.into()
+    } else {
+        Ipv6Addr::UNSPECIFIED.into()
+    };
     let sock = UdpSocket::bind((any, 0))?;
     sock.connect((peer, 1900))?;
     Ok(sock.local_addr()?.ip())
 }
 
-mod range;
 mod helpers;
-mod server;
+mod range;
 mod request;
+mod server;
 
-pub(crate) use range::*;
 pub(crate) use helpers::*;
-pub use server::*;
+pub(crate) use range::*;
 use request::*;
+pub use server::*;
 
 #[cfg(test)]
 mod tests;
