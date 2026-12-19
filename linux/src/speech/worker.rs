@@ -304,6 +304,7 @@ fn start_server_once(
         SERVER_READY_TIMEOUT,
         || wait_ready(port, Duration::from_millis(500)).is_ok(),
         || cfg.slot.exited(),
+        true,
     )
     .map(|()| port)
 }

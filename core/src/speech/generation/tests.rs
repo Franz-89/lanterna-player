@@ -514,19 +514,19 @@ fn the_cache_files_keep_their_names_and_keys() {
 fn waiting_for_a_server_ends_when_it_answers() {
     let stop = AtomicBool::new(false);
     let mut asked = 0;
-    let ready = await_ready(&stop, Duration::from_secs(5), || { asked += 1; asked == 3 }, || false);
+    let ready = await_ready(&stop, Duration::from_secs(5), || { asked += 1; asked == 3 }, || false, true);
     assert_eq!((ready, asked), (Ok(()), 3));
 }
 
 #[test]
 fn waiting_for_a_server_that_quit_says_so_and_a_stop_wins_over_it() {
     let stop = AtomicBool::new(false);
-    assert_eq!(await_ready(&stop, Duration::from_secs(5), || false, || true), Err((StartFailure::Failed, true)));
-    assert_eq!(await_ready(&stop, Duration::ZERO, || false, || false), Err((StartFailure::Failed, false)), "timed out, not quit");
+    assert_eq!(await_ready(&stop, Duration::from_secs(5), || false, || true, true), Err((StartFailure::Failed, true)));
+    assert_eq!(await_ready(&stop, Duration::ZERO, || false, || false, true), Err((StartFailure::Failed, false)), "timed out, not quit");
     stop.store(true, Ordering::SeqCst);
-    assert_eq!(await_ready(&stop, Duration::from_secs(5), || true, || false), Err((StartFailure::Cancelled, false)));
+    assert_eq!(await_ready(&stop, Duration::from_secs(5), || true, || false, true), Err((StartFailure::Cancelled, false)));
     let stop = AtomicBool::new(false);
-    let result = await_ready(&stop, Duration::from_secs(5), || false, || { stop.store(true, Ordering::SeqCst); true });
+    let result = await_ready(&stop, Duration::from_secs(5), || false, || { stop.store(true, Ordering::SeqCst); true }, true);
     assert_eq!(result, Err((StartFailure::Cancelled, false)), "a server that quit because it was stopped is a cancel");
 }
 
@@ -548,4 +548,23 @@ fn the_cache_lookup_finds_only_a_filled_entry_of_the_same_track_and_language() {
     assert_eq!(lookup_generation_cache(&setup.subtitles, &setup.media, 1, None), None, "another audio track");
     assert_eq!(lookup_generation_cache(&setup.subtitles, &setup.media, 0, Some("en")), None, "another spoken language");
     assert_eq!(lookup_generation_cache(&setup.subtitles, &setup.dir.path().join("none.mkv"), 0, None), None, "a file that is gone");
+}
+
+#[test]
+fn a_server_that_timed_out_or_quit_is_asked_about_its_exit_once_unless_the_app_wants_a_second_look() {
+    // Windows: the check waits behind the slot's lock, so a failed start takes it once.
+    for (recheck, calls) in [(false, 1), (true, 2)] {
+        let stop = AtomicBool::new(false);
+        let mut asked = 0;
+        let result = await_ready(&stop, Duration::from_secs(5), || false, || { asked += 1; true }, recheck);
+        assert_eq!((result, asked), (Err((StartFailure::Failed, true)), calls), "recheck {recheck}");
+        let mut asked = 0;
+        let result = await_ready(&stop, Duration::ZERO, || false, || { asked += 1; false }, recheck);
+        assert_eq!((result, asked), (Err((StartFailure::Failed, false)), if recheck { 2 } else { 1 }));
+    }
+    // A cancel that arrives while the check waits gives the cancel, with the same single check.
+    let stop = AtomicBool::new(false);
+    let mut asked = 0;
+    let result = await_ready(&stop, Duration::from_secs(5), || false, || { asked += 1; stop.store(true, Ordering::SeqCst); true }, false);
+    assert_eq!((result, asked), (Err((StartFailure::Cancelled, false)), 1));
 }

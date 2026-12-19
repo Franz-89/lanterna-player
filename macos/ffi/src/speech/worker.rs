@@ -277,7 +277,7 @@ fn start_server_once(
         (StartFailure::Failed, false)
     })?;
     cfg.slot.set(server);
-    await_ready(&cfg.stop, SERVER_READY_TIMEOUT, || wait_ready(port, Duration::from_millis(500)).is_ok(), || cfg.slot.exited()).map(|()| port)
+    await_ready(&cfg.stop, SERVER_READY_TIMEOUT, || wait_ready(port, Duration::from_millis(500)).is_ok(), || cfg.slot.exited(), true).map(|()| port)
 }
 
 fn generate(cfg: &Config, engine: &Engine, model: WhisperModel, gpu: Gpu) -> Outcome {

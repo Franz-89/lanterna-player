@@ -132,12 +132,15 @@ pub fn nap(stop: &AtomicBool, total: Duration) {
 
 /// Waits until a server that was just started answers on `port`. `probe` asks it once (waiting at
 /// most half a second); `exited` tells whether the process is gone. The error `Failed(exited)` says
-/// whether the program quit before it was ready, which an app may want to answer with another start.
+/// whether the program quit before it was ready, which an app may want to answer with another start. With
+/// `recheck_exit` the process is asked a second time for that answer (as Linux and macOS always did); without
+/// it `exited` is called once per failed probe, so an app whose check waits on a lock takes it only once.
 pub fn await_ready(
     stop: &AtomicBool,
     timeout: Duration,
     mut probe: impl FnMut() -> bool,
     mut exited: impl FnMut() -> bool,
+    recheck_exit: bool,
 ) -> Result<(), (StartFailure, bool)> {
     let deadline = Instant::now() + timeout;
     loop {
@@ -147,9 +150,10 @@ pub fn await_ready(
         if probe() {
             return Ok(());
         }
-        if exited() || Instant::now() >= deadline {
+        let quit = exited();
+        if quit || Instant::now() >= deadline {
             log::warn!("speech: whisper-server did not become ready");
-            let gone = exited();
+            let gone = if recheck_exit { exited() } else { quit };
             return Err(if stop.load(Ordering::SeqCst) { (StartFailure::Cancelled, false) } else { (StartFailure::Failed, gone) });
         }
     }

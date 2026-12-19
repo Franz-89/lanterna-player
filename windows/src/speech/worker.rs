@@ -192,7 +192,7 @@ fn start_server(cfg: &Config, model: WhisperModel, gpu: &GpuInfo) -> Result<u16,
         StartFailure::Failed
     })?;
     cfg.slot.set(server);
-    await_ready(&cfg.stop, SERVER_READY_TIMEOUT, || wait_ready(port, Duration::from_millis(500)).is_ok(), || cfg.slot.exited())
+    await_ready(&cfg.stop, SERVER_READY_TIMEOUT, || wait_ready(port, Duration::from_millis(500)).is_ok(), || cfg.slot.exited(), false)
         .map(|()| port)
         .map_err(|(failure, _)| failure)
 }
