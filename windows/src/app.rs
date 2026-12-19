@@ -23,6 +23,7 @@ mod animation;
 mod draw;
 mod integrations;
 mod lifecycle;
+pub use lifecycle::{local_app_data, thumbnails_dir};
 pub mod single;
 
 use crate::controls::osd::Osd;
@@ -65,6 +66,8 @@ pub const TIMER_CAST_TICK: usize = 11;
 /// A quiet moment after the last audio or subtitle track change: the TV is loaded again then.
 pub const TIMER_CAST_RECAST: usize = 12;
 pub const TIMER_WORKING: usize = 13;
+/// Retries a failed rebuild of the UI layer (the GPU may still be resetting after a resume).
+pub const TIMER_REBUILD: usize = 14;
 
 /// Frame interval while something animates.
 const ANIM_INTERVAL_MS: u32 = 16;
@@ -113,6 +116,8 @@ pub struct AppInit {
     pub settings: Settings,
     pub config_dir: PathBuf,
     pub data_dir: PathBuf,
+    /// Where the seek-preview thumbnails are cached.
+    pub thumb_dir: PathBuf,
     pub speech_dirs: crate::speech::Dirs,
     pub libmpv: PathBuf,
     pub engine: Engine,
@@ -140,6 +145,8 @@ pub struct App {
     pub(crate) events: Arc<Events>,
     pub(crate) ui: Option<Ui>,
     rebuild_pending: bool,
+    /// Failed rebuilds in a row (drives the retry delay).
+    rebuild_attempts: u32,
     pub(crate) needs_commit: bool,
     pub(crate) dirty_bar: bool,
     pub(crate) dirty_empty: bool,
@@ -242,10 +249,19 @@ pub struct App {
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
     static DEFERRED: Cell<u32> = const { Cell::new(0) };
+    static DEFERRED_END_SESSION: Cell<u32> = const { Cell::new(0) };
 }
 
 /// Work that arrived while the application state was borrowed and runs right after.
 pub const DEFER_SIZE: u32 = 1;
+/// A `WM_CORE` wake-up arrived while the state was borrowed: the events are drained afterwards.
+pub const DEFER_CORE: u32 = 2;
+/// A `WM_EXTERNAL_REQUEST` arrived while the state was borrowed.
+pub const DEFER_EXTERNAL: u32 = 4;
+/// A `WM_CLOSE` arrived while the state was borrowed.
+pub const DEFER_CLOSE: u32 = 8;
+/// A `WM_ENDSESSION` arrived while the state was borrowed (its flags are in `DEFERRED_END_SESSION`).
+pub const DEFER_END_SESSION: u32 = 16;
 
 /// Why [`with_app`] could not run its closure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -265,6 +281,17 @@ pub fn take() -> Option<App> {
 
 pub fn defer(flag: u32) {
     DEFERRED.with(|d| d.set(d.get() | flag));
+}
+
+/// Defers the save of `WM_ENDSESSION` with the flags it carried.
+pub fn defer_end_session(flags: u32) {
+    DEFERRED_END_SESSION.with(|d| d.set(flags));
+    defer(DEFER_END_SESSION);
+}
+
+/// The deferred work flags, cleared.
+fn take_deferred() -> u32 {
+    DEFERRED.with(|d| d.replace(0))
 }
 
 /// Runs `f` on the application state. Re-entrant calls are refused instead of aliasing the state.
@@ -294,12 +321,25 @@ pub fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Result<R, Unavailable> {
         let app = guard.as_mut().ok_or(Unavailable::NotInstalled)?;
         let result = f(app);
         loop {
-            let flags = DEFERRED.with(|d| d.replace(0));
+            let flags = take_deferred();
             if flags == 0 {
                 break;
             }
             if flags & DEFER_SIZE != 0 {
                 app.on_size();
+            }
+            if flags & DEFER_CORE != 0 {
+                app.on_core_events();
+            }
+            if flags & DEFER_EXTERNAL != 0 {
+                app.on_external_requests();
+            }
+            if flags & DEFER_END_SESSION != 0 {
+                let end = DEFERRED_END_SESSION.with(Cell::get);
+                app.end_session(end);
+            }
+            if flags & DEFER_CLOSE != 0 {
+                app.close_requested();
             }
         }
         Ok(result)

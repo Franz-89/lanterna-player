@@ -33,8 +33,9 @@ use windows::Win32::UI::Accessibility::{
     UIA_RadioButtonControlTypeId, UIA_RangeValuePatternId, UIA_RangeValueValuePropertyId,
     UIA_SelectionItemPatternId, UIA_SliderControlTypeId, UIA_TextControlTypeId,
     UIA_TogglePatternId, UIA_ToggleToggleStatePropertyId, UIA_ValuePatternId,
-    UiaHostProviderFromHwnd, UiaRaiseAutomationEvent, UiaRaiseAutomationPropertyChangedEvent,
-    UiaRaiseNotificationEvent, UiaRaiseStructureChangedEvent, UiaRect,
+    UiaDisconnectAllProviders, UiaHostProviderFromHwnd, UiaRaiseAutomationEvent,
+    UiaRaiseAutomationPropertyChangedEvent, UiaRaiseNotificationEvent,
+    UiaRaiseStructureChangedEvent, UiaRect, UiaReturnRawElementProvider,
 };
 use windows::core::{
     BOOL, BSTR, ComObject, Error, IUnknown, IUnknownImpl, PCWSTR, Result, implement,
@@ -613,6 +614,23 @@ pub fn answer(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
 }
 
 pub use lanterna_kit::a11y::uia::clients_are_listening;
+
+/// Tells automation clients the window is gone: they drop the providers they hold now, instead of
+/// getting "element not available" errors once the application state has been freed.
+pub fn disconnect(hwnd: HWND) {
+    // SAFETY: plain calls; a null provider with zero parameters releases the window's provider.
+    unsafe {
+        UiaReturnRawElementProvider(
+            hwnd,
+            WPARAM(0),
+            LPARAM(0),
+            None::<&IRawElementProviderSimple>,
+        );
+        if let Err(e) = UiaDisconnectAllProviders() {
+            log::debug!("cannot disconnect the automation providers: {e}");
+        }
+    }
+}
 
 pub fn raise_playlist_changed(hwnd: HWND) {
     if clients_are_listening() {
