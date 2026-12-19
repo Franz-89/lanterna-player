@@ -1,4 +1,22 @@
 use crate::strings::Lang;
+use crate::speech::models;
+use lanterna_core::speech::TranslationModel;
+use lanterna_core::speech::TranslationChoice;
+use lanterna_core::SubtitleMode;
+use lanterna_core::Settings;
+use lanterna_core::cast::Quality;
+use lanterna_core::speech::ModelChoice;
+use crate::strings::Key;
+use crate::speech::gpu::Hardware;
+use crate::speech::logic::Gpu;
+use crate::speech::gpu::GIB;
+use crate::speech::models::CpuState;
+use lanterna_core::speech::CpuCheck;
+use crate::speech::models::Capacity;
+use std::sync::Arc;
+use super::values::ui_language_index;
+use super::models_view::format_gib_localized;
+use super::values::WINDOW_SIZES;
 use super::*;
 
 fn panel() -> SettingsPanel {
