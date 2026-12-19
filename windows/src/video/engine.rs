@@ -83,6 +83,8 @@ pub enum CoreEvent {
         name: String,
         present: bool,
     },
+    /// The audio devices mpv lists now, as (name, description).
+    AudioDevices(Vec<(String, String)>),
     Recent {
         generation: u64,
         entries: Vec<lanterna_core::RecentEntry>,

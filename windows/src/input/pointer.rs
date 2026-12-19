@@ -124,6 +124,9 @@ impl App {
     }
 
     pub fn on_button_down(&mut self, x: i32, y: i32, double_click: bool) {
+        // A flag left from an earlier press whose release never reached us (the window resized or the
+        // capture was dropped) must not swallow this click.
+        self.ignore_next_up = false;
         self.mouse = (x, y);
         self.mouse_inside = true;
         self.focus_clear();
@@ -274,7 +277,10 @@ impl App {
             self.flush();
             return;
         }
-        self.execute(Command::VolumeStep(delta.signum()));
+        let steps = self.wheel_rest.push(delta);
+        if steps != 0 {
+            self.execute(Command::VolumeStep(steps));
+        }
         self.flush();
     }
 

@@ -20,9 +20,12 @@ pub(crate) fn ab_menu_key(ab: AbLoop) -> Key {
     }
 }
 
-/// Audio-device bookkeeping. The list itself is read from the player's own mpv when needed.
+/// Audio-device bookkeeping. The list is read from the player's own mpv on the engine thread (it asks the
+/// audio driver, which can be slow) and kept here for the menu.
 #[derive(Default)]
 pub(crate) struct Devices {
+    /// The devices of the last refresh.
+    list: Vec<AudioDevice>,
     /// The remembered device is missing from a non-empty list and playback runs on the default one.
     fallback: bool,
 }
@@ -220,30 +223,30 @@ impl App {
         });
     }
 
-    /// The devices mpv lists now. An empty or failed read gives an empty list.
+    /// The devices of the last refresh (see `check_remembered_device`); empty before the first one.
     pub(crate) fn audio_devices(&self) -> Vec<AudioDevice> {
-        let Some(player) = self.engine.player() else {
-            return Vec::new();
-        };
-        player
-            .audio_devices()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(name, description)| AudioDevice { name, description })
-            .collect()
+        self.devices.list.clone()
     }
 
-    /// Checks, off the UI thread and only when a device is remembered, that it is still there.
+    /// Stores the list the engine thread read.
+    pub(crate) fn on_audio_devices(&mut self, list: Vec<(String, String)>) {
+        self.devices.list = list
+            .into_iter()
+            .map(|(name, description)| AudioDevice { name, description })
+            .collect();
+    }
+
+    /// Refreshes the device list off the UI thread and, when a device is remembered, checks that it is
+    /// still there.
     pub(crate) fn check_remembered_device(&mut self) {
-        let Some(name) = self
+        let name = self
             .settings
             .audio_device
             .clone()
-            .filter(|name| name != "auto")
-        else {
+            .filter(|name| name != "auto");
+        if name.is_none() {
             self.devices.fallback = false;
-            return;
-        };
+        }
         if self.opts.measure || self.shutting_down {
             return;
         }
@@ -253,8 +256,11 @@ impl App {
             if let Ok(list) = p.audio_devices()
                 && !list.is_empty()
             {
-                let present = list.iter().any(|(n, _)| *n == name);
-                events.push(CoreEvent::AudioDevice { name, present });
+                if let Some(name) = name {
+                    let present = list.iter().any(|(n, _)| *n == name);
+                    events.push(CoreEvent::AudioDevice { name, present });
+                }
+                events.push(CoreEvent::AudioDevices(list));
             }
             Ok(())
         });

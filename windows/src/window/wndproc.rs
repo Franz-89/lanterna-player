@@ -386,7 +386,8 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             }
             WM_CHAR => {
                 if let Some(c) = char::from_u32(wp.0 as u32) {
-                    call(|a| a.on_char(c));
+                    let repeat = lp.0 & (1 << 30) != 0;
+                    call(|a| a.on_char(c, repeat));
                 }
                 LRESULT(0)
             }

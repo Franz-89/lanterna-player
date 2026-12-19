@@ -110,6 +110,7 @@ impl App {
                     self.sync_integrations();
                 }
                 CoreEvent::AudioDevice { name, present } => self.on_audio_device(name, present),
+                CoreEvent::AudioDevices(list) => self.on_audio_devices(list),
                 CoreEvent::Recent {
                     generation,
                     entries,

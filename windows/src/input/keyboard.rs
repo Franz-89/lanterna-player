@@ -6,6 +6,22 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_SHIFT,
 };
 
+/// Whether holding the key keeps repeating the command: seeking, volume, stepping, 360 view and delays do,
+/// every other command runs once per press.
+fn repeats(cmd: Command) -> bool {
+    matches!(
+        cmd,
+        Command::SeekStep(_)
+            | Command::SeekSecs(_)
+            | Command::VolumeStep(_)
+            | Command::FrameOrMinute(_)
+            | Command::LookStep { .. }
+            | Command::ZoomView(_)
+            | Command::SubtitleDelay(_)
+            | Command::AudioDelay(_)
+    )
+}
+
 impl App {
     pub(crate) fn mods() -> Mods {
         // SAFETY: plain key state queries.
@@ -31,27 +47,20 @@ impl App {
             return;
         };
         self.activity();
-        if repeat
-            && !matches!(
-                cmd,
-                Command::SeekStep(_)
-                    | Command::SeekSecs(_)
-                    | Command::VolumeStep(_)
-                    | Command::FrameOrMinute(_)
-                    | Command::LookStep { .. }
-                    | Command::ZoomView(_)
-                    | Command::SubtitleDelay(_)
-                    | Command::AudioDelay(_)
-            )
-        {
+        if repeat && !repeats(cmd) {
             return;
         }
         self.execute(cmd);
         self.flush();
     }
 
-    pub fn on_char(&mut self, c: char) {
+    /// `repeat` is the auto-repeat bit of the message: a held `[` or `]` changes the speed once, like the
+    /// macOS and Linux apps.
+    pub fn on_char(&mut self, c: char, repeat: bool) {
         if let Some(cmd) = input::map_char(c) {
+            if repeat && !repeats(cmd) {
+                return;
+            }
             self.activity();
             self.execute(cmd);
             self.flush();
@@ -101,5 +110,26 @@ impl App {
         self.dirty_bar = true;
         self.dirty_empty = true;
         self.notify_focus_changed();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_continuous_commands_repeat() {
+        assert!(repeats(Command::SeekStep(1)));
+        assert!(repeats(Command::VolumeStep(-1)));
+        assert!(!repeats(Command::SpeedStep(1)));
+        assert!(!repeats(Command::TogglePause));
+    }
+
+    #[test]
+    fn the_speed_keys_do_not_repeat() {
+        for c in ['[', ']'] {
+            let cmd = input::map_char(c).expect("speed key is bound");
+            assert!(!repeats(cmd));
+        }
     }
 }
