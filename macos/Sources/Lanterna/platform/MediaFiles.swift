@@ -55,10 +55,11 @@ enum MediaFiles {
 
     static func request(from urls: [URL]) -> OpenRequest? {
         let files = urls.filter(\.isFileURL)
-        let media = files.filter(isMedia)
-        if media.count > 1 { return .playlist(media.map(\.path)) }
-        guard let url = media.first ?? files.first else { return nil }
-        return .single(url.path)
+        if files.isEmpty { return nil }
+        switch prepareOpenFiles(paths: files.map(\.path)) {
+        case .single(let path): return .single(path)
+        case .playlist(let paths): return .playlist(paths)
+        }
     }
 
     /// The file to open among several dropped or opened ones: the first media file, else the first file

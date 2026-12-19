@@ -332,7 +332,7 @@ impl Inner {
     /// Whether there is a file to step to: always inside a folder when the folder repeats, as the
     /// playlist wraps round.
     pub(crate) fn can_step_file(&self, forward: bool) -> bool {
-        can_step(self.s.borrow().folder, self.controller.repeat(), forward)
+        lanterna_core::playlist::can_step(self.s.borrow().folder, forward, self.controller.repeat())
     }
 
     fn step_file(self: &Rc<Self>, forward: bool) {
@@ -497,13 +497,3 @@ fn screenshots_dir() -> Option<PathBuf> {
     })?;
     Some(pictures.join(i18n::app_name()))
 }
-
-/// Whether a file can be stepped to from place `(index, count)` of the folder.
-fn can_step(folder: Option<(usize, usize)>, repeat: lanterna_core::Repeat, forward: bool) -> bool {
-    folder.is_some_and(|(i, n)| {
-        repeat == lanterna_core::Repeat::Folder || if forward { i + 1 < n } else { i > 0 }
-    })
-}
-
-#[cfg(test)]
-mod tests;

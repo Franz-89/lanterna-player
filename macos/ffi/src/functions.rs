@@ -191,5 +191,75 @@ pub fn same_recent_file(a: String, b: String) -> bool {
     lc::recent::same_recent_file(Path::new(&a), Path::new(&b))
 }
 
+/// The repeat mode the repeat command switches to: off, the file, the folder, off again.
+#[uniffi::export]
+pub fn repeat_next(mode: Repeat) -> Repeat {
+    match lc::Repeat::from(mode).next() {
+        lc::Repeat::Off => Repeat::Off,
+        lc::Repeat::File => Repeat::File,
+        lc::Repeat::Folder => Repeat::Folder,
+    }
+}
+
+/// Whether a file can be stepped to from place `index` of `count` in the folder playlist: the folder
+/// repeat always allows it (the playlist wraps), otherwise the ends have no neighbour.
+#[uniffi::export]
+pub fn can_step_in_folder(index: u32, count: u32, forward: bool, repeat: Repeat) -> bool {
+    lc::playlist::can_step(Some((index as usize, count as usize)), forward, repeat.into())
+}
+
+fn continue_policy(end_margin: f64) -> lc::recent::ContinuePolicy {
+    // Swift compares the watched fraction as a `CGFloat` (a `Double`), not as `Float`.
+    lc::recent::ContinuePolicy { end_margin, wide_progress: true }
+}
+
+impl From<RecentEntry> for lc::RecentEntry {
+    fn from(e: RecentEntry) -> Self {
+        lc::RecentEntry { path: e.path.into(), position: e.position, duration: e.duration, opened_at: e.opened_at }
+    }
+}
+
+/// Whether a recent file was watched to the end (or within `end_margin` seconds of it): it has
+/// nothing to continue and stays in the menu only.
+#[uniffi::export]
+pub fn recent_is_finished(entry: RecentEntry, end_margin: f64) -> bool {
+    lc::recent::is_finished(&entry.into(), continue_policy(end_margin))
+}
+
+/// Where "Continue watching" resumes a recent file; `None` when it starts from the beginning.
+#[uniffi::export]
+pub fn recent_continue_position(entry: RecentEntry, end_margin: f64) -> Option<f64> {
+    lc::recent::continue_position(&entry.into(), continue_policy(end_margin))
+}
+
+/// The rows of "Continue watching": the first unfinished files, in the order given.
+#[uniffi::export]
+pub fn recent_continue_entries(entries: Vec<RecentEntry>, end_margin: f64) -> Vec<RecentEntry> {
+    let entries: Vec<lc::RecentEntry> = entries.into_iter().map(Into::into).collect();
+    lc::recent::continue_entries(&entries, continue_policy(end_margin)).iter().map(Into::into).collect()
+}
+
+/// What opening a set of files does.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum OpenSelection {
+    /// One file: it plays and its folder is the playlist.
+    Single { path: String },
+    /// An explicit playlist, in the order received.
+    Playlist { paths: Vec<String> },
+}
+
+/// Decides what to open from file paths in the order received: the media files when there are any
+/// (several become a playlist), else the first file. Folders and missing files are not filtered.
+#[uniffi::export]
+pub fn prepare_open_files(paths: Vec<String>) -> OpenSelection {
+    let policy = lc::playlist::OpenSelectionPolicy { media_first: true, ..Default::default() };
+    match lc::playlist::prepare_open(paths.into_iter().map(Into::into).collect(), policy) {
+        lc::playlist::OpenSelection::Single(path) => OpenSelection::Single { path: path_string(&path) },
+        lc::playlist::OpenSelection::Playlist(paths) => {
+            OpenSelection::Playlist { paths: paths.iter().map(|p| path_string(p)).collect() }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;

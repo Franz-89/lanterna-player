@@ -30,8 +30,9 @@ final class NowPlaying: NSObject {
             hasMedia: true, title: MediaSnapshot.title(mediaTitle: info.title, path: path),
             isAudio: info.kind == .audio, artist: info.artist, album: info.album,
             duration: info.duration, position: 0, paused: snapshot.paused, ended: false,
-            speed: snapshot.speed, hasPrevious: (pos?.index ?? 0) > 0,
-            hasNext: pos.map { $0.index + 1 < $0.count } ?? false)
+            speed: snapshot.speed,
+            hasPrevious: pos.map { canStepInFolder(index: UInt32($0.index), count: UInt32($0.count), forward: false, repeat: .off) } ?? false,
+            hasNext: pos.map { canStepInFolder(index: UInt32($0.index), count: UInt32($0.count), forward: true, repeat: .off) } ?? false)
         artwork = nil
         lastSent = nil
         publish()

@@ -26,50 +26,14 @@ pub enum Icon {
     ChevronRight,
 }
 
-/// The A-B repeat of the open file: nothing, a first point waiting for the second, or the range
-/// that loops. Seconds.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub enum AbLoop {
-    #[default]
-    Off,
-    Point(f64),
-    Range(f64, f64),
-}
+pub use lanterna_core::playlist::AbLoop;
 
-impl AbLoop {
-    /// What pressing B does at `position`: the first press sets A, the second sets B (in either
-    /// order), the third clears. An empty range and a position that is not a time are ignored.
-    pub fn advance(self, position: f64) -> AbLoop {
-        if matches!(self, AbLoop::Range(_, _)) {
-            return AbLoop::Off;
-        }
-        if !position.is_finite() || position < 0.0 {
-            return self;
-        }
-        match self {
-            AbLoop::Off => AbLoop::Point(position),
-            AbLoop::Point(a) if (position - a).abs() >= 0.001 => {
-                AbLoop::Range(a.min(position), a.max(position))
-            }
-            _ => self,
-        }
-    }
-
-    /// The range mpv loops over, once both points are set.
-    pub fn range(self) -> Option<(f64, f64)> {
-        match self {
-            AbLoop::Range(a, b) => Some((a, b)),
-            _ => None,
-        }
-    }
-
-    /// The label of the menu entry: what the next press does.
-    pub fn menu_key(self) -> crate::i18n::Key {
-        match self {
-            AbLoop::Off => crate::i18n::Key::MenuRepeatAb,
-            AbLoop::Point(_) => crate::i18n::Key::MenuSetPointB,
-            AbLoop::Range(_, _) => crate::i18n::Key::MenuClearAb,
-        }
+/// The label of the A-B menu entry: what the next press does.
+pub fn ab_menu_key(ab: AbLoop) -> crate::i18n::Key {
+    match ab {
+        AbLoop::Off => crate::i18n::Key::MenuRepeatAb,
+        AbLoop::Point(_) => crate::i18n::Key::MenuSetPointB,
+        AbLoop::Range(_, _) => crate::i18n::Key::MenuClearAb,
     }
 }
 

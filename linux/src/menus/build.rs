@@ -468,7 +468,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         },
         toggle(
             Action::RepeatAb,
-            i18n::text(s.ab_loop.menu_key()),
+            i18n::text(crate::controls::model::ab_menu_key(s.ab_loop)),
             s.ab_loop != AbLoop::Off,
             s.can_repeat_ab,
             Some("b"),

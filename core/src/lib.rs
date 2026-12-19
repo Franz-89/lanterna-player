@@ -17,7 +17,7 @@ mod video360;
 // Old public paths of the modules that now live in feature folders. Phase 2 of the review removes
 // these re-exports and updates the apps to the new paths.
 pub use engine::{mpv, player};
-pub use library::{playlist, recent, resume};
+pub use library::{playlist, recent, recent_tracker, resume};
 pub use media::{formats, thumbnails, tracks};
 pub use video360::{dji, horizon, insta360, projection, view360};
 

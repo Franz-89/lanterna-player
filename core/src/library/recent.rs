@@ -43,6 +43,69 @@ pub fn same_recent_file(a: &Path, b: &Path) -> bool {
     recent_key(a) == recent_key(b)
 }
 
+/// How many files "Continue watching" shows at most.
+pub const CONTINUE_LIMIT: usize = 5;
+
+/// Fraction of the file from which it counts as watched to the end.
+const FINISHED_FRACTION: f64 = 0.95;
+
+/// How the start screen decides what is left to continue.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ContinuePolicy {
+    /// Seconds before the end from which a file counts as finished.
+    pub end_margin: f64,
+    /// Compare the watched fraction against the threshold in `f64` instead of `f32`. The `f32`
+    /// result is what the Rust apps draw; macOS evaluates it as a `CGFloat` (a `f64`), so entries
+    /// right at the threshold can classify differently.
+    pub wide_progress: bool,
+}
+
+impl Default for ContinuePolicy {
+    /// The Rust apps: the resume rules' end margin, `f32` progress.
+    fn default() -> Self {
+        Self { end_margin: crate::ResumeRules::default().end_margin, wide_progress: false }
+    }
+}
+
+fn watched(entry: &RecentEntry) -> f64 {
+    if entry.duration > 0.0 && entry.duration.is_finite() && entry.position.is_finite() {
+        (entry.position / entry.duration).clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+/// How far into the file the entry is, 0..=1; 0 when the numbers cannot be trusted.
+pub fn progress(entry: &RecentEntry) -> f32 {
+    watched(entry) as f32
+}
+
+/// A file watched to the end has nothing to continue: it stays in the recent list only.
+pub fn is_finished(entry: &RecentEntry, policy: ContinuePolicy) -> bool {
+    let at_end = if policy.wide_progress {
+        watched(entry) >= FINISHED_FRACTION
+    } else {
+        progress(entry) >= FINISHED_FRACTION as f32
+    };
+    at_end
+        || (entry.position > 0.0
+            && entry.duration.is_finite()
+            && entry.position.is_finite()
+            && entry.duration - entry.position < policy.end_margin)
+}
+
+/// Where "Continue watching" resumes the entry; `None` when it starts from the beginning (never
+/// started, or finished).
+pub fn continue_position(entry: &RecentEntry, policy: ContinuePolicy) -> Option<f64> {
+    (watched(entry) > 0.0 && !is_finished(entry, policy)).then_some(entry.position)
+}
+
+/// The rows of "Continue watching": the first [`CONTINUE_LIMIT`] unfinished entries, in the order
+/// given (newest first).
+pub fn continue_entries(entries: &[RecentEntry], policy: ContinuePolicy) -> Vec<RecentEntry> {
+    entries.iter().filter(|e| !is_finished(e, policy)).take(CONTINUE_LIMIT).cloned().collect()
+}
+
 impl RecentList {
     /// Loads the list from the same profile data directory used by [`crate::ResumeStore::load`].
     /// A missing or corrupt file gives an empty list. Canonicalization can block on network paths.

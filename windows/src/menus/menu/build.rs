@@ -205,7 +205,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             enabled: s.has_media,
             items: REPEAT_MODES.into_iter().map(|(mode, key)| radio(Action::Repeat(mode), strings::text(key), s.repeat == mode)).collect(),
         },
-        plain(Action::RepeatAb, menu_keys(strings::text(s.ab_loop.menu_key()), &[Command::RepeatAb]),
+        plain(Action::RepeatAb, menu_keys(strings::text(crate::panels::settings::preferences::ab_menu_key(s.ab_loop)), &[Command::RepeatAb]),
             s.ab_loop != AbLoop::Off, s.can_repeat_ab),
         plain(Action::ToggleShuffle, strings::text(Key::MenuShuffle), s.shuffled,
             s.has_media && !s.loading && s.playlist_count > 1),

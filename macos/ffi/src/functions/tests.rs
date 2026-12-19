@@ -60,3 +60,19 @@ fn macos_screenshot_names_use_hyphens_and_the_given_timestamp() {
     assert_eq!(screenshot_file_name("a/b:c".into(), "Lanterna".into(), "2026-01-02 03.04.05".into()), "a-b-c 2026-01-02 03.04.05.png");
     assert_eq!(screenshot_file_name("  ".into(), "Lanterna".into(), "t".into()), "Lanterna t.png");
 }
+
+#[test]
+fn the_bridged_rules_follow_core() {
+    assert_eq!(repeat_next(Repeat::Folder), Repeat::Off);
+    assert!(can_step_in_folder(2, 3, true, Repeat::Folder));
+    assert!(!can_step_in_folder(2, 3, true, Repeat::Off));
+    let entry = RecentEntry { path: "/v/a.mkv".into(), position: 94.99999999, duration: 100.0, opened_at: 1 };
+    assert!(!recent_is_finished(entry.clone(), 0.0), "Swift compares the fraction in double precision");
+    assert_eq!(recent_continue_position(entry.clone(), 0.0), Some(94.99999999));
+    assert_eq!(recent_continue_entries(vec![entry.clone()], 0.0), vec![entry]);
+    assert_eq!(
+        prepare_open_files(vec!["/v/b.mp4".into(), "/v/notes.txt".into(), "/v/a.mkv".into()]),
+        OpenSelection::Playlist { paths: vec!["/v/b.mp4".into(), "/v/a.mkv".into()] }
+    );
+    assert_eq!(prepare_open_files(vec!["/v/notes.txt".into()]), OpenSelection::Single { path: "/v/notes.txt".into() });
+}

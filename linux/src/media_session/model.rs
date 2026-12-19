@@ -25,10 +25,8 @@ pub fn track_id(n: u64) -> String {
 
 /// `(can_go_previous, can_go_next)` for the file's place in its folder playlist.
 pub fn can_go(folder: Option<(usize, usize)>) -> (bool, bool) {
-    (
-        folder.is_some_and(|(i, _)| i > 0),
-        folder.is_some_and(|(i, n)| i + 1 < n),
-    )
+    let step = |forward| lanterna_core::playlist::can_step(folder, forward, lanterna_core::Repeat::Off);
+    (step(false), step(true))
 }
 
 /// Where the picture is taken, in seconds; `None` when the duration is unknown.
