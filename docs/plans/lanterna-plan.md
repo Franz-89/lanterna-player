@@ -385,7 +385,7 @@
 - [x] Verification: tests and clippy; real test on the LG from the app with MP4 H.264, MKV H.264 + DTS, AVI, WMV, 4K HDR, SRT subtitles; repeated seeking, track changes; time and load measured
 - Test from the app (17 December 2026): firewall request with explanation and UAC (rule only for private and domain networks); direct MP4 starts in 2.5 s, pause, resume, seeking and volume from the PC; transcoded WMV with seek to the middle; MKV with two audio tracks, track change (including three in a row) restarts with the correct track; direct 4K HDR10 starts in 3 s and the end of the video ends casting; Interrompi resumes on the PC from the TV’s position; closing Lanterna stops the TV, no ffmpeg left running, sleep blocked only during casting. `cargo test --workspace` and clippy clean.
 - [x] Remaining verification: ASS subtitles viewed on the TV, PGS, network loss during casting, first save of a TV found with SSDP inside the app
-- The LG over DLNA does not show subtitles embedded in the file (ASS in MKV) and offers no tracks to enable, while it displays separate SRT with accents: internal text subtitles are now extracted to SRT with ffmpeg (in memory, once per file and track) and sent separately, with the video always direct; ASS styling is lost. Confirmed on the TV. Since 2026-12-18, with an ASS selected, the Sottotitoli menu during casting offers "Mantieni lo stile dei sottotitoli (li stampa nell'immagine)": off by default because it requires video transcoding; when on, it burns in the ASS with fonts attached to the file (libass `subtitles` filter) and restarts from the current position. Tested with ffmpeg and AMF on an MKV with an attached font; the TV test is in `docs/verifiche-utente.md`.
+- The LG over DLNA does not show subtitles embedded in the file (ASS in MKV) and offers no tracks to enable, while it displays separate SRT with accents: internal text subtitles are now extracted to SRT with ffmpeg (in memory, once per file and track) and sent separately, with the video always direct; ASS styling is lost. Confirmed on the TV. Since 2026-12-18, with an ASS selected, the Sottotitoli menu during casting offers "Mantieni lo stile dei sottotitoli (li stampa nell'immagine)": off by default because it requires video transcoding; when on, it burns in the ASS with fonts attached to the file (libass `subtitles` filter) and restarts from the current position. Tested with ffmpeg and AMF on an MKV with an attached font; the TV test is in `docs/user-checks.md`.
 - PGS: burned into the video during transcoding (test file generated with 12 subtitles), viewed on the TV.
 - Network loss (TV disconnected): Lanterna previously never ended casting because the connection reported the error only once; it now reports it every 3 failed polls and after about 15-30 s casting ends with a warning and the video paused on the PC at the TV’s position.
 - The LG changes port after a restart (from 1819 to 1212): discovery updates the saved address.
@@ -425,7 +425,7 @@
 
 ### 3.O Clear interface with more features: rules, menus and keys
 
-- Request of 2026-12-17, after comparison with VLC (`docs/confronto-vlc.md`): add the most-used VLC features (3.P), some useful to a subset of users (3.Q), and locally generated subtitles (3.R). User’s condition: the interface must remain clear and easy to navigate even with many more options. This section sets the rules and reorganizes the menu before adding the features; 3.P, 3.Q and 3.R follow them.
+- Request of 2026-12-17, after comparison with VLC (`docs/vlc-comparison.md`): add the most-used VLC features (3.P), some useful to a subset of users (3.Q), and locally generated subtitles (3.R). User’s condition: the interface must remain clear and easy to navigate even with many more options. This section sets the rules and reorganizes the menu before adding the features; 3.P, 3.Q and 3.R follow them.
 - Interface rules:
   - The control bar does not change: no new buttons for these features. Only what is needed for watching remains on screen.
   - Each new feature goes in its topic’s submenu (Audio, Subtitles, Playback, Video), not at the top level. The menu’s top level does not exceed today’s entries (11 entries and submenus); each submenu has at most 8 entries in addition to the track list.
@@ -480,12 +480,12 @@
 - [x] Windows: subtitle and audio delay (shortcuts, menu, messages), saved and restored per file
 - [x] Windows: subtitle size and background in the menu and settings, including with the bar visible
 - [x] Windows: repeat (file and folder) and audio output device
-- [x] Windows: clearer dialogue, with a provisional filter; listening test is in `docs/verifiche-utente.md`
+- [x] Windows: clearer dialogue, with a provisional filter; listening test is in `docs/user-checks.md`
 - [x] Windows: recent files on the empty screen and in the menu, with a setting to turn them off
 - [x] Windows: multiple files dragged or passed from Windows Explorer become the playlist
 - [x] Settings panel divided into titled groups (Playback, Audio, Subtitles, Window) if new entries make it exceed one screen
 - [x] New strings in all languages
-- [x] Verification: tests and clippy; real test of each feature with screenshots; delays and tracks restored after closing; 3.O usability test; startup unchanged (Bluetooth headphones and HDMI output in `docs/verifiche-utente.md`)
+- [x] Verification: tests and clippy; real test of each feature with screenshots; delays and tracks restored after closing; 3.O usability test; startup unchanged (Bluetooth headphones and HDMI output in `docs/user-checks.md`)
 - [x] Release and site updated (0.5.0, 2026-12-18)
 
 - Menu (11 top-level entries): Audio track ▸ (tracks, Delay: value, Reset delay, Output device ▸, Clearer dialogue), Subtitles ▸ (tracks, Load, Delay: value, Reset, Size ▸, Dark background), Playback ▸ (Speed ▸, Repeat ▸), Video ▸, Open recent ▸ (up to 10 files and Clear list).
@@ -565,7 +565,7 @@
 - [x] Windows: generation ahead of playback, additional track, visible progress, cancellation
 - [x] Translation into the preferred subtitle language
 - [x] Settings: selected model, space used, deletion; text in all languages
-- [x] Verification: tests and clippy; real test on Italian and English readings (real films, with music and noise, are in `docs/verifiche-utente.md`); startup unchanged; no download without confirmation
+- [x] Verification: tests and clippy; real test on Italian and English readings (real films, with music and noise, are in `docs/user-checks.md`); startup unchanged; no download without confirmation
 
 - Subtitles menu: Generate subtitles… (then "Interrompi (NN%)" or "Annulla download (NN%)"), Spoken language ▸ (Automatic and the languages), Translate to <lingua> (preferred subtitle language, otherwise interface language; disabled if the language is already the target or if the subtitles are images).
 - Download: confirmation with what, how much and where; 20 MB engine plus 574 MB accurate model with a dedicated graphics card (detected with Vulkan), otherwise 190 MB fast model; for local translation llama-server 31 MB plus Gemma 2.5 GB, with a link to the Gemma terms of use. `.part` for each download, size and SHA-256 verification, zips extracted with `tar.exe`.
@@ -715,7 +715,7 @@
 - [x] Verification: tests and clippy; real tests with a video with embedded English subtitles, one with generated English subtitles and one already in Italian (no prompt); prompt, "No", "Non chiedere più", "Sì" with setup canceled (option off again); no original subtitles visible while waiting; indicator after a seek forward; reopening with translation already saved
   - Tests from 2026-12-18 on the first 30 minutes of 21, 300 and 1917 (local copies, NAS remains untouched): all passed. Download of 2.5 GB translation models in 52 s; from "Sì" to first Italian line about 83 s including download, 7.5 s with the model already present; 30 minutes of film translated in about 100 s; subtitles generated and then translated: first Italian line at 9.8 s. `FilePrefs` untouched by automatic selections.
   - Watch: with each translated group the track is removed and re-added (already the case for manual translation), for about 5 ms no subtitle is selected; not visible in captures.
-- [x] Documentation: `docs/windows-app-spec.md` (automatic translation) and `docs/verifiche-utente.md` for tests on real films
+- [x] Documentation: `docs/windows-app-spec.md` (automatic translation) and `docs/user-checks.md` for tests on real films
 - Note from 2026-12-18: 3.V replaces everything in 3.U concerning online services, the key, credit and the switch to `Online` on a PC without a dedicated card; the checked steps above describe the state at that time.
 
 ### 3.V Hy-MT3 translation models, PC checks and local-only translation
@@ -786,9 +786,9 @@
   - Tests: `a_disabled_segment_ignores_click_keys_and_activation`, `disabled_accessor_is_bounds_safe`, `focus_skips_the_info_row`, `rows_follow_the_hardware` (12/8/6 GiB, no card with CPU ok, unsuitable CPU), `processor_check_row_survives_a_failed_calibration_and_needs_no_film`, `row_order_in_the_subtitles_section`, `removed_row_ids_are_not_reused`, `long_localized_hints_wrap_and_show_every_reason` (de and ja with multiple reasons), `uia_providers_survive_a_row_rebuild` (inserting/removing `ProcessorCheck` does not shift identities), `a_disabled_segment_is_reported_not_enabled_nor_focusable`, `a_saved_choice_that_no_longer_fits_shows_auto`, `focus_is_restored_by_row_id_after_a_rebuild`.
 - [x] Text in ten languages (it and en by hand, the other eight with Codex/Gemini, then `cargo build` which checks keys, placeholders and `?`)
   - `it.toml` reference: actual text for all new keys, `translation_confirm_download`, `translation_component_model_*`, `setting_speech_model_hint`; the eight languages start from temporary English, translated while preserving placeholders (`{name}`, `{size}`, `{secs}`, `{limit}`, `{result}`, `{reason}`) and without translating "Hy-MT3". Verification: no new key identical to English in the eight languages (except naturally identical text); capture settings in German and Japanese with long hints.
-- [x] Documentation: `docs/windows-app-spec.md`, `docs/verifiche-utente.md`, `installer/THIRD-PARTY-NOTICES.txt`
+- [x] Documentation: `docs/windows-app-spec.md`, `docs/user-checks.md`, `installer/THIRD-PARTY-NOTICES.txt`
   - Spec: remove "Online translation uses service credit"; new "Translation models" section (hardware, Auto/Light/Accurate and thresholds, disabled options with reasons, processor check and 20 s calibration, cache before requirements, 127.0.0.1 addresses only). `docs/core-spec.md` does not describe translation: no change.
-  - `verifiche-utente.md`: remove the line "Se hai una chiave di un servizio online"; new section "Modelli di traduzione (3.V)" with tests only the user can perform (8 GB card, integrated or absent card on another PC, hybrid laptop with comparison between the selected card and the one reported by each server, missing requirement message).
+  - `user-checks.md`: remove the line "Se hai una chiave di un servizio online"; new section "Modelli di traduzione (3.V)" with tests only the user can perform (8 GB card, integrated or absent card on another PC, hybrid laptop with comparison between the selected card and the one reported by each server, missing requirement message).
   - `THIRD-PARTY-NOTICES.txt`: remove the "Gemma 3 4B" entry (lines 103-109); add "Hy-MT3 1.8B" and "Hy-MT3 7B" (Apache-2.0, "no additional restrictions", `Tencent-Hunyuan/Hy-MT3/LICENSE.txt`, `https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF` and `…-7B-GGUF`, downloaded to the user's PC, not redistributed). Past release notes are untouched.
 - Real tests (step 11): on the user's PC (Ryzen 5 3600, 12 logical processors; RX 6700 XT with 12 GiB), outside the Claude container with a `--profile-dir` profile and automatic updates off (memories `msix-container-real-tests`, `test-profile-auto-update`); films in `target/real-tests/films` (21, 300, 1917); models from `C:\WebDev\lanterna-models\candidates` copied to the profile's `translation\` folder (or `--models-dir`). `LANTERNA_DEBUG_*` variables exist only in debug builds; test credentials use `LANTERNA_DEBUG_CREDENTIAL_PREFIX`, never the real ones.
 - [x] Real test: GPU path with Light (1.8B selected manually). The log shows `GGML_VK_VISIBLE_DEVICES=0`, all layers on the GPU, the `llama-server` device name matching `GpuInfo.name`; first 30 minutes of 21 translated, about 1.75 s per 10 lines
@@ -798,7 +798,7 @@
 - [x] Real test: simulated thresholds (`LANTERNA_DEBUG_VRAM_GIB=8`, `6`, `1`). With 8 Auto selects 1.8B and Accurate is selectable with the note; with 6 Accurate is disabled with the reason; with 1 Light moves to the processor; disabled options do not respond and are not focusable by UIA (capture and UIA client, without global input)
 - [x] Real test: credential and Gemma cleanup. With a test `LANTERNA_DEBUG_CREDENTIAL_PREFIX`, entries created under the prefix (and one outside): at first startup only those are removed, the log gives the count, the flag is saved only after successful deletion; Gemma disappears only after the verified download of the new model and the confirmation said so
 - [x] Real test: no text leaves the PC. Models already installed, source and target not cached; observe connections from both Lanterna and `llama-server` (`netstat` or Resource Monitor): only 127.0.0.1 during a new translation; with the external network disabled, new lines are still translated
-- [x] Record actual times and test notes below, as in 3.U, and check off the items in `docs/verifiche-utente.md` that the user performs
+- [x] Record actual times and test notes below, as in 3.U, and check off the items in `docs/user-checks.md` that the user performs
 
 - Points to check in review (five failure modes not covered by the named tests in the steps, each with a test added to its owning step)
   - 1. Hybrid laptop: Vulkan index of the selected card and processor path that hides every GPU (including with an inherited variable). Tests: step 1 `hybrid_laptop_keeps_the_discrete_cards_own_index`, step 4 `hybrid_laptop_pins_the_discrete_index_and_the_cpu_path_hides_every_gpu`.
@@ -820,7 +820,7 @@
   - Outside this work: the "Spazio usato dai modelli vocali" row also counts translation models; on 1917 with audio changed to English the generated track remained "Italiano" until the spoken language was selected manually.
 ### Features from the second comparison with VLC and other players (3.V–3.Z)
 
-- Request from 2026-12-18, following the updated comparison (`docs/confronto-vlc.md`): the remaining gaps compared with VLC that matter (subtitles from the internet, open an address, passthrough) and recommended ideas from other players (skip intro, next episode, episode recognition, sleep timer, two subtitles, statistics, remembered speed), plus three user choices: automatic subtitle synchronization and a sharper image, both preceded by a study, and phone remote control.
+- Request from 2026-12-18, following the updated comparison (`docs/vlc-comparison.md`): the remaining gaps compared with VLC that matter (subtitles from the internet, open an address, passthrough) and recommended ideas from other players (skip intro, next episode, episode recognition, sleep timer, two subtitles, statistics, remembered speed), plus three user choices: automatic subtitle synchronization and a sharper image, both preceded by a study, and phone remote control.
 - The 3.O interface rules apply: no new buttons on the bar (except those that appear only when needed, such as "Salta intro"), no growth in the top-level menu, at most 8 items per submenu in addition to tracks, visible state that can be undone with one action, settings only for choices that apply to all files, usability test with screenshots at 1366×768 and 200% at the end of each section.
 - Where the new items go:
   - Playback: Sleep timer ▸ and Phone remote control… (from 5 to 7 items).
@@ -829,7 +829,7 @@
   - Open: "Apri recenti ▸" becomes "Apri ▸" with Address… at the top followed by recent items; "Apri file…" stays at the top level.
   - Audio: nothing new in the menu; passthrough is in settings.
 - Keys: Ctrl+L opens an address and Ctrl+V pastes an address into the window; Ctrl+I opens statistics. The key for "Salta intro" will be chosen from the available keys (C, E, T, U, V, X, Y) during the usability test. All keys go in the `input.rs` table, and therefore also in the F1 panel.
-- Each section ends with text in the ten languages (Codex), an updated `docs/windows-app-spec.md`, tests requiring the user in `docs/verifiche-utente.md`, the website and release notes.
+- Each section ends with text in the ten languages (Codex), an updated `docs/windows-app-spec.md`, tests requiring the user in `docs/user-checks.md`, the website and release notes.
 
 ### 3.V Series: episodes, skip intro, next episode, timer
 

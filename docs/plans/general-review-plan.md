@@ -29,7 +29,7 @@ Review in four passes, each divided by section: **core** (shared Rust), **shared
 
 - [x] Inventory: for each feature, the files that implement it in core, Windows, macOS and Linux (e.g. settings, bottom bar, menus, input/shortcuts, 360°, PiP, cast, SMTC/MPRIS/Now Playing media session, updates, UIA/AT-SPI/AX accessibility, strings, theme)
 - [x] Canonical folder and module names shared across the three platforms, and list of files to split
-- [x] Complete target tree (core, shared, each platform) written in `docs/plans/revisione/struttura.md`
+- [x] Complete target tree (core, shared, each platform) written in `docs/plans/review/structure.md`
 
 ### 1.2 Repo root, workspace and hygiene
 
@@ -148,7 +148,7 @@ Review in four passes, each divided by section: **core** (shared Rust), **shared
 
 - The site (`site/`) describes all features and offers the latest Windows, macOS and Linux releases. It must be comprehensive and provide detailed explanations, especially of what VLC does not do or where Lanterna stands out (Insta360 and DJI 360° formats, horizon leveling, casting with transcoding, locally transcribed and translated subtitles, resume and window state…).
 - Most information stays on the home page without cluttering it; add new pages only where needed (e.g. 360° details, supported formats, cast, comparison).
-- Interface work: use the `design-taste-frontend` skill; start from the `docs/agent/` cards and the phase 4 parity matrix; take `docs/plans/sito-plan.md` into account.
+- Interface work: use the `design-taste-frontend` skill; start from the `docs/agent/` cards and the phase 4 parity matrix; take `docs/plans/site-plan.md` into account.
 
 - [ ] Complete list of features and strengths compared with VLC, from the cards and parity matrix (verify what VLC actually cannot do)
 - [ ] Site structure: what goes on the home page (compact sections, links) and which new pages are needed
