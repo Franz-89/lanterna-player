@@ -118,6 +118,7 @@ impl App {
             drag: Drag::None,
             press: None,
             ignore_next_up: false,
+            wheel_rest: Default::default(),
             focus: None,
             scrub: None,
             seek_shown: None,

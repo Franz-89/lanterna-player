@@ -187,3 +187,21 @@ fn dip_lengths_cover_the_client_area() {
     assert_eq!(pixels(420.5, 1.25), 526);
     assert_eq!(pixels(100.0, 1.5), 150);
 }
+
+#[test]
+fn the_owner_is_enabled_again_only_when_the_last_dialog_closes() {
+    // Distinct fake owner handles: the registry is process-wide and the tests run in parallel.
+    let owner = 0x7001;
+    assert!(owner_enter(owner, true));
+    assert!(!owner_enter(owner, false));
+    assert!(!owner_leave(owner), "one dialog is still open");
+    assert!(owner_leave(owner), "the last one enables the owner");
+    assert!(!owner_leave(owner), "nothing left to release");
+}
+
+#[test]
+fn an_owner_that_was_disabled_stays_disabled() {
+    let owner = 0x7002;
+    assert!(owner_enter(owner, false));
+    assert!(!owner_leave(owner));
+}

@@ -13,6 +13,7 @@ use crate::input::Mods;
 use crate::panels::scroll::Scroll;
 use crate::panels::settings::settings_panel::PanelKey;
 use crate::panels::settings::settings_ui::WHEEL_STEP;
+use crate::platform::util::WHEEL_NOTCH;
 
 /// What the pointer handling needs from a panel model.
 pub(crate) trait OverlayModel {
@@ -37,9 +38,10 @@ pub(crate) fn update_hover<M: OverlayModel>(model: &mut M, hit: Option<M::Part>)
     }
 }
 
-/// Dip scrolled for one wheel report: a notch up scrolls towards the start.
+/// Dip scrolled for one wheel report: a notch up scrolls towards the start, a smaller report (precision
+/// touchpad, free-spinning wheel) scrolls its share of a notch.
 pub(crate) fn wheel_offset(delta: i32) -> f32 {
-    -(delta.signum() as f32) * WHEEL_STEP
+    -(delta as f32) / WHEEL_NOTCH as f32 * WHEEL_STEP
 }
 
 /// The navigation keys the settings, About and shortcuts panels translate the same way.
@@ -205,7 +207,9 @@ mod tests {
     fn a_wheel_notch_scrolls_one_step_against_its_sign() {
         assert_eq!(wheel_offset(120), -WHEEL_STEP);
         assert_eq!(wheel_offset(-120), WHEEL_STEP);
-        assert_eq!(wheel_offset(1), -WHEEL_STEP);
+        assert_eq!(wheel_offset(30), -WHEEL_STEP / 4.0);
+        let four: f32 = (0..4).map(|_| wheel_offset(30)).sum();
+        assert_eq!(four, wheel_offset(120));
         assert_eq!(wheel_offset(0), 0.0);
     }
 

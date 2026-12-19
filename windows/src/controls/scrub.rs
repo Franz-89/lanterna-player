@@ -59,7 +59,7 @@ impl App {
 
     pub(crate) fn volume_to(&mut self, x_px: i32) {
         let v = (f64::from(self.slider_fraction(WidgetId::Volume, x_px)) * 100.0).round();
-        self.set_volume(v, false);
+        self.set_volume(v, true);
     }
 
     pub(crate) fn set_volume(&mut self, v: f64, unmute: bool) {

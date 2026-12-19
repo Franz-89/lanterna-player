@@ -313,8 +313,11 @@ impl Inner {
             Drag::Volume if self.cast_active() => self.cast_set_volume((frac * 100.0).round()),
             Drag::Volume => {
                 let v = (frac * 100.0).round();
-                // Like Windows, dragging the slider does not unmute: only the keys and the wheel do.
                 self.controller.set_volume(v);
+                // Dragging the slider unmutes, like the keys and the wheel (all three apps).
+                if v > 0.0 && self.controller.state().muted {
+                    self.controller.set_muted(false);
+                }
                 self.osd(move || i18n::volume(v), theme::OSD_HOLD);
             }
             Drag::None => {}

@@ -18,6 +18,8 @@ use self::dialog::Dialog;
 use self::dialog::button_proc;
 use self::dialog::close_with;
 use self::dialog::dispatch;
+use self::dialog::owner_enter;
+use self::dialog::owner_leave;
 use self::dialog::track_mouse;
 use self::dialog::with_dialog;
 use self::draw::CheckBox;
@@ -344,7 +346,7 @@ fn build(
         chosen: None,
         ticked: false,
         was_foreground: false,
-        owner_was_enabled: true,
+        owner_held: false,
         withdrawn: None,
     })
 }
@@ -441,10 +443,11 @@ fn show_dialog(
         destroy_unrun(hwnd);
         return Err(e);
     }
-    // SAFETY: the owner is disabled while the dialog is open and enabled again before it closes, unless
-    // it was disabled already (another modal window, or another dialog) and must stay so.
+    // SAFETY: the owner is disabled while the dialog is open and enabled again when the last dialog on it
+    // closes, unless it was disabled already (another modal window) and must stay so.
     let owner_was_enabled = unsafe { IsWindowEnabled(owner) }.as_bool();
-    dialog.owner_was_enabled = owner_was_enabled;
+    owner_enter(owner.0 as isize, owner_was_enabled);
+    dialog.owner_held = true;
     dialog.withdrawn = withdrawn;
     DIALOG.with(|slot| *slot.borrow_mut() = Some(dialog));
 
@@ -469,7 +472,8 @@ fn show_dialog(
     let state = DIALOG.with(|slot| slot.borrow_mut().take());
     // SAFETY: the owner may be gone; enabling it again is then a no-op.
     unsafe {
-        if owner_was_enabled {
+        // Normally the closing already left the gate; a dialog that ended otherwise leaves it here.
+        if state.as_ref().is_none_or(|s| s.owner_held) && owner_leave(owner.0 as isize) {
             let _ = EnableWindow(owner, true);
         }
         if IsWindow(Some(hwnd)).as_bool() {

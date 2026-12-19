@@ -211,6 +211,8 @@ pub struct App {
     pub(crate) drag: Drag,
     pub(crate) press: Option<VideoPress>,
     pub(crate) ignore_next_up: bool,
+    /// Wheel movement not yet worth a volume step.
+    pub(crate) wheel_rest: crate::platform::util::WheelRest,
     pub(crate) focus: Option<WidgetId>,
     pub(crate) scrub: Option<f64>,
     pub(crate) seek_shown: Option<(f64, Instant)>,
