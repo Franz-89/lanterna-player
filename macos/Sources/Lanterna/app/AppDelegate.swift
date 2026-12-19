@@ -3,21 +3,21 @@ import LanternaCore
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let initialFile: String?
-    private let measure: Bool
-    private var window: PlayerWindow!
-    private var videoView: VideoView!
-    private var controls: ControlsController!
-    private var empty: EmptyStateView!
+    let measure: Bool
+    var window: PlayerWindow!
+    var videoView: VideoView!
+    var controls: ControlsController!
+    var empty: EmptyStateView!
     private var menu: MainMenu!
     private var input: InputController!
-    private var controller: PlayerController?
+    var controller: PlayerController?
     private var renderer: (any VideoRenderer)?
-    private var nowPlaying: NowPlaying?
-    private let covers = CoverArtLoader()
+    var nowPlaying: NowPlaying?
+    let covers = CoverArtLoader()
     private let startup: Startup
-    private var pendingFile: MediaFiles.OpenRequest?
+    var pendingFile: MediaFiles.OpenRequest?
     /// The recent files: the start screen's "Continue watching" and File > Open Recent.
-    private lazy var recent = RecentTracker(dataDir: defaultDirs().dataDir)
+    lazy var recent = RecentTracker(dataDir: defaultDirs().dataDir)
     private var shutDown = false
     private var sessionEnd: SessionEnd?
 
@@ -287,64 +287,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if !measure { recent.refresh() }
     }
 
-    /// An audio file's cover comes after the file: the window and the system's Now Playing both show it. A video
-    /// (or a file without a cover) leaves them as they are.
-    private func loadCover(_ info: MediaInfo) {
-        covers.cancel()
-        guard info.kind == .audio else { return }
-        let path = info.path
-        covers.load(path: path) { [weak self] image in
-            self?.controls.setCover(image)
-            self?.nowPlaying?.coverReady(image, path: path)
-        }
-    }
-
-    private func open(_ request: MediaFiles.OpenRequest) {
-        do {
-            switch request {
-            case .single(let path): try controller?.open(path)
-            case .playlist(let paths): try controller?.openFiles(paths)
-            }
-        } catch {
-            openFailed("\(Strings.cannotOpen): \(error)")
-        }
-    }
-
-    /// Adds the file to the recent list (File > Apri recenti, the Dock and Finder). Not before the first
-    /// frame: start-up does not wait for it. A `--measure` run leaves the list alone.
-    private func noteRecent(_ path: String) {
-        guard !measure, controller?.settings?.rememberRecent ?? true else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { SystemRecentStore().note(URL(fileURLWithPath: path)) }
-    }
-
-    /// The file cannot be played: the window goes back to the empty state with the error pill, no alert.
-    private func openFailed(_ message: String) {
-        Log.error(message)
-        recent.record()
-        recent.cancelManualResume()
-        recent.refresh()
-        window.title = Strings.appName
-        nowPlaying?.mediaCleared()
-        covers.cancel()
-        window.setAudio(false)
-        controls.mediaFailed()
-        showEmptyState(true)
-        controls.showError(Strings.cannotOpen)
-    }
-
-    /// The empty state replaces the video while nothing plays.
-    private func showEmptyState(_ visible: Bool, audio: Bool = false) {
-        empty.isHidden = !visible
-        // No picture for audio: mpv draws nothing, and the controls view shows the cover.
-        videoView.isHidden = visible || audio
-    }
-
-    private func openDropped(_ urls: [URL]) {
-        guard let request = MediaFiles.request(from: urls) else { return }
-        if controller == nil { pendingFile = request } else { open(request) }
-        window.makeKeyAndOrderFront(nil)
-    }
-
     /// Errors go to stderr; the ones the user must see also appear in the on-screen pill (no modal alerts).
     private func report(_ message: String, onScreen: Bool = false) {
         Log.error(message)
@@ -368,50 +310,5 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func remember() {
         guard !measure, let settings = controller?.settings else { return }
         WindowMemory.save(settings: settings, volume: controller?.currentState()?.volume, window: window.rememberedGeometry)
-    }
-
-    // MARK: NSWindowDelegate
-
-    func windowWillEnterFullScreen(_ notification: Notification) {
-        window.noteWillEnterFullScreen()
-    }
-
-    func windowDidExitFullScreen(_ notification: Notification) {
-        window.noteDidExitFullScreen()
-    }
-
-    func windowWillStartLiveResize(_ notification: Notification) {
-        window.noteUserResize()
-    }
-
-    func windowDidEndLiveResize(_ notification: Notification) {
-        window.noteDidEndLiveResize()
-    }
-
-    func windowDidResize(_ notification: Notification) {
-        window.noteFrameChanged()
-    }
-
-    func windowDidMove(_ notification: Notification) {
-        window.noteFrameChanged()
-    }
-
-    // MARK: Actions
-
-    /// The open panel (⌘O and the button). Not modal, so playback keeps running behind it.
-    private func chooseFile() {
-        let panel = NSOpenPanel()
-        panel.message = Strings.openPanelMessage
-        // Several files become one playlist, in the order of the panel.
-        panel.allowsMultipleSelection = true
-        panel.canChooseDirectories = false
-        let chooser = FilterPopUp(panel: panel)
-        panel.accessoryView = chooser.view
-        panel.isAccessoryViewDisclosed = true
-        panel.begin { [weak self] response in
-            _ = chooser
-            guard response == .OK, let request = MediaFiles.request(from: panel.urls) else { return }
-            self?.open(request)
-        }
     }
 }
