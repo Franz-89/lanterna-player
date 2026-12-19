@@ -39,7 +39,6 @@ Revisione in quattro passate, ognuna divisa per sezione: **core** (Rust comune),
 - Decisione sul workspace Cargo: `linux/` e `macos/ffi` restano fuori dal workspace della radice perché hanno un proprio `Cargo.lock` e aggiungerli cambierebbe la risoluzione delle dipendenze; i percorsi (CI, `release.yml`, script di build, Flatpak) sono stati aggiornati nel #148.
 - Igiene: `prototypes/` è stato rimosso nel #148; `samples/` (media di prova, ignorata da git), `video/` (progetto del video promozionale), `site/`, `tools/` e `libmpv/` restano dove sono; i binari pesanti nella storia git restano, perché riscriverla richiederebbe un force push.
 
-
 ### 1.3 Core
 
 - [x] Riordinare `core/` per funzionalità e dividere i file grandi (`player.rs`, `cast/transcode.rs`, `projection.rs`, `mpv.rs`, `cast/http.rs`, `cast/controller.rs`)
