@@ -1,5 +1,14 @@
 use super::*;
 
+use lanterna_core::speech::TranslationModel;
+use crate::speech::TranslateEvent;
+use super::super::translate_ui::SubtitleSource;
+use std::sync::atomic::Ordering;
+use crate::video::engine::Events;
+use crate::video::engine::CoreEvent;
+use std::sync::Arc;
+use super::state::ReadinessState;
+use super::state::PendingLookup;
 #[test]
 fn only_the_auto_worker_confirms_setup_with_text() {
     let mut ui = AutoUi::default();

@@ -1,4 +1,7 @@
 use super::*;
+use lanterna_core::speech::catalog::CpuCheck;
+use super::types::failure_message;
+use super::types::accept_calibration;
 use crate::strings::Lang;
 
 #[test]

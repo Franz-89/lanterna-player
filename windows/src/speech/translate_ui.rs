@@ -2,11 +2,19 @@
 //! `speech/translate.rs`) and the translated track in mpv. Like the generation, everything here
 //! is quick; the work runs on its own threads and only sends events.
 
+mod types;
+
+pub(crate) use types::*;
+
+use self::types::failure_message;
+use self::types::accept_calibration;
+use self::types::TrackState;
+use self::types::Run;
+use self::types::Follow;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 
-use lanterna_core::speech::catalog::CpuCheck;
 use lanterna_core::speech::lang;
 use lanterna_core::speech::source::{TrackSource, track_source};
 use lanterna_core::{MediaInfo, Player, TrackKind};
@@ -16,7 +24,7 @@ use crate::video::engine::CoreEvent;
 use crate::menus::menu::{TranslateMenu, TranslateRun};
 use crate::speech::auto::FollowAction;
 use crate::speech::gpu::Hardware;
-use crate::speech::logic::{self, TranslateAvail, TranslateFail};
+use crate::speech::logic::{self, TranslateAvail};
 use crate::speech::translate::{self, Source};
 use crate::speech::worker::Handle;
 use crate::speech::{TFail, TOutcome, TPhase, TranslateEvent};
@@ -24,7 +32,7 @@ use crate::strings::{self, Key};
 
 /// The source survives selection of a partially translated track.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum SubtitleSource {
+pub(crate) enum SubtitleSource {
     Track(i64),
     Generated(String),
     Setup,
@@ -32,7 +40,7 @@ pub(super) enum SubtitleSource {
 
 /// A translation request that arrived before the background hardware probe finished.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct PendingRequest {
+pub(crate) struct PendingRequest {
     pub path: String,
     pub target: String,
     pub source: SubtitleSource,
@@ -54,130 +62,11 @@ pub(super) fn resolve_source(p: &Player, id: i64) -> Result<(TrackSource, String
     Ok((source, tag))
 }
 
-/// A translation in progress.
-struct Run {
-    session: u64,
-    path: String,
-    phase: TPhase,
-    percent: u8,
-    handle: Handle,
-    /// The cache entry of the generated text this run follows, if it follows one.
-    generated: Option<String>,
-    /// True when the run only prepares the model or calibrates the processor (no subtitle track).
-    setup_only: bool,
-    /// True from the moment the run starts calibrating the processor until the verdict arrives or the run ends.
-    calibrating: bool,
-}
 
-/// The translated subtitle track of the loaded file.
-struct TrackState {
-    path: String,
-    /// The SRT the track should show.
-    srt: PathBuf,
-    /// The SRT added to the player last, and the one being added now.
-    loaded: Option<PathBuf>,
-    in_flight: Option<PathBuf>,
-    id: Option<i64>,
-    adding: bool,
-    reload: bool,
-}
 
-/// A translation that caught up with generated text that is not being generated now: it starts again by
-/// itself when that entry grows.
-#[derive(Clone)]
-struct Follow {
-    automatic: bool,
-    path: String,
-    /// The cache entry of the generated text.
-    key: String,
-}
 
-pub(crate) struct TranslateUi {
-    run: Option<Run>,
-    next_session: u64,
-    position: Arc<AtomicU64>,
-    track: Option<TrackState>,
-    /// The target of the translated track, for its title.
-    pub(super) target: Option<String>,
-    /// A manual (or calibration) request queued while hardware detection is still in flight.
-    pending: Option<PendingRequest>,
-    /// The configuration that waits for the player to say which stream the subtitle is.
-    pending_source: Option<translate::Config>,
-    follow: Option<Follow>,
-}
 
-impl TranslateUi {
-    pub(crate) fn new() -> TranslateUi {
-        TranslateUi {
-            run: None,
-            next_session: 1,
-            position: Arc::new(AtomicU64::new(0f64.to_bits())),
-            track: None,
-            target: None,
-            pending: None,
-            pending_source: None,
-            follow: None,
-        }
-    }
 
-    pub(super) fn queue_for_hardware(&mut self, req: PendingRequest) {
-        self.pending = Some(req);
-    }
-
-    /// Takes a queued request once hardware is known, discarding it if the loaded file changed
-    /// (unless it is a setup/calibration request that needs no file) or if a run is already active.
-    pub(super) fn take_pending_for_hardware(
-        &mut self,
-        current_path: Option<&str>,
-        file: u64,
-        casting: bool,
-        shutting_down: bool,
-    ) -> Option<PendingRequest> {
-        let req = self.pending.take()?;
-        if shutting_down || casting || self.run.is_some() {
-            return None;
-        }
-        if req.source != SubtitleSource::Setup && (current_path != Some(req.path.as_str()) || req.file != file) {
-            return None;
-        }
-        Some(req)
-    }
-
-    /// A translation is using the model (see [`logic::models_busy`]).
-    pub(super) fn phase(&self) -> Option<TPhase> {
-        self.run.as_ref().map(|r| r.phase)
-    }
-
-    /// Whether the active run is measuring the processor right now.
-    pub(crate) fn calibrating(&self) -> bool {
-        self.run.as_ref().is_some_and(|r| r.calibrating)
-    }
-}
-
-/// Takes a calibration verdict only when it belongs to the currently active translation session: a
-/// persistent one goes to `saved` (true: settings changed), an overridden one to `session_only`.
-fn accept_calibration(
-    active_session: Option<u64>,
-    event_session: u64,
-    check: Option<CpuCheck>,
-    persist: bool,
-    saved: &mut Option<CpuCheck>,
-    session_only: &mut Option<CpuCheck>,
-) -> bool {
-    if active_session != Some(event_session) {
-        return false;
-    }
-    let Some(check) = check else {
-        return false;
-    };
-    if persist {
-        *saved = Some(check);
-        true
-    } else {
-        *session_only = Some(check);
-        false
-    }
-}
 
 /// The track title: `Italian (translated)`.
 pub(super) fn track_title(target: &str) -> String {
@@ -185,31 +74,7 @@ pub(super) fn track_title(target: &str) -> String {
     strings::text_with(Key::TranslationTrackTitle, &[("language", &name)])
 }
 
-/// The reason a request to the local translation server failed, in the user's language.
-fn failure_text(fail: TranslateFail) -> String {
-    let key = match fail {
-        TranslateFail::Network => Key::TranslationReasonNetwork,
-        TranslateFail::Timeout => Key::TranslationReasonTimeout,
-        TranslateFail::Server(code) => {
-            return strings::text_with(Key::TranslationReasonServer, &[("code", &code.to_string())]);
-        }
-        TranslateFail::Other => Key::TranslationReasonOther,
-    };
-    strings::text(key).to_string()
-}
 
-/// The message for a failed translation.
-fn failure_message(fail: TFail) -> String {
-    let reason = |key: Key| strings::text(key).to_string();
-    match fail {
-        TFail::Service(f) => strings::text_with(Key::TranslationFailed, &[("reason", &failure_text(f))]),
-        TFail::Download(_) => reason(Key::SpeechErrorNetwork),
-        TFail::Engine => reason(Key::TranslationErrorEngine),
-        TFail::Source => reason(Key::TranslationErrorSource),
-        TFail::MissingFfmpeg => reason(Key::SpeechErrorFfmpeg),
-        TFail::Unknown => reason(Key::TranslationErrorUnknown),
-    }
-}
 
 impl App {
     /// The language subtitles are translated into: the preferred subtitle language, else the interface's.
