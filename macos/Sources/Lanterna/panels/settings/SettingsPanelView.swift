@@ -3,8 +3,7 @@ import AppKit
 /// The settings panel: a glass layer (shared recipe, painted once per size) with the title, the rows and the
 /// controls drawn on top. Paints `SettingsPanelModel`; the model decides everything else. Port of
 /// `SettingsPanel::draw` in `windows/src/panels/settings/settings_panel.rs`. Built on first open, never at launch.
-final class SettingsPanelView: NSView {
-    private let glass = GlassLayer(tint: Theme.settingsBg, radius: Theme.settingsRadius)
+final class SettingsPanelView: GlassPanelView {
     let content: SettingsContentView
 
     /// What the user did: a changed value or a request to close.
@@ -18,32 +17,13 @@ final class SettingsPanelView: NSView {
         set { content.model = newValue }
     }
 
-    override var isFlipped: Bool { true }
-
     init(model: SettingsPanelModel) {
-        content = SettingsContentView(model: model)
-        super.init(frame: .zero)
-        wantsLayer = true
-        layer?.addSublayer(glass)
-        addSubview(content)
-        content.autoresizingMask = [.width, .height]
-        setAccessibilityElement(true)
-        setAccessibilityRole(.group)
-        setAccessibilityLabel(Strings.settingsTitle)
+        let content = SettingsContentView(model: model)
+        self.content = content
+        super.init(content: content, accessibilityLabel: Strings.settingsTitle)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
-
-    override func viewDidChangeBackingProperties() {
-        super.viewDidChangeBackingProperties()
-        glass.setScale(window?.backingScaleFactor ?? 2)
-    }
-
-    override func layout() {
-        super.layout()
-        withoutActions { glass.frame = bounds }
-        content.frame = bounds
-    }
 
     /// Takes a new height (the window was resized).
     func setHeight(_ height: CGFloat) {

@@ -3,8 +3,7 @@ import AppKit
 /// The About panel: the same glass layer as the settings, with the lantern, the version, two buttons and the
 /// list of bundled libraries drawn on top. Paints `AboutPanelModel`; the model decides everything else. Port of
 /// `AboutPanel::draw` in `windows/src/panels/about/about_panel.rs`. Built on first open, never at launch.
-final class AboutPanelView: NSView {
-    private let glass = GlassLayer(tint: Theme.settingsBg, radius: Theme.settingsRadius)
+final class AboutPanelView: GlassPanelView {
     let content: AboutContentView
 
     /// What the user asked for: a close, or one of the two folders.
@@ -18,32 +17,13 @@ final class AboutPanelView: NSView {
         set { content.model = newValue }
     }
 
-    override var isFlipped: Bool { true }
-
     init(model: AboutPanelModel) {
-        content = AboutContentView(model: model)
-        super.init(frame: .zero)
-        wantsLayer = true
-        layer?.addSublayer(glass)
-        addSubview(content)
-        content.autoresizingMask = [.width, .height]
-        setAccessibilityElement(true)
-        setAccessibilityRole(.group)
-        setAccessibilityLabel(Strings.about)
+        let content = AboutContentView(model: model)
+        self.content = content
+        super.init(content: content, accessibilityLabel: Strings.about)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
-
-    override func viewDidChangeBackingProperties() {
-        super.viewDidChangeBackingProperties()
-        glass.setScale(window?.backingScaleFactor ?? 2)
-    }
-
-    override func layout() {
-        super.layout()
-        withoutActions { glass.frame = bounds }
-        content.frame = bounds
-    }
 
     /// Takes a new height (the window was resized).
     func setHeight(_ height: CGFloat) {

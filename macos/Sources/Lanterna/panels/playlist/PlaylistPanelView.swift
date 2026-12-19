@@ -11,8 +11,7 @@ enum PlaylistOutcome: Equatable {
 /// The playlist panel: the same glass layer as the settings, a title, a close button and the files of the
 /// playlist with the one that is playing highlighted. Paints `PlaylistPanelModel`; the model decides everything
 /// else. Port of `PlaylistPanel::draw` in `windows/src/panels/playlist/playlist_panel.rs`. Built on first open, never at launch.
-final class PlaylistPanelView: NSView {
-    private let glass = GlassLayer(tint: Theme.settingsBg, radius: Theme.settingsRadius)
+final class PlaylistPanelView: GlassPanelView {
     let content: PlaylistContentView
 
     var onOutcome: ((PlaylistOutcome) -> Void)? {
@@ -25,32 +24,13 @@ final class PlaylistPanelView: NSView {
         set { content.model = newValue }
     }
 
-    override var isFlipped: Bool { true }
-
     init(model: PlaylistPanelModel) {
-        content = PlaylistContentView(model: model)
-        super.init(frame: .zero)
-        wantsLayer = true
-        layer?.addSublayer(glass)
-        addSubview(content)
-        content.autoresizingMask = [.width, .height]
-        setAccessibilityElement(true)
-        setAccessibilityRole(.group)
-        setAccessibilityLabel(Strings.text(.playlistTitle))
+        let content = PlaylistContentView(model: model)
+        self.content = content
+        super.init(content: content, accessibilityLabel: Strings.text(.playlistTitle))
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
-
-    override func viewDidChangeBackingProperties() {
-        super.viewDidChangeBackingProperties()
-        glass.setScale(window?.backingScaleFactor ?? 2)
-    }
-
-    override func layout() {
-        super.layout()
-        withoutActions { glass.frame = bounds }
-        content.frame = bounds
-    }
 
     func setSize(width: CGFloat, height: CGFloat) {
         content.model.setSize(width: width, height: height)

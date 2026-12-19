@@ -4,8 +4,7 @@ import AppKit
 /// `KeyBindings` listed in columns and the keys drawn as small key caps. Paints `ShortcutsPanelModel`; the
 /// model decides everything else. Port of `ShortcutsPanel::draw` in `windows/src/panels/shortcuts/shortcuts_panel.rs`.
 /// Built on first open, never at launch.
-final class ShortcutsPanelView: NSView {
-    private let glass = GlassLayer(tint: Theme.settingsBg, radius: Theme.settingsRadius)
+final class ShortcutsPanelView: GlassPanelView {
     let content: ShortcutsContentView
 
     var onOutcome: ((ShortcutsOutcome) -> Void)? {
@@ -18,32 +17,13 @@ final class ShortcutsPanelView: NSView {
         set { content.model = newValue }
     }
 
-    override var isFlipped: Bool { true }
-
     init(model: ShortcutsPanelModel) {
-        content = ShortcutsContentView(model: model)
-        super.init(frame: .zero)
-        wantsLayer = true
-        layer?.addSublayer(glass)
-        addSubview(content)
-        content.autoresizingMask = [.width, .height]
-        setAccessibilityElement(true)
-        setAccessibilityRole(.group)
-        setAccessibilityLabel(Strings.text(.shortcutsTitle))
+        let content = ShortcutsContentView(model: model)
+        self.content = content
+        super.init(content: content, accessibilityLabel: Strings.text(.shortcutsTitle))
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
-
-    override func viewDidChangeBackingProperties() {
-        super.viewDidChangeBackingProperties()
-        glass.setScale(window?.backingScaleFactor ?? 2)
-    }
-
-    override func layout() {
-        super.layout()
-        withoutActions { glass.frame = bounds }
-        content.frame = bounds
-    }
 
     /// Takes a new size (the window was resized).
     func setSize(width: CGFloat, height: CGFloat) {
