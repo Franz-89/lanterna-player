@@ -1,5 +1,10 @@
 use std::sync::Arc;
 
+use crate::panels::settings::settings_panel::SettingsPanel;
+use crate::panels::settings::settings_panel::RowId;
+use super::settings::settings_elem_parent;
+use super::settings::settings_elem_info;
+use super::settings::settings_elem_children;
 use lanterna_core::Settings;
 
 use super::*;
