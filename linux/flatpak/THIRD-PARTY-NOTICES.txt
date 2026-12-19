@@ -21,15 +21,60 @@ uchardet 0.0.8             MPL-1.1 / GPL-2.0+ / LGPL-2.1+ (used under LGPL-2.1+)
 whisper.cpp 1.9.6          MIT                 https://github.com/ggml-org/whisper.cpp/tree/v1.9.6 (the separate whisper-server program in /app/bin, which generates subtitles; not linked into libmpv)
 
 Rust crates linked into the lanterna executable (gtk4, libadwaita, glib, toml, libc and their
-dependencies, as listed in linux/Cargo.lock) are under permissive or weak-copyleft licences: MIT OR
-Apache-2.0 (most), MIT, ISC, Unlicense OR MIT, Apache-2.0 WITH LLVM-exception, Unicode-3.0 and
-MPL-2.0 (one crate); each crate's own licence is in its source on crates.io.
+dependencies, as listed in linux/Cargo.lock): the copyright notices and licence texts of the third-party
+crates are in THIRD-PARTY-RUST.txt, next to this file.
 
 Everything else (GTK, libadwaita, GLib, HarfBuzz, FreeType, FriBidi, fontconfig, dav1d, libva,
 libdrm, Mesa, PipeWire, PulseAudio, glibc) comes from the GNOME 51 Flatpak runtime, which carries
 its own licences.
 
+Lanterna itself
+---------------
+Lanterna is free software, licensed under the GNU General Public License, version 3 or (at your option)
+any later version (GPL-3.0-or-later). The licence text is the file LICENSE in
+/app/share/licenses/io.github.franz_89.Lanterna/. The source code of this version is at
+https://github.com/Franz-89/lanterna-player (the tag vX.Y.Z of the version you installed).
+Website: https://lanternaplayer.com/
+
 Source code
 -----------
-The URLs above are the exact sources used. You may modify and rebuild any of these libraries and
-use your build with Lanterna (change the module in the manifest and run flatpak-builder again).
+The URLs above are the exact sources used. The manifest and the build steps are in the repository's
+linux/flatpak folder. You may modify and rebuild any of these libraries and use your build with Lanterna
+(change the module in the manifest and run flatpak-builder again).
+
+Written offer: for at least three years from the release of this version of Lanterna, you may ask for the
+corresponding source code of the LGPL components above, on any physical medium customarily used for
+software interchange, for a charge no more than the cost of performing that distribution, by opening an
+issue at https://github.com/Franz-89/lanterna-player/issues
+
+Downloaded on request
+---------------------
+These components are not part of the Flatpak. Lanterna downloads them, after asking you, when you use
+speech recognition (generating subtitles) or subtitle translation. They are stored in your Lanterna data
+folder and are not linked into libmpv. Inside the Flatpak only the Whisper models are downloaded: the
+Flatpak ships whisper-server itself (above) and no llama.cpp. The rest applies to builds of Lanterna for
+Linux outside the Flatpak, which also download the engines.
+
+Whisper models   MIT   Copyright (c) OpenAI and The ggml authors
+  ggml-large-v3-turbo-q5_0.bin and ggml-small-q5_1.bin (converted weights of OpenAI's Whisper),
+  from https://huggingface.co/ggerganov/whisper.cpp
+whisper.cpp runtime (whisper-server)   MIT   Copyright (c) 2023-2026 The ggml authors
+  Built by this project's GitHub Actions from whisper.cpp v1.9.6 (outside the Flatpak only).
+  https://github.com/Franz-89/lanterna-player/releases/tag/whisper-runtime-3
+  Source: https://github.com/ggml-org/whisper.cpp
+llama.cpp (llama-server)   MIT   Copyright (c) 2023-2026 The ggml authors
+  Built by this project's GitHub Actions from llama.cpp release b13435 (outside the Flatpak only).
+  https://github.com/Franz-89/lanterna-player/releases/tag/whisper-runtime-3
+  Source: https://github.com/ggml-org/llama.cpp/releases/tag/b13435
+Hy-MT3 1.8B (Hy-MT3-1.8B-Q4_K_M.gguf)   Apache-2.0   Copyright (C) 2026 Tencent. All rights reserved.
+  Tencent's Hy-MT3 translation model, quantized (GGUF), from
+  https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF
+  Licence: Apache License 2.0, with no additional restrictions:
+  https://www.apache.org/licenses/LICENSE-2.0
+  The model is downloaded by you onto your computer; Lanterna does not redistribute it.
+Hy-MT3 7B (Hy-MT3-7B-Q4_K_M.gguf)   Apache-2.0   Copyright (C) 2026 Tencent. All rights reserved.
+  Tencent's Hy-MT3 translation model, quantized (GGUF), from
+  https://huggingface.co/tencent/Hy-MT3-7B-GGUF
+  Licence: Apache License 2.0, with no additional restrictions:
+  https://www.apache.org/licenses/LICENSE-2.0
+  The model is downloaded by you onto your computer; Lanterna does not redistribute it.

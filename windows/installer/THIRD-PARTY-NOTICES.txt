@@ -113,5 +113,13 @@ Hy-MT3 7B (Hy-MT3-7B-Q4_K_M.gguf)   Apache-2.0   Copyright (C) 2026 Tencent. All
   https://www.apache.org/licenses/LICENSE-2.0
   The model is downloaded by you onto your PC; Lanterna does not redistribute it.
 
-Lanterna itself (lanterna.exe) is not part of libmpv and is not covered by the licences
-above.
+Lanterna itself and its Rust crates
+-----------------------------------
+Lanterna itself (lanterna.exe, lanterna-uninstall.exe) is free software, licensed under the GNU
+General Public License, version 3 or (at your option) any later version (GPL-3.0-or-later). The
+licence text is the file LICENSE in this folder; the source code of this version is at
+https://github.com/Franz-89/lanterna-player (the tag vX.Y.Z of the version you installed). It is not
+covered by the licences of the libraries above, which keep their own.
+
+The copyright notices and licence texts of the third-party Rust crates compiled into Lanterna are in
+THIRD-PARTY-RUST.txt in this folder.

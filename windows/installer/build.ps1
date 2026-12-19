@@ -52,6 +52,19 @@ foreach ($f in @('lanterna.exe', 'libmpv-2.dll', 'ffmpeg.exe', 'lanterna-uninsta
 # Licences of libmpv and the libraries linked into it (LGPL: the user must be able to read them and replace the DLL).
 Copy-Item 'vendor\libmpv\licenses' (Join-Path $stage 'licenses') -Recurse
 Copy-Item 'windows\installer\THIRD-PARTY-NOTICES.txt' $stage
+# Lanterna's own licence (GPL-3.0-or-later) and the attribution notices of the linked Rust crates.
+Copy-Item 'LICENSE' $stage
+$python = Get-Command python -ErrorAction SilentlyContinue
+if (-not $python) { $python = Get-Command py -ErrorAction SilentlyContinue }
+if (-not $python) { throw 'Python 3 is needed to generate THIRD-PARTY-RUST.txt (tools\gen-rust-notices.py)' }
+& $python.Source -I tools\gen-rust-notices.py --manifest-path windows\Cargo.toml --manifest-path windows\setup\Cargo.toml `
+    --target x86_64-pc-windows-msvc --out (Join-Path $stage 'THIRD-PARTY-RUST.txt')
+if ($LASTEXITCODE -ne 0) { throw 'gen-rust-notices.py failed' }
+# A release must not lose a notice silently.
+foreach ($f in 'LICENSE', 'THIRD-PARTY-NOTICES.txt', 'THIRD-PARTY-RUST.txt', 'licenses\README.txt') {
+    $item = Get-Item (Join-Path $stage $f) -ErrorAction SilentlyContinue
+    if (-not $item -or $item.Length -eq 0) { throw "Missing or empty $f in the installer files" }
+}
 
 $signtool = $null
 $signArgs = @()

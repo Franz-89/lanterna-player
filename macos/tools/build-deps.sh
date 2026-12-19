@@ -3,6 +3,9 @@
 # dylib into a universal one with lipo. The result is what a release Lanterna.app bundles (tools/bundle-libmpv.py).
 #
 # Usage: build-deps.sh [--jobs N] [--clean]
+#        build-deps.sh --package-sources DIR   downloads every pinned source archive below (SHA-256 checked) into DIR
+#                      with the patches, this script and a README, and stops: the corresponding source of the
+#                      libraries a release app bundles (the release workflow publishes it next to the DMG).
 #   Output:  $LANTERNA_DEPS_DIR/universal/lib/libmpv.2.dylib (+ its dylibs), licence texts in universal/licenses/.
 #   Cache:   $LANTERNA_DEPS_DIR, default ~/Library/Caches/lanterna-deps (downloads, build tools, per-arch builds).
 #   Idempotent: a package is rebuilt only when its version or build flags change (or a package it depends on was
@@ -21,11 +24,13 @@ ARCHS=(arm64 x86_64)
 cache="${LANTERNA_DEPS_DIR:-$HOME/Library/Caches/lanterna-deps}"
 jobs="$(sysctl -n hw.ncpu)"
 clean=no
+package_dir=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --jobs) jobs="$2"; shift 2 ;;
     --clean) clean=yes; shift ;;
-    *) echo "usage: $0 [--jobs N] [--clean]" >&2; exit 2 ;;
+    --package-sources) package_dir="${2:?--package-sources needs a folder}"; shift 2 ;;
+    *) echo "usage: $0 [--jobs N] [--clean] | --package-sources DIR" >&2; exit 2 ;;
   esac
 done
 
@@ -119,6 +124,42 @@ unpack() {
   rm -rf "$2"; mkdir -p "$2"
   tar -xf "$1" -C "$2" --strip-components 1
 }
+
+# --package-sources DIR: the corresponding source of the bundled libraries. The build tools (pkgconf, nasm, ninja,
+# meson) are not part of the app and are left out; everything the dylibs and the ffmpeg program are built from is in.
+if [ -n "$package_dir" ]; then
+  tools_here="$(cd "$(dirname "$0")" && pwd)"
+  mkdir -p "$package_dir/sources" "$package_dir/patches"
+  for spec in FRIBIDI FREETYPE HARFBUZZ LIBASS DAV1D FFMPEG LIBPLACEBO PL_GLAD PL_JINJA PL_MARKUPSAFE PL_FAST_FLOAT \
+      PL_VULKAN_HEADERS MPV; do
+    eval "pkg=(\"\${$spec[@]}\")"
+    cp "$(fetch "${pkg[@]}")" "$package_dir/sources/"
+  done
+  cp "$tools_here"/patches/*.patch "$package_dir/patches/"
+  cp "$tools_here/build-deps.sh" "$package_dir/build-deps.sh"
+  cat > "$package_dir/README.txt" <<EOF
+Corresponding source of the libraries bundled in Lanterna.app (macOS)
+=====================================================================
+
+sources/       the exact source archives, one per library, from the official URLs listed in build-deps.sh
+               (the script checks their SHA-256 sums; they are also in SHA256SUMS.txt). libplacebo's release
+               archive leaves its git submodules empty: glad, jinja, markupsafe, fast_float and Vulkan-Headers
+               are the commits its tag pins, unpacked into libplacebo's 3rdparty folder by the script.
+patches/       the changes made to a source archive before building. mpv ${MPV[1]} has one upstream patch,
+               mpv-0.42.0-view-without-vulkan.patch: mpv commit f32e7ef (a CAMetalLayer cast in
+               video/out/mac/view.swift), which lets the Cocoa video output build without Vulkan. No other
+               library is patched.
+build-deps.sh  the script that builds all of it (versions, configure flags, patches), as used for the release:
+               bash build-deps.sh builds a universal (arm64 + x86_64) libmpv into
+               ~/Library/Caches/lanterna-deps/universal/lib. It needs Xcode's command line tools, python3 and curl.
+
+Lanterna's own source, including this script, is at https://github.com/Franz-89/lanterna-player (macos/tools).
+You may replace any of these libraries with your own build: the app loads them from Contents/Frameworks.
+EOF
+  (cd "$package_dir" && find sources patches build-deps.sh -type f | LC_ALL=C sort | xargs shasum -a 256 > SHA256SUMS.txt)
+  log "source package written to $package_dir"
+  exit 0
+fi
 
 # Stamps: a package is up to date when its stamp holds the same key (version + flags) and nothing before it in the
 # same chain was rebuilt in this run.
@@ -410,11 +451,22 @@ merge() {
   cp "$w/harfbuzz/COPYING" "$out/licenses/harfbuzz-COPYING"
   cp "$w/fribidi/COPYING" "$out/licenses/fribidi-COPYING"
   cp "$w/dav1d/COPYING" "$out/licenses/dav1d-COPYING"
+  # What libplacebo's 3rdparty folder adds (a missing file stops the build: cp fails under set -e).
+  local pl="$w/libplacebo/3rdparty"
+  cp "$pl/fast_float/LICENSE-MIT" "$out/licenses/fast_float-LICENSE-MIT"
+  cp "$pl/fast_float/LICENSE-APACHE" "$out/licenses/fast_float-LICENSE-APACHE"
+  cp "$pl/Vulkan-Headers/LICENSE.md" "$out/licenses/Vulkan-Headers-LICENSE.md"
+  cp "$pl/Vulkan-Headers/LICENSES/Apache-2.0.txt" "$out/licenses/Vulkan-Headers-LICENSE-Apache-2.0.txt"
+  cp "$pl/glad/LICENSE" "$out/licenses/glad-LICENSE"
+  cp "$pl/jinja/LICENSE.txt" "$out/licenses/jinja-LICENSE.txt"
+  cp "$pl/markupsafe/LICENSE.txt" "$out/licenses/markupsafe-LICENSE.txt"
   cat > "$out/licenses/README.txt" <<EOF
 Lanterna bundles libmpv and the libraries below as separate dynamic libraries (Contents/Frameworks), plus the
-ffmpeg command-line tool of the same FFmpeg build (it converts files for a TV), built from
-unmodified source releases by macos/tools/build-deps.sh. libmpv, FFmpeg, libplacebo and FriBidi are under the
-GNU Lesser General Public License 2.1 or later; you may replace them with your own builds.
+ffmpeg command-line tool of the same FFmpeg build (it converts files for a TV), built from their official
+source releases by macos/tools/build-deps.sh. mpv carries one upstream patch (commit f32e7ef of mpv, a
+CAMetalLayer cast in video/out/mac/view.swift: macos/tools/patches/mpv-0.42.0-view-without-vulkan.patch); the
+other libraries are unmodified. libmpv, FFmpeg, libplacebo and FriBidi are under the GNU Lesser General Public
+License 2.1 or later; you may replace them with your own builds.
 
 mpv ${MPV[1]} (LGPL-2.1-or-later, built with -Dgpl=false)          ${MPV[2]}
 FFmpeg ${FFMPEG[1]} (LGPL-2.1-or-later, no GPL or nonfree parts)    ${FFMPEG[2]}
@@ -433,7 +485,7 @@ start=$(date +%s)
 build_tools
 any_rebuilt=no
 for arch in "${ARCHS[@]}"; do build_arch "$arch"; done
-if [ "$any_rebuilt" = yes ] || [ ! -f "$out/lib/libmpv.2.dylib" ] || [ ! -f "$out/bin/ffmpeg" ]; then
+if [ "$any_rebuilt" = yes ] || [ ! -f "$out/lib/libmpv.2.dylib" ] || [ ! -f "$out/bin/ffmpeg" ] || [ ! -f "$out/licenses/glad-LICENSE" ]; then
   log "merge into universal dylibs"
   merge
 fi
