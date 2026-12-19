@@ -9,6 +9,7 @@ pub mod events;
 pub mod http;
 pub mod lang;
 pub mod planner;
+pub mod process;
 #[cfg(unix)]
 pub mod runtime;
 pub mod source;

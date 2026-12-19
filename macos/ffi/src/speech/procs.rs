@@ -3,14 +3,14 @@
 
 use std::ffi::OsString;
 use std::fs::File;
-use std::io::{self, Read};
+use std::io;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
-use lanterna_core::speech::whisper::chunk_wav_args;
+use lanterna_core::speech::process::{ChunkRequest, ManagedChild, extract_chunk_cancellable};
+pub use lanterna_core::speech::process::{ExtractError, free_port};
 
 /// Makes a child end with Lanterna, so that a crash or a forced quit cannot leave a recognizer or an
 /// ffmpeg behind. macOS has no "die with the parent" flag: a small watchdog shell, detached from the
@@ -39,13 +39,6 @@ fn die_with_parent(child: &Child) {
 /// A running `whisper-server`. Dropping it kills the process and waits for it.
 pub struct Server {
     child: Child,
-}
-
-/// A free TCP port on the loopback interface.
-pub fn free_port() -> io::Result<u16> {
-    Ok(std::net::TcpListener::bind(("127.0.0.1", 0))?
-        .local_addr()?
-        .port())
 }
 
 impl Server {
@@ -99,49 +92,21 @@ impl Drop for Server {
     }
 }
 
-/// Where the running server of a session lives, so that another thread can kill it: killing it
-/// makes the request in progress fail at once.
-#[derive(Default)]
-pub struct ServerSlot(Mutex<Option<Server>>);
+impl ManagedChild for Server {
+    // Killed on a thread of its own: the window's thread never waits for a child that is slow to die.
+    const WAITS_FOR_EXIT: bool = false;
 
-impl ServerSlot {
-    pub fn set(&self, server: Server) {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(server);
+    fn exited(&mut self) -> bool {
+        Server::exited(self)
     }
 
-    /// Takes the server out and kills it. The lock is free again before the process is waited for,
-    /// and the wait happens on another thread: this is called from the window's thread.
-    pub fn kill(&self) {
-        let server = self.0.lock().unwrap_or_else(|e| e.into_inner()).take();
-        if let Some(server) = server {
-            server.kill_detached();
-        }
-    }
-
-    #[cfg(test)]
-    pub fn is_running(&self) -> bool {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).is_some()
-    }
-
-    /// The server is gone or has died.
-    pub fn exited(&self) -> bool {
-        self.0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_mut()
-            .is_none_or(Server::exited)
+    fn kill(self) {
+        self.kill_detached();
     }
 }
 
-/// Why [`extract_chunk`] did not give audio.
-#[derive(Debug, PartialEq, Eq)]
-pub enum ExtractError {
-    Stopped,
-    /// ffmpeg could not run or failed; the text is for the log.
-    Failed(String),
-    /// ffmpeg ran, but this part has no sound (past the end, or no audio stream).
-    Empty,
-}
+/// Where the running server of a session lives (see [`lanterna_core::speech::process::ServerSlot`]).
+pub type ServerSlot = lanterna_core::speech::process::ServerSlot<Server>;
 
 /// Extracts one chunk as 16 kHz mono WAV with ffmpeg, which is killed as soon as `stop` is set.
 pub fn extract_chunk(
@@ -153,55 +118,9 @@ pub fn extract_chunk(
     stop: &AtomicBool,
     timeout: Duration,
 ) -> Result<Vec<u8>, ExtractError> {
-    let args = chunk_wav_args(&media.to_string_lossy(), start, duration, audio_index);
-    let mut cmd = Command::new(ffmpeg);
-    cmd.args(&args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+    let request = ChunkRequest { ffmpeg, media, start, duration, audio_index, timeout };
     // A chunk takes seconds and ends when its pipe closes: no watchdog is needed.
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| ExtractError::Failed(format!("cannot run {}: {e}", ffmpeg.display())))?;
-    let mut out = child
-        .stdout
-        .take()
-        .ok_or_else(|| ExtractError::Failed("no stdout".into()))?;
-    let reader = std::thread::spawn(move || {
-        let mut wav = Vec::new();
-        let _ = out.read_to_end(&mut wav);
-        wav
-    });
-    let deadline = Instant::now() + timeout;
-    let status = loop {
-        if stop.load(Ordering::SeqCst) {
-            let _ = child.kill();
-            let _ = child.wait();
-            let _ = reader.join();
-            return Err(ExtractError::Stopped);
-        }
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = reader.join();
-                return Err(ExtractError::Failed("ffmpeg timed out".into()));
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
-            Err(e) => return Err(ExtractError::Failed(e.to_string())),
-        }
-    };
-    let wav = reader.join().unwrap_or_default();
-    if !status.success() {
-        return Err(ExtractError::Failed(format!("ffmpeg failed ({status})")));
-    }
-    // A WAV header alone is 44 bytes.
-    if wav.len() <= 44 {
-        Err(ExtractError::Empty)
-    } else {
-        Ok(wav)
-    }
+    extract_chunk_cancellable(&request, stop, |cmd| cmd.spawn())
 }
 
 #[cfg(test)]

@@ -3,14 +3,13 @@
 
 use std::ffi::OsString;
 use std::fs::File;
-use std::io::{self, Read};
+use std::io;
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::System::JobObjects::{
@@ -19,7 +18,8 @@ use windows::Win32::System::JobObjects::{
 };
 use windows::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
 
-use lanterna_core::speech::whisper::chunk_wav_args;
+use lanterna_core::speech::process::{ChunkRequest, ManagedChild, extract_chunk_cancellable};
+pub use lanterna_core::speech::process::{ExtractError, free_port};
 
 /// A job object whose processes are all killed when the last handle closes, so a crash of
 /// Lanterna cannot leave a recognizer behind.
@@ -88,11 +88,6 @@ pub struct Server {
     _job: Job,
 }
 
-/// A free TCP port on the loopback interface.
-pub fn free_port() -> io::Result<u16> {
-    Ok(std::net::TcpListener::bind(("127.0.0.1", 0))?.local_addr()?.port())
-}
-
 impl Server {
     /// Starts `exe` with `args` and `envs` hidden, inside a kill-on-close job. Each entry in `envs`
     /// sets the variable when `Some` and removes it from the child's environment when `None`. Its
@@ -129,12 +124,6 @@ impl Server {
     pub fn exited(&mut self) -> bool {
         !matches!(self.child.try_wait(), Ok(None))
     }
-
-    /// Terminates the process (and everything in its job) and waits for the child to exit so any
-    /// open handles (such as a memory-mapped model file) are released before returning.
-    pub fn stop_and_wait(self) {
-        drop(self);
-    }
 }
 
 impl Drop for Server {
@@ -150,51 +139,21 @@ impl Drop for Server {
     }
 }
 
-/// Where the running server of a session lives, so that another thread can kill it: killing it
-/// makes the request in progress fail at once.
-#[derive(Default)]
-pub struct ServerSlot(Mutex<Option<Server>>);
+impl ManagedChild for Server {
+    // Dropping a server terminates its job and waits for the exit, and the slot stays locked meanwhile.
+    const WAITS_FOR_EXIT: bool = true;
 
-impl ServerSlot {
-    pub fn set(&self, server: Server) {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(server);
+    fn exited(&mut self) -> bool {
+        Server::exited(self)
     }
 
-    /// Kills the server and returns once its process has exited. The slot stays locked until then,
-    /// so another thread that finds it empty knows the child is gone.
-    pub fn kill(&self) {
-        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        drop(slot.take());
-    }
-
-    /// Stops the running server and waits until its process has exited.
-    pub fn stop_and_wait(&self) {
-        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(server) = slot.take() {
-            server.stop_and_wait();
-        }
-    }
-
-    #[cfg(test)]
-    pub fn is_running(&self) -> bool {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).is_some()
-    }
-
-    /// The server is gone or has died.
-    pub fn exited(&self) -> bool {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).as_mut().is_none_or(Server::exited)
+    fn kill(self) {
+        drop(self);
     }
 }
 
-/// Why [`extract_chunk`] did not give audio.
-#[derive(Debug, PartialEq, Eq)]
-pub enum ExtractError {
-    Stopped,
-    /// ffmpeg could not run or failed; the text is for the log.
-    Failed(String),
-    /// ffmpeg ran, but this part has no sound (past the end, or no audio stream).
-    Empty,
-}
+/// Where the running server of a session lives (see [`lanterna_core::speech::process::ServerSlot`]).
+pub type ServerSlot = lanterna_core::speech::process::ServerSlot<Server>;
 
 /// Extracts one chunk as 16 kHz mono WAV with ffmpeg, which is killed as soon as `stop` is set.
 pub fn extract_chunk(
@@ -206,47 +165,8 @@ pub fn extract_chunk(
     stop: &AtomicBool,
     timeout: Duration,
 ) -> Result<Vec<u8>, ExtractError> {
-    let args = chunk_wav_args(&media.to_string_lossy(), start, duration, audio_index);
-    let mut child = Command::new(ffmpeg)
-        .args(&args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW.0)
-        .spawn()
-        .map_err(|e| ExtractError::Failed(format!("cannot run {}: {e}", ffmpeg.display())))?;
-    let mut out = child.stdout.take().ok_or_else(|| ExtractError::Failed("no stdout".into()))?;
-    let reader = std::thread::spawn(move || {
-        let mut wav = Vec::new();
-        let _ = out.read_to_end(&mut wav);
-        wav
-    });
-    let deadline = Instant::now() + timeout;
-    let status = loop {
-        if stop.load(Ordering::SeqCst) {
-            let _ = child.kill();
-            let _ = child.wait();
-            let _ = reader.join();
-            return Err(ExtractError::Stopped);
-        }
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = reader.join();
-                return Err(ExtractError::Failed("ffmpeg timed out".into()));
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
-            Err(e) => return Err(ExtractError::Failed(e.to_string())),
-        }
-    };
-    let wav = reader.join().unwrap_or_default();
-    if !status.success() {
-        return Err(ExtractError::Failed(format!("ffmpeg failed ({status})")));
-    }
-    // A WAV header alone is 44 bytes.
-    if wav.len() <= 44 { Err(ExtractError::Empty) } else { Ok(wav) }
+    let request = ChunkRequest { ffmpeg, media, start, duration, audio_index, timeout };
+    extract_chunk_cancellable(&request, stop, |cmd| cmd.creation_flags(CREATE_NO_WINDOW.0).spawn())
 }
 
 #[cfg(test)]
