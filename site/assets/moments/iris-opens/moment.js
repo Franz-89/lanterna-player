@@ -21,9 +21,7 @@
     </section>
 
   opts: from 'base' (default) | 'surface' | 'inverse' (the ground of the section before it: the colour
-        of the stage), at [x, y] 0-1 (the centre of the circle in the visible part, default [0.5, 0.5]),
-        start 0.98 (the section's top at this share of the screen's height starts the disc), span 0.78 (the
-        share of the screen's height scrolled while it opens), curve 'out' (default: quick at first) | 'even'.
+        of the stage), at [x, y] 0-1 (the centre of the circle in the visible part, default [0.5, 0.5]).
 */
 export default function (root, opts, lib) {
   root.classList.add('mo-io');
@@ -48,14 +46,11 @@ export default function (root, opts, lib) {
   if (ro) ro.observe(root);
   if (lib.fontsReady) lib.fontsReady(1500).then(remeasure);
 
-  const start = Number.isFinite(opts.start) ? opts.start : 0.98;
-  const span = Number.isFinite(opts.span) && opts.span > 0 ? opts.span : 0.78;
-  const even = opts.curve === 'even';
   let open = null;
   const s = lib.scrub(root, (p, r) => {
     const vh = innerHeight;
-    const u = lib.clamp((vh * start - r.top) / (vh * span));
-    const t = even ? u : 1 - (1 - u) * (1 - u); // 'out': quick at first, so the words have time on screen before the section is done
+    const u = lib.clamp((vh * 0.98 - r.top) / (vh * 0.78));
+    const t = 1 - (1 - u) * (1 - u); // quick at first, so the words have time on screen before the section is done
     // the stage's own box inside the section (its inset gutter), and the centre of the part of it that is on screen
     const sr = stage.getBoundingClientRect();
     const gx = sr.left - r.left, gy = sr.top - r.top, w = sr.width, h = sr.height;

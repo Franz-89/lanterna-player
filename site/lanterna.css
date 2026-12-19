@@ -1312,8 +1312,6 @@
 
   /* From the speed comparison down: each section as tall as its content, with fixed gaps between its
      parts, so a tall screen adds no air inside the section (the hero and playback keep their screens) */
-  main > :is(#speed, #features, #controls, #download, #faq) { height: auto; min-height: 0; }
-  main > :is(#speed, #features, #controls, #download, #faq) > .wrap { height: auto; flex: none; }
   #speed .race-box, #speed .race-box[class] { margin-block: clamp(32px,4svh,48px) 0; }
   #features > .wrap { display: flex; flex-direction: column; row-gap: var(--s-4, 24px); }
   #features .group > .grid, #features > .wrap > .grid { flex: none; align-self: stretch; }
@@ -1367,4 +1365,174 @@
     .lt-menu__item { padding-left: 24px; padding-right: 8px; }
     .lt-menu__dot { left: 9px; }
     .sub-demo { padding: 10px; }
+  }
+
+  /* ------------------------------------------------ 360° cameras and casting: copy and rows beside a card */
+  :is(#cameras, #cast) :is(.cam-copy, .cast-copy) { gap: 16px; }
+  :is(#cameras, #cast) .rows { margin: 4px 0 0; }
+  :is(#cameras, #cast) .rows li { padding-block: 9px; display: grid; grid-template-columns: minmax(120px, .7fr) minmax(0, 1.5fr); gap: 14px; align-items: baseline; }
+  :is(#cameras, #cast, #vlc) .rows__name { color: #bfc2cd; }
+  :is(#cameras, #cast, #vlc) .rows__value { text-align: left; color: #fff; font-weight: 500; line-height: 1.4; white-space: normal; }
+  :is(.cam-card, .cast-card) { display: flex; flex-direction: column; padding: 0; overflow: hidden; align-self: stretch; }
+  :is(.cam-card, .cast-card) > .panel { flex: 1; --p-h: 100%; min-height: 380px; border-radius: inherit; }
+  .cam-card .dg { height: 100%; min-height: 380px; }
+  .cast-stack { display: grid; gap: 14px; width: min(400px, 86%); }
+  .cast-stack > .ui { width: 100%; max-width: none; }
+
+  /* Compact audio window (features card): the lantern stands in for a missing cover */
+  .lt-audio { display: grid; grid-template-columns: 64px minmax(0, 1fr); grid-template-rows: auto auto; gap: 12px 14px; align-items: center; width: min(380px, 90%); padding: 14px; border-radius: 14px; background: #15171e; border: 1px solid rgba(255, 255, 255, .14); box-shadow: 0 18px 40px -12px #000c; color: #f1f2f5; }
+  .lt-audio__cover { width: 64px; height: 64px; padding: 10px; border-radius: 10px; background: #0b0d13; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .1); }
+  .lt-audio__text { display: grid; gap: 2px; min-width: 0; }
+  .lt-audio__text strong { font-weight: 600; font-size: 16px; }
+  .lt-audio__text span { color: #bfc2cd; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lt-audio__bar { grid-column: 1 / -1; display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; gap: 10px; align-items: center; font: 400 12px/1 var(--font-mono); color: #cdd0d9; }
+  .lt-audio__track { position: relative; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .18); }
+  .lt-audio__track i { position: absolute; inset: 0 58% 0 0; border-radius: inherit; background: #ffc263; }
+
+  /* Lanterna and VLC: two cards of rows */
+  #vlc .section-head--split { align-items: end; }
+  #vlc .vlc-grid { align-items: stretch; }
+  .vlc-card { display: grid; gap: 12px; align-content: start; padding: clamp(24px, 2.4vw, 36px); }
+  .vlc-card h3 { font-weight: 550; }
+  .vlc-card--us { background: #1c1813; border-color: #ffc2634d; }
+  .vlc-card .rows { margin: 0; }
+  .vlc-card .rows li { padding-block: 11px; display: grid; grid-template-columns: minmax(130px, .7fr) minmax(0, 1.5fr); gap: 14px; align-items: baseline; }
+  .vlc-note { margin-top: var(--s-4); color: #bfc2cd; font-size: var(--t-small); }
+
+  /* Downloads: three platform cards */
+  #download .dl-grid { align-items: stretch; }
+  @media (min-width: 640px) { #download .dl-card .rows li { grid-template-columns: minmax(96px, .6fr) minmax(0, 1.4fr); padding-block: 10px; } }
+  #download .dl-card { align-content: start; }
+  .dl-linux-btns { gap: 10px; flex-wrap: wrap; }
+  .dl-note code { font: 400 13px/1.5 var(--font-mono); color: #ffebbd; overflow-wrap: anywhere; }
+
+  @media (max-width: 1023px) {
+    :is(.cam-card, .cast-card) { margin-top: 12px; }
+    :is(.cam-card, .cast-card) > .panel, .cam-card .dg { min-height: 300px; }
+  }
+  @media (max-width: 639px) {
+    :is(#cameras, #cast) .rows li, .vlc-card .rows li { grid-template-columns: minmax(0, 1fr); gap: 2px; padding-block: 8px; }
+    :is(.cam-card, .cast-card) > .panel, .cam-card .dg { min-height: 260px; }
+  }
+
+  /* ------------------------------------------------ formats.html and compare.html */
+  .hero--triptych, .hero--collage { background: radial-gradient(ellipse 60% 55% at 60% 60%, #512b1540, transparent); }
+  .ly-collage .ly-piece { border: 1px solid rgba(255, 255, 255, .12); box-shadow: 0 22px 48px -18px #000d; }
+  .fm-chips { display: grid; gap: 10px; padding: 14px 16px; background: #15171e; color: #f1f2f5; }
+  .fm-chips__label { font: 500 13px/1 var(--font-mono); color: #ffc263; letter-spacing: .02em; }
+  .fm-chips > div { display: flex; flex-wrap: wrap; gap: 6px; }
+  .fm-chips > div span { padding: 5px 9px; border-radius: 7px; background: rgba(255, 255, 255, .07); font: 400 13px/1.2 var(--font-mono); color: #e6e7ec; }
+
+  .fm-table-wrap { overflow-x: auto; border-radius: var(--r-lg); border: 1px solid var(--line); background: #0e1017; }
+  .fm-table-wrap:focus-visible { outline: 2px solid #ffd485; outline-offset: 2px; }
+  .fm-table { width: 100%; border-collapse: collapse; font-size: var(--t-small); line-height: 1.4; }
+  .fm-table :is(th, td) { padding: 12px 18px; text-align: left; vertical-align: baseline; border-bottom: 1px solid var(--line); }
+  .fm-table thead th { font: 500 12px/1.2 var(--font-mono); color: #ffc263; letter-spacing: .03em; background: #12151d; }
+  .fm-table tbody th { font-weight: 500; color: #fff; }
+  .fm-table td { color: #dadbe0; }
+  .fm-table tr:last-child > * { border-bottom: 0; }
+  .fm-table td.is-no { color: #9ea2ad; }
+  .cmp-table tbody:not(:last-child) tr:last-child > * { border-bottom: 1px solid var(--line); }
+  .cmp-table .cmp-group th { padding-block: 16px 8px; font: 500 12px/1.2 var(--font-mono); color: #bfc2cd; letter-spacing: .03em; background: #12151d; }
+  .cmp-table :is(th, td) { padding-block: 9px; }
+  .cmp-table td:last-child:not(.is-no) { color: #ffebbd; }
+  .fm-notes { display: grid; gap: 8px; margin-top: var(--s-5); padding-left: 0; list-style: none; color: #cdd0d9; font-size: var(--t-small); max-width: 80ch; }
+  .fm-notes code, .fm-ext { font-family: var(--font-mono); }
+  .fm-notes code { color: #ffebbd; }
+  .fm-stats { margin-top: var(--s-6); }
+  .fm-stats .t-stat { color: #ffc263; }
+  .fm-lists { margin-top: var(--s-6); row-gap: var(--s-5); }
+  .fm-lists h3 { font-weight: 550; margin-bottom: 10px; }
+  .fm-ext { font-size: 14px; line-height: 1.9; color: #dadbe0; word-spacing: .5em; }
+  .fm-lists .t-small { margin-top: 12px; }
+  :is(.fm-rows, .cmp-rows) { margin: 0; }
+  :is(.fm-rows, .cmp-rows) li { padding-block: 12px; display: grid; grid-template-columns: minmax(130px, .6fr) minmax(0, 1.6fr); gap: 16px; align-items: baseline; }
+  :is(.fm-rows, .cmp-rows) .rows__name { color: #bfc2cd; }
+  :is(.fm-rows, .cmp-rows) .rows__value { text-align: left; color: #fff; font-weight: 500; line-height: 1.45; white-space: normal; max-width: none; }
+  .cmp-rows .rows__name { color: #ffc263; font-weight: 500; }
+  .cmp-sources { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 24px; font-size: var(--t-small); }
+  .cmp-sources .link { min-height: 36px; display: inline-flex; align-items: center; }
+
+  .cmp-win { display: grid; grid-template-rows: 36px auto; overflow: hidden; border-radius: var(--r-md); background: #0b0d13; border: 1px solid rgba(255, 255, 255, .14); box-shadow: 0 30px 60px -20px #000e; }
+  .cmp-win__bar { display: flex; align-items: center; gap: 12px; padding: 0 14px; font-size: 13px; color: #cdd0d9; background: #15171e; border-bottom: 1px solid rgba(255, 255, 255, .08); }
+  .cmp-win__dots { display: flex; gap: 6px; } .cmp-win__dots i { width: 10px; height: 10px; border-radius: 50%; background: #3a3d47; }
+  .cmp-win img { width: 100%; height: auto; display: block; }
+  .cmp-card { width: 300px; left: var(--s-8); bottom: var(--s-8); display: grid; gap: 10px; padding: 16px; border-radius: var(--r-md); background: #15171e; border: 1px solid rgba(255, 255, 255, .14); box-shadow: 0 24px 50px -16px #000e; color: #f1f2f5; }
+  .cmp-card h5 { font: 500 13px/1.2 var(--font-mono); color: #ffc263; }
+  .cmp-card__line { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; line-height: 1.4; }
+  .cmp-card__line i { flex: none; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-size: 12px; font-weight: 700; background: #ffc26333; color: #ffc263; }
+  .cmp-card__line i.no { background: rgba(255, 255, 255, .1); color: #cdd0d9; }
+  .cmp-card__line b { font-weight: 600; }
+
+  @media (max-width: 1023px) {
+    .cmp-sources { grid-template-columns: minmax(0, 1fr); }
+    .cmp-sources .link { min-height: 44px; }
+  }
+  @media (max-width: 639px) {
+    :is(.fm-rows, .cmp-rows) li { grid-template-columns: minmax(0, 1fr); gap: 2px; padding-block: 9px; }
+    .fm-table :is(th, td) { padding: 10px 12px; }
+    .fm-chips > div span { font-size: 12px; }
+  }
+  .fm-ext { display: flex; flex-wrap: wrap; gap: 4px 14px; word-spacing: normal; }
+  .fm-ext span { white-space: nowrap; }
+  .view-card { margin-top: var(--s-5); padding: 0; overflow: hidden; }
+  .view-card .panel { --p-h: 260px; }
+  .fm-h3 { font-size: var(--t-h3); font-weight: var(--display-weight, 500); letter-spacing: var(--display-tracking); }
+  @media (min-width: 1024px) {
+    :is(#cameras, #cast) > .wrap { display: flex; flex-direction: column; }
+    :is(#cameras, #cast) > .wrap > .grid { flex: 1; }
+  }
+  :is(.cam-card, .cast-card).card { padding: 0; }
+  :is(.cam-card, .cast-card) > .panel { margin: 0; }
+  #download .dl-card .rows__value { text-align: left; justify-self: start; }
+
+  /* ------------------------------------------------ screen fit (one or two screens a section) */
+  .footer__legal { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: var(--gutter); }
+  .footer__legal > :nth-child(3) { justify-self: end; }
+  @media (min-width: 1280px) { #features .panel { --p-h: 262px; } }
+  @media (min-width: 1024px) {
+    #controls .kbd-key { min-height: 168px; }
+    footer#contact { height: calc(var(--h, 1) * 100svh); }
+  }
+  @media (max-width: 639px) {
+    main > :is(#cameras, #subtitles, #cast, #vlc, #download) { --hm: 2; }
+    .footer__legal { grid-template-columns: minmax(0, 1fr); }
+    .footer__legal > :nth-child(3) { justify-self: start; }
+    #download .dl-card .dl-icon { display: none; }
+    #download .dl-card .rows li { padding-block: 6px; }
+    #download .dl-file-row { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 639px) {
+    #features .panel { --p-h: 168px; }
+    #features .group--more > .grid:nth-child(1) > .card:nth-child(2) .panel,
+    #features .group--more > .grid:nth-child(2) .panel { display: none; }
+  }
+  /* phone: these sections take two screens; the picture grows to fill what the words leave */
+  @media (max-width: 639px) {
+    main > :is(#cameras, #subtitles, #cast) > .wrap { display: flex; flex-direction: column; }
+    main > :is(#cameras, #subtitles, #cast) > .wrap > .grid { flex: 1; display: flex; flex-direction: column; }
+    :is(.cam-card, .cast-card) { flex: 1; }
+    #subtitles .sub-demo { flex: 1; display: flex; flex-direction: column; }
+    #subtitles .sub-demo__video { flex: 1; aspect-ratio: auto; min-height: 220px; }
+  }
+  @media (max-width: 639px) {
+    :is(#cameras, #cast, #vlc, #view, #files, #ahead, #vlc-ahead) .rows :is(.rows__name, .rows__value) { grid-column: 1; }
+    :is(#cameras, #cast, #vlc, #view, #files, #ahead, #vlc-ahead) .rows .rows__value { grid-row: 2; max-width: none; justify-self: start; text-align: left; }
+  }
+  /* the second screen of #features holds four cards: each panel gives up height so both rows fit one screen */
+  @media (min-width: 1024px) {
+    #features .group--more .panel { --p-h: 196px; }
+    #features .group--more .panel:has(.dg) { min-height: 196px; }
+    #features > .wrap { display: grid; row-gap: calc(var(--padt) + var(--padb) + var(--bar, 0px)); }
+    #features .group--more { display: grid; row-gap: var(--card-gap); align-content: start; }
+  }
+  @media (max-width: 639px) {
+    main > #vlc { --hm: 2; }
+    main > #vlc > .wrap { display: flex; flex-direction: column; }
+    #vlc .vlc-grid { flex: 1; display: flex; flex-direction: column; }
+    #vlc .vlc-card { flex: 1; }
+  }
+  @media (max-width: 639px) {
+    .cmp-win { max-width: 100%; }
+    #sources .cmp-sources { background: #12151d; border-radius: var(--r-md); padding: 4px 16px; }
   }
