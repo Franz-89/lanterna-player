@@ -38,7 +38,7 @@ final class ShortcutsPanelView: GlassPanelView {
         content.refreshAccessibility()
     }
 
-    func handle(scroll: AboutScroll) {
+    func handle(scroll: PanelScrollKey) {
         content.model.scrollKey(scroll)
         content.needsDisplay = true
         content.refreshAccessibility()
