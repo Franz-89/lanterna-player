@@ -22,8 +22,6 @@ pub use media::{formats, thumbnails, tracks};
 pub use video360::{dji, horizon, insta360, projection, view360};
 
 use common::util;
-use video360::{insta360_open, insta360_speed};
-
 pub use cast::{CastSession, DlnaError, Renderer, RendererInfo, SessionListener, TransportState};
 pub use cast::{CastController, CastListener, CastSource, ControllerConfig};
 pub use cast::{CastServer, LiveSource, ServerConfig, SidecarSub, local_ip_towards};

@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, Result};
 use crate::formats::MediaKind;
-use crate::insta360_open;
-use crate::insta360_speed::{Sample, Verdict, Window};
+use crate::insta360::open as insta360_open;
+use crate::insta360::speed::{Sample, Verdict, Window};
 use crate::mpv::{EndFileReason, GlRenderCallbacks, GlRenderContext, Mpv, MpvEvent, MpvFormat, MpvLib, MpvNode};
 use crate::playlist::{FolderPlaylist, Repeat};
 use crate::horizon::UpTrack;

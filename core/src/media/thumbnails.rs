@@ -19,7 +19,7 @@ use crate::error::{CoreError, Result};
 use crate::formats::MediaKind;
 use crate::dji;
 use crate::insta360::{self, Layout, TrailerInfo};
-use crate::insta360_open::mpv_quote;
+use crate::insta360::open::mpv_quote;
 use crate::projection::{DualFisheye, FisheyeLens};
 use crate::mpv::{EndFileReason, Mpv, MpvEvent, MpvLib};
 use crate::player::{media_kind_from_tracks, parse_tracks};

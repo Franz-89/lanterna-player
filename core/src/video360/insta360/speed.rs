@@ -15,7 +15,7 @@
 //! | Osmo 360, two HEVC Main10 3840² 25 fps, d3d12va-copy | 1.00 | ~0.04 s, but ~11 dropped frames a second |
 //!
 //! The X5 row is with `d3d11va-copy`; with `d3d12va-copy`, which merged files now use first (see
-//! `insta360_open`), the X5 holds 1.00 with no dropped frames. The check still matters for PCs whose
+//! `insta360::open`), the X5 holds 1.00 with no dropped frames. The check still matters for PCs whose
 //! GPU decodes slower, and for 10-bit files such as the DJI Osmo 360, where copying and stacking two
 //! 10-bit 3840² pictures on the CPU (0.8x in FFmpeg) is slower than decoding them (1.6x).
 //!
