@@ -5,9 +5,9 @@ description: The shared engine of the Generate subtitles feature - whisper-serve
 tags: [speech, whisper, subtitles, cache]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:48:05+01:00
-covers: [core/src/speech/whisper.rs, core/src/speech/whisper/**, core/src/speech/process.rs, core/src/speech/process/**, core/src/speech/runtime.rs, core/src/speech/runtime/**, core/src/speech/generation.rs, core/src/speech/generation/**, core/src/speech/planner.rs, core/src/speech/planner/**, core/src/speech/srt.rs, core/src/speech/srt/**, core/src/speech/cache.rs, core/src/speech/cache/**, core/src/speech/coord.rs, core/src/speech/coord/**, core/src/speech/events.rs, core/src/speech/events/**, core/src/speech/source.rs, core/src/speech/source/**, core/src/speech/lang.rs, core/src/speech/lang/**]
-src_hash: bf33419e3676
+timestamp: 2026-12-19T16:46:29+01:00
+covers: [core/src/speech/whisper.rs, core/src/speech/whisper/**, core/src/speech/process.rs, core/src/speech/process/**, core/src/speech/runtime.rs, core/src/speech/runtime/**, core/src/speech/generation.rs, core/src/speech/generation/**, core/src/speech/planner.rs, core/src/speech/planner/**, core/src/speech/srt.rs, core/src/speech/srt/**, core/src/speech/cache.rs, core/src/speech/cache/**, core/src/speech/coord.rs, core/src/speech/coord/**, core/src/speech/events.rs, core/src/speech/events/**, core/src/speech/source.rs, core/src/speech/source/**, core/src/speech/lang.rs, core/src/speech/lang/**, core/src/speech/mod.rs]
+src_hash: 16f6a5a63a46
 ---
 PURPOSE: turn the audio of a local video into subtitles on the user's PC (whisper.cpp), ahead of the playback position, so a film with no subtitles can be watched. Core holds the pure and std-only parts; each app starts the process, downloads, asks questions and adds the track to mpv.
 ENTRY: core/src/speech/mod.rs (module list, `SpeechError`, re-exports `SubtitleCache`, `cache_key`, `Cue`, `Transcript`); per-app worker: `windows/src/speech/worker.rs`, `linux/src/speech/worker.rs`, `macos/ffi/src/speech/worker.rs`

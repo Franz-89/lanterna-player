@@ -28,7 +28,8 @@ use windows::core::{GUID, Interface, PCWSTR};
 
 use crate::platform::util::wide;
 
-/// Name of the inbound rule added by [`request_allow`] and removed by the uninstaller.
+/// Name of the inbound rule added by [`request_allow`] and removed by Setup's uninstall
+/// (`windows/setup/src/firewall.rs` repeats this name: change both together).
 pub const RULE_NAME: &str = "Lanterna (trasmissione alla TV)";
 
 /// Outcome of [`status`].
@@ -92,15 +93,6 @@ fn add_rule_arguments(exe: &str) -> Result<String, String> {
     Ok(format!(
         "/d /s /c \"netsh advfirewall firewall delete rule name=all dir=in program=\"{exe}\" >nul 2>&1 & netsh advfirewall firewall add rule name=\"{RULE_NAME}\" dir=in action=allow program=\"{exe}\" enable=yes profile=private,domain protocol=any remoteip=localsubnet\""
     ))
-}
-
-/// The netsh command that removes our rule (for the uninstaller; needs elevation, not run here).
-#[allow(
-    dead_code,
-    reason = "documents the command the uninstaller runs; covered by a test"
-)]
-pub fn remove_rule_command() -> String {
-    format!("netsh advfirewall firewall delete rule name=\"{RULE_NAME}\"")
 }
 
 /// Adds the allow rule behind a single UAC prompt. `Ok(false)` when the user declined the prompt.

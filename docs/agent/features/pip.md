@@ -5,7 +5,7 @@ description: The compact, small video window (Picture-in-Picture) on each platfo
 tags: [pip, window, compact]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:43:05+01:00
+timestamp: 2026-12-19T15:57:15+01:00
 covers: [windows/src/pip/**, windows/src/pip.rs, macos/Sources/Lanterna/pip/**, macos/Tests/LanternaTests/pip/**, linux/src/pip/**, linux/src/pip.rs]
 src_hash: ce8088b3cecc
 ---

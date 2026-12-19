@@ -5,7 +5,7 @@ description: The single dark theme: shared theme.toml values generated into Rust
 tags: [theme, colors, build]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:46:24+01:00
+timestamp: 2026-12-19T15:57:15+01:00
 covers: [shared/theme/**, shared/build/theme_values.rs, shared/build/theme_pins.rs, windows/kit/src/theme.rs, windows/kit/src/theme/**, linux/src/theme.rs, macos/Sources/Lanterna/theme/**, macos/Tests/LanternaTests/theme/**, macos/tools/gen-theme.py, macos/tools/test_gen_theme.py]
 src_hash: 7759ad6c2835
 ---

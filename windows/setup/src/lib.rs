@@ -8,6 +8,7 @@ pub mod ui;
 
 mod cancel;
 mod engine;
+mod firewall;
 mod fs_ops;
 mod options;
 mod ownership;

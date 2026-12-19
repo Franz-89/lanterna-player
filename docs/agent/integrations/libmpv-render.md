@@ -5,7 +5,7 @@ description: How hosts draw video through libmpv's OpenGL render API (macOS, Lin
 tags: [libmpv, render, opengl, video]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:49:51+01:00
+timestamp: 2026-12-19T15:57:15+01:00
 covers: [core/src/engine/mpv/render.rs, core/src/engine/player/render.rs, core/tests/rendering.rs, core/tests/integration/render.rs]
 src_hash: 6987a06e3b87
 ---

@@ -5,7 +5,7 @@ description: Finds DLNA TVs on the LAN, keeps the list of known ones and the rem
 tags: [cast, dlna, discovery]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:47:50+01:00
+timestamp: 2026-12-19T15:57:15+01:00
 covers: [core/src/cast/discovery.rs, core/src/cast/discovery/**, core/src/cast/device.rs, core/src/cast/device/**]
 src_hash: 20aa74e7a987
 ---

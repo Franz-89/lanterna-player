@@ -5,7 +5,7 @@ description: How the interface is drawn over the video on each platform (Direct2
 tags: [draw, animation, widgets, direct2d, coregraphics, gtk, windows, macos, linux]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:44:47+01:00
+timestamp: 2026-12-19T15:57:15+01:00
 covers: [windows/src/draw.rs, windows/src/draw/**, windows/kit/src/draw.rs, windows/kit/src/draw/**, macos/Sources/Lanterna/draw/**, linux/src/draw.rs, linux/src/draw/**]
 src_hash: 63fc99297595
 ---

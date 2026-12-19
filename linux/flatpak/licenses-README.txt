@@ -6,10 +6,10 @@ change the module in the manifest and rebuild, or put your own libmpv.so.2 first
 
 The other libraries (GTK, libadwaita, GLib, HarfBuzz, FreeType, FriBidi, fontconfig, dav1d, libva, libdrm, Mesa,
 PipeWire, PulseAudio, glibc) are part of the GNOME 51 Flatpak runtime (org.gnome.Platform), which ships its own
-licence texts in /usr/share/licenses inside the runtime. The Rust crates linked into the lanterna executable (gtk4,
-libadwaita, glib, toml, libc and their dependencies, listed in linux/Cargo.lock) are under permissive or weak-
-copyleft licences: MIT OR Apache-2.0 (most), MIT, ISC, Unlicense OR MIT, Apache-2.0 WITH LLVM-exception,
-Unicode-3.0 and MPL-2.0 (one crate); each crate's own licence is in its source on crates.io.
+licence texts in /usr/share/licenses inside the runtime. The Rust crates linked into the lanterna executable
+(gtk4, libadwaita, glib, toml, libc and their dependencies, listed in linux/Cargo.lock) have their copyright
+notices and licence texts in THIRD-PARTY-RUST.txt, next to THIRD-PARTY-NOTICES.txt. Lanterna's own licence
+(GPL-3.0-or-later) is the file LICENSE in /app/share/licenses/io.github.franz_89.Lanterna/.
 
 Component (licence)                                      Source
 mpv 0.42.0 (LGPL-2.1-or-later, -Dgpl=false)              https://github.com/mpv-player/mpv/archive/v0.42.0.tar.gz
@@ -22,7 +22,7 @@ libdisplay-info 0.4.0 (MIT)                              https://gitlab.freedesk
 whisper.cpp 1.9.6 (MIT, separate program whisper-server)   https://github.com/ggml-org/whisper.cpp/tree/v1.9.6
 
 Files in this folder: mpv-LICENSE.LGPL, mpv-Copyright, FFmpeg-COPYING.LGPLv2.1, FFmpeg-LICENSE.md,
-libplacebo-LICENSE, fast_float-LICENSE-MIT, libass-COPYING, uchardet-COPYING, libdisplay-info-LICENSE,
+libplacebo-LICENSE, fast_float-LICENSE-MIT, fast_float-LICENSE-APACHE, libass-COPYING, uchardet-COPYING, libdisplay-info-LICENSE,
 whisper.cpp-LICENSE.
 
 FFmpeg configuration: --enable-shared --disable-static --disable-programs --enable-ffmpeg --disable-doc

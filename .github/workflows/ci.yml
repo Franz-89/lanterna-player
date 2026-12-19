@@ -24,6 +24,26 @@ env:
   LIBMPV_SHA256: 537bd9feafbd091f4a01b2a93932e0b285fc82e39a7234272cb3c2d131a92710
 
 jobs:
+  agent-cards:
+    name: Agent cards (format, coverage, index)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      # Fails on a malformed card, a missing or double-owned file, or an out-of-date index.
+      # A card whose covered files changed since it was stamped (WARN STALE) only warns: the
+      # author reads the card, fixes it if needed and runs `stamp`; a hash mismatch alone does
+      # not prove the card is wrong, so it must not block every code pull request.
+      - name: Check agent cards
+        shell: bash
+        run: |
+          python3 tools/agent_docs.py check --stale-as-warning \
+            --uncovered core windows macos linux shared libmpv site video tools .github | tee cards.txt
+          grep -E '^WARN STALE' cards.txt | sed 's/^WARN STALE \(.*\)/::warning title=Stale agent card::\1: covered files changed since the card was stamped/' || true
+          # A source file no card owns is a coverage error too.
+          ! grep -E '^WARN UNCOVERED' cards.txt
+
   windows:
     name: Core + Windows (build, clippy, test)
     runs-on: windows-2025

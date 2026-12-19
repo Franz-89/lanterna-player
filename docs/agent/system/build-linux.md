@@ -5,9 +5,9 @@ description: How the Linux app builds, installs and ships: Cargo and GTK4 depend
 tags: [linux, build, flatpak, gtk4]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:49:51+01:00
+timestamp: 2026-12-19T16:04:22+01:00
 covers: [linux/Cargo.toml, linux/Cargo.lock, linux/build.rs, linux/flatpak/**, linux/data/**, linux/tools/**, linux/src/tests.rs]
-src_hash: 15be96c54411
+src_hash: 7f28dd0a1c15
 ---
 PURPOSE: Build `lanterna` (GTK 4 + libadwaita, Rust) on Linux, install it for one user or as a Flatpak, and develop it from a Mac in a Fedora VM. Targets Fedora GNOME on Wayland first.
 ENTRY: `cd linux && cargo build --release` → `linux/target/release/lanterna`; `linux/tools/install-local.sh`; `flatpak-builder ... linux/flatpak/io.github.franz_89.lanterna-player.yml`; `linux/tools/vm/vm.sh`
@@ -21,7 +21,7 @@ FLOW:
 DATA:
 - App id and file names: `io.github.franz_89.lanterna-player` (desktop file, metainfo with `<release>` entries, icons under `data/icons/hicolor/<size>/apps/`).
 - Flatpak sandbox: Wayland + fallback X11, DRI, PulseAudio, `--filesystem=host:ro` (folder playlist and sibling subtitles), `xdg-pictures/Lanterna:create` (screenshots), own name `org.mpris.MediaPlayer2.lanterna`, `--share=network` (DLNA search and HTTP server).
-- Licence texts of the built libraries are installed to `/app/share/lanterna/licenses/` plus `THIRD-PARTY-NOTICES.txt` and `licenses-README.txt` (what the About panel lists); keep module licence `install` lines in sync with new modules.
+- Licence texts of the built libraries are installed to `/app/share/lanterna/licenses/` plus `THIRD-PARTY-NOTICES.txt`, `THIRD-PARTY-RUST.txt` (generated during the build by `tools/gen-rust-notices.py` from the vendored crates) and `licenses-README.txt` (what the About panel lists); Lanterna's own `LICENSE` goes to `/app/share/licenses/<app-id>/`; keep module licence `install` lines in sync with new modules.
 CONTRACT:
 - Version: `linux/Cargo.toml` equals `windows/Cargo.toml`; the newest `<release version>` in the metainfo must equal it too (release workflow `prepare` job fails otherwise).
 - Core dependency: path `../core` with feature `https-download`; `libsecret` only clears legacy API keys from the keyring.

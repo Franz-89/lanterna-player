@@ -39,6 +39,10 @@ pub struct Engine {
     test_root: Option<PathBuf>,
     /// Silent installs may replace a newer version (`/ALLOW-DOWNGRADE`).
     allow_downgrade: bool,
+    /// Uninstall removes the cast firewall rule (real environment only, never in a sandbox).
+    clean_firewall: bool,
+    /// The firewall cleanup may show a UAC prompt (not in a silent uninstall).
+    firewall_prompt: bool,
 }
 
 impl Engine {
@@ -85,6 +89,8 @@ impl Engine {
             close_timeout: CLOSE_TIMEOUT,
             test_root: None,
             allow_downgrade: false,
+            clean_firewall: false,
+            firewall_prompt: true,
         })
     }
 
@@ -132,8 +138,16 @@ impl Engine {
             }
         }
         let mut engine = Self::new(paths, registry)?;
+        engine.clean_firewall = test_root.is_none();
         engine.test_root = test_root;
         Ok(engine)
+    }
+
+    /// A silent uninstall never shows the UAC prompt for the firewall rule.
+    #[must_use]
+    pub fn without_firewall_prompt(mut self) -> Self {
+        self.firewall_prompt = false;
+        self
     }
 
     /// Lets a silent install replace a newer version with an older one.

@@ -5,7 +5,7 @@ description: Remembered playback positions and per-file preferences (resume.json
 tags: [resume, recent, library]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:46:24+01:00
+timestamp: 2026-12-19T15:57:15+01:00
 covers: [core/src/library.rs, core/src/library/resume.rs, core/src/library/resume/**, core/src/library/recent.rs, core/src/library/recent/**, core/src/library/recent_tracker.rs, core/src/library/recent_tracker/**, macos/ffi/src/recent.rs, core/tests/integration/resume.rs]
 src_hash: 935006f84687
 ---

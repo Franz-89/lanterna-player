@@ -88,11 +88,9 @@ fn unsafe_paths_are_rejected() {
 }
 
 #[test]
-fn remove_command_names_the_rule() {
-    assert_eq!(
-        remove_rule_command(),
-        format!("netsh advfirewall firewall delete rule name=\"{RULE_NAME}\"")
-    );
+fn rule_name_matches_the_one_setup_removes() {
+    // Setup's uninstall deletes the rule by this exact name.
+    assert_eq!(RULE_NAME, "Lanterna (trasmissione alla TV)");
 }
 
 #[test]

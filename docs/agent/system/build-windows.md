@@ -5,9 +5,9 @@ description: How the Windows app builds and is checked: workspace crates, build.
 tags: [windows, build, cargo, tools]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:49:51+01:00
-covers: [windows/Cargo.toml, windows/build.rs, windows/lanterna.manifest, windows/lanterna.rc, windows/assets/**, windows/tools/**, windows/kit/Cargo.toml, windows/kit/build.rs, windows/kit/src/lib.rs, windows/kit/src/window.rs, windows/src/tests.rs]
-src_hash: 1d012ae32919
+timestamp: 2026-12-19T15:57:15+01:00
+covers: [windows/Cargo.toml, windows/build.rs, windows/lanterna.manifest, windows/lanterna.rc, windows/assets/**, windows/tools/**, windows/kit/Cargo.toml, windows/kit/build.rs, windows/kit/src/lib.rs, windows/kit/src/window.rs, windows/src/tests.rs, windows/.gitignore]
+src_hash: 439aba5873f8
 ---
 PURPOSE: Build the Windows player (`lanterna.exe`) from the root cargo workspace and run it against a local libmpv; check the UI with real-input scripts that a headless CI runner cannot run.
 ENTRY: `cargo build --release -p lanterna` → `target/release/lanterna.exe`; `windows/build.rs` (resources + staging); `windows/kit/build.rs` (generated tables); `windows/tools/*.ps1` (checks)

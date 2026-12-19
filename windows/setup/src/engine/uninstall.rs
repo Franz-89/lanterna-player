@@ -175,6 +175,9 @@ impl Engine {
                 }
             }
         }
+        if self.clean_firewall {
+            crate::firewall::remove(self.firewall_prompt);
+        }
         notify_associations(&self.registry);
         log::info!("Uninstalled Lanterna from {}", dir.display());
         data_error.map_or(Ok(()), Err)
