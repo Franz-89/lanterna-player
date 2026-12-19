@@ -1,4 +1,11 @@
 use super::*;
+use lanterna_core::speech::ModelChoice;
+use lanterna_core::speech::model_policy::{ACCURATE_MIN_VRAM, GIB};
+
+/// What a saved choice acts as on `cap`: an explicit choice that does not fit falls back to `Auto`.
+fn effective_choice(saved: TranslationChoice, cap: &Capacity) -> TranslationChoice {
+    model_policy::effective_choice(saved, &cap.shared(), POLICY)
+}
 
 fn apple(ram_gib: u64) -> Capacity {
     Capacity { gpu: Gpu::Discrete, vram: super::super::gpu::gpu_budget(ram_gib * GIB) }

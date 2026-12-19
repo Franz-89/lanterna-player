@@ -11,10 +11,7 @@ use std::ffi::{CStr, c_void};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use super::logic::Gpu;
-
-/// One gibibyte in bytes.
-pub const GIB: u64 = 1 << 30;
+pub use lanterna_core::speech::model_policy::{CpuInfo, GIB, Gpu, GpuInfo, Hardware};
 
 const VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO: u32 = 1;
 const VK_SUCCESS: i32 = 0;
@@ -37,46 +34,6 @@ const HEAP_COUNT_OFFSET: usize = 260;
 const HEAPS_OFFSET: usize = 264;
 const HEAP_BYTES: usize = 16;
 const MAX_MEMORY_HEAPS: usize = 16;
-
-/// The chosen graphics card, or [`Gpu::None`] when there is no usable Vulkan device.
-#[derive(Debug, Clone, PartialEq)]
-pub struct GpuInfo {
-    pub kind: Gpu,
-    pub name: String,
-    /// The largest device-local heap, in bytes.
-    pub vram: u64,
-    /// Position in `vkEnumeratePhysicalDevices`: what `GGML_VK_VISIBLE_DEVICES` counts.
-    pub index: u32,
-}
-
-impl GpuInfo {
-    fn none() -> Self {
-        Self {
-            kind: Gpu::None,
-            name: String::new(),
-            vram: 0,
-            index: 0,
-        }
-    }
-}
-
-/// Static facts about the processor and the installed system memory.
-#[derive(Debug, Clone, PartialEq)]
-pub struct CpuInfo {
-    pub name: String,
-    pub logical: u32,
-    /// The vector instructions the translation engine needs: AVX2 on x86-64, and on ARM the NEON
-    /// every 64-bit ARM processor has.
-    pub avx2: bool,
-    pub ram_total: u64,
-}
-
-/// Hardware facts read once per session.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Hardware {
-    pub gpu: GpuInfo,
-    pub cpu: CpuInfo,
-}
 
 #[repr(C)]
 struct InstanceCreateInfo {

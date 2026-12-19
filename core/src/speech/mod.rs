@@ -8,6 +8,7 @@ pub mod coord;
 pub mod events;
 pub mod http;
 pub mod lang;
+pub mod model_policy;
 pub mod planner;
 pub mod process;
 #[cfg(unix)]

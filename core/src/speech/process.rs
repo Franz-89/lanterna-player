@@ -4,6 +4,7 @@
 //! application's: it comes in through [`ManagedChild`] and the `spawn` argument of
 //! [`extract_chunk_cancellable`].
 
+use std::ffi::OsString;
 use std::io::{self, Read};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -11,6 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use super::model_policy::{Gpu, GpuInfo, Placement};
 use super::whisper::chunk_wav_args;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -151,6 +153,76 @@ pub fn extract_chunk_cancellable(
     }
     // A WAV header alone is 44 bytes.
     if wav.len() <= 44 { Err(ExtractError::Empty) } else { Ok(wav) }
+}
+
+/// Silence after which whisper-server is stopped, seconds.
+pub const IDLE_STOP_SECS: u64 = 60;
+
+/// Threads for the processor part: half of the logical processors, between 2 and 8.
+pub fn thread_count(logical: usize) -> u32 {
+    (logical / 2).clamp(2, 8) as u32
+}
+
+/// Arguments of `whisper-server` on `127.0.0.1:<port>`.
+pub fn server_args(model: &Path, port: u16, threads: u32, cpu_only: bool) -> Vec<OsString> {
+    let mut args: Vec<OsString> = vec![
+        "-m".into(),
+        model.as_os_str().to_owned(),
+        "--host".into(),
+        "127.0.0.1".into(),
+        "--port".into(),
+        port.to_string().into(),
+    ];
+    args.extend(["-t".into(), threads.to_string().into()]);
+    if cpu_only {
+        args.push("-ng".into());
+    }
+    args
+}
+
+/// Arguments of `llama-server` for the translation model on `127.0.0.1:<port>`: on the graphics
+/// card, every layer offloaded; on the processor, no offloading (`-ngl 0 --device none`) and the
+/// given thread count; always a context for a batch of ten lines and no web page.
+pub fn llama_args(model: &Path, port: u16, placement: Placement, threads: u32) -> Vec<OsString> {
+    let mut args: Vec<OsString> = vec![
+        "-m".into(),
+        model.as_os_str().to_owned(),
+        "--host".into(),
+        "127.0.0.1".into(),
+        "--port".into(),
+        port.to_string().into(),
+    ];
+    match placement {
+        Placement::Gpu => {
+            args.extend(["-ngl", "99", "-c", "4096", "--no-webui"].map(OsString::from))
+        }
+        Placement::Cpu => args.extend(
+            [
+                "-ngl",
+                "0",
+                "--device",
+                "none",
+                "-t",
+                threads.to_string().as_str(),
+                "-c",
+                "4096",
+                "--no-webui",
+            ]
+            .map(OsString::from),
+        ),
+    }
+    args
+}
+
+/// Environment overrides for `whisper-server` and `llama-server`: pins `GGML_VK_VISIBLE_DEVICES` to
+/// the Vulkan device the hardware reading chose on the graphics card path, and removes it on the
+/// processor path so the child cannot inherit a setting of the parent.
+pub fn server_env(gpu: &GpuInfo, placement: Placement) -> Vec<(OsString, Option<OsString>)> {
+    let value = match placement {
+        Placement::Gpu if gpu.kind != Gpu::None => Some(OsString::from(gpu.index.to_string())),
+        _ => None,
+    };
+    vec![(OsString::from("GGML_VK_VISIBLE_DEVICES"), value)]
 }
 
 #[cfg(test)]

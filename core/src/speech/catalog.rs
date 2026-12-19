@@ -406,5 +406,82 @@ pub struct CpuCheck {
     pub limit: f64,
 }
 
+pub fn total_bytes(components: &[&Component]) -> u64 {
+    components.iter().map(|c| c.size).sum()
+}
+
+/// Megabytes (10^6 bytes) rounded to the nearest, at least 1 for anything that is not empty.
+pub fn megabytes(bytes: u64) -> u64 {
+    if bytes == 0 {
+        0
+    } else {
+        ((bytes + 500_000) / 1_000_000).max(1)
+    }
+}
+
+/// Percent of a download that has `done_before` bytes behind it, `current` bytes of the present
+/// file, out of `total`.
+pub fn download_percent(done_before: u64, current: u64, total: u64) -> u8 {
+    ((done_before + current).min(total) * 100)
+        .checked_div(total)
+        .unwrap_or(0) as u8
+}
+
+/// Existing legacy translation model files (the old Gemma model) under `root/translation/`.
+pub fn legacy_translation_files(root: &Path) -> Vec<PathBuf> {
+    let dir = root.join("translation");
+    LEGACY_TRANSLATION_FILES
+        .iter()
+        .map(|name| dir.join(name))
+        .filter(|path| path.is_file())
+        .collect()
+}
+
+/// Total size in bytes of any legacy translation model files still on disk.
+pub fn legacy_translation_bytes(root: &Path) -> u64 {
+    legacy_translation_files(root)
+        .iter()
+        .map(|p| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0))
+        .sum()
+}
+
+/// Deletes the legacy translation model files, but only when a replacement model has been verified.
+/// Returns the bytes removed; a missing or locked file is logged and skipped, never an error.
+pub fn cleanup_legacy(root: &Path, verified: bool) -> u64 {
+    if !verified {
+        return 0;
+    }
+    let mut freed = 0u64;
+    for path in legacy_translation_files(root) {
+        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        match std::fs::remove_file(&path) {
+            Ok(()) => {
+                log::info!(
+                    "translate: removed legacy model {} ({size} bytes)",
+                    path.display()
+                );
+                freed = freed.saturating_add(size);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => log::warn!(
+                "translate: could not remove legacy model {}: {e}",
+                path.display()
+            ),
+        }
+    }
+    freed
+}
+
+/// The components a run needs that are not installed, the engine first. `engine` is the engine
+/// component when the engine has to be downloaded (none was found on this system), else `None`.
+/// Anything not pinned is reported too: the caller refuses to download it.
+pub fn missing_components(
+    root: &Path,
+    engine: Option<&'static Component>,
+    model: &'static Component,
+) -> Vec<&'static Component> {
+    engine.into_iter().chain([model]).filter(|c| !c.installed(root)).collect()
+}
+
 #[cfg(test)]
 mod tests;
