@@ -15,7 +15,6 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use lanterna_core as lc;
 use lanterna_core::speech::catalog;
-use lanterna_core::speech::source::{TrackSource, track_source};
 use lanterna_core::speech::lang;
 
 mod auto_flow;
@@ -30,7 +29,7 @@ pub use hardware::*;
 pub use types::*;
 
 use crate::speech::auto::FollowAction;
-use crate::speech::coord::Feed;
+use lanterna_core::speech::coord::Feed;
 use auto_flow::{AutoState, SubtitleSource};
 use crate::speech::logic::{self, TranslateAvail};
 use crate::speech::models;
@@ -196,17 +195,7 @@ fn swap_track(player: &lc::Player, remove: &[String], add: &str, title: &str, se
     Ok(id)
 }
 
-/// The stream and cache tag of the subtitle track `id` of the loaded file.
-fn resolve_track_source(player: &lc::Player, id: i64) -> Result<(TrackSource, String), String> {
-    let media = player.cast_media().map_err(|e| e.to_string())?;
-    let stream = media.subtitles.iter().find(|s| s.id == id).ok_or("the subtitle track is gone")?;
-    let source = track_source(stream)?;
-    let tag = match &source {
-        TrackSource::Embedded { ff_index } => format!("e{ff_index}"),
-        TrackSource::Srt(path) | TrackSource::Convert(path) => translate::file_tag(path),
-    };
-    Ok((source, tag))
-}
+use lanterna_core::speech::source::resolve_track_source;
 
 fn lc_track(t: &Track) -> lc::Track {
     lc::Track {

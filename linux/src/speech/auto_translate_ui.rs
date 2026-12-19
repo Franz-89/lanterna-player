@@ -30,10 +30,11 @@ use crate::speech::auto::{
     self, AutoAction, CacheLookup, FileState, FollowAction, Inputs, Local, Need,
 };
 use crate::speech::{
-    Events, SpeechEvent, TOutcome, TPhase, TranslateEvent, engine, gpu, logic, models, translate,
+    Events, SpeechEvent, TOutcome, TPhase, TranslateEvent, gpu, logic, models, translate,
 };
 use lanterna_core::Settings;
 use lanterna_core::speech::CpuCheck;
+use lanterna_core::speech::runtime::{self, RuntimeKind};
 
 mod check;
 mod indicator;
@@ -261,7 +262,10 @@ impl Inner {
             let raw = gpu::hardware();
             let hardware = models::apply(&models::DebugOverrides::from_env(), &raw);
             let cap = models::capacity(&hardware, gpu::available_ram(), check.as_ref());
-            let plan = translate::local_plan(engine::resolve_llama_here(&models_dir), &models_dir);
+            let plan = translate::local_plan(
+                runtime::resolve_runtime_here(&models_dir, RuntimeKind::Llama),
+                &models_dir,
+            );
             let local = auto::local_state(&cap, choice, &plan, &models_dir);
             events.push(SpeechEvent::Translate(TranslateEvent::Local {
                 request,

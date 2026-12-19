@@ -16,11 +16,7 @@ use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTAT
 use windows::Win32::System::Threading::{IsProcessorFeaturePresent, PF_AVX2_INSTRUCTIONS_AVAILABLE};
 use windows::core::w;
 
-use super::logic::Gpu;
-
-/// One gibibyte in bytes.
-#[allow(dead_code)]
-pub const GIB: u64 = 1 << 30;
+pub use lanterna_core::speech::model_policy::{CpuInfo, GIB, Gpu, GpuInfo, Hardware};
 
 const VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO: u32 = 1;
 const VK_SUCCESS: i32 = 0;
@@ -33,38 +29,6 @@ const VK_MAX_MEMORY_TYPES: usize = 32;
 const VK_MAX_MEMORY_HEAPS: usize = 16;
 const MAX_PHYSICAL_DEVICES: usize = 64;
 const MAX_ENUM_ATTEMPTS: usize = 8;
-
-/// The chosen graphics card, or [`Gpu::None`] when there is no usable Vulkan device.
-#[derive(Debug, Clone, PartialEq)]
-pub struct GpuInfo {
-    pub kind: Gpu,
-    pub name: String,
-    pub vram: u64,
-    /// Position in `vkEnumeratePhysicalDevices`.
-    pub index: u32,
-}
-
-impl GpuInfo {
-    fn none() -> Self {
-        Self { kind: Gpu::None, name: String::new(), vram: 0, index: 0 }
-    }
-}
-
-/// Static facts about the processor and installed system memory.
-#[derive(Debug, Clone, PartialEq)]
-pub struct CpuInfo {
-    pub name: String,
-    pub logical: u32,
-    pub avx2: bool,
-    pub ram_total: u64,
-}
-
-/// Hardware facts read once per session.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Hardware {
-    pub gpu: GpuInfo,
-    pub cpu: CpuInfo,
-}
 
 #[derive(Debug, Clone, PartialEq)]
 struct DeviceInfo {

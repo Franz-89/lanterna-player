@@ -1,4 +1,5 @@
 use super::*;
+use std::time::Instant;
 
 fn alive(pid: u32) -> bool {
     // SAFETY: signal 0 only checks that the process exists.
@@ -14,16 +15,6 @@ fn killing_the_slot_does_not_wait_for_the_process() {
     let began = Instant::now();
     slot.kill();
     assert!(began.elapsed() < Duration::from_secs(1));
-}
-
-#[test]
-fn a_free_port_can_be_bound_again() {
-    // Other tests ask for ports at the same time and may take this one first: try a few times.
-    let bound = (0..5).any(|_| {
-        let port = free_port().unwrap();
-        port > 0 && std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()
-    });
-    assert!(bound);
 }
 
 #[test]

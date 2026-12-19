@@ -1,11 +1,5 @@
 use super::*;
-
-#[test]
-fn a_free_port_can_be_bound_again() {
-    let port = free_port().unwrap();
-    assert!(port > 0);
-    assert!(std::net::TcpListener::bind(("127.0.0.1", port)).is_ok());
-}
+use std::time::Instant;
 
 #[test]
 fn a_missing_ffmpeg_is_a_failure_not_a_panic() {

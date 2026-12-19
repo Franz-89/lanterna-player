@@ -155,3 +155,93 @@ fn cpu_check_round_trips_with_its_limit() {
     let parsed: CpuCheck = toml::from_str(&toml_text).unwrap();
     assert_eq!(parsed, check);
 }
+
+#[test]
+fn megabytes_round_and_never_show_zero_for_a_real_file() {
+    assert_eq!(megabytes(0), 0);
+    assert_eq!(megabytes(1), 1);
+    assert_eq!(megabytes(19_503_782), 20);
+    assert_eq!(megabytes(574_041_195), 574);
+    assert_eq!(megabytes(2_499_999), 2);
+}
+
+#[test]
+fn download_percent_covers_all_files_and_never_passes_100() {
+    assert_eq!(download_percent(0, 0, 200), 0);
+    assert_eq!(download_percent(0, 50, 200), 25);
+    assert_eq!(download_percent(100, 50, 200), 75);
+    assert_eq!(download_percent(100, 500, 200), 100);
+    assert_eq!(download_percent(0, 10, 0), 0);
+}
+
+#[test]
+fn everything_is_missing_in_an_empty_folder_and_the_engine_comes_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Some(&WHISPER_RUNTIME);
+    let small = WhisperModel::Small.component();
+    let missing = missing_components(dir.path(), engine, small);
+    assert_eq!(missing.iter().map(|c| c.id).collect::<Vec<_>>(), ["whisper-runtime", "whisper-small-q5_1"]);
+    assert_eq!(total_bytes(&missing), 19_503_782 + 190_085_487);
+    assert_eq!(
+        missing_components(dir.path(), None, small).len(),
+        1,
+        "an engine found on the system is not asked for"
+    );
+    // The engine is installed once its marker file is there; a model once it has the pinned size.
+    let runtime = &WHISPER_RUNTIME;
+    std::fs::create_dir_all(runtime.install_dir(dir.path())).unwrap();
+    std::fs::write(runtime.main_file(dir.path()), b"x").unwrap();
+    assert_eq!(missing_components(dir.path(), engine, small).len(), 1);
+    std::fs::create_dir_all(small.install_dir(dir.path())).unwrap();
+    std::fs::write(small.main_file(dir.path()), b"too short").unwrap();
+    assert_eq!(missing_components(dir.path(), engine, small).len(), 1, "a partial model is still missing");
+}
+
+#[test]
+fn the_translation_components_follow_the_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Some(&LLAMA_SERVER);
+    let ids = |model: TranslationModel, engine| {
+        missing_components(dir.path(), engine, model.component()).iter().map(|c| c.id).collect::<Vec<_>>()
+    };
+    assert_eq!(ids(TranslationModel::Light, engine), ["llama-server", "hy-mt3-1.8b-q4_k_m"]);
+    assert_eq!(ids(TranslationModel::Accurate, engine), ["llama-server", "hy-mt3-7b-q4_k_m"]);
+    assert_ne!(ids(TranslationModel::Accurate, engine)[1], ids(TranslationModel::Light, engine)[1]);
+    assert_eq!(ids(TranslationModel::Light, None).len(), 1, "an engine found on the system is not asked for");
+}
+
+#[test]
+fn legacy_files_are_listed_measured_and_removed_only_when_verified() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(legacy_translation_files(dir.path()).is_empty());
+    let old = dir.path().join("translation");
+    std::fs::create_dir_all(&old).unwrap();
+    let file = old.join(LEGACY_TRANSLATION_FILES[0]);
+    std::fs::write(&file, vec![0u8; 1234]).unwrap();
+    assert_eq!(legacy_translation_files(dir.path()), vec![file.clone()]);
+    assert_eq!(legacy_translation_bytes(dir.path()), 1234);
+    assert_eq!(cleanup_legacy(dir.path(), false), 0);
+    assert!(
+        file.is_file(),
+        "an unverified replacement keeps the old model"
+    );
+    assert_eq!(cleanup_legacy(dir.path(), true), 1234);
+    assert!(!file.exists());
+    assert_eq!(cleanup_legacy(dir.path(), true), 0);
+}
+
+#[test]
+fn the_old_gemma_model_is_removed_only_when_the_new_one_is_verified() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(legacy_translation_files(dir.path()).is_empty());
+    let old = dir.path().join("translation").join(LEGACY_TRANSLATION_FILES[0]);
+    std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+    std::fs::write(&old, vec![0u8; 1000]).unwrap();
+    assert_eq!(legacy_translation_files(dir.path()), std::slice::from_ref(&old));
+    assert_eq!(legacy_translation_bytes(dir.path()), 1000);
+    assert_eq!(cleanup_legacy(dir.path(), false), 0);
+    assert!(old.is_file());
+    assert_eq!(cleanup_legacy(dir.path(), true), 1000);
+    assert!(!old.exists() && legacy_translation_files(dir.path()).is_empty());
+    assert_eq!(cleanup_legacy(dir.path(), true), 0);
+}

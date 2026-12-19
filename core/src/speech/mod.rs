@@ -2,11 +2,19 @@
 //! SRT model, the on-disk cache, the chunk planner and the clients of `whisper-server` and of the
 //! local chat server (`llama-server`). Starting processes and downloading belong to the app.
 
+pub mod auto_translate;
 pub mod cache;
 pub mod catalog;
+pub mod coord;
+pub mod events;
 pub mod http;
+pub mod install;
 pub mod lang;
+pub mod model_policy;
 pub mod planner;
+pub mod process;
+#[cfg(unix)]
+pub mod runtime;
 pub mod source;
 pub mod srt;
 pub mod translate;
@@ -38,7 +46,11 @@ pub enum SpeechError {
 
 impl From<std::io::Error> for SpeechError {
     fn from(e: std::io::Error) -> Self {
-        if crate::util::is_timeout(e.kind()) { SpeechError::Timeout } else { SpeechError::Io(e.to_string()) }
+        if crate::util::is_timeout(e.kind()) {
+            SpeechError::Timeout
+        } else {
+            SpeechError::Io(e.to_string())
+        }
     }
 }
 
@@ -49,8 +61,8 @@ pub(crate) fn boundary_seed() -> u64 {
 
 pub use cache::{SubtitleCache, cache_key, cache_key_for_file, default_subtitles_dir};
 pub use catalog::{
-    Component, ComponentKind, CpuCheck, ModelChoice, TranslationChoice, TranslationModel, WhisperModel, auto_model,
-    default_models_dir,
+    Component, ComponentKind, CpuCheck, ModelChoice, TranslationChoice, TranslationModel,
+    WhisperModel, auto_model, default_models_dir,
 };
 pub use planner::{PlanRequest, clip_to_chunk, next_chunk};
 pub use srt::Cue;

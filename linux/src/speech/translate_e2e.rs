@@ -18,10 +18,10 @@ use std::time::{Duration, Instant};
 use lanterna_core::speech::source::TrackSource;
 use lanterna_core::speech::{Cue, SubtitleCache, cache_key_for_file};
 
-use super::coord::Feed;
 use super::procs::ServerSlot;
 use super::translate::{self, Config, Source};
 use super::{Dirs, Events, SpeechEvent, TOutcome, TranslateEvent};
+use lanterna_core::speech::coord::Feed;
 
 /// The text a line becomes in the mock: easy to recognise, and tells which line it was.
 fn translated(text: &str) -> String {

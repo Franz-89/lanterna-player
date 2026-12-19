@@ -1,56 +1,73 @@
 //! Downloads the speech components and unpacks the engine. Runs on the thread of a run; nothing
-//! here touches the window.
+//! here touches the window. The order of the work is `lanterna_core::speech::install`; this module
+//! supplies the WinHTTP transport, the `tar.exe` that unpacks the engine and the licence that the
+//! llama.cpp archive lacks.
 
-use std::ffi::OsString;
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use lanterna_core::speech::catalog::{Component, ComponentKind};
+use lanterna_core::speech::catalog::Component;
+use lanterna_core::speech::install::{self, InstallBackend, InstallError, InstallRequest, unpack_into};
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
-use super::logic::{download_percent, total_bytes};
 use super::{Fail, Outcome, Part};
-use crate::updates::download::{FetchError, decode_hex_32, fetch_verified, remove_stale_parts, sha256_file};
+use crate::updates::download::{FetchError, fetch_verified, remove_stale_parts, sha256_file};
 
-fn part_of(c: &Component) -> Part {
-    if c.kind == ComponentKind::Engine { Part::Engine } else { Part::Model }
-}
-
-fn outcome_of(e: FetchError) -> Outcome {
-    log::warn!("speech: download failed: {e:?}");
+fn outcome_of(e: InstallError) -> Outcome {
     match e {
-        FetchError::Cancelled => Outcome::Cancelled,
-        FetchError::Network(_) => Outcome::Failed(Fail::Network),
-        FetchError::Disk(_) => Outcome::Failed(Fail::Disk),
-        FetchError::Corrupt => Outcome::Failed(Fail::Corrupt),
+        InstallError::Unavailable => Outcome::Failed(Fail::Unavailable),
+        InstallError::Cancelled => Outcome::Cancelled,
+        InstallError::Network => Outcome::Failed(Fail::Network),
+        InstallError::Disk => Outcome::Failed(Fail::Disk),
+        InstallError::Corrupt => Outcome::Failed(Fail::Corrupt),
+        InstallError::Extract => Outcome::Failed(Fail::Extract),
     }
-}
-
-/// Where a zip is downloaded: next to its folder, never inside the folder it unpacks into.
-fn zip_path(c: &Component, root: &Path) -> std::path::PathBuf {
-    root.join(c.file_name)
 }
 
 /// Verifies that an already-installed single-file component matches both its pinned byte size and
 /// its pinned SHA-256 digest. Never trusts size alone.
 pub fn verify_component(root: &Path, component: &Component) -> bool {
-    if !component.is_pinned() || component.zip {
-        return false;
+    install::verify_component(root, component, sha256_file)
+}
+
+/// The transport, the archive tool and the licence file of this platform.
+struct Backend;
+
+impl InstallBackend for Backend {
+    fn remove_stale_parts(&mut self, root: &Path, older_than: Duration) -> usize {
+        remove_stale_parts(root, older_than)
     }
-    let Some(expected) = decode_hex_32(component.sha256) else {
-        return false;
-    };
-    let path = component.main_file(root);
-    let Ok(meta) = std::fs::metadata(&path) else {
-        return false;
-    };
-    if !meta.is_file() || meta.len() != component.size {
-        return false;
+
+    fn fetch(
+        &mut self,
+        c: &Component,
+        dest: &Path,
+        progress: &mut dyn FnMut(u64) -> bool,
+    ) -> Result<(), InstallError> {
+        fetch_verified(c.url, env!("CARGO_PKG_VERSION"), dest, c.size, c.sha256, progress).map_err(|e| {
+            log::warn!("speech: download failed: {e:?}");
+            match e {
+                FetchError::Cancelled => InstallError::Cancelled,
+                FetchError::Network(_) => InstallError::Network,
+                FetchError::Disk(_) => InstallError::Disk,
+                FetchError::Corrupt => InstallError::Corrupt,
+            }
+        })
     }
-    sha256_file(&path).is_ok_and(|digest| digest == expected)
+
+    fn unpack(&mut self, archive: &Path, target: &Path, marker: &str) -> Result<(), String> {
+        unpack(archive, target, marker)
+    }
+
+    fn unpacked(&mut self, c: &Component, target: &Path) {
+        if c.id == "llama-server" {
+            // The llama.cpp release zip carries no copy of its MIT licence: keep one next to the program.
+            ensure_licence(target, LLAMA_CPP_LICENCE);
+        }
+    }
 }
 
 /// Downloads every component in turn into `root`, verifies it and unpacks zips. `report(part,
@@ -61,53 +78,11 @@ pub fn download_all(
     components: &[&Component],
     root: &Path,
     stop: &AtomicBool,
-    mut report: impl FnMut(Part, u8),
-    mut published: impl FnMut(&Component),
+    report: impl FnMut(Part, u8),
+    published: impl FnMut(&Component),
 ) -> Result<(), Outcome> {
-    if components.iter().any(|c| !c.is_pinned()) {
-        return Err(Outcome::Failed(Fail::Unavailable));
-    }
-    // What a download that was killed left behind.
-    let swept = remove_stale_parts(root, Duration::from_secs(24 * 60 * 60));
-    if swept > 0 {
-        log::info!("speech: removed {swept} stale partial download(s) from {}", root.display());
-    }
-    let total = total_bytes(components);
-    let mut before = 0u64;
-    for c in components {
-        if stop.load(Ordering::SeqCst) {
-            return Err(Outcome::Cancelled);
-        }
-        let dest = if c.zip { zip_path(c, root) } else { c.download_path(root) };
-        let part = part_of(c);
-        let mut last = u8::MAX;
-        let version = env!("CARGO_PKG_VERSION");
-        fetch_verified(c.url, version, &dest, c.size, c.sha256, &mut |done| {
-            let percent = download_percent(before, done, total);
-            if percent != last {
-                last = percent;
-                report(part, percent);
-            }
-            !stop.load(Ordering::SeqCst)
-        })
-        .map_err(outcome_of)?;
-        before += c.size;
-        if c.zip {
-            let target = root.join(c.subdir);
-            let unpacked = unpack(&dest, &target, c.marker.unwrap_or_default());
-            let _ = std::fs::remove_file(&dest);
-            if unpacked.is_ok() && c.id == "llama-server" {
-                // The llama.cpp release zip carries no copy of its MIT licence: keep one next to the program.
-                ensure_licence(&target, LLAMA_CPP_LICENCE);
-            }
-            unpacked.map_err(|e| {
-                log::warn!("speech: cannot unpack {}: {e}", c.file_name);
-                Outcome::Failed(Fail::Extract)
-            })?;
-        }
-        published(c);
-    }
-    Ok(())
+    let request = InstallRequest { components, root, stop };
+    install::install_components(&request, &mut Backend, report, published).map_err(outcome_of)
 }
 
 /// The MIT licence of llama.cpp (its release archives do not include it).
@@ -132,36 +107,20 @@ fn tar_exe() -> std::path::PathBuf {
 /// Unpacks `zip` into a fresh folder next to `target` and renames it to `target` once `marker` is
 /// there, so a folder with a marker is always complete.
 fn unpack(zip: &Path, target: &Path, marker: &str) -> Result<(), String> {
-    let mut staging: OsString = target.as_os_str().to_owned();
-    staging.push(".unpacking");
-    let staging = std::path::PathBuf::from(staging);
-    let _ = std::fs::remove_dir_all(&staging);
-    std::fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
-    let result = (|| {
+    unpack_into(zip, target, marker, false, |zip, staging| {
         let status = Command::new(tar_exe())
             .arg("-xf")
             .arg(zip)
             .arg("-C")
-            .arg(&staging)
+            .arg(staging)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .creation_flags(CREATE_NO_WINDOW.0)
             .status()
             .map_err(|e| format!("cannot run tar: {e}"))?;
-        if !status.success() {
-            return Err(format!("tar failed ({status})"));
-        }
-        if !marker.is_empty() && !staging.join(marker).is_file() {
-            return Err(format!("{marker} is not in the archive"));
-        }
-        let _ = std::fs::remove_dir_all(target);
-        std::fs::rename(&staging, target).map_err(|e| e.to_string())
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_dir_all(&staging);
-    }
-    result
+        if status.success() { Ok(()) } else { Err(format!("tar failed ({status})")) }
+    })
 }
 
 #[cfg(test)]

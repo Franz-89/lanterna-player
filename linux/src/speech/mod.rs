@@ -2,19 +2,14 @@
 //! to the window. The window side lives in `speech/speech_ui.rs`; everything that needs no process or
 //! disk is in [`logic`].
 
-use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::sync::atomic::AtomicBool;
+
+use lanterna_core::speech::events::{EventQueue, ReplySender, await_reply};
 
 pub mod auto;
-pub mod coord;
-pub mod download;
 #[cfg(test)]
 mod e2e;
-pub mod engine;
 pub mod gpu;
 pub mod install;
 pub mod keyring;
@@ -26,30 +21,8 @@ pub mod translate;
 mod translate_e2e;
 pub mod worker;
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// Counts the loads of files. A job that was started for one file must do nothing when another
-/// file has been loaded since: it compares the number it was started with.
-static FILE_SESSION: AtomicU64 = AtomicU64::new(0);
-
-/// The number of the file load that is current.
-pub fn file_session() -> u64 {
-    FILE_SESSION.load(Ordering::SeqCst)
-}
-
-/// A file is being loaded, or finished loading: everything started for the one before is stale.
-pub fn file_changed() -> u64 {
-    FILE_SESSION.fetch_add(1, Ordering::SeqCst) + 1
-}
-
-/// What is being downloaded now (for the on-screen message).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Part {
-    Engine,
-    Model,
-}
+pub use lanterna_core::speech::events::{file_changed, file_session};
+pub use lanterna_core::speech::install::Part;
 
 /// Where a run is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,15 +98,13 @@ pub struct Question {
     pub link: Option<String>,
     /// Asked by a translation (its session numbers are its own), not by the generation.
     pub translation: bool,
-    reply: Arc<Mutex<Option<Sender<bool>>>>,
+    reply: ReplySender,
 }
 
 impl Question {
     /// Gives the answer to the thread that waits for it. Only the first answer counts.
     pub fn answer(&self, yes: bool) {
-        if let Some(reply) = lock(&self.reply).take() {
-            let _ = reply.send(yes);
-        }
+        self.reply.answer(yes);
     }
 }
 
@@ -147,7 +118,7 @@ impl std::fmt::Debug for Question {
 
 impl PartialEq for Question {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.reply, &other.reply)
+        self.reply.same(&other.reply)
     }
 }
 
@@ -331,52 +302,9 @@ pub enum TranslateEvent {
     },
 }
 
-/// The queue between the worker threads and the window: events keep their order, and the window
-/// is woken once for a burst. `speech/speech_ui.rs` sets the waker; tests read the queue directly.
-#[derive(Default)]
-pub struct Events {
-    queue: Mutex<VecDeque<SpeechEvent>>,
-    /// A wake-up is already on its way.
-    pending: AtomicBool,
-    waker: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
-}
-
-impl Events {
-    pub fn new() -> Arc<Events> {
-        Arc::new(Events::default())
-    }
-
-    /// What to do when events are waiting (it must not run them inside the call: see
-    /// [`Events::take`]). Events queued before are announced at once.
-    pub fn set_waker(&self, waker: impl Fn() + Send + Sync + 'static) {
-        let announce = !lock(&self.queue).is_empty();
-        *lock(&self.waker) = Some(Box::new(waker));
-        if announce {
-            self.wake();
-        }
-    }
-
-    /// Queues an event from any thread.
-    pub fn push(&self, event: SpeechEvent) {
-        lock(&self.queue).push_back(event);
-        self.wake();
-    }
-
-    fn wake(&self) {
-        // Without a waker nothing is announced: `set_waker` announces what is queued by then.
-        if let Some(waker) = lock(&self.waker).as_ref()
-            && !self.pending.swap(true, Ordering::SeqCst)
-        {
-            waker();
-        }
-    }
-
-    /// Everything queued so far, oldest first.
-    pub fn take(&self) -> Vec<SpeechEvent> {
-        self.pending.store(false, Ordering::SeqCst);
-        lock(&self.queue).drain(..).collect()
-    }
-}
+/// The queue between the worker threads and the window (see [`EventQueue`]). The window's module sets the
+/// waker; tests read the queue directly.
+pub type Events = EventQueue<SpeechEvent>;
 
 /// Asks the window `text` and waits for the answer, giving up (with "no") as soon as `stop` is set
 /// or the window drops the question.
@@ -401,23 +329,16 @@ pub fn ask_with(
     translation: bool,
     stop: &AtomicBool,
 ) -> bool {
-    let (tx, rx) = channel();
+    let (reply, rx) = ReplySender::channel();
     let question = Question {
         text,
         kind: how.0,
         link: how.1,
         translation,
-        reply: Arc::new(Mutex::new(Some(tx))),
+        reply,
     };
     events.push(SpeechEvent::Ask { session, question });
-    loop {
-        match rx.recv_timeout(Duration::from_millis(100)) {
-            Ok(answer) => return answer && !stop.load(Ordering::SeqCst),
-            Err(RecvTimeoutError::Timeout) if stop.load(Ordering::SeqCst) => return false,
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return false,
-        }
-    }
+    await_reply(rx, stop)
 }
 
 /// The folders of the feature.

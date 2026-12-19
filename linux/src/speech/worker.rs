@@ -12,14 +12,14 @@ use lanterna_core::speech::planner::{self, PlanRequest};
 use lanterna_core::speech::whisper::{transcribe, wait_ready};
 use lanterna_core::speech::{SpeechError, SubtitleCache, cache_key_for_file};
 
-use super::coord::{Claim, Feed};
-use super::engine::{self, Engine, Resolution};
 use super::logic::{self, Gpu, IDLE_STOP_SECS};
 use super::models::Placement;
 use super::procs::{ExtractError, Server, ServerSlot, extract_chunk, free_port};
 use super::{Dirs, Events, Fail, Outcome, Phase, SpeechEvent, ask_unless_stopped, gpu, install};
 use crate::i18n;
 use crate::i18n::Key;
+use lanterna_core::speech::coord::{Claim, Feed};
+use lanterna_core::speech::runtime::{self, Engine, Resolution, RuntimeKind};
 
 /// What a run needs; all of it is decided on the UI thread.
 pub struct Config {
@@ -142,11 +142,12 @@ fn run(cfg: &Config) -> Outcome {
     if !cfg.ffmpeg.is_file() {
         return Outcome::Failed(Fail::MissingFfmpeg);
     }
-    let (found, download) = match engine::resolve_here(&cfg.dirs.models) {
-        Resolution::Found(engine) => (Some(engine), None),
-        Resolution::Download(component) => (None, Some(component)),
-        Resolution::Unavailable => return Outcome::Failed(Fail::Unavailable),
-    };
+    let (found, download) =
+        match runtime::resolve_runtime_here(&cfg.dirs.models, RuntimeKind::Whisper) {
+            Resolution::Found(engine) => (Some(engine), None),
+            Resolution::Download(component) => (None, Some(component)),
+            Resolution::Unavailable => return Outcome::Failed(Fail::Unavailable),
+        };
     // An engine that cannot use the graphics card works as if there were none.
     let gpu = if found.as_ref().is_none_or(|e| e.gpu) {
         gpu::detect()

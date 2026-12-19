@@ -1,9 +1,9 @@
-//! Which `whisper-server` to run. Several can exist on a Linux system, so the choice is explicit
-//! and the first match wins:
+//! Which `whisper-server` (or `llama-server`) to run on Linux and macOS. Several can exist on such a
+//! system, so the choice is explicit and the first match wins:
 //!
 //! 1. `LANTERNA_WHISPER_SERVER`: a program named by the environment (tests, packagers);
 //! 2. `whisper-server` beside the executable: what the Flatpak ships (built for the processor
-//!    only, so it never uses the graphics card);
+//!    only, so it never uses the graphics card; macOS has none there);
 //! 3. the engine downloaded earlier into the models folder;
 //! 4. `whisper-server` on `PATH` (a distribution package; it may use the graphics card);
 //! 5. otherwise the engine can be downloaded, except inside the Flatpak, which must not fetch
@@ -13,7 +13,7 @@ use std::ffi::OsStr;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use lanterna_core::speech::catalog::{self, Component};
+use super::catalog::{self, Component};
 
 /// The environment variable that names the `whisper-server` to use.
 pub const ENV_SERVER: &str = "LANTERNA_WHISPER_SERVER";
@@ -113,15 +113,22 @@ pub fn in_flatpak() -> bool {
     Path::new("/.flatpak-info").exists()
 }
 
-/// [`resolve`] for this process and the models folder `models`.
-pub fn resolve_here(models: &Path) -> Resolution {
-    resolve_program_here(models, WHISPER, ENV_SERVER, catalog::whisper_runtime())
+/// Which program [`resolve_runtime_here`] looks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuntimeKind {
+    /// `whisper-server`, the engine of the recognition.
+    Whisper,
+    /// `llama-server`, the engine of the local translation. The Flatpak ships none and never downloads
+    /// one, so there the translation runs on a service the user sets up.
+    Llama,
 }
 
-/// The same search for `llama-server`, the engine of the local translation. The Flatpak ships none
-/// and never downloads one, so there the translation runs on a service the user sets up.
-pub fn resolve_llama_here(models: &Path) -> Resolution {
-    resolve_program_here(models, LLAMA, ENV_LLAMA, catalog::llama_runtime())
+/// [`resolve`] for this process and the models folder `models`, for the program `kind`.
+pub fn resolve_runtime_here(models: &Path, kind: RuntimeKind) -> Resolution {
+    match kind {
+        RuntimeKind::Whisper => resolve_program_here(models, WHISPER, ENV_SERVER, catalog::whisper_runtime()),
+        RuntimeKind::Llama => resolve_program_here(models, LLAMA, ENV_LLAMA, catalog::llama_runtime()),
+    }
 }
 
 fn resolve_program_here(

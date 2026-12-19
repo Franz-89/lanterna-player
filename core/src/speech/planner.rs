@@ -109,5 +109,62 @@ pub fn clip_to_chunk(segments: Vec<Cue>, chunk_start: f64, chunk_end: f64) -> Ve
         .collect()
 }
 
+/// Percent of the file the generated subtitles cover.
+pub fn coverage_percent(covered: &[(f64, f64)], duration: f64) -> u8 {
+    if !(duration.is_finite() && duration > 0.0) {
+        return 0;
+    }
+    let done: f64 = covered
+        .iter()
+        .map(|(s, e)| (e.min(duration) - s.max(0.0)).max(0.0))
+        .sum();
+    (done / duration * 100.0).floor().clamp(0.0, 100.0) as u8
+}
+
+/// The stretches of the chunk `(start, end)` that count as done when the lines in `failed` could not be
+/// translated: the chunk without those lines (clamped to the chunk). Empty when nothing is left.
+pub fn done_ranges(chunk: (f64, f64), failed: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut failed: Vec<(f64, f64)> = failed
+        .iter()
+        .map(|&(s, e)| (s.max(chunk.0), e.min(chunk.1)))
+        .filter(|r| r.1 > r.0)
+        .collect();
+    failed.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut out = Vec::new();
+    let mut at = chunk.0;
+    for (s, e) in failed {
+        if s > at {
+            out.push((at, s));
+        }
+        at = at.max(e);
+    }
+    if at < chunk.1 {
+        out.push((at, chunk.1));
+    }
+    out
+}
+
+/// Seconds not covered by `covered` inside `[0, duration]`, as ranges: what a translation cannot do
+/// yet because the text it translates has not been generated.
+pub fn gaps(covered: &[(f64, f64)], duration: f64) -> Vec<(f64, f64)> {
+    let mut out = Vec::new();
+    let mut at = 0.0;
+    for &(s, e) in covered {
+        if s > at {
+            out.push((at, s));
+        }
+        at = at.max(e);
+    }
+    if at < duration {
+        out.push((at, duration));
+    }
+    out
+}
+
+/// Speed of one chunk in times real time; `None` when the chunk is too short to tell.
+pub fn realtime_factor(chunk_secs: f64, took_secs: f64) -> Option<f64> {
+    (chunk_secs >= 10.0 && took_secs > 0.0).then(|| chunk_secs / took_secs)
+}
+
 #[cfg(test)]
 mod tests;

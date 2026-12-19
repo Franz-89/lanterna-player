@@ -14,7 +14,7 @@ use crate::controls::osd::Osd;
 use crate::dialogs::{self, Buttons};
 use crate::video::engine::CoreEvent;
 use crate::menus::menu::{SpeechMenu, SpeechRun};
-use crate::speech::coord::Feed;
+use lanterna_core::speech::coord::Feed;
 use crate::speech::logic;
 use crate::speech::worker::{self, Handle};
 use crate::speech::{Dirs, Fail, Outcome, Phase, SpeechEvent};

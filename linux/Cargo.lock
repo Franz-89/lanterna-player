@@ -562,10 +562,13 @@ dependencies = [
  "dirs",
  "libloading",
  "log",
+ "rustls",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror",
  "toml",
+ "ureq",
 ]
 
 [[package]]
@@ -578,11 +581,8 @@ dependencies = [
  "libc",
  "libsecret",
  "log",
- "rustls",
- "sha2",
  "tempfile",
  "toml",
- "ureq",
 ]
 
 [[package]]

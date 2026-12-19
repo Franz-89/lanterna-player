@@ -16,7 +16,6 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use lanterna_core::speech::lang;
-use lanterna_core::speech::source::{TrackSource, track_source};
 use lanterna_core::{MediaInfo, Player, TrackKind};
 
 use crate::app::App;
@@ -51,16 +50,7 @@ pub(crate) struct PendingRequest {
     pub file: u64,
 }
 
-pub(super) fn resolve_source(p: &Player, id: i64) -> Result<(TrackSource, String), String> {
-    let media = p.cast_media().map_err(|e| e.to_string())?;
-    let stream = media.subtitles.iter().find(|s| s.id == id).ok_or("the subtitle track is gone")?;
-    let source = track_source(stream)?;
-    let tag = match &source {
-        TrackSource::Embedded { ff_index } => format!("e{ff_index}"),
-        TrackSource::Srt(path) | TrackSource::Convert(path) => translate::file_tag(path),
-    };
-    Ok((source, tag))
-}
+pub(super) use lanterna_core::speech::source::resolve_track_source as resolve_source;
 
 
 

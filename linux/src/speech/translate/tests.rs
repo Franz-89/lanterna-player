@@ -3,42 +3,6 @@ use crate::i18n::Lang;
 use crate::speech::logic::Gpu;
 
 #[test]
-fn the_translation_entry_depends_on_target_and_source() {
-    assert_eq!(cache_tag("IT", "gen"), "tr-it-gen");
-    assert_ne!(cache_tag("it", "emb3"), cache_tag("it", "emb4"));
-    // A generated source is told apart by the key of its own entry (spoken language, audio track).
-    assert_ne!(
-        cache_tag("it", "0123456789abcdef"),
-        cache_tag("it", "fedcba9876543210")
-    );
-    assert_ne!(file_tag(Path::new("/a.srt")), file_tag(Path::new("/b.srt")));
-}
-
-#[test]
-fn an_edited_subtitle_file_is_translated_again() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("a.srt");
-    std::fs::write(&file, "1\n00:00:01,000 --> 00:00:02,000\nHello\n\n").unwrap();
-    let first = file_tag(&file);
-    assert_eq!(
-        first,
-        file_tag(&file),
-        "stable while the file does not change"
-    );
-    std::fs::write(&file, "1\n00:00:01,000 --> 00:00:02,000\nHello there\n\n").unwrap();
-    assert_ne!(first, file_tag(&file), "the size changed");
-    // Same size, later modification time.
-    let second = file_tag(&file);
-    std::fs::File::options()
-        .write(true)
-        .open(&file)
-        .unwrap()
-        .set_modified(std::time::SystemTime::now() + Duration::from_secs(3600))
-        .unwrap();
-    assert_ne!(second, file_tag(&file), "the modification time changed");
-}
-
-#[test]
 fn the_confirmation_names_the_parts_the_size_and_the_folder() {
     i18n::set_language(Lang::En);
     let text = confirm_text(
@@ -378,7 +342,7 @@ fn a_line_the_model_cannot_give_back_is_kept_but_not_counted_as_done_and_tried_a
 #[test]
 fn the_local_engine_is_unavailable_without_a_program_or_a_published_download() {
     let models = Path::new("/models");
-    let found = engine::Engine {
+    let found = runtime::Engine {
         exe: "/usr/bin/llama-server".into(),
         gpu: true,
     };

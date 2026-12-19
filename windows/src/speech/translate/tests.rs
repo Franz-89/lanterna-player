@@ -21,7 +21,7 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 use crate::speech::gpu::Hardware;
-use crate::speech::coord::Feed;
+use lanterna_core::speech::coord::Feed;
 use crate::video::engine::Events;
 use std::time::Duration;
 use lanterna_core::speech::Cue;
@@ -41,31 +41,6 @@ use super::backend::delete_model_after_stopping_server;
 use super::backend::cleanup_legacy_if_verified;
 use super::backend::Backend;
 use crate::strings::Lang;
-
-#[test]
-fn the_translation_entry_depends_on_target_and_source() {
-    assert_eq!(cache_tag("IT", "gen"), "tr-it-gen");
-    assert_ne!(cache_tag("it", "emb3"), cache_tag("it", "emb4"));
-    // A generated source is told apart by the key of its own entry (spoken language, audio track).
-    assert_ne!(cache_tag("it", "0123456789abcdef"), cache_tag("it", "fedcba9876543210"));
-    assert_ne!(file_tag(std::path::Path::new("C:/a.srt")), file_tag(std::path::Path::new("C:/b.srt")));
-    assert_eq!(file_tag(std::path::Path::new("C:/a.srt")), file_tag(std::path::Path::new("c:\\A.srt")));
-}
-
-#[test]
-fn an_edited_subtitle_file_is_translated_again() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("a.srt");
-    std::fs::write(&file, "1\n00:00:01,000 --> 00:00:02,000\nHello\n\n").unwrap();
-    let first = file_tag(&file);
-    assert_eq!(first, file_tag(&file), "stable while the file does not change");
-    std::fs::write(&file, "1\n00:00:01,000 --> 00:00:02,000\nHello there\n\n").unwrap();
-    assert_ne!(first, file_tag(&file), "the size changed");
-    // Same size, later modification time.
-    let second = file_tag(&file);
-    std::fs::File::options().write(true).open(&file).unwrap().set_modified(std::time::SystemTime::now() + Duration::from_secs(3600)).unwrap();
-    assert_ne!(second, file_tag(&file), "the modification time changed");
-}
 
 #[test]
 fn the_confirmation_names_the_old_model_only_when_it_exists() {
@@ -748,4 +723,9 @@ fn legacy_model_is_deleted_only_after_the_new_one_is_verified() {
     assert_eq!(cleanup_legacy_if_verified(dir.path(), &fake_model, false, &go), legacy_bytes.len() as u64);
     assert!(!legacy.exists());
     assert!(logic::legacy_translation_files(dir.path()).is_empty());
+}
+
+#[test]
+fn the_tag_of_a_subtitle_file_ignores_the_case_and_the_separators_of_its_path() {
+    assert_eq!(file_tag(std::path::Path::new("C:/a.srt")), file_tag(std::path::Path::new("c:\\A.srt")));
 }

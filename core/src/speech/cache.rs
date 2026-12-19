@@ -281,5 +281,27 @@ impl SubtitleCache {
     }
 }
 
+/// The cache entry of a translation: the file, the target and the source. For generated subtitles
+/// the source is the key of their own entry, so another spoken language or audio track is another
+/// translation.
+pub fn translation_cache_tag(target: &str, source_tag: &str) -> String {
+    format!("tr-{}-{source_tag}", target.to_ascii_lowercase())
+}
+
+/// Finds the saved SRT of the translation of `media` into `target` from the source `source_tag` when
+/// its cache entry (under `subtitles`) has cues, and whether it covers a file `duration` long. Reads
+/// the disk: not for the window thread.
+pub fn lookup_translation(
+    subtitles: &Path,
+    media: &Path,
+    target: &str,
+    source_tag: &str,
+    duration: f64,
+) -> Option<(PathBuf, bool)> {
+    let key = cache_key_for_file(media, 0, &translation_cache_tag(target, source_tag)).ok()?;
+    let cache = SubtitleCache::open(subtitles, &key, media);
+    (!cache.cues().is_empty()).then(|| (cache.srt_path().to_path_buf(), cache.is_complete(duration)))
+}
+
 #[cfg(test)]
 mod tests;

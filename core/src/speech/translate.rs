@@ -253,5 +253,53 @@ pub struct Translated {
     pub done: bool,
 }
 
+/// Why a translation request failed, in the terms the user needs: the on-screen message names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TranslateFail {
+    Network,
+    Timeout,
+    Server(u16),
+    Other,
+}
+
+pub fn translate_failure(e: &SpeechError) -> TranslateFail {
+    use SpeechError as E;
+    match e {
+        E::Status { code, .. } => TranslateFail::Server(*code),
+        E::Timeout => TranslateFail::Timeout,
+        E::Io(_) | E::Http(_) => TranslateFail::Network,
+        E::Unsupported(_) | E::Parse(_) | E::BadBatch(_) => TranslateFail::Other,
+    }
+}
+
+/// A failure that retrying cannot fix. The translation stops at once. An answer that cannot be
+/// understood is always final; an error status from the server is final only when it is one of
+/// `final_statuses` (a platform that has a server whose refusal means "stop" lists them).
+pub fn is_final(fail: TranslateFail, final_statuses: &[u16]) -> bool {
+    match fail {
+        TranslateFail::Network | TranslateFail::Timeout => false,
+        TranslateFail::Server(code) => final_statuses.contains(&code),
+        TranslateFail::Other => true,
+    }
+}
+
+/// What to say in the log about a failed request: the status and a fixed short reason, or the plain
+/// description of a transport error. Never the body of an answer, which may repeat what was sent.
+/// `reason_for` names the statuses the platform's server speaks about in its own words; the others
+/// get the common reason.
+pub fn describe_failure(e: &SpeechError, reason_for: impl Fn(u16) -> Option<&'static str>) -> String {
+    match e {
+        SpeechError::Status { code, .. } => {
+            let reason = reason_for(*code).unwrap_or(match code {
+                300..=399 => "redirect not followed",
+                500..=599 => "server error",
+                _ => "request refused",
+            });
+            format!("status {code} ({reason})")
+        }
+        other => other.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests;
