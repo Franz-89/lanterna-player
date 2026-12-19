@@ -60,6 +60,10 @@ case "$VULKAN" in
 esac
 
 # --- Source, at the pinned commit --------------------------------------------------------------------
+# A source folder left by an earlier run at another tag is replaced, not reused.
+if [ -d "$SRC/.git" ] && [ "$(git -C "$SRC" rev-parse HEAD 2>/dev/null || true)" != "$SHA" ]; then
+  rm -rf "$SRC"
+fi
 if [ ! -d "$SRC/.git" ]; then
   rm -rf "$SRC"
   git clone --quiet --branch "$TAG" --depth 1 "$REPO" "$SRC"

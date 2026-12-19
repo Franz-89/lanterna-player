@@ -2,8 +2,9 @@
 members = ["core", "windows", "windows/kit", "windows/setup"]
 resolver = "3"
 
+# Panics unwind (the default, no panic = "abort"): core wraps mpv callbacks and workers in catch_unwind
+# so one failing callback does not take the whole player down.
 [profile.release]
 opt-level = 3
 lto = true
 codegen-units = 1
-panic = "abort"

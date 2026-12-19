@@ -4,7 +4,7 @@ The Windows player: a native Rust executable built on `lanterna-core`, drawing i
 
 ## Project layout
 
-- Cargo workspace at the repository root: `Cargo.toml` with `members = ["core", "windows", "windows/kit", "windows/setup"]`, shared `target/`, `resolver = "3"`, release profile `opt-level = 3`, `lto = true`, `codegen-units = 1`, `panic = "abort"` (keep `panic = "unwind"` for tests).
+- Cargo workspace at the repository root: `Cargo.toml` with `members = ["core", "windows", "windows/kit", "windows/setup"]`, shared `target/`, `resolver = "3"`, release profile `opt-level = 3`, `lto = true`, `codegen-units = 1`, panic strategy left at the default (unwind), because core wraps its callbacks and workers in `catch_unwind`.
 - `windows/` is a binary crate `lanterna` (exe `lanterna.exe`), depending on `lanterna-core` by path and on Microsoft's `windows` crate. `build.rs` embeds an application manifest (PerMonitorV2 DPI awareness, long paths, Common Controls v6, supportedOS Windows 10/11) and an icon resource, and copies `vendor/libmpv/libmpv-2.dll` next to the exe.
 - Target Windows 10 (1809+) and Windows 11. Use Windows 11 features (Mica title bar, rounded corners, `Segoe UI Variable`, `Segoe Fluent Icons`) only when available, falling back to `Segoe UI` / `Segoe MDL2 Assets`.
 
