@@ -437,13 +437,7 @@ impl SettingsPanel {
     }
 
     fn highlight(&self, part: Part) -> Option<theme::Color> {
-        if self.pressed == Some(part) {
-            Some(theme::PRESSED_BG)
-        } else if self.hot == Some(part) {
-            Some(theme::HOVER_BG)
-        } else {
-            None
-        }
+        lanterna_kit::controls::interaction_highlight(self.hot == Some(part), self.pressed == Some(part))
     }
 
     fn draw_row(&self, c: &Canvas, i: usize, row: &Row) -> Result<()> {

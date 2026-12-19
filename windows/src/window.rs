@@ -13,7 +13,8 @@ use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM}
 use windows::Win32::Graphics::Gdi::{
     BLACK_BRUSH, GetMonitorInfoW, GetStockObject, HBRUSH, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITORINFO,
     MonitorFromRect, MonitorFromWindow};
-use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetSystemMetricsForDpi};
+use lanterna_kit::window::outer_size_for_client;
+use windows::Win32::UI::HiDpi::GetSystemMetricsForDpi;
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_DBLCLKS, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, GWL_STYLE, GetSystemMetrics, GetWindowLongPtrW,
     GetWindowPlacement, GetWindowRect, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, GWL_EXSTYLE, IDC_ARROW, LoadCursorW,
@@ -158,17 +159,9 @@ pub fn initial_placement(saved: Option<&WindowGeometry>, dpi: u32) -> Placement 
             return Placement { pos: Some((g.x, g.y)), size, maximized: g.maximized };
         }
     }
-    let mut r = RECT {
-        left: 0,
-        top: 0,
-        right: (theme::DEFAULT_CLIENT_W as f32 * scale) as i32,
-        bottom: (theme::DEFAULT_CLIENT_H as f32 * scale) as i32,
-    };
-    // SAFETY: valid RECT and constant style.
-    unsafe {
-        let _ = AdjustWindowRectExForDpi(&mut r, MAIN_STYLE, false, WINDOW_EX_STYLE(0), dpi);
-    }
-    Placement { pos: None, size: (r.right - r.left, r.bottom - r.top), maximized: false }
+    let client = ((theme::DEFAULT_CLIENT_W as f32 * scale) as i32, (theme::DEFAULT_CLIENT_H as f32 * scale) as i32);
+    let size = outer_size_for_client(client, MAIN_STYLE, WINDOW_EX_STYLE(0), dpi).unwrap_or(client);
+    Placement { pos: None, size, maximized: false }
 }
 
 /// Creates the (hidden) main window and its disabled video container child.
@@ -203,12 +196,8 @@ pub fn create_windows(hinst: HINSTANCE, p: &Placement) -> windows::core::Result<
 /// Smallest outer window size for the minimum client size at `dpi`.
 pub fn min_outer_size(dpi: u32) -> (i32, i32) {
     let s = dpi as f32 / 96.0;
-    let mut r = RECT { left: 0, top: 0, right: (theme::MIN_CLIENT_W as f32 * s) as i32, bottom: (theme::MIN_CLIENT_H as f32 * s) as i32 };
-    // SAFETY: valid RECT and constant style.
-    unsafe {
-        let _ = AdjustWindowRectExForDpi(&mut r, MAIN_STYLE, false, WINDOW_EX_STYLE(0), dpi);
-    }
-    (r.right - r.left, r.bottom - r.top)
+    let client = ((theme::MIN_CLIENT_W as f32 * s) as i32, (theme::MIN_CLIENT_H as f32 * s) as i32);
+    outer_size_for_client(client, MAIN_STYLE, WINDOW_EX_STYLE(0), dpi).unwrap_or(client)
 }
 
 /// Client size that shows a video of `video` pixels at `fraction` of the available area, keeping
@@ -256,9 +245,7 @@ pub fn fit_to_video(hwnd: HWND, video: (u32, u32), mode: WindowSize, center_on_m
             return;
         }
         let work = mi.rcWork;
-        let mut frame = RECT::default();
-        let _ = AdjustWindowRectExForDpi(&mut frame, MAIN_STYLE, false, WINDOW_EX_STYLE(0), dpi);
-        let (fw, fh) = (frame.right - frame.left, frame.bottom - frame.top);
+        let (fw, fh) = outer_size_for_client((0, 0), MAIN_STYLE, WINDOW_EX_STYLE(0), dpi).unwrap_or_default();
         let avail = ((work.right - work.left) - fw, (work.bottom - work.top) - fh);
         let min = (
             (theme::MIN_CLIENT_W as f32 * dpi as f32 / 96.0) as i32,

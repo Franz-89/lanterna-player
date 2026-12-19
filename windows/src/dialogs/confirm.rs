@@ -43,7 +43,8 @@ use windows::Win32::Graphics::DirectWrite::IDWriteTextFormat;
 use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, BeginPaint, EndPaint, GetMonitorInfoW, GetStockObject, HBRUSH, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, PAINTSTRUCT};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{BST_CHECKED, BST_UNCHECKED};
-use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForMonitor, GetDpiForSystem, MDT_EFFECTIVE_DPI};
+use lanterna_kit::window::outer_size_for_client;
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForSystem, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, GetKeyState, IsWindowEnabled, SetActiveWindow, VK_SHIFT};
 use windows::Win32::UI::Shell::SetWindowSubclass;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -239,10 +240,7 @@ fn work_area(monitor: HMONITOR) -> Option<[i32; 4]> {
 /// Outer size in pixels of a window with the client area of `layout` at `dpi`.
 fn frame_size(layout: &Layout, dpi: u32, ex_style: WINDOW_EX_STYLE) -> windows::core::Result<(i32, i32)> {
     let scale = dpi as f32 / 96.0;
-    let mut frame = RECT { left: 0, top: 0, right: pixels(layout.size.0, scale), bottom: pixels(layout.size.1, scale) };
-    // SAFETY: valid rectangle.
-    unsafe { AdjustWindowRectExForDpi(&mut frame, STYLE, false, ex_style, dpi)? };
-    Ok((frame.right - frame.left, frame.bottom - frame.top))
+    outer_size_for_client((pixels(layout.size.0, scale), pixels(layout.size.1, scale)), STYLE, ex_style, dpi)
 }
 
 fn child(parent: HWND, instance: HINSTANCE, class: PCWSTR, text: &str, style: WINDOW_STYLE) -> windows::core::Result<HWND> {

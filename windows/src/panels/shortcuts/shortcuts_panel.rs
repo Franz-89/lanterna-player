@@ -407,13 +407,8 @@ impl ShortcutsPanel {
         c.fill_rrect(Rect::new(0.0, 0.0, w, self.height), theme::SETTINGS_RADIUS, theme::SETTINGS_BG.with_alpha(0.6));
         c.text(strings::shortcuts_title(), Rect::new(x, 18.0, w - 2.0 * x - 44.0, 36.0), &c.fonts.title, theme::TEXT);
         let close = self.close_rect();
-        let state = if self.pressed == Some(Part::Close) {
-            theme::PRESSED_BG
-        } else if self.hot == Some(Part::Close) {
-            theme::HOVER_BG
-        } else {
-            theme::BUTTON_BG
-        };
+        let state = lanterna_kit::controls::interaction_highlight(self.hot == Some(Part::Close), self.pressed == Some(Part::Close))
+            .unwrap_or(theme::BUTTON_BG);
         c.fill_rrect(close, close.h / 2.0, state);
         c.stroke_rrect(close, close.h / 2.0, c.hairline(), theme::BUTTON_BORDER);
         c.icon(glyph::CLOSE, close, theme::CHEVRON_SIZE, theme::ICON);

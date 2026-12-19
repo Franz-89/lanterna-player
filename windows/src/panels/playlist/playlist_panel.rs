@@ -182,11 +182,8 @@ impl PlaylistPanel {
         let title = Rect::new(pad, 18.0, (self.width - 2.0 * pad - 44.0).max(0.0), 36.0);
         c.text(strings::text(Key::PlaylistTitle), title, &c.fonts.title, theme::TEXT);
         let close = self.close_rect();
-        let close_color = match (self.pressed, self.hot) {
-            (Some(Part::Close), _) => theme::PRESSED_BG,
-            (_, Some(Part::Close)) => theme::HOVER_BG,
-            _ => theme::BUTTON_BG,
-        };
+        let close_color = lanterna_kit::controls::interaction_highlight(self.hot == Some(Part::Close), self.pressed == Some(Part::Close))
+            .unwrap_or(theme::BUTTON_BG);
         c.fill_rrect(close, close.h / 2.0, close_color);
         c.stroke_rrect(close, close.h / 2.0, c.hairline(), theme::BUTTON_BORDER);
         c.icon(glyph::CLOSE, close, theme::CHEVRON_SIZE, theme::ICON);
@@ -206,8 +203,8 @@ impl PlaylistPanel {
                 c.fill_rrect(r, 7.0, theme::WARM.with_alpha(0.16));
                 c.fill_rrect(Rect::new(r.x + 3.0, r.y + 6.0, 2.0, r.h - 12.0), 1.0, theme::WARM);
             }
-            if self.pressed == Some(part) || self.hot == Some(part) {
-                c.fill_rrect(r, 7.0, if self.pressed == Some(part) { theme::PRESSED_BG } else { theme::HOVER_BG });
+            if let Some(bg) = lanterna_kit::controls::interaction_highlight(self.hot == Some(part), self.pressed == Some(part)) {
+                c.fill_rrect(r, 7.0, bg);
             }
             let text = Rect::new(r.x + 12.0, r.y, (r.w - 24.0).max(0.0), r.h);
             c.text(&self.names[i], text, &c.fonts.body, if current { theme::WARM } else { theme::TEXT });

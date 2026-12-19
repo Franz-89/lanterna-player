@@ -17,7 +17,7 @@ use lanterna_kit::util::Rect;
 use lanterna_kit::window::client_size;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::DirectWrite::IDWriteTextFormat;
-use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
+use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
 
 pub(crate) struct Dialog {
@@ -160,10 +160,7 @@ pub(crate) fn close_with(hwnd: HWND, chosen: Option<usize>) {
 }
 
 pub(crate) fn track_mouse(hwnd: HWND) {
-    let mut track =
-        TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
-    // SAFETY: valid structure.
-    let _ = unsafe { TrackMouseEvent(&mut track) };
+    let _ = lanterna_kit::window::track_mouse_leave(hwnd);
 }
 
 /// Subclass of the buttons: tells the dialog when their look may have changed.
