@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use lanterna_core::formats::{AUDIO_EXTENSIONS, VIDEO_EXTENSIONS};
+use lanterna_core::media::formats::{AUDIO_EXTENSIONS, VIDEO_EXTENSIONS};
 
 use super::*;
 

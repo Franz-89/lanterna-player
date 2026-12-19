@@ -17,7 +17,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use gtk::prelude::*;
 use gtk::{gdk, glib};
 use lanterna_core::ThumbnailGenerator;
-use lanterna_core::mpv::MpvLib;
+use lanterna_core::engine::mpv::MpvLib;
 
 /// Seconds covered by one thumbnail; the core caches one JPEG per bucket.
 pub const BUCKET_SECS: u64 = 5;
@@ -383,7 +383,7 @@ fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path) {
                     if !live {
                         break;
                     }
-                    let audio = lanterna_core::formats::kind_of_path(&path)
+                    let audio = lanterna_core::media::formats::kind_of_path(&path)
                         == Some(lanterna_core::MediaKind::Audio);
                     let produced = if audio {
                         g.cover_art(&path)

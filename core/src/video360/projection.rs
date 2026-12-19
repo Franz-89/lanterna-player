@@ -10,7 +10,7 @@
 //! - Matroska/WebM: `Video` > `StereoMode` and `Projection` (type, private data, pose), found through
 //!   the first `Tracks` element (or the `SeekHead` when the clusters come first).
 //! - Insta360 `.insv` / `.lrv`: always a dual fisheye ([`ProjectionKind::DualFisheye`]), the lens
-//!   geometry built from the calibration in the trailer ([`crate::insta360`], [`DualFisheye`]).
+//!   geometry built from the calibration in the trailer ([`crate::video360::insta360`], [`DualFisheye`]).
 //!
 //! Every read is bounded and every length is checked: truncated or garbage files give `None`, never
 //! a panic. [`detect`] is the entry point; files with other extensions are skipped without opening.
@@ -19,7 +19,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-use crate::{dji, horizon, insta360};
+use crate::video360::{dji, horizon, insta360};
 
 mod types;
 mod motion;

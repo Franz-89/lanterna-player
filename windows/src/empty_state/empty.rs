@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use lanterna_core::RecentEntry;
-use lanterna_core::recent::{ContinuePolicy, continue_position};
+use lanterna_core::library::recent::{ContinuePolicy, continue_position};
 
 use crate::controls::bottom_bar::draw_widget;
 use crate::draw::gfx::{Canvas, Gfx, Result};
@@ -16,7 +16,7 @@ use crate::strings;
 use crate::theme;
 use crate::platform::util::Rect;
 
-pub use lanterna_core::recent::progress;
+pub use lanterna_core::library::recent::progress;
 
 /// Where Continue watching resumes the entry; `None` when it starts from the beginning.
 pub fn resume_position(entry: &RecentEntry) -> Option<f64> {

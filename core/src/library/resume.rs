@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, Result};
-use crate::util::{file_key, now_secs, write_atomic};
+use crate::common::util::{file_key, now_secs, write_atomic};
 
 /// File name inside the data directory.
 pub const RESUME_FILE: &str = "resume.json";

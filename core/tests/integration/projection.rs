@@ -16,7 +16,7 @@ fn detection_reads_every_sample_flavour() {
     if !sample_or_skip("360-equirect-mono.mp4", true) {
         return;
     }
-    let d = |n: &str| lanterna_core::projection::detect(&sample(n, true));
+    let d = |n: &str| lanterna_core::video360::projection::detect(&sample(n, true));
     let mono = d("360-equirect-mono.mp4").expect("V2 mono");
     assert_eq!((mono.kind, mono.stereo), (ProjectionKind::Equirectangular, StereoLayout::Mono));
     assert_eq!((mono.yaw, mono.pitch, mono.roll, mono.coverage_h, mono.coverage_v), (0.0, 0.0, 0.0, 360.0, 180.0));
@@ -221,7 +221,7 @@ fn normal_files_pay_nothing_for_360_detection() {
             let runs: Vec<Duration> = (0..30)
                 .map(|_| {
                     let t = Instant::now();
-                    assert_eq!(lanterna_core::projection::detect(&path), None);
+                    assert_eq!(lanterna_core::video360::projection::detect(&path), None);
                     t.elapsed()
                 })
                 .collect();

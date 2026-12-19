@@ -1,13 +1,13 @@
 //! The value tables and labels of the settings rows: choices, language lists and the detail text lines.
 
 use super::*;
-use lanterna_core::tracks::{apply_preferred_language, preferred_language_options};
+use lanterna_core::media::tracks::{apply_preferred_language, preferred_language_options};
 
 // ---------------------------------------------------------------------------- value tables
 
 /// Languages offered for the audio and subtitle preferences (ISO 639-1 codes); their names come
 /// from the interface language.
-pub use lanterna_core::tracks::PREFERRED_LANGUAGES as LANGUAGES;
+pub use lanterna_core::media::tracks::PREFERRED_LANGUAGES as LANGUAGES;
 /// The choices of the model for generated subtitles, in display order.
 pub const SPEECH_MODELS: [(ModelChoice, i18n::Key); 3] = [
     (ModelChoice::Auto, i18n::Key::SpeechModelAuto),

@@ -2,7 +2,7 @@
 use std::io;
 use std::path::Path;
 
-use lanterna_core::formats::{AUDIO_EXTENSIONS, VIDEO_EXTENSIONS};
+use lanterna_core::media::formats::{AUDIO_EXTENSIONS, VIDEO_EXTENSIONS};
 use windows::Win32::Foundation::{ERROR_MORE_DATA, WIN32_ERROR};
 use windows::Win32::System::Registry::*;
 use windows::core::PCWSTR;

@@ -10,10 +10,10 @@ use std::sync::mpsc::{self, Sender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use lanterna_core::recent::{ContinuePolicy, continue_position};
+use lanterna_core::library::recent::{ContinuePolicy, continue_position};
 use lanterna_core::{RecentEntry, RecentList};
 
-pub use lanterna_core::recent::progress;
+pub use lanterna_core::library::recent::progress;
 
 /// The name a recent file is listed under.
 pub fn recent_name(path: &Path) -> String {
@@ -38,10 +38,10 @@ pub fn thumb_key(entry: &RecentEntry) -> (PathBuf, u64) {
 
 /// The rows of "Continue watching": unfinished files, newest first.
 pub fn continue_entries(entries: &[RecentEntry]) -> Vec<RecentEntry> {
-    lanterna_core::recent::continue_entries(entries, ContinuePolicy::default())
+    lanterna_core::library::recent::continue_entries(entries, ContinuePolicy::default())
 }
 
-pub use lanterna_core::recent_tracker::{Progress, RecentTracker as Tracker};
+pub use lanterna_core::library::recent_tracker::{Progress, RecentTracker as Tracker};
 
 /// Monotonic time for the tracker: the time since the first call.
 pub fn now() -> Duration {

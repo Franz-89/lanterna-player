@@ -8,7 +8,7 @@ pub mod wndproc;
 use std::sync::atomic::Ordering;
 
 use lanterna_core::WindowGeometry;
-use lanterna_core::window_geometry::{self, DeviceSnap, ModeMemory, Rect, RememberPolicy, RestorePolicy, Visibility, WholePixels, WindowMode};
+use lanterna_core::common::window_geometry::{self, DeviceSnap, ModeMemory, Rect, RememberPolicy, RestorePolicy, Visibility, WholePixels, WindowMode};
 use lanterna_core::settings::WindowSize;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{

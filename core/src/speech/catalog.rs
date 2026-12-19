@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::error::Result;
-use crate::util::{dir_size, remove_dir_if_exists};
+use crate::common::util::{dir_size, remove_dir_if_exists};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ComponentKind {

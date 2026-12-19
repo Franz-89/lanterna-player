@@ -3,7 +3,7 @@
 use super::*;
 use crate::audio_mode::AUDIO;
 use crate::pip::PIP;
-use lanterna_core::window_geometry::{
+use lanterna_core::common::window_geometry::{
     self, ModeMemory, RememberPolicy, RestorePolicy, Visibility, WindowMode,
 };
 

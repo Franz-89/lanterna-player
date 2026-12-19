@@ -9,7 +9,7 @@ use crate::video::engine::CoreEvent;
 use crate::menus::menu::{AudioDevice, delay_millis};
 use crate::strings::Key;
 
-pub(crate) use lanterna_core::playlist::AbLoop;
+pub(crate) use lanterna_core::library::playlist::AbLoop;
 
 /// The label of the A-B menu entry: what the next press does.
 pub(crate) fn ab_menu_key(ab: AbLoop) -> Key {

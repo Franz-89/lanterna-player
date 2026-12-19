@@ -4,7 +4,7 @@ use crate::theme;
 use crate::window::{SIZING, monitor_size, normal_size};
 use adw::prelude::*;
 use gtk::glib;
-use lanterna_core::window_geometry::{self, AspectRule, PipLimits, Precision};
+use lanterna_core::common::window_geometry::{self, AspectRule, PipLimits, Precision};
 
 /// Height the compact window never goes below.
 pub const PIP_MIN_H: i32 = 120;

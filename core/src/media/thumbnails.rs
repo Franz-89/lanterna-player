@@ -16,15 +16,15 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::error::{CoreError, Result};
-use crate::formats::MediaKind;
-use crate::dji;
-use crate::insta360::{self, Layout, TrailerInfo};
-use crate::insta360::open::mpv_quote;
-use crate::projection::{DualFisheye, FisheyeLens};
-use crate::mpv::{EndFileReason, Mpv, MpvEvent, MpvLib};
-use crate::player::{media_kind_from_tracks, parse_tracks};
-use crate::tracks::TrackKind;
-use crate::util::file_key;
+use crate::media::formats::MediaKind;
+use crate::video360::dji;
+use crate::video360::insta360::{self, Layout, TrailerInfo};
+use crate::video360::insta360::open::mpv_quote;
+use crate::video360::projection::{DualFisheye, FisheyeLens};
+use crate::engine::mpv::{EndFileReason, Mpv, MpvEvent, MpvLib};
+use crate::engine::player::{media_kind_from_tracks, parse_tracks};
+use crate::media::tracks::TrackKind;
+use crate::common::util::file_key;
 
 /// Width/granularity of a cached thumbnail in seconds.
 pub const BUCKET_SECS: u64 = 5;

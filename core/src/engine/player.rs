@@ -12,20 +12,20 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, Result};
-use crate::formats::MediaKind;
-use crate::insta360::open as insta360_open;
-use crate::insta360::speed::{Sample, Verdict, Window};
-use crate::mpv::{EndFileReason, GlRenderCallbacks, GlRenderContext, Mpv, MpvEvent, MpvFormat, MpvLib, MpvNode};
-use crate::playlist::{FolderPlaylist, Repeat};
-use crate::horizon::UpTrack;
-use crate::projection::{self, Projection, ProjectionKind, ProjectionOverride, Rotation, level_rotation};
-use crate::resume::{AUDIO_MIN_RESUME_DURATION, FilePrefs, ResumeRules, ResumeStore, SubtitleTrackChoice};
+use crate::media::formats::MediaKind;
+use crate::video360::insta360::open as insta360_open;
+use crate::video360::insta360::speed::{Sample, Verdict, Window};
+use crate::engine::mpv::{EndFileReason, GlRenderCallbacks, GlRenderContext, Mpv, MpvEvent, MpvFormat, MpvLib, MpvNode};
+use crate::library::playlist::{FolderPlaylist, Repeat};
+use crate::video360::horizon::UpTrack;
+use crate::video360::projection::{self, Projection, ProjectionKind, ProjectionOverride, Rotation, level_rotation};
+use crate::library::resume::{AUDIO_MIN_RESUME_DURATION, FilePrefs, ResumeRules, ResumeStore, SubtitleTrackChoice};
 use crate::settings::Settings;
-use crate::tracks::{TrackChoice, TrackPrefs, choose_tracks_with_file_prefs};
-use crate::view360::ViewState;
-use crate::view360::{self, FORCED_OPTIONS, shader_opts};
-pub use crate::tracks::{Track, TrackKind};
-use crate::util::file_key;
+use crate::media::tracks::{TrackChoice, TrackPrefs, choose_tracks_with_file_prefs};
+use crate::video360::view360::ViewState;
+use crate::video360::view360::{self, FORCED_OPTIONS, shader_opts};
+pub use crate::media::tracks::{Track, TrackKind};
+use crate::common::util::file_key;
 
 const HOOK_PRELOADED: &str = "on_preloaded";
 const HOOK_ID: u64 = 1000;
@@ -333,7 +333,7 @@ impl Player {
     /// Test hook: the continuous level of the file that plays is built from `track`, as if the
     /// camera's motion data had just been read.
     #[doc(hidden)]
-    pub fn simulate_level_track(&self, track: crate::horizon::UpTrack) {
+    pub fn simulate_level_track(&self, track: crate::video360::horizon::UpTrack) {
         if let Ok(s) = self.alive() {
             let generation = lock(&s.file).generation;
             s.store_track(generation, Arc::new(track));

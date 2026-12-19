@@ -24,7 +24,7 @@ impl InstaFile {
     }
 }
 
-/// State of the 360 degree mode (see [`crate::view360`]).
+/// State of the 360 degree mode (see [`crate::video360::view360`]).
 pub(super) struct V360 {
     /// Manual choice for the current file (cleared when another file is loaded).
     pub(super) override_: Option<ProjectionOverride>,
@@ -39,7 +39,7 @@ pub(super) struct V360 {
     pub(super) saved: Vec<(&'static str, String)>,
     /// Level dual-fisheye pictures with the camera's motion data ([`Settings::level_horizon`]).
     pub(super) level: bool,
-    /// The continuous level of the current file ([`crate::horizon`]), tagged with the file
+    /// The continuous level of the current file ([`crate::video360::horizon`]), tagged with the file
     /// generation it was built for: a track of an earlier file is never applied.
     pub(super) track: Option<(u64, Arc<UpTrack>)>,
     /// The level from the track at the playback time last followed (it replaces the fixed level of
@@ -67,8 +67,8 @@ impl V360 {
 
     /// The level a host projecting the picture itself applies ([`Player::sphere_view`]): the one
     /// the shader options carry.
-    pub(super) fn render_level(&self) -> Option<crate::projection::Rotation> {
-        crate::view360::level_rotation(&self.shown(), self.level)
+    pub(super) fn render_level(&self) -> Option<crate::video360::projection::Rotation> {
+        crate::video360::view360::level_rotation(&self.shown(), self.level)
     }
 
     /// Follows the track to playback time `t` of the file `generation`: the level becomes the one

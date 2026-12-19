@@ -320,7 +320,7 @@ impl Shared {
             // horizon does not jump and the menu item stays.
             let original_level = v.projection.lenses.and_then(|l| l.level);
             let detected = match (preview.is_some(), detected) {
-                (true, Some(mut d)) if d.kind == crate::projection::ProjectionKind::DualFisheye => {
+                (true, Some(mut d)) if d.kind == crate::video360::projection::ProjectionKind::DualFisheye => {
                     if let Some(lenses) = d.lenses.as_mut().filter(|l| l.level.is_none()) {
                         lenses.level = original_level;
                     }

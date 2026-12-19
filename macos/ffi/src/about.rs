@@ -1,6 +1,6 @@
 //! The bundled libraries listed in the licence README, for the About panel.
 
-use lanterna_core::components as core;
+use lanterna_core::common::components as core;
 
 /// A bundled library as listed in the licence README.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]

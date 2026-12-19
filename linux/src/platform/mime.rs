@@ -1,6 +1,6 @@
 //! The MIME types the desktop file claims, by file extension. The player decides what a file is
 //! from its tracks, but the file manager offers "Open with Lanterna" only for the types the desktop
-//! file lists, so that list must cover the extensions the core knows (`lanterna_core::formats`).
+//! file lists, so that list must cover the extensions the core knows (`lanterna_core::media::formats`).
 //!
 //! The table is the source of truth and the tests keep the three places in step: every extension of
 //! the core is either mapped here or named as having no shared MIME type, and the desktop file and

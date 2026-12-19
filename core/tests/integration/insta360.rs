@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use lanterna_core::mpv::MpvLib;
+use lanterna_core::engine::mpv::MpvLib;
 use lanterna_core::{
     EndReason, MediaInfo, ProjectionKind, ProjectionSource, Settings, SubtitleMode,
     ThumbnailGenerator, TrackKind,
@@ -15,7 +15,7 @@ use crate::support::*;
 
 #[test]
 fn synthetic_insta360_samples_are_recognised_with_their_calibration() {
-    use lanterna_core::insta360::{self, Layout};
+    use lanterna_core::video360::insta360::{self, Layout};
     let names = [
         "insta360/VID_20990101_000000_00_001.insv",
         "insta360/VID_20990101_000000_10_001.insv",
@@ -64,12 +64,12 @@ fn a_dji_osv_sample_is_detected_as_dual_fisheye_with_nominal_lenses_and_no_level
     if !sample_or_skip(OSV_SAMPLE, true) {
         return;
     }
-    let p = lanterna_core::projection::detect(&sample(OSV_SAMPLE, true)).expect("osv detected");
+    let p = lanterna_core::video360::projection::detect(&sample(OSV_SAMPLE, true)).expect("osv detected");
     assert_eq!((p.kind, p.source), (ProjectionKind::DualFisheye, ProjectionSource::Metadata));
     assert!(p.is_360());
     let d = p.lenses.expect("lens geometry");
     assert_eq!(d.level, None);
-    assert_eq!(d, lanterna_core::projection::DualFisheye::nominal(200.0));
+    assert_eq!(d, lanterna_core::video360::projection::DualFisheye::nominal(200.0));
 }
 
 #[test]
@@ -85,7 +85,7 @@ fn synthetic_insta360_samples_are_detected_as_dual_fisheye_with_their_lens_geome
         return;
     }
     for n in names {
-        let p = lanterna_core::projection::detect(&sample(n, true)).unwrap_or_else(|| panic!("{n} not detected"));
+        let p = lanterna_core::video360::projection::detect(&sample(n, true)).unwrap_or_else(|| panic!("{n} not detected"));
         assert_eq!((p.kind, p.source, p.yaw, p.pitch, p.roll), (ProjectionKind::DualFisheye, ProjectionSource::Metadata, 0.0, 0.0, 0.0), "{n}");
         assert!(p.is_360(), "{n}");
         let l = p.lenses.expect("lens geometry").lenses;
@@ -305,7 +305,7 @@ fn deciding_how_to_open_an_insta360_file_takes_well_under_a_frame() {
     let path = sample(INSTA_PAIR, true);
     let t = Instant::now();
     for _ in 0..20 {
-        assert!(lanterna_core::insta360::inspect(&path).is_some());
+        assert!(lanterna_core::video360::insta360::inspect(&path).is_some());
     }
     let each = t.elapsed() / 20;
     eprintln!("insta360::inspect of a pair: {each:?}");

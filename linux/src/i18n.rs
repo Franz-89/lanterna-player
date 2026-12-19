@@ -5,7 +5,7 @@
 #[cfg(not(test))]
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use lanterna_core::tracks::{
+use lanterna_core::media::tracks::{
     TrackLabelParts, TrackLanguage, track_label_parts, track_language_key,
 };
 
@@ -145,10 +145,10 @@ pub fn text_in(lang: Lang, key: Key) -> &'static str {
 }
 
 fn format_text(key: Key, values: &[(&str, &str)]) -> String {
-    lanterna_core::text::format_template(
+    lanterna_core::common::text::format_template(
         text(key),
         values,
-        lanterna_core::text::TemplateMode::SinglePass,
+        lanterna_core::common::text::TemplateMode::SinglePass,
     )
 }
 

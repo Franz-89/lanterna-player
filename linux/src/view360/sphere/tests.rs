@@ -72,13 +72,14 @@ fn follow_continuous_level(loader: &Arc<GlLoader>, file: &Path) {
     let before = redraws.load(Ordering::SeqCst);
     let (s, c) = 20f64.to_radians().sin_cos();
     let up = [s, c, 0.0];
-    let track = lanterna_core::horizon::UpTrack::new(0.0, 1.0, vec![up; 5]).expect("track");
+    let track =
+        lanterna_core::video360::horizon::UpTrack::new(0.0, 1.0, vec![up; 5]).expect("track");
     player.simulate_level_track(track);
     assert!(
         redraws.load(Ordering::SeqCst) > before,
         "the paused picture is not drawn again"
     );
-    let want = lanterna_core::projection::level_rotation(up).expect("level");
+    let want = lanterna_core::video360::projection::level_rotation(up).expect("level");
     let got = player.sphere_view().2.expect("the track's level");
     let close = got
         .iter()
@@ -370,10 +371,10 @@ pub fn render_png(dir: &str) {
 
 /// The lens calibration of a real DJI Osmo 360 clip (3840 x 3840 per lens), for tracks of
 /// `side` x `side` pixels.
-fn osmo_360_calibration(side: f64) -> lanterna_core::dji::Calibration {
+fn osmo_360_calibration(side: f64) -> lanterna_core::video360::dji::Calibration {
     let s = side / 3840.0;
     let lens = |fx: f64, cx: f64, cy: f64, k: [f64; 5], (yaw, pitch, roll): (f64, f64, f64)| {
-        lanterna_core::dji::LensModel {
+        lanterna_core::video360::dji::LensModel {
             fx: fx * s,
             fy: fx * s,
             cx: cx * s,
@@ -386,7 +387,7 @@ fn osmo_360_calibration(side: f64) -> lanterna_core::dji::Calibration {
             roll,
         }
     };
-    lanterna_core::dji::Calibration {
+    lanterna_core::video360::dji::Calibration {
         lenses: [
             lens(
                 1046.38,

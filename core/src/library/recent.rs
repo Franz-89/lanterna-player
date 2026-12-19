@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, Result};
-use crate::util::{canonical_media_path, normalize_media_separators, now_secs, write_atomic};
+use crate::common::util::{canonical_media_path, normalize_media_separators, now_secs, write_atomic};
 
 pub const RECENT_FILE: &str = "recent.json";
 pub const MAX_RECENT_ENTRIES: usize = 20;

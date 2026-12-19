@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::resume::{FilePrefs, SubtitleTrackChoice};
+use crate::library::resume::{FilePrefs, SubtitleTrackChoice};
 pub use crate::settings::SubtitleMode;
 
 /// Kind of a media track.

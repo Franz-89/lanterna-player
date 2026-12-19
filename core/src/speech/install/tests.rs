@@ -174,7 +174,7 @@ fn a_component_is_verified_by_size_and_hash_and_never_by_size_alone() {
     let digest: [u8; 32] = {
         // The SHA-256 of "hello world".
         let hex = "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9";
-        crate::util::decode_hex_32(hex).unwrap()
+        crate::common::util::decode_hex_32(hex).unwrap()
     };
     let hex: &'static str = "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9";
     let component = Component { size: body.len() as u64, sha256: hex, zip: false, ..WHISPER_SMALL };

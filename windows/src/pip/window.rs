@@ -5,7 +5,7 @@ use lanterna_kit::window::{dpi_of, monitor_info, set_dwm_i32};
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
 use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, GWL_STYLE, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_NOTOPMOST, HWND_TOPMOST, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, WINDOWPLACEMENT, WS_CLIPCHILDREN, WS_POPUP, WS_THICKFRAME, WS_VISIBLE};
-use lanterna_core::window_geometry::{self, AspectRule, PipLimits, Precision, Rect};
+use lanterna_core::common::window_geometry::{self, AspectRule, PipLimits, Precision, Rect};
 use crate::theme;
 use crate::window::{WindowState, is_topmost};
 

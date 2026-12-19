@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use lanterna_core::mpv::{Mpv, MpvLib, MpvNode};
+use lanterna_core::engine::mpv::{Mpv, MpvLib, MpvNode};
 use lanterna_core::{
     CoreError, EndReason, MediaInfo, MediaKind, PlaybackState, Player, PlayerConfig, PlayerListener, SeekPrecision,
     ThumbnailGenerator, TrackKind,

@@ -1,5 +1,5 @@
 use super::*;
-use crate::formats::MediaKind;
+use crate::media::formats::MediaKind;
 use crate::Projection;
 use std::time::Instant;
 

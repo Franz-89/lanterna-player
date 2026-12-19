@@ -197,7 +197,7 @@ fn request(port: u16, method: &str, path: &str, headers: &[(&str, &str)], body: 
     let deadline = Deadline(Instant::now() + timeout);
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let stream = TcpStream::connect_timeout(&addr, deadline.left()?).map_err(|e| {
-        if crate::util::is_timeout(e.kind()) { SpeechError::Timeout } else { SpeechError::Io(format!("cannot connect to 127.0.0.1:{port}: {e}")) }
+        if crate::common::util::is_timeout(e.kind()) { SpeechError::Timeout } else { SpeechError::Io(format!("cannot connect to 127.0.0.1:{port}: {e}")) }
     })?;
     let _ = stream.set_nodelay(true);
     let mut head = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nAccept: */*\r\n");

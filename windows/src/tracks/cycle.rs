@@ -4,7 +4,7 @@ use crate::controls::osd::Osd;
 use crate::app::App;
 use std::path::PathBuf;
 use lanterna_core::TrackKind;
-use lanterna_core::tracks::next_track_id;
+use lanterna_core::media::tracks::next_track_id;
 use crate::strings::Key;
 
 impl App {

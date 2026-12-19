@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::audio_mode::is_audio;
-use lanterna_core::window_geometry::{self, DeviceSnap};
+use lanterna_core::common::window_geometry::{self, DeviceSnap};
 
 /// Scale of a window-size choice in logical pixels per video pixel, or `None` for Custom (the window
 /// stays as the user left it). Original is one video pixel per physical screen pixel, so it is

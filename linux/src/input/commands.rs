@@ -7,8 +7,8 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gdk, glib};
 use lanterna_core::TrackKind;
-use lanterna_core::formats::{ScreenshotNamePolicy, screenshot_base};
-use lanterna_core::tracks::next_track_id;
+use lanterna_core::media::formats::{ScreenshotNamePolicy, screenshot_base};
+use lanterna_core::media::tracks::next_track_id;
 
 use crate::app::state::Inner;
 use crate::i18n;
@@ -332,7 +332,11 @@ impl Inner {
     /// Whether there is a file to step to: always inside a folder when the folder repeats, as the
     /// playlist wraps round.
     pub(crate) fn can_step_file(&self, forward: bool) -> bool {
-        lanterna_core::playlist::can_step(self.s.borrow().folder, forward, self.controller.repeat())
+        lanterna_core::library::playlist::can_step(
+            self.s.borrow().folder,
+            forward,
+            self.controller.repeat(),
+        )
     }
 
     fn step_file(self: &Rc<Self>, forward: bool) {

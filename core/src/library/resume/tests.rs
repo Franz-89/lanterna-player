@@ -195,9 +195,9 @@ fn file_key_changes_with_content_size() {
     let dir = tempfile::tempdir().unwrap();
     let p = dir.path().join("v.mkv");
     std::fs::write(&p, b"abc").unwrap();
-    let k1 = crate::util::file_key(&p).unwrap();
-    assert_eq!(k1, crate::util::file_key(&p).unwrap());
+    let k1 = crate::common::util::file_key(&p).unwrap();
+    assert_eq!(k1, crate::common::util::file_key(&p).unwrap());
     std::fs::write(&p, b"abcdef").unwrap();
-    assert_ne!(k1, crate::util::file_key(&p).unwrap());
-    assert!(crate::util::file_key(&dir.path().join("missing.mkv")).is_err());
+    assert_ne!(k1, crate::common::util::file_key(&p).unwrap());
+    assert!(crate::common::util::file_key(&dir.path().join("missing.mkv")).is_err());
 }

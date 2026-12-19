@@ -323,14 +323,16 @@ pub fn build_cast(c: &CastMenu) -> Vec<Entry> {
 /// The entries of the menu for `s`, in display order.
 pub fn build(s: &MenuState) -> Vec<Entry> {
     // Fill screen and rotation do not apply to a sphere, which has its own view.
-    let can = lanterna_core::commands::capabilities(&lanterna_core::commands::CommandContext {
-        has_media: s.has_media,
-        audio_file: s.audio_file,
-        is_360: s.is_360,
-        loading: s.loading,
-        pip: s.pip,
-        playlist_count: s.playlist_count,
-    });
+    let can = lanterna_core::media::commands::capabilities(
+        &lanterna_core::media::commands::CommandContext {
+            has_media: s.has_media,
+            audio_file: s.audio_file,
+            is_360: s.is_360,
+            loading: s.loading,
+            pip: s.pip,
+            playlist_count: s.playlist_count,
+        },
+    );
     let (video, flat_video) = (can.video, can.flat_video);
     let mut audio: Vec<Entry> = if s.audio.is_empty() {
         vec![plain(Action::Audio(0), i18n::menu_no_tracks(), false, None)]

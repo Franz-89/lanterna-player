@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
 use std::time::{Duration, Instant, SystemTime};
 
-pub use crate::util::decode_hex_32;
+pub use crate::common::util::decode_hex_32;
 use sha2::{Digest, Sha256};
 
 /// Why [`fetch_verified`] did not leave a file behind.

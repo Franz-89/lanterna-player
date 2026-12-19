@@ -1,5 +1,5 @@
 use super::*;
-use lanterna_core::recent::CONTINUE_LIMIT;
+use lanterna_core::library::recent::CONTINUE_LIMIT;
 
 #[test]
 fn recent_rows_use_file_names_and_valid_progress() {

@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 use lanterna_core::{
     EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, Projection, Result as CoreResult, Settings, Track,
 };
-use lanterna_core::formats::MediaKind;
-use lanterna_core::playlist::{OpenSelection, OpenSelectionPolicy, natural_cmp, prepare_open};
+use lanterna_core::media::formats::MediaKind;
+use lanterna_core::library::playlist::{OpenSelection, OpenSelectionPolicy, natural_cmp, prepare_open};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 

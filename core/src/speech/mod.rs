@@ -48,7 +48,7 @@ pub enum SpeechError {
 
 impl From<std::io::Error> for SpeechError {
     fn from(e: std::io::Error) -> Self {
-        if crate::util::is_timeout(e.kind()) {
+        if crate::common::util::is_timeout(e.kind()) {
             SpeechError::Timeout
         } else {
             SpeechError::Io(e.to_string())
@@ -58,7 +58,7 @@ impl From<std::io::Error> for SpeechError {
 
 /// Seed of the multipart boundary: unique enough per request.
 pub(crate) fn boundary_seed() -> u64 {
-    crate::util::fnv1a64(format!("{:?}", std::time::SystemTime::now()).as_bytes())
+    crate::common::util::fnv1a64(format!("{:?}", std::time::SystemTime::now()).as_bytes())
 }
 
 pub use cache::{SubtitleCache, cache_key, cache_key_for_file, default_subtitles_dir};
