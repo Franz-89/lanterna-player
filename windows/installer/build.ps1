@@ -24,7 +24,7 @@ Set-Location $root
 if (-not $Version) { $Version = Get-LanternaVersion $root }
 if (-not $OutDir) { $OutDir = Join-Path $root 'windows\installer\dist' }
 
-if (-not (Test-Path 'vendor\libmpv\licenses\README.txt')) { throw 'Missing vendor\libmpv\licenses\README.txt: the installer must ship the libmpv licences (build libmpv with windows\tools\build-libmpv.sh)' }
+if (-not (Test-Path 'vendor\libmpv\licenses\README.txt')) { throw 'Missing vendor\libmpv\licenses\README.txt: the installer must ship the libmpv licences (build libmpv with libmpv\build-libmpv.sh)' }
 
 # A payload left in the environment would make this first build embed it.
 Remove-Item Env:\LANTERNA_PAYLOAD -ErrorAction SilentlyContinue
