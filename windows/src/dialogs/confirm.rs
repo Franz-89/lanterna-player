@@ -37,7 +37,7 @@ use std::sync::{Arc, OnceLock};
 
 use lanterna_kit::gfx::{Align, Fonts, Gfx, Panel};
 use lanterna_kit::strings::{self};
-use lanterna_kit::window::{dpi_of, monitor_dpi, monitor_info, style_frame, top_level_class};
+use lanterna_kit::window::{ChildWindowSpec, create_child, dpi_of, monitor_dpi, monitor_info, style_frame, top_level_class};
 use windows::Win32::Foundation::{E_FAIL, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::DirectWrite::IDWriteTextFormat;
 use windows::Win32::Graphics::Gdi::{HMONITOR, MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
@@ -45,7 +45,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{BST_CHECKED, BST_UNCHECKED};
 use lanterna_kit::window::outer_size_for_client;
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, GetKeyState, IsWindowEnabled, SetActiveWindow, VK_SHIFT};
-use windows::Win32::UI::Shell::SetWindowSubclass;
+use windows::Win32::UI::Shell::SUBCLASSPROC;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{Error, PCWSTR, w};
 
@@ -221,34 +221,13 @@ fn frame_size(layout: &Layout, dpi: u32, ex_style: WINDOW_EX_STYLE) -> windows::
     outer_size_for_client((pixels(layout.size.0, scale), pixels(layout.size.1, scale)), STYLE, ex_style, dpi)
 }
 
-fn child(parent: HWND, instance: HINSTANCE, class: PCWSTR, text: &str, style: WINDOW_STYLE) -> windows::core::Result<HWND> {
-    let text = wide(text);
-    // SAFETY: the text is NUL terminated and outlives the call.
-    unsafe {
-        CreateWindowExW(
-            WINDOW_EX_STYLE(0),
-            class,
-            PCWSTR(text.as_ptr()),
-            WS_CHILD | WS_VISIBLE | style,
-            0,
-            0,
-            0,
-            0,
-            Some(parent),
-            None,
-            Some(instance),
-            None,
-        )
-    }
+/// A native child control of the dialog (the dialog's own pixels are drawn over it).
+fn child(parent: HWND, instance: HINSTANCE, class: PCWSTR, text: &str, style: WINDOW_STYLE, subclass: SUBCLASSPROC) -> windows::core::Result<HWND> {
+    create_child(parent, instance, ChildWindowSpec { class, text, style, rect: [0; 4], subclass })
 }
 
 fn button(parent: HWND, instance: HINSTANCE, label: &str, kind: i32) -> windows::core::Result<HWND> {
-    let hwnd = child(parent, instance, w!("BUTTON"), label, WS_TABSTOP | WINDOW_STYLE(kind as u32))?;
-    // SAFETY: the subclass procedure lives as long as the process.
-    if !unsafe { SetWindowSubclass(hwnd, Some(button_proc), 1, parent.0 as usize) }.as_bool() {
-        return Err(Error::from_thread());
-    }
-    Ok(hwnd)
+    child(parent, instance, w!("BUTTON"), label, WS_TABSTOP | WINDOW_STYLE(kind as u32), Some(button_proc))
 }
 
 /// Everything the dialog needs once its window exists.
@@ -266,7 +245,7 @@ fn build(
     let gfx = Gfx::new(hwnd)?;
     let panel = Panel::new(&gfx, &gfx.root)?;
     // The message is a native text window, for screen readers; its pixels are hidden by the drawing.
-    let message = child(hwnd, instance, w!("STATIC"), text, WINDOW_STYLE(SS_NOPREFIX | SS_NOTIFY))?;
+    let message = child(hwnd, instance, w!("STATIC"), text, WINDOW_STYLE(SS_NOPREFIX | SS_NOTIFY), None)?;
     let check = check
         .map(|label| button(hwnd, instance, label, BS_AUTOCHECKBOX).map(|hwnd| CheckBox { hwnd, label: label.to_string() }))
         .transpose()?;

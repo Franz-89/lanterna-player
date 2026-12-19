@@ -1,14 +1,15 @@
 //! Win32 frame, icon and DPI helpers used by the app and setup.
 
 use std::ffi::c_void;
-use windows::Win32::Foundation::{HINSTANCE, HWND, RECT};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWINDOWATTRIBUTE, DwmSetWindowAttribute};
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForMonitor, GetDpiForSystem, GetDpiForWindow, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
+use windows::Win32::UI::Shell::{SUBCLASSPROC, SetWindowSubclass};
 use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, BeginPaint, EndPaint, GetMonitorInfoW, GetStockObject, HBRUSH, HMONITOR, MONITORINFO, PAINTSTRUCT};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, GetMessageW, GetSystemMetrics, HCURSOR, HICON, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, MSG, SM_CXICON, SM_CXSMICON,
-    SM_CYICON, SM_CYSMICON, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WNDCLASS_STYLES, WNDCLASSEXW, WNDPROC,
+    CreateWindowExW, DispatchMessageW, GetMessageW, PostMessageW, GetSystemMetrics, HCURSOR, HICON, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, MSG, SM_CXICON, SM_CXSMICON,
+    SM_CYICON, SM_CYSMICON, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WNDCLASS_STYLES, WNDCLASSEXW, WNDPROC, WS_CHILD, WS_VISIBLE,
 };
 use windows::core::{Error, PCWSTR};
 
@@ -157,5 +158,54 @@ pub fn top_level_class(instance: HINSTANCE, name: PCWSTR, proc: WNDPROC, style: 
             lpszClassName: name,
             ..Default::default()
         }
+    }
+}
+
+/// A native child window that sits under the composition layer.
+pub struct ChildWindowSpec<'a> {
+    pub class: PCWSTR,
+    pub text: &'a str,
+    /// Styles beyond `WS_CHILD | WS_VISIBLE`.
+    pub style: WINDOW_STYLE,
+    /// Left, top, width, height in pixels.
+    pub rect: [i32; 4],
+    /// Subclass procedure installed as id 1 with the parent as reference data; none leaves the child as created.
+    pub subclass: SUBCLASSPROC,
+}
+
+/// Creates the child window of `parent` described by `spec` and installs its subclass.
+pub fn create_child(parent: HWND, instance: HINSTANCE, spec: ChildWindowSpec<'_>) -> windows::core::Result<HWND> {
+    let text = crate::util::wide(spec.text);
+    let [x, y, w, h] = spec.rect;
+    // SAFETY: the text is NUL terminated and outlives the call.
+    let hwnd = unsafe {
+        CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            spec.class,
+            PCWSTR(text.as_ptr()),
+            WS_CHILD | WS_VISIBLE | spec.style,
+            x,
+            y,
+            w,
+            h,
+            Some(parent),
+            None,
+            Some(instance),
+            None,
+        )?
+    };
+    // SAFETY: the subclass procedure lives as long as the process.
+    if spec.subclass.is_some() && !unsafe { SetWindowSubclass(hwnd, spec.subclass, 1, parent.0 as usize) }.as_bool() {
+        return Err(Error::from_thread());
+    }
+    Ok(hwnd)
+}
+
+/// Tells the window `parent` (the reference data of a child's subclass) that the child's look may have changed:
+/// posts `notification` carrying `message` when it is one of `watched`.
+pub fn forward_control_event(parent: usize, notification: u32, message: u32, watched: &[u32]) {
+    if watched.contains(&message) {
+        // SAFETY: posting to the parent window; a destroyed window only makes the call fail.
+        let _ = unsafe { PostMessageW(Some(HWND(parent as *mut _)), notification, WPARAM(message as usize), LPARAM(0)) };
     }
 }

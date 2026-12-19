@@ -7,7 +7,7 @@ use super::ui::Ui;
 use super::STYLE;
 use super::EX_STYLE;
 use std::cell::RefCell;
-use lanterna_kit::window::{client_size, dpi_of, monitor_info};
+use lanterna_kit::window::{client_size, dpi_of, forward_control_event, monitor_info};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromRect};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
@@ -83,27 +83,22 @@ pub(crate) unsafe extern "system" fn child_proc(
         let _ = unsafe { RemoveWindowSubclass(hwnd, Some(child_proc), id) };
     }
     let value = unsafe { DefSubclassProc(hwnd, msg, wp, lp) };
-    if matches!(
+    forward_control_event(
+        parent,
+        CONTROL_EVENT,
         msg,
-        WM_MOUSEMOVE
-            | WM_MOUSELEAVE
-            | WM_LBUTTONDOWN
-            | WM_LBUTTONUP
-            | WM_CAPTURECHANGED
-            | WM_SETFOCUS
-            | WM_KILLFOCUS
-            | WM_KEYDOWN
-            | WM_KEYUP
-    ) {
-        let _ = unsafe {
-            PostMessageW(
-                Some(HWND(parent as *mut _)),
-                CONTROL_EVENT,
-                WPARAM(msg as usize),
-                LPARAM(0),
-            )
-        };
-    }
+        &[
+            WM_MOUSEMOVE,
+            WM_MOUSELEAVE,
+            WM_LBUTTONDOWN,
+            WM_LBUTTONUP,
+            WM_CAPTURECHANGED,
+            WM_SETFOCUS,
+            WM_KILLFOCUS,
+            WM_KEYDOWN,
+            WM_KEYUP,
+        ],
+    );
     value
 }
 
