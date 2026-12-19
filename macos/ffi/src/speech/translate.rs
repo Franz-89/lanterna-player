@@ -1,5 +1,5 @@
 //! One translation on its own thread: read the subtitles to translate, make sure the engine is there
-//! (a model on this computer, or the online service the user set up), then translate from the
+//! (a model on this computer), then translate from the
 //! playback position onwards, ten lines at a time, into a second cache entry that the window shows
 //! as a track. Like the generation it never touches the player; it only sends [`TranslateEvent`]s.
 

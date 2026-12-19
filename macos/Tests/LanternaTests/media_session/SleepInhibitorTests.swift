@@ -6,21 +6,32 @@ final class SleepInhibitorTests: XCTestCase {
         MediaSnapshot(hasMedia: true, title: "Film", duration: 100, position: 1, paused: false, ended: false)
     }
 
-    func testPlayingVideoHoldsTheDisplay() {
-        XCTAssertTrue(SleepInhibitor.wantsDisplayAwake(video()))
+    func testPlayingVideoHoldsDisplayAndSystem() {
+        XCTAssertEqual(SleepInhibitor.hold(for: video()), .displayAndSystem)
+        let options = SleepInhibitor.options(for: .displayAndSystem)
+        XCTAssertEqual(options?.contains(.idleDisplaySleepDisabled), true)
+        XCTAssertEqual(options?.contains(.idleSystemSleepDisabled), true)
     }
 
-    func testPausedEndedClosedAndAudioDoNotHold() {
+    func testPlayingAudioHoldsOnlyTheSystem() {
+        var s = video()
+        s.isAudio = true
+        XCTAssertEqual(SleepInhibitor.hold(for: s), .system)
+        let options = SleepInhibitor.options(for: .system)
+        XCTAssertEqual(options?.contains(.idleSystemSleepDisabled), true)
+        XCTAssertEqual(options?.contains(.idleDisplaySleepDisabled), false)
+        s.paused = true
+        XCTAssertEqual(SleepInhibitor.hold(for: s), .none)
+    }
+
+    func testPausedEndedAndClosedDoNotHold() {
         var s = video()
         s.paused = true
-        XCTAssertFalse(SleepInhibitor.wantsDisplayAwake(s))
+        XCTAssertEqual(SleepInhibitor.hold(for: s), .none)
         s = video()
         s.ended = true
-        XCTAssertFalse(SleepInhibitor.wantsDisplayAwake(s))
-        s = video()
-        s.isAudio = true
-        XCTAssertFalse(SleepInhibitor.wantsDisplayAwake(s))
-        XCTAssertFalse(SleepInhibitor.wantsDisplayAwake(MediaSnapshot()))
+        XCTAssertEqual(SleepInhibitor.hold(for: s), .none)
+        XCTAssertEqual(SleepInhibitor.hold(for: MediaSnapshot()), .none)
     }
 
     func testHoldFollowsTheSnapshot() {
@@ -35,6 +46,14 @@ final class SleepInhibitorTests: XCTestCase {
         XCTAssertFalse(inhibitor.isHolding)
         inhibitor.update(video())
         inhibitor.update(MediaSnapshot())
+        XCTAssertFalse(inhibitor.isHolding)
+        var audio = video()
+        audio.isAudio = true
+        inhibitor.update(audio)
+        XCTAssertEqual(inhibitor.current, .system)
+        inhibitor.update(video())
+        XCTAssertEqual(inhibitor.current, .displayAndSystem)
+        inhibitor.release()
         XCTAssertFalse(inhibitor.isHolding)
     }
 }
