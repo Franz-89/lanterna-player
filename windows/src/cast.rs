@@ -8,7 +8,7 @@
 pub mod firewall;
 mod cast_ui;
 
-use std::marker::PhantomData;
+use crate::platform::sleep_guard::SleepGuard;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -21,14 +21,11 @@ use lanterna_core::settings::{KnownTv, MAX_KNOWN_TVS};
 use lanterna_core::cast::dlna::{CommandKind, DlnaError, description, ssdp};
 use lanterna_core::cast::{
     CastController, CastError, CastListener, CastPrefs, CastSource, ControllerConfig, EncoderCaps, FfmpegObserver, Reason,
-    Renderer, RendererInfo, TransportState, local_ip_towards,
-};
+    Renderer, RendererInfo, TransportState, local_ip_towards};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::NetworkManagement::IpHelper::{
-    GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST, GetAdaptersAddresses, IP_ADAPTER_ADDRESSES_LH,
-};
+    GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST, GetAdaptersAddresses, IP_ADAPTER_ADDRESSES_LH};
 use windows::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN};
-use windows::Win32::System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{PCWSTR, w};
@@ -764,28 +761,8 @@ pub fn release_controller(slot: &ControllerSlot) -> Option<Arc<CastController>> 
 // No sleep while casting
 // ---------------------------------------------------------------------------------------------
 
-/// Keeps the PC awake (not the display) while it lives. The execution state belongs to the thread
-/// that sets it, so create and drop it on the UI thread.
-pub struct SleepGuard(PhantomData<*const ()>);
 
-impl SleepGuard {
-    pub fn new() -> SleepGuard {
-        // SAFETY: plain call; the state is restored in `drop` on the same thread.
-        unsafe {
-            SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
-        }
-        SleepGuard(PhantomData)
-    }
-}
 
-impl Drop for SleepGuard {
-    fn drop(&mut self) {
-        // SAFETY: plain call.
-        unsafe {
-            SetThreadExecutionState(ES_CONTINUOUS);
-        }
-    }
-}
 
 // ---------------------------------------------------------------------------------------------
 // The cast mode as a state machine (pure)
