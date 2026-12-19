@@ -41,7 +41,7 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     /// Creates the player in render-API mode. Throws when libmpv or the data folder cannot be used.
     init() throws {
         let dirs = defaultDirs()
-        let loaded = try loadSettings(dir: dirs.configDir, language: SystemLanguage.current)
+        let loaded = try AppSettingsFile.load(dirs: dirs)
         settings = loaded
         player = try Player(
             libmpvPath: LibMpv.path, dataDir: dirs.dataDir, renderApi: true,
@@ -58,11 +58,7 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
             NotificationCenter.default.post(name: .lanternaSphereChanged, object: nil, userInfo: ["levelHorizon": new.levelHorizon])
         }
         run("update settings") { try $0.updateSettings(settings: new) }
-        do {
-            try saveSettings(settings: new, dir: defaultDirs().configDir)
-        } catch {
-            Log.error("cannot save settings: \(error)")
-        }
+        AppSettingsFile.save(new)
     }
 
     func open(_ path: String) throws {
