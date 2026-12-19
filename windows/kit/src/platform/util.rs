@@ -16,14 +16,7 @@ pub fn wide(s: &str) -> Vec<u16> {
 
 
 /// `mm:ss`, or `h:mm:ss` from one hour on. Negative and non-finite values show as zero.
-pub fn fmt_time(secs: f64) -> String {
-    let t = if secs.is_finite() && secs > 0.0 { secs as u64 } else { 0 };
-    if t >= 3600 {
-        format!("{}:{:02}:{:02}", t / 3600, (t / 60) % 60, t % 60)
-    } else {
-        format!("{:02}:{:02}", t / 60, t % 60)
-    }
-}
+pub use lanterna_core::time_format::format_clock as fmt_time;
 
 /// Rectangle in device-independent pixels (or pixels, depending on the caller).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
