@@ -136,6 +136,49 @@ pub fn is_media_file(path: String) -> bool {
     lc::formats::is_media_file(Path::new(&path))
 }
 
+/// The track to select after `current` when cycling through `ids` (in track order): the first one when
+/// `current` is not in the list, `None` ("off") after the last one when `allow_off`, else the first again.
+#[uniffi::export]
+pub fn next_track_id(ids: Vec<i64>, current: Option<i64>, allow_off: bool) -> Option<i64> {
+    lc::tracks::next_track_id(&ids, current, allow_off)
+}
+
+/// ISO 639-1 codes of the languages offered for the preferred audio and subtitle languages, in list order.
+#[uniffi::export]
+pub fn preferred_languages() -> Vec<String> {
+    lc::tracks::PREFERRED_LANGUAGES.iter().map(|c| c.to_string()).collect()
+}
+
+/// The choices of a preferred-language row: the language codes in display order (a current language that
+/// is not offered comes first, in lowercase), then the app adds its "no preference" option.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LanguageOptions {
+    pub codes: Vec<String>,
+    /// The option matching the current language; `codes.len()` (the "no preference" option) when none.
+    pub selected: u32,
+}
+
+/// Choices of a preferred-language row and the one matching `current` (the first preferred language).
+#[uniffi::export]
+pub fn preferred_language_options(current: Option<String>) -> LanguageOptions {
+    let options = lc::tracks::preferred_language_options(current.as_deref());
+    LanguageOptions { selected: u32::try_from(options.selected).unwrap_or(u32::MAX), codes: options.codes }
+}
+
+/// Preferred-language list after choosing option `index` of a row built from `preferred_language_options`
+/// for `list`: the choice goes first, the other entries stay as fall-backs (at most three in all).
+#[uniffi::export]
+pub fn apply_preferred_language(list: Vec<String>, index: u32) -> Vec<String> {
+    lc::tracks::apply_preferred_language(&list, index as usize)
+}
+
+/// File name of a screenshot on macOS: `<title> <timestamp>.png`, the title made safe for a file name
+/// (`fallback` when nothing is left).
+#[uniffi::export]
+pub fn screenshot_file_name(title: String, fallback: String, timestamp: String) -> String {
+    lc::formats::screenshot_name(&title, &fallback, &timestamp, lc::formats::ScreenshotNamePolicy::MACOS)
+}
+
 /// Seconds before the end from which a file counts as watched to the end.
 #[uniffi::export]
 pub fn resume_end_margin() -> f64 {
