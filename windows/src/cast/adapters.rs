@@ -1,6 +1,7 @@
 //! Local network adapters: which ones a TV search and the stream server can use.
 
 use std::net::Ipv4Addr;
+use lanterna_core::cast::discovery::unique_private_ipv4;
 use windows::Win32::NetworkManagement::IpHelper::{GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST, GetAdaptersAddresses, IP_ADAPTER_ADDRESSES_LH};
 use windows::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN};
 
@@ -31,15 +32,8 @@ pub(crate) fn is_virtual(adapter: &AdapterInfo) -> bool {
 /// IPv4 addresses to search from: adapters that are up, Ethernet or Wi-Fi, not virtual, with an
 /// address in a private range (10/8, 172.16/12, 192.168/16). VPNs are other interface types.
 pub fn usable_addresses(adapters: &[AdapterInfo]) -> Vec<Ipv4Addr> {
-    let mut out = Vec::new();
-    for a in adapters.iter().filter(|a| a.up && matches!(a.if_type, IF_ETHERNET | IF_WIFI) && !is_virtual(a)) {
-        for ip in a.addresses.iter().filter(|ip| ip.is_private()) {
-            if !out.contains(ip) {
-                out.push(*ip);
-            }
-        }
-    }
-    out
+    let eligible = adapters.iter().filter(|a| a.up && matches!(a.if_type, IF_ETHERNET | IF_WIFI) && !is_virtual(a));
+    unique_private_ipv4(eligible.flat_map(|a| a.addresses.iter().copied()))
 }
 
 /// The adapters of this PC (IPv4 only), from `GetAdaptersAddresses`.

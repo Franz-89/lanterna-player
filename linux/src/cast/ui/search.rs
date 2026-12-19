@@ -148,7 +148,7 @@ impl Inner {
                 let state = i18n::text(if a.leaving {
                     Key::CastStateWaiting
                 } else {
-                    a.machine.phase().key()
+                    cast::phase_key(a.machine.phase())
                 });
                 i18n::cast_status(&a.device.name, state)
             }

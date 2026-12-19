@@ -47,15 +47,10 @@ pub(super) fn is_virtual(name: &str) -> bool {
 /// IPv4 addresses to search from: interfaces that are up, not loopback, not point-to-point, not
 /// virtual, with an address in a private range (10/8, 172.16/12, 192.168/16).
 pub fn usable_addresses(interfaces: &[Interface]) -> Vec<Ipv4Addr> {
-    let mut out = Vec::new();
-    for i in interfaces.iter().filter(|i| {
-        i.up && !i.loopback && !i.point_to_point && !is_virtual(&i.name) && i.address.is_private()
-    }) {
-        if !out.contains(&i.address) {
-            out.push(i.address);
-        }
-    }
-    out
+    let eligible = interfaces
+        .iter()
+        .filter(|i| i.up && !i.loopback && !i.point_to_point && !is_virtual(&i.name));
+    unique_private_ipv4(eligible.map(|i| i.address))
 }
 
 /// The IPv4 addresses of this computer's interfaces, from `getifaddrs`.

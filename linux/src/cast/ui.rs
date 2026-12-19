@@ -17,7 +17,8 @@ use lanterna_core::cast::CastPrefs;
 
 use crate::app::state::{Inner, alive};
 use crate::cast::{
-    self, Active, CastEvent, CastJob, Effect, Failure, Leave, Machine, MediaKey, Phase, SleepGuard,
+    self, Active, CastEvent, CastJob, Effect, Failure, Leave, Machine, MediaKey, Notice, Phase,
+    SleepGuard, notice_key,
 };
 use crate::controls::layout::WidgetId;
 use crate::controls::notice::Severity;

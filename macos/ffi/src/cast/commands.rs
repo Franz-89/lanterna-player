@@ -141,7 +141,7 @@ impl Shared {
     }
 
     pub(super) fn toggle_pause(&self) {
-        let phase = self.lock().active.as_ref().map(|a| a.machine.phase());
+        let phase = self.lock().active.as_ref().map(|a| CastPhase::from(a.machine.phase()));
         match phase {
             Some(CastPhase::Playing) => self.pause(),
             Some(CastPhase::Paused) => self.play(),

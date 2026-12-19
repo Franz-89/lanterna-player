@@ -9,7 +9,7 @@
 //! Swift observer ([`CastObserver`]), which hops to the main thread. Swift never holds cast state of
 //! its own beyond the last [`CastSnapshot`].
 
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::channel;
@@ -17,12 +17,12 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use lanterna_core as lc;
-use lc::cast::dlna::{CommandKind, DlnaError, description, ssdp};
+use lc::cast::dlna::{CommandKind, DlnaError};
 use lc::cast::{
     CastController, CastError, CastListener, CastPrefs, CastSource, ControllerConfig, EncoderCaps, FfmpegObserver, Quality, Reason,
-    Renderer, RendererInfo, TransportState,
+    Renderer, TransportState,
 };
-use lc::settings::{KnownTv as CoreKnownTv, MAX_KNOWN_TVS};
+use lc::settings::KnownTv as CoreKnownTv;
 
 use crate::Player;
 

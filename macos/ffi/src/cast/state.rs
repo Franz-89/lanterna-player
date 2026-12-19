@@ -89,7 +89,7 @@ impl Shared {
         devices.sort_by_key(|d| d.name.to_lowercase());
         let session = state.active.as_ref().map(|a| CastSessionInfo {
             device_name: a.device.name.clone(),
-            phase: if a.leaving { CastPhase::Waiting } else { a.machine.phase() },
+            phase: if a.leaving { CastPhase::Waiting } else { CastPhase::from(a.machine.phase()) },
             position: a.machine.position(),
             duration: a.machine.duration().unwrap_or(0.0),
             volume: a.volume,
@@ -133,7 +133,7 @@ impl Shared {
         let spawned = std::thread::Builder::new().name("lanterna-cast-search".into()).spawn(move || {
             let adapters = (me.adapters)();
             log::info!("cast: searching for TVs from {adapters:?}");
-            let (devices, known) = discover(&adapters, &known);
+            let (devices, known) = discover(&adapters, &known, true);
             log::info!("cast: found {} TV(s): {:?}", devices.len(), devices.iter().map(|d| d.name.as_str()).collect::<Vec<_>>());
             // The flag goes before the result, so the snapshot of the result says "not searching".
             drop(guard);
@@ -183,7 +183,7 @@ impl Shared {
                 if let Some(active) = current(state, id) {
                     active.machine.started(now);
                     active.started_once = true;
-                    out.notices.extend(plan_notice(&reasons));
+                    out.notices.extend(plan_notice(&reasons).map(CastNotice::from));
                     out.changed = true;
                 }
             }
@@ -216,7 +216,7 @@ impl Shared {
                 if active.leaving {
                     let pos = position.unwrap_or(active.machine.position());
                     // Playing again, unless it was paused here and the TV was not playing either.
-                    let play = !active.was_paused || active.machine.phase() == CastPhase::Playing;
+                    let play = !active.was_paused || active.machine.phase() == Phase::Playing;
                     out.left = self.end_cast(state, if play { CastResume::Play } else { CastResume::Pause }, pos, None, false);
                     out.changed = true;
                 }
@@ -232,7 +232,7 @@ impl Shared {
             let duration = active.machine.duration().unwrap_or(0.0);
             let leave = |me: &Arc<Self>, state: &mut State, resume, pos, notice| me.end_cast(state, resume, pos, Some(notice), true);
             match effect {
-                Effect::Hint(notice) => out.notices.push(notice),
+                Effect::Hint(notice) => out.notices.push(notice.into()),
                 Effect::CommandFailed => out.notices.push(CastNotice::CommandFailed),
                 Effect::Leave(Leave::Ended) => {
                     out.left = leave(self, state, CastResume::Pause, (duration - 1.0).max(0.0), CastNotice::Ended)
