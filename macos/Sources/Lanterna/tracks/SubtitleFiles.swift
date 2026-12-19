@@ -4,5 +4,6 @@ import UniformTypeIdentifiers
 
 /// Subtitle file extensions the "Carica sottotitoli…" panel offers.
 enum SubtitleFiles {
-    static let extensions = ["srt", "ass", "ssa", "sub", "vtt", "idx", "sup"]
+    /// The core's list, the one the Windows and Linux pickers use.
+    static let extensions = subtitleExtensions()
 }

@@ -10,7 +10,10 @@ use crate::*;
 /// subtitle languages, an existing file is left as it is. `None` falls back to the environment.
 #[uniffi::export]
 pub fn load_settings(dir: String, language: Option<String>) -> Res<Settings> {
-    let core = lc::Settings::load_with_language(Path::new(&dir), language.as_deref())?;
+    // A settings folder that cannot be written (read-only, full disk) must not stop the app: it runs on
+    // the defaults, as the Windows and Linux apps do.
+    let core = lc::Settings::load_with_language(Path::new(&dir), language.as_deref())
+        .unwrap_or_else(|_| lc::Settings::for_language(language.as_deref()));
     remember_core_settings(&core);
     Ok(core.into())
 }
@@ -133,6 +136,15 @@ pub fn video_extensions() -> Vec<String> {
         .collect()
 }
 
+/// Extensions of subtitle files, lowercase without the dot (the list every app's picker offers).
+#[uniffi::export]
+pub fn subtitle_extensions() -> Vec<String> {
+    lc::media::formats::SUBTITLE_EXTENSIONS
+        .iter()
+        .map(|e| e.to_string())
+        .collect()
+}
+
 /// Extensions treated as audio, lowercase without the dot.
 #[uniffi::export]
 pub fn audio_extensions() -> Vec<String> {
@@ -242,10 +254,11 @@ pub fn can_step_in_folder(index: u32, count: u32, forward: bool, repeat: Repeat)
 }
 
 fn continue_policy(end_margin: f64) -> lc::library::recent::ContinuePolicy {
-    // Swift compares the watched fraction as a `CGFloat` (a `Double`), not as `Float`.
+    // The watched fraction is compared as the Rust apps do, so an entry right at the threshold is
+    // classified the same on every platform.
     lc::library::recent::ContinuePolicy {
         end_margin,
-        wide_progress: true,
+        ..Default::default()
     }
 }
 

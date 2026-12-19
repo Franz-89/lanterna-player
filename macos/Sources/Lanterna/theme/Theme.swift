@@ -55,8 +55,8 @@ enum Theme {
 
     // MARK: OSD, glyph, tooltip, empty state
 
-    /// Differs from Windows and Linux (`OSD_W` is 760 there; a possible drift, see the pull request that moved the shared values).
-    static let osdW: CGFloat = 520
+    /// The widest the message pill gets; the same as `OSD_W` on Windows and Linux.
+    static let osdW: CGFloat = 760
     static let osdH: CGFloat = 44
     /// Top of the message when the title would run into it, and how far it slides while it fades in.
     static let osdTopBelowTitle: CGFloat = 54

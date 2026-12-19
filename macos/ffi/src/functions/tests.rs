@@ -100,17 +100,11 @@ fn the_bridged_rules_follow_core() {
         opened_at: 1,
     };
     assert!(
-        !recent_is_finished(entry.clone(), 0.0),
-        "Swift compares the fraction in double precision"
+        recent_is_finished(entry.clone(), 0.0),
+        "the fraction is compared in single precision, like the Rust apps"
     );
-    assert_eq!(
-        recent_continue_position(entry.clone(), 0.0),
-        Some(94.99999999)
-    );
-    assert_eq!(
-        recent_continue_entries(vec![entry.clone()], 0.0),
-        vec![entry]
-    );
+    assert_eq!(recent_continue_position(entry.clone(), 0.0), None);
+    assert!(recent_continue_entries(vec![entry], 0.0).is_empty());
     assert_eq!(
         prepare_open_files(vec![
             "/v/b.mp4".into(),
@@ -127,4 +121,33 @@ fn the_bridged_rules_follow_core() {
             path: "/v/notes.txt".into()
         }
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn settings_that_cannot_be_written_load_as_defaults() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
+    // A user that can write anyway (root) cannot show the failure: nothing to check then.
+    let writable = std::fs::write(dir.path().join("probe"), b"").is_ok();
+    let loaded = load_settings(
+        dir.path().to_string_lossy().into_owned(),
+        Some("it-IT".into()),
+    );
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    if !writable {
+        let settings = loaded.expect("a read-only settings folder must not stop the app");
+        assert_eq!(
+            settings.audio_languages.first().map(String::as_str),
+            Some("it")
+        );
+    }
+}
+
+#[test]
+fn the_subtitle_picker_offers_the_core_list() {
+    let list = subtitle_extensions();
+    assert!(list.iter().any(|e| e == "smi"));
+    assert_eq!(list.len(), lc::media::formats::SUBTITLE_EXTENSIONS.len());
 }

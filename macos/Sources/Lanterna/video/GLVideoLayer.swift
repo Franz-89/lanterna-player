@@ -5,7 +5,7 @@ import OpenGL.GL3
 /// `CAOpenGLLayer` that draws mpv's frames into the renderer's OpenGL context: it asks the player to
 /// render into the layer's framebuffer.
 @available(macOS, deprecated: 10.14, message: "OpenGL is deprecated; mpv's render API on macOS still uses it")
-final class GLVideoLayer: CAOpenGLLayer, @unchecked Sendable {
+final class GLVideoLayer: CAOpenGLLayer {
     /// Called on the main thread after each draw with whether a new video frame was drawn.
     var onDraw: ((Bool) -> Void)?
 

@@ -9,7 +9,14 @@ private let openGLLibrary = dlopen("/System/Library/Frameworks/OpenGL.framework/
 @available(macOS, deprecated: 10.14, message: "OpenGL is deprecated; mpv's render API on macOS still uses it")
 @objc(LanternaGLRenderer)
 final class GLRenderer: NSObject, RenderHost, VideoRenderer, @unchecked Sendable {
-    fileprivate(set) var player: Player?
+    /// Read from the render thread and the colour queue, cleared on the main thread by `detach`: always under
+    /// `playerLock`.
+    fileprivate(set) var player: Player? {
+        get { playerLock.withLock { storedPlayer } }
+        set { playerLock.withLock { storedPlayer = newValue } }
+    }
+    private let playerLock = NSLock()
+    private var storedPlayer: Player?
     fileprivate(set) var pixelFormat: CGLPixelFormatObj?
     fileprivate(set) var context: CGLContextObj?
     /// Set and read on the main thread only.
@@ -197,11 +204,14 @@ final class GLRenderer: NSObject, RenderHost, VideoRenderer, @unchecked Sendable
 
     func detach() {
         guard let player, let context else { return }
+        // Nothing starts to use the player from here on, and the colour work already running is finished
+        // before the player is released.
+        self.player = nil
+        colourQueue.sync {}
         CGLSetCurrentContext(context)
         sphere.free()
         player.detachRenderer()
         CGLSetCurrentContext(nil)
-        self.player = nil
     }
 
     enum GLError: Error { case noContext }
