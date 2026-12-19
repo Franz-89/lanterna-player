@@ -29,6 +29,8 @@ pub enum RowId {
     SubtitleBackground,
     /// The model that recognizes the speech of generated subtitles.
     SpeechModel,
+    /// Translate the subtitles by itself when they are in another language.
+    TranslateAuto,
     /// The space the speech models use, with the button that deletes them.
     SpeechSpace,
     RememberRecent,
@@ -428,6 +430,14 @@ pub fn rows_for(s: &Settings, speech_bytes: u64) -> Vec<Row> {
             ),
         },
         Row {
+            id: RowId::TranslateAuto,
+            label: strings::text(strings::Key::SettingTranslateAuto),
+            hint: Some(strings::text(strings::Key::SettingTranslateAutoHint)),
+            control: Control::Switch {
+                on: s.translate_auto,
+            },
+        },
+        Row {
             id: RowId::SpeechSpace,
             label: strings::text(strings::Key::SettingSpeechSpace),
             hint: None,
@@ -505,6 +515,7 @@ pub fn apply_change(s: &mut Settings, c: Change) -> bool {
                 .unwrap_or_default()
         }
         // A button, not a setting: the window asks and deletes.
+        RowId::TranslateAuto => s.translate_auto = c.index == 1,
         RowId::SpeechSpace => {}
         RowId::RememberRecent => s.remember_recent = c.index == 1,
         RowId::ClearerDialogue => s.clearer_dialogue = c.index == 1,
@@ -1296,5 +1307,26 @@ mod tests {
             r.y >= theme::SETTINGS_HEADER_H && r.bottom() <= 300.0,
             "focused row {r:?} is visible"
         );
+    }
+
+    #[test]
+    fn the_automatic_translation_switch_follows_the_speech_model_and_maps_both_values() {
+        strings::set_language(strings::Lang::En);
+        let mut settings = Settings::default();
+        let rows = rows_for(&settings, 0);
+        let i = at(&rows, RowId::TranslateAuto);
+        assert_eq!(i, at(&rows, RowId::SpeechModel) + 1);
+        assert_eq!(rows[i].control, Control::Switch { on: false });
+        assert_eq!(rows[i].label, "Translate subtitles automatically");
+        assert_eq!(rows[i].hint, Some("Everything stays on this PC."));
+        for on in [true, false] {
+            let change = Change {
+                row: RowId::TranslateAuto,
+                index: usize::from(on),
+            };
+            assert!(apply_change(&mut settings, change));
+            assert_eq!(settings.translate_auto, on);
+            assert!(!apply_change(&mut settings, change), "no change, no save");
+        }
     }
 }

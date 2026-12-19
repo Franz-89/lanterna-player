@@ -277,6 +277,25 @@ impl Inner {
         });
     }
 
+    /// A swap of the generated track is on its way.
+    pub(super) fn speech_adding_track(&self) -> bool {
+        self.speech
+            .borrow()
+            .track
+            .as_ref()
+            .is_some_and(|t| t.adding)
+    }
+
+    /// A question of the generation may be on screen (or about to be), or the models are being deleted.
+    pub(super) fn speech_may_be_asking(&self) -> bool {
+        let speech = self.speech.borrow();
+        speech.deleting
+            || speech
+                .run
+                .as_ref()
+                .is_some_and(|r| r.phase == Phase::Preparing)
+    }
+
     /// The id mpv gave the generated track, once it is added.
     pub(super) fn speech_track_id(&self) -> Option<i64> {
         self.speech.borrow().track.as_ref().and_then(|t| t.id)
@@ -511,6 +530,7 @@ impl Inner {
     /// track states start over, so no swap whose answer is now discarded leaves one stuck.
     pub(super) fn speech_opening(self: &Rc<Self>) {
         speech::file_changed();
+        self.auto_file_loading();
         self.speech_cancel(false);
         self.translate_cancel_keeping_follow();
         if let Some(track) = self.speech.borrow_mut().track.as_mut() {

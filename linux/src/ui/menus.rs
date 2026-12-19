@@ -796,6 +796,7 @@ impl Inner {
                 Box::new(|| strings::subtitles_off().to_owned())
             }
         };
+        self.auto_user_chose_subtitle();
         self.controller.select_subtitle(id);
         self.cast_tracks_changed();
         self.osd(render, theme::OSD_HOLD);

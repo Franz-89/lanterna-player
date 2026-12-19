@@ -141,6 +141,7 @@ fn config(dir: &std::path::Path, events: &Arc<Events>, source: Source, port: u16
         stop: Arc::new(AtomicBool::new(false)),
         slot: Arc::new(ServerSlot::default()),
         feed: Arc::new(Feed::default()),
+        setup_only: false,
     }
 }
 

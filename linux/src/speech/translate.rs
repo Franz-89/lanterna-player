@@ -15,7 +15,8 @@ use lanterna_core::speech::source::{CANCELLED, TrackSource, load_cues_cancellabl
 use lanterna_core::speech::translate::CONTEXT_LINES;
 use lanterna_core::speech::whisper::wait_ready;
 use lanterna_core::speech::{
-    ChatClient, Cue, HttpTransport, LocalHttp, SubtitleCache, cache_key, cache_key_for_file,
+    ChatClient, Cue, HttpTransport, LocalHttp, SubtitleCache, TranslationModel, cache_key,
+    cache_key_for_file,
 };
 
 use super::coord::{Claim, Feed};
@@ -60,6 +61,9 @@ pub struct Config {
     pub slot: Arc<ServerSlot>,
     /// Says when the generated text grows and whether it still can.
     pub feed: Arc<Feed>,
+    /// Only gets the engine and the model ready (the question, the download) and ends: the opt-in
+    /// of the automatic translation, before there is anything to translate.
+    pub setup_only: bool,
 }
 
 /// A line that could not be translated is tried this many times in one run, then left for a later one.
@@ -70,6 +74,21 @@ const MAX_LINE_TRIES: u32 = 2;
 /// translation.
 pub fn cache_tag(target: &str, source_tag: &str) -> String {
     format!("tr-{}-{source_tag}", target.to_ascii_lowercase())
+}
+
+/// Finds the saved SRT of this translation when its cache entry has lines, and whether it covers the
+/// whole file. Reads the disk: not for the window thread.
+pub fn check_cache(
+    dirs: &Dirs,
+    media: &Path,
+    target: &str,
+    source_tag: &str,
+    duration: f64,
+) -> Option<(PathBuf, bool)> {
+    let key = cache_key_for_file(media, 0, &cache_tag(target, source_tag)).ok()?;
+    let cache = SubtitleCache::open(&dirs.subtitles, &key, media);
+    (!cache.cues().is_empty())
+        .then(|| (cache.srt_path().to_path_buf(), cache.is_complete(duration)))
 }
 
 /// A tag for an external subtitle file: its path, size and modification time, so that a file that
@@ -183,7 +202,7 @@ enum Backend {
 }
 
 /// What the local engine needs before it can start.
-enum LocalPlan {
+pub enum LocalPlan {
     /// This computer cannot translate locally in this version (no engine can be had).
     Unavailable,
     Ready {
@@ -194,7 +213,7 @@ enum LocalPlan {
 
 /// Where the engine comes from: the search of [`engine::resolve_llama_here`], and "unavailable" when
 /// there is no engine and none that can be downloaded (the Flatpak, or a release not published yet).
-fn local_plan(resolution: Resolution, models: &Path) -> LocalPlan {
+pub fn local_plan(resolution: Resolution, models: &Path) -> LocalPlan {
     match resolution {
         Resolution::Found(engine) => LocalPlan::Ready {
             exe: engine.exe,
@@ -210,6 +229,43 @@ fn local_plan(resolution: Resolution, models: &Path) -> LocalPlan {
 
 fn run(cfg: &Config) -> TOutcome {
     phase(cfg, TPhase::Preparing);
+    if stopped(cfg) {
+        return TOutcome::Cancelled;
+    }
+    // A complete saved translation is served before the engine or the model are looked at: only new
+    // translation work needs them.
+    if !cfg.setup_only
+        && let Some((srt, true)) = check_cache(
+            &cfg.dirs,
+            &cfg.media,
+            &cfg.target,
+            &cfg.source_tag,
+            cfg.duration,
+        )
+    {
+        send(
+            cfg,
+            TranslateEvent::Progress {
+                session: cfg.session,
+                percent: 100,
+            },
+        );
+        send(
+            cfg,
+            TranslateEvent::Covered {
+                session: cfg.session,
+                ranges: vec![(0.0, cfg.duration)],
+            },
+        );
+        send(
+            cfg,
+            TranslateEvent::Track {
+                session: cfg.session,
+                srt,
+            },
+        );
+        return TOutcome::Complete;
+    }
     #[cfg(test)]
     if let Some(port) = cfg.test_server {
         let client = ChatClient::new(
@@ -278,6 +334,9 @@ fn run(cfg: &Config) -> TOutcome {
     };
     if stopped(cfg) {
         return TOutcome::Cancelled;
+    }
+    if cfg.setup_only {
+        return TOutcome::Complete;
     }
     translate(cfg, &mut backend)
 }
@@ -394,6 +453,13 @@ fn translate(cfg: &Config, backend: &mut Backend) -> TOutcome {
     let mut cache = SubtitleCache::open(&cfg.dirs.subtitles, &key, &cfg.media);
     let duration = cfg.duration;
     let show = |cache: &SubtitleCache| {
+        send(
+            cfg,
+            TranslateEvent::Covered {
+                session: cfg.session,
+                ranges: cache.covered().to_vec(),
+            },
+        );
         send(
             cfg,
             TranslateEvent::Track {
@@ -620,6 +686,9 @@ fn translate(cfg: &Config, backend: &mut Backend) -> TOutcome {
         let done = logic::done_ranges((start, end), &failed);
         let cues: Vec<Cue> = translated.into_iter().map(|t| t.cue).collect();
         let saved = claim.write(&cfg.stop, || {
+            // A translation is in the target language by definition: settled from the start.
+            cache.lock_language(&cfg.target);
+            cache.set_model(TranslationModel::Light.id());
             cache.remove_cues_in((start, end));
             cache.add_chunk_ranges(&done, cues)
         });
@@ -738,6 +807,7 @@ mod tests {
             stop: Arc::new(AtomicBool::new(false)),
             slot: Arc::new(ServerSlot::default()),
             feed: Arc::new(Feed::default()),
+            setup_only: false,
         }
     }
 

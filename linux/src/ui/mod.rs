@@ -9,6 +9,7 @@ mod a11y;
 mod about;
 mod anim;
 mod audio;
+mod auto_translate_ui;
 mod cast_ui;
 mod commands;
 mod confirm;
@@ -229,6 +230,8 @@ struct Inner {
     speech: RefCell<speech_ui::SpeechUi>,
     /// The translation of subtitles: the run and the translated track.
     translate: RefCell<translate_ui::TranslateUi>,
+    /// Automatic translation: the question, the option's runs and the indicator.
+    auto: RefCell<auto_translate_ui::AutoUi>,
 }
 
 pub struct Controls {
@@ -288,6 +291,7 @@ impl Controls {
             cast_events: crate::cast::Events::new(),
             speech: RefCell::new(speech_ui::SpeechUi::new(crate::speech::Dirs::resolve())),
             translate: RefCell::new(translate_ui::TranslateUi::new()),
+            auto: RefCell::default(),
             s: RefCell::new(State {
                 anim: Animator::default(),
                 ticking: false,
@@ -797,6 +801,7 @@ impl Inner {
                 || m.glyph_progress < 1.0
                 || m.panel_t > 0.0
                 || !m.status.is_empty()
+                || m.working.is_some()
         });
         let empty = self.layer.read(|m| m.empty);
         if shown && (empty || self.s.borrow().ready || self.is_audio()) {
@@ -912,6 +917,8 @@ impl Inner {
                 self.on_loaded(info);
                 self.speech_loaded(info);
                 self.translate_loaded(info);
+                self.auto_loaded();
+                self.auto_check();
                 self.menus_file_changed();
             }
             Update::PreviewLoaded(info) => self.on_preview_loaded(info),
@@ -1206,6 +1213,7 @@ impl Inner {
         self.speech_state();
         self.translate_state();
         self.sync_bar();
+        self.sync_working();
     }
 
     // ------------------------------------------------------------------ OSD and glyph
@@ -2062,6 +2070,7 @@ impl Inner {
             self.osd(|| strings::no_subtitles().to_owned(), theme::OSD_HOLD);
             return;
         }
+        self.auto_user_chose_subtitle();
         if let Some(current) = self.controller.state().subtitle_track {
             self.s.borrow_mut().last_subtitle = Some(current);
             self.controller.select_subtitle(None);
