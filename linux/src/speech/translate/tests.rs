@@ -1,6 +1,6 @@
 use super::*;
+use crate::i18n::Lang;
 use crate::speech::logic::Gpu;
-use crate::strings::Lang;
 
 #[test]
 fn the_translation_entry_depends_on_target_and_source() {
@@ -40,7 +40,7 @@ fn an_edited_subtitle_file_is_translated_again() {
 
 #[test]
 fn the_confirmation_names_the_parts_the_size_and_the_folder() {
-    strings::set_language(Lang::En);
+    i18n::set_language(Lang::En);
     let text = confirm_text(
         &[&catalog::LLAMA_SERVER, &catalog::HY_MT3_LIGHT],
         Path::new("/models"),
@@ -678,7 +678,7 @@ fn the_old_model_goes_only_after_the_new_one_is_verified_and_the_run_goes_on() {
 #[test]
 fn the_confirmation_names_the_old_model_only_when_it_exists() {
     let dir = tempfile::tempdir().unwrap();
-    strings::set_language(strings::Lang::En);
+    i18n::set_language(i18n::Lang::En);
     let parts: Vec<&Component> = vec![&catalog::LLAMA_SERVER, &catalog::HY_MT3_ACCURATE];
     let text = confirm_text(&parts, dir.path());
     assert!(

@@ -12,14 +12,16 @@ use gtk::glib;
 use lanterna_core::speech::catalog;
 use lanterna_core::{MediaInfo, Player, Result as CoreResult, SubtitleMode, TrackKind};
 
-use super::confirm::{self, Buttons};
 use super::{Inner, alive};
-use crate::menu::{SpeechMenu, SpeechRun};
+use crate::dialogs::confirm;
+use crate::dialogs::confirm::Buttons;
+use crate::i18n;
+use crate::i18n::Key;
+use crate::menus::{SpeechMenu, SpeechRun};
 use crate::speech::coord::Feed;
 use crate::speech::logic;
 use crate::speech::worker::{self, Handle};
 use crate::speech::{self, Dirs, Events, Fail, Outcome, Part, Phase, SpeechEvent};
-use crate::strings::{self, Key};
 use crate::theme;
 
 /// A run in progress.
@@ -168,7 +170,7 @@ fn download_text(part: Part, percent: u8) -> String {
     } else {
         Key::OsdSpeechDownloadingModel
     };
-    strings::text_with(key, &[("percent", &percent.to_string())])
+    i18n::text_with(key, &[("percent", &percent.to_string())])
 }
 
 /// The track title: `Generated (Italian)`, or `Generated` when the language is not known.
@@ -176,10 +178,10 @@ pub(super) fn track_title(language: Option<&str>) -> String {
     match language.filter(|l| !l.is_empty()) {
         Some(code) => {
             let name =
-                strings::language_name(code).map_or_else(|| code.to_uppercase(), str::to_string);
-            strings::text_with(Key::SpeechTrackTitle, &[("language", &name)])
+                i18n::language_name(code).map_or_else(|| code.to_uppercase(), str::to_string);
+            i18n::text_with(Key::SpeechTrackTitle, &[("language", &name)])
         }
-        None => strings::text(Key::SpeechTrackTitleUnknown).to_string(),
+        None => i18n::text(Key::SpeechTrackTitleUnknown).to_string(),
     }
 }
 
@@ -409,7 +411,7 @@ impl Inner {
             return;
         };
         let Some(ffmpeg) = crate::cast::find_ffmpeg() else {
-            self.osd_error(|| strings::text(Key::SpeechErrorFfmpeg).to_string());
+            self.osd_error(|| i18n::text(Key::SpeechErrorFfmpeg).to_string());
             return;
         };
         let settings = self.controller.settings();
@@ -445,7 +447,7 @@ impl Inner {
         if let Err(e) = worker::spawn(config) {
             log::warn!("speech: cannot start the thread: {e}");
             self.speech.borrow().feed.ended(feed_run);
-            self.osd_error(|| strings::text(Key::SpeechErrorUnknown).to_string());
+            self.osd_error(|| i18n::text(Key::SpeechErrorUnknown).to_string());
             return;
         }
         self.speech.borrow_mut().run = Some(Run {
@@ -456,7 +458,7 @@ impl Inner {
             handle,
         });
         self.osd(
-            || strings::text(Key::OsdSpeechStarting).to_string(),
+            || i18n::text(Key::OsdSpeechStarting).to_string(),
             theme::OSD_HOLD,
         );
         self.speech_menu_changed();
@@ -474,7 +476,7 @@ impl Inner {
             } else {
                 Key::OsdSpeechStopped
             };
-            self.osd(move || strings::text(key).to_string(), theme::OSD_HOLD);
+            self.osd(move || i18n::text(key).to_string(), theme::OSD_HOLD);
         }
         self.speech_menu_changed();
     }
@@ -774,7 +776,7 @@ impl Inner {
                 };
                 if announce {
                     self.osd(
-                        || strings::text(Key::OsdSpeechStarting).to_string(),
+                        || i18n::text(Key::OsdSpeechStarting).to_string(),
                         theme::OSD_HOLD,
                     );
                 }
@@ -810,11 +812,11 @@ impl Inner {
                 self.speech.borrow_mut().run = None;
                 match outcome {
                     Outcome::Complete => self.osd(
-                        || strings::text(Key::OsdSpeechDone).to_string(),
+                        || i18n::text(Key::OsdSpeechDone).to_string(),
                         theme::OSD_HOLD,
                     ),
                     Outcome::Failed(fail) => {
-                        self.osd_error(move || strings::text(failure_key(fail)).to_string())
+                        self.osd_error(move || i18n::text(failure_key(fail)).to_string())
                     }
                     Outcome::Cancelled | Outcome::Declined => {}
                 }
@@ -913,11 +915,11 @@ impl Inner {
                 self.speech.borrow_mut().deleting = false;
                 match result {
                     Some(true) => self.osd(
-                        || strings::text(Key::OsdSpeechDeleted).to_string(),
+                        || i18n::text(Key::OsdSpeechDeleted).to_string(),
                         theme::OSD_HOLD,
                     ),
                     Some(false) => {
-                        self.osd_error(|| strings::text(Key::OsdSpeechDeleteFailed).to_string())
+                        self.osd_error(|| i18n::text(Key::OsdSpeechDeleteFailed).to_string())
                     }
                     None => {}
                 }
@@ -945,7 +947,7 @@ impl Inner {
         if !self.speech.borrow().deleting {
             return false;
         }
-        self.osd_warning(|| strings::text(Key::SpeechDeleteBusy).to_string());
+        self.osd_warning(|| i18n::text(Key::SpeechDeleteBusy).to_string());
         true
     }
 
@@ -953,7 +955,7 @@ impl Inner {
     pub(super) fn speech_delete_models(self: &Rc<Self>) {
         let phase = self.speech.borrow().run.as_ref().map(|r| r.phase);
         if logic::models_busy(phase, self.translate.borrow().phase()) {
-            self.osd_warning(|| strings::text(Key::SpeechDeleteBusy).to_string());
+            self.osd_warning(|| i18n::text(Key::SpeechDeleteBusy).to_string());
             return;
         }
         // A run that only waits (for the playback, for the text) goes away with its server.
@@ -962,7 +964,7 @@ impl Inner {
         if std::mem::replace(&mut self.speech.borrow_mut().deleting, true) {
             return;
         }
-        let text = strings::text_with(
+        let text = i18n::text_with(
             Key::SpeechDeleteConfirm,
             &[("size", &logic::megabytes(self.speech_space()).to_string())],
         );

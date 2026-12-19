@@ -4,7 +4,8 @@
 //! Every binding is one row of [`BINDINGS`]. `map_key` looks the keys up in it, and the keyboard
 //! shortcuts panel (F1) is generated from the same rows, so the two cannot drift apart.
 
-use crate::strings::{self, Key as Text};
+use crate::i18n;
+use crate::i18n::Key as Text;
 
 /// A key, independent of the toolkit. Letters are lower case.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,7 +133,7 @@ impl Topic {
     ];
 
     pub fn title(self) -> &'static str {
-        strings::text(match self {
+        i18n::text(match self {
             Topic::Playback => Text::MenuPlayback,
             Topic::Seeking => Text::ShortcutsSeeking,
             Topic::Volume => Text::ShortcutsVolume,
@@ -643,9 +644,9 @@ pub fn caps(b: &Binding, spoken: bool) -> Vec<String> {
     let mut caps = Vec::with_capacity(2);
     match b.modifier {
         Modifier::Plain => {}
-        Modifier::Shift => caps.push(strings::text(Text::KeyShift).to_string()),
-        Modifier::Ctrl => caps.push(strings::text(Text::KeyCtrl).to_string()),
-        Modifier::Alt => caps.push(strings::text(Text::KeyAlt).to_string()),
+        Modifier::Shift => caps.push(i18n::text(Text::KeyShift).to_string()),
+        Modifier::Ctrl => caps.push(i18n::text(Text::KeyCtrl).to_string()),
+        Modifier::Alt => caps.push(i18n::text(Text::KeyAlt).to_string()),
     }
     caps.push(key_name(b.key, spoken));
     caps
@@ -654,12 +655,12 @@ pub fn caps(b: &Binding, spoken: bool) -> Vec<String> {
 fn key_name(key: Key, spoken: bool) -> String {
     let arrow = |symbol: &str, word: Text| {
         if spoken {
-            strings::text(word).to_string()
+            i18n::text(word).to_string()
         } else {
             symbol.to_string()
         }
     };
-    let text = |key: Text| strings::text(key).to_string();
+    let text = |key: Text| i18n::text(key).to_string();
     match key {
         Key::Left => arrow("\u{2190}", Text::KeyLeft),
         Key::Right => arrow("\u{2192}", Text::KeyRight),

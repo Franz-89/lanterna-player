@@ -8,18 +8,19 @@ use std::rc::Rc;
 use lanterna_core::settings::WindowSize;
 
 use super::Inner;
-use super::model::AbLoop;
-use crate::strings::{self, Key};
+use crate::controls::model::AbLoop;
+use crate::i18n;
+use crate::i18n::Key;
+use crate::platform::util::{fmt_time, rotated_size};
 use crate::theme;
-use crate::util::{fmt_time, rotated_size};
 
 /// The playback message for the state of the A-B repeat after a press of B.
 pub(super) fn ab_text(ab: AbLoop) -> String {
     match ab {
-        AbLoop::Off => strings::text(Key::AbCleared).to_owned(),
-        AbLoop::Point(a) => strings::text_with(Key::AbPoint, &[("a", &fmt_time(a))]),
+        AbLoop::Off => i18n::text(Key::AbCleared).to_owned(),
+        AbLoop::Point(a) => i18n::text_with(Key::AbPoint, &[("a", &fmt_time(a))]),
         AbLoop::Range(a, b) => {
-            strings::text_with(Key::AbRange, &[("a", &fmt_time(a)), ("b", &fmt_time(b))])
+            i18n::text_with(Key::AbRange, &[("a", &fmt_time(a)), ("b", &fmt_time(b))])
         }
     }
 }
@@ -142,7 +143,7 @@ impl Inner {
             self.refit_pip();
         }
         self.osd(
-            move || strings::text_with(Key::OsdRotation, &[("degrees", &degrees.to_string())]),
+            move || i18n::text_with(Key::OsdRotation, &[("degrees", &degrees.to_string())]),
             theme::OSD_HOLD,
         );
     }

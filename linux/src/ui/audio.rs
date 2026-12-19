@@ -13,10 +13,11 @@ use gtk::prelude::*;
 use lanterna_core::{MediaInfo, MediaKind};
 
 use super::Inner;
-use super::anim::Target;
-use super::layer::AudioView;
-use super::thumb::{ThumbImage, ThumbRequest, ThumbWorker};
-use crate::{startup, strings, window};
+use crate::app::startup;
+use crate::controls::layer::AudioView;
+use crate::controls::thumb::{ThumbImage, ThumbRequest, ThumbWorker};
+use crate::draw::anim::Target;
+use crate::{i18n, window};
 
 impl Inner {
     /// The open file is audio: no picture-in-picture, 360 view, seek previews, aspect ratio or
@@ -52,7 +53,7 @@ impl Inner {
             window::enter_audio(&self.window, &self.header);
             self.show_cursor();
         }
-        let details = strings::audio_details(info.artist.as_deref(), info.album.as_deref());
+        let details = i18n::audio_details(info.artist.as_deref(), info.album.as_deref());
         let title = window::media_title(info);
         self.layer.with(|m| {
             m.audio = Some(AudioView {

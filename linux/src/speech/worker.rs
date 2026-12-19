@@ -18,7 +18,8 @@ use super::logic::{self, Gpu, IDLE_STOP_SECS};
 use super::models::Placement;
 use super::procs::{ExtractError, Server, ServerSlot, extract_chunk, free_port};
 use super::{Dirs, Events, Fail, Outcome, Phase, SpeechEvent, ask_unless_stopped, gpu, install};
-use crate::strings::{self, Key};
+use crate::i18n;
+use crate::i18n::Key;
 
 /// What a run needs; all of it is decided on the UI thread.
 pub struct Config {
@@ -110,17 +111,17 @@ pub fn confirm_text(components: &[&Component], folder: &Path) -> String {
                 (_, true) => Key::SpeechComponentModelAccurate,
                 _ => Key::SpeechComponentModelFast,
             };
-            strings::text_with(
+            i18n::text_with(
                 Key::SpeechDownloadItem,
                 &[
-                    ("name", strings::text(name)),
+                    ("name", i18n::text(name)),
                     ("size", &logic::megabytes(c.size).to_string()),
                 ],
             )
         })
         .collect();
     let total = logic::megabytes(logic::total_bytes(components)).to_string();
-    strings::text_with(
+    i18n::text_with(
         Key::SpeechConfirmDownload,
         &[
             ("items", &items.join("\n")),

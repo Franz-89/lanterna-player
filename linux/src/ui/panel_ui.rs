@@ -8,17 +8,22 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gdk, gio};
 
-use super::about::{self, AboutPanel, Component};
-use super::anim::Target;
-use super::layout::{self, Rect};
-use super::paint::{self, Font};
-use super::panel::Panel;
-use super::playlist;
-use super::settings::{self, PanelKey, SettingsPanel};
-use super::shortcuts::{self, ShortcutsPanel};
 use super::{Inner, theme};
+use crate::controls::layout;
+use crate::controls::layout::Rect;
+use crate::draw::anim::Target;
+use crate::draw::paint;
+use crate::draw::paint::Font;
+use crate::i18n;
 use crate::input::Key;
-use crate::strings;
+use crate::panels::about;
+use crate::panels::about::{AboutPanel, Component};
+use crate::panels::panel::Panel;
+use crate::panels::playlist;
+use crate::panels::settings;
+use crate::panels::settings::{PanelKey, SettingsPanel};
+use crate::panels::shortcuts;
+use crate::panels::shortcuts::ShortcutsPanel;
 
 /// Pixels scrolled per wheel notch.
 const WHEEL_STEP: f32 = 48.0;
@@ -170,7 +175,7 @@ impl Inner {
     fn measure_footnote(self: &Rc<Self>) {
         let height = paint::wrapped_height(
             self.layer.upcast_ref(),
-            strings::settings_footnote(),
+            i18n::settings_footnote(),
             Font::NOTE,
             SettingsPanel::inner_w(),
         );
@@ -528,7 +533,7 @@ impl Inner {
     /// frame, the accessible names follow the model, and the widgets that keep their own text
     /// (the menus, the menu button, the empty window) are updated here.
     fn apply_language(self: &Rc<Self>, setting: Option<&str>) {
-        strings::apply_setting(setting);
+        i18n::apply_setting(setting);
         self.relabel_menus();
         self.empty.relabel();
         // The visible playback message and the seek tooltip keep text built before the switch.

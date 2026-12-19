@@ -7,8 +7,8 @@ use gtk::gdk;
 use gtk::prelude::WidgetExt;
 
 use super::Inner;
-use super::panel::Panel;
-use super::playlist::{Outcome, PanelKey, PlaylistPanel};
+use crate::panels::panel::Panel;
+use crate::panels::playlist::{Outcome, PanelKey, PlaylistPanel};
 
 impl Inner {
     /// Ctrl+P and the menu: opens the playlist, or closes it when it is the panel showing.
@@ -74,7 +74,7 @@ impl Inner {
                 if matches!(
                     s.panel_pressed,
                     Some(super::panel_ui::PanelPart::Playlist(
-                        super::playlist::Part::File(_)
+                        crate::panels::playlist::Part::File(_)
                     ))
                 ) {
                     s.panel_pressed = None;

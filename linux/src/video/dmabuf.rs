@@ -16,7 +16,8 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 
 use gtk::glib;
 
-use crate::gl::{self as glfn, GlLoader};
+use crate::video::gl as glfn;
+use crate::video::gl::GlLoader;
 
 /// `DRM_FORMAT_XRGB8888` ('XR24'): opaque 8-bit RGB, which every compositor can scan out.
 pub const FOURCC_XRGB8888: u32 = u32::from_le_bytes(*b"XR24");

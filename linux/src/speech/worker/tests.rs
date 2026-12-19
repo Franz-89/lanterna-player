@@ -1,9 +1,9 @@
 use super::*;
-use crate::strings::Lang;
+use crate::i18n::Lang;
 
 #[test]
 fn the_confirmation_lists_the_parts_the_total_and_the_folder() {
-    strings::set_language(Lang::En);
+    i18n::set_language(Lang::En);
     let text = confirm_text(
         &[&catalog::WHISPER_RUNTIME, &catalog::WHISPER_TURBO],
         Path::new("/home/x/.local/share/Lanterna/models"),

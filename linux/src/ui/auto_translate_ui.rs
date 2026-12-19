@@ -18,18 +18,20 @@ use gtk::glib;
 use gtk::prelude::*;
 use lanterna_core::{Track, TrackKind};
 
-use super::confirm::{self, Buttons};
-use super::settings::ModelsView;
 use super::translate_ui::Launch;
 use super::translate_ui::{SubtitleSource, resolve_track_source};
 use super::{Inner, alive};
+use crate::dialogs::confirm;
+use crate::dialogs::confirm::Buttons;
+use crate::i18n;
+use crate::i18n::Key;
+use crate::panels::settings::ModelsView;
 use crate::speech::auto::{
     self, AutoAction, CacheLookup, FileState, FollowAction, Inputs, Local, Need,
 };
 use crate::speech::{
     Events, SpeechEvent, TOutcome, TPhase, TranslateEvent, engine, gpu, logic, models, translate,
 };
-use crate::strings::{self, Key};
 use lanterna_core::Settings;
 use lanterna_core::speech::CpuCheck;
 
@@ -684,13 +686,13 @@ impl Inner {
         };
         let name = |code: &str| {
             let language = code.trim().split(['-', '_']).next().unwrap_or(code);
-            strings::language_name(language).map_or_else(|| code.to_uppercase(), str::to_string)
+            i18n::language_name(language).map_or_else(|| code.to_uppercase(), str::to_string)
         };
-        let text = strings::text_with(
+        let text = i18n::text_with(
             Key::TranslateAskText,
             &[("source", &name(source)), ("target", &name(target))],
         );
-        let never_label = strings::text(Key::TranslateAskNever);
+        let never_label = i18n::text(Key::TranslateAskNever);
         let events = Arc::clone(&self.speech.borrow().events);
         let source_now = self.subtitle_source();
         let stop = {
@@ -1003,7 +1005,7 @@ impl Inner {
         } && !self.is_audio()
             && !crate::window::is_pip()
             && self.auto_working();
-        let text = show.then(|| strings::text(Key::TranslateWorking).to_string());
+        let text = show.then(|| i18n::text(Key::TranslateWorking).to_string());
         let (w, h) = (self.layer.width() as f32, self.layer.height() as f32);
         let (changed, visible) = self.layer.with(|m| {
             let changed = m.set_working(text.as_deref());

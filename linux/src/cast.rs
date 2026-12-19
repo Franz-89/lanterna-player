@@ -24,7 +24,7 @@ use lanterna_core::cast::{
 };
 use lanterna_core::settings::{KnownTv, MAX_KNOWN_TVS};
 
-use crate::strings::Key;
+use crate::i18n::Key;
 
 // ---------------------------------------------------------------------------------------------
 // Local network interfaces

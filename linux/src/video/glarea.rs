@@ -16,8 +16,10 @@ use gtk::prelude::*;
 use lanterna_core::{Player, RenderHost};
 
 use super::Hooks;
-use super::sphere::{self, SpherePass};
-use crate::gl::{self, Clear, ClearColor, GetIntegerv, GlLoader};
+use crate::video::gl;
+use crate::video::gl::{Clear, ClearColor, GetIntegerv, GlLoader};
+use crate::view360::sphere;
+use crate::view360::sphere::SpherePass;
 
 /// The widget and everything it needs to draw video.
 #[derive(Clone)]

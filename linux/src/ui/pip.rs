@@ -12,7 +12,7 @@ use std::rc::Rc;
 use gtk::prelude::*;
 
 use super::Inner;
-use crate::{strings, theme, window};
+use crate::{i18n, theme, window};
 
 impl Inner {
     /// Display aspect ratio of the video (width / height), honouring the aspect chosen in the menu.
@@ -21,7 +21,7 @@ impl Inner {
         if let Some(r) = s.aspect.ratio() {
             return r as f32;
         }
-        match crate::util::rotated_size(s.video_size, s.rotation) {
+        match crate::platform::util::rotated_size(s.video_size, s.rotation) {
             (w, h) if w > 0 && h > 0 => w as f32 / h as f32,
             _ => 16.0 / 9.0,
         }
@@ -46,7 +46,7 @@ impl Inner {
         let first = !std::mem::replace(&mut self.s.borrow_mut().pip_hint_shown, true);
         if first {
             self.osd(
-                || strings::pip_keep_on_top_hint().to_owned(),
+                || i18n::pip_keep_on_top_hint().to_owned(),
                 theme::OSD_HOLD_LONG,
             );
         }

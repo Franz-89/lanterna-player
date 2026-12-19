@@ -1,27 +1,23 @@
 //! Lanterna for Linux. Usage: `lanterna [file] [--measure]`.
 
+mod a11y;
+mod app;
 mod cast;
-mod controller;
-mod gl;
-mod inhibit;
+mod controls;
+mod dialogs;
+mod draw;
+mod empty_state;
+mod i18n;
 mod input;
-mod logging;
-mod look360;
-mod menu;
-#[cfg(test)]
-mod mime;
-mod mpris;
-mod portal;
-mod recent;
-mod session_end;
+mod media_session;
+mod menus;
+mod panels;
+mod platform;
 mod speech;
-mod startup;
-mod strings;
 mod theme;
-mod timing;
 mod ui;
-mod util;
 mod video;
+mod view360;
 mod window;
 
 use std::cell::RefCell;
@@ -29,8 +25,10 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-use crate::controller::{Bridge, Controller, Update};
-use crate::startup::{Event, Startup};
+use crate::app::controller::{Bridge, Controller, Update};
+use crate::app::startup::{Event, Startup};
+use crate::app::{controller, session_end, startup};
+use crate::platform::{inhibit, logging, portal, timing, util};
 use crate::video::VideoView;
 use adw::prelude::*;
 use gtk::{gio, glib};
@@ -59,7 +57,7 @@ struct Session {
 
 /// The parts that connect the player to the desktop session.
 struct Desktop {
-    mpris: mpris::Mpris,
+    mpris: media_session::Mpris,
     inhibitor: inhibit::Inhibitor,
 }
 
@@ -73,7 +71,7 @@ fn start_desktop(app: &adw::Application, session: &Session) {
         return;
     };
     let desktop = Desktop {
-        mpris: mpris::Mpris::start(&session.controller, &window),
+        mpris: media_session::Mpris::start(&session.controller, &window),
         inhibitor: inhibit::Inhibitor::start(app.upcast_ref(), &window, &session.controller),
     };
     *session.desktop.borrow_mut() = Some(desktop);
@@ -116,7 +114,7 @@ fn main() -> glib::ExitCode {
     // The player thread starts here and creates the player once the window has painted.
     let (settings, config_dir, invalid_file) = controller::load_settings();
     // Before anything is built: every label is read in the active language.
-    strings::apply_setting(settings.ui_language.as_deref());
+    i18n::apply_setting(settings.ui_language.as_deref());
     let bridge = Bridge::new();
     let startup = Rc::new(Startup::begin(files, settings.clone(), bridge.listener()));
     let controller = Controller::new(
@@ -362,7 +360,7 @@ fn show(
                 }
                 let title = window::media_title(info);
                 window.set_title(Some(&if info.kind == MediaKind::Audio {
-                    strings::audio_window_title(&title, info.artist.as_deref())
+                    i18n::audio_window_title(&title, info.artist.as_deref())
                 } else {
                     title
                 }));

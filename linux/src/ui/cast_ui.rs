@@ -15,15 +15,16 @@ use adw::prelude::*;
 use gtk::{gdk, glib};
 use lanterna_core::cast::CastPrefs;
 
-use super::layout::WidgetId;
-use super::notice::Severity;
 use super::{Inner, alive};
 use crate::cast::{
     self, Active, CastEvent, CastJob, Effect, Failure, Leave, Machine, MediaKey, Phase, SleepGuard,
 };
+use crate::controls::layout::WidgetId;
+use crate::controls::notice::Severity;
+use crate::i18n;
+use crate::i18n::Key;
 use crate::input::{self, Command};
-use crate::menu::{CastDeviceItem, CastMenu, SubStyleMenu};
-use crate::strings::{self, Key};
+use crate::menus::{CastDeviceItem, CastMenu, SubStyleMenu};
 use crate::{theme, window};
 
 /// First search after the start of the application.
@@ -112,7 +113,7 @@ impl Inner {
     }
 
     pub(super) fn osd_key(self: &Rc<Self>, key: Key, hold: Duration) {
-        self.osd(move || strings::text(key).to_owned(), hold);
+        self.osd(move || i18n::text(key).to_owned(), hold);
     }
 
     /// Runs `f` on the running session `id`, if it is the current one.
@@ -267,12 +268,12 @@ impl Inner {
     pub(super) fn cast_status_text(&self) -> String {
         match &self.cast.borrow().active {
             Some(a) => {
-                let state = strings::text(if a.leaving {
+                let state = i18n::text(if a.leaving {
                     Key::CastStateWaiting
                 } else {
                     a.machine.phase().key()
                 });
-                strings::cast_status(&a.device.name, state)
+                i18n::cast_status(&a.device.name, state)
             }
             None => String::new(),
         }
@@ -292,7 +293,7 @@ impl Inner {
         let st = self.controller.state();
         let title = match self.controller.media() {
             Some(info) if self.is_audio() => {
-                strings::audio_window_title(&window::media_title(&info), info.artist.as_deref())
+                i18n::audio_window_title(&window::media_title(&info), info.artist.as_deref())
             }
             Some(info) => window::media_title(&info),
             None => window::title_for(Some(&gtk::gio::File::for_path(&path))),
@@ -446,7 +447,7 @@ impl Inner {
         if let Some((key, severity)) = notice {
             // Even a plain one (the video ended) stays long enough to be read.
             let hold = severity.hold().max(theme::OSD_HOLD_LONG);
-            self.osd_as(severity, move || strings::text(key).to_owned(), hold);
+            self.osd_as(severity, move || i18n::text(key).to_owned(), hold);
         }
         self.sync_bar();
         self.refresh_cast_menus();
@@ -551,7 +552,7 @@ impl Inner {
                     return;
                 }
                 if let Some(key) = cast::plan_notice(&reasons) {
-                    self.osd_warning(move || strings::text(key).to_owned());
+                    self.osd_warning(move || i18n::text(key).to_owned());
                 }
                 self.sync_bar();
             }
@@ -637,9 +638,9 @@ impl Inner {
                 Effect::Hint(Key::CastHintAccept) => {
                     self.osd_key(Key::CastHintAccept, theme::OSD_HOLD_LONG)
                 }
-                Effect::Hint(key) => self.osd_warning(move || strings::text(key).to_owned()),
+                Effect::Hint(key) => self.osd_warning(move || i18n::text(key).to_owned()),
                 Effect::CommandFailed => {
-                    self.osd_error(|| strings::text(Key::CastCommandFailed).to_owned())
+                    self.osd_error(|| i18n::text(Key::CastCommandFailed).to_owned())
                 }
                 Effect::Leave(Leave::Ended) => self.end_cast(
                     Resume::Pause((duration - 1.0).max(0.0)),
@@ -765,7 +766,7 @@ impl Inner {
             return;
         };
         self.cast_seek_to(position + secs);
-        self.osd(move || strings::seek_offset(secs), theme::OSD_HOLD);
+        self.osd(move || i18n::seek_offset(secs), theme::OSD_HOLD);
     }
 
     /// Asks the TV to jump to `secs` (kept inside the file) and shows it at once.
@@ -808,7 +809,7 @@ impl Inner {
             c.set_volume(v as u8);
         }
         self.sync_bar();
-        self.osd(move || strings::volume(v), theme::OSD_HOLD);
+        self.osd(move || i18n::volume(v), theme::OSD_HOLD);
     }
 
     fn cast_toggle_mute(self: &Rc<Self>) {
@@ -835,9 +836,9 @@ impl Inner {
         self.osd(
             move || {
                 if muted {
-                    strings::muted().to_owned()
+                    i18n::muted().to_owned()
                 } else {
-                    strings::unmuted().to_owned()
+                    i18n::unmuted().to_owned()
                 }
             },
             theme::OSD_HOLD,

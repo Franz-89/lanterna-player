@@ -1,16 +1,16 @@
 use super::*;
-use crate::strings::Lang;
+use crate::i18n::Lang;
 
 #[test]
 fn the_track_title_names_the_target_language() {
-    strings::set_language(Lang::En);
+    i18n::set_language(Lang::En);
     assert_eq!(track_title("it"), "Italian (translated)");
     assert_eq!(track_title("xx"), "XX (translated)");
 }
 
 #[test]
 fn the_failure_messages_name_the_reason() {
-    strings::set_language(Lang::En);
+    i18n::set_language(Lang::En);
     let server = failure_message(TFail::Service(logic::TranslateFail::Server(401)));
     assert!(server.contains("401"), "{server}");
     assert_ne!(
@@ -18,7 +18,7 @@ fn the_failure_messages_name_the_reason() {
         failure_message(TFail::Source)
     );
     for lang in Lang::ALL {
-        strings::set_language(*lang);
+        i18n::set_language(*lang);
         for fail in [
             TFail::Engine,
             TFail::Source,

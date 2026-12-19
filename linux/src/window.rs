@@ -8,8 +8,10 @@ use gtk::{gdk, glib};
 use lanterna_core::WindowGeometry;
 use lanterna_core::settings::WindowSize;
 
+use crate::controls::layer::Layer;
+use crate::empty_state::widget::Empty;
 use crate::theme;
-use crate::ui::{Empty, Layer, Parts};
+use crate::ui::Parts;
 
 pub const APP_TITLE: &str = "Lanterna";
 

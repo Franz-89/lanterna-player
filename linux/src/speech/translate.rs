@@ -28,7 +28,8 @@ use super::{
     AskKind, Dirs, Events, Fail, Outcome, SpeechEvent, TFail, TOutcome, TPhase, TranslateEvent,
     ask_with, install,
 };
-use crate::strings::{self, Key};
+use crate::i18n;
+use crate::i18n::Key;
 
 /// Where the lines to translate come from.
 #[derive(Debug, Clone)]
@@ -183,23 +184,23 @@ fn format_gib(gib: f32) -> String {
 /// The words that say why local translation cannot run on this computer.
 pub fn unavailable_reason_text(why: Why) -> String {
     let reason = match why {
-        Why::Cpu(models::CpuReason::NoAvx2) => strings::text(Key::TranslationCpuNoAvx2).to_string(),
+        Why::Cpu(models::CpuReason::NoAvx2) => i18n::text(Key::TranslationCpuNoAvx2).to_string(),
         Why::Cpu(models::CpuReason::FewProcessors) => {
-            strings::text(Key::TranslationCpuFewProcessors).to_string()
+            i18n::text(Key::TranslationCpuFewProcessors).to_string()
         }
         Why::Cpu(models::CpuReason::LittleRam) => {
-            strings::text(Key::TranslationCpuLittleRam).to_string()
+            i18n::text(Key::TranslationCpuLittleRam).to_string()
         }
         Why::Cpu(models::CpuReason::LowFreeRam) => {
-            strings::text(Key::TranslationCpuLowFreeRam).to_string()
+            i18n::text(Key::TranslationCpuLowFreeRam).to_string()
         }
-        Why::TooSlow => strings::text(Key::TranslationTooSlowReason).to_string(),
-        Why::NeedsGpu { gib_needed } => strings::text_with(
+        Why::TooSlow => i18n::text(Key::TranslationTooSlowReason).to_string(),
+        Why::NeedsGpu { gib_needed } => i18n::text_with(
             Key::TranslationNeedsGpu,
             &[("size", &format_gib(gib_needed))],
         ),
     };
-    strings::text_with(Key::TranslationUnavailable, &[("reason", &reason)])
+    i18n::text_with(Key::TranslationUnavailable, &[("reason", &reason)])
 }
 
 /// How a run ends when no plan fits: a lasting reason is a refusal that undoes an opt-in, a passing
@@ -213,7 +214,7 @@ fn unavailable_outcome(why: Why) -> TOutcome {
 }
 
 fn calibration_slow_text(secs: f64, limit: f64, model_bytes: u64) -> String {
-    strings::text_with(
+    i18n::text_with(
         Key::TranslationCalibrationSlow,
         &[
             ("secs", &format!("{secs:.1}")),
@@ -237,17 +238,17 @@ pub fn confirm_text(components: &[&Component], folder: &Path) -> String {
                 }
                 _ => Key::TranslationComponentModelLight,
             };
-            strings::text_with(
+            i18n::text_with(
                 Key::SpeechDownloadItem,
                 &[
-                    ("name", strings::text(name)),
+                    ("name", i18n::text(name)),
                     ("size", &logic::megabytes(c.size).to_string()),
                 ],
             )
         })
         .collect();
     let total = logic::megabytes(logic::total_bytes(components)).to_string();
-    let mut text = strings::text_with(
+    let mut text = i18n::text_with(
         Key::TranslationConfirmDownload,
         &[
             ("items", &items.join("\n")),
@@ -256,7 +257,7 @@ pub fn confirm_text(components: &[&Component], folder: &Path) -> String {
         ],
     );
     if !logic::legacy_translation_files(folder).is_empty() {
-        let note = strings::text_with(
+        let note = i18n::text_with(
             Key::TranslationConfirmDeleteOld,
             &[(
                 "size",
@@ -453,7 +454,7 @@ fn run(cfg: &Config) -> TOutcome {
         if !cfg.silent {
             ask(
                 cfg,
-                strings::text(Key::TranslationLocalUnavailable).to_string(),
+                i18n::text(Key::TranslationLocalUnavailable).to_string(),
                 AskKind::Ok,
                 None,
             );

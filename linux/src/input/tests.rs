@@ -374,7 +374,7 @@ fn every_topic_has_rows_and_every_row_a_topic_in_the_order_list() {
 
 #[test]
 fn caps_name_the_modifier_first() {
-    strings::set_language(strings::Lang::En);
+    i18n::set_language(i18n::Lang::En);
     let find = |cmd: Command| BINDINGS.iter().find(|b| b.command == cmd).unwrap();
     assert_eq!(caps(find(Command::OpenFile), false), ["Ctrl", "O"]);
     assert_eq!(

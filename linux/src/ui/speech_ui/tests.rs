@@ -1,21 +1,21 @@
 use super::*;
-use crate::strings::Lang;
+use crate::i18n::Lang;
 
 #[test]
 fn the_track_title_names_the_detected_language() {
-    strings::set_language(Lang::En);
+    i18n::set_language(Lang::En);
     assert_eq!(track_title(Some("it")), "Generated (Italian)");
     assert_eq!(track_title(Some("sv")), "Generated (Swedish)");
     assert_eq!(track_title(Some("xx")), "Generated (XX)");
     assert_eq!(track_title(None), "Generated");
     assert_eq!(track_title(Some("")), "Generated");
-    strings::set_language(Lang::It);
+    i18n::set_language(Lang::It);
     assert_eq!(track_title(Some("en")), "Generati (Inglese)");
 }
 
 #[test]
 fn the_language_follows_the_entry_shown_not_the_one_before() {
-    strings::set_language(Lang::En);
+    i18n::set_language(Lang::En);
     let dir = std::env::temp_dir();
     let mut ui = SpeechUi::new(Dirs {
         models: dir.clone(),
@@ -71,7 +71,7 @@ fn every_failure_has_its_own_message() {
 
 #[test]
 fn the_progress_message_names_the_part_being_downloaded() {
-    strings::set_language(Lang::En);
+    i18n::set_language(Lang::En);
     assert_eq!(
         download_text(Part::Engine, 42),
         "Downloading speech engine… 42%"

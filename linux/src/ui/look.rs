@@ -10,12 +10,15 @@ use gtk::prelude::*;
 use gtk::{gdk, glib};
 use lanterna_core::{Projection, ProjectionOverride, StereoLayout, ViewState};
 
-use super::anim::Target;
-use super::layout::{self, Rect};
-use super::orient_sphere::{self, OrientView};
 use super::{Inner, alive};
-use crate::look360::{self, Inertia, Sample};
-use crate::{strings, theme};
+use crate::controls::layout;
+use crate::controls::layout::Rect;
+use crate::draw::anim::Target;
+use crate::view360::look360;
+use crate::view360::look360::{Inertia, Sample};
+use crate::view360::orient_sphere;
+use crate::view360::orient_sphere::OrientView;
+use crate::{i18n, theme};
 
 /// Samples older than this are dropped from a drag (only the last 100 ms matter for the release).
 const SAMPLE_KEEP: f64 = 0.25;
@@ -151,7 +154,7 @@ impl Inner {
         self.osd(
             {
                 let degrees = look360::fov_degrees(fov);
-                move || strings::field_of_view(degrees)
+                move || i18n::field_of_view(degrees)
             },
             theme::OSD_HOLD,
         );
@@ -297,7 +300,7 @@ impl Inner {
         self.sync_orient();
         self.sync_render();
         if projection.is_unsupported() {
-            self.osd_warning(|| strings::osd_360_unsupported().to_owned());
+            self.osd_warning(|| i18n::osd_360_unsupported().to_owned());
         }
     }
 
@@ -333,9 +336,9 @@ impl Inner {
             self.osd(
                 move || {
                     if p.is_360() {
-                        strings::osd_360_on().to_owned()
+                        i18n::osd_360_on().to_owned()
                     } else {
-                        strings::osd_360_off().to_owned()
+                        i18n::osd_360_off().to_owned()
                     }
                 },
                 theme::OSD_HOLD,

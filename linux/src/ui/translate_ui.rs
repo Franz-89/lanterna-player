@@ -12,9 +12,12 @@ use lanterna_core::speech::source::{TrackSource, track_source};
 use lanterna_core::{MediaInfo, Player, Track, TrackKind};
 
 use super::Inner;
-use super::confirm::{self, Buttons};
 use super::speech_ui::swap_track;
-use crate::menu::{TranslateMenu, TranslateRun};
+use crate::dialogs::confirm;
+use crate::dialogs::confirm::Buttons;
+use crate::i18n;
+use crate::i18n::Key;
+use crate::menus::{TranslateMenu, TranslateRun};
 use crate::speech::auto::FollowAction;
 use crate::speech::logic::{self, TranslateAvail};
 use crate::speech::models;
@@ -23,7 +26,6 @@ use crate::speech::worker::Handle;
 use crate::speech::{
     self, AskKind, Question, SpeechEvent, TFail, TOutcome, TPhase, TranslateEvent,
 };
-use crate::strings::{self, Key};
 use crate::theme;
 
 /// What a translation reads its lines from.
@@ -165,8 +167,8 @@ impl TranslateUi {
 
 /// The track title: `Italian (translated)`.
 pub(super) fn track_title(target: &str) -> String {
-    let name = strings::language_name(target).map_or_else(|| target.to_uppercase(), str::to_string);
-    strings::text_with(Key::TranslationTrackTitle, &[("language", &name)])
+    let name = i18n::language_name(target).map_or_else(|| target.to_uppercase(), str::to_string);
+    i18n::text_with(Key::TranslationTrackTitle, &[("language", &name)])
 }
 
 /// The reason a request to the translation server failed, in the user's language.
@@ -176,22 +178,19 @@ fn failure_text(fail: logic::TranslateFail) -> String {
         F::Network => Key::TranslationReasonNetwork,
         F::Timeout => Key::TranslationReasonTimeout,
         F::Server(code) => {
-            return strings::text_with(
-                Key::TranslationReasonServer,
-                &[("code", &code.to_string())],
-            );
+            return i18n::text_with(Key::TranslationReasonServer, &[("code", &code.to_string())]);
         }
         F::Other => Key::TranslationReasonOther,
     };
-    strings::text(key).to_string()
+    i18n::text(key).to_string()
 }
 
 /// The message for a failed translation.
 fn failure_message(fail: TFail) -> String {
-    let reason = |key: Key| strings::text(key).to_string();
+    let reason = |key: Key| i18n::text(key).to_string();
     match fail {
         TFail::Service(f) => {
-            strings::text_with(Key::TranslationFailed, &[("reason", &failure_text(f))])
+            i18n::text_with(Key::TranslationFailed, &[("reason", &failure_text(f))])
         }
         TFail::Download(_) => reason(Key::SpeechErrorNetwork),
         TFail::Engine => reason(Key::TranslationErrorEngine),
@@ -226,7 +225,7 @@ impl Inner {
     pub(super) fn translation_target(&self) -> String {
         logic::translation_target(
             &self.controller.settings().subtitle_languages,
-            strings::language().code(),
+            i18n::language().code(),
         )
     }
 
@@ -277,7 +276,7 @@ impl Inner {
             self.translate_avail(&target)
         };
         let language =
-            strings::language_name(&target).map_or_else(|| target.to_uppercase(), str::to_string);
+            i18n::language_name(&target).map_or_else(|| target.to_uppercase(), str::to_string);
         TranslateMenu {
             run,
             language,
@@ -482,7 +481,7 @@ impl Inner {
         }
         if announce && !setup_only {
             self.osd(
-                || strings::text(Key::OsdTranslateStarting).to_string(),
+                || i18n::text(Key::OsdTranslateStarting).to_string(),
                 theme::OSD_HOLD,
             );
         }
@@ -532,7 +531,7 @@ impl Inner {
             if let Some(session) = session {
                 self.auto_finished(session, TOutcome::Failed(TFail::Unknown), false);
             }
-            self.osd_error(|| strings::text(Key::TranslationErrorUnknown).to_string());
+            self.osd_error(|| i18n::text(Key::TranslationErrorUnknown).to_string());
             self.refresh_menu_if_closed();
         }
     }
@@ -562,7 +561,7 @@ impl Inner {
             } else {
                 Key::OsdTranslateStopped
             };
-            self.osd(move || strings::text(key).to_string(), theme::OSD_HOLD);
+            self.osd(move || i18n::text(key).to_string(), theme::OSD_HOLD);
         }
         self.refresh_menu_if_closed();
     }
@@ -743,7 +742,7 @@ impl Inner {
                         log::warn!("translate: {why}");
                         self.translate.borrow_mut().run = None;
                         self.auto_finished(session, TOutcome::Failed(TFail::Source), false);
-                        self.osd_error(|| strings::text(Key::TranslationErrorSource).to_string());
+                        self.osd_error(|| i18n::text(Key::TranslationErrorSource).to_string());
                         self.refresh_menu_if_closed();
                     }
                     _ => {}
@@ -772,7 +771,7 @@ impl Inner {
                 if phase == Some(TPhase::Downloading) {
                     self.osd(
                         move || {
-                            strings::text_with(
+                            i18n::text_with(
                                 Key::OsdTranslateDownloading,
                                 &[("percent", &percent.to_string())],
                             )
@@ -805,7 +804,7 @@ impl Inner {
                 match outcome {
                     TOutcome::Complete if setup_only => self.auto_check(),
                     TOutcome::Complete => self.osd(
-                        || strings::text(Key::OsdTranslateDone).to_string(),
+                        || i18n::text(Key::OsdTranslateDone).to_string(),
                         theme::OSD_HOLD,
                     ),
                     // Caught up with generated text that is not growing: starts again when it does.

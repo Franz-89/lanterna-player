@@ -1,0 +1,89 @@
+//! Opening files: the file filters of the dialog and the choice of a file from a drop.
+
+use std::path::PathBuf;
+
+use gtk::prelude::*;
+use gtk::{gdk, gio, glib};
+use lanterna_core::formats::{AUDIO_EXTENSIONS, VIDEO_EXTENSIONS, is_media_file};
+
+use crate::i18n;
+
+/// Extensions the "Video" filter of the dialog accepts: the same list the folder playlist uses.
+pub fn video_suffixes() -> &'static [&'static str] {
+    VIDEO_EXTENSIONS
+}
+
+/// Extensions the "Audio" filter of the dialog accepts.
+pub fn audio_suffixes() -> &'static [&'static str] {
+    AUDIO_EXTENSIONS
+}
+
+/// The files to open from what was dropped, in the order received: every video and audio file
+/// (several become one playlist), or else the first file (the player then reports it as
+/// unplayable, as the Windows app does for a file it cannot open). Folders are skipped: only a
+/// file can be played.
+pub fn files_to_open(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let media: Vec<PathBuf> = paths
+        .iter()
+        .filter(|p| !p.is_dir() && is_media_file(p))
+        .cloned()
+        .collect();
+    if !media.is_empty() {
+        return media;
+    }
+    paths
+        .iter()
+        .find(|p| !p.is_dir())
+        .cloned()
+        .into_iter()
+        .collect()
+}
+
+/// The local paths in a dropped value (a list of files, or a single file), and how many files were
+/// dropped in all: a remote one (sftp://, trash://) has no path to open.
+pub fn dropped_paths(value: &glib::Value) -> (Vec<PathBuf>, usize) {
+    if let Ok(list) = value.get::<gdk::FileList>() {
+        let files = list.files();
+        return (
+            files.iter().filter_map(gio::File::path).collect(),
+            files.len(),
+        );
+    }
+    match value.get::<gio::File>() {
+        Ok(file) => (file.path().into_iter().collect(), 1),
+        Err(_) => (Vec::new(), 0),
+    }
+}
+
+/// A file filter named `name` that accepts the given extensions.
+fn filter(name: &str, extensions: &[&[&str]]) -> gtk::FileFilter {
+    let filter = gtk::FileFilter::new();
+    filter.set_name(Some(name));
+    for ext in extensions.iter().flat_map(|list| list.iter()) {
+        filter.add_suffix(ext);
+    }
+    filter
+}
+
+/// The open dialog: "All media files" (the default), "Video", "Audio" and "All files".
+pub fn dialog() -> gtk::FileDialog {
+    let media = filter(i18n::media_files(), &[video_suffixes(), audio_suffixes()]);
+    let video = filter(i18n::video_files(), &[video_suffixes()]);
+    let audio = filter(i18n::audio_files(), &[audio_suffixes()]);
+    let all = gtk::FileFilter::new();
+    all.set_name(Some(i18n::all_files()));
+    all.add_pattern("*");
+    let filters = gio::ListStore::new::<gtk::FileFilter>();
+    for f in [&media, &video, &audio, &all] {
+        filters.append(f);
+    }
+    gtk::FileDialog::builder()
+        .title(i18n::open_dialog_title())
+        .modal(true)
+        .filters(&filters)
+        .default_filter(&media)
+        .build()
+}
+
+#[cfg(test)]
+mod tests;

@@ -11,10 +11,12 @@ use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use lanterna_core::TrackKind;
 
-use super::{AbLoop, Inner, alive};
+use super::{Inner, alive};
+use crate::controls::model::AbLoop;
 use crate::input::Command;
-use crate::menu::{self, Action, Aspect, AudioDevice, Entry, MenuState, TrackItem};
-use crate::{strings, theme};
+use crate::menus;
+use crate::menus::{Action, Aspect, AudioDevice, Entry, MenuState, TrackItem};
+use crate::{i18n, theme};
 
 /// Subtitle formats mpv reads.
 const SUBTITLE_SUFFIXES: [&str; 8] = ["srt", "ass", "ssa", "sub", "vtt", "sup", "smi", "idx"];
@@ -47,7 +49,7 @@ fn route(action: &Action) -> (&'static str, Option<glib::Variant>) {
         Action::Aspect(a) => ("player.aspect", Some(a.key().to_variant())),
         Action::Projection(choice) => (
             "player.projection",
-            Some(menu::projection_key(*choice).to_variant()),
+            Some(menus::projection_key(*choice).to_variant()),
         ),
         Action::ResetView => ("player.reset-view", None),
         Action::ToggleLevelHorizon => ("player.level-horizon", None),
@@ -61,11 +63,11 @@ fn route(action: &Action) -> (&'static str, Option<glib::Variant>) {
         Action::ResetAudioDelay => ("player.reset-audio-delay", None),
         Action::SubtitleSize(size) => (
             "player.sub-size",
-            Some(menu::subtitle_size_key(*size).to_variant()),
+            Some(menus::subtitle_size_key(*size).to_variant()),
         ),
         Action::ToggleSubtitleBackground => ("player.sub-background", None),
         Action::ToggleKeepSubStyle => ("player.keep-sub-style", None),
-        Action::Repeat(mode) => ("player.repeat", Some(menu::repeat_key(*mode).to_variant())),
+        Action::Repeat(mode) => ("player.repeat", Some(menus::repeat_key(*mode).to_variant())),
         Action::RepeatAb => ("player.repeat-ab", None),
         Action::ToggleShuffle => ("player.shuffle", None),
         Action::OpenPlaylist => ("player.playlist", None),
@@ -190,18 +192,18 @@ fn checked_targets(entries: &[Entry], out: &mut Vec<Action>) {
 
 fn subtitles_dialog() -> gtk::FileDialog {
     let subs = gtk::FileFilter::new();
-    subs.set_name(Some(strings::subtitle_files()));
+    subs.set_name(Some(i18n::subtitle_files()));
     for ext in SUBTITLE_SUFFIXES {
         subs.add_suffix(ext);
     }
     let all = gtk::FileFilter::new();
-    all.set_name(Some(strings::all_files()));
+    all.set_name(Some(i18n::all_files()));
     all.add_pattern("*");
     let filters = gio::ListStore::new::<gtk::FileFilter>();
     filters.append(&subs);
     filters.append(&all);
     gtk::FileDialog::builder()
-        .title(strings::load_subtitles_title())
+        .title(i18n::load_subtitles_title())
         .modal(true)
         .filters(&filters)
         .default_filter(&subs)
@@ -250,7 +252,7 @@ impl Inner {
                     return false;
                 };
                 i.controller.set_speed(v);
-                i.osd(move || strings::speed(v), theme::OSD_HOLD);
+                i.osd(move || i18n::speed(v), theme::OSD_HOLD);
                 true
             }),
         );
@@ -265,7 +267,7 @@ impl Inner {
                 i.s.borrow_mut().aspect = a;
                 i.controller.set_aspect_override(a.ratio());
                 i.refit_pip();
-                i.osd(move || strings::aspect_ratio(a.label()), theme::OSD_HOLD);
+                i.osd(move || i18n::aspect_ratio(a.label()), theme::OSD_HOLD);
                 true
             }),
         );
@@ -276,7 +278,7 @@ impl Inner {
             Box::new(|i, p| {
                 let Some(choice) = p
                     .get::<String>()
-                    .and_then(|k| menu::projection_from_key(&k))
+                    .and_then(|k| menus::projection_from_key(&k))
                 else {
                     return false;
                 };
@@ -291,7 +293,7 @@ impl Inner {
             Box::new(|i, p| {
                 let Some(size) = p
                     .get::<String>()
-                    .and_then(|k| menu::subtitle_size_from_key(&k))
+                    .and_then(|k| menus::subtitle_size_from_key(&k))
                 else {
                     return false;
                 };
@@ -304,7 +306,7 @@ impl Inner {
             glib::VariantTy::STRING,
             String::new().to_variant(),
             Box::new(|i, p| {
-                let Some(mode) = p.get::<String>().and_then(|k| menu::repeat_from_key(&k)) else {
+                let Some(mode) = p.get::<String>().and_then(|k| menus::repeat_from_key(&k)) else {
                     return false;
                 };
                 i.controller.set_repeat(mode);
@@ -448,10 +450,10 @@ impl Inner {
             // Empty until the first refresh; it gives the button its popover.
             .menu_model(&gio::Menu::new())
             .primary(true)
-            .tooltip_text(strings::menu_button())
+            .tooltip_text(i18n::menu_button())
             .build();
         button.add_css_class("lanterna-menu-button");
-        button.update_property(&[gtk::accessible::Property::Label(strings::menu_button())]);
+        button.update_property(&[gtk::accessible::Property::Label(i18n::menu_button())]);
         button.set_create_popup_func({
             let weak = weak.clone();
             move |_| {
@@ -545,10 +547,10 @@ impl Inner {
         let Some(menus) = self.menus.get() else {
             return;
         };
-        menus.button.set_tooltip_text(Some(strings::menu_button()));
+        menus.button.set_tooltip_text(Some(i18n::menu_button()));
         menus
             .button
-            .update_property(&[gtk::accessible::Property::Label(strings::menu_button())]);
+            .update_property(&[gtk::accessible::Property::Label(i18n::menu_button())]);
         self.refresh_menu();
     }
 
@@ -577,7 +579,7 @@ impl Inner {
                 .filter(|t| t.kind == kind)
                 .map(|t| TrackItem {
                     id: t.id,
-                    label: strings::track_label(t.title.as_deref(), t.lang.as_deref(), t.id),
+                    label: i18n::track_label(t.title.as_deref(), t.lang.as_deref(), t.id),
                 })
                 .collect()
         };
@@ -651,7 +653,7 @@ impl Inner {
             translate: self.translate_menu_state(),
             can_generate,
         };
-        let entries = menu::build(&state);
+        let entries = menus::build(&state);
         // A new model each time: GTK keeps the pages of the submenus it has built when items are
         // removed, and complains about duplicate pages when the same ones are added back.
         let model = fill(&entries);
@@ -718,7 +720,7 @@ impl Inner {
         let Some(menus) = self.menus.get() else {
             return;
         };
-        let model = fill(&menu::build_cast(&self.cast_menu_state()));
+        let model = fill(&menus::build_cast(&self.cast_menu_state()));
         menus.cast.set_menu_model(Some(&model));
     }
 
@@ -768,7 +770,7 @@ impl Inner {
         else {
             return false;
         };
-        let render = super::track_osd(strings::audio_track, t);
+        let render = super::track_osd(i18n::audio_track, t);
         self.controller.select_audio(id);
         self.cast_tracks_changed();
         self.osd(render, theme::OSD_HOLD);
@@ -787,13 +789,13 @@ impl Inner {
                     return false;
                 };
                 self.s.borrow_mut().last_subtitle = Some(id);
-                Box::new(super::track_osd(strings::subtitle_track, t))
+                Box::new(super::track_osd(i18n::subtitle_track, t))
             }
             None => {
                 if let Some(current) = self.controller.state().subtitle_track {
                     self.s.borrow_mut().last_subtitle = Some(current);
                 }
-                Box::new(|| strings::subtitles_off().to_owned())
+                Box::new(|| i18n::subtitles_off().to_owned())
             }
         };
         self.auto_user_chose_subtitle();
@@ -825,7 +827,7 @@ impl Inner {
                 i.s.borrow_mut().dialog_open = false;
                 match result.map(|file| file.path()) {
                     Ok(Some(path)) => i.controller.add_subtitle_file(path),
-                    Ok(None) => i.osd_error(|| strings::subtitles_failed().to_owned()),
+                    Ok(None) => i.osd_error(|| i18n::subtitles_failed().to_owned()),
                     Err(_) => {}
                 }
             })

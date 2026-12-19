@@ -7,10 +7,11 @@ use std::rc::Rc;
 use adw::prelude::*;
 use lanterna_core::{Repeat, Settings, SubtitleSize};
 
-use super::panel::Panel;
 use super::{Inner, theme};
-use crate::menu;
-use crate::strings::{self, Key};
+use crate::i18n;
+use crate::i18n::Key;
+use crate::menus;
+use crate::panels::panel::Panel;
 
 impl Inner {
     /// G, H, Shift+G, Shift+H and the Reset entries: moves a delay by `step` milliseconds, or sets
@@ -32,7 +33,7 @@ impl Inner {
             Key::OsdSubtitleDelay
         };
         self.osd(
-            move || strings::text_with(key, &[("value", &strings::delay_ms(ms))]),
+            move || i18n::text_with(key, &[("value", &i18n::delay_ms(ms))]),
             theme::OSD_HOLD,
         );
     }
@@ -48,7 +49,7 @@ impl Inner {
 
     pub(super) fn repeat_notice(self: &Rc<Self>, mode: Repeat) {
         self.osd(
-            move || strings::text_with(Key::OsdRepeat, &[("value", menu::repeat_label(mode))]),
+            move || i18n::text_with(Key::OsdRepeat, &[("value", menus::repeat_label(mode))]),
             theme::OSD_HOLD,
         );
     }
@@ -86,7 +87,7 @@ impl Inner {
         let on = self.controller.settings().clearer_dialogue;
         self.osd(
             move || {
-                strings::text(if on {
+                i18n::text(if on {
                     Key::ClearerDialogueOn
                 } else {
                     Key::ClearerDialogueOff

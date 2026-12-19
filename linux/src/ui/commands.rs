@@ -9,8 +9,9 @@ use gtk::{gdk, glib};
 use lanterna_core::TrackKind;
 
 use super::{Inner, theme};
+use crate::i18n;
 use crate::input::{self, Command, Key, Mods};
-use crate::{strings, util};
+use crate::platform::util;
 
 /// A GDK key as the toolkit-independent one of the input map; None for keys it does not know.
 pub(super) fn to_key(key: gdk::Key, keycode: u32) -> Option<Key> {
@@ -194,9 +195,9 @@ impl Inner {
                     self.osd(
                         move || {
                             if d > 0 {
-                                strings::frame_forward().to_owned()
+                                i18n::frame_forward().to_owned()
                             } else {
-                                strings::frame_back().to_owned()
+                                i18n::frame_back().to_owned()
                             }
                         },
                         theme::OSD_HOLD,
@@ -212,7 +213,7 @@ impl Inner {
                 if d > 0 && st.muted && v > 0.0 {
                     self.controller.set_muted(false);
                 }
-                self.osd(move || strings::volume(v), theme::OSD_HOLD);
+                self.osd(move || i18n::volume(v), theme::OSD_HOLD);
                 self.sync_bar();
             }
             Command::ToggleMute => {
@@ -221,9 +222,9 @@ impl Inner {
                 self.osd(
                     move || {
                         if muted {
-                            strings::muted().to_owned()
+                            i18n::muted().to_owned()
                         } else {
-                            strings::unmuted().to_owned()
+                            i18n::unmuted().to_owned()
                         }
                     },
                     theme::OSD_HOLD,
@@ -282,12 +283,12 @@ impl Inner {
 
     fn seek_by(self: &Rc<Self>, secs: f64) {
         self.controller.seek_relative(secs);
-        self.osd(move || strings::seek_offset(secs), theme::OSD_HOLD);
+        self.osd(move || i18n::seek_offset(secs), theme::OSD_HOLD);
     }
 
     fn set_speed(self: &Rc<Self>, speed: f64) {
         self.controller.set_speed(speed);
-        self.osd(move || strings::speed(speed), theme::OSD_HOLD);
+        self.osd(move || i18n::speed(speed), theme::OSD_HOLD);
     }
 
     /// Next or previous chapter; going back more than 3 s into one restarts it instead.
@@ -320,7 +321,7 @@ impl Inner {
         }
         let title = titles.get(target).map_or("", String::as_str);
         let title = title.to_owned();
-        self.osd(move || strings::chapter(target, &title), theme::OSD_HOLD);
+        self.osd(move || i18n::chapter(target, &title), theme::OSD_HOLD);
     }
 
     /// Whether there is a file to step to: always inside a folder when the folder repeats, as the
@@ -334,9 +335,9 @@ impl Inner {
             self.osd(
                 move || {
                     if forward {
-                        strings::last_file().to_owned()
+                        i18n::last_file().to_owned()
                     } else {
-                        strings::first_file().to_owned()
+                        i18n::first_file().to_owned()
                     }
                 },
                 theme::OSD_HOLD,
@@ -363,7 +364,7 @@ impl Inner {
             .filter(|t| t.kind == TrackKind::Subtitle)
             .collect();
         if subs.is_empty() {
-            self.osd(|| strings::no_subtitles().to_owned(), theme::OSD_HOLD);
+            self.osd(|| i18n::no_subtitles().to_owned(), theme::OSD_HOLD);
             return;
         }
         let current = self.controller.state().subtitle_track;
@@ -379,14 +380,14 @@ impl Inner {
                 let t = &subs[i];
                 self.controller.select_subtitle(Some(t.id));
                 self.s.borrow_mut().last_subtitle = Some(t.id);
-                Box::new(super::track_osd(strings::subtitle_track, t))
+                Box::new(super::track_osd(i18n::subtitle_track, t))
             }
             None => {
                 if current.is_some() {
                     self.s.borrow_mut().last_subtitle = current;
                 }
                 self.controller.select_subtitle(None);
-                Box::new(|| strings::subtitles_off().to_owned())
+                Box::new(|| i18n::subtitles_off().to_owned())
             }
         };
         self.cast_tracks_changed();
@@ -402,7 +403,7 @@ impl Inner {
             .filter(|t| t.kind == TrackKind::Audio)
             .collect();
         if audio.is_empty() {
-            self.osd(|| strings::no_audio_tracks().to_owned(), theme::OSD_HOLD);
+            self.osd(|| i18n::no_audio_tracks().to_owned(), theme::OSD_HOLD);
             return;
         }
         let current = self
@@ -413,13 +414,13 @@ impl Inner {
         let t = &audio[current.map_or(0, |i| (i + 1) % audio.len())];
         self.controller.select_audio(t.id);
         self.cast_tracks_changed();
-        self.osd(super::track_osd(strings::audio_track, t), theme::OSD_HOLD);
+        self.osd(super::track_osd(i18n::audio_track, t), theme::OSD_HOLD);
     }
 
     /// Saves the current frame to Pictures/Lanterna; the OSD tells how it went when the player answers.
     fn screenshot(self: &Rc<Self>) {
         let Some(dir) = screenshots_dir() else {
-            self.osd_error(|| strings::screenshot_failed().to_owned());
+            self.osd_error(|| i18n::screenshot_failed().to_owned());
             return;
         };
         let title = self
@@ -431,7 +432,7 @@ impl Inner {
             .map(|s| s.to_string_lossy().into_owned());
         let base = util::sanitize_file_name(title.as_deref().unwrap_or_default());
         let base = if base.is_empty() {
-            strings::app_name().to_string()
+            i18n::app_name().to_string()
         } else {
             base
         };
@@ -502,7 +503,7 @@ fn screenshots_dir() -> Option<PathBuf> {
             .exists()
             .then(|| glib::home_dir().join("Pictures"))
     })?;
-    Some(pictures.join(strings::app_name()))
+    Some(pictures.join(i18n::app_name()))
 }
 
 /// Whether a file can be stepped to from place `(index, count)` of the folder.

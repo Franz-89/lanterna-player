@@ -5,36 +5,17 @@
 //! shows, hit-tests the pointer against the bar, runs the fades from the frame clock (only while
 //! something moves) and hides the controls and the cursor after two idle seconds of playback.
 
-mod a11y;
-mod about;
-mod anim;
 mod audio;
 mod auto_translate_ui;
 mod cast_ui;
 mod commands;
-mod confirm;
-mod empty;
-mod layer;
-mod layout;
 mod look;
 mod menus;
-mod model;
-mod notice;
-mod open;
 mod options;
-mod orient_sphere;
-mod paint;
-mod panel;
 mod panel_ui;
 mod pip;
-mod playlist;
 mod playlist_ui;
-mod raster;
-mod scrub;
-mod settings;
-mod shortcuts;
 mod speech_ui;
-mod thumb;
 mod translate_ui;
 mod video_ui;
 
@@ -46,22 +27,26 @@ use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use lanterna_core::{PlaybackState, Projection, ProjectionOverride, TrackKind, ViewState};
 
-use self::anim::{Animator, Target};
-pub use self::empty::Empty;
-pub use self::layer::Layer;
-use self::layer::Tooltip;
-use self::layout::WidgetId;
-pub use self::model::AbLoop;
-use self::model::BarView;
-use self::notice::Severity;
-use self::scrub::Throttle;
-pub use self::settings::LANGUAGES;
-use self::thumb::{ThumbCache, ThumbRequest, ThumbResult, ThumbWorker, bucket_of};
-use crate::controller::{Controller, Update};
+use crate::app::controller::{Controller, Update};
+use crate::app::startup;
+use crate::controls::layer::Layer;
+use crate::controls::layer::Tooltip;
+use crate::controls::layout::WidgetId;
+use crate::controls::model::AbLoop;
+use crate::controls::model::BarView;
+use crate::controls::notice::Severity;
+use crate::controls::scrub::Throttle;
+use crate::controls::thumb::{ThumbCache, ThumbRequest, ThumbResult, ThumbWorker, bucket_of};
+use crate::controls::{layout, thumb};
+use crate::dialogs::open;
+use crate::draw::anim::{Animator, Target};
+use crate::empty_state::recent;
+use crate::empty_state::widget::Empty;
+use crate::i18n::Key;
 use crate::input::{Command, SMOOTH_PIXELS_PER_STEP, WheelSteps};
-use crate::recent;
-use crate::strings::Key;
-use crate::{startup, strings, theme, util, window};
+use crate::panels::panel;
+use crate::platform::util;
+use crate::{i18n, theme, window};
 
 thread_local! {
     /// The first video frame has been drawn.
@@ -140,7 +125,7 @@ struct State {
     scrub_timer: Option<glib::SourceId>,
     popover_open: bool,
     /// Aspect ratio chosen from the menu for the open file.
-    aspect: crate::menu::Aspect,
+    aspect: crate::menus::Aspect,
     /// The A-B repeat of the open file, as drawn on the seek bar.
     ab_loop: AbLoop,
     /// Another file was asked for and has not loaded: what needs the open file waits (the old media
@@ -188,7 +173,7 @@ struct State {
     /// A drag on the video that turns a 360 view.
     look: Option<look::LookDrag>,
     /// The view keeps turning after a drag was released.
-    inertia: Option<crate::look360::Inertia>,
+    inertia: Option<crate::view360::look360::Inertia>,
     inertia_t: Instant,
     inertia_ticking: bool,
     /// The animated return to the initial view: where it starts and ends.
@@ -325,7 +310,7 @@ impl Controls {
                 scrub_throttle: Throttle::new(theme::SCRUB_INTERVAL),
                 scrub_timer: None,
                 popover_open: false,
-                aspect: crate::menu::Aspect::Auto,
+                aspect: crate::menus::Aspect::Auto,
                 ab_loop: AbLoop::Off,
                 loading: 0,
                 shuffled: false,
@@ -639,7 +624,7 @@ impl Inner {
                         i.controller.open_paths(picked);
                     } else if count > 0 {
                         // Something was dropped but it cannot be opened: a remote file, or only folders.
-                        i.osd_error(|| strings::error_open().to_owned())
+                        i.osd_error(|| i18n::error_open().to_owned())
                     }
                 });
                 accepted
@@ -662,7 +647,7 @@ impl Inner {
                 match result.map(|file| file.path()) {
                     Ok(Some(path)) => i.controller.open(path),
                     // A file that is not on this computer's disk (sftp://, trash://): nothing to play.
-                    Ok(None) => i.osd_error(|| strings::error_open().to_owned()),
+                    Ok(None) => i.osd_error(|| i18n::error_open().to_owned()),
                     // Cancelled.
                     Err(_) => {}
                 }
@@ -925,7 +910,7 @@ impl Inner {
             Update::PreviewLoaded(info) => self.on_preview_loaded(info),
             // A late verdict about the file that is being replaced says nothing about the next one.
             Update::SlowPlayback if self.s.borrow().loading == 0 => {
-                self.osd_warning(|| strings::text(Key::OsdInsta360Slow).to_owned())
+                self.osd_warning(|| i18n::text(Key::OsdInsta360Slow).to_owned())
             }
             Update::SlowPlayback => {}
             Update::LevelApplied => self.video.redraw(),
@@ -953,7 +938,7 @@ impl Inner {
                 self.cast_leave_for_new_file();
                 // mpv would keep a forced ratio for the next file; the menu starts from "Automatico"
                 // again. Reset here, before the open is queued, so a later pick is never overtaken.
-                if std::mem::take(&mut self.s.borrow_mut().aspect) != crate::menu::Aspect::Auto {
+                if std::mem::take(&mut self.s.borrow_mut().aspect) != crate::menus::Aspect::Auto {
                     self.controller.set_aspect_override(None);
                 }
                 self.stop_recent_thumbs();
@@ -966,14 +951,14 @@ impl Inner {
             Update::NotOpened => self.end_loading_request(),
             Update::Failed(_) => {
                 self.s.borrow_mut().loading = 0;
-                self.osd_error(|| strings::error_engine().to_owned());
+                self.osd_error(|| i18n::error_engine().to_owned());
                 window::leave_audio(&self.window, &self.header);
                 self.set_empty(true);
             }
             // Never started: what was playing, if anything, keeps playing.
             Update::Error(message) if message.starts_with("cannot open") => {
                 self.end_loading_request();
-                self.osd_error(|| strings::error_open().to_owned());
+                self.osd_error(|| i18n::error_open().to_owned());
                 if !self.s.borrow().wanted {
                     // The window may have been made the audio one for a file that did not open.
                     window::leave_audio(&self.window, &self.header);
@@ -982,18 +967,18 @@ impl Inner {
             }
             // Started and failed: nothing plays any more.
             Update::Error(message) if message.starts_with("cannot play file") => {
-                self.osd_error(|| strings::error_open().to_owned());
+                self.osd_error(|| i18n::error_open().to_owned());
                 self.reset_to_empty();
             }
             Update::Screenshot(true) => {
-                self.osd(|| strings::screenshot_saved().to_owned(), theme::OSD_HOLD)
+                self.osd(|| i18n::screenshot_saved().to_owned(), theme::OSD_HOLD)
             }
-            Update::Screenshot(false) => self.osd_error(|| strings::screenshot_failed().to_owned()),
+            Update::Screenshot(false) => self.osd_error(|| i18n::screenshot_failed().to_owned()),
             Update::SubtitlesLoaded(true) => {
-                self.osd(|| strings::subtitles_loaded().to_owned(), theme::OSD_HOLD)
+                self.osd(|| i18n::subtitles_loaded().to_owned(), theme::OSD_HOLD)
             }
             Update::SubtitlesLoaded(false) => {
-                self.osd_error(|| strings::subtitles_failed().to_owned())
+                self.osd_error(|| i18n::subtitles_failed().to_owned())
             }
             // A menu that is open keeps what it shows; the next one starts from the new list.
             Update::Tracks if !self.s.borrow().popover_open => self.refresh_menu(),
@@ -1005,11 +990,11 @@ impl Inner {
                 self.repeat_notice(*mode)
             }
             Update::AudioDeviceMissing => {
-                self.osd_warning(|| strings::output_device_missing().to_owned())
+                self.osd_warning(|| i18n::output_device_missing().to_owned())
             }
             Update::Resumed(position) => {
                 let position = *position;
-                self.osd(move || strings::resume(position), theme::OSD_HOLD);
+                self.osd(move || i18n::resume(position), theme::OSD_HOLD);
             }
             Update::Recent => self.sync_recent_view(),
             Update::Rotated { degrees, effective } => self.on_rotated(*degrees, *effective),
@@ -1056,7 +1041,7 @@ impl Inner {
         self.stop_recent_thumbs();
         // mpv would keep a forced ratio for the next file, however it was opened (the folder
         // keys do not go through `Update::Opening`): the menu starts from "Auto" again.
-        if std::mem::take(&mut self.s.borrow_mut().aspect) != crate::menu::Aspect::Auto {
+        if std::mem::take(&mut self.s.borrow_mut().aspect) != crate::menus::Aspect::Auto {
             self.controller.set_aspect_override(None);
         }
         {
@@ -1123,8 +1108,8 @@ impl Inner {
         self.request_cover(info);
         if let Some((key, file)) = insta360_notice(info) {
             self.osd_warning(move || match &file {
-                Some(file) => strings::text_with(key, &[("file", file)]),
-                None => strings::text(key).to_owned(),
+                Some(file) => i18n::text_with(key, &[("file", file)]),
+                None => i18n::text(key).to_owned(),
             });
         }
     }
@@ -1147,7 +1132,7 @@ impl Inner {
             self.refresh_menu();
         }
         self.redraw();
-        self.osd_warning(|| strings::text(Key::OsdInsta360Preview).to_owned());
+        self.osd_warning(|| i18n::text(Key::OsdInsta360Preview).to_owned());
     }
 
     /// The core reports the original's size for the preview, so the window keeps its shape; the
@@ -1729,7 +1714,7 @@ impl Inner {
                 let v = (frac * 100.0).round();
                 // Like Windows, dragging the slider does not unmute: only the keys and the wheel do.
                 self.controller.set_volume(v);
-                self.osd(move || strings::volume(v), theme::OSD_HOLD);
+                self.osd(move || i18n::volume(v), theme::OSD_HOLD);
             }
             Drag::None => {}
         }
@@ -1811,7 +1796,7 @@ impl Inner {
                 && let Some(title) = s.chapter_titles.get(i)
                 && !title.is_empty()
             {
-                text = format!("{text}  \u{b7}  {}", strings::chapter(i, title));
+                text = format!("{text}  \u{b7}  {}", i18n::chapter(i, title));
             }
             let with_thumb = s.has_video
                 && s.media_path.is_some()
@@ -1993,9 +1978,9 @@ impl Inner {
                 self.osd(
                     move || {
                         if muted {
-                            strings::muted().to_owned()
+                            i18n::muted().to_owned()
                         } else {
-                            strings::unmuted().to_owned()
+                            i18n::unmuted().to_owned()
                         }
                     },
                     theme::OSD_HOLD,
@@ -2051,7 +2036,7 @@ impl Inner {
                 if v > 0.0 && self.controller.state().muted {
                     self.controller.set_muted(false);
                 }
-                self.osd(move || strings::volume(v), theme::OSD_HOLD);
+                self.osd(move || i18n::volume(v), theme::OSD_HOLD);
             }
             _ => return false,
         }
@@ -2068,7 +2053,7 @@ impl Inner {
             .filter(|t| t.kind == TrackKind::Subtitle)
             .collect();
         if tracks.is_empty() {
-            self.osd(|| strings::no_subtitles().to_owned(), theme::OSD_HOLD);
+            self.osd(|| i18n::no_subtitles().to_owned(), theme::OSD_HOLD);
             return;
         }
         self.auto_user_chose_subtitle();
@@ -2076,7 +2061,7 @@ impl Inner {
             self.s.borrow_mut().last_subtitle = Some(current);
             self.controller.select_subtitle(None);
             self.cast_tracks_changed();
-            self.osd(|| strings::subtitles_off().to_owned(), theme::OSD_HOLD);
+            self.osd(|| i18n::subtitles_off().to_owned(), theme::OSD_HOLD);
             return;
         }
         let last = self.s.borrow().last_subtitle;
@@ -2085,7 +2070,7 @@ impl Inner {
             .unwrap_or(&tracks[0]);
         self.controller.select_subtitle(Some(track.id));
         self.cast_tracks_changed();
-        self.osd(track_osd(strings::subtitle_track, track), theme::OSD_HOLD);
+        self.osd(track_osd(i18n::subtitle_track, track), theme::OSD_HOLD);
     }
 
     // ------------------------------------------------------------------ the video
@@ -2185,7 +2170,7 @@ fn track_osd(
     track: &lanterna_core::Track,
 ) -> impl Fn() -> String + 'static {
     let (title, lang, id) = (track.title.clone(), track.lang.clone(), track.id);
-    move || make(&strings::track_label(title.as_deref(), lang.as_deref(), id))
+    move || make(&i18n::track_label(title.as_deref(), lang.as_deref(), id))
 }
 
 /// What to tell about an Insta360 file that just loaded: it plays as its low-resolution preview,
@@ -2281,9 +2266,9 @@ mod render_png_tests {
     fn render_png() {
         gtk::init().expect("a display");
         let dir = std::env::var("LANTERNA_PANEL_PNG").unwrap_or_else(|_| "/tmp".into());
-        super::shortcuts::tests::render_png(&dir);
-        super::empty::tests::render_png(&dir);
-        super::layer::tests::render_png(&dir);
+        crate::panels::shortcuts::tests::render_png(&dir);
+        crate::empty_state::widget::tests::render_png(&dir);
+        crate::controls::layer::tests::render_png(&dir);
         crate::video::render_sphere_png(&dir);
     }
 }
