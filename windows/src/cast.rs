@@ -7,6 +7,7 @@
 
 mod adapters;
 mod cast_ui;
+mod children;
 mod discovery;
 pub mod firewall;
 mod firewall_step;

@@ -623,3 +623,38 @@ fn a_seek_into_the_last_part_of_the_stream_uses_its_hint_without_waiting() {
         counting.closes.load(Ordering::SeqCst) == 1
     });
 }
+
+#[test]
+fn at_most_two_live_producers_run_and_a_third_request_closes_the_oldest() {
+    let srv = server();
+    let counting = Arc::new(Counting::default());
+    let url = srv.set_live(
+        Box::new(CountingSource(counting.clone())),
+        "video/mpeg",
+        EST,
+        1000.0,
+        None,
+    );
+    let mut first = open_request(&url, "bytes=0-");
+    read_head_and_body(&mut first, 4096);
+    let mut second = open_request(&url, "bytes=100000-");
+    read_head_and_body(&mut second, 4096);
+    // Two overlap: nothing is closed.
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(counting.opens.load(Ordering::SeqCst), 2);
+    assert_eq!(counting.closes.load(Ordering::SeqCst), 0);
+    let mut third = open_request(&url, "bytes=200000-");
+    read_head_and_body(&mut third, 4096);
+    wait_for("the oldest producer to be dropped", || {
+        counting.closes.load(Ordering::SeqCst) == 1
+    });
+    // The newer two keep streaming.
+    let mut more = [0u8; 4096];
+    second.read_exact(&mut more).unwrap();
+    third.read_exact(&mut more).unwrap();
+    assert_eq!(counting.closes.load(Ordering::SeqCst), 1);
+    drop((second, third));
+    wait_for("the other producers to be dropped", || {
+        counting.closes.load(Ordering::SeqCst) == 3
+    });
+}

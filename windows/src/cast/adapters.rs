@@ -24,6 +24,11 @@ const VIRTUAL_MARKERS: [&str; 6] = [
     "virtual",
 ];
 
+/// Words in the name of a Hyper-V `vEthernet` adapter that mark a host-only network (the "Default
+/// Switch" NAT, WSL, an internal switch). A `vEthernet` adapter without them is an external switch:
+/// the PC's physical network card is bound to it and holds the LAN address.
+const HOST_ONLY_SWITCH_MARKERS: [&str; 4] = ["default switch", "wsl", "nat", "internal"];
+
 /// What matters of a network adapter for the search.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AdapterInfo {
@@ -35,6 +40,10 @@ pub struct AdapterInfo {
 }
 
 pub(crate) fn is_virtual(adapter: &AdapterInfo) -> bool {
+    let name = adapter.name.to_lowercase();
+    if name.contains("vethernet") {
+        return HOST_ONLY_SWITCH_MARKERS.iter().any(|m| name.contains(m));
+    }
     let text = format!("{} {}", adapter.name, adapter.description).to_lowercase();
     VIRTUAL_MARKERS.iter().any(|m| text.contains(m))
 }

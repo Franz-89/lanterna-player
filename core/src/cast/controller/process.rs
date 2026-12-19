@@ -57,6 +57,7 @@ pub(crate) fn run_capture_cancellable(
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("cannot run {}: {e}", program.display()))?;
+    crate::cast::children::adopt(&child);
     let mut out = child.stdout.take().ok_or("no stdout")?;
     let mut err = child.stderr.take().ok_or("no stderr")?;
     let out_thread = thread::spawn(move || {

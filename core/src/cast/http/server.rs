@@ -53,6 +53,8 @@ pub(super) struct Inner {
     pub(super) state: Mutex<State>,
     /// Open connections (for shutdown) with the cancel flag of the resource they stream.
     pub(super) conns: Mutex<HashMap<u64, ConnEntry>>,
+    /// Connections that run a live producer (an `ffmpeg`), oldest first.
+    live: Mutex<Vec<u64>>,
 }
 
 impl Inner {
@@ -66,6 +68,33 @@ impl Inner {
         }
     }
 
+    /// Registers connection `id` as running a live producer and, when more than `MAX_LIVE` run, closes
+    /// the oldest: a seek opens a new connection before the old one is closed, and many encodes at
+    /// once can exceed the session limit of a GPU encoder or overload a weak CPU. Two may overlap
+    /// (some renderers probe with a second GET while the first still plays). The returned guard
+    /// unregisters it.
+    pub(super) fn begin_live(self: &Arc<Self>, id: u64) -> LiveGuard {
+        let older = {
+            let mut live = lock(&self.live);
+            live.push(id);
+            let excess = live.len().saturating_sub(MAX_LIVE);
+            live.drain(..excess).collect::<Vec<u64>>()
+        };
+        if !older.is_empty() {
+            let conns = lock(&self.conns);
+            for old in older {
+                if let Some((stream, _)) = conns.get(&old) {
+                    log::debug!("cast http: closing live connection {old}, replaced by {id}");
+                    let _ = stream.shutdown(Shutdown::Both);
+                }
+            }
+        }
+        LiveGuard {
+            inner: Arc::clone(self),
+            id,
+        }
+    }
+
     fn url(&self, rel: &str) -> Url {
         format!("{}/{}", self.base, rel)
     }
@@ -73,6 +102,21 @@ impl Inner {
     fn rel(&self, kind: &str, ext: &str) -> String {
         let n = self.next_n.fetch_add(1, Ordering::SeqCst) + 1;
         format!("{}/{kind}/{n}.{ext}", self.token)
+    }
+}
+
+/// Live producers (encoders) that may run at once for the media.
+const MAX_LIVE: usize = 2;
+
+/// Keeps a connection in the list of live producers until dropped.
+pub(super) struct LiveGuard {
+    inner: Arc<Inner>,
+    id: u64,
+}
+
+impl Drop for LiveGuard {
+    fn drop(&mut self) {
+        lock(&self.inner.live).retain(|&i| i != self.id);
     }
 }
 
@@ -103,6 +147,7 @@ impl CastServer {
             requests: AtomicU64::new(0),
             state: Mutex::new(State::default()),
             conns: Mutex::new(HashMap::new()),
+            live: Mutex::new(Vec::new()),
         });
         let inner2 = inner.clone();
         let handle = thread::Builder::new()
