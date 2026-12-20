@@ -291,9 +291,7 @@ impl App {
         self.translation_shutdown();
         self.closing_recent = self.stop_recent();
         self.closing_engine = self.engine_ready || self.has_media;
-        if self.closing_engine {
-            self.engine.shutdown();
-        }
+        self.engine.shutdown();
         if self.closing_engine || self.closing_recent {
             // Safety net: if mpv ever hangs while stopping, do not leave a zombie process.
             std::thread::spawn(|| {
@@ -340,10 +338,8 @@ impl App {
             self.integrations = integrations::Integrations::default();
             self.closing_recent = self.stop_recent();
             self.closing_engine = self.engine_ready || self.has_media;
-            if self.closing_engine {
-                // The worker saves the resume position first, then stops mpv.
-                self.engine.shutdown();
-            }
+            // The worker saves the resume position first, then stops mpv.
+            self.engine.shutdown();
         }
         // Wait (bounded) for the worker, so the position is on disk before we return.
         let deadline = std::time::Instant::now() + Duration::from_secs(3);

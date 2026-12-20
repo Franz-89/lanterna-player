@@ -71,6 +71,9 @@ impl App {
                     self.osd(Osd::error(Key::ErrorEngine));
                     self.after_media_change();
                 }
+                CoreEvent::Insta360FullResolution { answer, stop } => {
+                    crate::dialogs::ask_full_resolution(self.hwnd, answer, stop);
+                }
                 CoreEvent::Notice(key, severity) => {
                     self.osd(Osd::Flagged(severity, Box::new(key.into())))
                 }

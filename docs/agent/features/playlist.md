@@ -5,7 +5,7 @@ description: Folder or explicit-selection playlist model (order, repeat, shuffle
 tags: [playlist, library, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:57:15+01:00
+timestamp: 2026-12-20T12:56:51+01:00
 covers: [core/src/library/playlist.rs, core/src/library/playlist/**, core/tests/integration/playlist.rs, windows/src/panels/playlist/**, windows/src/panels/playlist.rs, macos/Sources/Lanterna/panels/playlist/**, linux/src/panels/playlist/**, linux/src/panels/playlist.rs]
 src_hash: f283c2ac2c73
 ---
@@ -15,6 +15,7 @@ FLOW:
 1. `FolderPlaylist::for_file(path)`: siblings of the same kind (video or audio) as the opened file, `natural_cmp` order (case-insensitive, digit runs by value: `ep2` < `ep10`); unknown extension selects videos; unreadable folder → one-item playlist.
 2. Insta360 pair: the `_10_` file stands for its `_00_` file (one entry; opening either makes `_00_` current, `set_current_path` follows what really plays); LRV previews whose recording is in the folder are hidden, an opened LRV stays listed.
 3. Several files: `OpenSelection::from_paths` → `Single` (one path: its folder is the playlist) or `Playlist` (given order, supported extensions only). `prepare_open(paths, OpenSelectionPolicy)` drops directories, non-media files (`media_first`) and missing files (`prune_missing`, unless that leaves nothing).
+  Windows offers full resolution when the first played file of a new selection is an eligible LRV; acceptance replaces that entry with the primary file. Burst merges, row activation, stepping and auto-advance go directly through playlist playback without a prompt.
 4. Step: `next()` / `previous()` return the new path; wrap only in `Repeat::Folder`. `can_step(position, forward, repeat)` is the one rule for enabling next/previous (media-session controls pass `Repeat::Off`). Repeat `File` is handled by mpv `loop-file`; `Repeat::next` cycles off → file → folder.
 5. `set_shuffle(true)`: random order seeded from the clock, current file first, no repeats; `false` restores natural order at the current file.
 6. Panel: app opens it from `Player::playlist()` (items in playing order + index); `sync_playlist` replaces rows when the playlist or current file changes; a row click or Enter → `play_playlist_item(index, path)`, ignored when the row path differs from the one given.

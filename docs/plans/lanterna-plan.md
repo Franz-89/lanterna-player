@@ -641,6 +641,7 @@
 - [x] Leveling for X3 and X4: sensor axes verified on tilted videos (X3: forward and right reversed relative to X5; X4 same as X5), also corrected X4 lens positions (calibration in 8000×6000 space)
 - [x] Continuous leveling for videos in motion (motorcycle, bicycle, handheld): frame-by-frame orientation from gyroscope and accelerometer; the fixed correction from the first 10 s is insufficient and is not enabled on these videos. Done for X3, X4 and ONE RS 1 inch (gyroscope verified on real videos); ONE X2 added later (2026-12-18): gyroscope in rad/s on the accelerometer axes, tested on five of the user's handheld recordings (the native axes beat all 48 permutations, with a margin of 1.58–2.25 on four and 1.24 on one; best scale exactly rad/s on all; 1.7 to 3.6 times better than without gyroscope) and verified in the app against leveling turned off. X5 keeps fixed leveling: no original handheld or tilted X5 footage found online (searched Gyroflow, telemetry-parser, 360rumors, Bennetts, mirame360, Zenodo, archive.org)
 - [x] Instead of the compass, a small sphere with three axes in 360° videos (red right, green up, blue forward with the N) showing the viewing direction
+- [x] Low-resolution preview opened by the user (double click, Open, drop, recents) while both full-resolution lens files are next to it: Windows asks whether to play at full resolution; with one file missing the preview plays without asking. macOS and Linux recorded as a gap in the parity matrix
 - [ ] Release and website updated
 
 ### 3.T Other camera formats

@@ -1,8 +1,36 @@
 //! Opening files: from the command line, other instances, the picker and drops.
 
 use crate::app::App;
-use crate::dialogs::{self, PickKind};
+use crate::dialogs::{self, Buttons, PickKind};
+use crate::strings::{self, Key};
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::Sender;
+use windows::Win32::Foundation::HWND;
+
+pub(crate) fn ask_full_resolution(owner: HWND, answer: Sender<bool>, stop: Arc<AtomicBool>) {
+    let owner = owner.0 as isize;
+    let spawned = std::thread::Builder::new()
+        .name("lanterna-open-confirm".into())
+        .spawn(move || {
+            let text = format!(
+                "{}\n\n{}",
+                strings::text(Key::Insta360FullQuestion),
+                strings::text(Key::Insta360FullDetail),
+            );
+            let agreed = dialogs::ask_unless_stopped(
+                HWND(owner as *mut _),
+                &text,
+                Buttons::FullResolution,
+                &stop,
+            );
+            let _ = answer.send(agreed);
+        });
+    if let Err(e) = spawned {
+        log::warn!("cannot start the full-resolution dialog thread: {e}");
+    }
+}
 
 impl App {
     pub fn open_path(&mut self, path: PathBuf) {

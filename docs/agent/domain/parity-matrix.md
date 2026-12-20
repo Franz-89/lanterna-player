@@ -5,7 +5,7 @@ description: What differs between the Windows, macOS and Linux apps today, which
 tags: [parity, platforms]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T10:24:29+01:00
+timestamp: 2026-12-20T12:56:51+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -17,6 +17,7 @@ RULES:
 - All three apps are always dark; no theme setting.
 GOTCHAS:
 - Open gaps (fix on the named platform):
+  - macOS and Linux open an explicitly selected Insta360 LRV directly. Windows offers full resolution when a complete original is beside it (`windows/src/video/engine.rs`, `windows/src/dialogs/open_files.rs`).
   - macOS cuts a notice wider than `OSD_W` on one line (macos/Sources/Lanterna/controls/OSDView.swift, `byTruncatingTail`); Windows and Linux wrap it onto up to 3 lines (`notice::pill_height`).
   - macOS has no keyboard focus over the bottom bar (no Tab/Shift+Tab, no Space/Enter activation, no "Focus" group in the shortcuts panel) and no Menu key / Shift+F10 for the context menu (macos/Sources/Lanterna/input/KeyBindings.swift; Windows `Topic::Focus` in windows/src/input/types.rs, Linux linux/src/input.rs have them). Mouse right/Ctrl-click works.
   - macOS shows no chapter title in the seek tooltip and no OSD on a chapter jump (ticks only); Windows (`Osd::Chapter`, controls/scrub.rs) and Linux have both.

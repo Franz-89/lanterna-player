@@ -73,6 +73,22 @@ pub fn lrv_original_of(path: &Path) -> Option<PathBuf> {
     Some(path.with_file_name(format!("VID_{}_00_{digits}.insv", &head[4..])))
 }
 
+/// The full-resolution file to offer for an LRV preview. A split recording needs both lens
+/// files. A one-file recording needs two readable, same-size lens tracks in its `_00_` file.
+pub fn full_resolution_for_lrv(path: &Path) -> Option<PathBuf> {
+    let original = lrv_original_of(path)?;
+    if !original.is_file() {
+        return None;
+    }
+    if twin_of(&original).is_some_and(|twin| twin.is_file()) {
+        return Some(original);
+    }
+    let info = inspect(&original)?;
+    (info.layout == Layout::TwoTracks
+        && matches!(info.video_tracks.as_slice(), [first, second, ..] if first == second))
+    .then_some(original)
+}
+
 /// The LRV preview that sits next to the full-quality recording `original` (`VID_<date>_<time>_00_NNN.insv`):
 /// the file `LRV_<date>_<time>_11_NNN.insv` or `.lrv` of the same folder, matched with
 /// [`lrv_original_of`] and ignoring letter case. `None` when there is no such file.
