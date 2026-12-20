@@ -41,13 +41,13 @@ pub(super) fn read_media_info(
     };
     let (artist, album) = artist_and_album(&tags);
     let (w, h) = video_size_from_tracks(list);
+    let title = mpv.get_property_string("media-title").ok().and_then(|t| {
+        crate::media::address::stream_title(std::path::Path::new(&path), &t).map(str::to_owned)
+    });
     MediaInfo {
         path,
         duration: mpv.get_property_f64("duration").unwrap_or(0.0).max(0.0),
-        title: mpv
-            .get_property_string("media-title")
-            .ok()
-            .filter(|t| !t.is_empty()),
+        title,
         kind: media_kind_from_tracks(&tracks),
         artist: artist.map(str::to_owned),
         album: album.map(str::to_owned),

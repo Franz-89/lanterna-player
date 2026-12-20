@@ -215,15 +215,11 @@ impl App {
         self.translate_loaded(&info);
         self.has_media = true;
         self.loading = false;
-        let name = Path::new(&info.path)
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned());
         self.title = info
             .title
             .clone()
             .filter(|t| !t.is_empty())
-            .or(name)
-            .unwrap_or_default();
+            .unwrap_or_else(|| lanterna_core::media::address::display_name(Path::new(&info.path)));
         self.sync_playlist();
         self.seek_shown = None;
         self.scrub = None;

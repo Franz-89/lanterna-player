@@ -97,6 +97,44 @@ pub(crate) fn log_label(source: &str) -> String {
     format!("{scheme}://{host}/{path}")
 }
 
+/// Name shown for a source: the last path segment of an HTTP(S) address (host when the path is
+/// empty), or the file name of a local path. Never includes user info, query or fragment.
+pub fn display_name(path: &Path) -> String {
+    let Some(address) = from_path(path) else {
+        return path
+            .file_name()
+            .unwrap_or(path.as_os_str())
+            .to_string_lossy()
+            .into_owned();
+    };
+    let (_, rest) = http_parts(address).unwrap_or_default();
+    let rest = rest.split(['?', '#']).next().unwrap_or_default();
+    let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let name = path.rsplit('/').next().unwrap_or_default();
+    if name.is_empty() {
+        authority.rsplit('@').next().unwrap_or_default().to_owned()
+    } else {
+        name.to_owned()
+    }
+}
+
+/// Keeps mpv's `media-title` unless it merely repeats the address (mpv derives it from the URL,
+/// which can carry a query or user info).
+pub fn stream_title<'a>(path: &Path, title: &'a str) -> Option<&'a str> {
+    let Some(address) = from_path(path) else {
+        return Some(title).filter(|t| !t.is_empty());
+    };
+    let (_, rest) = http_parts(address).unwrap_or_default();
+    let tail = rest.rsplit('/').next().unwrap_or_default();
+    let from_url = title.is_empty()
+        || title == address
+        || title == rest
+        || title == tail
+        || (title.contains(['?', '#', '@']) && address.contains(title))
+        || title == display_name(path);
+    (!from_url).then_some(title)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -152,5 +190,31 @@ mod tests {
         );
         assert_eq!(log_label(&address), "https://example.test/media.mp4");
         assert_eq!(log_label("media #1.mp4"), "media #1.mp4");
+    }
+
+    #[test]
+    fn display_name_is_the_last_segment_without_secrets() {
+        let name = |s: &str| display_name(Path::new(s));
+        assert_eq!(
+            name("http://user:pass@127.0.0.1:8765/h264-1080p.mp4?token=abc#x"),
+            "h264-1080p.mp4"
+        );
+        assert_eq!(name("https://example.test/a/b/"), "example.test");
+        assert_eq!(
+            name("https://u:p@example.test:81?token=1"),
+            "example.test:81"
+        );
+        assert_eq!(name("C:\\media\\clip.mkv"), "clip.mkv");
+    }
+
+    #[test]
+    fn stream_title_drops_titles_taken_from_the_address() {
+        let path = Path::new("http://u:p@example.test/v.mp4?token=abc");
+        assert_eq!(stream_title(path, "v.mp4?token=abc"), None);
+        assert_eq!(stream_title(path, "v.mp4"), None);
+        assert_eq!(stream_title(path, "u:p@example.test/v.mp4?token=abc"), None);
+        assert_eq!(stream_title(path, "Radio Name"), Some("Radio Name"));
+        assert_eq!(stream_title(Path::new("a.mkv"), "Movie"), Some("Movie"));
+        assert_eq!(stream_title(Path::new("a.mkv"), ""), None);
     }
 }

@@ -71,12 +71,7 @@ impl PlaylistPanel {
         }
         self.names = paths
             .iter()
-            .map(|p| {
-                p.file_name()
-                    .unwrap_or(p.as_os_str())
-                    .to_string_lossy()
-                    .into_owned()
-            })
+            .map(|p| lanterna_core::media::address::display_name(p))
             .collect();
         self.paths = paths;
         self.current = current;
