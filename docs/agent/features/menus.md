@@ -5,9 +5,9 @@ description: Context menu and application menus built from one plain-data model 
 tags: [menus, context-menu, menu-bar]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T16:48:40+01:00
+timestamp: 2026-12-20T18:40:27+01:00
 covers: [windows/src/menus.rs, windows/src/menus/**, macos/Sources/Lanterna/menus/**, macos/Tests/LanternaTests/menus/**, linux/src/menus.rs, linux/src/menus/**]
-src_hash: 5421bc77e0f9
+src_hash: 2d7281e92bc1
 ---
 PURPOSE: every player action reachable by mouse or keyboard menu: tracks, subtitles, playback speed/repeat, video (aspect, rotate, 360), cast, speech, open/recent, settings, About, Picture-in-Picture. One model describes the entries as plain data, so structure, order, checks and enabled state are unit tested without a toolkit; each platform only renders it natively.
 ENTRY:
@@ -34,7 +34,7 @@ RULES:
   - macOS: real menu bar (App, File, Playback, Audio, Video, Window, Help) plus the context menu; submenus fill lazily when opened (`menuNeedsUpdate`); enabling by `MenuRules.isEnabled(MenuCommand, MenuContext)`; items with a bare-key equivalent are active only while the player window is key. About replaces the system panel and sits in the app menu.
   - Linux: `GtkPopoverMenu` from a fresh `GMenu` per opening, shared by the context menu and the title-bar menu button. No "Always on top" (Wayland has no such request; the app tells the user when PiP starts). Accelerator strings are hints only; keys are handled by the window controller, which is suspended while a popover is open.
 GOTCHAS:
-- Windows Playback submenu ends with "Sleep timer" (`sleep_submenu` in build.rs: radios for the ladder, then the action radios; `Action::SleepSetting`, `Action::SleepAction`; label shows the remaining time while a timer runs).
+- Windows Playback submenu ends with "Series intro" (`intro_submenu`: mark start, mark end with the start time, forget; `Action::MarkIntroStart`, `MarkIntroEnd`, `ClearIntro`; `IntroMenu` state from `App::intro_menu_state`) and "Sleep timer" (`sleep_submenu` in build.rs: radios for the ladder, then the action radios; `Action::SleepSetting`, `Action::SleepAction`; label shows the remaining time while a timer runs).
 - `Action::DelayValue` / `.delayValue` is a display-only disabled line.
 - Linux `popover.rs` rebuilds the model on `watch_popover` open and `relabel_menus` on language change; stateful radio/check items are `GAction`s whose state is refreshed (`checked_targets`).
 - macOS: `MenuModel` is shared by bar and context menu, so a change there shows in both; `MenuModelTests` check structure.

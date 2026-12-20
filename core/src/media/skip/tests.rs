@@ -113,3 +113,26 @@ fn auto_does_not_wait_while_paused_or_held() {
     t.hold(60_000);
     assert_eq!(t.update(62.0, 60_500).auto_in_ms, Some(500));
 }
+
+#[test]
+fn a_range_added_later_is_offered_unless_a_chapter_covers_it() {
+    let chapter = SkipSegment {
+        kind: ChapterKind::Recap,
+        start: 0.0,
+        end: 30.0,
+    };
+    let intro = SkipSegment {
+        kind: ChapterKind::Intro,
+        start: 60.0,
+        end: 140.0,
+    };
+    let mut tracker = SkipTracker::new(vec![chapter], SkipMode::Ask);
+    assert!(tracker.add_segment(intro));
+    assert!(!tracker.add_segment(SkipSegment {
+        start: 20.0,
+        end: 50.0,
+        ..intro
+    }));
+    assert_eq!(tracker.update(70.0, 0).offer, Some(intro));
+    assert_eq!(tracker.skip(70.0), Some(140.0));
+}

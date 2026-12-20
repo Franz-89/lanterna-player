@@ -1,7 +1,6 @@
 //! Align a text subtitle to speech in the selected audio stream.
 
-use std::ffi::OsString;
-use std::io::{self, BufReader, Read};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,13 +8,13 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::cast::controller::run_pipe_cancellable;
 use crate::common::util::write_atomic;
 use crate::speech::cache::cache_key_for_file;
 use crate::speech::source::{self, TrackSource};
 use crate::speech::srt;
 
 mod alignment;
+use super::pcm;
 
 const TIMEOUT: Duration = Duration::from_secs(600);
 const MAX_TIMELINE: f64 = 12.0 * 3600.0;
@@ -164,85 +163,22 @@ impl SyncRequest {
         progress: &Progress,
     ) -> Result<Vec<(f64, f64)>, SyncError> {
         let duration = end - start;
-        let stream = self.audio_ff_index.map_or_else(
-            || format!("0:a:{}", self.audio_index),
-            |index| format!("0:{index}"),
-        );
+        let stream = pcm::stream_selector(self.audio_index, self.audio_ff_index);
         log::debug!("subtitle sync: decoding stream {stream}, audio window {start:.3}–{end:.3} s");
-        let mut args = vec![
-            "-nostdin".into(),
-            "-v".into(),
-            "error".into(),
-            "-ss".into(),
-            format!("{start:.3}").into(),
-            "-i".into(),
-            self.media.as_os_str().to_owned(),
-            "-t".into(),
-            format!("{duration:.3}").into(),
-            "-map".into(),
-            stream.into(),
-        ];
-        args.extend(
-            [
-                "-ac",
-                "1",
-                "-ar",
-                "16000",
-                "-af",
-                "aresample=async=1:first_pts=0",
-                "-c:a",
-                "pcm_s16le",
-                "-map_metadata",
-                "-1",
-            ]
-            .map(OsString::from),
-        );
-        let run = |wav| {
-            let mut args = args.clone();
-            args.extend(["-f", if wav { "wav" } else { "s16le" }, "pipe:1"].map(OsString::from));
-            let cancelled = Arc::clone(stop);
-            let progress = Arc::clone(progress);
-            run_pipe_cancellable(ffmpeg, &args, TIMEOUT, stop, move |out| {
-                let mut pcm = BufReader::new(out);
-                if wav {
-                    let length = wave_pcm_length(&mut pcm)?;
-                    voice_spans(pcm.take(length), duration, &cancelled, &progress)
-                } else {
-                    voice_spans(pcm, duration, &cancelled, &progress)
-                }
-            })
-        };
-        let result = match run(false) {
-            // Some bundled ffmpeg builds only multiplex PCM in WAVE. Skip the framing on the pipe.
-            Err(e) if e.contains("Requested output format 's16le'") => run(true),
-            result => result,
-        };
-        result.map_err(|e| process_error(e, stop))
-    }
-}
-
-fn wave_pcm_length(input: &mut impl Read) -> io::Result<u64> {
-    let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid ffmpeg WAVE header");
-    let mut riff = [0; 12];
-    input.read_exact(&mut riff)?;
-    if &riff[..4] != b"RIFF" || &riff[8..] != b"WAVE" {
-        return Err(invalid());
-    }
-    let mut head = [0; 8];
-    let mut headers_left = 64 * 1024u64;
-    loop {
-        input.read_exact(&mut head)?;
-        let length = u64::from(u32::from_le_bytes([head[4], head[5], head[6], head[7]]));
-        if &head[..4] == b"data" {
-            return Ok(if length == 0 || length == u64::from(u32::MAX) {
-                u64::MAX
-            } else {
-                length
-            });
+        let cancelled = Arc::clone(stop);
+        let progress = Arc::clone(progress);
+        pcm::PcmRequest {
+            ffmpeg,
+            media: &self.media,
+            stream: &stream,
+            start,
+            duration,
+            timeout: TIMEOUT,
         }
-        let padded = length.next_multiple_of(2);
-        headers_left = headers_left.checked_sub(padded + 8).ok_or_else(invalid)?;
-        io::copy(&mut input.take(padded), &mut io::sink())?;
+        .read(stop, move |pcm| {
+            voice_spans(pcm, duration, &cancelled, &progress)
+        })
+        .map_err(|e| process_error(e, stop))
     }
 }
 

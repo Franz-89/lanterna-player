@@ -83,6 +83,20 @@ impl SkipTracker {
         }
     }
 
+    /// Adds a range found later (an intro recognised by its sound). Ranges that overlap one the
+    /// tracker already has are ignored, so chapters win.
+    pub fn add_segment(&mut self, segment: SkipSegment) -> bool {
+        if self
+            .segments
+            .iter()
+            .any(|s| s.start < segment.end && segment.start < s.end)
+        {
+            return false;
+        }
+        self.segments.push(segment);
+        true
+    }
+
     pub fn is_empty(&self) -> bool {
         self.segments.is_empty()
     }

@@ -3,6 +3,7 @@
 use super::model::Action;
 use super::model::Aspect;
 use super::model::CastMenu;
+use super::model::IntroMenu;
 use super::model::MenuState;
 use super::model::REPEAT_MODES;
 use super::model::ROTATIONS;
@@ -122,6 +123,43 @@ fn sleep_submenu(sleep: &SleepMenu) -> Entry {
         label,
         enabled: true,
         items,
+    }
+}
+
+/// The "Series intro" submenu: mark where the opening starts and ends, or forget it.
+fn intro_submenu(intro: &IntroMenu) -> Entry {
+    let start = plain(
+        Action::MarkIntroStart,
+        menu_keys(strings::text(Key::IntroMarkStart), &[Command::MarkIntro]),
+        false,
+        intro.can_mark,
+    );
+    let end_label = match intro.start_at {
+        Some(at) => strings::text_with(
+            Key::IntroMarkEndFrom,
+            &[(
+                "time",
+                &lanterna_core::common::time_format::format_clock(at),
+            )],
+        ),
+        None => strings::text(Key::IntroMarkEnd).to_string(),
+    };
+    let end = plain(
+        Action::MarkIntroEnd,
+        end_label,
+        false,
+        intro.can_mark && intro.start_at.is_some(),
+    );
+    let forget = plain(
+        Action::ClearIntro,
+        strings::text(Key::IntroForget),
+        false,
+        intro.has_mark,
+    );
+    Entry::Submenu {
+        label: strings::text(Key::MenuIntro).to_string(),
+        enabled: true,
+        items: vec![start, end, Entry::Separator, forget],
     }
 }
 
@@ -652,6 +690,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             false,
             can.playlist,
         ),
+        intro_submenu(&s.intro),
         sleep_submenu(&s.sleep),
     ];
     let video_items = vec![

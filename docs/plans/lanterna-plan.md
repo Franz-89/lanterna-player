@@ -864,17 +864,18 @@
   - ffsubsync ruled out from the start: it is Python.
 - If the study goes well: Subtitles ▸ Sync with audio, with progress and Cancel; the original file is untouched, the synchronized version goes in the cache and is remembered per file; a message reports how much it was shifted, with "Annulla la sincronizzazione".
 
-- [ ] Reorganize the Subtitles submenu with Appearance ▸, with `menu::build` tests
+- [x] Reorganize the Subtitles submenu with Appearance ▸, with `menu::build` tests
 - [ ] Core: OpenSubtitles client (search, login, download, limits and errors), file fingerprint, with tests using recorded responses
 - [ ] Windows: Search online panel, account in settings with Credential Manager, optional automatic search, fallback to "Genera con l'IA"
-- [ ] Core and Windows: second subtitle with delay, position, per-file memory and "Mostra anche l'originale"
+- [x] Core and Windows: second subtitle with delay, position, per-file memory and "Mostra anche l'originale"
 - Study of 2026-12-20 (first 30 min of 21 and 300, English audio; 7 damaged variants each: +2.5 s, −7 s, 25↔23.976 drift both ways, 30 s inserted, 30 s cut, drift −3 s): `alass-core` 2.0.0 with webrtc VAD on 16 kHz mono gives median error 0.01–0.1 s and p95 ≤ 0.1 s on shifts and drift, about 95% of lines within 0.5 s across cuts; subtitle-to-subtitle sync is exact; 2–3 s and about 150 MB per 30 min. Weak: a subtitle in another language than the audio with cuts, and subtitles covering only part of the film.
   - Decisions: `alass-core` as a Rust library in core (GPL-3.0-or-later compatible) with `webrtc-vad` (MIT); frame-rate guess over the standard ratios; split penalty 7; audio window limited to the subtitle span; implausible results refused with a message and the original kept; undo always available. Whisper anchors only as a possible later second opinion.
 - [x] Automatic synchronization study: alass and speech alignment on samples with fixed delay, 25/23.976 drift and cuts, plus two real movies; accuracy, time, memory and size measured. Decisions recorded here; without a good result, synchronization stops here
-- [ ] Windows: Sync with audio, with cache, per-file memory and undo (only if the study succeeds)
+- [x] Windows: Sync with audio, with cache, per-file memory and undo (only if the study succeeds)
 - [ ] Text in the ten languages, documentation, user verification (OpenSubtitles login with the user's account)
 - [ ] Verification: tests and clippy; real-world search and download test, two subtitles with a translated file, synchronization on the study samples; 3.O usability test
 - [ ] Website and release notes updated
+  - Done on 2026-12-20 (submenu, second subtitle, sync): sync tested on real films from the NAS ("300" median error 0.12 s, "21" 0.008 s, for original, +4 s, −7 s and both PAL speed changes; also with Italian audio; about 30 s per film in the release build). Known limit: on a short clip with dense speech a random subtitle can still be accepted (the plausibility check needs enough contrast between speech and silence). OpenSubtitles waits for the user's API key and account.
 
 ### 3.X Addresses, passthrough, statistics and speed
 

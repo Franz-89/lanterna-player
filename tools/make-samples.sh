@@ -193,4 +193,27 @@ ffmpeg "${q[@]}" "${episode_in[@]}" -i series/chapters.ffmetadata -map 0:v -map 
   "${episode_out[@]}" "series/Some Show - S01E10 - Tenth.mkv"
 rm -f series/chapters.ffmetadata
 
+# --- Intro samples --------------------------------------------------------------------------------
+# Three 50 s episodes (tiny picture) that share a 20 s "opening" of stepped synthetic notes, heard
+# at 4 s, 12 s and 22 s over a different quiet background each. No chapters: the fingerprint has to
+# find the opening. The audio is tagged English.
+mkdir -p series-intro
+notes() { # notes <seed> <rate-per-second> <level>: six voices of pseudo-random notes
+  local e=""
+  for v in 1 2 3 4 5 6; do
+    e+="+sin(2*PI*(200+2800*abs(mod(sin(floor(t*$2)*($1+$v*7.31))*43758.5453,1)))*t)"
+  done
+  echo "$3*(0${e})/6"
+}
+intro_expr="$(notes 12.9898 4 0.9)"
+for n in 1 2 3; do
+  case $n in 1) at=4000 ;; 2) at=12000 ;; 3) at=22000 ;; esac
+  ffmpeg "${q[@]}" -f lavfi -i testsrc2=size=160x90:rate=5 \
+    -f lavfi -i "aevalsrc=exprs='$(notes "$((n * 31 + 3)).137" 3 0.05)+0.02*(random(0)-0.5)':s=16000:d=50" \
+    -f lavfi -i "aevalsrc=exprs='${intro_expr}':s=16000:d=20" \
+    -filter_complex "[2:a]adelay=${at}|${at}[i];[1:a][i]amix=inputs=2:normalize=0:duration=first[a]" \
+    -map 0:v -map "[a]" -t 50 -c:v libx264 -preset veryfast -crf 35 -pix_fmt yuv420p -c:a aac -b:a 64k \
+    -metadata:s:a:0 language=eng "series-intro/Intro Show - S01E0${n}.mkv"
+done
+
 ls -la "$out"

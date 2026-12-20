@@ -112,6 +112,23 @@ pub enum Action {
     SleepSetting(SleepSetting),
     /// What the sleep timer does when it ends.
     SleepAction(SleepAction),
+    /// Mark the start of the series intro at the position.
+    MarkIntroStart,
+    /// Mark its end at the position and look for it in the other episodes.
+    MarkIntroEnd,
+    /// Forget the intro of the series.
+    ClearIntro,
+}
+
+/// The intro marking, for its submenu.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct IntroMenu {
+    /// The open file can be marked (a local video with an audio track).
+    pub can_mark: bool,
+    /// Where the intro start was marked in this file, seconds.
+    pub start_at: Option<f64>,
+    /// The series has a mark, or one is being made.
+    pub has_mark: bool,
 }
 
 /// The sleep timer, for its submenu.
@@ -250,6 +267,7 @@ pub struct MenuState {
     pub speech: SpeechMenu,
     pub translate: TranslateMenu,
     pub sleep: SleepMenu,
+    pub intro: IntroMenu,
     /// A local file with an audio stream, not being cast: subtitles can be generated for it.
     pub can_generate: bool,
 }
