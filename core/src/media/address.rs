@@ -204,7 +204,7 @@ mod tests {
             name("https://u:p@example.test:81?token=1"),
             "example.test:81"
         );
-        assert_eq!(name("C:\\media\\clip.mkv"), "clip.mkv");
+        assert_eq!(display_name(&Path::new("media").join("clip.mkv")), "clip.mkv");
     }
 
     #[test]
