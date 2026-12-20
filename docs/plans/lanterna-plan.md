@@ -1282,27 +1282,19 @@
 ### 6.E Waiting for the user
 
 - Everything that requires permission or action from the user (hardware, accounts, decisions) ends up here, so it is tracked and can be resumed later.
-- [ ] Tests on a real Linux PC and HDR output: see the last two items in 6.C.
-- Windows (3.H): the initial window uses the video's encoded dimensions. Portrait videos with rotation tags and anamorphic videos have incorrect dimensions or aspect ratios; fix on initial-development.
-- The shared core is not formatted with rustfmt on the Windows side and Linux CI checks only linux/. Decide whether to format it all once, with a large diff, or leave it as is.
-- With fractional scaling (125/150%), GtkGLArea draws video in a 2x buffer and the “Originale” size is resampled. Pixel-exact output requires the offload path (dmabuf texture); verify on a real PC (step 27 review).
-- Codex usage limit reached on 2026-12-18 (reset 3:09): translations of new Linux-only text were waiting for Codex. At step 35 all `linux/i18n` keys are present and translated into the ten languages.
-- Decide whether to add a software H.264 encoder to Flatpak. FFmpeg in Flatpak is currently LGPL and casting with conversion works only with VA-API; adding x264 makes FFmpeg GPL, compatible with the app's GPL-3.0-or-later license, but involves H.264 patents and Flathub rules. Native builds use system ffmpeg, with x264 on RPM Fusion.
-- Windows: when starting a cast near the end of a file, the TV receives that position; rygel rejected it and played from 0. Linux now starts from 0 near the end: apply the same fix to Windows.
-- Test Linux casting (DLNA) on a real TV: the VM cannot reach TVs on the home network and VA-API/NVENC conversion has not been tested. On distributions with a closed firewall, UDP 1900 and the app's HTTP port must be open, as described in docs/linux-app-spec.md.
-- To control the Linux app on screen in the UTM window, your consent to control the UTM screen is required; the request expired while you were away. At step 35 the on-screen pass was done in a headless GNOME session inside the VM (software rendering, therefore slow): video smoothness, graphics card output and mouse dragging remain to be tested on a real PC.
-- Accessibility of drawn panels: GTK4 provides AT-SPI actions only to real widgets, so controls can be activated with Space/Enter but not with the AT-SPI “click” action. Decide for all panels whether to use real widgets or a single selection outline.
-- Generated subtitles on Linux: saving and loading the API key in the system keyring (libsecret) has not been tested, nor has local translation with Gemma (llama-server), which requires a dedicated GPU. Flatpak does not include llama-server: “Su questo PC” translation points to an online service or Ollama.
-- linux/flatpak/cargo-sources.json was regenerated with a local script equivalent to flatpak-cargo-generator, because the permissions check rejected downloading and running the official generator in the VM. The Flatpak build in CI passed; use the official generator next time to confirm.
-- logic.rs/coord.rs for generated subtitles are copied from the Windows app to the Linux app. Decide whether to move them into the shared core, with a change that also affects Windows.
-- Published the whisper-runtime-3 service prerelease for Linux and Windows speech recognition engines; Windows still uses whisper-runtime-2 in the catalog.
-- Whisper on GPU (Vulkan), in Flatpak and native Linux engines, has been tested only in the VM without a real graphics card, where it uses the CPU. Verify speed and the new automatic CPU retry on a PC with a GPU, Linux only; x86_64 downloads and llama-server have not been tested in an actual run either.
-- The Flatpak build in CI takes about 14 minutes longer because it builds shaderc (glslc) to build whisper with Vulkan.
-- Long on-screen warnings, in German, Russian or English with a long file name, are truncated with “…” in the 760 px panel on both Windows and Linux. Consider wrapping or shortening the text.
-- PR #117 to initial-development contains shared core fixes found during the Insta360 port to Linux. It needs your review and merge: another session is working on the branch and the Windows build has not been tested.
-- Insta360/DJI: only synthetic samples have been tested, never real camera files with motion data for horizon leveling or a real .osv.
-- When the app returns from the LRV preview to the original file, the interface treats it as a new file on Windows and Linux. Fixing this requires a new field in the shared core's MediaInfo.
-- initial-development is under active development and receives new commits after each alignment. PR #116, for automatic subtitle translation with Hy-MT3, is still open: after the merge it must also be brought to Linux.
+- Reviewed on 2026-12-20 with the user: items already done or no longer relevant were removed (rustfmt on the whole workspace in CI, Windows cast near the end of the file, PR #116 and #117 merged, Codex limit, UTM screen consent, shared `coord.rs` in the core, LRV preview kept as the same entry).
+- [x] Windows (3.H): initial window for anamorphic videos: the core reports the display size (width scaled by `demux-par`), verified with real 720x576 PAR 64/45 MP4 and MKV samples (1024x576) and a rotated one
+- [x] Long on-screen notices wrap onto up to 3 lines (ellipsis only after that), the panel grows downward and the casting status pill moves down with it, on Windows and Linux; checked on screen on Windows in German and Russian
+- [ ] Tests on a real Linux PC and HDR output: see the last two items in 6.C. Also: fractional scaling 125/150% («Originale» is resampled by the GtkGLArea 2x buffer, pixel-exact only on the offload path), video smoothness, graphics card output and mouse dragging
+- [ ] Test Linux casting (DLNA) on a real TV: VA-API/NVENC conversion not tested; on distributions with a closed firewall UDP 1900 and the app's HTTP port must be open (docs/linux-app-spec.md)
+- [ ] Linux generated subtitles and translation on real hardware: system keyring (libsecret), Whisper on GPU (Vulkan) with the automatic CPU retry, x86_64 downloads, llama-server
+- [ ] Insta360/DJI with real camera files: motion data for horizon leveling and a real `.osv`
+- Decision (2026-12-20): Flatpak keeps LGPL FFmpeg without x264; casting with conversion needs VA-API there. Native builds use the system ffmpeg.
+- Decision (2026-12-20): Linux panels stay drawn (no rewrite with GTK widgets): keyboard and Orca work, only the AT-SPI «click» action is missing (docs/agent/features/accessibility.md).
+- Windows Whisper runtime stays on `whisper-runtime-2`: runtime 3 and 4 contain the same whisper.cpp v1.9.6 build for Windows (rebuilt, different hashes, no functional change).
+- `linux/flatpak/cargo-sources.json` was regenerated with a local script equivalent to flatpak-cargo-generator; use the official generator next time the dependencies change.
+- The Flatpak build in CI takes about 14 minutes longer because it builds shaderc (glslc) for whisper with Vulkan.
+- The `width`/`height` fallback in `core/src/engine/player/events.rs` (demuxer without a size) still ignores the pixel aspect ratio.
 
 ## Phase 7 — Android app (`android/`)
 
