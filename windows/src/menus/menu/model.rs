@@ -57,8 +57,15 @@ pub enum Action {
     Audio(i64),
     /// `None` turns subtitles off.
     Subtitle(Option<i64>),
+    SecondarySubtitle(Option<i64>),
+    SecondaryDelay(Option<i64>),
+    SecondaryPosition(u8),
+    ShowOriginalSubtitle,
+    SubtitleSync,
+    UndoSubtitleSync,
     LoadSubtitles,
     DelayValue,
+    SubtitleDelay(i64),
     ResetSubtitleDelay,
     ResetAudioDelay,
     SubtitleSize(SubtitleSize),
@@ -209,6 +216,8 @@ pub struct MenuState {
     pub audio_current: Option<i64>,
     pub subtitles: Vec<TrackItem>,
     pub subtitle_current: Option<i64>,
+    pub secondary: SecondaryMenu,
+    pub subtitle_sync: SyncMenu,
     pub speed: f64,
     pub aspect: Aspect,
     /// The manual 360 choice for the current file (`None`: automatic).
@@ -243,6 +252,21 @@ pub struct MenuState {
     pub sleep: SleepMenu,
     /// A local file with an audio stream, not being cast: subtitles can be generated for it.
     pub can_generate: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SecondaryMenu {
+    pub current: Option<i64>,
+    pub original: Option<i64>,
+    pub delay: f64,
+    pub position: Option<u8>,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SyncMenu {
+    pub enabled: bool,
+    pub progress: Option<u8>,
+    pub undo: bool,
 }
 
 #[derive(Debug, Clone)]

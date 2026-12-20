@@ -62,6 +62,7 @@ pub struct PlaybackState {
     pub address_preview: bool,
     pub audio_track: Option<i64>,
     pub subtitle_track: Option<i64>,
+    pub secondary_subtitle_track: Option<i64>,
     pub eof_reached: bool,
     pub buffering: bool,
     /// Absolute time (seconds) up to which the demuxer has the file buffered. Changes smaller than

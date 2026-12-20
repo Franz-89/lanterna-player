@@ -371,5 +371,7 @@ pub fn next_track_id(ids: &[i64], current: Option<i64>, allow_off: bool) -> Opti
     }
 }
 
+#[cfg(feature = "subtitle-sync")]
+pub mod sync;
 #[cfg(test)]
 mod tests;

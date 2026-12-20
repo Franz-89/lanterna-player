@@ -51,6 +51,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::app::single;
 use crate::app::{App, AppInit, Options, TIMER_MEASURE_LIMIT};
+#[cfg(debug_assertions)]
 use crate::dialogs::confirm;
 use crate::platform::{logging, taskbar, timing, util};
 use crate::speech::credential;
@@ -156,6 +157,7 @@ fn main() {
         None => default_dirs(),
     };
     logging::init(dirs.data_dir.clone(), args.verbose);
+    crate::cast::install_ffmpeg_job();
     let language = util::os_language();
     let settings = Settings::load_with_language(&dirs.config_dir, language.as_deref())
         .unwrap_or_else(|e| {

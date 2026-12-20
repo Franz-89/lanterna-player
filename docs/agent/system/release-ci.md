@@ -5,9 +5,9 @@ description: GitHub workflows (CI, DCO, Linux, release, pages, whisper-runtime),
 tags: [ci, release, github-actions, libmpv, whisper]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T14:30:27+01:00
+timestamp: 2026-12-20T16:48:40+01:00
 covers: [.github/workflows/ci.yml, .github/workflows/dco.yml, .github/workflows/linux.yml, .github/workflows/release.yml, .github/workflows/whisper-runtime.yml, .github/ISSUE_TEMPLATE/**, .github/PULL_REQUEST_TEMPLATE.md, libmpv/**, tools/whisper-runtime/**, tools/gen-rust-notices.py, tools/test_gen_rust_notices.py, CONTRIBUTING.md]
-src_hash: cbb3a6084ef5
+src_hash: 14f09c9597bd
 ---
 PURPOSE: Every PR is built and tested on the three platforms; a merge to `main` with a new version creates the GitHub release as a draft (Windows installer, macOS DMG and library sources, two signed Flatpak bundles), which the owner signs and publishes with `windows/installer/sign-release.ps1`; service builds publish the libmpv bundle and the speech engines the apps download. This card is the map of those pipelines.
 ENTRY: `.github/workflows/ci.yml`, `dco.yml`, `linux.yml`, `release.yml`, `pages.yml`, `whisper-runtime.yml`; `windows/installer/sign-release.ps1`; `libmpv/build-libmpv.sh`; `CONTRIBUTING.md`
@@ -36,6 +36,8 @@ CONTRACT:
 - Speech engine archives are pinned by URL, size and SHA-256 in `core/src/speech/catalog.rs`: a new `whisper-runtime-<n>` tag needs the catalog updated (see integrations/external-services).
 - Core tests (`cargo test -p lanterna-core -- --test-threads=1`), DCO sign-off, one change per PR, English code and commit messages (`CONTRIBUTING.md`).
 RULES:
+- Generated Rust notices include the `alass-core` copyright and GPL grant from its source header and the nested libfvad licence, patent grant and authors from `webrtc-vad`.
+- The Windows ffmpeg service build enables the raw signed 16-bit PCM muxer for subtitle sync. Existing bundles can pipe the same PCM with WAVE framing.
 - A merge to `main` without a version bump releases nothing.
 - Bump all version carriers together and write versioned release notes in `docs/release-notes/vX.Y.Z.md` when preparing a release.
 - Release notes are not edited by the workflow; the macOS and Linux sections are appended in `publish`.

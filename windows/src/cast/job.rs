@@ -161,7 +161,6 @@ fn open_network_settings() {
 
 /// Runs a start on a worker thread: firewall, encoders, controller, then the cast of the file.
 pub fn spawn_start(job: CastJob, recasts: Arc<Recasts>) {
-    super::children::install();
     let events = Arc::clone(&job.events);
     let id = job.id;
     let spawned = std::thread::Builder::new()

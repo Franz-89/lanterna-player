@@ -15,6 +15,7 @@ mod job;
 mod machine;
 mod state;
 
+pub(crate) use children::install as install_ffmpeg_job;
 pub use discovery::*;
 pub use job::*;
 pub use machine::*;

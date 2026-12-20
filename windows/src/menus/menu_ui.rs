@@ -119,6 +119,8 @@ impl App {
             audio_current: self.st.audio_track,
             subtitles: self.track_items(TrackKind::Subtitle),
             subtitle_current: self.st.subtitle_track,
+            secondary: self.secondary_menu_state(),
+            subtitle_sync: self.subtitle_sync_menu_state(),
             speed: self.st.speed,
             aspect: self.aspect,
             projection: self.proj_choice,
@@ -177,6 +179,7 @@ impl App {
             return Some((menu::build_cast(&self.cast_menu_state()), anchor));
         }
         self.search_before_menu(false);
+        self.subtitle_sync.menu_file = self.info.as_ref().map(|info| info.loaded_at);
         Some((menu::build(&self.menu_state()), anchor))
     }
 
@@ -202,12 +205,14 @@ impl App {
             Action::Audio(id) if !self.has_track(TrackKind::Audio, id) => {}
             Action::Subtitle(Some(id)) if !self.has_track(TrackKind::Subtitle, id) => {}
             Action::Audio(id) => {
+                self.cancel_subtitle_sync(false);
                 self.st.audio_track = Some(id);
                 self.engine.run("audio track", move |p| p.select_audio(id));
                 self.cast_tracks_changed();
                 self.osd(Osd::AudioTrack(self.track_for_notice(TrackKind::Audio, id)));
             }
             Action::Subtitle(id) => {
+                self.cancel_subtitle_sync(false);
                 self.auto_user_chose_subtitle();
                 self.st.subtitle_track = id;
                 self.engine
@@ -224,7 +229,34 @@ impl App {
             Action::LoadSubtitles => {
                 dialogs::pick_file(self.hwnd, WM_FILE_PICKED, PickKind::Subtitles)
             }
+            Action::SecondarySubtitle(id) if self.subtitle_menu_is_current() => {
+                self.select_secondary(id)
+            }
+            Action::SecondaryDelay(step) if self.subtitle_menu_is_current() => {
+                self.change_secondary_delay(step)
+            }
+            Action::SecondaryPosition(position) if self.subtitle_menu_is_current() => {
+                self.change_secondary_position(position)
+            }
+            Action::ShowOriginalSubtitle if self.subtitle_menu_is_current() => {
+                if let Some(original) = self.secondary_menu_state().original {
+                    self.select_secondary(
+                        (self.st.secondary_subtitle_track != Some(original)).then_some(original),
+                    );
+                }
+            }
+            Action::SubtitleSync if self.subtitle_menu_is_current() => self.toggle_subtitle_sync(),
+            Action::UndoSubtitleSync if self.subtitle_menu_is_current() => {
+                self.undo_subtitle_sync()
+            }
+            Action::SecondarySubtitle(_)
+            | Action::SecondaryDelay(_)
+            | Action::SecondaryPosition(_)
+            | Action::ShowOriginalSubtitle
+            | Action::SubtitleSync
+            | Action::UndoSubtitleSync => {}
             Action::DelayValue => {}
+            Action::SubtitleDelay(ms) => self.change_delay(false, Some(ms)),
             Action::ResetSubtitleDelay => self.change_delay(false, None),
             Action::ResetAudioDelay => self.change_delay(true, None),
             Action::SubtitleSize(size) => {

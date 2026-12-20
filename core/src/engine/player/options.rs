@@ -45,16 +45,12 @@ impl Player {
     /// `None` turns subtitles off.
     pub fn select_subtitle(&self, id: Option<i64>) -> Result<()> {
         let s = self.alive()?;
-        s.change_file_preferences(
-            |mpv| match id {
-                Some(id) => mpv.set_property_i64("sid", id),
-                None => mpv.set_property_string("sid", "no"),
-            },
-            |prefs| {
-                prefs.subtitle_track =
-                    Some(id.map_or(SubtitleTrackChoice::Off, SubtitleTrackChoice::Track))
-            },
-        )
+        let file = lock(&s.file);
+        if file.loaded {
+            s.select_primary_subtitle(id)?;
+            s.remember_primary_subtitle(&file, id);
+        }
+        Ok(())
     }
 
     /// Hides the original subtitles while their translation is on its way, or shows them again.
@@ -161,7 +157,18 @@ impl Player {
         window_height_px: u32,
     ) -> Result<()> {
         let pos = subtitle_pos_for_inset(inset_px, window_height_px);
-        self.alive()?.mpv.set_property_i64("sub-pos", pos)
+        let s = self.alive()?;
+        let mut file = lock(&s.file);
+        s.mpv.set_property_i64("sub-pos", pos)?;
+        file.subtitle_bottom = Some(pos);
+        if file.loaded
+            && s.mpv
+                .get_property_i64("secondary-sid")
+                .is_ok_and(|id| id > 0)
+        {
+            s.update_secondary_position(&s.subtitle_preferences(&file), &file)?;
+        }
+        Ok(())
     }
 
     /// Loads an external subtitle file and selects it.
@@ -173,6 +180,7 @@ impl Player {
     /// The external subtitle tracks that were loaded from the file `path`: each id and whether it is
     /// the selected track, read from mpv's track list when called.
     pub fn external_subtitle_tracks(&self, path: &str) -> Vec<(i64, bool)> {
+        let selected = self.shared.mpv.get_property_i64("sid").ok();
         let Some(count) = self
             .mpv_property("track-list/count")
             .ok()
@@ -187,10 +195,8 @@ impl Player {
                 if property("type")? != "sub" || property("external-filename")? != path {
                     return None;
                 }
-                Some((
-                    property("id")?.trim().parse().ok()?,
-                    property("selected").is_some_and(|s| s.trim() == "yes"),
-                ))
+                let id = property("id")?.trim().parse().ok()?;
+                Some((id, selected == Some(id)))
             })
             .collect()
     }
@@ -207,11 +213,16 @@ impl Player {
         title: &str,
         select_new: bool,
     ) -> Result<Option<i64>> {
+        let s = self.alive()?;
+        let file = lock(&s.file);
         let before = self.mpv_property("sid").ok().map(|s| s.trim().to_string());
+        let secondary = s.mpv.get_property_i64("secondary-sid").ok();
         let mut was_selected = false;
+        let mut was_secondary = false;
         for path in remove {
             for (id, selected) in self.external_subtitle_tracks(path) {
                 was_selected |= selected;
+                was_secondary |= secondary == Some(id);
                 let _ = self.mpv_command(&["sub-remove", &id.to_string()]);
             }
         }
@@ -222,7 +233,7 @@ impl Player {
         );
         match (id, was_selected || select_new) {
             (Some(id), true) => {
-                let _ = self.mpv_command(&["set", "sid", &id.to_string()]);
+                s.select_primary_subtitle(Some(id))?;
             }
             (_, false) => {
                 // Back to what was there. Set without looking first: mpv may pick the new track a moment
@@ -233,6 +244,13 @@ impl Player {
                 let _ = self.mpv_command(&["set", "sid", &restore]);
             }
             (None, true) => {}
+        }
+        if was_secondary
+            && !(was_selected || select_new)
+            && let Some(id) = id
+        {
+            s.mpv.set_property_i64(super::subtitles::SECONDARY_ID, id)?;
+            s.remember_secondary_replacement(&file, add);
         }
         Ok(id)
     }

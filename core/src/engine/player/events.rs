@@ -138,6 +138,7 @@ impl Shared {
                 st.eof_reached = false;
                 st.audio_track = None;
                 st.subtitle_track = None;
+                st.secondary_subtitle_track = None;
                 st.buffered = 0.0;
                 *dirty = true;
             }
@@ -278,6 +279,7 @@ impl Shared {
                 }
                 ("aid", v) => st.audio_track = track_id(v),
                 ("sid", v) => st.subtitle_track = track_id(v),
+                ("secondary-sid", v) => st.secondary_subtitle_track = track_id(v),
                 ("eof-reached", MpvNode::Flag(v)) => {
                     st.eof_reached = *v;
                     notify_eof = *v;
@@ -456,6 +458,12 @@ impl Shared {
                 .or_else(|| f.returned.as_mut().and_then(|r| r.carried.take()));
             if let Some(carried) = carried {
                 carried.apply(&self.mpv);
+            }
+            if let Some(key) = f.key.as_deref() {
+                let (primary, secondary) = self.restore_subtitles(key, &f);
+                let mut st = lock(&self.state);
+                st.subtitle_track = primary;
+                st.secondary_subtitle_track = secondary;
             }
             (info, f.generation)
         };

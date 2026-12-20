@@ -5,9 +5,9 @@ description: Player facade over libmpv in core: load, transport, options, state 
 tags: [core, playback, mpv]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T14:45:16+01:00
+timestamp: 2026-12-20T16:48:40+01:00
 covers: [core/src/engine.rs, core/src/engine/player.rs, core/src/engine/player/load.rs, core/src/engine/player/transport.rs, core/src/engine/player/options.rs, core/src/engine/player/types.rs, core/src/engine/player/media_info.rs, core/src/engine/player/speed_watch.rs, core/src/engine/player/level.rs, core/src/engine/player/dialogue.rs, core/src/engine/player/view.rs, core/src/engine/player/subtitle_style.rs, core/src/engine/player/tests.rs, core/src/common/time_format.rs, core/src/common/time_format/**, core/tests/integration/playback.rs]
-src_hash: 6954d98270dc
+src_hash: 53cc0cd2de3e
 ---
 PURPOSE: one UI-agnostic `Player` that all three apps drive. It owns one libmpv handle, one event thread, playback state, per-file track/option choice, resume, network source identity, the folder playlist and the 360 view. Apps only draw and marshal callbacks; they never talk to libmpv directly.
 ENTRY: `core/src/engine/player.rs` Player::new(PlayerConfig, Arc<dyn PlayerListener>) → Arc<Player>; Player::shutdown (also on Drop)
@@ -31,6 +31,7 @@ CONTRACT:
 - Consumers: windows/src/video/engine.rs, macos/ffi/src/player.rs (UniFFI wrapper, see integrations/uniffi-bridge), linux/src/app/startup.rs create_player.
 - Fixed mpv options: `vo=gpu-next` (replaced by `libmpv` with render API), `osc=no`, `osd-level=0`, `input-default-bindings=no`, `input-vo-keyboard=no`, `keep-open=yes`, `idle=yes`, `audio-display=no`, `sub-auto=fuzzy`, `sub-file-paths=subs:Subs:sub:Subtitles`, `deinterlace=auto`, `terminal=no`. Settings-driven: `hwdec` (`auto-safe`/`no`), `sub-scale`, `audio-device`, `audio-spdif`, `volume`. TLS verification is on. yt-dlp is disabled. `network-timeout` uses the 15 s value shared with thumbnails. Render API adds `vd-lavc-dr=no`.
 RULES:
+- FILE_LOADED restores remembered external tracks and applies the second subtitle under the file lock. The snapshot reports both subtitle IDs.
 - Core UI-agnostic; no `unsafe` outside engine/mpv.rs. Bad input returns `CoreError`, never panics (`check_finite`, `path_str` require UTF-8).
 - Public methods start with `alive()?`: after shutdown they return `CoreError::Shutdown`.
 - Clamps: volume 0..=130, speed 0.25..=4.0, seek position ≥ 0. Seek precision: Default=`absolute`, Keyframes (scrubbing), Exact (on release).

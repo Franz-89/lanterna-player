@@ -41,6 +41,48 @@ pub struct FilePrefs {
     pub speed: Option<f64>,
 }
 
+/// An embedded track ID is stable for the same file. External tracks can be added in any order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum SubtitleRef {
+    Embedded(i64),
+    External(PathBuf),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct SyncSelection {
+    pub original: SubtitleRef,
+    pub file: PathBuf,
+    pub title: String,
+    pub original_delay: f64,
+    pub selected: bool,
+}
+
+/// Subtitle choices whose paths and timing need to survive reopening the file.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SubtitlePrefs {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) primary_external: Option<PathBuf>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) secondary: Option<SubtitleRef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub secondary_delay: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub secondary_position: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) synchronized: Option<SyncSelection>,
+}
+
+impl SubtitlePrefs {
+    pub fn can_undo_sync(&self) -> bool {
+        self.synchronized.is_some()
+    }
+
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// One remembered file. A zero duration means that only preferences are stored.
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ResumeEntry {
@@ -59,6 +101,8 @@ pub struct ResumeEntry {
     pub rotation: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speed: Option<f64>,
+    #[serde(default, skip_serializing_if = "SubtitlePrefs::is_empty")]
+    pub subtitles: SubtitlePrefs,
 }
 
 impl ResumeEntry {
@@ -223,7 +267,7 @@ impl ResumeStore {
         entries.retain(|_, entry| {
             let prefs = entry.preferences().normalized();
             entry.set_preferences(prefs);
-            entry.duration != 0.0 || prefs != FilePrefs::default()
+            entry.duration != 0.0 || prefs != FilePrefs::default() || !entry.subtitles.is_empty()
         });
         let loaded_keys = entries.keys().cloned().collect();
         let mut store = ResumeStore {
@@ -291,7 +335,10 @@ impl ResumeStore {
 
     pub(crate) fn set_preferences_for_key(&mut self, key: &str, prefs: FilePrefs) {
         let prefs = prefs.normalized();
-        if prefs == FilePrefs::default() && self.get(key).is_none_or(|entry| entry.duration == 0.0)
+        if prefs == FilePrefs::default()
+            && self
+                .get(key)
+                .is_none_or(|entry| entry.duration == 0.0 && entry.subtitles.is_empty())
         {
             self.clear(key);
             return;
@@ -304,6 +351,28 @@ impl ResumeStore {
         entry.updated_at = now_secs();
         self.dirty = true;
         self.prune();
+    }
+
+    pub(crate) fn subtitle_preferences(&self, key: &str) -> SubtitlePrefs {
+        self.get(key)
+            .map(|entry| entry.subtitles.clone())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn set_subtitle_preferences(&mut self, key: &str, prefs: SubtitlePrefs) {
+        if self.subtitle_preferences(key) == prefs {
+            return;
+        }
+        let entry = self.entries.entry(key.to_string()).or_default();
+        if prefs.is_empty() && entry.duration == 0.0 && entry.preferences() == FilePrefs::default()
+        {
+            self.clear(key);
+        } else {
+            entry.subtitles = prefs;
+            entry.updated_at = now_secs();
+            self.dirty = true;
+            self.prune();
+        }
     }
 
     fn prune(&mut self) {
@@ -322,7 +391,7 @@ impl ResumeStore {
         let Some(entry) = self.entries.get_mut(key) else {
             return false;
         };
-        if entry.preferences() == FilePrefs::default() {
+        if entry.preferences() == FilePrefs::default() && entry.subtitles.is_empty() {
             return self.clear(key);
         }
         let changed = entry.position != 0.0 || entry.duration != 0.0;

@@ -5,7 +5,7 @@ description: What differs between the Windows, macOS and Linux apps today, which
 tags: [parity, platforms]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T15:16:50+01:00
+timestamp: 2026-12-20T16:48:40+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -17,6 +17,9 @@ RULES:
 - All three apps are always dark; no theme setting.
 GOTCHAS:
 - Open gaps (fix on the named platform):
+  - macOS and Linux lack the Windows Subtitles ▸ Appearance and primary Delay submenus.
+  - macOS and Linux lack secondary track selection, independent delay and position, per-file secondary memory and the translation source toggle. Core owns the secondary track and overlay lift.
+  - macOS and Linux lack audio synchronization UI, including progress, cancel, remembered synchronized selection and undo. Core exposes alignment through the `subtitle-sync` feature.
   - Series playback is Windows only: macOS and Linux lack the skip button and key (X), the next-episode card with Enter/Esc, the sleep timer (T, menu submenu, suspend/shut-down countdown, volume fade), the settings rows "Skip intro and credits" / "Next episode automatically" and the "S01E04 · Title" playlist labels. Core already owns episode recognition and folder ordering (`library::series`, used by `FolderPlaylist::for_file`), chapter classification, `SkipTracker`, `NextEpisode` and `SleepTimer`, so both apps get episode order now and need only UI (features/series-playback).
   - macOS and Linux open an explicitly selected Insta360 LRV directly. Windows offers full resolution when a complete original is beside it (`windows/src/video/engine.rs`, `windows/src/dialogs/open_files.rs`).
   - macOS cuts a notice wider than `OSD_W` on one line (macos/Sources/Lanterna/controls/OSDView.swift, `byTruncatingTail`); Windows and Linux wrap it onto up to 3 lines (`notice::pill_height`).

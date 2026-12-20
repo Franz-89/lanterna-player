@@ -46,7 +46,14 @@ Use the network-enabled DLL set alongside the Windows executable. For a developm
 - [ ] Generate subtitles for two or three real movies (one in Italian, one in English, one with lots of music or noise): check that the sentences make sense, are in time, and that no invented sentences appear during music-only sections.
 - [ ] Translate a movie's English subtitles into Italian: check that the local translation is acceptable as a "traduzione approssimativa".
 - [ ] Start casting to the TV while subtitles are being generated: generation must stop.
-- [ ] Cast an MKV with styled ASS subtitles (anime or colored signs) to the TV, turn on Subtitles ▸ "Mantieni lo stile dei sottotitoli": the style must appear on the TV.
+- [ ] Cast an MKV with styled ASS subtitles (anime or colored signs) to the TV, turn on Subtitles ▸ Appearance ▸ "Mantieni lo stile dei sottotitoli" and check that the style appears on the TV.
+
+## Dual subtitles and audio synchronization on Windows
+
+- [ ] Open a video with two overlapping subtitle tracks. In Subtitles ▸ Second subtitle, select the other track. Check that the smaller line is above the primary and both lift when the bar appears. Change the second track's delay and position. Open another video, then reopen the first and check that all three choices return.
+- [ ] Translate a track or use an existing translation. Select the translation, then toggle Second subtitle ▸ "Mostra anche l’originale". Check the original appears above it and the translation stays selected when the original is toggled off.
+- [ ] Generate a speech sample with `python tools/make-subtitle-sync-sample.py`, or use a local video with speech and a deliberately late SRT. Open `samples/subtitle-sync.mov`, load `samples/speech-late.srt`, then choose Subtitles ▸ "Sincronizza con l’audio". Check the shift notice and listen for each cue to appear as its speech clip starts. Reopen the video, check the synchronized track returns, then choose "Annulla la sincronizzazione" and check the late timing returns.
+- [ ] Start synchronization on a full-length film, reopen Subtitles and choose Cancel while progress is visible. Check the original is still selected. Repeat and switch files while it runs to check the result never appears on the new file. Try a mismatched subtitle and check for the warning and the original selection.
 
 ## Automatic subtitle translation (3.U)
 

@@ -612,6 +612,203 @@ fn external_subtitle_replacement_keeps_the_selection_rules() {
 }
 
 #[test]
+fn secondary_subtitle_restores_the_external_track_and_its_timing() {
+    run_mpv(90, |dll| {
+        let media = "multi-audio-subs.mkv";
+        if !sample_or_skip(media, true) || !sample_or_skip("h264-1080p.mp4", true) {
+            return;
+        }
+        let f = start(&dll, |config| {
+            config.settings.subtitle_mode = SubtitleMode::Always;
+            config.settings.remember_position = false;
+        });
+        let info = open_and_wait(&f, media);
+        let primary = info
+            .tracks
+            .iter()
+            .find(|t| t.kind == TrackKind::Subtitle)
+            .unwrap()
+            .id;
+        let a = f.data.path().join("first.srt");
+        let b = f.data.path().join("replacement.srt");
+        for path in [&a, &b] {
+            std::fs::write(path, "1\n00:00:00,000 --> 00:00:19,000\nSecondary\n").unwrap();
+        }
+        let player = &f.player;
+        let a = a.to_str().unwrap();
+        let b = b.to_str().unwrap();
+        let second = player
+            .replace_external_subtitle(&[], a, "Second", false)
+            .unwrap()
+            .unwrap();
+        player.select_secondary_subtitle(Some(second)).unwrap();
+        player.set_secondary_subtitle_delay(-0.2).unwrap();
+        player.set_secondary_subtitle_position(72).unwrap();
+        player.set_subtitle_bottom_inset(Some(100), 500).unwrap();
+        assert_eq!(
+            player
+                .mpv_property("sub-delay")
+                .unwrap()
+                .parse::<f64>()
+                .unwrap(),
+            0.0
+        );
+        assert_eq!(
+            player
+                .mpv_property("secondary-sub-delay")
+                .unwrap()
+                .parse::<f64>()
+                .unwrap(),
+            -0.2
+        );
+        let position = |name| player.mpv_property(name).unwrap().parse::<f64>().unwrap();
+        assert_eq!(position("sub-pos") - position("secondary-sub-pos"), 28.0);
+        let replacement = player
+            .replace_external_subtitle(&[a.into()], b, "Updated", false)
+            .unwrap()
+            .unwrap();
+        wait_for(5, "replacement secondary", || {
+            player.state().secondary_subtitle_track == Some(replacement)
+        });
+        assert_eq!(player.state().subtitle_track, Some(primary));
+
+        open_and_wait(&f, "h264-1080p.mp4");
+        assert_eq!(player.state().secondary_subtitle_track, None);
+        assert_eq!(player.subtitle_preferences().secondary_delay, None);
+        open_and_wait(&f, media);
+        let ids = player.external_subtitle_tracks(b);
+        assert_eq!(ids.len(), 1);
+        wait_for(5, "remembered secondary", || {
+            player.state().secondary_subtitle_track == Some(ids[0].0)
+        });
+        assert_eq!(player.state().subtitle_track, Some(primary));
+        assert_eq!(player.subtitle_preferences().secondary_delay, Some(-0.2));
+        assert_eq!(player.subtitle_preferences().secondary_position, Some(72));
+        player.shutdown();
+    });
+}
+
+#[test]
+#[cfg(feature = "subtitle-sync")]
+fn subtitle_sync_recovers_a_shifted_speech_sample_and_undoes_after_reopen() {
+    use std::sync::atomic::AtomicBool;
+
+    use lanterna_core::media::tracks::sync::Progress;
+    use lanterna_core::speech::srt;
+
+    run_mpv(90, |dll| {
+        let media = "subtitle-sync.mov";
+        if !sample(media, true).is_file() || !sample("subtitle-sync.srt", true).is_file() {
+            eprintln!("SKIPPED: speech fixture missing (run tools/make-subtitle-sync-sample.py)");
+            return;
+        }
+        let ffmpeg = std::env::var_os("LANTERNA_TEST_FFMPEG").map_or_else(
+            || {
+                if cfg!(windows) {
+                    dll.with_file_name("ffmpeg.exe")
+                } else {
+                    "ffmpeg".into()
+                }
+            },
+            std::path::PathBuf::from,
+        );
+        let f = start(&dll, |_| {});
+        let info = open_and_wait(&f, media);
+        let truth = std::fs::read_to_string(sample("subtitle-sync.srt", true)).unwrap();
+        let mut shifted = srt::parse(&truth);
+        for cue in &mut shifted {
+            cue.start += 2.0;
+            cue.end += 2.0;
+        }
+        let input = f.data.path().join("late.srt");
+        let original = srt::write(&shifted);
+        std::fs::write(&input, &original).unwrap();
+        let player = &f.player;
+        player.add_subtitle_file(&input).unwrap();
+        player.set_subtitle_delay(0.25).unwrap();
+        let cache = f.data.path().join("sync");
+        let stop = Arc::new(AtomicBool::new(false));
+        let progress: Progress = Arc::new(|_| {});
+        let request = player
+            .prepare_subtitle_sync(&info.path, cache.clone())
+            .unwrap()
+            .unwrap();
+        let synced = request.run(&ffmpeg, &stop, &progress).unwrap();
+        assert!(
+            (synced.correction.shift_ms + 2000).abs() <= 400,
+            "{:?}",
+            synced.correction
+        );
+        let hit = request
+            .run(Path::new("unused-ffmpeg-for-cache-hit"), &stop, &progress)
+            .unwrap();
+        assert_eq!(hit.correction, synced.correction);
+        open_and_wait(&f, media);
+        player.add_subtitle_file(&input).unwrap();
+        assert!(
+            !player
+                .apply_subtitle_sync(&request, synced.clone(), "Stale".into(), &stop)
+                .unwrap()
+        );
+        player.set_subtitle_delay(0.25).unwrap();
+        let request = player
+            .prepare_subtitle_sync(&info.path, cache.clone())
+            .unwrap()
+            .unwrap();
+        assert!(
+            player
+                .apply_subtitle_sync(&request, synced, "Synchronized".into(), &stop)
+                .unwrap()
+        );
+        assert!(player.subtitle_preferences().can_undo_sync());
+        assert_eq!(player.file_preferences().sub_delay, None);
+        assert_eq!(std::fs::read_to_string(&input).unwrap(), original);
+        let files = std::fs::read_dir(cache)
+            .unwrap()
+            .filter_map(|entry| {
+                let path = entry.ok()?.path();
+                (path.extension()?.to_str()? == "srt").then_some(path)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(files.len(), 1);
+        player.shutdown();
+        let config = PlayerConfig::new(dll, f.data.path().to_path_buf());
+        let (reopened, rec) = start_player(config);
+        reopened.open(&sample(media, true)).unwrap();
+        wait_for(5, "file reopened after player shutdown", || {
+            !rec.loaded.lock().unwrap().is_empty()
+        });
+        let player = &reopened;
+        wait_for(5, "synchronized track restored", || {
+            player
+                .external_subtitle_tracks(files[0].to_str().unwrap())
+                .iter()
+                .any(|t| t.1)
+        });
+        assert!(player.undo_subtitle_sync().unwrap());
+        assert_eq!(player.file_preferences().sub_delay, Some(0.25));
+        assert!(!player.subtitle_preferences().can_undo_sync());
+        assert!(
+            player
+                .external_subtitle_tracks(input.to_str().unwrap())
+                .iter()
+                .any(|t| t.1)
+        );
+        player.open(&sample(media, true)).unwrap();
+        wait_for(5, "original subtitle restored after reopening", || {
+            rec.loaded.lock().unwrap().len() == 2
+        });
+        assert!(
+            player
+                .external_subtitle_tracks(input.to_str().unwrap())
+                .iter()
+                .any(|t| t.1)
+        );
+        player.shutdown();
+    });
+}
+
+#[test]
 fn track_list_refresh_after_external_subtitle() {
     run_mpv(90, |dll| {
         let f = start(&dll, |c| c.settings.subtitle_mode = SubtitleMode::Off);

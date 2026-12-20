@@ -35,6 +35,7 @@ use crate::video360::view360::ViewState;
 use crate::video360::view360::{self, FORCED_OPTIONS, shader_opts};
 use options::{bitstream_output, spdif_codecs};
 pub use statistics::PlaybackStatistics;
+pub use subtitles::{SECONDARY_SUBTITLE_MAX_POSITION, SECONDARY_SUBTITLE_POSITION};
 
 const HOOK_PRELOADED: &str = "on_preloaded";
 const HOOK_ID: u64 = 1000;
@@ -57,6 +58,7 @@ mod speed_watch;
 mod state;
 mod statistics;
 mod subtitle_style;
+mod subtitles;
 mod transport;
 mod types;
 mod view;
@@ -257,6 +259,7 @@ impl Player {
             ("speed", MpvFormat::Double),
             ("aid", MpvFormat::String),
             ("sid", MpvFormat::String),
+            ("secondary-sid", MpvFormat::String),
             ("eof-reached", MpvFormat::Flag),
             ("paused-for-cache", MpvFormat::Flag),
             ("path", MpvFormat::String),

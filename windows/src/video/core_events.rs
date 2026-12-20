@@ -141,6 +141,7 @@ impl App {
                 CoreEvent::Cast(event) => self.on_cast_event(event),
                 CoreEvent::Speech(event) => self.on_speech_event(event),
                 CoreEvent::Translate(event) => self.on_translate_event(event),
+                CoreEvent::SubtitleSync(event) => self.on_subtitle_sync_event(event),
                 CoreEvent::PowerAnswer(answer) => self.on_power_answer(answer),
                 CoreEvent::CredentialsCleaned => {
                     if !self.settings.credentials_cleaned {
@@ -200,6 +201,7 @@ impl App {
     }
 
     fn on_loaded(&mut self, info: MediaInfo, audio_width: Option<u32>) {
+        self.cancel_subtitle_sync(false);
         // The same recording now plays as its low-resolution preview: nothing of the session changes.
         if info.insta360_preview && self.info.as_ref().is_some_and(|i| i.path == info.path) {
             self.projection = info.projection;
@@ -250,6 +252,8 @@ impl App {
             .then(|| PathBuf::from(&info.path));
         let insta360_notice = insta360_notice(&info);
         self.info = Some(info);
+        self.subtitle_sync.prefs = Default::default();
+        self.read_subtitle_preferences();
         self.series_loaded();
         self.auto_loaded();
         self.auto_check();
@@ -343,6 +347,8 @@ impl App {
     }
 
     fn on_error(&mut self, msg: &str, notice: Key) {
+        self.cancel_subtitle_sync(false);
+        self.subtitle_sync.prefs = Default::default();
         self.record_recent_progress();
         log::warn!("playback error: {msg}");
         crate::speech::file_changed();

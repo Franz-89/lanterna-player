@@ -5,9 +5,9 @@ description: Shared Rust core plus three native apps (Windows, macOS, Linux): la
 tags: [architecture, core, windows, macos, linux]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T15:16:50+01:00
+timestamp: 2026-12-20T16:48:40+01:00
 covers: [core/src/lib.rs, core/src/error.rs, core/Cargo.toml, Cargo.toml]
-src_hash: 001bd91cfab5
+src_hash: 0719f035d1bd
 ---
 PURPOSE: Lanterna is a libmpv video player for Windows, macOS and Linux. Everything that is not drawing (libmpv control, playback state, track choice, resume, playlists, settings, thumbnails, casting, subtitle generation, 360 maths) lives once in `core/`; each app draws the interface and talks to the OS. Read this first to know where a change belongs.
 ENTRY: core/src/lib.rs (module list and public re-exports); windows/src/main.rs, linux/src/main.rs, macos/Sources/Lanterna/main.swift (app start-up, `--measure` prints a `LANTERNA_TIMING` line)
@@ -27,6 +27,7 @@ CONTRACT:
 - Interface texts and theme values are shared: shared/i18n, shared/theme (see system/shared-generators).
 - Same version number in core, windows, kit, setup, macos/ffi, linux Cargo.toml and macos/Info.plist (checked by the release workflow, see system/release-ci).
 RULES:
+- The Windows adapter enables core feature `subtitle-sync` for ALASS and WebRTC VAD. Core owns the second subtitle and its per-file preferences.
 - `#![deny(unsafe_code)]` in core; `unsafe` is allowed only in `core/src/engine/mpv.rs` and its submodules (libmpv FFI).
 - No panic on bad input files or missing tracks; core wraps mpv callbacks and worker bodies in `catch_unwind`, so release builds keep `panic = unwind` (never `abort`).
 - Core never draws and never touches an OS UI API; platform code never re-implements core logic (track choice, resume rules, cast decisions, settings defaults, extension lists): add it to core and expose it.

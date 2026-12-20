@@ -34,6 +34,14 @@ Playback and shortcuts: `docs/agent/features/input-shortcuts.md`, `playback-engi
 - **Video ▸ Statistics** (Ctrl+I) opens the glass overlay. It reads playback statistics once per second while open. The report includes the source, container, codecs, resolution, frame rate, HDR and Dolby Vision, video/audio bitrate, active decoder, decoder and output frame losses, A/V sync and audio output. The source label omits address credentials, query strings and fragments. **Copy** puts all the displayed fields on the clipboard as plain text.
 - For live verification, run with `--verbose` and look in `lanterna.log` for `opening address`, `playback loaded`, `playback speed set`, `audio passthrough setting` and `audio passthrough active`. Use a Windows media bundle built with HTTP(S), HLS, DASH and the S/PDIF muxer.
 
+## Subtitle appearance, second track and audio sync
+
+- **Subtitles ▸ Appearance** groups Size, Dark background and the cast-only ASS style setting when available. The primary Delay submenu shows the current adjustment and the G/H shortcuts.
+- **Subtitles ▸ Second subtitle** offers None and the other available tracks, including generated and translated subtitles. The secondary text appears smaller and above the primary. Both rise when the controls appear. The secondary track has independent delay and vertical position controls. Lanterna remembers the track, delay and position for each file.
+- While a translation is selected, **Second subtitle ▸ Also show the original** toggles its source track. It works for translations of embedded, external and generated text.
+- **Subtitles ▸ Sync with audio** aligns the selected text subtitle with the selected audio track of a local video. Playback continues during the background work. The menu shows progress and offers Cancel. On success Lanterna selects a synchronized SRT copy in the subtitle cache and reports the shift. A variable correction reports its median shift. If the fit is unreliable, Lanterna shows a warning and keeps the selected subtitle.
+- Reopening the video restores the synchronized copy. **Undo synchronization** restores the original track and its previous delay. The original subtitle file stays intact. A repeat sync with the same inputs can use the cached result.
+
 ## Series: episodes, skip intro, next episode, sleep timer
 
 - **Episodes.** Files named `S01E02`, `1x02`, `Episode 2` (also in the other app languages), `S01E01-E02`, anime-style ` - 02 `, or placed in `Season 2` / `Stagione 03` folders are recognised as episodes. When every file of a folder is an episode, the folder plays in season and episode order whatever the notations; otherwise in natural order. The playlist panel shows `S01E04 · Title`. Years, resolutions and codecs in names are never taken for episodes.

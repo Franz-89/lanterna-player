@@ -6,7 +6,7 @@ use std::fs::File;
 use std::io;
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -21,6 +21,13 @@ use windows::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
 
 pub use lanterna_core::speech::process::ExtractError;
 use lanterna_core::speech::process::{ChunkRequest, ManagedChild, extract_chunk_cancellable};
+
+/// The ffmpeg shipped beside the player.
+pub(crate) fn bundled_ffmpeg() -> Option<PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .map(|exe| exe.with_file_name("ffmpeg.exe"))
+}
 
 /// A job object whose processes are all killed when the last handle closes, so a crash of
 /// Lanterna cannot leave a recognizer behind.
