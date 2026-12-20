@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::media::formats::{MediaKind, is_media_file, kind_of_path};
 pub use crate::media::formats::{VIDEO_EXTENSIONS, is_video_file};
-use crate::video360::insta360::{lrv_original_of, primary_of};
+use crate::video360::insta360::{file_ignoring_case, lrv_original_of, primary_of};
 
 /// Case-insensitive natural order: digit runs compare by value (`ep2` < `ep10`).
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
@@ -54,31 +54,7 @@ fn take_digits<I: Iterator<Item = char>>(it: &mut std::iter::Peekable<I>) -> Str
 /// file of a pair (its `_00_` file exists) or an LRV preview (its `VID_..._00_` recording exists).
 fn is_hidden_insta360(path: &Path) -> bool {
     primary_of(path) != path
-        || lrv_original_of(path).is_some_and(|original| exists_ignoring_case(&original))
-}
-
-/// `path` is a file, or a file of the same folder has its name in other letter case: the recording
-/// an LRV points to is named `….insv`, which on a case-sensitive file system misses a `….INSV` one.
-fn exists_ignoring_case(path: &Path) -> bool {
-    if path.is_file() {
-        return true;
-    }
-    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-        return false;
-    };
-    let dir = path
-        .parent()
-        .filter(|d| !d.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    // Same cap as the LRV lookup: a folder of recordings has a few hundred files.
-    std::fs::read_dir(dir).is_ok_and(|entries| {
-        entries.take(100_000).filter_map(Result::ok).any(|e| {
-            e.file_name()
-                .to_str()
-                .is_some_and(|n| n.eq_ignore_ascii_case(name))
-                && e.path().is_file()
-        })
-    })
+        || lrv_original_of(path).is_some_and(|original| file_ignoring_case(&original).is_some())
 }
 
 /// How playback repeats. `File` is exposed for the caller to handle through mpv's `loop-file`.

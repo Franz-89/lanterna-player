@@ -344,6 +344,22 @@ fn lrv_offers_full_resolution_only_with_both_files_of_a_split_recording() {
 }
 
 #[test]
+fn full_resolution_lookup_ignores_letter_case_and_returns_the_disk_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let preview = dir.path().join("LRV_20220625_140410_11_008.lrv");
+    let primary = dir.path().join("VID_20220625_140410_00_008.INSV");
+    let twin = dir.path().join("VID_20220625_140410_10_008.Insv");
+    std::fs::write(&twin, []).unwrap();
+    std::fs::write(&primary, mp4(&[trak(b"vide", b"hvc1", 2880, 2880)])).unwrap();
+    assert_eq!(full_resolution_for_lrv(&preview), Some(primary.clone()));
+    assert_eq!(file_ignoring_case(&twin), Some(twin));
+    assert_eq!(
+        file_ignoring_case(&dir.path().join("vid_missing_00_001.insv")),
+        None
+    );
+}
+
+#[test]
 fn lrv_offers_full_resolution_for_a_single_original_with_both_lenses() {
     let dir = tempfile::tempdir().unwrap();
     let preview = dir.path().join("LRV_20250416_143628_11_005.insv");

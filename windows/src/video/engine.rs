@@ -259,6 +259,8 @@ struct Shared {
     cv: Condvar,
     player: Mutex<Option<Arc<Player>>>,
     burst: Mutex<OpenBurst>,
+    /// True while the worker owns, or is about to create, a `Player` and will post `ShutdownDone`.
+    live: AtomicBool,
 }
 
 /// Open requests closer together than this belong to one Explorer multi-selection: Explorer starts
@@ -345,6 +347,7 @@ pub fn start(libmpv: PathBuf, events: Arc<Events>) -> (Engine, Sender<BootParams
         cv: Condvar::new(),
         player: Mutex::new(None),
         burst: Mutex::new(OpenBurst::default()),
+        live: AtomicBool::new(false),
     });
     let (tx, rx) = channel();
     let engine = Engine {
@@ -379,6 +382,9 @@ fn worker_main(
     log::debug!("libmpv loaded");
     let Ok(params) = boot.recv() else { return };
     log::debug!("window handle received");
+    // From here on a `Player` (a child of the main window's video container) may exist even before
+    // `Ready`, so the UI has to wait for `ShutdownDone` before it destroys the window.
+    shared.live.store(true, Ordering::SeqCst);
 
     let mut config = PlayerConfig::new(libmpv.clone(), params.data_dir);
     config.wid = Some(params.wid);
@@ -398,6 +404,7 @@ fn worker_main(
         Ok(p) => p,
         Err(e) => {
             log::error!("cannot create the player: {e}");
+            shared.live.store(false, Ordering::SeqCst);
             events.push(CoreEvent::Failed(e.to_string()));
             return;
         }
@@ -405,6 +412,7 @@ fn worker_main(
     log::debug!("player created");
     if !params.files.is_empty()
         && let Err(e) = open_selection(&player, shared, events, Some(Instant::now()), params.files)
+        && !matches!(e, CoreError::Shutdown)
     {
         events.push(open_failure(&e));
     }
@@ -555,6 +563,12 @@ impl Engine {
         lock(&self.shared.player)
             .as_ref()
             .is_some_and(|p| p.is_shuffled())
+    }
+
+    /// Whether a player exists or is being created, so the worker will post `ShutdownDone` after
+    /// [`Engine::shutdown`]. It can be true before `Ready`, while the first open waits for a dialog.
+    pub fn has_player(&self) -> bool {
+        self.shared.live.load(Ordering::SeqCst)
     }
 
     /// Asks the worker to stop the player after the queued commands; it posts `ShutdownDone`.

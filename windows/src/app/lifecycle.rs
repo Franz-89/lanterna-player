@@ -293,7 +293,7 @@ impl App {
         self.speech_shutdown();
         self.translation_shutdown();
         self.closing_recent = self.stop_recent();
-        self.closing_engine = self.engine_ready || self.has_media;
+        self.closing_engine = self.engine_ready || self.has_media || self.engine.has_player();
         self.engine.shutdown();
         if self.closing_engine || self.closing_recent {
             // Safety net: if mpv ever hangs while stopping, do not leave a zombie process.
@@ -341,7 +341,7 @@ impl App {
             self.thumbs = None;
             self.integrations = integrations::Integrations::default();
             self.closing_recent = self.stop_recent();
-            self.closing_engine = self.engine_ready || self.has_media;
+            self.closing_engine = self.engine_ready || self.has_media || self.engine.has_player();
             // The worker saves the resume position first, then stops mpv.
             self.engine.shutdown();
         }
