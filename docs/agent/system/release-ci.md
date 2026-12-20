@@ -5,9 +5,9 @@ description: GitHub workflows (CI, DCO, Linux, release, pages, whisper-runtime),
 tags: [ci, release, github-actions, libmpv, whisper]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T13:49:10+01:00
+timestamp: 2026-12-20T14:30:27+01:00
 covers: [.github/workflows/ci.yml, .github/workflows/dco.yml, .github/workflows/linux.yml, .github/workflows/release.yml, .github/workflows/whisper-runtime.yml, .github/ISSUE_TEMPLATE/**, .github/PULL_REQUEST_TEMPLATE.md, libmpv/**, tools/whisper-runtime/**, tools/gen-rust-notices.py, tools/test_gen_rust_notices.py, CONTRIBUTING.md]
-src_hash: c12a19d24333
+src_hash: cbb3a6084ef5
 ---
 PURPOSE: Every PR is built and tested on the three platforms; a merge to `main` with a new version creates the GitHub release as a draft (Windows installer, macOS DMG and library sources, two signed Flatpak bundles), which the owner signs and publishes with `windows/installer/sign-release.ps1`; service builds publish the libmpv bundle and the speech engines the apps download. This card is the map of those pipelines.
 ENTRY: `.github/workflows/ci.yml`, `dco.yml`, `linux.yml`, `release.yml`, `pages.yml`, `whisper-runtime.yml`; `windows/installer/sign-release.ps1`; `libmpv/build-libmpv.sh`; `CONTRIBUTING.md`
@@ -27,6 +27,7 @@ FLOW:
 DATA:
 - Pinned build inputs: `LIBMPV_TAG`, `LIBMPV_ASSET`, `LIBMPV_SHA256` (ci.yml, release.yml); `WHISPER_TAG`, `WHISPER_SHA`, `VULKAN_SDK_VERSION`, `VULKAN_SDK_SHA256` (whisper-runtime.yml).
 - `libmpv/build-libmpv.sh` builds the LGPL libmpv for Windows from pinned source releases (MSYS2 UCRT64, `--jobs N`, `--clean`, cache `%LOCALAPPDATA%\lanterna-deps`); FFmpeg uses SChannel for HTTPS, static libxml2 for DASH and the S/PDIF muxer for bitstream framing. `libmpv/COMPONENTS.txt` lists each component with version, licence, source URL; `libmpv/README.md` is the rebuild and replace-your-own guide. They are the LGPL source offer: component list and script must match the shipped binaries.
+- `ffmpeg.exe` uses `pipe:1` for casting media and extracting subtitles for casting and speech. The build omits `subfile` because local playback uses no byte-range input protocol.
 - Issue forms and `PULL_REQUEST_TEMPLATE.md` under `.github/`.
 CONTRACT:
 - Release asset names (`Lanterna-Setup-<v>-x64.exe`, `...-macOS-universal.dmg`, `Lanterna-<v>-<arch>.flatpak`) are read by the Windows updater (`windows/src/updates/update.rs`, which needs the asset's `digest`), `sign-release.ps1`, `pages.yml` (`*.flatpak`), the site's `downloads.js` regexes and docs; do not rename them.
@@ -36,7 +37,7 @@ CONTRACT:
 - Core tests (`cargo test -p lanterna-core -- --test-threads=1`), DCO sign-off, one change per PR, English code and commit messages (`CONTRIBUTING.md`).
 RULES:
 - A merge to `main` without a version bump releases nothing.
-- Bump all version carriers together and add release notes in the same PR.
+- Bump all version carriers together and write versioned release notes in `docs/release-notes/vX.Y.Z.md` when preparing a release.
 - Release notes are not edited by the workflow; the macOS and Linux sections are appended in `publish`.
 - The macOS app is ad-hoc signed, not notarized. The runner never signs Windows files: the Certum cloud certificate needs the owner's one-time code, so only `sign-release.ps1` signs and publishes.
 - A draft is invisible to users, the Windows updater and the site; only publishing makes a release live.

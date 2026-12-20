@@ -4,6 +4,7 @@ use super::*;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlaybackStatistics {
+    /// Full source identity for matching a snapshot to the loaded file.
     pub source: String,
     pub container: Option<String>,
     pub video_codec: Option<String>,
@@ -23,14 +24,28 @@ pub struct PlaybackStatistics {
     pub audio_output: Option<String>,
 }
 
+impl PlaybackStatistics {
+    /// Source as displayed in diagnostics and copied in the report.
+    pub fn source_label(&self) -> String {
+        address::log_label(&self.source)
+    }
+}
+
 impl Player {
     /// Returns current diagnostics. Run on a worker, as property reads can block.
     pub fn statistics(&self) -> Result<Option<PlaybackStatistics>> {
         let s = self.alive()?;
-        let f = lock(&s.file);
-        if !f.loaded {
-            return Ok(None);
-        }
+        let (source, generation) = {
+            let f = lock(&s.file);
+            if !f.loaded {
+                return Ok(None);
+            }
+            let source = f
+                .address
+                .clone()
+                .or_else(|| f.preview.as_ref().map(|p| p.identity.clone()));
+            (source, f.generation)
+        };
         let mpv = &s.mpv;
         let string = |name| mpv.get_property_string(name).ok().filter(|v| !v.is_empty());
         let int = |name| mpv.get_property_i64(name).ok();
@@ -51,13 +66,8 @@ impl Player {
                 .collect::<Vec<_>>()
                 .join(" / ")
         });
-        Ok(Some(PlaybackStatistics {
-            source: f
-                .address
-                .clone()
-                .or_else(|| f.preview.as_ref().map(|p| p.identity.clone()))
-                .or_else(|| string("path"))
-                .unwrap_or_default(),
+        let statistics = PlaybackStatistics {
+            source: source.or_else(|| string("path")).unwrap_or_default(),
             container: string("file-format"),
             video_codec: string("current-tracks/video/codec"),
             audio_codec: string("current-tracks/audio/codec"),
@@ -77,6 +87,8 @@ impl Player {
             output_dropped_frames: int("frame-drop-count"),
             av_sync_seconds: number("avsync"),
             audio_output,
-        }))
+        };
+        let f = lock(&s.file);
+        Ok((f.loaded && f.generation == generation).then_some(statistics))
     }
 }

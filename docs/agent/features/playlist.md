@@ -5,7 +5,7 @@ description: Folder or explicit-selection playlist model (order, repeat, shuffle
 tags: [playlist, library, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T12:56:51+01:00
+timestamp: 2026-12-20T14:30:27+01:00
 covers: [core/src/library/playlist.rs, core/src/library/playlist/**, core/tests/integration/playlist.rs, windows/src/panels/playlist/**, windows/src/panels/playlist.rs, macos/Sources/Lanterna/panels/playlist/**, linux/src/panels/playlist/**, linux/src/panels/playlist.rs]
 src_hash: f283c2ac2c73
 ---
@@ -25,12 +25,13 @@ CONTRACT: macOS FFI exposes `can_step`, `prepare_open` → `OpenSelection` (`mac
 RULES:
 - Pure panel models: row geometry, keyboard selection (Up/Down, Page, Home/End, Tab between the close button and the list), hit testing; drawing separated. Windows `PlaylistPanel` is the model; macOS `PlaylistPanelModel` and Linux `playlist.rs` are ports with the same behaviour.
 - Moving the selection with keys plays nothing; Enter or Space on a row does.
+- Playlist steps, row activation and automatic advance carry the active speed. Reopening a file on its own restores its remembered speed. A new file opened from outside the playlist starts at 1×.
 - Linux builds accessibility rows only around the visible window (a folder of thousands of files must not make thousands of objects); panel width falls back for narrow (audio) windows.
 - The panel does not open in Picture-in-Picture, with no media, or while loading (Windows `open_playlist`).
 - Panels share one overlay slot with settings/About/Shortcuts; opening one swaps the content.
 GOTCHAS:
 - Stepping clears the A-B loop, and in audio mode the cover (Windows `step_file`); `play` after `next_in_folder` unpauses because mpv pauses at EOF in keep-open mode.
 - Shuffle keeps `natural_indices` to restore order; changing items under it must go through the playlist methods.
-- Folders dropped on a window are skipped; there is no open-folder or open-URL (gap on all three platforms).
+- Folders dropped on a window are skipped. Windows opens HTTP(S) addresses outside the folder playlist.
 CHANGE: ordering/selection rule → `core/src/library/playlist.rs` + `playlist/tests.rs`; new panel behaviour → change all three panel models and their tests (`playlist_panel/tests.rs`, `panels/playlist/tests.rs`, Mac `PlaylistModel`). Verify `cargo test -p lanterna-core library::playlist`.
-SEE: features/playback-engine, features/media-formats, features/panels-scaffold, features/settings-panel-macos, features/camera-formats, features/media-session
+SEE: features/playback-engine, features/network-playback, features/media-formats, features/panels-scaffold, features/settings-panel-macos, features/camera-formats, features/media-session

@@ -5,9 +5,9 @@ description: Player facade over libmpv in core: load, transport, options, state 
 tags: [core, playback, mpv]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T13:46:45+01:00
+timestamp: 2026-12-20T14:30:27+01:00
 covers: [core/src/engine.rs, core/src/engine/player.rs, core/src/engine/player/load.rs, core/src/engine/player/transport.rs, core/src/engine/player/options.rs, core/src/engine/player/types.rs, core/src/engine/player/media_info.rs, core/src/engine/player/speed_watch.rs, core/src/engine/player/level.rs, core/src/engine/player/dialogue.rs, core/src/engine/player/view.rs, core/src/engine/player/subtitle_style.rs, core/src/engine/player/tests.rs, core/src/common/time_format.rs, core/src/common/time_format/**, core/tests/integration/playback.rs]
-src_hash: 9512031e0e83
+src_hash: 12df9e6669e3
 ---
 PURPOSE: one UI-agnostic `Player` that all three apps drive. It owns one libmpv handle, one event thread, playback state, per-file track/option choice, resume, network source identity, the folder playlist and the 360 view. Apps only draw and marshal callbacks; they never talk to libmpv directly.
 ENTRY: `core/src/engine/player.rs` Player::new(PlayerConfig, Arc<dyn PlayerListener>) → Arc<Player>; Player::shutdown (also on Drop)
@@ -16,7 +16,7 @@ ENTRY: `core/src/engine/player.rs` Player::new(PlayerConfig, Arc<dyn PlayerListe
 FLOW:
 1. Player::new loads libmpv from `PlayerConfig::libmpv_path` (MpvLib::load), creates `data_dir` and `data_dir/shader-cache`, builds the option list, creates `Mpv`, adds the dialogue filter if enabled, observes properties (time-pos, duration, pause, volume, mute, speed, aid, sid, eof-reached, paused-for-cache, path, demuxer-cache-time, track-list, audio channel counts), registers the `on_preloaded` hook, then spawns threads `lanterna-events` and `lanterna-view`.
 2. Local Player::open → require_file → FolderPlaylist::for_file → Shared::load → insta_plan (Insta360 files only) → load_file: `loadfile ... replace` (with the plan's options for Insta360), bumps `FileCtx::generation`, resets per-file state, starts projection detection on its own thread (`lanterna-detect`), stores the playlist. A failed `loadfile` is `CoreError::OpenRefused` and the playing file keeps its state.
-  HTTP(S) Player::open_address → validate → Shared::load_address → load_file, clear local playlist and skip disk projection detection.
+  HTTP(S) Player::open_address → validate → Shared::load_address → load_file with per-file protocol restrictions, clear local playlist and skip disk projection detection.
 3. mpv fires `on_preloaded` before any decoder exists → Shared::on_preloaded: waits ≤3 s for detection (DETECT_TIMEOUT, else plays flat), reads `track-list`, applies stored per-file prefs (sub/audio delay, rotation and speed for direct opens), runs `choose_tracks_with_file_prefs` and sets `aid`/`sid`, prepares the dialogue filter, sets the projection, builds `MediaInfo`, sets `file-local-options/start` from the resume store, stores everything in `FileCtx::pending`. Choosing here costs no decoder restart.
 4. FILE_LOADED (events.rs) consumes `pending` → listener `on_file_loaded(MediaInfo)`; later property changes → `on_state_changed(PlaybackState)`; end of file → `on_end_of_file(EndReason)`.
 5. Insta360 merged files: `speed_watch.rs` samples the clock every 250 ms (WATCH_INTERVAL) and, when the PC cannot keep real time, `on_too_slow` switches to the LRV preview next to the file (`switch_to_preview`) or calls `on_slow_playback`; a failed preview reloads the original (`recover_from_failed_preview`). One action per opened file.
@@ -26,16 +26,16 @@ DATA:
 - `MediaInfo`: duration, kind (`MediaKind`), tags, video display size (`video_width` scaled by `demux-par`), `video_rotation` (file metadata + user override via `combined_rotation`), tracks, chapters, resume_position, projection, insta360_* flags (missing twin/lens, preview).
 - `FileCtx` (state.rs) per loaded file; `V360` for projection/view/level; `ResumeStore` in `data_dir` for positions and per-file prefs (sub_delay, audio_delay, rotation, track choice, speed).
 CONTRACT:
-- `PlayerListener` callbacks run on the event thread: on_state_changed, on_file_loaded, on_end_of_file, on_error required; on_address_error (defaults to on_error), on_playback_restarted, on_tracks_changed, on_projection_changed, on_slow_playback default to no-ops. Every call goes through `guarded`/`call_listener`: a panicking listener is logged, never kills the player.
+- `PlayerListener` callbacks run on the event thread. on_state_changed, on_file_loaded, on_end_of_file and on_error are required. on_address_error defaults to on_error. on_playback_restarted, on_tracks_changed, on_projection_changed and on_slow_playback default to no-ops. Every call goes through `guarded`/`call_listener` to log listener panics and keep the player running.
 - `PlayerConfig`: `wid: Some` = mpv draws into a native window (Windows); `render_api: true` = libmpv render API, UI owns the GL context (macOS, Linux); neither = `vo=null`, `ao=null` (tests).
 - Consumers: windows/src/video/engine.rs, macos/ffi/src/player.rs (UniFFI wrapper, see integrations/uniffi-bridge), linux/src/app/startup.rs create_player.
-- Fixed mpv options: `vo=gpu-next` (replaced by `libmpv` with render API), `osc=no`, `osd-level=0`, `input-default-bindings=no`, `input-vo-keyboard=no`, `keep-open=yes`, `idle=yes`, `audio-display=no`, `sub-auto=fuzzy`, `sub-file-paths=subs:Subs:sub:Subtitles`, `deinterlace=auto`, `terminal=no`. Settings-driven: `hwdec` (`auto-safe`/`no`), `sub-scale`, `audio-device`, `audio-spdif`, `volume`. TLS verification is on and yt-dlp is disabled. Render API adds `vd-lavc-dr=no`.
+- Fixed mpv options: `vo=gpu-next` (replaced by `libmpv` with render API), `osc=no`, `osd-level=0`, `input-default-bindings=no`, `input-vo-keyboard=no`, `keep-open=yes`, `idle=yes`, `audio-display=no`, `sub-auto=fuzzy`, `sub-file-paths=subs:Subs:sub:Subtitles`, `deinterlace=auto`, `terminal=no`. Settings-driven: `hwdec` (`auto-safe`/`no`), `sub-scale`, `audio-device`, `audio-spdif`, `volume`. TLS verification is on. yt-dlp is disabled. `network-timeout` uses the 15 s value shared with thumbnails. Render API adds `vd-lavc-dr=no`.
 RULES:
 - Core UI-agnostic; no `unsafe` outside engine/mpv.rs. Bad input returns `CoreError`, never panics (`check_finite`, `path_str` require UTF-8).
 - Public methods start with `alive()?`: after shutdown they return `CoreError::Shutdown`.
 - Clamps: volume 0..=130, speed 0.25..=4.0, seek position ≥ 0. Seek precision: Default=`absolute`, Keyframes (scrubbing), Exact (on release).
 - Resuming on a file parked at its last frame (`keep-open`) restarts it from 0 (`restart_if_finished` asks mpv, not the cached state).
-- Playlist navigation and same-recording preview swaps carry the active speed. A direct open uses the source’s saved speed or 1×. Only explicit speed changes write preferences.
+- Playlist steps and same-recording preview swaps carry the active speed. Reopening a file on its own restores its remembered speed. A new file opened from outside the playlist starts at 1×. Only explicit speed changes write preferences.
 - Resume applies only when `remember_position` is on and duration ≥ the rule minimum (audio uses AUDIO_MIN_RESUME_DURATION); seeks guard the stored position for RESUME_GUARD (3 s); periodic save every SAVE_INTERVAL (15 s).
 - Work done for a superseded load is dropped by comparing `generation`.
 - A manual projection override applies to one recording; the LRV preview and the reload of the original count as the same recording.

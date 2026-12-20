@@ -18,11 +18,13 @@ Things Claude cannot do alone: listen, use physical devices, or test the screen 
 Use the network-enabled DLL set alongside the Windows executable. For a development test with a standalone network-enabled DLL, copy the player into a separate directory beside that DLL. Run with `--verbose` and an isolated `--profile-dir` to collect `lanterna.log` without using the installed profile.
 
 - [ ] With the network-enabled Windows media bundle, open a real MP4 over HTTPS from Open ▸ Address… and paste a real HLS address with Ctrl+V from both the video and the empty window. Try a DASH address, a refused FTP link, a disconnected server and a 404. Verify a connection notice appears and a new address can be opened afterwards.
-- [ ] Reopen the MP4 from recents after watching it past the resume threshold. Check it resumes. Hover the seek bar and taskbar for a live or durationless stream and verify that neither shows video frames.
+- [ ] Reopen the MP4 from recents after watching it past the resume threshold. Check it resumes and shows seek previews. Hover the seek bar and taskbar for a live or durationless stream and verify that neither shows video frames.
 - [ ] Choose 1.5× for one file, advance within its playlist, and verify 1.5× carries. Open a new file from Explorer at 1×, then reopen the first file at 1.5×. Restart and confirm the same saved speed.
 - [ ] Play AC-3 and another supported format with a compatible HDMI or S/PDIF receiver. Check the receiver identifies the bitstream and that the Audio menu, slider, volume keys and mute show the receiver volume message. Switch to PCM or turn passthrough off and check normal volume control.
 - [ ] Open Statistics on real 4K HDR and Dolby Vision video and with hardware decoding disabled. Compare the reported decoder, HDR, codecs and frame counts with the media and output. Copy the full report into a plain-text editor. Check that closing the panel stops refreshes and reopening starts them again.
-- [ ] In the 3.O usability check, verify the dark address field at high DPI with keyboard navigation, paste and Esc, and verify F1, the Statistics controls and screen-reader labels. Compare `--measure` startup timing with the preceding build.
+- [ ] With a test address containing dummy credentials, a query and a fragment, verify the Statistics panel and the copied report show only the scheme, host and path. Reopen from recents and verify it still uses the original address.
+- [ ] Submit an address over 8 KiB from Open ▸ Address… and with Ctrl+V. Verify both routes show the invalid address notice. Close the dialog with Esc and confirm it can reopen.
+- [ ] At high DPI, verify the dark address field with keyboard navigation, paste and Esc. Verify F1, the Statistics controls and screen-reader labels. Compare `--measure` startup timing with the preceding build.
 
 ## Common features (3.P)
 

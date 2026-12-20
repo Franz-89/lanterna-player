@@ -95,7 +95,7 @@ impl ThumbnailGenerator {
             opt("terminal", "no"),
             opt("tls-verify", "yes"),
             opt("ytdl", "no"),
-            opt("network-timeout", "10"),
+            opt("network-timeout", address::NETWORK_TIMEOUT_SECONDS),
             opt("config", "no"),
             opt("sub", "no"),
             opt("audio", "no"),
@@ -277,7 +277,14 @@ fn produce(
     let remote = address::from_path(&job.path);
     let target = remote.map_or_else(|| path.into(), address::mpv_address);
     let options = match job.request {
-        Request::Thumbnail(start) if remote.is_some() => format!("start={start}"),
+        Request::Thumbnail(start) if remote.is_some() => {
+            // A thumbnail job owns one source. Playlist expansion can leave events for a
+            // different entry queued when the next job starts.
+            format!(
+                "start={start},access-references=no,{}",
+                address::load_options()
+            )
+        }
         Request::Thumbnail(start) => match cached_filter(filters, &job.path) {
             Some(filter) => format!("start={start},{filter}"),
             None => format!("start={start}"),

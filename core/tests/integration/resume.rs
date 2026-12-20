@@ -4,6 +4,7 @@ use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use crate::common::http::{loopback_file_server, mpv_has_http};
 use crate::common::mpv::run_mpv;
 use crate::common::paths::sample;
 use crate::support::*;
@@ -248,29 +249,13 @@ fn remembered_speed_carries_in_playlist_and_restores_on_direct_open() {
 #[test]
 fn http_address_resumes_and_preserves_its_library_identity() {
     run_mpv(90, |dll| {
-        use lanterna_core::engine::mpv::{Mpv, MpvLib};
-        use lanterna_core::{CastServer, ServerConfig};
-        use std::net::{IpAddr, Ipv4Addr};
-
-        let mpv = Mpv::new(MpvLib::load(&dll).unwrap(), &[]).unwrap();
-        let protocols = mpv.get_property_node("protocol-list").unwrap();
-        if !protocols
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|entry| entry.as_str() == Some("http"))
-        {
-            eprintln!("SKIPPED: this libmpv has no HTTP support");
+        if !mpv_has_http(&dll) {
             return;
         }
-        drop(mpv);
-        let lo = IpAddr::V4(Ipv4Addr::LOCALHOST);
-        let server = CastServer::start(ServerConfig {
-            bind_ip: lo,
-            allowed_peers: vec![lo],
-        })
-        .unwrap();
-        let url = server.set_file(sample("h264-1080p.mp4", true), "video/mp4", None);
+        let server = loopback_file_server();
+        let served_url = server.set_file(sample("h264-1080p.mp4", true), "video/mp4", None);
+        let target = served_url.strip_prefix("http://").unwrap();
+        let url = format!("http://test:password@{target}?token=test#fragment");
         let data = tempfile::tempdir().unwrap();
         let config = || resume_config(&dll, data.path(), TEST_RESUME_RULES);
         let (player, rec) = start_player(config());
@@ -279,6 +264,10 @@ fn http_address_resumes_and_preserves_its_library_identity() {
             !rec.loaded.lock().unwrap().is_empty()
         });
         assert_eq!(rec.loaded.lock().unwrap()[0].path, url);
+        assert_eq!(
+            player.statistics().unwrap().unwrap().source_label(),
+            served_url
+        );
         assert!(player.state().address_seekable);
         assert!(player.state().address_preview);
         assert!(player.playlist().is_none());
@@ -305,7 +294,7 @@ fn http_address_resumes_and_preserves_its_library_identity() {
                 .is_open_refused()
         );
         assert_eq!(player.state().path.as_deref(), Some(url.as_str()));
-        let (base, _) = url.rsplit_once('/').unwrap();
+        let (base, _) = served_url.rsplit_once('/').unwrap();
         player.open_address(&format!("{base}/missing")).unwrap();
         wait_for(15, "network-specific error", || {
             rec.errors

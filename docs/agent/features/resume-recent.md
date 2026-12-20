@@ -5,9 +5,9 @@ description: Remembered playback positions and per-file preferences (resume.json
 tags: [resume, recent, library]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T13:43:43+01:00
+timestamp: 2026-12-20T14:30:27+01:00
 covers: [core/src/library.rs, core/src/library/resume.rs, core/src/library/resume/**, core/src/library/recent.rs, core/src/library/recent/**, core/src/library/recent_tracker.rs, core/src/library/recent_tracker/**, macos/ffi/src/recent.rs, core/tests/integration/resume.rs]
-src_hash: 556c69457022
+src_hash: c3f3f9f5e220
 ---
 PURPOSE: playback continues where the user left off, per-file choices (delays, audio/subtitle track, rotation, speed) come back, and the start screen and File menu list recent files with "Continue watching" rows. Two JSON files in the data folder, shared by the three apps.
 ENTRY: core `ResumeStore` (`core/src/library/resume.rs`, owned by the `Player`), `RecentList` / `RecentTracker` (`recent.rs`, `recent_tracker.rs`); macOS FFI object `RecentHistory` (`macos/ffi/src/recent.rs`); app side in `windows/src/empty_state/recent_ui.rs`, `linux/src/empty_state/recent.rs`, `macos/Sources/Lanterna/empty_state/RecentTracker.swift`.
@@ -25,6 +25,7 @@ RULES:
 - Unreachable drive: `RecentList::entries` keeps every entry; `existing_entries` filters only for display, so a file on a disconnected drive keeps its place and progress.
 - A file watched to the end (`is_finished`: within `end_margin` or ≥ 95 %) is not in "Continue watching" but stays in the recent list.
 - `remember_recent` off: nothing is touched and the list is cleared; `remember_position` off: no resume, no saving of positions.
+- Speed preferences work with position memory off. Playlist steps carry the active speed. Reopening a file on its own restores its remembered speed. A new file opened from outside the playlist starts at 1×.
 - Paths that are not valid text are left out of `recent.json` instead of failing the save.
 - Comparison of recent files is canonical and case-insensitive on Windows (`same_recent_file`). Address identity is literal and case-sensitive, without filesystem lookups.
 GOTCHAS:

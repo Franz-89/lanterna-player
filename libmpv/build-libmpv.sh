@@ -255,14 +255,15 @@ FFMPEG_LIBS=(avcodec avformat avutil avfilter swscale swresample)
 # screenshots and thumbnails), and for casting to a TV: AAC/AC-3 audio, subtitles (WebVTT, SRT) and hardware video
 # (AMD AMF, NVIDIA NVENC, Windows Media Foundation; no x264, which is GPL), muxed to MPEG-TS, MP4, HLS, WebVTT, SRT
 # and ADTS; 16 kHz PCM in WAV for speech recognition; IEC 61937 framing for audio passthrough.
-# HTTP and HTTPS input, HLS and DASH demuxing, Windows SChannel for TLS. No capture devices
+# HTTP and HTTPS input, HLS and DASH demuxing, Windows SChannel for TLS. The pipe protocol
+# carries ffmpeg.exe stdout for cast streams and subtitle extraction for casting and speech. No capture devices
 # (libavdevice is off). D3D11VA, DXVA2 and D3D12VA give hardware decoding, dav1d AV1 in software, zlib compressed MKV
 # tracks, libass the subtitles filter. ffmpeg.exe is the only program built. --disable-autodetect keeps the result
 # the same whatever is installed in MSYS2. No iconv (mpv converts subtitle charsets itself), no bzip2/lzma.
 FFMPEG_OPTS=(--disable-autodetect --disable-programs --enable-ffmpeg --disable-doc --disable-avdevice --enable-network --enable-schannel --enable-libxml2
   --disable-encoders --enable-encoder=mjpeg,png,aac,ac3,webvtt,srt,h264_amf,hevc_amf,h264_nvenc,hevc_nvenc,h264_mf,hevc_mf,pcm_s16le
   --disable-muxers --enable-muxer=mpegts,mp4,hls,webvtt,srt,adts,wav,spdif --disable-devices --disable-debug
-  --disable-protocols --enable-protocol=file,pipe,subfile,data,http,https,httpproxy,tcp,tls,crypto
+  --disable-protocols --enable-protocol=file,pipe,data,http,https,httpproxy,tcp,tls,crypto
   --disable-pthreads --enable-w32threads --enable-zlib --disable-iconv --enable-libdav1d --enable-libass
   --enable-d3d11va --enable-dxva2 --enable-d3d12va --enable-amf --enable-ffnvcodec --enable-nvenc
   --enable-mediafoundation --enable-shared --disable-static)
@@ -615,7 +616,7 @@ for m in mpegts mp4 hls webvtt srt adts wav spdif; do
   echo "$ffmux" | grep -qE "^ [D ]E +$m " || fail "ffmpeg.exe has no $m muxer"
 done
 ffprotocols="$("$out/ffmpeg.exe" -hide_banner -protocols)"
-for p in http https; do
+for p in http https pipe; do
   echo "$ffprotocols" | grep -qE "^ +$p$" || fail "ffmpeg.exe has no $p protocol"
 done
 ffdemux="$("$out/ffmpeg.exe" -hide_banner -demuxers)"

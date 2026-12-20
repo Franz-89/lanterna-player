@@ -5,7 +5,7 @@ description: What differs between the Windows, macOS and Linux apps today, which
 tags: [parity, platforms]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T13:43:43+01:00
+timestamp: 2026-12-20T14:30:27+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -25,10 +25,10 @@ GOTCHAS:
   - Taskbar/Dock progress on the app icon: Windows only (windows/src/platform/taskbar.rs, ITaskbarList3); macOS has a Dock menu but no Dock tile progress, Linux has no launcher progress.
   - HDR output is explicit only on macOS (EDR in macos/Sources/Lanterna/video/GLRenderer.swift, HDR.swift); Windows and Linux play HDR with mpv defaults and no tone-mapping options.
   - Pinch: macOS pinch toggles full screen on flat video and zooms 360 (InputController.magnify); Linux pinch zooms 360 only; Windows has no pinch handler. Wheel with Ctrl (⌘ on macOS) zooms 360 everywhere.
-  - macOS and Linux lack the Windows Open Address dialog, clipboard shortcut, address recents entry flow and network-specific error notice. Core can open and resume HTTP(S) sources and exposes seek/preview eligibility.
+  - macOS and Linux lack the Windows Open Address dialog, clipboard shortcut, address recents entry flow, localized input error and network-specific notice. Core shares the address length limit, restricted protocols, network timeout and seek/preview eligibility. The generic error callback is available to both adapters.
   - macOS and Linux lack the passthrough setting row and receiver-volume menu/OSD/UIA feedback. Core owns the option and reports negotiated output.
-  - macOS and Linux lack the glass technical statistics panel, once-per-second refresh, clipboard report and shortcut. Core exposes the same statistics snapshot.
-  - Direct-open speed memory and playlist speed inheritance are shared in core. macOS and Linux live UI verification is open.
+  - macOS and Linux lack the glass Statistics panel, once-per-second refresh, clipboard report and shortcut. Core exposes the snapshot and redacted source label.
+  - Playlist steps carry the active speed. Reopening a file on its own restores its remembered speed. A new file opened from outside the playlist starts at 1×. Core shares these rules. macOS and Linux live UI verification is open.
   - All three open local file selections and build sibling playlists. Dropped folders are skipped. 360 look by pointer position and Google Cast are outside the current feature set.
 - Differences by design:
   - Updates: Windows only (windows/src/updates, features/windows-updates); macOS ships a dmg; the Linux Flatpak updates from Lanterna's signed Flatpak repository through Flatpak itself (system/build-linux); the auto-update setting and rows exist only on Windows.

@@ -5,19 +5,23 @@ use std::{borrow::Cow, path::Path};
 use crate::common::util::file_key;
 use crate::engine::mpv::Mpv;
 use crate::error::{CoreError, Result};
+use crate::video360::insta360::open::mpv_quote;
+
+const MAX_ADDRESS_BYTES: usize = 8 * 1024;
+pub(crate) const NETWORK_TIMEOUT_SECONDS: &str = "15";
 
 /// Validates a direct HTTP(S) address, retaining its spelling for resume and recents.
 pub fn parse(input: &str) -> Result<&str> {
     let address = input.trim();
-    let supported = address.split_once("://").is_some_and(|(scheme, rest)| {
-        let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
-        let host = host.rsplit('@').next().unwrap_or_default();
-        (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
-            && !host.is_empty()
-            && !host.starts_with(':')
-            && !address.contains('\\')
-            && !address.chars().any(|c| c.is_whitespace() || c.is_control())
-    });
+    let supported = address.len() <= MAX_ADDRESS_BYTES
+        && http_parts(address).is_some_and(|(_, rest)| {
+            let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+            let host = host.rsplit('@').next().unwrap_or_default();
+            !host.is_empty()
+                && !host.starts_with(':')
+                && !address.contains('\\')
+                && !address.chars().any(|c| c.is_whitespace() || c.is_control())
+        });
     if supported {
         Ok(address)
     } else {
@@ -65,10 +69,27 @@ pub(crate) fn mpv_address(address: &str) -> Cow<'_, str> {
     }
 }
 
-/// Address label for diagnostic logs. Excludes user info, query and fragment.
-pub(crate) fn log_label(address: &str) -> String {
-    let Some((scheme, rest)) = address.split_once("://") else {
-        return String::new();
+pub(crate) fn load_options() -> String {
+    // The stream option covers the initial request and its redirects. The demuxer option
+    // constrains FFmpeg's later opens, including HLS segments and keys and DASH fragments.
+    let whitelist = mpv_quote("http,https,tcp,tls,crypto");
+    let lavf = mpv_quote(&format!("protocol_whitelist={whitelist}"));
+    format!(
+        "stream-lavf-o={lavf},demuxer-lavf-o={lavf},demuxer-lavf-propagate-opts=yes,\
+         load-unsafe-playlists=no,playlist-inherit-options=yes"
+    )
+}
+
+fn http_parts(address: &str) -> Option<(&str, &str)> {
+    address.split_once("://").filter(|(scheme, _)| {
+        scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
+    })
+}
+
+/// Source label for diagnostics. Excludes user info, query and fragment from HTTP(S) addresses.
+pub(crate) fn log_label(source: &str) -> String {
+    let Some((scheme, rest)) = http_parts(source) else {
+        return source.to_owned();
     };
     let rest = rest.split(['?', '#']).next().unwrap_or_default();
     let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
@@ -110,10 +131,26 @@ mod tests {
     }
 
     #[test]
+    fn address_length_is_capped_in_bytes_after_trimming() {
+        let prefix = "https://example.test/";
+        let address = format!("{prefix}{}", "a".repeat(MAX_ADDRESS_BYTES - prefix.len()));
+        assert!(parse(&format!("  {address}\r\n")).is_ok());
+        assert!(parse(&format!("{address}a")).unwrap_err().is_open_refused());
+        let multibyte = format!("{prefix}{}", "é".repeat(MAX_ADDRESS_BYTES / 2));
+        assert!(parse(&multibyte).unwrap_err().is_open_refused());
+    }
+
+    #[test]
     fn address_log_excludes_credentials_and_tokens() {
         assert_eq!(
             log_label("https://user:pass@example.test/media.mp4?token=123#fragment"),
             "https://example.test/media.mp4"
         );
+        let address = format!(
+            "https://user:pass@example.test/media.mp4?token={}#fragment",
+            "a".repeat(MAX_ADDRESS_BYTES)
+        );
+        assert_eq!(log_label(&address), "https://example.test/media.mp4");
+        assert_eq!(log_label("media #1.mp4"), "media #1.mp4");
     }
 }

@@ -136,7 +136,7 @@ fn statistics_rows(stats: Option<&PlaybackStatistics>) -> Vec<Row> {
         row(
             RowId::StatisticsSource,
             Key::StatisticsSource,
-            get(|s| Some(s.source.clone())),
+            get(|s| Some(s.source_label())),
         ),
         row(
             RowId::StatisticsContainer,

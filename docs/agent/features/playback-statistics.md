@@ -5,16 +5,16 @@ description: Read-only playback diagnostics and a plain-text copy action in the 
 tags: [statistics, playback, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T13:43:43+01:00
+timestamp: 2026-12-20T14:30:27+01:00
 covers: [core/src/engine/player/statistics.rs, windows/src/panels/statistics.rs]
-src_hash: 762f0a0e7bba
+src_hash: 924e412b4b64
 ---
 PURPOSE: inspect the loaded source and output properties and copy them into a playback report.
 ENTRY: `Player::statistics` reads libmpv properties. Windows Video ▸ Statistics or Ctrl+I → `App::toggle_statistics`.
 FLOW:
 1. Windows installs the read-only row model in the shared glass overlay and starts `TIMER_STATISTICS`.
-2. Each tick coalesces a request on the engine worker. The first request runs on open. The active token and source identity gate UI updates.
-3. Copy serializes the labeled report values as Unicode plain text. Close or replacement kills the timer and cancels pending requests.
+2. Each tick coalesces a request on the engine worker. The first request runs on open. Core captures source identity and generation under the file lock, reads mpv unlocked and drops a snapshot for a superseded load. The active token and full source identity gate UI updates.
+3. The source row uses `PlaybackStatistics::source_label`, which redacts address user info, query and fragment through `address::log_label`. Copy serializes the displayed rows as Unicode plain text. Close or replacement kills the timer and cancels pending requests.
 DATA: `PlaybackStatistics` carries source, container, codecs, resolution, fps, HDR transfer and Dolby Vision profile, video/audio bitrate, active decoder, separate decoder/output drop counts, last A/V difference and audio output.
 RULES:
 - Read only on demand. Missing properties render as an em dash. Report formatting and translations live in the app.

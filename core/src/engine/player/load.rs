@@ -84,7 +84,7 @@ impl Shared {
         if self.stop.load(Ordering::SeqCst) {
             return Err(CoreError::Shutdown);
         }
-        // Insta360 files load as one picture with both lenses; any other file loads with no options.
+        // Insta360 loads can combine two lenses. Address loads restrict FFmpeg's I/O.
         let target = plan.as_ref().map_or(path, |p| p.main.as_path());
         let source_address = address::from_path(target);
         let target_str = match source_address {
@@ -95,14 +95,17 @@ impl Shared {
         let previous = f.insta;
         let new = InstaFile::from_plan(plan.as_ref());
         f.insta = new;
-        let loaded = match plan.as_ref().filter(|p| !p.options.is_empty()) {
-            Some(plan) => self.mpv.command(&[
-                "loadfile",
-                target_str.as_ref(),
-                "replace",
-                "-1",
-                &plan.options,
-            ]),
+        let address_options = source_address.map(|_| address::load_options());
+        let options = address_options.as_deref().or_else(|| {
+            plan.as_ref()
+                .map(|p| p.options.as_str())
+                .filter(|options| !options.is_empty())
+        });
+        let loaded = match options {
+            Some(options) => {
+                self.mpv
+                    .command(&["loadfile", target_str.as_ref(), "replace", "-1", options])
+            }
             None => self
                 .mpv
                 .command(&["loadfile", target_str.as_ref(), "replace"]),

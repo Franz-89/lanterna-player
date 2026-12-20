@@ -182,6 +182,7 @@ impl Player {
             opt("audio-display", "no"),
             opt("ytdl", "no"),
             opt("tls-verify", "yes"),
+            opt("network-timeout", address::NETWORK_TIMEOUT_SECONDS),
             opt(
                 "audio-spdif",
                 spdif_codecs(config.settings.audio_passthrough),

@@ -7,11 +7,12 @@ use crate::platform::clipboard;
 use crate::strings::{self, Key};
 use crate::video::engine::CoreEvent;
 use lanterna_core::media::address;
+use std::panic::catch_unwind;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{E_FAIL, HWND};
 
 pub(crate) fn ask_full_resolution(owner: HWND, answer: Sender<bool>, stop: Arc<AtomicBool>) {
     let owner = owner.0 as isize;
@@ -46,9 +47,9 @@ impl App {
         match std::thread::Builder::new()
             .name("lanterna-address-dialog".into())
             .spawn(move || {
-                events.push(CoreEvent::AddressPicked(dialogs::confirm::address(HWND(
-                    owner as *mut _,
-                ))));
+                let picked = catch_unwind(|| dialogs::confirm::address(HWND(owner as *mut _)))
+                    .unwrap_or_else(|_| Err(E_FAIL.into()));
+                events.push(CoreEvent::AddressPicked(picked));
             }) {
             Ok(_) => self.address_dialog_open = true,
             Err(e) => {

@@ -5,22 +5,24 @@ description: HTTP and HTTPS playback, address identity in recents and resume, an
 tags: [network, playback, address]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T13:43:43+01:00
+timestamp: 2026-12-20T14:30:27+01:00
 covers: [core/src/media/address.rs]
-src_hash: 6190d7c9d841
+src_hash: eaf317b29e24
 ---
 PURPOSE: open a direct HTTP(S) media source, including HLS or DASH, with the same playback and library controls as a local source.
 ENTRY: `media::address::parse`, `Player::open_address` → `Shared::load_address`. Windows `App::prompt_address` / `paste_address` → `Engine::open`.
 FLOW:
-1. Validate and trim the input. Preserve the address as supplied for library identity. Normalize the scheme for the mpv request.
-2. Open in mpv without local scanning or a folder playlist. Keep the requested identity across network redirects.
-3. `ResumeStore` and `RecentList` use the exact address. Resume needs a positive duration and seeking beyond the stream cache.
-4. Playback errors reach the Windows OSD through `PlayerListener::on_address_error`. The app returns to the empty state when playback fails.
-DATA: `FileCtx::address`; `PlaybackState::{address_seekable,address_preview}`; URL keys in `resume.json` and recent entries in `recent.json`.
+1. Trim and validate typed or pasted input up to 8 KiB. Preserve the address as supplied for library identity. Normalize the scheme for the mpv request.
+2. Open in mpv with `address::load_options`, without local scanning or a folder playlist. Keep the requested identity across network redirects.
+3. Resume needs a positive duration and seeking beyond the stream cache.
+4. Playback errors reach the Windows OSD through `PlayerListener::on_address_error`. The default forwards to `on_error`. The Windows app returns to the empty state when playback fails.
+DATA: `FileCtx::address`; `PlaybackState::{address_seekable,address_preview}`. Recents and `resume.json` key on the full address, including any credentials, query and fragment.
 RULES:
 - Direct input accepts HTTP and HTTPS only. TLS peer verification is enabled. yt-dlp is disabled.
-- A finite, fully seekable, non-adaptive source is eligible for seek and taskbar previews. Adaptive manifests can expose a finite live window, so they use the iconic taskbar representation and omit seek frames. Recent address rows omit thumbnail I/O.
-- Logs show the addressed host and path without user info, query or fragment in the opening line. Playback logs show the loaded speed and negotiated audio mode.
+- Address loads in both mpv instances allow FFmpeg protocols `http,https,tcp,tls,crypto` through the stream and demuxer options. The stream option covers the request and its redirects. FFmpeg uses the demuxer whitelist for HLS segment and key opens and DASH fragment opens. mpv disables unsafe playlists and inherits these options when expanding playlist entries. Local loads keep their normal options.
+- Main playback and thumbnails share a 15 s network I/O timeout.
+- A finite, fully seekable, non-adaptive source is eligible for seek and taskbar previews. Thumbnail address jobs disable nested references. Adaptive manifests can expose a finite live window, so they use the iconic taskbar representation and omit seek frames. Recent address rows omit thumbnail I/O.
+- The opening log line and Statistics panel and clipboard report use `address::log_label` to omit address user info, query and fragment. Playback logs show the loaded speed and negotiated audio mode.
 - Windows supplies the input, recents and OSD flows. macOS and Linux have the core API with open UI gaps.
-CHANGE: address validation or preview eligibility → `media::address`; open/failure flow → core player and Windows engine; bundle support → libmpv build. Verify the HTTP resume test with a network-enabled libmpv.
+CHANGE: address validation, per-load options or preview eligibility → `media::address`; open/failure flow → core player and Windows engine; bundle support → libmpv build. Verify HTTP resume and HLS segment rejection with a network-enabled libmpv.
 SEE: features/playback-engine, features/resume-recent, features/dialogs, features/thumbnails, features/platform-services, system/release-ci, domain/parity-matrix
