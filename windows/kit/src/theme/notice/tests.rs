@@ -52,3 +52,32 @@ fn problems_stay_longer_than_changes() {
     assert_eq!(Severity::Error.hold(), theme::OSD_HOLD_NOTICE);
     assert!(!Severity::Info.has_icon() && Severity::Error.has_icon());
 }
+
+#[test]
+fn a_short_notice_keeps_the_pill_height() {
+    assert_eq!(pill_height(1), theme::OSD_PILL_H);
+    assert_eq!(pill_height(0), theme::OSD_PILL_H);
+    assert_eq!(text_top(1) * 2.0 + LINE_H, theme::OSD_PILL_H);
+}
+
+#[test]
+fn every_line_adds_its_height_up_to_the_cap() {
+    assert_eq!(pill_height(2), theme::OSD_PILL_H + LINE_H);
+    assert_eq!(pill_height(3), theme::OSD_PILL_H + 2.0 * LINE_H);
+    assert_eq!(pill_height(9), pill_height(MAX_LINES));
+    assert_eq!(MAX_LINES, 3);
+}
+
+#[test]
+fn the_text_block_is_centred_in_a_taller_pill() {
+    for n in 1..=MAX_LINES {
+        assert_eq!(text_top(n) * 2.0 + LINE_H * n as f32, pill_height(n));
+    }
+}
+
+#[test]
+fn the_status_pill_moves_down_by_the_extra_lines() {
+    assert_eq!(extra_height(1), 0.0);
+    assert_eq!(extra_height(3), 2.0 * LINE_H);
+    assert_eq!(extra_height(7), extra_height(MAX_LINES));
+}
