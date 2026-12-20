@@ -5,9 +5,9 @@ description: Exposes the custom-drawn player controls to screen readers (UI Auto
 tags: [accessibility, uia, voiceover, at-spi, screen-reader]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T15:19:48+01:00
+timestamp: 2026-12-20T23:12:27+01:00
 covers: [windows/src/a11y.rs, windows/src/a11y/**, windows/kit/src/a11y.rs, windows/kit/src/a11y/**, macos/Sources/Lanterna/a11y/**, macos/Tests/LanternaTests/a11y/**, linux/src/a11y.rs, linux/src/a11y/**]
-src_hash: 10628247c87a
+src_hash: e894995deb4d
 ---
 PURPOSE: controls are painted by the app (Windows GDI/D2D layer, Linux GTK layer, macOS custom views), so the OS knows nothing about them. This feature builds the accessibility tree by hand so NVDA/Narrator, VoiceOver and Orca read bar buttons, sliders, panels and on-screen messages. Names, roles and values are the same on the three apps (Italian labels come from shared i18n).
 ENTRY:
@@ -27,7 +27,7 @@ CONTRACT:
 - Windows kit `uia` (windows/kit/src/a11y/uia.rs: `options`, `answer_root`, `clients_are_listening`, `null`, `unavailable`) is shared with the installer's own provider (windows/setup/src/ui/window/accessibility.rs).
 - Windows UIA events: name change; range value only when the rounded number changes (a ticking seek bar must not flood); toggle change.
 RULES:
-- Windows Statistics shares the settings pane tree with its own localized title and row IDs. The address dialog uses a native edit control.
+- Windows Statistics and Phone remote share the settings pane tree with their own localized titles, row IDs and action button names. The address dialog uses a native edit control.
 - Windows volume and mute expose the receiver-volume help text while audio passthrough is active.
 - Nothing built or raised without a listener: Windows skips events unless `clients_are_listening()`; the first sync only records state. Linux builds nothing until AT asks for children or the focus ring first moves.
 - Language switch renames elements: `uia_names` before, `uia_announce_renames` after (i18n/language.rs).

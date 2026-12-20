@@ -85,7 +85,7 @@ impl App {
         self.request_menu_at((p.x, p.y));
     }
 
-    fn track_items(&self, kind: TrackKind) -> Vec<TrackItem> {
+    pub(crate) fn track_items(&self, kind: TrackKind) -> Vec<TrackItem> {
         let Some(info) = self.info.as_ref() else {
             return Vec::new();
         };
@@ -129,6 +129,7 @@ impl App {
             can_level: self.projection.can_level(),
             topmost: self.topmost,
             pip: self.win.is_pip(),
+            remote_on: self.remote.control.is_some(),
             cast: self.cast_menu_state(),
             sub_style: self.sub_style_menu_state(),
             prefs: self.file_prefs,
@@ -201,7 +202,7 @@ impl App {
             .is_some_and(|info| track_listed(&info.tracks, kind, id))
     }
 
-    fn on_menu_action(&mut self, action: Action) {
+    pub(crate) fn on_menu_action(&mut self, action: Action) {
         match action {
             Action::Audio(id) if !self.has_track(TrackKind::Audio, id) => {}
             Action::Subtitle(Some(id)) if !self.has_track(TrackKind::Subtitle, id) => {}
@@ -311,6 +312,7 @@ impl App {
             Action::OpenFile => self.execute(Command::OpenFile),
             Action::OpenAddress => self.execute(Command::OpenAddress),
             Action::ShowStatistics => self.execute(Command::ShowStatistics),
+            Action::PhoneRemote => self.open_phone_remote(),
             Action::VolumePassthrough => {}
             Action::OpenRecent(path) if self.settings.remember_recent => self.open_path(path),
             Action::OpenRecent(_) => {}

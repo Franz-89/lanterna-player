@@ -5,7 +5,7 @@ description: What differs between the Windows, macOS and Linux apps today, which
 tags: [parity, platforms]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T18:40:27+01:00
+timestamp: 2026-12-20T23:12:27+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -17,6 +17,7 @@ RULES:
 - All three apps are always dark; no theme setting.
 GOTCHAS:
 - Open gaps (fix on the named platform):
+  - macOS and Linux lack the Playback menu entry, QR/link/code panel, connected-phone list and phone session start, stop and exit integration. They expose no localized browser remote, playback or playlist commands, track and speed selection, full-screen control, skip prompts, thumbnails or live state over SSE. Core owns the browser assets and authenticated LAN protocol. Platform permission integration follows each OS.
   - macOS and Linux lack the Windows Subtitles ▸ Appearance and primary Delay submenus.
   - macOS and Linux lack secondary track selection, independent delay and position, per-file secondary memory and the translation source toggle. Core owns the secondary track and overlay lift.
   - macOS and Linux lack audio synchronization UI, including the persistent percentage indicator, localized refusal reasons, cancel, remembered synchronized selection and undo. Core exposes alignment through the `subtitle-sync` feature.

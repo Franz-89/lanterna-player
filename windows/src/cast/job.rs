@@ -19,7 +19,8 @@ use lanterna_core::cast::{
     FfmpegObserver, Reason, Renderer, local_ip_towards,
 };
 use lanterna_core::settings::KnownTv;
-use std::path::PathBuf;
+use std::net::IpAddr;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -27,6 +28,9 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{PCWSTR, w};
+
+/// Maximum wait for a cast worker to stop and release its route.
+pub(crate) const STOP_WAIT: Duration = Duration::from_millis(3200);
 
 /// Why a start (or a re-cast) did not happen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,6 +105,7 @@ pub struct CastJob {
     pub events: Arc<Events>,
     pub slot: ControllerSlot,
     pub cancel: Arc<AtomicBool>,
+    pub lan: Arc<lanterna_core::cast::http::LanHttp>,
 }
 
 impl CastJob {
@@ -179,66 +184,27 @@ fn run_start(job: &CastJob, recasts: &Recasts) {
     if job.cancelled() {
         return;
     }
-    let local_ip = local_ip_towards(job.device.ip).ok();
-    let status = firewall::status(&job.exe, local_ip);
-    log::info!(
-        "cast: firewall towards {} (from {local_ip:?}): {status:?}",
-        job.device.name
-    );
-    match firewall_step(&status) {
-        FirewallStep::Proceed => {}
-        FirewallStep::AskThenAllow => {
-            let owner = HWND(job.owner as *mut _);
-            let agreed = dialogs::ask(
-                owner,
-                strings::text(Key::CastFirewallExplain),
-                Buttons::OkCancel,
-            );
-            // The cast may have been stopped while the dialog was open: no UAC prompt for it then.
-            if job.cancelled() {
-                return;
-            }
-            if !agreed {
-                return job.fail(Failure::NotStarted);
-            }
-            let result = firewall::request_allow(&job.exe);
-            if let Err(e) = &result {
-                log::warn!("cast: cannot add the firewall rule: {e}");
-            }
-            if job.cancelled() {
-                return;
-            }
-            match allow_outcome(&result) {
-                AllowOutcome::Proceed => {}
-                AllowOutcome::Declined => return job.fail(Failure::FirewallDeclined),
-                AllowOutcome::Failed => return job.fail(Failure::FirewallError),
-            }
-            // Read the state again: a block rule the user's cancelled prompt left behind would still win.
-            let after = firewall::status(&job.exe, local_ip);
-            log::info!("cast: firewall rule added, status now {after:?}");
-            if allowed_after_prompt(&after) == AllowOutcome::Failed {
-                return job.fail(Failure::FirewallError);
-            }
+    if let Err(failure) = firewall_access(
+        job.owner,
+        &job.exe,
+        local_ip_towards(job.device.ip).ok(),
+        &job.cancel,
+        LanUse::Cast,
+    ) {
+        if !job.cancelled() {
+            job.fail(failure);
         }
-        FirewallStep::WarnPublic => {
-            let open = dialogs::ask(
-                HWND(job.owner as *mut _),
-                strings::text(Key::CastPublicNetwork),
-                Buttons::YesNo,
-            );
-            if job.cancelled() {
-                return;
-            }
-            if open {
-                open_network_settings();
-            }
-            return job.fail(Failure::NotStarted);
-        }
+        return;
     }
     if job.cancelled() {
         return;
     }
     let encoders = *job.encoders.get_or_init(|| EncoderCaps::probe(&job.ffmpeg));
+    // A previous cast can leave the window before its worker releases the shared route.
+    wait_for_stops(STOP_WAIT);
+    if job.cancelled() {
+        return;
+    }
     let mut config = ControllerConfig::new(job.ffmpeg.clone());
     config.encoders = encoders;
     config.on_ffmpeg = Some(FfmpegObserver(Arc::new(|info| {
@@ -254,18 +220,88 @@ fn run_start(job: &CastJob, recasts: &Recasts) {
     let listener = Arc::new(Relay(move |event| {
         events.push(CoreEvent::Cast(CastEvent::Tv { id, event }))
     }));
-    let controller =
-        match CastController::connect(Renderer::new(job.device.info.clone()), config, listener) {
-            Ok(c) => Arc::new(c),
-            Err(e) => {
-                log::warn!("cast: cannot connect to {}: {e}", job.device.name);
-                if job.cancelled() {
-                    return;
-                }
-                return job.fail(failure_of(&e));
+    let controller = match CastController::connect_on(
+        Renderer::new(job.device.info.clone()),
+        config,
+        listener,
+        Some(&job.lan),
+    ) {
+        Ok(c) => Arc::new(c),
+        Err(e) => {
+            log::warn!("cast: cannot connect to {}: {e}", job.device.name);
+            if job.cancelled() {
+                return;
             }
-        };
+            return job.fail(failure_of(&e));
+        }
+    };
     recasts.run_connected(job, controller);
+}
+
+pub(crate) enum LanUse {
+    Cast,
+    Phone,
+}
+
+/// Shared preflight for any feature opening routes on the LAN listener.
+pub(crate) fn firewall_access(
+    owner: isize,
+    exe: &Path,
+    local_ip: Option<IpAddr>,
+    cancel: &Arc<AtomicBool>,
+    purpose: LanUse,
+) -> Result<(), Failure> {
+    if cancel.load(Ordering::SeqCst) {
+        return Err(Failure::NotStarted);
+    }
+    let status = if local_ip.is_some_and(|ip| ip.is_loopback()) {
+        firewall::FirewallStatus::Allowed
+    } else {
+        firewall::status(exe, local_ip)
+    };
+    log::info!("LAN firewall for {local_ip:?}: {status:?}");
+    let step = firewall_step(&status);
+    let owner = HWND(owner as *mut _);
+    let (explain, public) = match purpose {
+        LanUse::Cast => (Key::CastFirewallExplain, Key::CastPublicNetwork),
+        LanUse::Phone => (Key::RemoteExplain, Key::RemotePublicNetwork),
+    };
+    if step == FirewallStep::WarnPublic {
+        if dialogs::ask_unless_stopped(owner, strings::text(public), Buttons::YesNo, cancel)
+            && !cancel.load(Ordering::SeqCst)
+        {
+            open_network_settings();
+        }
+        return Err(Failure::NotStarted);
+    }
+    if (step == FirewallStep::AskThenAllow || matches!(purpose, LanUse::Phone))
+        && !dialogs::ask_unless_stopped(owner, strings::text(explain), Buttons::OkCancel, cancel)
+    {
+        return Err(Failure::NotStarted);
+    }
+    if cancel.load(Ordering::SeqCst) {
+        return Err(Failure::NotStarted);
+    }
+    if step == FirewallStep::AskThenAllow {
+        let result = firewall::request_allow(exe);
+        if let Err(e) = &result {
+            log::warn!("cannot add the LAN firewall rule: {e}");
+        }
+        if cancel.load(Ordering::SeqCst) {
+            return Err(Failure::NotStarted);
+        }
+        match allow_outcome(&result) {
+            AllowOutcome::Proceed => {}
+            AllowOutcome::Declined => return Err(Failure::FirewallDeclined),
+            AllowOutcome::Failed => return Err(Failure::FirewallError),
+        }
+        let after = firewall::status(exe, local_ip);
+        log::info!("LAN firewall rule added, status now {after:?}");
+        if allowed_after_prompt(&after) == AllowOutcome::Failed {
+            return Err(Failure::FirewallError);
+        }
+    }
+    Ok(())
 }
 
 fn cast_current(job: &CastJob, controller: &CastController) {

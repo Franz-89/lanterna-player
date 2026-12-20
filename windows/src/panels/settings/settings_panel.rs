@@ -25,6 +25,7 @@ use lanterna_kit::controls::{draw_control_frame, draw_stepper, draw_switch};
 
 pub struct SettingsPanel {
     pub(crate) title: Key,
+    pub(crate) remote_qr: Option<Box<lanterna_core::cast::http::remote::qr::Matrix>>,
     pub rows: Vec<Row>,
     /// Scroll offset of the rows in dip.
     pub scroll: f32,
@@ -45,6 +46,7 @@ impl SettingsPanel {
             .map_or(Stop::Close, Stop::Row);
         SettingsPanel {
             title: Key::SettingsTitle,
+            remote_qr: None,
             rows,
             scroll: 0.0,
             height,
@@ -595,6 +597,11 @@ impl SettingsPanel {
                     theme::TEXT,
                 );
                 c.text(value, r, &c.fonts.note_wrap, theme::TEXT_DIM);
+                if row.id == RowId::RemoteQr
+                    && let Some(matrix) = &self.remote_qr
+                {
+                    crate::phone_remote::panel::draw_qr(c, r, matrix);
+                }
                 if let Some(hint) = row.hint_text() {
                     c.text(
                         hint,

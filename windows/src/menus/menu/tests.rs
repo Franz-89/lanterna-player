@@ -135,7 +135,7 @@ fn playback_preferences_show_the_loop_state_and_playlist_availability() {
             matches!(item_with(playback, Action::OpenPlaylist), Entry::Item { enabled: true, label, .. }
             if label == "Playlist\tCtrl+P")
         );
-        assert_eq!(playback.len(), 7);
+        assert_eq!(playback.len(), 8);
         assert!(items(&menu, 3).len() <= 8);
     }
     s.playlist_count = 3;
@@ -498,9 +498,20 @@ fn menu_without_media_disables_what_needs_a_file() {
         speed: 1.0,
         ..MenuState::default()
     });
-    for e in &entries[2..4] {
-        assert!(matches!(e, Entry::Submenu { enabled: false, .. }));
-    }
+    assert!(matches!(&entries[3], Entry::Submenu { enabled: false, .. }));
+    assert!(matches!(&entries[2], Entry::Submenu { enabled: true, .. }));
+    assert!(matches!(
+        &items(&entries, 2)[0],
+        Entry::Submenu { enabled: false, .. }
+    ));
+    assert!(matches!(
+        item_with(items(&entries, 2), Action::PhoneRemote),
+        Entry::Item {
+            enabled: true,
+            checked: false,
+            ..
+        }
+    ));
     assert!(
         entries[..2]
             .iter()
@@ -1009,7 +1020,10 @@ fn the_sleep_submenu_checks_the_setting_and_the_action_and_shows_the_time_left()
     use lanterna_core::media::sleep::{SleepAction, SleepSetting};
     let mut s = state();
     let menu = build(&s);
-    let sleep = |menu: &[Entry]| match items(menu, 2).last() {
+    let sleep = |menu: &[Entry]| match items(menu, 2).iter().find(|entry| {
+        matches!(entry, Entry::Submenu { items, .. } if items.iter().any(|e|
+            matches!(e, Entry::Item { action: Action::SleepSetting(_), .. })))
+    }) {
         Some(Entry::Submenu { label, items, .. }) => (label.clone(), items.clone()),
         other => panic!("sleep submenu expected: {other:?}"),
     };
@@ -1036,6 +1050,19 @@ fn the_sleep_submenu_checks_the_setting_and_the_action_and_shows_the_time_left()
         item_with(&entries, Action::SleepAction(SleepAction::Shutdown)),
         Entry::Item { checked: true, .. }
     ));
+}
+
+#[test]
+fn phone_remote_is_checked_while_active_and_disabled_in_pip() {
+    let mut s = state();
+    s.remote_on = true;
+    for pip in [false, true] {
+        s.pip = pip;
+        assert!(
+            matches!(item_with(items(&build(&s), 2), Action::PhoneRemote),
+            Entry::Item { checked: true, enabled, .. } if *enabled != pip)
+        );
+    }
 }
 
 #[test]

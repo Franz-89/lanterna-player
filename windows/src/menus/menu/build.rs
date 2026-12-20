@@ -692,6 +692,12 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         ),
         intro_submenu(&s.intro),
         sleep_submenu(&s.sleep),
+        plain(
+            Action::PhoneRemote,
+            strings::text(Key::RemoteMenu),
+            s.remote_on,
+            !s.pip,
+        ),
     ];
     let video_items = vec![
         plain(
@@ -757,7 +763,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         },
         Entry::Submenu {
             label: strings::menu_playback().into(),
-            enabled: s.has_media,
+            enabled: s.has_media || !s.pip,
             items: playback,
         },
         Entry::Submenu {

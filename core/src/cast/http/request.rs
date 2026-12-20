@@ -2,19 +2,72 @@
 
 use super::*;
 
-struct Request {
-    method: String,
-    path: String,
+pub(super) struct Request {
+    pub method: String,
+    pub path: String,
     range: Option<String>,
+    headers: String,
+    body_prefix: Vec<u8>,
 }
 
-fn read_request(stream: &mut TcpStream) -> io::Result<Request> {
+impl Request {
+    pub fn header(&self, name: &str) -> io::Result<Option<&str>> {
+        let mut values = self.headers.lines().filter_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            key.trim().eq_ignore_ascii_case(name).then(|| value.trim())
+        });
+        let first = values.next();
+        if values.next().is_some() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "duplicate header",
+            ));
+        }
+        Ok(first)
+    }
+
+    pub fn read_body(&self, stream: &mut TcpStream, max: usize) -> io::Result<Vec<u8>> {
+        let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid body framing");
+        let len = self
+            .header("Content-Length")?
+            .and_then(|len| len.parse().ok())
+            .filter(|&len| len <= max && len >= self.body_prefix.len())
+            .ok_or_else(invalid)?;
+        if self.header("Transfer-Encoding")?.is_some() {
+            return Err(invalid());
+        }
+        let mut body = self.body_prefix.clone();
+        body.resize(len, 0);
+        let deadline = Instant::now() + remote::REQUEST_TIMEOUT;
+        let mut read = self.body_prefix.len();
+        while read < len {
+            set_read_deadline(stream, deadline)?;
+            let count = stream.read(&mut body[read..])?;
+            if count == 0 {
+                return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
+            }
+            read += count;
+        }
+        Ok(body)
+    }
+}
+
+fn set_read_deadline(stream: &TcpStream, deadline: Instant) -> io::Result<()> {
+    let remaining = deadline
+        .checked_duration_since(Instant::now())
+        .ok_or_else(|| io::Error::from(io::ErrorKind::TimedOut))?;
+    stream.set_read_timeout(Some(remaining.max(Duration::from_millis(1))))
+}
+
+fn read_request(stream: &mut TcpStream, timeout: Duration) -> io::Result<Request> {
     let mut buf = Vec::with_capacity(1024);
     let mut chunk = [0u8; 1024];
-    loop {
-        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-            buf.truncate(pos);
-            break;
+    let deadline = Instant::now() + timeout;
+    let end = loop {
+        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n")
+            && pos <= MAX_REQUEST_HEAD
+        {
+            break pos;
         }
         if buf.len() > MAX_REQUEST_HEAD {
             return Err(io::Error::new(
@@ -22,6 +75,7 @@ fn read_request(stream: &mut TcpStream) -> io::Result<Request> {
                 "request head too large",
             ));
         }
+        set_read_deadline(stream, deadline)?;
         let n = stream.read(&mut chunk)?;
         if n == 0 {
             return Err(io::Error::new(
@@ -30,8 +84,9 @@ fn read_request(stream: &mut TcpStream) -> io::Result<Request> {
             ));
         }
         buf.extend_from_slice(&chunk[..n]);
-    }
-    let text = String::from_utf8_lossy(&buf);
+    };
+    let text = String::from_utf8_lossy(&buf[..end]);
+    let headers = text.split_once("\r\n").map_or("", |(_, headers)| headers);
     let mut lines = text.split("\r\n");
     let mut first = lines.next().unwrap_or("").split_whitespace();
     let (Some(method), Some(target)) = (first.next(), first.next()) else {
@@ -53,6 +108,8 @@ fn read_request(stream: &mut TcpStream) -> io::Result<Request> {
         method: method.to_string(),
         path,
         range,
+        headers: headers.to_string(),
+        body_prefix: buf[end + 4..].to_vec(),
     })
 }
 
@@ -64,22 +121,31 @@ struct Outcome {
 
 pub(super) fn handle_connection(
     inner: &Arc<Inner>,
-    id: u64,
+    conn: server::Connection,
     mut stream: TcpStream,
-    peer: SocketAddr,
 ) {
+    let peer = conn.peer;
     let started = Instant::now();
-    let _ = stream.set_read_timeout(Some(REQUEST_TIMEOUT));
     let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
-    let req = match read_request(&mut stream) {
+    let timeout = if conn.cast_peer {
+        REQUEST_TIMEOUT
+    } else {
+        remote::REQUEST_TIMEOUT
+    };
+    let req = match read_request(&mut stream, timeout) {
         Ok(r) => r,
         Err(e) => {
             log::debug!("cast http {}: no valid request: {e}", peer.ip());
-            let _ = stream.write_all(&build_head(400, &[("Content-Length", "0".into())]));
+            refuse(stream, 400);
             return;
         }
     };
-    let (out, shown) = route(inner, id, &mut stream, &req);
+    if req.path.starts_with("/r/") || !conn.cast_peer {
+        remote::route(inner, &conn, stream, &req);
+        return;
+    }
+    inner.requests.fetch_add(1, Ordering::SeqCst);
+    let (out, shown) = route(inner, conn.id, &mut stream, &req);
     log::info!(
         "cast http {} {} {} range={} -> {} {}B {}ms",
         peer.ip(),
@@ -108,7 +174,7 @@ fn route(inner: &Arc<Inner>, id: u64, stream: &mut TcpStream, req: &Request) -> 
         _ => {
             return (
                 simple(stream, 405, &[("Allow", "GET, HEAD".into())]),
-                req.path.clone(),
+                "-".into(),
             );
         }
     };

@@ -15,6 +15,7 @@ pub(crate) enum OverlayKind {
     Shortcuts,
     Playlist,
     Statistics,
+    PhoneRemote,
 }
 
 impl SettingsUi {
@@ -53,6 +54,7 @@ impl App {
     /// fade-in and redraw. `open` runs after the flags are set and the focus is cleared.
     pub(crate) fn show_overlay(&mut self, kind: OverlayKind, open: impl FnOnce(&mut App)) {
         self.stop_statistics_poll();
+        self.remote.panel_open = kind == OverlayKind::PhoneRemote;
         self.settings_open = true;
         self.about_open = kind == OverlayKind::About;
         self.shortcuts_open = kind == OverlayKind::Shortcuts;

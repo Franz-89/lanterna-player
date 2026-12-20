@@ -24,8 +24,8 @@ use super::dlna::{
     CastSession, CommandKind, DidlItem, DlnaError, Renderer, SessionListener, TransportState, didl,
 };
 use super::http::{
-    CastServer, FEATURES_FILE, FEATURES_LIVE, FEATURES_LIVE_AUDIO, ServerConfig, SidecarSub,
-    local_ip_towards,
+    CastLease, CastServer, FEATURES_FILE, FEATURES_LIVE, FEATURES_LIVE_AUDIO, LanHttp,
+    ServerConfig, SidecarSub, local_ip_towards,
 };
 use super::media::{AudioCodec, CastMedia, Container, SubCodec};
 use super::plan::{CastError, CastMode, CastPlan, CastPrefs, EncoderCaps, SubAction, decide};
@@ -130,6 +130,7 @@ struct Served {
 /// Drives one TV: connects, casts files, forwards the controls.
 pub struct CastController {
     server: Arc<CastServer>,
+    lan_lease: Mutex<Option<CastLease>>,
     session: CastSession,
     profile: DeviceProfile,
     config: ControllerConfig,
@@ -158,6 +159,16 @@ impl CastController {
         config: ControllerConfig,
         listener: Arc<dyn CastListener>,
     ) -> Result<CastController> {
+        Self::connect_on(renderer, config, listener, None)
+    }
+
+    /// Shares the phone remote listener for IPv4 TVs.
+    pub fn connect_on(
+        renderer: Renderer,
+        config: ControllerConfig,
+        listener: Arc<dyn CastListener>,
+        lan: Option<&Arc<LanHttp>>,
+    ) -> Result<CastController> {
         let sink = match renderer.protocol_info() {
             Ok(s) => s,
             // No ConnectionManager: fall back to the cautious profile.
@@ -167,18 +178,35 @@ impl CastController {
         let profile = renderer.info().profile(&sink);
         let tv_ip = tv_address(&renderer.info().location)?;
         let bind_ip = local_ip_towards(tv_ip).map_err(|e| CastError::Server(e.to_string()))?;
-        let server = CastServer::start(ServerConfig {
-            bind_ip,
-            allowed_peers: vec![tv_ip],
-        })
-        .map_err(|e| CastError::Server(e.to_string()))?;
+        let (server, lan_lease) = match (lan, bind_ip, tv_ip) {
+            (Some(lan), IpAddr::V4(local), IpAddr::V4(tv)) => {
+                let lease = lan
+                    .attach_cast(local, tv)
+                    .map_err(|e| CastError::Server(e.to_string()))?;
+                (lease.server.clone(), Some(lease))
+            }
+            (Some(_), _, _) => {
+                return Err(CastError::Server(
+                    "shared LAN listener requires an IPv4 TV".into(),
+                ));
+            }
+            (None, _, _) => {
+                let server = CastServer::start(ServerConfig {
+                    bind_ip,
+                    allowed_peers: vec![tv_ip],
+                })
+                .map_err(|e| CastError::Server(e.to_string()))?;
+                (Arc::new(server), None)
+            }
+        };
         let relay = Arc::new(Relay {
             listener: listener.clone(),
             pos: Mutex::new(PosState::default()),
         });
         let session = CastSession::new(renderer, relay.clone());
         Ok(CastController {
-            server: Arc::new(server),
+            server,
+            lan_lease: Mutex::new(lan_lease),
             session,
             profile,
             config,
@@ -220,26 +248,27 @@ impl CastController {
         let epoch = self.epoch.load(Ordering::SeqCst);
         let plan = decide(media, &self.profile, prefs, &self.config.encoders)?;
         let mut source = source;
+        let file_size = std::fs::metadata(&source.path)
+            .map_err(|e| CastError::Io(format!("{}: {e}", source.path.display())))?
+            .len();
+        let sub = self.prepare_subtitle(&plan, media, &source);
+        let _gate = lock(&self.gate);
+        if self.epoch.load(Ordering::SeqCst) != epoch || self.down.load(Ordering::SeqCst) {
+            // A stopped controller may no longer own the shared media routes.
+            return Err(CastError::Disconnected);
+        }
         let served = match plan.mode {
             CastMode::Direct => {
-                let size = std::fs::metadata(&source.path)
-                    .map_err(|e| CastError::Io(format!("{}: {e}", source.path.display())))?
-                    .len();
-                let sub = self.prepare_subtitle(&plan, media, &source);
                 let mime = mime_for(media, &source.path);
                 let url = self.server.set_file(&source.path, mime, sub);
                 Served {
                     url,
                     mime: mime.to_string(),
                     features: FEATURES_FILE,
-                    size: Some(size),
+                    size: Some(file_size),
                 }
             }
             CastMode::Remux | CastMode::Convert => {
-                let file_size = std::fs::metadata(&source.path)
-                    .map_err(|e| CastError::Io(format!("{}: {e}", source.path.display())))?
-                    .len();
-                let sub = self.prepare_subtitle(&plan, media, &source);
                 let mut live = FfmpegSource::new(
                     self.config.ffmpeg.clone(),
                     &source.path,
@@ -289,12 +318,6 @@ impl CastController {
             .map(|(bytes, mime)| self.server.set_cover(bytes, &mime));
 
         let start_at = (source.start_at > MIN_START_AT).then_some(source.start_at);
-        let _gate = lock(&self.gate);
-        if self.epoch.load(Ordering::SeqCst) != epoch || self.down.load(Ordering::SeqCst) {
-            // Stopped while this was being prepared: do not load it.
-            self.server.clear();
-            return Err(CastError::Disconnected);
-        }
         self.relay.begin(source.start_at);
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let baseline = self.server.requests_served();
@@ -315,6 +338,10 @@ impl CastController {
 
     /// Jumps to `secs`. The server is told first so a live stream restarts at exactly that time.
     pub fn seek(&self, secs: f64) {
+        let _gate = lock(&self.gate);
+        if self.down.load(Ordering::SeqCst) {
+            return;
+        }
         self.server.seek_hint(secs);
         self.relay.set(secs);
         self.session.seek(secs);
@@ -324,15 +351,15 @@ impl CastController {
     /// resume locally from there.
     pub fn stop(&self) -> Option<f64> {
         let position = self.relay.finish();
-        {
-            let _gate = lock(&self.gate);
+        let _gate = lock(&self.gate);
+        if !self.down.load(Ordering::SeqCst) {
             self.epoch.fetch_add(1, Ordering::SeqCst);
             self.generation.fetch_add(1, Ordering::SeqCst);
             if self.casting.swap(false, Ordering::SeqCst) {
                 self.session.stop();
             }
+            self.server.clear();
         }
-        self.server.clear();
         position
     }
 
@@ -360,7 +387,9 @@ impl CastController {
             let _ = renderer.stop();
         }
         self.session.shutdown();
-        self.server.stop();
+        if lock(&self.lan_lease).take().is_none() {
+            self.server.stop();
+        }
     }
 
     fn prepare_subtitle(

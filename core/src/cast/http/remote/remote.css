@@ -1,0 +1,50 @@
+:root {
+  color-scheme: dark;
+  font-family: system-ui, sans-serif;
+  color: var(--text);
+  background-color: var(--background);
+  accent-color: var(--accent);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; }
+main {
+  max-width: 31rem;
+  margin: auto;
+  padding: max(1rem, env(safe-area-inset-top)) 1rem max(1rem, env(safe-area-inset-bottom));
+}
+header, .times, .volume { display: flex; align-items: center; justify-content: space-between; gap: .6rem; }
+header { margin: 0 0 .75rem; font-weight: 650; color: var(--accent); }
+#connection, .times { color: var(--dim); font-size: .875rem; }
+.glass {
+  padding: 1rem;
+  margin-bottom: .75rem;
+  background: linear-gradient(var(--button), transparent 70%), var(--glass);
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+}
+fieldset { margin: 0; padding: 0; border: 0; min-inline-size: 0; }
+h1 { margin: 0 0 .25rem; font-size: 1.15rem; overflow-wrap: anywhere; }
+img { display: block; width: 100%; max-height: 11rem; object-fit: contain; margin-bottom: .75rem; border-radius: .5rem; }
+.controls { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .35rem; margin-top: .75rem; }
+button, select, input { font: inherit; }
+button, select {
+  min-height: 48px;
+  color: var(--text);
+  background: var(--button);
+  border: 1px solid var(--border);
+  border-radius: .65rem;
+}
+button, input[type="range"] { touch-action: manipulation; }
+button:active, button[aria-pressed="true"] { border-color: var(--accent); }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--focus); }
+button:disabled, input:disabled, select:disabled { opacity: .46; }
+.primary { color: var(--ink); background: var(--accent); font-weight: 700; }
+#skip { width: 100%; margin-top: .65rem; }
+input[type="range"] { min-width: 0; width: 100%; height: 44px; margin: 0; }
+.options { display: grid; gap: .6rem; }
+.options > label { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); align-items: center; gap: .5rem; }
+select { width: 100%; padding: 0 .5rem; color-scheme: dark; }
+option { background: var(--background); }
+.volume label { min-width: max-content; }
+.volume button { flex: 0 0 48px; }

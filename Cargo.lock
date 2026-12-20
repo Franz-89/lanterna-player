@@ -240,6 +240,7 @@ version = "0.8.1"
 dependencies = [
  "alass-core",
  "dirs",
+ "getrandom 0.4.4",
  "lanterna-core",
  "libloading",
  "log",
@@ -248,6 +249,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "subtle",
  "tempfile",
  "thiserror",
  "toml",

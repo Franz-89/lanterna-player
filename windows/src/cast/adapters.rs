@@ -36,7 +36,7 @@ pub struct AdapterInfo {
     pub description: String,
     pub if_type: u32,
     pub up: bool,
-    pub addresses: Vec<Ipv4Addr>,
+    pub addresses: Vec<(Ipv4Addr, u8)>,
 }
 
 pub(crate) fn is_virtual(adapter: &AdapterInfo) -> bool {
@@ -51,10 +51,17 @@ pub(crate) fn is_virtual(adapter: &AdapterInfo) -> bool {
 /// IPv4 addresses to search from: adapters that are up, Ethernet or Wi-Fi, not virtual, with an
 /// address in a private range (10/8, 172.16/12, 192.168/16). VPNs are other interface types.
 pub fn usable_addresses(adapters: &[AdapterInfo]) -> Vec<Ipv4Addr> {
-    let eligible = adapters
+    unique_private_ipv4(usable_subnets(adapters).map(|(address, _)| address))
+}
+
+pub(crate) fn usable_subnets(
+    adapters: &[AdapterInfo],
+) -> impl Iterator<Item = (Ipv4Addr, u8)> + '_ {
+    adapters
         .iter()
-        .filter(|a| a.up && matches!(a.if_type, IF_ETHERNET | IF_WIFI) && !is_virtual(a));
-    unique_private_ipv4(eligible.flat_map(|a| a.addresses.iter().copied()))
+        .filter(|a| a.up && matches!(a.if_type, IF_ETHERNET | IF_WIFI) && !is_virtual(a))
+        .flat_map(|a| a.addresses.iter().copied())
+        .filter(|(address, _)| address.is_private())
 }
 
 /// The adapters of this PC (IPv4 only), from `GetAdaptersAddresses`.
@@ -94,12 +101,15 @@ pub fn local_adapters() -> Vec<AdapterInfo> {
             while !u.is_null() {
                 let sock = (*u).Address.lpSockaddr;
                 if !sock.is_null() && (*sock).sa_family == AF_INET {
-                    addresses.push(Ipv4Addr::from(
-                        (*sock.cast::<SOCKADDR_IN>())
-                            .sin_addr
-                            .S_un
-                            .S_addr
-                            .to_ne_bytes(),
+                    addresses.push((
+                        Ipv4Addr::from(
+                            (*sock.cast::<SOCKADDR_IN>())
+                                .sin_addr
+                                .S_un
+                                .S_addr
+                                .to_ne_bytes(),
+                        ),
+                        (*u).OnLinkPrefixLength,
                     ));
                 }
                 u = (*u).Next;

@@ -34,6 +34,13 @@ Playback and shortcuts: `docs/agent/features/input-shortcuts.md`, `playback-engi
 - **Video ▸ Statistics** (Ctrl+I) opens the glass overlay. It reads playback statistics once per second while open. The report includes the source, container, codecs, resolution, frame rate, HDR and Dolby Vision, video/audio bitrate, active decoder, decoder and output frame losses, A/V sync and audio output. The source label omits address credentials, query strings and fragments. **Copy** puts all the displayed fields on the clipboard as plain text.
 - For live verification, run with `--verbose` and look in `lanterna.log` for `opening address`, `playback loaded`, `playback speed set`, `audio passthrough setting` and `audio passthrough active`. Use a Windows media bundle built with HTTP(S), HLS, DASH and the S/PDIF muxer.
 
+## Phone remote control
+
+- **Playback ▸ Phone remote control…** asks before opening access. The panel shows a QR code, the pairing link and its session code, and connected browsers by IP address. Scan the code or open the link in a browser on the same local network. Closing the panel keeps the session available from the checked menu item. **Turn off** or quitting Lanterna disconnects the phones and invalidates the link. Turning it on again generates a fresh link.
+- Windows uses the cast firewall rule and public-network warning. The phone endpoint serves one directly connected private IPv4 subnet and loopback. If no eligible adapter is available, the link works from this PC only. The last active service closes the shared listener. Turning off phone access during an active TV cast leaves only the TV stream available.
+- The browser uses the PC's interface language at pairing. It shows the title, a thumbnail or audio cover when available, and live playback state. Controls cover play/pause, 10-second jumps, the seek and volume sliders, mute, previous/next file, audio and subtitle selection, playback speed, and the PC's full screen. The chapter skip and undo controls follow the visible skip pill. Controls follow the desktop's availability, including cast speed and receiver-controlled volume.
+- Each request requires the random session code in the URL. The HTTP server rate-limits incorrect codes, rejects unexpected Host and Origin headers, disables caching and cross-origin access, and accepts commands only by POST. It sends state over Server-Sent Events with up to four live browser streams. The link gives playback control over local HTTP, so share it only with people on a trusted network.
+
 ## Subtitle appearance, second track and audio sync
 
 - **Subtitles ▸ Appearance** groups Size, Dark background and the cast-only ASS style setting when available. The primary Delay submenu shows the current adjustment and the G/H shortcuts.

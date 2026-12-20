@@ -9,7 +9,6 @@ mod shortcuts;
 
 use self::settings::settings_elem_children;
 use self::settings::settings_elem_parent;
-use std::time::Instant;
 
 use windows::Win32::Foundation::POINT;
 use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
@@ -23,7 +22,6 @@ use crate::panels::playlist::playlist_panel;
 use crate::panels::settings::settings_panel::{Control, Part, Stop};
 use crate::panels::shortcuts::shortcuts_panel;
 use crate::platform::util::Rect;
-use crate::theme;
 
 thread_local! {
     /// The bar as it was when events were last raised for it (the UI thread only).
@@ -485,18 +483,8 @@ impl App {
             return false;
         }
         let done = match id {
-            ElemId::Bar(WidgetId::Seek) if self.cast_active() && self.view_duration() > 0.0 => {
-                self.cast_seek_to(value);
-                true
-            }
-            ElemId::Bar(WidgetId::Seek) if !self.cast_active() && self.st.duration > 0.0 => {
-                let target = value.clamp(0.0, self.st.duration);
-                self.recent_user_seeked();
-                self.engine
-                    .run_keyed("seek", move |p| p.seek_absolute(target));
-                self.seek_shown = Some((target, Instant::now() + theme::SEEK_SETTLE));
-                self.sync_bar();
-                true
+            ElemId::Bar(WidgetId::Seek) => {
+                self.seek_to(value, lanterna_core::SeekPrecision::Default)
             }
             ElemId::Bar(WidgetId::Volume) if !self.passthrough_active() => {
                 // Like the slider: a volume the user sets by hand also ends the mute.
