@@ -893,7 +893,7 @@
 - [x] Windows: remembered speed according to the decision
 - [x] Text in the ten languages, documentation
 - [ ] User verification: passthrough with the user's amplifier
-- [ ] Publish `libmpv-bin-2` (network, S/PDIF) with its sources and pin it in CI and release (needs the user's OK)
+- [x] Publish `libmpv-bin-2` (network, S/PDIF) with its sources and pin it in CI and release (needs the user's OK)
 - [x] Verification: tests and clippy; real-world test with an MP4 and an HLS playlist from an address, statistics on a 4K HDR file and a file with software decoding; 3.O usability test; startup unchanged
 - [ ] Website and release notes updated
   - Done on 2026-12-20: live check with a network-enabled dev libmpv: typed and pasted http/HLS addresses play, `file:`/`ftp:` rejected, refused port gives the message at once; statistics on the 4K HDR sample; copied report without credentials or query; speed rules as decided; startup median about 200 ms (machine busy).
