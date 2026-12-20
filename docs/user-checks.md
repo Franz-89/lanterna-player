@@ -64,6 +64,11 @@ Things Claude cannot do alone: listen, use physical devices, or test the screen 
 - [ ] "Controlla ora" button in Settings ▸ Updates: with an older version installed, it finds and downloads the new one and installs it when Lanterna closes, even with automatic updates off.
 - [ ] After updating from 0.4.0, a DVD or TV recording (for example a VOB file) no longer shows "a pettine" lines in moving scenes.
 
+## Release 0.8.1
+
+- [ ] Automatic update from 0.8.0 to 0.8.1 on Windows, and `flatpak update` on Linux finds 0.8.1 from the repository.
+- [ ] A 16:9 DVD-style video (720x576, non-square pixels) opens in a 16:9 window on the three systems.
+
 ## Release 0.8.0
 
 - [ ] Automatic update from 0.7.1 to 0.8.0 on Windows (as for previous versions).
