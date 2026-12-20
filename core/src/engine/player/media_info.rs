@@ -88,7 +88,7 @@ pub(super) fn artist_and_album<'a>(tags: &[(&str, &'a str)]) -> (Option<&'a str>
     (artist, find("album"))
 }
 
-fn video_size_from_tracks(list: &MpvNode) -> (u32, u32) {
+pub(super) fn video_size_from_tracks(list: &MpvNode) -> (u32, u32) {
     for t in list.as_array().unwrap_or(&[]) {
         if t.get("type").and_then(MpvNode::as_str) == Some("video")
             && t.get("albumart").and_then(MpvNode::as_bool) != Some(true)
@@ -104,11 +104,28 @@ fn video_size_from_tracks(list: &MpvNode) -> (u32, u32) {
                 .unwrap_or(0)
                 .max(0) as u32;
             if w > 0 && h > 0 {
-                return (w, h);
+                let par = t.get("demux-par").and_then(MpvNode::as_f64);
+                return display_size(w, h, par);
             }
         }
     }
     (0, 0)
+}
+
+/// The size the picture is shown at before rotation: the height is kept and the width is scaled by
+/// the pixel aspect ratio (mpv's convention), so 720x576 with PAR 64/45 gives 1024x576.
+///
+/// `demux-par` of the track list is used because it is read together with `demux-w`/`demux-h`
+/// from the same node, before any frame is decoded (`video-params/*` only exists after the first
+/// frame). A missing, non-finite or non-positive value counts as square pixels.
+pub(super) fn display_size(w: u32, h: u32, par: Option<f64>) -> (u32, u32) {
+    match par {
+        Some(p) if p.is_finite() && p > 0.0 && w > 0 => {
+            let scaled = (f64::from(w) * p).round();
+            (scaled.clamp(1.0, f64::from(u32::MAX)) as u32, h)
+        }
+        _ => (w, h),
+    }
 }
 
 /// Clockwise rotation from the container metadata of the first real video track.
