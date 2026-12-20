@@ -59,6 +59,35 @@ pub fn text_width(width: f32, severity: Severity) -> f32 {
     (width - 2.0 * theme::OSD_PAD_X - severity.icon_extent()).max(0.0)
 }
 
+/// Most lines a notice wraps onto; the text past them ends in an ellipsis.
+pub const MAX_LINES: usize = 3;
+
+/// Height of one line of notice text, with room for tall scripts (dip).
+pub const LINE_H: f32 = 24.0;
+
+/// Height of a notice pill whose text takes `lines` lines (at least one, at most `MAX_LINES`).
+/// One line gives exactly `OSD_PILL_H`; every further line adds `LINE_H`.
+pub fn pill_height(lines: usize) -> f32 {
+    let lines = lines.clamp(1, MAX_LINES);
+    theme::OSD_PILL_H + LINE_H * (lines - 1) as f32
+}
+
+/// Height a pill of `lines` lines has beyond the one-line pill: how far the status pill below moves.
+pub fn extra_height(lines: usize) -> f32 {
+    pill_height(lines) - theme::OSD_PILL_H
+}
+
+/// Top of the text block inside a pill that holds `lines` lines: the padding above it is the
+/// same as below it.
+pub fn text_top(lines: usize) -> f32 {
+    (pill_height(lines) - LINE_H * lines.clamp(1, MAX_LINES) as f32) / 2.0
+}
+
+/// Corner radius of the pill: fully round for one line, the same radius when it grows.
+pub fn pill_radius() -> f32 {
+    theme::OSD_PILL_H / 2.0
+}
+
 /// The severity icon in the square `r`: an amber triangle for a warning, a red disc for an error.
 /// The shapes differ so that the severity does not depend on colour alone.
 pub fn draw_icon(p: &Painter, severity: Severity, r: Rect) {

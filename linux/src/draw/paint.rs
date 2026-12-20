@@ -430,6 +430,42 @@ impl<'a> Painter<'a> {
         self.snap.restore();
     }
 
+    /// Number of lines `text` takes when wrapped to `width`, at most `max`.
+    pub fn line_count(&self, text: &str, font: Font, width: f32, max: usize) -> usize {
+        let layout = wrapped_layout(self.widget, text, font, width);
+        (layout.line_count().max(1) as usize).min(max)
+    }
+
+    /// Text that wraps inside the width of `r` onto at most `max_lines` lines, the last ending in an
+    /// ellipsis when the text is longer; the block is vertically centred in `r`.
+    pub fn text_block(
+        &self,
+        text: &str,
+        r: Rect,
+        align: Align,
+        font: Font,
+        c: Color,
+        max_lines: usize,
+    ) {
+        if text.is_empty() || c.a <= 0.0 {
+            return;
+        }
+        let layout = wrapped_layout(self.widget, text, font, r.w);
+        layout.set_ellipsize(pango::EllipsizeMode::End);
+        // A negative height is a number of lines, not a size.
+        layout.set_height(-(max_lines.max(1) as i32));
+        layout.set_alignment(match align {
+            Align::Left => pango::Alignment::Left,
+            Align::Center => pango::Alignment::Center,
+            Align::Right => pango::Alignment::Right,
+        });
+        let (_, h) = layout.pixel_size();
+        self.snap.save();
+        self.translate(r.x, (r.y + (r.h - h as f32) / 2.0).round());
+        self.snap.append_layout(&layout, &rgba(c));
+        self.snap.restore();
+    }
+
     /// One line of text, vertically centred in `r`; clipped to `r` and ellipsized when too wide.
     pub fn text(&self, text: &str, r: Rect, align: Align, font: Font, c: Color) {
         if text.is_empty() || c.a <= 0.0 {
