@@ -115,6 +115,8 @@ pub enum CoreEvent {
     Speech(crate::speech::SpeechEvent),
     Translate(crate::speech::TranslateEvent),
     SubtitleSync(crate::tracks::sync::Event),
+    /// The intro of a series was marked or searched for.
+    Intro(crate::series::intro::Event),
     /// Legacy online translation keys in Windows Credential Manager were removed.
     CredentialsCleaned,
     /// The sleep timer's countdown dialog closed; how it ended.

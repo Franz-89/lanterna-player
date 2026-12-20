@@ -4,6 +4,7 @@ pub mod address;
 pub mod chapters;
 pub mod commands;
 pub mod formats;
+pub mod intro;
 pub mod next_episode;
 pub mod skip;
 pub mod sleep;

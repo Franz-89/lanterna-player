@@ -158,6 +158,7 @@ impl App {
             speech,
             translate,
             sleep: self.sleep_menu_state(),
+            intro: self.intro_menu_state(),
             can_generate,
         }
     }
@@ -274,6 +275,9 @@ impl App {
             Action::Repeat(mode) => self.set_repeat(mode),
             Action::SleepSetting(setting) => self.set_sleep_timer(setting),
             Action::SleepAction(action) => self.set_sleep_action(action),
+            Action::MarkIntroStart => self.mark_intro_start(),
+            Action::MarkIntroEnd => self.mark_intro_end(),
+            Action::ClearIntro => self.clear_intro(),
             Action::RepeatAb => self.execute(Command::RepeatAb),
             Action::ToggleShuffle => self.toggle_shuffle(),
             Action::OpenPlaylist => self.open_playlist(),

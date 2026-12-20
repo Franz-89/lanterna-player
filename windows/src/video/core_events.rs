@@ -33,6 +33,7 @@ impl App {
                     log::debug!("track list changed: {} entries", tracks.len());
                     if let Some(info) = self.info.as_mut() {
                         info.tracks = tracks;
+                        self.intro_state_changed();
                         self.auto_check();
                     }
                 }
@@ -142,6 +143,7 @@ impl App {
                 CoreEvent::Speech(event) => self.on_speech_event(event),
                 CoreEvent::Translate(event) => self.on_translate_event(event),
                 CoreEvent::SubtitleSync(event) => self.on_subtitle_sync_event(event),
+                CoreEvent::Intro(event) => self.on_intro_event(event),
                 CoreEvent::PowerAnswer(answer) => self.on_power_answer(answer),
                 CoreEvent::CredentialsCleaned => {
                     if !self.settings.credentials_cleaned {
@@ -188,6 +190,7 @@ impl App {
             self.show_cursor();
             self.show_controls();
         }
+        self.intro_state_changed();
         self.speech_state();
         self.translate_state();
         self.auto_check();
@@ -206,6 +209,8 @@ impl App {
         if info.insta360_preview && self.info.as_ref().is_some_and(|i| i.path == info.path) {
             self.projection = info.projection;
             self.info = Some(info);
+            self.intro_closed();
+            self.series_rebuild_skip();
             self.osd(Osd::warning(Key::OsdInsta360Preview));
             return;
         }
@@ -354,6 +359,7 @@ impl App {
         crate::speech::file_changed();
         self.speech_cancel(false);
         self.translate_cancel(false);
+        self.intro_closed();
         self.has_media = false;
         self.loading = false;
         self.info = None;

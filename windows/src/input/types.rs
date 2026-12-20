@@ -25,6 +25,8 @@ pub enum Command {
     PreviousChapter,
     /// X: skip the intro, recap or credits being played (or undo the automatic skip).
     SkipIntro,
+    /// Shift+X: mark the start of the intro of the series, then its end.
+    MarkIntro,
     /// T: the next setting of the sleep timer.
     CycleSleepTimer,
     NextFile,

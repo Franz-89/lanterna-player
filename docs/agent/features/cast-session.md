@@ -5,9 +5,9 @@ description: One CastController drives one TV (connect, cast a file, transport c
 tags: [cast, controller, state-machine]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T16:48:40+01:00
+timestamp: 2026-12-20T22:07:45+01:00
 covers: [core/src/cast/controller.rs, core/src/cast/controller/**, core/src/cast/machine.rs, core/src/cast/machine/**, core/src/cast/jobs.rs, core/src/cast/jobs/**, core/src/cast/children.rs, core/src/cast/children/**, core/tests/cast_controller.rs, core/tests/dlna.rs, core/examples/dlna_cast.rs, core/src/cast/mod.rs]
-src_hash: 76dbc5a8d3b6
+src_hash: e386132ba6d5
 ---
 PURPOSE: cast the open file to one DLNA TV and turn the window into its remote control. Core holds everything that is the same on Windows, macOS and Linux; the apps keep their UI, their preflight and their event queue.
 ENTRY: core/src/cast/mod.rs (re-exports `CastController`, `CastListener`, `CastSource`, `ControllerConfig`, `FfmpegObserver`)
@@ -25,7 +25,7 @@ DATA: `Phase` (Connecting, Waiting, Playing, Paused, Error) shown after "Casting
 - Machine constants: `ACCEPT_HINT_AFTER` 4 s (TV still shows nothing: tell the user to accept on the TV), `STOP_DEBOUNCE` 2 s, `END_MARGIN_SECS` 5 s (a stop this close to the end is the end), `POLL_ERRORS_TO_LOSE` 2.
 CONTRACT: `CastListener` (state, position, loaded, error, subtitle_unavailable, no_connection) implemented by `jobs::Relay`; `CastTarget` trait lets tests use a fake controller. `children::set_child_hook(fn(&Child))` lets an app adopt every ffmpeg child (Windows job object that kills them with Lanterna; the other apps do not set one). Settings read by apps: `cast_quality`, `cast_known_tvs`; session prefs `CastPrefs { quality, audio_track, sub_track, keep_sub_style }`.
 RULES:
-- `run_pipe_cancellable` shares the launch and child-adoption path with subtitle sync and drains its audio through a streaming reader.
+- `run_pipe_cancellable` shares the launch and child-adoption path with subtitle sync and drains its audio through a streaming reader. `run_stderr_cancellable` shares that process path for the intro stream probe and reads diagnostics even when ffmpeg exits unsuccessfully. Capture caps are 64 KiB for command diagnostics and 1 MiB for the probe. Excess stderr is drained.
 - Cast mode is one TV, one file; a new file ends the cast (apps call their leave-for-new-file).
 - A stop that is not the end counts only after `STOP_DEBOUNCE` (seeks pass through Stopped); while `reloading` a Stopped is the load's own.
 - Stop/cast race: `epoch` + `gate` mutex. A cast prepared before a stop never loads (`CastError::Disconnected`, server cleared); the stop takes the gate so it cannot fall between the epoch check and the load.

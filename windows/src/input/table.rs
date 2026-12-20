@@ -140,6 +140,13 @@ pub static BINDINGS: &[Binding] = &[
         Text::ShortcutSkip,
     ),
     row(
+        letter('X'),
+        Shift,
+        C::MarkIntro,
+        T::Playback,
+        Text::ShortcutMarkIntro,
+    ),
+    row(
         letter('T'),
         Plain,
         C::CycleSleepTimer,

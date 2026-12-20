@@ -135,7 +135,7 @@ fn playback_preferences_show_the_loop_state_and_playlist_availability() {
             matches!(item_with(playback, Action::OpenPlaylist), Entry::Item { enabled: true, label, .. }
             if label == "Playlist\tCtrl+P")
         );
-        assert_eq!(playback.len(), 6);
+        assert_eq!(playback.len(), 7);
         assert!(items(&menu, 3).len() <= 8);
     }
     s.playlist_count = 3;
@@ -1035,5 +1035,47 @@ fn the_sleep_submenu_checks_the_setting_and_the_action_and_shows_the_time_left()
     assert!(matches!(
         item_with(&entries, Action::SleepAction(SleepAction::Shutdown)),
         Entry::Item { checked: true, .. }
+    ));
+}
+
+#[test]
+fn the_intro_submenu_marks_the_end_only_after_a_start_and_forgets_only_a_mark() {
+    let mut s = state();
+    let intro = |menu: &[Entry]| {
+        items(menu, 2)
+            .iter()
+            .find_map(|e| match e {
+                Entry::Submenu { items, .. }
+                    if items.iter().any(
+                        |i| matches!(i, Entry::Item { action, .. } if *action == Action::MarkIntroStart),
+                    ) =>
+                {
+                    Some(items.clone())
+                }
+                _ => None,
+            })
+            .expect("intro submenu")
+    };
+    let enabled = |entries: &[Entry], action: Action| {
+        matches!(
+            item_with(entries, action),
+            Entry::Item { enabled: true, .. }
+        )
+    };
+    let entries = intro(&build(&s));
+    assert!(!enabled(&entries, Action::MarkIntroStart));
+    s.intro.can_mark = true;
+    let entries = intro(&build(&s));
+    assert!(enabled(&entries, Action::MarkIntroStart));
+    assert!(!enabled(&entries, Action::MarkIntroEnd));
+    assert!(!enabled(&entries, Action::ClearIntro));
+    s.intro.start_at = Some(65.0);
+    s.intro.has_mark = true;
+    let entries = intro(&build(&s));
+    assert!(enabled(&entries, Action::MarkIntroEnd));
+    assert!(enabled(&entries, Action::ClearIntro));
+    assert!(matches!(
+        item_with(&entries, Action::MarkIntroEnd),
+        Entry::Item { label, .. } if label.contains("01:05")
     ));
 }

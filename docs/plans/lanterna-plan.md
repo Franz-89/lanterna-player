@@ -848,8 +848,9 @@
 - Trial of 2026-12-20 (Severance S01, 9 episodes with cold opens of 2–5.8 min and an 80 s intro; The Punisher S01, 13 episodes, 70 s intro; NAS read only): own landmark (peak-pair) audio fingerprint, no Chromaprint code. All 20 present intros found, the Severance pilot (different intro) and cross-series negatives rejected (worst negative 17 votes, lowest positive 919); all-pairs reference test 0 misses, max start error 1.9 s; 1.5–2 s per 15 min in the Python prototype. Neither series has intro or credits chapter titles.
   - Decisions: 16 kHz mono from the bundled ffmpeg on a pipe, first 900 s of the playing track; Hann 1024, hop 512, bins 8–336, 4 peaks per frame at 12 dB over the frame median, pairs with the next 5 peaks 2–64 frames later; accept with votes ≥ max(60, 3% of the mark's hashes) and ≥ 8× the second bin; extent from matched hashes per second (≥ 20% of the median, gaps ≤ 4 s bridged), start −0.5 s; mark stored per series with track language and length, minimum 5 s. Same-source files only (tempo changes of 1% are weak, 4% PAL speed-up fails); recaps stay chapter-only.
 - [x] Preliminary trial for "Segna l'intro": audio fingerprinting on a real season (intros in different positions, episodes with and without recaps); reliability and time measured. Decisions recorded here; if the result is not good, this part stops
-- [ ] Windows: "Segna l'intro" and search in the other episodes in the folder (only if the trial succeeds)
-- [ ] Text in the ten languages, documentation, user verification
+- [x] Windows: "Segna l'intro" and search in the other episodes in the folder (only if the trial succeeds)
+- [x] Text in the ten languages, documentation, user verification
+  - Done on 2026-12-20 (Segna l'intro): Shift+X or Playback ▸ Series intro marks the start and the end; own landmark fingerprint in the core, shared ffmpeg PCM pipe with subtitle sync, results cached per file and mark, Forget clears mark and results. Live on the NAS: The Punisher marked on E01 (262.0–332.1 s), found in 12 of 12 other episodes in about 75 s; the pill appears after N/P, on a cold open and while the folder scan is still running; quick N then skip never seeks the wrong episode; quitting during a scan leaves no ffmpeg. Two code reviews applied. Usability test at 1366×768 and 200% and the startup measurement still to do with the verification step.
 - [ ] Verification: tests and clippy; real-world test with one series with chapters and one without; timer with pause and close (suspend and shutdown only up to the countdown, then Cancel); 3.O usability test; startup unchanged
 - [ ] Website and release notes updated
 
@@ -864,17 +865,18 @@
   - ffsubsync ruled out from the start: it is Python.
 - If the study goes well: Subtitles ▸ Sync with audio, with progress and Cancel; the original file is untouched, the synchronized version goes in the cache and is remembered per file; a message reports how much it was shifted, with "Annulla la sincronizzazione".
 
-- [ ] Reorganize the Subtitles submenu with Appearance ▸, with `menu::build` tests
+- [x] Reorganize the Subtitles submenu with Appearance ▸, with `menu::build` tests
 - [ ] Core: OpenSubtitles client (search, login, download, limits and errors), file fingerprint, with tests using recorded responses
 - [ ] Windows: Search online panel, account in settings with Credential Manager, optional automatic search, fallback to "Genera con l'IA"
-- [ ] Core and Windows: second subtitle with delay, position, per-file memory and "Mostra anche l'originale"
+- [x] Core and Windows: second subtitle with delay, position, per-file memory and "Mostra anche l'originale"
 - Study of 2026-12-20 (first 30 min of 21 and 300, English audio; 7 damaged variants each: +2.5 s, −7 s, 25↔23.976 drift both ways, 30 s inserted, 30 s cut, drift −3 s): `alass-core` 2.0.0 with webrtc VAD on 16 kHz mono gives median error 0.01–0.1 s and p95 ≤ 0.1 s on shifts and drift, about 95% of lines within 0.5 s across cuts; subtitle-to-subtitle sync is exact; 2–3 s and about 150 MB per 30 min. Weak: a subtitle in another language than the audio with cuts, and subtitles covering only part of the film.
   - Decisions: `alass-core` as a Rust library in core (GPL-3.0-or-later compatible) with `webrtc-vad` (MIT); frame-rate guess over the standard ratios; split penalty 7; audio window limited to the subtitle span; implausible results refused with a message and the original kept; undo always available. Whisper anchors only as a possible later second opinion.
 - [x] Automatic synchronization study: alass and speech alignment on samples with fixed delay, 25/23.976 drift and cuts, plus two real movies; accuracy, time, memory and size measured. Decisions recorded here; without a good result, synchronization stops here
-- [ ] Windows: Sync with audio, with cache, per-file memory and undo (only if the study succeeds)
+- [x] Windows: Sync with audio, with cache, per-file memory and undo (only if the study succeeds)
 - [ ] Text in the ten languages, documentation, user verification (OpenSubtitles login with the user's account)
 - [ ] Verification: tests and clippy; real-world search and download test, two subtitles with a translated file, synchronization on the study samples; 3.O usability test
 - [ ] Website and release notes updated
+  - Done on 2026-12-20 (submenu, second subtitle, sync): sync tested on real films from the NAS ("300" median error 0.12 s, "21" 0.008 s, for original, +4 s, −7 s and both PAL speed changes; also with Italian audio; about 30 s per film in the release build). Known limit: on a short clip with dense speech a random subtitle can still be accepted (the plausibility check needs enough contrast between speech and silence). OpenSubtitles waits for the user's API key and account.
 
 ### 3.X Addresses, passthrough, statistics and speed
 

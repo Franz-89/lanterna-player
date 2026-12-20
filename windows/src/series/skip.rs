@@ -76,10 +76,14 @@ impl App {
     }
 
     fn seek_for_skip(&mut self, target: f64) {
+        let Some(loaded_at) = self.info.as_ref().map(|info| info.loaded_at) else {
+            return;
+        };
         log::info!("skip: seeking to {target:.1} s");
         self.recent_user_seeked();
-        self.engine
-            .run("skip chapter", move |p| p.seek_absolute(target));
+        self.engine.run("skip chapter", move |p| {
+            p.seek_loaded_file(loaded_at, target)
+        });
     }
 
     /// The skip key, or a click on the button: skip the chapter being played, or undo an automatic

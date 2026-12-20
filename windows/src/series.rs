@@ -2,6 +2,7 @@
 //! timer. The rules (which chapters skip, when the card appears, what the timer waits for) are in
 //! the core; this folder keeps the clock, draws the prompts and carries out the actions.
 
+pub(crate) mod intro;
 mod next;
 pub(crate) use next::FileEnd;
 pub(crate) mod prompts;
@@ -53,6 +54,7 @@ pub(crate) struct Fade {
 
 pub(crate) struct SeriesState {
     pub skip: SkipTracker,
+    pub intro: intro::IntroState,
     pub next: NextEpisode,
     pub sleep: SleepTimer,
     pub power: Box<dyn Power>,
@@ -79,6 +81,7 @@ impl SeriesState {
     pub(crate) fn with_power(power: Box<dyn Power>) -> Self {
         Self {
             skip: SkipTracker::default(),
+            intro: intro::IntroState::default(),
             next: NextEpisode::new(None),
             sleep: SleepTimer::default(),
             power,
@@ -119,7 +122,26 @@ impl App {
         self.series.next = NextEpisode::new(trigger);
         self.series.auto_kind = None;
         self.series_hide_prompts();
+        self.intro_loaded();
         self.series_playlist_changed();
+        self.series_ensure_timer();
+    }
+
+    /// Builds the skip ranges again from the chapters and, when the file has no intro chapter, the
+    /// intro found by sound.
+    pub(crate) fn series_rebuild_skip(&mut self) {
+        let Some(info) = self.info.as_ref() else {
+            return;
+        };
+        let segments = if info.kind == MediaKind::Audio {
+            Vec::new()
+        } else {
+            skip_segments(&info.chapters, info.duration)
+        };
+        let path = std::path::PathBuf::from(&info.path);
+        self.series.skip = SkipTracker::new(segments, self.settings.skip_intro);
+        self.intro_reapply(&path);
+        self.series_hide_prompts();
         self.series_ensure_timer();
     }
 

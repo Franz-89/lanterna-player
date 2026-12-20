@@ -5,9 +5,9 @@ description: Turns keyboard, mouse, wheel, touchpad gestures and file drops into
 tags: [input, keyboard, shortcuts, mouse]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T15:16:50+01:00
+timestamp: 2026-12-20T18:40:27+01:00
 covers: [windows/src/input.rs, windows/src/input/**, macos/Sources/Lanterna/input/**, macos/Tests/LanternaTests/input/**, linux/src/input.rs, linux/src/input/**]
-src_hash: b3f4dfb37ac7
+src_hash: 78df4312a39a
 ---
 PURPOSE: one player, one set of keys. Every platform maps the same physical keys to the same player actions (Space/K pause, arrows seek and volume, J/L ±10 s, M, [ ], N/P, S/A, F, I, R...), with the platform's primary modifier for app-level chords (Ctrl on Windows and Linux, ⌘ on macOS). The table is the single source for the keys, the menu key hints and the shortcuts panel, so they cannot drift.
 ENTRY:
@@ -35,7 +35,7 @@ RULES:
   - macOS: ⌥+arrows turn the view because ⌃+arrows are Mission Control's; ⌘+ / ⌘− zoom. `KeyMap` ignores ⌘/⌃/⌥ chords (they belong to the menu bar or the system) except those 360 keys. Bare Q does not quit (Mac convention); ⌘Q/⌘W do. Trackpad horizontal scroll seeks proportionally to distance (`ScrollTracker`), vertical scroll is volume; `PinchTracker` drives fullscreen by pinch. No Focus topic: bar controls use VoiceOver/Full Keyboard Access.
   - Linux: Ctrl replaces ⌘ where macOS has it; Ctrl+Q, Ctrl+W and plain Q quit (GNOME); F11, Enter and Alt+Enter fullscreen; Print screenshot; F1 or Ctrl+? (also Ctrl+/) show the panel. Keys are ignored when Super/Meta is held (compositor), and while a popover or text field has focus (`key_target_is_own`). Wheel steps accumulate smooth touchpad scrolling (`WheelSteps`, 40 px per step). `Inner::on_key` tracks held keys by hardware keycode to tell repeats from presses. Pure table, no GTK types, so it is unit tested (linux/src/input/tests.rs).
 GOTCHAS:
-- Windows X (`Command::SkipIntro`) skips the intro/recap/credits chapter being played, T (`Command::CycleSleepTimer`) cycles the sleep timer (works without media); while the next-episode card shows, Enter plays it and Esc cancels it before the table is consulted (`App::next_card_key`; in full screen Esc leaves full screen first). These two uses are not rows of the table, so the shortcuts panel does not list them. macOS and Linux have neither key (parity-matrix).
+- Windows X (`Command::SkipIntro`) skips the intro/recap/credits chapter being played, T (`Command::CycleSleepTimer`) cycles the sleep timer (works without media); while the next-episode card shows, Enter plays it and Esc cancels it before the table is consulted (`App::next_card_key`; in full screen Esc leaves full screen first). Shift+X (`Command::MarkIntro`) marks the start of the series intro on the first press and its end on the second (features/series-playback). All three are rows of the table, so the shortcuts panel lists them. macOS and Linux have none of these keys (parity-matrix).
 - Windows: `Ctrl` rows ignore Shift; `[`/`]` are `KeyCode::Char` because they sit on different keys per layout, and are fired once (no repeat).
 - macOS: bare-key menu items only work while the player window is key (`MenuCommand.usesBareKey`), else they would swallow typing in other windows. A test checks `KeyMap` keys against `KeyBindings` so the panel stays honest.
 - Linux: Up/Down belong to the empty state rows when it has focus (`empty_state_owns_arrows`).

@@ -5,9 +5,9 @@ description: Player facade over libmpv in core: load, transport, options, state 
 tags: [core, playback, mpv]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T17:45:00+01:00
+timestamp: 2026-12-20T22:07:45+01:00
 covers: [core/src/engine.rs, core/src/engine/player.rs, core/src/engine/player/load.rs, core/src/engine/player/transport.rs, core/src/engine/player/options.rs, core/src/engine/player/types.rs, core/src/engine/player/media_info.rs, core/src/engine/player/speed_watch.rs, core/src/engine/player/level.rs, core/src/engine/player/dialogue.rs, core/src/engine/player/view.rs, core/src/engine/player/subtitle_style.rs, core/src/engine/player/tests.rs, core/src/common/time_format.rs, core/src/common/time_format/**, core/tests/integration/playback.rs]
-src_hash: 10bc26e03efc
+src_hash: b581afa4ebaa
 ---
 PURPOSE: one UI-agnostic `Player` that all three apps drive. It owns one libmpv handle, one event thread, playback state, per-file track/option choice, resume, network source identity, the folder playlist and the 360 view. Apps only draw and marshal callbacks; they never talk to libmpv directly.
 ENTRY: `core/src/engine/player.rs` Player::new(PlayerConfig, Arc<dyn PlayerListener>) → Arc<Player>; Player::shutdown (also on Drop)
@@ -39,7 +39,7 @@ RULES:
 - Resuming on a file parked at its last frame (`keep-open`) restarts it from 0 (`restart_if_finished` asks mpv, not the cached state).
 - Playlist steps and same-recording preview swaps carry the active speed. Reopening a file on its own restores its remembered speed. A new file opened from outside the playlist starts at 1×. Only explicit speed changes write preferences.
 - Resume applies only when `remember_position` is on and duration ≥ the rule minimum (audio uses AUDIO_MIN_RESUME_DURATION); seeks guard the stored position for RESUME_GUARD (3 s); periodic save every SAVE_INTERVAL (15 s).
-- Work done for a superseded load is dropped by comparing `generation`.
+- Work done for a superseded load is dropped by comparing `generation`. `seek_loaded_file` validates `MediaInfo::loaded_at` and submits an asynchronous seek under the file lock. The event loop logs failed command replies and discards successful replies.
 - A manual projection override applies to one recording; the LRV preview and the reload of the original count as the same recording.
 - Dialogue filter label `@lanterna-dialogue`: compressor, or centre-weighted stereo downmix when source has >2 channels and output is stereo; re-evaluated when channel counts change.
 - Subtitle bottom inset uses `sub-pos` (moves text and ASS alike); `subtitle_pos_for_inset` converts pixels against a 720-high reference margin of 22.

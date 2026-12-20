@@ -5,9 +5,9 @@ description: The shared engine of the Generate subtitles feature - whisper-serve
 tags: [speech, whisper, subtitles, cache]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T17:45:00+01:00
+timestamp: 2026-12-20T21:50:00+01:00
 covers: [core/src/speech/whisper.rs, core/src/speech/whisper/**, core/src/speech/process.rs, core/src/speech/process/**, core/src/speech/runtime.rs, core/src/speech/runtime/**, core/src/speech/generation.rs, core/src/speech/generation/**, core/src/speech/planner.rs, core/src/speech/planner/**, core/src/speech/srt.rs, core/src/speech/srt/**, core/src/speech/cache.rs, core/src/speech/cache/**, core/src/speech/coord.rs, core/src/speech/coord/**, core/src/speech/events.rs, core/src/speech/events/**, core/src/speech/source.rs, core/src/speech/source/**, core/src/speech/lang.rs, core/src/speech/lang/**, core/src/speech/mod.rs]
-src_hash: f80a39d991e3
+src_hash: 95afd80c226c
 ---
 PURPOSE: turn the audio of a local video into subtitles on the user's PC (whisper.cpp), ahead of the playback position, so a film with no subtitles can be watched. Core holds the pure and std-only parts; each app starts the process, downloads, asks questions and adds the track to mpv.
 ENTRY: core/src/speech/mod.rs (module list, `SpeechError`, re-exports `SubtitleCache`, `cache_key`, `Cue`, `Transcript`); per-app worker: `windows/src/speech/worker.rs`, `linux/src/speech/worker.rs`, `macos/ffi/src/speech/worker.rs`
@@ -34,7 +34,7 @@ RULES:
 GOTCHAS:
 - `PR_SET_PDEATHSIG` fires when the spawning thread ends, so the worker thread that starts a Linux child must outlive it or kill it first.
 - The cache key includes mtime and size: editing or re-saving the video starts a new entry.
-- Audio stream index is among the file's audio streams (`audio_stream_index`), not the mpv track id.
+- `selected_audio_stream` resolves the selected internal audio track and its audio-stream index for intro marking. `audio_stream_index` exposes the index alone for speech.
 - Picture subtitles (PGS, VobSub, DVB, xsub) have no text (`is_image_codec`); they cannot feed a translation.
 CHANGE: loop behaviour → `generation.rs` (+ `generation/tests.rs`); chunk policy → `planner.rs`; cache format → `cache.rs` (bump `SIDECAR_VERSION`); engine search → `runtime.rs`; process/port rules → `process.rs`. Every app implements `GenerationRuntime`: re-check the three workers when the trait changes. Verify: `cargo test -p lanterna-core speech`.
 SEE: features/speech-translation, features/speech-ui-windows, features/speech-ui-macos, features/speech-ui-linux, integrations/external-services (catalog, pins, downloads), features/tracks-subtitles, features/cast-ui-windows (cancels speech)

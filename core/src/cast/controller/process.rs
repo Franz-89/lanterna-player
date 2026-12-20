@@ -2,6 +2,9 @@
 
 use super::*;
 
+pub(super) const STDERR_LIMIT: u64 = 64 * 1024;
+pub(super) const PROBE_STDERR_LIMIT: u64 = 1024 * 1024;
+
 /// Waits until the server has served a request after `baseline` or `timeout` passes. Returns true
 /// when the timeout passed with no request (and nobody cancelled): the TV is not connecting.
 pub(crate) fn watch_for_request(
@@ -59,6 +62,49 @@ pub(crate) fn run_pipe_cancellable<T: Send + 'static>(
     cancel: &AtomicBool,
     read: impl FnOnce(std::process::ChildStdout) -> std::io::Result<T> + Send + 'static,
 ) -> std::result::Result<T, String> {
+    let (status, stdout, stderr) = run_pipes(program, args, timeout, cancel, STDERR_LIMIT, read)?;
+    if status.success() {
+        stdout
+    } else {
+        Err(format!(
+            "ffmpeg failed ({status}): {}",
+            stderr.lines().next().unwrap_or("")
+        ))
+    }
+}
+
+/// Collects diagnostic output even when the program exits unsuccessfully, discarding stdout.
+pub(crate) fn run_stderr_cancellable(
+    program: &Path,
+    args: &[OsString],
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> std::result::Result<String, String> {
+    run_pipes(
+        program,
+        args,
+        timeout,
+        cancel,
+        PROBE_STDERR_LIMIT,
+        |mut out| std::io::copy(&mut out, &mut std::io::sink()),
+    )
+    .map(|(_, _, stderr)| stderr)
+}
+
+type PipeOutput<T> = (
+    std::process::ExitStatus,
+    std::result::Result<T, String>,
+    String,
+);
+
+fn run_pipes<T: Send + 'static>(
+    program: &Path,
+    args: &[OsString],
+    timeout: Duration,
+    cancel: &AtomicBool,
+    stderr_limit: u64,
+    read: impl FnOnce(std::process::ChildStdout) -> std::io::Result<T> + Send + 'static,
+) -> std::result::Result<PipeOutput<T>, String> {
     if cancel.load(Ordering::Relaxed) {
         return Err(CANCELLED.into());
     }
@@ -77,15 +123,9 @@ pub(crate) fn run_pipe_cancellable<T: Send + 'static>(
         .map_err(|e| format!("cannot run {}: {e}", program.display()))?;
     crate::cast::children::adopt(&child);
     let out = child.stdout.take().ok_or("no stdout")?;
-    let mut err = child.stderr.take().ok_or("no stderr")?;
+    let err = child.stderr.take().ok_or("no stderr")?;
     let out_thread = thread::spawn(move || read(out));
-    let err_thread = thread::spawn(move || {
-        let mut v = Vec::new();
-        let _ = err.by_ref().take(64 * 1024).read_to_end(&mut v);
-        // Keep draining so the process never blocks on a full pipe.
-        let _ = std::io::copy(&mut err, &mut std::io::sink());
-        String::from_utf8_lossy(&v).trim().to_string()
-    });
+    let err_thread = thread::spawn(move || read_stderr(err, stderr_limit));
     let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait() {
@@ -113,12 +153,13 @@ pub(crate) fn run_pipe_cancellable<T: Send + 'static>(
         .map_err(|_| "ffmpeg output reader failed".to_string())
         .and_then(|output| output.map_err(|e| e.to_string()));
     let stderr = err_thread.join().unwrap_or_default();
-    match status {
-        Ok(s) if s.success() => stdout,
-        Ok(s) => Err(format!(
-            "ffmpeg failed ({s}): {}",
-            stderr.lines().next().unwrap_or("")
-        )),
-        Err(e) => Err(e),
-    }
+    status.map(|status| (status, stdout, stderr))
+}
+
+pub(super) fn read_stderr(mut err: impl Read, limit: u64) -> String {
+    let mut bytes = Vec::new();
+    let _ = err.by_ref().take(limit).read_to_end(&mut bytes);
+    // Keep draining so the process never blocks on a full pipe.
+    let _ = std::io::copy(&mut err, &mut std::io::sink());
+    String::from_utf8_lossy(&bytes).trim().to_string()
 }

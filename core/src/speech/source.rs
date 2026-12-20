@@ -133,13 +133,18 @@ pub(crate) fn load_cues_reporting(
 /// Index among the file's own audio streams (what ffmpeg's `0:a:N` counts) of the mpv audio track
 /// `aid`. External audio files do not count. `None` when the track is not one of them.
 pub fn audio_stream_index(tracks: &[Track], aid: Option<i64>) -> Option<u32> {
+    selected_audio_stream(tracks, aid).map(|(index, _)| index)
+}
+
+/// Resolves the selected internal audio track together with its index among audio streams.
+pub fn selected_audio_stream(tracks: &[Track], aid: Option<i64>) -> Option<(u32, &Track)> {
     let aid = aid?;
     let own = tracks
         .iter()
         .filter(|t| t.kind == TrackKind::Audio && !t.external);
     own.enumerate()
         .find(|(_, t)| t.id == aid)
-        .map(|(i, _)| i as u32)
+        .map(|(i, track)| (i as u32, track))
 }
 
 /// The file has an audio stream of its own to recognize.

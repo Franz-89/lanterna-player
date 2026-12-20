@@ -96,6 +96,7 @@ impl App {
             Command::NextChapter => self.step_chapter(1),
             Command::PreviousChapter => self.step_chapter(-1),
             Command::SkipIntro => self.skip_now(),
+            Command::MarkIntro => self.mark_intro(),
             Command::CycleSleepTimer => self.cycle_sleep_timer(),
             Command::NextFile => self.step_file(true, false),
             Command::PreviousFile => self.step_file(false, false),
