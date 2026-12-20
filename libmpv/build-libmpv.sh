@@ -526,10 +526,17 @@ if [ "$rebuilt" = yes ] || [ ! -f "$out/libmpv-2.dll" ]; then
   sed -n '/^Copyright notice:/,$p' "$work/zlib/README" > "$out/licenses/zlib-LICENSE"
   # The toolchain's runtime that is linked in statically: GPL-3.0 with the GCC Runtime Library Exception
   # (libgcc, libstdc++), mingw-w64 CRT (ZPL/public domain) and winpthreads (MIT).
-  for f in /ucrt64/share/licenses/gcc-libs/RUNTIME.LIBRARY.EXCEPTION /ucrt64/share/licenses/mingw-w64/COPYING.MinGW-w64-runtime.txt \
-           /ucrt64/share/licenses/winpthreads/COPYING; do
-    lic "$f" "runtime-$(basename "$f")"
-  done
+  # MSYS2 has moved these texts between packages: the first path that exists wins, the name in licenses/ stays.
+  runtime_lic() { # DEST_NAME CANDIDATE...
+    local name="$1" f; shift
+    for f in "$@"; do [ -f "$f" ] && { lic "$f" "$name"; return; }; done
+    fail "licence file missing: $*"
+  }
+  L=/ucrt64/share/licenses
+  runtime_lic runtime-RUNTIME.LIBRARY.EXCEPTION "$L/gcc-libs/RUNTIME.LIBRARY.EXCEPTION" "$L/libgcc/COPYING.RUNTIME"
+  runtime_lic runtime-COPYING.MinGW-w64-runtime.txt "$L/mingw-w64/COPYING.MinGW-w64-runtime.txt" \
+    "$L/crt/COPYING.MinGW-w64-runtime.txt"
+  runtime_lic runtime-COPYING "$L/winpthreads/COPYING"
   cat > "$out/licenses/README.txt" <<EOF
 libmpv-2.dll, the FFmpeg DLLs (avcodec, avformat, avutil, avfilter, swscale, swresample) and ffmpeg.exe for Lanterna
 (Windows x64), built by libmpv/build-libmpv.sh from unmodified source releases (official URLs below, SHA-256
