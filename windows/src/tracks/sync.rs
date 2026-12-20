@@ -89,6 +89,14 @@ impl App {
             .map(|job| sync_progress(job.progress))
     }
 
+    /// Shows the progress in the bar's working pill, or as a notice when the pill is hidden.
+    fn show_sync_progress(&mut self, percent: u8) {
+        self.sync_working();
+        if self.ui.as_ref().is_none_or(|ui| !ui.working_visible()) {
+            self.osd(Osd::Message(sync_progress(percent)));
+        }
+    }
+
     fn can_sync_subtitles(&self) -> bool {
         !self.win.audio
             && !self.loading
@@ -171,7 +179,7 @@ impl App {
             progress: 0,
         });
         log::info!("subtitle sync: started");
-        self.osd(Osd::Message(sync_progress(0)));
+        self.show_sync_progress(0);
         let events = Arc::clone(&self.events);
         self.engine.run("prepare subtitle sync", move |p| {
             let request = match p.prepare_subtitle_sync(&path, cache) {
@@ -271,10 +279,7 @@ impl App {
                 if let Some(job) = self.subtitle_sync.job.as_mut() {
                     job.progress = percent;
                 }
-                self.sync_working();
-                if self.ui.as_ref().is_none_or(|ui| !ui.working_visible()) {
-                    self.osd(Osd::Message(sync_progress(percent)));
-                }
+                self.show_sync_progress(percent);
             }
             Event::Ready(stop, request, synced) if self.active_subtitle_sync(&stop) => {
                 self.auto_user_chose_subtitle();
