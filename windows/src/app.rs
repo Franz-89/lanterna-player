@@ -173,6 +173,7 @@ pub struct App {
     pub(crate) speech: speech_ui::SpeechUi,
     pub(crate) auto: auto_translate_ui::AutoUi,
     pub(crate) translate: translate_ui::TranslateUi,
+    pub(crate) subtitle_sync: crate::tracks::sync::SubtitleUi,
 
     // context menu, overlays and window modes
     pub(crate) pending_menu: Option<menu::Anchor>,

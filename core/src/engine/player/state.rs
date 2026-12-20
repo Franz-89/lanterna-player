@@ -163,6 +163,8 @@ pub(super) struct Shared {
     pub(super) settings: Mutex<Settings>,
     pub(super) rules: ResumeRules,
     pub(super) state: Mutex<PlaybackState>,
+    /// Last applied primary inset position. Writes are serialized by the file lock.
+    pub(super) subtitle_bottom: AtomicI64,
     pub(super) file: Mutex<FileCtx>,
     pub(super) resume: Mutex<ResumeStore>,
     pub(super) dialogue_filter: Mutex<Option<&'static str>>,

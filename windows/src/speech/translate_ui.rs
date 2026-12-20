@@ -78,6 +78,19 @@ impl App {
         self.translate.track.as_ref()?.id
     }
 
+    pub(crate) fn translation_original(&self) -> Option<i64> {
+        if !self.selected_is_translated() {
+            return None;
+        }
+        match self.translate.track.as_ref()?.original.as_ref()? {
+            SubtitleSource::Track(id) => Some(*id),
+            SubtitleSource::Generated(key) if self.speech_track_key().as_ref() == Some(key) => {
+                self.speech_track_id()
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn translate_session(&self) -> Option<u64> {
         self.translate.run.as_ref().map(|r| r.session)
     }
@@ -250,10 +263,7 @@ impl App {
             });
             return;
         };
-        let Some(ffmpeg) = std::env::current_exe()
-            .ok()
-            .map(|exe| exe.with_file_name("ffmpeg.exe"))
-        else {
+        let Some(ffmpeg) = super::procs::bundled_ffmpeg() else {
             return;
         };
         let Some(target_name) = lang::english_name(&target) else {
@@ -291,6 +301,7 @@ impl App {
         };
         if !setup_only {
             self.translate.target = Some(target);
+            self.translate.original = Some(source.clone());
             self.translate.follow = None;
             if announce {
                 self.osd(Key::OsdTranslateStarting);
@@ -420,6 +431,7 @@ impl App {
             self.translate.target = None;
         }
         self.translate.track = None;
+        self.translate.original = None;
         if self
             .translate
             .follow
@@ -455,6 +467,7 @@ impl App {
                 .is_some_and(|t| t.path == path && t.loaded.is_some());
         if let Some(track) = self.translate.track.as_mut().filter(|t| t.path == path) {
             track.srt = srt.clone();
+            track.original = self.translate.original.clone();
             if track.adding {
                 track.reload = true;
                 return;
@@ -474,6 +487,7 @@ impl App {
                 loaded: None,
                 in_flight: Some(srt.clone()),
                 id: None,
+                original: self.translate.original.clone(),
                 adding: true,
                 reload: false,
             });

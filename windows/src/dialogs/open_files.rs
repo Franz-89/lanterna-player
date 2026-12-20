@@ -111,6 +111,7 @@ impl App {
         }
         self.loading = true;
         self.translate_loading();
+        self.cancel_subtitle_sync(false);
         self.auto_show_subtitles();
         crate::speech::file_changed();
         self.clear_ab_loop();

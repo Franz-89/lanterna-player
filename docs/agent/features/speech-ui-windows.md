@@ -5,9 +5,9 @@ description: The Win32 side of generated and translated subtitles - worker threa
 tags: [speech, windows, whisper, llama, translation]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:57:15+01:00
+timestamp: 2026-12-20T16:48:40+01:00
 covers: [windows/src/speech/**]
-src_hash: fcba25613661
+src_hash: 91bfb22b3df2
 ---
 PURPOSE: run the shared speech engine (features/speech-generation, features/speech-translation) in the Windows app: threads, processes, downloads, dialogs, the track in mpv and the menu, settings and OSD states. On Windows (and Linux) translation may run on the processor after a calibration; macOS has no processor path.
 ENTRY: `windows/src/speech/mod.rs` (events, `Dirs`, phases and failure enums; module root); `speech_ui.rs`, `translate_ui.rs`, `auto_translate_ui/*` (`impl App`, quick UI-thread code)
@@ -24,6 +24,7 @@ FLOW:
 DATA: `Dirs` = `%LOCALAPPDATA%\Lanterna\models` and `\subtitles`; a debug build with `--profile-dir` keeps both inside it (and `--models-dir` moves the models) so tests never touch real ones. Log of the servers: `<data>/llama-server.log` and the recognizer's. Settings: `speech_model`, `speech_language`, `speech_turbo_rtf`, `translation_choice`, `translate_auto`, `translate_never_ask`, `translation_cpu_check`, `credentials_cleaned`.
 CONTRACT: core traits `GenerationRuntime`, `TranslationRuntime`, `InstallBackend`, `ManagedChild`; i18n keys `speech_*`, `translation_*`, `auto_translate_*` for all ten languages (features/i18n); settings rows in features/settings-panel-windows (speech model, graphics card info row, translation model, auto-translate toggle, models space and delete).
 RULES:
+- `procs::bundled_ffmpeg` supplies the path for generation, translation and subtitle sync. `TrackState::original` identifies the displayed translation's source, with generated tracks resolved by cache key.
 - Hardware (`gpu.rs`): `vulkan-1.dll` loaded dynamically (no Vulkan SDK), picks the discrete device with the most device-local memory, name, kind and Vulkan index (`GGML_VK_VISIBLE_DEVICES` is pinned to it for the child via `server_env`); processor facts (name from the registry, logical count, AVX2, RAM through `GlobalMemoryStatusEx`) are read apart so a missing Vulkan loader still leaves CPU translation possible. One reading per session on a background thread, retried until definitive (`probe_until_definitive`).
 - Children (`procs.rs`): started suspended and assigned to a job object with kill-on-close so a crash of Lanterna cannot leave `whisper-server` or `llama-server` running; `CREATE_NO_WINDOW`; ffmpeg for audio chunks is cancellable.
 - Local server security is the shared one: loopback `--host`, random `--api-key` for llama, `confirm_port_is_ours` with a 300 ms settle (`PORT_SETTLE`), `PORT_ATTEMPTS` 3.

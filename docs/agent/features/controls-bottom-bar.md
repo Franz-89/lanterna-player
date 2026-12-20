@@ -5,9 +5,9 @@ description: Floating bottom bar (buttons, seek and volume sliders), seek toolti
 tags: [controls, ui, seek, volume, windows, macos, linux]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T15:45:48+01:00
+timestamp: 2026-12-20T17:45:00+01:00
 covers: [windows/src/controls.rs, windows/src/controls/bar.rs, windows/src/controls/bottom_bar.rs, windows/src/controls/bottom_bar/**, windows/src/controls/scrub.rs, windows/src/controls/ui_bar.rs, windows/src/controls/visibility.rs, macos/Sources/Lanterna/controls/AbLoop.swift, macos/Sources/Lanterna/controls/AutoHide.swift, macos/Sources/Lanterna/controls/BarLayout.swift, macos/Sources/Lanterna/controls/BarModel.swift, macos/Sources/Lanterna/controls/BottomBarView.swift, macos/Sources/Lanterna/controls/ControlsController*.swift, macos/Sources/Lanterna/controls/ControlsView.swift, macos/Sources/Lanterna/controls/HoverControl.swift, macos/Sources/Lanterna/controls/IconButton.swift, macos/Sources/Lanterna/controls/SeekPreview.swift, macos/Sources/Lanterna/controls/SeekTooltip.swift, macos/Sources/Lanterna/controls/SliderView.swift, macos/Sources/Lanterna/controls/ThumbnailLoader.swift, macos/Sources/Lanterna/controls/TimeFormat.swift, macos/Sources/Lanterna/controls/TimeLabel.swift, macos/Sources/Lanterna/controls/TopBarView.swift, macos/Sources/Lanterna/controls/WorkingView.swift, macos/Tests/LanternaTests/controls/**, linux/src/controls.rs, linux/src/controls/activate.rs, linux/src/controls/animation.rs, linux/src/controls/connect.rs, linux/src/controls/layer.rs, linux/src/controls/layer/**, linux/src/controls/layout.rs, linux/src/controls/layout/**, linux/src/controls/model.rs, linux/src/controls/model/**, linux/src/controls/pointer.rs, linux/src/controls/scrub.rs, linux/src/controls/scrub/**, linux/src/controls/sync.rs, linux/src/controls/tooltip.rs, linux/src/controls/updates.rs, linux/src/controls/video_area.rs, linux/src/controls/visibility.rs]
-src_hash: 2d3445d3d7f1
+src_hash: 75e8f87f6eca
 ---
 PURPOSE: the controls drawn over the video: floating bottom bar (previous, play/pause, next, elapsed, seek, total, mute, volume, cast, subtitles, fullscreen), seek tooltip, top title gradient, auto-hide of bar and cursor. The video is the interface: controls show on activity and hide while playing. Same look and rules on all three platforms.
 ENTRY: Windows `App::bar_view` / `App::sync_bar` (windows/src/controls/bar.rs) feeds `BottomBar` (bottom_bar.rs); input in windows/src/app + scrub.rs, visibility.rs.
@@ -23,6 +23,7 @@ FLOW:
 DATA: no persistence. State: controls visible/fade `t`, hover/pressed widget, scrub position, `seek_shown` target, show-remaining flag (click on total time toggles `−m:ss`), A-B loop (`AbLoop`, macOS controls/AbLoop.swift).
 CONTRACT: core `Player::seek_absolute_with(target, SeekPrecision)`, `set_volume`, `set_muted`, `set_subtitle_bottom_inset(inset_px, window_height_px)`. Theme numbers come from shared/theme/theme.toml (features/theme).
 RULES:
+- Windows shares the animated working indicator between audio sync progress and automatic translation. Active sync takes priority and keeps its percentage visible between updates.
 - Windows volume and mute actions show receiver-volume feedback while `PlaybackState::audio_passthrough` is active. Cast volume remains controlled through the TV.
 - Windows checks address preview eligibility before requesting or displaying a seek thumbnail.
 - Auto-hide never while paused, at end of file, over the bar, while dragging, or while a panel or menu is open; the audio window keeps controls and cursor always (they are its content).

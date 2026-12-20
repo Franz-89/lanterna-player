@@ -9,6 +9,7 @@ use std::path::PathBuf;
 
 impl App {
     pub(crate) fn load_subtitles(&mut self, path: PathBuf) {
+        self.cancel_subtitle_sync(false);
         self.engine.run_notify(
             "load subtitles",
             Key::SubtitlesLoaded,
@@ -37,6 +38,7 @@ impl App {
             .and_then(|id| subs.iter().find(|t| t.id == id))
             .map(|t| (*t).clone());
         let target = track.as_ref().map(|t| t.id);
+        self.cancel_subtitle_sync(false);
         self.auto_user_chose_subtitle();
         self.st.subtitle_track = target;
         self.engine
@@ -68,6 +70,7 @@ impl App {
             .and_then(|id| audio.iter().find(|t| t.id == id))
             .map_or_else(|| audio[0].clone(), |t| (*t).clone());
         let id = track.id;
+        self.cancel_subtitle_sync(false);
         self.st.audio_track = Some(id);
         self.engine.run("audio track", move |p| p.select_audio(id));
         self.cast_tracks_changed();

@@ -240,9 +240,10 @@ impl App {
             let select = auto::select_cached(self.settings.translate_auto, self.auto.file)
                 && !self.cast_active();
             if select && !complete && auto::needs_translation(&self.auto_need(&target, true)) {
-                self.auto.resume = lookup_source;
+                self.auto.resume = lookup_source.clone();
             }
             self.translate.target = Some(target);
+            self.translate.original = lookup_source;
             self.translate_show_track(srt, select);
         }
         self.auto_check();

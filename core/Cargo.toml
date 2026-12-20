@@ -5,6 +5,8 @@ edition = "2024"
 license = "GPL-3.0-or-later"
 
 [dependencies]
+alass-core = { version = "2.0.0", optional = true }
+webrtc-vad = { version = "0.4.0", optional = true }
 dirs = "7.0.0"
 libloading = "0.9.1"
 log = "0.4.35"
@@ -24,6 +26,7 @@ rustix = { version = "1", default-features = false, features = ["std", "fs", "pr
 
 [features]
 https-download = ["dep:sha2", "dep:ureq", "dep:rustls"]
+subtitle-sync = ["dep:alass-core", "dep:webrtc-vad"]
 
 [dev-dependencies]
 tempfile = "3.27.0"
@@ -37,3 +40,7 @@ features = ["https-download"]
 [target.'cfg(windows)'.dev-dependencies.windows]
 version = "0.101"
 features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"]
+
+[target.'cfg(windows)'.dev-dependencies.lanterna-core]
+path = "."
+features = ["subtitle-sync"]

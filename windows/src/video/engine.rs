@@ -114,6 +114,7 @@ pub enum CoreEvent {
     /// Generated subtitles: a run of the recognizer reported something.
     Speech(crate::speech::SpeechEvent),
     Translate(crate::speech::TranslateEvent),
+    SubtitleSync(crate::tracks::sync::Event),
     /// Legacy online translation keys in Windows Credential Manager were removed.
     CredentialsCleaned,
     /// The sleep timer's countdown dialog closed; how it ended.

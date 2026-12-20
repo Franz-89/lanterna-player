@@ -3,7 +3,7 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{JoinHandle, ThreadId};
@@ -35,6 +35,7 @@ use crate::video360::view360::ViewState;
 use crate::video360::view360::{self, FORCED_OPTIONS, shader_opts};
 use options::{bitstream_output, spdif_codecs};
 pub use statistics::PlaybackStatistics;
+pub use subtitles::{SECONDARY_SUBTITLE_MAX_POSITION, SECONDARY_SUBTITLE_POSITION};
 
 const HOOK_PRELOADED: &str = "on_preloaded";
 const HOOK_ID: u64 = 1000;
@@ -57,6 +58,7 @@ mod speed_watch;
 mod state;
 mod statistics;
 mod subtitle_style;
+mod subtitles;
 mod transport;
 mod types;
 mod view;
@@ -257,6 +259,7 @@ impl Player {
             ("speed", MpvFormat::Double),
             ("aid", MpvFormat::String),
             ("sid", MpvFormat::String),
+            ("secondary-sid", MpvFormat::String),
             ("eof-reached", MpvFormat::Flag),
             ("paused-for-cache", MpvFormat::Flag),
             ("path", MpvFormat::String),
@@ -291,6 +294,7 @@ impl Player {
             settings: Mutex::new(config.settings),
             rules: config.resume_rules,
             state: Mutex::new(state),
+            subtitle_bottom: AtomicI64::new(-1),
             file: Mutex::new(FileCtx::default()),
             resume: Mutex::new(ResumeStore::load(&config.data_dir)),
             dialogue_filter: Mutex::new(dialogue_filter),

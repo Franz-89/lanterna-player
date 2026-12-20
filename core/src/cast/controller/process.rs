@@ -44,6 +44,24 @@ pub(crate) fn run_capture_cancellable(
     timeout: Duration,
     cancel: &AtomicBool,
 ) -> std::result::Result<Vec<u8>, String> {
+    run_pipe_cancellable(program, args, timeout, cancel, |mut out| {
+        let mut bytes = Vec::new();
+        out.read_to_end(&mut bytes)?;
+        Ok(bytes)
+    })
+}
+
+/// Drains stdout on a reader thread while the caller owns the child and polls for cancellation.
+pub(crate) fn run_pipe_cancellable<T: Send + 'static>(
+    program: &Path,
+    args: &[OsString],
+    timeout: Duration,
+    cancel: &AtomicBool,
+    read: impl FnOnce(std::process::ChildStdout) -> std::io::Result<T> + Send + 'static,
+) -> std::result::Result<T, String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(CANCELLED.into());
+    }
     let mut cmd = Command::new(program);
     cmd.args(args)
         .stdin(Stdio::null())
@@ -58,13 +76,9 @@ pub(crate) fn run_capture_cancellable(
         .spawn()
         .map_err(|e| format!("cannot run {}: {e}", program.display()))?;
     crate::cast::children::adopt(&child);
-    let mut out = child.stdout.take().ok_or("no stdout")?;
+    let out = child.stdout.take().ok_or("no stdout")?;
     let mut err = child.stderr.take().ok_or("no stderr")?;
-    let out_thread = thread::spawn(move || {
-        let mut v = Vec::new();
-        let _ = out.read_to_end(&mut v);
-        v
-    });
+    let out_thread = thread::spawn(move || read(out));
     let err_thread = thread::spawn(move || {
         let mut v = Vec::new();
         let _ = err.by_ref().take(64 * 1024).read_to_end(&mut v);
@@ -87,13 +101,20 @@ pub(crate) fn run_capture_cancellable(
                 break Err(format!("timed out after {} s", timeout.as_secs_f32()));
             }
             Ok(None) => thread::sleep(Duration::from_millis(20)),
-            Err(e) => break Err(e.to_string()),
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break Err(e.to_string());
+            }
         }
     };
-    let stdout = out_thread.join().unwrap_or_default();
+    let stdout = out_thread
+        .join()
+        .map_err(|_| "ffmpeg output reader failed".to_string())
+        .and_then(|output| output.map_err(|e| e.to_string()));
     let stderr = err_thread.join().unwrap_or_default();
     match status {
-        Ok(s) if s.success() => Ok(stdout),
+        Ok(s) if s.success() => stdout,
         Ok(s) => Err(format!(
             "ffmpeg failed ({s}): {}",
             stderr.lines().next().unwrap_or("")

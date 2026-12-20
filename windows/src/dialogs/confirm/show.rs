@@ -2,15 +2,21 @@
 
 use super::{DialogInput, Reply, show_dialog};
 use crate::dialogs::Buttons;
+#[cfg(debug_assertions)]
 use crate::platform::util::wide;
 use lanterna_kit::platform::com::Apartment;
 use lanterna_kit::strings::{self, Key};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::HWND;
+#[cfg(debug_assertions)]
+use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::System::Com::COINIT_APARTMENTTHREADED;
+#[cfg(debug_assertions)]
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+#[cfg(debug_assertions)]
 use windows::Win32::UI::WindowsAndMessaging::*;
+#[cfg(debug_assertions)]
 use windows::core::{PCWSTR, w};
 
 /// Shows `text` with two buttons over `owner`, and returns true for OK or Yes. Blocks the calling

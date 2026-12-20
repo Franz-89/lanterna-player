@@ -224,10 +224,7 @@ impl App {
             return;
         };
         let audio_index = logic::audio_stream_index(&info.tracks, self.st.audio_track).unwrap_or(0);
-        let Some(ffmpeg) = std::env::current_exe()
-            .ok()
-            .map(|exe| exe.with_file_name("ffmpeg.exe"))
-        else {
+        let Some(ffmpeg) = super::procs::bundled_ffmpeg() else {
             return;
         };
         let session = self.speech.next_session;

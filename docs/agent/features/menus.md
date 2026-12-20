@@ -5,9 +5,9 @@ description: Context menu and application menus built from one plain-data model 
 tags: [menus, context-menu, menu-bar]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T15:19:25+01:00
+timestamp: 2026-12-20T16:48:40+01:00
 covers: [windows/src/menus.rs, windows/src/menus/**, macos/Sources/Lanterna/menus/**, macos/Tests/LanternaTests/menus/**, linux/src/menus.rs, linux/src/menus/**]
-src_hash: a1b87cacf45b
+src_hash: 5421bc77e0f9
 ---
 PURPOSE: every player action reachable by mouse or keyboard menu: tracks, subtitles, playback speed/repeat, video (aspect, rotate, 360), cast, speech, open/recent, settings, About, Picture-in-Picture. One model describes the entries as plain data, so structure, order, checks and enabled state are unit tested without a toolkit; each platform only renders it natively.
 ENTRY:
@@ -23,6 +23,7 @@ DATA: fixed choices shared by all apps live in core (`SPEEDS` etc. in core/src/m
 CONTRACT: key hints come from the shortcut table (`menu_keys` on Windows and Linux, `MenuKey.of(command)` → `KeyBindings.chord` on macOS). Order, labels and submenus share the same model conventions across platforms.
 RULES:
 - Windows Open groups the file and address pickers. Video exposes Statistics for audio and video playback. Audio shows the receiver-volume notice when negotiated passthrough is active.
+- Windows Subtitles groups appearance and delay controls, offers a separate Second subtitle submenu, and shows the audio sync action as Start, Cancel with progress or Undo.
 - Same entries and order as Windows; a platform omits only what it cannot do.
 - Video and Picture-in-Picture entries are disabled for audio files; 360/aspect/rotate need a video; Cast needs media.
 - Track titles are shown literally (Windows doubles `&` in `menu_text` because it is a mnemonic marker).

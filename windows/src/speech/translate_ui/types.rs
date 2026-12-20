@@ -36,6 +36,7 @@ pub(crate) struct TrackState {
     pub(crate) loaded: Option<PathBuf>,
     pub(crate) in_flight: Option<PathBuf>,
     pub(crate) id: Option<i64>,
+    pub(crate) original: Option<SubtitleSource>,
     pub(crate) adding: bool,
     pub(crate) reload: bool,
 }
@@ -57,6 +58,7 @@ pub(crate) struct TranslateUi {
     pub(crate) track: Option<TrackState>,
     /// The target of the translated track, for its title.
     pub(crate) target: Option<String>,
+    pub(crate) original: Option<SubtitleSource>,
     /// A manual (or calibration) request queued while hardware detection is still in flight.
     pub(crate) pending: Option<PendingRequest>,
     /// The configuration that waits for the player to say which stream the subtitle is.
@@ -72,6 +74,7 @@ impl TranslateUi {
             position: Arc::new(AtomicU64::new(0f64.to_bits())),
             track: None,
             target: None,
+            original: None,
             pending: None,
             pending_source: None,
             follow: None,

@@ -16,6 +16,7 @@ use crate::input::{Command, menu_keys};
 use crate::panels::settings::preferences::AbLoop;
 use crate::series::sleep::{LADDER, setting_text};
 use crate::strings::{self, Key};
+use lanterna_core::engine::player::{SECONDARY_SUBTITLE_MAX_POSITION, SECONDARY_SUBTITLE_POSITION};
 use lanterna_core::media::sleep::{SleepAction, SleepSetting};
 use lanterna_core::{ProjectionOverride, StereoLayout};
 
@@ -128,29 +129,64 @@ pub fn delay_millis(seconds: f64) -> i64 {
     (seconds * 1000.0).round() as i64
 }
 
-fn delay_items(delay: f64, audio: bool, enabled: bool) -> [Entry; 2] {
+fn audio_delay_items(delay: f64, enabled: bool) -> [Entry; 2] {
     let ms = delay_millis(delay);
     let value = strings::text_with(Key::MenuDelay, &[("value", &strings::delay_ms(ms))]);
-    let (keys, reset) = if audio {
-        (
-            [Command::AudioDelay(-50), Command::AudioDelay(50)],
-            Action::ResetAudioDelay,
-        )
-    } else {
-        (
-            [Command::SubtitleDelay(-100), Command::SubtitleDelay(100)],
-            Action::ResetSubtitleDelay,
-        )
-    };
+    let keys = [Command::AudioDelay(-50), Command::AudioDelay(50)];
     [
         plain(Action::DelayValue, menu_keys(&value, &keys), false, false),
         plain(
-            reset,
+            Action::ResetAudioDelay,
             strings::text(Key::ResetDelay),
             false,
             enabled && delay != 0.0,
         ),
     ]
+}
+
+fn subtitle_delay(delay: f64, secondary: bool, enabled: bool) -> Entry {
+    let ms = delay_millis(delay);
+    let label = strings::text_with(Key::MenuDelay, &[("value", &strings::delay_ms(ms))]);
+    let (label, step, earlier, later, reset) = if secondary {
+        (
+            label,
+            "50",
+            Action::SecondaryDelay(Some(-50)),
+            Action::SecondaryDelay(Some(50)),
+            Action::SecondaryDelay(None),
+        )
+    } else {
+        (
+            menu_keys(
+                &label,
+                &[Command::SubtitleDelay(-100), Command::SubtitleDelay(100)],
+            ),
+            "100",
+            Action::SubtitleDelay(-100),
+            Action::SubtitleDelay(100),
+            Action::ResetSubtitleDelay,
+        )
+    };
+    let step = strings::text_with(Key::DelayMs, &[("value", step)]);
+    Entry::Submenu {
+        label,
+        enabled,
+        items: vec![
+            plain(
+                earlier,
+                strings::text_with(Key::SubtitleEarlier, &[("value", &step)]),
+                false,
+                true,
+            ),
+            plain(
+                later,
+                strings::text_with(Key::SubtitleLater, &[("value", &step)]),
+                false,
+                true,
+            ),
+            plain(reset, strings::text(Key::ResetDelay), false, ms != 0),
+        ],
+    }
 }
 
 fn output_devices(s: &MenuState) -> Vec<Entry> {
@@ -167,6 +203,73 @@ fn output_devices(s: &MenuState) -> Vec<Entry> {
         ));
     }
     items
+}
+
+fn secondary_subtitles(s: &MenuState, video: bool) -> Entry {
+    let second = s.secondary;
+    let mut items = vec![radio(
+        Action::SecondarySubtitle(None),
+        strings::subtitles_none(),
+        second.current.is_none(),
+    )];
+    items.extend(
+        s.subtitles
+            .iter()
+            .filter(|t| Some(t.id) != s.subtitle_current)
+            .map(|t| {
+                radio(
+                    Action::SecondarySubtitle(Some(t.id)),
+                    &t.label,
+                    second.current == Some(t.id),
+                )
+            }),
+    );
+    let enabled = second.current.is_some();
+    let position = second.position.unwrap_or(SECONDARY_SUBTITLE_POSITION);
+    if let Some(id) = second.original {
+        items.push(plain(
+            Action::ShowOriginalSubtitle,
+            strings::text(Key::SubtitleShowOriginal),
+            second.current == Some(id),
+            video,
+        ));
+    }
+    items.extend([
+        Entry::Separator,
+        subtitle_delay(second.delay, true, enabled),
+        Entry::Submenu {
+            label: strings::text_with(
+                Key::SecondarySubtitlePosition,
+                &[("value", &position.to_string())],
+            ),
+            enabled,
+            items: vec![
+                plain(
+                    Action::SecondaryPosition(position.saturating_sub(5)),
+                    strings::text(Key::SubtitleHigher),
+                    false,
+                    position > 0,
+                ),
+                plain(
+                    Action::SecondaryPosition((position + 5).min(SECONDARY_SUBTITLE_MAX_POSITION)),
+                    strings::text(Key::SubtitleLower),
+                    false,
+                    position < SECONDARY_SUBTITLE_MAX_POSITION,
+                ),
+                plain(
+                    Action::SecondaryPosition(SECONDARY_SUBTITLE_POSITION),
+                    strings::text(Key::SubtitleResetPosition),
+                    false,
+                    position != SECONDARY_SUBTITLE_POSITION,
+                ),
+            ],
+        },
+    ]);
+    Entry::Submenu {
+        label: strings::text(Key::SecondSubtitle).into(),
+        enabled: video && s.subtitles.iter().any(|t| Some(t.id) != s.subtitle_current),
+        items,
+    }
 }
 
 /// The entry that generates (or stops generating) subtitles, and the language of the speech.
@@ -361,9 +464,8 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             .collect()
     };
     audio.push(Entry::Separator);
-    audio.extend(delay_items(
+    audio.extend(audio_delay_items(
         s.prefs.audio_delay.unwrap_or_default(),
-        true,
         s.has_media && !s.audio.is_empty(),
     ));
     audio.push(Entry::Submenu {
@@ -409,12 +511,12 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         false,
         video,
     ));
-    subtitles.extend(delay_items(
+    subtitles.push(subtitle_delay(
         s.prefs.sub_delay.unwrap_or_default(),
         false,
         video,
     ));
-    subtitles.push(Entry::Submenu {
+    let mut appearance = vec![Entry::Submenu {
         label: strings::text(Key::SubtitleSize).into(),
         enabled: true,
         items: SUBTITLE_SIZES
@@ -427,15 +529,15 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
                 )
             })
             .collect(),
-    });
-    subtitles.push(plain(
+    }];
+    appearance.push(plain(
         Action::ToggleSubtitleBackground,
         strings::text(Key::SubtitleBackground),
         s.subtitle_background,
         true,
     ));
     if s.sub_style.shown {
-        subtitles.push(if s.sub_style.no_encoder {
+        appearance.push(if s.sub_style.no_encoder {
             plain(
                 Action::ToggleKeepSubStyle,
                 strings::text(Key::MenuKeepSubStyleNoEncoder),
@@ -450,6 +552,35 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
                 true,
             )
         });
+    }
+    subtitles.push(Entry::Submenu {
+        label: strings::text(Key::SubtitleAppearance).into(),
+        enabled: true,
+        items: appearance,
+    });
+    subtitles.push(secondary_subtitles(s, video));
+    let sync = s.subtitle_sync;
+    let sync_label = match sync.progress {
+        Some(percent) => strings::text_with(
+            Key::SubtitleSyncCancel,
+            &[("percent", &percent.to_string())],
+        ),
+        None => strings::text(Key::SubtitleSyncAudio).into(),
+    };
+    if sync.undo {
+        subtitles.push(plain(
+            Action::UndoSubtitleSync,
+            strings::text(Key::SubtitleSyncUndo),
+            false,
+            video,
+        ));
+    } else {
+        subtitles.push(plain(
+            Action::SubtitleSync,
+            sync_label,
+            false,
+            sync.progress.is_some() || (video && sync.enabled),
+        ));
     }
     subtitles.extend(speech_items(s));
     subtitles.push(translate_item(s, video));

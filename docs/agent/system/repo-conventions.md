@@ -5,9 +5,9 @@ description: Feature-folder layout shared by core and the three apps, where test
 tags: [conventions, tests, samples, layout]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T15:16:50+01:00
-covers: [core/tests/common/http.rs, core/tests/common/mod.rs, core/tests/common/paths.rs, core/tests/common/poll.rs, core/tests/integration/main.rs, core/tests/integration/support.rs, core/examples/support/**, tools/make-samples.sh, core/.gitignore, tools/agent_docs.py]
-src_hash: 57691b78fb55
+timestamp: 2026-12-20T16:50:35+01:00
+covers: [core/tests/common/http.rs, core/tests/common/mod.rs, core/tests/common/paths.rs, core/tests/common/poll.rs, core/tests/integration/main.rs, core/tests/integration/support.rs, core/examples/support/**, tools/make-samples.sh, tools/make-subtitle-sync-sample.py, core/.gitignore, tools/agent_docs.py]
+src_hash: 47f5dbbec320
 ---
 PURPOSE: One layout everywhere so a feature is found by the same name in core and in each app, tests sit next to the code they check, and every developer can regenerate the same synthetic media.
 ENTRY: `tools/make-samples.sh` (writes `samples/`); `core/tests/common/mod.rs` (helpers included by every test target); `core/tests/integration/main.rs` (single `integration` test target)
@@ -25,6 +25,7 @@ DATA:
 - `core/examples/support/mod.rs`: stderr logger, ffmpeg live MPEG-TS source, ffprobe duration for the casting examples.
 CONTRACT: env `LANTERNA_MPV_DLL` (libmpv path), `LANTERNA_SAMPLES` (sample folder). Without it tests look in `vendor/libmpv` (per platform name) and skip with a message when libmpv is missing. Core tests run with `cargo test -p lanterna-core -- --test-threads=1`: they share libmpv and are timing-sensitive.
 RULES:
+- `python tools/make-subtitle-sync-sample.py` combines speech clips from the libfvad test WAV in the locked webrtc-vad crate into a local video and two timed SRT files. The sync integration test accepts `LANTERNA_TEST_FFMPEG` for another executable.
 - Tests live next to the code (`tests.rs`) unless they need a real libmpv, a socket, or samples: those go in `core/tests/`.
 - `unsafe` stays in `core/src/engine/mpv.rs`; no panics on bad input.
 - Code, comments and commit messages are English; interface text goes through shared/i18n (see system/shared-generators).

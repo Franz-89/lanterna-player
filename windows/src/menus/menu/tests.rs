@@ -560,27 +560,24 @@ fn delays_show_signed_values_shortcuts_and_reset_only_when_needed() {
         |e| matches!(e, Entry::Item { action: Action::DelayValue, enabled: false, label, .. }
         if label == "Delay: \u{2212}50 ms\tShift+G / Shift+H")
     ));
-    assert!(subs.iter().any(
-        |e| matches!(e, Entry::Item { action: Action::DelayValue, enabled: false, label, .. }
-        if label == "Delay: +300 ms\tG / H")
+    let Entry::Submenu { items: delay, .. } = submenu_with(subs, "Delay: +300 ms\tG / H") else {
+        unreachable!()
+    };
+    assert!(matches!(
+        item_with(delay, Action::ResetSubtitleDelay),
+        Entry::Item { enabled: true, .. }
     ));
-    assert!(subs.iter().any(|e| matches!(
-        e,
-        Entry::Item {
-            action: Action::ResetSubtitleDelay,
-            enabled: true,
-            ..
-        }
-    )));
     s.prefs.sub_delay = None;
-    assert!(items(&build(&s), 1).iter().any(|e| matches!(
-        e,
-        Entry::Item {
-            action: Action::ResetSubtitleDelay,
-            enabled: false,
-            ..
-        }
-    )));
+    let updated = build(&s);
+    let Entry::Submenu { items: delay, .. } =
+        submenu_with(items(&updated, 1), "Delay: 0 ms\tG / H")
+    else {
+        unreachable!()
+    };
+    assert!(matches!(
+        item_with(delay, Action::ResetSubtitleDelay),
+        Entry::Item { enabled: false, .. }
+    ));
 }
 
 #[test]
@@ -616,13 +613,17 @@ fn repeat_size_and_audio_device_show_current_radio_choices() {
         checked_labels(submenu_with(audio, "Output device")),
         ["Speakers"]
     );
-    assert_eq!(checked_labels(submenu_with(subs, "Size")), ["Extra large"]);
+    let appearance = submenu_with(subs, "Appearance");
+    let Entry::Submenu { items: style, .. } = appearance else {
+        unreachable!()
+    };
+    assert_eq!(checked_labels(submenu_with(style, "Size")), ["Extra large"]);
     assert_eq!(
         checked_labels(submenu_with(items(&entries, 2), "Repeat\tCtrl+R")),
         ["Folder"]
     );
     assert!(checked_labels(&entries[0]).contains(&"Clearer dialogue\tD".to_string()));
-    assert!(checked_labels(&entries[1]).contains(&"Dark background".to_string()));
+    assert!(checked_labels(appearance).contains(&"Dark background".to_string()));
 }
 
 #[test]
@@ -795,8 +796,11 @@ fn while_casting_the_list_offers_to_stop() {
 }
 
 fn keep_style_entry(s: &MenuState) -> Option<Entry> {
-    let Entry::Submenu { items, .. } = &build(s)[1] else {
-        panic!("subtitles")
+    let entries = build(s);
+    let Entry::Submenu { items, .. } =
+        submenu_with(items(&entries, 1), strings::text(Key::SubtitleAppearance))
+    else {
+        panic!("subtitle appearance")
     };
     items
         .iter()
@@ -810,6 +814,111 @@ fn keep_style_entry(s: &MenuState) -> Option<Entry> {
             )
         })
         .cloned()
+}
+
+#[test]
+fn subtitle_appearance_groups_style_controls_and_keeps_delay_at_the_top_level() {
+    strings::set_language(strings::Lang::En);
+    let mut s = state();
+    s.subtitle_background = true;
+    s.prefs.sub_delay = Some(0.1);
+    let entries = build(&s);
+    let subtitles = items(&entries, 1);
+    let Entry::Submenu {
+        items: appearance, ..
+    } = submenu_with(subtitles, strings::text(Key::SubtitleAppearance))
+    else {
+        unreachable!()
+    };
+    submenu_with(appearance, strings::text(Key::SubtitleSize));
+    assert!(matches!(
+        item_with(appearance, Action::ToggleSubtitleBackground),
+        Entry::Item { checked: true, .. }
+    ));
+    submenu_with(subtitles, "Delay: +100 ms\tG / H");
+    assert!(!subtitles.iter().any(|entry| matches!(
+        entry,
+        Entry::Item {
+            action: Action::ToggleSubtitleBackground,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn second_subtitle_excludes_the_primary_and_checks_the_translation_source() {
+    let mut s = state();
+    s.subtitle_current = Some(1);
+    s.subtitles.push(TrackItem {
+        id: 2,
+        label: "Original".into(),
+    });
+    s.secondary = SecondaryMenu {
+        original: Some(2),
+        current: Some(2),
+        delay: 0.1,
+        position: Some(77),
+    };
+    let entries = build(&s);
+    let subtitles = items(&entries, 1);
+    let second = submenu_with(subtitles, strings::text(Key::SecondSubtitle));
+    let Entry::Submenu { items, .. } = second else {
+        unreachable!()
+    };
+    assert!(matches!(
+        item_with(items, Action::SecondarySubtitle(Some(2))),
+        Entry::Item { checked: true, .. }
+    ));
+    assert!(matches!(
+        item_with(items, Action::ShowOriginalSubtitle),
+        Entry::Item { checked: true, .. }
+    ));
+    assert!(!items.iter().any(|e| matches!(
+        e,
+        Entry::Item {
+            action: Action::SecondarySubtitle(Some(1)),
+            ..
+        }
+    )));
+    assert!(
+        items
+            .iter()
+            .filter(|e| matches!(e, Entry::Submenu { enabled: true, .. }))
+            .count()
+            == 2
+    );
+}
+
+#[test]
+fn sync_can_be_started_cancelled_and_undone_from_subtitles() {
+    let mut s = state();
+    let action_enabled = |s: &MenuState| {
+        matches!(
+            item_with(items(&build(s), 1), Action::SubtitleSync),
+            Entry::Item { enabled: true, .. }
+        )
+    };
+    assert!(!action_enabled(&s));
+    s.subtitle_sync.enabled = true;
+    assert!(action_enabled(&s));
+    s.subtitle_sync.progress = Some(35);
+    assert!(
+        matches!(item_with(items(&build(&s), 1), Action::SubtitleSync),
+        Entry::Item { label, enabled: true, .. } if label.contains("35"))
+    );
+    s.subtitle_sync.progress = None;
+    s.subtitle_sync.undo = true;
+    assert!(!items(&build(&s), 1).iter().any(|entry| matches!(
+        entry,
+        Entry::Item {
+            action: Action::SubtitleSync,
+            ..
+        }
+    )));
+    assert!(matches!(
+        item_with(items(&build(&s), 1), Action::UndoSubtitleSync),
+        Entry::Item { enabled: true, .. }
+    ));
 }
 
 #[test]

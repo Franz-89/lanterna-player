@@ -80,6 +80,7 @@ impl App {
             speech: speech_ui::SpeechUi::new(speech_dirs),
             auto: auto_translate_ui::AutoUi::default(),
             translate: translate_ui::TranslateUi::new(),
+            subtitle_sync: crate::tracks::sync::SubtitleUi::default(),
             pending_menu: None,
             menu_open: false,
             repeat: Repeat::Off,
@@ -292,6 +293,7 @@ impl App {
         self.integrations = integrations::Integrations::default();
         self.cast_shutdown();
         self.speech_shutdown();
+        self.cancel_subtitle_sync(false);
         self.translation_shutdown();
         self.closing_recent = self.stop_recent();
         self.closing_engine = self.engine_ready || self.has_media || self.engine.has_player();

@@ -5,9 +5,9 @@ description: How the Windows app builds and is checked: workspace crates, build.
 tags: [windows, build, cargo, tools]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T13:43:43+01:00
+timestamp: 2026-12-20T16:48:40+01:00
 covers: [windows/Cargo.toml, windows/build.rs, windows/lanterna.manifest, windows/lanterna.rc, windows/assets/**, windows/tools/**, windows/kit/Cargo.toml, windows/kit/build.rs, windows/kit/src/lib.rs, windows/kit/src/window.rs, windows/src/tests.rs, windows/.gitignore]
-src_hash: 23d30e447fc6
+src_hash: 0929c60fee29
 ---
 PURPOSE: Build the Windows player (`lanterna.exe`) from the root cargo workspace and run it against a local libmpv; check the UI with real-input scripts that a headless CI runner cannot run.
 ENTRY: `cargo build --release -p lanterna` → `target/release/lanterna.exe`; `windows/build.rs` (resources + staging); `windows/kit/build.rs` (generated tables); `windows/tools/*.ps1` (checks)
@@ -27,6 +27,7 @@ CONTRACT:
 - Core dependency: path `../core` without `https-download` (Windows downloads through WinHTTP, `windows/src/updates/download.rs`).
 - `windows/tools/build-libmpv.sh` is a one-line forwarder to `libmpv/build-libmpv.sh`.
 RULES:
+- The Windows core dependency enables `subtitle-sync`; `webrtc-vad` builds its bundled C code through cc.
 - Address playback and passthrough require a media stack with HTTP(S), HLS, DASH and the S/PDIF muxer. Check the FFmpeg capabilities before staging a new service asset.
 - The Windows crates build only on Windows; CI runs fmt, clippy `-D warnings` and tests on `windows-2025`.
 - CI test set (`.github/workflows/ci.yml`): `cargo test -p lanterna -p lanterna-kit`, `-p lanterna-setup --lib --bins`, and core `--lib --test cast_http --test cast_transcode --test dlna -- --test-threads=1`. Not run on CI: `core/tests/rendering.rs` (opens a visible window), `cast_controller`, `core/tests/integration` (need `samples/`), `windows/setup/tests/lifecycle.rs` (real install flows): run them locally before a release.

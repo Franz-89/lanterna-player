@@ -262,7 +262,7 @@ FFMPEG_LIBS=(avcodec avformat avutil avfilter swscale swresample)
 # the same whatever is installed in MSYS2. No iconv (mpv converts subtitle charsets itself), no bzip2/lzma.
 FFMPEG_OPTS=(--disable-autodetect --disable-programs --enable-ffmpeg --disable-doc --disable-avdevice --enable-network --enable-schannel --enable-libxml2
   --disable-encoders --enable-encoder=mjpeg,png,aac,ac3,webvtt,srt,h264_amf,hevc_amf,h264_nvenc,hevc_nvenc,h264_mf,hevc_mf,pcm_s16le
-  --disable-muxers --enable-muxer=mpegts,mp4,hls,webvtt,srt,adts,wav,spdif --disable-devices --disable-debug
+  --disable-muxers --enable-muxer=mpegts,mp4,hls,webvtt,srt,adts,wav,spdif,pcm_s16le --disable-devices --disable-debug
   --disable-protocols --enable-protocol=file,pipe,data,http,https,httpproxy,tcp,tls,crypto
   --disable-pthreads --enable-w32threads --enable-zlib --disable-iconv --enable-libdav1d --enable-libass
   --enable-d3d11va --enable-dxva2 --enable-d3d12va --enable-amf --enable-ffnvcodec --enable-nvenc
@@ -612,7 +612,7 @@ for e in aac ac3 webvtt srt h264_amf hevc_amf h264_nvenc hevc_nvenc h264_mf hevc
 done
 ! echo "$ffenc" | grep -qE ' (libx264|libx265|libfdk_aac) ' || fail "ffmpeg.exe lists a GPL/nonfree encoder"
 ffmux="$("$out/ffmpeg.exe" -hide_banner -muxers)"
-for m in mpegts mp4 hls webvtt srt adts wav spdif; do
+for m in mpegts mp4 hls webvtt srt adts wav spdif s16le; do
   echo "$ffmux" | grep -qE "^ [D ]E +$m " || fail "ffmpeg.exe has no $m muxer"
 done
 ffprotocols="$("$out/ffmpeg.exe" -hide_banner -protocols)"

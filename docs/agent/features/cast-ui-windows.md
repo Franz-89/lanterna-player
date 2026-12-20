@@ -5,9 +5,9 @@ description: The Windows side of casting to a TV - adapter filter, firewall rule
 tags: [cast, windows, firewall]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T16:46:29+01:00
+timestamp: 2026-12-20T16:48:40+01:00
 covers: [windows/src/cast/**, windows/src/cast.rs]
-src_hash: 388f6afa2f05
+src_hash: 8dfd82546245
 ---
 PURPOSE: connect the shared cast core to the Win32 app: which adapters to search from, getting the TV through Windows Defender Firewall, running start/stop on workers, and turning the window into a remote while a TV plays.
 ENTRY: windows/src/cast.rs (module root, re-exports `discovery`, `job`, `machine`, `state`); `windows/src/cast/cast_ui.rs` (`impl App`: the UI side)
@@ -24,9 +24,10 @@ FLOW:
 DATA: `CastState` (devices, ids, `searching`, `encoders: OnceLock`, `keep_sub_style` for the session), `Active` (id, device, path, slot, machine, volume, `muted_from`, `leaving`, `started_once`, `was_paused`, `recasts`); `Failure` (`FirewallDeclined`, `FirewallError`, `NotStarted`, `NoEncoder`, `Other`).
 CONTRACT: core `lanterna_core::cast::{jobs, machine, discovery}` (features/cast-session, cast-discovery); settings `cast_quality`, `cast_known_tvs`; i18n keys `cast_*` (features/i18n). The firewall rule is `RULE_NAME` = "Lanterna (trasmissione alla TV)".
 RULES:
+- A new cast cancels subtitle synchronization along with generation and translation.
 - Adapters (`cast/adapters.rs`): up, Ethernet or Wi-Fi interface type, not virtual (name or description contains vethernet, hyper-v, virtualbox, vmware, wsl, virtual) and a private IPv4. A Hyper-V `vEthernet` adapter counts only when it is an external switch (not "default switch", wsl, nat, internal). VPNs are other interface types.
 - Firewall rule (netsh, one elevated `cmd`): first deletes every inbound rule of this program path (our rule and the block rules Windows creates when a prompt is cancelled), then adds an inbound allow for this exe, profiles private+domain, any protocol, `remoteip=localsubnet`. Matching is by program, so another copy of Lanterna keeps its own rule. A path with `"`, `%` or NUL is refused. `rules_allow`: blocks win over allows.
-- ffmpeg children are put in a job object with kill-on-close (`cast/children.rs`, `children::install` via core `set_child_hook`): a crash or hard kill leaves no `ffmpeg.exe` in the install folder, where it would block updates and uninstall.
+- App startup registers `cast::install_ffmpeg_job`. The core's shared ffmpeg launcher puts each child in a kill-on-close job (`cast/children.rs`) for casting and subtitle extraction.
 - A run that was cancelled while a dialog was open must not show the next prompt: `run_start` checks `job.cancelled()` at the top and after every dialog.
 - Opening another file leaves the cast (`cast_leave_for_new_file`, `cast_file_loaded`).
 GOTCHAS:
