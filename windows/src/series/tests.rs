@@ -1,4 +1,6 @@
-use super::sleep::{LADDER, next_setting, power_goes_ahead, run_power, setting_text};
+use super::sleep::{
+    LADDER, PowerAnswer, next_setting, power_goes_ahead, read_power_answer, run_power, setting_text,
+};
 use crate::platform::power::fake::RecordingPower;
 use lanterna_core::media::sleep::{SleepAction, SleepSetting};
 
@@ -25,13 +27,24 @@ fn a_minutes_value_that_is_not_on_the_ladder_restarts_it() {
 }
 
 #[test]
-fn only_the_deadline_or_the_button_goes_ahead() {
-    assert!(power_goes_ahead(true, false));
-    assert!(power_goes_ahead(false, true));
-    assert!(
-        !power_goes_ahead(false, false),
-        "Esc and Cancel keep the PC on"
+fn only_the_button_or_an_unanswered_deadline_goes_ahead() {
+    assert_eq!(read_power_answer(Some(1), false), PowerAnswer::Now);
+    assert_eq!(read_power_answer(Some(0), false), PowerAnswer::Cancelled);
+    assert_eq!(
+        read_power_answer(None, false),
+        PowerAnswer::Cancelled,
+        "Esc"
     );
+    assert_eq!(read_power_answer(None, true), PowerAnswer::Expired);
+    assert_eq!(
+        read_power_answer(Some(0), true),
+        PowerAnswer::Cancelled,
+        "a Cancel that arrives with the deadline still cancels"
+    );
+    assert!(power_goes_ahead(PowerAnswer::Now, false));
+    assert!(power_goes_ahead(PowerAnswer::Expired, true));
+    assert!(!power_goes_ahead(PowerAnswer::Expired, false));
+    assert!(!power_goes_ahead(PowerAnswer::Cancelled, true));
 }
 
 #[test]

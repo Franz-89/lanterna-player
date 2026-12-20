@@ -100,3 +100,16 @@ fn a_manual_skip_is_never_repeated_by_auto() {
     // The user seeks back into the range: it is left alone.
     assert_eq!(t.update(61.0, 10_000), SkipView::default());
 }
+
+#[test]
+fn auto_does_not_wait_while_paused_or_held() {
+    let mut t = tracker(SkipMode::Auto);
+    t.update(60.0, 0);
+    t.set_paused(true);
+    assert_eq!(t.update(61.0, 10_000).seek_to, None);
+    assert_eq!(t.update(61.0, 20_000).auto_in_ms, Some(3_000));
+    t.set_paused(false);
+    assert_eq!(t.update(61.0, 22_000).auto_in_ms, Some(1_000));
+    t.hold(60_000);
+    assert_eq!(t.update(62.0, 60_500).auto_in_ms, Some(500));
+}

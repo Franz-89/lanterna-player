@@ -6,16 +6,22 @@ use super::chapters::{ChapterKind, SkipSegment};
 /// Seconds before the end at which the card appears when the file has no credits chapter.
 pub const LAST_SECS: f64 = 15.0;
 
+/// The most one clock step may count: a longer gap (prompts were hidden, the app was busy) is not
+/// time the countdown spent on screen.
+const MAX_STEP_MS: u64 = 500;
+
 /// Length of the countdown.
 pub const COUNTDOWN_MS: u64 = 10_000;
 
 /// Where the card appears: the start of the last credits chapter, else [`LAST_SECS`] before the
 /// end. `None` when the duration is unknown or shorter than the lead time.
 pub fn trigger_position(segments: &[SkipSegment], duration: f64) -> Option<f64> {
+    // A credits chapter counts only in the second half: an "ending" near the start is a song.
     if let Some(credits) = segments
         .iter()
         .rev()
         .find(|s| s.kind == ChapterKind::Credits)
+        .filter(|s| duration.is_finite() && duration > 0.0 && s.start >= duration / 2.0)
     {
         return Some(credits.start);
     }
@@ -70,6 +76,16 @@ impl NextEpisode {
         self.enabled = enabled;
     }
 
+    /// The file has a trigger position for the card.
+    pub fn has_trigger(&self) -> bool {
+        self.trigger.is_some()
+    }
+
+    /// The next file is the following episode.
+    pub fn is_candidate(&self) -> bool {
+        self.candidate
+    }
+
     pub fn is_cancelled(&self) -> bool {
         self.phase == Phase::Cancelled
     }
@@ -81,7 +97,9 @@ impl NextEpisode {
     /// Looks at the playback `position` at clock reading `now_ms`. The countdown stands still
     /// while `paused`, and the card goes away when the position moves back before its trigger.
     pub fn update(&mut self, position: f64, paused: bool, now_ms: u64) -> NextView {
-        let elapsed = now_ms.saturating_sub(self.last_ms.replace(now_ms).unwrap_or(now_ms));
+        let elapsed = now_ms
+            .saturating_sub(self.last_ms.replace(now_ms).unwrap_or(now_ms))
+            .min(MAX_STEP_MS);
         if !self.armed() {
             if matches!(self.phase, Phase::Counting { .. }) {
                 self.phase = Phase::Idle;
@@ -127,6 +145,11 @@ impl NextEpisode {
                 NextView::Hidden
             }
         }
+    }
+
+    /// The card is not on screen (the prompts are hidden): the countdown does not count this time.
+    pub fn hold(&mut self, now_ms: u64) {
+        self.last_ms = Some(now_ms);
     }
 
     /// The user cancels: the file finishes and playback stops there.

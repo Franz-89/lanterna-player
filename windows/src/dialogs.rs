@@ -41,7 +41,8 @@ pub enum Buttons {
     /// Play the original recording (default), or keep the low-resolution preview.
     FullResolution,
     OpenAddress,
-    /// Suspend or shut down now (default), or cancel the sleep timer's countdown.
+    /// Cancel the sleep timer's countdown (default), or suspend or shut down now. The caller reads
+    /// the button through `confirm::show_choice`.
     SleepCountdown,
 }
 

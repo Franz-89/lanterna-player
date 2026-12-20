@@ -5,9 +5,9 @@ description: Open-file pickers and the dark two-button confirmation dialogs on e
 tags: [dialogs, open, confirm]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T15:19:48+01:00
+timestamp: 2026-12-20T15:45:48+01:00
 covers: [windows/src/dialogs/**, windows/src/dialogs.rs, macos/Sources/Lanterna/dialogs/**, linux/src/dialogs/**, linux/src/dialogs.rs]
-src_hash: 4ca5cd7c4a3b
+src_hash: f8f5136e7699
 ---
 PURPOSE: let the user pick media (several files make one playlist) or a subtitle file, enter a direct HTTP(S) address on Windows, and answer a yes/no style question in the app's own dark look instead of a light system message box. Questions come from other features (speech download, model deletion, translation offer, cast firewall).
 ENTRY: Windows `dialogs::{pick_file, take_picked, ask, ask_with_check, ask_unless_stopped}` (`windows/src/dialogs.rs`, `dialogs/picker.rs`, `dialogs/confirm/show.rs`); Linux `Inner::{open_dialog, pick_file}` (`linux/src/dialogs/ui.rs`), `confirm::{ask, ask_linked, ask_with_check}`; macOS `AppDelegate.chooseFile` (`macos/Sources/Lanterna/app/AppDelegate+Open.swift`), `ConfirmDialog` (`macos/Sources/Lanterna/dialogs/ConfirmDialog.swift`).
@@ -23,7 +23,7 @@ FLOW:
 DATA: none stored. `ask_with_check` returns the answer and the state of an initially unticked box (for "do not ask again" style options).
 CONTRACT: button sets: `OkCancel`, `YesNo`, `Download` ("Download"/"Cancel"), `Translate` ("Yes, translate"/"No"), `DeleteKeep` (Windows and Linux: "Delete the model"/"Keep it", the default is delete). macOS `ConfirmButtons` has `okCancel`, `yesNo`, `download`, `translate` and uses the Windows wording. Labels come from `i18n` keys, so a language switch applies at once.
 - Windows `FullResolution`: "Play at full resolution" (default) / "Keep the preview".
-- Windows `SleepCountdown`: "Do it now" (default) / "Cancel" for the sleep timer's suspend or shutdown countdown; Esc cancels; the caller closes it with the stop flag when the 30 s run out (features/series-playback).
+- Windows `SleepCountdown`: "Cancel" (default) / "Do it now" for the sleep timer's suspend or shutdown countdown, read through `confirm::show_choice` (the pressed button, `None` for Esc or withdrawn); the caller closes it with the stop flag when the 30 s run out (features/series-playback).
 RULES:
 - Never show a light system message box: Windows draws its own, Linux forces the dark `AdwAlertDialog`, macOS forces the dark appearance on `NSAlert`.
 - Linux has no firewall prompt; its questions are speech-component download, speech-model deletion and the translation notices (`ask_linked` adds a link to the text).

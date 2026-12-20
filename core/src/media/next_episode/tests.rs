@@ -24,6 +24,17 @@ fn the_trigger_is_the_credits_chapter_or_the_last_fifteen_seconds() {
     assert_eq!(trigger_position(&[], 0.0), None);
 }
 
+/// Calls `update` every 250 ms from `from_ms` up to and including `to_ms`; the last view.
+fn run(n: &mut NextEpisode, position: f64, paused: bool, from_ms: u64, to_ms: u64) -> NextView {
+    let mut view = NextView::Hidden;
+    let mut t = from_ms;
+    while t <= to_ms {
+        view = n.update(position, paused, t);
+        t += 250;
+    }
+    view
+}
+
 #[test]
 fn the_card_counts_ten_seconds_then_plays() {
     let mut n = armed(100.0);
@@ -35,28 +46,28 @@ fn the_card_counts_ten_seconds_then_plays() {
         }
     );
     assert_eq!(
-        n.update(104.0, false, 5_000),
+        run(&mut n, 104.0, false, 1_250, 5_000),
         NextView::Counting {
             remaining_ms: 6_000
         }
     );
-    assert_eq!(n.update(110.0, false, 11_000), NextView::PlayNow);
-    assert_eq!(n.update(111.0, false, 12_000), NextView::Hidden);
+    assert_eq!(run(&mut n, 110.0, false, 5_250, 11_000), NextView::PlayNow);
+    assert_eq!(n.update(111.0, false, 11_250), NextView::Hidden);
 }
 
 #[test]
 fn pausing_holds_the_countdown() {
     let mut n = armed(100.0);
     n.update(100.0, false, 0);
-    n.update(101.0, false, 1_000);
+    run(&mut n, 101.0, false, 250, 1_000);
     assert_eq!(
-        n.update(101.0, true, 31_000),
+        run(&mut n, 101.0, true, 1_250, 31_000),
         NextView::Counting {
             remaining_ms: 9_000
         }
     );
     assert_eq!(
-        n.update(101.0, false, 32_000),
+        run(&mut n, 101.0, false, 31_250, 32_000),
         NextView::Counting {
             remaining_ms: 8_000
         }
@@ -118,4 +129,39 @@ fn a_file_without_a_trigger_never_shows_the_card() {
     let mut n = NextEpisode::new(None);
     n.set_candidate(true);
     assert_eq!(n.update(1000.0, false, 0), NextView::Hidden);
+}
+
+#[test]
+fn an_early_credits_chapter_is_not_the_trigger() {
+    let song = SkipSegment {
+        kind: ChapterKind::Credits,
+        start: 100.0,
+        end: 200.0,
+    };
+    assert_eq!(trigger_position(&[song], 1400.0), Some(1385.0));
+}
+
+#[test]
+fn a_gap_in_the_clock_counts_at_most_half_a_second() {
+    let mut n = armed(100.0);
+    n.update(100.0, false, 0);
+    assert_eq!(
+        n.update(101.0, false, 60_000),
+        NextView::Counting {
+            remaining_ms: COUNTDOWN_MS - 500
+        }
+    );
+}
+
+#[test]
+fn a_hold_stops_the_countdown_clock() {
+    let mut n = armed(100.0);
+    n.update(100.0, false, 0);
+    n.hold(30_000);
+    assert_eq!(
+        n.update(101.0, false, 30_250),
+        NextView::Counting {
+            remaining_ms: COUNTDOWN_MS - 250
+        }
+    );
 }

@@ -204,6 +204,7 @@ impl App {
             ])?;
             p.set_repeat(mode)
         });
+        self.series_ensure_timer();
         self.sync_bar();
         self.sync_integrations();
         self.osd(crate::controls::osd::Osd::Repeat(mode));

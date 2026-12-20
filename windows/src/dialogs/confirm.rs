@@ -310,6 +310,8 @@ enum DialogInput<'a> {
 
 #[derive(Default)]
 struct Reply {
+    /// The button pressed (0 primary, 1 secondary); `None` when the dialog was dismissed or withdrawn.
+    chosen: Option<usize>,
     accepted: bool,
     ticked: bool,
     address: Option<String>,
@@ -560,6 +562,7 @@ fn show_dialog(
         let _ = unsafe { SetForegroundWindow(owner) };
     }
     Ok(Reply {
+        chosen: state.chosen,
         accepted: is_affirmative(state.chosen),
         ticked: state.ticked,
         address: state.address,

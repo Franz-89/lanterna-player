@@ -45,6 +45,17 @@ pub fn show_with_check(
         .map(|reply| (reply.accepted, reply.ticked))
 }
 
+/// Like [`show_unless`], returning which button was pressed (0 primary, 1 secondary), `None` when
+/// the dialog was dismissed or withdrawn.
+pub fn show_choice(
+    owner: HWND,
+    text: &str,
+    buttons: Buttons,
+    withdrawn: Option<Arc<AtomicBool>>,
+) -> windows::core::Result<Option<usize>> {
+    show_modal(owner, text, buttons, DialogInput::None, withdrawn).map(|reply| reply.chosen)
+}
+
 pub(crate) fn address(owner: HWND) -> windows::core::Result<Option<String>> {
     show_modal(
         owner,

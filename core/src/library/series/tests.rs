@@ -58,7 +58,7 @@ fn anime_style_numbers() {
         Some((None, 2, 2))
     );
     assert_eq!(ep("Show - 12v2.mkv"), Some((None, 12, 12)));
-    assert_eq!(ep("Show - 105 (BD 720p).mkv"), Some((None, 105, 105)));
+    assert_eq!(ep("Show - 15 (BD 720p).mkv"), Some((None, 15, 15)));
 }
 
 #[test]
@@ -210,4 +210,26 @@ fn files_follow_by_path() {
     assert!(follows(&a, &b));
     assert!(!follows(&b, &a));
     assert!(!follows(&a, &PathBuf::from("holiday.mp4")));
+}
+
+#[test]
+fn a_resolution_or_a_number_after_the_episode_is_not_a_range() {
+    assert_eq!(ep("Show.S01E01-720.mkv"), Some((Some(1), 1, 1)));
+    assert_eq!(ep("Show S01E01-10 Title.mkv"), Some((Some(1), 1, 1)));
+    assert_eq!(ep("Show S01E01-02.mkv"), Some((Some(1), 1, 2)));
+    assert_eq!(ep("Show S01E01-E02.mkv"), Some((Some(1), 1, 2)));
+}
+
+#[test]
+fn bare_numbers_in_movie_names_are_not_episodes() {
+    for name in [
+        "Movie - 300.mkv",
+        "1917 (2019).mkv",
+        "Movie.2019.1080p.x264.mkv",
+        "Movie x264.mkv",
+        "Movie - 1080p.mkv",
+    ] {
+        assert!(ep(name).is_none(), "{name}");
+    }
+    assert_eq!(ep("Show - 02.mkv"), Some((None, 2, 2)));
 }

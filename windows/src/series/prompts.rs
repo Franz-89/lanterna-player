@@ -1,6 +1,7 @@
 //! The two prompts that float over the video: the skip button and the next-episode card. This is
 //! their model, geometry and drawing; the application decides what they say and when.
 
+use crate::draw::ThumbBitmap;
 use crate::draw::gfx::{Canvas, Result};
 use crate::draw::widgets::{Kind, Widget, WidgetId};
 use crate::platform::util::Rect;
@@ -16,6 +17,10 @@ const BUTTON_H: f32 = 32.0;
 const PILL_PAD: f32 = 6.0;
 const CARD_W: f32 = 320.0;
 const CARD_H: f32 = 124.0;
+/// The picture of the next episode (16:9) at the left of the card's text.
+const THUMB_W: f32 = 88.0;
+const THUMB_H: f32 = 50.0;
+const THUMB_GAP: f32 = 12.0;
 const CARD_PAD: f32 = 16.0;
 
 /// Rough width of `text` in dip at the interface font size: wide (CJK) characters count double.
@@ -41,6 +46,8 @@ pub(crate) struct NextCard {
     pub progress: f32,
     pub play: Widget,
     pub cancel: Widget,
+    /// Room is kept at the left for the picture of the next episode.
+    pub thumb_slot: bool,
     pub body: Rect,
 }
 
@@ -81,6 +88,7 @@ impl NextCard {
         progress: f32,
         play: &'static str,
         cancel: &'static str,
+        thumb_slot: bool,
     ) -> Self {
         let button = |id, label| Widget::new(id, Kind::TextButton { label });
         Self {
@@ -89,6 +97,7 @@ impl NextCard {
             progress,
             play: button(WidgetId::NextPlay, play),
             cancel: button(WidgetId::NextCancel, cancel),
+            thumb_slot,
             body: Rect::default(),
         }
     }
@@ -221,18 +230,31 @@ impl SkipPill {
 }
 
 impl NextCard {
-    pub fn draw(&self, c: &Canvas) -> Result<()> {
+    pub fn draw(&self, c: &Canvas, thumb: Option<&ThumbBitmap>) -> Result<()> {
         let w = self.body.w;
         let inner = w - 2.0 * CARD_PAD;
+        let shift = if self.thumb_slot {
+            THUMB_W + THUMB_GAP
+        } else {
+            0.0
+        };
+        if self.thumb_slot {
+            let area = Rect::new(CARD_PAD, 14.0, THUMB_W, THUMB_H);
+            match thumb {
+                Some(t) => c.draw_bitmap_rounded(&t.bitmap, t.w as f32, t.h as f32, area, 6.0)?,
+                None => c.fill_rrect(area, 6.0, theme::THUMB_PLACEHOLDER),
+            }
+            c.stroke_rrect(area, 6.0, c.hairline(), theme::BUTTON_BORDER);
+        }
         c.text(
             &self.title,
-            Rect::new(CARD_PAD, 12.0, inner, 24.0),
+            Rect::new(CARD_PAD + shift, 12.0, inner - shift, 24.0),
             &c.fonts.button,
             theme::TEXT,
         );
         c.text(
             &self.detail,
-            Rect::new(CARD_PAD, 36.0, inner, 22.0),
+            Rect::new(CARD_PAD + shift, 36.0, inner - shift, 22.0),
             &c.fonts.osd,
             theme::TEXT_DIM,
         );

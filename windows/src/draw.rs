@@ -112,6 +112,8 @@ pub struct Ui {
     pub(crate) orient_hot: bool,
     /// The skip button and the next-episode card over the video.
     pub(crate) prompts: Prompts,
+    /// The picture on the next-episode card.
+    pub(crate) next_thumb: Option<ThumbBitmap>,
     // App::flush holds a shared reference while it batches these invalidations.
     pub(crate) bar_dirty: Cell<bool>,
     pub(crate) empty_dirty: Cell<bool>,
@@ -150,6 +152,7 @@ impl Ui {
             orient: None,
             orient_hot: false,
             prompts: Prompts::default(),
+            next_thumb: None,
             orient_dirty: Cell::new(true),
             bar_dirty: Cell::new(true),
             empty_dirty: Cell::new(true),
@@ -318,11 +321,25 @@ impl Ui {
 
     /// Shows, changes or removes the next-episode card.
     pub(crate) fn set_next_card(&mut self, card: Option<NextCard>) {
+        if card.is_none() {
+            self.next_thumb = None;
+        }
         self.prompts.next = card;
         self.layout_prompts();
     }
 
+    /// Puts the picture of the next episode on the card.
+    pub(crate) fn set_next_thumb(&mut self, image: &Image) -> Result<()> {
+        let scene = match self.scene.get_mut() {
+            Some(scene) => scene,
+            slot => slot.insert(Scene::new(self.hwnd)?),
+        };
+        self.next_thumb = Some(ThumbBitmap::new(&scene.gfx, image)?);
+        Ok(())
+    }
+
     pub(crate) fn clear_prompts(&mut self) {
+        self.next_thumb = None;
         self.prompts = Prompts::default();
     }
 

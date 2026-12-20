@@ -182,7 +182,9 @@ fn season_episode(s: &Scan) -> Option<Marker> {
                 break;
             }
             match s.number(k, 3) {
-                Some((n, e)) if n > last && (lettered || s.right_ok(e)) => {
+                // Without an `E` only a close follower counts (`S01E01-02`): `S01E01-720` and
+                // `S01E01-10 Title` are a resolution and a title.
+                Some((n, e)) if n > last && (lettered || (n - last <= 3 && s.right_ok(e))) => {
                     last = n;
                     end = e;
                 }
@@ -311,7 +313,8 @@ fn dashed_number(s: &Scan) -> Option<Marker> {
         if s.c[i] != '-' || s.c[i - 1] != ' ' || s.at(i + 1) != Some(' ') {
             continue;
         }
-        let Some((n, mut e)) = s.number(i + 2, 3) else {
+        // Two digits at most: `Movie - 300` is a title, not episode 300.
+        let Some((n, mut e)) = s.number(i + 2, 2) else {
             continue;
         };
         if NOT_EPISODES.contains(&n) {

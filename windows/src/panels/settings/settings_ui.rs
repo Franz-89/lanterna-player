@@ -183,6 +183,7 @@ impl App {
                         }
                         RowId::RememberRecent => self.refresh_recent(),
                         RowId::ClearerDialogue => self.clearer_dialogue_notice(),
+                        RowId::SkipIntro | RowId::AutoNextEpisode => self.series_ensure_timer(),
                         _ => {}
                     }
                 }

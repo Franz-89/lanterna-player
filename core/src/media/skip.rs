@@ -44,6 +44,9 @@ pub struct SkipTracker {
     /// Ranges whose automatic skip was undone: the button is shown, nothing happens by itself.
     ask_only: Vec<usize>,
     undo: Option<Undo>,
+    /// Playback is paused: the automatic skip does not wait.
+    paused: bool,
+    last_now: Option<u64>,
 }
 
 impl SkipTracker {
@@ -57,6 +60,27 @@ impl SkipTracker {
 
     pub fn set_mode(&mut self, mode: SkipMode) {
         self.mode = mode;
+    }
+
+    pub fn mode(&self) -> SkipMode {
+        self.mode
+    }
+
+    /// While paused the automatic skip waits: the time does not count towards its delay.
+    pub fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+    }
+
+    /// The prompts are not on screen: the time up to `now_ms` does not count towards the delay.
+    pub fn hold(&mut self, now_ms: u64) {
+        self.tick_clock(now_ms, true);
+    }
+
+    fn tick_clock(&mut self, now_ms: u64, hold: bool) {
+        let last = self.last_now.replace(now_ms);
+        if hold && let (Some(last), Some((i, at))) = (last, self.active) {
+            self.active = Some((i, at + now_ms.saturating_sub(last)));
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -81,6 +105,7 @@ impl SkipTracker {
     /// Looks at the playback `position` (seconds) at clock reading `now_ms`.
     pub fn update(&mut self, position: f64, now_ms: u64) -> SkipView {
         let mut view = SkipView::default();
+        self.tick_clock(now_ms, self.paused);
         if self.undo.is_some_and(|u| now_ms >= u.until_ms) {
             self.undo = None;
         }

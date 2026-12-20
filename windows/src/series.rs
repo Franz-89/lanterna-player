@@ -65,6 +65,8 @@ pub(crate) struct SeriesState {
     pub auto_kind: Option<ChapterKind>,
     /// The following episode of the open file, when the next file of the playlist is one.
     pub next_label: Option<String>,
+    /// The file the card announces.
+    pub next_path: Option<std::path::PathBuf>,
     pub next_shown: bool,
     pub ticking: bool,
 }
@@ -86,6 +88,7 @@ impl SeriesState {
             skip_message: None,
             auto_kind: None,
             next_label: None,
+            next_path: None,
             next_shown: false,
             ticking: false,
         }
@@ -120,15 +123,24 @@ impl App {
         self.series_ensure_timer();
     }
 
-    /// The playlist changed: is the next file the following episode of this one?
+    /// The playlist changed (a file opened, shuffle, repeat, rows added, removed or moved): is the
+    /// next file the following episode of this one?
     pub(crate) fn series_playlist_changed(&mut self) {
         let following = self.following_episode();
         self.series.next.set_candidate(following.is_some());
-        self.series.next_label = following;
+        let (label, path) = following.unzip();
+        self.series.next_label = label;
+        self.series.next_path = path;
+        self.series_ensure_timer();
+    }
+
+    /// Whether the current file is the last one a step forward can reach.
+    pub(crate) fn is_last_file(&self) -> bool {
+        !lanterna_core::library::playlist::can_step(self.folder, true, lanterna_core::Repeat::Off)
     }
 
     /// The row text of the next file when it is the following episode of the current one.
-    fn following_episode(&self) -> Option<String> {
+    fn following_episode(&self) -> Option<(String, std::path::PathBuf)> {
         if self
             .info
             .as_ref()
@@ -139,14 +151,16 @@ impl App {
         let list = self.engine.player()?.playlist()?;
         let next = list.items().get(list.index() + 1)?;
         let current = list.current()?;
-        lanterna_core::library::series::follows(current, next)
-            .then(|| lanterna_core::library::series::playlist_label(next))
-            .flatten()
+        if !lanterna_core::library::series::follows(current, next) {
+            return None;
+        }
+        lanterna_core::library::series::playlist_label(next).map(|label| (label, next.clone()))
     }
 
-    /// Starts the clock when something needs it.
+    /// Starts the clock when something needs it. The clock runs only while a skippable chapter, an
+    /// armed next-episode card, a visible prompt or the sleep timer has work to do.
     pub(crate) fn series_ensure_timer(&mut self) {
-        if self.series.ticking {
+        if self.series.ticking || !self.series_needs_timer() {
             return;
         }
         // SAFETY: plain timer call on our own window.
@@ -155,7 +169,14 @@ impl App {
     }
 
     fn series_needs_timer(&self) -> bool {
-        self.has_media
+        let skipping = self.settings.skip_intro != lanterna_core::SkipMode::Never
+            && !self.series.skip.is_empty();
+        let next = self.settings.auto_next_episode
+            && self.series.next.has_trigger()
+            && self.series.next.is_candidate()
+            && !self.series.next.is_cancelled();
+        let shown = self.series.skip_shown != SkipShown::Hidden || self.series.next_shown;
+        (self.has_media && (skipping || next || shown))
             || self.series.sleep.is_active()
             || self.series.countdown.is_some()
             || self.series.fade.base.is_some()
@@ -178,6 +199,9 @@ impl App {
             self.tick_skip(now);
             self.tick_next(now);
         } else {
+            // Hidden prompts do not use up the automatic skip or the countdown.
+            self.series.skip.hold(now);
+            self.series.next.hold(now);
             self.series_hide_prompts();
         }
         if !self.series_needs_timer() {

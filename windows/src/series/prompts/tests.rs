@@ -13,6 +13,7 @@ fn laid_out(skip: bool, next: bool) -> Prompts {
             0.0,
             "Play now",
             "Cancel",
+            true,
         ));
     }
     p.layout((1280.0, 720.0), 1280.0, 100.0);

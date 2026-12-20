@@ -44,10 +44,36 @@ pub(crate) fn setting_text(setting: SleepSetting, minutes_left: Option<u32>) -> 
     }
 }
 
-/// How the dialog's answer is read: only "do it now", or the time running out, carries the action
-/// out. Closing the dialog or cancelling does not.
-pub(crate) fn power_goes_ahead(accepted: bool, expired: bool) -> bool {
-    accepted || expired
+/// How the countdown dialog ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PowerAnswer {
+    /// "Do it now".
+    Now,
+    /// Cancel, Esc, or the dialog could not be shown: the PC stays on.
+    Cancelled,
+    /// The 30 s ran out and the app closed the dialog.
+    Expired,
+}
+
+/// Reads the dialog: `chosen` is the pressed button (0 Cancel, 1 Do it now) or `None` for Esc or a
+/// closed dialog; `withdrawn` is whether the app closed it at the deadline. Only an explicit
+/// "Do it now" or an unanswered deadline carries the action out.
+pub(crate) fn read_power_answer(chosen: Option<usize>, withdrawn: bool) -> PowerAnswer {
+    match chosen {
+        Some(1) => PowerAnswer::Now,
+        Some(_) => PowerAnswer::Cancelled,
+        None if withdrawn => PowerAnswer::Expired,
+        None => PowerAnswer::Cancelled,
+    }
+}
+
+/// Whether an answer carries the action out, given whether the deadline passed.
+pub(crate) fn power_goes_ahead(answer: PowerAnswer, deadline_passed: bool) -> bool {
+    match answer {
+        PowerAnswer::Now => true,
+        PowerAnswer::Cancelled => false,
+        PowerAnswer::Expired => deadline_passed,
+    }
 }
 
 /// Carries out an action that stops the PC.
@@ -97,18 +123,15 @@ impl App {
             self.sleep_fire();
         }
         self.tick_power_countdown(now);
-        let remaining =
-            (self.info.as_ref().map_or(0.0, |i| i.duration) - self.st.position).max(0.0);
-        let is_last = !lanterna_core::library::playlist::can_step(
-            self.folder,
-            true,
-            lanterna_core::Repeat::Off,
-        );
-        let gain = self
-            .series
-            .sleep
-            .minutes_gain(now)
-            .min(self.series.sleep.end_gain(remaining, is_last));
+        // The end of the file is known only with a real duration: without one nothing fades.
+        let end_gain = match self.info.as_ref().map(|i| i.duration) {
+            Some(duration) if duration.is_finite() && duration > 0.0 => {
+                let remaining = (duration - self.st.position).max(0.0);
+                self.series.sleep.end_gain(remaining, self.is_last_file())
+            }
+            _ => 1.0,
+        };
+        let gain = self.series.sleep.minutes_gain(now).min(end_gain);
         self.apply_fade(gain);
     }
 
@@ -173,13 +196,18 @@ impl App {
         let spawned = std::thread::Builder::new()
             .name("lanterna-sleep-countdown".into())
             .spawn(move || {
-                let accepted = dialogs::ask_unless_stopped(
+                let chosen = dialogs::confirm::show_choice(
                     HWND(owner as *mut _),
                     &text,
                     Buttons::SleepCountdown,
-                    &flag,
-                );
-                events.push(CoreEvent::PowerAnswer(accepted));
+                    Some(Arc::clone(&flag)),
+                )
+                .unwrap_or_else(|e| {
+                    log::warn!("cannot show the sleep countdown dialog: {e}");
+                    Some(0)
+                });
+                let answer = read_power_answer(chosen, flag.load(Ordering::SeqCst));
+                events.push(CoreEvent::PowerAnswer(answer));
             });
         if let Err(e) = spawned {
             // Without a way to cancel, the PC is left alone.
@@ -222,12 +250,12 @@ impl App {
         }
     }
 
-    /// The countdown dialog closed: `accepted` is the "do it now" button.
-    pub(crate) fn on_power_answer(&mut self, accepted: bool) {
+    /// The countdown dialog closed.
+    pub(crate) fn on_power_answer(&mut self, answer: PowerAnswer) {
         let Some(countdown) = self.series.countdown.take() else {
             return;
         };
-        if !power_goes_ahead(accepted, countdown.expired) {
+        if !power_goes_ahead(answer, countdown.expired) {
             self.osd(Osd::Text(Key::OsdSleepCancelled));
             return;
         }

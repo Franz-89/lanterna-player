@@ -112,6 +112,7 @@ impl App {
                         self.loading = false;
                     }
                     self.sync_playlist();
+                    self.series_playlist_changed();
                     self.sync_bar();
                     self.sync_integrations();
                 }
@@ -140,7 +141,7 @@ impl App {
                 CoreEvent::Cast(event) => self.on_cast_event(event),
                 CoreEvent::Speech(event) => self.on_speech_event(event),
                 CoreEvent::Translate(event) => self.on_translate_event(event),
-                CoreEvent::PowerAnswer(go) => self.on_power_answer(go),
+                CoreEvent::PowerAnswer(answer) => self.on_power_answer(answer),
                 CoreEvent::CredentialsCleaned => {
                     if !self.settings.credentials_cleaned {
                         self.settings.credentials_cleaned = true;

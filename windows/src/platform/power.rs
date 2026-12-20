@@ -2,8 +2,10 @@
 //! code that decides when to call them can be tested without ever running them.
 
 use std::io;
+use std::os::windows::process::CommandExt;
 use std::process::Command;
 use windows::Win32::System::Power::SetSuspendState;
+use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
 /// What the sleep timer may do to the machine.
 pub trait Power {
@@ -18,12 +20,17 @@ pub struct SystemPower;
 
 impl Power for SystemPower {
     fn suspend(&self) -> io::Result<()> {
-        // SAFETY: plain call; sleep rather than hibernate, and no forcing of other programs.
-        if unsafe { SetSuspendState(0, 0, 0) } != 0 {
-            Ok(())
-        } else {
-            Err(io::Error::last_os_error())
-        }
+        // The call returns only after the PC wakes: it runs on its own thread so the window keeps
+        // answering. `BOOLEAN` is a byte, nonzero on success.
+        std::thread::Builder::new()
+            .name("lanterna-suspend".into())
+            .spawn(|| {
+                // SAFETY: plain call; sleep rather than hibernate, no forcing of other programs.
+                if unsafe { SetSuspendState(0, 0, 0) } == 0 {
+                    log::warn!("cannot suspend: {}", io::Error::last_os_error());
+                }
+            })
+            .map(|_| ())
     }
 
     fn shutdown(&self) -> io::Result<()> {
@@ -34,8 +41,19 @@ impl Power for SystemPower {
                 .join("shutdown.exe"),
         )
         .args(["/s", "/t", "0"])
+        .creation_flags(CREATE_NO_WINDOW.0)
         .spawn()
-        .map(|_| ())
+        // The program returns at once; waiting reaps it.
+        .and_then(|mut child| child.wait())
+        .and_then(|status| {
+            if status.success() {
+                Ok(())
+            } else {
+                Err(io::Error::other(format!(
+                    "shutdown.exe exited with {status}"
+                )))
+            }
+        })
     }
 }
 

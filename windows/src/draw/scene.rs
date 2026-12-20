@@ -437,9 +437,9 @@ impl Scene {
                 let b = card.body;
                 self.next
                     .place(&self.gfx, s, b, theme::CONTROL_RADIUS * 2.0, theme::GLASS)?;
-                self.next
-                    .front
-                    .paint(&self.gfx, (b.w, b.h), s, true, |c| card.draw(c))?;
+                self.next.front.paint(&self.gfx, (b.w, b.h), s, true, |c| {
+                    card.draw(c, ui.next_thumb.as_ref())
+                })?;
             }
             None => self.next.back.set_opacity(0.0)?,
         }

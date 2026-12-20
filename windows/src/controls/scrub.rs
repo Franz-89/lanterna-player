@@ -200,6 +200,7 @@ impl App {
     pub fn on_thumb_ready(&mut self) {
         match self.thumbs.as_ref().and_then(ThumbWorker::take_result) {
             Some(ThumbResult::Cover(cover)) => self.on_cover_ready(cover),
+            Some(ThumbResult::Next { path, image }) => self.on_next_thumb(path, image),
             Some(ThumbResult::Frame { secs, image })
                 if !self.win.audio
                     && self.media_preview_allowed()

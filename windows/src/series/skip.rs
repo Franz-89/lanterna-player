@@ -29,6 +29,7 @@ impl App {
     /// Follows the position through the chapters and keeps the prompt in step.
     pub(super) fn tick_skip(&mut self, now: u64) {
         self.series.skip.set_mode(self.settings.skip_intro);
+        self.series.skip.set_paused(self.st.paused);
         let position = self.st.position;
         let before = self.series.skip.segment_at(position);
         let view = self.series.skip.update(position, now);

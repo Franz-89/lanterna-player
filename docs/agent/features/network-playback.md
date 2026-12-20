@@ -5,9 +5,9 @@ description: HTTP and HTTPS playback, address identity in recents and resume, an
 tags: [network, playback, address]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T14:45:16+01:00
+timestamp: 2026-12-20T15:45:48+01:00
 covers: [core/src/media/address.rs]
-src_hash: fe41fec6fd2f
+src_hash: 34191510d08d
 ---
 PURPOSE: open a direct HTTP(S) media source, including HLS or DASH, with the same playback and library controls as a local source.
 ENTRY: `media::address::parse`, `Player::open_address` → `Shared::load_address`. Windows `App::prompt_address` / `paste_address` → `Engine::open`.
