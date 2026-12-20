@@ -1278,7 +1278,7 @@
 - [x] Install instructions in the README and in the release notes (the site has no Linux section yet: add one with the first release that includes Linux)
 - [x] Verification: release-workflow dry run on the branch, then `pages.yml` dry run with its bundles; commit and PR
   - Note: release dry run 50505074776, both Flatpak jobs green with signed commits and bundles (build-macos failed on `ShaderSourceTests` GLSL validation, unrelated). Pages dry run 50508405775: repository 64 MB, x86_64 and aarch64 verify with the key, a wrong key is rejected, `flatpak install --no-deps` from the repository succeeds. Not yet exercised: the real deploy and its `check` job, which run on the first published release with Linux bundles.
-  - Note (2026-12-20): first real run with v0.8.0. The deploy was first rejected because the `github-pages` environment allowed only the `initial-development` branch, while `release: published` runs on the tag; added the deployment rule for tags `v*`, rerun green (build, deploy, `check`), `https://lanternaplayer.com/flatpak/` serves the repository and the `.flatpakref`.
+  - Note (2026-12-20): first real run with v0.8.0. The deploy was first rejected because the `github-pages` environment allowed only the `initial-development` branch, while `release: published` runs on the tag; added deployment rules for tags `v*` and for `main` (its push deploy on 2026-12-19 had been rejected the same way), rerun green (build, deploy, `check`), `https://lanternaplayer.com/flatpak/` serves the repository and the `.flatpakref`.
 
 ### 6.E Waiting for the user
 
