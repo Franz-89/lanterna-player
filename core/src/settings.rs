@@ -121,6 +121,7 @@ pub struct Settings {
     pub remember_position: bool,
     pub remember_recent: bool,
     pub clearer_dialogue: bool,
+    pub audio_passthrough: bool,
     /// mpv device name. `None` lets mpv follow the system default.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub audio_device: Option<String>,
@@ -198,6 +199,7 @@ impl Settings {
             remember_position: true,
             remember_recent: true,
             clearer_dialogue: false,
+            audio_passthrough: false,
             audio_device: None,
             hardware_decoding: true,
             seek_step_secs: 5,

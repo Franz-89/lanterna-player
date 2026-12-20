@@ -32,10 +32,7 @@ pub fn thumb_key(entry: &RecentEntry) -> (PathBuf, u64) {
 }
 
 pub fn recent_name(path: &Path) -> String {
-    path.file_name()
-        .unwrap_or(path.as_os_str())
-        .to_string_lossy()
-        .into_owned()
+    lanterna_core::media::address::display_name(path)
 }
 
 // Vertical layout, in DIPs, of the start screen with Continue watching: the title, the Open button

@@ -5,9 +5,9 @@ description: Turns keyboard, mouse, wheel, touchpad gestures and file drops into
 tags: [input, keyboard, shortcuts, mouse]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:57:15+01:00
+timestamp: 2026-12-20T13:43:43+01:00
 covers: [windows/src/input.rs, windows/src/input/**, macos/Sources/Lanterna/input/**, macos/Tests/LanternaTests/input/**, linux/src/input.rs, linux/src/input/**]
-src_hash: 22fab628de61
+src_hash: f7ed1eb902de
 ---
 PURPOSE: one player, one set of keys. Every platform maps the same physical keys to the same player actions (Space/K pause, arrows seek and volume, J/L ±10 s, M, [ ], N/P, S/A, F, I, R...), with the platform's primary modifier for app-level chords (Ctrl on Windows and Linux, ⌘ on macOS). The table is the single source for the keys, the menu key hints and the shortcuts panel, so they cannot drift.
 ENTRY:
@@ -31,7 +31,7 @@ RULES:
 - 360 keys (`LookStep`, `ZoomView`, `ResetView`) apply only to 360 video; on flat video they are not consumed.
 - Pinch: touchpad pinch zooms a 360 video; on macOS it otherwise enters/leaves fullscreen.
 - Per platform (differences and why):
-  - Windows: Ctrl+arrows turn the 360 view, Ctrl+Plus/Minus zoom; Q and Ctrl+W quit; Ctrl+S or PrtSc screenshot; Tab/Shift+Tab move the focus ring; Menu key and Shift+F10 open the context menu. The table also holds `Focus` topic rows.
+  - Windows: Ctrl+arrows turn the 360 view, Ctrl+Plus/Minus zoom; Q and Ctrl+W quit; Ctrl+S or PrtSc screenshot; Tab/Shift+Tab move the focus ring; Menu key and Shift+F10 open the context menu. Ctrl+L opens the address dialog, Ctrl+V plays a copied HTTP(S) address, Ctrl+I toggles statistics. The table also holds `Focus` topic rows.
   - macOS: ⌥+arrows turn the view because ⌃+arrows are Mission Control's; ⌘+ / ⌘− zoom. `KeyMap` ignores ⌘/⌃/⌥ chords (they belong to the menu bar or the system) except those 360 keys. Bare Q does not quit (Mac convention); ⌘Q/⌘W do. Trackpad horizontal scroll seeks proportionally to distance (`ScrollTracker`), vertical scroll is volume; `PinchTracker` drives fullscreen by pinch. No Focus topic: bar controls use VoiceOver/Full Keyboard Access.
   - Linux: Ctrl replaces ⌘ where macOS has it; Ctrl+Q, Ctrl+W and plain Q quit (GNOME); F11, Enter and Alt+Enter fullscreen; Print screenshot; F1 or Ctrl+? (also Ctrl+/) show the panel. Keys are ignored when Super/Meta is held (compositor), and while a popover or text field has focus (`key_target_is_own`). Wheel steps accumulate smooth touchpad scrolling (`WheelSteps`, 40 px per step). `Inner::on_key` tracks held keys by hardware keycode to tell repeats from presses. Pure table, no GTK types, so it is unit tested (linux/src/input/tests.rs).
 GOTCHAS:

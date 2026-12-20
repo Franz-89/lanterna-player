@@ -5,22 +5,22 @@ description: How audio and subtitle tracks are chosen automatically and by the u
 tags: [tracks, subtitles, audio, core]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:57:15+01:00
+timestamp: 2026-12-20T13:44:50+01:00
 covers: [core/src/media/tracks.rs, core/src/media/tracks/**, windows/src/tracks.rs, windows/src/tracks/**, macos/Sources/Lanterna/tracks/**, macos/Tests/LanternaTests/tracks/**, linux/src/tracks.rs, linux/src/tracks/**, core/tests/integration/tracks_and_settings.rs]
-src_hash: 9f7d561cf95f
+src_hash: 90732db99bb1
 ---
 PURPOSE: pick the right audio and subtitle track the moment a file opens (no decoder restart), let the user change them (menu, S and A keys, load a subtitle file), remember each file's choice, and show tracks with readable labels in the interface language.
 ENTRY: core/src/media/tracks.rs `choose_tracks_with_file_prefs`, `next_track_id`, `track_label_parts`, `canonical_language`, `lang_matches`, `preferred_language_options`, `apply_preferred_language`; player side `Shared::apply_choice` (engine/player/load.rs), `Player::select_audio`, `select_subtitle`, `add_subtitle_file`, `replace_external_subtitle`, `set_subtitle_bottom_inset` (engine/player/options.rs). Apps: windows/src/tracks/cycle.rs `cycle_subtitles`, `cycle_audio`, `load_subtitles`; linux/src/tracks/subtitles.rs `toggle_subtitles`, `track_osd` (cycling in linux/src/input/commands.rs); macOS ControlsController+Subtitles.swift `showSubtitleMenu`, TrackCycle.swift.
 FLOW:
-1. Load: in the `on_preloaded` hook the core parses `track-list` (`parse_tracks`), hides the twin's external audio on merged Insta360 files (`visible_tracks`), reads the file's remembered prefs (`FilePrefs` in the resume store, keyed by `file_key`) and calls `choose_tracks_with_file_prefs`; the ids are set as `aid`/`sid`.
+1. Load: in the `on_preloaded` hook the core parses `track-list` (`parse_tracks`), hides the twin's external audio on merged Insta360 files (`visible_tracks`), reads the file's remembered prefs (`FilePrefs` in the resume store, keyed by the local file identity or exact network address) and calls `choose_tracks_with_file_prefs`; the ids are set as `aid`/`sid`.
 2. Choice rules: audio = the file's remembered track if still there, else first match of `audio_languages`, else the `default` track, else the first. Subtitle = remembered choice (Off beats even forced tracks; a remembered Track(id) if present), else by `SubtitleMode`: Off → none; Always → best by `subtitle_languages`; Auto → forced track in the audio language, else none when the audio already is in the preferred subtitle language, else the preferred-language track (non-forced first).
 3. User picks: `select_audio(id)` / `select_subtitle(Option<id>)` set `aid`/`sid` and save the choice in the file's prefs (`change_file_preferences`, only for the loaded file). `select_audio` is a no-op for merged Insta360 files (their graph takes the first file's audio).
 4. Cycling: `next_track_id(ids, current, allow_off)`: not selected or unknown → first; after the last → None (subtitles) or first (audio). Subtitles cycle off → 1 → … → last → off; audio never goes off. Result shown as an OSD with `track_label_parts`.
 5. External files: `add_subtitle_file` runs `sub-add <path> select`; mpv itself finds neighbours (`sub-auto=fuzzy`, `sub-file-paths=subs:Subs:sub:Subtitles`). Generated and translated subtitles use `replace_external_subtitle` (remove old tracks, add new, keep what was selected; features/speech-generation).
-6. Settings change: `update_settings` re-runs only the subtitle choice (`rechoose_subtitle`, current audio kept) when subtitle mode or languages change; other settings apply to the next file.
+6. Settings change: `update_settings` re-runs only the subtitle choice (`rechoose_subtitle`, current audio kept) when subtitle mode or languages change. Audio passthrough updates `audio-spdif` live and keeps the dialogue filter out of the bitstream path.
 7. Bar clearance: `set_subtitle_bottom_inset(inset_px, window_height_px)` → `sub-pos` so text and ASS lines rise above the control bar; ASS lines with `\pos` stay.
 DATA:
-- `Track{id, kind, title, lang, codec, default, forced, external, albumart}`; `TrackChoice{audio, subtitle}`; `SubtitleTrackChoice::{Off, Track(id)}` in `FilePrefs` (also `audio_track`, `sub_delay`, `audio_delay`, `rotation`).
+- `Track{id, kind, title, lang, codec, default, forced, external, albumart}`; `TrackChoice{audio, subtitle}`; `SubtitleTrackChoice::{Off, Track(id)}` in `FilePrefs` (also `audio_track`, `sub_delay`, `audio_delay`, `rotation`, `speed`).
 - `TrackPrefs{audio_languages, subtitle_languages, subtitle_mode}` come from `Settings`; a preference keeps ≤ 3 languages (`PREFERRED_LANGUAGES_KEPT`); `PREFERRED_LANGUAGES` = it en fr de es pt ja ko zh ru.
 - Subtitle styling in settings: `subtitle_scale` → `sub-scale`; `subtitle_background` → dark `background-box` style (`SubStyle`), mpv's own style restored when off.
 CONTRACT:

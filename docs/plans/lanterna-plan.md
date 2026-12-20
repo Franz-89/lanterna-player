@@ -879,15 +879,20 @@
 - Technical statistics (Video ▸ Statistics, Ctrl+I): a glass-style app panel, not the mpv overlay (it does not depend on Lua or the mpv OSD), with file, container, video and audio codecs, resolution, frames per second, HDR and Dolby Vision, bitrate, hardware decoding in use, lost and dropped frames, audio-video sync, audio output. Updated once per second only while open; a button copies everything to the clipboard for bug reports.
 - Remembered speed: first check what Lanterna currently does when changing files and reopening. Goal: within the same playlist, the next file keeps the speed; each file remembers its speed like delays; a new file opened from outside starts at 1×.
 
-- [ ] Verify current speed behavior; decision recorded here
-- [ ] Core: resume playback and recents with addresses; per-file speed; passthrough setting; with tests
-- [ ] Windows: Open ▸ Address…, Ctrl+L and Ctrl+V, network errors
-- [ ] Windows: passthrough in settings and volume warning
-- [ ] Windows: statistics panel with copy to clipboard
-- [ ] Windows: remembered speed according to the decision
-- [ ] Text in the ten languages, documentation, user verification (passthrough with the user's amplifier)
-- [ ] Verification: tests and clippy; real-world test with an MP4 and an HLS playlist from an address, statistics on a 4K HDR file and a file with software decoding; 3.O usability test; startup unchanged
+- Speed before this section: playlist steps, reopens and unrelated opens all inherited the session speed; a fresh launch started at 1×. Decision: playlist steps carry the current speed; a file reopened on its own restores its remembered speed; a new file from outside starts at 1×.
+- Addresses and passthrough need a libmpv with FFmpeg network (SChannel TLS, libxml2 for DASH) and the S/PDIF muxer: the recipe is updated, but the released `libmpv-bin-1` has neither. A `libmpv-bin-2` service build (with matching sources) must be published and pinned in `ci.yml` and `release.yml` before the next release.
+- [x] Verify current speed behavior; decision recorded here
+- [x] Core: resume playback and recents with addresses; per-file speed; passthrough setting; with tests
+- [x] Windows: Open ▸ Address…, Ctrl+L and Ctrl+V, network errors
+- [x] Windows: passthrough in settings and volume warning
+- [x] Windows: statistics panel with copy to clipboard
+- [x] Windows: remembered speed according to the decision
+- [x] Text in the ten languages, documentation
+- [ ] User verification: passthrough with the user's amplifier
+- [ ] Publish `libmpv-bin-2` (network, S/PDIF) with its sources and pin it in CI and release (needs the user's OK)
+- [x] Verification: tests and clippy; real-world test with an MP4 and an HLS playlist from an address, statistics on a 4K HDR file and a file with software decoding; 3.O usability test; startup unchanged
 - [ ] Website and release notes updated
+  - Done on 2026-12-20: live check with a network-enabled dev libmpv: typed and pasted http/HLS addresses play, `file:`/`ftp:` rejected, refused port gives the message at once; statistics on the 4K HDR sample; copied report without credentials or query; speed rules as decided; startup median about 200 ms (machine busy).
 
 ### 3.Y Phone remote control
 

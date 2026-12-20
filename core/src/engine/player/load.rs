@@ -52,6 +52,12 @@ impl Shared {
         ))
     }
 
+    pub(super) fn load_address(&self, address: &str) -> Result<()> {
+        let result = self.load_file(&mut lock(&self.file), Path::new(address), None, None, false);
+        self.flush_resume();
+        result
+    }
+
     pub(super) fn load(&self, path: &Path, playlist: Option<FolderPlaylist>) -> Result<()> {
         let plan = self.insta_plan(path);
         let result = self.load_file(&mut lock(&self.file), path, playlist, plan, false);
@@ -78,19 +84,31 @@ impl Shared {
         if self.stop.load(Ordering::SeqCst) {
             return Err(CoreError::Shutdown);
         }
-        // Insta360 files load as one picture with both lenses; any other file loads with no options.
+        // Insta360 loads can combine two lenses. Address loads restrict FFmpeg's I/O.
         let target = plan.as_ref().map_or(path, |p| p.main.as_path());
-        let target_str = path_str(target)?;
+        let source_address = address::from_path(target);
+        let target_str = match source_address {
+            Some(url) => address::mpv_address(url),
+            None => path_str(target)?.into(),
+        };
         self.record_resume(f);
         let previous = f.insta;
         let new = InstaFile::from_plan(plan.as_ref());
         f.insta = new;
-        let loaded = match plan.as_ref().filter(|p| !p.options.is_empty()) {
-            Some(plan) => {
+        let address_options = source_address.map(|_| address::load_options());
+        let options = address_options.as_deref().or_else(|| {
+            plan.as_ref()
+                .map(|p| p.options.as_str())
+                .filter(|options| !options.is_empty())
+        });
+        let loaded = match options {
+            Some(options) => {
                 self.mpv
-                    .command(&["loadfile", target_str, "replace", "-1", &plan.options])
+                    .command(&["loadfile", target_str.as_ref(), "replace", "-1", options])
             }
-            None => self.mpv.command(&["loadfile", target_str, "replace"]),
+            None => self
+                .mpv
+                .command(&["loadfile", target_str.as_ref(), "replace"]),
         };
         if let Err(e) = loaded {
             // The plan does not apply to a file that did not load; the one still playing keeps its state.
@@ -100,6 +118,12 @@ impl Shared {
         // Only a file that did load supersedes the playing one's level track; a failed load keeps it.
         self.cancel_level_track();
         f.generation += 1;
+        f.address = source_address.map(str::to_owned);
+        f.carry_speed = same_recording || (playlist.is_none() && source_address.is_none());
+        if let Some(url) = source_address {
+            log::debug!("opening address {}", address::log_label(url));
+            f.playlist = None;
+        }
         f.merged_main = plan.as_ref().filter(|p| p.merged).map(|p| p.main.clone());
         f.merged_plan = plan.as_ref().filter(|p| p.merged).cloned();
         f.watch = f
@@ -116,7 +140,11 @@ impl Shared {
         f.guard = None;
         f.pending = None;
         f.chosen = None;
-        f.detect = spawn_detection(target);
+        f.detect = if source_address.is_none() {
+            spawn_detection(target)
+        } else {
+            None
+        };
         f.level_source = plan.as_ref().map(|_| target.to_path_buf());
         f.level_request = None;
         f.seek_flag = false;
@@ -153,7 +181,10 @@ impl Shared {
     /// Sets the per-file start position before playback can produce its first frame.
     fn apply_resume(&self, key: Option<&str>, info: &MediaInfo) -> Option<f64> {
         let rules = self.resume_rules(info.kind);
-        if !lock(&self.settings).remember_position || info.duration < rules.min_duration {
+        if !lock(&self.settings).remember_position
+            || info.duration < rules.min_duration
+            || (address::parse(&info.path).is_ok() && !address::seekable(&self.mpv, info.duration))
+        {
             return None;
         }
         let start = lock(&self.resume).resume_position(key?, &rules)?;
@@ -225,7 +256,10 @@ impl Shared {
 
     pub(super) fn update_dialogue_filter(&self, allow_downmix: bool) -> Result<()> {
         let mut active = lock(&self.dialogue_filter);
-        let enabled = lock(&self.settings).clearer_dialogue;
+        let settings = lock(&self.settings);
+        // Keep the audio filter chain clear so mpv can negotiate bitstream output.
+        let enabled = settings.clearer_dialogue && !settings.audio_passthrough;
+        drop(settings);
         let (source, output) = if enabled && allow_downmix {
             (
                 self.mpv.get_property_i64(AUDIO_SOURCE_CHANNELS).ok(),
@@ -351,14 +385,23 @@ impl Shared {
         let preview_missing_lens = f.preview.as_ref().is_some_and(|p| p.missing_lens);
         let path = match &preview {
             Some((identity, ..)) => identity.clone(),
-            None => self.mpv.get_property_string("path").unwrap_or_default(),
+            None => f
+                .address
+                .clone()
+                .unwrap_or_else(|| self.mpv.get_property_string("path").unwrap_or_default()),
         };
-        let key = file_key(Path::new(&path)).ok();
+        let key = source_key(Path::new(&path)).ok();
         let prefs = self.file_preferences(key.as_deref());
         if let Err(e) = self.mpv.set_property_string("sub-visibility", "yes") {
             log::warn!("cannot restore subtitle visibility: {e}");
         }
         self.apply_file_preferences(prefs);
+        if !f.carry_speed {
+            let speed = prefs.speed.unwrap_or(1.0);
+            if let Err(e) = self.mpv.set_property_f64("speed", speed) {
+                log::warn!("cannot apply playback speed: {e}");
+            }
+        }
         let choice = self.apply_choice(&tracks, prefs);
         // Allow the audio output to negotiate its layout before selecting a downmix.
         if let Err(e) = self.update_dialogue_filter(false) {

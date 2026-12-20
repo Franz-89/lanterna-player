@@ -5,16 +5,16 @@ description: Seek-bar preview thumbnails and audio cover art made by a second he
 tags: [thumbnails, cache, controls]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:57:15+01:00
+timestamp: 2026-12-20T14:30:27+01:00
 covers: [core/src/media/thumbnails.rs, core/src/media/thumbnails/**, macos/ffi/src/thumbnail.rs, windows/src/controls/thumb.rs, linux/src/controls/thumb/**, linux/src/controls/thumb.rs]
-src_hash: 6b62351abd11
+src_hash: bae9eabc792d
 ---
 PURPOSE: hovering the seek bar shows the frame at that time; the start screen's "Continue watching" rows, the audio window and OS now-playing artwork show a picture of the file. One generator in core serves every app, so frames are cached on disk and reused across sessions.
 ENTRY: `ThumbnailGenerator::{new, thumbnail_at, cover_art, shutdown}` (`core/src/media/thumbnails.rs`); macOS FFI object of the same name (`macos/ffi/src/thumbnail.rs`); app workers `ThumbWorker` in `windows/src/controls/thumb.rs` and `linux/src/controls/thumb.rs`; Mac callers `macos/Sources/Lanterna/controls/SeekPreview.swift` (+ `ThumbnailLoader.swift`), `empty_state/RecentThumbnails.swift`, `video/ArtworkGenerator.swift`.
 FLOW:
 1. `new(lib, cache_dir)`: creates `<cache>/.work-<pid>-<n>`, starts a headless mpv (`vo=image`, JPEG quality 80, `vf=scale=320:-2`, `frames=1`, `hr-seek=no`, `ao=null`, `hwdec=no`) and one worker thread `lanterna-thumbs`. Missing image VO → `CoreError::Unsupported`.
 2. The worker first runs `cache::tidy(cache_dir)` (before any job), then loops over jobs.
-3. `thumbnail_at(path, secs)`: invalid or negative time → error; time floored to a bucket of `BUCKET_SECS` = 5 s; output `<cache>/<file_key>/<bucket 8 digits><version tag>.jpg`; an existing file is returned without a job.
+3. `thumbnail_at(path, secs)`: invalid or negative time → error; time floored to a bucket of `BUCKET_SECS` = 5 s; output `<cache>/<file_key or address hash>/<bucket 8 digits><version tag>.jpg`; an existing file is returned without a job.
 4. A job plays one frame (`loadfile … start=<secs>`), the VO writes a JPEG into the work dir (name not fixed: highest-numbered file wins), which is moved to the cache name. Wait limits: job 15 s, caller 30 s.
 5. A new request for the same file cancels older queued ones (`CoreError::Cancelled`); the app side also keeps only the newest request.
 6. `cover_art(path)`: embedded cover, else sibling `cover|folder|front|albumart` + `.jpg/.jpeg/.png`; cached as `cover.jpg`; `None` for video and for audio without cover.
@@ -25,6 +25,7 @@ RULES:
 - Cache pruning (`cache::prune`, run by `tidy` at generator start): per-file folders older than `MAX_FOLDER_AGE` (90 days since the newest file change) go, then oldest first until the total is ≤ `MAX_CACHE_BYTES` (500 MB, about 25 000 thumbnails). Only folders whose name is a 16-hex `file_key` are touched; nothing else in the folder is ever deleted.
 - Scratch folders of dead processes are removed (`sweep_stale_work`): on unix by asking whether the pid runs, elsewhere when untouched for 7 days. The folder of a running process (this one included) stays.
 - A generator is created lazily on the first request (Linux: a session that never hovers the bar pays nothing; Mac recent rows drop theirs when a file starts playing).
+- Network seek thumbnails require a finite, fully seekable and non-adaptive source. The thumbnail mpv uses the same address load options and 15 s network I/O timeout as the main player. Address jobs disable nested references so no playlist expansion can leave events queued for the next job. Windows skips recent-row thumbnails and audio cover requests for addresses.
 - Seek previews are keyframe-accurate (`hr-seek=no`), 0.15-0.5 s each.
 GOTCHAS:
 - The second mpv shares the loaded libmpv (dlopen is reference counted); `shutdown` is idempotent.
@@ -32,4 +33,4 @@ GOTCHAS:
 - A late end-of-file or frame of an abandoned file must not leak into the next job: the worker stops the file and waits up to 2 s for its `EndFile`.
 - `linux/src/controls/thumb.rs` also holds the `Latest<T>` slot and a 48-texture LRU (`ThumbCache`) keyed by bucket.
 CHANGE: new mpv option or filter → `ThumbnailGenerator::new` / worker; cache limits → `cache.rs` constants and `cache/tests.rs`; new consumer → own generator + decode on a background thread. Verify `cargo test -p lanterna-core media::thumbnails` (integration needs libmpv).
-SEE: features/controls-bottom-bar, features/empty-state, features/audio-mode, features/media-session, features/camera-formats, integrations/libmpv-api
+SEE: features/network-playback, features/controls-bottom-bar, features/empty-state, features/audio-mode, features/media-session, features/camera-formats, integrations/libmpv-api

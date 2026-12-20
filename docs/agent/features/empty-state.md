@@ -5,16 +5,16 @@ description: The screen shown while no file is open: lantern, open prompt and th
 tags: [empty-state, recent, ui]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:57:15+01:00
+timestamp: 2026-12-20T14:45:16+01:00
 covers: [windows/src/empty_state/**, windows/src/empty_state.rs, macos/Sources/Lanterna/empty_state/**, linux/src/empty_state/**, linux/src/empty_state.rs]
-src_hash: 7320919f5f33
+src_hash: c48d10e4c08b
 ---
 PURPOSE: what the window shows before a file plays: the lantern, the app name, a hint and an "open file" button; once files were watched, up to five "Continue watching" rows (thumbnail, name, progress) that reopen a file where it was left. Also owns, per app, the thread that keeps `recent.json` current and tracks the progress of the open file.
 ENTRY: Windows `empty::layout_recent`, `recent_ui::History` + `App::{refresh_recent, open_recent, clear_recent, track_recent_progress}` (`windows/src/empty_state/`); Linux `widget.rs` widget + `recent.rs` worker + `ui.rs` (`set_empty`, `sync_recent_view`); macOS `EmptyStateView`, `RecentTracker`, `RecentRowsView`, `RecentThumbnails`, `RecentFiles` (`macos/Sources/Lanterna/empty_state/`).
 FLOW:
 1. App start/refresh → worker thread loads `RecentList` (path normalising may block on network drives, so never on the UI thread) → answers with `existing_entries` tagged with a request generation → UI keeps only the newest generation (a list cleared meanwhile is not shown again).
 2. `continue_entries` (core rule, see resume-recent) → rows; `visible_rows(client, n)` = rows that fit (`(height - 16 - ROWS_Y - BOTTOM_PAD) / ROW_PITCH`, 0 → plain start screen). Windows/Mac layout constants: title 38, button y 46 / h 36, heading y 106, rows y 134, pitch 46, bottom pad 6.
-3. Row thumbnails: one request per (path, position) through the app's thumbnail worker/generator (see thumbnails); `thumb_key` includes the position so a moved entry gets a new image; images arrive later and fill the rows.
+3. Row thumbnails: Windows skips address rows so startup performs no network reads. For local media, one request per (path, position) through the app's thumbnail worker/generator (see thumbnails); `thumb_key` includes the position so a moved entry gets a new image; images arrive later and fill the rows.
 4. Click or Enter on a row → `open_recent(index)` opens the path and `tracker.continue_from(path, resume_position)`; the next load of that path continues there (the core did not resume it, the shell seeks: `Loaded::seek_to`). Opening anything else → `cancel_continue`.
 5. While playing: `track` per playback state, save when due (30 s), `user_seeked` ends the pending-resume phase, `finish` on close/quit. `remember_recent` off → list cleared and not tracked.
 6. Window shows the start screen again when playback is closed; `reset_to_empty` (Linux) / `set_empty_visible` (Windows).
@@ -31,4 +31,4 @@ GOTCHAS:
 - macOS `RecentRules` (in `panels/settings/PlaybackPrefs.swift`) holds the limits and constants used by the view; it calls FFI for finished/continue logic.
 - Row thumbnails use a generator created on first use and dropped when a file starts (Mac) so playback carries no extra mpv.
 CHANGE: row look/layout → `windows/src/empty_state/empty.rs` first, then `linux/src/empty_state/widget/layout.rs` and Mac `EmptyStateView`/`RecentRowsView`; list rules → core `recent.rs`. Verify `cargo test` in `windows/` and `linux/` (`empty_state` tests), Swift tests for `RecentRules`.
-SEE: features/resume-recent, features/thumbnails, features/settings-panel-macos, features/drawing-primitives, features/menus, features/i18n
+SEE: features/network-playback, features/resume-recent, features/thumbnails, features/settings-panel-macos, features/drawing-primitives, features/menus, features/i18n

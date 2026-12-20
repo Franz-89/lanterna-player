@@ -5,9 +5,9 @@ description: What Insta360 .insv/.lrv and DJI .osv files contain, what Lanterna 
 tags: [insta360, dji, 360, horizon, formats]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T14:04:56+01:00
+timestamp: 2026-12-20T14:33:49+01:00
 covers: [core/src/video360/insta360.rs, core/src/video360/insta360/**, core/src/video360/dji.rs, core/src/video360/dji/**, core/src/video360/horizon.rs, core/src/video360/horizon/**, core/src/video360/projection/fisheye.rs, core/src/video360/projection/motion.rs, core/src/video360/test_support.rs, core/tests/integration/insta360.rs, tools/inject-insta360.py, tools/inject-spherical.py]
-src_hash: 34d13ca3839f
+src_hash: 45f3753167a0
 ---
 PURPOSE: 360 cameras do not write a standard 360 video. Insta360 files are two fisheye pictures that need stitching, DJI files likewise, and neither says "equirectangular". This card says what each format holds, what Lanterna reads, and how it turns it into the 360 view (rendering: features/video-360). Feeds the website's camera and levelling copy.
 ENTRY: core/src/video360/projection/detection.rs `detect` → `detect_insta360`; core/src/video360/insta360/open.rs `plan` (called by `Shared::insta_plan` in engine/player/load.rs); `insta360::inspect`, `read_trailer`, `read_up`, `read_motion`; `projection::level_track`; `dji::read_calibration`, `dji::read_motion`; `horizon::fuse`.

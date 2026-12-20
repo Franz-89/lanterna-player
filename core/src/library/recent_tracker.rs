@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::library::recent::same_recent_file;
+use crate::media::address;
 use crate::{MediaInfo, PlaybackState};
 
 /// How often the list is saved while a file plays, so a crash does not lose the session.
@@ -60,6 +61,9 @@ impl RecentTracker {
         let Some(progress) = &self.progress else {
             return false;
         };
+        if let Some(url) = address::from_path(&progress.path) {
+            return state_path == url;
+        }
         if Path::new(state_path) == progress.path {
             return true;
         }
@@ -131,7 +135,10 @@ impl RecentTracker {
         let manual = self
             .resume
             .take()
-            .filter(|(p, _)| p == &path)
+            .filter(|(p, _)| match address::from_path(&path) {
+                Some(url) => p.to_str() == Some(url),
+                None => p == &path,
+            })
             .map(|(_, position)| position);
         let seek_to = manual.filter(|pos| info.resume_position.is_none() && *pos < info.duration);
         let mut out = Loaded {

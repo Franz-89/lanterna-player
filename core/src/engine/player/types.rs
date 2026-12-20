@@ -54,6 +54,12 @@ pub struct PlaybackState {
     pub volume: f64,
     pub muted: bool,
     pub speed: f64,
+    /// The audio output is carrying an encoded S/PDIF bitstream.
+    pub audio_passthrough: bool,
+    /// An address has a finite timeline and supports seeking beyond the stream cache.
+    pub address_seekable: bool,
+    /// A finite, non-adaptive address for which a preview can be generated.
+    pub address_preview: bool,
     pub audio_track: Option<i64>,
     pub subtitle_track: Option<i64>,
     pub eof_reached: bool,
@@ -150,6 +156,10 @@ pub trait PlayerListener: Send + Sync {
     fn on_file_loaded(&self, info: MediaInfo);
     fn on_end_of_file(&self, reason: EndReason);
     fn on_error(&self, message: String);
+    /// A network source failed. Hosts may show a network-specific error.
+    fn on_address_error(&self, message: String) {
+        self.on_error(message);
+    }
     /// Playback (re)started after loading or seeking; the first call after `on_file_loaded`
     /// means the first frame is on screen. Optional.
     fn on_playback_restarted(&self) {}

@@ -124,6 +124,10 @@ impl App {
         info.focused = self.focus == Some(id);
         info.offscreen = !id.is_empty_state() && !self.controls_visible;
         info.invoke = role == Role::Button;
+        if matches!(id, WidgetId::Volume | WidgetId::Mute) && self.passthrough_active() {
+            info.enabled = false;
+            info.help = Some(strings::text(strings::Key::VolumePassthrough).into());
+        }
         info.range = match id {
             WidgetId::Seek => Some(Range {
                 value: playback.position.clamp(0.0, playback.duration.max(0.0)),

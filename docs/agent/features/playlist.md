@@ -5,9 +5,9 @@ description: Folder or explicit-selection playlist model (order, repeat, shuffle
 tags: [playlist, library, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T14:04:56+01:00
+timestamp: 2026-12-20T14:45:16+01:00
 covers: [core/src/library/playlist.rs, core/src/library/playlist/**, core/tests/integration/playlist.rs, windows/src/panels/playlist/**, windows/src/panels/playlist.rs, macos/Sources/Lanterna/panels/playlist/**, linux/src/panels/playlist/**, linux/src/panels/playlist.rs]
-src_hash: a74a0ff7335b
+src_hash: eaa7df34a6e9
 ---
 PURPOSE: opening one file plays its folder as a playlist (previous/next, repeat, shuffle); several files opened together play in the order received. A side panel (Ctrl+P, ⌘P) lists the files in playing order with the current one marked and lets the user jump.
 ENTRY: core `FolderPlaylist::{for_file, from_files, from_selection}` (`core/src/library/playlist.rs`), owned by `Player` (`core/src/engine/player/transport.rs`: `open`, `open_files`, `next_in_folder`, `previous_in_folder`, `play_playlist_item`, `folder_position`); panels `windows/src/panels/playlist/playlist_ui.rs`, `linux/src/panels/playlist/ui.rs`, `macos/Sources/Lanterna/panels/playlist/SettingsController+Playlist.swift`.
@@ -33,4 +33,4 @@ GOTCHAS:
 - Shuffle keeps `natural_indices` to restore order; changing items under it must go through the playlist methods.
 - Folders dropped on a window are skipped; there is no open-folder or open-URL (gap on all three platforms).
 CHANGE: ordering/selection rule → `core/src/library/playlist.rs` + `playlist/tests.rs`; new panel behaviour → change all three panel models and their tests (`playlist_panel/tests.rs`, `panels/playlist/tests.rs`, Mac `PlaylistModel`). Verify `cargo test -p lanterna-core library::playlist`.
-SEE: features/playback-engine, features/media-formats, features/panels-scaffold, features/settings-panel-macos, features/camera-formats, features/media-session
+SEE: features/playback-engine, features/network-playback, features/media-formats, features/panels-scaffold, features/settings-panel-macos, features/camera-formats, features/media-session

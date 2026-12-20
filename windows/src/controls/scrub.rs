@@ -7,7 +7,7 @@ use crate::controls::thumb::{ThumbRequest, ThumbResult, ThumbWorker};
 use crate::draw::TooltipView;
 use crate::draw::widgets::WidgetId;
 use crate::platform::util::fmt_time;
-use crate::strings;
+use crate::strings::{self, Key};
 use crate::theme;
 use lanterna_core::SeekPrecision;
 use std::path::PathBuf;
@@ -62,9 +62,24 @@ impl App {
         self.set_volume(v, true);
     }
 
+    pub(crate) fn passthrough_active(&self) -> bool {
+        self.st.audio_passthrough && !self.cast_active()
+    }
+
+    pub(crate) fn passthrough_volume_notice(&mut self) -> bool {
+        if self.passthrough_active() {
+            self.osd(Key::VolumePassthrough);
+            return true;
+        }
+        false
+    }
+
     pub(crate) fn set_volume(&mut self, v: f64, unmute: bool) {
         if self.cast_active() {
             return self.cast_set_volume(v);
+        }
+        if self.passthrough_volume_notice() {
+            return;
         }
         let v = v.clamp(0.0, 130.0);
         self.st.volume = v;
@@ -121,6 +136,7 @@ impl App {
         }
         let with_thumb = !self.win.audio
             && self.info.as_ref().is_some_and(|i| i.video_width > 0)
+            && self.media_preview_allowed()
             && !self.thumbs.as_ref().is_some_and(ThumbWorker::unavailable)
             && self.engine_ready;
         let view = TooltipView {
@@ -152,7 +168,7 @@ impl App {
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_THUMB);
         }
-        if self.win.audio {
+        if self.win.audio || !self.media_preview_allowed() {
             return;
         }
         let (Some(secs), Some(info)) = (self.thumb_wanted, self.info.as_ref()) else {
@@ -181,7 +197,9 @@ impl App {
         match self.thumbs.as_ref().and_then(ThumbWorker::take_result) {
             Some(ThumbResult::Cover(cover)) => self.on_cover_ready(cover),
             Some(ThumbResult::Frame { secs, image })
-                if !self.win.audio && self.last_tooltip.is_some() =>
+                if !self.win.audio
+                    && self.media_preview_allowed()
+                    && self.last_tooltip.as_ref().is_some_and(|v| v.with_thumb) =>
             {
                 self.thumb_shown_for = Some(secs);
                 let view = self.last_tooltip.clone();

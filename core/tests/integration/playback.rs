@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::common::http::{loopback_file_server, mpv_has_http};
 use crate::common::mpv::run_mpv;
 use crate::common::paths::{sample, sample_or_skip};
 use crate::support::*;
@@ -182,10 +183,81 @@ fn open_reports_file_loaded_and_duration() {
 #[test]
 fn hevc_hdr_sample_opens() {
     run_mpv(60, |dll| {
-        let f = start(&dll, |_| {});
+        let f = start(&dll, |cfg| cfg.settings.hardware_decoding = false);
+        assert!(f.player.statistics().unwrap().is_none());
         let info = open_and_wait(&f, "hevc10-hdr10-2160p.mp4");
         assert!((info.duration - 15.0).abs() < 1.0);
         assert_eq!(info.video_width, 3840);
+        wait_for(15, "decoded HDR statistics", || {
+            f.player
+                .statistics()
+                .unwrap()
+                .is_some_and(|s| s.hdr == Some(true))
+        });
+        let stats = f.player.statistics().unwrap().unwrap();
+        assert_eq!(stats.source, info.path);
+        assert_eq!(stats.resolution, Some((3840, 2160)));
+        assert_eq!(stats.video_codec.as_deref(), Some("hevc"));
+        assert_eq!(stats.hardware_decoder.as_deref(), Some("no"));
+        assert_eq!(stats.dolby_vision, Some(false));
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn http_hls_blocks_file_segments() {
+    run_mpv(90, |dll| {
+        let segment_name = "mpeg2-interlaced.ts";
+        if !mpv_has_http(&dll) || !sample_or_skip(segment_name, true) {
+            return;
+        }
+        let segment = sample(segment_name, true);
+        let segments = loopback_file_server();
+        let segment_url = segments.set_file(&segment, "video/mp2t", None);
+        let manifests = loopback_file_server();
+        let data = tempfile::tempdir().unwrap();
+        let playback_log = data.path().join("mpv.log");
+        let manifest_url = |segment_url: &str| {
+            let path = data.path().join("media.m3u8");
+            std::fs::write(
+                &path,
+                format!(
+                    "#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10,\n{segment_url}\n#EXT-X-ENDLIST\n"
+                ),
+            )
+            .unwrap();
+            manifests.set_file(path, "application/vnd.apple.mpegurl", None)
+        };
+        let f = start(&dll, |cfg| {
+            cfg.mpv_options
+                .push(("log-file".into(), playback_log.to_str().unwrap().into()));
+        });
+        f.player.open_address(&manifest_url(&segment_url)).unwrap();
+        wait_for(15, "HTTP HLS playback", || {
+            f.rec.restarts.load(Ordering::SeqCst) != 0
+        });
+        assert!(segments.requests_served() > 0);
+
+        let path = segment.to_str().unwrap().replace('\\', "/");
+        let url = manifest_url(&format!("file:///{}", path.trim_start_matches('/')));
+        f.player.open_address(&url).unwrap();
+        wait_for(15, "local segment refused", || {
+            !f.rec.errors.lock().unwrap().is_empty()
+        });
+        assert_eq!(f.rec.loaded.lock().unwrap().len(), 1);
+        let log = std::fs::read_to_string(&playback_log).unwrap();
+        assert!(log.contains("Protocol 'file' not on whitelist 'http,https,tcp,tls,crypto'"));
+
+        let thumbs =
+            ThumbnailGenerator::new(MpvLib::load(&dll).unwrap(), &data.path().join("thumbs"))
+                .unwrap();
+        assert!(thumbs.thumbnail_at(Path::new(&url), 0.0).is_err());
+        if sample_or_skip("h264-1080p.mp4", true) {
+            let mp4 = segments.set_file(sample("h264-1080p.mp4", true), "video/mp4", None);
+            assert!(thumbs.thumbnail_at(Path::new(&mp4), 5.0).unwrap().is_file());
+        }
+        assert!(thumbs.thumbnail_at(&segment, 0.0).unwrap().is_file());
+        open_and_wait(&f, segment_name);
         f.player.shutdown();
     });
 }

@@ -19,11 +19,12 @@ impl Shared {
         let (Some(key), Some(kind)) = (f.key.as_deref(), f.kind) else {
             return;
         };
-        let (position, duration) = {
+        let (position, duration, address_seekable) = {
             let st = lock(&self.state);
-            (st.position, st.duration)
+            (st.position, st.duration, st.address_seekable)
         };
-        if self.resume_rules(kind).accepts_duration(duration)
+        if (f.address.is_none() || address_seekable)
+            && self.resume_rules(kind).accepts_duration(duration)
             && position.is_finite()
             && position >= 0.0
         {
@@ -131,6 +132,9 @@ impl Shared {
                 let mut st = lock(&self.state);
                 st.position = 0.0;
                 st.duration = 0.0;
+                st.address_seekable = false;
+                st.address_preview = false;
+                st.audio_passthrough = false;
                 st.eof_reached = false;
                 st.audio_track = None;
                 st.subtitle_track = None;
@@ -230,10 +234,10 @@ impl Shared {
     fn on_property(&self, name: &str, value: &MpvNode) -> bool {
         // The LRV preview reports the original's path. Taken before the state lock (file, then state).
         let identity = if name == "path" {
-            lock(&self.file)
-                .preview
-                .as_ref()
-                .map(|p| p.identity.clone())
+            let f = lock(&self.file);
+            f.address
+                .clone()
+                .or_else(|| f.preview.as_ref().map(|p| p.identity.clone()))
         } else {
             None
         };
@@ -264,6 +268,14 @@ impl Shared {
                 ("volume", MpvNode::Double(v)) => st.volume = *v,
                 ("mute", MpvNode::Flag(v)) => st.muted = *v,
                 ("speed", MpvNode::Double(v)) => st.speed = *v,
+                ("audio-out-params/format", value) => {
+                    let passthrough = bitstream_output(value.as_str());
+                    if passthrough == st.audio_passthrough {
+                        return false;
+                    }
+                    st.audio_passthrough = passthrough;
+                    log::debug!("audio passthrough active: {passthrough}");
+                }
                 ("aid", v) => st.audio_track = track_id(v),
                 ("sid", v) => st.subtitle_track = track_id(v),
                 ("eof-reached", MpvNode::Flag(v)) => {
@@ -342,8 +354,13 @@ impl Shared {
                     return;
                 }
                 let msg = error.unwrap_or_else(|| "unknown error".to_string());
+                let network = lock(&self.file).address.is_some();
                 self.call_listener("on_error", |l| {
-                    l.on_error(format!("cannot play file: {msg}"))
+                    if network {
+                        l.on_address_error(format!("cannot play network address: {msg}"));
+                    } else {
+                        l.on_error(format!("cannot play file: {msg}"));
+                    }
                 });
                 self.call_listener("on_end_of_file", |l| l.on_end_of_file(EndReason::Error));
             }
@@ -381,10 +398,29 @@ impl Shared {
             f.eof_notified = false;
             f.at_end = false;
             f.tracks = info.tracks.clone();
+            let speed = self.mpv.get_property_f64("speed").unwrap_or(1.0);
+            let address_seekable =
+                f.address.is_some() && address::seekable(&self.mpv, info.duration);
+            let address_preview =
+                address_seekable && address::preview_allowed(&self.mpv, info.duration);
+            let output = self.mpv.get_property_string("audio-out-params/format").ok();
+            let passthrough = bitstream_output(output.as_deref());
+            log::debug!(
+                "playback loaded: address={} seekable={} speed={speed}x audio_passthrough={passthrough}",
+                f.address.is_some(),
+                address_seekable
+            );
             let mut st = lock(&self.state);
+            st.speed = speed;
+            st.address_seekable = address_seekable;
+            st.address_preview = address_preview;
+            st.audio_passthrough = passthrough;
             if info.path.is_empty() {
                 info.path = st.path.clone().unwrap_or_default();
-                f.key = file_key(Path::new(&info.path)).ok();
+                f.key = source_key(Path::new(&info.path)).ok();
+            }
+            if !info.path.is_empty() {
+                st.path = Some(info.path.clone());
             }
             if info.duration > 0.0 {
                 st.duration = info.duration;

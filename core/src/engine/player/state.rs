@@ -5,6 +5,8 @@ use super::*;
 #[derive(Default)]
 pub(super) struct FileCtx {
     pub(super) playlist: Option<FolderPlaylist>,
+    pub(super) address: Option<String>,
+    pub(super) carry_speed: bool,
     pub(super) repeat: Repeat,
     pub(super) shuffle: bool,
     pub(super) key: Option<String>,

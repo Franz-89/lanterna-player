@@ -497,7 +497,7 @@ impl App {
                 self.sync_bar();
                 true
             }
-            ElemId::Bar(WidgetId::Volume) => {
+            ElemId::Bar(WidgetId::Volume) if !self.passthrough_active() => {
                 // Like the slider: a volume the user sets by hand also ends the mute.
                 self.set_volume(value, true);
                 true

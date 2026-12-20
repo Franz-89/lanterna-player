@@ -91,6 +91,8 @@ impl App {
             aspect: Aspect::Auto,
             topmost: false,
             settings_open: false,
+            statistics_poll: None,
+            address_dialog_open: false,
             about_open: false,
             shortcuts_open: false,
             playlist_open: false,
@@ -261,6 +263,7 @@ impl App {
             return;
         }
         self.shutting_down = true;
+        self.stop_statistics_poll();
         self.save_settings();
         // SAFETY: plain window calls on our own window.
         unsafe {
@@ -313,6 +316,7 @@ impl App {
         let already = self.shutting_down;
         if !already {
             self.shutting_down = true;
+            self.stop_statistics_poll();
             self.auto.question_withdrawn(false);
             self.save_settings();
             // SAFETY: plain window calls on our own window.

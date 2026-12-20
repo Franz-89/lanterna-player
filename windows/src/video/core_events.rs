@@ -38,7 +38,10 @@ impl App {
                 }
                 CoreEvent::Projection(p) => self.on_projection(*p),
                 CoreEvent::Ended(reason) => self.on_ended(reason),
-                CoreEvent::Error(msg) => self.on_error(&msg),
+                CoreEvent::Error(msg) => self.on_error(&msg, Key::ErrorOpen),
+                CoreEvent::AddressError(msg) => self.on_error(&msg, Key::AddressFailed),
+                CoreEvent::AddressPicked(picked) => self.on_address_picked(picked),
+                CoreEvent::Statistics(poll, stats) => self.on_statistics(&poll, stats.as_deref()),
                 CoreEvent::OpenRefused(msg) => self.on_open_refused(&msg),
                 CoreEvent::FirstFrame => {
                     if self.opts.measure {
@@ -212,15 +215,11 @@ impl App {
         self.translate_loaded(&info);
         self.has_media = true;
         self.loading = false;
-        let name = Path::new(&info.path)
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned());
         self.title = info
             .title
             .clone()
             .filter(|t| !t.is_empty())
-            .or(name)
-            .unwrap_or_default();
+            .unwrap_or_else(|| lanterna_core::media::address::display_name(Path::new(&info.path)));
         self.sync_playlist();
         self.seek_shown = None;
         self.scrub = None;
@@ -245,7 +244,8 @@ impl App {
         self.proj_choice = None;
         self.end_look(false);
         self.cancel_view_motion();
-        let cover_path = audio.then(|| PathBuf::from(&info.path));
+        let cover_path = (audio && lanterna_core::media::address::parse(&info.path).is_err())
+            .then(|| PathBuf::from(&info.path));
         let insta360_notice = insta360_notice(&info);
         self.info = Some(info);
         self.auto_loaded();
@@ -263,9 +263,11 @@ impl App {
             ui.set_thumb_aspect(vw, vh);
             ui.set_thumb(None)
         });
-        if let Some(path) = cover_path {
+        if audio {
             self.sync_audio_labels();
-            self.request_cover(path);
+            if let Some(path) = cover_path {
+                self.request_cover(path);
+            }
             if !self.opts.measure {
                 self.check_remembered_device();
                 self.schedule_integrations(150);
@@ -328,7 +330,7 @@ impl App {
         }
     }
 
-    fn on_error(&mut self, msg: &str) {
+    fn on_error(&mut self, msg: &str, notice: Key) {
         self.record_recent_progress();
         log::warn!("playback error: {msg}");
         crate::speech::file_changed();
@@ -338,7 +340,7 @@ impl App {
         self.loading = false;
         self.info = None;
         self.ab_loop = AbLoop::Off;
-        if self.playlist_open {
+        if self.playlist_open || self.statistics_poll.is_some() {
             self.close_settings();
         }
         self.file_prefs = lanterna_core::FilePrefs::default();
@@ -376,7 +378,7 @@ impl App {
             ..PlaybackState::default()
         };
         self.set_window_title();
-        self.osd(Osd::error(Key::ErrorOpen));
+        self.osd(Osd::error(notice));
         self.after_media_change();
         self.check_remembered_device();
         if !self.opts.measure {

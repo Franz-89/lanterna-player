@@ -5,9 +5,9 @@ description: Context menu and application menus built from one plain-data model 
 tags: [menus, context-menu, menu-bar]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:57:15+01:00
+timestamp: 2026-12-20T13:43:43+01:00
 covers: [windows/src/menus.rs, windows/src/menus/**, macos/Sources/Lanterna/menus/**, macos/Tests/LanternaTests/menus/**, linux/src/menus.rs, linux/src/menus/**]
-src_hash: 781b4a8b64a1
+src_hash: c21d644fce5d
 ---
 PURPOSE: every player action reachable by mouse or keyboard menu: tracks, subtitles, playback speed/repeat, video (aspect, rotate, 360), cast, speech, open/recent, settings, About, Picture-in-Picture. One model describes the entries as plain data, so structure, order, checks and enabled state are unit tested without a toolkit; each platform only renders it natively.
 ENTRY:
@@ -20,8 +20,9 @@ FLOW:
 3. Platform renderer shows them; choosing returns an `Action` / `MenuAction` that the app executes (track pick, `SetAspect`, repeat mode...).
 4. Menus rebuild just before opening, so labels, checks and enabled state are current; after a language change they are rebuilt.
 DATA: fixed choices shared by all apps live in core (`SPEEDS` etc. in core/src/media/commands.rs); aspect list (Automatic, 16:9, 4:3, 21:9, 1:1; back to Automatic per file on Linux, kept across files on macOS), speeds 0.5..2.
-CONTRACT: key hints come from the shortcut table (`menu_keys` on Windows and Linux, `MenuKey.of(command)` → `KeyBindings.chord` on macOS). Order, labels and submenus are the same on all platforms.
+CONTRACT: key hints come from the shortcut table (`menu_keys` on Windows and Linux, `MenuKey.of(command)` → `KeyBindings.chord` on macOS). Order, labels and submenus share the same model conventions across platforms.
 RULES:
+- Windows Open groups the file and address pickers. Video exposes Statistics for audio and video playback. Audio shows the receiver-volume notice when negotiated passthrough is active.
 - Same entries and order as Windows; a platform omits only what it cannot do.
 - Video and Picture-in-Picture entries are disabled for audio files; 360/aspect/rotate need a video; Cast needs media.
 - Track titles are shown literally (Windows doubles `&` in `menu_text` because it is a mnemonic marker).
@@ -36,4 +37,4 @@ GOTCHAS:
 - Linux `popover.rs` rebuilds the model on `watch_popover` open and `relabel_menus` on language change; stateful radio/check items are `GAction`s whose state is refreshed (`checked_targets`).
 - macOS: `MenuModel` is shared by bar and context menu, so a change there shows in both; `MenuModelTests` check structure.
 CHANGE: add an item → add the `Action`/`MenuAction` variant, the entry in the model (windows/src/menus/menu/model.rs + build.rs, linux/src/menus/model.rs + build.rs, macos MenuModel.swift/MenuAction.swift), the handler in the app, the render route (linux `route`, macOS `runMenuAction`, Windows action match), and tests (menus tests in each platform).
-SEE: features/input-shortcuts, features/shortcuts-panel, features/media-formats, features/tracks-subtitles, features/cast-ui-windows, features/speech-ui-windows, features/pip
+SEE: features/network-playback, features/playback-statistics, features/input-shortcuts, features/shortcuts-panel, features/media-formats, features/tracks-subtitles, features/cast-ui-windows, features/speech-ui-windows, features/pip

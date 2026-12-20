@@ -43,13 +43,19 @@ use lanterna_kit::window::outer_size_for_client;
 use lanterna_kit::window::{
     ChildWindowSpec, create_child, dpi_of, monitor_dpi, monitor_info, style_frame, top_level_class,
 };
-use windows::Win32::Foundation::{E_FAIL, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{
+    COLORREF, E_FAIL, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM,
+};
 use windows::Win32::Graphics::DirectWrite::IDWriteTextFormat;
-use windows::Win32::Graphics::Gdi::{HMONITOR, MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
+use windows::Win32::Graphics::Gdi::{
+    DC_BRUSH, DEFAULT_GUI_FONT, GetStockObject, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST,
+    MonitorFromWindow, SetBkColor, SetDCBrushColor, SetTextColor,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Controls::{BST_CHECKED, BST_UNCHECKED};
+use windows::Win32::UI::Controls::{BST_CHECKED, BST_UNCHECKED, EM_SETLIMITTEXT};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    EnableWindow, GetFocus, GetKeyState, IsWindowEnabled, SetActiveWindow, VK_SHIFT,
+    EnableWindow, GetFocus, GetKeyState, IsWindowEnabled, SetActiveWindow, VK_LEFT, VK_RIGHT,
+    VK_SHIFT, VK_SPACE,
 };
 use windows::Win32::UI::Shell::SUBCLASSPROC;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -120,6 +126,17 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             d.focus_control(d.focus);
             d.paint()
         }),
+        WM_CTLCOLOREDIT => {
+            let dc = HDC(wp.0 as *mut _);
+            // SAFETY: this message supplies the edit control's live device context.
+            return unsafe {
+                let bg = COLORREF(0x00292520);
+                SetTextColor(dc, COLORREF(0x00f8f6f3));
+                SetBkColor(dc, bg);
+                SetDCBrushColor(dc, bg);
+                LRESULT(GetStockObject(DC_BRUSH).0 as isize)
+            };
+        }
         WM_CLOSE => close_with(hwnd, None),
         WM_DESTROY => {
             // SAFETY: ends the message loop of this thread.
@@ -284,6 +301,20 @@ fn button(
     )
 }
 
+#[derive(Clone, Copy)]
+enum DialogInput<'a> {
+    None,
+    Check(&'a str),
+    Address,
+}
+
+#[derive(Default)]
+struct Reply {
+    accepted: bool,
+    ticked: bool,
+    address: Option<String>,
+}
+
 /// Everything the dialog needs once its window exists.
 #[allow(
     clippy::too_many_arguments,
@@ -297,7 +328,7 @@ fn build(
     format: IDWriteTextFormat,
     labels: [String; 2],
     layout: Layout,
-    check: Option<&str>,
+    input: DialogInput<'_>,
 ) -> windows::core::Result<Dialog> {
     let gfx = Gfx::new(hwnd)?;
     let panel = Panel::new(&gfx, &gfx.root)?;
@@ -307,18 +338,51 @@ fn build(
         instance,
         w!("STATIC"),
         text,
-        WINDOW_STYLE(SS_NOPREFIX | SS_NOTIFY),
+        WINDOW_STYLE(
+            SS_NOPREFIX
+                | if matches!(input, DialogInput::Address) {
+                    0
+                } else {
+                    SS_NOTIFY
+                },
+        ),
         None,
     )?;
-    let check = check
-        .map(|label| {
-            button(hwnd, instance, label, BS_AUTOCHECKBOX).map(|hwnd| CheckBox {
-                hwnd,
-                label: label.to_string(),
-            })
-        })
-        .transpose()?;
-    let focus = if check.is_some() { CHECK } else { PRIMARY };
+    let check = match input {
+        DialogInput::Check(label) => Some(CheckBox {
+            hwnd: button(hwnd, instance, label, BS_AUTOCHECKBOX)?,
+            label: label.to_string(),
+        }),
+        _ => None,
+    };
+    let edit = if matches!(input, DialogInput::Address) {
+        let edit = child(
+            hwnd,
+            instance,
+            w!("EDIT"),
+            "",
+            WS_TABSTOP | WS_BORDER | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+            Some(button_proc),
+        )?;
+        // SAFETY: these messages configure the live standard edit window.
+        unsafe {
+            SendMessageW(
+                edit,
+                WM_SETFONT,
+                Some(WPARAM(GetStockObject(DEFAULT_GUI_FONT).0 as usize)),
+                None,
+            );
+            SendMessageW(edit, EM_SETLIMITTEXT, Some(WPARAM(32768)), None);
+        }
+        Some(edit)
+    } else {
+        None
+    };
+    let focus = if check.is_some() || edit.is_some() {
+        CHECK
+    } else {
+        PRIMARY
+    };
     let mut buttons = [HWND::default(); 2];
     for (i, control) in buttons.iter_mut().enumerate() {
         let kind = if i == PRIMARY {
@@ -342,6 +406,8 @@ fn build(
         buttons,
         keyboard_focus: check.is_some(),
         check,
+        edit,
+        address: None,
         focus,
         chosen: None,
         ticked: false,
@@ -355,14 +421,14 @@ fn show_dialog(
     owner: HWND,
     text: &str,
     buttons: Buttons,
-    check: Option<&str>,
+    input: DialogInput<'_>,
     withdrawn: Option<Arc<AtomicBool>>,
-) -> windows::core::Result<(bool, bool)> {
+) -> windows::core::Result<Reply> {
     // SAFETY: plain query.
     if !unsafe { IsWindow(Some(owner)) }.as_bool()
         || withdrawn.as_ref().is_some_and(|w| w.load(Ordering::SeqCst))
     {
-        return Ok((false, false));
+        return Ok(Reply::default());
     }
     // SAFETY: loads this module's handle.
     let instance = HINSTANCE(unsafe { GetModuleHandleW(None)? }.0);
@@ -374,7 +440,13 @@ fn show_dialog(
     let format = fonts.wrapped(TEXT_SIZE, Align::Left, strings::language())?;
     let text_h = fonts.wrapped_height(text, &format, TEXT_W)?;
     let label_w = [0, 1].map(|i| fonts.measure(&labels[i], &fonts.button));
-    let check_w = check.map(|label| fonts.measure(label, &fonts.body));
+    let check_w = match input {
+        DialogInput::Check(label) => Some(fonts.measure(label, &fonts.body)),
+        DialogInput::Address => {
+            Some(TEXT_W - layout::CHECK_SIZE - layout::CHECK_GAP - 2.0 * layout::CHECK_PAD)
+        }
+        DialogInput::None => None,
+    };
     drop(fonts);
     let layout = layout(text_h, label_w, check_w);
 
@@ -423,7 +495,7 @@ fn show_dialog(
         )?
     };
     style_frame(hwnd);
-    let built = build(hwnd, owner, instance, text, format, labels, layout, check);
+    let built = build(hwnd, owner, instance, text, format, labels, layout, input);
     let mut dialog = match built {
         Ok(dialog) => dialog,
         Err(e) => {
@@ -481,13 +553,17 @@ fn show_dialog(
         }
     }
     let Some(state) = state else {
-        return Ok((false, false));
+        return Ok(Reply::default());
     };
     // SAFETY: plain calls; the owner gets the foreground back only when the dialog had it.
     if state.was_foreground && unsafe { IsWindow(Some(owner)) }.as_bool() {
         let _ = unsafe { SetForegroundWindow(owner) };
     }
-    Ok((is_affirmative(state.chosen), state.ticked))
+    Ok(Reply {
+        accepted: is_affirmative(state.chosen),
+        ticked: state.ticked,
+        address: state.address,
+    })
 }
 
 /// Destroys the window outside the message loop. Its WM_DESTROY posts a quit message that no loop
@@ -518,10 +594,14 @@ fn handle_key(msg: &MSG) -> bool {
     let (shift, focus) = unsafe { (GetKeyState(i32::from(VK_SHIFT.0)) < 0, GetFocus()) };
     let Some((hwnd, Some(action))) = with_dialog(|d| {
         let index = d.control_index(focus).unwrap_or(d.focus);
-        (
-            d.hwnd,
-            key_action(msg.wParam.0 as u16, index, d.check.is_some(), shift),
-        )
+        let key = msg.wParam.0 as u16;
+        let editing = d.edit.is_some() && index == CHECK;
+        let action = if editing && [VK_LEFT.0, VK_RIGHT.0, VK_SPACE.0].contains(&key) {
+            None
+        } else {
+            key_action(key, index, d.check.is_some() || d.edit.is_some(), shift)
+        };
+        (d.hwnd, action)
     }) else {
         return false;
     };

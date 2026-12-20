@@ -17,10 +17,11 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crate::common::util::file_key;
+use crate::common::util::{file_key, fnv1a64};
 use crate::engine::mpv::{EndFileReason, Mpv, MpvEvent, MpvLib};
 use crate::engine::player::{media_kind_from_tracks, parse_tracks};
 use crate::error::{CoreError, Result};
+use crate::media::address;
 use crate::media::formats::MediaKind;
 use crate::media::tracks::TrackKind;
 use crate::video360::dji;
@@ -92,6 +93,9 @@ impl ThumbnailGenerator {
             opt("keep-open", "no"),
             opt("idle", "yes"),
             opt("terminal", "no"),
+            opt("tls-verify", "yes"),
+            opt("ytdl", "no"),
+            opt("network-timeout", address::NETWORK_TIMEOUT_SECONDS),
             opt("config", "no"),
             opt("sub", "no"),
             opt("audio", "no"),
@@ -149,7 +153,15 @@ impl ThumbnailGenerator {
     }
 
     fn request(&self, path: &Path, request: Request) -> Result<Option<PathBuf>> {
-        let key = file_key(path)?;
+        let key = match address::from_path(path) {
+            Some(url) => {
+                if matches!(request, Request::CoverArt) {
+                    return Ok(None);
+                }
+                format!("{:016x}", fnv1a64(url.as_bytes()))
+            }
+            None => file_key(path)?,
+        };
         let name = match request {
             Request::Thumbnail(start) => format!("{start:08}{}.jpg", thumbnail_version_tag(path)),
             Request::CoverArt => "cover.jpg".to_string(),
@@ -262,7 +274,17 @@ fn produce(
         .path
         .to_str()
         .ok_or_else(|| CoreError::InvalidArgument("path is not valid UTF-8".into()))?;
+    let remote = address::from_path(&job.path);
+    let target = remote.map_or_else(|| path.into(), address::mpv_address);
     let options = match job.request {
+        Request::Thumbnail(start) if remote.is_some() => {
+            // A thumbnail job owns one source. Playlist expansion can leave events for a
+            // different entry queued when the next job starts.
+            format!(
+                "start={start},access-references=no,{}",
+                address::load_options()
+            )
+        }
         Request::Thumbnail(start) => match cached_filter(filters, &job.path) {
             Some(filter) => format!("start={start},{filter}"),
             None => format!("start={start}"),
@@ -273,7 +295,7 @@ fn produce(
                 .to_string()
         }
     };
-    mpv.command(&["loadfile", path, "replace", "-1", &options])?;
+    mpv.command(&["loadfile", &target, "replace", "-1", &options])?;
     let began = Instant::now();
     let mut started = false;
     let mut cover = None;
@@ -281,6 +303,17 @@ fn produce(
         match mpv.wait_event(Duration::from_millis(100)) {
             MpvEvent::StartFile => started = true,
             MpvEvent::Hook { id, .. } => {
+                if started
+                    && remote.is_some()
+                    && !address::preview_allowed(
+                        mpv,
+                        mpv.get_property_f64("duration").unwrap_or_default(),
+                    )
+                {
+                    mpv.hook_continue(id)?;
+                    stop_and_drain(mpv);
+                    return Ok(None);
+                }
                 if started && matches!(job.request, Request::CoverArt) {
                     cover = Some(select_cover(mpv));
                 }

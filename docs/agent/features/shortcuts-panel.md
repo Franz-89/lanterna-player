@@ -5,7 +5,7 @@ description: The keyboard shortcuts help panel (F1) generated from the shortcut 
 tags: [panel, shortcuts, help]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:57:15+01:00
+timestamp: 2026-12-20T13:43:43+01:00
 covers: [windows/src/panels/shortcuts.rs, windows/src/panels/shortcuts/**, macos/Sources/Lanterna/panels/shortcuts/**, macos/Tests/LanternaTests/panels/shortcuts/**, linux/src/panels/shortcuts.rs, linux/src/panels/shortcuts/**]
 src_hash: 30e06aa6e055
 ---
@@ -26,7 +26,7 @@ RULES:
 - The model knows nothing about windows: the app feeds size and performs the `Outcome` it returns, so layout is unit tested without a window.
 - Language change rebuilds the open panel (`rebuildShortcuts` on macOS) because lines depend on the language.
 - Per platform (differences and why):
-  - Windows: draws through the shared overlay machinery (windows/src/panels/overlay_input.rs handles pointer and nav keys); UIA tree in windows/src/a11y/bridge/shortcuts.rs. Includes the Focus topic.
+  - Windows: draws through the shared overlay machinery (windows/src/panels/overlay_input.rs handles pointer and nav keys); UIA tree in windows/src/a11y/bridge/shortcuts.rs. Includes the Focus topic and the address, paste and statistics chords from `BINDINGS`.
   - macOS: native AppKit view (`ShortcutsPanelView` over `PaintedPanelContentView`), glass layer with a second tint coat; also opened from Help > "Scorciatoie da tastiera". Accessibility children are built per entry from `ShortcutEntry.spoken`. No Focus topic (see input card).
   - Linux: port of the Windows model with the same layout numbers, drawn with GTK snapshot widgets in the side slot; also opened by Ctrl+? (the GNOME key).
 GOTCHAS:

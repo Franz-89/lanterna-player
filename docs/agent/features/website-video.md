@@ -5,9 +5,9 @@ description: The static lanternaplayer.com site in site/ (published with GitHub 
 tags: [website, video, pages, release]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T21:01:23+01:00
+timestamp: 2026-12-20T13:43:43+01:00
 covers: [site/**, video/**, .github/workflows/pages.yml]
-src_hash: 69dc4f8b2a0c
+src_hash: dbeb75ba9dc7
 ---
 PURPOSE: public face of Lanterna: a landing page with the tour video, a section per strength (360° camera files, subtitles from speech, casting, startup speed, playback features, Lanterna and VLC) and download cards for Windows, macOS and Linux, plus two detail pages (formats and cameras; Lanterna and VLC). The same deploy serves Lanterna's signed Flatpak repository under `/flatpak`. The video project renders the hero tour that the page plays. Not part of the player.
 ENTRY:
@@ -26,7 +26,7 @@ CONTRACT:
 - Flatpak repository URLs `https://lanternaplayer.com/flatpak/repo/` (in every bundle, `FLATPAK_REPO_URL` of release.yml), `.../lanterna.flatpakrepo` and `.../lanterna-player.flatpakref` (README, site, release notes): users' installs follow them, so the `flatpak/` path must stay. `site/` must never contain its own `flatpak/` folder.
 - Canonical URL and social tags use `https://lanternaplayer.com/` (`formats.html`, `compare.html` for the detail pages, all with share.jpg); the domain points at GitHub Pages of the public repository Franz-89/lanterna-player.
 RULES:
-- The whole `site/` folder is published: nothing private or large goes there.
+- The whole `site/` folder is published: nothing private or large goes there. Formats and comparison describe HTTP(S), HLS, DASH and passthrough as upcoming on Windows until the network-enabled bundle ships.
 - Copy states only facts true of the player code; benchmark claims keep their footnote (single PC, VLC version, median of 9 runs). Platform limits stay visible where they apply: HDR output only on macOS, subtitle generation on a Mac needs Apple Silicon, the Linux Flatpak has no translation, levelling only on Insta360 ONE X2, X3, X4, X5 and ONE RS 1-Inch (X5 fixed), DJI stitched only, no `.insp` photos. VLC claims come from docs/vlc-comparison.md and keep the "where VLC is ahead" side and the VLC version and check date. Demo panels and keycaps copy the app: setting labels from shared/i18n/en.toml, OSD wording ("Resumed from", "Volume 75 %"), real keys (PageUp/PageDown chapters, Shift+arrows frame step while paused, Ctrl+wheel 360° zoom), the playlist as a plain list in playing order. Further limits shown: chapter titles in the seek tooltip only on Windows and Linux, PiP stays on top except on Linux with Wayland, cast quality Auto up to 1080p (4K only when chosen in Settings).
 - Fonts are self-hosted (site/fonts, Instrument Sans and DM Mono, OFL); the only network call is the GitHub API request.
 - Motion respects `prefers-reduced-motion` (`motionPreference` in lanterna.js).

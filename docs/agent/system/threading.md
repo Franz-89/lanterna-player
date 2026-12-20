@@ -5,9 +5,9 @@ description: Which threads exist in core and in each app, which callbacks arrive
 tags: [threading, libmpv, callbacks]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:57:15+01:00
+timestamp: 2026-12-20T14:30:27+01:00
 covers: [core/src/engine/player/events.rs, core/src/engine/player/state.rs, core/src/common/util.rs, core/src/common/util/**]
-src_hash: 4c39daac5efe
+src_hash: d5daa6731899
 ---
 PURPOSE: Map of threads and callback directions so a change does not block the UI thread, call libmpv from a wakeup callback, or free the render context from the wrong place.
 ENTRY: core/src/engine/player.rs (`Player::new` spawns the workers, `Player::shutdown` stops them); core/src/engine/player/events.rs (`Shared::run`, event loop); core/src/engine/player/level.rs (`Shared::run_view`)
@@ -30,6 +30,7 @@ RULES:
 - `Shared` declares `render` before `mpv` so the render context drops before the mpv handle.
 - `Player::shutdown` stops and saves, wakes both workers, joins them unless called from the event thread itself, then `detach_renderer`.
 - `RenderHost::on_frame_ready` and `get_proc_address` arrive on arbitrary threads: only schedule a redraw (see integrations/libmpv-render).
+- Windows statistics snapshots read mpv on the engine worker after releasing the file lock. The UI cancels queued reads on overlay close and ignores results with an inactive token.
 - Core workers hold no UI object; hosts own marshalling.
 GOTCHAS:
 - A listener that calls `Player::shutdown` from the event thread skips the join (thread id check).

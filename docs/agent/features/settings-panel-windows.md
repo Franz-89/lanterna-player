@@ -5,11 +5,11 @@ description: Windows settings overlay panel, its rows and changes, and the playb
 tags: [settings, windows, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:57:15+01:00
+timestamp: 2026-12-20T13:43:43+01:00
 covers: [windows/src/panels/settings/**, windows/src/panels/settings.rs]
-src_hash: 5325db78d0aa
+src_hash: a298b273be33
 ---
-PURPOSE: the in-window settings panel (overlay on the right edge, Ctrl+,) where Windows users edit `Settings`; every change applies at once and is saved. Same rows and keys as macOS and Linux, plus the Windows-only update rows.
+PURPOSE: the in-window settings panel (overlay on the right edge, Ctrl+,) where Windows users edit `Settings`; every change applies at once and is saved. Windows-specific rows include updates and audio passthrough under Audio.
 ENTRY: `Ui::toggle_settings` / `open_settings` in `windows/src/panels/settings/settings_ui.rs`; panel model `settings_panel::SettingsPanel` in `settings_panel.rs`; rows built by `rows::*`, applied by `settings_panel::apply_change`.
 FLOW:
 1. `open_settings` → `settings_rows()` builds `Vec<Row>` from `App.settings` (speech-model disk size from a cached folder walk, hardware and calibration view models) → `SettingsPanel::set_rows`.
@@ -20,6 +20,8 @@ FLOW:
 DATA: `Settings` (see settings-core). Row ids in `RowId` have fixed numeric values (UI Automation ids stay stable when the display order changes; gaps 17-18 are unused). Headings: Playback (`RememberPosition`), Audio, Subtitles, Window (`UiLanguage`).
 CONTRACT: panel is pure: knows nothing of windows or the player; the app feeds values and applies `Change`s. Text from `strings::Key` (see i18n). UI automation tree from `settings_panel` parts. Value tables in `values.rs`: `SEEK_STEPS` [5, 10], `VOLUME_STEPS` [2, 5, 10], `MODES`, `WINDOW_SIZES`, `CAST_QUALITIES`, `LANGUAGES` from core `PREFERRED_LANGUAGES`, `UI_LANGUAGES` from `lanterna_kit::strings`.
 RULES:
+- `RowId::AudioPassthrough` applies `Settings::audio_passthrough` live and persists it. The row explains the receiver and dialogue-filter behavior.
+- Statistics uses the row model with a separate title, read-only values and a copy action. Settings rebuilds only update the Settings view.
 - Interface-language row: option 0 = automatic (`ui_language = None`), then one option per bundled language shown by its own name.
 - `AutoUpdate` stores `Some(bool)`; `UpdateCheck` ignores the 24 h wait and the automatic setting. Updates exist on Windows only.
 - Row heights of wrapped notes are measured with DirectWrite and cached per (text, width, language); the cache is bounded (512 entries).
@@ -27,7 +29,7 @@ RULES:
 GOTCHAS:
 - Changing a row's order is safe; changing a `RowId` number is not (automation ids).
 - Rebuilding rows on every speech-model progress event must not walk the models folder: `SPACE` cache re-measures when the panel opens, after 3 s, and for 120 s after a delete.
-- The panel shares the overlay slot with About, Shortcuts and Playlist (`windows/src/panels/overlay.rs`); `refresh_settings_rows` does nothing while another panel is open.
+- The panel shares the overlay slot with About, Shortcuts, Playlist and Statistics (`windows/src/panels/overlay.rs`); `refresh_settings_rows` does nothing while another panel is open.
 - `ui_settings.rs` is the compositor side (rect, hit test, px conversion), not logic.
 CHANGE: new row → `RowId` + `rows.rs` (build + `apply_change`) + `values.rs` if it has choices + strings in `shared/i18n` (all 10 languages) + a case in `settings_panel/tests.rs`; add the setting in core first (see settings-core). Verify `cargo test -p lanterna settings_panel` in `windows/`.
-SEE: features/settings-core, features/i18n, features/theme, features/panels-scaffold, features/windows-updates, features/speech-ui-windows
+SEE: features/playback-statistics, features/settings-core, features/i18n, features/theme, features/panels-scaffold, features/windows-updates, features/speech-ui-windows

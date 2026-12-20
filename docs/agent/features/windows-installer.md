@@ -5,9 +5,9 @@ description: Per-user Rust installer and uninstaller of the Windows player: payl
 tags: [windows, installer, release]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T10:24:29+01:00
+timestamp: 2026-12-20T13:49:10+01:00
 covers: [windows/setup/**, windows/installer/**, windows/src/platform/associations.rs, windows/src/platform/associations/**]
-src_hash: 92a68b38bdbd
+src_hash: 41a111cad244
 ---
 PURPOSE: ship the Windows player as one self-contained per-user setup (no administrator rights, no third-party installer tool) that installs, upgrades, migrates from the old Inno Setup 0.2.0 layout and uninstalls cleanly, and registers Lanterna for the media file types. Windows only.
 ENTRY: crate windows/setup (`lanterna-setup`) with three binaries
@@ -28,6 +28,7 @@ CONTRACT:
 - Hidden `--test-root <dir>`: everything (install folder, Start menu, desktop, user data, registry `HKCU\Software\LanternaSetupTest\<id>`) happens inside the sandbox; `/LOG` outside it is ignored. Only for tests.
 - The installed `lanterna.exe` is the "registered install" the updater trusts: it reads `InstallLocation` of the uninstall key.
 RULES:
+- The media bundle carries the generated component licences and source offer. The network-enabled FFmpeg build also includes the libxml2 licence.
 - Downgrade: `is_downgrade(offered, installed)` is true only when both versions parse and offered < installed. The wizard asks for confirmation (`Page::Welcome` → `downgrade_from`, then `allow_downgrade`); silent mode exits 3 unless `/ALLOW-DOWNGRADE`. Same or newer versions install without asking.
 - Setup never changes the user's default apps (`UserChoice`): it registers Lanterna so it appears in "Open with" and Default apps; the finish page can open Windows Settings (`default_player`).
 - A folder that is provably ours (manifest or Inno layout) is swapped whole; a folder with other files only has the known Lanterna files replaced (src/ownership.rs). Never wipe a shared folder.

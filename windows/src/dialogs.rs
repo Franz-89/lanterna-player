@@ -40,6 +40,7 @@ pub enum Buttons {
     DeleteKeep,
     /// Play the original recording (default), or keep the low-resolution preview.
     FullResolution,
+    OpenAddress,
 }
 
 /// Shows a message with two buttons and returns true for OK or Yes. Blocks: call it from a worker thread.
