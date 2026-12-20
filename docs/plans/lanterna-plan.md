@@ -1290,6 +1290,7 @@
 - [ ] Test Linux casting (DLNA) on a real TV: VA-API/NVENC conversion not tested; on distributions with a closed firewall UDP 1900 and the app's HTTP port must be open (docs/linux-app-spec.md)
 - [ ] Linux generated subtitles and translation on real hardware: system keyring (libsecret), Whisper on GPU (Vulkan) with the automatic CPU retry, x86_64 downloads, llama-server
 - [ ] Insta360/DJI with real camera files: motion data for horizon leveling and a real `.osv`
+- [ ] macOS: wrap long notices onto up to 3 lines like Windows and Linux (`OSDView` still truncates on one line); needs the Mac to build and check on screen
 - Decision (2026-12-20): Flatpak keeps LGPL FFmpeg without x264; casting with conversion needs VA-API there. Native builds use the system ffmpeg.
 - Decision (2026-12-20): Linux panels stay drawn (no rewrite with GTK widgets): keyboard and Orca work, only the AT-SPI «click» action is missing (docs/agent/features/accessibility.md).
 - Windows Whisper runtime stays on `whisper-runtime-2`: runtime 3 and 4 contain the same whisper.cpp v1.9.6 build for Windows (rebuilt, different hashes, no functional change).
