@@ -54,7 +54,6 @@ fn problems_stay_longer_than_changes() {
 fn a_short_notice_keeps_the_pill_height() {
     assert_eq!(pill_height(1), theme::OSD_PILL_H);
     assert_eq!(pill_height(0), theme::OSD_PILL_H);
-    assert_eq!(text_top(1) * 2.0 + LINE_H, theme::OSD_PILL_H);
 }
 
 #[test]
@@ -63,13 +62,6 @@ fn every_line_adds_its_height_up_to_the_cap() {
     assert_eq!(pill_height(3), theme::OSD_PILL_H + 2.0 * LINE_H);
     assert_eq!(pill_height(9), pill_height(MAX_LINES));
     assert_eq!(MAX_LINES, 3);
-}
-
-#[test]
-fn the_text_block_is_centred_in_a_taller_pill() {
-    for n in 1..=MAX_LINES {
-        assert_eq!(text_top(n) * 2.0 + LINE_H * n as f32, pill_height(n));
-    }
 }
 
 #[test]

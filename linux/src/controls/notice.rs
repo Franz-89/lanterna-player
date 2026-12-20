@@ -77,12 +77,6 @@ pub fn extra_height(lines: usize) -> f32 {
     pill_height(lines) - theme::OSD_PILL_H
 }
 
-/// Top of the text block inside a pill that holds `lines` lines: the padding above it is the
-/// same as below it.
-pub fn text_top(lines: usize) -> f32 {
-    (pill_height(lines) - LINE_H * lines.clamp(1, MAX_LINES) as f32) / 2.0
-}
-
 /// Corner radius of the pill: fully round for one line, the same radius when it grows.
 pub fn pill_radius() -> f32 {
     theme::OSD_PILL_H / 2.0
