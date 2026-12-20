@@ -5,9 +5,9 @@ description: How the interface is drawn over the video on each platform (Direct2
 tags: [draw, animation, widgets, direct2d, coregraphics, gtk, windows, macos, linux]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T10:24:29+01:00
+timestamp: 2026-12-20T15:45:48+01:00
 covers: [windows/src/draw.rs, windows/src/draw/**, windows/kit/src/draw.rs, windows/kit/src/draw/**, macos/Sources/Lanterna/draw/**, linux/src/draw.rs, linux/src/draw/**]
-src_hash: 90a4e270d517
+src_hash: 30a23e2bb756
 ---
 PURPOSE: everything over the video (bar, OSD, glyph, tooltip, panels, empty state, audio cover) is custom drawn, not native controls, so one design (glass surfaces, honey accent, hairline rims) reproduces on three platforms and costs almost nothing while playback runs. This card is the drawing toolkit and the animation model; what is drawn where belongs to the feature cards.
 ENTRY: Windows `Ui` (windows/src/draw.rs: geometry, widgets, state) + `Scene` (windows/src/draw/scene.rs: compositor layers, `present`) over kit `Gfx`/`Canvas`/`Panel` (windows/kit/src/draw/gfx/). macOS `GlassLayer`/`RimLayer`, `PanelPaint` (macos/Sources/Lanterna/draw/). Linux `Painter` (linux/src/draw/paint.rs) + `raster` textures, drawn by `controls/layer`.
@@ -27,6 +27,7 @@ RULES:
 - A language change rebuilds text formats and clears cached text widths (`refresh_text_formats`).
 - Severity icons use different shapes (triangle, disc) so meaning never depends on colour (features/osd).
 GOTCHAS:
+- Windows `Ui.prompts` (windows/src/series/prompts.rs) holds the skip pill and the next-episode card: two extra `Glass` layers drawn in `Scene::prompts` at every present while shown, hit first by `Ui::hit` (`WidgetId::is_prompt`), laid out above the bar by `Ui::layout_prompts`.
 - Windows `Canvas::glass` is for the retained backing only (`Glass::back`); changing content goes into `front`.
 - Linux Cairo is the raster fallback only for static parts; do not move per-frame content (time labels, playhead) into textures.
 - macOS has no separate widget layer in `draw/`: slider, buttons, glyph, OSD are views in controls/ (features/controls-bottom-bar, features/osd); `draw/` holds the glass recipe and the side-panel painting helpers (fills, strokes, focus ring, text boxes, scroll thumb, close button).

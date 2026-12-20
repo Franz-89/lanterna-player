@@ -83,6 +83,10 @@ impl App {
         }
         let v = v.clamp(0.0, 130.0);
         self.st.volume = v;
+        if self.series.fade.base.is_some() {
+            // The user's own level while the sleep timer fades the sound.
+            self.series.fade.base = Some(v);
+        }
         self.engine.run_keyed("volume", move |p| p.set_volume(v));
         if unmute && self.st.muted && v > 0.0 {
             self.st.muted = false;
@@ -196,6 +200,7 @@ impl App {
     pub fn on_thumb_ready(&mut self) {
         match self.thumbs.as_ref().and_then(ThumbWorker::take_result) {
             Some(ThumbResult::Cover(cover)) => self.on_cover_ready(cover),
+            Some(ThumbResult::Next { path, image }) => self.on_next_thumb(path, image),
             Some(ThumbResult::Frame { secs, image })
                 if !self.win.audio
                     && self.media_preview_allowed()

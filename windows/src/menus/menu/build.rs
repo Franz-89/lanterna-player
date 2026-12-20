@@ -8,12 +8,15 @@ use super::model::REPEAT_MODES;
 use super::model::ROTATIONS;
 use super::model::SPEEDS;
 use super::model::SUBTITLE_SIZES;
+use super::model::SleepMenu;
 use super::model::SpeechRun;
 use super::model::TranslateRun;
 use crate::empty_state::empty::recent_name;
 use crate::input::{Command, menu_keys};
 use crate::panels::settings::preferences::AbLoop;
+use crate::series::sleep::{LADDER, setting_text};
 use crate::strings::{self, Key};
+use lanterna_core::media::sleep::{SleepAction, SleepSetting};
 use lanterna_core::{ProjectionOverride, StereoLayout};
 
 /// The choices of the 360 submenu, in display order.
@@ -67,6 +70,57 @@ fn plain(action: Action, label: impl Into<String>, checked: bool, enabled: bool)
         checked,
         radio: false,
         enabled,
+    }
+}
+
+/// The "Sleep timer" submenu: what to wait for, then what to do at the end.
+fn sleep_submenu(sleep: &SleepMenu) -> Entry {
+    let mut items: Vec<Entry> = LADDER
+        .iter()
+        .map(|setting| {
+            let label = match setting {
+                SleepSetting::Off => strings::text(Key::SleepOff).to_string(),
+                SleepSetting::Minutes(m) => {
+                    strings::text_with(Key::SleepMinutes, &[("minutes", &m.to_string())])
+                }
+                SleepSetting::EndOfFile => strings::text(Key::SleepEndFile).to_string(),
+                SleepSetting::EndOfPlaylist => strings::text(Key::SleepEndPlaylist).to_string(),
+            };
+            radio(
+                Action::SleepSetting(*setting),
+                label,
+                sleep.setting == *setting,
+            )
+        })
+        .collect();
+    items.push(Entry::Separator);
+    items.extend(SleepAction::ALL.map(|action| {
+        let key = match action {
+            SleepAction::Pause => Key::SleepThenPause,
+            SleepAction::Close => Key::SleepThenClose,
+            SleepAction::Suspend => Key::SleepThenSuspend,
+            SleepAction::Shutdown => Key::SleepThenShutdown,
+        };
+        radio(
+            Action::SleepAction(action),
+            strings::text(key),
+            sleep.action == action,
+        )
+    }));
+    let title = strings::text(Key::MenuSleepTimer);
+    let label = if sleep.setting == SleepSetting::Off {
+        menu_keys(title, &[Command::CycleSleepTimer])
+    } else {
+        let state = setting_text(sleep.setting, sleep.minutes_left);
+        menu_keys(
+            &strings::text_with(Key::MenuSleepTimerOn, &[("value", &state)]),
+            &[Command::CycleSleepTimer],
+        )
+    };
+    Entry::Submenu {
+        label,
+        enabled: true,
+        items,
     }
 }
 
@@ -467,6 +521,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             false,
             can.playlist,
         ),
+        sleep_submenu(&s.sleep),
     ];
     let video_items = vec![
         plain(

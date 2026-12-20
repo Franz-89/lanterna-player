@@ -2,6 +2,7 @@
 pub mod associations;
 pub mod clipboard;
 pub mod logging;
+pub mod power;
 pub mod sleep_guard;
 pub mod taskbar;
 pub mod timing;

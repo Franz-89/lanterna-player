@@ -140,6 +140,7 @@ impl App {
             view_reset: None,
             orient_pressed: false,
             epoch: Instant::now(),
+            series: crate::series::SeriesState::new(),
             shutting_down: false,
             closing_engine: false,
             closing_recent: false,
@@ -375,7 +376,13 @@ impl App {
         if self.opts.measure {
             return;
         }
-        self.settings.volume = self.st.volume.round().clamp(0.0, 130.0) as u32;
+        self.settings.volume = self
+            .series
+            .fade
+            .base
+            .unwrap_or(self.st.volume)
+            .round()
+            .clamp(0.0, 130.0) as u32;
         if !self.win.audio
             && self.video_fit_pending.is_none()
             && let Some(g) = window::capture_geometry(self.hwnd, &self.win)

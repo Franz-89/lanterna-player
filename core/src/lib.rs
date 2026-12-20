@@ -33,7 +33,7 @@ pub use media::formats::MediaKind;
 pub use media::thumbnails::ThumbnailGenerator;
 pub use media::tracks::{Track, TrackChoice, TrackKind, TrackPrefs, choose_tracks};
 pub use settings::{
-    Dirs, Settings, SubtitleMode, SubtitleSize, WindowGeometry, default_dirs, os_language,
+    Dirs, Settings, SkipMode, SubtitleMode, SubtitleSize, WindowGeometry, default_dirs, os_language,
 };
 pub use video360::projection::{
     DualFisheye, FisheyeLens, Projection, ProjectionKind, ProjectionOverride, ProjectionSource,

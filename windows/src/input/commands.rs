@@ -23,6 +23,7 @@ impl App {
                 | Command::ShowShortcuts
                 | Command::ShowMenu
                 | Command::ToggleClearerDialogue
+                | Command::CycleSleepTimer
                 | Command::MoveFocus { .. }
                 | Command::ActivateFocused
         );
@@ -94,6 +95,8 @@ impl App {
             Command::SpeedReset => self.set_speed(1.0),
             Command::NextChapter => self.step_chapter(1),
             Command::PreviousChapter => self.step_chapter(-1),
+            Command::SkipIntro => self.skip_now(),
+            Command::CycleSleepTimer => self.cycle_sleep_timer(),
             Command::NextFile => self.step_file(true, false),
             Command::PreviousFile => self.step_file(false, false),
             Command::CycleSubtitles => self.cycle_subtitles(),

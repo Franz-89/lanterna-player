@@ -41,6 +41,9 @@ pub enum Buttons {
     /// Play the original recording (default), or keep the low-resolution preview.
     FullResolution,
     OpenAddress,
+    /// Cancel the sleep timer's countdown (default), or suspend or shut down now. The caller reads
+    /// the button through `confirm::show_choice`.
+    SleepCountdown,
 }
 
 /// Shows a message with two buttons and returns true for OK or Yes. Blocks: call it from a worker thread.
@@ -207,7 +210,11 @@ fn plain_message_box(
         | MB_SETFOREGROUND
         | if matches!(
             buttons,
-            Buttons::YesNo | Buttons::Translate | Buttons::DeleteKeep | Buttons::FullResolution
+            Buttons::YesNo
+                | Buttons::Translate
+                | Buttons::DeleteKeep
+                | Buttons::FullResolution
+                | Buttons::SleepCountdown
         ) {
             MB_YESNO
         } else {

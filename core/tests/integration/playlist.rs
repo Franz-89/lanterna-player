@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use crate::common::mpv::run_mpv;
-use crate::common::paths::sample;
+use crate::common::paths::{sample, sample_or_skip};
 use crate::support::*;
 
 /// Copies the sample under each episode name into a fresh folder (kept alive by the returned guard).
@@ -89,5 +89,57 @@ fn playlist_jump_keeps_playback_order_and_ignores_a_stale_row() {
         let shuffled = f.player.playlist().unwrap();
         assert_eq!(shuffled.index(), 0);
         assert_eq!(shuffled.current(), Some(paths[1].as_path()));
+    });
+}
+
+const EPISODE_1: &str = "series/Some Show - S01E01 - Pilot.mkv";
+const EPISODE_2: &str = "series/Some Show - S01E02 - Second.mkv";
+const EPISODE_10: &str = "series/Some Show - S01E10 - Tenth.mkv";
+
+#[test]
+fn episode_samples_open_in_season_order_with_their_skippable_chapters() {
+    if ![EPISODE_1, EPISODE_2, EPISODE_10]
+        .iter()
+        .all(|name| sample_or_skip(name, true))
+    {
+        return;
+    }
+    run_mpv(120, |dll| {
+        let f = start(&dll, |_| {});
+        f.player.open(&sample(EPISODE_1, true)).unwrap();
+        wait_for(20, "episode 1 loaded", || {
+            f.rec.loaded.lock().unwrap().len() == 1
+        });
+        let info = f.rec.loaded.lock().unwrap()[0].clone();
+        let segments = lanterna_core::media::chapters::skip_segments(&info.chapters, info.duration);
+        let kinds: Vec<_> = segments.iter().map(|s| s.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                lanterna_core::media::chapters::ChapterKind::Recap,
+                lanterna_core::media::chapters::ChapterKind::Intro,
+                lanterna_core::media::chapters::ChapterKind::Credits,
+            ]
+        );
+        assert!(f.player.next_in_folder().unwrap());
+        wait_for(20, "episode 2 loaded", || {
+            f.rec.loaded.lock().unwrap().len() == 2
+        });
+        let second = f.rec.loaded.lock().unwrap()[1].clone();
+        assert!(second.path.ends_with("S01E02 - Second.mkv"));
+        assert!(
+            lanterna_core::media::chapters::skip_segments(&second.chapters, second.duration)
+                .is_empty()
+        );
+        assert!(f.player.next_in_folder().unwrap());
+        wait_for(20, "episode 10 loaded", || {
+            f.rec.loaded.lock().unwrap().len() == 3
+        });
+        assert!(
+            f.rec.loaded.lock().unwrap()[2]
+                .path
+                .ends_with("S01E10 - Tenth.mkv")
+        );
+        f.player.shutdown();
     });
 }

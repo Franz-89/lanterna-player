@@ -5,9 +5,9 @@ description: Context menu and application menus built from one plain-data model 
 tags: [menus, context-menu, menu-bar]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T13:43:43+01:00
+timestamp: 2026-12-20T15:19:25+01:00
 covers: [windows/src/menus.rs, windows/src/menus/**, macos/Sources/Lanterna/menus/**, macos/Tests/LanternaTests/menus/**, linux/src/menus.rs, linux/src/menus/**]
-src_hash: c21d644fce5d
+src_hash: a1b87cacf45b
 ---
 PURPOSE: every player action reachable by mouse or keyboard menu: tracks, subtitles, playback speed/repeat, video (aspect, rotate, 360), cast, speech, open/recent, settings, About, Picture-in-Picture. One model describes the entries as plain data, so structure, order, checks and enabled state are unit tested without a toolkit; each platform only renders it natively.
 ENTRY:
@@ -33,8 +33,9 @@ RULES:
   - macOS: real menu bar (App, File, Playback, Audio, Video, Window, Help) plus the context menu; submenus fill lazily when opened (`menuNeedsUpdate`); enabling by `MenuRules.isEnabled(MenuCommand, MenuContext)`; items with a bare-key equivalent are active only while the player window is key. About replaces the system panel and sits in the app menu.
   - Linux: `GtkPopoverMenu` from a fresh `GMenu` per opening, shared by the context menu and the title-bar menu button. No "Always on top" (Wayland has no such request; the app tells the user when PiP starts). Accelerator strings are hints only; keys are handled by the window controller, which is suspended while a popover is open.
 GOTCHAS:
+- Windows Playback submenu ends with "Sleep timer" (`sleep_submenu` in build.rs: radios for the ladder, then the action radios; `Action::SleepSetting`, `Action::SleepAction`; label shows the remaining time while a timer runs).
 - `Action::DelayValue` / `.delayValue` is a display-only disabled line.
 - Linux `popover.rs` rebuilds the model on `watch_popover` open and `relabel_menus` on language change; stateful radio/check items are `GAction`s whose state is refreshed (`checked_targets`).
 - macOS: `MenuModel` is shared by bar and context menu, so a change there shows in both; `MenuModelTests` check structure.
 CHANGE: add an item → add the `Action`/`MenuAction` variant, the entry in the model (windows/src/menus/menu/model.rs + build.rs, linux/src/menus/model.rs + build.rs, macos MenuModel.swift/MenuAction.swift), the handler in the app, the render route (linux `route`, macOS `runMenuAction`, Windows action match), and tests (menus tests in each platform).
-SEE: features/network-playback, features/playback-statistics, features/input-shortcuts, features/shortcuts-panel, features/media-formats, features/tracks-subtitles, features/cast-ui-windows, features/speech-ui-windows, features/pip
+SEE: features/series-playback, features/network-playback, features/playback-statistics, features/input-shortcuts, features/shortcuts-panel, features/media-formats, features/tracks-subtitles, features/cast-ui-windows, features/speech-ui-windows, features/pip

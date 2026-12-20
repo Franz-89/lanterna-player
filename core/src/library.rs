@@ -4,3 +4,4 @@ pub mod playlist;
 pub mod recent;
 pub mod recent_tracker;
 pub mod resume;
+pub mod series;

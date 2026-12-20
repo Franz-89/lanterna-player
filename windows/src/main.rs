@@ -24,6 +24,7 @@ mod menus;
 mod panels;
 mod pip;
 mod platform;
+mod series;
 mod speech;
 mod tracks;
 mod updates;

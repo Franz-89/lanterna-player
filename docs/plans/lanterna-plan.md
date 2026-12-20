@@ -840,12 +840,14 @@
 - Next episode: at the start of the credits chapter, or in the last 15 s if there are no chapters, a card with a thumbnail, "Prossimo: S01E05" and a 10 s countdown, with Play now and Cancel; Cancel lets the file finish and then stops. Only if the next file in the playlist is a subsequent episode of the same series; for other files, the playlist continues as it does today. Setting "Prossimo episodio automatico" (on).
 - Sleep timer (Playback ▸ Sleep timer ▸): Off · 15 · 30 · 60 · 90 min · At the end of this file · At the end of the playlist; then, a remembered choice: Pause · Close Lanterna · Suspend the PC · Shut down the PC. Volume fades over the last 10 s. For suspend or shutdown, a full-screen 30 s countdown with Cancel. The active timer is visible in the menu with the remaining minutes and in a message at each change; automatic next episode respects the timer.
 
-- [ ] Core: episode recognition with tests; use in folder ordering and playlist labels
-- [ ] Core: chapter titles to skip in multiple languages, with tests; "Salta intro e titoli" and "Prossimo episodio automatico" settings
-- [ ] Windows: "Salta …" button with three modes, key, accessibility
-- [ ] Windows: next episode card with countdown
-- [ ] Windows: sleep timer with four actions, volume fade and cancellable countdown for suspend and shutdown
-- [ ] Preliminary trial for "Segna l'intro": audio fingerprinting on a real season (intros in different positions, episodes with and without recaps); reliability and time measured. Decisions recorded here; if the result is not good, this part stops
+- [x] Core: episode recognition with tests; use in folder ordering and playlist labels
+- [x] Core: chapter titles to skip in multiple languages, with tests; "Salta intro e titoli" and "Prossimo episodio automatico" settings
+- [x] Windows: "Salta …" button with three modes, key, accessibility
+- [x] Windows: next episode card with countdown
+- [x] Windows: sleep timer with four actions, volume fade and cancellable countdown for suspend and shutdown
+- Trial of 2026-12-20 (Severance S01, 9 episodes with cold opens of 2–5.8 min and an 80 s intro; The Punisher S01, 13 episodes, 70 s intro; NAS read only): own landmark (peak-pair) audio fingerprint, no Chromaprint code. All 20 present intros found, the Severance pilot (different intro) and cross-series negatives rejected (worst negative 17 votes, lowest positive 919); all-pairs reference test 0 misses, max start error 1.9 s; 1.5–2 s per 15 min in the Python prototype. Neither series has intro or credits chapter titles.
+  - Decisions: 16 kHz mono from the bundled ffmpeg on a pipe, first 900 s of the playing track; Hann 1024, hop 512, bins 8–336, 4 peaks per frame at 12 dB over the frame median, pairs with the next 5 peaks 2–64 frames later; accept with votes ≥ max(60, 3% of the mark's hashes) and ≥ 8× the second bin; extent from matched hashes per second (≥ 20% of the median, gaps ≤ 4 s bridged), start −0.5 s; mark stored per series with track language and length, minimum 5 s. Same-source files only (tempo changes of 1% are weak, 4% PAL speed-up fails); recaps stay chapter-only.
+- [x] Preliminary trial for "Segna l'intro": audio fingerprinting on a real season (intros in different positions, episodes with and without recaps); reliability and time measured. Decisions recorded here; if the result is not good, this part stops
 - [ ] Windows: "Segna l'intro" and search in the other episodes in the folder (only if the trial succeeds)
 - [ ] Text in the ten languages, documentation, user verification
 - [ ] Verification: tests and clippy; real-world test with one series with chapters and one without; timer with pause and close (suspend and shutdown only up to the countdown, then Cancel); 3.O usability test; startup unchanged
@@ -866,7 +868,9 @@
 - [ ] Core: OpenSubtitles client (search, login, download, limits and errors), file fingerprint, with tests using recorded responses
 - [ ] Windows: Search online panel, account in settings with Credential Manager, optional automatic search, fallback to "Genera con l'IA"
 - [ ] Core and Windows: second subtitle with delay, position, per-file memory and "Mostra anche l'originale"
-- [ ] Automatic synchronization study: alass and speech alignment on samples with fixed delay, 25/23.976 drift and cuts, plus two real movies; accuracy, time, memory and size measured. Decisions recorded here; without a good result, synchronization stops here
+- Study of 2026-12-20 (first 30 min of 21 and 300, English audio; 7 damaged variants each: +2.5 s, −7 s, 25↔23.976 drift both ways, 30 s inserted, 30 s cut, drift −3 s): `alass-core` 2.0.0 with webrtc VAD on 16 kHz mono gives median error 0.01–0.1 s and p95 ≤ 0.1 s on shifts and drift, about 95% of lines within 0.5 s across cuts; subtitle-to-subtitle sync is exact; 2–3 s and about 150 MB per 30 min. Weak: a subtitle in another language than the audio with cuts, and subtitles covering only part of the film.
+  - Decisions: `alass-core` as a Rust library in core (GPL-3.0-or-later compatible) with `webrtc-vad` (MIT); frame-rate guess over the standard ratios; split penalty 7; audio window limited to the subtitle span; implausible results refused with a message and the original kept; undo always available. Whisper anchors only as a possible later second opinion.
+- [x] Automatic synchronization study: alass and speech alignment on samples with fixed delay, 25/23.976 drift and cuts, plus two real movies; accuracy, time, memory and size measured. Decisions recorded here; without a good result, synchronization stops here
 - [ ] Windows: Sync with audio, with cache, per-file memory and undo (only if the study succeeds)
 - [ ] Text in the ten languages, documentation, user verification (OpenSubtitles login with the user's account)
 - [ ] Verification: tests and clippy; real-world search and download test, two subtitles with a translated file, synchronization on the study samples; 3.O usability test
@@ -919,11 +923,13 @@
 - Test PCs: the user's Windows PC (RX 6700 XT) and MacBook Pro. On the Mac, test the same scalers and shaders with mpv for macOS and the same libplacebo options until the macOS app (Phase 4) is ready; it also serves as the battery-powered laptop case (power consumption and automatic disabling). Mac measurements do not replace those from an integrated GPU on Windows.
 - If the study goes well: Video ▸ Sharper image ▸ with a few profiles (Off · Natural · Sharp · Animation) and the default in settings; it disables itself on laptop battery power and on GPUs that are too weak, with a message.
 
-- [ ] Study: compare approaches on 480p, 720p and 1080p video on a 4K screen (movies and animation), with screenshots and measurements; shader licenses verified. Decisions recorded here; without a good result, the section stops here
-- [ ] Windows: profiles in the Video menu and settings, automatic disabling on battery or a weak GPU (only if the study succeeds)
-- [ ] Text in the ten languages, documentation, included shader licenses in third-party notices
-- [ ] Verification: tests and clippy; real-world test of profiles with screenshots; load measured; startup unchanged; 3.O usability test
-- [ ] Website and release notes updated
+- Study of 2026-12-20 (ffmpeg libplacebo with the same `.hook` shaders as gpu-next, PSNR/SSIM against the original; GPU cost from libmpv `vo-passes` on the RX 6700 XT): on real film (John Wick 3836×1600, The Animatrix 1920×802) spline36 and ewa_lanczossharp are within ±0.1 dB of mpv's default lanczos; FSRCNNX x2_16 gains only on ~480p sources (+0.16 dB live action, +0.29 dB animation, best scene +0.58 dB) and is neutral to −0.2 dB at 720p/1080p for 8–14 ms of GPU; Anime4K loses 3–5 dB on every real scene. Licences would allow bundling (MIT, LGPL as separate files).
+- Decision: the gain does not justify the feature, so the section stops after the study (as planned for a weak result); mpv's default scaling stays. A possible later opt-in FSRCNNX profile only for very low-resolution sources, after a test on clean modern anime and an integrated GPU.
+- [x] Study: compare approaches on 480p, 720p and 1080p video on a 4K screen (movies and animation), with screenshots and measurements; shader licenses verified. Decisions recorded here; without a good result, the section stops here
+- Not done (section stopped after the study): Windows: profiles in the Video menu and settings, automatic disabling on battery or a weak GPU (only if the study succeeds)
+- Not done (section stopped after the study): Text in the ten languages, documentation, included shader licenses in third-party notices
+- Not done (section stopped after the study): Verification: tests and clippy; real-world test of profiles with screenshots; load measured; startup unchanged; 3.O usability test
+- Not done (section stopped after the study): Website and release notes updated
 
 ### 3.AA Control bar laid out like YouTube's
 

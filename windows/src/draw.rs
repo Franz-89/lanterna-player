@@ -30,6 +30,7 @@ use crate::panels::playlist::playlist_panel::PlaylistPanel;
 use crate::panels::settings::settings_panel::{Row, SettingsPanel};
 use crate::panels::shortcuts::shortcuts_panel::ShortcutsPanel;
 use crate::platform::util::Rect;
+use crate::series::prompts::{NextCard, Prompts, SkipPill};
 use crate::theme;
 use crate::view360::orient_sphere::OrientView;
 use lanterna_kit::notice::Severity;
@@ -109,6 +110,10 @@ pub struct Ui {
     /// The 360 orient while the video is a sphere (and not in Picture-in-Picture).
     pub(crate) orient: Option<OrientView>,
     pub(crate) orient_hot: bool,
+    /// The skip button and the next-episode card over the video.
+    pub(crate) prompts: Prompts,
+    /// The picture on the next-episode card.
+    pub(crate) next_thumb: Option<ThumbBitmap>,
     // App::flush holds a shared reference while it batches these invalidations.
     pub(crate) bar_dirty: Cell<bool>,
     pub(crate) empty_dirty: Cell<bool>,
@@ -146,6 +151,8 @@ impl Ui {
             settings: None,
             orient: None,
             orient_hot: false,
+            prompts: Prompts::default(),
+            next_thumb: None,
             orient_dirty: Cell::new(true),
             bar_dirty: Cell::new(true),
             empty_dirty: Cell::new(true),
@@ -238,6 +245,7 @@ impl Ui {
             width = width.max(theme::BAR_MIN_W.min(bar_width(self.client_dip().0, self.bar.mode)));
         }
         self.bar.set_width(width);
+        self.layout_prompts();
         self.bar_dirty.set(true);
         self.tooltip_dirty.set(true);
     }
@@ -305,9 +313,49 @@ impl Ui {
         })
     }
 
-    /// Widgets of the bar or of the empty state, by id.
+    /// Shows, changes or removes the skip button.
+    pub(crate) fn set_skip(&mut self, pill: Option<SkipPill>) {
+        self.prompts.skip = pill;
+        self.layout_prompts();
+    }
+
+    /// Shows, changes or removes the next-episode card.
+    pub(crate) fn set_next_card(&mut self, card: Option<NextCard>) {
+        if card.is_none() {
+            self.next_thumb = None;
+        }
+        self.prompts.next = card;
+        self.layout_prompts();
+    }
+
+    /// Puts the picture of the next episode on the card.
+    pub(crate) fn set_next_thumb(&mut self, image: &Image) -> Result<()> {
+        let scene = match self.scene.get_mut() {
+            Some(scene) => scene,
+            slot => slot.insert(Scene::new(self.hwnd)?),
+        };
+        self.next_thumb = Some(ThumbBitmap::new(&scene.gfx, image)?);
+        Ok(())
+    }
+
+    pub(crate) fn clear_prompts(&mut self) {
+        self.next_thumb = None;
+        self.prompts = Prompts::default();
+    }
+
+    /// Places the prompts above the controls at the right of the video.
+    pub(crate) fn layout_prompts(&mut self) {
+        let client = self.client_dip();
+        let width = self.content_width_dip();
+        let gap = self.bar.mode.margin() + self.bar.mode.height();
+        self.prompts.layout(client, width, gap);
+    }
+
+    /// Widgets of the bar, of the empty state or of the prompts, by id.
     pub fn widget_mut(&mut self, id: WidgetId) -> Option<&mut Widget> {
-        if id.is_empty_state() {
+        if id.is_prompt() {
+            self.prompts.widget_mut(id)
+        } else if id.is_empty_state() {
             self.empty_widgets.iter_mut().find(|w| w.id == id)
         } else {
             self.bar.widget_mut(id)
@@ -329,6 +377,9 @@ impl Ui {
     ) -> Option<WidgetId> {
         let s = self.scale;
         let (x, y) = (x_px as f32, y_px as f32);
+        if let Some(id) = self.prompts.hit(x / s, y / s) {
+            return Some(id);
+        }
         if bar_active {
             let r = self.bar_rect_px();
             if r.contains(x, y) {
@@ -345,6 +396,12 @@ impl Ui {
             );
         }
         None
+    }
+
+    /// True when the pixel lies on a prompt (a click there is not a click on the video).
+    pub fn over_prompt(&self, x_px: i32, y_px: i32) -> bool {
+        self.prompts
+            .covers(x_px as f32 / self.scale, y_px as f32 / self.scale)
     }
 
     /// True when the pixel lies on the bar surface (also on its padding), for click swallowing.

@@ -135,7 +135,7 @@ fn playback_preferences_show_the_loop_state_and_playlist_availability() {
             matches!(item_with(playback, Action::OpenPlaylist), Entry::Item { enabled: true, label, .. }
             if label == "Playlist\tCtrl+P")
         );
-        assert_eq!(playback.len(), 5);
+        assert_eq!(playback.len(), 6);
         assert!(items(&menu, 3).len() <= 8);
     }
     s.playlist_count = 3;
@@ -893,4 +893,38 @@ fn speed_labels_and_mnemonics() {
     assert_eq!(menu_text("Rock & Roll"), "Rock && Roll");
     assert_eq!(Aspect::Cinema21x9.ratio(), Some(21.0 / 9.0));
     assert_eq!(Aspect::Auto.ratio(), None);
+}
+
+#[test]
+fn the_sleep_submenu_checks_the_setting_and_the_action_and_shows_the_time_left() {
+    use lanterna_core::media::sleep::{SleepAction, SleepSetting};
+    let mut s = state();
+    let menu = build(&s);
+    let sleep = |menu: &[Entry]| match items(menu, 2).last() {
+        Some(Entry::Submenu { label, items, .. }) => (label.clone(), items.clone()),
+        other => panic!("sleep submenu expected: {other:?}"),
+    };
+    let (label, entries) = sleep(&menu);
+    assert!(label.ends_with("\tT"), "{label}");
+    assert!(matches!(
+        item_with(&entries, Action::SleepSetting(SleepSetting::Off)),
+        Entry::Item { checked: true, .. }
+    ));
+    assert!(matches!(
+        item_with(&entries, Action::SleepAction(SleepAction::Pause)),
+        Entry::Item { checked: true, .. }
+    ));
+    s.sleep.setting = SleepSetting::Minutes(30);
+    s.sleep.minutes_left = Some(12);
+    s.sleep.action = SleepAction::Shutdown;
+    let (label, entries) = sleep(&build(&s));
+    assert!(label.contains("12"), "{label}");
+    assert!(matches!(
+        item_with(&entries, Action::SleepSetting(SleepSetting::Minutes(30))),
+        Entry::Item { checked: true, .. }
+    ));
+    assert!(matches!(
+        item_with(&entries, Action::SleepAction(SleepAction::Shutdown)),
+        Entry::Item { checked: true, .. }
+    ));
 }

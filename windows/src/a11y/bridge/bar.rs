@@ -28,11 +28,28 @@ pub(crate) fn volume_range(playback: &Playback, casting: bool, step: f64) -> Ran
 }
 
 impl App {
+    /// The prompts over the video that are showing, card first.
+    pub(crate) fn prompt_ids(&self) -> Vec<WidgetId> {
+        let Some(ui) = self.ui.as_ref() else {
+            return Vec::new();
+        };
+        [WidgetId::NextPlay, WidgetId::NextCancel, WidgetId::Skip]
+            .into_iter()
+            .filter(|id| ui.prompts.widget(*id).is_some())
+            .collect()
+    }
+
     fn bar_widget_rect_px(&self, w: &Widget) -> Rect {
         let Some(ui) = self.ui.as_ref() else {
             return w.rect;
         };
         let s = self.scale;
+        if w.id.is_prompt() {
+            return ui
+                .prompts
+                .widget_rect(w.id)
+                .map_or(w.rect, |r| Rect::new(r.x * s, r.y * s, r.w * s, r.h * s));
+        }
         let bar = if w.id.is_empty_state() {
             ui.empty_rect_px()
         } else {
@@ -91,6 +108,10 @@ impl App {
             },
             WidgetId::Restore => strings::pip_restore().to_string(),
             WidgetId::Close => strings::pip_close().to_string(),
+            WidgetId::Skip | WidgetId::NextPlay | WidgetId::NextCancel => match &w.kind {
+                Kind::TextButton { label } => (*label).to_string(),
+                _ => String::new(),
+            },
         }
     }
 
@@ -100,7 +121,9 @@ impl App {
             return None;
         }
         let ui = self.ui.as_ref()?;
-        let w = if id.is_empty_state() {
+        let w = if id.is_prompt() {
+            ui.prompts.widget(id)?
+        } else if id.is_empty_state() {
             if !self.empty_visible() {
                 return None;
             }
@@ -122,7 +145,7 @@ impl App {
         info.enabled = w.enabled;
         info.focusable = w.is_interactive();
         info.focused = self.focus == Some(id);
-        info.offscreen = !id.is_empty_state() && !self.controls_visible;
+        info.offscreen = !id.is_empty_state() && !id.is_prompt() && !self.controls_visible;
         info.invoke = role == Role::Button;
         if matches!(id, WidgetId::Volume | WidgetId::Mute) && self.passthrough_active() {
             info.enabled = false;

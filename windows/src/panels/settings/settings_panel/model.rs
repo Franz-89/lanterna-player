@@ -46,6 +46,8 @@ pub enum RowId {
     StatisticsOutputDropped,
     StatisticsAvSync,
     StatisticsAudioOutput,
+    SkipIntro = 100,
+    AutoNextEpisode = 101,
 }
 
 impl RowId {

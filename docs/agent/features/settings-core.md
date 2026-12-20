@@ -5,9 +5,9 @@ description: Persisted settings file with lenient load, round-trip of unknown ke
 tags: [settings, window, i18n]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T13:43:43+01:00
+timestamp: 2026-12-20T15:16:50+01:00
 covers: [core/src/settings.rs, core/src/settings/**, macos/ffi/src/settings.rs, macos/ffi/src/ui_language.rs, macos/Sources/Lanterna/platform/AppSettingsFile.swift]
-src_hash: 84b37c9c5e74
+src_hash: b4f307aa2fd4
 ---
 PURPOSE: one settings model and one file (`settings.toml`) for all three apps, plus the pure rules for interface-language choice and window size/placement so every app decides the same. A file written by a newer or older version must never lose data when another version saves it.
 ENTRY: `lanterna_core::Settings::{load, load_with_language, parse_lenient, save, for_language}`; `settings::ui_language::{match_ui_language, choose_ui_language}`; `common::window_geometry::*`; macOS FFI `load_settings` / `save_settings` in `macos/ffi/src/functions.rs`.
@@ -19,8 +19,8 @@ FLOW:
 5. `save` → `write_atomic` (temp file + rename). Refuses to save when the file exists but cannot be opened (unreadable ≠ missing): this session's defaults must not replace settings that failed to load.
 6. Language: `choose_ui_language(setting, installer, system, bundled, fallback)` order setting → installer value (Windows installer) → system list → fallback; `match_ui_language` is case-insensitive, `_` = `-`, every `pt-*` → `pt-BR`, simplified `zh-*` → `zh-Hans`, `zh-TW/HK/MO/Hant*` match nothing.
 7. Window: apps measure screens/videos, call the pure functions with a policy struct; Windows device px, Linux logical px, macOS points; `DeviceSnap`, `WholePixels`, `Precision`, `PipLimits`, `RestorePolicy` carry the per-app rounding differences.
-DATA: `settings.toml` in `default_dirs().config_dir` (`%APPDATA%\Lanterna`, `~/Library/Application Support/Lanterna`, XDG). Keys with a default, including `audio_passthrough = false`; `ui_language: None` until the user picks one; `auto_update: None` follows the installer; `window: Option<WindowGeometry>` last field (TOML tables must follow plain values); `cast_known_tvs` capped at `MAX_KNOWN_TVS` = 8. `Preserved` has an always-equal `PartialEq`, so two settings compare equal whatever they carry.
-CONTRACT: macOS `Settings` (UniFFI record) mirrors only the fields the Mac UI shows; `overlay(base)` lays them over the full core settings, so unmirrored fields (cast, `audio_passthrough`, `credentials_cleaned`, `translation_cpu_check`, `preserved`) keep their stored value. `save_settings_in` re-reads the file under `SETTINGS_FILE` lock as base. FFI `window_rules.rs` exports `saved_window_is_usable`, `window_to_remember`, `pip_aspect`; `ui_language.rs` exports the two language functions with the bundled codes passed from Swift.
+DATA: `settings.toml` in `default_dirs().config_dir` (`%APPDATA%\Lanterna`, `~/Library/Application Support/Lanterna`, XDG). Keys with a default, including `audio_passthrough = false`, `skip_intro = ask`, `auto_next_episode = true`, `sleep_action = pause` (features/series-playback); `ui_language: None` until the user picks one; `auto_update: None` follows the installer; `window: Option<WindowGeometry>` last field (TOML tables must follow plain values); `cast_known_tvs` capped at `MAX_KNOWN_TVS` = 8. `Preserved` has an always-equal `PartialEq`, so two settings compare equal whatever they carry.
+CONTRACT: macOS `Settings` (UniFFI record) mirrors only the fields the Mac UI shows; `overlay(base)` lays them over the full core settings, so unmirrored fields (cast, `audio_passthrough`, `skip_intro`, `auto_next_episode`, `sleep_action`, `credentials_cleaned`, `translation_cpu_check`, `preserved`) keep their stored value. `save_settings_in` re-reads the file under `SETTINGS_FILE` lock as base. FFI `window_rules.rs` exports `saved_window_is_usable`, `window_to_remember`, `pip_aspect`; `ui_language.rs` exports the two language functions with the bundled codes passed from Swift.
 RULES:
 - Missing key → default; unknown key ignored but preserved; bad value → default for that key only, never the whole file.
 - Defaults for track languages are `[<OS language>, "en"]`, taken from the shell-supplied language (`it`, `it-IT`, `ita`), else `LC_ALL`/`LANG`, else `en`; used only when creating defaults, never for an existing file.
@@ -34,4 +34,4 @@ GOTCHAS:
 - Linux `load_settings` writes nothing, so `--measure` runs and forwarding launches never create or rewrite the file; the first real save sets an invalid file aside.
 - Settings equality ignores `preserved`: a changed-settings check cannot detect it.
 CHANGE: new setting → `Settings` field + `Default` in `core/src/settings.rs`, mirror field and both `From`/`overlay` in `macos/ffi/src/settings.rs` (only if the Mac shows it), row in each panel (see settings-panel-*), tests in `core/src/settings/tests.rs`. New window rule → `window_geometry.rs` + `tests.rs`, then each app's caller; Mac through `window_rules.rs`. Verify `cargo test -p lanterna-core settings` and `window_geometry`.
-SEE: features/settings-panel-windows, features/settings-panel-macos, features/settings-panel-linux, features/i18n, features/resume-recent, integrations/uniffi-bridge
+SEE: features/series-playback, features/settings-panel-windows, features/settings-panel-macos, features/settings-panel-linux, features/i18n, features/resume-recent, integrations/uniffi-bridge

@@ -1,7 +1,11 @@
 //! Media files: which formats the player opens, their audio and subtitle tracks, thumbnails.
 
 pub mod address;
+pub mod chapters;
 pub mod commands;
 pub mod formats;
+pub mod next_episode;
+pub mod skip;
+pub mod sleep;
 pub mod thumbnails;
 pub mod tracks;
