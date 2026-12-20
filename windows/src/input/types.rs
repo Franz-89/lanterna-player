@@ -35,6 +35,9 @@ pub enum Command {
     ToggleFillScreen,
     ShowPlaylist,
     OpenFile,
+    OpenAddress,
+    PasteAddress,
+    ShowStatistics,
     Screenshot,
     Quit,
     /// Context menu at the keyboard-friendly spot (menu key, Shift+F10).

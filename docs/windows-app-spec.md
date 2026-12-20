@@ -25,6 +25,15 @@ The Windows player: a native Rust executable (`windows/`, binary `lanterna.exe`)
 
 Playback and shortcuts: `docs/agent/features/input-shortcuts.md`, `playback-engine.md`. Panels: `panels-scaffold.md`, `settings-panel-windows.md`, `about-panel.md`, `shortcuts-panel.md`. Audio files: `audio-mode.md`. 360 video: `video-360.md`. Picture-in-Picture: `pip.md`. TV casting: `cast-ui-windows.md`. Accessibility (UI Automation): `accessibility.md`. Media keys, taskbar, single instance, file associations: `platform-services.md`, `media-session.md`, `app-lifecycle.md`.
 
+## Addresses, playback speed and diagnostics
+
+- **Open ▸ Address…** (Ctrl+L) opens a dark dialog with a text field. Ctrl+V in the player opens a copied address directly, including on the empty screen. Windows plays direct HTTP and HTTPS sources, including HLS and DASH. Other schemes show an error, and failed network playback shows a connection notice. YouTube pages and yt-dlp are outside this feature.
+- Recents and resume use the exact address as the source identity. Seekable streams with a known duration can resume. Windows uses an iconic taskbar representation for live, durationless and adaptive streams. Adaptive manifests can expose a finite live seek window, so they also omit seek thumbnails. Recent address rows load without thumbnails or background network requests.
+- Previous, Next, playlist rows and repeat-folder advance carry the active speed. A direct open restores the speed last selected for that source, or starts at 1× when it has none. Speed memory works independently of the remember-position setting.
+- **Audio to receiver (passthrough)** defaults to off. It requests AC-3, E-AC-3, DTS, DTS-HD and TrueHD passthrough through a compatible HDMI or S/PDIF output. Enabling it suspends dialogue enhancement. When the negotiated output is a bitstream, the Audio menu and volume or mute actions tell the user to adjust the volume on the receiver.
+- **Video ▸ Statistics** (Ctrl+I) opens the glass overlay. It reads playback statistics once per second while open. The report includes the source, container, codecs, resolution, frame rate, HDR and Dolby Vision, video/audio bitrate, active decoder, decoder and output frame losses, A/V sync and audio output. **Copy** puts all the displayed fields on the clipboard as plain text.
+- For live verification, run with `--verbose` and look in `lanterna.log` for `opening address`, `playback loaded`, `playback speed set`, `audio passthrough setting` and `audio passthrough active`. Use a Windows media bundle built with HTTP(S), HLS, DASH and the S/PDIF muxer.
+
 ## Insta360 previews
 
 Opening an Insta360 LRV explicitly from Explorer, the Open dialog, a drop, Recent files, or Continue watching shows a dark confirmation when the original is in the same folder. A split recording needs both `_00_` and `_10_` files. A single `_00_` file qualifies when it contains two usable lens tracks. **Play at full resolution** opens the `_00_` file. **Keep the preview** opens the LRV. A selection of several files is checked for the entry that starts playing.

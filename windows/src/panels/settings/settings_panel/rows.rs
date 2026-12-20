@@ -201,6 +201,15 @@ pub fn rows_with(
             },
         },
         Row {
+            id: RowId::AudioPassthrough,
+            label: strings::text(Key::SettingPassthrough),
+            hint: Some(strings::text(Key::SettingPassthroughHint)),
+            detail: None,
+            control: Control::Switch {
+                on: s.audio_passthrough,
+            },
+        },
+        Row {
             id: RowId::VolumeStep,
             label: strings::setting_volume_step(),
             hint: None,
@@ -468,6 +477,7 @@ pub fn apply_change(s: &mut Settings, c: Change) -> bool {
         RowId::SubtitleBackground => s.subtitle_background = c.index == 1,
         RowId::RememberRecent => s.remember_recent = c.index == 1,
         RowId::ClearerDialogue => s.clearer_dialogue = c.index == 1,
+        RowId::AudioPassthrough => s.audio_passthrough = c.index == 1,
         RowId::SpeechModel => {
             s.speech_model = SPEECH_MODELS
                 .get(c.index)
@@ -482,7 +492,7 @@ pub fn apply_change(s: &mut Settings, c: Change) -> bool {
         }
         RowId::TranslateAuto => s.translate_auto = c.index == 1,
         // Buttons and info rows, not settings: the application handles their actions directly.
-        RowId::SpeechSpace | RowId::UpdateCheck | RowId::GraphicsCard | RowId::ProcessorCheck => {}
+        _ => {}
     }
     *s != before
 }

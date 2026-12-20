@@ -92,6 +92,12 @@ fn follows_the_specification_table() {
     );
     assert_eq!(map_key(key('A'), NONE, false), Some(Command::CycleAudio));
     assert_eq!(map_key(key('O'), CTRL, false), Some(Command::OpenFile));
+    assert_eq!(map_key(key('L'), CTRL, false), Some(Command::OpenAddress));
+    assert_eq!(
+        map_key(key('I'), CTRL, false),
+        Some(Command::ShowStatistics)
+    );
+    assert_eq!(map_key(key('V'), CTRL, false), Some(Command::PasteAddress));
     assert_eq!(map_key(key('S'), CTRL, false), Some(Command::Screenshot));
     assert_eq!(map_key(VK_SNAPSHOT, NONE, false), Some(Command::Screenshot));
     assert_eq!(map_key(key('Q'), NONE, false), Some(Command::Quit));

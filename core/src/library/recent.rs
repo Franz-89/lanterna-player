@@ -12,6 +12,8 @@ use crate::common::util::{
 };
 use crate::error::{CoreError, Result};
 
+use crate::media::address;
+
 pub const RECENT_FILE: &str = "recent.json";
 pub const MAX_RECENT_ENTRIES: usize = 20;
 
@@ -59,6 +61,9 @@ fn parse_entries(bytes: &[u8]) -> (Vec<RecentEntry>, bool) {
 }
 
 fn recent_key(path: &Path) -> OsString {
+    if let Some(address) = address::from_path(path) {
+        return address.into();
+    }
     let path = canonical_media_path(path).unwrap_or_else(|_| normalize_media_separators(path));
     #[cfg(windows)]
     return path.to_string_lossy().to_lowercase().into();
@@ -208,7 +213,7 @@ impl RecentList {
     pub fn existing_entries(&self) -> Vec<RecentEntry> {
         self.entries
             .iter()
-            .filter(|entry| entry.path.is_file())
+            .filter(|entry| address::from_path(&entry.path).is_some() || entry.path.is_file())
             .cloned()
             .collect()
     }

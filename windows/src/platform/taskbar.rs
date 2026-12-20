@@ -7,6 +7,9 @@ use std::time::{Duration, Instant};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Graphics::Dwm::{
+    DWMWA_DISALLOW_PEEK, DWMWA_FORCE_ICONIC_REPRESENTATION, DwmSetWindowAttribute,
+};
 use windows::Win32::Graphics::Gdi::{
     ANTIALIASED_QUALITY, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CLIP_DEFAULT_PRECIS, CreateBitmap,
     CreateCompatibleDC, CreateDIBSection, CreateFontW, DEFAULT_CHARSET, DIB_RGB_COLORS, DT_CENTER,
@@ -46,6 +49,25 @@ pub fn register_messages() {
 
 pub fn is_button_created(msg: u32) -> bool {
     msg != 0 && msg == BUTTON_CREATED.load(Ordering::Relaxed)
+}
+
+/// Lets Explorer show an icon instead of the video window for unpreviewable streams.
+pub(crate) fn set_iconic_preview(hwnd: HWND, iconic: bool) {
+    let value = i32::from(iconic);
+    for attr in [DWMWA_FORCE_ICONIC_REPRESENTATION, DWMWA_DISALLOW_PEEK] {
+        // SAFETY: both attributes take a pointer to a BOOL on this live window.
+        let result = unsafe {
+            DwmSetWindowAttribute(
+                hwnd,
+                attr,
+                (&raw const value).cast(),
+                size_of::<i32>() as u32,
+            )
+        };
+        if let Err(e) = result {
+            log::debug!("cannot set taskbar preview mode: {e}");
+        }
+    }
 }
 
 /// What the buttons show.

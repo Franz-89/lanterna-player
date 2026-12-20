@@ -1,6 +1,6 @@
 //! Entry points: showing the dialog modally, with a check box, or withdrawn by a stop flag.
 
-use super::show_dialog;
+use super::{DialogInput, Reply, show_dialog};
 use crate::dialogs::Buttons;
 use crate::platform::util::wide;
 use lanterna_kit::platform::com::Apartment;
@@ -28,7 +28,7 @@ pub fn show_unless(
     buttons: Buttons,
     withdrawn: Option<Arc<AtomicBool>>,
 ) -> windows::core::Result<bool> {
-    show_modal(owner, text, buttons, None, withdrawn).map(|(answer, _)| answer)
+    show_modal(owner, text, buttons, DialogInput::None, withdrawn).map(|reply| reply.accepted)
 }
 
 /// Like [`show`], with an initially unticked check box. Returns whether the primary button was
@@ -41,19 +41,31 @@ pub fn show_with_check(
     check: &str,
     withdrawn: Option<Arc<AtomicBool>>,
 ) -> windows::core::Result<(bool, bool)> {
-    show_modal(owner, text, buttons, Some(check), withdrawn)
+    show_modal(owner, text, buttons, DialogInput::Check(check), withdrawn)
+        .map(|reply| (reply.accepted, reply.ticked))
+}
+
+pub(crate) fn address(owner: HWND) -> windows::core::Result<Option<String>> {
+    show_modal(
+        owner,
+        strings::text(Key::AddressPrompt),
+        Buttons::OpenAddress,
+        DialogInput::Address,
+        None,
+    )
+    .map(|reply| reply.address)
 }
 
 fn show_modal(
     owner: HWND,
     text: &str,
     buttons: Buttons,
-    check: Option<&str>,
+    input: DialogInput<'_>,
     withdrawn: Option<Arc<AtomicBool>>,
-) -> windows::core::Result<(bool, bool)> {
+) -> windows::core::Result<Reply> {
     // COM is initialised for this thread, and released after every object created here.
     let apartment = Apartment::enter_best_effort(COINIT_APARTMENTTHREADED);
-    let result = show_dialog(owner, text, buttons, check, withdrawn);
+    let result = show_dialog(owner, text, buttons, input, withdrawn);
     drop(apartment);
     result
 }

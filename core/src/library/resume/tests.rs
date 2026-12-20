@@ -15,6 +15,7 @@ fn near_end_is_the_resume_limit() {
 }
 
 use super::*;
+use crate::common::util::file_key;
 
 #[test]
 fn rules_default_thresholds() {
@@ -108,6 +109,7 @@ fn preferences_survive_short_files_position_updates_and_eof() {
         audio_track: Some(2),
         subtitle_track: Some(SubtitleTrackChoice::Off),
         rotation: Some(270),
+        speed: Some(1.5),
     };
     let video_prefs = FilePrefs {
         subtitle_track: Some(SubtitleTrackChoice::Track(3)),

@@ -56,7 +56,7 @@ const EV_PROPERTY_CHANGE: c_int = 22;
 const ERROR_OPTION_NOT_FOUND: c_int = -5;
 /// Options that exist only when libmpv is built with the feature they configure: `osc` needs Lua, which the macOS
 /// build of libmpv leaves out. Switching off a feature that is not there is not an error.
-const OPTIONAL_OPTIONS: &[&str] = &["osc"];
+const OPTIONAL_OPTIONS: &[&str] = &["osc", "ytdl"];
 
 /// True when setting `key` failed only because this libmpv lacks the feature behind it.
 fn missing_optional_option(key: &str, code: c_int) -> bool {

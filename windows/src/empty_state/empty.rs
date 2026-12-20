@@ -32,6 +32,9 @@ pub fn thumb_key(entry: &RecentEntry) -> (PathBuf, u64) {
 }
 
 pub fn recent_name(path: &Path) -> String {
+    if let Some(address) = lanterna_core::media::address::from_path(path) {
+        return address.to_owned();
+    }
     path.file_name()
         .unwrap_or(path.as_os_str())
         .to_string_lossy()

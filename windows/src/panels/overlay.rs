@@ -14,6 +14,7 @@ pub(crate) enum OverlayKind {
     About,
     Shortcuts,
     Playlist,
+    Statistics,
 }
 
 impl SettingsUi {
@@ -51,6 +52,7 @@ impl App {
     /// of the panel being replaced, focus, `open` (which installs the panel in the compositor), hover, tooltip,
     /// fade-in and redraw. `open` runs after the flags are set and the focus is cleared.
     pub(crate) fn show_overlay(&mut self, kind: OverlayKind, open: impl FnOnce(&mut App)) {
+        self.stop_statistics_poll();
         self.settings_open = true;
         self.about_open = kind == OverlayKind::About;
         self.shortcuts_open = kind == OverlayKind::Shortcuts;

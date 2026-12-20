@@ -151,7 +151,7 @@ impl App {
                     self.drag = Drag::Seek;
                     self.scrub_to(x, false);
                 }
-                WidgetId::Volume => {
+                WidgetId::Volume if !self.passthrough_volume_notice() => {
                     self.drag = Drag::Volume;
                     self.volume_to(x);
                 }

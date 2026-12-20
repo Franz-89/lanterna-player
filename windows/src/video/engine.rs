@@ -44,6 +44,13 @@ pub enum CoreEvent {
     Ended(EndReason),
     /// The file that was playing is gone (it failed to play) or nothing started.
     Error(String),
+    AddressError(String),
+    AddressPicked(windows::core::Result<Option<String>>),
+    Statistics(
+        Arc<AtomicBool>,
+        Option<Box<lanterna_core::engine::player::PlaybackStatistics>>,
+    ),
+
     /// An open request was refused before the playing file was touched (a folder, a path that
     /// vanished, no media in the selection): the old file still plays, so the shell keeps it.
     OpenRefused(String),
@@ -204,6 +211,9 @@ impl PlayerListener for UiListener {
     }
     fn on_error(&self, message: String) {
         self.events.push(CoreEvent::Error(message));
+    }
+    fn on_address_error(&self, message: String) {
+        self.events.push(CoreEvent::AddressError(message));
     }
     fn on_projection_changed(&self, projection: Projection) {
         self.events
@@ -574,6 +584,12 @@ fn open_selection(
 ) -> CoreResult<bool> {
     if lock(&shared.queue).closed {
         return Err(CoreError::Shutdown);
+    }
+    if let [path] = paths.as_slice()
+        && let Some(address) = lanterna_core::media::address::from_path(path)
+    {
+        *lock(&shared.burst) = OpenBurst::default();
+        return player.open_address(address).map(|()| false);
     }
     let usable = prepare_open(
         paths,

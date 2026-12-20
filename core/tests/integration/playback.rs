@@ -182,10 +182,23 @@ fn open_reports_file_loaded_and_duration() {
 #[test]
 fn hevc_hdr_sample_opens() {
     run_mpv(60, |dll| {
-        let f = start(&dll, |_| {});
+        let f = start(&dll, |cfg| cfg.settings.hardware_decoding = false);
+        assert!(f.player.statistics().unwrap().is_none());
         let info = open_and_wait(&f, "hevc10-hdr10-2160p.mp4");
         assert!((info.duration - 15.0).abs() < 1.0);
         assert_eq!(info.video_width, 3840);
+        wait_for(15, "decoded HDR statistics", || {
+            f.player
+                .statistics()
+                .unwrap()
+                .is_some_and(|s| s.hdr == Some(true))
+        });
+        let stats = f.player.statistics().unwrap().unwrap();
+        assert_eq!(stats.source, info.path);
+        assert_eq!(stats.resolution, Some((3840, 2160)));
+        assert_eq!(stats.video_codec.as_deref(), Some("hevc"));
+        assert_eq!(stats.hardware_decoder.as_deref(), Some("no"));
+        assert_eq!(stats.dolby_vision, Some(false));
         f.player.shutdown();
     });
 }

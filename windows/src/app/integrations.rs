@@ -30,6 +30,7 @@ pub struct Integrations {
     sleep: Option<SleepGuard>,
     started: bool,
     button_created: bool,
+    iconic_preview: bool,
     title_sent: Option<String>,
     /// When, where (seconds) and whether playing the last timeline update was sent.
     timeline_sent: Option<(Instant, f64, bool)>,
@@ -105,8 +106,20 @@ impl App {
         }
     }
 
+    pub(crate) fn media_preview_allowed(&self) -> bool {
+        self.info.as_ref().is_none_or(|info| {
+            lanterna_core::media::address::parse(&info.path).is_err()
+                || (self.st.address_preview && self.st.path.as_ref() == Some(&info.path))
+        })
+    }
+
     /// Mirrors the playback state to the shell. Cheap when nothing changed.
     pub(crate) fn sync_integrations(&mut self) {
+        let iconic = !self.media_preview_allowed();
+        if self.integrations.iconic_preview != iconic {
+            taskbar::set_iconic_preview(self.hwnd, iconic);
+            self.integrations.iconic_preview = iconic;
+        }
         if !self.integrations.started {
             return;
         }
@@ -129,7 +142,7 @@ impl App {
                 self.st.paused,
                 self.st.eof_reached,
                 self.st.position,
-                self.st.duration,
+                if iconic { 0.0 } else { self.st.duration },
             ));
         }
         let Some(smtc) = self.integrations.smtc.as_mut() else {

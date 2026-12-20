@@ -11,7 +11,6 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::common::util::file_key;
 use crate::engine::mpv::{
     EndFileReason, GlRenderCallbacks, GlRenderContext, Mpv, MpvEvent, MpvFormat, MpvLib, MpvNode,
 };
@@ -20,6 +19,8 @@ use crate::library::playlist::{FolderPlaylist, Repeat};
 use crate::library::resume::{
     AUDIO_MIN_RESUME_DURATION, FilePrefs, ResumeRules, ResumeStore, SubtitleTrackChoice,
 };
+use crate::media::address;
+use crate::media::address::source_key;
 use crate::media::formats::MediaKind;
 pub use crate::media::tracks::{Track, TrackKind};
 use crate::media::tracks::{TrackChoice, TrackPrefs, choose_tracks_with_file_prefs};
@@ -32,6 +33,8 @@ use crate::video360::projection::{
 };
 use crate::video360::view360::ViewState;
 use crate::video360::view360::{self, FORCED_OPTIONS, shader_opts};
+use options::{bitstream_output, spdif_codecs};
+pub use statistics::PlaybackStatistics;
 
 const HOOK_PRELOADED: &str = "on_preloaded";
 const HOOK_ID: u64 = 1000;
@@ -52,6 +55,7 @@ mod options;
 mod render;
 mod speed_watch;
 mod state;
+mod statistics;
 mod subtitle_style;
 mod transport;
 mod types;
@@ -176,6 +180,12 @@ impl Player {
         let mut options = vec![
             opt("vo", "gpu-next"),
             opt("audio-display", "no"),
+            opt("ytdl", "no"),
+            opt("tls-verify", "yes"),
+            opt(
+                "audio-spdif",
+                spdif_codecs(config.settings.audio_passthrough),
+            ),
             opt("deinterlace", "auto"),
             opt("hwdec", hwdec_value(config.settings.hardware_decoding)),
             opt("osc", "no"),
@@ -215,6 +225,10 @@ impl Player {
         options.extend(config.mpv_options.iter().cloned());
 
         let mpv = Mpv::new(lib, &options)?;
+        log::debug!(
+            "audio passthrough setting: {}",
+            config.settings.audio_passthrough
+        );
         // mpv's own subtitle border style, restored when the dark background is turned off again.
         let sub_style = SubStyle {
             border: mpv
@@ -225,7 +239,11 @@ impl Player {
         if config.settings.subtitle_background {
             sub_style.apply(&mpv, true)?;
         }
-        let dialogue_filter = dialogue_filter(config.settings.clearer_dialogue, None, None);
+        let dialogue_filter = dialogue_filter(
+            config.settings.clearer_dialogue && !config.settings.audio_passthrough,
+            None,
+            None,
+        );
         if let Some(filter) = dialogue_filter {
             mpv.command(&["af", "add", filter])?;
         }
@@ -246,6 +264,7 @@ impl Player {
             (AUDIO_SOURCE_CHANNELS, MpvFormat::Int64),
             // A new device can negotiate the same channel count as the previous device.
             (AUDIO_OUTPUT_CHANNELS, MpvFormat::None),
+            ("audio-out-params/format", MpvFormat::String),
         ];
         for (i, (name, fmt)) in observed.iter().enumerate() {
             mpv.observe(name, *fmt, i as u64 + 1)?;

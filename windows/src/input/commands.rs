@@ -14,6 +14,8 @@ impl App {
             Command::ToggleFullscreen
                 | Command::LeaveFullscreen
                 | Command::OpenFile
+                | Command::OpenAddress
+                | Command::PasteAddress
                 | Command::Quit
                 | Command::VolumeStep(_)
                 | Command::ToggleMute
@@ -79,6 +81,9 @@ impl App {
                 self.set_volume(v, d > 0);
             }
             Command::ToggleMute => {
+                if self.passthrough_volume_notice() {
+                    return;
+                }
                 let muted = !self.st.muted;
                 self.st.muted = muted;
                 self.engine.run("mute", move |p| p.set_muted(muted));
@@ -100,6 +105,9 @@ impl App {
             Command::RepeatAb => self.cycle_ab_loop(),
             Command::ToggleFillScreen => self.toggle_fill_screen(),
             Command::ShowPlaylist => self.toggle_playlist(),
+            Command::OpenAddress => self.prompt_address(),
+            Command::PasteAddress => self.paste_address(),
+            Command::ShowStatistics => self.toggle_statistics(),
             Command::OpenFile => dialogs::pick_file(self.hwnd, WM_FILE_PICKED, PickKind::Media),
             Command::Screenshot => self.screenshot(),
             Command::Quit => self.request_close(),

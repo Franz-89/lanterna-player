@@ -66,6 +66,8 @@ pub(crate) struct Dialog {
     pub(crate) message: HWND,
     pub(crate) buttons: [HWND; 2],
     pub(crate) check: Option<CheckBox>,
+    pub(crate) edit: Option<HWND>,
+    pub(crate) address: Option<String>,
     /// The control that has the focus, or had it last.
     pub(crate) focus: usize,
     /// Whether to paint the keyboard focus ring.
@@ -126,6 +128,9 @@ impl Dialog {
         if let (Some(check), Some(r)) = (&self.check, self.layout.check) {
             at(check.hwnd, r)?;
         }
+        if let (Some(edit), Some(r)) = (self.edit, self.layout.check) {
+            at(edit, r)?;
+        }
         for (hwnd, r) in self.buttons.into_iter().zip(self.layout.buttons) {
             at(hwnd, r)?;
         }
@@ -165,6 +170,7 @@ impl Dialog {
                 &self.format,
                 &self.labels,
                 looks,
+                self.edit.and(self.layout.check),
             )?;
             if let (Some(r), Some((label, ticked, look))) = (self.layout.check, check) {
                 draw_check(c, r, label, ticked, look);
@@ -176,9 +182,7 @@ impl Dialog {
 
     pub(crate) fn control_index(&self, hwnd: HWND) -> Option<usize> {
         self.buttons.iter().position(|b| *b == hwnd).or_else(|| {
-            self.check
-                .as_ref()
-                .is_some_and(|check| check.hwnd == hwnd)
+            (self.edit == Some(hwnd) || self.check.as_ref().is_some_and(|check| check.hwnd == hwnd))
                 .then_some(CHECK)
         })
     }
@@ -186,7 +190,8 @@ impl Dialog {
     /// Gives the keyboard focus to a child control instead of the frame.
     pub(crate) fn focus_control(&mut self, index: usize) {
         let hwnd = if index == CHECK {
-            self.check.as_ref().map(|check| check.hwnd)
+            self.edit
+                .or_else(|| self.check.as_ref().map(|check| check.hwnd))
         } else {
             self.buttons.get(index).copied()
         };
@@ -203,6 +208,16 @@ pub(crate) fn close_with(hwnd: HWND, chosen: Option<usize>) {
     // SAFETY: plain queries and calls on the dialog's own windows.
     let Some((owner, held)) = with_dialog(|d| {
         d.chosen = chosen;
+        if chosen == Some(super::PRIMARY)
+            && let Some(edit) = d.edit
+        {
+            // SAFETY: the edit HWND belongs to this dialog on the current thread.
+            d.address = Some(unsafe {
+                let mut buf = vec![0u16; GetWindowTextLengthW(edit) as usize + 1];
+                let copied = GetWindowTextW(edit, &mut buf) as usize;
+                String::from_utf16_lossy(&buf[..copied])
+            });
+        }
         d.ticked = d.check.as_ref().is_some_and(CheckBox::ticked);
         d.was_foreground = unsafe { GetForegroundWindow() } == hwnd;
         (d.owner, std::mem::take(&mut d.owner_held))

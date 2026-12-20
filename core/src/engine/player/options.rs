@@ -2,6 +2,18 @@
 
 use super::*;
 
+pub(super) fn spdif_codecs(enabled: bool) -> &'static str {
+    if enabled {
+        "ac3,eac3,dts,dts-hd,truehd"
+    } else {
+        ""
+    }
+}
+
+pub(super) fn bitstream_output(format: Option<&str>) -> bool {
+    format.is_some_and(|name| name.starts_with("spdif-"))
+}
+
 impl Player {
     /// Forces a display aspect ratio (width / height); `None` restores the file's own.
     pub fn set_aspect_override(&self, ratio: Option<f64>) -> Result<()> {
@@ -266,6 +278,20 @@ impl Player {
             s.view_cv.notify_one();
         }
         let f = lock(&s.file);
+        if old.audio_passthrough != new.audio_passthrough {
+            log::debug!("audio passthrough setting: {}", new.audio_passthrough);
+            // Give mpv an unfiltered chain before it negotiates bitstream output.
+            if new.audio_passthrough {
+                apply(s.update_dialogue_filter(false));
+            }
+            apply(
+                s.mpv
+                    .set_property_string("audio-spdif", spdif_codecs(new.audio_passthrough)),
+            );
+            if !new.audio_passthrough {
+                apply(s.update_dialogue_filter(false));
+            }
+        }
         if old.audio_device != new.audio_device {
             // Let the new device negotiate its output layout with the full source channel count.
             apply(s.update_dialogue_filter(false));

@@ -5,10 +5,10 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::common::util::{
-    StateFile, file_key, now_secs, read_state_file, set_aside_bad, write_atomic,
-};
+use crate::common::util::{StateFile, now_secs, read_state_file, set_aside_bad, write_atomic};
 use crate::error::{CoreError, Result};
+
+use crate::media::address::source_key;
 
 /// File name inside the data directory.
 pub const RESUME_FILE: &str = "resume.json";
@@ -37,6 +37,8 @@ pub struct FilePrefs {
     pub subtitle_track: Option<SubtitleTrackChoice>,
     /// Rotation in degrees: 0, 90, 180 or 270.
     pub rotation: Option<u32>,
+    /// User-selected playback speed. None uses the default on a direct open.
+    pub speed: Option<f64>,
 }
 
 /// One remembered file. A zero duration means that only preferences are stored.
@@ -55,6 +57,8 @@ pub struct ResumeEntry {
     pub subtitle_track: Option<SubtitleTrackChoice>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rotation: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<f64>,
 }
 
 impl ResumeEntry {
@@ -65,6 +69,7 @@ impl ResumeEntry {
             audio_track: self.audio_track,
             subtitle_track: self.subtitle_track,
             rotation: self.rotation,
+            speed: self.speed,
         }
     }
 
@@ -74,6 +79,7 @@ impl ResumeEntry {
         self.audio_track = prefs.audio_track;
         self.subtitle_track = prefs.subtitle_track;
         self.rotation = prefs.rotation;
+        self.speed = prefs.speed;
     }
 }
 
@@ -85,6 +91,7 @@ impl FilePrefs {
         self.audio_delay = self
             .audio_delay
             .filter(|delay| delay.is_finite() && *delay != 0.0);
+        self.speed = self.speed.filter(|v| (0.25..=4.0).contains(v) && *v != 1.0);
         self.rotation = self.rotation.filter(|r| matches!(r, 90 | 180 | 270));
         self
     }
@@ -264,7 +271,7 @@ impl ResumeStore {
     /// Reads preferences using the same file identity as playback resume.
     /// An unreadable or unremembered file returns empty preferences.
     pub fn preferences(&self, path: &Path) -> FilePrefs {
-        file_key(path).map_or_else(
+        source_key(path).map_or_else(
             |_| FilePrefs::default(),
             |key| self.preferences_for_key(&key),
         )
@@ -273,7 +280,7 @@ impl ResumeStore {
     /// Replaces the file's preferences in memory. Call [`Self::save`] to persist them.
     /// Zero delays, non-finite delays, zero rotation and unsupported rotations are treated as unset.
     pub fn set_preferences(&mut self, path: &Path, prefs: FilePrefs) -> Result<()> {
-        self.set_preferences_for_key(&file_key(path)?, prefs);
+        self.set_preferences_for_key(&source_key(path)?, prefs);
         Ok(())
     }
 

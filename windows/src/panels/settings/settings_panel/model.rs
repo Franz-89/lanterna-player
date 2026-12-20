@@ -30,6 +30,22 @@ pub enum RowId {
     TranslationModel = 21,
     GraphicsCard = 22,
     ProcessorCheck = 23,
+    AudioPassthrough = 24,
+    StatisticsCopy = 25,
+    StatisticsSource,
+    StatisticsContainer,
+    StatisticsVideoCodec,
+    StatisticsAudioCodec,
+    StatisticsResolution,
+    StatisticsFps,
+    StatisticsHdr,
+    StatisticsDolbyVision,
+    StatisticsBitrate,
+    StatisticsHwdec,
+    StatisticsDecoderDropped,
+    StatisticsOutputDropped,
+    StatisticsAvSync,
+    StatisticsAudioOutput,
 }
 
 impl RowId {

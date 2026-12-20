@@ -138,6 +138,7 @@ impl App {
             playlist_count: self.folder.map_or(0, |(_, count)| count),
             shuffled: self.shuffled && self.folder.is_some_and(|(_, count)| count > 1),
             fill_screen: self.fill_screen,
+            audio_passthrough: self.passthrough_active(),
             audio_devices: self.audio_devices(),
             audio_device: self
                 .settings
@@ -269,6 +270,9 @@ impl App {
             }
             Action::TogglePip => self.execute(Command::TogglePip),
             Action::OpenFile => self.execute(Command::OpenFile),
+            Action::OpenAddress => self.execute(Command::OpenAddress),
+            Action::ShowStatistics => self.execute(Command::ShowStatistics),
+            Action::VolumePassthrough => {}
             Action::OpenRecent(path) if self.settings.remember_recent => self.open_path(path),
             Action::OpenRecent(_) => {}
             Action::ClearRecent => self.clear_recent(),

@@ -68,6 +68,7 @@ pub const TIMER_CAST_RECAST: usize = 12;
 pub const TIMER_WORKING: usize = 13;
 /// Retries a failed rebuild of the UI layer (the GPU may still be resetting after a resume).
 pub const TIMER_REBUILD: usize = 14;
+pub const TIMER_STATISTICS: usize = 15;
 
 /// Frame interval while something animates.
 const ANIM_INTERVAL_MS: u32 = 16;
@@ -188,6 +189,8 @@ pub struct App {
     /// The keyboard shortcuts panel takes the overlay slot (F1).
     pub(crate) shortcuts_open: bool,
     pub(crate) playlist_open: bool,
+    pub(crate) statistics_poll: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    pub(crate) address_dialog_open: bool,
     pub(crate) dirty_settings: bool,
     /// Name of the subtitle file loaded from disk (its track is not in the file's own track list).
     // playback model

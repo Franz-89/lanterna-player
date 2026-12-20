@@ -19,11 +19,12 @@ use crate::panels::overlay_draw::{
 use crate::panels::scroll::{Scroll, clamp_scroll, scroll_key_offset};
 use crate::panels::settings::settings_ui::WHEEL_STEP;
 use crate::platform::util::Rect;
-use crate::strings::{self};
+use crate::strings::{self, Key};
 use crate::theme;
 use lanterna_kit::controls::{draw_control_frame, draw_stepper, draw_switch};
 
 pub struct SettingsPanel {
+    pub(crate) title: Key,
     pub rows: Vec<Row>,
     /// Scroll offset of the rows in dip.
     pub scroll: f32,
@@ -43,6 +44,7 @@ impl SettingsPanel {
             .position(|r| !matches!(r.control, Control::Info { .. }))
             .map_or(Stop::Close, Stop::Row);
         SettingsPanel {
+            title: Key::SettingsTitle,
             rows,
             scroll: 0.0,
             height,
@@ -142,7 +144,12 @@ impl SettingsPanel {
 
     /// Total height of the rows and the footnote, in dip.
     pub fn content_height(&self) -> f32 {
-        self.row_top(self.rows.len()) + 52.0
+        self.row_top(self.rows.len())
+            + if self.title == Key::SettingsTitle {
+                52.0
+            } else {
+                12.0
+            }
     }
 
     pub fn max_scroll(&self) -> f32 {
@@ -498,7 +505,7 @@ impl SettingsPanel {
         draw_header(
             c,
             OverlayHeader {
-                title: strings::settings_title(),
+                title: strings::text(self.title),
                 title_w: 220.0,
                 panel_w: w,
                 clamp_close: false,
@@ -538,13 +545,15 @@ impl SettingsPanel {
                 self.draw_row(c, i, row)?;
             }
         }
-        let foot_top = self.row_top(self.rows.len()) - self.scroll;
-        c.text(
-            strings::settings_footnote(),
-            Rect::new(theme::SETTINGS_PAD, foot_top + 4.0, Self::inner_w(), 40.0),
-            &c.fonts.note_wrap,
-            theme::TEXT_DIM,
-        );
+        if self.title == Key::SettingsTitle {
+            let foot_top = self.row_top(self.rows.len()) - self.scroll;
+            c.text(
+                strings::settings_footnote(),
+                Rect::new(theme::SETTINGS_PAD, foot_top + 4.0, Self::inner_w(), 40.0),
+                &c.fonts.note_wrap,
+                theme::TEXT_DIM,
+            );
+        }
         Ok(())
     }
 

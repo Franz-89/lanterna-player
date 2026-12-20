@@ -5,9 +5,9 @@ description: How the Windows app shows video: mpv draws into a child window, and
 tags: [windows, video, mpv]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T12:56:51+01:00
+timestamp: 2026-12-20T13:43:43+01:00
 covers: [windows/src/video.rs, windows/src/video/engine.rs, windows/src/video/core_events.rs, windows/src/video/engine/**, windows/src/video/core_events/**]
-src_hash: f293d22bdebb
+src_hash: 3e2cae1f66b3
 ---
 PURPOSE: Windows shows video through mpv's own window (`wid`), and keeps the UI thread free of libmpv: all player calls run on one worker thread, all core callbacks come back as queued events handled on the UI thread.
 ENTRY: windows/src/video/engine.rs `start` (worker spawn), `Engine::run`, `Engine::run_keyed`, `Engine::run_notify`, `Engine::open`; `Events::push`/`drain`; windows/src/video/core_events.rs `App::on_core_events`; window setup in windows/src/window.rs `create_windows`; boot in windows/src/main.rs `run`.
@@ -22,6 +22,7 @@ DATA:
 - `CoreEvent` variants carry state, loaded `MediaInfo`, track changes, projection, notices (`Notice(Key, Severity)`), per-file preference echoes (`DelayChanged`, `Rotated`, `FilePreferences`), audio devices, recents, update, cast, speech and translate events.
 - `Events` queue: `pending` flag so one `WM_CORE` is outstanding at a time; `drain` clears the flag first so nothing pushed meanwhile is lost.
 CONTRACT:
+- `UiListener::on_address_error` queues `AddressError`, which clears failed media state and shows localized network feedback. Statistics requests use a keyed worker job and an open-panel token.
 - Core: `lanterna_core::Player` + `PlayerListener` (features/playback-engine). Windows uses `wid`, not the render API.
 - `OPEN_BURST_WINDOW` (1.5 s): Explorer starts one process per selected file (up to 15) and each forwards its file; requests inside the window grow one selection (`plan_open`, `merge_selection` in natural order) instead of replacing it.
 RULES:
@@ -37,4 +38,4 @@ GOTCHAS:
 - Dropping `Player` must happen on the worker (`shutdown` sets the queue closed; the UI waits for `ShutdownDone`).
 - Core callbacks run on the core event thread: never touch UI from `UiListener`, only push events.
 CHANGE: new player action → closure through `Engine::run*` from the App method; new core callback → `CoreEvent` variant in engine.rs, `UiListener` method, arm in `on_core_events`. Verify: `cargo test -p lanterna` (windows/src/video/engine/tests.rs covers burst/selection planning).
-SEE: features/playback-engine, features/video-render-macos, features/video-render-linux, features/video-360, features/screenshots, features/audio-mode, system/threading
+SEE: features/playback-engine, features/network-playback, features/playback-statistics, features/video-render-macos, features/video-render-linux, features/video-360, features/screenshots, features/audio-mode, system/threading

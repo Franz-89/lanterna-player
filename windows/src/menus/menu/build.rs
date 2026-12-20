@@ -326,6 +326,14 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         s.clearer_dialogue,
         true,
     ));
+    if s.audio_passthrough {
+        audio.push(plain(
+            Action::VolumePassthrough,
+            strings::text(Key::VolumePassthrough),
+            false,
+            false,
+        ));
+    }
     let mut subtitles = vec![Entry::Item {
         action: Action::Subtitle(None),
         label: strings::subtitles_none().into(),
@@ -461,6 +469,15 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         ),
     ];
     let video_items = vec![
+        plain(
+            Action::ShowStatistics,
+            menu_keys(
+                strings::text(Key::StatisticsTitle),
+                &[Command::ShowStatistics],
+            ),
+            false,
+            s.has_media && !s.pip,
+        ),
         Entry::Submenu {
             label: strings::menu_aspect().into(),
             enabled: video,
@@ -520,7 +537,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         },
         Entry::Submenu {
             label: strings::menu_video().into(),
-            enabled: video,
+            enabled: s.has_media,
             items: video_items,
         },
         Entry::Separator,
@@ -542,12 +559,24 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             items: build_cast(&s.cast),
         },
         Entry::Separator,
-        plain(
-            Action::OpenFile,
-            strings::menu_shortcut(strings::menu_open_file(), "Ctrl+O"),
-            false,
-            true,
-        ),
+        Entry::Submenu {
+            label: strings::text(Key::MenuOpen).into(),
+            enabled: true,
+            items: vec![
+                plain(
+                    Action::OpenFile,
+                    menu_keys(strings::menu_open_file(), &[Command::OpenFile]),
+                    false,
+                    true,
+                ),
+                plain(
+                    Action::OpenAddress,
+                    menu_keys(strings::text(Key::MenuAddress), &[Command::OpenAddress]),
+                    false,
+                    true,
+                ),
+            ],
+        },
         recent_menu(s),
         plain(
             Action::OpenSettings,

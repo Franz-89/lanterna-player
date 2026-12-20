@@ -91,7 +91,7 @@ pub(crate) fn settings_elem_info(
 ) -> Option<(Info, Option<Rect>)> {
     match id {
         ElemId::SettingsPane => Some((
-            Info::new(strings::settings_title(), Role::Pane, "SettingsPanel"),
+            Info::new(strings::text(panel.title), Role::Pane, "SettingsPanel"),
             None,
         )),
         ElemId::SettingsClose => {
@@ -104,11 +104,11 @@ pub(crate) fn settings_elem_info(
         ElemId::SettingRow(row_id) => {
             let i = panel.rows.iter().position(|r| r.id == row_id)?;
             let row = &panel.rows[i];
-            let mut info = Info::new(
-                row.label,
-                Role::Group,
-                format!("Setting{}", row.id as usize),
-            );
+            let label = match &row.control {
+                Control::Action { button, .. } if row.id == RowId::StatisticsCopy => *button,
+                _ => row.label,
+            };
+            let mut info = Info::new(label, Role::Group, format!("Setting{}", row.id as usize));
             let focused = panel.focus == Stop::Row(i);
             match &row.control {
                 Control::Switch { on } => {

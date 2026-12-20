@@ -78,7 +78,7 @@ impl OverlayModel for SettingsPanel {
 
 impl App {
     pub(crate) fn toggle_settings(&mut self) {
-        if self.settings_open && !self.about_open && !self.shortcuts_open && !self.playlist_open {
+        if self.settings_rows_open() {
             self.close_settings();
         } else {
             self.open_settings();
@@ -86,10 +86,7 @@ impl App {
     }
 
     pub(crate) fn open_settings(&mut self) {
-        if (self.settings_open && !self.about_open && !self.shortcuts_open && !self.playlist_open)
-            || self.win.is_pip()
-            || self.ui.is_none()
-        {
+        if self.settings_rows_open() || self.win.is_pip() || self.ui.is_none() {
             return;
         }
         self.show_overlay(OverlayKind::Settings, |app| {
@@ -104,6 +101,7 @@ impl App {
         if !self.settings_open {
             return;
         }
+        self.stop_statistics_poll();
         self.settings_open = false;
         self.about_open = false;
         self.shortcuts_open = false;
@@ -148,6 +146,9 @@ impl App {
         match outcome {
             Outcome::None => {}
             Outcome::Close => self.close_settings(),
+            Outcome::Changed(change) if change.row == RowId::StatisticsCopy => {
+                self.copy_statistics()
+            }
             Outcome::Changed(change) if change.row == RowId::SpeechSpace => {
                 SPACE.with(|c| c.borrow_mut().watch_from(Instant::now()));
                 self.speech_delete_models()
@@ -237,8 +238,16 @@ impl App {
         self.commit_settings(true);
     }
 
+    fn settings_rows_open(&self) -> bool {
+        self.settings_open
+            && !self.about_open
+            && !self.shortcuts_open
+            && !self.playlist_open
+            && self.statistics_poll.is_none()
+    }
+
     pub(crate) fn refresh_settings_rows(&mut self) {
-        if self.settings_open && !self.about_open && !self.shortcuts_open && !self.playlist_open {
+        if self.settings_rows_open() {
             let rows = self.settings_rows();
             if let Some(panel) = self.settings_model() {
                 panel.set_rows(rows);
@@ -358,7 +367,7 @@ impl App {
                 self.close_settings();
                 return true;
             }
-            v if v == VK_OEM_COMMA.0 && mods.ctrl => {
+            v if v == VK_OEM_COMMA.0 && mods.ctrl && self.statistics_poll.is_none() => {
                 self.close_settings();
                 return true;
             }

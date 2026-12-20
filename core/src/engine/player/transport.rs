@@ -38,9 +38,17 @@ impl Player {
     /// start (not a file) fails with [`CoreError::OpenRefused`] before anything changes.
     pub fn open(&self, path: &Path) -> Result<()> {
         let s = self.alive()?;
+        if let Some(address) = address::from_path(path) {
+            return s.load_address(address);
+        }
         require_file(path)?;
         let playlist = FolderPlaylist::for_file(path);
         s.load(path, Some(playlist))
+    }
+
+    /// Opens a direct HTTP(S) address and clears the local playlist.
+    pub fn open_address(&self, input: &str) -> Result<()> {
+        self.alive()?.load_address(address::parse(input)?)
     }
 
     /// Replaces the playlist with the supported files in the selection and opens the first one.
@@ -221,12 +229,18 @@ impl Player {
         self.alive()?.mpv.set_property_bool("mute", muted)
     }
 
-    /// Speed factor, clamped to 0.25..=4.0.
+    /// Applies and remembers a speed factor for the loaded source, clamped to 0.25..=4.0.
     pub fn set_speed(&self, speed: f64) -> Result<()> {
         check_finite(speed)?;
-        self.alive()?
-            .mpv
-            .set_property_f64("speed", speed.clamp(0.25, 4.0))
+        let speed = speed.clamp(0.25, 4.0);
+        self.alive()?.change_file_preferences(
+            |mpv| {
+                mpv.set_property_f64("speed", speed)?;
+                log::debug!("playback speed set to {speed}x");
+                Ok(())
+            },
+            |prefs| prefs.speed = Some(speed),
+        )
     }
 
     pub fn next_chapter(&self) -> Result<()> {

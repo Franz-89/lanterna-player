@@ -180,6 +180,7 @@ fn playback_settings_apply_at_startup_and_update_live() {
         assert_eq!(property("sub-border-style"), "background-box");
         assert_eq!(property("sub-ass-override"), "scale");
         assert_eq!(property("audio-device"), "null/test-device");
+        assert_eq!(property("audio-spdif"), "");
         assert!(property("af").contains("@other"));
         assert!(property("af").contains("@lanterna-dialogue"));
 
@@ -199,6 +200,18 @@ fn playback_settings_apply_at_startup_and_update_live() {
             .unwrap();
         assert!(property("af").contains("@other"));
         assert!(property("af").contains("@lanterna-dialogue"));
+        f.player
+            .update_settings(Settings {
+                clearer_dialogue: true,
+                audio_passthrough: true,
+                ..Settings::default()
+            })
+            .unwrap();
+        assert_eq!(property("audio-spdif"), "ac3,eac3,dts,dts-hd,truehd");
+        assert!(!property("af").contains("@lanterna-dialogue"));
+        assert!(!f.player.state().audio_passthrough);
+        f.player.update_settings(Settings::default()).unwrap();
+        assert_eq!(property("audio-spdif"), "");
         f.player.shutdown();
     });
 }

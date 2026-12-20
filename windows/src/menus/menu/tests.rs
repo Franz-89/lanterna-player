@@ -327,10 +327,26 @@ fn the_top_level_has_eleven_entries_in_order() {
         matches!(&entries[7], Entry::Submenu { label, .. } if label == strings::text(strings::Key::MenuCast))
     );
     assert_eq!(entries[8], Entry::Separator);
+    let Entry::Submenu {
+        label,
+        items,
+        enabled: true,
+    } = &entries[9]
+    else {
+        panic!("Open submenu");
+    };
+    assert_eq!(label, strings::text(Key::MenuOpen));
     assert!(matches!(
-        &entries[9],
+        &items[0],
         Entry::Item {
             action: Action::OpenFile,
+            ..
+        }
+    ));
+    assert!(matches!(
+        &items[1],
+        Entry::Item {
+            action: Action::OpenAddress,
             ..
         }
     ));
@@ -650,12 +666,20 @@ fn recent_menu_limits_entries_and_respects_the_setting() {
 }
 
 #[test]
-fn audio_only_media_disables_the_video_submenu_but_not_playback() {
+fn audio_only_media_keeps_statistics_and_disables_video_controls() {
     let mut s = state();
     s.audio_mode = true;
     let entries = build(&s);
     assert!(matches!(&entries[2], Entry::Submenu { enabled: true, .. }));
-    assert!(matches!(&entries[3], Entry::Submenu { enabled: false, .. }));
+    assert!(matches!(&entries[3], Entry::Submenu { enabled: true, .. }));
+    assert!(matches!(
+        items(&entries, 3).first(),
+        Some(Entry::Item {
+            action: Action::ShowStatistics,
+            enabled: true,
+            ..
+        })
+    ));
     assert!(matches!(
         items(&entries, 3).last(),
         Some(Entry::Item {

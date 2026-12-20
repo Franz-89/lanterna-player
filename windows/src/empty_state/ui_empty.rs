@@ -44,6 +44,7 @@ impl Ui {
             .retain(|key, _| entries.iter().any(|e| empty::thumb_key(e) == *key));
         entries
             .iter()
+            .filter(|e| lanterna_core::media::address::from_path(&e.path).is_none())
             .filter(|e| !self.recent_images.contains_key(&empty::thumb_key(e)))
             .map(|e| (e.path.clone(), empty::resume_position(e).unwrap_or(0.0)))
             .collect()

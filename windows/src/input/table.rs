@@ -365,6 +365,27 @@ pub static BINDINGS: &[Binding] = &[
     // General
     row(letter('O'), Ctrl, C::OpenFile, T::General, Text::OpenFile),
     row(
+        letter('L'),
+        Ctrl,
+        C::OpenAddress,
+        T::General,
+        Text::MenuAddress,
+    ),
+    row(
+        letter('V'),
+        Ctrl,
+        C::PasteAddress,
+        T::General,
+        Text::ShortcutPasteAddress,
+    ),
+    row(
+        letter('I'),
+        Ctrl,
+        C::ShowStatistics,
+        T::General,
+        Text::StatisticsTitle,
+    ),
+    row(
         letter('S'),
         Ctrl,
         C::Screenshot,

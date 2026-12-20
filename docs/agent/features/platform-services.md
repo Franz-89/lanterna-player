@@ -5,13 +5,14 @@ description: Small per-OS services the apps need around playback: sleep inhibiti
 tags: [platform, sleep-inhibit, taskbar, logging, timing, portal, mime]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T21:01:23+01:00
-covers: [windows/src/platform.rs, windows/src/platform/logging.rs, windows/src/platform/sleep_guard.rs, windows/src/platform/timing.rs, windows/src/platform/taskbar.rs, windows/src/platform/taskbar/**, windows/src/platform/util.rs, windows/src/platform/util/**, windows/kit/src/platform.rs, windows/kit/src/platform/**, macos/Sources/Lanterna/platform/Log.swift, macos/Sources/Lanterna/platform/SleepInhibitor.swift, macos/Sources/Lanterna/platform/Timing.swift, macos/Tests/LanternaTests/media_session/SleepInhibitorTests.swift, linux/src/platform.rs, linux/src/platform/**]
-src_hash: 119d67ed267c
+timestamp: 2026-12-20T13:43:43+01:00
+covers: [windows/src/platform.rs, windows/src/platform/clipboard.rs, windows/src/platform/logging.rs, windows/src/platform/sleep_guard.rs, windows/src/platform/timing.rs, windows/src/platform/taskbar.rs, windows/src/platform/taskbar/**, windows/src/platform/util.rs, windows/src/platform/util/**, windows/kit/src/platform.rs, windows/kit/src/platform/**, macos/Sources/Lanterna/platform/Log.swift, macos/Sources/Lanterna/platform/SleepInhibitor.swift, macos/Sources/Lanterna/platform/Timing.swift, macos/Tests/LanternaTests/media_session/SleepInhibitorTests.swift, linux/src/platform.rs, linux/src/platform/**]
+src_hash: 7451beb7f63f
 ---
 PURPOSE: OS-facing helpers that are not UI and not core: keep the machine awake while playing, show progress and prev/play/next on the Windows taskbar, write logs, measure startup (`--measure`), resolve Flatpak document-portal paths, keep the desktop MIME list in step with the core's formats, plus small Win32 string/geometry helpers. Each platform has its own implementation; no shared core code.
 ENTRY:
 - Sleep: Windows `SleepGuard` (created in `sync_integrations`, windows/src/app/integrations.rs); Linux `Inhibitor::start` (platform/inhibit.rs); macOS `SleepInhibitor.update` (called from `AppDelegate.updateSleepInhibitor`).
+- Clipboard (Windows): `clipboard::{read,write}` handles UTF-16 text, used by Paste Address and Copy Statistics.
 - Taskbar (Windows only): `Taskbar::new` + `Taskbar::update(ThumbState)` from `sync_integrations`; button clicks → `App::on_thumb_button`.
 - Logging: Windows `logging::init(data_dir, verbose)`, Linux `logging::init()`, macOS `Log.error` (stderr).
 - Timing: `timing::init` first in main; marks `mark_window`, loaded, first frame; `emit` prints the report. macOS `Timing.initOrigin` in main.swift.
@@ -38,6 +39,7 @@ RULES:
 - Linux portal: only paths under the document portal mount (`/run/flatpak/doc`, `/run/user/<uid>/doc`) touch the bus, with a short timeout, main thread; any failure keeps the original path. Why: in the sandbox an exported file sits alone in its folder, so folder playlist and neighbouring subtitles would be lost.
 - Linux mime.rs (test-only): `MIME_BY_EXTENSION` must cover every extension of `lanterna_core::media::formats` or list it in `NO_MIME_TYPE`; tests also check the .desktop file and AppStream metainfo list exactly the table's types. The running app reads the .desktop itself (see features/media-session).
   Per platform (why):
+- `set_iconic_preview` uses DWM iconic representation and disables Peek for unpreviewable network sources. Progress hides while that representation is active.
 - Taskbar thumbnail toolbar exists only on Windows (shell feature). macOS has the Dock menu (in features/media-session); Linux has no equivalent.
 - Linux `util.rs` holds the non-Win32 part of the Windows util (`fmt_time` = core `format_clock`, `rotated_size`); macOS has none (Swift formats in views).
 - Logging differs: Windows writes a file (GUI app has no console), Linux stderr (Flatpak/journal collect it), macOS stderr; macOS never shows modal alerts, user-visible errors go to the OSD.
