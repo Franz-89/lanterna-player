@@ -80,7 +80,8 @@ pub struct MediaInfo {
     pub kind: MediaKind,
     pub artist: Option<String>,
     pub album: Option<String>,
-    /// 0 when the file has no video.
+    /// Display size before rotation: the encoded height, and the encoded width scaled by the pixel
+    /// aspect ratio (720x576 PAR 64/45 gives 1024x576). 0 when the file has no video.
     pub video_width: u32,
     pub video_height: u32,
     /// Effective orientation (file metadata plus the user's rotation), in clockwise degrees.

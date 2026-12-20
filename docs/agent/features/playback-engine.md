@@ -21,7 +21,7 @@ FLOW:
 5. Insta360 merged files: `speed_watch.rs` samples the clock every 250 ms (WATCH_INTERVAL) and, when the PC cannot keep real time, `on_too_slow` switches to the LRV preview next to the file (`switch_to_preview`) or calls `on_slow_playback`; a failed preview reloads the original (`recover_from_failed_preview`). One action per opened file.
 DATA:
 - `PlaybackState` snapshot (Player::state): path, position, duration, paused, volume, muted, speed, audio/subtitle track ids, eof_reached, buffering, buffered.
-- `MediaInfo`: duration, kind (`MediaKind`), tags, video size, `video_rotation` (file metadata + user override via `combined_rotation`), tracks, chapters, resume_position, projection, insta360_* flags (missing twin/lens, preview).
+- `MediaInfo`: duration, kind (`MediaKind`), tags, video display size (`video_width` scaled by `demux-par`), `video_rotation` (file metadata + user override via `combined_rotation`), tracks, chapters, resume_position, projection, insta360_* flags (missing twin/lens, preview).
 - `FileCtx` (state.rs) per loaded file; `V360` for projection/view/level; `ResumeStore` in `data_dir` for positions and per-file prefs (sub_delay, audio_delay, rotation, track choice).
 CONTRACT:
 - `PlayerListener` callbacks run on the event thread: on_state_changed, on_file_loaded, on_end_of_file, on_error required; on_playback_restarted, on_tracks_changed, on_projection_changed, on_slow_playback default to no-ops. Every call goes through `guarded`/`call_listener`: a panicking listener is logged, never kills the player.
