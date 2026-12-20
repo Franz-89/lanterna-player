@@ -32,6 +32,8 @@ pub struct Fonts {
     pub note_wrap: IDWriteTextFormat,
     pub title: IDWriteTextFormat,
     pub osd: IDWriteTextFormat,
+    /// The notice font, wrapping onto several lines instead of one trimmed line.
+    pub osd_wrap: IDWriteTextFormat,
     pub button: IDWriteTextFormat,
     /// Cardinal letters of the 360 compass.
     pub compass: IDWriteTextFormat,
@@ -168,6 +170,23 @@ impl Fonts {
                 Align::Center,
                 true,
             )?,
+            osd_wrap: {
+                let f = format(
+                    &ui,
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    theme::FONT_OSD,
+                    Align::Center,
+                    true,
+                )?;
+                // SAFETY: plain property setters on a format we own. The paragraph stays centred;
+                // the ellipsis trimming of the format cuts what does not fit the last line.
+                unsafe {
+                    f.SetWordWrapping(
+                        windows::Win32::Graphics::DirectWrite::DWRITE_WORD_WRAPPING_EMERGENCY_BREAK,
+                    )?;
+                }
+                f
+            },
             button: format(
                 &ui,
                 DWRITE_FONT_WEIGHT_SEMI_BOLD,
@@ -255,6 +274,19 @@ impl Fonts {
             format.SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK)?;
         }
         Ok(format)
+    }
+
+    /// Number of lines `text` takes in `width` dip with `format`.
+    pub fn line_count(&self, text: &str, format: &IDWriteTextFormat, width: f32) -> Result<usize> {
+        // SAFETY: the layout is created from a valid slice and used only inside this block.
+        unsafe {
+            let layout = self
+                .dwrite
+                .CreateTextLayout(&utf16(text), format, width, f32::MAX)?;
+            let mut metrics = Default::default();
+            layout.GetMetrics(&mut metrics)?;
+            Ok(metrics.lineCount.max(1) as usize)
+        }
     }
 
     pub fn wrapped_height(

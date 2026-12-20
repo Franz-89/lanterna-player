@@ -354,7 +354,20 @@ pub(super) fn draw_status(p: &Painter, m: &Model, w: f32, h: f32) {
     let text_w = p.measure(&m.status, Font::OSD);
     let width = layout::osd_width(text_w, w);
     let hgt = theme::OSD_PILL_H;
-    let below_message = osd_top(m, w, h) + hgt + 8.0;
+    // A notice that wrapped onto several lines is taller: stay below it.
+    let extra = if m.osd_alpha > 0.0 && !m.osd_text.is_empty() {
+        let width = notice::pill_width(p.measure(&m.osd_text, Font::OSD), m.osd_severity, w);
+        let room = notice::text_width(width, m.osd_severity);
+        let lines = if p.measure(&m.osd_text, Font::OSD).ceil() <= room {
+            1
+        } else {
+            p.line_count(&m.osd_text, Font::OSD, room, notice::MAX_LINES)
+        };
+        notice::extra_height(lines)
+    } else {
+        0.0
+    };
+    let below_message = osd_top(m, w, h) + hgt + 8.0 + extra;
     let top = if m.pip || m.audio.is_some() {
         below_message
     } else {
@@ -418,10 +431,17 @@ pub(super) fn draw_working(p: &Painter, work: &Working, area: Rect) {
 }
 
 pub(super) fn draw_osd(p: &Painter, m: &Model, w: f32, h: f32) {
-    let text_w = p.measure(&m.osd_text, Font::OSD);
+    let text_w_full = p.measure(&m.osd_text, Font::OSD);
     let severity = m.osd_severity;
-    let width = notice::pill_width(text_w, severity, w);
-    let hgt = theme::OSD_PILL_H;
+    let width = notice::pill_width(text_w_full, severity, w);
+    let text_w = notice::text_width(width, severity);
+    // A text wider than its room wraps (up to `MAX_LINES`) and the pill grows with it.
+    let lines = if text_w_full.ceil() <= text_w {
+        1
+    } else {
+        p.line_count(&m.osd_text, Font::OSD, text_w, notice::MAX_LINES)
+    };
+    let hgt = notice::pill_height(lines);
     let top = osd_top(m, w, h);
     let a = m.osd_alpha;
     let body = Rect::new(
@@ -431,20 +451,27 @@ pub(super) fn draw_osd(p: &Painter, m: &Model, w: f32, h: f32) {
         hgt,
     );
     p.snap.push_opacity(f64::from(a));
-    p.glass(body, hgt / 2.0, theme::FLOATING_GLASS);
+    p.glass(body, notice::pill_radius(), theme::FLOATING_GLASS);
     let lead = severity.icon_extent();
-    p.text(
-        &m.osd_text,
-        Rect::new(
-            body.x + theme::OSD_PAD_X + lead,
-            body.y,
-            notice::text_width(width, severity),
-            hgt,
-        ),
-        Align::Center,
-        Font::OSD,
-        theme::TEXT,
-    );
+    let text_rect = Rect::new(body.x + theme::OSD_PAD_X + lead, body.y, text_w, hgt);
+    if lines > 1 {
+        p.text_block(
+            &m.osd_text,
+            text_rect,
+            Align::Center,
+            Font::OSD,
+            theme::TEXT,
+            lines,
+        );
+    } else {
+        p.text(
+            &m.osd_text,
+            text_rect,
+            Align::Center,
+            Font::OSD,
+            theme::TEXT,
+        );
+    }
     let icon = theme::OSD_ICON;
     notice::draw_icon(
         p,

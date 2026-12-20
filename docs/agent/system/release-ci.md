@@ -31,6 +31,7 @@ DATA:
 CONTRACT:
 - Release asset names (`Lanterna-Setup-<v>-x64.exe`, `...-macOS-universal.dmg`, `Lanterna-<v>-<arch>.flatpak`) are read by the Windows updater (`windows/src/updates/update.rs`, which needs the asset's `digest`), `sign-release.ps1`, `pages.yml` (`*.flatpak`), the site's `downloads.js` regexes and docs; do not rename them.
 - Secret `FLATPAK_GPG_PRIVATE_KEY` (Flatpak signing key, fingerprint pinned in `FLATPAK_GPG_FPR` of `release.yml` and `pages.yml`); the job fails when it is missing or is another key.
+- The `github-pages` environment allows deployments from the `main` and `initial-development` branches and from tags `v*` (the `release: published` run is on the tag); without the tag rule the deploy job is rejected.
 - Speech engine archives are pinned by URL, size and SHA-256 in `core/src/speech/catalog.rs`: a new `whisper-runtime-<n>` tag needs the catalog updated (see integrations/external-services).
 - Core tests (`cargo test -p lanterna-core -- --test-threads=1`), DCO sign-off, one change per PR, English code and commit messages (`CONTRIBUTING.md`).
 RULES:

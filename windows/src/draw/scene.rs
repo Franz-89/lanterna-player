@@ -158,6 +158,9 @@ pub(crate) struct Scene {
     osd: Glass,
     message: String,
     message_width: f32,
+    /// Lines the message takes in the pill, and the pill width they were counted for.
+    message_lines: usize,
+    message_wrap_width: f32,
     message_severity: Severity,
     tooltip: Glass,
     tooltip_size: (f32, f32),
@@ -190,6 +193,8 @@ impl Scene {
             osd: Glass::new(&gfx)?,
             message: String::new(),
             message_width: 0.0,
+            message_lines: 1,
+            message_wrap_width: 0.0,
             message_severity: Severity::Info,
             tooltip: Glass::new(&gfx)?,
             tooltip_size: (0.0, 0.0),
@@ -485,12 +490,18 @@ impl Scene {
                 .min(cw - 16.0)
                 .max(1.0);
             // Centred over the video; below the message line where that is taken (audio window, small window).
-            let y = if ui.bar.mode == BarMode::Pip {
-                8.0 + h + 8.0
-            } else if ui.audio.is_some() {
-                theme::OSD_TOP + h + 8.0
+            // A notice that wrapped onto several lines is taller: stay below it.
+            let extra = if ui.osd_alpha > 0.0 && !ui.osd_text.is_empty() {
+                notice::extra_height(self.message_lines)
             } else {
-                ((ch - h) / 2.0).max(theme::OSD_TOP + h + 8.0)
+                0.0
+            };
+            let y = if ui.bar.mode == BarMode::Pip {
+                8.0 + h + 8.0 + extra
+            } else if ui.audio.is_some() {
+                theme::OSD_TOP + h + 8.0 + extra
+            } else {
+                ((ch - h) / 2.0).max(theme::OSD_TOP + h + 8.0 + extra)
             };
             self.status.place(
                 &self.gfx,
@@ -524,7 +535,26 @@ impl Scene {
             }
             let pad = theme::OSD_PAD_X;
             let width = notice::pill_width(self.message_width, severity, cw);
-            let h = theme::OSD_PILL_H;
+            let text_w = notice::text_width(width, severity);
+            let fonts = &self.gfx.fonts;
+            // A text wider than its room wraps (up to `MAX_LINES`) and the pill grows with it.
+            let lines = if changed || width != self.message_wrap_width {
+                if self.message_width.ceil() <= text_w {
+                    1
+                } else {
+                    fonts
+                        .line_count(&ui.osd_text, &fonts.osd_wrap, text_w)
+                        .unwrap_or(1)
+                        .clamp(1, notice::MAX_LINES)
+                }
+            } else {
+                self.message_lines
+            };
+            let changed =
+                changed || lines != self.message_lines || width != self.message_wrap_width;
+            self.message_lines = lines;
+            self.message_wrap_width = width;
+            let h = notice::pill_height(lines);
             let x = (cw - width) / 2.0;
             let y = if ui.empty_visible {
                 theme::OSD_TOP
@@ -540,18 +570,34 @@ impl Scene {
                 theme::OSD_TOP
             };
             let body = Rect::new(x, y - 5.0 * (1.0 - settle(alpha)), width, h);
-            self.osd
-                .place(&self.gfx, s, body, h / 2.0, theme::FLOATING_GLASS)?;
+            self.osd.place(
+                &self.gfx,
+                s,
+                body,
+                notice::pill_radius(),
+                theme::FLOATING_GLASS,
+            )?;
             self.osd
                 .front
                 .paint(&self.gfx, (width, h), s, changed, |c| {
                     let lead = severity.icon_extent();
-                    c.text(
-                        &ui.osd_text,
-                        Rect::new(pad + lead, 0.0, notice::text_width(width, severity), h),
-                        &c.fonts.osd,
-                        theme::TEXT,
-                    );
+                    if lines > 1 {
+                        let top = notice::text_top(lines);
+                        let block = lines as f32 * notice::LINE_H;
+                        c.text(
+                            &ui.osd_text,
+                            Rect::new(pad + lead, top, text_w, block),
+                            &c.fonts.osd_wrap,
+                            theme::TEXT,
+                        );
+                    } else {
+                        c.text(
+                            &ui.osd_text,
+                            Rect::new(pad + lead, 0.0, text_w, h),
+                            &c.fonts.osd,
+                            theme::TEXT,
+                        );
+                    }
                     let icon = theme::OSD_ICON;
                     c.notice_icon(severity, Rect::new(pad, (h - icon) / 2.0, icon, icon))
                 })?;

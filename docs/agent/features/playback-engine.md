@@ -5,9 +5,9 @@ description: Player facade over libmpv in core: load, transport, options, state 
 tags: [core, playback, mpv]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:57:15+01:00
+timestamp: 2026-12-20T10:24:29+01:00
 covers: [core/src/engine.rs, core/src/engine/player.rs, core/src/engine/player/load.rs, core/src/engine/player/transport.rs, core/src/engine/player/options.rs, core/src/engine/player/types.rs, core/src/engine/player/media_info.rs, core/src/engine/player/speed_watch.rs, core/src/engine/player/level.rs, core/src/engine/player/dialogue.rs, core/src/engine/player/view.rs, core/src/engine/player/subtitle_style.rs, core/src/engine/player/tests.rs, core/src/common/time_format.rs, core/src/common/time_format/**, core/tests/integration/playback.rs]
-src_hash: 8ff4c91e1e43
+src_hash: b966d4e47a23
 ---
 PURPOSE: one UI-agnostic `Player` that all three apps drive. It owns one libmpv handle, one event thread, playback state, per-file track/option choice, resume, the folder playlist and the 360 view. Apps only draw and marshal callbacks; they never talk to libmpv directly.
 ENTRY: `core/src/engine/player.rs` Player::new(PlayerConfig, Arc<dyn PlayerListener>) → Arc<Player>; Player::shutdown (also on Drop)
@@ -21,7 +21,7 @@ FLOW:
 5. Insta360 merged files: `speed_watch.rs` samples the clock every 250 ms (WATCH_INTERVAL) and, when the PC cannot keep real time, `on_too_slow` switches to the LRV preview next to the file (`switch_to_preview`) or calls `on_slow_playback`; a failed preview reloads the original (`recover_from_failed_preview`). One action per opened file.
 DATA:
 - `PlaybackState` snapshot (Player::state): path, position, duration, paused, volume, muted, speed, audio/subtitle track ids, eof_reached, buffering, buffered.
-- `MediaInfo`: duration, kind (`MediaKind`), tags, video size, `video_rotation` (file metadata + user override via `combined_rotation`), tracks, chapters, resume_position, projection, insta360_* flags (missing twin/lens, preview).
+- `MediaInfo`: duration, kind (`MediaKind`), tags, video display size (`video_width` scaled by `demux-par`), `video_rotation` (file metadata + user override via `combined_rotation`), tracks, chapters, resume_position, projection, insta360_* flags (missing twin/lens, preview).
 - `FileCtx` (state.rs) per loaded file; `V360` for projection/view/level; `ResumeStore` in `data_dir` for positions and per-file prefs (sub_delay, audio_delay, rotation, track choice).
 CONTRACT:
 - `PlayerListener` callbacks run on the event thread: on_state_changed, on_file_loaded, on_end_of_file, on_error required; on_playback_restarted, on_tracks_changed, on_projection_changed, on_slow_playback default to no-ops. Every call goes through `guarded`/`call_listener`: a panicking listener is logged, never kills the player.

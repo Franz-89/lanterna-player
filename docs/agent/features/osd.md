@@ -5,9 +5,9 @@ description: The pill that names what just changed or went wrong, with its sever
 tags: [osd, notice, ui, windows, macos, linux]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:57:15+01:00
+timestamp: 2026-12-20T10:24:29+01:00
 covers: [windows/src/controls/osd.rs, windows/src/controls/osd/**, windows/src/controls/osd_ui.rs, macos/Sources/Lanterna/controls/OSDView.swift, macos/Sources/Lanterna/controls/NoticeSeverity.swift, macos/Sources/Lanterna/controls/GlyphView.swift, linux/src/controls/osd.rs, linux/src/controls/notice.rs, linux/src/controls/notice/**]
-src_hash: ef2dc60fbc54
+src_hash: b066db856d8e
 ---
 PURPOSE: feedback without dialogs. A glass pill centred at the top shows one short message ("Volume 80 %", "+5 s", speed, track and delay changes, resume position, failures); the large centre glyph pops on play/pause. Errors and degraded states carry an icon and stay longer so they are read, never as modal dialogs.
 ENTRY: Windows `App::osd(impl Into<Osd>)` / `osd_for` (windows/src/controls/osd_ui.rs); macOS `ControlsController.osd(_:severity:hold:announce:)` → `ControlsView.showOSD` → `OSDView.show`; Linux `Inner::osd` / `osd_warning` / `osd_error` / `osd_as` (linux/src/controls/osd.rs).
@@ -15,7 +15,7 @@ FLOW:
 1. Caller gives the message + severity. Windows: `Osd` enum (windows/src/controls/osd.rs) keeps the data, `Osd::text()` renders it in the active UI language, so a language switch re-renders the visible pill (`refresh_osd`). Linux keeps a `render` closure for the same reason (`Inner::refresh_osd`). macOS passes the finished string.
 2. Announce to the screen reader (the pill is not in the accessibility tree): Windows `uia_announce`, Linux `a11y::announcement` (suppressed priority while dragging), macOS `Announcer.say` (skipped for volume while dragging).
 3. Fade in (`osd_fade_in` 150 ms, Linux/Windows animate `Target::Osd`), hold, fade out (`osd_fade_out` 250 ms). A new message replaces the current one and restarts the hold (one timer: Windows `TIMER_OSD`, Linux glib timeout, macOS one-shot work item).
-4. Placement: top centre, `osd_top` 20 dip below the top (`OSD_BELOW_TITLE_TOP` 54 when the title would run under it, Windows/macOS); width = text + padding + icon, capped by `OSD_W` 760 and the window − 16; pill height `osd_pill_h` 44. It is placed within the video area left of an open side panel.
+4. Placement: top centre, `osd_top` 20 dip below the top (`OSD_BELOW_TITLE_TOP` 54 when the title would run under it, Windows/macOS); width = text + padding + icon, capped by `OSD_W` 760 and the window − 16; pill height `osd_pill_h` 44 for one line; a text wider than that wraps (Windows, Linux) onto at most 3 lines, each adding 24, and ends in an ellipsis only beyond them. It is placed within the video area left of an open side panel.
 5. Glyph: `pop_glyph(playing)` on every toggle: glass circle (`glyph_diameter` 80 in a `glyph_surface` 128 area, `glyph_icon_size` 30) scales up and fades over `glyph_anim` 260 ms. Skipped in the audio window (no picture to flash over).
 DATA: no persistence; the last message is kept only to re-render on a language switch.
 CONTRACT: `Severity` (Windows `lanterna_kit::notice::Severity`, windows/kit/src/theme/notice.rs), `NoticeSeverity` (macOS), `Severity` (linux notice.rs) mirror each other: `Info` plain text; `Warning` amber triangle; `Error` red disc with a mark; the shapes differ so severity does not rest on colour alone. Strings come from the i18n catalogs (features/i18n).
