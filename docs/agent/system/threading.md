@@ -5,9 +5,9 @@ description: Which threads exist in core and in each app, which callbacks arrive
 tags: [threading, libmpv, callbacks]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T16:48:40+01:00
+timestamp: 2026-12-20T17:45:00+01:00
 covers: [core/src/engine/player/events.rs, core/src/engine/player/state.rs, core/src/common/util.rs, core/src/common/util/**]
-src_hash: b1eff84e5fb6
+src_hash: 7119ac593ddd
 ---
 PURPOSE: Map of threads and callback directions so a change does not block the UI thread, call libmpv from a wakeup callback, or free the render context from the wrong place.
 ENTRY: core/src/engine/player.rs (`Player::new` spawns the workers, `Player::shutdown` stops them); core/src/engine/player/events.rs (`Shared::run`, event loop); core/src/engine/player/level.rs (`Shared::run_view`)
@@ -23,6 +23,7 @@ FLOW:
 - macOS: `PlayerController` (`macos/Sources/Lanterna/app/PlayerController.swift`) keeps the newest state under a lock and dispatches one `DispatchQueue.main.async`; `Startup` builds the player on a detached thread while AppKit starts.
 DATA: `Shared` fields (core/src/engine/player/state.rs): `state`, `file`, `settings`, `resume`, `v360`, `projection_notice` each a `Mutex`; `stop` an `AtomicBool`; `wake`/`wake_cv`, `view_dirty`/`view_cv` for waking workers; `render` and `render_host` mutexes for the GL context.
 RULES:
+- The subtitle overlay inset caches the applied primary position atomically. Unchanged animation steps skip the file lock and mpv calls. Changes use the file lock to update the secondary position with the primary.
 - The alignment worker reads audio and reports progress without holding the player lock. The engine worker applies the result after checking generation and track IDs under the load lock.
 - Lock through `common::util::lock` (poison recovery): a panicking thread must not wedge the others.
 - The wakeup callback holds only `wake`/`wake_cv`, never the `Shared` Arc: libmpv may run it while the last reference drops, and dropping the mpv handle inside it deadlocks on libmpv's wakeup lock.

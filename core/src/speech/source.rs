@@ -2,12 +2,15 @@
 //! as SRT cues. ffmpeg converts everything that is not already SRT, as for casting.
 
 use std::ffi::OsString;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use super::srt::{self, Cue};
-use crate::cast::controller::{decode_srt, extract_srt_args, run_capture_cancellable};
+use crate::cast::controller::{
+    decode_srt, extract_srt_args, run_capture_cancellable, run_pipe_cancellable,
+};
 use crate::cast::media::{SubCodec, SubtitleStream};
 use crate::{Player, Track, TrackKind};
 
@@ -66,6 +69,41 @@ pub fn load_cues_cancellable(
     timeout: Duration,
     stop: &AtomicBool,
 ) -> Result<Vec<Cue>, String> {
+    load_cues_reporting(ffmpeg, media, source, timeout, stop, None)
+}
+
+/// Reports timestamps as ffmpeg writes converted cues to the pipe.
+pub(crate) fn load_cues_reporting(
+    ffmpeg: &Path,
+    media: &Path,
+    source: &TrackSource,
+    timeout: Duration,
+    stop: &AtomicBool,
+    progress: Option<Box<dyn Fn(f64) + Send>>,
+) -> Result<Vec<Cue>, String> {
+    let capture = |mut args: Vec<OsString>| {
+        if let Some(report) = progress {
+            let output = args.len() - 1;
+            args.splice(output..output, ["-flush_packets", "1"].map(OsString::from));
+            run_pipe_cancellable(ffmpeg, &args, timeout, stop, move |out| {
+                let mut out = BufReader::new(out);
+                let mut bytes = Vec::new();
+                loop {
+                    let start = bytes.len();
+                    if out.read_until(b'\n', &mut bytes)? == 0 {
+                        return Ok(bytes);
+                    }
+                    if let Ok(line) = std::str::from_utf8(&bytes[start..])
+                        && let Some((_, end)) = srt::parse_time_line(line)
+                    {
+                        report(end);
+                    }
+                }
+            })
+        } else {
+            run_capture_cancellable(ffmpeg, &args, timeout, stop)
+        }
+    };
     let base = |input: &Path| -> Vec<OsString> {
         ["-nostdin", "-v", "error", "-i"]
             .iter()
@@ -80,11 +118,9 @@ pub fn load_cues_cancellable(
         TrackSource::Convert(path) => {
             let mut args = base(path);
             args.extend(["-f", "srt", "pipe:1"].map(OsString::from));
-            run_capture_cancellable(ffmpeg, &args, timeout, stop)?
+            capture(args)?
         }
-        TrackSource::Embedded { ff_index } => {
-            run_capture_cancellable(ffmpeg, &extract_srt_args(media, *ff_index), timeout, stop)?
-        }
+        TrackSource::Embedded { ff_index } => capture(extract_srt_args(media, *ff_index))?,
     };
     let cues = srt::parse(&String::from_utf8_lossy(&bytes));
     if cues.is_empty() {

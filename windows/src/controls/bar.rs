@@ -84,12 +84,15 @@ impl App {
     }
 
     pub(crate) fn sync_working(&mut self) {
-        let text = (self.has_media
-            && !self.loading
-            && !self.win.audio
-            && !self.win.is_pip()
-            && self.auto_working())
-        .then(|| strings::text(Key::TranslateWorking));
+        let syncing = self.subtitle_sync_status();
+        let text = if self.has_media && !self.loading && !self.win.audio && !self.win.is_pip() {
+            syncing.as_deref().or_else(|| {
+                self.auto_working()
+                    .then(|| strings::text(Key::TranslateWorking))
+            })
+        } else {
+            None
+        };
         if let Some(ui) = self.ui.as_mut() {
             self.needs_commit |= ui.set_working(text);
         }

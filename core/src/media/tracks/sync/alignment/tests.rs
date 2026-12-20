@@ -71,10 +71,72 @@ fn rejects_silence_and_a_track_outside_the_video() {
         .map(|(a, b)| Cue::new(a + 1500.0, b + 1500.0, "test"))
         .collect();
     let progress: Progress = Arc::new(|_| {});
-    assert_eq!(audio_window(&cues, 900.0), Err(SyncError::Unreliable));
+    assert_eq!(audio_window(&cues, 900.0), Err(Refusal::CueRange.into()));
     assert_eq!(
         align(&cues, &[], 0.0, 900.0, &AtomicBool::new(false), &progress),
-        Err(SyncError::Unreliable)
+        Err(Refusal::NoSpeech.into())
+    );
+}
+
+#[test]
+fn retains_a_fit_across_a_weak_passage_and_rejects_unrelated_speech() {
+    let speech = speech();
+    let cues: Vec<_> = speech
+        .iter()
+        .map(|&(a, b)| Cue::new(a + 4.0, b + 4.0, "test"))
+        .collect();
+    let sparse: Vec<_> = speech
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &span)| (!(32..64).contains(&i) || i % 4 == 0).then_some(span))
+        .collect();
+    let progress: Progress = Arc::new(|_| {});
+    let stop = AtomicBool::new(false);
+    let (_, correction) = align(&cues, &sparse, 0.0, 900.0, &stop, &progress).unwrap();
+    assert!((correction.shift_ms + 4000).abs() < 150, "{correction:?}");
+    // Regular noise bursts have essentially the same overlap at the fit and the nearby timings.
+    let noise: Vec<_> = (0..900)
+        .map(|i| (f64::from(i), f64::from(i) + 0.75))
+        .collect();
+    assert_eq!(
+        align(&cues, &noise, 0.0, 900.0, &stop, &progress),
+        Err(Refusal::PoorMatch.into())
+    );
+}
+
+#[test]
+fn clamps_partial_cues_and_drops_isolated_cues_beyond_the_video() {
+    let speech = speech();
+    let mut cues = vec![Cue::new(1.0, 2.0, "before"), Cue::new(3.0, 4.5, "partial")];
+    cues.extend(
+        speech
+            .iter()
+            .map(|&(a, b)| Cue::new(a + 4.0, b + 4.0, "test")),
+    );
+    let progress: Progress = Arc::new(|_| {});
+    let stop = AtomicBool::new(false);
+    let (fixed, _) = align(&cues, &speech, 0.0, 900.0, &stop, &progress).unwrap();
+    assert!(
+        fixed
+            .iter()
+            .all(|cue| (0.0..=900.0).contains(&cue.end) && cue.start >= 0.0)
+    );
+    assert!(fixed.iter().all(|cue| cue.text != "before"));
+    assert!(
+        fixed
+            .iter()
+            .any(|cue| cue.text == "partial" && cue.start == 0.0)
+    );
+    for i in 0..8 {
+        cues.push(Cue::new(
+            910.0 + f64::from(i),
+            910.5 + f64::from(i),
+            "after",
+        ));
+    }
+    assert_eq!(
+        align(&cues, &speech, 0.0, 900.0, &stop, &progress),
+        Err(Refusal::CueRange.into())
     );
 }
 
@@ -89,7 +151,7 @@ fn checks_cancellation_during_alignment() {
     let progress: Progress = Arc::new({
         let stop = Arc::clone(&stop);
         move |value| {
-            if value > 78 {
+            if value > 84 {
                 stop.store(true, std::sync::atomic::Ordering::Relaxed);
             }
         }

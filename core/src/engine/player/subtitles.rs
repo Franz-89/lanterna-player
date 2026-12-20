@@ -1,6 +1,8 @@
 //! Per-file secondary subtitles and synchronized copies.
 
 use super::*;
+#[cfg(feature = "subtitle-sync")]
+use crate::cast::media::SubCodec;
 use crate::cast::media::{CastMedia, SubtitleStream};
 #[cfg(feature = "subtitle-sync")]
 use crate::library::resume::SyncSelection;
@@ -95,11 +97,19 @@ impl Shared {
     }
 
     /// Applying subtitle state and changing its stored selection share the file's load lock.
-    pub(super) fn select_primary_subtitle(&self, id: Option<i64>) -> Result<()> {
+    pub(super) fn select_primary_subtitle(&self, file: &FileCtx, id: Option<i64>) -> Result<()> {
         if id.is_some() && id == track_property(&self.mpv, "secondary-sid") {
             select_track(&self.mpv, SECONDARY_ID, None)?;
         }
-        select_track(&self.mpv, "sid", id)
+        select_track(&self.mpv, "sid", id)?;
+        let mut prefs = self.subtitle_preferences(file);
+        if prefs.secondary.is_some()
+            && prefs.secondary == id.and_then(|id| subtitle_ref(&self.mpv, id).ok())
+        {
+            prefs.secondary = None;
+            self.save_subtitle_preferences(file, prefs);
+        }
+        Ok(())
     }
 
     pub(super) fn remember_primary_subtitle(&self, file: &FileCtx, id: Option<i64>) {
@@ -107,20 +117,27 @@ impl Shared {
             return;
         };
         let mut subtitles = self.subtitle_preferences(file);
+        let mut choice = Some(id.map_or(SubtitleTrackChoice::Off, SubtitleTrackChoice::Track));
+        let mut primary_external = None;
         if let Some(sync) = subtitles.synchronized.as_mut() {
-            sync.selected = id.and_then(|id| subtitle_ref(&self.mpv, id).ok())
-                == Some(SubtitleRef::External(sync.file.clone()));
+            let external = id.and_then(|id| subtitle_ref(&self.mpv, id).ok());
+            sync.selected = external.as_ref().is_some_and(
+                |source| matches!(source, SubtitleRef::External(path) if path == &sync.file),
+            );
             if sync.selected {
                 self.save_subtitle_preferences(file, subtitles);
                 return;
             }
+            if let Some(SubtitleRef::External(path)) = external {
+                primary_external = Some(path);
+                choice = None;
+            }
         }
-        subtitles.primary_external = None;
+        subtitles.primary_external = primary_external;
         self.save_subtitle_preferences(file, subtitles);
         let mut store = lock(&self.resume);
         let mut prefs = store.preferences_for_key(key);
-        prefs.subtitle_track =
-            Some(id.map_or(SubtitleTrackChoice::Off, SubtitleTrackChoice::Track));
+        prefs.subtitle_track = choice;
         store.set_preferences_for_key(key, prefs);
     }
 
@@ -153,14 +170,15 @@ impl Shared {
                 }
             }
             if prefs.primary_external.is_some() || prefs.synchronized.is_some() {
-                self.select_primary_subtitle(primary)?;
+                self.select_primary_subtitle(file, primary)?;
             }
+            let prefs = self.subtitle_preferences(file);
             if let Some(secondary) = &prefs.secondary {
                 let id = restore_track(&self.mpv, secondary, "")?.filter(|&id| Some(id) != primary);
                 // sub-add can select a track when the primary is set to automatic.
-                self.select_primary_subtitle(primary)?;
+                self.select_primary_subtitle(file, primary)?;
                 if id.is_some() {
-                    self.apply_secondary_style(&prefs, file)?;
+                    self.apply_secondary_style(&prefs)?;
                     select_track(&self.mpv, SECONDARY_ID, id)?;
                 }
             }
@@ -175,28 +193,33 @@ impl Shared {
         )
     }
 
-    pub(super) fn remember_secondary_replacement(&self, file: &FileCtx, path: &str) {
+    pub(super) fn remember_secondary_replacement(&self, file: &FileCtx, path: Option<&str>) {
         let mut prefs = self.subtitle_preferences(file);
-        prefs.secondary = Some(SubtitleRef::External(PathBuf::from(path)));
+        prefs.secondary = path.map(|path| SubtitleRef::External(PathBuf::from(path)));
         self.save_subtitle_preferences(file, prefs);
     }
 
-    fn apply_secondary_style(&self, prefs: &SubtitlePrefs, file: &FileCtx) -> Result<()> {
+    fn apply_secondary_style(&self, prefs: &SubtitlePrefs) -> Result<()> {
         self.mpv
             .set_property_f64(SECONDARY_DELAY, prefs.secondary_delay.unwrap_or_default())?;
         self.mpv
             .set_property_f64("file-local-options/secondary-sub-scale", 0.75)?;
         self.mpv
             .set_property_bool("file-local-options/secondary-sub-visibility", true)?;
-        self.update_secondary_position(prefs, file)
+        self.update_secondary_position(prefs, self.subtitle_bottom_position())
+    }
+
+    fn subtitle_bottom_position(&self) -> i64 {
+        let pos = self.subtitle_bottom.load(Ordering::Relaxed);
+        if pos < 0 { 100 } else { pos }
     }
 
     pub(super) fn update_secondary_position(
         &self,
         prefs: &SubtitlePrefs,
-        file: &FileCtx,
+        primary: i64,
     ) -> Result<()> {
-        let pos = secondary_position(prefs, file.subtitle_bottom.unwrap_or(100));
+        let pos = secondary_position(prefs, primary);
         self.mpv
             .set_property_i64("file-local-options/secondary-sub-pos", pos)
     }
@@ -222,7 +245,7 @@ impl Player {
         let mut prefs = s.subtitle_preferences(&file);
         prefs.secondary = id.map(|id| subtitle_ref(&s.mpv, id)).transpose()?;
         if id.is_some() {
-            s.apply_secondary_style(&prefs, &file)?;
+            s.apply_secondary_style(&prefs)?;
         }
         select_track(&s.mpv, SECONDARY_ID, id)?;
         s.save_subtitle_preferences(&file, prefs);
@@ -258,7 +281,7 @@ impl Player {
             let mut prefs = s.subtitle_preferences(&file);
             prefs.secondary_position =
                 (position != SECONDARY_SUBTITLE_POSITION).then_some(position);
-            s.update_secondary_position(&prefs, &file)?;
+            s.update_secondary_position(&prefs, s.subtitle_bottom_position())?;
             s.save_subtitle_preferences(&file, prefs);
         }
         Ok(())
@@ -296,6 +319,12 @@ impl Player {
             return Ok(None);
         };
         let source = source::track_source(track).map_err(CoreError::InvalidArgument)?;
+        let audio_ff_index = media
+            .audio
+            .iter()
+            .find(|track| track.id == audio_id)
+            .and_then(|track| track.ff_index)
+            .filter(|&index| index >= 0);
         if matches!(&source, TrackSource::Srt(p) | TrackSource::Convert(p) if !p.is_absolute()) {
             return Ok(None);
         }
@@ -307,6 +336,8 @@ impl Player {
             source,
             duration: media.duration.unwrap_or_default(),
             audio_index,
+            audio_ff_index,
+            loses_styling: matches!(track.codec, SubCodec::Ass | SubCodec::WebVtt),
             cache,
         }))
     }
@@ -333,8 +364,7 @@ impl Player {
         let Some(key) = file.key.as_deref() else {
             return Ok(false);
         };
-        let mut prefs = s.subtitle_preferences(&file);
-        if prefs.can_undo_sync() {
+        if s.subtitle_preferences(&file).can_undo_sync() {
             return Ok(false);
         }
         let original = subtitle_ref(&s.mpv, request.subtitle_id)?;
@@ -343,11 +373,12 @@ impl Player {
             .ok_or_else(|| {
                 CoreError::InvalidArgument("synchronized track is unavailable".into())
             })?;
-        s.select_primary_subtitle(Some(id))?;
+        s.select_primary_subtitle(&file, Some(id))?;
         if let Err(e) = s.mpv.set_property_f64(SUB_DELAY, 0.0) {
-            let _ = s.select_primary_subtitle(Some(request.subtitle_id));
+            let _ = s.select_primary_subtitle(&file, Some(request.subtitle_id));
             return Err(e);
         }
+        let mut prefs = s.subtitle_preferences(&file);
         prefs.synchronized = Some(SyncSelection {
             original,
             file: synced.file,
@@ -370,18 +401,19 @@ impl Player {
         let Some(key) = file.key.as_deref().filter(|_| file.loaded) else {
             return Ok(false);
         };
-        let mut prefs = s.subtitle_preferences(&file);
-        let Some(sync) = prefs.synchronized.take() else {
+        let Some(sync) = s.subtitle_preferences(&file).synchronized else {
             return Ok(false);
         };
         let Some(id) = restore_track(&s.mpv, &sync.original, "")? else {
             return Ok(false);
         };
-        s.select_primary_subtitle(Some(id))?;
+        s.select_primary_subtitle(&file, Some(id))?;
         s.mpv.set_property_f64(SUB_DELAY, sync.original_delay)?;
         for (id, _) in self.external_subtitle_tracks(path_str(&sync.file)?) {
             let _ = s.mpv.command(&["sub-remove", &id.to_string()]);
         }
+        let mut prefs = s.subtitle_preferences(&file);
+        prefs.synchronized = None;
         if prefs.secondary.as_ref() == Some(&SubtitleRef::External(sync.file)) {
             prefs.secondary = None;
         }

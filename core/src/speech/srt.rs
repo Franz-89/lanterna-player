@@ -48,7 +48,7 @@ pub fn parse_timestamp(text: &str) -> Option<f64> {
     (total.is_finite() && total >= 0.0 && s < 60.0 && m < 60.0).then_some(total)
 }
 
-fn parse_time_line(line: &str) -> Option<(f64, f64)> {
+pub(super) fn parse_time_line(line: &str) -> Option<(f64, f64)> {
     let (a, b) = line.split_once("-->")?;
     // Anything after the end time (positions like `X1:100`) is ignored.
     let b = b.split_whitespace().next()?;

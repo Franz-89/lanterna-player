@@ -2,11 +2,13 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::Instant;
 
 use lanterna_core::library::resume::SubtitlePrefs;
-use lanterna_core::media::tracks::sync::{Correction, Progress, SyncError, SyncRequest, Synced};
+use lanterna_core::media::tracks::sync::{
+    Correction, Progress, Refusal, SyncError, SyncRequest, Synced,
+};
 use lanterna_core::speech::source::{audio_stream_index, is_image_codec};
 use lanterna_core::{Player, TrackKind};
 
@@ -34,7 +36,7 @@ pub(crate) enum Event {
     Progress(Arc<AtomicBool>, u8),
     Ready(Arc<AtomicBool>, SyncRequest, Synced),
     Failed(Arc<AtomicBool>, SyncError),
-    Applied(Arc<AtomicBool>, Option<Correction>),
+    Applied(Arc<AtomicBool>, Result<(Correction, bool), SyncError>),
     Undone(Instant, bool),
 }
 
@@ -78,6 +80,13 @@ impl App {
             progress: self.subtitle_sync.job.as_ref().map(|job| job.progress),
             undo: self.subtitle_sync.prefs.can_undo_sync(),
         }
+    }
+
+    pub(crate) fn subtitle_sync_status(&self) -> Option<String> {
+        self.subtitle_sync
+            .job
+            .as_ref()
+            .map(|job| sync_progress(job.progress))
     }
 
     fn can_sync_subtitles(&self) -> bool {
@@ -161,7 +170,8 @@ impl App {
             stop: Arc::clone(&stop),
             progress: 0,
         });
-        self.osd(sync_progress(0));
+        log::info!("subtitle sync: started");
+        self.osd(Osd::Message(sync_progress(0)));
         let events = Arc::clone(&self.events);
         self.engine.run("prepare subtitle sync", move |p| {
             let request = match p.prepare_subtitle_sync(&path, cache) {
@@ -170,7 +180,7 @@ impl App {
                     if let Err(e) = result {
                         log::warn!("subtitle sync preparation: {e}");
                     }
-                    notify(&events, Event::Failed(stop, SyncError::Unreliable));
+                    notify(&events, Event::Failed(stop, Refusal::TracksChanged.into()));
                     return Ok(());
                 }
             };
@@ -182,8 +192,16 @@ impl App {
                     let progress: Progress = Arc::new({
                         let stop = Arc::clone(&worker_stop);
                         let events = Arc::clone(&worker_events);
+                        let last = AtomicU8::new(0);
                         move |percent| {
-                            if percent % 5 == 0 && !stop.load(Ordering::Relaxed) {
+                            let percent = if percent < 20 {
+                                percent / 2 * 2
+                            } else {
+                                percent / 5 * 5
+                            };
+                            if !stop.load(Ordering::Relaxed)
+                                && percent > last.fetch_max(percent, Ordering::Relaxed)
+                            {
                                 notify(&events, Event::Progress(Arc::clone(&stop), percent));
                             }
                         }
@@ -253,8 +271,9 @@ impl App {
                 if let Some(job) = self.subtitle_sync.job.as_mut() {
                     job.progress = percent;
                 }
-                if percent % 20 == 0 {
-                    self.osd(sync_progress(percent));
+                self.sync_working();
+                if self.ui.as_ref().is_none_or(|ui| !ui.working_visible()) {
+                    self.osd(Osd::Message(sync_progress(percent)));
                 }
             }
             Event::Ready(stop, request, synced) if self.active_subtitle_sync(&stop) => {
@@ -262,13 +281,11 @@ impl App {
                 let events = Arc::clone(&self.events);
                 let title = strings::text(Key::SubtitleSyncTrack).to_string();
                 self.engine.run("apply synchronized subtitles", move |p| {
-                    let correction = synced.correction;
+                    let result = (synced.correction, synced.loses_styling);
                     let applied = match p.apply_subtitle_sync(&request, synced, title, &stop) {
-                        Ok(applied) => applied.then_some(correction),
-                        Err(e) => {
-                            log::warn!("apply synchronized subtitles: {e}");
-                            None
-                        }
+                        Ok(true) => Ok(result),
+                        Ok(false) => Err(Refusal::TracksChanged.into()),
+                        Err(e) => Err(SyncError::Failed(e.to_string())),
                     };
                     notify(&events, Event::Applied(stop, applied));
                     Ok(())
@@ -276,24 +293,33 @@ impl App {
             }
             Event::Failed(stop, error) if self.active_subtitle_sync(&stop) => {
                 self.subtitle_sync.job = None;
-                log::warn!("subtitle sync: {error}");
-                self.osd(Osd::warning(Key::SubtitleSyncFailed));
+                self.subtitle_sync_refused(&error);
             }
             Event::Applied(stop, correction) if self.active_subtitle_sync(&stop) => {
                 self.subtitle_sync.job = None;
-                if let Some(correction) = correction {
+                if let Ok((correction, loses_styling)) = correction {
+                    log::info!(
+                        "subtitle sync: done, offset {} ms, ratio {:.6}",
+                        correction.shift_ms,
+                        correction.ratio
+                    );
                     self.refresh_subtitle_sync_preferences();
                     let key = if correction.variable {
                         Key::SubtitleSyncVariable
                     } else {
                         Key::SubtitleSyncShifted
                     };
-                    self.osd(Osd::Message(strings::text_with(
+                    let mut message = strings::text_with(
                         key,
                         &[("value", &strings::delay_ms(correction.shift_ms))],
-                    )));
-                } else {
-                    self.osd(Osd::warning(Key::SubtitleSyncFailed));
+                    );
+                    if loses_styling {
+                        message.push('\n');
+                        message.push_str(strings::text(Key::SubtitleSyncStyleLost));
+                    }
+                    self.osd(Osd::Message(message));
+                } else if let Err(error) = correction {
+                    self.subtitle_sync_refused(&error);
                 }
             }
             Event::Undone(load, undone) if Some(load) == self.subtitle_load() => {
@@ -314,11 +340,27 @@ impl App {
             self.read_file_preferences(info.path.clone());
         }
     }
+
+    fn subtitle_sync_refused(&mut self, error: &SyncError) {
+        log::warn!("subtitle sync: refused, {error}");
+        let reason = match error {
+            SyncError::Refused(Refusal::NoSpeech) => Key::SubtitleSyncNoSpeech,
+            SyncError::Refused(Refusal::CueRange) => Key::SubtitleSyncCueRange,
+            SyncError::Refused(Refusal::PoorMatch) => Key::SubtitleSyncPoorMatch,
+            SyncError::Refused(Refusal::TracksChanged) => Key::SubtitleSyncTracksChanged,
+            _ => Key::SubtitleSyncReadFailed,
+        };
+        let message = strings::text_with(
+            Key::SubtitleSyncRefused,
+            &[("reason", strings::text(reason))],
+        );
+        self.osd(Osd::warning(Osd::Message(message)));
+    }
 }
 
-fn sync_progress(percent: u8) -> Osd {
-    Osd::Message(strings::text_with(
+fn sync_progress(percent: u8) -> String {
+    strings::text_with(
         Key::SubtitleSyncProgress,
         &[("percent", &percent.to_string())],
-    ))
+    )
 }

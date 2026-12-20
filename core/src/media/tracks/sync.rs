@@ -32,14 +32,17 @@ pub struct SyncRequest {
     pub(crate) source: TrackSource,
     pub(crate) duration: f64,
     pub(crate) audio_index: u32,
+    pub(crate) audio_ff_index: Option<i64>,
+    pub(crate) loses_styling: bool,
     pub(crate) cache: PathBuf,
 }
 
 /// Representative correction at the midpoint of the subtitle's cues. Positive is later.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Correction {
     pub shift_ms: i64,
     pub variable: bool,
+    pub ratio: f64,
 }
 
 /// The cache file is only published after a plausible result.
@@ -47,14 +50,27 @@ pub struct Correction {
 pub struct Synced {
     pub(crate) file: PathBuf,
     pub correction: Correction,
+    pub loses_styling: bool,
+}
+
+#[derive(Debug, Clone, Copy, thiserror::Error, PartialEq, Eq)]
+pub enum Refusal {
+    #[error("not enough usable speech")]
+    NoSpeech,
+    #[error("subtitle timing falls outside the video or has too few cues")]
+    CueRange,
+    #[error("speech does not reliably match the subtitle timing")]
+    PoorMatch,
+    #[error("the selected tracks are unavailable or have changed")]
+    TracksChanged,
 }
 
 #[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
 pub enum SyncError {
     #[error("subtitle synchronization cancelled")]
     Cancelled,
-    #[error("no reliable subtitle alignment")]
-    Unreliable,
+    #[error(transparent)]
+    Refused(#[from] Refusal),
     #[error("cannot synchronize subtitles: {0}")]
     Failed(String),
 }
@@ -78,7 +94,7 @@ impl SyncRequest {
             cache_key_for_file(
                 &self.media,
                 i64::from(self.audio_index),
-                &format!("sync-1-{}", tag()),
+                &format!("sync-2-{:?}-{}", self.audio_ff_index, tag()),
             )
             .map_err(|e| SyncError::Failed(e.to_string()))
         };
@@ -90,11 +106,31 @@ impl SyncRequest {
             && let Ok(correction) = serde_json::from_slice(&data)
         {
             progress(100);
-            return Ok(Synced { file, correction });
+            return Ok(Synced {
+                file,
+                correction,
+                loses_styling: self.loses_styling,
+            });
         }
-        let mut cues =
-            source::load_cues_cancellable(ffmpeg, &self.media, &self.source, TIMEOUT, stop)
-                .map_err(|e| process_error(e, stop))?;
+        let report = {
+            let progress = Arc::clone(progress);
+            let duration = self.duration;
+            move |seconds: f64| {
+                if duration > 0.0 {
+                    progress((19.0 * seconds / duration).clamp(0.0, 19.0) as u8);
+                }
+            }
+        };
+        let mut cues = source::load_cues_reporting(
+            ffmpeg,
+            &self.media,
+            &self.source,
+            TIMEOUT,
+            stop,
+            Some(Box::new(report)),
+        )
+        .map_err(|e| process_error(e, stop))?;
+        progress(20);
         cues.sort_by(|a, b| a.start.total_cmp(&b.start));
         let (start, end) = alignment::audio_window(&cues, self.duration)?;
         let speech = self.read_speech(ffmpeg, start, end, stop, progress)?;
@@ -112,7 +148,11 @@ impl SyncRequest {
         };
         save().map_err(|e| SyncError::Failed(e.to_string()))?;
         progress(100);
-        Ok(Synced { file, correction })
+        Ok(Synced {
+            file,
+            correction,
+            loses_styling: self.loses_styling,
+        })
     }
 
     fn read_speech(
@@ -124,6 +164,11 @@ impl SyncRequest {
         progress: &Progress,
     ) -> Result<Vec<(f64, f64)>, SyncError> {
         let duration = end - start;
+        let stream = self.audio_ff_index.map_or_else(
+            || format!("0:a:{}", self.audio_index),
+            |index| format!("0:{index}"),
+        );
+        log::debug!("subtitle sync: decoding stream {stream}, audio window {start:.3}–{end:.3} s");
         let mut args = vec![
             "-nostdin".into(),
             "-v".into(),
@@ -135,7 +180,7 @@ impl SyncRequest {
             "-t".into(),
             format!("{duration:.3}").into(),
             "-map".into(),
-            format!("0:a:{}", self.audio_index).into(),
+            stream.into(),
         ];
         args.extend(
             [
@@ -143,6 +188,8 @@ impl SyncRequest {
                 "1",
                 "-ar",
                 "16000",
+                "-af",
+                "aresample=async=1:first_pts=0",
                 "-c:a",
                 "pcm_s16le",
                 "-map_metadata",
@@ -187,7 +234,11 @@ fn wave_pcm_length(input: &mut impl Read) -> io::Result<u64> {
         input.read_exact(&mut head)?;
         let length = u64::from(u32::from_le_bytes([head[4], head[5], head[6], head[7]]));
         if &head[..4] == b"data" {
-            return Ok(length);
+            return Ok(if length == 0 || length == u64::from(u32::MAX) {
+                u64::MAX
+            } else {
+                length
+            });
         }
         let padded = length.next_multiple_of(2);
         headers_left = headers_left.checked_sub(padded + 8).ok_or_else(invalid)?;
@@ -226,7 +277,7 @@ fn voice_spans(
     let mut samples = [0; FRAME_SAMPLES];
     let mut start = None;
     let mut frame = 0;
-    let mut last_progress = 0;
+    let mut last_progress = 20;
     while !stop.load(Ordering::Relaxed) {
         match pcm.read_exact(&mut bytes) {
             Ok(()) => {}
@@ -243,7 +294,7 @@ fn voice_spans(
             spans.push((start, time));
         }
         frame += 1;
-        let percent = (65.0 * time / duration).clamp(0.0, 65.0) as u8;
+        let percent = 20 + (50.0 * time / duration).clamp(0.0, 50.0) as u8;
         if percent != last_progress {
             last_progress = percent;
             progress(percent);
@@ -258,3 +309,6 @@ fn voice_spans(
 fn frame_time(frame: usize) -> f64 {
     (frame * FRAME_MS) as f64 / 1000.0
 }
+
+#[cfg(test)]
+mod tests;

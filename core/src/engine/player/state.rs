@@ -30,8 +30,6 @@ pub(super) struct FileCtx {
     pub(super) tracks: Vec<Track>,
     /// Latest `track-list` seen from mpv for the current file (`None` until the first update).
     pub(super) observed_tracks: Option<Vec<Track>>,
-    /// Primary subtitle position after allowing for the controls overlay.
-    pub(super) subtitle_bottom: Option<i64>,
     /// Result of the projection detection started by `load` (taken by the `on_preloaded` hook).
     pub(super) detect: Option<Receiver<Option<Projection>>>,
     /// What `load_file` decided for an Insta360 file (all false/None for any other file).
@@ -165,6 +163,8 @@ pub(super) struct Shared {
     pub(super) settings: Mutex<Settings>,
     pub(super) rules: ResumeRules,
     pub(super) state: Mutex<PlaybackState>,
+    /// Last applied primary inset position. Writes are serialized by the file lock.
+    pub(super) subtitle_bottom: AtomicI64,
     pub(super) file: Mutex<FileCtx>,
     pub(super) resume: Mutex<ResumeStore>,
     pub(super) dialogue_filter: Mutex<Option<&'static str>>,
