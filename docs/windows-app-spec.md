@@ -25,6 +25,12 @@ The Windows player: a native Rust executable (`windows/`, binary `lanterna.exe`)
 
 Playback and shortcuts: `docs/agent/features/input-shortcuts.md`, `playback-engine.md`. Panels: `panels-scaffold.md`, `settings-panel-windows.md`, `about-panel.md`, `shortcuts-panel.md`. Audio files: `audio-mode.md`. 360 video: `video-360.md`. Picture-in-Picture: `pip.md`. TV casting: `cast-ui-windows.md`. Accessibility (UI Automation): `accessibility.md`. Media keys, taskbar, single instance, file associations: `platform-services.md`, `media-session.md`, `app-lifecycle.md`.
 
+## Insta360 previews
+
+Opening an Insta360 LRV explicitly from Explorer, the Open dialog, a drop, Recent files, or Continue watching shows a dark confirmation when the original is in the same folder. A split recording needs both `_00_` and `_10_` files. A single `_00_` file qualifies when it contains two usable lens tracks. **Play at full resolution** opens the `_00_` file. **Keep the preview** opens the LRV. A selection of several files is checked for the entry that starts playing.
+
+An incomplete original leaves the preview as the default without a prompt. Slow-playback fallback, playlist playback and navigation, and automatic startup restoration open previews without prompting.
+
 ## Rejected approaches
 
 - **Prototyping the stack first, then keeping only the winner.** Video hosting, overlay composition, input routing through the disabled container, cursor hiding and fullscreen were validated with throwaway prototypes before the production code was written; the prototypes were removed.

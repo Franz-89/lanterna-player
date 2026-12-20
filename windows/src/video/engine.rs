@@ -10,17 +10,18 @@
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use lanterna_core::library::playlist::{
     OpenSelection, OpenSelectionPolicy, natural_cmp, prepare_open,
 };
-use lanterna_core::media::formats::MediaKind;
+use lanterna_core::media::formats::{MediaKind, is_media_file};
+use lanterna_core::video360::insta360::full_resolution_for_lrv;
 use lanterna_core::{
-    EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, Projection,
-    Result as CoreResult, Settings, Track,
+    CoreError, EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener,
+    Projection, Result as CoreResult, Settings, Track,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
@@ -55,6 +56,11 @@ pub enum CoreEvent {
     Ready,
     /// The player could not be created.
     Failed(String),
+    /// Ask about replacing an explicitly opened preview before this open job loads it.
+    Insta360FullResolution {
+        answer: Sender<bool>,
+        stop: Arc<AtomicBool>,
+    },
     /// String key for the on-screen display, from a worker thread.
     Notice(Key, Severity),
     FilePreferences {
@@ -243,6 +249,8 @@ struct Shared {
     cv: Condvar,
     player: Mutex<Option<Arc<Player>>>,
     burst: Mutex<OpenBurst>,
+    /// True while the worker owns, or is about to create, a `Player` and will post `ShutdownDone`.
+    live: AtomicBool,
 }
 
 /// Open requests closer together than this belong to one Explorer multi-selection: Explorer starts
@@ -329,6 +337,7 @@ pub fn start(libmpv: PathBuf, events: Arc<Events>) -> (Engine, Sender<BootParams
         cv: Condvar::new(),
         player: Mutex::new(None),
         burst: Mutex::new(OpenBurst::default()),
+        live: AtomicBool::new(false),
     });
     let (tx, rx) = channel();
     let engine = Engine {
@@ -363,6 +372,9 @@ fn worker_main(
     log::debug!("libmpv loaded");
     let Ok(params) = boot.recv() else { return };
     log::debug!("window handle received");
+    // From here on a `Player` (a child of the main window's video container) may exist even before
+    // `Ready`, so the UI has to wait for `ShutdownDone` before it destroys the window.
+    shared.live.store(true, Ordering::SeqCst);
 
     let mut config = PlayerConfig::new(libmpv.clone(), params.data_dir);
     config.wid = Some(params.wid);
@@ -382,13 +394,15 @@ fn worker_main(
         Ok(p) => p,
         Err(e) => {
             log::error!("cannot create the player: {e}");
+            shared.live.store(false, Ordering::SeqCst);
             events.push(CoreEvent::Failed(e.to_string()));
             return;
         }
     };
     log::debug!("player created");
     if !params.files.is_empty()
-        && let Err(e) = open_selection(&player, &shared.burst, Some(Instant::now()), params.files)
+        && let Err(e) = open_selection(&player, shared, events, Some(Instant::now()), params.files)
+        && !matches!(e, CoreError::Shutdown)
     {
         events.push(open_failure(&e));
     }
@@ -511,11 +525,13 @@ impl Engine {
         let shared = Arc::clone(&self.shared);
         self.enqueue(
             None,
-            Box::new(move |p| match open_selection(p, &shared.burst, at, paths) {
-                Ok(true) => events.push(CoreEvent::PlaylistChanged { merged: true }),
-                Ok(false) => {}
-                Err(e) => events.push(open_failure(&e)),
-            }),
+            Box::new(
+                move |p| match open_selection(p, &shared, &events, at, paths) {
+                    Ok(true) => events.push(CoreEvent::PlaylistChanged { merged: true }),
+                    Ok(false) => {}
+                    Err(e) => events.push(open_failure(&e)),
+                },
+            ),
         );
     }
 
@@ -539,6 +555,12 @@ impl Engine {
             .is_some_and(|p| p.is_shuffled())
     }
 
+    /// Whether a player exists or is being created, so the worker will post `ShutdownDone` after
+    /// [`Engine::shutdown`]. It can be true before `Ready`, while the first open waits for a dialog.
+    pub fn has_player(&self) -> bool {
+        self.shared.live.load(Ordering::SeqCst)
+    }
+
     /// Asks the worker to stop the player after the queued commands; it posts `ShutdownDone`.
     pub fn shutdown(&self) {
         lock(&self.shared.queue).closed = true;
@@ -559,10 +581,14 @@ fn open_failure(e: &lanterna_core::CoreError) -> CoreEvent {
 /// A request that joins a burst (see [`plan_open`]) only extends the playlist.
 fn open_selection(
     player: &Player,
-    burst: &Mutex<OpenBurst>,
+    shared: &Shared,
+    events: &Events,
     at: Option<Instant>,
     paths: Vec<PathBuf>,
 ) -> CoreResult<bool> {
+    if lock(&shared.queue).closed {
+        return Err(CoreError::Shutdown);
+    }
     let usable = prepare_open(
         paths,
         OpenSelectionPolicy {
@@ -571,13 +597,50 @@ fn open_selection(
         },
     )
     .into_paths();
-    match plan_open(&mut lock(burst), at, OPEN_BURST_WINDOW, usable) {
+    let plan = plan_open(&mut lock(&shared.burst), at, OPEN_BURST_WINDOW, usable);
+    match plan {
         OpenPlan::Merge(selection) => player.set_selection(&selection).map(|()| true),
-        OpenPlan::Replace(paths) => match OpenSelection::from_paths(paths) {
-            OpenSelection::Single(path) => player.open(&path),
-            OpenSelection::Playlist(paths) => player.open_files(&paths),
+        OpenPlan::Replace(mut paths) => {
+            // Only the entry that this request starts playing is eligible for the question.
+            let single = paths.len() == 1;
+            if let Some(preview) = paths.iter_mut().find(|p| single || is_media_file(p))
+                && full_resolution_for_lrv(preview).is_some()
+                && preview.is_file()
+                && confirm_full_resolution(shared, events)?
+                && let Some(original) = full_resolution_for_lrv(preview)
+            {
+                *preview = original;
+                lock(&shared.burst).selection.clone_from(&paths);
+            }
+            match OpenSelection::from_paths(paths) {
+                OpenSelection::Single(path) => player.open(&path),
+                OpenSelection::Playlist(paths) => player.open_files(&paths),
+            }
+            .map(|()| false)
         }
-        .map(|()| false),
+    }
+}
+
+fn confirm_full_resolution(shared: &Shared, events: &Events) -> CoreResult<bool> {
+    let (answer, reply) = channel();
+    let stop = Arc::new(AtomicBool::new(false));
+    // The UI starts the dialog after its window is visible. The dialog owns its own thread so
+    // ending the Windows session can stop the engine even while the dialog is being withdrawn.
+    events.push(CoreEvent::Insta360FullResolution {
+        answer,
+        stop: Arc::clone(&stop),
+    });
+    loop {
+        let response = reply.recv_timeout(Duration::from_millis(50));
+        if lock(&shared.queue).closed {
+            stop.store(true, Ordering::SeqCst);
+            return Err(CoreError::Shutdown);
+        }
+        match response {
+            Ok(agreed) => return Ok(agreed),
+            Err(RecvTimeoutError::Disconnected) => return Ok(false),
+            Err(RecvTimeoutError::Timeout) => {}
+        }
     }
 }
 

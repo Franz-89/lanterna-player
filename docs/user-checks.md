@@ -11,6 +11,7 @@ Things Claude cannot do alone: listen, use physical devices, or test the screen 
 
 - [ ] Screen reader on the confirmation window (test: `lanterna.exe --debug-ask` from a debug build): does it read the message and both buttons?
 - [ ] Screen reader on the F1 panel: does it read the title, the rows ("Ctrl+O: Apri file") and the Close button?
+- [ ] On Windows, explicitly open an Insta360 LRV from Explorer, the picker, a drop, Recent files and Continue watching. With both lens files or a two-track original beside it, verify each button loads the chosen version. Remove one file of a split pair and verify the preview opens directly. Verify slow-playback fallback, playlist navigation and automatic startup restore never ask.
 
 ## Common features (3.P)
 
