@@ -11,6 +11,7 @@ use super::models_view::translation_model_detail;
 use super::values::CAST_QUALITIES;
 use super::values::MODES;
 use super::values::SEEK_STEPS;
+use super::values::SKIP_MODES;
 use super::values::SPEECH_MODELS;
 use super::values::TRANSLATION_MODELS;
 use super::values::VOLUME_STEPS;
@@ -164,6 +165,31 @@ pub fn rows_with(
                     .position(|v| *v == s.seek_step_secs)
                     .unwrap_or(0),
             ),
+        },
+        Row {
+            id: RowId::SkipIntro,
+            label: strings::text(Key::SettingSkipIntro),
+            hint: Some(strings::text(Key::SettingSkipIntroHint)),
+            detail: None,
+            control: segmented(
+                SKIP_MODES
+                    .iter()
+                    .map(|(_, key)| strings::text(*key).to_string())
+                    .collect(),
+                SKIP_MODES
+                    .iter()
+                    .position(|(mode, _)| *mode == s.skip_intro)
+                    .unwrap_or(0),
+            ),
+        },
+        Row {
+            id: RowId::AutoNextEpisode,
+            label: strings::text(Key::SettingAutoNext),
+            hint: Some(strings::text(Key::SettingAutoNextHint)),
+            detail: None,
+            control: Control::Switch {
+                on: s.auto_next_episode,
+            },
         },
         Row {
             id: RowId::CastQuality,
@@ -476,6 +502,13 @@ pub fn apply_change(s: &mut Settings, c: Change) -> bool {
         }
         RowId::SubtitleBackground => s.subtitle_background = c.index == 1,
         RowId::RememberRecent => s.remember_recent = c.index == 1,
+        RowId::SkipIntro => {
+            s.skip_intro = SKIP_MODES
+                .get(c.index)
+                .map(|(mode, _)| *mode)
+                .unwrap_or_default()
+        }
+        RowId::AutoNextEpisode => s.auto_next_episode = c.index == 1,
         RowId::ClearerDialogue => s.clearer_dialogue = c.index == 1,
         RowId::AudioPassthrough => s.audio_passthrough = c.index == 1,
         RowId::SpeechModel => {

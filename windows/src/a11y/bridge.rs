@@ -83,6 +83,7 @@ impl App {
                 if self.orient_state().is_some() {
                     out.push(ElemId::Orient);
                 }
+                out.extend(self.prompt_ids().into_iter().map(ElemId::Bar));
                 if self.empty_visible()
                     && let Some(ui) = &self.ui
                 {

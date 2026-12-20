@@ -565,3 +565,40 @@ maximized = true
     assert_eq!(s.translation_cpu_check, None);
     assert!(!s.credentials_cleaned);
 }
+
+#[test]
+fn series_settings_default_and_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(SETTINGS_FILE), "volume = 80\n").unwrap();
+    let loaded = Settings::load(dir.path()).unwrap();
+    assert_eq!(loaded.skip_intro, SkipMode::Ask);
+    assert!(loaded.auto_next_episode);
+    assert_eq!(loaded.sleep_action, SleepAction::Pause);
+    for (mode, action, name, action_name) in [
+        (SkipMode::Auto, SleepAction::Suspend, "auto", "suspend"),
+        (SkipMode::Never, SleepAction::Shutdown, "never", "shutdown"),
+        (SkipMode::Ask, SleepAction::Close, "ask", "close"),
+    ] {
+        let s = Settings {
+            skip_intro: mode,
+            auto_next_episode: false,
+            sleep_action: action,
+            ..Settings::default()
+        };
+        s.save(dir.path()).unwrap();
+        let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
+        assert!(text.contains(&format!("skip_intro = \"{name}\"")));
+        assert!(text.contains(&format!("sleep_action = \"{action_name}\"")));
+        assert!(text.contains("auto_next_episode = false"));
+        assert_eq!(Settings::load(dir.path()).unwrap(), s);
+    }
+    // A choice from a newer version falls back to the default for that key only.
+    std::fs::write(
+        dir.path().join(SETTINGS_FILE),
+        "volume = 80\nskip_intro = \"sometimes\"\nauto_next_episode = false\n",
+    )
+    .unwrap();
+    let loaded = Settings::load(dir.path()).unwrap();
+    assert_eq!(loaded.skip_intro, SkipMode::Ask);
+    assert!(!loaded.auto_next_episode);
+}

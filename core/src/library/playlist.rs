@@ -4,6 +4,7 @@ use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use super::series;
 use crate::media::formats::{MediaKind, is_media_file, kind_of_path};
 pub use crate::media::formats::{VIDEO_EXTENSIONS, is_video_file};
 use crate::video360::insta360::{file_ignoring_case, lrv_original_of, primary_of};
@@ -48,6 +49,24 @@ fn take_digits<I: Iterator<Item = char>>(it: &mut std::iter::Peekable<I>) -> Str
         }
     }
     s
+}
+
+/// Orders a folder's files: by season and episode when every file is an episode of a series
+/// (which natural order gets wrong when the notations differ, `1x02` next to `S01E01`), else
+/// by natural name order.
+fn sort_folder(items: &mut [PathBuf], name_of: impl Fn(&Path) -> String) {
+    let parsed: Option<Vec<_>> = items.iter().map(|p| series::parse_path(p)).collect();
+    if let Some(parsed) = parsed {
+        let mut keyed: Vec<_> = parsed.into_iter().zip(items.iter().cloned()).collect();
+        keyed.sort_by(|(pa, a), (pb, b)| {
+            series::episode_cmp((pa, &name_of(a)), (pb, &name_of(b))).then_with(|| a.cmp(b))
+        });
+        for (slot, (_, path)) in items.iter_mut().zip(keyed) {
+            *slot = path;
+        }
+    } else {
+        items.sort_by(|a, b| natural_cmp(&name_of(a), &name_of(b)).then_with(|| a.cmp(b)));
+    }
 }
 
 /// An Insta360 file that folder playlists leave out because another entry stands for it: the `_10_`
@@ -277,7 +296,7 @@ impl FolderPlaylist {
         if find(&items).is_none() {
             items.push(path.to_path_buf());
         }
-        items.sort_by(|a, b| natural_cmp(&name_of(a), &name_of(b)).then_with(|| a.cmp(b)));
+        sort_folder(&mut items, name_of);
         let index = find(&items).unwrap_or(0);
         Self::new(items, index)
     }

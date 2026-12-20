@@ -69,6 +69,8 @@ pub const TIMER_WORKING: usize = 13;
 /// Retries a failed rebuild of the UI layer (the GPU may still be resetting after a resume).
 pub const TIMER_REBUILD: usize = 14;
 pub const TIMER_STATISTICS: usize = 15;
+/// Follows the position through skippable chapters and the next-episode trigger, and the sleep timer.
+pub const TIMER_SERIES: usize = 16;
 
 /// Frame interval while something animates.
 const ANIM_INTERVAL_MS: u32 = 16;
@@ -246,6 +248,8 @@ pub struct App {
     pub(crate) orient_pressed: bool,
     /// Origin of the seconds in drag samples.
     pub(crate) epoch: Instant,
+    /// Skip button, next-episode card and sleep timer.
+    pub(crate) series: crate::series::SeriesState,
 
     pub(crate) shutting_down: bool,
     pub(crate) closing_engine: bool,

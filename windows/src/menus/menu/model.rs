@@ -2,6 +2,7 @@
 
 use crate::panels::settings::preferences::AbLoop;
 use crate::strings::{self, Key};
+use lanterna_core::media::sleep::{SleepAction, SleepSetting};
 use lanterna_core::{FilePrefs, ProjectionOverride, Repeat, SubtitleSize};
 use std::path::PathBuf;
 
@@ -100,6 +101,19 @@ pub enum Action {
     CastSearch,
     /// Keep the look of ASS subtitles while casting (they are printed into the video).
     ToggleKeepSubStyle,
+    /// Set the sleep timer.
+    SleepSetting(SleepSetting),
+    /// What the sleep timer does when it ends.
+    SleepAction(SleepAction),
+}
+
+/// The sleep timer, for its submenu.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SleepMenu {
+    pub setting: SleepSetting,
+    /// Whole minutes left of a timer set in minutes.
+    pub minutes_left: Option<u32>,
+    pub action: SleepAction,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -226,6 +240,7 @@ pub struct MenuState {
     pub remember_recent: bool,
     pub speech: SpeechMenu,
     pub translate: TranslateMenu,
+    pub sleep: SleepMenu,
     /// A local file with an audio stream, not being cast: subtitles can be generated for it.
     pub can_generate: bool,
 }

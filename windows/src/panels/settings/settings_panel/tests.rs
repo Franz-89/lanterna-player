@@ -1127,6 +1127,8 @@ fn removed_row_ids_are_not_reused() {
         RowId::TranslationModel,
         RowId::GraphicsCard,
         RowId::ProcessorCheck,
+        RowId::SkipIntro,
+        RowId::AutoNextEpisode,
     ];
     let mut ids: Vec<usize> = all.iter().map(|r| *r as usize).collect();
     assert!(
@@ -1349,4 +1351,31 @@ fn page_and_home_end_keys_scroll_the_rows() {
     assert_eq!(p.scroll, p.max_scroll());
     p.scroll_key(Scroll::Home);
     assert_eq!(p.scroll, 0.0);
+}
+
+#[test]
+fn series_rows_default_to_ask_and_automatic_next_episode_and_round_trip() {
+    let mut s = Settings::default();
+    let rows = rows_for(&s, true);
+    assert_eq!(row_for(&rows, RowId::SkipIntro).selected(), 0);
+    assert_eq!(row_for(&rows, RowId::AutoNextEpisode).selected(), 1);
+    assert!(apply_change(
+        &mut s,
+        Change {
+            row: RowId::SkipIntro,
+            index: 1
+        }
+    ));
+    assert!(apply_change(
+        &mut s,
+        Change {
+            row: RowId::AutoNextEpisode,
+            index: 0
+        }
+    ));
+    assert_eq!(s.skip_intro, lanterna_core::SkipMode::Auto);
+    assert!(!s.auto_next_episode);
+    let rows = rows_for(&s, true);
+    assert_eq!(row_for(&rows, RowId::SkipIntro).selected(), 1);
+    assert_eq!(row_for(&rows, RowId::AutoNextEpisode).selected(), 0);
 }

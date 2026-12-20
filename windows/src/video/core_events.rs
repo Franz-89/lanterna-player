@@ -140,6 +140,7 @@ impl App {
                 CoreEvent::Cast(event) => self.on_cast_event(event),
                 CoreEvent::Speech(event) => self.on_speech_event(event),
                 CoreEvent::Translate(event) => self.on_translate_event(event),
+                CoreEvent::PowerAnswer(go) => self.on_power_answer(go),
                 CoreEvent::CredentialsCleaned => {
                     if !self.settings.credentials_cleaned {
                         self.settings.credentials_cleaned = true;
@@ -248,6 +249,7 @@ impl App {
             .then(|| PathBuf::from(&info.path));
         let insta360_notice = insta360_notice(&info);
         self.info = Some(info);
+        self.series_loaded();
         self.auto_loaded();
         self.auto_check();
         self.set_audio_mode(audio, audio_width);
@@ -304,7 +306,16 @@ impl App {
 
     fn on_ended(&mut self, reason: EndReason) {
         if reason == EndReason::Eof {
-            if self.repeat == Repeat::Folder
+            let end = if self.has_media && !self.loading && !self.cast_active() {
+                self.series_file_ended()
+            } else {
+                crate::series::FileEnd::Continue
+            };
+            if end == crate::series::FileEnd::Advanced {
+                return;
+            }
+            if end == crate::series::FileEnd::Continue
+                && self.repeat == Repeat::Folder
                 && self.has_media
                 && !self.loading
                 && !self.cast_active()

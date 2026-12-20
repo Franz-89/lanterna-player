@@ -157,6 +157,8 @@ impl App {
                 }
                 _ => {}
             }
+        } else if self.ui.as_ref().is_some_and(|u| u.over_prompt(x, y)) {
+            // The card around its buttons: swallow the click.
         } else if !self.win.audio
             && self
                 .ui
@@ -304,6 +306,9 @@ impl App {
                 self.show_remaining = !self.show_remaining;
                 self.sync_bar();
             }
+            WidgetId::Skip => self.skip_now(),
+            WidgetId::NextPlay => self.next_play_now(),
+            WidgetId::NextCancel => self.next_cancel(),
             WidgetId::Elapsed | WidgetId::Seek | WidgetId::Volume => {}
         }
     }

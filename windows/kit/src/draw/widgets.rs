@@ -24,11 +24,22 @@ pub enum WidgetId {
     Restore,
     /// Picture-in-Picture only: close the player.
     Close,
+    /// The button that skips an intro, recap or credits chapter (or undoes the automatic skip).
+    Skip,
+    /// The next-episode card: play it now.
+    NextPlay,
+    /// The next-episode card: cancel it.
+    NextCancel,
 }
 
 impl WidgetId {
     pub fn is_empty_state(self) -> bool {
         matches!(self, Self::OpenFile | Self::Recent(_))
+    }
+
+    /// The buttons of the prompts over the video (skip, next episode).
+    pub fn is_prompt(self) -> bool {
+        matches!(self, Self::Skip | Self::NextPlay | Self::NextCancel)
     }
 }
 

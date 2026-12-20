@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::cast::Quality;
 use crate::common::util::write_atomic;
 use crate::error::{CoreError, Result};
+use crate::media::sleep::SleepAction;
 use crate::speech::{CpuCheck, ModelChoice, TranslationChoice};
 
 /// File name of the settings file inside the config directory.
@@ -58,6 +59,19 @@ impl SubtitleSize {
             Self::ExtraLarge => 1.5,
         }
     }
+}
+
+/// What happens in an intro, recap or credits chapter ("Skip intro and credits").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SkipMode {
+    /// A button offers to skip the chapter.
+    #[default]
+    Ask,
+    /// The chapter is skipped after a few seconds, with a message and a way to undo.
+    Auto,
+    /// Nothing is offered.
+    Never,
 }
 
 /// How the window is sized when opening a video.
@@ -142,6 +156,12 @@ pub struct Settings {
     pub cast_quality: Quality,
     /// Level the horizon of Insta360 360 videos with the camera's motion data.
     pub level_horizon: bool,
+    /// What to do in an intro, recap or credits chapter.
+    pub skip_intro: SkipMode,
+    /// Play the next episode of a series by itself when one ends.
+    pub auto_next_episode: bool,
+    /// What the sleep timer does when it runs out; remembered between runs.
+    pub sleep_action: SleepAction,
     /// Which whisper model generates subtitles.
     #[serde(default)]
     pub speech_model: ModelChoice,
@@ -209,6 +229,9 @@ impl Settings {
             window_size: WindowSize::default(),
             cast_quality: Quality::default(),
             level_horizon: true,
+            skip_intro: SkipMode::default(),
+            auto_next_episode: true,
+            sleep_action: SleepAction::default(),
             speech_model: ModelChoice::default(),
             speech_language: None,
             speech_turbo_rtf: None,

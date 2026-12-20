@@ -133,6 +133,20 @@ pub static BINDINGS: &[Binding] = &[
         Text::ShortcutNextChapter,
     ),
     row(
+        letter('X'),
+        Plain,
+        C::SkipIntro,
+        T::Playback,
+        Text::ShortcutSkip,
+    ),
+    row(
+        letter('T'),
+        Plain,
+        C::CycleSleepTimer,
+        T::Playback,
+        Text::ShortcutSleepTimer,
+    ),
+    row(
         letter('P'),
         Plain,
         C::PreviousFile,

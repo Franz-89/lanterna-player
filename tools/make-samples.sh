@@ -155,4 +155,42 @@ cp insta360/VID_20990101_000000_00_001.insv insta360/VID_20990101_000002_00_003.
 cp insta360/two-tracks.mp4 insta360/CAM_20990101000000_0001_D.OSV
 rm -f insta360/lens-a.mp4 insta360/lens-b.mp4 insta360/two-tracks.mp4 insta360/lrv.mp4
 
+# --- Series samples -------------------------------------------------------------------------------
+# Three 24 s episodes of a made-up show. Episodes 1 and 10 carry chapters like a release would
+# (recap, opening, the episode, ending); episode 2 has none. A plain text sort would put S01E10
+# before S01E02.
+mkdir -p series
+cat > series/chapters.ffmetadata <<'EOF'
+;FFMETADATA1
+[CHAPTER]
+TIMEBASE=1/1000
+START=0
+END=3000
+title=Previously on Lanterna
+[CHAPTER]
+TIMEBASE=1/1000
+START=3000
+END=8000
+title=Opening
+[CHAPTER]
+TIMEBASE=1/1000
+START=8000
+END=18000
+title=Part 1
+[CHAPTER]
+TIMEBASE=1/1000
+START=18000
+END=24000
+title=Ending
+EOF
+episode_in=(-f lavfi -i testsrc2=size=640x360:rate=25 -f lavfi -i sine=frequency=440)
+episode_out=(-t 24 -threads 1 -c:v libx264 -preset veryfast -crf 30 -pix_fmt yuv420p -c:a aac -b:a 48k)
+ffmpeg "${q[@]}" "${episode_in[@]}" -i series/chapters.ffmetadata -map 0:v -map 1:a -map_metadata 2 \
+  "${episode_out[@]}" "series/Some Show - S01E01 - Pilot.mkv"
+ffmpeg "${q[@]}" "${episode_in[@]}" -map 0:v -map 1:a \
+  "${episode_out[@]}" "series/Some Show - S01E02 - Second.mkv"
+ffmpeg "${q[@]}" "${episode_in[@]}" -i series/chapters.ffmetadata -map 0:v -map 1:a -map_metadata 2 \
+  "${episode_out[@]}" "series/Some Show - S01E10 - Tenth.mkv"
+rm -f series/chapters.ffmetadata
+
 ls -la "$out"

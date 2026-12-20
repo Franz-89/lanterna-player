@@ -116,6 +116,8 @@ pub enum CoreEvent {
     Translate(crate::speech::TranslateEvent),
     /// Legacy online translation keys in Windows Credential Manager were removed.
     CredentialsCleaned,
+    /// The sleep timer's countdown dialog closed; true when the user chose to go ahead now.
+    PowerAnswer(bool),
 }
 
 /// Queue of events for the UI thread.

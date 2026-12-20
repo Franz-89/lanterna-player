@@ -5,9 +5,9 @@ description: How the Windows app shows video: mpv draws into a child window, and
 tags: [windows, video, mpv]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T14:45:16+01:00
+timestamp: 2026-12-20T15:16:50+01:00
 covers: [windows/src/video.rs, windows/src/video/engine.rs, windows/src/video/core_events.rs, windows/src/video/engine/**, windows/src/video/core_events/**]
-src_hash: 6e4f928101bf
+src_hash: 20c5a0ee3e0a
 ---
 PURPOSE: Windows shows video through mpv's own window (`wid`), and keeps the UI thread free of libmpv: all player calls run on one worker thread, all core callbacks come back as queued events handled on the UI thread.
 ENTRY: windows/src/video/engine.rs `start` (worker spawn), `Engine::run`, `Engine::run_keyed`, `Engine::run_notify`, `Engine::open`; `Events::push`/`drain`; windows/src/video/core_events.rs `App::on_core_events`; window setup in windows/src/window.rs `create_windows`; boot in windows/src/main.rs `run`.
@@ -33,6 +33,7 @@ RULES:
 - Insta360 preview: loading the same recording as its preview only shows the OSD warning (`on_loaded` early return); a missing twin or lens shows `insta360_notice`.
 - First frame time comes from `on_playback_restarted` once (`timing::mark_first_frame`).
 GOTCHAS:
+- `on_loaded` calls `series_loaded` right after `self.info` is set; `on_ended` (EOF) asks `series_file_ended` first: `Advanced` returns, `Stop` shows the controls without the folder-repeat step, `Continue` keeps the usual rules. `CoreEvent::PowerAnswer(bool)` carries the sleep countdown dialog's answer from its worker thread (features/series-playback).
 - HDR: no code. mpv `gpu-next` on d3d11 with defaults decides tone mapping; Windows HDR is not handled explicitly (macOS is: features/video-render-macos).
 - `Engine::has_player` is true from the moment the worker receives `BootParams` until it ends (cleared only when `Player::new` fails). It covers the window in which the first open waits for the dialog before `Ready`.
 - Dropping `Player` must happen on the worker (`shutdown` sets the queue closed; the UI waits for `ShutdownDone`).

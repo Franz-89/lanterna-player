@@ -5,9 +5,9 @@ description: Exposes the custom-drawn player controls to screen readers (UI Auto
 tags: [accessibility, uia, voiceover, at-spi, screen-reader]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T13:46:45+01:00
+timestamp: 2026-12-20T15:19:48+01:00
 covers: [windows/src/a11y.rs, windows/src/a11y/**, windows/kit/src/a11y.rs, windows/kit/src/a11y/**, macos/Sources/Lanterna/a11y/**, macos/Tests/LanternaTests/a11y/**, linux/src/a11y.rs, linux/src/a11y/**]
-src_hash: 80fda9380a99
+src_hash: 10628247c87a
 ---
 PURPOSE: controls are painted by the app (Windows GDI/D2D layer, Linux GTK layer, macOS custom views), so the OS knows nothing about them. This feature builds the accessibility tree by hand so NVDA/Narrator, VoiceOver and Orca read bar buttons, sliders, panels and on-screen messages. Names, roles and values are the same on the three apps (Italian labels come from shared i18n).
 ENTRY:
@@ -40,8 +40,9 @@ RULES:
 - macOS: `NSAccessibilityElement` stand-ins need `screenFrame(of:)` because flipped views mirror frames. Announcements are the only way a message reaches a blind user there. The video area is an element "Video: <title>" (`VideoAreaView`).
 - macOS accessibility lives in many UI files not owned here (grep `setAccessibility|accessibilityLabel`): controls/ (BottomBarView, SliderView `onAccessibilityStep/Set`, TimeLabel, IconButton), video/VideoAreaView, audio_mode/AudioView, empty_state, panels/* (settings `+Accessibility`, about, shortcuts, playlist), view360/OrientSphereView.
 GOTCHAS:
+- The skip button and the next-episode card are `ElemId::Bar(WidgetId::Skip | NextPlay | NextCancel)`: listed under the root while shown (`App::prompt_ids`), named by their label, invokable, never offscreen; their appearance is announced through `uia_announce`.
 - Windows `Bar` elements come from `WidgetId`; adding a bar widget needs bridge/bar.rs naming or it is silent.
 - Linux Orca stays on a control after the bar hides; `Tree` keeps the last focused control until another takes focus or the window deactivates.
 - Tests: windows a11y/*/tests.rs (pure), linux a11y/tests.rs (`describe`, `announcement`), macOS AccessibilityTests.swift (sink `Announcer.sink`). Real screen reader sessions are not covered.
 CHANGE: new control → Windows `ElemId` + `uia_info/children/parent` + bridge file of its panel; Linux `Key` + `describe`; macOS set label/role on its view. New message path → call `uia_announce` / `announcement` / `Announcer.say`.
-SEE: features/controls-bottom-bar, features/i18n, features/settings-core
+SEE: features/series-playback, features/controls-bottom-bar, features/i18n, features/settings-core

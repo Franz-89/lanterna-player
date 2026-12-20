@@ -155,6 +155,7 @@ impl App {
             remember_recent: self.settings.remember_recent,
             speech,
             translate,
+            sleep: self.sleep_menu_state(),
             can_generate,
         }
     }
@@ -239,6 +240,8 @@ impl App {
             Action::TranslateToggle => self.translate_toggle(),
             Action::SpokenLanguage(language) => self.speech_set_language(language),
             Action::Repeat(mode) => self.set_repeat(mode),
+            Action::SleepSetting(setting) => self.set_sleep_timer(setting),
+            Action::SleepAction(action) => self.set_sleep_action(action),
             Action::RepeatAb => self.execute(Command::RepeatAb),
             Action::ToggleShuffle => self.toggle_shuffle(),
             Action::OpenPlaylist => self.open_playlist(),

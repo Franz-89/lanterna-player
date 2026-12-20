@@ -23,6 +23,10 @@ pub enum Command {
     SpeedReset,
     NextChapter,
     PreviousChapter,
+    /// X: skip the intro, recap or credits being played (or undo the automatic skip).
+    SkipIntro,
+    /// T: the next setting of the sleep timer.
+    CycleSleepTimer,
     NextFile,
     PreviousFile,
     CycleSubtitles,

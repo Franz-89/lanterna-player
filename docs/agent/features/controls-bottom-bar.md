@@ -5,9 +5,9 @@ description: Floating bottom bar (buttons, seek and volume sliders), seek toolti
 tags: [controls, ui, seek, volume, windows, macos, linux]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T13:43:43+01:00
+timestamp: 2026-12-20T15:16:50+01:00
 covers: [windows/src/controls.rs, windows/src/controls/bar.rs, windows/src/controls/bottom_bar.rs, windows/src/controls/bottom_bar/**, windows/src/controls/scrub.rs, windows/src/controls/ui_bar.rs, windows/src/controls/visibility.rs, macos/Sources/Lanterna/controls/AbLoop.swift, macos/Sources/Lanterna/controls/AutoHide.swift, macos/Sources/Lanterna/controls/BarLayout.swift, macos/Sources/Lanterna/controls/BarModel.swift, macos/Sources/Lanterna/controls/BottomBarView.swift, macos/Sources/Lanterna/controls/ControlsController*.swift, macos/Sources/Lanterna/controls/ControlsView.swift, macos/Sources/Lanterna/controls/HoverControl.swift, macos/Sources/Lanterna/controls/IconButton.swift, macos/Sources/Lanterna/controls/SeekPreview.swift, macos/Sources/Lanterna/controls/SeekTooltip.swift, macos/Sources/Lanterna/controls/SliderView.swift, macos/Sources/Lanterna/controls/ThumbnailLoader.swift, macos/Sources/Lanterna/controls/TimeFormat.swift, macos/Sources/Lanterna/controls/TimeLabel.swift, macos/Sources/Lanterna/controls/TopBarView.swift, macos/Sources/Lanterna/controls/WorkingView.swift, macos/Tests/LanternaTests/controls/**, linux/src/controls.rs, linux/src/controls/activate.rs, linux/src/controls/animation.rs, linux/src/controls/connect.rs, linux/src/controls/layer.rs, linux/src/controls/layer/**, linux/src/controls/layout.rs, linux/src/controls/layout/**, linux/src/controls/model.rs, linux/src/controls/model/**, linux/src/controls/pointer.rs, linux/src/controls/scrub.rs, linux/src/controls/scrub/**, linux/src/controls/sync.rs, linux/src/controls/tooltip.rs, linux/src/controls/updates.rs, linux/src/controls/video_area.rs, linux/src/controls/visibility.rs]
-src_hash: 039742e7cb70
+src_hash: 0d67be1ff23a
 ---
 PURPOSE: the controls drawn over the video: floating bottom bar (previous, play/pause, next, elapsed, seek, total, mute, volume, cast, subtitles, fullscreen), seek tooltip, top title gradient, auto-hide of bar and cursor. The video is the interface: controls show on activity and hide while playing. Same look and rules on all three platforms.
 ENTRY: Windows `App::bar_view` / `App::sync_bar` (windows/src/controls/bar.rs) feeds `BottomBar` (bottom_bar.rs); input in windows/src/app + scrub.rs, visibility.rs.
@@ -32,6 +32,7 @@ RULES:
 - While casting the bar shows the TV (position, state, volume); drag seeks the TV once on release.
 - The lift moves with the bar fade (mpv gets whole-percent steps); ASS lines with explicit `\pos` are not moved.
 GOTCHAS:
+- `set_volume` also replaces the sleep timer's fade base while a fade runs, so a user change during the fade is kept (features/series-playback).
 - Subtitle lift code is not in the controls folders: Windows `sync_sub_inset` in windows/src/window/geometry.rs (called from visibility.rs and window resize), macOS `tracks/SubtitleLift.swift` (own display link during the fade, `fullInset(pip:)` also positions the working indicator), Linux `Inner::sync_subtitle_inset` in linux/src/panels/ui.rs with `layout::subtitle_inset_px` / `sub_pos_for_inset`.
 - Scrub rate: Linux throttles keyframe seeks to one per `SCRUB_INTERVAL` (50 ms, `controls/scrub.rs`) because GTK delivers motion at frame rate; Windows sends keyed latest-wins engine commands; macOS seeks per drag event.
 - Windows draws the bar in the DirectComposition scene (features/drawing-primitives); `ui_bar.rs` holds the `Ui` methods for bar, title, OSD text, working indicator, tooltip. Linux draws bar, panels, OSD, glyph and subtitles-aware layers in `layer/draw.rs` from a model, no input: `connect.rs` + `pointer.rs` hit-test the window's events against the model.

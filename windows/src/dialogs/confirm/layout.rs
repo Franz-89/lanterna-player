@@ -131,6 +131,7 @@ pub(crate) fn label_keys(buttons: Buttons) -> [Key; 2] {
         Buttons::DeleteKeep => [Key::TranslationDeleteModel, Key::TranslationKeepModel],
         Buttons::OpenAddress => [Key::AddressOpen, Key::SetupCancel],
         Buttons::FullResolution => [Key::Insta360PlayFull, Key::Insta360KeepPreview],
+        Buttons::SleepCountdown => [Key::SleepNow, Key::SetupCancel],
     }
 }
 

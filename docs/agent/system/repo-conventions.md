@@ -5,9 +5,9 @@ description: Feature-folder layout shared by core and the three apps, where test
 tags: [conventions, tests, samples, layout]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T14:30:27+01:00
+timestamp: 2026-12-20T15:16:50+01:00
 covers: [core/tests/common/http.rs, core/tests/common/mod.rs, core/tests/common/paths.rs, core/tests/common/poll.rs, core/tests/integration/main.rs, core/tests/integration/support.rs, core/examples/support/**, tools/make-samples.sh, core/.gitignore, tools/agent_docs.py]
-src_hash: b87c3ae24685
+src_hash: 57691b78fb55
 ---
 PURPOSE: One layout everywhere so a feature is found by the same name in core and in each app, tests sit next to the code they check, and every developer can regenerate the same synthetic media.
 ENTRY: `tools/make-samples.sh` (writes `samples/`); `core/tests/common/mod.rs` (helpers included by every test target); `core/tests/integration/main.rs` (single `integration` test target)
@@ -18,7 +18,7 @@ FLOW:
 4. Tests that need libmpv are integration tests in `core/tests/`; they skip with a `SKIPPED:` message when libmpv or a sample is missing.
 5. Generate the media: `bash tools/make-samples.sh` → `samples/` (git-ignored); needs ffmpeg with libx264, libx265, libmp3lame, libopus.
 DATA:
-- Samples (`samples/`): `h264-1080p.mp4` (30 s), `mpeg2-interlaced.ts`, `hevc10-hdr10-2160p.mp4` (15 s, HDR10), `multi-audio-subs.mkv` (20 s, audio `ita`/`eng`, ASS `ita`), `rotated-90.mp4`, `truncated.mp4` (damaged), `audio/` (cover art, FLAC folder, Opus, audiobook), `360-*.mp4/.mkv` (mono, V1 XMP with yaw 90, stereo top-bottom, with audio), `insta360/` (synthetic `.insv`, LRV and OSV files with known lens geometry).
+- Samples (`samples/`): `h264-1080p.mp4` (30 s), `mpeg2-interlaced.ts`, `hevc10-hdr10-2160p.mp4` (15 s, HDR10), `multi-audio-subs.mkv` (20 s, audio `ita`/`eng`, ASS `ita`), `rotated-90.mp4`, `truncated.mp4` (damaged), `audio/` (cover art, FLAC folder, Opus, audiobook), `360-*.mp4/.mkv` (mono, V1 XMP with yaw 90, stereo top-bottom, with audio), `insta360/` (synthetic `.insv`, LRV and OSV files with known lens geometry), `series/` (three 24 s episodes `Some Show - S01E01/E02/E10`; E01 and E10 carry recap, opening, part, ending chapters via an FFMETADATA file).
 - `tools/inject-spherical.py IN OUT [--v1] [--stereo ...] [--yaw/--pitch/--roll]` adds spherical metadata (ffmpeg cannot); `tools/inject-insta360.py [--model] [--calibration] IN OUT.insv` appends an Insta360-style trailer. Both use only the Python standard library.
 - `core/tests/common/`: `paths.rs` (`repo_root`, `sample`, `sample_or_skip`; `LANTERNA_SAMPLES` overrides the folder for player suites, cast suites always use `samples/`), `poll.rs` (`poll_until`), `http.rs` (host and port parsing, loopback file server, libmpv HTTP capability check), `mod.rs` (`Fake`: a fake DLNA MediaRenderer on 127.0.0.1 that records SOAP actions and can return faults), `mpv.rs` (libmpv lookup and `run_mpv`, see integrations/libmpv-api).
 - `core/tests/integration/`: feature files (`playback`, `playlist`, `projection`, `render`, `resume`, `tracks_and_settings`, `insta360`) built as one target; `support.rs` has the `Recorder` listener, fixtures and polling shared by them.

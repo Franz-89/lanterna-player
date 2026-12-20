@@ -166,6 +166,8 @@ pub(crate) struct Scene {
     tooltip_size: (f32, f32),
     settings: Option<Glass>,
     orient: Glass,
+    skip: Glass,
+    next: Glass,
     audio: Option<AudioLayer>,
 }
 
@@ -200,6 +202,8 @@ impl Scene {
             tooltip_size: (0.0, 0.0),
             settings: None,
             orient: Glass::new(&gfx)?,
+            skip: Glass::new(&gfx)?,
+            next: Glass::new(&gfx)?,
             audio: None,
             gfx,
         })
@@ -212,6 +216,7 @@ impl Scene {
         }
         self.controls(ui)?;
         self.orient(ui)?;
+        self.prompts(ui)?;
         self.feedback(ui)?;
         self.working(ui)?;
         self.preview(ui)?;
@@ -408,6 +413,35 @@ impl Scene {
             self.bar_widgets
                 .sync(&self.gfx, &self.bar.front, s, widgets)?;
             ui.bar_dirty.set(false);
+        }
+        Ok(())
+    }
+
+    /// The skip button and the next-episode card, redrawn at every present while they show.
+    fn prompts(&mut self, ui: &Ui) -> Result<()> {
+        let s = ui.scale;
+        match &ui.prompts.skip {
+            Some(pill) => {
+                self.skip.back.set_opacity(1.0)?;
+                let b = pill.body;
+                self.skip.place(&self.gfx, s, b, b.h / 2.0, theme::GLASS)?;
+                self.skip
+                    .front
+                    .paint(&self.gfx, (b.w, b.h), s, true, |c| pill.draw(c))?;
+            }
+            None => self.skip.back.set_opacity(0.0)?,
+        }
+        match &ui.prompts.next {
+            Some(card) => {
+                self.next.back.set_opacity(1.0)?;
+                let b = card.body;
+                self.next
+                    .place(&self.gfx, s, b, theme::CONTROL_RADIUS * 2.0, theme::GLASS)?;
+                self.next
+                    .front
+                    .paint(&self.gfx, (b.w, b.h), s, true, |c| card.draw(c))?;
+            }
+            None => self.next.back.set_opacity(0.0)?,
         }
         Ok(())
     }

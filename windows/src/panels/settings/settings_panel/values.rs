@@ -1,11 +1,11 @@
 //! The value tables behind the settings rows (languages, steps, modes, qualities).
 
 use crate::strings::{self, Key};
-use lanterna_core::SubtitleMode;
 use lanterna_core::cast::Quality;
 use lanterna_core::media::tracks::{apply_preferred_language, preferred_language_options};
 use lanterna_core::settings::WindowSize;
 use lanterna_core::speech::{ModelChoice, TranslationChoice};
+use lanterna_core::{SkipMode, SubtitleMode};
 pub use lanterna_kit::strings::UI_LANGUAGES;
 
 pub(crate) fn ui_language_index(setting: Option<&str>) -> usize {
@@ -24,6 +24,13 @@ pub const VOLUME_STEPS: [u32; 3] = [2, 5, 10];
 
 pub(crate) const MODES: [SubtitleMode; 3] =
     [SubtitleMode::Auto, SubtitleMode::Always, SubtitleMode::Off];
+
+/// The choices of the skip-intro row, in display order.
+pub(crate) const SKIP_MODES: [(SkipMode, Key); 3] = [
+    (SkipMode::Ask, Key::SkipModeAsk),
+    (SkipMode::Auto, Key::SkipModeAuto),
+    (SkipMode::Never, Key::SkipModeNever),
+];
 
 type WindowSizeLabel = fn() -> &'static str;
 

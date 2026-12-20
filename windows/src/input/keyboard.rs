@@ -41,6 +41,11 @@ impl App {
             self.flush();
             return;
         }
+        if self.next_card_key(vk) {
+            self.activity();
+            self.flush();
+            return;
+        }
         // Any key stops a coasting or returning 360 view.
         self.cancel_view_motion();
         let Some(cmd) = input::map_key(VIRTUAL_KEY(vk), Self::mods(), self.focus.is_some()) else {
