@@ -265,6 +265,7 @@ impl App {
             return;
         }
         self.shutting_down = true;
+        self.intro_closed();
         self.stop_statistics_poll();
         self.save_settings();
         // SAFETY: plain window calls on our own window.
@@ -319,6 +320,7 @@ impl App {
         let already = self.shutting_down;
         if !already {
             self.shutting_down = true;
+            self.intro_closed();
             self.stop_statistics_poll();
             self.auto.question_withdrawn(false);
             self.save_settings();

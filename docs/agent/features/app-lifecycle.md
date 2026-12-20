@@ -5,9 +5,9 @@ description: How each app starts (player thread, first window, first file), rece
 tags: [startup, lifecycle, single-instance, session-end, controller]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T16:48:40+01:00
+timestamp: 2026-12-20T21:50:00+01:00
 covers: [windows/src/app/**, windows/src/app.rs, macos/Sources/Lanterna/app/**, macos/Tests/LanternaTests/app/**, linux/src/app/**, linux/src/app.rs, windows/src/main.rs, macos/Sources/Lanterna/main.swift, linux/src/main.rs]
-src_hash: 8902f7e7320d
+src_hash: 423d0a1bc132
 ---
 PURPOSE: get the first frame on screen fast, then wire the player, open the file the user asked for, route later "open" requests to the one running instance, and persist settings, window frame and resume position however the app ends. Each platform's app object also holds the central state/controller that other features talk to.
 ENTRY: Windows windows/src/main.rs (main, run) → windows/src/app.rs (App, with_app, defer) + windows/src/app/lifecycle.rs (App::new, init_ui, close_requested, end_session, save_settings), windows/src/app/single.rs (claim, send, decode), windows/src/app/integrations.rs; macOS macos/Sources/Lanterna/main.swift → app/Startup.swift, app/AppDelegate.swift (prepare, playerReady, shutdownPlayer, remember), app/AppDelegate+Open.swift (open), app/SessionEnd.swift; Linux linux/src/main.rs (main, show) → linux/src/app/startup.rs (Startup), app/session_end.rs, app/controller.rs (Controller), app/state.rs (Controls).
@@ -21,7 +21,7 @@ FLOW:
 DATA: settings file (core `Settings`: volume, window geometry, ui language) written by each app on close; resume position written by the core player as it stops; Windows audio width saved through the engine.
 CONTRACT: Windows single instance: named mutex `Local\Lanterna.Instance.<profile hash>`, `WM_COPYDATA` (tag 0x4C4E5441, NUL-separated absolute paths) to the window of class `LanternaMain` found through a window property; empty selection = just come forward. Linux single instance: GApplication id (`APP_ID`), forwarded files arrive in the primary's `open`. macOS: LaunchServices keeps one process, files arrive through the delegate.
 RULES:
-- Shutdown cancels any active subtitle synchronization before releasing the player.
+- Shutdown cancels any active subtitle synchronization before releasing the player. Windows close and session end cancel intro workers before engine shutdown.
 - Startup registers the shared ffmpeg child hook after logging is initialized.
 - Start-up must not wait for integrations: Windows SMTC/taskbar (`App::schedule_integrations`), macOS recent list (`noteRecent`, 1 s later), Linux media controls + sleep inhibit (`start_desktop`) all start after the first frame.
 - Close order: save settings (volume + `remember_geometry`) first, kill timers, hide window, stop cast/speech/previews, stop recent tracker, shut the engine (it saves the resume position, then stops mpv), destroy window. Windows `close_requested` has a 5 s watchdog (`ExitProcess`), Linux `session_end::arm_deadline` a 3 s `_exit`.

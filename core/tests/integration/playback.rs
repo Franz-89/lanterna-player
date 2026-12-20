@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use crate::common::http::{loopback_file_server, mpv_has_http};
 use crate::common::mpv::run_mpv;
 use crate::common::paths::{sample, sample_or_skip};
+use crate::common::poll::poll_until;
 use crate::support::*;
 use lanterna_core::engine::mpv::{Mpv, MpvLib, MpvNode};
 use lanterna_core::{
@@ -259,6 +260,35 @@ fn http_hls_blocks_file_segments() {
         assert!(thumbs.thumbnail_at(&segment, 0.0).unwrap().is_file());
         open_and_wait(&f, segment_name);
         f.player.shutdown();
+    });
+}
+
+#[test]
+fn a_guarded_seek_runs_asynchronously_and_accepts_only_the_current_load() {
+    run_mpv(60, |dll| {
+        let f = start(&dll, |cfg| cfg.settings.remember_position = false);
+        let first = open_and_wait(&f, "h264-1080p.mp4");
+        let p = &f.player;
+        p.set_paused(true).unwrap();
+        wait_for(10, "paused", || p.state().paused);
+        p.seek_loaded_file(first.loaded_at, 12.0).unwrap();
+        wait_for(10, "guarded seek", || {
+            (p.state().position - 12.0).abs() < 1.5
+        });
+
+        let second = open_and_wait(&f, "h264-1080p.mp4");
+        wait_for(10, "reopened at the start", || p.state().position < 1.5);
+        p.seek_loaded_file(first.loaded_at, 20.0).unwrap();
+        assert!(!poll_until(
+            Duration::from_millis(300),
+            Duration::from_millis(20),
+            || { p.state().position > 1.5 }
+        ));
+        p.seek_loaded_file(second.loaded_at, 20.0).unwrap();
+        wait_for(10, "guarded seek after reopen", || {
+            (p.state().position - 20.0).abs() < 1.5
+        });
+        p.shutdown();
     });
 }
 

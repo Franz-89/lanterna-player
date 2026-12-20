@@ -10,9 +10,11 @@ use lanterna_core::library::playlist::FolderPlaylist;
 use lanterna_core::media::chapters::{ChapterKind, SkipSegment};
 use lanterna_core::media::formats::MediaKind;
 use lanterna_core::media::intro::{
-    self, Found, IntroError, IntroMark, MAX_MARK_SECONDS, MIN_MARK_SECONDS, MarkInfo,
+    self, EpisodeIdentity, Found, IntroError, IntroMark, MAX_MARK_SECONDS, MIN_MARK_SECONDS,
+    MarkInfo,
 };
-use lanterna_core::speech::source::audio_stream_index;
+use lanterna_core::media::tracks::Track;
+use lanterna_core::speech::source::{has_audio, selected_audio_stream};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -25,9 +27,9 @@ pub(crate) enum Event {
     Marked {
         stop: Arc<AtomicBool>,
         path: PathBuf,
+        episode: EpisodeIdentity,
         mark: Arc<IntroMark>,
-        start: f64,
-        end: f64,
+        found: Found,
     },
     /// The mark could not be made.
     MarkFailed(Arc<AtomicBool>, IntroError),
@@ -35,6 +37,7 @@ pub(crate) enum Event {
     Searched {
         stop: Arc<AtomicBool>,
         path: PathBuf,
+        episode: EpisodeIdentity,
         mark: Arc<IntroMark>,
         found: Option<Found>,
     },
@@ -56,21 +59,106 @@ pub(crate) struct IntroState {
     /// The folder `mark` and `results` belong to.
     folder: Option<PathBuf>,
     mark: Option<Arc<IntroMark>>,
-    /// What searches found so far for the mark, by file.
-    results: HashMap<PathBuf, Option<Found>>,
+    /// What searches found so far, by episode identity and mark id.
+    results: HashMap<(EpisodeIdentity, String), Option<Found>>,
     /// Marking and then searching the folder: stopped when the folder changes or the mark is cleared.
     scan: Option<Arc<AtomicBool>>,
     /// Looking for the intro in the open file.
     lookup: Option<Arc<AtomicBool>>,
     /// The intro joined to the skip button of the open file.
     applied: Option<Found>,
+    /// The file `intro_loaded` last found fingerprintable and looked the intro up for.
+    looked_up: Option<PathBuf>,
+}
+
+/// Whether the intro of `file` still has to be looked up: it can be fingerprinted now and no
+/// lookup was made for it yet (the audio track of a new file is known only after it loaded).
+pub(super) fn lookup_due(file: Option<&Path>, looked_up: Option<&Path>) -> bool {
+    file.is_some() && file != looked_up
 }
 
 impl IntroState {
-    fn stop_all(&mut self) {
-        for stop in [self.scan.take(), self.lookup.take()].into_iter().flatten() {
-            stop.store(true, Ordering::Relaxed);
+    fn stop_lookup(&mut self) {
+        if let Some(stop) = self.lookup.take() {
+            stop.store(true, Ordering::SeqCst);
         }
+    }
+
+    fn stop_all(&mut self) {
+        self.stop_lookup();
+        if let Some(stop) = self.scan.take() {
+            stop.store(true, Ordering::SeqCst);
+        }
+    }
+
+    pub(super) fn set_folder(&mut self, folder: Option<PathBuf>) {
+        if self.folder != folder {
+            self.stop_all();
+            *self = Self {
+                folder,
+                ..Self::default()
+            };
+        }
+    }
+
+    pub(super) fn defer_lookup(&self) -> bool {
+        self.scan.is_some()
+    }
+
+    pub(super) fn accepts_scan(&self, stop: &Arc<AtomicBool>) -> bool {
+        self.scan
+            .as_ref()
+            .is_some_and(|active| Arc::ptr_eq(active, stop))
+    }
+
+    pub(super) fn start_scan(&mut self) -> Arc<AtomicBool> {
+        self.stop_all();
+        let stop = Arc::new(AtomicBool::new(false));
+        self.scan = Some(Arc::clone(&stop));
+        stop
+    }
+
+    pub(super) fn start_lookup(&mut self) -> Arc<AtomicBool> {
+        self.stop_lookup();
+        let stop = Arc::new(AtomicBool::new(false));
+        self.lookup = Some(Arc::clone(&stop));
+        stop
+    }
+
+    /// Restores the persisted mark after a failed Forget and reports whether skip ranges need rebuilding.
+    pub(super) fn restore_saved_mark(&mut self, saved: Option<IntroMark>) -> bool {
+        self.looked_up = None;
+        let Some(saved) = saved else {
+            return false;
+        };
+        if self.mark.as_ref().is_some_and(|mark| mark.id == saved.id) {
+            return false;
+        }
+        self.mark = Some(Arc::new(saved));
+        self.results.clear();
+        true
+    }
+
+    fn known_result(&self, path: &Path) -> Option<Option<Found>> {
+        let mark = self.mark.as_ref()?;
+        self.result_for(EpisodeIdentity::read(path).ok()?, &mark.id)
+    }
+
+    pub(super) fn result_for(
+        &self,
+        episode: EpisodeIdentity,
+        mark_id: &str,
+    ) -> Option<Option<Found>> {
+        self.results.get(&(episode, mark_id.to_owned())).copied()
+    }
+
+    pub(super) fn record_result(
+        &mut self,
+        episode: EpisodeIdentity,
+        mark_id: &str,
+        found: Option<Found>,
+    ) {
+        self.results.insert((episode, mark_id.to_owned()), found);
     }
 }
 
@@ -83,19 +171,34 @@ impl App {
         self.speech.dirs.data.join("intro")
     }
 
-    /// The open file when its sound can be fingerprinted: a local video with an audio track.
-    fn intro_file(&self) -> Option<PathBuf> {
+    /// The source can establish the scan's folder before the selected audio track is known.
+    fn intro_source(&self) -> Option<&Path> {
         let info = self.info.as_ref()?;
-        let local = Path::new(&info.path).is_absolute();
+        let path = Path::new(&info.path);
         (self.has_media
-            && !self.loading
-            && !self.win.audio
-            && !self.cast_active()
-            && local
+            && path.is_absolute()
             && info.kind == MediaKind::Video
             && !info.insta360_preview
-            && audio_stream_index(&info.tracks, self.st.audio_track).is_some())
-        .then(|| PathBuf::from(&info.path))
+            && has_audio(&info.tracks))
+        .then_some(path)
+    }
+
+    fn intro_audio(&self) -> Option<(&Path, u32, &Track)> {
+        let path = self.intro_source()?;
+        if self.loading
+            || self.cast_active()
+            || self.st.path.as_deref().map(Path::new) != Some(path)
+        {
+            return None;
+        }
+        let (index, track) =
+            selected_audio_stream(&self.info.as_ref()?.tracks, self.st.audio_track)?;
+        Some((path, index, track))
+    }
+
+    /// The open file when its sound can be fingerprinted: a local video with a selected audio track.
+    fn intro_file(&self) -> Option<&Path> {
+        self.intro_audio().map(|(path, _, _)| path)
     }
 
     pub(crate) fn intro_menu_state(&self) -> IntroMenu {
@@ -104,7 +207,7 @@ impl App {
         let pending = intro
             .pending
             .as_ref()
-            .filter(|(path, _)| Some(path) == file.as_ref());
+            .filter(|(path, _)| Some(path.as_path()) == file);
         IntroMenu {
             can_mark: file.is_some(),
             start_at: pending.map(|(_, start)| *start),
@@ -114,21 +217,31 @@ impl App {
 
     /// A new file opened: its intro comes from the series' mark, unless its chapters have one.
     pub(crate) fn intro_loaded(&mut self) {
-        self.series.intro.applied = None;
-        if let Some(stop) = self.series.intro.lookup.take() {
-            stop.store(true, Ordering::Relaxed);
-        }
-        let Some(path) = self.intro_file() else {
+        let folder = self
+            .intro_source()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf);
+        let intro = &mut self.series.intro;
+        intro.set_folder(folder);
+        intro.stop_lookup();
+        intro.applied = None;
+        intro.looked_up = None;
+        self.intro_lookup();
+    }
+
+    pub(crate) fn intro_closed(&mut self) {
+        self.series.intro.stop_all();
+        self.series.intro = IntroState::default();
+    }
+
+    fn intro_lookup(&mut self) {
+        let Some(path) = self.intro_file().map(Path::to_path_buf) else {
             return;
         };
-        let folder = path.parent().map(Path::to_path_buf).unwrap_or_default();
-        if self.series.intro.folder.as_ref() != Some(&folder) {
-            self.series.intro.stop_all();
-            self.series.intro = IntroState {
-                folder: Some(folder.clone()),
-                ..IntroState::default()
-            };
-        }
+        self.series
+            .intro
+            .set_folder(path.parent().map(Path::to_path_buf));
+        self.series.intro.looked_up = Some(path.clone());
         if self
             .series
             .skip
@@ -138,21 +251,20 @@ impl App {
         {
             return;
         }
-        if let Some(found) = self.series.intro.results.get(&path).copied() {
+        if let Some(found) = self.series.intro.known_result(&path) {
             if let Some(found) = found {
                 self.intro_apply(found);
             }
             return;
         }
-        // While a mark is being made the disk still holds the old one: the scan covers this file.
-        if self.series.intro.scan.is_some() && self.series.intro.mark.is_none() {
+        // The folder scan owns searches until it finishes. Its events can supply this file's answer.
+        if self.series.intro.defer_lookup() {
             return;
         }
         let Some(ffmpeg) = crate::speech::procs::bundled_ffmpeg().filter(|p| p.is_file()) else {
             return;
         };
-        let stop = Arc::new(AtomicBool::new(false));
-        self.series.intro.lookup = Some(Arc::clone(&stop));
+        let stop = self.series.intro.start_lookup();
         let (events, dir) = (Arc::clone(&self.events), self.intro_dir());
         let known = self.series.intro.mark.clone();
         let spawned = std::thread::Builder::new()
@@ -165,11 +277,12 @@ impl App {
                     return;
                 };
                 match intro::search_cached(&dir, &ffmpeg, &path, &mark, &stop) {
-                    Ok(found) => notify(
+                    Ok((episode, found)) => notify(
                         &events,
                         Event::Searched {
                             stop,
                             path,
+                            episode,
                             mark,
                             found,
                         },
@@ -182,14 +295,23 @@ impl App {
                 }
             });
         if let Err(e) = spawned {
+            self.series.intro.lookup = None;
             log::warn!("intro: cannot start the search: {e}");
+        }
+    }
+
+    /// Playback state changed: a file that could not be fingerprinted when it opened (its audio
+    /// track was not selected yet) gets its intro looked up now.
+    pub(crate) fn intro_state_changed(&mut self) {
+        if lookup_due(self.intro_file(), self.series.intro.looked_up.as_deref()) {
+            self.intro_lookup();
         }
     }
 
     /// The skip ranges were rebuilt: joins the intro known for `path` again.
     pub(super) fn intro_reapply(&mut self, path: &Path) {
         self.series.intro.applied = None;
-        if let Some(found) = self.series.intro.results.get(path).copied().flatten() {
+        if let Some(found) = self.series.intro.known_result(path).flatten() {
             self.intro_apply(found);
         }
     }
@@ -239,7 +361,7 @@ impl App {
             .pending
             .as_ref()
             .is_some_and(|(path, start)| {
-                Some(path) == self.intro_file().as_ref() && self.st.position > *start
+                Some(path.as_path()) == self.intro_file() && self.st.position > *start
             });
         if waiting {
             self.mark_intro_end();
@@ -255,7 +377,7 @@ impl App {
         };
         let start = self.st.position.max(0.0);
         log::info!("intro: start marked at {start:.1} s");
-        self.series.intro.pending = Some((path, start));
+        self.series.intro.pending = Some((path.to_path_buf(), start));
         let text = strings::text_with(
             Key::IntroStartSet,
             &[(
@@ -267,7 +389,7 @@ impl App {
     }
 
     pub(crate) fn mark_intro_end(&mut self) {
-        let Some(path) = self.intro_file() else {
+        let Some((path, audio_index, track)) = self.intro_audio() else {
             self.osd(crate::controls::osd::Osd::warning(Key::IntroUnavailable));
             return;
         };
@@ -292,21 +414,13 @@ impl App {
         let Some(info) = self.info.as_ref() else {
             return;
         };
-        let track = info
-            .tracks
-            .iter()
-            .find(|t| Some(t.id) == self.st.audio_track);
-        let Some(audio_index) = audio_stream_index(&info.tracks, self.st.audio_track) else {
-            return;
-        };
         let mark_info = MarkInfo {
             audio_index,
-            language: track.and_then(|t| t.lang.clone()),
+            language: track.lang.clone(),
             episode_seconds: info.duration,
         };
-        self.series.intro.stop_all();
-        let stop = Arc::new(AtomicBool::new(false));
-        self.series.intro.scan = Some(Arc::clone(&stop));
+        let path = path.to_path_buf();
+        let stop = self.series.intro.start_scan();
         self.series.intro.pending = None;
         self.series.intro.mark = None;
         self.series.intro.results.clear();
@@ -339,57 +453,64 @@ impl App {
             return;
         };
         let folder = path.parent().map(Path::to_path_buf).unwrap_or_default();
+        let dir = self.intro_dir();
         self.series.intro.stop_all();
+        if let Err(e) = intro::clear_mark(&dir, &folder) {
+            log::warn!("intro: cannot forget the mark of {}: {e}", folder.display());
+            if self
+                .series
+                .intro
+                .restore_saved_mark(intro::load_mark(&dir, &folder))
+            {
+                self.series_rebuild_skip();
+            }
+            self.intro_lookup();
+            return;
+        }
         self.series.intro = IntroState {
             folder: Some(folder.clone()),
+            looked_up: Some(path),
             ..IntroState::default()
         };
-        intro::clear_mark(&self.intro_dir(), &folder);
         log::info!("intro: mark of {} cleared", folder.display());
         // The segment came from the mark: rebuild the skip ranges from the chapters alone.
         self.series_rebuild_skip();
         self.osd(Key::IntroCleared);
+        if let Err(e) = std::thread::Builder::new()
+            .name("lanterna-intro-prune".into())
+            .spawn(move || intro::prune_cached_results(&dir, &folder))
+        {
+            log::warn!("intro: cannot start cache cleanup: {e}");
+        }
     }
 
     pub(crate) fn on_intro_event(&mut self, event: Event) {
-        let current = self.info.as_ref().map(|i| PathBuf::from(&i.path));
-        let is_scan = |s: &Self, stop: &Arc<AtomicBool>| {
-            s.series
-                .intro
-                .scan
-                .as_ref()
-                .is_some_and(|c| Arc::ptr_eq(c, stop))
-        };
         match event {
             Event::Marked {
                 stop,
                 path,
+                episode,
                 mark,
-                start,
-                end,
-            } if is_scan(self, &stop) => {
+                found,
+            } if self.series.intro.accepts_scan(&stop) => {
                 log::info!(
-                    "intro: marked {start:.1}-{end:.1} s, {} hashes; searching the other episodes",
+                    "intro: marked {:.1}-{:.1} s of {}, {} hashes; searching the other episodes",
+                    found.start,
+                    found.end,
+                    path.display(),
                     mark.hash_count()
                 );
-                self.series.intro.mark = Some(mark);
                 self.series.intro.results.clear();
-                self.series.intro.results.insert(
-                    path.clone(),
-                    Some(Found {
-                        start,
-                        end,
-                        votes: 0,
-                        partial: false,
-                    }),
-                );
-                if current.as_ref() == Some(&path) {
-                    self.series_rebuild_skip();
-                }
+                self.series
+                    .intro
+                    .record_result(episode, &mark.id, Some(found));
+                self.series.intro.mark = Some(mark);
+                self.series_rebuild_skip();
                 self.osd(Key::IntroSearching);
             }
-            Event::MarkFailed(stop, error) if is_scan(self, &stop) => {
+            Event::MarkFailed(stop, error) if self.series.intro.accepts_scan(&stop) => {
                 self.series.intro.scan = None;
+                self.intro_lookup();
                 log::warn!("intro: marking failed: {error}");
                 let key = match error {
                     IntroError::BadRange => Key::IntroBadRange,
@@ -401,10 +522,11 @@ impl App {
             Event::Searched {
                 stop,
                 path,
+                episode,
                 mark,
                 found,
             } => {
-                let scanning = is_scan(self, &stop);
+                let scanning = self.series.intro.accepts_scan(&stop);
                 let looking = self
                     .series
                     .intro
@@ -422,16 +544,19 @@ impl App {
                     return;
                 }
                 log::info!("intro: {} -> {found:?}", path.display());
-                self.series.intro.results.insert(path.clone(), found);
-                if let Some(found) = found
-                    && current.as_ref() == Some(&path)
+                let apply = found.is_some()
+                    && self.intro_file() == Some(path.as_path())
                     && self.series.intro.applied.is_none()
-                {
+                    && EpisodeIdentity::read(&path).as_ref() == Ok(&episode);
+                self.series.intro.record_result(episode, &mark.id, found);
+                if apply && let Some(found) = found {
                     self.intro_apply(found);
                 }
             }
-            Event::ScanDone { stop, found, total } if is_scan(self, &stop) => {
+            Event::ScanDone { stop, found, total } if self.series.intro.accepts_scan(&stop) => {
                 self.series.intro.scan = None;
+                // A new or unreadable file may have been outside the scan's results.
+                self.intro_lookup();
                 log::info!("intro: found in {found} of {total} other episodes");
                 if total > 0 {
                     self.osd(crate::controls::osd::Osd::Message(strings::text_with(
@@ -467,30 +592,34 @@ fn scan(
     info: &MarkInfo,
     stop: &Arc<AtomicBool>,
 ) {
-    let mark = match intro::mark_file(ffmpeg, path, start, end, info, stop) {
-        Ok(mark) => Arc::new(mark),
+    let make_mark = || {
+        let episode = EpisodeIdentity::read(path)?;
+        let mark = intro::mark_file(ffmpeg, path, start, end, info, stop)?;
+        let found = Found {
+            start,
+            end,
+            votes: 0,
+            partial: false,
+        };
+        intro::save_mark(dir, path, &episode, &mark, found, stop)?;
+        Ok((Arc::new(mark), episode, found))
+    };
+    let (mark, episode, found) = match make_mark() {
+        Ok(marked) => marked,
         Err(IntroError::Cancelled) => return,
         Err(e) => {
             notify(events, Event::MarkFailed(Arc::clone(stop), e));
             return;
         }
     };
-    let Some(folder) = path.parent() else {
-        return;
-    };
-    if let Err(e) = intro::save_mark(dir, folder, &mark) {
-        notify(events, Event::MarkFailed(Arc::clone(stop), e));
-        return;
-    }
-    intro::remember_marked(dir, path, &mark, start, end);
     notify(
         events,
         Event::Marked {
             stop: Arc::clone(stop),
             path: path.to_path_buf(),
+            episode,
             mark: Arc::clone(&mark),
-            start,
-            end,
+            found,
         },
     );
     let items = FolderPlaylist::for_file(path);
@@ -501,13 +630,14 @@ fn scan(
             return;
         }
         match intro::search_cached(dir, ffmpeg, &other, &mark, stop) {
-            Ok(found) => {
+            Ok((episode, found)) => {
                 found_count += usize::from(found.is_some());
                 notify(
                     events,
                     Event::Searched {
                         stop: Arc::clone(stop),
                         path: other,
+                        episode,
                         mark: Arc::clone(&mark),
                         found,
                     },

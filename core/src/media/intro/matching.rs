@@ -18,10 +18,8 @@ const GOOD_SHARE: f64 = 0.2;
 const MIN_GOOD: f64 = 3.0;
 /// Gaps up to this many seconds inside the intro are bridged.
 const BRIDGE_SECS: f64 = 4.0;
-/// The start is moved this much earlier; the end this much later, as the density window covers
-/// anchor times only.
-const START_MARGIN: f64 = 0.5;
-const END_MARGIN: f64 = 1.0;
+/// Give the start of the detected extent this much lead-in.
+pub(super) const START_MARGIN: f64 = 0.5;
 
 /// Where a mark lies in another recording, in seconds of that recording.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -116,7 +114,7 @@ pub fn locate(mark: &Fingerprint, mark_secs: f64, target: &Fingerprint) -> Optio
     let (first, last) = extent(&vote.matched, frames)?;
     let offset = vote.offset as f64;
     let start = ((offset + first as f64) / FPS - START_MARGIN).max(0.0);
-    let end = (offset + last as f64) / FPS + END_MARGIN;
+    let end = (offset + last as f64) / FPS;
     if end <= start {
         return None;
     }
@@ -124,7 +122,7 @@ pub fn locate(mark: &Fingerprint, mark_secs: f64, target: &Fingerprint) -> Optio
         start,
         end,
         votes: vote.votes as u32,
-        partial: end - start < 0.6 * mark_secs,
+        partial: (last - first) as f64 / FPS < 0.6 * mark_secs,
     })
 }
 

@@ -396,6 +396,7 @@ impl Shared {
                 info.video_height = self.mpv.get_property_i64("height").unwrap_or(0).max(0) as u32;
             }
             f.loaded = true;
+            f.loaded_at = Some(loaded_at);
             f.kind = Some(info.kind);
             f.eof_notified = false;
             f.at_end = false;

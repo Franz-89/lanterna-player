@@ -28,7 +28,21 @@ impl Shared {
     /// Runs a command that moves the playback position, after flagging the seek so the playback restart
     /// that follows it refreshes the position and the 360 level.
     fn seek_command(&self, args: &[&str]) -> Result<()> {
-        lock(&self.file).seek_flag = true;
+        self.seek_command_for(args, None)
+    }
+
+    fn seek_command_for(&self, args: &[&str], loaded_at: Option<Instant>) -> Result<()> {
+        let mut file = lock(&self.file);
+        if let Some(expected) = loaded_at {
+            if file.is_loaded_at(expected) {
+                // Submit while loads are excluded. The event loop handles the command reply.
+                self.mpv.command_async(0, args)?;
+                file.seek_flag = true;
+            }
+            return Ok(());
+        }
+        file.seek_flag = true;
+        drop(file);
         self.mpv.command(args)
     }
 }
@@ -134,9 +148,26 @@ impl Player {
     /// Seeks to an absolute position with the given precision (keyframe-only while scrubbing,
     /// exact on release).
     pub fn seek_absolute_with(&self, secs: f64, precision: SeekPrecision) -> Result<()> {
+        self.seek_absolute_for(secs, precision, None)
+    }
+
+    /// Queues a seek for the load that reported `loaded_at`. Ignores a stale request.
+    pub fn seek_loaded_file(&self, loaded_at: Instant, secs: f64) -> Result<()> {
+        self.seek_absolute_for(secs, SeekPrecision::Default, Some(loaded_at))
+    }
+
+    fn seek_absolute_for(
+        &self,
+        secs: f64,
+        precision: SeekPrecision,
+        loaded_at: Option<Instant>,
+    ) -> Result<()> {
         let s = self.alive()?;
         check_finite(secs)?;
-        s.seek_command(&["seek", &format!("{:.3}", secs.max(0.0)), precision.flags()])
+        s.seek_command_for(
+            &["seek", &format!("{:.3}", secs.max(0.0)), precision.flags()],
+            loaded_at,
+        )
     }
 
     /// Steps one frame forward (pauses playback).
@@ -314,6 +345,24 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_intro_seek_requires_the_original_load_to_be_ready() {
+        let a = Instant::now();
+        let mut file = FileCtx {
+            loaded: true,
+            loaded_at: Some(a),
+            ..FileCtx::default()
+        };
+        assert!(file.is_loaded_at(a));
+        file.loaded = false;
+        assert!(!file.is_loaded_at(a));
+        let b = a + Duration::from_secs(1);
+        file.loaded = true;
+        file.loaded_at = Some(b);
+        assert!(!file.is_loaded_at(a));
+        assert!(file.is_loaded_at(b));
+    }
 
     #[test]
     fn a_directory_is_refused_not_failed() {

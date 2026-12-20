@@ -13,6 +13,8 @@ pub(super) struct FileCtx {
     /// Incremented on each load request, so work done in a superseded hook is discarded.
     pub(super) generation: u64,
     pub(super) loaded: bool,
+    /// The load point published in `MediaInfo` for file-specific commands.
+    pub(super) loaded_at: Option<Instant>,
     pub(super) kind: Option<MediaKind>,
     /// Resume target just applied; saves are skipped until the position gets there.
     pub(super) guard: Option<(f64, Instant)>,
@@ -62,6 +64,12 @@ pub(super) struct FileCtx {
     /// The up track of the file `(generation, path)` is to be built (taken by the event thread,
     /// which starts the loader).
     pub(super) level_request: Option<(u64, PathBuf)>,
+}
+
+impl FileCtx {
+    pub(super) fn is_loaded_at(&self, expected: Instant) -> bool {
+        self.loaded && self.loaded_at == Some(expected)
+    }
 }
 
 /// The state of a preview that failed to load, handed back to the original.

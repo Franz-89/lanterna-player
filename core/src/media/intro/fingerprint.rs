@@ -23,6 +23,7 @@ const PEAK_DB: f32 = 12.0;
 const PEAKS_PER_FRAME: usize = 4;
 /// Pairs per anchor peak, the frames ahead a partner may be and the bins it may differ by.
 const FAN: usize = 5;
+pub(super) const MAX_HASHES_PER_FRAME: usize = PEAKS_PER_FRAME * FAN;
 const DT_MIN: u32 = 2;
 const DT_MAX: u32 = 64;
 const DF_MAX: i32 = 63;

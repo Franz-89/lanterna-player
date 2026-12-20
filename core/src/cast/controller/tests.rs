@@ -376,6 +376,21 @@ fn run_capture_reports_a_missing_program() {
     assert!(missing.unwrap_err().contains("cannot run"));
 }
 
+#[test]
+fn the_probe_keeps_stream_lines_after_large_metadata_and_still_drains_stderr() {
+    use super::process::{PROBE_STDERR_LIMIT, STDERR_LIMIT, read_stderr};
+
+    let stream = b"\nStream #0:1(eng): Audio: aac\n";
+    let mut bytes = vec![b'x'; STDERR_LIMIT as usize + 1];
+    bytes.extend(stream);
+    bytes.resize(PROBE_STDERR_LIMIT as usize + 1, b'x');
+    let mut input = std::io::Cursor::new(bytes);
+    let stderr = read_stderr(&mut input, PROBE_STDERR_LIMIT);
+    assert_eq!(stderr.len() as u64, PROBE_STDERR_LIMIT);
+    assert!(stderr.contains(std::str::from_utf8(stream).unwrap()));
+    assert_eq!(input.position(), PROBE_STDERR_LIMIT + 1);
+}
+
 #[cfg(windows)]
 #[test]
 fn run_capture_cancellable_stops_a_running_process_when_the_flag_is_set() {
