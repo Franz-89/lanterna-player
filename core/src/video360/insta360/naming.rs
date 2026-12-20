@@ -76,17 +76,43 @@ pub fn lrv_original_of(path: &Path) -> Option<PathBuf> {
 /// The full-resolution file to offer for an LRV preview. A split recording needs both lens
 /// files. A one-file recording needs two readable, same-size lens tracks in its `_00_` file.
 pub fn full_resolution_for_lrv(path: &Path) -> Option<PathBuf> {
-    let original = lrv_original_of(path)?;
-    if !original.is_file() {
-        return None;
-    }
-    if twin_of(&original).is_some_and(|twin| twin.is_file()) {
+    let original = file_ignoring_case(&lrv_original_of(path)?)?;
+    if twin_of(&original).is_some_and(|twin| file_ignoring_case(&twin).is_some()) {
         return Some(original);
     }
     let info = inspect(&original)?;
     (info.layout == Layout::TwoTracks
         && matches!(info.video_tracks.as_slice(), [first, second, ..] if first == second))
     .then_some(original)
+}
+
+/// The file of `path`'s folder whose name equals its name ignoring letter case, as it is on disk (an
+/// exact match wins). The recording an LRV points to is named `….insv`, which on a case-sensitive
+/// file system misses a `….INSV` one, and a case-insensitive one would echo back the wrong case.
+pub fn file_ignoring_case(path: &Path) -> Option<PathBuf> {
+    let name = path.file_name()?.to_str()?;
+    let dir = path
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut found = None;
+    // A folder of recordings has a few hundred files; the cap only guards against absurd ones.
+    for entry in std::fs::read_dir(dir)
+        .ok()?
+        .take(100_000)
+        .filter_map(Result::ok)
+    {
+        let Some(candidate) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if candidate.eq_ignore_ascii_case(name) && entry.path().is_file() {
+            if candidate == name {
+                return Some(entry.path());
+            }
+            found.get_or_insert_with(|| entry.path());
+        }
+    }
+    found
 }
 
 /// The LRV preview that sits next to the full-quality recording `original` (`VID_<date>_<time>_00_NNN.insv`):
