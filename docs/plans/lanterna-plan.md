@@ -656,7 +656,7 @@
 - [ ] GoPro MAX `.360`: two tracks in EAC projection (equi-angular cubemap), EAC shader with the same track stitching as 3.S; orientation from the GPMF track (to verify)
 - [ ] Log video (DJI D-Log and D-Log M, Sony S-Log, Panasonic V-Log, Apple Log): option to correct colors to Rec.709 with a LUT; manufacturer LUT licenses to verify
 - [ ] AVCHD: open the `BDMV` folder and join split clips; add `.mod`
-- [ ] Motion photos: iPhone Live Photo (`.mov` alongside `.heic`) and Samsung and Google photos with embedded video (`.jpg` with MP4 at the end): play the video portion
+- Motion photos (iPhone Live Photo, Samsung and Google photos with embedded video) moved to phase 7 (image viewer).
 - [x] DJI Osmo 360 `.osv` at 360°: the two tracks (10-bit 3840² HEVC, one per lens, no Insta360 block) are combined like a two-track `.insv` and viewed with the dual fisheye shader from 3.S, with nominal lenses (200°), without horizon leveling; `osv` among video extensions, installer and `docs/core-spec.md`; synthetic sample `samples/insta360/CAM_20990101000000_0001_D.OSV` and tests. Verified in the app on the real file: stitched panorama, initial view on the lens from track 0 (toward the driver, in the sample)
   - On this PC the Osmo 360 cannot keep up: mpv keeps the clock and audio on pace by dropping frames (about 11 per second), so progress and A/V delay were not enough to detect it. The speed check from 3.S now also counts dropped frames (`frame-drop-count`, too slow if frames are dropped in more than half the intervals over the last 3 s): the notice appears after about 6 s; X5 and ONE X2 without notices
 - [x] DJI Osmo 360: stitching with actual calibration and "davanti" lens
@@ -922,7 +922,7 @@
 ### 3.AA Control bar laid out like YouTube's
 
 - Request from 2026-12-19: the control bar keeps Lanterna's look (glass, amber accent, shapes) but takes the structure of YouTube's desktop player: same groups, same order, buttons in the same place and icons with similar shapes. An average user then finds everything where they expect it, without learning a new layout.
-- Comes before 3.AB: the image mode bar is built on this layout.
+- Comes before phase 7 (image viewer): the image mode bar is built on this layout.
 - This is the one planned exception to the 3.O rule "the control bar does not change". Afterwards the rule applies again to the new layout: new features go in menus; on the bar only the buttons below, plus those that appear only when needed (such as "Salta intro", 3.V).
 - Today (single row, same order on Windows, macOS and Linux): Previous · Play/pause · Next · elapsed time · seek bar · total time · Mute · volume slider · Subtitles · Cast (only with a known TV) · Fullscreen. Icons differ by system: Segoe Fluent Icons on Windows, SF Symbols on the Mac, hand-drawn vectors in Segoe style on Linux. Layout code: `windows/src/controls/bottom_bar.rs`, `macos/Sources/Lanterna/controls/BarLayout.swift`, `linux/src/controls/layout.rs`.
 - Target layout, as on YouTube:
@@ -946,42 +946,6 @@
 - [ ] macOS: same layout and icons (Mac-native frame and menus, same values inside the window, as in 4.D)
 - [ ] Linux: same layout and icons
 - [ ] Website (screenshots, demo window) and release notes
-
-### 3.AB Images: every format, 360° photos and animations
-
-- Request from 2026-12-19: open images of any format, including 360° photos and animated GIFs, with the same speed and care as videos.
-- Today no image format can be opened: the lists in `core/src/media/formats.rs`, the "Apri" filters, the installer, `Info.plist` and the Linux `.desktop` file have only video and audio. Images appear only as cover art and thumbnails.
-- Approach: images open in the same window and go through mpv (`image-display-duration=inf`), so zoom, rotation, the 360° shader (3.D), HDR and fullscreen reuse what exists. The study decides which formats mpv cannot read, or reads badly (EXIF orientation, color profiles), and goes through the system decoder instead: WIC on Windows, ImageIO on macOS, glycin or gdk-pixbuf on Linux.
-- Formats to cover (confirmed by the study against the bundled libmpv, as in 3.E with `decoder-list` and `demuxer-lavf-list`):
-  - Common: jpg, jpeg, jfif, png, gif, webp, bmp, tif, tiff, ico, avif, heic, heif (iPhone photos), jxl.
-  - Others: apng, tga, qoi, pnm, pbm, pgm, ppm, exr, hdr, dds, jp2, j2k, svg (needs a renderer), dng and camera raw files (cr2, cr3, nef, arw, raf, orf, rw2: system decoder or LibRaw).
-  - Exclusions are decided with a reason and listed here, as in 3.E. "Any format" means every format a desktop user is likely to have; a file that cannot be read shows a clear message.
-- Animated images (GIF, APNG, animated WebP, AVIF and JXL): loop, with play/pause and frame by frame; seek bar only on long animations (threshold set in the study); no resume, no audio controls.
-- 360° photos: equirectangular JPEG with Google Photo Sphere XMP (`GPano:ProjectionType="equirectangular"` in the APP1 segment: Ricoh Theta, Insta360, phones), Insta360 `.insp` (two lenses, stitched as for `.insv` in 3.S), DJI Osmo 360 photos; manual 360° activation for 2:1 images without metadata, as for videos. Same dragging, zoom, orientation sphere and keys as 3.D. Today detection reads only MP4 and MKV containers and Insta360 names (`core/src/video360/projection/detection.rs`, `applies_to`): it needs a JPEG XMP reader.
-- Image mode in the window:
-  - Window size from the image (3.H rules), fitted to the screen.
-  - Bar with the 3.AA structure: previous and next image in the folder, zoom (fit and 100%), rotate, slideshow, information, fullscreen; no time or volume. It hides as on videos.
-  - Keys: left and right arrows (and P/N) for previous and next image; Z switches between fit and 100%; Space starts and stops the slideshow; zoom with Ctrl+wheel and Ctrl+plus/minus as in 3.D. Whether the plain wheel zooms (there is no volume with images) is decided in the study. R today resets the 360° view: check conflicts with rotation.
-  - Folder playlist: the images in the folder, by name. Whether a camera folder with photos and videos is browsed as one list is decided in the study (proposal: yes, like the phone gallery).
-  - Slideshow: Playback ▸ Slideshow, interval in settings, on-screen message when it starts and stops.
-  - Information: dimensions, format, file size, date taken, camera and lens, GPS present (from EXIF), in a panel opened from the menu and with a key. EXIF orientation is always applied.
-  - Disabled in image mode, as audio does in 3.E: audio and subtitle tracks, speed, A-B repeat, delays, saved position, generated subtitles. Cast of photos (DLNA supports them) stays out for now.
-- Core: `MediaKind::Image` (and, if the study says so, a separate kind for animations), `IMAGE_EXTENSIONS`, `kind_of_path`, 360° photo detection, thumbnails of images (playlist, recent files).
-- Integration: "Apri" filter Images, drag and drop, a third ProgID `Lanterna.ImageFile` in the installer and "Apri con" for images. Lanterna is not proposed as the default image viewer unless the user decides so: question to settle before the installer step.
-- Performance: a 24 MP JPEG on screen in a time set by the study (target around 150 ms); very large images (panoramas beyond the GPU texture limit, 16384 px) are shown scaled down, not refused; memory measured; video startup unchanged.
-
-- [ ] Study: what the bundled libmpv reads (a sample for each format in `tools/make-samples.sh`), EXIF orientation and ICC profiles, HEIC, AVIF, JXL and raw through the system decoders, very large images, opening time and memory. Decisions (formats, decoder per format, wheel, mixed folders, default app) recorded here
-- [ ] Core: image kind and extensions, image playlist, 360° photo detection (GPano XMP, `.insp`), image thumbnails, tests and samples
-- [ ] Windows: image mode (window size, bar, zoom and panning, rotation, previous and next, keys), animated images in a loop
-- [ ] Windows: 360° photos (equirectangular and `.insp`), manual activation
-- [ ] Windows: slideshow and information panel; entries disabled in image mode; accessibility
-- [ ] Windows: formats through the system decoder chosen by the study (HEIC, raw…)
-- [ ] Windows: "Apri" filter, drag and drop, installer ProgID and "Apri con", `test-install.ps1`
-- [ ] Text in the ten languages (Codex), `docs/core-spec.md`, `docs/windows-app-spec.md`, `docs/user-checks.md`
-- [ ] Verification: tests and clippy; every format opened on screen; real 360° photos from the cameras (`C:\WebDev\campioni-360`); times and memory; video startup unchanged; 3.O usability test
-- [ ] macOS: image mode, formats through ImageIO, document types in `Info.plist`
-- [ ] Linux: image mode, formats, `MimeType` in the `.desktop` file, Flatpak permissions
-- [ ] Website (format counts, FAQ) and release notes
 
 ## Phase 4 — macOS interface (`macos/`)
 
@@ -1298,26 +1262,180 @@
 - The Flatpak build in CI takes about 14 minutes longer because it builds shaderc (glslc) for whisper with Vulkan.
 - The `width`/`height` fallback in `core/src/engine/player/events.rs` (demuxer without a size) still ignores the pixel aspect ratio.
 
-## Phase 7 — Android app (`android/`)
+## Phase 7 — Image viewer
+
+- Request from 2026-12-19 (it was section 3.AB). On 2026-12-20 the user asked to make it a phase of its own, before the mobile apps (phases 8 and 9), covering every format a user can have: GIF and other animations, 360° photos, iPhone Live Photos and other motion photos.
+- Goal: open images of any format with the same speed and care as videos.
+- Today no image format can be opened. The lists in `core/src/media/formats.rs`, the "Apri" filters, the installer, `Info.plist` and the Linux `.desktop` file contain only video and audio. Images appear only as cover art and thumbnails.
+- Approach: images open in the same window and go through mpv (`image-display-duration=inf`), so zoom, rotation, the 360° shader (3.D), HDR and fullscreen reuse what already exists. Lanterna's own code handles what mpv does not: metadata (EXIF, XMP, MPF), containers (motion photos), and the extra libraries chosen in 7.0. Possible libraries: resvg for SVG, libjxl if the bundled libmpv lacks it, LibRaw or the system decoders for RAW, and libultrahdr for gain maps. Licenses must be compatible with distribution (as with libmpv). The system decoder is used where it is better: WIC on Windows, ImageIO on macOS, glycin or gdk-pixbuf on Linux.
+- Format research from 2026-12-20 (web searches plus background knowledge): every claim about FFmpeg and libmpv must be confirmed in 7.0 against the bundled build (`decoder-list`, `demuxer-lavf-list`, as in 3.E).
+  - Common, through libmpv:
+    - jpg, jpeg, jpe, jfif
+    - png and apng, gif, webp (static and animated)
+    - bmp, dib
+    - tif, tiff (first page only)
+    - ico, cur
+    - avif (static and animated)
+    - heic, heif, hif (iPhone photos; 48 MP grids to be verified)
+  - Less common, through libmpv:
+    - tga, qoi
+    - pbm, pgm, ppm, pnm, pam, pfm
+    - exr, hdr (HDR images)
+    - dds (game textures)
+    - psd (merged image only)
+    - jp2, j2k
+    - pcx, sgi, rgb, ras, xbm, xpm
+  - With extra code:
+    - svg, svgz: resvg, re-rendered when zooming.
+    - jxl: libjxl if libmpv does not read it.
+  - Camera RAW: embedded preview first (immediate), then full development. Either LibRaw, or the system decoder (Windows Raw Image Extension, ImageIO, glycin), decided in 7.0. Extensions:
+    - Canon: cr2, cr3, crw
+    - Nikon: nef, nrw
+    - Sony: arw, srf, sr2
+    - Fujifilm: raf
+    - Olympus / OM System: orf
+    - Panasonic: rw2, raw
+    - Pentax: pef, ptx
+    - Leica: rwl
+    - Samsung: srw
+    - Hasselblad: 3fr, fff
+    - Phase One: iiq
+    - Sigma: x3f
+    - Kodak: kdc, dcr
+    - Minolta: mrw
+    - Epson: erf
+    - Mamiya: mef, mos
+    - GoPro: gpr (DNG with VC-5 compression)
+    - DNG (Adobe, DJI, Apple ProRAW, Samsung Expert RAW, Insta360, Ricoh): dng
+  - Windows only, through WIC: JPEG XR (jxr, hdp, wdp: Windows and Xbox HDR screenshots). Whether to include emf and wmf (GDI+) is decided in 7.0.
+  - Stereo and depth (mpo, jps, Apple spatial photos as HEIC with two images, depth maps): only the main image is shown; stereo viewing is out for now.
+  - Excluded, with the reason:
+    - wbmp, mng: obsolete.
+    - ktx, ktx2: game textures.
+    - dcm: medical.
+    - fits: astronomy.
+    - xcf, psb: editing projects. kra and ora are optional, through the merged PNG inside them.
+    - eps, pdf, ai: they need Ghostscript or poppler.
+    - heics: HEIF sequences, rare.
+    - icns: Mac icons; decide whether to read them only on the Mac through ImageIO.
+    - Cubemaps and little planet: not file formats.
+    - Microsoft Living Images: discontinued.
+  - A file that cannot be read shows a clear message, not a generic error.
+- Animated images (GIF, APNG, animated WebP, animated AVIF, animated JXL):
+  - Playback loops, using the loop count stored in the file, with play/pause and frame by frame.
+  - Seek bar only on long animations (threshold set in 7.0). No resume, no audio controls.
+  - Detection by content, because the extension is the same as for still images: the `acTL` chunk for APNG, the `avis` brand for AVIF, the animation flag for WebP and JXL.
+- 360° photos and panoramas. Same dragging, zoom, orientation sphere and keys as 3.D. Today detection reads only MP4 and MKV containers and Insta360 names (`core/src/video360/projection/detection.rs`, `applies_to`), so a JPEG XMP reader is needed. Sources:
+  - Google Photo Sphere XMP (`GPano:ProjectionType="equirectangular"`, in phones, Ricoh Theta and others). This includes partial panoramas: the `CroppedArea*`, `FullPano*` and `PoseHeading/Pitch/RollDegrees` fields place the image inside the sphere, and the rest is left dark.
+  - Insta360 `.insp`: two lenses stitched as for `.insv` (3.S). The internal structure is to be verified (probably a JPEG with an Insta360 trailer).
+  - DJI Osmo 360 photos: 2:1 JPEG, 15520×7760 according to DJI. GPano metadata is to be verified, and so is the format of the Osmo 360 II RAW.
+  - GoPro MAX photos: `.jpg`, and `.gpr` for RAW. The projection is to be verified.
+  - Samsung Gear 360: JPEG with two fisheye images (to be verified).
+  - Insta360 and Ricoh DNG RAW files.
+  - Manual 360° activation for 2:1 images without metadata, as for videos.
+  - Cylindrical or very wide phone panoramas: flat view with horizontal panning (decided in 7.0).
+- Motion photos and Live Photos (moved here from 3.T):
+  - Apple Live Photo: a HEIC or JPG plus a MOV with the same name. Confirmed by the content identifier: Apple MakerNote in the photo, `com.apple.quicktime.content.identifier` in the MOV.
+  - Google Motion Photo (`MVIMG_*.jpg`, `*.MP.jpg`): the MP4 comes after the JPEG, signalled by `GCamera:MotionPhoto` and `Container:Directory` (the video is the last `Item:Length` bytes). Older files use `GCamera:MicroVideoOffset`. Recent Pixel phones also write HEIC motion photos (to be verified). Xiaomi, OnePlus and Oppo follow the Google layout (to be verified per brand); Huawei uses its own (to be verified).
+  - Samsung Motion Photo: the MP4 comes after the end of the JPEG, with the SEFT trailer `MotionPhoto_Data`. Recent models also write Google XMP (to be verified).
+  - On screen: the photo opens as an image with a motion badge. A button and a key play the motion (once, or in a loop), then return to the photo. Sound behavior is decided in 7.0.
+  - mpv plays the video part from a temporary file or a memory source (decided in 7.0).
+  - In the folder, the `.MOV` of a Live Photo stays behind its photo (setting).
+- HDR photos:
+  - Ultra HDR JPEG (Android 14+: MPF plus `hdrgm` XMP), ISO 21496-1 gain maps, and the Apple HEIC gain map (`urn:com:apple:photo:2020:aux:hdrgainmap`).
+  - AVIF and JXL in PQ or HLG.
+  - On an HDR screen the gain map is applied (libultrahdr or our own shader, decided in 7.0). Without HDR the SDR image is shown.
+  - Never apply tone mapping twice.
+- Image mode in the window:
+  - Window size from the image (3.H rules), fitted to the screen.
+  - Bar with the 3.AA structure: previous and next image in the folder, zoom (fit and 100%), rotate, slideshow, information, fullscreen. No time and no volume. It hides as on videos.
+  - Keys:
+    - Left and right arrows (and P/N): previous and next image.
+    - Z: switch between fit and 100%.
+    - Space: start and stop the slideshow.
+    - Zoom: Ctrl+wheel and Ctrl+plus/minus, as in 3.D.
+    - Whether the plain wheel zooms (there is no volume with images) is decided in 7.0.
+    - R today resets the 360° view: check for conflicts with rotation.
+  - Folder playlist: the images in the folder, by name. Whether a camera folder with photos and videos is browsed as one list is decided in 7.0 (proposal: yes, like the phone gallery).
+  - Slideshow: Playback ▸ Slideshow, interval in settings, an on-screen message when it starts and stops.
+  - Information panel, opened from the menu and with a key: dimensions, format, file size, date taken, camera and lens, GPS present (from EXIF), and the kind (360°, motion, HDR, RAW). EXIF orientation is always applied.
+  - Disabled in image mode, as for audio in 3.E: audio and subtitle tracks, speed, A-B repeat, delays, saved position, generated subtitles. Casting photos (DLNA supports them) stays out for now.
+- Core: `MediaKind::Image` (and, if 7.0 decides so, a separate kind for animations), `IMAGE_EXTENSIONS`, `kind_of_path`, detection by content, metadata, 360° photos and motion photos, image thumbnails (playlist, recent files).
+- Integration: "Apri" filter Images, drag and drop, a third ProgID `Lanterna.ImageFile` in the installer, and "Apri con" for images. Lanterna is not proposed as the default image viewer unless the user decides so: a question to settle before the installer step.
+- Performance:
+  - A 24 MP JPEG on screen in a time set in 7.0 (target around 150 ms). The 48 MP iPhone HEIC and a RAW file are also measured.
+  - Very large images (panoramas beyond the 16384 px GPU texture limit) are shown scaled down, not refused.
+  - Memory is measured; video startup stays unchanged.
+- Mobile apps: phases 8 and 9 bring image mode over in their alignment with the desktop apps.
+
+### 7.0 Study and decisions
+
+- [ ] Samples:
+  - Synthetic: one per format in `tools/make-samples.sh`, where ffmpeg can produce it.
+  - Real, in `C:\WebDev\campioni-immagini` with `SOURCES.md`: 48 MP iPhone HEIC, Live Photo, Google and Samsung motion photos, Ultra HDR, RAW files from several brands, and 360° photos (also from `C:\WebDev\campioni-360`).
+  - Whatever cannot be found online is requested from the user.
+- [ ] What the bundled libmpv reads: decoder and demuxer lists, HEIC grids, animated WebP, JXL, EXIF orientation, ICC profiles, very large images, opening time and memory
+- [ ] Extra libraries (SVG, JXL, RAW, gain maps, WIC on Windows), with license, size and speed. Decisions recorded here: formats and decoder per format, wheel, mixed folders, panoramas, motion playback, default app
+
+### 7.A Core
+
+- [ ] Image kind, extensions, `kind_of_path`, detection by content (APNG, animated AVIF/WebP/JXL), image playlist, thumbnails, tests and samples
+- [ ] Metadata reader: EXIF (orientation, camera, date, GPS), XMP (GPano, GCamera, Container, hdrgm), MPF, Samsung SEFT trailer, with tests
+- [ ] Motion photos: extraction of the video part (Google, Samsung, other brands) and Live Photo pairing, with tests
+- [ ] 360° photo detection: full and partial GPano, `.insp`, DJI, GoPro, 2:1 proposal, with tests
+
+### 7.B Windows
+
+- [ ] Image mode: window size, bar, zoom and panning, rotation, previous and next, keys; animated images in a loop
+- [ ] Formats outside libmpv: SVG, JXL, RAW (preview, then full), JPEG XR through WIC
+- [ ] 360° photos and partial panoramas, manual activation
+- [ ] Motion photos and Live Photos
+- [ ] HDR photos with gain maps
+- [ ] Slideshow and information panel; entries disabled in image mode; accessibility
+- [ ] "Apri" filter, drag and drop, installer ProgID and "Apri con", `test-install.ps1`
+- [ ] Text in the ten languages, `docs/core-spec.md`, `docs/windows-app-spec.md`, `docs/user-checks.md`
+- [ ] Verification:
+  - tests and clippy;
+  - every format opened on screen;
+  - real 360° photos, motion photos and HDR photos;
+  - times and memory;
+  - video startup unchanged;
+  - 3.O usability test.
+
+### 7.C macOS
+
+- [ ] Image mode with the same features; formats through ImageIO where it is better (HEIC with gain map, RAW); document types in `Info.plist`
+- [ ] Verification on the Mac with the real samples
+
+### 7.D Linux
+
+- [ ] Image mode with the same features; formats and libraries in the Flatpak; `MimeType` in the `.desktop` file; Flatpak permissions
+- [ ] Verification on the Linux virtual machine; real PC by the user
+
+### 7.E Release
+
+- [ ] Release, website (format counts, FAQ) and release notes
+
+## Phase 8 — Android app (`android/`)
 
 - Requested on 2026-12-19. Goal: Lanterna as a player for files on Android phones and tablets, with the same visual design as the desktop apps adapted to touch.
 - Architecture: Kotlin + Jetpack Compose interface; shared Rust core through UniFFI Kotlin bindings in a separate crate `android/ffi/` (as `macos/ffi/` does for Swift); libmpv built for Android as LGPL shared libraries (arm64-v8a for devices, x86_64 for the emulator).
 - Development on the Windows PC with Android Studio and the emulator; tests on real phones and tablets are done by the user.
-- Branch `android-development` from `initial-development`; each step has its own `android-development-stepN-…` branch and a PR to `android-development`. Updates from `initial-development` are merged in (never rebase). Can proceed in parallel with phase 8.
+- Branch `android-development` from `initial-development`; each step has its own `android-development-stepN-…` branch and a PR to `android-development`. Updates from `initial-development` are merged in (never rebase). Can proceed in parallel with phase 9.
 - All Android code lives in `android/`: no changes to `core/`, the root `Cargo.toml` or the root `Cargo.lock` unless necessary (flag it in the PR).
-- Distribution, first stage (decided on 2026-12-19): signed APK attached to the GitHub releases. F-Droid and Google Play come later (7.E).
+- Distribution, first stage (decided on 2026-12-19): signed APK attached to the GitHub releases. F-Droid and Google Play come later (8.E).
 - Out of scope (desktop only): installer, default apps, window size when opening a video, desktop automatic updates.
 
-### 7.0 Prototype and decision
+### 8.0 Prototype and decision
 
 - [ ] Android environment on the Windows PC: Android Studio, SDK, NDK, Rust targets `aarch64-linux-android` and `x86_64-linux-android`, `cargo-ndk`; versions noted here
 - [ ] libmpv for Android: build script with pinned versions and SHA-256, LGPL only (as `windows/tools/build-libmpv.sh`), or a verified prebuilt build; license checked
 - [ ] Prototype in `prototypes/android-video/`: mpv in a `SurfaceView` (`vo=gpu-next`, `hwdec=mediacodec`) compared with the render API in a `TextureView`; measure app visible, file loaded and first frame (H.264 1080p, HEVC 4K HDR) in the emulator and on a real phone; check picture-in-picture with each path
 - [ ] Core built for Android with UniFFI Kotlin bindings: open a file and read its media information from Kotlin
-- [ ] Specification in `docs/android-app-spec.md` (layout, touch gestures, integrations, what is left out); the touch gesture section is shared with phase 8
-- [ ] Write the 7.A steps using what was learned from the prototype
+- [ ] Specification in `docs/android-app-spec.md` (layout, touch gestures, integrations, what is left out); the touch gesture section is shared with phase 9
+- [ ] Write the 8.A steps using what was learned from the prototype
 
-### 7.A App foundation
+### 8.A App foundation
 
 - [ ] App with the core: open a file, video, core state, dark theme with values from `shared/theme`
 - [ ] Touch controls: tap shows and hides the controls, double tap on the sides −10/+10 s, horizontal swipe to seek with a preview, vertical swipe for volume (right) and brightness (left), pinch to zoom and fill, control lock
@@ -1327,7 +1445,7 @@
 - [ ] Interface languages from `shared/i18n` (ten languages)
 - [ ] Verification: tests and lint, measurements, real-phone test by the user
 
-### 7.B Android integrations
+### 8.B Android integrations
 
 - [ ] Open files from other apps (`ACTION_VIEW` with content URIs) and from Share; file picker (Storage Access Framework); network addresses
 - [ ] Picture-in-picture
@@ -1335,35 +1453,35 @@
 - [ ] Casting to TV with the core's DLNA and Google Cast (3.L, 3.N)
 - [ ] Tablets and foldables: large-screen layout, keyboard and mouse
 
-### 7.C Distribution (signed APK)
+### 8.C Distribution (signed APK)
 
 - [ ] Dedicated release signing key: GitHub secret plus the owner's backup (every future update must be signed with the same key)
 - [ ] Release workflow: signed APK attached to the GitHub release, with license texts, `THIRD-PARTY-NOTICES.txt` and libmpv sources as for desktop (phase 5)
 - [ ] Decide how users learn about new versions (a sideloaded APK does not update itself): in-app notice or Obtainium
 - [ ] Android section on the site, README and release notes
 
-### 7.D Alignment with the desktop apps
+### 8.D Alignment with the desktop apps
 
 - [ ] List the desktop features and decide which apply on mobile: online subtitles, two subtitles, automatic sync, 360° video and photos, Insta360, images, series and skip intro, A-B repeat and playlist, generated and translated subtitles (on-device models are heavy: maybe online service only), phone remote control (the app could replace the 3.Y web page)
 - [ ] Bring them over in the chosen order, one step each
 
-### 7.E Stores (later)
+### 8.E Stores (later)
 
 - [ ] F-Droid: build from source, metadata, inclusion policy checked
 - [ ] Google Play: developer account (user), privacy policy, target API level, AAB
 
-## Phase 8 — iPhone and iPad app (`ios/`)
+## Phase 9 — iPhone and iPad app (`ios/`)
 
-- Requested on 2026-12-19. One universal app for iPhone and iPad, same goal as phase 7.
-- Architecture: Swift interface (UIKit or SwiftUI, decided in 8.0); core through the UniFFI Swift bindings of `macos/ffi/`, built for `aarch64-apple-ios` and `aarch64-apple-ios-sim`; Swift code shared with the Mac app where it does not depend on AppKit. libmpv for iOS as dynamic frameworks (LGPL: they must remain replaceable), video with `gpu-next` and MoltenVK on Metal (OpenGL ES is deprecated on iOS).
+- Requested on 2026-12-19. One universal app for iPhone and iPad, same goal as phase 8.
+- Architecture: Swift interface (UIKit or SwiftUI, decided in 9.0); core through the UniFFI Swift bindings of `macos/ffi/`, built for `aarch64-apple-ios` and `aarch64-apple-ios-sim`; Swift code shared with the Mac app where it does not depend on AppKit. libmpv for iOS as dynamic frameworks (LGPL: they must remain replaceable), video with `gpu-next` and MoltenVK on Metal (OpenGL ES is deprecated on iOS).
 - Development on the Mac with Xcode and the simulator; tests on the user's iPhone and iPad.
-- Branch `ios-development` from `initial-development`; each step has its own `ios-development-stepN-…` branch and a PR to `ios-development`. Updates merged in (never rebase). Can proceed in parallel with phase 7.
+- Branch `ios-development` from `initial-development`; each step has its own `ios-development-stepN-…` branch and a PR to `ios-development`. Updates merged in (never rebase). Can proceed in parallel with phase 8.
 - All iOS code lives in `ios/`: no changes to `core/`, `macos/` or the root `Cargo.toml` unless necessary (flag it in the PR).
 - Distribution, first stage (decided on 2026-12-19): TestFlight. It still needs the Apple Developer Program (99 $/year, account created by the user); external testers go through Beta App Review. Without the account, the app can only be installed from Xcode on the user's own devices, and it expires after 7 days.
-- Licensing: the App Store and TestFlight terms are considered incompatible with the GPL (VLC was removed in 2011). The owner is the only copyright holder and can publish anyway, but external contributions would need a contributor agreement or a license exception: decide before the external beta (8.C).
-- Out of scope: same as phase 7.
+- Licensing: the App Store and TestFlight terms are considered incompatible with the GPL (VLC was removed in 2011). The owner is the only copyright holder and can publish anyway, but external contributions would need a contributor agreement or a license exception: decide before the external beta (9.C).
+- Out of scope: same as phase 8.
 
-### 8.0 Prototype and decision
+### 9.0 Prototype and decision
 
 - [ ] iOS environment on the Mac: iOS SDK, simulator, Rust targets; versions noted here
 - [ ] libmpv for iOS as an xcframework of dynamic frameworks, LGPL, pinned versions (reuse the macOS build script where possible)
@@ -1371,12 +1489,12 @@
 - [ ] Check picture-in-picture feasibility with mpv (it needs `AVSampleBufferDisplayLayer`) and AirPlay (with mpv only audio and screen mirroring; full AirPlay video needs AVPlayer)
 - [ ] Core with the `macos/ffi/` bindings on iOS: open a file and read its media information from Swift
 - [ ] Specification in `docs/ios-app-spec.md` (touch gestures shared with `docs/android-app-spec.md`); UIKit or SwiftUI decision
-- [ ] Write the 8.A steps using what was learned from the prototype
+- [ ] Write the 9.A steps using what was learned from the prototype
 
-### 8.A App foundation
+### 9.A App foundation
 
 - [ ] App with the core: open a file, video, core state, dark theme with values from `shared/theme`
-- [ ] Touch controls as in 7.A
+- [ ] Touch controls as in 8.A
 - [ ] Control bar and panels with the desktop visual design
 - [ ] Rotation, full screen, safe areas and Dynamic Island
 - [ ] Resume position and recent files from the core
@@ -1384,14 +1502,14 @@
 - [ ] iPad: Split View, Stage Manager windows, pointer and keyboard shortcuts
 - [ ] Verification: tests, measurements, test on the user's iPhone and iPad
 
-### 8.B iOS integrations
+### 9.B iOS integrations
 
 - [ ] Open files from Files, Share and "Open in"; app folder visible in Files; network addresses
-- [ ] Picture-in-picture (if 8.0 shows it is feasible)
+- [ ] Picture-in-picture (if 9.0 shows it is feasible)
 - [ ] Background audio, Now Playing and lock-screen controls
-- [ ] Casting to TV with the core's DLNA and Google Cast; AirPlay as decided in 8.0
+- [ ] Casting to TV with the core's DLNA and Google Cast; AirPlay as decided in 9.0
 
-### 8.C Distribution (TestFlight)
+### 9.C Distribution (TestFlight)
 
 - [ ] Apple Developer Program account (user), App ID, certificates and profiles
 - [ ] Licensing decision for TestFlight and the App Store, recorded here before the external beta
@@ -1399,11 +1517,11 @@
 - [ ] License texts and notices in the app ("Informazioni su Lanterna"), libmpv sources as for desktop
 - [ ] TestFlight link on the site, README and release notes
 
-### 8.D Alignment with the desktop apps
+### 9.D Alignment with the desktop apps
 
-- [ ] Same list and decisions as 7.D, keeping Android and iOS aligned with each other
+- [ ] Same list and decisions as 8.D, keeping Android and iOS aligned with each other
 - [ ] Bring them over in the chosen order, one step each
 
-### 8.E App Store (later)
+### 9.E App Store (later)
 
 - [ ] App Store review: privacy labels, screenshots, description; licensing confirmed
