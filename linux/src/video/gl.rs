@@ -18,6 +18,34 @@ pub const COLOR_BUFFER_BIT: u32 = 0x4000;
 pub type GetIntegerv = unsafe extern "system" fn(u32, *mut c_int);
 pub type ClearColor = unsafe extern "system" fn(f32, f32, f32, f32);
 pub type Clear = unsafe extern "system" fn(u32);
+pub type GetString = unsafe extern "system" fn(u32) -> *const u8;
+
+/// `GL_RENDERER`.
+const RENDERER: u32 = 0x1F01;
+
+/// The driver's name for the renderer of the current context (`GL_RENDERER`). Call with the context
+/// current.
+pub fn renderer_name(loader: &GlLoader) -> Option<String> {
+    let get_string = loader.function::<GetString>("glGetString")?;
+    // SAFETY: the context is current; `glGetString` returns null or a NUL-terminated string that
+    // stays valid while the context lives, and it is copied at once.
+    let text = unsafe { get_string(RENDERER) };
+    (!text.is_null()).then(|| {
+        // SAFETY: `text` is non-null and NUL-terminated, see above.
+        unsafe { CStr::from_ptr(text.cast()) }
+            .to_string_lossy()
+            .into_owned()
+    })
+}
+
+/// Whether `renderer` (a `GL_RENDERER` string) is a CPU rasterizer: Mesa's llvmpipe or softpipe, or
+/// a name that says "software" (`Software Rasterizer`, `SWR`).
+pub fn is_software_renderer(renderer: &str) -> bool {
+    let lower = renderer.to_ascii_lowercase();
+    ["llvmpipe", "softpipe", "software", "swrast"]
+        .iter()
+        .any(|name| lower.contains(name))
+}
 
 /// Resolves GL function names to addresses for the context that is current when it is created.
 pub struct GlLoader {
@@ -101,4 +129,24 @@ pub fn symbol(lib: *mut c_void, name: &CStr) -> Option<*mut c_void> {
     // SAFETY: `lib` is a handle from `dlopen` or `RTLD_DEFAULT`; `name` is NUL-terminated.
     let found = unsafe { libc::dlsym(lib, name.as_ptr()) };
     (!found.is_null()).then_some(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_software_renderer;
+
+    #[test]
+    fn cpu_rasterizers_are_recognised_and_gpus_are_not() {
+        assert!(is_software_renderer("llvmpipe (LLVM 19.1.7, 256 bits)"));
+        assert!(is_software_renderer("softpipe"));
+        assert!(is_software_renderer("Software Rasterizer"));
+        assert!(!is_software_renderer(
+            "AMD Radeon RX 7800 XT (radeonsi, navi32)"
+        ));
+        assert!(!is_software_renderer(
+            "Mesa Intel(R) UHD Graphics 630 (CFL GT2)"
+        ));
+        assert!(!is_software_renderer("NVIDIA GeForce RTX 4070/PCIe/SSE2"));
+        assert!(!is_software_renderer(""));
+    }
 }

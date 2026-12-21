@@ -149,6 +149,15 @@ impl Inner {
             return;
         };
         self.area.make_current();
+        // On a CPU rasterizer mpv's 16-bit float intermediate buffer sometimes comes out black for
+        // good (about one start in 25 under llvmpipe), whatever is redrawn afterwards. 8 bits per
+        // channel is all such a renderer is used for, and the option must be set before the
+        // renderer is attached.
+        if gl::renderer_name(&loader).is_some_and(|name| gl::is_software_renderer(&name))
+            && let Err(e) = player.set_mpv_property("fbo-format", "rgba8")
+        {
+            eprintln!("lanterna: cannot choose the video buffer format: {e}");
+        }
         let host = Arc::new(Host {
             loader,
             area: self.area.downgrade().into(),
