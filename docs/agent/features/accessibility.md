@@ -5,9 +5,9 @@ description: Exposes the custom-drawn player controls to screen readers (UI Auto
 tags: [accessibility, uia, voiceover, at-spi, screen-reader]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T09:33:43+01:00
+timestamp: 2026-12-21T12:06:11+01:00
 covers: [windows/src/a11y.rs, windows/src/a11y/**, windows/kit/src/a11y.rs, windows/kit/src/a11y/**, macos/Sources/Lanterna/a11y/**, macos/Tests/LanternaTests/a11y/**, linux/src/a11y.rs, linux/src/a11y/**]
-src_hash: e961db4d8dd1
+src_hash: 644c28b9f8ce
 ---
 PURPOSE: controls are painted by the app (Windows GDI/D2D layer, Linux GTK layer, macOS custom views), so the OS knows nothing about them. This feature builds the accessibility tree by hand so NVDA/Narrator, VoiceOver and Orca read bar buttons, sliders, panels and on-screen messages. Names, roles and values are the same on the three apps (Italian labels come from shared i18n).
 ENTRY:
@@ -16,12 +16,13 @@ ENTRY:
 - macOS: no central tree; views are real `NSView`s with accessibility properties. `NSView.panelElement` (a11y/ActionAccessibilityElement.swift) makes stand-ins for drawn parts; `Announcer.say` speaks messages.
 FLOW:
 1. Model change → snapshot of exposed elements (name, role, rect, enabled, focus, range, toggle, selected, value).
-2. Windows: UIA asks provider → `App::uia_info/children/parent/hit/focus`; actions → `uia_invoke/toggle/select/set_range/focus_bar`. Events: `events::changes(before, after)` + `bar_structure_changed` → `uia::raise_name_changed/value_changed/toggle_changed/enabled_changed/offscreen_changed/root_structure_changed`; overlay/playlist structure and focus raised by panels/overlay.rs and playlist_ui.rs.
+2. Windows: UIA asks provider → `App::uia_info/children/parent/hit/focus`; actions → `uia_invoke/toggle/select/set_range/expand/collapse/focus_bar`. Events: `events::changes(before, after)` + `bar_structure_changed` → `uia::raise_name_changed/value_changed/toggle_changed/enabled_changed/offscreen_changed/root_structure_changed`; overlay/playlist/gear structure and focus raised by panels/overlay.rs, playlist_ui.rs and gear_ui.rs. Gear also raises text Value, SelectionItem and ExpandCollapse property changes.
 3. Linux: `describe` → `Tree` pushes only changed specs to GTK accessible objects (nodes.rs); screen reader value set → `a11y_value` (value.rs) → same path as pointer drag.
 4. On-screen message (OSD) → announcement on all three (below).
 DATA:
-- Windows `ElemId` (uia.rs): Root, Bar(WidgetId), Orient, AudioTitle/Details, Settings*/About*/Shortcuts*/Playlist* panes, rows, segments, list items. Bar elements cover `Seek`, `PlayPause` (relabelled `acc_replay` at EOF), `Next`, `Mute`, collapsible `Volume` (exposed in the tree with `offscreen = true` while collapsed), combined `Time` (`acc_time_label`), `Chapter` (expand/collapse + menu), `Subtitles` (`Toggle` pattern, disabled at 40% alpha when unavailable), `Settings` (gear menu), `Pip`, `Cast`, and `Fullscreen`. `Role`: Button, Slider, Text, CheckBox, RadioButton, Group, Pane, List, ListItem. Linux `Key` mirrors `ElemId`; `Role` adds Switch (Orca).
-- Seek slider: 0..duration seconds, text "01:23 di 10:00"; volume 0..100 % (muted = 0; max 130 while playing locally, `volume_max`: 100 while casting). Orient sphere = button "Ripristina vista", value heading, help heading + field of view.
+- Gear providers use a stable item identity within the view and panel instance. An expanded row remains the UIA parent of its in-place submenu, while inactive rows reject actions. Category names include their current values and accepted UIA navigation flushes immediately.
+- Windows `ElemId` (uia.rs): Root, Bar(WidgetId), Orient, AudioTitle/Details, Settings*/About*/Shortcuts*/Playlist*/Gear* panes, rows, segments, list/menu items. Bar elements cover `Previous`, `PlayPause` (relabelled `acc_replay` at EOF), `Next`, `Mute`, collapsible `Volume` (exposed in the tree with `offscreen = true` while collapsed), `Elapsed` (`acc_elapsed`), `Seek`, `Total` (`acc_total`), `Subtitles` (`Toggle` pattern, disabled at 40% alpha when unavailable), `Settings` (gear menu), `Pip`, `Cast`, and `Fullscreen`. `GearPane` exposes `Role::Menu`, `GearItem` exposes `Role::MenuItem` with `Value`, `SelectionItem` and `ExpandCollapse` patterns, and `GearBack` is a `Role::Button`. `Role`: Button, Slider, Text, CheckBox, RadioButton, Group, Pane, List, ListItem, Menu, MenuItem. Linux `Key` mirrors `ElemId`; `Role` adds Switch (Orca).
+- Seek slider: 0..duration seconds, text "01:23 di 10:00"; volume 0..130 % locally on Windows/Linux and 0..100 % on macOS and while casting (muted = 0). Windows exposes both numeric RangeValue and percentage text. Orient sphere = button "Ripristina vista", value heading, help heading + field of view.
 CONTRACT:
 - Announcement priority is one shared rule: every message is queued after current speech, never interrupts, errors included. Windows `Processing::Queued` (`osd_notification`, events.rs) via `UiaRaiseNotificationEvent`; macOS `NSAccessibilityPriorityLevel.medium`; Linux `Priority::Medium` (`announcement`, announce.rs).
 - Windows kit `uia` (windows/kit/src/a11y/uia.rs: `options`, `answer_root`, `clients_are_listening`, `null`, `unavailable`) is shared with the installer's own provider (windows/setup/src/ui/window/accessibility.rs).
@@ -41,7 +42,8 @@ RULES:
 - macOS: `NSAccessibilityElement` stand-ins need `screenFrame(of:)` because flipped views mirror frames. Announcements are the only way a message reaches a blind user there. The video area is an element "Video: <title>" (`VideoAreaView`).
 - macOS accessibility lives in many UI files not owned here (grep `setAccessibility|accessibilityLabel`): controls/ (BottomBarView, SliderView `onAccessibilityStep/Set`, TimeLabel, IconButton), video/VideoAreaView, audio_mode/AudioView, empty_state, panels/* (settings `+Accessibility`, about, shortcuts, playlist), view360/OrientSphereView.
 GOTCHAS:
-- The skip button and the next-episode card are `ElemId::Bar(WidgetId::Skip | NextPlay | NextCancel)`: listed under the root while shown (`App::prompt_ids`), named by their label, invokable, never offscreen; their appearance is announced through `uia_announce`.
+- Series buttons are `ElemId::Bar(WidgetId::Skip | NextPlay)` below the root while visible. Names match the action; HelpText gives the skip message or following episode. Tab and Invoke use the same visible buttons. When a focused prompt disappears, focus moves to a surviving prompt or bar control, or UIA is notified that focus returned to `ElemId::Root`.
+- Linux `a11y::volume_max` uses `lanterna_core::VOLUME_MAX` for local playback and 100 while casting.
 - Windows `Bar` elements come from `WidgetId`; adding a bar widget needs bridge/bar.rs naming or it is silent.
 - Linux Orca stays on a control after the bar hides; `Tree` keeps the last focused control until another takes focus or the window deactivates.
 - Tests: windows a11y/*/tests.rs (pure), linux a11y/tests.rs (`describe`, `announcement`), macOS AccessibilityTests.swift (sink `Announcer.sink`). Real screen reader sessions are not covered.

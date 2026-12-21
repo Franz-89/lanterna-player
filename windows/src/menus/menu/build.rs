@@ -75,8 +75,8 @@ fn plain(action: Action, label: impl Into<String>, checked: bool, enabled: bool)
     }
 }
 
-/// The "Sleep timer" submenu: what to wait for, then what to do at the end.
-fn sleep_submenu(sleep: &SleepMenu) -> Entry {
+/// The choices of the "Sleep timer" submenu: what to wait for, then what to do at the end.
+pub(crate) fn sleep_entries(sleep: &SleepMenu) -> Vec<Entry> {
     let mut items: Vec<Entry> = LADDER
         .iter()
         .map(|setting| {
@@ -109,6 +109,12 @@ fn sleep_submenu(sleep: &SleepMenu) -> Entry {
             sleep.action == action,
         )
     }));
+    items
+}
+
+/// The "Sleep timer" submenu: what to wait for, then what to do at the end.
+fn sleep_submenu(sleep: &SleepMenu) -> Entry {
+    let items = sleep_entries(sleep);
     let title = strings::text(Key::MenuSleepTimer);
     let label = if sleep.setting == SleepSetting::Off {
         menu_keys(title, &[Command::CycleSleepTimer])
@@ -243,7 +249,8 @@ fn output_devices(s: &MenuState) -> Vec<Entry> {
     items
 }
 
-fn secondary_subtitles(s: &MenuState, video: bool) -> Entry {
+/// The secondary subtitle track entries (Off, other tracks, and optional original track).
+pub(crate) fn secondary_subtitle_track_entries(s: &MenuState, video: bool) -> Vec<Entry> {
     let second = s.secondary;
     let mut items = vec![radio(
         Action::SecondarySubtitle(None),
@@ -262,16 +269,26 @@ fn secondary_subtitles(s: &MenuState, video: bool) -> Entry {
                 )
             }),
     );
-    let enabled = second.current.is_some();
-    let position = second.position.unwrap_or(SECONDARY_SUBTITLE_POSITION);
     if let Some(id) = second.original {
         items.push(plain(
-            Action::ShowOriginalSubtitle,
+            Action::ShowOriginalSubtitle(id),
             strings::text(Key::SubtitleShowOriginal),
             second.current == Some(id),
             video,
         ));
     }
+    items
+}
+
+pub(crate) fn has_secondary_subtitles(s: &MenuState, video: bool) -> bool {
+    video && s.subtitles.iter().any(|t| Some(t.id) != s.subtitle_current)
+}
+
+fn secondary_subtitles(s: &MenuState, video: bool) -> Entry {
+    let second = s.secondary;
+    let mut items = secondary_subtitle_track_entries(s, video);
+    let enabled = second.current.is_some();
+    let position = second.position.unwrap_or(SECONDARY_SUBTITLE_POSITION);
     items.extend([
         Entry::Separator,
         subtitle_delay(second.delay, true, enabled),
@@ -305,7 +322,7 @@ fn secondary_subtitles(s: &MenuState, video: bool) -> Entry {
     ]);
     Entry::Submenu {
         label: strings::text(Key::SecondSubtitle).into(),
-        enabled: video && s.subtitles.iter().any(|t| Some(t.id) != s.subtitle_current),
+        enabled: has_secondary_subtitles(s, video),
         items,
     }
 }
@@ -469,9 +486,9 @@ pub fn build_cast(c: &CastMenu) -> Vec<Entry> {
     entries
 }
 
-/// Builds the `Audio` submenu shared by the context menu and the gear menu.
-fn audio_submenu(s: &MenuState) -> Entry {
-    let mut audio: Vec<Entry> = if s.audio.is_empty() {
+/// Audio track choices shared between the context menu and the gear panel.
+pub(crate) fn audio_track_entries(s: &MenuState) -> Vec<Entry> {
+    if s.audio.is_empty() {
         vec![plain(
             Action::Audio(0),
             strings::menu_no_tracks(),
@@ -489,7 +506,12 @@ fn audio_submenu(s: &MenuState) -> Entry {
                 )
             })
             .collect()
-    };
+    }
+}
+
+/// Builds the `Audio` submenu for the context menu.
+fn audio_submenu(s: &MenuState) -> Entry {
+    let mut audio = audio_track_entries(s);
     audio.push(Entry::Separator);
     audio.extend(audio_delay_items(
         s.prefs.audio_delay.unwrap_or_default(),
@@ -524,8 +546,8 @@ fn audio_submenu(s: &MenuState) -> Entry {
     }
 }
 
-/// Builds the `Subtitles` submenu shared by the context menu and the gear menu.
-fn subtitles_submenu(s: &MenuState, video: bool) -> Entry {
+/// Subtitle track choices (Off + tracks) shared between the context menu and the gear panel.
+pub(crate) fn subtitle_track_entries(s: &MenuState, video: bool) -> Vec<Entry> {
     let mut subtitles = vec![Entry::Item {
         action: Action::Subtitle(None),
         label: strings::subtitles_none().into(),
@@ -540,6 +562,12 @@ fn subtitles_submenu(s: &MenuState, video: bool) -> Entry {
             s.subtitle_current == Some(t.id),
         )
     }));
+    subtitles
+}
+
+/// Builds the `Subtitles` submenu for the context menu.
+fn subtitles_submenu(s: &MenuState, video: bool) -> Entry {
+    let mut subtitles = subtitle_track_entries(s, video);
     subtitles.push(Entry::Separator);
     subtitles.push(plain(
         Action::LoadSubtitles,
@@ -627,9 +655,9 @@ fn subtitles_submenu(s: &MenuState, video: bool) -> Entry {
     }
 }
 
-/// Builds the `Speed` submenu shared by the context menu and the gear menu.
-fn speed_submenu(s: &MenuState) -> Entry {
-    let speeds = SPEEDS
+/// Speed choices shared between the context menu and the gear panel.
+pub(crate) fn speed_entries(s: &MenuState) -> Vec<Entry> {
+    SPEEDS
         .iter()
         .map(|v| {
             radio(
@@ -638,56 +666,53 @@ fn speed_submenu(s: &MenuState) -> Entry {
                 (s.speed - v).abs() < 0.005,
             )
         })
-        .collect();
+        .collect()
+}
+
+/// Builds the `Speed` submenu for the context menu.
+fn speed_submenu(s: &MenuState) -> Entry {
     Entry::Submenu {
         label: strings::menu_speed().into(),
         enabled: s.has_media,
-        items: speeds,
+        items: speed_entries(s),
     }
 }
 
-/// The entries of the gear button menu: Speed, Subtitles, Audio and Sleep timer.
-pub fn build_gear(s: &MenuState) -> Vec<Entry> {
-    let can = lanterna_core::media::commands::capabilities(
-        &lanterna_core::media::commands::CommandContext {
-            has_media: s.has_media,
-            audio_file: s.audio_mode,
-            is_360: s.is_360,
-            loading: s.loading,
-            pip: s.pip,
-            playlist_count: s.playlist_count,
-        },
-    );
-    vec![
-        speed_submenu(s),
-        subtitles_submenu(s, can.video),
-        audio_submenu(s),
-        sleep_submenu(&s.sleep),
-    ]
+pub(crate) fn chapter_label(index: usize, title: &str) -> String {
+    let title = title.trim();
+    if lanterna_core::media::chapters::is_generic_title(title) {
+        strings::chapter(index, "")
+    } else {
+        strings::chapter(index, title)
+    }
 }
 
-/// The entries of the chapter list popup anchored above the bar chapter name.
-pub fn build_chapters(
-    load: std::time::Instant,
-    chapters: &[(usize, String, f64)],
-    current: Option<usize>,
-) -> Vec<Entry> {
-    chapters
+/// Chapter labels, checked state and load-bound actions for both playback menus.
+pub(crate) fn chapter_entries(s: &MenuState, timestamps: bool) -> Vec<Entry> {
+    let Some(load) = s.loaded_at else {
+        return Vec::new();
+    };
+    s.chapters
         .iter()
-        .map(|(i, title, start)| {
-            let trimmed = title.trim();
-            let chapter_text = if lanterna_core::media::chapters::is_generic_title(trimmed) {
-                strings::chapter(*i, "")
+        .map(|(index, title, start)| {
+            let label = chapter_label(*index, title);
+            let label = if timestamps {
+                strings::menu_shortcut(&label, &crate::platform::util::fmt_time(*start))
             } else {
-                strings::chapter(*i, trimmed)
+                label
             };
-            let label =
-                strings::menu_shortcut(&chapter_text, &crate::platform::util::fmt_time(*start));
-            radio(
-                Action::Chapter { load, index: *i },
+            let mut entry = radio(
+                Action::Chapter {
+                    load,
+                    index: *index,
+                },
                 label,
-                current == Some(*i),
-            )
+                s.chapter_current == Some(*index),
+            );
+            if let Entry::Item { enabled, .. } = &mut entry {
+                *enabled = !s.cast.casting;
+            }
+            entry
         })
         .collect()
 }
@@ -768,13 +793,11 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             !s.pip,
         ),
     ];
-    if !s.chapters.is_empty()
-        && let Some(load) = s.loaded_at
-    {
+    if !s.chapters.is_empty() && s.loaded_at.is_some() {
         playback.push(Entry::Submenu {
             label: strings::text(Key::AccChapters).into(),
             enabled: true,
-            items: build_chapters(load, &s.chapters, s.chapter_current),
+            items: chapter_entries(s, true),
         });
     }
     let video_items = vec![

@@ -23,6 +23,11 @@ fn every_expected_icon_exists_and_stays_within_the_24x24_box() {
         Icon::ChevronLeft,
         Icon::ChevronRight,
         Icon::Folder,
+        Icon::Speed,
+        Icon::Bedtime,
+        Icon::GraphicEq,
+        Icon::FormatListBulleted,
+        Icon::Check,
     ];
     assert_eq!(Icon::COUNT, required.len());
     for icon in Icon::ALL {

@@ -31,10 +31,6 @@ fn formatting_substitutes_placeholders() {
     }
     assert_eq!(chapter(0, "{number}"), "Capitolo 1: {number}");
     assert_eq!(
-        chapter_tooltip("12:34", "Capitolo 1"),
-        "12:34  \u{b7}  Capitolo 1"
-    );
-    assert_eq!(
         menu_shortcut(menu_open_file(), "Ctrl+O"),
         "Apri file\u{2026}\tCtrl+O"
     );
@@ -156,7 +152,6 @@ fn every_language_formats_every_function_without_leftover_braces() {
             resume(754.0),
             chapter(0, ""),
             chapter(0, "Intro"),
-            chapter_tooltip("12:34", "Chapter"),
             remaining_time(61.0),
             accessibility_time("Elapsed", "1:01"),
             seek_step(5),

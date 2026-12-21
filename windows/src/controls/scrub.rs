@@ -2,16 +2,17 @@
 
 use crate::app::App;
 use crate::app::{Drag, TIMER_BAR_TOOLTIP, TIMER_THUMB, TIMER_VOLUME_COLLAPSE, WM_THUMB};
+use crate::controls::bottom_bar::VolumeTrack;
 use crate::controls::osd::Osd;
 use crate::controls::thumb::{ThumbRequest, ThumbResult, ThumbWorker};
 use crate::draw::TooltipView;
 use crate::draw::anim::Target;
 use crate::draw::widgets::WidgetId;
 use crate::input::{self, Command};
-use crate::platform::util::fmt_bar_time;
+use crate::platform::util::{Rect, fmt_bar_time};
 use crate::strings::{self, Key};
 use crate::theme;
-use lanterna_core::{SeekPrecision, TrackKind};
+use lanterna_core::{SeekPrecision, TrackKind, VOLUME_MAX};
 use std::path::PathBuf;
 use std::time::Instant;
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
@@ -33,6 +34,7 @@ pub(crate) fn tooltip_for_widget(
         }
     };
     Some(match id {
+        WidgetId::Previous => with_key(strings::acc_previous(), Command::PreviousFile),
         WidgetId::PlayPause => {
             let label = if ended {
                 strings::acc_replay()
@@ -70,17 +72,38 @@ pub(crate) fn tooltip_for_widget(
             },
             Command::ToggleFullscreen,
         ),
-        WidgetId::Time => strings::text(if show_remaining {
+        WidgetId::Elapsed | WidgetId::Total => strings::text(if show_remaining {
             Key::ShowElapsedTime
         } else {
             Key::ShowRemainingTime
         })
         .to_string(),
-        WidgetId::Chapter => strings::text(Key::AccChapters).to_string(),
         WidgetId::Restore => strings::pip_restore().to_string(),
         WidgetId::Close => strings::pip_close().to_string(),
         _ => return None,
     })
+}
+
+/// Formats the hovered time and optional chapter label for the seek preview tooltip.
+pub(crate) fn seek_tooltip_parts(
+    secs: f64,
+    chapters: &[lanterna_core::Chapter],
+) -> (String, Option<String>) {
+    let time = fmt_bar_time(secs);
+    let chapter = chapters
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(_, c)| c.start <= secs + 0.001)
+        .map(|(i, c)| {
+            let trimmed = c.title.trim();
+            if lanterna_core::media::chapters::is_generic_title(trimmed) {
+                strings::chapter(i, "")
+            } else {
+                trimmed.to_string()
+            }
+        });
+    (time, chapter)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,7 +193,34 @@ pub(crate) fn decide_volume_expand(
     )
 }
 
+fn seek_drag_fraction(track: Rect, x_px: i32) -> f64 {
+    f64::from(((x_px as f32 - track.x) / track.w).clamp(0.0, 1.0))
+}
+
 impl App {
+    pub(crate) fn begin_scrub(&mut self, x_px: i32) {
+        let Some(ui) = &self.ui else { return };
+        let Some(seek) = ui.bar.widget(WidgetId::Seek).filter(|w| w.rect.w > 0.0) else {
+            return;
+        };
+        let bar = ui.bar_rect_px();
+        let track = Rect::new(
+            bar.x + seek.rect.x * self.scale,
+            0.0,
+            seek.rect.w * self.scale,
+            0.0,
+        );
+        self.drag = Drag::Seek(track);
+        self.anim.cancel(Target::VolumeExpand);
+        self.volume_expand_wanted = false;
+        self.volume_collapse_armed = false;
+        // SAFETY: this timer belongs to our window.
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), TIMER_VOLUME_COLLAPSE);
+        }
+        self.scrub_to(track, x_px, false);
+    }
+
     fn slider_fraction(&self, id: WidgetId, x_px: i32) -> f32 {
         let Some(ui) = self.ui.as_ref() else {
             return 0.0;
@@ -180,12 +230,12 @@ impl App {
             .map_or(0.0, |w| w.fraction_at(ui.bar_local_x(x_px)))
     }
 
-    pub(crate) fn scrub_to(&mut self, x_px: i32, release: bool) {
+    pub(crate) fn scrub_to(&mut self, track: Rect, x_px: i32, release: bool) {
         let dur = self.view_duration();
         if dur <= 0.0 {
             return;
         }
-        let target = f64::from(self.slider_fraction(WidgetId::Seek, x_px)) * dur;
+        let target = seek_drag_fraction(track, x_px) * dur;
         if release {
             self.seek_to(target, SeekPrecision::Exact);
             return;
@@ -219,8 +269,17 @@ impl App {
         true
     }
 
-    pub(crate) fn volume_to(&mut self, x_px: i32) {
-        let v = (f64::from(self.slider_fraction(WidgetId::Volume, x_px)) * 100.0).round();
+    pub(crate) fn volume_to(&mut self, x_px: i32, dragging: bool) {
+        let Some(ui) = self.ui.as_ref() else { return };
+        let Some(widget) = ui.bar.widget(WidgetId::Volume) else {
+            return;
+        };
+        let fraction = widget.fraction_at(ui.bar_local_x(x_px));
+        let v = if self.cast_active() {
+            (f64::from(fraction) * 100.0).round()
+        } else {
+            VolumeTrack::new(widget.rect.w).volume(fraction, dragging)
+        };
         self.set_volume(v, true);
     }
 
@@ -243,7 +302,7 @@ impl App {
         if self.passthrough_volume_notice() {
             return;
         }
-        let v = v.clamp(0.0, 130.0);
+        let v = v.clamp(0.0, VOLUME_MAX);
         self.st.volume = v;
         if self.series.fade.base.is_some() {
             // The user's own level while the sleep timer fades the sound.
@@ -270,6 +329,9 @@ impl App {
     /// Expands the inline volume slider on hover or focus over Mute/Volume, and collapses it
     /// after a short delay once the pointer and focus leave.
     pub(crate) fn sync_volume_expand(&mut self) {
+        if matches!(self.drag, Drag::Seek(_)) {
+            return;
+        }
         let hovered = self.mouse_inside
             && self.controls_visible
             && !self.settings_open
@@ -333,7 +395,7 @@ impl App {
             let _ = KillTimer(Some(self.hwnd), TIMER_VOLUME_COLLAPSE);
         }
         self.volume_collapse_armed = false;
-        if !self.volume_expand_wanted {
+        if !self.volume_expand_wanted && !matches!(self.drag, Drag::Seek(_)) {
             self.animate(Target::VolumeExpand, 0.0, theme::VOLUME_EXPAND);
             self.schedule_idle();
             self.flush();
@@ -356,7 +418,14 @@ impl App {
     }
 
     fn bar_tooltip_text(&self, id: WidgetId) -> Option<String> {
+        if id.is_prompt() {
+            return self.ui.as_ref()?.prompts.description(id).map(str::to_owned);
+        }
         let playback = self.playback_view();
+        if id == WidgetId::Volume {
+            let value = if playback.muted { 0.0 } else { playback.volume };
+            return Some(format!("{value:.0} %"));
+        }
         let has_subtitles = self
             .info
             .as_ref()
@@ -374,12 +443,15 @@ impl App {
 
     fn bar_widget_center_x_px(&self, id: WidgetId) -> Option<f32> {
         let ui = self.ui.as_ref()?;
+        if id.is_prompt() {
+            return Some(ui.prompts.widget_rect(id)?.center().0 * self.scale);
+        }
         let w = ui.bar.widget(id).filter(|w| w.visible)?;
         Some(ui.bar_rect_px().x + w.rect.center().0 * self.scale)
     }
 
     pub(crate) fn sync_bar_tooltip(&mut self) {
-        let candidate = if self.controls_visible
+        let candidate = if (self.controls_visible || self.hover.is_some_and(WidgetId::is_prompt))
             && self.mouse_inside
             && self.drag == Drag::None
             && self.pressed.is_none()
@@ -445,25 +517,22 @@ impl App {
     pub(crate) fn update_tooltip(&mut self) {
         let over_seek = self.controls_visible
             && self.mouse_inside
-            && (self.drag == Drag::Seek
+            && (matches!(self.drag, Drag::Seek(_))
                 || (self.drag == Drag::None
                     && self.pressed.is_none()
                     && self.hover == Some(WidgetId::Seek)));
         let dur = self.view_duration();
         if over_seek && dur > 0.0 {
-            let secs = f64::from(self.slider_fraction(WidgetId::Seek, self.mouse.0)) * dur;
-            let mut text = fmt_bar_time(secs);
-            if let Some(info) = &self.info
-                && let Some((i, c)) = info
-                    .chapters
-                    .iter()
-                    .enumerate()
-                    .rev()
-                    .find(|(_, c)| c.start <= secs + 0.001)
-                && !lanterna_core::media::chapters::is_generic_title(&c.title)
-            {
-                text = strings::chapter_tooltip(&text, &strings::chapter(i, &c.title));
-            }
+            let fraction = match self.drag {
+                Drag::Seek(track) => seek_drag_fraction(track, self.mouse.0),
+                _ => f64::from(self.slider_fraction(WidgetId::Seek, self.mouse.0)),
+            };
+            let secs = fraction * dur;
+            let chapters = self
+                .info
+                .as_ref()
+                .map_or(&[][..], |i| i.chapters.as_slice());
+            let (text, chapter) = seek_tooltip_parts(secs, chapters);
             let with_thumb = !self.win.audio
                 && self.info.as_ref().is_some_and(|i| i.video_width > 0)
                 && self.media_preview_allowed()
@@ -471,7 +540,9 @@ impl App {
                 && self.engine_ready;
             let view = TooltipView {
                 text,
+                chapter,
                 anchor_px: self.mouse.0 as f32,
+                prompt: None,
                 with_thumb,
             };
             if self.last_tooltip.as_ref() != Some(&view) {
@@ -494,7 +565,7 @@ impl App {
             return;
         }
 
-        if self.controls_visible
+        if (self.controls_visible || self.hover.is_some_and(WidgetId::is_prompt))
             && self.mouse_inside
             && self.drag == Drag::None
             && self.pressed.is_none()
@@ -508,7 +579,9 @@ impl App {
             self.thumb_shown_for = None;
             let view = TooltipView {
                 text,
+                chapter: None,
                 anchor_px,
+                prompt: id.is_prompt().then_some(id),
                 with_thumb: false,
             };
             if self.last_tooltip.as_ref() != Some(&view) {
@@ -558,7 +631,6 @@ impl App {
     pub fn on_thumb_ready(&mut self) {
         match self.thumbs.as_ref().and_then(ThumbWorker::take_result) {
             Some(ThumbResult::Cover(cover)) => self.on_cover_ready(cover),
-            Some(ThumbResult::Next { path, image }) => self.on_next_thumb(path, image),
             Some(ThumbResult::Frame { secs, image })
                 if !self.win.audio
                     && self.media_preview_allowed()
@@ -579,6 +651,16 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn drag_uses_the_track_captured_on_press_through_release() {
+        let pressed_track = Rect::new(100.0, 0.0, 200.0, 0.0);
+        let collapsed_track = Rect::new(52.0, 0.0, 248.0, 0.0);
+        assert_eq!(seek_drag_fraction(pressed_track, 200), 0.5);
+        assert_ne!(seek_drag_fraction(collapsed_track, 200), 0.5);
+        assert_eq!(seek_drag_fraction(pressed_track, 99), 0.0);
+        assert_eq!(seek_drag_fraction(pressed_track, 301), 1.0);
+    }
+
     use super::*;
 
     #[test]
@@ -634,16 +716,77 @@ mod tests {
             Some("Picture-in-Picture (i)")
         );
         assert_eq!(
-            tooltip_for_widget(WidgetId::Time, false, false, false, true, false, false).as_deref(),
+            tooltip_for_widget(WidgetId::Previous, false, false, false, true, false, false)
+                .as_deref(),
+            Some("File precedente (p)")
+        );
+        assert_eq!(
+            tooltip_for_widget(WidgetId::Next, false, false, false, true, false, false).as_deref(),
+            Some("File successivo (n)")
+        );
+        assert_eq!(
+            tooltip_for_widget(WidgetId::Elapsed, false, false, false, true, false, false)
+                .as_deref(),
             Some("Mostra il tempo rimanente")
         );
         assert_eq!(
-            tooltip_for_widget(WidgetId::Time, false, false, false, true, false, true).as_deref(),
+            tooltip_for_widget(WidgetId::Total, false, false, false, true, false, true).as_deref(),
             Some("Mostra il tempo trascorso")
         );
         assert_eq!(
             tooltip_for_widget(WidgetId::Seek, false, false, false, true, false, false),
             None
+        );
+    }
+
+    #[test]
+    fn seek_tooltip_selects_meaningful_generic_or_no_chapter() {
+        use lanterna_core::Chapter;
+
+        strings::set_language(strings::Lang::It);
+        assert_eq!(seek_tooltip_parts(42.0, &[]), ("0:42".into(), None));
+
+        let chapters = vec![
+            Chapter {
+                title: "  Prologo  ".into(),
+                start: 0.0,
+            },
+            Chapter {
+                title: "Chapter 02".into(),
+                start: 30.0,
+            },
+            Chapter {
+                title: "00:01:00".into(),
+                start: 60.0,
+            },
+            Chapter {
+                title: String::new(),
+                start: 90.0,
+            },
+            Chapter {
+                title: "Epilogo".into(),
+                start: 120.0,
+            },
+        ];
+        assert_eq!(
+            seek_tooltip_parts(10.0, &chapters),
+            ("0:10".into(), Some("Prologo".into()))
+        );
+        assert_eq!(
+            seek_tooltip_parts(45.0, &chapters),
+            ("0:45".into(), Some("Capitolo 2".into()))
+        );
+        assert_eq!(
+            seek_tooltip_parts(75.0, &chapters),
+            ("1:15".into(), Some("Capitolo 3".into()))
+        );
+        assert_eq!(
+            seek_tooltip_parts(95.0, &chapters),
+            ("1:35".into(), Some("Capitolo 4".into()))
+        );
+        assert_eq!(
+            seek_tooltip_parts(125.0, &chapters),
+            ("2:05".into(), Some("Epilogo".into()))
         );
     }
 

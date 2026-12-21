@@ -26,7 +26,7 @@ use gtk::glib;
 use lanterna_core::{
     EndReason, FilePrefs, MediaInfo, PlaybackState, Player, PlayerListener, Projection,
     ProjectionOverride, RecentEntry, Repeat, Result as CoreResult, SeekPrecision, Settings, Track,
-    WindowGeometry, default_dirs,
+    VOLUME_MAX, WindowGeometry, default_dirs,
 };
 
 use crate::empty_state::recent;
@@ -47,9 +47,6 @@ const SAVE_DELAY: Duration = Duration::from_secs(1);
 
 /// How long a command's value wins over a state from the core that has not caught up.
 const OVERRIDE_FOR: Duration = Duration::from_secs(2);
-
-/// mpv's volume range (percent); above 100 amplifies.
-const VOLUME_MAX: f64 = 130.0;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())

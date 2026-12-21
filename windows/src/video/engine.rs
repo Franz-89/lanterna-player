@@ -132,6 +132,7 @@ pub enum CoreEvent {
 pub struct Events {
     hwnd: AtomicIsize,
     queue: Mutex<Vec<CoreEvent>>,
+    loaded_at: Mutex<Option<Instant>>,
     pending: AtomicBool,
 }
 
@@ -140,6 +141,7 @@ impl Events {
         Arc::new(Events {
             hwnd: AtomicIsize::new(0),
             queue: Mutex::new(Vec::new()),
+            loaded_at: Mutex::new(None),
             pending: AtomicBool::new(false),
         })
     }
@@ -162,7 +164,18 @@ impl Events {
         }
     }
 
+    pub(crate) fn loaded_at(&self) -> Option<Instant> {
+        *lock(&self.loaded_at)
+    }
+
+    pub(crate) fn matches_load(&self, player: &Player, load: Instant, path: &str) -> bool {
+        self.loaded_at() == Some(load) && player.state().path.as_deref() == Some(path)
+    }
+
     pub fn push(&self, ev: CoreEvent) {
+        if let CoreEvent::Loaded(info, _) = &ev {
+            *lock(&self.loaded_at) = Some(info.loaded_at);
+        }
         {
             let mut q = lock(&self.queue);
             // Only the newest playback state matters; so does the newest position of the TV.

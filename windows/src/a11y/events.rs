@@ -10,6 +10,8 @@
 //!   same priority the macOS app gives its announcements: medium, meaning "wait for what is
 //!   being said, do not cut it off", which is the queued, non-interrupting processing mode.
 
+use std::collections::HashMap;
+
 use crate::a11y::uia::{ElemId, Info};
 
 /// What a screen reader can observe about one element.
@@ -18,6 +20,9 @@ pub struct Snapshot {
     pub id: ElemId,
     pub name: String,
     pub value: Option<f64>,
+    pub text_value: Option<String>,
+    pub selected: Option<bool>,
+    pub expanded: Option<bool>,
     pub toggle: Option<bool>,
     pub enabled: bool,
     pub offscreen: bool,
@@ -29,6 +34,9 @@ impl Snapshot {
             id,
             name: info.name.clone(),
             value: info.range.map(|r| r.value),
+            text_value: info.value.clone(),
+            selected: info.selected,
+            expanded: info.expand_collapse,
             toggle: info.toggle,
             enabled: info.enabled,
             offscreen: info.offscreen,
@@ -48,6 +56,21 @@ pub enum Change {
         id: ElemId,
         old: f64,
         new: f64,
+    },
+    TextValue {
+        id: ElemId,
+        old: Option<String>,
+        new: Option<String>,
+    },
+    Selected {
+        id: ElemId,
+        old: bool,
+        new: bool,
+    },
+    Expanded {
+        id: ElemId,
+        old: bool,
+        new: bool,
     },
     Toggle {
         id: ElemId,
@@ -94,8 +117,9 @@ pub fn sync_baseline(
 /// The changes between two snapshots, for the elements present in both.
 pub fn changes(before: &[Snapshot], after: &[Snapshot]) -> Vec<Change> {
     let mut out = Vec::new();
+    let before: HashMap<_, _> = before.iter().map(|b| (b.id, b)).collect();
     for now in after {
-        let Some(was) = before.iter().find(|b| b.id == now.id) else {
+        let Some(was) = before.get(&now.id) else {
             continue;
         };
         if was.name != now.name {
@@ -109,6 +133,31 @@ pub fn changes(before: &[Snapshot], after: &[Snapshot]) -> Vec<Change> {
             && old.round() != new.round()
         {
             out.push(Change::Value {
+                id: now.id,
+                old,
+                new,
+            });
+        }
+        if was.text_value != now.text_value {
+            out.push(Change::TextValue {
+                id: now.id,
+                old: was.text_value.clone(),
+                new: now.text_value.clone(),
+            });
+        }
+        if let (Some(old), Some(new)) = (was.selected, now.selected)
+            && old != new
+        {
+            out.push(Change::Selected {
+                id: now.id,
+                old,
+                new,
+            });
+        }
+        if let (Some(old), Some(new)) = (was.expanded, now.expanded)
+            && old != new
+        {
+            out.push(Change::Expanded {
                 id: now.id,
                 old,
                 new,

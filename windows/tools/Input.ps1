@@ -247,35 +247,42 @@ function Get-BarUiaRect($h, [string]$AutomationId) {
   } catch { $null }
 }
 
-# Two-row bottom bar geometry in client pixels, mirroring shared/theme/theme.toml and bottom_bar.rs (dip x scale).
+# Single-row bottom bar geometry in client pixels, mirroring shared/theme/theme.toml and bottom_bar.rs (dip x scale).
 function Bar-Geom($h, [double]$Scale = 0) {
   $c = Get-Client $h
   $s = if ($Scale -gt 0) { $Scale } else { [NI]::GetDpiForWindow([IntPtr]$h) / 96.0 }
   $wd = $c.W / $s; $hd = $c.H / $s
   $bw = [Math]::Min(960.0, [Math]::Max(0.0, $wd - 32.0))
-  $bx = ($wd - $bw) / 2.0; $by = $hd - 96.0
-  $seekCy = $by + 18.0; $ctrlCy = $by + 52.0
-  $muteUia = Get-BarUiaRect $h "Mute"
-  $muteX = if ($muteUia) { $muteUia.Cx } else {
-    $hasNext = $null -ne (Get-BarUiaRect $h "Next")
-    if ($hasNext) { [int](($bx + 116.0) * $s) } else { [int](($bx + 74.0) * $s) }
+  $bx = ($wd - $bw) / 2.0; $by = $hd - 76.0
+  $cy = $by + 30.0
+  $uiaX = { param($id, $fallback) $u = Get-BarUiaRect $h $id; if ($u) { $u.Cx } else { [int]($fallback * $s) } }
+  $seekUia = Get-BarUiaRect $h "Seek"
+  if (-not $seekUia -or $seekUia.X1 -le $seekUia.X0) {
+    throw "Seek bounds unavailable from UI Automation at client width $($c.W) px"
   }
+  $muteUia = Get-BarUiaRect $h "Mute"
+  $muteX = if ($muteUia) { $muteUia.Cx } else { [int](($bx + 154.0) * $s) }
   $volUia = Get-BarUiaRect $h "Volume"
   if ($volUia -and -not $volUia.Offscreen -and ($volUia.X1 - $volUia.X0) -ge 8) {
     $volX0 = $volUia.X0; $volX1 = $volUia.X1
   } else {
-    $muteRight = if ($muteUia) { $muteUia.X1 } else { $muteX + [int](20.0 * $s) }
+    $muteRight = if ($muteUia) { $muteUia.X1 } else { $muteX + [int](18.0 * $s) }
     $volX0 = $muteRight + [int](4.0 * $s); $volX1 = $volX0 + [int](64.0 * $s)
   }
   [pscustomobject]@{
     S = $s
-    BarX = [int]($bx * $s); BarY = [int]($by * $s); BarW = [int]($bw * $s); BarH = [int](80.0 * $s)
-    SeekCy = [int]($seekCy * $s); Cy = [int]($ctrlCy * $s)
-    SeekX0 = [int](($bx + 12.0) * $s); SeekX1 = [int](($bx + $bw - 12.0) * $s)
-    Play = [int](($bx + 32.0) * $s); Next = [int](($bx + 74.0) * $s); Mute = $muteX
+    BarX = [int]($bx * $s); BarY = [int]($by * $s); BarW = [int]($bw * $s); BarH = [int](60.0 * $s)
+    SeekCy = $seekUia.Cy; Cy = [int]($cy * $s)
+    SeekX0 = $seekUia.X0; SeekX1 = $seekUia.X1
+    Previous = (& $uiaX "Previous" ($bx + 30.0))
+    Play = (& $uiaX "PlayPause" ($bx + 70.0))
+    Next = (& $uiaX "Next" ($bx + 110.0))
+    Mute = $muteX
     VolX0 = $volX0; VolX1 = $volX1
-    Subs = [int](($bx + $bw - 158.0) * $s); Settings = [int](($bx + $bw - 116.0) * $s)
-    Pip = [int](($bx + $bw - 74.0) * $s); Full = [int](($bx + $bw - 32.0) * $s)
+    Subs = (& $uiaX "Subtitles" ($bx + $bw - 144.0))
+    Settings = (& $uiaX "Settings" ($bx + $bw - 106.0))
+    Pip = (& $uiaX "Pip" ($bx + $bw - 68.0))
+    Full = (& $uiaX "Fullscreen" ($bx + $bw - 30.0))
   }
 }
 # Saves a crop (client coordinates, physical px) of the window.

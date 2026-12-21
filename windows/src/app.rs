@@ -88,10 +88,10 @@ pub struct Options {
     pub updates_allowed: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Drag {
     None,
-    Seek,
+    Seek(crate::platform::util::Rect),
     Volume,
 }
 
@@ -196,6 +196,8 @@ pub struct App {
     /// The keyboard shortcuts panel takes the overlay slot (F1).
     pub(crate) shortcuts_open: bool,
     pub(crate) playlist_open: bool,
+    pub(crate) gear_open: bool,
+    pub(crate) gear_status: Option<crate::panels::gear::gear_ui::GearStatus>,
     pub(crate) statistics_poll: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub(crate) address_dialog_open: bool,
     pub(crate) dirty_settings: bool,
@@ -229,6 +231,7 @@ pub struct App {
     /// Wheel movement not yet worth a volume step.
     pub(crate) wheel_rest: crate::platform::util::WheelRest,
     pub(crate) focus: Option<WidgetId>,
+    pub(crate) focus_visible: bool,
     pub(crate) scrub: Option<f64>,
     pub(crate) seek_shown: Option<(f64, Instant)>,
     osd_alpha: f32,
@@ -259,7 +262,7 @@ pub struct App {
     pub(crate) orient_pressed: bool,
     /// Origin of the seconds in drag samples.
     pub(crate) epoch: Instant,
-    /// Skip button, next-episode card and sleep timer.
+    /// Skip button, next-episode button and sleep timer.
     pub(crate) series: crate::series::SeriesState,
 
     pub(crate) shutting_down: bool,

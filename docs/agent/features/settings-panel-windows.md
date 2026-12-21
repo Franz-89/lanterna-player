@@ -5,9 +5,9 @@ description: Windows settings overlay panel, its rows and changes, and the playb
 tags: [settings, windows, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T08:30:59+01:00
+timestamp: 2026-12-21T11:36:53+01:00
 covers: [windows/src/panels/settings/**, windows/src/panels/settings.rs]
-src_hash: 83f24d3616fc
+src_hash: 86d979d7f90f
 ---
 PURPOSE: the in-window settings panel (overlay on the right edge, Ctrl+,) where Windows users edit `Settings`; every change applies at once and is saved. Windows-specific rows include updates and audio passthrough under Audio.
 ENTRY: `Ui::toggle_settings` / `open_settings` in `windows/src/panels/settings/settings_ui.rs`; panel model `settings_panel::SettingsPanel` in `settings_panel.rs`; rows built by `rows::*`, applied by `settings_panel::apply_change`.
@@ -20,6 +20,7 @@ FLOW:
 DATA: `Settings` (see settings-core). Row ids in `RowId` have fixed numeric values (UI Automation ids stay stable when the display order changes; gaps 17-18 are unused). Headings: Playback (`RememberPosition`), Audio, Subtitles, Window (`UiLanguage`).
 CONTRACT: panel is pure: knows nothing of windows or the player; the app feeds values and applies `Change`s. Text from `strings::Key` (see i18n). UI automation tree from `settings_panel` parts. Value tables in `values.rs`: `SEEK_STEPS` [5, 10], `VOLUME_STEPS` [2, 5, 10], `MODES`, `WINDOW_SIZES`, `CAST_QUALITIES`, `LANGUAGES` from core `PREFERRED_LANGUAGES`, `UI_LANGUAGES` from `lanterna_kit::strings`.
 RULES:
+- `close_settings` releases gear capture before clearing overlay flags and restores the gear button as the logical focus target when available, with a separate keyboard ring state. Closing the compositor overlay restores the series button layout.
 - `RowId::AudioPassthrough` applies `Settings::audio_passthrough` live and persists it. The row explains the receiver and dialogue-filter behavior.
 - Statistics and Phone remote use the row model with their own titles and actions. Phone remote has a QR drawing row, link and code, and connected peer addresses. Settings rebuilds only update the Settings view.
 - Interface-language row: option 0 = automatic (`ui_language = None`), then one option per bundled language shown by its own name.

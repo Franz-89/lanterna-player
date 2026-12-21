@@ -61,7 +61,7 @@ pub enum Action {
     SecondarySubtitle(Option<i64>),
     SecondaryDelay(Option<i64>),
     SecondaryPosition(u8),
-    ShowOriginalSubtitle,
+    ShowOriginalSubtitle(i64),
     SubtitleSync,
     UndoSubtitleSync,
     LoadSubtitles,

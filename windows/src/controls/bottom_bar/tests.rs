@@ -46,86 +46,135 @@ fn assert_row_fits<'a>(width: f32, rects: impl Iterator<Item = &'a (WidgetId, Re
 }
 
 #[test]
-fn two_row_layout_places_seek_above_controls_and_never_overlaps() {
+fn single_row_layout_places_controls_left_to_right_with_seek_in_center_and_never_overlaps() {
+    let full = compute_layout_params(&LayoutParams {
+        width: theme::BAR_MAX_W,
+        pip_allowed: true,
+        cast: true,
+        volume_expand_t: 1.0,
+        ..LayoutParams::default()
+    });
+    let mut ordered = full.clone();
+    ordered.sort_by(|a, b| a.1.x.partial_cmp(&b.1.x).unwrap());
+    let ids: Vec<_> = ordered.iter().map(|(id, _)| *id).collect();
+    assert_eq!(
+        ids,
+        vec![
+            WidgetId::Previous,
+            WidgetId::PlayPause,
+            WidgetId::Next,
+            WidgetId::Mute,
+            WidgetId::Volume,
+            WidgetId::Elapsed,
+            WidgetId::Seek,
+            WidgetId::Total,
+            WidgetId::Subtitles,
+            WidgetId::Settings,
+            WidgetId::Pip,
+            WidgetId::Cast,
+            WidgetId::Fullscreen,
+        ]
+    );
+
+    let prev = rect_of(&full, WidgetId::Previous).unwrap();
+    let play = rect_of(&full, WidgetId::PlayPause).unwrap();
+    let next = rect_of(&full, WidgetId::Next).unwrap();
+    assert_eq!((prev.w, prev.h), (36.0, 36.0));
+    assert_eq!((play.w, play.h), (40.0, 40.0));
+    assert_eq!((next.w, next.h), (36.0, 36.0));
+    assert!((play.x - prev.right() - theme::BAR_BUTTON_GAP).abs() < 0.01);
+    assert!((next.x - play.right() - theme::BAR_BUTTON_GAP).abs() < 0.01);
+
+    let min_window_bar = bar_width(theme::MIN_CLIENT_W as f32, BarMode::Full);
     for width in [
         960.0f32,
         800.0,
         640.0,
         560.0,
-        448.0,
-        theme::BAR_TWO_ROW_MIN_W,
+        min_window_bar,
+        theme::BAR_FULL_MIN_W,
     ] {
-        let l = compute_layout_with(width, BarMode::Full, true);
-        let seek = rect_of(&l, WidgetId::Seek).unwrap();
-        assert_eq!(seek.x, theme::BAR_PAD);
-        assert!((seek.w - (width - 2.0 * theme::BAR_PAD)).abs() < 0.01);
-        assert!(seek.bottom() <= theme::BAR_TOP_PAD + theme::BAR_PROGRESS_ROW_H);
-
-        let bottom_row: Vec<_> = l
-            .iter()
-            .filter(|(id, _)| *id != WidgetId::Seek)
-            .copied()
-            .collect();
-        for (id, r) in &bottom_row {
-            assert!(
-                r.y >= seek.bottom(),
-                "{id:?} overlaps seek row at width {width}"
-            );
-            assert!(
-                r.bottom() <= theme::BAR_TWO_ROW_H - theme::BAR_BOTTOM_PAD + 0.01,
-                "{id:?} exceeds bar bottom at width {width}"
-            );
-        }
-        assert_row_fits(width, bottom_row.iter());
-    }
-}
-
-#[test]
-fn narrow_bar_hides_in_exact_order_and_keeps_core_controls() {
-    // At wide width with all options enabled: Chapter, Next, Pip, Cast are all present.
-    let full = compute_layout_params(&LayoutParams {
-        width: 960.0,
-        has_playlist: true,
-        has_chapter: true,
-        pip_allowed: true,
-        cast: true,
-        ..LayoutParams::default()
-    });
-    for id in [
-        WidgetId::Chapter,
-        WidgetId::Next,
-        WidgetId::Pip,
-        WidgetId::Cast,
-    ] {
-        assert!(rect_of(&full, id).is_some(), "{id:?} should fit at 960");
-    }
-
-    // Walk down from 960 to BAR_TWO_ROW_MIN_W and verify hiding order:
-    // 1. Chapter, 2. Next, 3. Pip, 4. Cast; PlayPause, Mute, Time, Subtitles, Settings, Fullscreen stay.
-    let mut dropped_order: Vec<WidgetId> = Vec::new();
-    let watched = [
-        WidgetId::Chapter,
-        WidgetId::Next,
-        WidgetId::Pip,
-        WidgetId::Cast,
-    ];
-    for w in (theme::BAR_TWO_ROW_MIN_W as i32..=960).rev() {
-        let width = w as f32;
         for expand in [0.0f32, 1.0] {
             let l = compute_layout_params(&LayoutParams {
                 width,
-                has_playlist: true,
-                has_chapter: true,
                 pip_allowed: true,
                 cast: true,
                 volume_expand_t: expand,
                 ..LayoutParams::default()
             });
-            assert_row_fits(width, l.iter().filter(|(id, _)| *id != WidgetId::Seek));
+            let seek = rect_of(&l, WidgetId::Seek).unwrap();
+            assert!(
+                seek.w >= theme::SEEK_MIN_W - 0.01,
+                "seek shrunk to {} at width {width}",
+                seek.w
+            );
+            for (id, r) in &l {
+                assert!(
+                    r.y >= 0.0 && r.bottom() <= theme::BAR_H + 0.01,
+                    "{id:?} exceeds single-row height at width {width}"
+                );
+            }
+            assert_row_fits(width, l.iter());
+        }
+    }
+}
+
+#[test]
+fn narrow_bar_hides_in_exact_order_and_keeps_core_controls() {
+    // At wide width with all options enabled: Pip, Cast, Total, Previous/Next, Elapsed all fit.
+    let full = compute_layout_params(&LayoutParams {
+        width: 960.0,
+        pip_allowed: true,
+        cast: true,
+        ..LayoutParams::default()
+    });
+    for id in [
+        WidgetId::Pip,
+        WidgetId::Cast,
+        WidgetId::Total,
+        WidgetId::Previous,
+        WidgetId::Next,
+        WidgetId::Elapsed,
+    ] {
+        assert!(rect_of(&full, id).is_some(), "{id:?} should fit at 960");
+    }
+
+    // Walk down from 960 to BAR_FULL_MIN_W and verify hiding order:
+    // 1. Pip, 2. Cast, 3. Total, 4. Previous+Next (together), 5. Elapsed;
+    // PlayPause, Mute, Seek (>= 96), Subtitles, Settings, Fullscreen stay.
+    let mut dropped_order: Vec<WidgetId> = Vec::new();
+    let watched = [
+        WidgetId::Pip,
+        WidgetId::Cast,
+        WidgetId::Total,
+        WidgetId::Previous,
+        WidgetId::Elapsed,
+    ];
+    for w in (theme::BAR_FULL_MIN_W as i32..=960).rev() {
+        let width = w as f32;
+        for expand in [0.0f32, 1.0] {
+            let l = compute_layout_params(&LayoutParams {
+                width,
+                pip_allowed: true,
+                cast: true,
+                volume_expand_t: expand,
+                ..LayoutParams::default()
+            });
+            assert_row_fits(width, l.iter());
+            assert_eq!(
+                rect_of(&l, WidgetId::Previous).is_some(),
+                rect_of(&l, WidgetId::Next).is_some(),
+                "Previous and Next must hide together at width {width}"
+            );
+            let seek = rect_of(&l, WidgetId::Seek).unwrap();
+            assert!(
+                seek.w >= theme::SEEK_MIN_W - 0.01,
+                "seek below min at width {width}"
+            );
             for must_stay in [
                 WidgetId::PlayPause,
                 WidgetId::Mute,
-                WidgetId::Time,
+                WidgetId::Seek,
                 WidgetId::Subtitles,
                 WidgetId::Settings,
                 WidgetId::Fullscreen,
@@ -148,41 +197,64 @@ fn narrow_bar_hides_in_exact_order_and_keeps_core_controls() {
 }
 
 #[test]
-fn audio_controls_fit_at_minimum_width_using_same_groups() {
-    let cover = theme::AUDIO_CLIENT_H as f32 - 2.0 * theme::AUDIO_PAD;
-    let width = theme::AUDIO_TWO_ROW_MIN_W as f32 - cover - 3.0 * theme::AUDIO_PAD;
-    let layout = compute_layout_params(&LayoutParams {
-        width,
-        mode: BarMode::Audio,
-        has_playlist: true,
-        has_chapter: true,
-        pip_allowed: true,
-        cast: true,
-        ..LayoutParams::default()
-    });
-    // Audio mode never shows CC, Settings, Pip, Fullscreen or Chapter.
-    for omitted in [
-        WidgetId::Subtitles,
-        WidgetId::Settings,
-        WidgetId::Pip,
-        WidgetId::Fullscreen,
-        WidgetId::Chapter,
-    ] {
-        assert!(rect_of(&layout, omitted).is_none(), "{omitted:?} in audio");
-    }
-    assert!(rect_of(&layout, WidgetId::Seek).is_some());
-    assert!(rect_of(&layout, WidgetId::PlayPause).is_some());
-    assert!(rect_of(&layout, WidgetId::Mute).is_some());
-    assert!(rect_of(&layout, WidgetId::Time).is_some());
-    for (i, (id, r)) in layout.iter().enumerate() {
-        assert!(r.x >= 0.0 && r.right() <= width && r.y >= 0.0 && r.bottom() <= theme::AUDIO_BAR_H);
-        for (other, s) in &layout[..i] {
-            assert!(
-                r.right() <= s.x || s.right() <= r.x || r.bottom() <= s.y || s.bottom() <= r.y,
-                "{id:?} overlaps {other:?}"
-            );
+fn audio_controls_fit_at_minimum_and_wide_widths_without_video_buttons() {
+    let audio_bar_width =
+        |w: u32| crate::audio_mode::layout::bar_width(w as f32, theme::AUDIO_CLIENT_H as f32);
+    let min_bar_w = audio_bar_width(theme::AUDIO_WINDOW_MIN_W);
+    let default_bar_w = audio_bar_width(theme::AUDIO_WINDOW_DEFAULT_W);
+    for width in [min_bar_w, default_bar_w, 460.0] {
+        let layout = compute_layout_params(&LayoutParams {
+            width,
+            mode: BarMode::Audio,
+            pip_allowed: false,
+            cast: true,
+            volume_expand_t: 1.0,
+            ..LayoutParams::default()
+        });
+        assert_eq!(rect_of(&layout, WidgetId::Volume).unwrap().w, 48.0);
+        for omitted in [
+            WidgetId::Subtitles,
+            WidgetId::Settings,
+            WidgetId::Pip,
+            WidgetId::Fullscreen,
+        ] {
+            assert!(rect_of(&layout, omitted).is_none(), "{omitted:?} in audio");
+        }
+        let seek = rect_of(&layout, WidgetId::Seek).unwrap();
+        assert!(seek.w >= theme::SEEK_MIN_W - 0.01);
+        assert!(rect_of(&layout, WidgetId::PlayPause).is_some());
+        assert!(rect_of(&layout, WidgetId::Mute).is_some());
+        assert_row_fits(width, layout.iter());
+        for (_, r) in &layout {
+            assert!(r.y >= 0.0 && r.bottom() <= theme::AUDIO_BAR_H + 0.01);
         }
     }
+
+    // The default audio window shows the full audio row in left-to-right order.
+    let mut wide = compute_layout_params(&LayoutParams {
+        width: default_bar_w,
+        mode: BarMode::Audio,
+        pip_allowed: false,
+        cast: true,
+        volume_expand_t: 1.0,
+        ..LayoutParams::default()
+    });
+    wide.sort_by(|a, b| a.1.x.partial_cmp(&b.1.x).unwrap());
+    let wide_ids: Vec<_> = wide.iter().map(|(id, _)| *id).collect();
+    assert_eq!(
+        wide_ids,
+        vec![
+            WidgetId::Previous,
+            WidgetId::PlayPause,
+            WidgetId::Next,
+            WidgetId::Mute,
+            WidgetId::Volume,
+            WidgetId::Elapsed,
+            WidgetId::Seek,
+            WidgetId::Total,
+            WidgetId::Cast,
+        ]
+    );
 }
 
 #[test]
@@ -218,29 +290,42 @@ fn cast_button_shows_only_with_a_tv_and_lights_up_while_casting() {
 }
 
 #[test]
-fn next_and_chapter_appear_only_when_present() {
+fn previous_and_next_always_shown_and_reflect_enablement() {
     let mut bar = BottomBar::new();
     bar.set_width(900.0);
     let mut v = BarView {
         has_media: true,
         duration: 120.0,
-        has_playlist: false,
-        chapter_name: None,
+        has_previous: false,
+        has_next: false,
         ..BarView::default()
     };
     bar.apply_view(&v);
-    assert!(!bar.widget(WidgetId::Next).unwrap().visible);
-    assert!(!bar.widget(WidgetId::Chapter).unwrap().visible);
-
-    v.has_playlist = true;
-    v.chapter_name = Some("Opening".into());
-    bar.apply_view(&v);
-    assert!(bar.widget(WidgetId::Next).unwrap().visible);
-    assert!(bar.widget(WidgetId::Chapter).unwrap().visible);
+    let prev = bar.widget(WidgetId::Previous).unwrap();
+    let next = bar.widget(WidgetId::Next).unwrap();
+    let play = bar.widget(WidgetId::PlayPause).unwrap();
+    assert!(prev.visible && !prev.enabled);
+    assert!(next.visible && !next.enabled);
     assert!(matches!(
-        &bar.widget(WidgetId::Chapter).unwrap().kind,
-        Kind::Label { text, .. } if text == "Opening"
+        prev.kind,
+        Kind::IconButton {
+            icon: Icon::SkipPrevious,
+            size,
+        } if size == theme::PANEL_ICON_SIZE
     ));
+    assert!(matches!(
+        play.kind,
+        Kind::IconButton {
+            size,
+            ..
+        } if size == theme::BAR_ICON_SIZE
+    ));
+
+    v.has_previous = true;
+    v.has_next = true;
+    bar.apply_view(&v);
+    assert!(bar.widget(WidgetId::Previous).unwrap().enabled);
+    assert!(bar.widget(WidgetId::Next).unwrap().enabled);
 }
 
 #[test]
@@ -254,11 +339,11 @@ fn volume_slider_collapses_until_expanded_and_a11y_keeps_it() {
     });
     assert!(!bar.widget(WidgetId::Volume).unwrap().visible);
     assert!(bar.a11y_order().contains(&WidgetId::Volume));
-    let time_x_collapsed = bar.widget(WidgetId::Time).unwrap().rect.x;
+    let elapsed_x_collapsed = bar.widget(WidgetId::Elapsed).unwrap().rect.x;
     assert!(bar.set_volume_expand(1.0));
     assert!(bar.widget(WidgetId::Volume).unwrap().visible);
-    let time_x_expanded = bar.widget(WidgetId::Time).unwrap().rect.x;
-    assert!(time_x_expanded > time_x_collapsed);
+    let elapsed_x_expanded = bar.widget(WidgetId::Elapsed).unwrap().rect.x;
+    assert!(elapsed_x_expanded > elapsed_x_collapsed);
 
     // Near-zero tolerance never drops the exact collapsed (or expanded) endpoint.
     assert!(bar.set_volume_expand(5e-5));
@@ -328,7 +413,7 @@ fn view_drives_widgets_and_reports_changes() {
         buffered: 60.0,
         paused: false,
         volume: 100.0,
-        has_playlist: true,
+        has_previous: true,
         has_next: true,
         has_subtitles: true,
         chapters: vec![0.0, 60.0],
@@ -339,6 +424,7 @@ fn view_drives_widgets_and_reports_changes() {
     let seek = bar.widget(WidgetId::Seek).unwrap().slider().unwrap();
     assert_eq!((seek.value, seek.buffered), (0.25, 0.5));
     assert_eq!(seek.ticks, vec![0.0, 0.5]);
+    assert!(bar.widget(WidgetId::Previous).unwrap().enabled);
     assert!(bar.widget(WidgetId::Next).unwrap().enabled);
     assert!(matches!(
         bar.widget(WidgetId::PlayPause).unwrap().kind,
@@ -347,8 +433,12 @@ fn view_drives_widgets_and_reports_changes() {
             ..
         }
     ));
-    match &bar.widget(WidgetId::Time).unwrap().kind {
-        Kind::Label { text, .. } => assert_eq!(text, "0:30 / 2:00"),
+    match &bar.widget(WidgetId::Elapsed).unwrap().kind {
+        Kind::Label { text, .. } => assert_eq!(text, "0:30"),
+        k => panic!("unexpected {k:?}"),
+    }
+    match &bar.widget(WidgetId::Total).unwrap().kind {
+        Kind::Label { text, .. } => assert_eq!(text, "2:00"),
         k => panic!("unexpected {k:?}"),
     }
     v.paused = true;
@@ -361,8 +451,8 @@ fn view_drives_widgets_and_reports_changes() {
             ..
         }
     ));
-    match &bar.widget(WidgetId::Time).unwrap().kind {
-        Kind::Label { text, .. } => assert_eq!(text, "\u{2212}1:30 / 2:00"),
+    match &bar.widget(WidgetId::Total).unwrap().kind {
+        Kind::Label { text, .. } => assert_eq!(text, "\u{2212}1:30"),
         k => panic!("unexpected {k:?}"),
     }
     v.ended = true;
@@ -409,22 +499,22 @@ fn focus_order_follows_visual_reading_order() {
     bar.apply_view(&BarView {
         has_media: true,
         duration: 120.0,
-        has_playlist: true,
+        has_previous: true,
         has_next: true,
         has_subtitles: true,
         cast_available: true,
-        chapter_name: Some("Intro".into()),
         ..BarView::default()
     });
     assert_eq!(
         bar.focus_order(),
         vec![
-            WidgetId::Seek,
+            WidgetId::Previous,
             WidgetId::PlayPause,
             WidgetId::Next,
             WidgetId::Mute,
-            WidgetId::Time,
-            WidgetId::Chapter,
+            WidgetId::Elapsed,
+            WidgetId::Seek,
+            WidgetId::Total,
             WidgetId::Subtitles,
             WidgetId::Settings,
             WidgetId::Pip,
@@ -467,67 +557,27 @@ fn no_duration_disables_seeking_and_time_click() {
         ..BarView::default()
     });
     assert!(!bar.widget(WidgetId::Seek).unwrap().enabled);
-    assert!(!bar.widget(WidgetId::Time).unwrap().clickable);
-    assert_eq!(bar.hit(300.0, 18.0), None);
+    assert!(!bar.widget(WidgetId::Elapsed).unwrap().clickable);
+    assert!(!bar.widget(WidgetId::Total).unwrap().clickable);
+    assert_eq!(bar.hit(300.0, 30.0), None);
 }
 
 #[test]
 fn expanded_volume_slider_always_gets_full_width_when_speaker_hovers() {
-    let l = compute_layout_params(&LayoutParams {
-        width: theme::BAR_TWO_ROW_MIN_W,
-        has_playlist: true,
-        has_chapter: true,
-        pip_allowed: true,
-        cast: true,
-        volume_expand_t: 1.0,
-        time_w: 130.0,
-        ..LayoutParams::default()
-    });
-    let vol = rect_of(&l, WidgetId::Volume).expect("slider gets room");
-    assert!((vol.w - theme::BAR_VOLUME_W).abs() < 0.01);
-    assert_row_fits(
-        theme::BAR_TWO_ROW_MIN_W,
-        l.iter().filter(|(id, _)| *id != WidgetId::Seek),
-    );
-
-    // Audio mode at minimum width fits a long time label and a full/usable slider together.
-    let cover = theme::AUDIO_CLIENT_H as f32 - 2.0 * theme::AUDIO_PAD;
-    let audio_w = theme::AUDIO_TWO_ROW_MIN_W as f32 - cover - 3.0 * theme::AUDIO_PAD;
-    let audio = compute_layout_params(&LayoutParams {
-        width: audio_w,
-        mode: BarMode::Audio,
-        has_playlist: true,
-        cast: true,
-        volume_expand_t: 1.0,
-        time_w: 120.0,
-        ..LayoutParams::default()
-    });
-    let audio_vol = rect_of(&audio, WidgetId::Volume).expect("audio slider gets room");
-    let audio_time = rect_of(&audio, WidgetId::Time).expect("audio time gets room");
-    assert!((audio_vol.w - 48.0).abs() < 0.01);
-    assert!((audio_time.w - 120.0).abs() < 0.01);
-    assert_row_fits(
-        audio_w,
-        audio.iter().filter(|(id, _)| *id != WidgetId::Seek),
-    );
-
-    let audio_long = compute_layout_params(&LayoutParams {
-        width: audio_w,
-        mode: BarMode::Audio,
-        has_playlist: true,
-        cast: true,
-        volume_expand_t: 1.0,
-        time_w: 140.0,
-        ..LayoutParams::default()
-    });
-    let long_vol = rect_of(&audio_long, WidgetId::Volume).expect("audio slider stays usable");
-    let long_time = rect_of(&audio_long, WidgetId::Time).expect("long time fits");
-    assert!(long_vol.w >= 32.0);
-    assert!((long_time.w - 140.0).abs() < 0.01);
-    assert_row_fits(
-        audio_w,
-        audio_long.iter().filter(|(id, _)| *id != WidgetId::Seek),
-    );
+    for width in [448.0, theme::BAR_FULL_MIN_W] {
+        let l = compute_layout_params(&LayoutParams {
+            width,
+            pip_allowed: true,
+            cast: true,
+            volume_expand_t: 1.0,
+            ..LayoutParams::default()
+        });
+        let vol = rect_of(&l, WidgetId::Volume).expect("slider gets room");
+        let seek = rect_of(&l, WidgetId::Seek).expect("seek stays");
+        assert!((vol.w - theme::BAR_VOLUME_W).abs() < 0.01);
+        assert!(seek.w >= theme::SEEK_MIN_W - 0.01);
+        assert_row_fits(width, l.iter());
+    }
 }
 
 #[test]
@@ -537,22 +587,19 @@ fn nearest_interactive_reconciles_hidden_focused_control() {
     bar.apply_view(&BarView {
         has_media: true,
         duration: 120.0,
-        has_playlist: true,
+        has_previous: true,
+        has_next: true,
         cast_available: true,
-        chapter_name: Some("Opening".into()),
         ..BarView::default()
     });
-    assert_eq!(
-        bar.nearest_interactive(WidgetId::Chapter),
-        Some(WidgetId::Chapter)
-    );
+    assert_eq!(bar.nearest_interactive(WidgetId::Pip), Some(WidgetId::Pip));
 
-    // Shrink bar so Chapter hides; nearest interactive control moves to Time beside it.
-    bar.set_width(540.0);
-    assert!(!bar.widget(WidgetId::Chapter).unwrap().visible);
+    // Shrink bar so Pip hides; nearest interactive control moves to Settings beside it.
+    bar.set_width(500.0);
+    assert!(!bar.widget(WidgetId::Pip).unwrap().visible);
     assert_eq!(
-        bar.nearest_interactive(WidgetId::Chapter),
-        Some(WidgetId::Time)
+        bar.nearest_interactive(WidgetId::Pip),
+        Some(WidgetId::Settings)
     );
 }
 
@@ -566,8 +613,12 @@ fn bar_formats_times_like_youtube_without_leading_zero_on_largest_unit() {
         ..BarView::default()
     });
     assert!(matches!(
-        &bar.widget(WidgetId::Time).unwrap().kind,
-        Kind::Label { text, .. } if text == "0:07 / 0:50"
+        &bar.widget(WidgetId::Elapsed).unwrap().kind,
+        Kind::Label { text, .. } if text == "0:07"
+    ));
+    assert!(matches!(
+        &bar.widget(WidgetId::Total).unwrap().kind,
+        Kind::Label { text, .. } if text == "0:50"
     ));
 
     bar.apply_view(&BarView {
@@ -577,8 +628,12 @@ fn bar_formats_times_like_youtube_without_leading_zero_on_largest_unit() {
         ..BarView::default()
     });
     assert!(matches!(
-        &bar.widget(WidgetId::Time).unwrap().kind,
-        Kind::Label { text, .. } if text == "12:04 / 1:23:45"
+        &bar.widget(WidgetId::Elapsed).unwrap().kind,
+        Kind::Label { text, .. } if text == "12:04"
+    ));
+    assert!(matches!(
+        &bar.widget(WidgetId::Total).unwrap().kind,
+        Kind::Label { text, .. } if text == "1:23:45"
     ));
 
     bar.apply_view(&BarView {
@@ -589,7 +644,123 @@ fn bar_formats_times_like_youtube_without_leading_zero_on_largest_unit() {
         ..BarView::default()
     });
     assert!(matches!(
-        &bar.widget(WidgetId::Time).unwrap().kind,
-        Kind::Label { text, .. } if text == "\u{2212}1:56:23 / 2:08:27"
+        &bar.widget(WidgetId::Elapsed).unwrap().kind,
+        Kind::Label { text, .. } if text == "12:04"
     ));
+    assert!(matches!(
+        &bar.widget(WidgetId::Total).unwrap().kind,
+        Kind::Label { text, .. } if text == "\u{2212}1:56:23"
+    ));
+}
+
+#[test]
+fn seek_knob_clears_neighbours_and_pill_edges_at_both_extremes() {
+    let audio_min = crate::audio_mode::layout::bar_width(
+        theme::AUDIO_WINDOW_MIN_W as f32,
+        theme::AUDIO_CLIENT_H as f32,
+    );
+    for (mode, min, pad) in [
+        (BarMode::Full, theme::BAR_FULL_MIN_W, theme::BAR_PAD),
+        (BarMode::Audio, audio_min, 6.0),
+    ] {
+        for width in min as u32..=theme::BAR_MAX_W as u32 {
+            for expand in [0.0, 0.1, 0.5, 1.0] {
+                let mut layout = compute_layout_params(&LayoutParams {
+                    mode,
+                    width: width as f32,
+                    cast: true,
+                    volume_expand_t: expand,
+                    ..LayoutParams::default()
+                });
+                layout.sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
+                let i = layout
+                    .iter()
+                    .position(|(id, _)| *id == WidgetId::Seek)
+                    .unwrap();
+                let seek = layout[i].1;
+                let before = layout[i - 1].1.right();
+                let after = layout.get(i + 1).map_or(width as f32, |(_, rect)| rect.x);
+                assert!(seek.x - theme::BAR_KNOB_HOVER_R >= before + pad - 0.01);
+                assert!(seek.right() + theme::BAR_KNOB_HOVER_R <= after - pad + 0.01);
+                assert!(seek.w >= theme::SEEK_MIN_W - 0.01);
+            }
+        }
+    }
+}
+
+#[test]
+fn padded_seek_hit_cannot_take_a_visible_neighbours_click() {
+    let mut bar = BottomBar::new();
+    let make_interactive = |bar: &mut BottomBar, id, rect| {
+        let w = bar.widget_mut(id).unwrap();
+        w.rect = rect;
+        w.visible = true;
+        w.enabled = true;
+    };
+    for neighbour in [WidgetId::Mute, WidgetId::Volume] {
+        bar.widgets.iter_mut().for_each(|w| w.visible = false);
+        make_interactive(&mut bar, neighbour, Rect::new(0.0, 20.0, 30.0, 4.0));
+        make_interactive(&mut bar, WidgetId::Seek, Rect::new(34.0, 20.0, 96.0, 4.0));
+        assert_eq!(bar.hit(29.0, 22.0), Some(neighbour));
+        bar.widget_mut(neighbour).unwrap().enabled = false;
+        assert_eq!(bar.hit(29.0, 22.0), None);
+        assert_eq!(bar.hit(42.0, 22.0), Some(WidgetId::Seek));
+    }
+}
+
+#[test]
+fn volume_track_round_trips_normal_and_boost_values() {
+    for width in [48.0, 64.0] {
+        let track = VolumeTrack::new(width);
+        assert!(((track.boost_start - track.normal_end) * width - theme::CHAPTER_GAP).abs() < 1e-5);
+        for value in [0.0, 50.0, 100.0, 115.0, VOLUME_MAX] {
+            let knob = track.knob((value / VOLUME_MAX) as f32);
+            assert_eq!(track.volume(knob, false), value);
+            if value > 100.0 {
+                assert!(knob > track.boost_start);
+            }
+        }
+        assert_eq!(track.volume(1.0, true), VOLUME_MAX);
+        assert_eq!(track.knob(1.0), 1.0);
+    }
+}
+
+#[test]
+fn volume_gap_and_drag_snap_land_at_unity() {
+    let track = VolumeTrack::new(64.0);
+    for fraction in [
+        track.normal_end,
+        track.knob(NORMAL_FRACTION),
+        track.boost_start,
+    ] {
+        assert_eq!(track.volume(fraction, false), 100.0);
+    }
+    for value in [96.0, 98.0, 102.0, 104.0] {
+        let knob = track.knob((value / VOLUME_MAX) as f32);
+        assert_eq!(track.volume(knob, false), value);
+        let expected = if (value - 100.0).abs() <= 3.0 {
+            100.0
+        } else {
+            value
+        };
+        assert_eq!(track.volume(knob, true), expected);
+    }
+}
+
+#[test]
+fn volume_split_notch_appears_when_knob_covers_unity_gap() {
+    let track = VolumeTrack::new(64.0);
+    let rect = Rect::new(10.0, 28.0, 64.0, 4.0);
+    let unity_x = rect.x + rect.w * track.knob(NORMAL_FRACTION);
+    let notch = track
+        .split_notch(rect, unity_x, 30.0, theme::BAR_KNOB_REST_R)
+        .expect("notch shown at 100%");
+    assert!((notch.w - theme::CHAPTER_GAP).abs() < 1e-5);
+    assert!(notch.x < unity_x && notch.right() > unity_x);
+    let zero_x = rect.x;
+    assert!(
+        track
+            .split_notch(rect, zero_x, 30.0, theme::BAR_KNOB_REST_R)
+            .is_none()
+    );
 }

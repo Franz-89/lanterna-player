@@ -5,23 +5,24 @@ description: Context menu and application menus built from one plain-data model 
 tags: [menus, context-menu, menu-bar]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T09:33:43+01:00
+timestamp: 2026-12-21T11:13:17+01:00
 covers: [windows/src/menus.rs, windows/src/menus/**, macos/Sources/Lanterna/menus/**, macos/Tests/LanternaTests/menus/**, linux/src/menus.rs, linux/src/menus/**]
-src_hash: c8078ae9647a
+src_hash: 0cb19f45090e
 ---
 PURPOSE: every player action reachable by mouse or keyboard menu: tracks, subtitles, playback speed/repeat, video (aspect, rotate, 360), cast, speech, open/recent, settings, About, Picture-in-Picture. One model describes the entries as plain data, so structure, order, checks and enabled state are unit tested without a toolkit; each platform only renders it natively.
 ENTRY:
-- Windows: `App::request_menu_at` / `request_menu_at_keyboard_spot` / `request_menu_from_button` → `menu_state` → `menu::build` (`MenuKind`: `Context`, `Cast`, `Gear`, `Chapters`) → `popup::show` (native HMENU, anchored above the whole bar via `TPM_BOTTOMALIGN` and whole-bar `TPMPARAMS.rcExclude`, right-aligned above `Settings`/`Cast` or left-aligned above `Chapter`) → `App::menu_closed(Action)` (windows/src/menus/menu_ui.rs, menu/popup.rs).
+- Windows: `App::request_menu_at` / `request_menu_at_keyboard_spot` / `request_menu_from_button` → `menu_state` → `menu::build` (`MenuKind`: `Context`, `Cast`) → `popup::show` (native HMENU, anchored above the whole bar via `TPM_BOTTOMALIGN` and whole-bar `TPMPARAMS.rcExclude`, right-aligned above `Cast`) → `App::menu_closed(Action)` (windows/src/menus/menu_ui.rs, menu/popup.rs). The gear button opens the in-window glass panel (`windows/src/panels/gear/`) using shared builders (`speed_entries`, `subtitle_track_entries`, `secondary_subtitle_track_entries`, `audio_track_entries`, `chapter_entries`, `sleep_entries`) and `App::on_menu_action`.
 - macOS: `MainMenu.install` (menu bar), `MainMenu.makeContextMenu` (right click) both from `MenuModel` through `MainMenu.fill`; actions via `runMenuAction`.
 - Linux: `Menus` in linux/src/menus/ui.rs builds a `GMenu` from `menus::build(&MenuState)`; `popup_context_menu` / `popup_context_menu_from_keyboard` / title-bar menu button (F10) in ui/popover.rs.
 FLOW:
-1. App collects a `MenuState` (tracks, delays, repeat, aspect, projection, cast devices, chapters, recent files, speech/translation runs, window flags).
-2. Model code returns entries (`Entry` / `MenuEntry`: item with action, label, checked, enabled, key hint; submenu; separator). Windows `Gear` popup exposes Speed, Subtitles, Audio and Sleep timer; `Chapters` popup and Playback ▸ Chapters submenu list checked chapters bound to `loaded_at` for guarded seeking (`seek_loaded_file`), showing localized `"Capitolo N"` for generic/timestamp titles (`is_generic_title`) and keeping meaningful titles. `take_menu` sets `menu_open` only once a non-empty entry list is built.
+1. App collects core gear inputs through `gear_menu_state`. `menu_state` adds context-menu data including delays, cast devices, audio devices and recents.
+2. Model code returns entries (`Entry` / `MenuEntry`: item with action, label, checked, enabled, key hint; submenu; separator). Windows Playback ▸ Chapters submenu and the gear panel's Chapters sub-panel list checked chapters bound to `loaded_at` for guarded seeking (`seek_loaded_file`), using one builder for checked state and chapter labels. Native entries append timestamps. `take_menu` sets `menu_open` only once a non-empty entry list is built.
 3. Platform renderer shows them; choosing returns an `Action` / `MenuAction` that the app executes (track pick, `SetAspect`, repeat mode...).
 4. Menus rebuild just before opening, so labels, checks and enabled state are current; after a language change they are rebuilt.
 DATA: fixed choices shared by all apps live in core (`SPEEDS` etc. in core/src/media/commands.rs); aspect list (Automatic, 16:9, 4:3, 21:9, 1:1; back to Automatic per file on Linux, kept across files on macOS), speeds 0.5..2.
 CONTRACT: key hints come from the shortcut table (`menu_keys` on Windows and Linux, `MenuKey.of(command)` → `KeyBindings.chord` on macOS). Order, labels and submenus share the same model conventions across platforms.
 RULES:
+- Windows dismisses open gear before posting the native context menu.
 - Windows Open groups the file and address pickers. Video exposes Statistics for audio and video playback. Audio shows the receiver-volume notice when negotiated passthrough is active.
 - Windows Subtitles groups appearance and delay controls, offers a separate Second subtitle submenu, and shows the audio sync action as Start, Cancel with progress or Undo.
 - Windows Playback offers Phone remote control even on the empty screen, and checks it while a session is active. The entry is disabled in PiP.

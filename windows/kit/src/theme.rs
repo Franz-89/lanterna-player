@@ -54,9 +54,13 @@ pub const NOTICE_WARNING_MARK: Color = INK;
 // Not in the Mac theme (it has no such constant).
 /// Space kept between subtitles and the top edge of the bar while it is shown.
 pub const SUBTITLE_BAR_GAP: f32 = 8.0;
-/// Minimum audio window width in dip for Windows' two-row audio bar (fits play, mute, expanded
-/// volume slider and a long clock without clipping).
-pub const AUDIO_TWO_ROW_MIN_W: u32 = 440;
+/// Minimum width of the flexible seek bar in the single-row control bar.
+pub const SEEK_MIN_W: f32 = 96.0;
+/// Minimum full-bar width (fits Play, Mute, expanded Volume, min Seek, CC, Gear and Fullscreen).
+pub const BAR_FULL_MIN_W: f32 = 424.0;
+/// Compact audio window widths, including the cover beside the single-row bar.
+pub const AUDIO_WINDOW_DEFAULT_W: u32 = 660;
+pub const AUDIO_WINDOW_MIN_W: u32 = 432;
 
 // ---- OSD, glyph, tooltip, empty state
 pub const OSD_W: f32 = 760.0;

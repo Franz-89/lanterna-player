@@ -43,6 +43,24 @@ impl App {
         );
     }
 
+    pub(crate) fn run_track_choice(
+        &self,
+        what: &'static str,
+        apply: impl FnOnce(&lanterna_core::Player) -> lanterna_core::Result<()> + Send + 'static,
+    ) {
+        let Some(info) = self.info.as_ref() else {
+            return;
+        };
+        let (load, path, events) = (info.loaded_at, info.path.clone(), self.events.clone());
+        self.engine.run(what, move |p| {
+            if events.matches_load(p, load, &path) {
+                apply(p)
+            } else {
+                Ok(())
+            }
+        });
+    }
+
     fn apply_primary_subtitle(&mut self, track: Option<Track>) {
         let target = track.as_ref().map(|t| t.id);
         if let Some(id) = self.st.subtitle_track {
@@ -54,8 +72,7 @@ impl App {
         self.cancel_subtitle_sync(false);
         self.auto_user_chose_subtitle();
         self.st.subtitle_track = target;
-        self.engine
-            .run("subtitle track", move |p| p.select_subtitle(target));
+        self.run_track_choice("subtitle track", move |p| p.select_subtitle(target));
         self.sync_bar();
         self.cast_tracks_changed();
         match track {

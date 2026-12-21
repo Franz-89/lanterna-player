@@ -7,6 +7,66 @@ use crate::panels::settings::preferences::AbLoop;
 use crate::platform::util::{Rect, fmt_bar_time};
 use crate::strings;
 use crate::theme;
+use lanterna_core::VOLUME_MAX;
+
+/// The local volume slider's 100% mark in its logical range.
+const NORMAL_VOLUME: f32 = 100.0;
+const NORMAL_FRACTION: f32 = NORMAL_VOLUME / VOLUME_MAX as f32;
+
+pub(super) struct VolumeTrack {
+    normal_end: f32,
+    boost_start: f32,
+}
+
+impl VolumeTrack {
+    pub fn new(width: f32) -> Self {
+        // Keep both pieces proportional while the inline slider is opening.
+        let gap = (theme::CHAPTER_GAP / width.max(theme::CHAPTER_GAP)).min(0.25);
+        let normal_end = (1.0 - gap) * NORMAL_FRACTION;
+        Self {
+            normal_end,
+            boost_start: normal_end + gap,
+        }
+    }
+
+    fn knob(&self, value: f32) -> f32 {
+        if value < NORMAL_FRACTION {
+            self.normal_end * value / NORMAL_FRACTION
+        } else if value > NORMAL_FRACTION {
+            self.boost_start
+                + (1.0 - self.boost_start) * (value - NORMAL_FRACTION) / (1.0 - NORMAL_FRACTION)
+        } else {
+            (self.normal_end + self.boost_start) / 2.0
+        }
+    }
+
+    pub fn volume(&self, fraction: f32, dragging: bool) -> f64 {
+        let v = if fraction < self.normal_end {
+            NORMAL_VOLUME * (fraction / self.normal_end)
+        } else if fraction > self.boost_start {
+            NORMAL_VOLUME
+                + (VOLUME_MAX as f32 - NORMAL_VOLUME)
+                    * ((fraction - self.boost_start) / (1.0 - self.boost_start))
+        } else {
+            NORMAL_VOLUME
+        };
+        if dragging && (v - NORMAL_VOLUME).abs() <= 3.0 {
+            f64::from(NORMAL_VOLUME)
+        } else {
+            f64::from(v.round())
+        }
+    }
+
+    /// Returns the split notch rectangle when the knob overlaps the 100% gap so the boost
+    /// boundary stays visible without altering the hit target.
+    pub fn split_notch(&self, track: Rect, played_x: f32, cy: f32, knob_r: f32) -> Option<Rect> {
+        let gap_x0 = track.x + track.w * self.normal_end;
+        let gap_x1 = track.x + track.w * self.boost_start;
+        (gap_x1 > gap_x0 && played_x + knob_r > gap_x0 && played_x - knob_r < gap_x1).then_some(
+            Rect::new(gap_x0, cy - knob_r, gap_x1 - gap_x0, knob_r * 2.0),
+        )
+    }
+}
 
 /// What the bar shows; built by the app from the playback state.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -20,10 +80,11 @@ pub struct BarView {
     pub ended: bool,
     pub volume: f64,
     pub muted: bool,
-    pub has_playlist: bool,
+    pub has_previous: bool,
     pub has_next: bool,
     pub has_subtitles: bool,
     pub subtitles_on: bool,
+    pub gear_open: bool,
     /// A TV is known: the cast button is shown.
     pub cast_available: bool,
     /// The window is a remote control for a TV.
@@ -32,8 +93,6 @@ pub struct BarView {
     pub show_remaining: bool,
     /// Chapter start times in seconds.
     pub chapters: Vec<f64>,
-    /// Current chapter label (`None` when the file has no chapters).
-    pub chapter_name: Option<String>,
     pub ab_loop: AbLoop,
 }
 
@@ -44,14 +103,14 @@ pub enum BarMode {
     Full,
     /// Picture-in-Picture: restore, play/pause and close only.
     Pip,
-    /// Two rows of controls to the right of the cover in the compact audio window.
+    /// Single row of controls to the right of the cover in the compact audio window.
     Audio,
 }
 
 impl BarMode {
     pub fn height(self) -> f32 {
         match self {
-            BarMode::Full => theme::BAR_TWO_ROW_H,
+            BarMode::Full => theme::BAR_H,
             BarMode::Pip => theme::PIP_BAR_H,
             BarMode::Audio => theme::AUDIO_BAR_H,
         }
@@ -66,18 +125,16 @@ impl BarMode {
     }
 }
 
-/// Inputs to the responsive two-row bar layout.
+/// Inputs to the responsive single-row bar layout.
 #[derive(Debug, Clone, Copy)]
 pub struct LayoutParams {
     pub width: f32,
     pub mode: BarMode,
-    pub has_playlist: bool,
-    pub has_chapter: bool,
     pub pip_allowed: bool,
     pub cast: bool,
     pub volume_expand_t: f32,
-    pub time_w: f32,
-    pub chapter_w: f32,
+    pub elapsed_w: f32,
+    pub total_w: f32,
 }
 
 impl Default for LayoutParams {
@@ -85,13 +142,11 @@ impl Default for LayoutParams {
         Self {
             width: theme::BAR_MAX_W,
             mode: BarMode::Full,
-            has_playlist: true,
-            has_chapter: false,
             pip_allowed: true,
             cast: false,
             volume_expand_t: 0.0,
-            time_w: 110.0,
-            chapter_w: 140.0,
+            elapsed_w: 48.0,
+            total_w: 56.0,
         }
     }
 }
@@ -109,7 +164,6 @@ pub fn compute_layout_with(width: f32, mode: BarMode, cast: bool) -> Vec<(Widget
         width,
         mode,
         cast,
-        has_chapter: mode == BarMode::Full,
         ..LayoutParams::default()
     })
 }
@@ -117,8 +171,8 @@ pub fn compute_layout_with(width: f32, mode: BarMode, cast: bool) -> Vec<(Widget
 /// Computes panel-local widget rectangles for `p`.
 pub fn compute_layout_params(p: &LayoutParams) -> Vec<(WidgetId, Rect)> {
     use theme::*;
+    let cy = p.mode.height() / 2.0;
     if p.mode == BarMode::Pip {
-        let cy = p.mode.height() / 2.0;
         let btn = |x: f32, w: f32, h: f32| Rect::new(x, cy - h / 2.0, w, h);
         return vec![
             (WidgetId::Restore, btn(6.0, BUTTON_SIZE, BUTTON_SIZE)),
@@ -134,37 +188,27 @@ pub fn compute_layout_params(p: &LayoutParams) -> Vec<(WidgetId, Rect)> {
     }
 
     let is_audio = p.mode == BarMode::Audio;
-    let pad = if is_audio { 8.0 } else { BAR_PAD };
-    let btn_s = if is_audio { 32.0 } else { BAR_BUTTON_SIZE };
+    let pad = if is_audio { 6.0 } else { BAR_PAD };
+    let btn_s = if is_audio { 32.0 } else { BUTTON_SIZE };
+    let play_s = if is_audio { 36.0 } else { PLAY_SIZE };
     let btn_gap = BAR_BUTTON_GAP;
-    let group_gap = if is_audio { 8.0 } else { BAR_GROUP_GAP };
+    let group_gap = if is_audio { 4.0 } else { 8.0 };
     let vol_max = if is_audio { 48.0 } else { BAR_VOLUME_W };
-    let seek_cy = if is_audio {
-        14.0
-    } else {
-        BAR_TOP_PAD + BAR_PROGRESS_ROW_H / 2.0
-    };
-    let ctrl_cy = if is_audio {
-        44.0
-    } else {
-        BAR_TOP_PAD + BAR_PROGRESS_ROW_H + BAR_CONTROLS_ROW_H / 2.0
-    };
-    let time_gap = if is_audio { 6.0 } else { 8.0 };
-    let show_cc_gear_fs = !is_audio;
+    let vol_gap = 4.0;
+    let seek_min = SEEK_MIN_W;
+    let seek_gap = pad + BAR_KNOB_HOVER_R;
+    let show_video_right = !is_audio;
+    let elapsed_w = p.elapsed_w.max(36.0);
+    let total_w = p.total_w.max(40.0);
 
-    let seek_w = (p.width - 2.0 * pad).max(20.0);
-    let mut out = vec![(
-        WidgetId::Seek,
-        Rect::new(pad, seek_cy - SEEK_TRACK_H / 2.0, seek_w, SEEK_TRACK_H),
-    )];
-
-    let mut show_next = p.has_playlist;
-    let mut show_pip = !is_audio && p.pip_allowed;
+    let mut show_pip = show_video_right && p.pip_allowed;
     let mut show_cast = p.cast;
-    let time_w = p.time_w.max(40.0);
+    let mut show_total = true;
+    let mut show_skip = true;
+    let mut show_elapsed = true;
 
     let right_width = |pip: bool, cast: bool| -> f32 {
-        if show_cc_gear_fs {
+        if show_video_right {
             let count = 3 + usize::from(pip) + usize::from(cast);
             count as f32 * btn_s + (count - 1) as f32 * btn_gap
         } else if cast {
@@ -174,151 +218,140 @@ pub fn compute_layout_params(p: &LayoutParams) -> Vec<(WidgetId, Rect)> {
         }
     };
 
-    let left_width = |next: bool, tw: f32, vol_w: f32, chapter_w: Option<f32>| -> f32 {
-        btn_s
-            + if next { btn_gap + btn_s } else { 0.0 }
-            + btn_gap
-            + btn_s
-            + if vol_w > 0.0 { 4.0 + vol_w } else { 0.0 }
-            + time_gap
-            + tw
-            + chapter_w.map_or(0.0, |cw| 8.0 + cw)
+    let required =
+        |skip: bool, elapsed: bool, total: bool, pip: bool, cast: bool, vol_w: f32| -> f32 {
+            let transport_w = if skip {
+                btn_s + btn_gap + play_s + btn_gap + btn_s
+            } else {
+                play_s
+            };
+            let left_w = transport_w
+                + group_gap
+                + btn_s
+                + if vol_w > 0.0 { vol_gap + vol_w } else { 0.0 }
+                + if elapsed { group_gap + elapsed_w } else { 0.0 };
+            let rw = right_width(pip, cast);
+            let after_seek = if total {
+                seek_gap + total_w + if rw > 0.0 { group_gap + rw } else { 0.0 } + pad
+            } else if rw > 0.0 {
+                seek_gap + rw + pad
+            } else {
+                seek_gap
+            };
+            pad + left_w + seek_gap + seek_min + after_seek
+        };
+
+    // Reserve the expanded volume slider so hovering the speaker never shifts or drops controls.
+    let fits = |skip: bool, elapsed: bool, total: bool, pip: bool, cast: bool| -> bool {
+        required(skip, elapsed, total, pip, cast, vol_max) <= p.width + 0.01
     };
 
-    let fits = |next: bool, pip: bool, cast: bool, chapter_w: Option<f32>| -> bool {
-        let rw = right_width(pip, cast);
-        // Reserve the expanded volume slider so hovering the speaker never loses the slider or
-        // shifts optional controls out of the bar.
-        let lw = left_width(next, time_w, vol_max, chapter_w);
-        pad + lw + if rw > 0.0 { group_gap + rw } else { 0.0 } + pad <= p.width + 0.01
-    };
-
-    // Hide in fixed order until the row fits: chapter name, Next, Picture-in-Picture, Cast.
-    let mut chapter_w = if !is_audio && p.has_chapter {
-        let rw = right_width(show_pip, show_cast);
-        let lw_no_chap = left_width(show_next, time_w, vol_max, None);
-        let avail =
-            p.width - pad - lw_no_chap - if rw > 0.0 { group_gap + rw } else { 0.0 } - pad - 8.0;
-        (avail >= CHAPTER_LABEL_MIN_W).then(|| {
-            p.chapter_w
-                .clamp(CHAPTER_LABEL_MIN_W, CHAPTER_LABEL_MAX_W)
-                .min(avail)
-        })
-    } else {
-        None
-    };
-
-    if !fits(show_next, show_pip, show_cast, chapter_w) {
-        show_next = false;
-    }
-    if !fits(show_next, show_pip, show_cast, chapter_w) {
+    // Narrow hiding order: PiP, Cast, total time, Previous/Next (together), elapsed time.
+    if show_pip && !fits(show_skip, show_elapsed, show_total, show_pip, show_cast) {
         show_pip = false;
     }
-    if !fits(show_next, show_pip, show_cast, chapter_w) {
+    if show_cast && !fits(show_skip, show_elapsed, show_total, show_pip, show_cast) {
         show_cast = false;
+    }
+    if !fits(show_skip, show_elapsed, show_total, show_pip, show_cast) {
+        show_total = false;
+    }
+    if !fits(show_skip, show_elapsed, show_total, show_pip, show_cast) {
+        show_skip = false;
+    }
+    if !fits(show_skip, show_elapsed, show_total, show_pip, show_cast) {
+        show_elapsed = false;
     }
 
     let vol_w_target = vol_max * p.volume_expand_t.clamp(0.0, 1.0);
-    let rw = right_width(show_pip, show_cast);
-    // In audio mode keep a usable slider while allowing a long measured time label to fit.
-    let min_vol_reserve = if is_audio {
-        vol_w_target.min(32.0)
+    let vol_w = if vol_w_target > 0.0 {
+        let used_no_vol = required(
+            show_skip,
+            show_elapsed,
+            show_total,
+            show_pip,
+            show_cast,
+            0.0,
+        );
+        let free = (p.width - used_no_vol - vol_gap).max(0.0);
+        vol_w_target.min(free)
     } else {
-        vol_w_target
+        0.0
     };
-    let max_time_w = (p.width
-        - pad
-        - (btn_s + if show_next { btn_gap + btn_s } else { 0.0 } + btn_gap + btn_s + time_gap)
-        - if min_vol_reserve > 0.0 {
-            4.0 + min_vol_reserve
-        } else {
-            0.0
-        }
-        - if rw > 0.0 { group_gap + rw } else { 0.0 }
-        - pad)
-        .max(40.0);
-    let time_w = time_w.min(max_time_w);
 
-    let mut vol_w = vol_w_target;
-    if vol_w > 0.0 {
-        let lw_no_vol = left_width(show_next, time_w, 0.0, chapter_w);
-        let free =
-            (p.width - pad - lw_no_vol - if rw > 0.0 { group_gap + rw } else { 0.0 } - pad - 4.0)
-                .max(0.0);
-        if vol_w > free {
-            if let Some(cw) = chapter_w.as_mut() {
-                let extra = (*cw - CHAPTER_LABEL_MIN_W).max(0.0);
-                let take = (vol_w - free).min(extra);
-                *cw -= take;
-            }
-            let lw_no_vol = left_width(show_next, time_w, 0.0, chapter_w);
-            let free2 = (p.width
-                - pad
-                - lw_no_vol
-                - if rw > 0.0 { group_gap + rw } else { 0.0 }
-                - pad
-                - 4.0)
-                .max(0.0);
-            vol_w = vol_w.min(free2);
-        }
-    }
-
-    let btn = |x: f32| Rect::new(x, ctrl_cy - btn_s / 2.0, btn_s, btn_s);
+    let box_at = |x: f32, side: f32| Rect::new(x, cy - side / 2.0, side, side);
+    let mut out = Vec::new();
     let mut x = pad;
-    out.push((WidgetId::PlayPause, btn(x)));
-    x += btn_s;
-    if show_next {
+    if show_skip {
+        out.push((WidgetId::Previous, box_at(x, btn_s)));
+        x += btn_s + btn_gap;
+    }
+    out.push((WidgetId::PlayPause, box_at(x, play_s)));
+    x += play_s;
+    if show_skip {
         x += btn_gap;
-        out.push((WidgetId::Next, btn(x)));
+        out.push((WidgetId::Next, box_at(x, btn_s)));
         x += btn_s;
     }
-    x += btn_gap;
-    out.push((WidgetId::Mute, btn(x)));
+    x += group_gap;
+    out.push((WidgetId::Mute, box_at(x, btn_s)));
     x += btn_s;
     if vol_w >= 8.0 {
         out.push((
             WidgetId::Volume,
             Rect::new(
-                x + 4.0,
-                ctrl_cy - VOLUME_TRACK_H / 2.0,
+                x + vol_gap,
+                cy - VOLUME_TRACK_H / 2.0,
                 vol_w,
                 VOLUME_TRACK_H,
             ),
         ));
     }
     if vol_w > 0.0 {
-        x += 4.0 + vol_w;
+        x += vol_gap + vol_w;
     }
-    x += time_gap;
-    out.push((WidgetId::Time, Rect::new(x, ctrl_cy - 16.0, time_w, 32.0)));
-    x += time_w;
-    if let Some(cw) = chapter_w {
-        out.push((
-            WidgetId::Chapter,
-            Rect::new(x + 8.0, ctrl_cy - 16.0, cw, 32.0),
-        ));
+    if show_elapsed {
+        x += group_gap;
+        out.push((WidgetId::Elapsed, Rect::new(x, cy - 16.0, elapsed_w, 32.0)));
+        x += elapsed_w;
     }
+    let seek_x = x + seek_gap;
 
+    let rw = right_width(show_pip, show_cast);
+    let mut rx = p.width - pad;
     if rw > 0.0 {
-        let mut rx = p.width - pad - rw;
-        if show_cc_gear_fs {
-            out.push((WidgetId::Subtitles, btn(rx)));
-            rx += btn_s + btn_gap;
-            out.push((WidgetId::Settings, btn(rx)));
-            rx += btn_s + btn_gap;
+        let mut r_start = rx - rw;
+        if show_video_right {
+            out.push((WidgetId::Subtitles, box_at(r_start, btn_s)));
+            r_start += btn_s + btn_gap;
+            out.push((WidgetId::Settings, box_at(r_start, btn_s)));
+            r_start += btn_s + btn_gap;
             if show_pip {
-                out.push((WidgetId::Pip, btn(rx)));
-                rx += btn_s + btn_gap;
+                out.push((WidgetId::Pip, box_at(r_start, btn_s)));
+                r_start += btn_s + btn_gap;
             }
             if show_cast {
-                out.push((WidgetId::Cast, btn(rx)));
-                rx += btn_s + btn_gap;
+                out.push((WidgetId::Cast, box_at(r_start, btn_s)));
+                r_start += btn_s + btn_gap;
             }
-            out.push((WidgetId::Fullscreen, btn(rx)));
+            out.push((WidgetId::Fullscreen, box_at(r_start, btn_s)));
         } else if show_cast {
-            out.push((WidgetId::Cast, btn(rx)));
+            out.push((WidgetId::Cast, box_at(r_start, btn_s)));
         }
+        rx -= rw + if show_total { group_gap } else { seek_gap };
     }
+    if show_total {
+        rx -= total_w;
+        out.push((WidgetId::Total, Rect::new(rx, cy - 16.0, total_w, 32.0)));
+        rx -= seek_gap;
+    } else if rw == 0.0 {
+        rx -= BAR_KNOB_HOVER_R;
+    }
+    let seek_w = (rx - seek_x).max(0.0);
+    out.push((
+        WidgetId::Seek,
+        Rect::new(seek_x, cy - SEEK_TRACK_H / 2.0, seek_w, SEEK_TRACK_H),
+    ));
     out
 }
 
@@ -336,14 +369,12 @@ pub struct BottomBar {
     pub widgets: Vec<Widget>,
     pub width: f32,
     pub mode: BarMode,
-    has_playlist: bool,
-    has_chapter: bool,
     pip_allowed: bool,
     /// The cast button takes part in the layout.
     cast: bool,
     volume_expand_t: f32,
-    time_w: f32,
-    chapter_w: f32,
+    elapsed_w: f32,
+    total_w: f32,
 }
 
 fn slider(track_h: f32, hover_h: f32) -> Kind {
@@ -372,61 +403,63 @@ impl BottomBar {
         };
         let widgets = vec![
             Widget::new(
-                WidgetId::Seek,
-                slider(theme::SEEK_TRACK_H, theme::SEEK_TRACK_HOVER_H),
+                WidgetId::Previous,
+                icon(Icon::SkipPrevious, theme::PANEL_ICON_SIZE),
             ),
             Widget::new(
                 WidgetId::PlayPause,
                 icon(Icon::PlayArrow, theme::BAR_ICON_SIZE),
             ),
-            Widget::new(WidgetId::Next, icon(Icon::SkipNext, theme::BAR_ICON_SIZE)),
-            Widget::new(WidgetId::Mute, icon(Icon::VolumeUp, theme::BAR_ICON_SIZE)),
+            Widget::new(WidgetId::Next, icon(Icon::SkipNext, theme::PANEL_ICON_SIZE)),
+            Widget::new(WidgetId::Mute, icon(Icon::VolumeUp, theme::PANEL_ICON_SIZE)),
             Widget::new(
                 WidgetId::Volume,
                 slider(theme::VOLUME_TRACK_H, theme::VOLUME_TRACK_H + 2.0),
             ),
             Widget {
                 clickable: true,
-                ..Widget::new(WidgetId::Time, label(false))
+                ..Widget::new(WidgetId::Elapsed, label(true))
             },
+            Widget::new(
+                WidgetId::Seek,
+                slider(theme::SEEK_TRACK_H, theme::SEEK_TRACK_HOVER_H),
+            ),
             Widget {
                 clickable: true,
-                ..Widget::new(WidgetId::Chapter, label(false))
+                ..Widget::new(WidgetId::Total, label(false))
             },
             Widget::new(
                 WidgetId::Subtitles,
-                icon(Icon::ClosedCaption, theme::BAR_ICON_SIZE),
+                icon(Icon::ClosedCaption, theme::PANEL_ICON_SIZE),
             ),
             Widget::new(
                 WidgetId::Settings,
-                icon(Icon::Settings, theme::BAR_ICON_SIZE),
+                icon(Icon::Settings, theme::PANEL_ICON_SIZE),
             ),
             Widget::new(
                 WidgetId::Pip,
-                icon(Icon::PictureInPictureAlt, theme::BAR_ICON_SIZE),
+                icon(Icon::PictureInPictureAlt, theme::PANEL_ICON_SIZE),
             ),
-            Widget::new(WidgetId::Cast, icon(Icon::Cast, theme::BAR_ICON_SIZE)),
+            Widget::new(WidgetId::Cast, icon(Icon::Cast, theme::PANEL_ICON_SIZE)),
             Widget::new(
                 WidgetId::Fullscreen,
-                icon(Icon::Fullscreen, theme::BAR_ICON_SIZE),
+                icon(Icon::Fullscreen, theme::PANEL_ICON_SIZE),
             ),
             Widget::new(
                 WidgetId::Restore,
-                icon(Icon::FullscreenExit, theme::BAR_ICON_SIZE),
+                icon(Icon::FullscreenExit, theme::PANEL_ICON_SIZE),
             ),
-            Widget::new(WidgetId::Close, icon(Icon::Close, theme::BAR_ICON_SIZE)),
+            Widget::new(WidgetId::Close, icon(Icon::Close, theme::PANEL_ICON_SIZE)),
         ];
         let mut bar = BottomBar {
             widgets,
             width: 0.0,
             mode: BarMode::Full,
-            has_playlist: false,
-            has_chapter: false,
             pip_allowed: true,
             cast: false,
             volume_expand_t: 0.0,
-            time_w: 110.0,
-            chapter_w: 140.0,
+            elapsed_w: 48.0,
+            total_w: 56.0,
         };
         bar.set_width(theme::BAR_MAX_W);
         bar
@@ -469,13 +502,11 @@ impl BottomBar {
         let layout = compute_layout_params(&LayoutParams {
             width: self.width,
             mode: self.mode,
-            has_playlist: self.has_playlist,
-            has_chapter: self.has_chapter,
             pip_allowed: self.pip_allowed,
             cast: self.cast,
             volume_expand_t: self.volume_expand_t,
-            time_w: self.time_w,
-            chapter_w: self.chapter_w,
+            elapsed_w: self.elapsed_w,
+            total_w: self.total_w,
         });
         for w in &mut self.widgets {
             match layout.iter().find(|(id, _)| *id == w.id) {
@@ -489,6 +520,13 @@ impl BottomBar {
     }
 
     pub fn hit(&self, x: f32, y: f32) -> Option<WidgetId> {
+        if let Some(w) = self
+            .widgets
+            .iter()
+            .find(|w| w.visible && w.rect.contains(x, y))
+        {
+            return w.is_interactive().then_some(w.id);
+        }
         self.widgets
             .iter()
             .rev()
@@ -506,12 +544,7 @@ impl BottomBar {
     }
 
     fn widget_hit_rect(w: &Widget) -> Rect {
-        let hit_h = if w.id == WidgetId::Seek {
-            theme::BAR_PROGRESS_ROW_H
-        } else {
-            theme::SLIDER_HIT_H
-        };
-        w.hit_rect(hit_h)
+        w.hit_rect(theme::SLIDER_HIT_H)
     }
 
     /// True when the pointer sits on the speaker button, the expanded slider, or the 4 dip gap
@@ -542,16 +575,11 @@ impl BottomBar {
     /// Ids of the widgets Tab can reach, in visual order.
     pub fn focus_order(&self) -> Vec<WidgetId> {
         let mut items: Vec<&Widget> = self.widgets.iter().filter(|w| w.is_interactive()).collect();
-        // Top progress row first, then bottom controls row left-to-right.
         items.sort_by(|a, b| {
-            let row_a = (a.id != WidgetId::Seek) as u8;
-            let row_b = (b.id != WidgetId::Seek) as u8;
-            row_a.cmp(&row_b).then_with(|| {
-                a.rect
-                    .x
-                    .partial_cmp(&b.rect.x)
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            })
+            a.rect
+                .x
+                .partial_cmp(&b.rect.x)
+                .unwrap_or(std::cmp::Ordering::Equal)
         });
         items.into_iter().map(|w| w.id).collect()
     }
@@ -563,18 +591,11 @@ impl BottomBar {
             return Some(id);
         }
         let origin_idx = self.widgets.iter().position(|w| w.id == id)?;
-        let same_row = |wid: WidgetId| (wid == WidgetId::Seek) == (id == WidgetId::Seek);
         self.widgets
             .iter()
             .enumerate()
             .filter(|(_, w)| w.is_interactive())
-            .min_by_key(|&(i, w)| {
-                (
-                    u8::from(!same_row(w.id)),
-                    i.abs_diff(origin_idx),
-                    usize::from(i > origin_idx),
-                )
-            })
+            .min_by_key(|&(i, _)| (i.abs_diff(origin_idx), usize::from(i > origin_idx)))
             .map(|(_, w)| w.id)
     }
 
@@ -583,14 +604,10 @@ impl BottomBar {
     pub fn a11y_order(&self) -> Vec<WidgetId> {
         let mut items: Vec<&Widget> = self.widgets.iter().filter(|w| w.visible).collect();
         items.sort_by(|a, b| {
-            let row_a = (a.id != WidgetId::Seek) as u8;
-            let row_b = (b.id != WidgetId::Seek) as u8;
-            row_a.cmp(&row_b).then_with(|| {
-                a.rect
-                    .x
-                    .partial_cmp(&b.rect.x)
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            })
+            a.rect
+                .x
+                .partial_cmp(&b.rect.x)
+                .unwrap_or(std::cmp::Ordering::Equal)
         });
         let mut out = Vec::with_capacity(items.len() + 1);
         let mut has_volume = items.iter().any(|w| w.id == WidgetId::Volume);
@@ -613,45 +630,39 @@ impl BottomBar {
     pub fn apply_view_with_widths(
         &mut self,
         v: &BarView,
-        measured_time_w: Option<f32>,
-        measured_chapter_w: Option<f32>,
+        measured_elapsed_w: Option<f32>,
+        measured_total_w: Option<f32>,
     ) -> bool {
         let before = self.widgets.clone();
         let dur = v.duration.max(0.0);
-        let next_time_w = measured_time_w.unwrap_or_else(|| {
-            let longest_time = if dur > 0.0 {
-                let total = fmt_bar_time(dur);
-                let zeros: String = total
-                    .chars()
-                    .map(|c| if c.is_ascii_digit() { '0' } else { c })
-                    .collect();
-                format!(
-                    "{} / {total}",
-                    strings::text_with(strings::Key::RemainingTime, &[("time", &zeros)])
-                )
+        let zeros = if dur > 0.0 {
+            fmt_bar_time(dur)
+                .chars()
+                .map(|c| if c.is_ascii_digit() { '0' } else { c })
+                .collect::<String>()
+        } else {
+            "0:00".to_string()
+        };
+        let next_elapsed_w =
+            measured_elapsed_w.unwrap_or_else(|| estimate_text_width(&zeros) + theme::BAR_TIME_PAD);
+        let next_total_w = measured_total_w.unwrap_or_else(|| {
+            let probe = if dur > 0.0 {
+                strings::text_with(strings::Key::RemainingTime, &[("time", &zeros)])
             } else {
-                "0:00:00".to_string()
+                "0:00".to_string()
             };
-            estimate_text_width(&longest_time) + theme::BAR_TIME_PAD
-        });
-        let next_chapter_w = v.chapter_name.as_deref().map_or(self.chapter_w, |name| {
-            measured_chapter_w.unwrap_or_else(|| estimate_text_width(name) + theme::BAR_TIME_PAD)
+            estimate_text_width(&probe) + theme::BAR_TIME_PAD
         });
         let pip_allowed = !v.audio_mode;
-        let has_chapter = v.chapter_name.is_some();
         if self.cast != v.cast_available
-            || self.has_playlist != v.has_playlist
-            || self.has_chapter != has_chapter
             || self.pip_allowed != pip_allowed
-            || (self.time_w - next_time_w).abs() > 0.5
-            || (self.chapter_w - next_chapter_w).abs() > 0.5
+            || (self.elapsed_w - next_elapsed_w).abs() > 0.5
+            || (self.total_w - next_total_w).abs() > 0.5
         {
             self.cast = v.cast_available;
-            self.has_playlist = v.has_playlist;
-            self.has_chapter = has_chapter;
             self.pip_allowed = pip_allowed;
-            self.time_w = next_time_w;
-            self.chapter_w = next_chapter_w;
+            self.elapsed_w = next_elapsed_w;
+            self.total_w = next_total_w;
             self.relayout();
         }
         let frac = |t: f64| {
@@ -666,11 +677,23 @@ impl BottomBar {
                 f(w);
             }
         };
-        let icon_s = if self.mode == BarMode::Audio {
+        let play_icon_s = if self.mode == BarMode::Audio {
             20.0
         } else {
             theme::BAR_ICON_SIZE
         };
+        let icon_s = if self.mode == BarMode::Audio {
+            18.0
+        } else {
+            theme::PANEL_ICON_SIZE
+        };
+        set(self, WidgetId::Previous, &|w| {
+            w.enabled = v.has_previous;
+            w.kind = Kind::IconButton {
+                icon: Icon::SkipPrevious,
+                size: icon_s,
+            };
+        });
         set(self, WidgetId::PlayPause, &|w| {
             w.enabled = v.has_media;
             w.kind = Kind::IconButton {
@@ -681,7 +704,7 @@ impl BottomBar {
                 } else {
                     Icon::Pause
                 },
-                size: icon_s,
+                size: play_icon_s,
             };
         });
         set(self, WidgetId::Next, &|w| {
@@ -691,29 +714,25 @@ impl BottomBar {
                 size: icon_s,
             };
         });
-        let time_text = if dur > 0.0 {
-            let left = if v.show_remaining {
-                strings::remaining_time(dur - v.position)
-            } else {
-                fmt_bar_time(v.position)
-            };
-            format!("{left} / {}", fmt_bar_time(dur))
-        } else {
-            fmt_bar_time(v.position)
-        };
-        set(self, WidgetId::Time, &|w| {
+        let clickable_time = v.has_media && dur > 0.0;
+        set(self, WidgetId::Elapsed, &|w| {
             w.enabled = v.has_media;
-            w.clickable = v.has_media && dur > 0.0;
+            w.clickable = clickable_time;
             w.kind = Kind::Label {
-                text: time_text.clone(),
+                text: fmt_bar_time(v.position),
                 right_aligned: false,
             };
         });
-        set(self, WidgetId::Chapter, &|w| {
-            w.enabled = v.has_media && has_chapter;
-            w.clickable = has_chapter;
+        let total_text = if v.show_remaining && dur > 0.0 {
+            strings::remaining_time(dur - v.position)
+        } else {
+            fmt_bar_time(dur)
+        };
+        set(self, WidgetId::Total, &|w| {
+            w.enabled = v.has_media;
+            w.clickable = clickable_time;
             w.kind = Kind::Label {
-                text: v.chapter_name.clone().unwrap_or_default(),
+                text: total_text.clone(),
                 right_aligned: false,
             };
         });
@@ -755,11 +774,20 @@ impl BottomBar {
         });
         set(self, WidgetId::Volume, &|w| {
             if let Some(s) = w.slider_mut() {
+                let max = if v.casting {
+                    f64::from(NORMAL_VOLUME)
+                } else {
+                    VOLUME_MAX
+                };
                 s.value = if v.muted {
                     0.0
                 } else {
-                    (v.volume / 100.0).clamp(0.0, 1.0) as f32
+                    (v.volume / max).clamp(0.0, 1.0) as f32
                 };
+                s.ticks.clear();
+                if !v.casting {
+                    s.ticks.push(NORMAL_FRACTION);
+                }
             }
         });
         set(self, WidgetId::Subtitles, &|w| {
@@ -776,6 +804,7 @@ impl BottomBar {
         });
         set(self, WidgetId::Settings, &|w| {
             w.enabled = v.has_media;
+            w.active = v.gear_open;
         });
         set(self, WidgetId::Pip, &|w| {
             w.enabled = v.has_media && !v.audio_mode;
@@ -849,7 +878,12 @@ pub fn draw_widget(c: &Canvas, w: &Widget) -> Result<()> {
             } else {
                 theme::ICON
             };
-            c.icon(*icon, r, *size, color)?;
+            let angle = if w.id == WidgetId::Settings && w.active {
+                30.0_f32.to_radians()
+            } else {
+                0.0
+            };
+            c.icon_rotated(*icon, r, *size, color, angle)?;
             if w.id == WidgetId::Subtitles && w.active {
                 let (cx, cy) = r.center();
                 c.fill_rrect(
@@ -888,7 +922,7 @@ pub fn draw_widget(c: &Canvas, w: &Widget) -> Result<()> {
             if w.pressed && w.clickable {
                 c.fill_rrect(r, radius, theme::PRESSED_BG);
             }
-            if w.id == WidgetId::Time {
+            if w.id == WidgetId::Elapsed || w.id == WidgetId::Total {
                 c.text(
                     text,
                     r,
@@ -899,8 +933,6 @@ pub fn draw_widget(c: &Canvas, w: &Widget) -> Result<()> {
                         theme::TEXT_DIM
                     },
                 );
-            } else if w.id == WidgetId::Chapter {
-                c.text(text, r.inflate(-8.0, 0.0), &c.fonts.chapter, theme::TEXT);
             } else {
                 let color = if w.enabled && *right_aligned {
                     theme::TEXT
@@ -938,17 +970,29 @@ fn draw_slider(c: &Canvas, rect: Rect, id: WidgetId, s: &Slider, enabled: bool, 
     let (_, cy) = rect.center();
     let track = Rect::new(rect.x, cy - th / 2.0, rect.w, th);
     let dim = if enabled { 1.0 } else { 0.5 };
-    let played_x = track.x + track.w * s.value;
+    let volume = (id == WidgetId::Volume && !s.ticks.is_empty()).then(|| VolumeTrack::new(track.w));
+    let knob = volume.as_ref().map_or(s.value, |v| v.knob(s.value));
+    let played_x = track.x + track.w * knob;
     let buffered_x = track.x + track.w * s.buffered;
-    let played_color = if id == WidgetId::Volume {
-        theme::WARM
-    } else {
-        theme::SLIDER_PLAYED
-    };
     for (a, b) in track_segments(&s.ticks) {
         let gap = theme::CHAPTER_GAP / 2.0;
-        let x0 = track.x + track.w * a + if a > 0.0 { gap } else { 0.0 };
-        let x1 = track.x + track.w * b - if b < 1.0 { gap } else { 0.0 };
+        let (x0, x1) = if let Some(volume) = &volume {
+            if a == 0.0 {
+                (track.x, track.x + track.w * volume.normal_end)
+            } else {
+                (track.x + track.w * volume.boost_start, track.right())
+            }
+        } else {
+            (
+                track.x + track.w * a + if a > 0.0 { gap } else { 0.0 },
+                track.x + track.w * b - if b < 1.0 { gap } else { 0.0 },
+            )
+        };
+        let played_color = if id == WidgetId::Volume && (a > 0.0 || volume.is_none()) {
+            theme::WARM
+        } else {
+            theme::SLIDER_PLAYED
+        };
         if x1 <= x0 {
             continue;
         }
@@ -1005,6 +1049,12 @@ fn draw_slider(c: &Canvas, rect: Rect, id: WidgetId, s: &Slider, enabled: bool, 
         };
         c.fill_circle(played_x, cy + 0.75, knob + 1.0, theme::Color::black(0.28));
         c.fill_circle(played_x, cy, knob, knob_color);
+        if let Some(notch) = volume
+            .as_ref()
+            .and_then(|v| v.split_notch(track, played_x, cy, knob))
+        {
+            c.fill_rrect(notch, 0.5, theme::GLASS);
+        }
     }
 }
 

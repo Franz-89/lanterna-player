@@ -1,10 +1,12 @@
 //! Keyboard input and keyboard focus.
 
 use crate::app::App;
+use crate::draw::Ui;
 use crate::draw::widgets::WidgetId;
 use crate::input::{self, Command, Mods};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_DOWN, VK_LEFT, VK_MENU, VK_RIGHT, VK_SHIFT, VK_UP,
+    GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_MENU, VK_NEXT,
+    VK_PRIOR, VK_RIGHT, VK_SHIFT, VK_UP,
 };
 
 /// Whether holding the key keeps repeating the command: seeking, volume, stepping, 360 view and delays do,
@@ -24,6 +26,75 @@ fn repeats(cmd: Command) -> bool {
     )
 }
 
+/// Computes the target `(volume, unmute)` when `Mute` or `Volume` holds keyboard focus.
+fn volume_focus_key(
+    id: WidgetId,
+    vk: u16,
+    mods: Mods,
+    repeat: bool,
+    current: f64,
+    max: f64,
+) -> Option<(f64, bool)> {
+    if mods.ctrl || mods.alt || mods.shift {
+        return None;
+    }
+    if !matches!(id, WidgetId::Mute | WidgetId::Volume) {
+        return None;
+    }
+    let key = VIRTUAL_KEY(vk);
+    if id == WidgetId::Volume {
+        match key {
+            VK_HOME => return (!repeat).then_some((0.0, false)),
+            VK_END => {
+                if repeat {
+                    return None;
+                }
+                let target = if current < 100.0 { 100.0 } else { max };
+                let clamped = target.min(max);
+                return Some((clamped, clamped > 0.0));
+            }
+            VK_PRIOR => return Some((input::stepped_volume(current, 1, 10).min(max), true)),
+            VK_NEXT => return Some((input::stepped_volume(current, -1, 10).min(max), false)),
+            _ => {}
+        }
+    }
+    match key {
+        VK_LEFT | VK_DOWN => Some((input::stepped_volume(current, -1, 5).min(max), false)),
+        VK_RIGHT | VK_UP => Some((input::stepped_volume(current, 1, 5).min(max), true)),
+        _ => None,
+    }
+}
+
+fn reconciled_focus_target(
+    lost: WidgetId,
+    empty_visible: bool,
+    controls_visible: bool,
+    has_media: bool,
+    ui: &Ui,
+) -> Option<WidgetId> {
+    if empty_visible {
+        ui.empty_widgets
+            .iter()
+            .find(|w| w.is_interactive())
+            .map(|w| w.id)
+    } else if lost.is_prompt() {
+        ui.prompts
+            .visible()
+            .filter(|p| p.button.is_interactive())
+            .map(|p| p.button.id)
+            .next()
+            .or_else(|| {
+                (controls_visible && has_media)
+                    .then(|| ui.bar.focus_order().into_iter().last())
+                    .flatten()
+            })
+    } else if controls_visible && has_media {
+        ui.bar.nearest_interactive(lost)
+    } else {
+        None
+    }
+}
+
 impl App {
     pub(crate) fn mods() -> Mods {
         // SAFETY: plain key state queries.
@@ -38,35 +109,30 @@ impl App {
     }
 
     pub fn on_key_down(&mut self, vk: u16, repeat: bool) {
-        if self.settings_open && self.settings_key(vk, Self::mods(), repeat) {
+        let mods = Self::mods();
+        if self.settings_open && self.settings_key(vk, mods, repeat) {
             self.activity();
             self.flush();
             return;
         }
-        if self.next_card_key(vk) {
+        if self.next_prompt_key(vk, mods, repeat) {
             self.activity();
             self.flush();
             return;
         }
         // Any key stops a coasting or returning 360 view.
         self.cancel_view_motion();
-        let mods = Self::mods();
-        // While speaker or volume slider has keyboard focus, arrows step the volume.
-        if matches!(self.focus, Some(WidgetId::Mute | WidgetId::Volume))
-            && !mods.ctrl
-            && !mods.alt
-            && !mods.shift
-        {
-            let dir = match VIRTUAL_KEY(vk) {
-                VK_LEFT | VK_DOWN => Some(-1),
-                VK_RIGHT | VK_UP => Some(1),
-                _ => None,
+        // While speaker or volume slider has keyboard focus, arrows (and Home/End/PageUp/PageDown on the slider) step the volume.
+        if let Some(id) = self.focus {
+            let max = if self.cast_active() {
+                100.0
+            } else {
+                lanterna_core::VOLUME_MAX
             };
-            if let Some(d) = dir {
+            let current = self.playback_view().volume;
+            if let Some((v, unmute)) = volume_focus_key(id, vk, mods, repeat, current, max) {
                 self.activity();
-                let current = self.playback_view().volume;
-                let v = input::stepped_volume(current, d, 5);
-                self.set_volume(v, d > 0);
+                self.set_volume(v, unmute);
                 self.flush();
                 return;
             }
@@ -99,6 +165,7 @@ impl App {
     }
 
     pub(crate) fn focus_clear(&mut self) {
+        self.focus_visible = false;
         if let Some(id) = self.focus.take()
             && let Some(w) = self.ui.as_mut().and_then(|u| u.widget_mut(id))
         {
@@ -110,14 +177,19 @@ impl App {
     }
 
     pub(crate) fn set_focus(&mut self, target: Option<WidgetId>) {
-        if self.focus == target {
+        self.set_focus_with_visibility(target, true);
+    }
+
+    fn set_focus_with_visibility(&mut self, target: Option<WidgetId>, visible: bool) {
+        if self.focus == target && self.focus_visible == visible {
             return;
         }
         self.focus_clear();
         if let Some(id) = target {
             self.focus = Some(id);
+            self.focus_visible = visible;
             if let Some(w) = self.ui.as_mut().and_then(|u| u.widget_mut(id)) {
-                w.focused = true;
+                w.focused = visible;
             }
             self.dirty_bar = true;
             self.dirty_empty = true;
@@ -159,18 +231,18 @@ impl App {
             return;
         }
         let next = self.ui.as_ref().and_then(|ui| {
-            if self.empty_visible() {
-                ui.empty_widgets
-                    .iter()
-                    .find(|w| w.is_interactive())
-                    .map(|w| w.id)
-            } else if self.controls_visible && self.has_media && !id.is_prompt() {
-                ui.bar.nearest_interactive(id)
-            } else {
-                None
-            }
+            reconciled_focus_target(
+                id,
+                self.empty_visible(),
+                self.controls_visible,
+                self.has_media,
+                ui,
+            )
         });
-        self.set_focus(next);
+        self.set_focus_with_visibility(next, self.focus_visible);
+        if next.is_none() && !self.settings_open {
+            crate::a11y::uia::raise_focus_changed(self.hwnd, crate::a11y::uia::ElemId::Root);
+        }
     }
 
     pub(crate) fn move_focus(&mut self, backwards: bool) {
@@ -182,7 +254,9 @@ impl App {
                 .map(|w| w.id)
                 .collect()
         } else if self.controls_visible && self.has_media {
-            ui.bar.focus_order()
+            let mut order = ui.bar.focus_order();
+            order.extend(ui.prompts.visible().map(|p| p.button.id));
+            order
         } else {
             return;
         };
@@ -205,6 +279,11 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::controls::bottom_bar::BarView;
+    use crate::platform::util::Rect;
+    use crate::series::prompts::PromptButton;
+    use lanterna_core::media::chapters::ChapterKind;
+    use windows::Win32::Foundation::HWND;
 
     #[test]
     fn only_continuous_commands_repeat() {
@@ -220,5 +299,75 @@ mod tests {
             let cmd = input::map_char(c).expect("speed key is bound");
             assert!(!repeats(cmd));
         }
+    }
+
+    #[test]
+    fn volume_slider_keys_support_home_end_and_page_steps() {
+        let plain = Mods::default();
+        let max = lanterna_core::VOLUME_MAX;
+        assert_eq!(
+            volume_focus_key(WidgetId::Volume, VK_HOME.0, plain, false, 75.0, max),
+            Some((0.0, false))
+        );
+        assert_eq!(
+            volume_focus_key(WidgetId::Volume, VK_END.0, plain, false, 75.0, max),
+            Some((100.0, true))
+        );
+        assert_eq!(
+            volume_focus_key(WidgetId::Volume, VK_END.0, plain, false, 100.0, max),
+            Some((130.0, true))
+        );
+        assert_eq!(
+            volume_focus_key(WidgetId::Volume, VK_END.0, plain, true, 100.0, max),
+            None
+        );
+        assert_eq!(
+            volume_focus_key(WidgetId::Volume, VK_END.0, plain, false, 100.0, 100.0),
+            Some((100.0, true))
+        );
+        assert_eq!(
+            volume_focus_key(WidgetId::Volume, VK_PRIOR.0, plain, false, 95.0, max),
+            Some((105.0, true))
+        );
+        assert_eq!(
+            volume_focus_key(WidgetId::Volume, VK_NEXT.0, plain, false, 105.0, max),
+            Some((95.0, false))
+        );
+        assert_eq!(
+            volume_focus_key(WidgetId::Mute, VK_HOME.0, plain, false, 75.0, max),
+            None
+        );
+    }
+
+    #[test]
+    fn disappearing_prompt_moves_focus_to_survivor_or_clears_when_hidden() {
+        let mut ui = Ui::new(HWND::default(), 1.0, (800, 450)).unwrap();
+        ui.apply_bar_view(
+            &BarView {
+                has_media: true,
+                duration: 120.0,
+                ..BarView::default()
+            },
+            false,
+        );
+        ui.set_skip(Some(PromptButton::skip(
+            ChapterKind::Intro,
+            "Skip intro",
+            None,
+        )));
+        ui.prompts.layout(Rect::new(0.0, 350.0, 800.0, 60.0), true);
+        assert_eq!(
+            reconciled_focus_target(WidgetId::NextPlay, false, true, true, &ui),
+            Some(WidgetId::Skip)
+        );
+        ui.clear_prompts();
+        assert_eq!(
+            reconciled_focus_target(WidgetId::NextPlay, false, true, true, &ui),
+            Some(WidgetId::Fullscreen)
+        );
+        assert_eq!(
+            reconciled_focus_target(WidgetId::NextPlay, false, false, true, &ui),
+            None
+        );
     }
 }

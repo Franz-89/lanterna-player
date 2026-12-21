@@ -231,6 +231,18 @@ impl Canvas<'_> {
 
     /// Draws a cached vector `icon` centred in `r` at `size` x `size` dip.
     pub fn icon(&self, icon: Icon, r: Rect, size: f32, c: Color) -> Result<()> {
+        self.icon_rotated(icon, r, size, c, 0.0)
+    }
+
+    /// Draws a cached vector `icon` centred in `r` at `size` x `size` dip, rotated clockwise by `angle_rad`.
+    pub fn icon_rotated(
+        &self,
+        icon: Icon,
+        r: Rect,
+        size: f32,
+        c: Color,
+        angle_rad: f32,
+    ) -> Result<()> {
         let mut icons = self.icons.borrow_mut();
         let slot = &mut icons[icon as usize];
         let geom = match slot {
@@ -243,19 +255,25 @@ impl Canvas<'_> {
             }
         };
         let k = size / 24.0;
-        let ox = r.x + (r.w - size) / 2.0;
-        let oy = r.y + (r.h - size) / 2.0;
+        let (sin, cos) = angle_rad.sin_cos();
+        let (cx, cy) = r.center();
+        let m11 = k * cos;
+        let m12 = k * sin;
+        let m21 = -k * sin;
+        let m22 = k * cos;
+        let m31 = cx - 12.0 * (m11 + m21);
+        let m32 = cy - 12.0 * (m12 + m22);
         let mut prev = Matrix3x2::default();
         // SAFETY: transform is saved and restored around FillGeometry inside BeginDraw/EndDraw.
         unsafe {
             self.dc.GetTransform(&mut prev);
             let next = Matrix3x2 {
-                m11: k * prev.m11,
-                m12: k * prev.m12,
-                m21: k * prev.m21,
-                m22: k * prev.m22,
-                m31: prev.m31 + ox * prev.m11 + oy * prev.m21,
-                m32: prev.m32 + ox * prev.m12 + oy * prev.m22,
+                m11: m11 * prev.m11 + m12 * prev.m21,
+                m12: m11 * prev.m12 + m12 * prev.m22,
+                m21: m21 * prev.m11 + m22 * prev.m21,
+                m22: m21 * prev.m12 + m22 * prev.m22,
+                m31: m31 * prev.m11 + m32 * prev.m21 + prev.m31,
+                m32: m31 * prev.m12 + m32 * prev.m22 + prev.m32,
             };
             self.dc.SetTransform(&next);
             self.dc.FillGeometry(&*geom, self.solid(c), None);

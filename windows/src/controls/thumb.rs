@@ -25,17 +25,9 @@ use std::os::windows::ffi::OsStrExt;
 use windows::core::PCWSTR;
 
 pub enum ThumbRequest {
-    Frame {
-        path: PathBuf,
-        secs: f64,
-    },
+    Frame { path: PathBuf, secs: f64 },
     Cover(PathBuf),
     Recent(Vec<(PathBuf, f64)>),
-    /// The picture of the next episode for its card.
-    Next {
-        path: PathBuf,
-        secs: f64,
-    },
 }
 
 /// Premultiplied BGRA, ready for Direct2D.
@@ -56,11 +48,6 @@ pub enum ThumbResult {
         image: Image,
     },
     Cover(CoverArt),
-    /// The picture of the next episode.
-    Next {
-        path: PathBuf,
-        image: Image,
-    },
     /// Images by file and the position they show, produced one at a time.
     Recent(Vec<(PathBuf, f64, Image)>),
 }
@@ -115,7 +102,7 @@ impl ThumbWorker {
         ThumbWorker { shared }
     }
 
-    /// True once the generator could not be created or a thumbnail kept failing.
+    /// True if the worker or the thumbnail generator could not start.
     pub fn unavailable(&self) -> bool {
         self.shared.failed.load(Ordering::SeqCst)
     }
@@ -275,13 +262,6 @@ fn produce(
             let path = std::path::absolute(&path).unwrap_or(path);
             let image = decode(&path, true).map_err(|e| e.to_string())?;
             ThumbResult::Cover(CoverArt { path, image })
-        }
-        ThumbRequest::Next { path, secs } => {
-            let frame = generator
-                .thumbnail_at(&path, secs)
-                .map_err(|e| e.to_string())?;
-            let image = decode(&frame, false).map_err(|e| e.to_string())?;
-            ThumbResult::Next { path, image }
         }
         ThumbRequest::Recent(_) => return Ok(None),
     };

@@ -23,7 +23,7 @@ pub use cast::{CastServer, LiveSource, ServerConfig, SidecarSub, local_ip_toward
 pub use cast::{CastSession, DlnaError, Renderer, RendererInfo, SessionListener, TransportState};
 pub use engine::player::{
     Chapter, EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, RenderHost,
-    SeekPrecision,
+    SeekPrecision, VOLUME_MAX,
 };
 pub use error::{CoreError, Result};
 pub use library::playlist::{FolderPlaylist, Repeat};

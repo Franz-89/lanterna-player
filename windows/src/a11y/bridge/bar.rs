@@ -8,13 +8,14 @@ use crate::draw::widgets::{Kind, Widget, WidgetId};
 use crate::platform::util::Rect;
 use crate::strings;
 
-/// The most the player allows for its own volume, in percent. The TV's volume stops at 100.
-const LOCAL_VOLUME_MAX: f64 = 130.0;
-
 /// The volume slider as a screen reader sees it: muted reads as zero, and the range ends where
 /// the player's limit does, so a volume above 100 is not reported as 100.
 pub(crate) fn volume_range(playback: &Playback, casting: bool, step: f64) -> Range {
-    let max = if casting { 100.0 } else { LOCAL_VOLUME_MAX };
+    let max = if casting {
+        100.0
+    } else {
+        lanterna_core::VOLUME_MAX
+    };
     Range {
         value: if playback.muted {
             0.0
@@ -29,15 +30,12 @@ pub(crate) fn volume_range(playback: &Playback, casting: bool, step: f64) -> Ran
 }
 
 impl App {
-    /// The prompts over the video that are showing, card first.
+    /// The visible prompts, in reading order.
     pub(crate) fn prompt_ids(&self) -> Vec<WidgetId> {
         let Some(ui) = self.ui.as_ref() else {
             return Vec::new();
         };
-        [WidgetId::NextPlay, WidgetId::NextCancel, WidgetId::Skip]
-            .into_iter()
-            .filter(|id| ui.prompts.widget(*id).is_some())
-            .collect()
+        ui.prompts.visible().map(|p| p.button.id).collect()
     }
 
     fn bar_widget_rect_px(&self, w: &Widget) -> Rect {
@@ -76,19 +74,19 @@ impl App {
             .to_string(),
             WidgetId::Previous => strings::acc_previous().to_string(),
             WidgetId::Next => strings::acc_next().to_string(),
-            WidgetId::Time => {
+            WidgetId::Elapsed => {
                 let text = match &w.kind {
                     Kind::Label { text, .. } => text.as_str(),
                     _ => "",
                 };
-                strings::accessibility_time(strings::text(strings::Key::AccTimeLabel), text)
+                strings::accessibility_time(strings::acc_elapsed(), text)
             }
-            WidgetId::Chapter => {
+            WidgetId::Total => {
                 let text = match &w.kind {
                     Kind::Label { text, .. } => text.as_str(),
                     _ => "",
                 };
-                strings::accessibility_time(strings::text(strings::Key::AccChapters), text)
+                strings::accessibility_time(strings::acc_total(), text)
             }
             WidgetId::Seek => strings::acc_seek().to_string(),
             WidgetId::Mute => if playback.muted {
@@ -115,7 +113,7 @@ impl App {
             },
             WidgetId::Restore => strings::pip_restore().to_string(),
             WidgetId::Close => strings::pip_close().to_string(),
-            WidgetId::Skip | WidgetId::NextPlay | WidgetId::NextCancel => match &w.kind {
+            WidgetId::Skip | WidgetId::NextPlay => match &w.kind {
                 Kind::TextButton { label } => (*label).to_string(),
                 _ => String::new(),
             },
@@ -163,6 +161,9 @@ impl App {
         info.offscreen =
             (!id.is_empty_state() && !id.is_prompt() && !self.controls_visible) || collapsed_volume;
         info.invoke = role == Role::Button;
+        if id.is_prompt() {
+            info.help = ui.prompts.description(id).map(str::to_owned);
+        }
         if id == WidgetId::Subtitles {
             info.toggle = Some(w.active);
         }
@@ -185,6 +186,9 @@ impl App {
             )),
             _ => None,
         };
+        if id == WidgetId::Volume {
+            info.value = info.range.as_ref().map(|r| format!("{:.0} %", r.value));
+        }
         Some(info)
     }
 
@@ -235,6 +239,13 @@ impl App {
             name: self.bar_name(w, ctx.playback),
             value,
             toggle,
+            text_value: if id == WidgetId::Volume {
+                value.map(|v| format!("{v:.0} %"))
+            } else {
+                None
+            },
+            selected: None,
+            expanded: None,
             enabled,
             offscreen,
         }
@@ -265,6 +276,9 @@ impl App {
                             name: text.to_string(),
                             value: None,
                             toggle: None,
+                            text_value: None,
+                            selected: None,
+                            expanded: None,
                             enabled: true,
                             offscreen: false,
                         });
@@ -288,6 +302,9 @@ impl App {
                 name: strings::reset_view().to_string(),
                 value: None,
                 toggle: None,
+                text_value: None,
+                selected: None,
+                expanded: None,
                 enabled: true,
                 offscreen: !self.controls_visible,
             });

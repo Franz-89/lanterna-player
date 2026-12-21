@@ -40,6 +40,7 @@ impl Working {
 impl Ui {
     pub fn set_controls(&mut self, t: f32) -> Result<()> {
         self.controls_t = t.clamp(0.0, 1.0);
+        self.layout_prompts();
         Ok(())
     }
 
@@ -203,8 +204,11 @@ impl Ui {
 
     pub fn set_tooltip(&mut self, view: Option<TooltipView>) -> Result<()> {
         // Changing the cursor's x alone only moves the existing visual.
-        if self.tooltip_view.as_ref().map(|v| (&v.text, v.with_thumb))
-            != view.as_ref().map(|v| (&v.text, v.with_thumb))
+        if self
+            .tooltip_view
+            .as_ref()
+            .map(|v| (&v.text, &v.chapter, v.with_thumb))
+            != view.as_ref().map(|v| (&v.text, &v.chapter, v.with_thumb))
         {
             self.tooltip_dirty.set(true);
         }

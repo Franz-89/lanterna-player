@@ -220,7 +220,6 @@ text_functions! {
     acc_volume => AccVolume,
     acc_subtitles => AccSubtitles,
     acc_chapters => AccChapters,
-    acc_time_label => AccTimeLabel,
     acc_replay => AccReplay,
     subtitles_unavailable => SubtitlesUnavailable,
     show_remaining_time => ShowRemainingTime,
@@ -343,10 +342,6 @@ pub fn chapter(index: usize, title: &str) -> String {
             &[("number", &number), ("title", title)],
         )
     }
-}
-
-pub fn chapter_tooltip(time: &str, chapter: &str) -> String {
-    format_text(Key::ChapterTooltip, &[("time", time), ("chapter", chapter)])
 }
 
 pub fn remaining_time(secs: f64) -> String {

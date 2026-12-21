@@ -3,10 +3,13 @@
 
 mod about;
 mod bar;
+mod gear;
 mod playlist;
 mod settings;
 mod shortcuts;
 
+use self::gear::gear_elem_children;
+use self::gear::gear_elem_parent;
 use self::settings::settings_elem_children;
 use self::settings::settings_elem_parent;
 
@@ -18,6 +21,7 @@ use crate::a11y::uia::{self, ElemId, Info, Role};
 use crate::app::App;
 use crate::draw::widgets::WidgetId;
 use crate::panels::about::about_panel;
+use crate::panels::gear::gear_panel;
 use crate::panels::playlist::playlist_panel;
 use crate::panels::settings::settings_panel::{Control, Part, Stop};
 use crate::panels::shortcuts::shortcuts_panel;
@@ -58,6 +62,8 @@ impl App {
                         ElemId::ShortcutsPane
                     } else if self.playlist_open {
                         ElemId::PlaylistPane
+                    } else if self.gear_open {
+                        ElemId::GearPane
                     } else {
                         ElemId::SettingsPane
                     }];
@@ -114,6 +120,9 @@ impl App {
                     (0..p.names().len()).map(ElemId::PlaylistItem).collect()
                 })
             }
+            ElemId::GearPane | ElemId::GearItem(_) if self.gear_open => self
+                .gear_ref()
+                .map_or_else(Vec::new, |g| gear_elem_children(g, id)),
             ElemId::SettingsPane | ElemId::SettingRow(_) => self
                 .ui
                 .as_ref()
@@ -168,12 +177,21 @@ impl App {
         LAST_BAR.with_borrow_mut(Vec::clear);
     }
 
-    fn uia_raise(&self, events: &[Change]) {
+    pub(crate) fn uia_raise(&self, events: &[Change]) {
         for event in events {
             match event {
                 Change::Name { id, old, new } => uia::raise_name_changed(self.hwnd, *id, old, new),
                 Change::Value { id, old, new } => {
                     uia::raise_value_changed(self.hwnd, *id, *old, *new);
+                }
+                Change::TextValue { id, old, new } => {
+                    uia::raise_text_value_changed(self.hwnd, *id, old.as_deref(), new.as_deref());
+                }
+                Change::Selected { id, old, new } => {
+                    uia::raise_selected_changed(self.hwnd, *id, *old, *new);
+                }
+                Change::Expanded { id, old, new } => {
+                    uia::raise_expanded_changed(self.hwnd, *id, *old, *new);
                 }
                 Change::Toggle { id, old, new } => {
                     uia::raise_toggle_changed(self.hwnd, *id, *old, *new);
@@ -214,6 +232,10 @@ impl App {
             ElemId::ShortcutsClose | ElemId::ShortcutsItem(_) => Some(ElemId::ShortcutsPane),
             ElemId::PlaylistClose | ElemId::PlaylistList => Some(ElemId::PlaylistPane),
             ElemId::PlaylistItem(_) => Some(ElemId::PlaylistList),
+            ElemId::GearBack(_) | ElemId::GearItem(_) if self.gear_open => {
+                self.gear_ref().and_then(|g| gear_elem_parent(g, id))
+            }
+            ElemId::GearBack(_) | ElemId::GearItem(_) => None,
             ElemId::Bar(_)
             | ElemId::Orient
             | ElemId::AudioTitle
@@ -221,6 +243,7 @@ impl App {
             | ElemId::SettingsPane
             | ElemId::AboutPane
             | ElemId::PlaylistPane
+            | ElemId::GearPane
             | ElemId::ShortcutsPane => Some(ElemId::Root),
         }
     }
@@ -248,6 +271,7 @@ impl App {
             _ if self.settings_open && self.about_open => self.about_info(id),
             _ if self.settings_open && self.shortcuts_open => self.shortcuts_info(id),
             _ if self.settings_open && self.playlist_open => self.playlist_info(id),
+            _ if self.settings_open && self.gear_open => self.gear_info(id),
             _ if self.settings_open => self.settings_info(id),
             _ => None,
         }
@@ -296,9 +320,18 @@ impl App {
             });
         }
         if self.settings_open
+            && self.gear_open
+            && let Some(hit) = self.ui.as_ref().and_then(|u| u.gear_hit(p.x, p.y))
+        {
+            return hit
+                .and_then(|part| gear::gear_part_id(self.gear_ref()?, part))
+                .or(Some(ElemId::GearPane));
+        }
+        if self.settings_open
             && !self.about_open
             && !self.shortcuts_open
             && !self.playlist_open
+            && !self.gear_open
             && let Some(hit) = self.ui.as_ref().and_then(|u| u.settings_hit(p.x, p.y))
         {
             return Some(match hit {
@@ -361,6 +394,14 @@ impl App {
                 playlist_panel::Part::File(index) => ElemId::PlaylistItem(index),
             });
         }
+        if self.settings_open && self.gear_open {
+            let g = self.gear_ref()?;
+            let part = match g.focus {
+                gear_panel::Stop::Back => gear_panel::Part::Back,
+                gear_panel::Stop::Item(index) => gear_panel::Part::Item(index),
+            };
+            return gear::gear_part_id(g, part);
+        }
         if self.settings_open {
             return self
                 .ui
@@ -418,6 +459,7 @@ impl App {
             ElemId::PlaylistItem(index) => {
                 self.playlist_activate(playlist_panel::Part::File(index))
             }
+            ElemId::GearBack(_) | ElemId::GearItem(_) => self.uia_invoke_gear(id),
             _ => false,
         };
         self.flush();
@@ -458,6 +500,9 @@ impl App {
                 .is_some_and(|i| self.settings_click(Part::Segment(i, usize::from(j)))),
             ElemId::PlaylistItem(index) => {
                 self.playlist_activate(playlist_panel::Part::File(index))
+            }
+            ElemId::GearItem(_) => {
+                self.gear_info(id).is_some_and(|i| i.selected.is_some()) && self.uia_invoke_gear(id)
             }
             _ => false,
         };

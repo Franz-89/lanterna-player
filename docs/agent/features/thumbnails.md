@@ -5,9 +5,9 @@ description: Seek-bar preview thumbnails and audio cover art made by a second he
 tags: [thumbnails, cache, controls]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T23:12:27+01:00
+timestamp: 2026-12-21T11:36:53+01:00
 covers: [core/src/media/thumbnails.rs, core/src/media/thumbnails/**, macos/ffi/src/thumbnail.rs, windows/src/controls/thumb.rs, linux/src/controls/thumb/**, linux/src/controls/thumb.rs]
-src_hash: 2a4a60db53ef
+src_hash: 6610bdf32c1e
 ---
 PURPOSE: hovering the seek bar shows the frame at that time; the start screen's "Continue watching" rows, the audio window and OS now-playing artwork show a picture of the file. One generator in core serves every app, so frames are cached on disk and reused across sessions.
 ENTRY: `ThumbnailGenerator::{new, thumbnail_at, cover_art, shutdown}` (`core/src/media/thumbnails.rs`); macOS FFI object of the same name (`macos/ffi/src/thumbnail.rs`); app workers `ThumbWorker` in `windows/src/controls/thumb.rs` and `linux/src/controls/thumb.rs`; Mac callers `macos/Sources/Lanterna/controls/SeekPreview.swift` (+ `ThumbnailLoader.swift`), `empty_state/RecentThumbnails.swift`, `video/ArtworkGenerator.swift`.
@@ -26,7 +26,7 @@ RULES:
 - Scratch folders of dead processes are removed (`sweep_stale_work`): on unix by asking whether the pid runs, elsewhere when untouched for 7 days. The folder of a running process (this one included) stays.
 - A generator is created lazily on the first request (Linux: a session that never hovers the bar pays nothing; Mac recent rows drop theirs when a file starts playing).
 - Network seek thumbnails require a finite, fully seekable and non-adaptive source. The thumbnail mpv uses the same address load options and 15 s network I/O timeout as the main player. Address jobs disable nested references so no playlist expansion can leave events queued for the next job. Windows skips recent-row thumbnails and audio cover requests for addresses.
-- Windows `ThumbRequest::Next` / `ThumbResult::Next` carry the picture of the next episode for its card (features/series-playback); the worker has one request slot shared with the seek preview.
+- Windows seek, cover and recent-row requests share the latest local work slot.
 - Windows phone remote uses the same generator and cache at 10% of duration or asks for the audio cover. The worker sends bounded image bytes to the session matching the load revision, with local preview requests taking priority.
 - Seek previews are keyframe-accurate (`hr-seek=no`), 0.15-0.5 s each.
 GOTCHAS:

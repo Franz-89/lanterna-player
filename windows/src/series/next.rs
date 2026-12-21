@@ -1,144 +1,195 @@
-//! The next-episode card: its countdown and what its buttons and keys do.
+//! The next-episode countdown and its play and cancel actions.
 
 use crate::app::App;
 use crate::controls::osd::Osd;
-use crate::controls::thumb::{Image, ThumbRequest};
+use crate::draw::widgets::WidgetId;
+use crate::input::Mods;
 use crate::panels::settings::preferences::AbLoop;
-use crate::series::prompts::NextCard;
+use crate::series::prompts::{CountdownClock, PromptButton};
 use crate::strings::{self, Key};
 use lanterna_core::Repeat;
-use lanterna_core::media::next_episode::{COUNTDOWN_MS, NextView};
+use lanterna_core::media::next_episode::NextView;
 use lanterna_core::media::sleep::SleepSetting;
-use std::path::PathBuf;
+use std::time::Duration;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PromptKeyAction {
+    Cancel,
+    PlayNow,
+}
+
+/// Only fresh, unmodified Escape or Enter presses act on the next-episode prompt.
+pub(super) fn decide_next_prompt_key(
+    vk: u16,
+    mods: Mods,
+    repeat: bool,
+    has_focus: bool,
+    prompt_active: bool,
+) -> Option<PromptKeyAction> {
+    if !prompt_active || repeat || mods.ctrl || mods.alt || mods.shift {
+        return None;
+    }
+    if vk == VK_ESCAPE.0 {
+        Some(PromptKeyAction::Cancel)
+    } else if vk == VK_RETURN.0 && !has_focus {
+        Some(PromptKeyAction::PlayNow)
+    } else {
+        None
+    }
+}
+
+pub(super) fn decide_file_end(
+    sleep_stopped: bool,
+    overlay_held: bool,
+    next_finished_at_eof: bool,
+    next_cancelled: bool,
+    sleep_plays_through: bool,
+    is_last: bool,
+) -> FileEnd {
+    if sleep_stopped || overlay_held {
+        return FileEnd::Stop;
+    }
+    if next_finished_at_eof {
+        return FileEnd::Advanced;
+    }
+    if next_cancelled {
+        return FileEnd::Stop;
+    }
+    if sleep_plays_through && !is_last {
+        return FileEnd::Advanced;
+    }
+    FileEnd::Continue
+}
+
 impl App {
-    pub(super) fn tick_next(&mut self, now: u64) {
-        // Nothing follows a file that loops (repeat file, an A-B range) or that the sleep timer
-        // stops at its end.
-        let enabled = self.settings.auto_next_episode
+    pub(crate) fn next_autoplay_settings_enabled(&self) -> bool {
+        self.settings.auto_next_episode
             && self.series.sleep.setting() != SleepSetting::EndOfFile
             && self.repeat != Repeat::File
-            && self.ab_loop == AbLoop::Off;
-        self.series.next.set_enabled(enabled);
-        let view = self
-            .series
-            .next
-            .update(self.st.position, self.st.paused, now);
-        match view {
-            NextView::Hidden => self.show_next(None),
-            NextView::Counting { remaining_ms } => self.show_next(Some(remaining_ms)),
-            NextView::PlayNow => {
-                log::info!("next episode: countdown ended, playing");
-                self.show_next(None);
-                self.step_file(true, true);
-            }
-        }
+            && self.ab_loop == AbLoop::Off
     }
 
-    fn show_next(&mut self, remaining_ms: Option<u64>) {
-        let Some(remaining) = remaining_ms else {
-            if self.series.next_shown {
-                self.series.next_shown = false;
-                if let Some(ui) = self.ui.as_mut() {
-                    ui.set_next_card(None);
-                    self.needs_commit = true;
-                }
+    pub(crate) fn next_autoplay_eligible(&self) -> bool {
+        self.next_autoplay_settings_enabled()
+            && self.series.next.has_trigger()
+            && self.series.next.is_candidate()
+            && !self.series.next.is_cancelled()
+    }
+
+    /// Returns true when the countdown advanced playback to the next file.
+    pub(crate) fn tick_next(&mut self, now: u64) -> bool {
+        self.series
+            .next
+            .set_enabled(self.next_autoplay_settings_enabled());
+        match self
+            .series
+            .next
+            .update(self.st.position, self.st.paused, now)
+        {
+            NextView::Hidden => {
+                self.series.next_counting = false;
+                self.show_next(None, now);
             }
+            NextView::Counting { remaining_ms } => {
+                self.series.next_counting = true;
+                self.show_next(Some(remaining_ms), now);
+            }
+            NextView::PlayNow => {
+                log::info!("next episode: countdown ended, playing");
+                self.series.next_counting = false;
+                self.show_next(None, now);
+                self.step_file(true, true);
+                return true;
+            }
+        }
+        false
+    }
+
+    pub(super) fn show_next(&mut self, remaining_ms: Option<u64>, now_ms: u64) {
+        let was_shown = self.series.next_shown;
+        let running = !self.st.paused && !self.overlay_open();
+        let captured_at = self.epoch + Duration::from_millis(now_ms);
+        let next =
+            remaining_ms
+                .zip(self.series.next_label.as_deref())
+                .map(|(remaining, episode)| {
+                    PromptButton::next(
+                        strings::text(Key::NextEpisodeButton),
+                        strings::text_with(Key::NextEpisodeTitle, &[("episode", episode)]),
+                        CountdownClock::new(remaining, captured_at, running),
+                    )
+                });
+        self.series.next_shown = next.is_some();
+        if !was_shown && next.is_none() {
             return;
-        };
-        let episode = self.series.next_label.clone().unwrap_or_default();
-        let title = strings::text_with(Key::NextEpisodeTitle, &[("episode", &episode)]);
-        let detail = strings::text_with(
-            Key::NextEpisodeIn,
-            &[("seconds", &remaining.div_ceil(1000).to_string())],
-        );
-        let progress = 1.0 - remaining as f32 / COUNTDOWN_MS as f32;
-        let appeared = !self.series.next_shown;
-        self.series.next_shown = true;
-        let thumb_slot = self.thumbs.as_ref().is_none_or(|w| !w.unavailable());
-        if appeared {
-            self.request_next_thumb();
-            log::info!("next episode: card shown for {episode}");
-            self.uia_announce(&format!("{title}. {detail}"));
+        }
+        if !was_shown
+            && let Some(description) = next.as_ref().and_then(|b| b.description.as_deref())
+        {
+            log::info!("next episode: button shown");
+            self.uia_announce(description);
         }
         if let Some(ui) = self.ui.as_mut() {
-            ui.set_next_card(Some(NextCard::new(
-                title,
-                detail,
-                progress,
-                strings::text(Key::NextEpisodePlay),
-                strings::text(Key::NextEpisodeCancel),
-                thumb_slot,
-            )));
+            ui.set_next(next);
             self.needs_commit = true;
         }
-        if appeared {
+        if self.next_countdown_animating() {
+            self.arm_anim_timer();
+        }
+        if was_shown != self.series.next_shown {
+            self.focus_prompt_lost();
             self.uia_sync_bar_events();
         }
     }
 
-    /// Asks for a frame of the next episode, at 15 % of the length of this one (episodes of a
-    /// series are about as long), for the card.
-    fn request_next_thumb(&mut self) {
-        let (Some(path), Some(duration)) = (
-            self.series.next_path.clone(),
-            self.info.as_ref().map(|i| i.duration),
-        ) else {
-            return;
-        };
-        if !(duration.is_finite() && duration > 0.0) || !self.media_preview_allowed() {
-            return;
-        }
-        self.thumb_worker().request(ThumbRequest::Next {
-            path,
-            secs: duration * 0.15,
-        });
-    }
-
-    /// The picture of the next episode is ready.
-    pub(crate) fn on_next_thumb(&mut self, path: PathBuf, image: Image) {
-        if !self.series.next_shown || self.series.next_path.as_ref() != Some(&path) {
-            return;
-        }
-        self.with_ui(|ui| ui.set_next_thumb(&image));
-        self.flush();
-    }
-
-    /// Enter plays the next episode now and Escape cancels it while the card is up (and no
-    /// control has the keyboard focus). True when the key was used.
-    pub(crate) fn next_card_key(&mut self, vk: u16) -> bool {
-        if !self.series.next_shown || self.focus.is_some() || self.settings_open {
-            return false;
-        }
-        // In full screen the first Esc leaves it (the card stays), a second one cancels the card.
-        if vk == VK_ESCAPE.0 && self.win.fullscreen {
-            return false;
-        }
-        if vk == VK_RETURN.0 {
-            self.next_play_now();
-            true
-        } else if vk == VK_ESCAPE.0 {
-            self.next_cancel();
-            true
-        } else {
-            false
+    /// Escape cancels the visible countdown, including with focus or in fullscreen.
+    /// Enter plays immediately when no other control has focus.
+    pub(crate) fn next_prompt_key(&mut self, vk: u16, mods: Mods, repeat: bool) -> bool {
+        let active = !self.settings_open
+            && !self.menu_open
+            && self.is_widget_activatable(WidgetId::NextPlay);
+        match decide_next_prompt_key(vk, mods, repeat, self.focus.is_some(), active) {
+            Some(PromptKeyAction::Cancel) => {
+                self.next_cancel();
+                true
+            }
+            Some(PromptKeyAction::PlayNow) => {
+                self.next_play_now();
+                true
+            }
+            None => false,
         }
     }
 
     pub(crate) fn next_play_now(&mut self) {
+        let now = self.series_now_ms();
+        let following = self.following_episode();
+        self.series.next.set_candidate(following.is_some());
+        self.series.next_label = following;
+        let enabled = self.next_autoplay_settings_enabled();
+        self.series.next.set_enabled(enabled);
+        if self.series.next_label.is_none() || !enabled || !self.series_prompts_allowed() {
+            self.series.next_counting = false;
+            self.show_next(None, now);
+            return;
+        }
         if self.series.next.play_now() {
             log::info!("next episode: playing now");
-            self.show_next(None);
+            self.series.next_counting = false;
+            self.show_next(None, now);
             self.step_file(true, true);
         }
     }
 
     /// Cancel: the file plays to its end and playback stops there.
-    pub(crate) fn next_cancel(&mut self) {
+    fn next_cancel(&mut self) {
+        let now = self.series_now_ms();
         log::info!("next episode: cancelled");
         self.series.next.cancel();
-        self.show_next(None);
+        self.series.next_counting = false;
+        self.show_next(None, now);
+        self.tick_skip(now);
         self.osd(Osd::Text(Key::NextEpisodeCancelled));
     }
 
@@ -149,21 +200,39 @@ impl App {
             self.sleep_fire();
             return FileEnd::Stop;
         }
-        if self.series.next.file_ended() {
+        let following = self.following_episode();
+        self.series.next.set_candidate(following.is_some());
+        self.series.next_label = following;
+        self.series
+            .next
+            .set_enabled(self.next_autoplay_settings_enabled());
+        let overlay_held =
+            self.overlay_open() && (self.series.next_counting || self.next_autoplay_eligible());
+        if overlay_held {
+            log::info!("next episode: file ended while overlay open, stopping");
+            self.series.next.cancel();
+            self.series.next_counting = false;
+            self.show_next(None, self.series_now_ms());
+            return FileEnd::Stop;
+        }
+        let next_finished_at_eof = self.series.next.file_ended();
+        let decision = decide_file_end(
+            false,
+            false,
+            next_finished_at_eof,
+            self.series.next.is_cancelled(),
+            self.series.sleep.plays_through(),
+            is_last,
+        );
+        if next_finished_at_eof {
             log::info!("next episode: file ended, playing next");
-            self.show_next(None);
+            self.series.next_counting = false;
+            self.show_next(None, self.series_now_ms());
             self.step_file(true, true);
-            return FileEnd::Advanced;
-        }
-        if self.series.sleep.plays_through() && !is_last {
+        } else if decision == FileEnd::Advanced {
             self.step_file(true, true);
-            return FileEnd::Advanced;
         }
-        if self.series.next.is_cancelled() {
-            FileEnd::Stop
-        } else {
-            FileEnd::Continue
-        }
+        decision
     }
 }
 
@@ -176,4 +245,94 @@ pub(crate) enum FileEnd {
     Stop,
     /// Nothing from this feature; the usual end-of-file rules apply.
     Continue,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prompt_key_accepts_only_fresh_unmodified_presses() {
+        let plain = Mods::default();
+        let alt = Mods { alt: true, ..plain };
+        let ctrl = Mods {
+            ctrl: true,
+            ..plain
+        };
+        let shift = Mods {
+            shift: true,
+            ..plain
+        };
+        assert_eq!(
+            decide_next_prompt_key(VK_ESCAPE.0, plain, false, false, true),
+            Some(PromptKeyAction::Cancel)
+        );
+        // Esc cancels even while another control holds focus.
+        assert_eq!(
+            decide_next_prompt_key(VK_ESCAPE.0, plain, false, true, true),
+            Some(PromptKeyAction::Cancel)
+        );
+        // Repeated or modified Esc does not cancel.
+        assert_eq!(
+            decide_next_prompt_key(VK_ESCAPE.0, plain, true, false, true),
+            None
+        );
+        assert_eq!(
+            decide_next_prompt_key(VK_ESCAPE.0, ctrl, false, false, true),
+            None
+        );
+        assert_eq!(
+            decide_next_prompt_key(VK_ESCAPE.0, alt, false, false, true),
+            None
+        );
+        // Enter plays only when fresh, unmodified and unfocused; Alt+Enter stays fullscreen.
+        assert_eq!(
+            decide_next_prompt_key(VK_RETURN.0, plain, false, false, true),
+            Some(PromptKeyAction::PlayNow)
+        );
+        assert_eq!(
+            decide_next_prompt_key(VK_RETURN.0, alt, false, false, true),
+            None
+        );
+        assert_eq!(
+            decide_next_prompt_key(VK_RETURN.0, shift, false, false, true),
+            None
+        );
+        assert_eq!(
+            decide_next_prompt_key(VK_RETURN.0, plain, true, false, true),
+            None
+        );
+        assert_eq!(
+            decide_next_prompt_key(VK_RETURN.0, plain, false, true, true),
+            None
+        );
+        assert_eq!(
+            decide_next_prompt_key(VK_ESCAPE.0, plain, false, false, false),
+            None
+        );
+    }
+
+    #[test]
+    fn cancelled_countdown_stops_even_with_end_of_playlist_sleep_timer() {
+        assert_eq!(
+            decide_file_end(false, false, false, true, true, false),
+            FileEnd::Stop
+        );
+        assert_eq!(
+            decide_file_end(false, true, true, false, true, false),
+            FileEnd::Stop
+        );
+        assert_eq!(
+            decide_file_end(false, false, false, false, true, false),
+            FileEnd::Advanced
+        );
+        assert_eq!(
+            decide_file_end(false, false, true, false, false, false),
+            FileEnd::Advanced
+        );
+        assert_eq!(
+            decide_file_end(false, false, false, false, false, false),
+            FileEnd::Continue
+        );
+    }
 }

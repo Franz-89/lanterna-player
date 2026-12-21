@@ -89,8 +89,8 @@ impl App {
             return;
         }
         match self.drag {
-            Drag::Seek => self.scrub_to(x, false),
-            Drag::Volume => self.volume_to(x),
+            Drag::Seek(track) => self.scrub_to(track, x, false),
+            Drag::Volume => self.volume_to(x, true),
             Drag::None if self.look.is_some() => self.look_move(x, y),
             Drag::None => {
                 if let Some(p) = self.press {
@@ -155,17 +155,14 @@ impl App {
             self.dirty_empty = true;
             match id {
                 WidgetId::Seek => {
-                    self.drag = Drag::Seek;
-                    self.scrub_to(x, false);
+                    self.begin_scrub(x);
                 }
                 WidgetId::Volume if !self.passthrough_volume_notice() => {
                     self.drag = Drag::Volume;
-                    self.volume_to(x);
+                    self.volume_to(x, false);
                 }
                 _ => {}
             }
-        } else if self.ui.as_ref().is_some_and(|u| u.over_prompt(x, y)) {
-            // The card around its buttons: swallow the click.
         } else if !self.win.audio
             && self
                 .ui
@@ -228,7 +225,7 @@ impl App {
             self.dirty_empty = true;
         }
         match drag {
-            Drag::Seek => self.scrub_to(x, true),
+            Drag::Seek(track) => self.scrub_to(track, x, true),
             Drag::Volume => {}
             Drag::None => {
                 if let Some(id) = pressed
@@ -259,6 +256,7 @@ impl App {
     pub fn on_capture_lost(&mut self) {
         self.settings_capture_lost();
         self.drag = Drag::None;
+        self.sync_volume_expand();
         self.press = None;
         self.orient_pressed = false;
         self.end_look(false);
@@ -302,9 +300,8 @@ impl App {
             WidgetId::Next => self.execute(Command::NextFile),
             WidgetId::Mute => self.execute(Command::ToggleMute),
             WidgetId::Subtitles => self.toggle_subtitles(),
-            WidgetId::Settings => self.request_menu_from_button(WidgetId::Settings),
+            WidgetId::Settings => self.toggle_gear(self.focus == Some(WidgetId::Settings)),
             WidgetId::Pip => self.execute(Command::TogglePip),
-            WidgetId::Chapter => self.request_menu_from_button(WidgetId::Chapter),
             WidgetId::Cast => {
                 self.search_before_menu(true);
                 self.request_menu_from_button(WidgetId::Cast);
@@ -314,7 +311,7 @@ impl App {
             WidgetId::Close => self.request_close(),
             WidgetId::OpenFile => self.execute(Command::OpenFile),
             WidgetId::Recent(index) => self.open_recent(usize::from(index)),
-            WidgetId::Time => {
+            WidgetId::Elapsed | WidgetId::Total => {
                 if self.view_duration() > 0.0 {
                     self.show_remaining = !self.show_remaining;
                     self.sync_bar();
@@ -323,7 +320,6 @@ impl App {
             }
             WidgetId::Skip => self.skip_now(),
             WidgetId::NextPlay => self.next_play_now(),
-            WidgetId::NextCancel => self.next_cancel(),
             WidgetId::Seek | WidgetId::Volume => {}
         }
     }

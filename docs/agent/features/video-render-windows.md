@@ -5,9 +5,9 @@ description: How the Windows app shows video: mpv draws into a child window, and
 tags: [windows, video, mpv]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T08:59:40+01:00
+timestamp: 2026-12-21T12:06:11+01:00
 covers: [windows/src/video.rs, windows/src/video/engine.rs, windows/src/video/core_events.rs, windows/src/video/engine/**, windows/src/video/core_events/**]
-src_hash: e55a654c4d09
+src_hash: 31cae83736f0
 ---
 PURPOSE: Windows shows video through mpv's own window (`wid`), and keeps the UI thread free of libmpv: all player calls run on one worker thread, all core callbacks come back as queued events handled on the UI thread.
 ENTRY: windows/src/video/engine.rs `start` (worker spawn), `Engine::run`, `Engine::run_keyed`, `Engine::run_notify`, `Engine::open`; `Events::push`/`drain`; windows/src/video/core_events.rs `App::on_core_events`; window setup in windows/src/window.rs `create_windows`; boot in windows/src/main.rs `run`.
@@ -31,12 +31,13 @@ RULES:
 - `CoreEvent::RemoteReady` completes firewall preflight on the window thread. `RemoteCommands` wakes the window to drain the current remote session's bounded queue through the usual playback actions.
 - `Events::push` coalesces: consecutive `State` events keep only the newest; consecutive cast position events too.
 - Mouse never reaches mpv's child window (`WS_DISABLED` container): hit-testing falls to the main window, which owns all input.
+- The Windows event bridge records the latest `Loaded` timestamp before dispatch so track actions can reject an outdated load.
 - `Loaded` carries `audio_width` read from config only for audio files (audio-mode frame width).
 - A refused open (`OpenRefused`) keeps the playing file and its controls; any other load failure means nothing plays (`open_failure`).
 - Insta360 preview: loading the same recording as its preview only shows the OSD warning (`on_loaded` early return); a missing twin or lens shows `insta360_notice`.
 - First frame time comes from `on_playback_restarted` once (`timing::mark_first_frame`).
 GOTCHAS:
-- `on_loaded` calls `series_loaded` right after `self.info` is set and resets the per-file `last_subtitle_track` and `last_secondary_subtitle_track` remembered for the CC toggle; `TracksChanged` refreshes `info.tracks`, `sync_bar`, tooltips and UIA state; `on_ended` (EOF) asks `series_file_ended` first: `Advanced` returns, `Stop` shows the controls without the folder-repeat step, `Continue` keeps the usual rules. `CoreEvent::PowerAnswer(PowerAnswer)` carries the sleep countdown dialog's answer from its worker thread (features/series-playback). `CoreEvent::Intro` carries intro marking and search results to `on_intro_event`. State and track events retry intro eligibility after load. The loaded source, playback errors and explicit close govern intro cancellation.
+- `on_loaded` calls `series_loaded` right after `self.info` is set and resets the per-file `last_subtitle_track` and `last_secondary_subtitle_track` remembered for the CC toggle; `on_state` immediately refreshes `tick_next` on pause/unpause while the next-episode prompt is visible so its countdown fill freezes or resumes at once; `TracksChanged` refreshes `info.tracks`, `sync_bar`, tooltips and UIA state; `on_ended` (EOF) asks `series_file_ended` first: `Advanced` returns, `Stop` shows the controls without the folder-repeat step, `Continue` keeps the usual rules. `CoreEvent::PowerAnswer(PowerAnswer)` carries the sleep countdown dialog's answer from its worker thread (features/series-playback). `CoreEvent::Intro` carries intro marking and search results to `on_intro_event`. State and track events retry intro eligibility after load. The loaded source, playback errors and explicit close govern intro cancellation.
 - HDR: no code. mpv `gpu-next` on d3d11 with defaults decides tone mapping; Windows HDR is not handled explicitly (macOS is: features/video-render-macos).
 - `Engine::has_player` is true from the moment the worker receives `BootParams` until it ends (cleared only when `Player::new` fails). It covers the window in which the first open waits for the dialog before `Ready`.
 - Dropping `Player` must happen on the worker (`shutdown` sets the queue closed; the UI waits for `ShutdownDone`).
