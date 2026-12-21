@@ -415,7 +415,7 @@ impl Inner {
                 continue;
             }
             // Behind a dialog only the transport and the sound act.
-            if self.s.borrow().dialog_open && !works_behind_a_dialog(command) {
+            if self.dialog_blocks_keys() && !works_behind_a_dialog(command) {
                 continue;
             }
             self.run_phone_command(command);
