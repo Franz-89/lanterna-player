@@ -86,16 +86,27 @@ final class ThumbnailLoaderTests: XCTestCase {
     }
 
     func testNewestResultWinsOverAnOlderOneStillRunning() {
+        let firstStarted = expectation(description: "the first fetch is running")
+        let releaseFirst = DispatchSemaphore(value: 0)
         let loader = ThumbnailLoader<Double>(debounce: 0.01, queue: DispatchQueue(label: "t")) { s in
-            if s == 1 { Thread.sleep(forTimeInterval: 0.1) }
+            if s == 1 {
+                firstStarted.fulfill()
+                releaseFirst.wait()
+            }
             return s
         }
         var got: [Double] = []
-        loader.onImage = { got.append($0) }
+        let secondArrived = expectation(description: "the second image is delivered")
+        loader.onImage = {
+            got.append($0)
+            if $0 == 2 { secondArrived.fulfill() }
+        }
         loader.request(seconds: 1)
-        pump(0.05)
+        wait(for: [firstStarted], timeout: 10)
         loader.request(seconds: 2)
-        pump(0.4)
+        releaseFirst.signal()
+        // The queue is serial: the first result has been handed to the main thread before the second.
+        wait(for: [secondArrived], timeout: 10)
         XCTAssertEqual(got, [2])
     }
 
