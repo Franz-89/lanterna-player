@@ -47,7 +47,6 @@ enum NowPlayingModel {
             info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = 1.0
         }
         if s.profile.playPause { info[MPNowPlayingInfoPropertyPlaybackRate] = s.playing ? s.speed : 0.0 }
-        ]
         if let artist = s.artist, !artist.isEmpty { info[MPMediaItemPropertyArtist] = artist }
         if let album = s.album, !album.isEmpty { info[MPMediaItemPropertyAlbumTitle] = album }
         if s.profile.timeline, s.duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = s.duration }

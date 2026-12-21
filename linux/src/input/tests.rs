@@ -25,6 +25,16 @@ fn c(ch: char) -> Key {
     Key::Char(ch)
 }
 
+/// The key table of videos, audio and the empty window.
+fn map_key(key: Key, m: Mods, focus_active: bool) -> Option<Command> {
+    super::map_key(key, m, focus_active, KeyScope::Timed)
+}
+
+/// The key table of pictures.
+fn map_image_key(key: Key, m: Mods, focus_active: bool) -> Option<Command> {
+    super::map_key(key, m, focus_active, KeyScope::Image)
+}
+
 #[test]
 fn follows_the_specification_table() {
     assert_eq!(map_key(Key::Space, NONE, false), Some(Command::TogglePause));
