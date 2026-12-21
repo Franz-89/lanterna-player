@@ -199,6 +199,12 @@ pub enum Action {
     /// Level the horizon of Insta360 videos with the camera's motion data.
     ToggleLevelHorizon,
     OpenFile,
+    /// Asks for a network address to open (Open submenu).
+    OpenAddress,
+    /// The greyed line that says the receiver sets the volume.
+    VolumePassthrough,
+    /// The statistics panel (Video submenu).
+    ShowStatistics,
     OpenSettings,
     OpenAbout,
     TogglePip,
@@ -366,6 +372,8 @@ pub struct SleepMenu {
 #[derive(Debug, Clone, Default)]
 pub struct MenuState {
     pub has_media: bool,
+    /// The sound goes undecoded to a receiver: the volume is out of reach.
+    pub audio_passthrough: bool,
     pub audio: Vec<TrackItem>,
     pub audio_current: Option<i64>,
     pub subtitles: Vec<TrackItem>,

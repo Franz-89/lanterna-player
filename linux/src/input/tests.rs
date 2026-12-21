@@ -199,7 +199,7 @@ fn i_toggles_picture_in_picture() {
     );
     assert_eq!(
         map_key(Key::Char('i'), Mods { ctrl: true, ..none }, false),
-        None
+        Some(Command::ShowStatistics)
     );
 }
 
@@ -468,4 +468,16 @@ fn the_youtube_keys_are_in_the_shortcuts_panel_and_repeat_where_it_makes_sense()
     assert!(repeats(Command::FrameStep(1)));
     assert!(!repeats(Command::SeekPercent(5)));
     assert!(!repeats(Command::ToggleSubtitles));
+}
+
+#[test]
+fn ctrl_l_asks_for_an_address_and_ctrl_v_opens_the_copied_one_even_with_nothing_open() {
+    assert_eq!(map_key(c('l'), CTRL, false), Some(Command::OpenAddress));
+    assert_eq!(map_key(c('v'), CTRL, false), Some(Command::PasteAddress));
+    // Plain L still seeks: only the Ctrl chords are ours.
+    assert_eq!(map_key(c('l'), NONE, false), Some(Command::SeekSecs(10.0)));
+    assert!(works_without_media(Command::OpenAddress));
+    assert!(works_without_media(Command::PasteAddress));
+    // The statistics are of the open file.
+    assert!(!works_without_media(Command::ShowStatistics));
 }

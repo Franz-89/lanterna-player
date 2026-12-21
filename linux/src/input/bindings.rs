@@ -435,6 +435,21 @@ pub static BINDINGS: &[Binding] = &[
     row(Ch('r'), Plain, C::ResetView, T::View360, Text::ResetView),
     // General
     row(Ch('o'), Ctrl, C::OpenFile, T::General, Text::OpenFile),
+    row(Ch('l'), Ctrl, C::OpenAddress, T::General, Text::MenuAddress),
+    row(
+        Ch('v'),
+        Ctrl,
+        C::PasteAddress,
+        T::General,
+        Text::ShortcutPasteAddress,
+    ),
+    row(
+        Ch('i'),
+        Ctrl,
+        C::ShowStatistics,
+        T::General,
+        Text::StatisticsTitle,
+    ),
     row(
         Ch('s'),
         Ctrl,

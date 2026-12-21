@@ -20,7 +20,7 @@ impl Inner {
                 i18n::audio_window_title(&window::media_title(&info), info.artist.as_deref())
             }
             Some(info) => window::media_title(&info),
-            None => window::title_for(Some(&gtk::gio::File::for_path(&path))),
+            None => lanterna_core::media::address::display_name(&path),
         };
         CastJob {
             id,
@@ -45,7 +45,11 @@ impl Inner {
     }
 
     pub(crate) fn start_cast(self: &Rc<Self>, device_id: u64) {
-        if self.cast_active() || !self.s.borrow().wanted || self.cast.borrow().closed {
+        if self.cast_active()
+            || !self.s.borrow().wanted
+            || self.cast.borrow().closed
+            || self.playing_address()
+        {
             return;
         }
         self.cancel_subtitle_sync(false);

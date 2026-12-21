@@ -257,8 +257,13 @@ impl Shared {
     pub(super) fn update_dialogue_filter(&self, allow_downmix: bool) -> Result<()> {
         let mut active = lock(&self.dialogue_filter);
         let settings = lock(&self.settings);
-        // Keep the audio filter chain clear so mpv can negotiate bitstream output.
-        let enabled = settings.clearer_dialogue && !settings.audio_passthrough;
+        // Keep the audio filter chain clear so mpv can negotiate bitstream output, unless the
+        // load plays decoded audio because no device took it.
+        let bitstream = super::bitstream::holds_bitstream(
+            settings.audio_passthrough,
+            self.bitstream_declined.load(Ordering::SeqCst),
+        );
+        let enabled = settings.clearer_dialogue && !bitstream;
         drop(settings);
         let (source, output) = if enabled && allow_downmix {
             (
@@ -283,6 +288,7 @@ impl Shared {
                 Some(filter) => self.mpv.command(&["af", "add", filter])?,
                 None => self.mpv.command(&["af", "remove", DIALOGUE_FILTER_LABEL])?,
             }
+            log::debug!("dialogue filter: {}", next.is_some());
             *active = next;
         }
         Ok(())

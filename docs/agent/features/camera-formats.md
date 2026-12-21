@@ -5,7 +5,7 @@ description: What Insta360 .insv/.lrv and DJI .osv files contain, what Lanterna 
 tags: [insta360, dji, 360, horizon, formats]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T14:33:49+01:00
+timestamp: 2026-12-21T19:26:51+01:00
 covers: [core/src/video360/insta360.rs, core/src/video360/insta360/**, core/src/video360/dji.rs, core/src/video360/dji/**, core/src/video360/horizon.rs, core/src/video360/horizon/**, core/src/video360/projection/fisheye.rs, core/src/video360/projection/motion.rs, core/src/video360/test_support.rs, core/tests/integration/insta360.rs, tools/inject-insta360.py, tools/inject-spherical.py]
 src_hash: 45f3753167a0
 ---
