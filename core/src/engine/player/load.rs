@@ -194,6 +194,9 @@ impl Shared {
         let image = plan.image;
         let plan = &plan.insta;
         self.record_resume(f);
+        // `keep-open` pauses mpv at the end of a file and the pause would outlive it.
+        let paused_by_end =
+            !same_recording && self.mpv.get_property_bool("eof-reached").unwrap_or(false);
         let previous = f.insta;
         let new = InstaFile::from_plan(plan.as_ref());
         f.insta = new;
@@ -211,6 +214,9 @@ impl Shared {
             // The plan does not apply to a file that did not load; the one still playing keeps its state.
             f.insta = InstaFile::after_load(previous, new, false);
             return Err(CoreError::OpenRefused(e.to_string()));
+        }
+        if paused_by_end && let Err(e) = self.mpv.set_property_bool("pause", false) {
+            log::warn!("cannot play the file opened after the end of another: {e}");
         }
         // Only a file that did load supersedes the playing one's level track; a failed load keeps it.
         self.cancel_level_track();

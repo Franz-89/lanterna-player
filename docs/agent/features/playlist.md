@@ -31,7 +31,7 @@ RULES:
 - Panels share one overlay slot with settings/About/Shortcuts; opening one swaps the content.
 - Linux panel rows read "S01E04 · Title" through `library::series::playlist_label`, falling back to the file name.
 GOTCHAS:
-- Stepping clears the A-B loop, and in audio mode the cover (Windows `step_file`); `play` after `next_in_folder` unpauses because mpv pauses at EOF in keep-open mode.
+- Stepping clears the A-B loop, and in audio mode the cover (Windows `step_file`); mpv pauses at EOF in keep-open mode, so core `load_file` unpauses when the file it replaces had ended (a pause of the user stays); `play` after `next_in_folder` also unpauses a file that had not ended.
 - Shuffle keeps `natural_indices` to restore order; changing items under it must go through the playlist methods.
 - Folders dropped on a window are skipped; there is no open-folder or open-URL (gap on all three platforms).
 - macOS playlist names use `episodeLabel(path:)` from the FFI ("S01E04 · Title") and fall back to the file name.

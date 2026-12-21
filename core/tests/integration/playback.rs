@@ -318,6 +318,37 @@ fn a_guarded_seek_runs_asynchronously_and_accepts_only_the_current_load() {
 }
 
 #[test]
+fn a_file_opened_after_the_end_of_another_plays_at_once() {
+    run_mpv(60, |dll| {
+        let f = start(&dll, |cfg| cfg.settings.remember_position = false);
+        let info = open_and_wait(&f, "h264-1080p.mp4");
+        let p = &f.player;
+        p.seek_absolute_with(info.duration - 0.5, SeekPrecision::Exact)
+            .unwrap();
+        wait_for(20, "end of the file", || {
+            p.state().eof_reached && p.state().paused
+        });
+
+        open_and_wait(&f, "h264-1080p.mp4");
+        wait_for(10, "the next file plays", || {
+            let st = p.state();
+            !st.paused && !st.eof_reached && st.position > 0.3
+        });
+
+        // A pause of the user is not the end of a file: it stays.
+        p.set_paused(true).unwrap();
+        wait_for(10, "paused", || p.state().paused);
+        open_and_wait(&f, "h264-1080p.mp4");
+        assert!(!poll_until(
+            Duration::from_millis(500),
+            Duration::from_millis(20),
+            || !p.state().paused
+        ));
+        p.shutdown();
+    });
+}
+
+#[test]
 fn pause_seek_volume_speed_mute_reflected_in_state() {
     run_mpv(60, |dll| {
         let f = start(&dll, |_| {});
