@@ -136,6 +136,15 @@ pub(crate) struct State {
     pub(crate) panel_pressed: Option<crate::panels::ui::PanelPart>,
     /// Where the licence texts were found when the about panel opened.
     pub(crate) licences: Option<Licences>,
+    /// Counts the files that have loaded: a gear panel or a chapter pick belongs to one of them.
+    pub(crate) load_serial: u64,
+    /// What the open gear panel was last built from, to rebuild it only when that changes.
+    pub(crate) gear_status: Option<crate::panels::gear::ui::GearStatus>,
+    /// The bar button the pointer rests on and the one whose tooltip is showing (it shows after
+    /// `BAR_TOOLTIP_DELAY`).
+    pub(crate) bar_tooltip_candidate: Option<WidgetId>,
+    pub(crate) bar_tooltip_for: Option<WidgetId>,
+    pub(crate) bar_tooltip_timer: Option<glib::SourceId>,
     /// The `sub-pos` (percent) the player was last told to use for the subtitles.
     pub(crate) sub_pos: i64,
     /// How the open file is drawn: a sphere (360) or flat.
@@ -324,6 +333,11 @@ impl Controls {
                 panel_open: false,
                 panel_pressed: None,
                 licences: None,
+                load_serial: 0,
+                gear_status: None,
+                bar_tooltip_candidate: None,
+                bar_tooltip_for: None,
+                bar_tooltip_timer: None,
                 sub_pos: layout::SUB_POS_DEFAULT,
             }),
         });

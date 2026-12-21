@@ -1295,7 +1295,7 @@
 
 - Same request, rules and order as 4.G, for the Linux app; built and tested in the Fedora VM, or in a Fedora container with Xvfb while the VM cannot be reached. Every step drives the running app: the gear crashed on its first click with all unit tests green.
 - [x] Step 51: control bar and icons as on Windows (3.AA)
-- [ ] Step 52: gear panel (Speed, Subtitles, Audio, Chapters)
+- [x] Step 52: gear panel (Speed, Subtitles, Audio, Chapters)
 - [ ] Step 53: subtitles (3.W): Appearance and Delay submenus, second subtitle, sync with audio
 - [ ] Step 54: series (3.V): skip button, next episode, sleep timer, settings, playlist labels
 - [ ] Step 55: series: "Mark the intro" and search in the other episodes

@@ -5,22 +5,22 @@ description: Shared glass overlay for in-window panels, including opening, repla
 tags: [panels, overlay, scroll, windows, macos, linux]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T15:27:22+01:00
+timestamp: 2026-12-21T15:31:23+01:00
 covers: [windows/src/panels.rs, windows/src/panels/overlay.rs, windows/src/panels/overlay_draw.rs, windows/src/panels/overlay_input.rs, windows/src/panels/scroll.rs, macos/Sources/Lanterna/panels/GlassPanelView.swift, macos/Sources/Lanterna/panels/PaintedPanelContentView.swift, macos/Sources/Lanterna/panels/PanelScroll.swift, macos/Tests/LanternaTests/panels/PanelTestSupport.swift, linux/src/panels.rs, linux/src/panels/panel.rs, linux/src/panels/ui.rs, linux/src/panels/ui/**]
-src_hash: 0823f5f0988c
+src_hash: b14ce8cf53a3
 ---
 PURPOSE: one glass panel slot for settings, About, shortcuts, playlist, Windows statistics and phone remote. Shared fade, video inset, header, scrolling, pointer capture and keyboard routing. Each panel owns content and actions.
 ENTRY: Windows `App::show_overlay(OverlayKind, open)`, `Ui::replace_overlay` (windows/src/panels/overlay.rs). macOS `ControlsController.overlay()` builds the `SettingsController` (macos/Sources/Lanterna/panels/settings/SettingsController.swift) that hosts all four panels. Linux `Inner::show_panel` / `close_panel` / `toggle_panel` (linux/src/panels/ui.rs) with the `Panel` enum (panel.rs).
 FLOW:
 1. Open: set open flags, release a held press of the panel being replaced, clear keyboard focus, install the panel (`open`), reset hover and tooltip, start the fade (`settings_fade` 260 ms, `Target::Settings` / `Target::Panel`), show the controls, tell assistive technology. From one panel to another the slot is replaced without a new animation (the fade keeps its progress).
-2. Layout: side panels sit `settings_inset` (12) from the right, top and bottom edges; width `settings_w` 360, shortcuts up to 1000 (window − 24), playlist its own `width_for`. The floating `Gear` panel anchors bottom-right `gear_gap` (12) above the bar top (`gear_w` 320, max 70% video height, radius `gear_radius` 18) without dimming the bar. The video area (bar, tooltip, centred feedback) shrinks by panel width + inset × fade progress, except for the wide shortcuts panel, the floating gear panel, and the compact audio window (Windows also PiP), where the panel covers the video instead (`content_width_px`, `reserve_t`, `reservesSpace`).
+2. Layout: side panels sit `settings_inset` (12) from the right, top and bottom edges; width `settings_w` 360, shortcuts up to 1000 (window − 24), playlist its own `width_for`. The floating `Gear` panel (Windows `OverlayKind::Gear`, Linux `Panel::Gear` with `Model::panel_rect`) anchors bottom-right `gear_gap` (12) above the bar top (`gear_w` 320, max 70% video height, radius `gear_radius` 18) without dimming the bar. The video area (bar, tooltip, centred feedback) shrinks by panel width + inset × fade progress, except for the wide shortcuts panel, the floating gear panel, and the compact audio window (Windows also PiP), where the panel covers the video instead (`content_width_px`, `reserve_t`, `reservesSpace`).
 - Every modal overlay holds active series countdowns and hides the on-video series buttons while open.
 3. Pointer (`overlay_input.rs`, linux `ui/pointer.rs`, mac `PaintedPanelContentView`): hover follows the pointer unless a press is held; press on a part captures the mouse, release over the same part activates it (`OverlayModel`/`PanelPointerModel` give hot/pressed/scroll); press on empty panel is swallowed; press outside closes the panel and does nothing else.
 4. Wheel: one notch scrolls `WHEEL_STEP` (48 dip; macOS ×12 for non-precise wheels), smaller reports scroll their share; clamp to 0..max. Keys: line, page = viewport − one line (at least one line), Home, End (`scroll_key_offset`, `PanelScroll.position`).
 5. Draw: header with title, round close button and divider; thin proportional scroll bar (`thumb` is absent when everything fits, minimum length honoured); content clipped to the viewport (`draw_clipped` always balances the clip).
 6. Close: reverse fade, `notify_overlay_closed` moves screen-reader focus to the bar control or the window; controls idle countdown restarts.
 DATA: no persistence here; panel state (scroll offset, hot, pressed, focus) lives in each panel model.
-CONTRACT: Windows overlay kinds `OverlayKind::{Settings, About, Shortcuts, Playlist, Gear, Statistics, PhoneRemote}` in one `SettingsUi` slot. Linux `Panel::{Settings, About, Shortcuts, Playlist}`, `PanelPart` for hit results. macOS panels subclass `GlassPanelView` around a `PaintedPanelContentView<Model>`. Panel size constants: shared/theme/theme.toml.
+CONTRACT: Windows overlay kinds `OverlayKind::{Settings, About, Shortcuts, Playlist, Gear, Statistics, PhoneRemote}` in one `SettingsUi` slot. Linux `Panel::{Settings, About, Shortcuts, Playlist, Gear}`, `PanelPart` for hit results. macOS panels subclass `GlassPanelView` around a `PaintedPanelContentView<Model>`. Panel size constants: shared/theme/theme.toml.
 RULES:
 - Windows releases gear capture before dismissal or replacement. Gear navigation or a row change that invalidates a press releases capture too.
 - One panel open at a time; opening settings over About swaps them.
@@ -29,7 +29,7 @@ RULES:
 - Opening a panel shows the controls and keeps them (auto-hide is off while a panel is open).
 - Panels never write settings themselves: outcomes go back through the controller (Linux `ui/outcomes.rs`, macOS `onSettingChanged`).
 GOTCHAS:
-- Linux `ui.rs` also owns the subtitle lift sender (`sync_subtitle_inset`) and the keyboard/pointer/outcome routing for every panel; bar rule in features/controls-bottom-bar.
+- Linux `ui.rs` also owns the subtitle lift sender (`sync_subtitle_inset`) and the keyboard/pointer/outcome routing for every panel; bar rule in features/controls-bottom-bar. `show_panel` builds the panel before it borrows the layer: the layer model sits in a `RefCell`, so a closure given to `layer.with` must never call `layer.read` or `layer.with` again (opening the gear panel reads the layer to size itself).
 - Windows Statistics reuses the scrollable settings row model and stops its timer when the slot closes or is replaced.
 - Windows phone remote uses the settings row model in the same slot. Closing or replacing the panel leaves the separately owned remote session active.
 - Windows keeps overlay flags on `App` (`settings_open`, `about_open`, `shortcuts_open`, `playlist_open`) and the playlist capture is released separately (`release_panel_capture` / `release_playlist_capture`).

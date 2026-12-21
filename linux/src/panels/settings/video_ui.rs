@@ -36,7 +36,9 @@ impl Inner {
     }
 
     /// Another file was asked for: the gate stays closed until each request has loaded or failed.
-    pub(crate) fn begin_loading(&self) {
+    pub(crate) fn begin_loading(self: &Rc<Self>) {
+        // The gear panel describes the file that is being replaced.
+        self.close_gear();
         let mut s = self.s.borrow_mut();
         s.loading = s.loading.saturating_add(1);
     }

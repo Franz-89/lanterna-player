@@ -2,6 +2,7 @@
 
 pub(crate) mod activate;
 pub(crate) mod animation;
+pub(crate) mod button_tip;
 pub(crate) mod connect;
 pub(crate) mod expand;
 pub(crate) mod layer;

@@ -568,6 +568,69 @@ fn playlist_panel_lists_the_close_button_the_list_and_its_rows() {
 }
 
 #[test]
+fn gear_panel_names_its_rows_and_marks_the_chosen_one() {
+    use crate::menus::{MenuState, TrackItem};
+    use crate::panels::gear::{GearPanel, GearState, GearView};
+    i18n::set_language(i18n::Lang::En);
+    let state = GearState {
+        menu: MenuState {
+            has_media: true,
+            audio: vec![
+                TrackItem {
+                    id: 1,
+                    label: "English".into(),
+                },
+                TrackItem {
+                    id: 2,
+                    label: "Italian".into(),
+                },
+            ],
+            audio_current: Some(2),
+            speed: 1.5,
+            ..MenuState::default()
+        },
+        ..GearState::default()
+    };
+    let mut m = playing();
+    m.panel_open = true;
+    m.panel = Some(Panel::Gear(GearPanel::new(&state, 500.0, Some(1), true)));
+    let specs = describe(&m, 1280.0, 720.0);
+    let gear: Vec<_> = specs
+        .iter()
+        .filter(|s| matches!(s.key, Key::Gear | Key::GearBack | Key::GearItem(_)))
+        .map(|s| (s.key, s.role, s.name.as_str(), s.description.as_deref()))
+        .collect();
+    assert_eq!(
+        gear,
+        [
+            (Key::Gear, Role::Group, "Settings", None),
+            (Key::GearItem(0), Role::Button, "Speed", Some("1.5×")),
+            (Key::GearItem(1), Role::Button, "Subtitles", Some("Off")),
+            (Key::GearItem(2), Role::Button, "Audio", Some("Italian")),
+        ]
+    );
+    assert!(find(&specs, Key::GearItem(0)).focused);
+
+    // A sub-page has a Back button that names the page, and its choices are radio buttons.
+    let mut panel = GearPanel::new(&state, 500.0, Some(1), true);
+    panel.open_subpanel(GearView::Audio, &state);
+    m.panel = Some(Panel::Gear(panel));
+    let specs = describe(&m, 1280.0, 720.0);
+    let back = find(&specs, Key::GearBack);
+    assert_eq!(
+        (back.role, back.name.as_str(), back.description.as_deref()),
+        (Role::Button, "Back", Some("Audio"))
+    );
+    let (english, italian) = (
+        find(&specs, Key::GearItem(0)),
+        find(&specs, Key::GearItem(1)),
+    );
+    assert_eq!((english.role, english.checked), (Role::Radio, Some(false)));
+    assert_eq!((italian.role, italian.checked), (Role::Radio, Some(true)));
+    assert!(italian.focused);
+}
+
+#[test]
 fn volume_slider_reaches_130_locally_and_100_while_casting() {
     let mut m = playing();
     m.bar.apply_view(&BarView {

@@ -270,6 +270,53 @@ pub(crate) fn render_png(dir: &str) {
     m.panel_t = 1.0;
     m.sync_geometry(w, h);
     frame("playlist", &m);
+
+    // The gear panel above the bar: the root with the audio and chapter rows, a long page that
+    // scrolls, and a page with the keyboard ring.
+    use crate::menus::{MenuState, TrackItem};
+    use crate::panels::gear::{GearPanel, GearState, GearView};
+    let track = |id: i64, label: &str| TrackItem {
+        id,
+        label: label.into(),
+    };
+    let state = GearState {
+        menu: MenuState {
+            has_media: true,
+            audio: vec![track(1, "English"), track(2, "Italiano (Dolby Digital)")],
+            audio_current: Some(2),
+            subtitles: (1..=14)
+                .map(|i| track(10 + i, &format!("Subtitle {i}")))
+                .collect(),
+            subtitle_current: Some(12),
+            speed: 1.25,
+            ..crate::menus::MenuState::default()
+        },
+        chapters: vec![
+            (0, "Chapter 01".into(), 0.0),
+            (1, "Opening titles".into(), 200.0),
+            (2, "Finale".into(), 400.0),
+        ],
+        chapter_current: Some(1),
+        load: Some(1),
+        casting: false,
+    };
+    let mut m = model(AbLoop::Off);
+    m.bar.apply_view(&full_view(&|v| v.gear_open = true));
+    let mut panel = GearPanel::new(&state, 0.0, Some(1), false);
+    panel.hot = Some(crate::panels::gear::Part::Item(3));
+    m.panel = Some(Panel::Gear(panel));
+    m.panel_open = true;
+    m.panel_t = 1.0;
+    m.sync_geometry(w, h);
+    frame("gear-root", &m);
+    let mut panel = GearPanel::new(&state, 0.0, Some(1), true);
+    panel.open_subpanel(GearView::Subtitles, &state);
+    m.panel = Some(Panel::Gear(panel));
+    m.sync_geometry(w, h);
+    if let Some(Panel::Gear(g)) = m.panel.as_mut() {
+        g.scroll_by(120.0);
+    }
+    frame("gear-subtitles", &m);
 }
 
 #[test]

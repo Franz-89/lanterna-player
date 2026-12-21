@@ -320,6 +320,56 @@ pub fn build_cast(c: &CastMenu) -> Vec<Entry> {
     entries
 }
 
+/// The audio tracks as radio entries, or one greyed line when the file has none. Shared by the
+/// context menu and the gear panel.
+pub fn audio_track_entries(s: &MenuState) -> Vec<Entry> {
+    if s.audio.is_empty() {
+        return vec![plain(Action::Audio(0), i18n::menu_no_tracks(), false, None)];
+    }
+    s.audio
+        .iter()
+        .map(|t| {
+            radio(
+                Action::Audio(t.id),
+                t.label.clone(),
+                s.audio_current == Some(t.id),
+            )
+        })
+        .collect()
+}
+
+/// "Off" and the subtitle tracks as radio entries; `video` is false for a file with no picture.
+pub fn subtitle_track_entries(s: &MenuState, video: bool) -> Vec<Entry> {
+    let mut entries = vec![radio_when(
+        Action::Subtitle(None),
+        i18n::subtitles_none(),
+        s.subtitle_current.is_none(),
+        video,
+    )];
+    entries.extend(s.subtitles.iter().map(|t| {
+        radio(
+            Action::Subtitle(Some(t.id)),
+            t.label.clone(),
+            s.subtitle_current == Some(t.id),
+        )
+    }));
+    entries
+}
+
+/// The playback speeds as radio entries.
+pub fn speed_entries(s: &MenuState) -> Vec<Entry> {
+    SPEEDS
+        .iter()
+        .map(|v| {
+            radio(
+                Action::Speed(*v),
+                i18n::speed_label(*v),
+                (s.speed - v).abs() < 0.005,
+            )
+        })
+        .collect()
+}
+
 /// The entries of the menu for `s`, in display order.
 pub fn build(s: &MenuState) -> Vec<Entry> {
     // Fill screen and rotation do not apply to a sphere, which has its own view.
@@ -334,20 +384,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         },
     );
     let (video, flat_video) = (can.video, can.flat_video);
-    let mut audio: Vec<Entry> = if s.audio.is_empty() {
-        vec![plain(Action::Audio(0), i18n::menu_no_tracks(), false, None)]
-    } else {
-        s.audio
-            .iter()
-            .map(|t| {
-                radio(
-                    Action::Audio(t.id),
-                    t.label.clone(),
-                    s.audio_current == Some(t.id),
-                )
-            })
-            .collect()
-    };
+    let mut audio = audio_track_entries(s);
     audio.push(Entry::Separator);
     audio.extend(delay_items(
         s.audio_delay,
@@ -366,19 +403,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         true,
         Some("d"),
     ));
-    let mut subtitles = vec![radio_when(
-        Action::Subtitle(None),
-        i18n::subtitles_none(),
-        s.subtitle_current.is_none(),
-        video,
-    )];
-    subtitles.extend(s.subtitles.iter().map(|t| {
-        radio(
-            Action::Subtitle(Some(t.id)),
-            t.label.clone(),
-            s.subtitle_current == Some(t.id),
-        )
-    }));
+    let mut subtitles = subtitle_track_entries(s, video);
     subtitles.push(Entry::Separator);
     subtitles.push(plain(
         Action::LoadSubtitles,
@@ -429,16 +454,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
     }
     subtitles.extend(speech_items(s));
     subtitles.push(translate_item(s));
-    let speeds = SPEEDS
-        .iter()
-        .map(|v| {
-            radio(
-                Action::Speed(*v),
-                i18n::speed_label(*v),
-                (s.speed - v).abs() < 0.005,
-            )
-        })
-        .collect();
+    let speeds = speed_entries(s);
     let aspects = Aspect::ALL
         .iter()
         .map(|a| radio(Action::Aspect(*a), a.label(), s.aspect == *a))

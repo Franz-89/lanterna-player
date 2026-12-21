@@ -19,7 +19,7 @@ impl Inner {
             WidgetId::Mute => self.toggle_mute_with_osd(),
             WidgetId::Subtitles => self.toggle_subtitles(),
             WidgetId::Fullscreen => self.toggle_fullscreen(),
-            WidgetId::Settings => self.toggle_settings(),
+            WidgetId::Settings => self.toggle_gear(),
             WidgetId::Pip => self.toggle_pip(),
             WidgetId::Elapsed | WidgetId::Total => {
                 {

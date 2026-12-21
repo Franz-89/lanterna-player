@@ -325,6 +325,18 @@ impl Bar {
             .map(|w| w.id)
     }
 
+    /// A shown control that is disabled under the point (bar-local): it has a tooltip too, which
+    /// says why it does nothing.
+    pub fn disabled_hit(&self, x: f32, y: f32) -> Option<WidgetId> {
+        self.widgets
+            .iter()
+            .rev()
+            .find(|w| {
+                w.visible && !w.enabled && super::layout::hit_rect(w.id, w.rect).contains(x, y)
+            })
+            .map(|w| w.id)
+    }
+
     /// True when the pointer sits on the speaker button, the open slider, or the gap between them
     /// while the volume slider is open.
     pub fn is_in_volume_zone(&self, x: f32, y: f32) -> bool {

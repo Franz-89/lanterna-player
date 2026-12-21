@@ -29,7 +29,7 @@ The Linux player: a native Rust app (`linux/`, crate `lanterna-linux`) built wit
 - The bar is the Windows bar: one 60 px glass row (Previous, Play/Pause, Next, speaker with a slider that opens on hover or focus, elapsed time, seek, total time, subtitles, settings gear, Picture-in-Picture, optional Cast, full screen), drawn with the shared Material Symbols Rounded icons. Narrow windows hide controls in the Windows order. The audio window uses the same row, 660 px wide by default and 432 px at least.
 - The volume slider goes to 130 %: the part above 100 % is amber, with a small gap at 100 % that the pointer snaps to. While casting, the slider is the TV's linear 0–100 %.
 - The seek preview shows the thumbnail, the chapter name and the time. Linux also takes the YouTube keys of Windows (`C`, `0`–`9`, `,`/`.`, `<`/`>`).
-- Not done on Linux: the delayed "Name (key)" tooltips on the buttons.
+- The buttons show "Name (key)" tooltips after 400 ms, and the elapsed and total times say which time a click shows. The settings gear opens a small panel above the bar's right end with Speed, Subtitles (tracks and load from file), Audio (more than one track) and Chapters (chaptered files); each opens a page with a Back row, and Esc steps back before it closes. Settings stay on Ctrl+, and the menus. Not done on Linux: the Sleep timer row and the second subtitle.
 
 ## Distribution (Flatpak)
 
