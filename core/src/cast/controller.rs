@@ -368,6 +368,13 @@ impl CastController {
         self.session.set_volume(volume);
     }
 
+    /// Sends the stop to the TV past the command queue and waits for the answer, at most 3 s.
+    fn stop_tv_now(&self) {
+        let mut renderer = self.session.renderer().clone();
+        renderer.request_timeout = Duration::from_secs(3);
+        let _ = renderer.stop();
+    }
+
     /// Stops the TV, then closes the session and the server. Also done on drop.
     pub fn disconnect(&self) {
         if self.down.swap(true, Ordering::SeqCst) {
@@ -382,11 +389,12 @@ impl CastController {
         };
         if was_casting {
             // Shutting the session down drops queued commands, so the stop goes out directly.
-            let mut renderer = self.session.renderer().clone();
-            renderer.request_timeout = Duration::from_secs(3);
-            let _ = renderer.stop();
+            self.stop_tv_now();
         }
-        self.session.shutdown();
+        // A `stop` just before may still be queued behind a command the TV is slow to answer.
+        if self.session.shutdown() {
+            self.stop_tv_now();
+        }
         if lock(&self.lan_lease).take().is_none() {
             self.server.stop();
         }

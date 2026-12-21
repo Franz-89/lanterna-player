@@ -67,6 +67,8 @@ struct St {
     poke: bool,
     force_state: bool,
     shutdown: bool,
+    /// The shutdown threw away a `Stop` that had not gone out yet.
+    stop_dropped: bool,
     /// Counts the loads queued: a load that fails while a newer one exists is not an error.
     load_seq: u64,
 }
@@ -126,6 +128,7 @@ impl CastSession {
                 poke: false,
                 force_state: false,
                 shutdown: false,
+                stop_dropped: false,
                 load_seq: 0,
             }),
             worker_cv: Condvar::new(),
@@ -160,6 +163,7 @@ impl CastSession {
         match cmd {
             Command::Shutdown => {
                 g.shutdown = true;
+                g.stop_dropped = g.queue.iter().any(|c| matches!(c, Command::Stop));
                 g.queue.clear();
                 self.shared.down.store(true, Ordering::SeqCst);
             }
@@ -215,7 +219,10 @@ impl CastSession {
 
     /// Ends the session and waits for the threads; a thread stuck in a slow call is left to finish
     /// alone after a short grace period (it sends no more events).
-    pub fn shutdown(&self) {
+    ///
+    /// Queued commands are dropped. True when one of them was a `Stop`: the TV was never told, and
+    /// the caller has to do it.
+    pub fn shutdown(&self) -> bool {
         self.send(Command::Shutdown);
         let handles = std::mem::take(&mut *lock(&self.threads));
         let deadline = Instant::now() + JOIN_GRACE;
@@ -227,6 +234,7 @@ impl CastSession {
                 let _ = h.join();
             }
         }
+        std::mem::take(&mut lock(&self.shared.st).stop_dropped)
     }
 }
 

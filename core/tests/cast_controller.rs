@@ -787,6 +787,31 @@ fn burn_in_subtitles_are_not_offered_as_a_sidecar() {
 }
 
 #[test]
+fn a_stop_queued_behind_a_slow_command_still_reaches_the_tv_when_the_cast_is_closed() {
+    require_samples!("h264-1080p.mp4");
+    let (fake, c, _rec) = setup(5000, ffmpeg());
+    c.cast(
+        &mp4_media(),
+        source(&sample("h264-1080p.mp4", false), 0.0),
+        &CastPrefs::default(),
+    )
+    .unwrap();
+    wait_actions(&fake, "play", |a| a.iter().any(|x| x == "Play"));
+    let count = |what: &str| fake.actions().iter().filter(|a| *a == what).count();
+    let (plays, stops) = (count("Play"), count("Stop"));
+    // The TV takes its time to answer: the stop waits in the queue when the session is closed.
+    *fake.play_delay.lock().unwrap() = Duration::from_millis(600);
+    c.play();
+    wait_actions(&fake, "second play", |a| {
+        a.iter().filter(|x| *x == "Play").count() > plays
+    });
+    c.stop();
+    c.disconnect();
+    assert_eq!(count("Stop"), stops + 1, "{:?}", fake.actions());
+    assert_eq!(fake.actions().last().map(String::as_str), Some("Stop"));
+}
+
+#[test]
 fn disconnect_stops_the_tv_and_closes_the_controller() {
     require_samples!("h264-1080p.mp4");
     let (fake, c, _rec) = setup(5000, ffmpeg());

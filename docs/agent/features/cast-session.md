@@ -5,9 +5,9 @@ description: One CastController drives one TV (connect, cast a file, transport c
 tags: [cast, controller, state-machine]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T23:12:27+01:00
+timestamp: 2026-12-21T20:05:24+01:00
 covers: [core/src/cast/controller.rs, core/src/cast/controller/**, core/src/cast/machine.rs, core/src/cast/machine/**, core/src/cast/jobs.rs, core/src/cast/jobs/**, core/src/cast/children.rs, core/src/cast/children/**, core/tests/cast_controller.rs, core/tests/dlna.rs, core/examples/dlna_cast.rs, core/src/cast/mod.rs]
-src_hash: cb6eb80ebabf
+src_hash: 51a76de17374
 ---
 PURPOSE: cast the open file to one DLNA TV and turn the window into its remote control. Core holds everything that is the same on Windows, macOS and Linux; the apps keep their UI, their preflight and their event queue.
 ENTRY: core/src/cast/mod.rs (re-exports `CastController`, `CastListener`, `CastSource`, `ControllerConfig`, `FfmpegObserver`)
@@ -20,7 +20,7 @@ FLOW:
 3. `spawn_watchdog`: if the TV makes no request to the server within `connect_timeout` (8 s) → `CastListener::no_connection` (firewall or network).
 4. TV reports reach the app through `Relay` (events `Tv::{State, Position, Loaded, Error, SubtitleUnavailable, NoConnection}`), tagged with the session id and queued for the UI thread, where `Machine::on_tv` and `tick` (about 1/s) produce `Effect`s: `Hint(Notice)`, `CommandFailed`, `Leave(Ended | StoppedOnTv | Lost | LoadFailed)`.
 5. Re-cast (another audio or subtitle track): apps call `Recasts::request(job)`; one cast runs at a time and the newest request replaces a waiting one, so the TV is never loaded out of order and the latest track choice wins.
-6. Stop: `stop()` returns the TV's last position (the player resumes locally from it); `stop_in_background` runs it on a worker; on exit `disconnect_within(controller, limit)` waits at most `limit` (apps use ~3.2 s).
+6. Stop: `stop()` returns the TV's last position (the player resumes locally from it); `stop_in_background` runs it on a worker; `disconnect()` right after a `stop()` sends the stop itself, past the queue, when the session still held it behind a command the TV was slow to answer (`CastSession::shutdown` returns true); on exit `disconnect_within(controller, limit)` waits at most `limit` (apps use ~3.2 s).
 DATA: `Phase` (Connecting, Waiting, Playing, Paused, Error) shown after "Casting to <TV>"; `Machine` holds position, duration, `saw_playing`, `reloading`, `stopped_since`, `poll_errors`.
 - Machine constants: `ACCEPT_HINT_AFTER` 4 s (TV still shows nothing: tell the user to accept on the TV), `STOP_DEBOUNCE` 2 s, `END_MARGIN_SECS` 5 s (a stop this close to the end is the end), `POLL_ERRORS_TO_LOSE` 2.
 CONTRACT: `CastListener` (state, position, loaded, error, subtitle_unavailable, no_connection) implemented by `jobs::Relay`; `CastTarget` trait lets tests use a fake controller. `children::set_child_hook(fn(&Child))` lets an app adopt every ffmpeg child (Windows job object that kills them with Lanterna; the other apps do not set one). Settings read by apps: `cast_quality`, `cast_known_tvs`; session prefs `CastPrefs { quality, audio_track, sub_track, keep_sub_style }`.
