@@ -21,7 +21,7 @@ impl Inner {
         (x - bar.x, y - bar.y)
     }
 
-    fn hit(&self, x: f32, y: f32) -> Option<WidgetId> {
+    pub(crate) fn hit(&self, x: f32, y: f32) -> Option<WidgetId> {
         if !self.s.borrow().controls_visible {
             return None;
         }

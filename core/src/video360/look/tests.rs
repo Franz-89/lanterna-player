@@ -163,4 +163,5 @@ fn heading_and_field_of_view_labels() {
     assert_eq!(heading_degrees(359.7), 0);
     assert_eq!(fov_degrees(74.6), 75);
     assert_eq!(fov_degrees(500.0), 120);
+    assert_eq!(fov_degrees(1.0), 25);
 }

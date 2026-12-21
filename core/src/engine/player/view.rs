@@ -58,7 +58,7 @@ impl Player {
     }
 
     /// Looks at `yaw` (to the right, wrapped to -180..=180) and `pitch` (up, clamped to +-90) with a
-    /// horizontal field of view of `fov` degrees (clamped to 30..=120). Cheap and non-blocking: it
+    /// horizontal field of view of `fov` degrees (clamped to 25..=120). Cheap and non-blocking: it
     /// only stores the value; a worker thread pushes the latest one to mpv, so calls at 60-120 Hz
     /// coalesce. Does nothing (and returns `Ok`) when the video is not 360.
     pub fn set_view(&self, yaw: f64, pitch: f64, fov: f64) -> Result<()> {
@@ -86,7 +86,7 @@ impl Player {
         Ok(())
     }
 
-    /// Zooms by `factor` (> 1 zooms in: the field of view is divided by it), within 30..=120 degrees.
+    /// Zooms by `factor` (> 1 zooms in: the field of view is divided by it), within 25..=120 degrees.
     pub fn zoom_view(&self, factor: f64) -> Result<()> {
         check_finite(factor)?;
         if factor <= 0.0 {

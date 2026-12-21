@@ -42,3 +42,22 @@ impl WheelSteps {
         self.rest = 0.0;
     }
 }
+
+/// What a turn of the wheel does when no panel takes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WheelTarget {
+    /// Zooms the 360 view.
+    Zoom,
+    /// Steps the volume.
+    Volume,
+}
+
+/// Where a wheel turn goes: flat video, and the speaker button or volume slider, change the volume;
+/// elsewhere on a 360 video the wheel zooms, and Ctrl+wheel zooms even over those controls.
+pub fn wheel_target(is_360: bool, ctrl: bool, over_volume_control: bool) -> WheelTarget {
+    if is_360 && (ctrl || !over_volume_control) {
+        WheelTarget::Zoom
+    } else {
+        WheelTarget::Volume
+    }
+}

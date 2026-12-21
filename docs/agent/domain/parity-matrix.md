@@ -32,7 +32,7 @@ GOTCHAS:
   - macOS has no processor-check or CPU-limit rows in Settings: translation needs an Apple chip (`noAppleChip` in macos panels/settings/SettingsRows.swift); Windows and Linux show the processor check.
   - Taskbar/Dock progress on the app icon: Windows only (windows/src/platform/taskbar.rs, ITaskbarList3); macOS has a Dock menu but no Dock tile progress, Linux has no launcher progress.
   - HDR output is explicit only on macOS (EDR in macos/Sources/Lanterna/video/GLRenderer.swift, HDR.swift); Windows and Linux play HDR with mpv defaults and no tone-mapping options.
-  - Pinch: macOS pinch toggles full screen on flat video and zooms 360 (InputController.magnify); Linux pinch zooms 360 only; Windows has no pinch handler. Wheel with Ctrl (⌘ on macOS) zooms 360 everywhere.
+  - Pinch: macOS pinch toggles full screen on flat video and zooms 360 (InputController.magnify); Linux pinch zooms 360 only; Windows has no pinch handler. On a 360 video the wheel (two-finger scroll on macOS) zooms everywhere, except over the speaker button and volume slider where it stays the volume; Ctrl (⌘ on macOS) zooms there too.
   - macOS and Linux lack the Windows Open Address dialog, clipboard shortcut, address recents entry flow, localized input error and network-specific notice. Core shares the address length limit, restricted protocols, network timeout and seek/preview eligibility. The generic error callback is available to both adapters.
   - macOS and Linux lack the passthrough setting row and receiver-volume menu/OSD/UIA feedback. Core owns the option and reports negotiated output.
   - macOS and Linux lack the glass Statistics panel, once-per-second refresh, clipboard report and shortcut. Core exposes the snapshot and redacted source label.

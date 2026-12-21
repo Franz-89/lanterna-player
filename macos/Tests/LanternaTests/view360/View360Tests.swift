@@ -90,7 +90,7 @@ final class Look360Tests: XCTestCase {
         XCTAssertEqual(Look360.headingDegrees(359.7), 0)
         XCTAssertEqual(Look360.fovDegrees(74.6), 75)
         XCTAssertEqual(Look360.fovDegrees(500), 120)
-        XCTAssertEqual(Look360.fovDegrees(1), 30)
+        XCTAssertEqual(Look360.fovDegrees(1), 25)
     }
 
     func testTrackpadZoomIsOneStepPerTwentyFourPoints() {

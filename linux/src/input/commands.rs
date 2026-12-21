@@ -11,6 +11,7 @@ use lanterna_core::media::formats::screenshot_path;
 use lanterna_core::media::tracks::next_track_id;
 
 use crate::app::state::Inner;
+use crate::controls::layout::WidgetId;
 use crate::i18n;
 use crate::input::{self, Command, Key, Mods};
 use crate::theme;
@@ -161,16 +162,25 @@ impl Inner {
         self.s.borrow_mut().held.clear();
     }
 
-    /// The wheel: `delta` in steps (a notch is 1, positive is down) is the volume.
-    pub(crate) fn on_wheel(self: &Rc<Self>, delta: f64) {
+    /// The wheel: `delta` in steps (a notch is 1, positive is down) zooms a 360 video or is the volume.
+    pub(crate) fn on_wheel(self: &Rc<Self>, delta: f64, ctrl: bool) {
         self.activity();
         // Over an open panel the wheel scrolls it.
         if self.panel_wheel(delta) {
             return;
         }
+        let mouse = self.s.borrow().mouse;
+        let over_volume = mouse.is_some_and(|(x, y)| {
+            matches!(self.hit(x, y), Some(WidgetId::Mute | WidgetId::Volume))
+        });
+        let target = input::wheel_target(self.is_360(), ctrl, over_volume);
         let steps = self.s.borrow_mut().wheel.push(delta);
         if steps != 0 {
-            self.execute(Command::VolumeStep(-steps));
+            match target {
+                // Scrolling up (negative) zooms in.
+                input::WheelTarget::Zoom => self.zoom_steps(f64::from(-steps)),
+                input::WheelTarget::Volume => self.execute(Command::VolumeStep(-steps)),
+            }
         }
     }
 

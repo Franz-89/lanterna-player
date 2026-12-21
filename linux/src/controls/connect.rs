@@ -187,38 +187,17 @@ impl Inner {
             move |_| alive(&weak, |i| i.forget_held_keys())
         });
 
-        // The wheel is the volume; a touchpad's smooth scrolling adds up to steps.
+        // The wheel zooms a 360 video or is the volume; a touchpad's smooth scrolling adds up to steps.
         let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
         scroll.set_propagation_phase(gtk::PropagationPhase::Capture);
         scroll.connect_scroll({
             let weak = weak.clone();
             move |controller, _, dy| {
-                // Ctrl+wheel zooms a 360 video; the plain wheel stays the volume.
-                if controller
+                let ctrl = controller
                     .current_event_state()
-                    .contains(gdk::ModifierType::CONTROL_MASK)
-                {
-                    let mut used = false;
-                    alive(&weak, |i| {
-                        if i.is_360() {
-                            used = true;
-                            // Scrolling up (negative) zooms in.
-                            i.activity();
-                            i.zoom_steps(-wheel_notches(controller, dy));
-                        }
-                    });
-                    return if used {
-                        glib::Propagation::Stop
-                    } else {
-                        glib::Propagation::Proceed
-                    };
-                }
-                let delta = if controller.unit() == gdk::ScrollUnit::Wheel {
-                    dy
-                } else {
-                    dy / SMOOTH_PIXELS_PER_STEP
-                };
-                alive(&weak, |i| i.on_wheel(delta));
+                    .contains(gdk::ModifierType::CONTROL_MASK);
+                // One accumulator for both uses: a 360 video zooms, otherwise it is the volume.
+                alive(&weak, |i| i.on_wheel(wheel_notches(controller, dy), ctrl));
                 glib::Propagation::Stop
             }
         });

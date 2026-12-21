@@ -20,7 +20,7 @@ use crate::video360::projection::{
 };
 
 /// Narrowest horizontal field of view, degrees (most zoomed in).
-pub const FOV_MIN: f64 = 30.0;
+pub const FOV_MIN: f64 = 25.0;
 /// Widest horizontal field of view, degrees.
 pub const FOV_MAX: f64 = 120.0;
 /// Field of view a 360 video starts with, degrees.
