@@ -1,6 +1,7 @@
 //! UI Automation: the bottom bar and the orientation sphere.
 
-use crate::a11y::uia::{Info, Range, Role};
+use crate::a11y::events::Snapshot;
+use crate::a11y::uia::{ElemId, Info, Range, Role};
 use crate::app::App;
 use crate::controls::bar::Playback;
 use crate::draw::widgets::{Kind, Widget, WidgetId};
@@ -65,7 +66,9 @@ impl App {
 
     fn bar_name(&self, w: &Widget, playback: &Playback) -> String {
         match w.id {
-            WidgetId::PlayPause => if playback.paused {
+            WidgetId::PlayPause => if self.st.eof_reached && !self.cast_active() {
+                strings::acc_replay()
+            } else if playback.paused {
                 strings::acc_play()
             } else {
                 strings::acc_pause()
@@ -73,17 +76,19 @@ impl App {
             .to_string(),
             WidgetId::Previous => strings::acc_previous().to_string(),
             WidgetId::Next => strings::acc_next().to_string(),
-            WidgetId::Elapsed | WidgetId::Total => {
+            WidgetId::Time => {
                 let text = match &w.kind {
                     Kind::Label { text, .. } => text.as_str(),
                     _ => "",
                 };
-                let label = if w.id == WidgetId::Elapsed {
-                    strings::acc_elapsed()
-                } else {
-                    strings::acc_total()
+                strings::accessibility_time(strings::text(strings::Key::AccTimeLabel), text)
+            }
+            WidgetId::Chapter => {
+                let text = match &w.kind {
+                    Kind::Label { text, .. } => text.as_str(),
+                    _ => "",
                 };
-                strings::accessibility_time(label, text)
+                strings::accessibility_time(strings::text(strings::Key::AccChapters), text)
             }
             WidgetId::Seek => strings::acc_seek().to_string(),
             WidgetId::Mute => if playback.muted {
@@ -94,6 +99,8 @@ impl App {
             .to_string(),
             WidgetId::Volume => strings::acc_volume().to_string(),
             WidgetId::Subtitles => strings::acc_subtitles().to_string(),
+            WidgetId::Settings => strings::settings_title().to_string(),
+            WidgetId::Pip => strings::picture_in_picture().to_string(),
             WidgetId::Cast => strings::text(strings::Key::AccCast).to_string(),
             WidgetId::Fullscreen => if self.win.fullscreen {
                 strings::acc_windowed()
@@ -131,9 +138,17 @@ impl App {
         } else {
             ui.bar.widget(id)?
         };
-        if !w.visible {
+        let collapsed_volume = id == WidgetId::Volume
+            && !w.visible
+            && ui.bar.widget(WidgetId::Mute).is_some_and(|m| m.visible);
+        if !w.visible && !collapsed_volume {
             return None;
         }
+        let rect_widget = if collapsed_volume {
+            ui.bar.widget(WidgetId::Mute)?
+        } else {
+            w
+        };
         let role = match &w.kind {
             Kind::Slider(_) => Role::Slider,
             Kind::Label { .. } if !w.clickable => Role::Text,
@@ -141,12 +156,16 @@ impl App {
         };
         let playback = self.playback_view();
         let mut info = Info::new(self.bar_name(w, &playback), role, format!("{id:?}"));
-        info.rect = self.screen_rect(self.bar_widget_rect_px(w));
+        info.rect = self.screen_rect(self.bar_widget_rect_px(rect_widget));
         info.enabled = w.enabled;
         info.focusable = w.is_interactive();
         info.focused = self.focus == Some(id);
-        info.offscreen = !id.is_empty_state() && !id.is_prompt() && !self.controls_visible;
+        info.offscreen =
+            (!id.is_empty_state() && !id.is_prompt() && !self.controls_visible) || collapsed_volume;
         info.invoke = role == Role::Button;
+        if id == WidgetId::Subtitles {
+            info.toggle = Some(w.active);
+        }
         if matches!(id, WidgetId::Volume | WidgetId::Mute) && self.passthrough_active() {
             info.enabled = false;
             info.help = Some(strings::text(strings::Key::VolumePassthrough).into());
@@ -184,6 +203,116 @@ impl App {
         info.help = Some(strings::compass_help(heading, fov));
         Some(info)
     }
+
+    fn bar_widget_snapshot(
+        &self,
+        id: WidgetId,
+        w: &Widget,
+        collapsed_volume: bool,
+        ctx: &SnapshotContext<'_>,
+    ) -> Snapshot {
+        let enabled = if matches!(id, WidgetId::Volume | WidgetId::Mute) && ctx.passthrough {
+            false
+        } else {
+            w.enabled
+        };
+        let offscreen =
+            (!id.is_empty_state() && !id.is_prompt() && !self.controls_visible) || collapsed_volume;
+        let toggle = (id == WidgetId::Subtitles).then_some(w.active);
+        let value = match id {
+            WidgetId::Seek => Some(
+                ctx.playback
+                    .position
+                    .clamp(0.0, ctx.playback.duration.max(0.0)),
+            ),
+            WidgetId::Volume => {
+                Some(volume_range(ctx.playback, ctx.casting, ctx.volume_step).value)
+            }
+            _ => None,
+        };
+        Snapshot {
+            id: ElemId::Bar(id),
+            name: self.bar_name(w, ctx.playback),
+            value,
+            toggle,
+            enabled,
+            offscreen,
+        }
+    }
+
+    /// Snapshots only child ids and diffed properties for root bar/audio/orient/prompt/empty
+    /// elements, skipping `ClientToScreen` and full `Info` construction.
+    pub(crate) fn bar_snapshots(&self) -> Vec<Snapshot> {
+        if self.settings_open {
+            return Vec::new();
+        }
+        let playback = self.playback_view();
+        let ctx = SnapshotContext {
+            playback: &playback,
+            passthrough: self.passthrough_active(),
+            casting: self.cast_active(),
+            volume_step: f64::from(self.settings.volume_step),
+        };
+        let mut out = Vec::new();
+        if self.has_media
+            && let Some(ui) = self.ui.as_ref()
+        {
+            if self.win.audio {
+                for (details, id) in [(false, ElemId::AudioTitle), (true, ElemId::AudioDetails)] {
+                    if let Some((text, _)) = ui.audio_label(details) {
+                        out.push(Snapshot {
+                            id,
+                            name: text.to_string(),
+                            value: None,
+                            toggle: None,
+                            enabled: true,
+                            offscreen: false,
+                        });
+                    }
+                }
+            }
+            for wid in ui.bar.a11y_order() {
+                if let Some(w) = ui.bar.widget(wid) {
+                    let collapsed_volume = wid == WidgetId::Volume
+                        && !w.visible
+                        && ui.bar.widget(WidgetId::Mute).is_some_and(|m| m.visible);
+                    if w.visible || collapsed_volume {
+                        out.push(self.bar_widget_snapshot(wid, w, collapsed_volume, &ctx));
+                    }
+                }
+            }
+        }
+        if self.orient_state().is_some() {
+            out.push(Snapshot {
+                id: ElemId::Orient,
+                name: strings::reset_view().to_string(),
+                value: None,
+                toggle: None,
+                enabled: true,
+                offscreen: !self.controls_visible,
+            });
+        }
+        if let Some(ui) = self.ui.as_ref() {
+            for wid in self.prompt_ids() {
+                if let Some(w) = ui.prompts.widget(wid) {
+                    out.push(self.bar_widget_snapshot(wid, w, false, &ctx));
+                }
+            }
+            if self.empty_visible() {
+                for w in ui.empty_widgets.iter().filter(|w| w.visible) {
+                    out.push(self.bar_widget_snapshot(w.id, w, false, &ctx));
+                }
+            }
+        }
+        out
+    }
+}
+
+struct SnapshotContext<'a> {
+    playback: &'a Playback,
+    passthrough: bool,
+    casting: bool,
+    volume_step: f64,
 }
 
 #[cfg(test)]

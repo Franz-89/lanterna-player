@@ -72,6 +72,8 @@ pub const TIMER_STATISTICS: usize = 15;
 /// Follows the position through skippable chapters and the next-episode trigger, and the sleep timer.
 pub const TIMER_SERIES: usize = 16;
 pub const TIMER_REMOTE: usize = 17;
+pub const TIMER_VOLUME_COLLAPSE: usize = 18;
+pub const TIMER_BAR_TOOLTIP: usize = 19;
 
 /// Frame interval while something animates.
 const ANIM_INTERVAL_MS: u32 = 16;
@@ -202,6 +204,8 @@ pub struct App {
     pub(crate) st: PlaybackState,
     pub(crate) file_prefs: lanterna_core::FilePrefs,
     pub(crate) info: Option<MediaInfo>,
+    pub(crate) last_subtitle_track: Option<i64>,
+    pub(crate) last_secondary_subtitle_track: Option<i64>,
     pub(crate) has_media: bool,
     pub(crate) loading: bool,
     pub(crate) engine_ready: bool,
@@ -237,6 +241,10 @@ pub struct App {
     pub(crate) thumb_wanted: Option<f64>,
     pub(crate) thumb_shown_for: Option<f64>,
     pub(crate) last_tooltip: Option<TooltipView>,
+    pub(crate) bar_tooltip_candidate: Option<WidgetId>,
+    pub(crate) bar_tooltip_for: Option<WidgetId>,
+    pub(crate) volume_expand_wanted: bool,
+    pub(crate) volume_collapse_armed: bool,
 
     // 360 video
     pub(crate) projection: Projection,

@@ -95,6 +95,8 @@ impl App {
         if let Some(ui) = self.ui.as_mut() {
             ui.sync_settings_height();
         }
+        self.reconcile_focus();
+        self.uia_sync_bar_events();
         self.dirty_bar = true;
         self.dirty_empty = true;
         self.dirty_settings = true;
@@ -122,7 +124,7 @@ impl App {
     pub fn on_dpi_changed(&mut self, dpi: u32, suggested: RECT) {
         self.scale = self.opts.dpi_override.unwrap_or(dpi) as f32 / 96.0;
         let height = if self.win.audio && !self.win.fullscreen && window::normal(self.hwnd) {
-            crate::audio_mode::frame::audio_outer_size(dpi, theme::AUDIO_MIN_W).1
+            crate::audio_mode::frame::audio_outer_size(dpi, theme::AUDIO_TWO_ROW_MIN_W).1
         } else {
             suggested.bottom - suggested.top
         };

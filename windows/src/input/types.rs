@@ -13,8 +13,12 @@ pub enum Command {
     SeekSecs(f64),
     /// Seek by `settings.seek_step_secs` in the direction of the sign.
     SeekStep(i32),
+    /// 0–9: jump to `percent * 10` percent of the duration.
+    SeekPercent(u8),
     /// Shift+arrow: one frame while paused, otherwise one minute.
     FrameOrMinute(i32),
+    /// `,` / `.`: one frame back or forward while paused.
+    FrameStep(i32),
     /// Volume in steps of `settings.volume_step`.
     VolumeStep(i32),
     ToggleMute,
@@ -31,6 +35,7 @@ pub enum Command {
     CycleSleepTimer,
     NextFile,
     PreviousFile,
+    ToggleSubtitles,
     CycleSubtitles,
     CycleAudio,
     SubtitleDelay(i64),

@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use super::anim::settle;
 use super::gfx::{Canvas, Fonts, Gfx, Panel, Result};
-use super::widgets::{Kind, Slider, Widget, WidgetId, glyph};
+use super::icons::Icon;
+use super::widgets::{Kind, Slider, Widget, WidgetId};
 use super::{ThumbBitmap, Ui};
 use crate::controls::bottom_bar::{self, BarMode};
 use crate::controls::thumb::CoverArt;
@@ -395,10 +396,10 @@ impl Scene {
         let r = ui.bar_rect_px();
         let slide = (1.0 - settle(t)) * theme::BAR_SLIDE;
         let body = Rect::new(r.x / s, r.y / s + slide, ui.bar.width, ui.bar.mode.height());
-        let radius = if ui.bar.mode == BarMode::Audio {
-            12.0
-        } else {
-            body.h / 2.0
+        let radius = match ui.bar.mode {
+            BarMode::Audio => 12.0,
+            BarMode::Pip => body.h / 2.0,
+            BarMode::Full => theme::BAR_RADIUS,
         };
         self.bar.place(&self.gfx, s, body, radius, theme::GLASS)?;
         if ui.bar_dirty.get() {
@@ -487,20 +488,12 @@ impl Scene {
                     let d = theme::GLYPH_DIAMETER;
                     let body = Rect::new((g - d) / 2.0, (g - d) / 2.0, d, d);
                     c.glass(body, d / 2.0, theme::GLASS)?;
-                    let (icon, dx) = if ui.playing {
-                        (glyph::PAUSE, 0.0)
+                    let icon = if ui.playing {
+                        Icon::Pause
                     } else {
-                        (glyph::PLAY, 1.5)
+                        Icon::PlayArrow
                     };
-                    c.icon(
-                        icon,
-                        Rect {
-                            x: body.x + dx,
-                            ..body
-                        },
-                        theme::GLYPH_ICON_SIZE,
-                        theme::TEXT,
-                    );
+                    c.icon(icon, body, theme::GLYPH_ICON_SIZE * 1.35, theme::TEXT)?;
                     Ok(())
                 })?;
             self.playing = ui.playing;
@@ -715,8 +708,13 @@ impl Scene {
             } else {
                 text
             };
+            let max_w = if image {
+                theme::TOOLTIP_MAX_W
+            } else {
+                theme::TOOLTIP_CAPTION_MAX_W
+            };
             self.tooltip_size = (
-                w.min(theme::TOOLTIP_MAX_W),
+                w.min(max_w),
                 if image { pad + th + caption } else { caption },
             );
         }

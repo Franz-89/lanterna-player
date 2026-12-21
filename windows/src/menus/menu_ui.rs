@@ -12,13 +12,31 @@ use crate::controls::osd::Osd;
 use crate::dialogs::{self, PickKind};
 use crate::draw::widgets::WidgetId;
 use crate::input::Command;
-use crate::menus::menu::{self, Action, Anchor, Entry, MenuState, TrackItem};
-use crate::strings::{self, Key};
+use crate::menus::menu::{self, Action, Anchor, Entry, MenuKind, MenuState, TrackItem};
+use crate::platform::util::Rect;
+use crate::strings;
 use crate::window;
+use std::time::Instant;
 
 /// True when `tracks` holds a track of this kind with this id.
 fn track_listed(tracks: &[Track], kind: TrackKind, id: i64) -> bool {
     tracks.iter().any(|t| t.kind == kind && t.id == id)
+}
+
+/// Computes the client-pixel anchor point `(x, y)` above the whole bar and the whole-bar
+/// exclusion rectangle so `TrackPopupMenuEx` with `TPM_BOTTOMALIGN` never overlaps the progress row.
+pub(crate) fn bar_menu_anchor_rect(
+    bar: Rect,
+    widget: Rect,
+    scale: f32,
+    align_right: bool,
+) -> (i32, i32, Rect) {
+    let x = if align_right {
+        bar.x + widget.right() * scale
+    } else {
+        bar.x + widget.x * scale
+    };
+    (x.round() as i32, bar.y.round() as i32, bar)
 }
 
 impl App {
@@ -37,26 +55,35 @@ impl App {
             x: screen.0,
             y: screen.1,
             avoid: None,
-            cast: false,
+            align_right: false,
+            kind: MenuKind::Context,
         });
     }
 
-    /// Menu opening above a control of the bar.
+    /// Menu opening above the whole bar, horizontally aligned to `id`.
     pub(crate) fn request_menu_from_button(&mut self, id: WidgetId) {
         let Some(ui) = self.ui.as_ref() else { return };
         let Some(w) = ui.bar.widget(id) else { return };
         let bar = ui.bar_rect_px();
-        let s = self.scale;
+        let (kind, align_right) = match id {
+            WidgetId::Cast => (MenuKind::Cast, true),
+            WidgetId::Settings => (MenuKind::Gear, true),
+            WidgetId::Chapter => (MenuKind::Chapters, false),
+            _ => (MenuKind::Context, true),
+        };
+        let (ax, ay, excl) = bar_menu_anchor_rect(bar, w.rect, self.scale, align_right);
+        let mut anchor_pt = POINT { x: ax, y: ay };
         let mut tl = POINT {
-            x: (bar.x + w.rect.x * s) as i32,
-            y: (bar.y + w.rect.y * s) as i32,
+            x: excl.x.round() as i32,
+            y: excl.y.round() as i32,
         };
         let mut br = POINT {
-            x: (bar.x + w.rect.right() * s) as i32,
-            y: (bar.y + (w.rect.y + w.rect.h) * s) as i32,
+            x: excl.right().round() as i32,
+            y: excl.bottom().round() as i32,
         };
         // SAFETY: valid points for the conversion.
         unsafe {
+            let _ = ClientToScreen(self.hwnd, &mut anchor_pt);
             let _ = ClientToScreen(self.hwnd, &mut tl);
             let _ = ClientToScreen(self.hwnd, &mut br);
         }
@@ -67,10 +94,11 @@ impl App {
             bottom: br.y,
         };
         self.post_menu_request(Anchor {
-            x: br.x,
-            y: tl.y,
+            x: anchor_pt.x,
+            y: anchor_pt.y,
             avoid: Some(avoid),
-            cast: id == WidgetId::Cast,
+            align_right,
+            kind,
         });
     }
 
@@ -106,6 +134,19 @@ impl App {
             .iter()
             .find(|t| t.kind == kind && t.id == id)
             .cloned()
+    }
+
+    fn chapter_menu_items(&self) -> Vec<(usize, String, f64)> {
+        self.info
+            .as_ref()
+            .map(|info| {
+                info.chapters
+                    .iter()
+                    .enumerate()
+                    .map(|(i, c)| (i, c.title.clone(), c.start))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     pub(super) fn menu_state(&self) -> MenuState {
@@ -160,33 +201,58 @@ impl App {
             translate,
             sleep: self.sleep_menu_state(),
             intro: self.intro_menu_state(),
+            loaded_at: self.info.as_ref().map(|info| info.loaded_at),
+            chapters: self.chapter_menu_items(),
+            chapter_current: self.current_chapter_index(self.playback_view().position),
             can_generate,
         }
     }
 
     /// Hands the pending menu to the window procedure, which runs it outside the state borrow.
     pub fn take_menu(&mut self) -> Option<(Vec<Entry>, Anchor)> {
+        self.menu_open = false;
         let anchor = self.pending_menu?;
         if self.shutting_down {
             self.pending_menu = None;
             return None;
         }
-        if !anchor.cast {
+        if anchor.kind == MenuKind::Context {
             self.refresh_recent();
             self.check_remembered_device();
         }
         let anchor = self.pending_menu.take()?;
-        self.menu_open = true;
-        if anchor.cast {
-            return Some((menu::build_cast(&self.cast_menu_state()), anchor));
+        let entries = match anchor.kind {
+            MenuKind::Cast => menu::build_cast(&self.cast_menu_state()),
+            MenuKind::Chapters => {
+                let load = self.info.as_ref().map(|info| info.loaded_at)?;
+                let chapters = self.chapter_menu_items();
+                if chapters.is_empty() {
+                    return None;
+                }
+                let current = self.current_chapter_index(self.playback_view().position);
+                menu::build_chapters(load, &chapters, current)
+            }
+            MenuKind::Gear => {
+                self.subtitle_sync.menu_file = self.info.as_ref().map(|info| info.loaded_at);
+                menu::build_gear(&self.menu_state())
+            }
+            MenuKind::Context => {
+                self.search_before_menu(false);
+                self.subtitle_sync.menu_file = self.info.as_ref().map(|info| info.loaded_at);
+                menu::build(&self.menu_state())
+            }
+        };
+        if entries.is_empty() {
+            return None;
         }
-        self.search_before_menu(false);
-        self.subtitle_sync.menu_file = self.info.as_ref().map(|info| info.loaded_at);
-        Some((menu::build(&self.menu_state()), anchor))
+        self.menu_open = true;
+        Some((entries, anchor))
     }
 
     pub fn menu_closed(&mut self, action: Option<Action>) {
         self.menu_open = false;
+        self.sync_volume_expand();
+        self.sync_bar_tooltip();
         self.activity();
         if let Some(a) = action {
             self.on_menu_action(a);
@@ -214,25 +280,30 @@ impl App {
                 self.osd(Osd::AudioTrack(self.track_for_notice(TrackKind::Audio, id)));
             }
             Action::Subtitle(id) => {
-                self.cancel_subtitle_sync(false);
-                self.auto_user_chose_subtitle();
-                self.st.subtitle_track = id;
-                self.engine
-                    .run("subtitle track", move |p| p.select_subtitle(id));
-                self.sync_bar();
-                self.cast_tracks_changed();
-                match id {
-                    Some(id) => self.osd(Osd::SubtitleTrack(
-                        self.track_for_notice(TrackKind::Subtitle, id),
-                    )),
-                    None => self.osd(Key::SubtitlesOff),
+                let track = id.and_then(|id| self.track_for_notice(TrackKind::Subtitle, id));
+                self.set_subtitle_track(track);
+            }
+            Action::Chapter { load, index } => {
+                if !self.cast_active()
+                    && let Some(info) = self.info.as_ref().filter(|info| info.loaded_at == load)
+                    && let Some(c) = info.chapters.get(index)
+                {
+                    let (start, title) = (c.start, c.title.clone());
+                    self.recent_user_seeked();
+                    self.engine
+                        .run("seek chapter", move |p| p.seek_loaded_file(load, start));
+                    self.scrub = None;
+                    self.seek_shown = Some((start, Instant::now() + crate::theme::SEEK_SETTLE));
+                    self.sync_bar();
+                    self.osd(Osd::Chapter(index, title));
                 }
             }
             Action::LoadSubtitles => {
                 dialogs::pick_file(self.hwnd, WM_FILE_PICKED, PickKind::Subtitles)
             }
             Action::SecondarySubtitle(id) if self.subtitle_menu_is_current() => {
-                self.select_secondary(id)
+                self.last_secondary_subtitle_track = None;
+                self.select_secondary(id);
             }
             Action::SecondaryDelay(step) if self.subtitle_menu_is_current() => {
                 self.change_secondary_delay(step)

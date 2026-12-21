@@ -4,11 +4,11 @@ fn button(id: WidgetId, x: f32) -> Widget {
     let mut w = Widget::new(
         id,
         Kind::IconButton {
-            glyph: glyph::PLAY,
-            size: 16.0,
+            icon: Icon::PlayArrow,
+            size: 24.0,
         },
     );
-    w.rect = Rect::new(x, 0.0, 36.0, 36.0);
+    w.rect = Rect::new(x, 0.0, 40.0, 40.0);
     w
 }
 
@@ -17,9 +17,9 @@ fn hit_test_picks_enabled_interactive_widget() {
     let mut a = button(WidgetId::Previous, 0.0);
     let b = button(WidgetId::PlayPause, 40.0);
     let mut label = Widget::new(
-        WidgetId::Elapsed,
+        WidgetId::Time,
         Kind::Label {
-            text: "00:00".into(),
+            text: "00:00 / 00:00".into(),
             right_aligned: false,
         },
     );

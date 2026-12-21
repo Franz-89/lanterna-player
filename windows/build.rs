@@ -81,13 +81,16 @@ fn copy_if_changed(src: &std::path::Path, dst: &std::path::Path) {
     }
 }
 
-/// Copies `vendor/libmpv/licenses/` and `windows/installer/THIRD-PARTY-NOTICES.txt` next to the executable, the
-/// layout the installer produces, so the About panel finds them in development builds too.
+/// Copies `vendor/libmpv/licenses/`, the icon licence and `windows/installer/THIRD-PARTY-NOTICES.txt`
+/// next to the executable, the layout the installer produces, so the About panel finds them in
+/// development builds too.
 fn copy_licences() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let licences = manifest.join("../vendor/libmpv/licenses");
+    let icon_licence = manifest.join("../shared/icons/material/LICENSE");
     let notices = manifest.join("installer/THIRD-PARTY-NOTICES.txt");
     println!("cargo:rerun-if-changed={}", licences.display());
+    println!("cargo:rerun-if-changed={}", icon_licence.display());
     println!("cargo:rerun-if-changed={}", notices.display());
     let out = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     let Some(profile_dir) = out
@@ -97,13 +100,26 @@ fn copy_licences() {
     else {
         return;
     };
+    let dst_licences = profile_dir.join("licenses");
     if licences.is_dir()
-        && let Err(e) = copy_dir(&licences, &profile_dir.join("licenses"))
+        && let Err(e) = copy_dir(&licences, &dst_licences)
     {
         println!(
             "cargo:warning=cannot copy the licences to {}: {e}",
             profile_dir.display()
         );
+    }
+    if icon_licence.is_file() {
+        let _ = fs::create_dir_all(&dst_licences);
+        if let Err(e) = fs::copy(
+            &icon_licence,
+            dst_licences.join("Material-Symbols-Apache-2.0.txt"),
+        ) {
+            println!(
+                "cargo:warning=cannot copy the icon licence to {}: {e}",
+                dst_licences.display()
+            );
+        }
     }
     if notices.is_file()
         && let Err(e) = fs::copy(&notices, profile_dir.join("THIRD-PARTY-NOTICES.txt"))

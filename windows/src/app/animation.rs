@@ -4,6 +4,7 @@ use crate::app::App;
 use crate::app::{ANIM_INTERVAL_MS, TIMER_ANIM};
 use crate::draw::Ui;
 use crate::draw::anim::Target;
+use crate::draw::widgets::WidgetId;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
@@ -15,6 +16,7 @@ impl App {
             Target::Glyph => self.glyph_progress,
             Target::Settings => self.ui.as_ref().map_or(0.0, Ui::settings_t),
             Target::ViewReset => 0.0,
+            Target::VolumeExpand => self.ui.as_ref().map_or(0.0, Ui::volume_expand_t),
             Target::Hover(id) => self
                 .ui
                 .as_ref()
@@ -72,6 +74,29 @@ impl App {
                     }
                 }
                 Target::ViewReset => self.apply_view_reset(v),
+                Target::VolumeExpand => {
+                    let was_vol = self
+                        .ui
+                        .as_ref()
+                        .and_then(|u| u.bar.widget(WidgetId::Volume))
+                        .is_some_and(|w| w.visible);
+                    self.with_ui(|ui| {
+                        ui.set_volume_expand(v);
+                        Ok(())
+                    });
+                    self.dirty_bar = true;
+                    let now_vol = self
+                        .ui
+                        .as_ref()
+                        .and_then(|u| u.bar.widget(WidgetId::Volume))
+                        .is_some_and(|w| w.visible);
+                    if v <= 0.0 {
+                        self.schedule_idle();
+                    }
+                    if was_vol != now_vol {
+                        self.uia_sync_bar_events();
+                    }
+                }
                 Target::Hover(id) => {
                     if let Some(w) = self.ui.as_mut().and_then(|u| u.widget_mut(id)) {
                         w.hover_t = v;

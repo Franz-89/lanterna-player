@@ -13,7 +13,7 @@ use self::settings::settings_elem_parent;
 use windows::Win32::Foundation::POINT;
 use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
 
-use crate::a11y::events::{Change, Snapshot, changes, osd_notification};
+use crate::a11y::events::{Change, Snapshot, changes, osd_notification, sync_baseline};
 use crate::a11y::uia::{self, ElemId, Info, Role};
 use crate::app::App;
 use crate::draw::widgets::WidgetId;
@@ -70,13 +70,7 @@ impl App {
                         out.extend(ui.audio_label(false).map(|_| ElemId::AudioTitle));
                         out.extend(ui.audio_label(true).map(|_| ElemId::AudioDetails));
                     }
-                    out.extend(
-                        ui.bar
-                            .widgets
-                            .iter()
-                            .filter(|w| w.visible)
-                            .map(|w| ElemId::Bar(w.id)),
-                    );
+                    out.extend(ui.bar.a11y_order().into_iter().map(ElemId::Bar));
                 }
                 if self.orient_state().is_some() {
                     out.push(ElemId::Orient);
@@ -151,23 +145,20 @@ impl App {
 
     /// Raises the events for what changed in the bar since the last call, so a screen reader
     /// hears slider values, button names and states that change while it is not looking.
-    /// Nothing is raised when no client is listening; the first call after one starts only
-    /// records the state.
+    /// Keeps a lightweight baseline even when no client is listening; events are raised only while
+    /// a client is subscribed.
     pub(crate) fn uia_sync_bar_events(&mut self) {
-        if !uia::clients_are_listening() {
+        if self.settings_open {
             LAST_BAR.with_borrow_mut(Vec::clear);
             return;
         }
-        let now: Vec<Snapshot> = self
-            .uia_children(ElemId::Root)
-            .into_iter()
-            .filter_map(|id| self.uia_info(id).map(|i| Snapshot::of(id, &i)))
-            .collect();
-        let events = LAST_BAR.with_borrow_mut(|last| {
-            let events = changes(last, &now);
-            *last = now;
-            events
-        });
+        let now = self.bar_snapshots();
+        let listening = uia::clients_are_listening();
+        let (structure_changed, events) =
+            LAST_BAR.with_borrow_mut(|last| sync_baseline(last, now, listening));
+        if structure_changed {
+            uia::raise_root_structure_changed(self.hwnd);
+        }
         self.uia_raise(&events);
     }
 
@@ -186,6 +177,12 @@ impl App {
                 }
                 Change::Toggle { id, old, new } => {
                     uia::raise_toggle_changed(self.hwnd, *id, *old, *new);
+                }
+                Change::Enabled { id, old, new } => {
+                    uia::raise_enabled_changed(self.hwnd, *id, *old, *new);
+                }
+                Change::Offscreen { id, old, new } => {
+                    uia::raise_offscreen_changed(self.hwnd, *id, *old, *new);
                 }
             }
         }
@@ -429,6 +426,15 @@ impl App {
 
     pub fn uia_toggle(&mut self, id: ElemId) -> bool {
         let done = match id {
+            ElemId::Bar(WidgetId::Subtitles) => {
+                let usable = self
+                    .bar_info(WidgetId::Subtitles)
+                    .is_some_and(|i| i.enabled);
+                if usable {
+                    self.toggle_subtitles();
+                }
+                usable
+            }
             ElemId::SettingRow(row_id) => {
                 let Some(i) = self.settings_row_index(row_id) else {
                     return false;
@@ -457,6 +463,44 @@ impl App {
         };
         self.flush();
         done
+    }
+
+    fn can_focus_bar_widget(&self, widget_id: WidgetId) -> bool {
+        self.ui.as_ref().is_some_and(|ui| {
+            if widget_id.is_empty_state() {
+                self.empty_visible()
+                    && ui
+                        .empty_widgets
+                        .iter()
+                        .any(|w| w.id == widget_id && w.is_interactive())
+            } else if widget_id.is_prompt() {
+                ui.prompts
+                    .widget(widget_id)
+                    .is_some_and(crate::draw::widgets::Widget::is_interactive)
+            } else {
+                self.has_media
+                    && ui
+                        .bar
+                        .widget(widget_id)
+                        .is_some_and(crate::draw::widgets::Widget::is_interactive)
+            }
+        })
+    }
+
+    pub fn uia_focus_bar(&mut self, widget_id: WidgetId) -> bool {
+        if self.settings_open || !self.can_focus_bar_widget(widget_id) {
+            return false;
+        }
+        if !widget_id.is_empty_state() && !widget_id.is_prompt() {
+            self.activity();
+            if self.settings_open || !self.is_widget_activatable(widget_id) {
+                self.flush();
+                return false;
+            }
+        }
+        self.set_focus(Some(widget_id));
+        self.flush();
+        true
     }
 
     pub fn uia_focus_playlist(&mut self, id: ElemId) -> bool {

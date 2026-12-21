@@ -5,7 +5,7 @@ description: What differs between the Windows, macOS and Linux apps today, which
 tags: [parity, platforms]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T23:12:27+01:00
+timestamp: 2026-12-21T08:59:40+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -17,6 +17,7 @@ RULES:
 - All three apps are always dark; no theme setting.
 GOTCHAS:
 - Open gaps (fix on the named platform):
+  - macOS and Linux still use the single-row control bar layout, OS-native/custom Segoe-style icons (`SF Symbols` on macOS, hand-drawn Cairo vectors on Linux), and fixed width tiers (`macos/Sources/Lanterna/controls/BarLayout.swift`, `linux/src/controls/layout.rs`). Windows uses the two-row bar (top full-width seek row, bottom left/right control groups), shared Material Symbols Rounded vector paths (`shared/icons/material/`), collapsible hover/focus volume slider, combined clickable compact total/remaining time label with state tooltip, meaningful chapter title button + anchored chapter menu + Playback ▸ Chapters submenu, CC toggle underline/disabled state, settings gear popup menu, Picture-in-Picture bar button, `"Name (key)"` delayed button tooltips, greedy hiding (`Chapter` -> `Next` -> `Pip` -> `Cast`), and keys `C` (toggle subtitles), `0`–`9` (seek percentage), `,` / `.` (paused frame step) and `<` / `>` (character-mapped speed step).
   - macOS and Linux lack the Playback menu entry, QR/link/code panel, connected-phone list and phone session start, stop and exit integration. They expose no localized browser remote, playback or playlist commands, track and speed selection, full-screen control, skip prompts, thumbnails or live state over SSE. Core owns the browser assets and authenticated LAN protocol. Platform permission integration follows each OS.
   - macOS and Linux lack the Windows Subtitles ▸ Appearance and primary Delay submenus.
   - macOS and Linux lack secondary track selection, independent delay and position, per-file secondary memory and the translation source toggle. Core owns the secondary track and overlay lift.

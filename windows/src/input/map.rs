@@ -10,8 +10,8 @@ use crate::strings::{self, Key as Text};
 use Modifier::{Alt, Ctrl, None as Plain, Shift};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     VIRTUAL_KEY, VK_ADD, VK_APPS, VK_BACK, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_NEXT, VK_OEM_COMMA,
-    VK_OEM_MINUS, VK_OEM_PLUS, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SNAPSHOT, VK_SPACE, VK_SUBTRACT,
-    VK_TAB, VK_UP,
+    VK_OEM_MINUS, VK_OEM_PERIOD, VK_OEM_PLUS, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SNAPSHOT, VK_SPACE,
+    VK_SUBTRACT, VK_TAB, VK_UP,
 };
 
 /// Maps a key press to a command. `focus_active` is true while a control has the keyboard focus.
@@ -69,6 +69,25 @@ pub fn menu_keys(label: &str, commands: &[Command]) -> String {
     strings::menu_shortcut(label, &keys.join(" / "))
 }
 
+/// Key hint for bar button tooltips, derived from [`BINDINGS`]. Prefers a plain single-letter
+/// key (formatted lowercase as on YouTube) when multiple bindings trigger the same command.
+pub fn tooltip_key(cmd: Command) -> Option<String> {
+    let binding = BINDINGS
+        .iter()
+        .find(|b| {
+            b.command == cmd
+                && b.modifier == Modifier::None
+                && matches!(b.key, KeyCode::Vk(vk) if (u16::from(b'A')..=u16::from(b'Z')).contains(&vk.0))
+        })
+        .or_else(|| BINDINGS.iter().find(|b| b.command == cmd))?;
+    let joined = caps(binding, false).join("+");
+    if binding.modifier == Modifier::None && joined.len() == 1 {
+        Some(joined.to_ascii_lowercase())
+    } else {
+        Some(joined)
+    }
+}
+
 fn vk_name(vk: VIRTUAL_KEY, spoken: bool) -> String {
     let arrow = |symbol: &str, word: Text| {
         if spoken {
@@ -93,8 +112,11 @@ fn vk_name(vk: VIRTUAL_KEY, spoken: bool) -> String {
         VK_SNAPSHOT => text(Text::KeyPrintScreen),
         VK_APPS => text(Text::KeyMenu),
         VK_OEM_COMMA => ",".to_string(),
+        VK_OEM_PERIOD => ".".to_string(),
         VK_OEM_PLUS | VK_ADD => "+".to_string(),
         VK_OEM_MINUS | VK_SUBTRACT => "-".to_string(),
+        v if (0x30..=0x39).contains(&v.0) => char::from(v.0 as u8).to_string(),
+        v if (0x60..=0x69).contains(&v.0) => char::from((v.0 - 0x60 + 0x30) as u8).to_string(),
         v if (0x70..=0x87).contains(&v.0) => format!("F{}", v.0 - 0x6F),
         v => char::from_u32(u32::from(v.0)).map_or_else(String::new, |c| c.to_string()),
     }

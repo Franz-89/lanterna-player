@@ -47,6 +47,16 @@ impl Ui {
         self.controls_t
     }
 
+    pub fn volume_expand_t(&self) -> f32 {
+        self.bar.volume_expand_t()
+    }
+
+    pub fn set_volume_expand(&mut self, t: f32) {
+        if self.bar.set_volume_expand(t) {
+            self.bar_dirty.set(true);
+        }
+    }
+
     pub fn draw_bar(&self) -> Result<()> {
         self.bar_dirty.set(true);
         Ok(())

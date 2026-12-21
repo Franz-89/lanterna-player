@@ -89,9 +89,9 @@ impl ElemId {
                 WidgetId::Previous => 100,
                 WidgetId::PlayPause => 101,
                 WidgetId::Next => 102,
-                WidgetId::Elapsed => 103,
+                WidgetId::Time => 103,
                 WidgetId::Seek => 104,
-                WidgetId::Total => 105,
+                WidgetId::Chapter => 105,
                 WidgetId::Mute => 106,
                 WidgetId::Volume => 107,
                 WidgetId::Subtitles => 108,
@@ -103,6 +103,8 @@ impl ElemId {
                 WidgetId::Skip => 114,
                 WidgetId::NextPlay => 115,
                 WidgetId::NextCancel => 116,
+                WidgetId::Settings => 117,
+                WidgetId::Pip => 118,
                 WidgetId::Recent(i) => 8000 + i32::from(i),
             },
             ElemId::Orient => 150,
@@ -468,17 +470,21 @@ impl IRawElementProviderFragment_Impl for ElementProvider_Impl {
     }
 
     fn SetFocus(&self) -> Result<()> {
-        if matches!(self.id, ElemId::PlaylistClose | ElemId::PlaylistItem(_))
-            && !query(|a| a.uia_focus_playlist(self.id))?
-        {
-            return Err(unavailable());
+        match self.id {
+            ElemId::PlaylistClose | ElemId::PlaylistItem(_) => {
+                if !query(|a| a.uia_focus_playlist(self.id))? {
+                    return Err(unavailable());
+                }
+                Ok(())
+            }
+            ElemId::Bar(widget_id) => {
+                if !query(|a| a.uia_focus_bar(widget_id))? {
+                    return Err(unavailable());
+                }
+                Ok(())
+            }
+            _ => Err(Error::from_hresult(E_FAIL)),
         }
-        // Only the playlist can be given the keyboard focus from outside; claiming success for
-        // the rest would tell the client the focus moved when it did not.
-        if !matches!(self.id, ElemId::PlaylistClose | ElemId::PlaylistItem(_)) {
-            return Err(Error::from_hresult(E_FAIL));
-        }
-        Ok(())
     }
 
     fn FragmentRoot(&self) -> Result<IRawElementProviderFragmentRoot> {
@@ -728,6 +734,30 @@ pub fn raise_toggle_changed(hwnd: HWND, id: ElemId, old: bool, new: bool) {
         )
     } {
         log::debug!("cannot raise the toggle change event: {e}");
+    }
+}
+
+/// Tells listening clients that the enabled state of `id` changed.
+pub fn raise_enabled_changed(hwnd: HWND, id: ElemId, old: bool, new: bool) {
+    let provider = provider_of(hwnd, id);
+    let (old, new) = (VARIANT::from(old), VARIANT::from(new));
+    // SAFETY: the provider and both variants outlive the call.
+    if let Err(e) = unsafe {
+        UiaRaiseAutomationPropertyChangedEvent(&provider, UIA_IsEnabledPropertyId, &old, &new)
+    } {
+        log::debug!("cannot raise the enabled change event: {e}");
+    }
+}
+
+/// Tells listening clients that the offscreen state of `id` changed.
+pub fn raise_offscreen_changed(hwnd: HWND, id: ElemId, old: bool, new: bool) {
+    let provider = provider_of(hwnd, id);
+    let (old, new) = (VARIANT::from(old), VARIANT::from(new));
+    // SAFETY: the provider and both variants outlive the call.
+    if let Err(e) = unsafe {
+        UiaRaiseAutomationPropertyChangedEvent(&provider, UIA_IsOffscreenPropertyId, &old, &new)
+    } {
+        log::debug!("cannot raise the offscreen change event: {e}");
     }
 }
 

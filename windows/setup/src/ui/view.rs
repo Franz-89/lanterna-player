@@ -593,7 +593,7 @@ impl Scene {
                 stepper.rect,
                 stepper.value,
                 [action.highlight(Id::Previous), action.highlight(Id::Next)],
-            );
+            )?;
         }
         for item in &self.items {
             let r = item.rect;

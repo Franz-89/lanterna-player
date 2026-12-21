@@ -230,12 +230,18 @@ const FILLER: &[&str] = &[
     "version",
 ];
 
-/// Lower case, accents removed, anything but letters and digits turned into a space, letters
-/// and digits split apart (`op2` → `op 2`), numbers and filler words dropped.
+/// Lower case, full-width digits folded, accents removed, anything but letters and digits turned
+/// into a space, letters and digits split apart (`op2` → `op 2`), numbers and filler words dropped.
 fn normalize(title: &str) -> String {
     let mut spaced = String::new();
     let mut last_digit: Option<bool> = None;
     for ch in title.chars().flat_map(char::to_lowercase) {
+        let ch = match ch {
+            '０'..='９' => {
+                char::from_u32(u32::from('0') + (u32::from(ch) - u32::from('０'))).unwrap_or(ch)
+            }
+            _ => ch,
+        };
         let folded: &str = match ch {
             'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => "a",
             'ç' => "c",
@@ -268,6 +274,31 @@ fn normalize(title: &str) -> String {
         .filter(|w| !w.chars().all(|c| c.is_ascii_digit()) && !FILLER.contains(w))
         .collect();
     kept.join(" ")
+}
+
+/// Numbered generic chapter words in the ten app languages (after [`normalize`]).
+const GENERIC_TITLES: &[&str] = &[
+    "chapter",
+    "capitolo",
+    "chapitre",
+    "kapitel",
+    "capitulo",
+    "глава",
+    "章节",
+    "章",
+    "第 章",
+    "チャプター",
+    "챕터",
+    "제 장",
+    "장",
+];
+
+/// True when `title` carries no meaningful chapter name: empty, a pure timestamp or number, or a
+/// generic numbered label (such as `"Chapter 01"` or `"Capitolo 3"`) in any of the app's
+/// languages. Reuses the same normalisation as [`classify_title`].
+pub fn is_generic_title(title: &str) -> bool {
+    let text = normalize(title);
+    text.is_empty() || GENERIC_TITLES.contains(&text.as_str())
 }
 
 /// The kind of chapter a title names, in any of the app's languages; `None` for every other

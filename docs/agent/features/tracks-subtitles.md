@@ -5,9 +5,9 @@ description: How audio and subtitle tracks are chosen automatically and by the u
 tags: [tracks, subtitles, audio, core]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T18:40:27+01:00
+timestamp: 2026-12-21T09:33:43+01:00
 covers: [core/src/media/tracks.rs, core/src/media/tracks/**, core/src/engine/player/subtitles.rs, windows/src/tracks.rs, windows/src/tracks/**, macos/Sources/Lanterna/tracks/**, macos/Tests/LanternaTests/tracks/**, linux/src/tracks.rs, linux/src/tracks/**, core/tests/integration/tracks_and_settings.rs]
-src_hash: 69d2d7423089
+src_hash: 3951ac8ffe70
 ---
 PURPOSE: pick the right audio and subtitle track the moment a file opens (no decoder restart), let the user change them (menu, S and A keys, load a subtitle file), remember each file's choice, and show tracks with readable labels in the interface language.
 ENTRY: core/src/media/tracks.rs `choose_tracks_with_file_prefs`, `next_track_id`, `track_label_parts`, `canonical_language`, `lang_matches`, `preferred_language_options`, `apply_preferred_language`; player side `Shared::apply_choice` (engine/player/load.rs), `Player::select_audio`, `select_subtitle`, `add_subtitle_file`, `replace_external_subtitle`, `set_subtitle_bottom_inset` (engine/player/options.rs). Apps: windows/src/tracks/cycle.rs `cycle_subtitles`, `cycle_audio`, `load_subtitles`; linux/src/tracks/subtitles.rs `toggle_subtitles`, `track_osd` (cycling in linux/src/input/commands.rs); macOS ControlsController+Subtitles.swift `showSubtitleMenu`, TrackCycle.swift.
@@ -39,7 +39,7 @@ RULES:
 - Any user subtitle choice calls `auto_user_chose_subtitle` (Windows, Linux) so automatic translation does not override it (features/speech-translation).
 - Cover art is a video track with `albumart`; it never counts as video (features/audio-mode).
 - Per platform:
-  - Windows: windows/src/tracks/cycle.rs holds load, cycle subtitles (S) and cycle audio (A); picking from the menu is in features/menus; the subtitle lift is computed in windows/src/window/geometry.rs.
+  - Windows: windows/src/tracks/cycle.rs holds `toggle_subtitles` (C key / CC button: off clears both primary and secondary subtitle tracks and remembers them; on restores the last valid primary and, if it was active, distinct secondary track, keeping a valid remembered secondary and picking the primary fallback among the other tracks when the old primary vanished, or falls back to the first track), load, cycle subtitles (S) and cycle audio (A); picking from the menu is in features/menus; the subtitle lift is computed in windows/src/window/geometry.rs.
   - Windows: tracks/sync.rs runs alignment off the UI and player threads and posts progress, cancellation and completion through `CoreEvent`. The current translation's original can be selected as the second track.
   - macOS: subtitle button opens an `NSMenu` (None + tracks, check mark on the selected one); `SubtitleLift` animates the inset with a display link only during the bar's fade (inset = bar height + margin + 8 pt gap, in backing pixels; PiP uses its own bar sizes); `SubtitleFiles.extensions` feeds the open panel.
   - Linux: `toggle_subtitles` remembers `last_subtitle` and re-selects it (or the first); cycling in input/commands.rs; inset sent from app/controller/recent_files.rs.

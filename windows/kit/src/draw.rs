@@ -3,4 +3,5 @@
 pub mod anim;
 pub mod controls;
 pub mod gfx;
+pub mod icons;
 pub mod widgets;

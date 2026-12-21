@@ -114,6 +114,12 @@ Hy-MT3 7B (Hy-MT3-7B-Q4_K_M.gguf)   Apache-2.0   Copyright (C) 2026 Tencent. All
   https://www.apache.org/licenses/LICENSE-2.0
   The model is downloaded by you onto your PC; Lanterna does not redistribute it.
 
+Bundled icons
+-------------
+Material Symbols Rounded   Apache-2.0   Copyright (c) Google LLC
+  https://github.com/google/material-design-icons
+  The full Apache License 2.0 text is in licenses\Material-Symbols-Apache-2.0.txt.
+
 Lanterna itself and its Rust crates
 -----------------------------------
 Lanterna itself (lanterna.exe, lanterna-uninstall.exe) is free software, licensed under the GNU

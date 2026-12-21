@@ -1,5 +1,5 @@
-//! Taskbar thumbnail toolbar: previous, play/pause and next buttons. Their icons are glyphs of the
-//! interface icon font rendered to white `HICON`s with a proper alpha channel. It also drives the
+//! Taskbar thumbnail toolbar: previous, play/pause and next buttons. Their icons are vector
+//! paths rendered via Direct2D to white `HICON`s with a proper alpha channel. It also drives the
 //! progress shown on the taskbar button.
 
 use std::time::{Duration, Instant};
@@ -7,15 +7,20 @@ use std::time::{Duration, Instant};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Graphics::Direct2D::Common::{
+    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT,
+};
+use windows::Win32::Graphics::Direct2D::{
+    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_RENDER_TARGET_PROPERTIES, D2D1CreateFactory,
+    ID2D1Factory,
+};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_DISALLOW_PEEK, DWMWA_FORCE_ICONIC_REPRESENTATION, DwmSetWindowAttribute,
 };
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
-    ANTIALIASED_QUALITY, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CLIP_DEFAULT_PRECIS, CreateBitmap,
-    CreateCompatibleDC, CreateDIBSection, CreateFontW, DEFAULT_CHARSET, DIB_RGB_COLORS, DT_CENTER,
-    DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW, FF_DONTCARE,
-    FW_NORMAL, GetTextFaceW, HGDIOBJ, OUT_DEFAULT_PRECIS, SelectObject, SetBkMode, SetTextColor,
-    TRANSPARENT,
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateCompatibleDC, CreateDIBSection,
+    DIB_RGB_COLORS, DeleteDC, DeleteObject, GdiFlush, HGDIOBJ, SelectObject,
 };
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::UI::HiDpi::GetSystemMetricsForDpi;
@@ -26,12 +31,11 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateIconIndirect, DestroyIcon, HICON, ICONINFO, RegisterWindowMessageW, SM_CXSMICON,
 };
-use windows::core::{PCWSTR, w};
+use windows::core::w;
+use windows_numerics::Matrix3x2;
 
-use crate::draw::widgets::glyph;
-use crate::platform::util::wide;
+use crate::draw::icons::{Icon, build_geometry};
 use crate::strings;
-use crate::theme;
 
 pub const BUTTON_PREVIOUS: u32 = 1;
 pub const BUTTON_PLAY_PAUSE: u32 = 2;
@@ -175,7 +179,7 @@ impl Taskbar {
         unsafe { list.HrInit()? };
         // SAFETY: plain query.
         let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) }.max(16);
-        let icon = |g: char| render_icon(g, size).ok_or_else(windows::core::Error::from_thread);
+        let icon = |ic: Icon| render_icon(ic, size).ok_or_else(windows::core::Error::from_thread);
         // The struct exists before the icons do, so `Drop` destroys the ones already made when a later
         // one (or `ThumbBarAddButtons`) fails; destroying a null icon is harmless.
         let mut t = Taskbar {
@@ -188,10 +192,10 @@ impl Taskbar {
             last: None,
             gate: ProgressGate::default(),
         };
-        t.previous = icon(glyph::PREVIOUS)?;
-        t.next = icon(glyph::NEXT)?;
-        t.play = icon(glyph::PLAY)?;
-        t.pause = icon(glyph::PAUSE)?;
+        t.previous = icon(Icon::SkipPrevious)?;
+        t.next = icon(Icon::SkipNext)?;
+        t.play = icon(Icon::PlayArrow)?;
+        t.pause = icon(Icon::Pause)?;
         // The buttons start disabled, until the first `update` brings them in line with the player.
         let buttons = t.buttons(ThumbState::default());
         // SAFETY: the array outlives the call.
@@ -285,58 +289,10 @@ impl Drop for Taskbar {
     }
 }
 
-/// Icon-font family installed on this system (first of the preferred list).
-fn pick_face(
-    hdc: windows::Win32::Graphics::Gdi::HDC,
-    size: i32,
-) -> windows::Win32::Graphics::Gdi::HFONT {
-    let mut fallback = windows::Win32::Graphics::Gdi::HFONT::default();
-    for name in theme::ICON_FONTS {
-        let face = wide(name);
-        // SAFETY: plain GDI calls; the face string outlives them.
-        unsafe {
-            let font = CreateFontW(
-                -size * 3 / 4,
-                0,
-                0,
-                0,
-                FW_NORMAL.0 as i32,
-                0,
-                0,
-                0,
-                DEFAULT_CHARSET,
-                OUT_DEFAULT_PRECIS,
-                CLIP_DEFAULT_PRECIS,
-                ANTIALIASED_QUALITY,
-                FF_DONTCARE.0 as u32,
-                PCWSTR(face.as_ptr()),
-            );
-            let old = SelectObject(hdc, HGDIOBJ(font.0));
-            let mut got = [0u16; 64];
-            let n = GetTextFaceW(hdc, Some(&mut got)).max(1) as usize - 1;
-            SelectObject(hdc, old);
-            if String::from_utf16_lossy(&got[..n]).eq_ignore_ascii_case(name) {
-                if !fallback.is_invalid() {
-                    let _ = DeleteObject(HGDIOBJ(fallback.0));
-                }
-                return font;
-            }
-            if fallback.is_invalid() {
-                fallback = font;
-            } else {
-                let _ = DeleteObject(HGDIOBJ(font.0));
-            }
-        }
-    }
-    fallback
-}
-
-/// White glyph on transparent, as straight-alpha BGRA pixels (`size` x `size`).
-fn render_glyph(g: char, size: i32) -> Option<Vec<u32>> {
-    let mut text = [0u16; 2];
-    g.encode_utf16(&mut text);
-    // SAFETY: GDI objects are created, used and released inside this block; the DIB memory is
-    // owned by the bitmap, which outlives every read.
+/// White vector icon on transparent, as straight-alpha BGRA pixels (`size` x `size`).
+fn render_icon_pixels(icon: Icon, size: i32) -> Option<Vec<u32>> {
+    // SAFETY: GDI and Direct2D objects are created, used and released inside this block; the DIB
+    // memory is owned by the bitmap, which outlives every read.
     unsafe {
         let hdc = CreateCompatibleDC(None);
         if hdc.is_invalid() {
@@ -362,54 +318,122 @@ fn render_glyph(g: char, size: i32) -> Option<Vec<u32>> {
         let count = (size * size) as usize;
         std::ptr::write_bytes(bits.cast::<u32>(), 0, count);
         let old_bitmap = SelectObject(hdc, HGDIOBJ(dib.0));
-        let font = pick_face(hdc, size);
-        let old_font = SelectObject(hdc, HGDIOBJ(font.0));
-        SetBkMode(hdc, TRANSPARENT);
-        SetTextColor(hdc, windows::Win32::Foundation::COLORREF(0x00FF_FFFF));
-        let mut rect = RECT {
-            left: 0,
-            top: 0,
-            right: size,
-            bottom: size,
-        };
-        DrawTextW(
-            hdc,
-            &mut text[..1],
-            &mut rect,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
-        );
-        let pixels = std::slice::from_raw_parts(bits.cast::<u32>(), count)
-            .iter()
-            .map(|p| {
-                let coverage = *p & 0xFF; // white on black: any channel is the coverage
-                (coverage << 24) | 0x00FF_FFFF
-            })
-            .collect();
-        SelectObject(hdc, old_font);
+
+        let pixels = (|| -> Option<Vec<u32>> {
+            let factory: ID2D1Factory =
+                D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).ok()?;
+            let props = D2D1_RENDER_TARGET_PROPERTIES {
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                },
+                ..Default::default()
+            };
+            let rt = factory.CreateDCRenderTarget(&props).ok()?;
+            let rect = RECT {
+                left: 0,
+                top: 0,
+                right: size,
+                bottom: size,
+            };
+            rt.BindDC(hdc, &rect).ok()?;
+            let geom = build_geometry(&factory, icon).ok()?;
+            let brush = rt
+                .CreateSolidColorBrush(
+                    &D2D1_COLOR_F {
+                        r: 1.0,
+                        g: 1.0,
+                        b: 1.0,
+                        a: 1.0,
+                    },
+                    None,
+                )
+                .ok()?;
+            let k = size as f32 / 24.0;
+            rt.BeginDraw();
+            rt.Clear(Some(&D2D1_COLOR_F {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                a: 0.0,
+            }));
+            rt.SetTransform(&Matrix3x2 {
+                m11: k,
+                m12: 0.0,
+                m21: 0.0,
+                m22: k,
+                m31: 0.0,
+                m32: 0.0,
+            });
+            rt.FillGeometry(&geom, &brush, None);
+            rt.EndDraw(None, None).ok()?;
+            let _ = GdiFlush();
+            Some(std::slice::from_raw_parts(bits.cast::<u32>(), count).to_vec())
+        })();
+
         SelectObject(hdc, old_bitmap);
-        let _ = DeleteObject(HGDIOBJ(font.0));
         let _ = DeleteObject(HGDIOBJ(dib.0));
         let _ = DeleteDC(hdc);
-        Some(pixels)
+        pixels
     }
 }
 
-fn render_icon(g: char, size: i32) -> Option<HICON> {
-    let pixels = render_glyph(g, size)?;
-    // SAFETY: the bitmaps are copied by CreateIconIndirect and released right after.
+/// Builds a top-down 1-bpp WORD-aligned AND mask (`1` = transparent where `alpha == 0`, `0` =
+/// opaque where `alpha > 0`) matching `CreateBitmap` / `ICONINFO` rules.
+fn alpha_mask_bits(pixels: &[u32], size: usize) -> Vec<u8> {
+    let stride = size.div_ceil(16) * 2;
+    let mut mask = vec![0u8; stride * size];
+    for y in 0..size {
+        for x in 0..size {
+            if (pixels[y * size + x] >> 24) == 0 {
+                mask[y * stride + (x >> 3)] |= 0x80 >> (x & 7);
+            }
+        }
+    }
+    mask
+}
+
+fn render_icon(icon: Icon, size: i32) -> Option<HICON> {
+    let pixels = render_icon_pixels(icon, size)?;
+    let mask_bits = alpha_mask_bits(&pixels, size as usize);
+    let info_hdr = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: size,
+            biHeight: -size,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    // SAFETY: bitmaps are owned for the CreateIconIndirect call and released immediately after.
     unsafe {
-        let color = CreateBitmap(size, size, 1, 32, Some(pixels.as_ptr().cast()));
-        let mask = CreateBitmap(size, size, 1, 1, None);
-        let info = ICONINFO {
-            fIcon: true.into(),
-            xHotspot: 0,
-            yHotspot: 0,
-            hbmMask: mask,
-            hbmColor: color,
+        let mut color_bits = std::ptr::null_mut();
+        let Ok(color) = CreateDIBSection(None, &info_hdr, DIB_RGB_COLORS, &mut color_bits, None, 0)
+        else {
+            return None;
         };
-        let icon = CreateIconIndirect(&info).ok();
+        std::ptr::copy_nonoverlapping(pixels.as_ptr(), color_bits.cast::<u32>(), pixels.len());
+        let _ = GdiFlush();
+        let mask = CreateBitmap(size, size, 1, 1, Some(mask_bits.as_ptr().cast()));
+        let icon = if !mask.is_invalid() {
+            let info = ICONINFO {
+                fIcon: true.into(),
+                xHotspot: 0,
+                yHotspot: 0,
+                hbmMask: mask,
+                hbmColor: color,
+            };
+            CreateIconIndirect(&info).ok()
+        } else {
+            None
+        };
         let _ = DeleteObject(HGDIOBJ(color.0));
-        let _ = DeleteObject(HGDIOBJ(mask.0));
+        if !mask.is_invalid() {
+            let _ = DeleteObject(HGDIOBJ(mask.0));
+        }
         icon
     }
 }

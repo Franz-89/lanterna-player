@@ -3,7 +3,7 @@
 #[cfg(not(any(test, feature = "test-support")))]
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use crate::util::fmt_time;
+use crate::util::{fmt_bar_time, fmt_time};
 use lanterna_core::media::tracks::{
     TrackLabelParts, TrackLanguage, track_label_parts, track_language_key,
 };
@@ -219,6 +219,12 @@ text_functions! {
     acc_unmute => AccUnmute,
     acc_volume => AccVolume,
     acc_subtitles => AccSubtitles,
+    acc_chapters => AccChapters,
+    acc_time_label => AccTimeLabel,
+    acc_replay => AccReplay,
+    subtitles_unavailable => SubtitlesUnavailable,
+    show_remaining_time => ShowRemainingTime,
+    show_elapsed_time => ShowElapsedTime,
     acc_fullscreen => AccFullscreen,
     acc_windowed => AccWindowed,
     shortcuts_title => ShortcutsTitle,
@@ -312,6 +318,17 @@ pub fn menu_shortcut(label: &str, shortcut: &str) -> String {
     )
 }
 
+pub fn bar_tooltip_with_key(label: &str, key: &str) -> String {
+    format_text(Key::BarTooltipWithKey, &[("label", label), ("key", key)])
+}
+
+pub fn seek_percent(percent: u8, time: &str) -> String {
+    format_text(
+        Key::OsdSeekPercent,
+        &[("percent", &percent.to_string()), ("time", time)],
+    )
+}
+
 pub fn resume(secs: f64) -> String {
     format_text(Key::Resume, &[("time", &fmt_time(secs))])
 }
@@ -333,7 +350,7 @@ pub fn chapter_tooltip(time: &str, chapter: &str) -> String {
 }
 
 pub fn remaining_time(secs: f64) -> String {
-    format_text(Key::RemainingTime, &[("time", &fmt_time(secs))])
+    format_text(Key::RemainingTime, &[("time", &fmt_bar_time(secs))])
 }
 
 pub fn accessibility_time(label: &str, time: &str) -> String {

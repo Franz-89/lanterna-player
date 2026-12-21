@@ -5,9 +5,9 @@ description: How each app starts (player thread, first window, first file), rece
 tags: [startup, lifecycle, single-instance, session-end, controller]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T23:12:27+01:00
+timestamp: 2026-12-21T09:33:43+01:00
 covers: [windows/src/app/**, windows/src/app.rs, macos/Sources/Lanterna/app/**, macos/Tests/LanternaTests/app/**, linux/src/app/**, linux/src/app.rs, windows/src/main.rs, macos/Sources/Lanterna/main.swift, linux/src/main.rs]
-src_hash: d7efccf292e1
+src_hash: 3f4570845245
 ---
 PURPOSE: get the first frame on screen fast, then wire the player, open the file the user asked for, route later "open" requests to the one running instance, and persist settings, window frame and resume position however the app ends. Each platform's app object also holds the central state/controller that other features talk to.
 ENTRY: Windows windows/src/main.rs (main, run) → windows/src/app.rs (App, with_app, defer) + windows/src/app/lifecycle.rs (App::new, init_ui, close_requested, end_session, save_settings), windows/src/app/single.rs (claim, send, decode), windows/src/app/integrations.rs; macOS macos/Sources/Lanterna/main.swift → app/Startup.swift, app/AppDelegate.swift (prepare, playerReady, shutdownPlayer, remember), app/AppDelegate+Open.swift (open), app/SessionEnd.swift; Linux linux/src/main.rs (main, show) → linux/src/app/startup.rs (Startup), app/session_end.rs, app/controller.rs (Controller), app/state.rs (Controls).
@@ -24,7 +24,7 @@ RULES:
 - Shutdown cancels any active subtitle synchronization before releasing the player. Windows close and session end cancel intro workers before engine shutdown.
 - Startup registers the shared ffmpeg child hook after logging is initialized.
 - Start-up must not wait for integrations: Windows SMTC/taskbar (`App::schedule_integrations`), macOS recent list (`noteRecent`, 1 s later), Linux media controls + sleep inhibit (`start_desktop`) all start after the first frame.
-- Windows close and session end withdraw phone pairing prompts and release the phone listener lease before saving settings. Then kill timers, hide window, stop auxiliary jobs and the recent tracker, shut down the engine and destroy the window. `close_requested` has a 5 s watchdog (`ExitProcess`); Linux `session_end::arm_deadline` uses a 3 s `_exit`.
+- Windows close and session end withdraw phone pairing prompts and release the phone listener lease before saving settings. Then kill timers (including bar volume-collapse and button-tooltip timers), hide window, stop auxiliary jobs and the recent tracker, shut down the engine and destroy the window. `close_requested` has a 5 s watchdog (`ExitProcess`); Linux `session_end::arm_deadline` uses a 3 s `_exit`.
 - Session end: Windows `WM_ENDSESSION` → `App::end_session` saves synchronously and waits ≤ 3 s for the worker (`ShutdownDone`, `RecentStopped`); `ENDSESSION_CLOSEAPP` (Restart Manager) also closes the window. `WM_QUERYENDSESSION` always allows. macOS `SessionEnd` saves on `willPowerOffNotification` and SIGTERM/SIGHUP/SIGINT (then `exit(128+signal)`), ⌘Q goes through `applicationWillTerminate`; `shutdownPlayer` is idempotent. Linux `session_end::install`: `query-end` only checkpoints (the user may cancel), the three signals run `end` once (`Guard`), close request saves normally.
 - Only the primary instance persists anything; a forwarding Linux process does not install session-end handling.
 - Opening a file that is refused (folder, vanished path) leaves what plays untouched and shows the error pill (macOS `openRefused`).
@@ -34,7 +34,7 @@ GOTCHAS:
 - Windows `App` is behind `with_app`: re-entrant calls return `Unavailable::Busy` and the work is deferred through flags (`defer(DEFER_SIZE|DEFER_CORE|DEFER_EXTERNAL|DEFER_CLOSE)`, `defer_end_session`). Never hold `&mut App` across a call that sends messages to the window.
 - Windows `single::claim` waits ≤ 5 s for the other instance's window; if it never appears, the new process runs as primary without the mutex guard.
 - Instances with different `--profile-dir` do not hand off to each other (key = hash of the profile).
-- Windows GPU loss after resume: `on_display_or_power_change` redraws, `rebuild_ui` retries with 0.5 s doubling to 8 s.
+- Windows GPU loss after resume: `on_display_or_power_change` redraws, `rebuild_ui` retries with 0.5 s doubling to 8 s, closes any stale overlay, resets `volume_expand_wanted` / `volume_collapse_armed`, restores audio/PiP bar mode and the bar model (`sync_bar`) before `after_geometry_change` reconciles focus, restores widget focus highlight, and calls `sync_volume_expand` against the current pointer/focus.
 - macOS `Startup.Ready.openError`: the player can be fine while the first file fails; `engineFailed` makes every later open show the engine error. `CommandArguments.swift` holds `Geometry` window-size helpers as well as `parseArguments` (used by window code).
 - Linux: renderer must be released with the GL context current before the player stops; `connect_shutdown` order is cast, deadline, speech, previews, desktop, video, startup thread, controller. GTK ≥ 4.22 always registers with the session manager, no property needed.
 - Linux `#![allow(dead_code)]` in controller.rs: it exposes more commands than the window uses.

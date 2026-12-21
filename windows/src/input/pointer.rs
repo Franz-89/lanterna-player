@@ -34,6 +34,8 @@ impl App {
         self.mouse_inside = false;
         if self.drag == Drag::None {
             self.set_hover(None);
+            self.sync_volume_expand();
+            self.sync_bar_tooltip();
             self.update_tooltip();
         }
         self.flush();
@@ -69,6 +71,8 @@ impl App {
         self.hover = id;
         self.dirty_bar = true;
         self.dirty_empty = true;
+        self.sync_volume_expand();
+        self.sync_bar_tooltip();
     }
 
     pub fn on_mouse_move(&mut self, x: i32, y: i32) {
@@ -114,6 +118,8 @@ impl App {
                 if self.pressed.is_none() {
                     let hit = self.hit(x, y);
                     self.set_hover(hit);
+                    self.sync_volume_expand();
+                    self.sync_bar_tooltip();
                     let on_orient = self.orient_hit(x, y);
                     self.set_orient_hot(on_orient);
                 }
@@ -131,6 +137,7 @@ impl App {
         self.mouse_inside = true;
         self.focus_clear();
         self.activity();
+        self.sync_bar_tooltip();
         if self.settings_open && self.settings_button_down(x, y) {
             self.flush();
             return;
@@ -243,6 +250,8 @@ impl App {
         }
         let hit = self.hit(x, y);
         self.set_hover(hit);
+        self.sync_volume_expand();
+        self.sync_bar_tooltip();
         self.update_tooltip();
         self.flush();
     }
@@ -292,7 +301,10 @@ impl App {
             WidgetId::Previous => self.execute(Command::PreviousFile),
             WidgetId::Next => self.execute(Command::NextFile),
             WidgetId::Mute => self.execute(Command::ToggleMute),
-            WidgetId::Subtitles => self.request_menu_from_button(WidgetId::Subtitles),
+            WidgetId::Subtitles => self.toggle_subtitles(),
+            WidgetId::Settings => self.request_menu_from_button(WidgetId::Settings),
+            WidgetId::Pip => self.execute(Command::TogglePip),
+            WidgetId::Chapter => self.request_menu_from_button(WidgetId::Chapter),
             WidgetId::Cast => {
                 self.search_before_menu(true);
                 self.request_menu_from_button(WidgetId::Cast);
@@ -302,14 +314,17 @@ impl App {
             WidgetId::Close => self.request_close(),
             WidgetId::OpenFile => self.execute(Command::OpenFile),
             WidgetId::Recent(index) => self.open_recent(usize::from(index)),
-            WidgetId::Total => {
-                self.show_remaining = !self.show_remaining;
-                self.sync_bar();
+            WidgetId::Time => {
+                if self.view_duration() > 0.0 {
+                    self.show_remaining = !self.show_remaining;
+                    self.sync_bar();
+                    self.update_tooltip();
+                }
             }
             WidgetId::Skip => self.skip_now(),
             WidgetId::NextPlay => self.next_play_now(),
             WidgetId::NextCancel => self.next_cancel(),
-            WidgetId::Elapsed | WidgetId::Seek | WidgetId::Volume => {}
+            WidgetId::Seek | WidgetId::Volume => {}
         }
     }
 }

@@ -145,3 +145,25 @@ fn a_disabled_segment_is_reported_not_enabled_nor_focusable() {
     assert!(!speech_acc.focusable);
     assert_eq!(speech_acc.selected, Some(false));
 }
+
+#[test]
+fn bar_elem_ids_have_distinct_codes() {
+    let ids = [
+        ElemId::Bar(WidgetId::PlayPause),
+        ElemId::Bar(WidgetId::Next),
+        ElemId::Bar(WidgetId::Time),
+        ElemId::Bar(WidgetId::Seek),
+        ElemId::Bar(WidgetId::Chapter),
+        ElemId::Bar(WidgetId::Mute),
+        ElemId::Bar(WidgetId::Volume),
+        ElemId::Bar(WidgetId::Subtitles),
+        ElemId::Bar(WidgetId::Settings),
+        ElemId::Bar(WidgetId::Pip),
+        ElemId::Bar(WidgetId::Cast),
+        ElemId::Bar(WidgetId::Fullscreen),
+    ];
+    let mut codes: Vec<i32> = ids.iter().map(|id| id.code()).collect();
+    codes.sort_unstable();
+    codes.dedup();
+    assert_eq!(codes.len(), ids.len());
+}

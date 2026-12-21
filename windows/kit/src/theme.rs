@@ -54,6 +54,9 @@ pub const NOTICE_WARNING_MARK: Color = INK;
 // Not in the Mac theme (it has no such constant).
 /// Space kept between subtitles and the top edge of the bar while it is shown.
 pub const SUBTITLE_BAR_GAP: f32 = 8.0;
+/// Minimum audio window width in dip for Windows' two-row audio bar (fits play, mute, expanded
+/// volume slider and a long clock without clipping).
+pub const AUDIO_TWO_ROW_MIN_W: u32 = 440;
 
 // ---- OSD, glyph, tooltip, empty state
 pub const OSD_W: f32 = 760.0;
@@ -79,5 +82,4 @@ pub const VIEW_RESET_ANIM: Duration = Duration::from_millis(250);
 // ---- fonts (first available family wins)
 // Windows and Linux only: the Mac uses the system font and SF Symbols (`FONT_COMPASS` is a literal 11 in `Theme.compassFont`).
 pub const UI_FONTS: &[&str] = &["Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI"];
-pub const ICON_FONTS: &[&str] = &["Segoe Fluent Icons", "Segoe MDL2 Assets"];
 pub const FONT_COMPASS: f32 = 11.0;
