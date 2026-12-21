@@ -5,7 +5,7 @@ description: How the main window is sized for a video, placed, put in fullscreen
 tags: [window, geometry, fullscreen, settings]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T22:10:33+01:00
+timestamp: 2026-12-21T23:20:55+01:00
 covers: [core/src/common/window_geometry.rs, core/src/common/window_geometry/**, macos/ffi/src/window_rules.rs, windows/src/window/**, windows/src/window.rs, macos/Sources/Lanterna/window/**, macos/Tests/LanternaTests/window/**, linux/src/window/**, linux/src/window.rs]
 src_hash: 6a7470fb79e2
 ---

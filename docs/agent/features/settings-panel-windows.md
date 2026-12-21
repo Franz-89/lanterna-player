@@ -5,7 +5,7 @@ description: Windows settings overlay panel, its rows and changes, and the playb
 tags: [settings, windows, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T22:10:33+01:00
+timestamp: 2026-12-21T23:20:55+01:00
 covers: [windows/src/panels/settings/**, windows/src/panels/settings.rs]
 src_hash: ffa408f044b5
 ---

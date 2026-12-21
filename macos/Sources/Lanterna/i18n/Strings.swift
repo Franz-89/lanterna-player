@@ -154,6 +154,7 @@ enum Strings {
     static var audioFiles: String { text(.audioFiles) }
     static var allFiles: String { text(.allFiles) }
     static var cannotOpen: String { text(.errorOpen) }
+    static func unsupportedRaw(_ maker: String) -> String { format(.errorUnsupportedRaw, ["maker": maker]) }
     static var openFile: String { text(.openFile) }
     static var emptyHint: String { text(.emptyHint) }
 

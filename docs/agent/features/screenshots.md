@@ -5,7 +5,7 @@ description: Saving the current video frame as a PNG in Pictures/Lanterna: share
 tags: [screenshot, core, platform]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T22:10:33+01:00
+timestamp: 2026-12-21T23:20:55+01:00
 covers: [windows/src/video/screenshot.rs]
 src_hash: 385a18a246dc
 ---

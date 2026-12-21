@@ -5,9 +5,9 @@ description: The pill that names what just changed or went wrong, with its sever
 tags: [osd, notice, ui, windows, macos, linux]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T19:36:02+01:00
+timestamp: 2026-12-21T23:00:22+01:00
 covers: [windows/src/controls/osd.rs, windows/src/controls/osd/**, windows/src/controls/osd_ui.rs, macos/Sources/Lanterna/controls/OSDView.swift, macos/Sources/Lanterna/controls/NoticeSeverity.swift, macos/Sources/Lanterna/controls/GlyphView.swift, linux/src/controls/osd.rs, linux/src/controls/notice.rs, linux/src/controls/notice/**]
-src_hash: 914a02b30fbb
+src_hash: 83f5e9e3e3f6
 ---
 PURPOSE: feedback without dialogs. A glass pill centred at the top shows one short message ("Volume 80 %", "+5 s", speed, track and delay changes, resume position, failures); the large centre glyph pops on play/pause. Errors and degraded states carry an icon and stay longer so they are read, never as modal dialogs.
 ENTRY: Windows `App::osd(impl Into<Osd>)` / `osd_for` (windows/src/controls/osd_ui.rs); macOS `ControlsController.osd(_:severity:hold:announce:)` → `ControlsView.showOSD` → `OSDView.show`; Linux `Inner::osd` / `osd_warning` / `osd_error` / `osd_as` (linux/src/controls/osd.rs).
@@ -24,6 +24,7 @@ RULES:
 - Warning = something works only in part (Insta360 notices, unsupported 360 projection, missing audio device, busy model deletion, TV that answers oddly). Error = an action failed (open, screenshot, subtitle load, cast, generation, translation).
 - Errors shown with the pill also bring the controls back on macOS (`showError`); an unplayable file shows the pill plus the empty state, no alert.
 - Pill width = text + 2 × `osd_pad_x` (20) + a slack of 4 (Windows/Linux) or 12 (macOS, `NoticeSeverity.pillWidth`) + icon room `osd_icon` 14 + `osd_icon_gap` 10 (Info has no icon room).
+- Unsupported camera RAW: Windows `Osd::UnsupportedRaw(maker)` (error severity), Linux `Update::UnsupportedRaw` -> `handle_open_refusal`, macOS `Strings.unsupportedRaw` in the error pill; text key `error_unsupported_raw`.
 GOTCHAS:
 - macOS OSD capsule slides `osdSlide` (5 pt) down while fading in. On macOS the glyph runs its own Core Animation with an overshoot (0.78 → 1.10, opacity 1 − p²).
 - The pill is drawn by the platform drawing layer, not here: Windows `Scene::feedback` (windows/src/draw/scene.rs), Linux `controls/layer/draw.rs`, macOS `GlassLayer`. Windows `Ui::set_osd` lives in windows/src/controls/ui_bar.rs.

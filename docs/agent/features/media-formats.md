@@ -5,9 +5,9 @@ description: Which files Lanterna treats as video, audio or subtitles by extensi
 tags: [core, media, formats]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T23:08:57+01:00
+timestamp: 2026-12-22T00:07:14+01:00
 covers: [core/src/media.rs, core/src/media/formats.rs, core/src/media/formats/**, core/src/media/commands.rs, core/src/media/profile.rs, core/src/common.rs, core/src/common/text.rs, macos/Sources/Lanterna/platform/MediaFiles.swift]
-src_hash: 32d772115d47
+src_hash: 55e25f989d2c
 ---
 PURPOSE: one list of media extensions for all apps (open dialogs, drag and drop, folder playlists, file associations), one `MediaKind` rule, and the platform-independent rules for what the playback menu offers. Keeps the three apps from drifting.
 ENTRY: core/src/media/formats.rs `kind_of_path`, `is_media_file`, `is_video_file`, `is_audio_file`, `is_image_file`, `VIDEO_EXTENSIONS`, `AUDIO_EXTENSIONS`, `IMAGE_EXTENSIONS`, `SUBTITLE_EXTENSIONS`; core/src/media/commands.rs `capabilities`; core/src/media/profile.rs `MediaProfile`; macos/Sources/Lanterna/platform/MediaFiles.swift `MediaFiles`.
@@ -15,6 +15,8 @@ FLOW:
 1. Callers ask `kind_of_path(path)`: extension lowercased (ASCII) → `MediaKind::Video` if in VIDEO_EXTENSIONS, `Audio` if in AUDIO_EXTENSIONS, `Image` if in IMAGE_EXTENSIONS, else `None` (not media).
 2. GoPro MAX `.360` is a video extension and eligible for split playback. Folder playlists (`core/src/library/playlist.rs`) follow `same_group` (features/playlist); `media_kind_from_tracks` (engine/player/media_info.rs) decides the kind of a loaded file from its tracks: image recognised before loading, or only `image` tracks without audio → Image; any video track that is not cover art → Video; else Audio.
 3. Menus: each app builds native menus, then calls `capabilities(CommandContext{has_media, profile, is_360, loading, pip, playlist_count})` to enable items.
+4. `.mod` is a video extension shared with tracker music: `is_accepted_media_file` and `Player::open` accept it only when the file starts with an MPEG program stream pack header (`is_mpeg_ps_mod`), so folder playlists, multi-file selections and drops skip tracker files and a direct open is refused (`OpenRefused`). The `.moi` aspect companion is not read: 16:9 flags in `.mod` are not corrected.
+5. Unsupported camera RAW (`.r3d`, `.ari`, `.arx`, `.crm`, `.braw`) is not a media extension. `unsupported_raw_maker` (extension plus a header signature, except `.braw`: extension alone, its container layout varies) names the maker; header probes read regular files only; `Player::open`/`open_files` then fail with `CoreError::UnsupportedRaw{maker}` (also `is_open_refused`), and each app shows the `error_unsupported_raw` notice (features/osd, features/i18n) while playback stays untouched.
 DATA:
 - `MediaKind`: Video, Audio, Image (still and animated; animation is a detail of the loaded file, `MediaInfo.image`). There is no playlist-file kind. `MediaProfile` has one row per kind; `for_info` adds play/pause, click and frame step to animations and the timeline to long ones.
 - Video list includes camera files `insv`, `osv`, `lrv` (see features/camera-formats) and Matroska 3D `mk3d`; audio list includes `mka`, `caf`, `dsf`, `dff`.

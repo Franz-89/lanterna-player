@@ -31,11 +31,12 @@ fn the_audio_filter_lists_the_core_audio_extensions() {
 }
 
 #[test]
-fn a_drop_keeps_media_in_order_and_skips_folders() {
+fn a_drop_keeps_media_in_order_and_leaves_folders_to_the_player() {
     let p = paths(&["/a/notes.txt", "/a/ep10.MKV", "/a/ep2.mkv", "/a/song.flac"]);
     assert_eq!(
         files_to_open(&p),
         paths(&["/a/ep10.MKV", "/a/ep2.mkv", "/a/song.flac"])
     );
-    assert!(files_to_open(&[std::env::temp_dir()]).is_empty());
+    let dir = std::env::temp_dir();
+    assert_eq!(files_to_open(std::slice::from_ref(&dir)), vec![dir]);
 }

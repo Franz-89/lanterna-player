@@ -54,6 +54,9 @@ pub enum CoreEvent {
     /// An open request was refused before the playing file was touched (a folder, a path that
     /// vanished, no media in the selection): the old file still plays, so the shell keeps it.
     OpenRefused(String),
+    /// An unsupported camera RAW file was opened; playback stays untouched and the shell shows a
+    /// maker-specific notice.
+    UnsupportedRaw(String),
     /// The first frame after loading was displayed.
     FirstFrame,
     /// The 360 mode of the current file changed (a manual choice).
@@ -603,7 +606,9 @@ impl Engine {
 
 /// The event for a failed open: a refusal keeps the playing file, any other failure means nothing plays.
 fn open_failure(e: &lanterna_core::CoreError) -> CoreEvent {
-    if e.is_open_refused() {
+    if let Some(maker) = e.unsupported_raw_maker() {
+        CoreEvent::UnsupportedRaw(maker.to_string())
+    } else if e.is_open_refused() {
         CoreEvent::OpenRefused(e.to_string())
     } else {
         CoreEvent::Error(e.to_string())
@@ -636,6 +641,18 @@ fn open_selection(
         },
     )
     .into_paths();
+    // A selection of unsupported RAW files only is refused before it can join or start a burst.
+    if let Some(maker) = usable
+        .first()
+        .and_then(|p| lanterna_core::media::formats::unsupported_raw_maker(p))
+        && usable
+            .iter()
+            .all(|p| lanterna_core::media::formats::unsupported_raw_maker(p).is_some())
+    {
+        return Err(CoreError::UnsupportedRaw {
+            maker: maker.to_string(),
+        });
+    }
     let plan = plan_open(&mut lock(&shared.burst), at, OPEN_BURST_WINDOW, usable);
     match plan {
         OpenPlan::Merge(selection) => player.set_selection(&selection).map(|()| true),

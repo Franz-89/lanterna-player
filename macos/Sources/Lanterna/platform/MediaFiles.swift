@@ -62,17 +62,18 @@ enum MediaFiles {
         }
     }
 
-    /// Why a request cannot start, or `nil`. A folder, a broken alias or a path that vanished is refused
-    /// before anything changes, so the file that plays keeps playing. Reads the file system: not for the
-    /// main thread.
+    /// Why a request cannot start, or `nil`. A folder (unless AVCHD), a broken alias or a path that
+    /// vanished is refused before anything changes, so the file that plays keeps playing. Reads the
+    /// file system: not for the main thread.
     static func refusal(for request: OpenRequest) -> String? {
-        func isFile(_ path: String) -> Bool {
+        func isOpenable(_ path: String) -> Bool {
             var isDirectory: ObjCBool = false
-            return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && !isDirectory.boolValue
+            guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else { return false }
+            return !isDirectory.boolValue || isAvchdFolder(path: path)
         }
         switch request {
-        case .single(let path): return SourceName.isAddress(path) || isFile(path) ? nil : "not a file: \(path)"
-        case .playlist(let paths): return paths.contains(where: isFile) ? nil : "no supported media files"
+        case .single(let path): return SourceName.isAddress(path) || isOpenable(path) ? nil : "not a file: \(path)"
+        case .playlist(let paths): return paths.contains(where: isOpenable) ? nil : "no supported media files"
         }
     }
 

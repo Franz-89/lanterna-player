@@ -17,13 +17,51 @@ fn require_file(path: &Path) -> Result<()> {
     }
 }
 
+/// Checks a file on disk before mpv touches it: unsupported camera RAW files and tracker `.mod`
+/// files are refused without altering current playback.
+fn check_playable_file(path: &Path) -> Result<()> {
+    require_file(path)?;
+    if let Some(maker) = crate::media::formats::unsupported_raw_maker(path) {
+        return Err(CoreError::UnsupportedRaw {
+            maker: maker.to_string(),
+        });
+    }
+    if path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("mod"))
+        && !crate::media::formats::is_mpeg_ps_mod(path)
+    {
+        return Err(CoreError::OpenRefused(format!(
+            "not an MPEG program stream: {}",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
 /// The file a selection starts with and the playlist around it, or a refusal when it has none.
 fn first_playable(
     paths: impl IntoIterator<Item = impl AsRef<Path>>,
 ) -> Result<(PathBuf, FolderPlaylist)> {
-    let (playlist, path) = FolderPlaylist::for_selected_open(paths);
-    let path = path.ok_or_else(|| CoreError::OpenRefused("no supported media files".into()))?;
-    require_file(&path)?;
+    let paths: Vec<PathBuf> = paths
+        .into_iter()
+        .map(|p| p.as_ref().to_path_buf())
+        .collect();
+    let (playlist, path) = FolderPlaylist::for_selected_open(&paths);
+    let Some(path) = path else {
+        if let Some(maker) = paths
+            .iter()
+            .filter(|p| p.is_file())
+            .find_map(|p| crate::media::formats::unsupported_raw_maker(p))
+        {
+            return Err(CoreError::UnsupportedRaw {
+                maker: maker.to_string(),
+            });
+        }
+        return Err(CoreError::OpenRefused("no supported media files".into()));
+    };
+    check_playable_file(&path)?;
     Ok((path, playlist))
 }
 
@@ -52,13 +90,22 @@ impl Shared {
 
 impl Player {
     /// Loads a file (replacing the current one) and builds its folder playlist. A request that cannot
-    /// start (not a file) fails with [`CoreError::OpenRefused`] before anything changes.
+    /// start (not a file, tracker `.mod`, or unsupported camera RAW) fails with
+    /// [`CoreError::OpenRefused`] or [`CoreError::UnsupportedRaw`] before anything changes.
     pub fn open(&self, path: &Path) -> Result<()> {
         let s = self.alive()?;
         if let Some(address) = address::from_path(path) {
             return s.load_address(address);
         }
-        require_file(path)?;
+        if path.is_dir()
+            && let Some(playlist) = FolderPlaylist::for_avchd(path)
+            && let Some(first) = playlist.current().map(Path::to_path_buf)
+        {
+            let split = crate::media::split::for_file(&first);
+            let plan = s.load_plan(&first, split);
+            return s.load_planned(&first, Some(playlist), plan);
+        }
+        check_playable_file(path)?;
         let (playlist, split) = FolderPlaylist::for_open(path);
         let plan = s.load_plan(path, split);
         s.load_planned(path, Some(playlist), plan)
@@ -80,14 +127,15 @@ impl Player {
     /// stays current. Used to grow a selection while its first file is already playing.
     pub fn set_selection(&self, paths: &[PathBuf]) -> Result<()> {
         let s = self.alive()?;
-        let mut f = lock(&s.file);
-        let current = f
+        let current = lock(&s.file)
             .playlist
             .as_ref()
             .and_then(|p| p.current())
             .map(Path::to_path_buf);
-        let present: Vec<&PathBuf> = paths.iter().filter(|p| p.is_file()).collect();
+        // Folders and files are read here, before the playback state is locked.
+        let present: Vec<&PathBuf> = paths.iter().filter(|p| p.is_file() || p.is_dir()).collect();
         let mut playlist = FolderPlaylist::from_selection(present, current.as_deref());
+        let mut f = lock(&s.file);
         playlist.set_repeat(f.repeat);
         playlist.set_shuffle(f.shuffle);
         f.playlist = Some(playlist);
@@ -395,5 +443,28 @@ mod tests {
     fn other_errors_are_not_refusals() {
         assert!(!CoreError::Io("x".into()).is_open_refused());
         assert!(!CoreError::Shutdown.is_open_refused());
+    }
+
+    #[test]
+    fn unsupported_raw_and_tracker_mod_are_refused_before_mpv() {
+        let dir = tempfile::tempdir().unwrap();
+        let r3d = dir.path().join("clip.R3D");
+        std::fs::write(&r3d, b"\x00\x00\x01\x44RED1\x04\x01").unwrap();
+        let err = check_playable_file(&r3d).unwrap_err();
+        assert!(err.is_open_refused());
+        assert_eq!(err.unsupported_raw_maker(), Some("RED"));
+
+        let err_sel = first_playable([&r3d]).unwrap_err();
+        assert_eq!(err_sel.unsupported_raw_maker(), Some("RED"));
+
+        let tracker_mod = dir.path().join("song.mod");
+        std::fs::write(&tracker_mod, b"MOD TITLE\x00\x00\x00\x00\x00").unwrap();
+        let err_mod = check_playable_file(&tracker_mod).unwrap_err();
+        assert!(err_mod.is_open_refused());
+        assert_eq!(err_mod.unsupported_raw_maker(), None);
+
+        let mpeg_mod = dir.path().join("MOV001.MOD");
+        std::fs::write(&mpeg_mod, b"\x00\x00\x01\xba\x44\x00\x04\x00").unwrap();
+        assert!(check_playable_file(&mpeg_mod).is_ok());
     }
 }

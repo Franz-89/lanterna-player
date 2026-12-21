@@ -39,8 +39,13 @@ extension AppDelegate {
     }
 
     private func start(_ request: MediaFiles.OpenRequest) {
-        controller?.open(request, refused: { [weak self] message in self?.openRefused(message) },
-                         failed: { [weak self] message in self?.openFailed("\(Strings.cannotOpen): \(message)") })
+        controller?.open(
+            request,
+            refused: { [weak self] message in self?.openRefused(message) },
+            unsupportedRaw: { [weak self] maker in
+                self?.openRefused("unsupported RAW format (\(maker))", notice: Strings.unsupportedRaw(maker))
+            },
+            failed: { [weak self] message in self?.openFailed("\(Strings.cannotOpen): \(message)") })
     }
 
     /// The sheet of the window: "Play at full resolution" is the default button, Esc keeps the preview. With no
@@ -100,9 +105,9 @@ extension AppDelegate {
 
     /// The request was refused before anything changed: what plays keeps playing, with its title and controls;
     /// the error pill says why nothing opened. With nothing playing the empty state is already showing.
-    func openRefused(_ message: String) {
+    func openRefused(_ message: String, notice: String = Strings.cannotOpen) {
         Log.error(message)
-        controls.showError(Strings.cannotOpen)
+        controls.showError(notice)
     }
 
     /// Holds or releases the display wake according to what is playing now.

@@ -207,6 +207,14 @@ impl Inner {
                 self.schedule_flush();
             }
             Update::Error(_) | Update::Failed(_) => self.opening.set(false),
+            // The refused file never replaced the playing one: its track comes back.
+            Update::UnsupportedRaw(_) => {
+                self.opening.set(false);
+                if let Some(info) = self.controller.media() {
+                    self.on_loaded(&info);
+                }
+                self.schedule_flush();
+            }
             Update::State | Update::Ended(_) => {
                 self.watch_seek();
                 if self.snapshot() != self.sent.get().unwrap_or_else(|| self.snapshot()) {

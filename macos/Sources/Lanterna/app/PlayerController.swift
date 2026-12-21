@@ -98,6 +98,7 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     func open(
         _ request: MediaFiles.OpenRequest,
         refused: @escaping @Sendable (String) -> Void,
+        unsupportedRaw: (@Sendable (String) -> Void)? = nil,
         failed: @escaping @Sendable (String) -> Void
     ) {
         commands.async { [self] in
@@ -116,6 +117,10 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
                         switch request {
                         case .single(let path): try player.open(path: path)
                         case .playlist(let paths): try player.openFiles(paths: paths)
+                        }
+                    } catch LanternaError.UnsupportedRaw(let maker) {
+                        DispatchQueue.main.async {
+                            if let unsupportedRaw { unsupportedRaw(maker) } else { refused(Strings.unsupportedRaw(maker)) }
                         }
                     } catch LanternaError.OpenRefused(let message) {
                         DispatchQueue.main.async { refused(message) }
