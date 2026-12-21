@@ -5,9 +5,9 @@ description: The macOS side of casting to a TV - Swift CastController and status
 tags: [cast, macos, swift, uniffi]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T13:03:45+01:00
+timestamp: 2026-12-21T15:27:22+01:00
 covers: [macos/Sources/Lanterna/cast/**, macos/Tests/LanternaTests/cast/**]
-src_hash: 036bcd284426
+src_hash: 894e2f16c44a
 ---
 PURPOSE: connect the shared cast core to the AppKit window. State and workers live in Rust (`CastCoordinator`, UniFFI object); Swift only draws, drives timers and resumes local playback.
 ENTRY: `macos/Sources/Lanterna/cast/CastController.swift` (`CastController: CastObserver`, main thread); Rust twin `macos/ffi/src/cast.rs` (`CastCoordinator`, files `macos/ffi/src/cast/{commands,devices,machine,state,types,workers}.rs`, owned by integrations/uniffi-bridge)

@@ -79,8 +79,8 @@ extension SettingsContentView {
         case .stepper(let options, let selected):
             let arrow = model.stepperArrowW
             for (part, x, symbol) in [
-                (SettingsPart.previous(i), r.minX, Theme.symbolChevronLeft),
-                (SettingsPart.next(i), r.maxX - arrow, Theme.symbolChevronRight),
+                (SettingsPart.previous(i), r.minX, MaterialIcon.chevronLeft),
+                (SettingsPart.next(i), r.maxX - arrow, MaterialIcon.chevronRight),
             ] {
                 let button = CGRect(x: x, y: r.minY, width: arrow, height: r.height)
                 fill(ctx, button.insetBy(dx: 4, dy: 4), radius: radius - 4, highlight(part) ?? Theme.buttonBg)
@@ -185,8 +185,8 @@ extension SettingsContentView {
         PanelPaint.focus(ctx, rect, radius: radius)
     }
 
-    private func drawSymbol(_ name: String, in rect: CGRect) {
-        PanelPaint.symbol(name, in: rect)
+    private func drawSymbol(_ icon: MaterialIcon, in rect: CGRect) {
+        PanelPaint.symbol(icon, in: rect)
     }
 
     private func drawText(

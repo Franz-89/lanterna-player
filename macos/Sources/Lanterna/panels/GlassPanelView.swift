@@ -4,12 +4,13 @@ import AppKit
 /// view on top and a group accessibility element named after the panel. The subclasses add the typed model, outcome
 /// and key forwarding of their panel.
 class GlassPanelView: NSView {
-    private let glass = GlassLayer(tint: Theme.settingsBg, radius: Theme.settingsRadius)
+    private let glass: GlassLayer
     private let hostedContent: NSView
 
     override var isFlipped: Bool { true }
 
-    init(content: NSView, accessibilityLabel: String) {
+    init(content: NSView, accessibilityLabel: String, radius: CGFloat = Theme.settingsRadius) {
+        glass = GlassLayer(tint: Theme.settingsBg, radius: radius)
         hostedContent = content
         super.init(frame: .zero)
         wantsLayer = true

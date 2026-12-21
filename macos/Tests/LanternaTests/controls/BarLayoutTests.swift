@@ -2,59 +2,206 @@ import XCTest
 @testable import Lanterna
 
 final class BarLayoutTests: XCTestCase {
+    private func params(_ width: CGFloat, mode: BarMode = .full, pip: Bool = true, cast: Bool = true, expand: CGFloat = 0) -> BarLayoutParams {
+        BarLayoutParams(width: width, mode: mode, pipAllowed: pip, cast: cast, volumeExpandT: expand)
+    }
+
+    /// The controls, left to right, do not overlap and stay within a bar of `width`.
+    private func assertRowFits(_ width: CGFloat, _ frames: [BarItem: CGRect], file: StaticString = #filePath, line: UInt = #line) {
+        var previousRight: CGFloat = 0
+        for (item, rect) in frames.sorted(by: { $0.value.minX < $1.value.minX }) {
+            XCTAssertGreaterThanOrEqual(rect.minX, previousRight - 0.01, "\(item) overlaps at \(width)", file: file, line: line)
+            XCTAssertLessThanOrEqual(rect.maxX, width + 0.01, "\(item) leaves the bar at \(width)", file: file, line: line)
+            previousRight = rect.maxX
+        }
+    }
+
     func testWidthIsMarginedAndCapped() {
         XCTAssertEqual(BarLayout.barWidth(clientWidth: 2000), 960)
         XCTAssertEqual(BarLayout.barWidth(clientWidth: 500), 468)
         XCTAssertEqual(BarLayout.barWidth(clientWidth: 10), 0)
+        XCTAssertEqual(BarLayout.barWidth(clientWidth: 400, mode: .pip), 240)
+        XCTAssertEqual(BarLayout.barWidth(clientWidth: 200, mode: .pip), 184)
     }
 
-    func testControlsFitAndDoNotOverlap() {
-        for width in [960.0, 800, 640, 639, 560, 448, 431, 320, 307, 176] as [CGFloat] {
-            let frames = BarLayout.frames(width: width)
-            let others = frames.filter { $0.key != .seek }.sorted { $0.value.minX < $1.value.minX }
-            var previousRight: CGFloat = 0
-            for (item, rect) in others {
-                XCTAssertGreaterThanOrEqual(rect.minX, previousRight - 0.01, "\(item) overlaps at \(width)")
-                XCTAssertLessThanOrEqual(rect.maxX, width + 0.01, "\(item) leaves the bar at \(width)")
-                previousRight = rect.maxX
+    func testSingleRowPlacesControlsLeftToRightWithSeekInTheCentre() {
+        let full = BarLayout.frames(params(Theme.barMaxW, expand: 1))
+        let order = full.sorted { $0.value.minX < $1.value.minX }.map(\.key)
+        XCTAssertEqual(order, [.previous, .playPause, .next, .mute, .volume, .elapsed, .seek, .total,
+                               .subtitles, .settings, .pip, .cast, .fullscreen])
+        let prev = full[.previous]!, play = full[.playPause]!, next = full[.next]!
+        XCTAssertEqual(prev.size, CGSize(width: 36, height: 36))
+        XCTAssertEqual(play.size, CGSize(width: 40, height: 40))
+        XCTAssertEqual(next.size, CGSize(width: 36, height: 36))
+        XCTAssertEqual(play.minX - prev.maxX, Theme.barButtonGap, accuracy: 0.01)
+        XCTAssertEqual(next.minX - play.maxX, Theme.barButtonGap, accuracy: 0.01)
+
+        let minWindowBar = BarLayout.barWidth(clientWidth: CGFloat(Theme.minClientW))
+        for width in [960, 800, 640, 560, minWindowBar, Theme.barFullMinW] as [CGFloat] {
+            for expand in [0, 1] as [CGFloat] {
+                let l = BarLayout.frames(params(width, expand: expand))
+                XCTAssertGreaterThanOrEqual(l[.seek]!.width, Theme.seekMinW - 0.01, "seek shrunk at \(width)")
+                for (item, r) in l {
+                    XCTAssertTrue(r.minY >= 0 && r.maxY <= Theme.barH + 0.01, "\(item) exceeds the row at \(width)")
+                }
+                assertRowFits(width, l)
             }
-            let seek = frames[.seek]!
-            XCTAssertGreaterThanOrEqual(seek.width, 20)
-            XCTAssertLessThanOrEqual(seek.maxX, frames[.total]?.minX ?? frames[.subtitles]!.minX)
         }
-    }
-
-    func testVolumeSliderDroppedBelowCompactWidth() {
-        XCTAssertNotNil(BarLayout.frames(width: 640)[.volume])
-        XCTAssertNil(BarLayout.frames(width: 639)[.volume])
-        XCTAssertNil(BarLayout.frames(width: 448)[.volume])
-        XCTAssertEqual(BarLayout.frames(width: 960)[.volume]?.width, Theme.volumeW)
     }
 
     func testFullWidthGeometry() {
         let f = BarLayout.frames(width: 960)
         XCTAssertEqual(f[.previous], CGRect(x: 12, y: 12, width: 36, height: 36))
-        XCTAssertEqual(f[.playPause], CGRect(x: 52, y: 10, width: 40, height: 40))
-        XCTAssertEqual(f[.elapsed], CGRect(x: 140, y: 18, width: 54, height: 24))
+        XCTAssertEqual(f[.playPause], CGRect(x: 50, y: 10, width: 40, height: 40))
+        XCTAssertEqual(f[.elapsed]?.size, CGSize(width: 48, height: Theme.timeBoxH))
+        XCTAssertEqual(f[.elapsed]?.midY, 30)
         XCTAssertEqual(f[.fullscreen]?.maxX, 948)
         XCTAssertEqual(f[.seek]?.height, 4)
         XCTAssertEqual(f[.seek]?.midY, 30)
+        XCTAssertNil(f[.volume], "the slider is collapsed")
+        XCTAssertNil(f[.cast], "no TV known")
     }
 
-    func testNarrowBarShedsTheLeastImportantControlsFirst() {
-        let items: (CGFloat) -> Set<BarItem> = { Set(BarLayout.frames(width: $0).keys) }
-        XCTAssertEqual(items(960), Set(BarItem.allCases).subtracting([.cast]))
-        XCTAssertEqual(items(639), Set(BarItem.allCases).subtracting([.cast, .volume]))
-        XCTAssertEqual(items(432), Set(BarItem.allCases).subtracting([.cast, .volume]))
-        XCTAssertEqual(items(431), [.playPause, .elapsed, .seek, .total, .subtitles, .fullscreen])
-        XCTAssertEqual(items(308), [.playPause, .elapsed, .seek, .total, .subtitles, .fullscreen])
-        XCTAssertEqual(items(307), [.playPause, .seek, .subtitles, .fullscreen])
-        XCTAssertGreaterThanOrEqual(BarLayout.frames(width: Theme.barMinW)[.seek]!.width, 20)
+    func testNarrowBarHidesInExactOrderAndKeepsTheCoreControls() {
+        let at960 = BarLayout.frames(params(960))
+        for item in [BarItem.pip, .cast, .total, .previous, .next, .elapsed] {
+            XCTAssertNotNil(at960[item], "\(item) should fit at 960")
+        }
+        // Pip, then cast, then the total, then previous and next together, then the elapsed time.
+        let watched: [BarItem] = [.pip, .cast, .total, .previous, .elapsed]
+        var droppedOrder: [BarItem] = []
+        for w in stride(from: 960, through: Int(Theme.barFullMinW), by: -1) {
+            let width = CGFloat(w)
+            for expand in [0, 1] as [CGFloat] {
+                let l = BarLayout.frames(params(width, expand: expand))
+                assertRowFits(width, l)
+                XCTAssertEqual(l[.previous] != nil, l[.next] != nil, "previous and next hide together at \(width)")
+                XCTAssertGreaterThanOrEqual(l[.seek]!.width, Theme.seekMinW - 0.01, "seek below minimum at \(width)")
+                for item in [BarItem.playPause, .mute, .seek, .subtitles, .settings, .fullscreen] {
+                    XCTAssertNotNil(l[item], "\(item) dropped at \(width)")
+                }
+                if expand == 0 {
+                    for item in watched where l[item] == nil && !droppedOrder.contains(item) { droppedOrder.append(item) }
+                }
+            }
+        }
+        XCTAssertEqual(droppedOrder, watched)
+    }
+
+    func testExpandedVolumeSliderGetsItsFullWidthAtTheNarrowestPanelBar() {
+        for width in [448, Theme.barFullMinW] as [CGFloat] {
+            let l = BarLayout.frames(params(width, expand: 1))
+            XCTAssertEqual(l[.volume]?.width ?? 0, Theme.barVolumeW, accuracy: 0.01)
+            XCTAssertGreaterThanOrEqual(l[.seek]!.width, Theme.seekMinW - 0.01)
+            assertRowFits(width, l)
+        }
+    }
+
+    func testVolumeSliderCollapsesAndMovesTheTimeWhenItOpens() {
+        let collapsed = BarLayout.frames(params(900))
+        let open = BarLayout.frames(params(900, expand: 1))
+        XCTAssertNil(collapsed[.volume])
+        XCTAssertNotNil(open[.volume])
+        XCTAssertGreaterThan(open[.elapsed]!.minX, collapsed[.elapsed]!.minX)
+        XCTAssertEqual(open[.volume]!.width, Theme.barVolumeW, accuracy: 0.01)
+        XCTAssertEqual(BarLayout.frames(params(900, expand: 0.5))[.volume]!.width, Theme.barVolumeW / 2, accuracy: 0.01)
+    }
+
+    func testAudioBarIsOneRowWithoutTheVideoButtons() {
+        let minBar = BarLayout.barWidth(clientWidth: Theme.audioWindowMinW, mode: .audio)
+        let defaultBar = BarLayout.barWidth(clientWidth: Theme.audioWindowDefaultW, mode: .audio)
+        for width in [minBar, defaultBar, 460] {
+            let l = BarLayout.frames(params(width, mode: .audio, pip: false, expand: 1))
+            XCTAssertEqual(l[.volume]?.width, Theme.audioVolumeW)
+            for omitted in [BarItem.subtitles, .settings, .pip, .fullscreen] {
+                XCTAssertNil(l[omitted], "\(omitted) in the audio bar")
+            }
+            XCTAssertGreaterThanOrEqual(l[.seek]!.width, Theme.seekMinW - 0.01)
+            XCTAssertNotNil(l[.playPause])
+            XCTAssertNotNil(l[.mute])
+            assertRowFits(width, l)
+            for r in l.values { XCTAssertTrue(r.minY >= 0 && r.maxY <= Theme.audioBarH + 0.01) }
+        }
+        let wide = BarLayout.frames(params(defaultBar, mode: .audio, pip: false, expand: 1))
+        XCTAssertEqual(wide.sorted { $0.value.minX < $1.value.minX }.map(\.key),
+                       [.previous, .playPause, .next, .mute, .volume, .elapsed, .seek, .total, .cast])
+        XCTAssertEqual(wide[.previous]?.size, CGSize(width: Theme.audioButtonSize, height: Theme.audioButtonSize))
+        XCTAssertEqual(wide[.playPause]?.size, CGSize(width: Theme.audioPlaySize, height: Theme.audioPlaySize))
+        XCTAssertEqual(wide[.previous]?.minX, Theme.audioBarPad)
+    }
+
+    func testSeekKnobClearsItsNeighboursAtBothExtremes() {
+        let audioMin = BarLayout.barWidth(clientWidth: Theme.audioWindowMinW, mode: .audio)
+        for (mode, minWidth, pad) in [(BarMode.full, Theme.barFullMinW, Theme.barPad), (.audio, audioMin, Theme.audioBarPad)] {
+            for width in stride(from: Int(minWidth), through: Int(Theme.barMaxW), by: 1) {
+                for expand in [0, 0.1, 0.5, 1] as [CGFloat] {
+                    let l = BarLayout.frames(params(CGFloat(width), mode: mode, expand: expand))
+                    let ordered = l.sorted { $0.value.minX < $1.value.minX }
+                    let i = ordered.firstIndex { $0.key == .seek }!
+                    let seek = ordered[i].value
+                    let before = ordered[i - 1].value.maxX
+                    let after = i + 1 < ordered.count ? ordered[i + 1].value.minX : CGFloat(width)
+                    XCTAssertGreaterThanOrEqual(seek.minX - Theme.barKnobHoverR, before + pad - 0.01, "\(mode) \(width) \(expand)")
+                    XCTAssertLessThanOrEqual(seek.maxX + Theme.barKnobHoverR, after - pad + 0.01, "\(mode) \(width) \(expand)")
+                    XCTAssertGreaterThanOrEqual(seek.width, Theme.seekMinW - 0.01)
+                }
+            }
+        }
     }
 
     func testSliderHitAreaIsTallerAndWider() {
+        let edge = BarLayout.sliderEdge
         let hit = BarLayout.sliderHitFrame(track: CGRect(x: 100, y: 26, width: 400, height: 4))
-        XCTAssertEqual(hit, CGRect(x: 94, y: 14, width: 412, height: 28))
+        XCTAssertEqual(hit, CGRect(x: 100 - edge, y: 28 - Theme.sliderHitH / 2, width: 400 + 2 * edge, height: Theme.sliderHitH))
+    }
+
+    func testPaddedSeekHitCannotTakeTheClickOfAnEnabledNeighbourSlider() {
+        let l = BarLayout.frames(params(900, expand: 1))
+        let volumeHit = BarLayout.sliderHitFrame(track: l[.volume]!)
+        let seekHit = BarLayout.sliderHitFrame(track: l[.seek]!)
+        // The hit areas may touch the next control's box but the tracks keep the knob clear of it.
+        XCTAssertGreaterThanOrEqual(l[.seek]!.minX - l[.elapsed]!.maxX, BarLayout.sliderEdge)
+        XCTAssertGreaterThan(volumeHit.width, l[.volume]!.width)
+        XCTAssertGreaterThan(seekHit.width, l[.seek]!.width)
+    }
+}
+
+final class VolumeTrackTests: XCTestCase {
+    func testRoundTripsNormalAndBoostValues() {
+        for width in [48.0, 64.0] as [CGFloat] {
+            let track = VolumeTrack(width: width)
+            XCTAssertEqual((track.boostStart - track.normalEnd) * Double(width), Double(Theme.chapterGap), accuracy: 1e-5)
+            for value in [0.0, 50, 100, 115, VolumeTrack.maxVolume] {
+                let knob = track.knob(value: value / VolumeTrack.maxVolume)
+                XCTAssertEqual(track.volume(fraction: knob, dragging: false), value, "\(value) at \(width)")
+                if value > 100 { XCTAssertGreaterThan(knob, track.boostStart) }
+            }
+            XCTAssertEqual(track.volume(fraction: 1, dragging: true), VolumeTrack.maxVolume)
+            XCTAssertEqual(track.knob(value: 1), 1, accuracy: 1e-9)
+        }
+    }
+
+    func testGapAndDragSnapLandAtUnity() {
+        let track = VolumeTrack(width: 64)
+        for fraction in [track.normalEnd, track.knob(value: VolumeTrack.normalFraction), track.boostStart] {
+            XCTAssertEqual(track.volume(fraction: fraction, dragging: false), 100)
+        }
+        for value in [96.0, 98, 102, 104] {
+            let knob = track.knob(value: value / VolumeTrack.maxVolume)
+            XCTAssertEqual(track.volume(fraction: knob, dragging: false), value)
+            XCTAssertEqual(track.volume(fraction: knob, dragging: true), abs(value - 100) <= 3 ? 100 : value)
+        }
+    }
+
+    func testSplitNotchAppearsWhenTheKnobCoversTheUnityGap() {
+        let track = VolumeTrack(width: 64)
+        let rect = CGRect(x: 10, y: 28, width: 64, height: 4)
+        let unityX = rect.minX + rect.width * CGFloat(track.knob(value: VolumeTrack.normalFraction))
+        let notch = track.splitNotch(track: rect, playedX: unityX, cy: 30, knobR: Theme.barKnobRestR)
+        XCTAssertNotNil(notch)
+        XCTAssertEqual(notch!.width, Theme.chapterGap, accuracy: 1e-5)
+        XCTAssertTrue(notch!.minX < unityX && notch!.maxX > unityX)
+        XCTAssertNil(track.splitNotch(track: rect, playedX: rect.minX, cy: 30, knobR: Theme.barKnobRestR))
     }
 }
 
@@ -94,14 +241,12 @@ final class SliderMathTests: XCTestCase {
 
 final class VolumeIconTests: XCTestCase {
     func testThresholds() {
-        XCTAssertEqual(VolumeIcon.symbol(volume: 100, muted: false), Theme.symbolVolumeHigh)
-        XCTAssertEqual(VolumeIcon.symbol(volume: 67, muted: false), Theme.symbolVolumeHigh)
-        XCTAssertEqual(VolumeIcon.symbol(volume: 66, muted: false), Theme.symbolVolumeMid)
-        XCTAssertEqual(VolumeIcon.symbol(volume: 34, muted: false), Theme.symbolVolumeMid)
-        XCTAssertEqual(VolumeIcon.symbol(volume: 33, muted: false), Theme.symbolVolumeLow)
-        XCTAssertEqual(VolumeIcon.symbol(volume: 1, muted: false), Theme.symbolVolumeLow)
-        XCTAssertEqual(VolumeIcon.symbol(volume: 0.5, muted: false), Theme.symbolMute)
-        XCTAssertEqual(VolumeIcon.symbol(volume: 80, muted: true), Theme.symbolMute)
+        XCTAssertEqual(VolumeIcon.icon(volume: 100, muted: false), .volumeUp)
+        XCTAssertEqual(VolumeIcon.icon(volume: 50, muted: false), .volumeUp)
+        XCTAssertEqual(VolumeIcon.icon(volume: 49, muted: false), .volumeDown)
+        XCTAssertEqual(VolumeIcon.icon(volume: 1, muted: false), .volumeDown)
+        XCTAssertEqual(VolumeIcon.icon(volume: 0.5, muted: false), .volumeOff)
+        XCTAssertEqual(VolumeIcon.icon(volume: 80, muted: true), .volumeOff)
     }
 }
 

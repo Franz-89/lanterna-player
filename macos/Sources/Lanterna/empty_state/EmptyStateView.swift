@@ -216,7 +216,7 @@ final class EmptyButton: NSView {
         super.init(frame: .zero)
         label.font = .systemFont(ofSize: Theme.fontBody, weight: .semibold)
         label.textColor = Theme.ink
-        icon.image = SymbolCache.image(Theme.symbolFolder, pointSize: Theme.iconSize)
+        icon.image = IconArt.image(.folder, size: Theme.panelIconSize)
         icon.contentTintColor = Theme.ink
         addSubview(icon)
         addSubview(label)

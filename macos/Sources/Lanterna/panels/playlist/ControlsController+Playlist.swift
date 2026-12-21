@@ -18,6 +18,7 @@ extension ControlsController {
     /// ⌘P and the menu item: opens the playlist panel, or closes it when it is open.
     func togglePlaylist() {
         guard !window.isPip, hasMedia, let list = player?.playlist(), !list.paths.isEmpty else { return }
+        closeGear()
         overlay().togglePlaylist(paths: list.paths, current: list.index)
     }
 

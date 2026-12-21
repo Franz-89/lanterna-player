@@ -2,7 +2,7 @@ import CoreGraphics
 
 /// The controls of the bottom bar, in the order they appear.
 enum BarItem: CaseIterable {
-    case previous, playPause, next, elapsed, seek, total, mute, volume, cast, subtitles, fullscreen
+    case previous, playPause, next, mute, volume, elapsed, seek, total, subtitles, settings, pip, cast, fullscreen
 }
 
 /// The controls of the compact bar of Picture-in-Picture, left to right.
@@ -10,8 +10,8 @@ enum PipBarItem: CaseIterable {
     case restore, playPause, close
 }
 
-/// Which bar is shown: the full one, the compact one of Picture-in-Picture, or the two-row one beside the cover
-/// in the compact audio window.
+/// Which bar is shown: the full one, the compact one of Picture-in-Picture, or the single-row one beside the
+/// cover in the compact audio window.
 enum BarMode: Equatable {
     case full, pip, audio
 
@@ -32,18 +32,30 @@ enum BarMode: Equatable {
     var maxWidth: CGFloat { self == .pip ? Theme.pipBarMaxW : Theme.barMaxW }
 }
 
+/// Inputs of the single-row bar layout (`LayoutParams` in `windows/src/controls/bottom_bar.rs`).
+struct BarLayoutParams {
+    var width: CGFloat
+    var mode = BarMode.full
+    /// The Picture-in-Picture button takes part (not for audio files).
+    var pipAllowed = true
+    /// The cast button takes part.
+    var cast = false
+    /// How open the inline volume slider is, 0 (collapsed) to 1.
+    var volumeExpandT: CGFloat = 0
+    var elapsedW: CGFloat = 48
+    var totalW: CGFloat = 56
+}
+
 /// Where the controls sit in the bottom bar. Pure geometry, shared by the view and the tests.
 /// Coordinates are bar-local with the origin at the top left (y grows downwards), like the Windows bar.
 enum BarLayout {
     /// Width of the bar for a window `clientWidth` wide: full width minus the margins, capped.
-    static func barWidth(clientWidth: CGFloat) -> CGFloat {
-        min(max(clientWidth - 2 * Theme.barMargin, 0), Theme.barMaxW)
+    static func barWidth(clientWidth: CGFloat, mode: BarMode = .full) -> CGFloat {
+        min(max(clientWidth - 2 * mode.margin, 0), mode.maxWidth)
     }
 
     /// Width of the compact bar for a window `clientWidth` wide.
-    static func pipBarWidth(clientWidth: CGFloat) -> CGFloat {
-        min(max(clientWidth - 2 * Theme.pipBarMargin, 0), Theme.pipBarMaxW)
-    }
+    static func pipBarWidth(clientWidth: CGFloat) -> CGFloat { barWidth(clientWidth: clientWidth, mode: .pip) }
 
     /// The compact bar: restore on the left, play/pause in the middle, close on the right.
     static func pipFrames(width: CGFloat) -> [PipBarItem: CGRect] {
@@ -56,91 +68,197 @@ enum BarLayout {
         ]
     }
 
-    /// The audio bar, two rows: the times and the seek bar on top, the buttons and the volume below. Only the
-    /// controls of the audio window are listed (no subtitles, no fullscreen).
-    static func audioFrames(width: CGFloat) -> [BarItem: CGRect] {
-        let timeY: CGFloat = 14, controlsY: CGFloat = 46
-        func button(_ x: CGFloat, _ side: CGFloat) -> CGRect { CGRect(x: x, y: controlsY - side / 2, width: side, height: side) }
-        let small: CGFloat = 28, play: CGFloat = 36, pad: CGFloat = 8
-        let elapsed = CGRect(x: pad, y: timeY - 10, width: 47, height: 20)
-        let total = CGRect(x: width - pad - 54, y: timeY - 10, width: 54, height: 20)
-        let seekX = elapsed.maxX + 8
-        let volumeW = min(max(width - 148, 34), Theme.volumeW)
-        let volumeX = width - pad - volumeW
-        return [
-            .elapsed: elapsed,
-            .seek: CGRect(x: seekX, y: timeY - Theme.seekTrackH / 2, width: max(total.minX - seekX - 8, 1), height: Theme.seekTrackH),
-            .total: total,
-            .previous: button(pad, small),
-            .playPause: button(pad + small, play),
-            .next: button(pad + small + play, small),
-            .mute: button(volumeX - small - 6, small),
-            .volume: CGRect(x: volumeX, y: controlsY - Theme.volumeTrackH / 2, width: volumeW, height: Theme.volumeTrackH),
-        ]
+    /// Like `frames(_:)` with the default time widths and a collapsed volume slider.
+    static func frames(width: CGFloat, mode: BarMode = .full, cast: Bool = false) -> [BarItem: CGRect] {
+        frames(BarLayoutParams(width: width, mode: mode, cast: cast))
     }
 
-    /// Rectangle of every control in a bar `width` wide; `cast` adds the cast button, left of the subtitles
-    /// button. The least important controls go first as the bar narrows: the volume slider below `Theme.barCompactW`, then previous, next and mute below
-    /// `Theme.barNarrowW`, then both times below `Theme.barTinyW`. The slider rectangles are the tracks
-    /// (not the taller hit areas).
-    static func frames(width: CGFloat, cast: Bool = false) -> [BarItem: CGRect] {
-        let cy = Theme.barH / 2
-        func box(_ x: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect { CGRect(x: x, y: cy - h / 2, width: w, height: h) }
-        let showVolume = width >= Theme.barCompactW
-        let showSkip = width >= Theme.barNarrowW
-        let showTimes = width >= Theme.barTinyW
-        var out: [BarItem: CGRect] = [:]
-        var x = Theme.barPad
-        if showSkip {
-            out[.previous] = box(x, Theme.buttonSize, Theme.buttonSize)
-            x += Theme.buttonSize + Theme.barGap
-        }
-        out[.playPause] = box(x, Theme.playSize, Theme.playSize)
-        x += Theme.playSize
-        if showSkip {
-            x += Theme.barGap
-            out[.next] = box(x, Theme.buttonSize, Theme.buttonSize)
-            x += Theme.buttonSize
-        }
-        x += Theme.singleRowGroupGap
-        if showTimes {
-            out[.elapsed] = box(x, Theme.timeW, Theme.labelH)
-            x += Theme.timeW + Theme.singleRowGroupGap
-        }
-        let seekX = x
+    /// Rectangle of every control shown in a bar `p.width` wide, in one row. The widest volume slider is reserved
+    /// before the optional controls are fitted, so opening it never moves or drops anything. The optional
+    /// controls go greedily as the bar narrows: Picture-in-Picture, cast, the total time, previous and next
+    /// together, the elapsed time. The slider rectangles are the tracks (not the taller hit areas).
+    static func frames(_ p: BarLayoutParams) -> [BarItem: CGRect] {
+        let cy = p.mode.height / 2
+        let isAudio = p.mode == .audio
+        let pad = isAudio ? Theme.audioBarPad : Theme.barPad
+        let btn = isAudio ? Theme.audioButtonSize : Theme.buttonSize
+        let play = isAudio ? Theme.audioPlaySize : Theme.playSize
+        let btnGap = Theme.barButtonGap
+        let groupGap = isAudio ? Theme.audioGroupGap : Theme.barGroupGap
+        let volMax = isAudio ? Theme.audioVolumeW : Theme.barVolumeW
+        let volGap = Theme.barVolumeGap
+        let seekGap = pad + Theme.barKnobHoverR
+        let showVideoRight = !isAudio
+        let elapsedW = max(p.elapsedW, 36)
+        let totalW = max(p.totalW, 40)
 
-        var rx = width - Theme.barPad - Theme.buttonSize
-        out[.fullscreen] = box(rx, Theme.buttonSize, Theme.buttonSize)
-        rx -= Theme.barGap + Theme.buttonSize
-        out[.subtitles] = box(rx, Theme.buttonSize, Theme.buttonSize)
-        // Room for it only once the bar is a button wider than the narrow layout needs; never at the cost of the
-        // seek bar (the same rule as Windows).
-        if cast && width >= Theme.barNarrowW + Theme.buttonSize + Theme.barGap {
-            rx -= Theme.barGap + Theme.buttonSize
-            out[.cast] = box(rx, Theme.buttonSize, Theme.buttonSize)
+        var showPip = showVideoRight && p.pipAllowed
+        var showCast = p.cast
+        var showTotal = true
+        var showSkip = true
+        var showElapsed = true
+
+        func rightWidth(pip: Bool, cast: Bool) -> CGFloat {
+            if showVideoRight {
+                let count = CGFloat(3 + (pip ? 1 : 0) + (cast ? 1 : 0))
+                return count * btn + (count - 1) * btnGap
+            }
+            return cast ? btn : 0
         }
-        if showVolume {
-            rx -= Theme.singleRowGroupGap + Theme.volumeW
-            out[.volume] = CGRect(x: rx, y: cy - Theme.volumeTrackH / 2, width: Theme.volumeW, height: Theme.volumeTrackH)
+        func required(skip: Bool, elapsed: Bool, total: Bool, pip: Bool, cast: Bool, volumeW: CGFloat) -> CGFloat {
+            let transport = skip ? btn + btnGap + play + btnGap + btn : play
+            let left = transport + groupGap + btn + (volumeW > 0 ? volGap + volumeW : 0) + (elapsed ? groupGap + elapsedW : 0)
+            let rw = rightWidth(pip: pip, cast: cast)
+            let afterSeek: CGFloat
+            if total {
+                afterSeek = seekGap + totalW + (rw > 0 ? groupGap + rw : 0) + pad
+            } else if rw > 0 {
+                afterSeek = seekGap + rw + pad
+            } else {
+                afterSeek = seekGap
+            }
+            return pad + left + seekGap + Theme.seekMinW + afterSeek
         }
+        func fits() -> Bool {
+            required(skip: showSkip, elapsed: showElapsed, total: showTotal, pip: showPip, cast: showCast, volumeW: volMax)
+                <= p.width + 0.01
+        }
+        if showPip && !fits() { showPip = false }
+        if showCast && !fits() { showCast = false }
+        if !fits() { showTotal = false }
+        if !fits() { showSkip = false }
+        if !fits() { showElapsed = false }
+
+        let volTarget = volMax * min(max(p.volumeExpandT, 0), 1)
+        var volW: CGFloat = 0
+        if volTarget > 0 {
+            let used = required(skip: showSkip, elapsed: showElapsed, total: showTotal, pip: showPip, cast: showCast, volumeW: 0)
+            volW = min(volTarget, max(p.width - used - volGap, 0))
+        }
+
+        func box(_ x: CGFloat, _ side: CGFloat) -> CGRect { CGRect(x: x, y: cy - side / 2, width: side, height: side) }
+        var out: [BarItem: CGRect] = [:]
+        var x = pad
         if showSkip {
-            rx -= Theme.singleRowGroupGap + Theme.buttonSize
-            out[.mute] = box(rx, Theme.buttonSize, Theme.buttonSize)
+            out[.previous] = box(x, btn)
+            x += btn + btnGap
         }
-        if showTimes {
-            rx -= Theme.singleRowGroupGap + Theme.totalW
-            out[.total] = box(rx, Theme.totalW, Theme.labelH)
+        out[.playPause] = box(x, play)
+        x += play
+        if showSkip {
+            x += btnGap
+            out[.next] = box(x, btn)
+            x += btn
         }
-        let seekW = max(rx - Theme.singleRowGroupGap - seekX, 20)
-        out[.seek] = CGRect(x: seekX, y: cy - Theme.seekTrackH / 2, width: seekW, height: Theme.seekTrackH)
+        x += groupGap
+        out[.mute] = box(x, btn)
+        x += btn
+        if volW >= 8 {
+            out[.volume] = CGRect(x: x + volGap, y: cy - Theme.volumeTrackH / 2, width: volW, height: Theme.volumeTrackH)
+        }
+        if volW > 0 { x += volGap + volW }
+        if showElapsed {
+            x += groupGap
+            out[.elapsed] = CGRect(x: x, y: cy - Theme.timeBoxH / 2, width: elapsedW, height: Theme.timeBoxH)
+            x += elapsedW
+        }
+        let seekX = x + seekGap
+
+        let rw = rightWidth(pip: showPip, cast: showCast)
+        var rx = p.width - pad
+        if rw > 0 {
+            var start = rx - rw
+            if showVideoRight {
+                out[.subtitles] = box(start, btn)
+                start += btn + btnGap
+                out[.settings] = box(start, btn)
+                start += btn + btnGap
+                if showPip {
+                    out[.pip] = box(start, btn)
+                    start += btn + btnGap
+                }
+                if showCast {
+                    out[.cast] = box(start, btn)
+                    start += btn + btnGap
+                }
+                out[.fullscreen] = box(start, btn)
+            } else if showCast {
+                out[.cast] = box(start, btn)
+            }
+            rx -= rw + (showTotal ? groupGap : seekGap)
+        }
+        if showTotal {
+            rx -= totalW
+            out[.total] = CGRect(x: rx, y: cy - Theme.timeBoxH / 2, width: totalW, height: Theme.timeBoxH)
+            rx -= seekGap
+        } else if rw == 0 {
+            rx -= Theme.barKnobHoverR
+        }
+        out[.seek] = CGRect(x: seekX, y: cy - Theme.seekTrackH / 2, width: max(rx - seekX, 0), height: Theme.seekTrackH)
         return out
     }
 
-    /// The area of a slider that reacts to the pointer: taller than the track, and 6 wider on each side
-    /// so that the knob at either end can be grabbed.
+    /// The area of a slider that reacts to the pointer: taller than the track, and `sliderEdge` wider on each
+    /// side so that the knob at either end can be grabbed.
     static func sliderHitFrame(track: CGRect) -> CGRect {
-        CGRect(x: track.minX - Theme.knobR, y: track.midY - Theme.sliderHitH / 2,
-               width: track.width + 2 * Theme.knobR, height: Theme.sliderHitH)
+        CGRect(x: track.minX - sliderEdge, y: track.midY - Theme.sliderHitH / 2,
+               width: track.width + 2 * sliderEdge, height: Theme.sliderHitH)
+    }
+
+    /// Room kept on each side of a slider track for the knob at its largest.
+    static let sliderEdge = Theme.barKnobHoverR
+}
+
+/// The local volume slider: 0...100 % in a first segment, 100...130 % in an amber boost segment after a
+/// chapter-sized gap, so 100 % has its own place on the track (`VolumeTrack` in
+/// `windows/src/controls/bottom_bar.rs`). Positions are fractions of the track.
+struct VolumeTrack {
+    /// The slider's 100 % mark in its logical range 0...`maxVolume`.
+    static let normalVolume = 100.0
+    static let maxVolume = 130.0
+    static let normalFraction = normalVolume / maxVolume
+    /// Pointer snap radius around 100 %, in percentage points, while dragging.
+    static let snap = 3.0
+
+    let normalEnd: Double
+    let boostStart: Double
+
+    /// `width` is the track width: the gap keeps its size while the inline slider opens.
+    init(width: CGFloat) {
+        let w = max(Double(width), Double(Theme.chapterGap))
+        let gap = min(Double(Theme.chapterGap) / w, 0.25)
+        normalEnd = (1 - gap) * Self.normalFraction
+        boostStart = normalEnd + gap
+    }
+
+    /// Where the knob sits for `value`, a fraction of 0...`maxVolume`.
+    func knob(value: Double) -> Double {
+        let n = Self.normalFraction
+        if value < n { return normalEnd * value / n }
+        if value > n { return boostStart + (1 - boostStart) * (value - n) / (1 - n) }
+        return (normalEnd + boostStart) / 2
+    }
+
+    /// The volume (percent) for a pointer at `fraction` of the track; a drag within 3 points of 100 snaps to it.
+    func volume(fraction: Double, dragging: Bool) -> Double {
+        let v: Double
+        if fraction < normalEnd {
+            v = Self.normalVolume * fraction / normalEnd
+        } else if fraction > boostStart {
+            v = Self.normalVolume + (Self.maxVolume - Self.normalVolume) * (fraction - boostStart) / (1 - boostStart)
+        } else {
+            v = Self.normalVolume
+        }
+        if dragging && abs(v - Self.normalVolume) <= Self.snap { return Self.normalVolume }
+        return v.rounded()
+    }
+
+    /// The dark notch drawn across the knob while it overlaps the 100 % gap, so the boost boundary stays visible.
+    func splitNotch(track: CGRect, playedX: CGFloat, cy: CGFloat, knobR: CGFloat) -> CGRect? {
+        let x0 = track.minX + track.width * CGFloat(normalEnd)
+        let x1 = track.minX + track.width * CGFloat(boostStart)
+        guard x1 > x0, playedX + knobR > x0, playedX - knobR < x1 else { return nil }
+        return CGRect(x: x0, y: cy - knobR, width: x1 - x0, height: knobR * 2)
     }
 }
 
@@ -192,13 +310,11 @@ enum SliderMath {
     }
 }
 
-/// Which speaker symbol the mute button shows.
+/// Which speaker icon the mute button shows.
 enum VolumeIcon {
-    /// Silent when muted or at (almost) zero; then three steps at 34 and 67 percent, like Windows.
-    static func symbol(volume: Double, muted: Bool) -> String {
-        if muted || volume <= 0.5 { return Theme.symbolMute }
-        if volume < 34 { return Theme.symbolVolumeLow }
-        if volume < 67 { return Theme.symbolVolumeMid }
-        return Theme.symbolVolumeHigh
+    /// Silent when muted or at (almost) zero; "down" below 50 percent; "up" otherwise, like Windows.
+    static func icon(volume: Double, muted: Bool) -> MaterialIcon {
+        if muted || volume <= 0.5 { return .volumeOff }
+        return volume < 50 ? .volumeDown : .volumeUp
     }
 }

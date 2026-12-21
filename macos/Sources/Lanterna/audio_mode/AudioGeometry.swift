@@ -2,7 +2,7 @@ import AppKit
 
 /// Where everything sits in the audio window (`windows/src/audio_mode/layout.rs`, `windows/src/window.rs`). Pure
 /// geometry in points, shared by the view, the window and the tests. Coordinates have the origin at the top
-/// left of the layout area: the window's content below the title bar, 440 × 160 by default.
+/// left of the layout area: the window's content below the title bar, 660 × 160 by default.
 enum AudioGeometry {
     private static let titleH: CGFloat = 26
     private static let detailsH: CGFloat = 20
@@ -65,11 +65,11 @@ enum AudioGeometry {
 
     // MARK: The window
 
-    /// The layout-area width to give the window: the remembered one (440 when there is none), kept between the
+    /// The layout-area width to give the window: the remembered one (660 when there is none), kept between the
     /// minimum and the width of the screen.
     static func width(requested: CGFloat?, screenWidth: CGFloat) -> CGFloat {
-        let wanted = requested ?? Theme.audioClientW
-        return min(max(wanted, Theme.audioMinW), max(screenWidth, Theme.audioMinW))
+        let wanted = requested ?? Theme.audioWindowDefaultW
+        return min(max(wanted, Theme.audioWindowMinW), max(screenWidth, Theme.audioWindowMinW))
     }
 
     /// The window frame for the compact size: the top left corner stays where it is, and the window is pushed
@@ -96,7 +96,7 @@ enum AudioGeometry {
     /// The width worth remembering after the user resized the window: a whole number of points, and only a
     /// real choice (not a window that is zoomed, fullscreen or narrower than the minimum).
     static func widthToRemember(layoutWidth: CGFloat, fullScreen: Bool, zoomed: Bool) -> CGFloat? {
-        guard !fullScreen, !zoomed, layoutWidth >= Theme.audioMinW else { return nil }
+        guard !fullScreen, !zoomed, layoutWidth >= Theme.audioWindowMinW else { return nil }
         return layoutWidth.rounded()
     }
 }
@@ -109,7 +109,7 @@ enum AudioWidthStore {
     /// The stored width; `nil` when missing, not a number or under the minimum.
     static func load(from directory: URL) -> CGFloat? {
         guard let text = try? String(contentsOf: directory.appendingPathComponent(fileName), encoding: .utf8),
-            let width = UInt32(text.trimmingCharacters(in: .whitespacesAndNewlines)), CGFloat(width) >= Theme.audioMinW
+            let width = UInt32(text.trimmingCharacters(in: .whitespacesAndNewlines)), CGFloat(width) >= Theme.audioWindowMinW
         else { return nil }
         return CGFloat(width)
     }

@@ -11,6 +11,7 @@ final class SeekPreview {
     private let loader: ThumbnailLoader<CGImage>
     private var path: String?
     private var duration: Double = 0
+    private var chapters: [Chapter] = []
     private var aspect: CGFloat = 16.0 / 9.0
     private var hasVideo = false
 
@@ -38,6 +39,7 @@ final class SeekPreview {
         tooltip.setImage(nil)
         path = info?.path
         duration = info?.duration ?? 0
+        chapters = info?.chapters ?? []
         // An audio file shows the time only, even with a cover (no frames to preview).
         hasVideo = info?.kind == .video && (info?.videoWidth ?? 0) > 0 && (info?.videoHeight ?? 0) > 0
         if let info, hasVideo { aspectChanged(info) }
@@ -57,7 +59,8 @@ final class SeekPreview {
         let secs = min(max(fraction, 0), 1) * duration
         let thumbs = hasVideo && !loader.isUnsupported
         tooltip.show(
-            text: TimeFormat.clock(secs), withThumb: thumbs, aspect: aspect,
+            text: TimeFormat.clock(secs), chapter: ChapterText.tooltipText(at: secs, chapters: chapters),
+            withThumb: thumbs, aspect: aspect,
             anchorX: anchorX, barTop: barTop, containerWidth: containerWidth)
         if thumbs { loader.request(seconds: secs) }
     }

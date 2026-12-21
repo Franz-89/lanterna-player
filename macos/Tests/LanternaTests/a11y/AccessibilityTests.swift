@@ -22,7 +22,7 @@ final class AccessibilityTests: XCTestCase {
     func testEveryBarControlIsAnElementWithARoleAndAnItalianLabel() {
         let expected: [(NSView, NSAccessibility.Role, String)] = [
             (bar.previous, .button, "File precedente"), (bar.playPause, .button, "Riproduci"), (bar.next, .button, "File successivo"),
-            (bar.elapsed, .staticText, "Tempo trascorso"), (bar.seek, .slider, "Posizione"), (bar.total, .button, "Durata"),
+            (bar.elapsed, .button, "Tempo trascorso"), (bar.seek, .slider, "Posizione"), (bar.total, .button, "Durata"),
             (bar.mute, .button, "Disattiva audio"), (bar.volume, .slider, "Volume"), (bar.subtitles, .button, "Sottotitoli"),
             (bar.fullscreen, .button, "Schermo intero"),
         ]
@@ -64,7 +64,7 @@ final class AccessibilityTests: XCTestCase {
 
     func testVolumeSliderIsInPercent() {
         XCTAssertEqual(bar.volume.accessibilityValue() as? Double ?? -1, 50, accuracy: 1e-6)
-        XCTAssertEqual(bar.volume.accessibilityMaxValue() as? Double, 100)
+        XCTAssertEqual(bar.volume.accessibilityMaxValue() as? Double, 130)
         XCTAssertEqual(bar.volume.accessibilityValueDescription(), "50 per cento")
     }
 
@@ -184,6 +184,6 @@ final class AccessibilityTreeTests: XCTestCase {
             XCTAssertEqual(view.accessibilityChildren()?.count ?? 0, 0, dump)
         }
         let texts = nodes.filter { $0.role == .staticText }
-        XCTAssertEqual(texts.count, 1, dump)  // the elapsed time; no title copies, OSD, tooltip or time texts
+        XCTAssertEqual(texts.count, 0, dump)  // the times are buttons; no title copies, OSD, tooltip or time texts
     }
 }

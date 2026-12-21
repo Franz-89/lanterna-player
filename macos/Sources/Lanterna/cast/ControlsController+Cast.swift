@@ -33,6 +33,7 @@ extension ControlsController {
     func showControlsForCast() { showControls() }
 
     func showCastMenu(from anchor: NSView) {
+        dismissTransient()
         menuOpen = true
         reschedule()
         cast.showMenu(from: anchor)

@@ -16,6 +16,8 @@ enum KeyAction: Equatable {
     case volumeStep(direction: Int)
     case toggleMute
     case cycleSubtitles
+    /// C : subtitles off, or back on with the track used last.
+    case toggleSubtitles
     case cycleAudio
     /// G / H : subtitle delay by `step` milliseconds.
     case subtitleDelay(step: Int)
@@ -29,6 +31,12 @@ enum KeyAction: Equatable {
     case toggleFillScreen
     case nextFile
     case previousFile
+    /// 0–9 : jump to that tenth of the duration (0 is the start).
+    case seekPercent(Int)
+    /// , / . : one frame back or forward, only while paused.
+    case frameStep(forward: Bool)
+    /// < / > (⇧, ⇧.) : one speed step (a quarter) down or up.
+    case speedStep(direction: Int)
     /// ⌥ + arrows (360 video only): turn the view by 15 degrees, `yaw` right (+) and `pitch` up (+).
     case look(yaw: Int, pitch: Int)
     /// ⌘+ / ⌘− (360 video only): narrower (+1) or wider (−1) field of view.
@@ -47,7 +55,7 @@ enum KeyAction: Equatable {
     /// Whether holding the key repeats the action (seeking and volume do; toggles do not).
     var repeats: Bool {
         switch self {
-        case .seekStep, .seekSeconds, .frameOrMinute, .volumeStep, .look, .zoomView, .subtitleDelay, .audioDelay: true
+        case .seekStep, .seekSeconds, .frameOrMinute, .frameStep, .volumeStep, .look, .zoomView, .subtitleDelay, .audioDelay: true
         default: false
         }
     }
@@ -76,8 +84,16 @@ enum KeyMap {
         default: break
         }
         guard let key = characters?.lowercased(), key.count == 1 else { return nil }
+        // `<` and `>` are ⇧, and ⇧. on a US keyboard; other layouts report the unshifted character.
+        switch key {
+        case "<": return .speedStep(direction: -1)
+        case ">": return .speedStep(direction: 1)
+        default: break
+        }
         if shift {
             switch key {
+            case ",": return .speedStep(direction: -1)
+            case ".": return .speedStep(direction: 1)
             case "g": return .audioDelay(step: -DelayFormat.audioStep)
             case "h": return .audioDelay(step: DelayFormat.audioStep)
             default: return nil
@@ -93,6 +109,9 @@ enum KeyMap {
         case "n": return .nextFile
         case "p": return .previousFile
         case "s": return .cycleSubtitles
+        case "c": return .toggleSubtitles
+        case ",": return .frameStep(forward: false)
+        case ".": return .frameStep(forward: true)
         case "a": return .cycleAudio
         case "g": return .subtitleDelay(step: -DelayFormat.subtitleStep)
         case "h": return .subtitleDelay(step: DelayFormat.subtitleStep)
@@ -100,7 +119,9 @@ enum KeyMap {
         case "b": return .repeatAb
         case "z": return .toggleFillScreen
         case "r": return .resetView
-        default: return nil
+        default:
+            if let digit = Int(key), (0...9).contains(digit) { return .seekPercent(digit) }
+            return nil
         }
     }
 
@@ -123,6 +144,17 @@ enum KeyMap {
         case "-", "_": return .zoomView(steps: -1)
         default: return nil
         }
+    }
+}
+
+/// The subtitle track the C key brings back.
+enum SubtitleToggle {
+    /// The track to show after the key: `nil` (off) when one is showing, otherwise the one shown last when
+    /// the file still has it, else the first. `nil` too when the file has no subtitle track.
+    static func next(ids: [Int64], current: Int64?, last: Int64?) -> Int64? {
+        guard current == nil, !ids.isEmpty else { return nil }
+        if let last, ids.contains(last) { return last }
+        return ids.first
     }
 }
 
