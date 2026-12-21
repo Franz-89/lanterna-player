@@ -399,6 +399,7 @@ fn speeds_and_aspects_are_the_windows_lists() {
 
 #[test]
 fn subtitles_submenu_ends_with_load_after_a_separator() {
+    i18n::set_language(i18n::Lang::En);
     let e = build(&state());
     let sub = items(&e[1]);
     let load = sub
@@ -415,39 +416,25 @@ fn subtitles_submenu_ends_with_load_after_a_separator() {
         })
         .expect("load subtitles");
     assert!(matches!(sub[load - 1], Entry::Separator));
-    // The delay, size and background settings follow it.
-    assert!(matches!(
-        &sub[load + 1],
-        Entry::Item {
-            action: Action::DelayValue,
-            ..
-        }
-    ));
-    let tail = &sub[sub.len() - 4..];
-    assert!(matches!(
-        &tail[0],
-        Entry::Item {
-            action: Action::ToggleSubtitleBackground,
-            ..
-        }
-    ));
-    // The generated subtitles come last: the entry that starts or stops them, then the language.
-    assert!(matches!(
-        &tail[1],
-        Entry::Item {
-            action: Action::SpeechToggle,
-            ..
-        }
-    ));
-    assert!(matches!(&tail[2], Entry::Submenu { .. }));
-    // The translation of the subtitles follows the generation.
-    assert!(matches!(
-        &tail[3],
-        Entry::Item {
-            action: Action::TranslateToggle,
-            ..
-        }
-    ));
+    // The delay, appearance, second subtitle and sync entries follow it, in the order of Windows.
+    let names: Vec<String> = sub[load + 1..]
+        .iter()
+        .map(|e| match e {
+            Entry::Submenu { label, .. } => format!("submenu {label}"),
+            Entry::Item { action, .. } => format!("{action:?}"),
+            Entry::Separator => "separator".into(),
+        })
+        .collect();
+    assert!(names[0].starts_with("submenu Delay: "), "{names:?}");
+    assert!(names[1].starts_with("submenu "), "{names:?}");
+    assert!(names[2].starts_with("submenu "), "{names:?}");
+    assert_eq!(names[3], "SubtitleSync");
+    // The generated subtitles come next: the entry that starts or stops them, then the language.
+    assert_eq!(names[4], "SpeechToggle");
+    assert!(names[5].starts_with("submenu "), "{names:?}");
+    // The translation of the subtitles comes last.
+    assert_eq!(names[6], "TranslateToggle");
+    assert_eq!(names.len(), 7);
 }
 
 #[test]
@@ -825,6 +812,21 @@ fn entry_for<'a>(entries: &'a [Entry], action: &Action) -> Option<&'a Entry> {
     })
 }
 
+/// The submenu whose label starts with `prefix`.
+fn submenu_with<'a>(entries: &'a [Entry], prefix: &str) -> &'a Entry {
+    entries
+        .iter()
+        .find(|e| matches!(e, Entry::Submenu { label, .. } if label.starts_with(prefix)))
+        .unwrap_or_else(|| panic!("no submenu starting with {prefix:?} in {entries:?}"))
+}
+
+fn submenu_enabled(entries: &[Entry], prefix: &str) -> bool {
+    matches!(
+        submenu_with(entries, prefix),
+        Entry::Submenu { enabled: true, .. }
+    )
+}
+
 fn enabled(entries: &[Entry], action: &Action) -> bool {
     match entry_for(entries, action) {
         Some(Entry::Item { enabled, .. }) => *enabled,
@@ -842,6 +844,7 @@ fn delays_show_their_value_and_reset_only_when_set() {
         other => panic!("{other:?}"),
     };
     assert!(label(&e, &Action::DelayValue).starts_with("Delay: 0 ms"));
+    submenu_with(items(&e[1]), "Delay: 0 ms  (G / H)");
     assert!(!enabled(&e, &Action::ResetSubtitleDelay));
     assert!(!enabled(&e, &Action::ResetAudioDelay));
     s.sub_delay = 0.3;
@@ -852,8 +855,8 @@ fn delays_show_their_value_and_reset_only_when_set() {
     let audio = items(&e[0]);
     let line = label(audio, &Action::DelayValue);
     assert_eq!(line, "Delay: \u{2212}50 ms  (Shift+G / Shift+H)");
-    let line = label(items(&e[1]), &Action::DelayValue);
-    assert_eq!(line, "Delay: +300 ms  (G / H)");
+    // The subtitle delay is a submenu whose title carries the value and the keys.
+    submenu_with(items(&e[1]), "Delay: +300 ms  (G / H)");
     assert_eq!(delay_millis(0.1 + 0.2), 300);
 }
 
@@ -864,10 +867,8 @@ fn subtitle_size_background_and_repeat_show_the_current_choice() {
     s.subtitle_background = true;
     s.repeat = Repeat::Folder;
     let e = build(&s);
-    let size = items(&e[1])
-        .iter()
-        .find(|i| matches!(i, Entry::Submenu { label, .. } if label == i18n::subtitle_size()))
-        .expect("size submenu");
+    let appearance = submenu_with(items(&e[1]), i18n::text(Key::SubtitleAppearance));
+    let size = submenu_with(items(appearance), i18n::subtitle_size());
     assert_eq!(checked_labels(size), vec![i18n::text(Key::SubtitleLarge)]);
     assert_eq!(items(size).len(), 4);
     assert!(matches!(
@@ -961,20 +962,167 @@ fn open_recent_lists_ten_names_and_clears() {
 
 #[test]
 fn audio_mode_disables_the_video_only_entries_like_windows() {
+    i18n::set_language(i18n::Lang::En);
     let mut s = state();
     s.sub_delay = 0.1;
     s.audio_delay = 0.1;
     let video = build(&s);
     assert!(enabled(&video, &Action::LoadSubtitles));
     assert!(enabled(&video, &Action::ResetSubtitleDelay));
+    assert!(submenu_enabled(&items(&video[1]), "Delay: +100 ms"));
     assert!(enabled(&video, &Action::Subtitle(None)));
     s.audio_file = true;
     let audio = build(&s);
     assert!(!enabled(&audio, &Action::LoadSubtitles));
-    assert!(!enabled(&audio, &Action::ResetSubtitleDelay));
+    assert!(!submenu_enabled(items(&audio[1]), "Delay: +100 ms"));
     assert!(!enabled(&audio, &Action::Subtitle(None)));
     // The audio delay and the output device still make sense for a song.
     assert!(enabled(&audio, &Action::ResetAudioDelay));
     assert!(enabled(&audio, &Action::OutputDevice(None)));
     assert!(enabled(&audio, &Action::ToggleClearerDialogue));
+}
+
+#[test]
+fn subtitle_appearance_groups_style_controls_and_keeps_delay_at_the_top_level() {
+    i18n::set_language(i18n::Lang::En);
+    let mut s = state();
+    s.subtitle_background = true;
+    s.sub_delay = 0.1;
+    let entries = build(&s);
+    let subtitles = items(&entries[1]);
+    let appearance = items(submenu_with(subtitles, i18n::text(Key::SubtitleAppearance)));
+    submenu_with(appearance, i18n::text(Key::SubtitleSize));
+    assert!(matches!(
+        entry_for(appearance, &Action::ToggleSubtitleBackground),
+        Some(Entry::Item { checked: true, .. })
+    ));
+    submenu_with(subtitles, "Delay: +100 ms  (G / H)");
+    assert!(!subtitles.iter().any(|entry| matches!(
+        entry,
+        Entry::Item {
+            action: Action::ToggleSubtitleBackground,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn the_delay_submenus_step_and_reset_like_windows() {
+    i18n::set_language(i18n::Lang::En);
+    let mut s = state();
+    s.sub_delay = 0.1;
+    s.subtitles.push(TrackItem {
+        id: 2,
+        label: "Original".into(),
+    });
+    s.subtitle_current = Some(1);
+    s.secondary = SecondaryMenu {
+        current: Some(2),
+        original: None,
+        delay: 0.05,
+        position: None,
+    };
+    let entries = build(&s);
+    let subtitles = items(&entries[1]);
+    let primary = items(submenu_with(subtitles, "Delay: +100 ms"));
+    assert_eq!(primary.len(), 3);
+    for action in [
+        Action::SubtitleDelay(-100),
+        Action::SubtitleDelay(100),
+        Action::ResetSubtitleDelay,
+    ] {
+        assert!(enabled(primary, &action), "{action:?}");
+    }
+    let second = items(submenu_with(subtitles, i18n::text(Key::SecondSubtitle)));
+    let delay = items(submenu_with(second, "Delay: +50 ms"));
+    for action in [
+        Action::SecondaryDelay(Some(-50)),
+        Action::SecondaryDelay(Some(50)),
+        Action::SecondaryDelay(None),
+    ] {
+        assert!(enabled(delay, &action), "{action:?}");
+    }
+    // The position steps by five percent and stops at its ends.
+    let position = items(submenu_with(second, "Position: 82%"));
+    assert!(enabled(position, &Action::SecondaryPosition(77)));
+    assert!(enabled(position, &Action::SecondaryPosition(87)));
+    assert!(!enabled(position, &Action::SecondaryPosition(82)));
+}
+
+#[test]
+fn second_subtitle_excludes_the_primary_and_checks_the_translation_source() {
+    let mut s = state();
+    s.subtitle_current = Some(1);
+    s.subtitles.push(TrackItem {
+        id: 2,
+        label: "Original".into(),
+    });
+    s.secondary = SecondaryMenu {
+        original: Some(2),
+        current: Some(2),
+        delay: 0.1,
+        position: Some(77),
+    };
+    let entries = build(&s);
+    let subtitles = items(&entries[1]);
+    let second = items(submenu_with(subtitles, i18n::text(Key::SecondSubtitle)));
+    assert!(matches!(
+        entry_for(second, &Action::SecondarySubtitle(Some(2))),
+        Some(Entry::Item { checked: true, .. })
+    ));
+    assert!(matches!(
+        entry_for(second, &Action::ShowOriginalSubtitle(2)),
+        Some(Entry::Item {
+            checked: true,
+            radio: false,
+            ..
+        })
+    ));
+    assert!(entry_for(second, &Action::SecondarySubtitle(Some(1))).is_none());
+    assert_eq!(
+        second
+            .iter()
+            .filter(|e| matches!(e, Entry::Submenu { enabled: true, .. }))
+            .count(),
+        2
+    );
+    // With no other track the second subtitle is greyed out.
+    s.subtitles.pop();
+    let entries = build(&s);
+    assert!(!submenu_enabled(
+        items(&entries[1]),
+        i18n::text(Key::SecondSubtitle)
+    ));
+}
+
+#[test]
+fn sync_can_be_started_cancelled_and_undone_from_subtitles() {
+    let mut s = state();
+    let action_enabled = |s: &MenuState| enabled(&build(s), &Action::SubtitleSync);
+    assert!(!action_enabled(&s));
+    s.subtitle_sync.enabled = true;
+    assert!(action_enabled(&s));
+    s.subtitle_sync.progress = Some(35);
+    assert!(action_enabled(&s));
+    assert!(matches!(
+        entry_for(&build(&s), &Action::SubtitleSync),
+        Some(Entry::Item { label, .. }) if label.contains("35")
+    ));
+    s.subtitle_sync.progress = None;
+    s.subtitle_sync.undo = true;
+    let entries = build(&s);
+    assert!(entry_for(&entries, &Action::SubtitleSync).is_none());
+    assert!(enabled(&entries, &Action::UndoSubtitleSync));
+}
+
+#[test]
+fn sync_and_second_subtitle_are_off_without_a_picture() {
+    let mut s = state();
+    s.subtitle_sync.enabled = true;
+    s.subtitle_sync.undo = true;
+    s.audio_file = true;
+    let entries = build(&s);
+    assert!(!enabled(&entries, &Action::UndoSubtitleSync));
+    s.subtitle_sync.undo = false;
+    assert!(!enabled(&build(&s), &Action::SubtitleSync));
 }

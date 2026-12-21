@@ -73,6 +73,8 @@ pub(crate) struct State {
     pub(crate) last_paused: Option<bool>,
     pub(crate) last_eof: bool,
     pub(crate) last_subtitle: Option<i64>,
+    /// The second subtitle that was on when the subtitles were switched off.
+    pub(crate) last_secondary_subtitle: Option<i64>,
     pub(crate) folder: Option<(usize, usize)>,
     pub(crate) chapters: Vec<f64>,
     pub(crate) chapter_titles: Vec<String>,
@@ -200,6 +202,8 @@ pub(crate) struct Inner {
     pub(crate) translate: RefCell<crate::speech::translate_ui::TranslateUi>,
     /// Automatic translation: the question, the option's runs and the indicator.
     pub(crate) auto: RefCell<crate::speech::auto_translate_ui::AutoUi>,
+    /// The audio alignment of the subtitles that runs, if one does.
+    pub(crate) sync: RefCell<crate::tracks::sync::SubtitleSyncUi>,
 }
 
 pub struct Controls {
@@ -233,6 +237,7 @@ pub fn stop_cast(session_ending: bool) {
 /// shuts down.
 pub fn stop_speech() {
     if let Some(inner) = ACTIVE.with(|a| a.borrow().upgrade()) {
+        inner.cancel_subtitle_sync(false);
         inner.speech_shutdown();
         inner.translate_shutdown();
     }
@@ -262,6 +267,7 @@ impl Controls {
             )),
             translate: RefCell::new(crate::speech::translate_ui::TranslateUi::new()),
             auto: RefCell::default(),
+            sync: RefCell::default(),
             s: RefCell::new(State {
                 anim: Animator::default(),
                 ticking: false,
@@ -279,6 +285,7 @@ impl Controls {
                 last_paused: None,
                 last_eof: false,
                 last_subtitle: None,
+                last_secondary_subtitle: None,
                 folder: None,
                 chapters: Vec::new(),
                 chapter_titles: Vec::new(),

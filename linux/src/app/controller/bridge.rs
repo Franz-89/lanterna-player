@@ -28,6 +28,13 @@ pub(crate) enum Raw {
         path: String,
         prefs: FilePrefs,
     },
+    /// The second subtitle and synchronized copy the core remembers for `path`.
+    SubtitlePrefs {
+        path: String,
+        prefs: SubtitlePrefs,
+    },
+    /// The audio alignment of the subtitles has news.
+    SubtitleSync(crate::tracks::sync::Event),
     /// The remembered audio device was looked up in a non-empty device list.
     AudioDevice {
         name: String,

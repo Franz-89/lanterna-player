@@ -64,6 +64,8 @@ struct TrackState {
     loaded: Option<PathBuf>,
     in_flight: Option<PathBuf>,
     id: Option<i64>,
+    /// What the translation was made from, so the original can be shown as the second subtitle.
+    original: Option<SubtitleSource>,
     adding: bool,
     reload: bool,
 }
@@ -86,6 +88,8 @@ pub(crate) struct TranslateUi {
     track: Option<TrackState>,
     /// The target of the translated track, for its title.
     pub(super) target: Option<String>,
+    /// What the current translation was made from.
+    pub(super) original: Option<SubtitleSource>,
     /// The service dialog is open.
     /// The configuration that waits for the player to say which stream the subtitle is.
     pending: Option<Config>,
@@ -133,6 +137,7 @@ impl TranslateUi {
             position: Arc::new(AtomicU64::new(0f64.to_bits())),
             track: None,
             target: None,
+            original: None,
             pending: None,
             follow: None,
             after_hardware: None,
@@ -312,8 +317,10 @@ impl Inner {
                     .track
                     .as_ref()
                     .is_some_and(|t| t.path == path && t.loaded.is_some());
+            let original = translate.original.clone();
             if let Some(track) = translate.track.as_mut().filter(|t| t.path == path) {
                 track.srt = srt.clone();
+                track.original = original;
                 if track.adding {
                     track.reload = true;
                     return;
@@ -333,6 +340,7 @@ impl Inner {
                     loaded: None,
                     in_flight: Some(srt.clone()),
                     id: None,
+                    original: translate.original.clone(),
                     adding: true,
                     reload: false,
                 });

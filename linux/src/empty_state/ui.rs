@@ -29,6 +29,7 @@ impl Inner {
 
     /// The file could not be played: back to the empty state, as when the app starts.
     pub(crate) fn reset_to_empty(self: &Rc<Self>) {
+        self.cancel_subtitle_sync(false);
         // The playlist lists the files of the media that is gone: it does not stay over the empty screen.
         if self
             .layer

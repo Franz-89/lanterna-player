@@ -116,6 +116,8 @@ impl Inner {
             audio_current: st.audio_track,
             subtitles: of(TrackKind::Subtitle),
             subtitle_current: st.subtitle_track,
+            secondary: self.secondary_menu_state(),
+            subtitle_sync: self.subtitle_sync_menu_state(),
             speed: st.speed,
             aspect,
             projection,
@@ -168,6 +170,13 @@ impl Inner {
             }
         };
         set("audio", NONE_I64.to_variant());
+        set("secondary-subtitle", NONE_I64.to_variant());
+        set(
+            "show-original",
+            (state.secondary.original.is_some()
+                && state.secondary.original == state.secondary.current)
+                .to_variant(),
+        );
         set("subtitle", NONE_I64.to_variant());
         set("speed", (-1.0f64).to_variant());
         set("aspect", String::new().to_variant());

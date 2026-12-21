@@ -494,7 +494,7 @@ impl Inner {
         }
     }
 
-    pub(super) fn refresh_menu_if_closed(self: &Rc<Self>) {
+    pub(crate) fn refresh_menu_if_closed(self: &Rc<Self>) {
         if !self.s.borrow().popover_open {
             self.refresh_menu();
         }

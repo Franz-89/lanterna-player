@@ -123,8 +123,23 @@ pub enum Action {
     /// `None` turns subtitles off.
     Subtitle(Option<i64>),
     LoadSubtitles,
+    /// The second subtitle: `None` turns it off.
+    SecondarySubtitle(Option<i64>),
+    /// Moves the second subtitle's delay by this many milliseconds; `None` resets it.
+    SecondaryDelay(Option<i64>),
+    /// The vertical position of the second subtitle, in percent of the picture height.
+    SecondaryPosition(u8),
+    /// Shows (or hides) the original of the selected translation as the second subtitle; the
+    /// number is the original's track.
+    ShowOriginalSubtitle(i64),
+    /// Starts aligning the subtitles with the audio, or cancels the run.
+    SubtitleSync,
+    /// Goes back to the subtitles as they were before the alignment.
+    UndoSubtitleSync,
     /// The line that shows a delay: it only informs.
     DelayValue,
+    /// Moves the primary subtitle delay by this many milliseconds.
+    SubtitleDelay(i64),
     ResetSubtitleDelay,
     ResetAudioDelay,
     SubtitleSize(SubtitleSize),
@@ -261,6 +276,26 @@ pub enum TranslateRun {
     Translating(u8),
 }
 
+/// The second subtitle, for the Subtitles submenu.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SecondaryMenu {
+    pub current: Option<i64>,
+    /// The track the selected translation was made from, when the player lists it.
+    pub original: Option<i64>,
+    /// Seconds.
+    pub delay: f64,
+    pub position: Option<u8>,
+}
+
+/// The audio alignment of the subtitles, for the Subtitles submenu.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SyncMenu {
+    pub enabled: bool,
+    /// The percent done while a run is going.
+    pub progress: Option<u8>,
+    pub undo: bool,
+}
+
 /// Everything the menu needs to know about the player.
 #[derive(Debug, Clone, Default)]
 pub struct MenuState {
@@ -269,6 +304,8 @@ pub struct MenuState {
     pub audio_current: Option<i64>,
     pub subtitles: Vec<TrackItem>,
     pub subtitle_current: Option<i64>,
+    pub secondary: SecondaryMenu,
+    pub subtitle_sync: SyncMenu,
     pub speed: f64,
     pub aspect: Aspect,
     /// The manual 360 choice for the current file (`None`: automatic).
