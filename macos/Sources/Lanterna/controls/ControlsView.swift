@@ -122,7 +122,7 @@ final class ControlsView: NSView {
 
     /// Where the bar sits. It stays here while hidden: the slide is an animation of the layer, and a hidden bar
     /// takes no pointer.
-    private func barFrame() -> CGRect {
+    func barFrame() -> CGRect {
         if isPip {
             let width = BarLayout.pipBarWidth(clientWidth: bounds.width)
             return CGRect(

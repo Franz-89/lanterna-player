@@ -4,7 +4,7 @@ import AppKit
 enum KeyName: Equatable, Sendable {
     case char(String)
     case left, right, up, down
-    case space, returnKey, escape, delete, pageUp, pageDown
+    case space, returnKey, escape, delete, pageUp, pageDown, tab
     case function(Int)
 
     /// The `keyCode` of the physical key (`KeyMap` matches keys by code for the special ones).
@@ -16,6 +16,7 @@ enum KeyName: Equatable, Sendable {
         case .down: KeyMap.down
         case .returnKey: KeyMap.returnKey
         case .escape: KeyMap.escape
+        case .tab: 48
         default: nil
         }
     }
@@ -32,6 +33,7 @@ enum KeyName: Equatable, Sendable {
         case .space: return " "
         case .returnKey: return "\r"
         case .escape: return "\u{1B}"
+        case .tab: return "\t"
         case .delete: return "\u{8}"
         case .pageUp: return scalar(NSPageUpFunctionKey)
         case .pageDown: return scalar(NSPageDownFunctionKey)
@@ -70,6 +72,7 @@ struct KeyChord: Equatable, Sendable {
         case .space: return Strings.text(.keySpace)
         case .returnKey: return spoken ? Strings.text(.keyEnter) : "↩"
         case .escape: return Strings.text(.keyEsc)
+        case .tab: return Strings.text(.keyTab)
         case .delete: return spoken ? Strings.text(.keyBackspace) : "⌫"
         case .pageUp: return Strings.text(.keyPageUp)
         case .pageDown: return Strings.text(.keyPageDown)
@@ -80,7 +83,7 @@ struct KeyChord: Equatable, Sendable {
 
 /// The heading a binding is listed under in the shortcuts panel.
 enum KeyTopic: CaseIterable, Sendable {
-    case playback, seeking, volume, subtitles, window, video, view360, general
+    case playback, seeking, volume, subtitles, window, video, view360, general, focus
 
     /// Display order of the panel is the declaration order.
     var title: String {
@@ -93,6 +96,7 @@ enum KeyTopic: CaseIterable, Sendable {
         case .video: Strings.text(.menuVideo)
         case .view360: Strings.text(.menu360)
         case .general: Strings.text(.shortcutsGeneral)
+        case .focus: Strings.text(.shortcutsFocus)
         }
     }
 }
@@ -104,6 +108,8 @@ struct KeyBinding: Sendable {
     enum Handler: Sendable {
         case keyMap(KeyAction)
         case menu(MenuCommand)
+        /// The keyboard focus over the bar (`ControlsController`).
+        case barFocus
         case system
     }
 
@@ -200,6 +206,11 @@ enum KeyBindings {
         row(.plain(.function(1)), .menu(.shortcuts), .general, .shortcutsTitle),
         row(.char("w", .command), .menu(.close), .general, .macClose),
         row(.char("q", .command), .system, .general, .shortcutQuit),
+        // Keyboard focus over the bar
+        row(.plain(.tab), .barFocus, .focus, .shortcutMoveFocus),
+        row(KeyChord(modifiers: .shift, key: .tab), .barFocus, .focus, .shortcutMoveFocus),
+        row(.plain(.space), .barFocus, .focus, .shortcutActivate),
+        row(.plain(.returnKey), .barFocus, .focus, .shortcutActivate),
     ]
 
     /// The chord of a menu command, for its key equivalent.

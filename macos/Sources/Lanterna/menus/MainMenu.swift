@@ -52,6 +52,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         self.openPath = openPath
         self.recents = recents
         super.init()
+        controls.gearSource = GearSource(state: { [weak self] in self?.menuState() ?? MenuState() }, run: { [weak self] in self?.perform($0) })
     }
 
     // MARK: Building

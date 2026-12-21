@@ -13,6 +13,11 @@ extension MainMenu {
     @objc func openSubmenu(_ sender: Any?) {}
     @objc func runMenuAction(_ sender: NSMenuItem) {
         guard let action = (sender as? ActionItem)?.menuAction else { return }
+        perform(action)
+    }
+
+    /// Runs what a menu entry (or a row of the gear panel) stands for.
+    func perform(_ action: MenuAction) {
         switch action {
         case .audio(let id): pickAudio(id)
         case .subtitle(let id): pickSubtitle(id)
@@ -31,6 +36,7 @@ extension MainMenu {
         case .outputDevice(let name): controls.chooseOutputDevice(name)
         case .toggleClearerDialogue: controls.toggleClearerDialogue()
         case .speed(let value): setSpeed(value)
+        case .chapter(let index): controls.jumpToChapter(index)
         case .aspect(let choice): setAspect(choice)
         case .projection(let choice): controls.look.choose(choice)
         case .resetView: controls.look.resetView()
@@ -116,6 +122,7 @@ extension MainMenu {
     }
 
     @objc private func loadSubtitles(_ sender: Any?) {
+        controls.dismissTransient()
         let panel = NSOpenPanel()
         panel.message = Strings.loadSubtitlesMessage
         panel.allowedContentTypes = SubtitleFiles.extensions.compactMap { UTType(filenameExtension: $0) }

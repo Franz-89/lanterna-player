@@ -17,6 +17,7 @@ extension AppDelegate {
     /// Opens a request. While the player is still starting the request waits (`pendingFile`); when it
     /// could not start, there is nothing to open with and the error is shown.
     func open(_ request: MediaFiles.OpenRequest) {
+        controls?.dismissTransient()
         guard let controller else {
             if engineFailed { controls.showError(Strings.text(.errorEngine)) } else { pendingFile = request }
             return
@@ -77,6 +78,7 @@ extension AppDelegate {
 
     /// The open panel (⌘O and the button). Not modal, so playback keeps running behind it.
     func chooseFile() {
+        controls?.dismissTransient()
         let panel = NSOpenPanel()
         panel.message = Strings.openPanelMessage
         // Several files become one playlist, in the order of the panel.

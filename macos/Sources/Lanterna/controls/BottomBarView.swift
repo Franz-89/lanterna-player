@@ -20,7 +20,7 @@ final class BottomBarView: NSView {
     /// The compact bar's own buttons.
     var onRestore: (() -> Void)?
     var onClose: (() -> Void)?
-    /// Whether the inline volume slider may open: not while a menu or the settings panel is open.
+    /// Whether the inline volume slider may open: not while a menu or a panel is open.
     var volumeMayOpen: () -> Bool = { true }
     /// The inline volume slider finished closing: the owner restarts the idle countdown.
     var onVolumeClosed: (() -> Void)?
@@ -46,8 +46,8 @@ final class BottomBarView: NSView {
     let fullscreen = IconButton(icon: .fullscreen, size: Theme.panelIconSize, label: Strings.fullscreen)
 
     /// Only built when Picture-in-Picture first opens.
-    private lazy var restore = IconButton(icon: .fullscreenExit, size: Theme.panelIconSize, label: Strings.pipRestore)
-    private lazy var close = IconButton(icon: .close, size: Theme.panelIconSize, label: Strings.pipClose)
+    lazy var restore = IconButton(icon: .fullscreenExit, size: Theme.panelIconSize, label: Strings.pipRestore)
+    lazy var close = IconButton(icon: .close, size: Theme.panelIconSize, label: Strings.pipClose)
 
     /// The full bar, the compact one of Picture-in-Picture (restore, play/pause, close), or the audio one.
     private(set) var mode = BarMode.full
@@ -64,6 +64,12 @@ final class BottomBarView: NSView {
     private var expandState = VolumeExpand.State()
     private var pointer: CGPoint?
     private var accessibilityVolumeFocus = false
+    /// The keyboard is on the speaker or the volume slider: the slider stays open.
+    var keyboardVolumeFocus = false { didSet { if oldValue != keyboardVolumeFocus { syncVolumeExpand() } } }
+    /// The ring that shows where the keyboard is.
+    private let focusRing = FocusRingView()
+    /// The pointer entered or left a control (a control, not the bar): the owner shows or hides its tooltip.
+    var onControlHover: ((NSView, Bool) -> Void)?
     private var pipButtonsBuilt = false
     private var collapseTimer: Timer?
     private var expandTimer: Timer?
@@ -76,6 +82,12 @@ final class BottomBarView: NSView {
         wantsLayer = true
         layer?.addSublayer(glass)
         for (_, control) in controls { addSubview(control) }
+        addSubview(focusRing)
+        for case let control as HoverControl in controls.map(\.1) {
+            control.onHoverChanged = { [weak self, weak control] inside in
+                if let self, let control { self.onControlHover?(control, inside) }
+            }
+        }
         seek.configureKnob(rest: Theme.barKnobRestR, hover: Theme.barKnobHoverR, color: Theme.warm)
         volume.configureKnob(rest: Theme.barKnobRestR, hover: Theme.barKnobRestR, color: Theme.sliderPlayed, boost: true)
         volume.pointerMapping = { [weak self] pointer, dragging in
@@ -200,6 +212,7 @@ final class BottomBarView: NSView {
             restore.isHidden = true
             close.isHidden = true
         }
+        updateFocusRing()
     }
 
     private func relayout() {
@@ -219,6 +232,11 @@ final class BottomBarView: NSView {
             pipButtonsBuilt = true
             restore.onClick = { [weak self] in self?.onRestore?() }
             close.onClick = { [weak self] in self?.onClose?() }
+            for control in [restore, close] {
+                control.onHoverChanged = { [weak self, weak control] inside in
+                    if let self, let control { self.onControlHover?(control, inside) }
+                }
+            }
             hookAccessibilityFocus()
         }
         if new != .full { collapseVolumeNow() }
@@ -238,6 +256,49 @@ final class BottomBarView: NSView {
         [(.previous, previous), (.playPause, playPause), (.next, next), (.mute, mute), (.volume, volume), (.elapsed, elapsed),
          (.seek, seek), (.total, total), (.subtitles, subtitles), (.settings, settings), (.pip, pip), (.cast, cast),
          (.fullscreen, fullscreen)]
+    }
+
+    // MARK: Keyboard focus
+
+    /// The control the keyboard is on, `nil` when it is not on the bar.
+    private(set) var focused: NSView?
+
+    /// The controls Tab visits, left to right: the ones that are shown and can be used.
+    func focusOrder() -> [NSView] {
+        let candidates: [NSView] = mode == .pip ? [restore, playPause, close] : controls.map(\.1)
+        return candidates.filter(isFocusable).sorted { $0.frame.minX < $1.frame.minX }
+    }
+
+    func isFocusable(_ view: NSView) -> Bool {
+        guard !view.isHidden, view.frame.width > 0 else { return false }
+        if let control = view as? HoverControl { return control.isEnabled && control.isClickable }
+        if let slider = view as? SliderView { return slider.isEnabled }
+        return false
+    }
+
+    /// Puts the keyboard on `view` (or takes it off the bar). The volume slider opens while the keyboard is on the
+    /// speaker or on it.
+    func setFocus(_ view: NSView?) {
+        focused = view
+        keyboardVolumeFocus = view === mute || view === volume
+        updateFocusRing()
+    }
+
+    /// What activating the focused control does: a button is pressed; sliders do nothing.
+    func activateFocused() {
+        guard let control = focused as? HoverControl, isFocusable(control) else { return }
+        control.onClick?()
+    }
+
+    private func updateFocusRing() {
+        guard let view = focused, isFocusable(view) else { return focusRing.show(around: nil) }
+        if view is SliderView {
+            let track = view.frame.insetBy(dx: BarLayout.sliderEdge, dy: 0)
+            let rect = CGRect(x: track.minX, y: track.midY - 8, width: track.width, height: 16).insetBy(dx: -5, dy: -8)
+            focusRing.show(around: rect, radius: 10)
+        } else {
+            focusRing.show(around: view.frame, radius: view.frame.height / 2)
+        }
     }
 
     /// Whether `point` (bar-local) is on the bar itself, padding included.
@@ -283,7 +344,7 @@ final class BottomBarView: NSView {
     func syncVolumeExpand() {
         let visible = alphaValue > 0 && !isHidden
         let hovered = visible && volumeMayOpen() && (pointer.map(isInVolumeZone) ?? false)
-        let wanted = visible && model.hasMedia && mode == .full && (hovered || accessibilityVolumeFocus || volume.isDragging)
+        let wanted = visible && model.hasMedia && mode == .full && (hovered || accessibilityVolumeFocus || keyboardVolumeFocus || volume.isDragging)
         let (next, step) = VolumeExpand.decide(state: expandState, wanted: wanted, controlsVisible: visible, t: volumeExpandT)
         if expandState.collapseArmed && !next.collapseArmed { collapseTimer?.invalidate(); collapseTimer = nil }
         expandState = next
@@ -421,7 +482,7 @@ final class BottomBarView: NSView {
         subtitles.setIcon(new.hasSubtitles ? .closedCaption : .closedCaptionDisabled)
         subtitles.setAccessibilityValue(new.subtitlesOn ? Strings.subtitlesActive : Strings.subtitlesInactive)
         settings.isEnabled = new.hasMedia
-        settings.isActive = new.settingsOpen
+        settings.isActive = new.gearOpen
         pip.isEnabled = new.hasMedia && mode != .audio
         cast.isActive = new.casting
         cast.setIcon(new.casting ? .castConnected : .cast)

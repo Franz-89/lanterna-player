@@ -13,18 +13,21 @@ extension ControlsController {
 
     func toggleSettings() {
         guard !window.isPip else { return }
+        closeGear()
         overlay().toggle()
     }
 
     /// F1 and the Help item: opens the keyboard shortcuts panel, or closes it when it is open.
     func toggleShortcuts() {
         guard !window.isPip else { return }
+        closeGear()
         overlay().toggleShortcuts()
     }
 
     /// "Informazioni su Lanterna": opens the About panel in the settings' place.
     func showAbout() {
         guard !window.isPip else { return }
+        closeGear()
         overlay().openAbout()
     }
 
@@ -38,7 +41,12 @@ extension ControlsController {
         }
         created.onOpenChanged = { [weak self] open in
             guard let self else { return }
-            if open { showControls() } else { lastActivity = Date() }
+            if open {
+                dismissTransient()
+                showControls()
+            } else {
+                lastActivity = Date()
+            }
             speech.settingsOpenChanged(open)
             syncBar()
             reschedule()
@@ -62,6 +70,7 @@ extension ControlsController {
         view.refreshLanguage()
         speech.languageChanged()
         settingsPanel?.languageChanged()
+        gear?.languageChanged()
         if isAudio, let info { view.audio.details = Strings.audioDetails(artist: info.artist, album: info.album) }
     }
 }
