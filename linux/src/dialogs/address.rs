@@ -19,9 +19,12 @@ pub fn address_to_open(input: &str) -> Option<PathBuf> {
 impl Inner {
     /// Ctrl+L and Open ▸ Address…: asks for an address and opens it.
     pub(crate) fn address_dialog(self: &Rc<Self>) {
-        if std::mem::replace(&mut self.s.borrow_mut().dialog_open, true) {
+        if self.dialog_blocks_keys() {
             return;
         }
+        self.s.borrow_mut().dialog_open = true;
+        // A clipboard answer still on its way must not replace what this dialog opens.
+        self.controller.bump_open_serial();
         let prompt = i18n::text(Key::AddressPrompt);
         let dialog = adw::AlertDialog::new(None, Some(prompt));
         let entry = gtk::Entry::builder()
@@ -58,17 +61,31 @@ impl Inner {
     /// Ctrl+V: opens the address on the clipboard. The clipboard is read without blocking; text
     /// that is not an address shows the same notice as a bad one typed in the dialog.
     pub(crate) fn paste_address(self: &Rc<Self>) {
+        if self.dialog_blocks_keys() {
+            return;
+        }
+        // The answer counts only if nothing else asked for a file (an open, the dialog, another
+        // paste) while the clipboard was being read.
+        let serial = self.controller.bump_open_serial();
         let weak = Rc::downgrade(self);
         self.window
             .clipboard()
             .read_text_async(gio::Cancellable::NONE, move |text| {
                 alive(&weak, |i| {
+                    if i.controller.open_serial() != serial || i.dialog_blocks_keys() {
+                        return;
+                    }
                     // Nothing, or something that is not text, on the clipboard: nothing to open.
                     if let Ok(Some(text)) = text {
                         i.open_address_input(text.as_str());
                     }
                 })
             });
+    }
+
+    /// A dialog is on screen (ours or the portal's): the window behind takes no commands.
+    pub(crate) fn dialog_blocks_keys(&self) -> bool {
+        self.s.borrow().dialog_open || self.window.visible_dialog().is_some()
     }
 
     /// Opens `input` when it is an address the player accepts; otherwise says so. Side panels

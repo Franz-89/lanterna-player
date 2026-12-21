@@ -275,7 +275,13 @@ pub(super) fn bar_spec(m: &Model, w: &Widget, bar: Rect, panel_open: bool) -> Sp
     s.enabled = w.enabled;
     s.focusable = w.is_interactive();
     // The receiver sets the volume: the speaker and the slider are off, and say why.
-    if matches!(w.id, WidgetId::Volume | WidgetId::Mute) && m.bar.view.passthrough {
+    // A mute that is on can still be turned off.
+    let locked = match w.id {
+        WidgetId::Volume => m.bar.view.passthrough,
+        WidgetId::Mute => m.bar.view.passthrough && !m.bar.view.muted,
+        _ => false,
+    };
+    if locked {
         s.enabled = false;
         s.description = Some(i18n::text(i18n::Key::VolumePassthrough).to_owned());
     }

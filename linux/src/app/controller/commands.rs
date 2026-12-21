@@ -35,6 +35,18 @@ impl Controller {
         });
     }
 
+    /// Counts the opens, dialogs and pastes that asked for something to play. An answer that was
+    /// waited for (the clipboard) is dropped when the count moved meanwhile.
+    pub fn open_serial(&self) -> u64 {
+        self.open_serial.get()
+    }
+
+    /// Something else now asks for a file: older pending answers are void. Returns the new count.
+    pub fn bump_open_serial(&self) -> u64 {
+        self.open_serial.set(self.open_serial.get() + 1);
+        self.open_serial.get()
+    }
+
     /// Opens a file; see [`Controller::open_paths`].
     pub fn open(&self, path: PathBuf) {
         self.open_paths(vec![path]);
@@ -53,6 +65,7 @@ impl Controller {
             .into_iter()
             .map(crate::platform::portal::host_path)
             .collect();
+        self.open_serial.set(self.open_serial.get() + 1);
         self.recent.borrow_mut().tracker.cancel_continue();
         self.notify(&Update::Opening);
         if let Some(paths) = (self.request_open)(paths) {
@@ -65,13 +78,28 @@ impl Controller {
     pub fn open_now(&self, paths: Vec<PathBuf>) {
         let bridge = self.bridge.clone();
         self.run("open", None, move |p| {
-            // An address is not a file on disk: pruning missing files would drop it.
-            if let [path] = paths.as_slice()
-                && address::from_path(path).is_some()
-            {
+            // An address is not a file on disk (pruning missing files would drop it) and cannot
+            // join a playlist of files: files win, and the notice names no address.
+            let (addresses, paths): (Vec<_>, Vec<_>) = paths
+                .into_iter()
+                .partition(|path| address::from_path(path).is_some());
+            if paths.is_empty() {
+                let [first, rest @ ..] = addresses.as_slice() else {
+                    return Ok(());
+                };
+                if !rest.is_empty() {
+                    bridge.push(Raw::Error(
+                        "cannot open more than one address at a time".into(),
+                    ));
+                }
                 return p
-                    .open(path)
+                    .open(first)
                     .inspect_err(|e| bridge.push(Raw::Error(format!("cannot open address: {e}"))));
+            }
+            if !addresses.is_empty() {
+                bridge.push(Raw::Error(
+                    "cannot open an address together with files".into(),
+                ));
             }
             let selection = prepare_open(
                 paths,

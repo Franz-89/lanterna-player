@@ -64,6 +64,8 @@ pub(super) struct FileCtx {
     /// The up track of the file `(generation, path)` is to be built (taken by the event thread,
     /// which starts the loader).
     pub(super) level_request: Option<(u64, PathBuf)>,
+    /// Whether a device takes the audio bitstream of this load (see `bitstream.rs`).
+    pub(super) bitstream: super::bitstream::BitstreamWatch,
 }
 
 impl FileCtx {

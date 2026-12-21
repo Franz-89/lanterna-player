@@ -351,10 +351,13 @@ impl Player {
             if new.audio_passthrough {
                 apply(s.update_dialogue_filter(false));
             }
-            apply(
-                s.mpv
-                    .set_property_string("audio-spdif", spdif_codecs(new.audio_passthrough)),
-            );
+            // A load that fell back to decoded audio keeps it until the next file.
+            let codecs = if f.bitstream.fell_back {
+                spdif_codecs(false)
+            } else {
+                spdif_codecs(new.audio_passthrough)
+            };
+            apply(s.mpv.set_property_string("audio-spdif", codecs));
             if !new.audio_passthrough {
                 apply(s.update_dialogue_filter(false));
             }

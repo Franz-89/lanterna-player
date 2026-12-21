@@ -5,9 +5,9 @@ description: The GTK4 side of casting to a TV - interface filter, ffmpeg lookup,
 tags: [cast, linux, gtk, flatpak]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T16:48:45+01:00
+timestamp: 2026-12-21T17:06:51+01:00
 covers: [linux/src/cast/**, linux/src/cast.rs]
-src_hash: b495afd962d2
+src_hash: 0edc0acd1ed6
 ---
 PURPOSE: connect the shared cast core to the GTK app, without the firewall step Windows has: search from the right interfaces, find an ffmpeg, run start/stop on workers and make the window a remote while a TV plays.
 ENTRY: `linux/src/cast.rs` (module root: `discovery`, `events`, `machine`, `media_keys`, `network`, `sleep_guard`, `state`); `linux/src/cast/ui.rs` and `cast/ui/{search,start,stop,events,commands,bar}.rs` (`impl Inner`, the UI side)
@@ -23,6 +23,7 @@ FLOW:
 DATA: `CastState` (devices, ids, `encoders`, `burn_filter`, `keep_sub_style`, search timer, `active`, `closed`); `Failure { NoEncoder, NoFfmpeg, Other }`; settings `cast_quality`, `cast_known_tvs`.
 CONTRACT: core `cast::{jobs, machine, discovery}` (features/cast-session, cast-discovery); i18n keys `cast_*` (the Windows-only `cast_firewall_*` and `cast_public_network` keys exist in the files but this app does not use them).
 RULES:
+- The cast button and menu entry are offered for local files only: `cast_available` is false while an HTTP(S) address plays and `start_cast` returns for one (the sender serves files of this PC).
 - Interfaces (`cast/network.rs`): from `getifaddrs`, up, not loopback, not point-to-point, name not starting with a virtual prefix (`docker`, `br-`, `virbr`, `veth`, `vnet`, `tun`, `tap`, `wg`, `tailscale`, `zt`, `vmnet`, `vboxnet`, `lxc`, `lxdbr`, `podman`, `cni`, `flannel`), private IPv4. When nothing is left, the address of the default route (`local_ip_towards` 239.255.255.250) if private.
 - ffmpeg lookup `pick_ffmpeg`: executable `ffmpeg` beside the program (a bundled build), else the first on `PATH` (Flatpak: `/app/bin/ffmpeg`). None: a file the TV plays as it is (direct) still casts; any conversion is refused with `NoFfmpeg`.
 - "Keep subtitle style" (burn ASS into the video) is shown for ASS/SSA tracks only and greyed when there is no H.264 encoder or no `subtitles` filter; cast then converts without burning.

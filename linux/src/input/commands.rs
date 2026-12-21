@@ -82,6 +82,10 @@ impl Inner {
         if self.s.borrow().popover_open || self.key_target_is_own() {
             return glib::Propagation::Proceed;
         }
+        // A dialog is modal: a shortcut must not act behind it, even when a button has the focus.
+        if self.dialog_blocks_keys() {
+            return glib::Propagation::Proceed;
+        }
         // Held keys repeat the press: remember which are down to tell the repeats from presses.
         // By the key itself: Shift turns Tab into ISO_Left_Tab, the physical key stays the same.
         let repeat = !self.s.borrow_mut().held.insert(keycode);
@@ -374,7 +378,14 @@ impl Inner {
 
     /// Mutes or unmutes and says which of the two happened.
     pub(crate) fn toggle_mute_with_osd(self: &Rc<Self>) {
-        if self.passthrough_volume_notice() {
+        // Turning a mute off is always allowed; turning it on is the receiver's business.
+        let st = self.controller.state();
+        if crate::controls::passthrough::mute_locked(
+            st.audio_passthrough,
+            self.cast_active(),
+            st.muted,
+        ) && self.passthrough_volume_notice()
+        {
             return;
         }
         self.controller.toggle_mute();

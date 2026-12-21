@@ -48,6 +48,7 @@ const SAVE_INTERVAL: Duration = Duration::from_secs(15);
 /// How long a just-applied resume seek protects the stored position from being overwritten.
 const RESUME_GUARD: Duration = Duration::from_secs(3);
 
+mod bitstream;
 mod dialogue;
 mod events;
 mod level;

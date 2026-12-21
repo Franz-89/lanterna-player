@@ -95,6 +95,7 @@ impl Shared {
             }
             self.expire_guard();
             self.watch_speed();
+            self.check_bitstream();
             if last_save.elapsed() >= SAVE_INTERVAL {
                 last_save = Instant::now();
                 let paused = lock(&self.state).paused;
@@ -126,6 +127,7 @@ impl Shared {
     fn handle(&self, ev: MpvEvent, dirty: &mut bool) {
         match ev {
             MpvEvent::StartFile => {
+                self.reset_bitstream();
                 let mut f = lock(&self.file);
                 f.loaded = false;
                 f.observed_tracks = None;
@@ -220,7 +222,12 @@ impl Shared {
                 level,
                 text,
             } => {
-                log::log!(target: "mpv", log_level(&level), "[{prefix}] {}", text.trim_end());
+                log::log!(
+                    target: "mpv",
+                    log_level(&level),
+                    "[{prefix}] {}",
+                    crate::media::address::redact_text(text.trim_end())
+                );
             }
             MpvEvent::CommandReply {
                 reply_id,
@@ -270,7 +277,7 @@ impl Shared {
                 ("mute", MpvNode::Flag(v)) => st.muted = *v,
                 ("speed", MpvNode::Double(v)) => st.speed = *v,
                 ("audio-out-params/format", value) => {
-                    let passthrough = bitstream_output(value.as_str());
+                    let passthrough = bitstream_output(value.as_str()) && !self.output_is_null();
                     if passthrough == st.audio_passthrough {
                         return false;
                     }
@@ -407,7 +414,7 @@ impl Shared {
             let address_preview =
                 address_seekable && address::preview_allowed(&self.mpv, info.duration);
             let output = self.mpv.get_property_string("audio-out-params/format").ok();
-            let passthrough = bitstream_output(output.as_deref());
+            let passthrough = bitstream_output(output.as_deref()) && !self.output_is_null();
             log::debug!(
                 "playback loaded: address={} seekable={} speed={speed}x audio_passthrough={passthrough}",
                 f.address.is_some(),

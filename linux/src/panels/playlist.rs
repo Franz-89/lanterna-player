@@ -85,6 +85,10 @@ impl PlaylistPanel {
         self.names = paths
             .iter()
             .map(|p| {
+                // An address shows its display name only: its query or user info is no title.
+                if lanterna_core::media::address::from_path(p).is_some() {
+                    return lanterna_core::media::address::display_name(p);
+                }
                 // An episode reads "S01E04 · Title"; any other file shows its name.
                 lanterna_core::library::series::playlist_label(p)
                     .unwrap_or_else(|| lanterna_core::media::address::display_name(p))

@@ -12,6 +12,12 @@ pub(crate) fn volume_locked(bitstream_output: bool, casting: bool) -> bool {
     bitstream_output && !casting
 }
 
+/// The speaker button and mute key are off while the receiver sets the volume, except to turn a
+/// mute off: a mute set before the bitstream started must not be stuck.
+pub(crate) fn mute_locked(bitstream_output: bool, casting: bool, muted: bool) -> bool {
+    volume_locked(bitstream_output, casting) && !muted
+}
+
 impl Inner {
     pub(crate) fn passthrough_active(&self) -> bool {
         volume_locked(
@@ -36,7 +42,15 @@ impl Inner {
 
 #[cfg(test)]
 mod tests {
-    use super::volume_locked;
+    use super::{mute_locked, volume_locked};
+
+    #[test]
+    fn a_mute_can_be_turned_off_but_not_on_while_the_receiver_sets_the_volume() {
+        assert!(mute_locked(true, false, false));
+        assert!(!mute_locked(true, false, true));
+        assert!(!mute_locked(false, false, false));
+        assert!(!mute_locked(true, true, false));
+    }
 
     #[test]
     fn the_volume_is_locked_only_for_a_negotiated_bitstream_output_without_a_cast() {

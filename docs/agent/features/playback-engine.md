@@ -5,9 +5,9 @@ description: Player facade over libmpv in core: load, transport, options, state 
 tags: [core, playback, mpv]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T16:12:04+01:00
-covers: [core/src/engine.rs, core/src/engine/player.rs, core/src/engine/player/load.rs, core/src/engine/player/transport.rs, core/src/engine/player/options.rs, core/src/engine/player/types.rs, core/src/engine/player/media_info.rs, core/src/engine/player/speed_watch.rs, core/src/engine/player/level.rs, core/src/engine/player/dialogue.rs, core/src/engine/player/view.rs, core/src/engine/player/subtitle_style.rs, core/src/engine/player/tests.rs, core/src/common/time_format.rs, core/src/common/time_format/**, core/tests/integration/playback.rs]
-src_hash: 3d29257ad1c2
+timestamp: 2026-12-21T17:06:51+01:00
+covers: [core/src/engine.rs, core/src/engine/player.rs, core/src/engine/player/bitstream.rs, core/src/engine/player/load.rs, core/src/engine/player/transport.rs, core/src/engine/player/options.rs, core/src/engine/player/types.rs, core/src/engine/player/media_info.rs, core/src/engine/player/speed_watch.rs, core/src/engine/player/level.rs, core/src/engine/player/dialogue.rs, core/src/engine/player/view.rs, core/src/engine/player/subtitle_style.rs, core/src/engine/player/tests.rs, core/src/common/time_format.rs, core/src/common/time_format/**, core/tests/integration/playback.rs]
+src_hash: 0ad8965f90db
 ---
 PURPOSE: one UI-agnostic `Player` that all three apps drive. It owns one libmpv handle, one event thread, playback state, per-file track/option choice, resume, network source identity, the folder playlist and the 360 view. Apps only draw and marshal callbacks; they never talk to libmpv directly.
 ENTRY: `core/src/engine/player.rs` Player::new(PlayerConfig, Arc<dyn PlayerListener>) → Arc<Player>; Player::shutdown (also on Drop)
@@ -53,5 +53,6 @@ GOTCHAS:
 - Per-file mpv values go through `file-local-options/...` so they reset with the next file.
 - `replace_external_subtitle` and `set_ab_loop`-style calls block on the player: call from a worker thread.
 - Tests need a libmpv; `core/tests/integration/playback.rs` uses `vo=null`.
+- Audio passthrough (`player/bitstream.rs`): each turn of the event loop, while the option is on and a file with a bitstream decoder plays, `check_bitstream` reads `current-ao`. A real device keeps the bitstream; the null output (a lost device) or no output after 3 s (a device that refuses, where mpv stalls) makes `decide` return `Decode`: `audio-spdif` is cleared and the audio track reselected for that load only, so the sound comes back decoded from the same position, `audio_passthrough` is false and the volume works. The saved setting is untouched, a settings change keeps the fallback for the load, and the next file (`StartFile`) tries the bitstream again. `audio_passthrough` is true only for an `spdif-*` output on a non-null device. mpv log lines pass through `address::redact_text`.
 CHANGE: new transport/option call → the matching file in `engine/player/` (+ `macos/ffi/src/player.rs` wrapper, Windows `video/engine.rs` job, Linux call site); new mpv option at start → Player::new list; new listener hook → types.rs trait with a default body, then each app listener. Verify: `cargo test -p lanterna-core` (integration needs libmpv).
 SEE: features/network-playback, features/playback-statistics, features/tracks-subtitles, features/video-360, features/camera-formats, features/screenshots, features/resume-recent, features/playlist, system/threading, integrations/libmpv-api, integrations/libmpv-render, integrations/uniffi-bridge

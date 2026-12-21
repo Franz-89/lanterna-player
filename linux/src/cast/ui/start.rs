@@ -45,7 +45,11 @@ impl Inner {
     }
 
     pub(crate) fn start_cast(self: &Rc<Self>, device_id: u64) {
-        if self.cast_active() || !self.s.borrow().wanted || self.cast.borrow().closed {
+        if self.cast_active()
+            || !self.s.borrow().wanted
+            || self.cast.borrow().closed
+            || self.playing_address()
+        {
             return;
         }
         self.cancel_subtitle_sync(false);

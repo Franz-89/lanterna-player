@@ -48,3 +48,22 @@ fn a_speed_chosen_just_before_a_new_file_does_not_hide_the_speed_that_file_start
     controller.drain();
     assert_eq!(controller.state().speed, 1.0);
 }
+
+#[test]
+fn every_request_for_a_file_voids_the_answers_still_on_their_way() {
+    let controller = Controller::new(
+        Bridge::new(),
+        |_| None,
+        Settings::default(),
+        std::env::temp_dir(),
+        false,
+        false,
+    );
+    let asked = controller.bump_open_serial();
+    assert_eq!(controller.open_serial(), asked);
+    // An open (a drop, a recent row, the picker, another paste) moves the count.
+    controller.open(PathBuf::from("/clips/a.mp4"));
+    assert_ne!(controller.open_serial(), asked);
+    let again = controller.bump_open_serial();
+    assert_ne!(again, asked);
+}

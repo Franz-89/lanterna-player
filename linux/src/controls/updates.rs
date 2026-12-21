@@ -110,8 +110,18 @@ impl Inner {
                 // it, as after a file that failed to play.
                 self.reset_to_empty();
             }
+            // An address the player refused before starting: the same network notice as one that fails.
+            Update::Error(message) if error_class(message) == ErrorClass::OpenAddress => {
+                self.end_countdown_cancelled("an address failed to open");
+                self.end_loading_request();
+                self.osd_error(|| i18n::text(Key::AddressFailed).to_owned());
+                if !self.s.borrow().wanted {
+                    audio_mode::leave_audio(&self.window, &self.header);
+                    self.set_empty(true);
+                }
+            }
             // Never started: what was playing, if anything, keeps playing.
-            Update::Error(message) if message.starts_with("cannot open") => {
+            Update::Error(message) if error_class(message) == ErrorClass::OpenFile => {
                 self.end_countdown_cancelled("a file failed to open");
                 self.end_loading_request();
                 self.osd_error(|| i18n::error_open().to_owned());
@@ -121,22 +131,13 @@ impl Inner {
                     self.set_empty(true);
                 }
             }
-            // An address the player refused before starting: the same network notice as one that fails.
-            Update::Error(message) if message.starts_with("cannot open address") => {
-                self.end_loading_request();
-                self.osd_error(|| i18n::text(Key::AddressFailed).to_owned());
-                if !self.s.borrow().wanted {
-                    audio_mode::leave_audio(&self.window, &self.header);
-                    self.set_empty(true);
-                }
-            }
             // A network source started and failed: nothing plays any more.
-            Update::Error(message) if message.starts_with("cannot play network address") => {
+            Update::Error(message) if error_class(message) == ErrorClass::PlayAddress => {
                 self.osd_error(|| i18n::text(Key::AddressFailed).to_owned());
                 self.reset_to_empty();
             }
             // Started and failed: nothing plays any more.
-            Update::Error(message) if message.starts_with("cannot play file") => {
+            Update::Error(message) if error_class(message) == ErrorClass::PlayFile => {
                 self.osd_error(|| i18n::error_open().to_owned());
                 self.reset_to_empty();
             }
@@ -349,5 +350,50 @@ impl Inner {
         self.translate_state();
         self.sync_bar();
         self.sync_working();
+    }
+}
+
+/// Which notice a controller error asks for. An address is told apart first: its message also
+/// starts with the file one.
+#[derive(Debug, PartialEq, Eq)]
+enum ErrorClass {
+    OpenAddress,
+    OpenFile,
+    PlayAddress,
+    PlayFile,
+    Other,
+}
+
+fn error_class(message: &str) -> ErrorClass {
+    if message.starts_with("cannot open address") {
+        ErrorClass::OpenAddress
+    } else if message.starts_with("cannot open") {
+        ErrorClass::OpenFile
+    } else if message.starts_with("cannot play network address") {
+        ErrorClass::PlayAddress
+    } else if message.starts_with("cannot play file") {
+        ErrorClass::PlayFile
+    } else {
+        ErrorClass::Other
+    }
+}
+
+#[cfg(test)]
+mod class_tests {
+    use super::*;
+
+    #[test]
+    fn an_address_that_cannot_open_gets_the_network_notice_not_the_file_one() {
+        assert_eq!(
+            error_class("cannot open address: x"),
+            ErrorClass::OpenAddress
+        );
+        assert_eq!(error_class("cannot open /a/b.mp4: x"), ErrorClass::OpenFile);
+        assert_eq!(
+            error_class("cannot play network address: x"),
+            ErrorClass::PlayAddress
+        );
+        assert_eq!(error_class("cannot play file: x"), ErrorClass::PlayFile);
+        assert_eq!(error_class("something else"), ErrorClass::Other);
     }
 }
