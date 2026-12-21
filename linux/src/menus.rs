@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 
 use lanterna_core::media::sleep::{SleepAction, SleepSetting};
-use lanterna_core::{ProjectionOverride, Repeat, StereoLayout, SubtitleSize};
+use lanterna_core::{MediaProfile, ProjectionOverride, Repeat, StereoLayout, SubtitleSize};
 
 use crate::controls::model::AbLoop;
 use crate::empty_state::recent::recent_name;

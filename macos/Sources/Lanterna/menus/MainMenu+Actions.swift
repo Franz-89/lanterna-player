@@ -124,7 +124,7 @@ extension MainMenu {
     }
 
     private func setAspect(_ choice: AspectChoice) {
-        guard !controls.isAudio else { return }
+        guard controls.profile.aspect else { return }
         aspect = choice
         let ratio = choice.ratio
         player()?.run("aspect ratio") { try $0.setAspectOverride(ratio: ratio) }
@@ -159,7 +159,7 @@ extension MainMenu {
     }
 
     @objc func takeScreenshot(_ sender: Any?) {
-        guard !controls.isAudio else { return }
+        guard controls.profile.screenshot else { return }
         let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Pictures/Lanterna", isDirectory: true)
         let title = WindowTitle.make(mediaTitle: controls.info?.title, path: controls.info?.path)
         do {

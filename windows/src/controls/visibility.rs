@@ -9,7 +9,7 @@ use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct AutoHideState {
-    pub audio_mode: bool,
+    pub auto_hide: bool,
     pub controls_visible: bool,
     pub has_media: bool,
     pub paused: bool,
@@ -20,7 +20,7 @@ pub(crate) struct AutoHideState {
 }
 
 pub(crate) fn can_auto_hide_with(s: AutoHideState) -> bool {
-    !s.audio_mode
+    s.auto_hide
         && s.controls_visible
         && s.has_media
         && !s.paused
@@ -86,7 +86,7 @@ impl App {
 
     fn can_auto_hide(&self) -> bool {
         can_auto_hide_with(AutoHideState {
-            audio_mode: self.win.audio,
+            auto_hide: self.profile.auto_hide,
             controls_visible: self.controls_visible,
             has_media: self.has_media,
             paused: self.st.paused,
@@ -176,7 +176,7 @@ mod tests {
             let expanded =
                 is_volume_expanded(b.volume_expand_t(), s.expand_wanted, s.collapse_armed);
             can_auto_hide_with(AutoHideState {
-                audio_mode: false,
+                auto_hide: true,
                 controls_visible: true,
                 has_media: true,
                 paused: false,
@@ -216,5 +216,16 @@ mod tests {
         assert!(bar.set_volume_expand(0.0));
         assert_eq!(bar.volume_expand_t(), 0.0);
         assert!(can_hide(&bar, state));
+
+        assert!(!can_auto_hide_with(AutoHideState {
+            auto_hide: false,
+            controls_visible: true,
+            has_media: true,
+            paused: false,
+            eof_reached: false,
+            settings_open: false,
+            menu_open: false,
+            volume_expanded: false,
+        }));
     }
 }

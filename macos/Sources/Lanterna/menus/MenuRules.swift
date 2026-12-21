@@ -1,4 +1,5 @@
 import Foundation
+import LanternaCore
 
 /// The commands of the menu bar that depend on what is loaded.
 enum MenuCommand: CaseIterable {
@@ -60,8 +61,8 @@ struct MenuContext: Equatable {
     var playerWindowIsKey = true
     /// Whether the window is the small Picture-in-Picture one.
     var pip = false
-    /// An audio file is open: the features that need a picture are off.
-    var audio = false
+    /// What the kind of the open file allows.
+    var profile = defaultMediaProfile()
     /// The video has a length, so a stretch of it can loop.
     var canRepeatAb = false
     /// Files in the playlist.
@@ -76,6 +77,9 @@ struct MenuContext: Equatable {
 enum MenuRules {
     static func isEnabled(_ command: MenuCommand, _ c: MenuContext) -> Bool {
         if command.usesBareKey && !c.playerWindowIsKey { return false }
+        let caps = commandCapabilities(context: CommandContext(
+            hasMedia: c.hasMedia, profile: c.profile, is360: c.is360,
+            loading: false, pip: c.pip, playlistCount: UInt32(clamping: c.playlistCount)))
         switch command {
         case .alwaysOnTop, .phoneRemote: return !c.pip
         case .statistics: return c.hasMedia && !c.pip
@@ -89,17 +93,17 @@ enum MenuRules {
         case .playPause, .seekForward, .seekBack, .speedUp, .speedDown,
              .speedMenu, .repeatMenu, .cycleRepeat:
             return c.hasMedia
-        // Subtitle files only go on a video (audio files show no subtitles).
-        case .loadSubtitles: return c.hasMedia && !c.audio
-        // Picture-in-Picture, the 360 view, the aspect ratio and the screenshot need a picture.
-        case .screenshot, .pictureInPicture, .projectionMenu, .projectionMode, .aspectMenu:
-            return c.hasMedia && !c.audio
-        case .resetView: return c.hasMedia && !c.audio && c.is360
-        // The crop and the rotation are for flat video: a 360 video has its own view.
-        case .fillScreen, .rotateMenu: return c.hasMedia && !c.audio && !c.is360
+        case .loadSubtitles: return caps.subtitles
+        case .screenshot: return caps.screenshot
+        case .pictureInPicture: return caps.pip
+        case .aspectMenu: return caps.aspect
+        case .projectionMenu, .projectionMode: return caps.view360
+        case .resetView: return caps.view360 && c.is360
+        case .fillScreen: return caps.fillScreen
+        case .rotateMenu: return caps.rotate
         case .repeatAb: return c.hasMedia && c.canRepeatAb
-        case .shuffle: return c.hasMedia && c.playlistCount > 1
-        case .playlist: return c.hasMedia && c.playlistCount > 0 && !c.pip
+        case .shuffle: return caps.shuffle
+        case .playlist: return caps.playlist
         case .nextFile: return c.hasMedia && c.hasNextFile
         case .previousFile: return c.hasMedia && c.hasPreviousFile
         case .nextChapter, .previousChapter: return c.hasMedia && c.chapterCount > 0

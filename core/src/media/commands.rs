@@ -1,6 +1,8 @@
 //! Which playback commands a menu offers for the state of the player, and the fixed choices of its submenus.
 //! The apps build their own menus (native widgets, labels, shortcuts); only the rules are shared.
 
+use crate::media::profile::MediaProfile;
+
 /// Speeds the Speed submenu offers.
 pub const SPEEDS: [f64; 6] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 
@@ -12,8 +14,8 @@ pub const ROTATIONS: [u32; 4] = [0, 90, 180, 270];
 pub struct CommandContext {
     /// A file is open.
     pub has_media: bool,
-    /// The open file is an audio file: the features that need a picture are off.
-    pub audio_file: bool,
+    /// What the kind of the open file allows.
+    pub profile: MediaProfile,
     /// The video is shown as a sphere.
     pub is_360: bool,
     /// A file is being loaded.
@@ -27,11 +29,21 @@ pub struct CommandContext {
 /// Which commands are available.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CommandCapabilities {
-    /// There is a picture: aspect ratio, 360 mode, Picture-in-Picture and screenshot apply.
-    pub video: bool,
-    /// Flat, settled video: fill screen and rotation apply (a sphere has its own view, and a file that
-    /// is still loading has nothing to turn yet).
-    pub flat_video: bool,
+    /// Subtitle tracks and files apply.
+    pub subtitles: bool,
+    /// The aspect ratio can be changed.
+    pub aspect: bool,
+    /// The 360 view can be chosen.
+    pub view360: bool,
+    /// Picture-in-Picture is available.
+    pub pip: bool,
+    /// The picture can be saved.
+    pub screenshot: bool,
+    /// The picture can fill the screen: flat and settled only (a sphere has its own view, and a file that is
+    /// still loading has nothing to crop yet).
+    pub fill_screen: bool,
+    /// The picture can be turned: flat and settled only.
+    pub rotate: bool,
     /// The playlist can be shuffled.
     pub shuffle: bool,
     /// The playlist can be opened.
@@ -41,10 +53,16 @@ pub struct CommandCapabilities {
 /// The commands available for `context`.
 pub fn capabilities(context: &CommandContext) -> CommandCapabilities {
     let c = context;
-    let video = c.has_media && !c.audio_file;
+    let p = c.profile;
+    let flat = c.has_media && !c.is_360 && !c.loading;
     CommandCapabilities {
-        video,
-        flat_video: video && !c.is_360 && !c.loading,
+        subtitles: c.has_media && p.subtitles,
+        aspect: c.has_media && p.aspect,
+        view360: c.has_media && p.view360,
+        pip: c.has_media && p.pip,
+        screenshot: c.has_media && p.screenshot,
+        fill_screen: flat && p.fill_screen,
+        rotate: flat && p.rotate,
         shuffle: c.has_media && !c.loading && c.playlist_count > 1,
         playlist: c.has_media && !c.loading && c.playlist_count > 0 && !c.pip,
     }
@@ -53,6 +71,7 @@ pub fn capabilities(context: &CommandContext) -> CommandCapabilities {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::media::formats::MediaKind;
 
     fn ctx() -> CommandContext {
         CommandContext {
@@ -71,57 +90,49 @@ mod tests {
         assert_eq!(none, CommandCapabilities::default());
     }
 
-    #[test]
-    fn video_needs_a_picture() {
-        assert!(capabilities(&ctx()).video);
-        assert!(
-            !capabilities(&CommandContext {
-                audio_file: true,
-                ..ctx()
-            })
-            .video
-        );
+    fn picture_commands(c: &CommandContext) -> [bool; 5] {
+        let can = capabilities(c);
+        [
+            can.subtitles,
+            can.aspect,
+            can.view360,
+            can.pip,
+            can.screenshot,
+        ]
+    }
+
+    fn flat_commands(c: &CommandContext) -> [bool; 2] {
+        let can = capabilities(c);
+        [can.fill_screen, can.rotate]
     }
 
     #[test]
-    fn flat_video_excludes_spheres_audio_and_loading() {
-        assert!(capabilities(&ctx()).flat_video);
-        assert!(
-            !capabilities(&CommandContext {
-                is_360: true,
-                ..ctx()
-            })
-            .flat_video
-        );
-        assert!(
-            !capabilities(&CommandContext {
-                audio_file: true,
-                ..ctx()
-            })
-            .flat_video
-        );
-        assert!(
-            !capabilities(&CommandContext {
-                loading: true,
-                ..ctx()
-            })
-            .flat_video
-        );
-        // A sphere is still a video.
-        assert!(
-            capabilities(&CommandContext {
-                is_360: true,
-                ..ctx()
-            })
-            .video
-        );
-        assert!(
-            capabilities(&CommandContext {
-                loading: true,
-                ..ctx()
-            })
-            .video
-        );
+    fn the_profile_decides_the_picture_commands() {
+        let audio = CommandContext {
+            profile: MediaProfile::for_kind(MediaKind::Audio),
+            ..ctx()
+        };
+        assert_eq!(picture_commands(&ctx()), [true; 5]);
+        assert_eq!(picture_commands(&audio), [false; 5]);
+        assert_eq!(flat_commands(&audio), [false; 2]);
+    }
+
+    #[test]
+    fn crop_and_rotation_need_a_flat_settled_picture() {
+        let sphere = CommandContext {
+            is_360: true,
+            ..ctx()
+        };
+        let loading = CommandContext {
+            loading: true,
+            ..ctx()
+        };
+        assert_eq!(flat_commands(&ctx()), [true; 2]);
+        for c in [sphere, loading] {
+            assert_eq!(flat_commands(&c), [false; 2]);
+            // The other picture commands do not depend on it.
+            assert_eq!(picture_commands(&c), [true; 5]);
+        }
     }
 
     #[test]

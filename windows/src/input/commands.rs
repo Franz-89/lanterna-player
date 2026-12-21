@@ -78,7 +78,7 @@ impl App {
             }
             Command::FrameOrMinute(d) => {
                 if self.st.paused {
-                    if self.win.audio {
+                    if !self.profile.frame_step {
                         self.seek_relative(f64::from(d) * 60.0);
                     } else if d > 0 {
                         self.engine.run("frame step", |p| p.frame_step());
@@ -92,7 +92,7 @@ impl App {
                 }
             }
             Command::FrameStep(d) => {
-                if self.st.paused && !self.win.audio {
+                if self.st.paused && self.profile.frame_step {
                     if d > 0 {
                         self.engine.run("frame step", |p| p.frame_step());
                         self.osd(Key::FrameForward);

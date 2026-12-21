@@ -8,6 +8,7 @@ use crate::empty_state::recent;
 use crate::panels::panel;
 use crate::window;
 use adw::prelude::*;
+use lanterna_core::MediaProfile;
 use std::rc::Rc;
 
 impl Inner {
@@ -40,6 +41,7 @@ impl Inner {
             self.close_panel();
         }
         self.close_gear();
+        self.s.borrow_mut().profile = MediaProfile::default();
         self.leave_audio();
         self.forget_projection();
         self.cancel_click();

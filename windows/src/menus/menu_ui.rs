@@ -154,7 +154,7 @@ impl App {
         MenuState {
             has_media: self.has_media,
             loading: self.loading,
-            audio_mode: self.win.audio,
+            profile: self.profile,
             audio: self.track_items(TrackKind::Audio),
             audio_current: self.st.audio_track,
             subtitles: self.track_items(TrackKind::Subtitle),
@@ -356,7 +356,7 @@ impl App {
             Action::OutputDevice(name) => self.set_audio_device(name),
             Action::ToggleClearerDialogue => self.toggle_clearer_dialogue(),
             Action::Speed(v) => self.set_speed(v),
-            Action::Aspect(a) if !self.win.audio => {
+            Action::Aspect(a) if self.profile.aspect => {
                 self.aspect = a;
                 let ratio = a.ratio();
                 self.engine

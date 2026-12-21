@@ -37,7 +37,7 @@ extension ControlsController {
 
     /// Selects the second subtitle track (`nil`: off).
     func chooseSecondarySubtitle(_ id: Int64?) {
-        guard hasMedia, !isAudio, let info, let player else { return }
+        guard hasMedia, profile.subtitles, let info, let player else { return }
         lastSecondarySubtitleTrack = nil
         player.selectSecondarySubtitle(id, path: info.path) { [weak self] in self?.refreshGear(force: true) }
     }
@@ -50,12 +50,12 @@ extension ControlsController {
 
     /// The second track's delay: a step in milliseconds, or back to 0 with `nil`.
     func changeSecondaryDelay(step: Int?) {
-        guard hasMedia, !isAudio, let info, let player else { return }
+        guard hasMedia, profile.subtitles, let info, let player else { return }
         player.changeSecondaryDelay(step: step, path: info.path) { [weak self] prefs in self?.apply(prefs, path: info.path) }
     }
 
     func changeSecondaryPosition(_ position: UInt8) {
-        guard hasMedia, !isAudio, let info, let player else { return }
+        guard hasMedia, profile.subtitles, let info, let player else { return }
         player.setSecondaryPosition(position, path: info.path) { [weak self] prefs in self?.apply(prefs, path: info.path) }
     }
 

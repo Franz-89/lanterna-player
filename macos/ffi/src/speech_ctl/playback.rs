@@ -57,7 +57,7 @@ impl Shared {
             inner.track = None;
             inner.local = logic::is_local_file(&path);
             let lookup = inner.run.is_none()
-                && media.is_video
+                && media.speech
                 && logic::has_audio(&lc_tracks(&media))
                 && inner.local;
             inner.check_for = lookup.then(|| path.clone());

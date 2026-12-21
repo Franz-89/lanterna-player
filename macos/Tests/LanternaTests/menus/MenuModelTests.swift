@@ -73,7 +73,7 @@ import Testing
     }
 
     @Test func videoEntriesAreOffForAnAudioFileButTheMenuStaysInPlace() {
-        let menu = MenuModel.contextMenu(playing { $0.isAudioFile = true })
+        let menu = MenuModel.contextMenu(playing { $0.profile = mediaProfile(infoKind: .audio) })
         let video = submenu(menu, Strings.videoMenu)
         #expect(video?.enabled == false)
         #expect(video?.items.count == 7)
@@ -153,7 +153,7 @@ import Testing
         guard case .item(_, _, _, let enabled, _)? = entry(playing(), .loadSubtitles) else { Issue.record("no load entry"); return }
         #expect(enabled)
         // Audio files show no subtitles: nothing to load or delay.
-        guard case .item(_, _, _, let audioEnabled, _)? = entry(playing { $0.isAudioFile = true }, .loadSubtitles) else { return }
+        guard case .item(_, _, _, let audioEnabled, _)? = entry(playing { $0.profile = mediaProfile(infoKind: .audio) }, .loadSubtitles) else { return }
         #expect(!audioEnabled)
     }
 
@@ -274,7 +274,7 @@ import Testing
     @Test func theSyncEntryIsOfferedCancelsWhileRunningAndTurnsIntoUndo() {
         func entry(_ sync: SyncMenuState, media: Bool = true) -> MenuEntry? {
             var s = playing { $0.subtitleSync = sync; $0.hasMedia = media }
-            s.isAudioFile = false
+            s.profile = mediaProfile(infoKind: .video)
             return MenuModel.subtitles(s).first {
                 if case .item(let a, _, _, _, _) = $0 { a == .subtitleSync || a == .undoSubtitleSync } else { false }
             }

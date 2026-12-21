@@ -16,7 +16,7 @@ extension MainMenu {
             speed: controls.state.speed,
             is360: controls.look.is360,
             playerWindowIsKey: NSApp.keyWindow === window,
-            pip: window.isPip, audio: controls.isAudio, canRepeatAb: controls.canRepeatAb, playlistCount: controls.folder?.count ?? 0,
+            pip: window.isPip, profile: controls.profile, canRepeatAb: controls.canRepeatAb, playlistCount: controls.folder?.count ?? 0,
             passthrough: controls.passthroughActive, muted: controls.state.muted,
             address: SourceName.isAddress(controls.state.path ?? ""))
     }
@@ -53,7 +53,7 @@ extension MainMenu {
         }
         var state = MenuState()
         state.hasMedia = controls.hasMedia
-        state.isAudioFile = controls.isAudio
+        state.profile = controls.profile
         state.audio = items(.audio)
         state.audioCurrent = controls.state.audioTrack
         state.subtitles = items(.subtitle)

@@ -75,10 +75,9 @@ impl Inner {
     fn can_auto_hide(&self) -> bool {
         let st = self.controller.state();
         let s = self.s.borrow();
-        // The audio window keeps its controls and the cursor: they are the player.
         s.controls_visible
             && s.wanted
-            && !s.audio
+            && s.profile.auto_hide
             && !st.paused
             && !st.eof_reached
             && !s.popover_open

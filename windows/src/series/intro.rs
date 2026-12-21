@@ -6,9 +6,9 @@ use crate::app::App;
 use crate::menus::menu::IntroMenu;
 use crate::strings::{self, Key};
 use crate::video::engine::CoreEvent;
+use lanterna_core::MediaProfile;
 use lanterna_core::library::playlist::FolderPlaylist;
 use lanterna_core::media::chapters::{ChapterKind, SkipSegment};
-use lanterna_core::media::formats::MediaKind;
 use lanterna_core::media::intro::{
     self, EpisodeIdentity, Found, IntroError, IntroMark, MAX_MARK_SECONDS, MIN_MARK_SECONDS,
     MarkInfo,
@@ -177,7 +177,7 @@ impl App {
         let path = Path::new(&info.path);
         (self.has_media
             && path.is_absolute()
-            && info.kind == MediaKind::Video
+            && MediaProfile::for_info(info).series
             && !info.insta360_preview
             && has_audio(&info.tracks))
         .then_some(path)

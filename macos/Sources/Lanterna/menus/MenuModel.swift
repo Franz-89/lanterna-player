@@ -52,8 +52,8 @@ enum MenuModel {
 
     /// Off and the subtitle tracks.
     static func subtitleTracks(_ s: MenuState) -> [MenuEntry] {
-        let video = s.hasMedia && !s.isAudioFile
-        var entries = [choice(.subtitle(nil), Strings.subtitlesNone, checked: s.hasMedia && s.subtitleCurrent == nil, enabled: video)]
+        let subtitles = s.capabilities.subtitles
+        var entries = [choice(.subtitle(nil), Strings.subtitlesNone, checked: s.hasMedia && s.subtitleCurrent == nil, enabled: subtitles)]
         entries += s.subtitles.map { choice(.subtitle($0.id), $0.label, checked: s.subtitleCurrent == $0.id) }
         return entries
     }
@@ -70,15 +70,15 @@ enum MenuModel {
     /// The Subtitles menu, in the order of the Windows menu: the tracks, loading a file, the delay, the
     /// appearance, the second subtitle, the synchronization with the audio, then generated and translated subtitles.
     static func subtitles(_ s: MenuState) -> [MenuEntry] {
-        let video = s.hasMedia && !s.isAudioFile
+        let subtitles = s.capabilities.subtitles
         var entries = subtitleTracks(s)
         entries.append(.separator)
-        entries.append(choice(.loadSubtitles, Strings.loadSubtitles, checked: false, enabled: video))
-        entries.append(delayMenu(s.subtitleDelay, secondary: false, enabled: video))
+        entries.append(choice(.loadSubtitles, Strings.loadSubtitles, checked: false, enabled: subtitles))
+        entries.append(delayMenu(s.subtitleDelay, secondary: false, enabled: subtitles))
         entries.append(.submenu(title: Strings.text(.subtitleAppearance), enabled: true, items: appearance(s)))
-        entries.append(secondarySubtitles(s, video: video))
-        entries.append(syncEntry(s, video: video))
-        entries += speechEntries(s, video: video)
+        entries.append(secondarySubtitles(s))
+        entries.append(syncEntry(s, subtitles: subtitles))
+        entries += speechEntries(s)
         return entries
     }
 
@@ -114,29 +114,30 @@ enum MenuModel {
     }
 
     /// The tracks that can be the second one: every track but the one shown first.
-    static func hasSecondarySubtitles(_ s: MenuState, video: Bool) -> Bool {
-        video && s.subtitles.contains { $0.id != s.subtitleCurrent }
+    static func hasSecondarySubtitles(_ s: MenuState) -> Bool {
+        s.capabilities.subtitles && s.subtitles.contains { $0.id != s.subtitleCurrent }
     }
 
     /// Off, the other tracks and, for a translation, its original: shared by the menu and the gear panel.
-    static func secondaryTracks(_ s: MenuState, video: Bool) -> [MenuEntry] {
+    static func secondaryTracks(_ s: MenuState) -> [MenuEntry] {
+        let subtitles = s.capabilities.subtitles
         var entries = [choice(.secondarySubtitle(nil), Strings.subtitlesNone, checked: s.secondary.current == nil)]
         entries += s.subtitles.filter { $0.id != s.subtitleCurrent }.map {
             choice(.secondarySubtitle($0.id), $0.label, checked: s.secondary.current == $0.id)
         }
         if let original = s.secondary.original {
             entries.append(choice(.showOriginalSubtitle(original), Strings.text(.subtitleShowOriginal),
-                                  checked: s.secondary.current == original, enabled: video))
+                                  checked: s.secondary.current == original, enabled: subtitles))
         }
         return entries
     }
 
-    private static func secondarySubtitles(_ s: MenuState, video: Bool) -> MenuEntry {
+    private static func secondarySubtitles(_ s: MenuState) -> MenuEntry {
         let enabled = s.secondary.current != nil
         let standard = secondarySubtitleDefaultPosition()
         let top = secondarySubtitleMaxPosition()
         let position = s.secondary.position ?? standard
-        var entries = secondaryTracks(s, video: video)
+        var entries = secondaryTracks(s)
         entries.append(.separator)
         entries.append(delayMenu(s.secondary.delay, secondary: true, enabled: enabled))
         entries.append(.submenu(
@@ -149,24 +150,26 @@ enum MenuModel {
                 choice(.secondaryPosition(standard), Strings.text(.subtitleResetPosition), checked: false,
                        enabled: position != standard),
             ]))
-        return .submenu(title: Strings.text(.secondSubtitle), enabled: hasSecondarySubtitles(s, video: video), items: entries)
+        return .submenu(title: Strings.text(.secondSubtitle), enabled: hasSecondarySubtitles(s), items: entries)
     }
 
     /// "Synchronize with audio", the percentage with a way to cancel while it runs, or the way back afterwards.
-    private static func syncEntry(_ s: MenuState, video: Bool) -> MenuEntry {
+    private static func syncEntry(_ s: MenuState, subtitles: Bool) -> MenuEntry {
         let sync = s.subtitleSync
-        if sync.undo { return choice(.undoSubtitleSync, Strings.text(.subtitleSyncUndo), checked: false, enabled: video) }
+        if sync.undo { return choice(.undoSubtitleSync, Strings.text(.subtitleSyncUndo), checked: false, enabled: subtitles) }
         let title = sync.progress.map { Strings.format(.subtitleSyncCancel, ["percent": "\($0)"]) } ?? Strings.text(.subtitleSyncAudio)
-        return choice(.subtitleSync, title, checked: false, enabled: sync.progress != nil || (video && sync.enabled))
+        return choice(.subtitleSync, title, checked: false, enabled: sync.progress != nil || (subtitles && sync.enabled))
     }
 
     /// The entry that generates (or stops generating) subtitles, the language of the speech, and the entry that
     /// translates the selected subtitles. The same words and order as the Windows menu.
-    static func speechEntries(_ s: MenuState, video: Bool) -> [MenuEntry] {
+    static func speechEntries(_ s: MenuState) -> [MenuEntry] {
         let speech = s.speech
+        let canSpeech = s.hasMedia && s.profile.speech
+        let canTranslate = s.capabilities.subtitles
         let generate: (String, Bool)
         switch speech.run {
-        case .idle: generate = (Strings.text(.menuSpeechGenerate), speech.canGenerate && video)
+        case .idle: generate = (Strings.text(.menuSpeechGenerate), speech.canGenerate && canSpeech)
         case .downloading(let percent): generate = (Strings.format(.menuSpeechCancelDownload, ["percent": "\(percent)"]), true)
         case .generating(let percent): generate = (Strings.format(.menuSpeechStop, ["percent": "\(percent)"]), true)
         }
@@ -181,7 +184,7 @@ enum MenuModel {
         case .translating(let percent): translate = (Strings.format(.menuTranslateStop, ["percent": "\(percent)"]), true)
         case .idle:
             switch speech.translate {
-            case .ready: translate = (Strings.format(.menuTranslate, ["language": name]), video)
+            case .ready: translate = (Strings.format(.menuTranslate, ["language": name]), canTranslate)
             case .sameLanguage: translate = (Strings.format(.menuTranslateSame, ["language": name]), false)
             case .pictures: translate = (Strings.format(.menuTranslatePictures, ["language": name]), false)
             case .noSubtitle: translate = (Strings.format(.menuTranslate, ["language": name]), false)
@@ -200,12 +203,13 @@ enum MenuModel {
 
     /// Playback: the A-B repeat, shuffle and the playlist, after the speed and repeat submenus.
     static func playbackExtras(_ s: MenuState) -> [MenuEntry] {
-        [
+        let caps = s.capabilities
+        return [
             choice(.repeatAb, Strings.text(s.abLoop.menuKey), checked: s.abLoop != .off, enabled: s.canRepeatAb, key: MenuKey.of(.repeatAb)),
             choice(.toggleShuffle, Strings.text(.menuShuffle), checked: s.shuffled && s.playlistCount > 1,
-                   enabled: s.hasMedia && s.playlistCount > 1),
+                   enabled: caps.shuffle),
             choice(.openPlaylist, Strings.text(.playlistTitle), checked: false,
-                   enabled: s.hasMedia && s.playlistCount > 0 && !s.pip, key: MenuKey.of(.playlist)),
+                   enabled: caps.playlist, key: MenuKey.of(.playlist)),
             .submenu(title: Strings.text(.menuIntro), enabled: true, items: intro(s)),
             .submenu(title: sleepTitle(s.sleep), enabled: true, items: sleep(s)),
             choice(.phoneRemote, Strings.text(.remoteMenu), checked: s.remoteOn, enabled: !s.pip),
@@ -246,16 +250,16 @@ enum MenuModel {
 
     /// Video: the crop that fills the window, and the rotation. Neither applies to audio or 360 video.
     static func pictureOptions(_ s: MenuState) -> [MenuEntry] {
-        let flat = s.hasMedia && !s.isAudioFile && !s.is360
+        let caps = s.capabilities
         return [
-            choice(.toggleFillScreen, Strings.text(.menuFillScreen), checked: s.fillScreen, enabled: flat, key: MenuKey.of(.fillScreen)),
-            .submenu(title: Strings.text(.menuRotate), enabled: flat, items: rotations(s)),
+            choice(.toggleFillScreen, Strings.text(.menuFillScreen), checked: s.fillScreen, enabled: caps.fillScreen, key: MenuKey.of(.fillScreen)),
+            .submenu(title: Strings.text(.menuRotate), enabled: caps.rotate, items: rotations(s)),
         ]
     }
 
     static func rotations(_ s: MenuState) -> [MenuEntry] {
-        let flat = s.hasMedia && !s.isAudioFile && !s.is360
-        return VideoRotations.all.map { choice(.rotate($0), "\($0)°", checked: s.rotation == $0, enabled: flat) }
+        let canRotate = s.capabilities.rotate
+        return VideoRotations.all.map { choice(.rotate($0), "\($0)°", checked: s.rotation == $0, enabled: canRotate) }
     }
 
     static func speed(_ s: MenuState) -> [MenuEntry] {
@@ -274,10 +278,11 @@ enum MenuModel {
             (Strings.projectionOn180, .equirectangular180(stereo: mono)),
             (Strings.projectionOff, .flat),
         ]
-        var entries = modes.map { choice(.projection($0.1), $0.0, checked: s.projection == $0.1, enabled: s.hasMedia && !s.isAudioFile) }
+        let view360 = s.capabilities.view360
+        var entries = modes.map { choice(.projection($0.1), $0.0, checked: s.projection == $0.1, enabled: view360) }
         entries.append(.separator)
-        entries.append(choice(.toggleLevelHorizon, Strings.levelHorizon, checked: s.levelHorizon, enabled: s.hasMedia && !s.isAudioFile && s.is360 && s.canLevel))
-        entries.append(choice(.resetView, Strings.resetView, checked: false, enabled: s.hasMedia && !s.isAudioFile && s.is360, key: MenuKey.of(.resetView)))
+        entries.append(choice(.toggleLevelHorizon, Strings.levelHorizon, checked: s.levelHorizon, enabled: view360 && s.is360 && s.canLevel))
+        entries.append(choice(.resetView, Strings.resetView, checked: false, enabled: view360 && s.is360, key: MenuKey.of(.resetView)))
         return entries
     }
 
@@ -310,7 +315,8 @@ enum MenuModel {
     /// The right-click menu, in the order of the Windows one: Playback holds the
     /// speed, Video the aspect ratio, the 360 view and the screenshot.
     static func contextMenu(_ s: MenuState) -> [MenuEntry] {
-        let video = s.hasMedia && !s.isAudioFile
+        let caps = s.capabilities
+        let videoMenuEnabled = caps.aspect || caps.fillScreen || caps.rotate || caps.view360 || caps.screenshot
         return [
             .submenu(title: Strings.audioTracks, enabled: true, items: audio(s)),
             .submenu(title: Strings.subtitlesMenu, enabled: true, items: subtitles(s)),
@@ -318,17 +324,17 @@ enum MenuModel {
                 .submenu(title: Strings.speedMenu, enabled: s.hasMedia, items: speed(s)),
                 .submenu(title: Strings.text(.menuRepeat), enabled: s.hasMedia, items: repeatModes(s)),
             ] + playbackExtras(s)),
-            .submenu(title: Strings.videoMenu, enabled: video, items: [
+            .submenu(title: Strings.videoMenu, enabled: videoMenuEnabled, items: [
                 choice(.showStatistics, Strings.text(.statisticsTitle), checked: false, enabled: s.hasMedia && !s.pip, key: MenuKey.of(.statistics)),
-                .submenu(title: Strings.aspectMenu, enabled: video, items: aspect(s)),
+                .submenu(title: Strings.aspectMenu, enabled: caps.aspect, items: aspect(s)),
             ] + pictureOptions(s) + [
-                .submenu(title: Strings.menu360, enabled: video, items: projection(s)),
+                .submenu(title: Strings.menu360, enabled: caps.view360, items: projection(s)),
                 .separator,
-                choice(.screenshot, Strings.screenshot, checked: false, enabled: video, key: MenuKey.of(.screenshot)),
+                choice(.screenshot, Strings.screenshot, checked: false, enabled: caps.screenshot, key: MenuKey.of(.screenshot)),
             ]),
             .separator,
             choice(.toggleTopmost, Strings.alwaysOnTop, checked: s.topmost || s.pip, enabled: !s.pip),
-            choice(.togglePip, Strings.pictureInPicture, checked: s.pip, enabled: video, key: MenuKey.of(.pictureInPicture)),
+            choice(.togglePip, Strings.pictureInPicture, checked: s.pip, enabled: caps.pip, key: MenuKey.of(.pictureInPicture)),
             .submenu(title: Strings.text(.menuCast), enabled: s.hasMedia, items: cast(s.cast)),
             .separator,
             .submenu(title: Strings.text(.menuOpen), enabled: true, items: [

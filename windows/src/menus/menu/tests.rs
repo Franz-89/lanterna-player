@@ -5,6 +5,8 @@ use super::popup::menu_text;
 use crate::panels::settings::preferences::AbLoop;
 use crate::strings;
 use crate::strings::Key;
+use lanterna_core::MediaKind;
+use lanterna_core::MediaProfile;
 use lanterna_core::ProjectionOverride;
 use lanterna_core::Repeat;
 use lanterna_core::StereoLayout;
@@ -93,8 +95,11 @@ fn video_preferences_are_checked_and_unavailable_for_non_flat_video() {
     assert_eq!(checked_labels(rotate), ["90°"]);
     assert!(matches!(rotate, Entry::Submenu { enabled: true, items, .. }
         if items.len() == 4 && items.iter().all(|e| matches!(e, Entry::Item { radio: true, enabled: true, .. }))));
-    for (audio_mode, is_360) in [(true, false), (false, true)] {
-        s.audio_mode = audio_mode;
+    for (profile, is_360) in [
+        (MediaProfile::for_kind(MediaKind::Audio), false),
+        (MediaProfile::default(), true),
+    ] {
+        s.profile = profile;
         s.is_360 = is_360;
         let menu = build(&s);
         let video = items(&menu, 3);
@@ -211,7 +216,7 @@ fn translating_follows_the_subtitle_and_the_state_of_the_run() {
         "no subtitle chosen"
     );
     s.translate.avail = TranslateAvail::Ready;
-    s.audio_mode = false;
+    s.profile = MediaProfile::default();
     assert_eq!(
         label_enabled(&s),
         ("Translate into Italian".to_string(), true, false)
@@ -680,7 +685,7 @@ fn recent_menu_limits_entries_and_respects_the_setting() {
 #[test]
 fn audio_only_media_keeps_statistics_and_disables_video_controls() {
     let mut s = state();
-    s.audio_mode = true;
+    s.profile = MediaProfile::for_kind(MediaKind::Audio);
     let entries = build(&s);
     assert!(matches!(&entries[2], Entry::Submenu { enabled: true, .. }));
     assert!(matches!(&entries[3], Entry::Submenu { enabled: true, .. }));
@@ -699,6 +704,52 @@ fn audio_only_media_keeps_statistics_and_disables_video_controls() {
             enabled: false,
             ..
         })
+    ));
+}
+
+#[test]
+fn profile_fields_gate_their_own_menu_entries() {
+    strings::set_language(strings::Lang::En);
+    let mut s = state();
+    s.profile = MediaProfile {
+        rotate: true,
+        screenshot: true,
+        ..MediaProfile::for_kind(MediaKind::Audio)
+    };
+    let entries = build(&s);
+    let subtitles = items(&entries, 1);
+    assert!(matches!(
+        item_with(subtitles, Action::LoadSubtitles),
+        Entry::Item { enabled: false, .. }
+    ));
+    let video = items(&entries, 3);
+    assert!(matches!(
+        submenu_with(video, strings::menu_aspect()),
+        Entry::Submenu { enabled: false, .. }
+    ));
+    assert!(matches!(
+        item_with(video, Action::ToggleFillScreen),
+        Entry::Item { enabled: false, .. }
+    ));
+    assert!(matches!(
+        submenu_with(video, strings::text(Key::MenuRotate)),
+        Entry::Submenu { enabled: true, .. }
+    ));
+    assert!(matches!(
+        submenu_with(video, strings::menu_360()),
+        Entry::Submenu { enabled: false, .. }
+    ));
+    assert!(matches!(
+        item_with(video, Action::Screenshot),
+        Entry::Item { enabled: true, .. }
+    ));
+    assert!(matches!(
+        &entries[6],
+        Entry::Item {
+            action: Action::TogglePip,
+            enabled: false,
+            ..
+        }
     ));
 }
 

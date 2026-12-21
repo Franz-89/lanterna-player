@@ -30,6 +30,7 @@ pub use library::playlist::{FolderPlaylist, Repeat};
 pub use library::recent::{RecentEntry, RecentList, same_recent_file};
 pub use library::resume::{FilePrefs, ResumeRules, ResumeStore, SubtitleTrackChoice};
 pub use media::formats::MediaKind;
+pub use media::profile::MediaProfile;
 pub use media::thumbnails::ThumbnailGenerator;
 pub use media::tracks::{Track, TrackChoice, TrackKind, TrackPrefs, choose_tracks};
 pub use settings::{

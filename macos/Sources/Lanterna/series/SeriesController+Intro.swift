@@ -30,7 +30,7 @@ extension SeriesController {
     /// The open file and its audio track when the sound can be fingerprinted: a local video with a selected audio
     /// track, played here and not being loaded.
     private var introSource: (path: String, audio: IntroAudio)? {
-        guard let info = controls.info, controls.hasMedia, info.kind == .video, !info.insta360Preview,
+        guard let info = controls.info, controls.hasMedia, controls.profile.series, !info.insta360Preview,
             info.path.hasPrefix("/"), !controls.cast.isActive, controls.state.path == info.path,
             let audio = introAudioTrack(tracks: info.tracks, audioTrack: controls.state.audioTrack)
         else { return nil }

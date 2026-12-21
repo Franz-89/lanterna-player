@@ -3,7 +3,7 @@
 use crate::panels::settings::preferences::AbLoop;
 use crate::strings::{self, Key};
 use lanterna_core::media::sleep::{SleepAction, SleepSetting};
-use lanterna_core::{FilePrefs, ProjectionOverride, Repeat, SubtitleSize};
+use lanterna_core::{FilePrefs, MediaProfile, ProjectionOverride, Repeat, SubtitleSize};
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -235,7 +235,7 @@ pub enum TranslateRun {
 pub struct MenuState {
     pub has_media: bool,
     pub loading: bool,
-    pub audio_mode: bool,
+    pub profile: MediaProfile,
     pub audio: Vec<TrackItem>,
     pub audio_current: Option<i64>,
     pub subtitles: Vec<TrackItem>,

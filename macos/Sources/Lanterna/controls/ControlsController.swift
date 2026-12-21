@@ -75,8 +75,10 @@ final class ControlsController: NSObject {
     var lastSecondarySubtitleTrack: Int64?
     /// Bumped when the user changes a delay, so the stored values read after a load do not overwrite it.
     var delayEdits = 0
-    /// An audio file is open: the compact window with the cover, no picture-only features.
+    /// An audio file is open: the compact window with the cover.
     private(set) var isAudio = false
+    /// What the kind of the open file allows (reset to default when nothing is open).
+    private(set) var profile = defaultMediaProfile()
     var showRemaining = false
     /// The subtitle track showing before the last switch off, brought back by the subtitles button and C.
     var lastSubtitleTrack: Int64?
@@ -180,8 +182,7 @@ final class ControlsController: NSObject {
         player.onTracks = { [weak self] tracks in self?.tracksChanged(tracks) }
         cast.connect(rememberedTvs: player.settings?.castKnownTvs ?? [])
         player.onProjection = { [weak self] projection in
-            // An audio file has no picture to look around in.
-            guard let self, !isAudio else { return }
+            guard let self, profile.view360 else { return }
             look.projectionChanged(projection)
         }
         syncBar()
@@ -225,6 +226,7 @@ final class ControlsController: NSObject {
         cast.fileLoaded(path: loaded.path)
         hasMedia = true
         isAudio = loaded.kind == .audio
+        profile = mediaProfile(infoKind: loaded.kind)
         abLoop = .off
         rotation = 0
         syncPlaylist()
@@ -286,6 +288,7 @@ final class ControlsController: NSObject {
         resetSubtitlePreferences()
         closeGear()
         isAudio = false
+        profile = defaultMediaProfile()
         info = nil
         folder = nil
         abLoop = .off

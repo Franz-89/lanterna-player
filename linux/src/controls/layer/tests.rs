@@ -1,5 +1,7 @@
 use std::cell::RefCell;
 
+use lanterna_core::{MediaKind, MediaProfile};
+
 use super::*;
 use crate::controls::model::{AbLoop, BarView};
 use crate::i18n::{Key, Lang};
@@ -137,7 +139,7 @@ pub(crate) fn render_png(dir: &str) {
         m.bar.set_audio(true);
         m.sync_geometry(aw, ah);
         m.bar.apply_view(&BarView {
-            audio_mode: true,
+            profile: MediaProfile::for_kind(MediaKind::Audio),
             ..full_view(&|_| {})
         });
         m.bar.set_volume_expand(1.0);

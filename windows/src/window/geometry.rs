@@ -106,7 +106,7 @@ impl App {
     /// Keeps subtitles above the control bar while it is shown (including its fade-out) and puts
     /// them back once it is gone. Only talks to mpv when the wanted inset changes.
     pub(crate) fn sync_sub_inset(&mut self) {
-        if self.win.audio {
+        if !self.profile.subtitles {
             return;
         }
         let Some(ui) = self.ui.as_ref() else { return };

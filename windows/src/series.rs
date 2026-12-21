@@ -11,8 +11,8 @@ pub(crate) mod sleep;
 
 use crate::app::{App, TIMER_SERIES};
 use crate::platform::power::{Power, SystemPower};
+use lanterna_core::MediaProfile;
 use lanterna_core::media::chapters::{ChapterKind, skip_segments};
-use lanterna_core::media::formats::MediaKind;
 use lanterna_core::media::next_episode::{NextEpisode, trigger_position};
 use lanterna_core::media::skip::SkipTracker;
 use lanterna_core::media::sleep::{SleepAction, SleepTimer};
@@ -140,13 +140,13 @@ impl App {
         let Some(info) = self.info.as_ref() else {
             return;
         };
-        let video = info.kind != MediaKind::Audio;
-        let segments = if video {
+        let series = MediaProfile::for_info(info).series;
+        let segments = if series {
             skip_segments(&info.chapters, info.duration)
         } else {
             Vec::new()
         };
-        let trigger = video
+        let trigger = series
             .then(|| trigger_position(&segments, info.duration))
             .flatten();
         self.series.skip = SkipTracker::new(segments, self.settings.skip_intro);
@@ -175,10 +175,10 @@ impl App {
         let Some(info) = self.info.as_ref() else {
             return;
         };
-        let segments = if info.kind == MediaKind::Audio {
-            Vec::new()
-        } else {
+        let segments = if MediaProfile::for_info(info).series {
             skip_segments(&info.chapters, info.duration)
+        } else {
+            Vec::new()
         };
         let path = std::path::PathBuf::from(&info.path);
         self.series.skip = SkipTracker::new(segments, self.settings.skip_intro);
@@ -223,7 +223,7 @@ impl App {
         if self
             .info
             .as_ref()
-            .is_none_or(|i| i.kind == MediaKind::Audio)
+            .is_none_or(|i| !MediaProfile::for_info(i).series)
         {
             return None;
         }
@@ -271,7 +271,7 @@ impl App {
     pub(crate) fn series_prompts_allowed(&self) -> bool {
         self.has_media
             && !self.loading
-            && !self.win.audio
+            && self.profile.series
             && !self.win.is_pip()
             && !self.cast_active()
             && !self.st.eof_reached

@@ -1420,7 +1420,7 @@
   - Slideshow: Playback ▸ Slideshow, interval in settings, an on-screen message when it starts and stops.
   - Information panel, opened from the menu and with a key: dimensions, format, file size, date taken, camera and lens, GPS present (from EXIF), and the kind (360°, motion, HDR, RAW). EXIF orientation is always applied.
   - Disabled in image mode, as for audio in 3.E: audio and subtitle tracks, speed, A-B repeat, delays, saved position, generated subtitles. Casting photos (DLNA supports them) stays out for now.
-- Core: `MediaKind::Image` (and, if 7.0 decides so, a separate kind for animations), `IMAGE_EXTENSIONS`, `kind_of_path`, detection by content, metadata, 360° photos and motion photos, image thumbnails (playlist, recent files).
+- Core: one `MediaKind::Image` for still and animated images (animation is a detail of the loaded file, not a kind), `IMAGE_EXTENSIONS`, `kind_of_path`, detection by content, metadata, 360° photos and motion photos, image thumbnails (playlist). Layout and rules in "Code structure" below.
 - Integration: "Apri" filter Images, drag and drop, a third ProgID `Lanterna.ImageFile` in the installer, and "Apri con" for images. Lanterna is not proposed as the default image viewer unless the user decides so: a question to settle before the installer step.
 - Performance:
   - A 24 MP JPEG on screen in a time set in 7.0 (target around 150 ms). The 48 MP iPhone HEIC and a RAW file are also measured.
@@ -1428,52 +1428,184 @@
   - Memory is measured; video startup stays unchanged.
 - Mobile apps: phases 8 and 9 bring image mode over in their alignment with the desktop apps.
 
+### Code structure (decided 2026-12-21)
+
+- Principle: image code lives in its own folders, next to video code, not inside it. Only what both need is shared: the mpv player and its window, the media lists, the playlist, window geometry, the 360° projection and view, thumbnails, the bar and panel scaffolding. Image-only logic never goes into engine, video360 or audio_mode files; video-only logic never goes into image files.
+- State found on 2026-12-21 (exploration of core and the three apps):
+  - The kind is decided in core (`media_kind_from_tracks`), but each app turns it into a boolean (`win.audio` on Windows, `audio_mode::is_audio()` on Linux, `ControlsController.isAudio` on macOS) and checks it in 15 to 25 places per app: bar, menus, gear panel, keys, auto-hide, window size, thumbnails, speech, series, remote, media session.
+  - Several checks use "not audio" to mean "video" (Windows `series.rs`, `phone_remote.rs`; Linux `remote.rs`, `series.rs`): with a third kind they would wrongly include images.
+  - The macOS menu repeats the rules of `core/src/media/commands.rs` in Swift (`menus/MenuRules.swift`) instead of calling core.
+  - Thumbnails and the Linux early compact window still decide by extension (`controls/thumb.rs` on Windows and Linux, `SeekPreview.swift`, `linux/src/main.rs`).
+  - ∴ Adding images as one more boolean would multiply these checks. Phase 7.A first replaces them with one capability set from core, with no visible change, and only then image code arrives.
+- Shared, in core (extended, not copied):
+  - `core/src/media/formats.rs`: `MediaKind::Image`, `IMAGE_EXTENSIONS`, `is_image_file`. Still the single source for pickers, drops, playlists, installer, `Info.plist` and `.desktop` tests.
+  - `core/src/media/profile.rs` (new): `MediaProfile`, the one table that says what each kind of loaded file allows. Every app gate reads a named field (`profile.pip`, `profile.seek_preview`…), never the kind. The apps' audio flag stays, but only means "this window has the compact audio layout".
+  - `core/src/media/commands.rs`: `CommandContext` takes the profile instead of `audio_file: bool`; the macOS menu calls it through UniFFI.
+  - `core/src/engine/player/`: loading stays generic. For an image it asks `image::playback` for the per-file mpv options and `image::prepare` for the path mpv must open. `view.rs` gains `set_image_view`, beside the 360° `zoom_view`.
+  - `core/src/library/playlist.rs`: one `same_group(opened, candidate)` rule instead of the "same kind" comparison.
+  - `core/src/media/thumbnails.rs`: one more request type for images (no 5 s bucket), same headless mpv and cache.
+  - `core/src/video360/`: a photo is one more detection source (`projection/xmp.rs`); the view, shader and look maths are untouched.
+- Image only, in core: `core/src/image.rs` + `core/src/image/`:
+  - `format.rs`: `ImageFormat`, `format_of_path`, `route(ImageFormat) -> DecodeRoute` (`Mpv`, `Svg`, `Raw`, `External`). The one table of "who decodes what".
+  - `sniff.rs`: content checks (real format behind the extension, animation flag, frame and loop count).
+  - `prepare.rs`: original path for `Mpv`, otherwise a converted lossless file in the cache (`convert/` folder: `svg.rs`, `raw.rs`), or a platform decoder through the `ExternalDecoder` trait (`external.rs`).
+  - `playback.rs`: per-file mpv options, as listed in 7.0.
+  - `view.rs`: fit, 100%, zoom at the pointer, pan, rotation → mpv `video-zoom`, `video-pan-x/y`, `video-rotate`. Pure maths, tested in core.
+  - `slideshow.rs`: pure timer state (interval, pause on interaction, end of list).
+  - `meta/` (`exif.rs`, `xmp.rs`, `mpf.rs`, `seft.rs`), `info.rs` (rows of the information panel), `motion/` (motion photos and Live Photos), `hdr/` (gain maps).
+- Image only, in the apps (platform glue only, mirror of `audio_mode`):
+  - Windows `windows/src/image_mode.rs` + `image_mode/`, `windows/src/panels/image_info/`.
+  - macOS `macos/Sources/Lanterna/image_mode/`, `macos/Sources/Lanterna/panels/image_info/`, UniFFI in `macos/ffi/src/image.rs`.
+  - Linux `linux/src/image_mode.rs` + `image_mode/`, `linux/src/panels/image_info/`.
+  - Each holds: enter and leave image mode, pointer and wheel → core `ImageView`, the slideshow timer, the panel drawing. No format, metadata or zoom rule lives in the apps.
+- Shared in the apps: the bar gets `BarMode::Image` (one more layout row set, same drawing code); each shortcut table gets a `KeyScope` column (`Any`, `Timed`, `Image`, from core) instead of `if audio` inside the command handlers.
+- Cards: `features/media-formats` also covers `core/src/media/profile.rs`. New `features/image-formats` (core `image/` except `view`, `slideshow`, `info`, `motion`, `hdr`), `features/image-mode` (`image/view.rs`, `image/slideshow.rs`, `image/info.rs` and the three apps' `image_mode/` and `panels/image_info/`), `features/image-motion-hdr` (`image/motion/`, `image/hdr/`). Split further if a card exceeds 150 lines. Update `features/audio-mode` (profile instead of booleans), `features/video-360` (photo source), `features/thumbnails`, `features/playlist`, `domain/parity-matrix`, `domain/glossary`, `domain/lifecycles`.
+- Interfaces (names fixed here, so the platform steps agree):
+  - `pub enum MediaKind { Video, Audio, Image }`.
+  - `pub struct MediaProfile`, from 7.A: `subtitles, seek_preview, screenshot, pip, frame_step, click_to_pause, aspect, fill_screen, rotate, view360, speech, series, auto_hide: bool`. From 7.B, when images need them: `play_pause, timeline, volume, audio_tracks, speed, ab_loop, resume, recent, cast, zoom_pan, slideshow: bool, key_scope: KeyScope`. A field exists only when some kind differs on it.
+  - `MediaProfile::for_kind(kind: MediaKind)`, `MediaProfile::for_info(info: &MediaInfo)` (after load: animation, duration, projection), `MediaProfile::default()` (empty window: nothing ruled out by kind).
+  - `pub enum KeyScope { Any, Timed, Image }`.
+  - `MediaInfo.image: Option<ImageDetails>`; `pub struct ImageDetails { format: ImageFormat, animated: bool, frame_count: Option<u32>, loop_count: Option<u32>, converted: bool }`, later `meta: ImageMeta`, `motion: Option<MotionSource>`, `hdr: Option<HdrKind>`.
+  - `pub struct ImageView { zoom: Zoom /* Fit | Actual | Scale(f64) */, pan: (f64, f64), rotation: u16 }` with `zoom_at(&mut self, factor: f64, cursor: (f64, f64), image: (u32, u32), viewport: (u32, u32))`, `pan_by(&mut self, dx: f64, dy: f64, image, viewport)`, `props(&self, image, viewport) -> ImageViewProps { video_zoom, pan_x, pan_y, rotate }`.
+  - `pub trait ExternalDecoder: Send + Sync { fn formats(&self) -> &[ImageFormat]; fn decode(&self, src: &Path, dst_png: &Path) -> Result<(), LanternaError>; }`, registered once by the app on the player.
+- Global rules for every step:
+  - Video and audio behave exactly as before: same tests green, same startup time (3.Q measurement).
+  - No new boolean "is image" in the apps: a gate that is missing becomes a `MediaProfile` field.
+  - Platform parity: every image feature lands on Windows, macOS and Linux; a difference needs a reason in `domain/parity-matrix`.
+  - Libraries must keep the LGPL distribution (as libmpv); license and size noted in 7.0.
+  - Every step updates its cards and runs `python3 tools/agent_docs.py stamp <ids>`, `index`, `check --uncovered core windows macos linux shared libmpv site video tools .github`.
+  - Interface text goes through `shared/i18n` and is translated by Codex.
+- Failure modes no single step covers, each with its test in the step that owns the code:
+  - A file whose extension lies (PNG named `.jpg`, JPEG named `.png`, video named `.gif`): content decides (7.B `sniff` tests).
+  - Damaged or truncated image: a clear message, the window stays usable and next/previous still work (7.B and each platform step).
+  - Huge image (beyond the 16384 px texture limit, 200 MP panorama): shown scaled down, memory bounded (7.B probe and 7.D/E/F checks).
+  - Image → video → audio → image in the same window: each mode restores its frame, bar and gates (each platform step, a test that loads the three kinds in a row).
+  - EXIF orientation applied exactly once, also after manual rotation and after a 360° switch (7.B and 7.C tests).
+
 ### 7.0 Study and decisions
 
-- [ ] Samples:
-  - Synthetic: one per format in `tools/make-samples.sh`, where ffmpeg can produce it.
-  - Real, in `C:\WebDev\campioni-immagini` with `SOURCES.md`: 48 MP iPhone HEIC, Live Photo, Google and Samsung motion photos, Ultra HDR, RAW files from several brands, and 360° photos (also from `C:\WebDev\campioni-360`).
-  - Whatever cannot be found online is requested from the user.
-- [ ] What the bundled libmpv reads: decoder and demuxer lists, HEIC grids, animated WebP, JXL, EXIF orientation, ICC profiles, very large images, opening time and memory
-- [ ] Extra libraries (SVG, JXL, RAW, gain maps, WIC on Windows), with license, size and speed. Decisions recorded here: formats and decoder per format, wheel, mixed folders, panoramas, motion playback, default app
+- [x] Synthetic samples, one per format the PC could produce (57 files, probe scripts outside the repo)
+- [x] What the bundled libmpv reads, measured on the Windows build (FFmpeg 9.1, mpv 0.42.0; the other two platforms build the same versions without decoder limits)
+- [x] Extra libraries, with license
+- [x] Decisions (below); the proposals were confirmed by the user on 2026-12-21
+- [ ] Real samples in `C:\WebDev\campioni-immagini` with `SOURCES.md`: 48 MP iPhone HEIC, Live Photo, Google and Samsung motion photos, Ultra HDR, RAW from several brands, 360° photos, JPEG XR
+- Measured on the bundled build:
+  - Opens: jpg, png (8 and 16 bit), apng, gif, webp (still and animated), avif (still and animated), bmp, tiff (first page), ico, tga, qoi, pbm, pgm, ppm, pam, pfm, exr, hdr, dds, psd, jp2, pcx, sgi, ras, xbm, plus jls, dpx, xwd.
+  - Does not open: jxl and svg (no decoder), cur (not recognized), wbmp. xpm: one hand-written sample failed, to be repeated.
+  - Not measured: heic and jxr (no sample). mpv 0.42 release notes say it joins the tiles of HEIC and AVIF grids.
+  - The content decides the format, not the extension, except tga and pam.
+  - `track-list` has `image`, `demux-w`, `demux-h` already at the preload hook. Stills and one-frame GIFs have `image` = yes, animations no. Animated AVIF has two video tracks: only the selected one tells. TGA has no size before decoding.
+  - Stills report duration 0 (tga 1 s).
+  - EXIF orientation: mpv applies all eight values, for jpg, png and webp, mirrored ones included. It shows in `video-params/rotate`, only after the first frame; `video-rotate` adds to it.
+  - 6000x4000 JPEG: 0.27 s and 85 MB. 20000x10000 JPEG: 0.52 s and 315 MB.
+- mpv options per file:
+  - Still: `image-display-duration=inf`, `keep-open=no`. A healthy still stays on screen, a broken one ends with an error (with `keep-open=yes` the failure is silent). A truncated JPEG shows what it has.
+  - Animation: `keep-open=yes`. `loop-file=inf` must not be used on short APNG and animated WebP: it becomes a busy loop with thousands of restarts per second.
+  - GIF, APNG, animated WebP: `demuxer-lavf-o=ignore_loop=0`, `loop-file=no`. The loop count of GIF and WebP is honoured; APNG always loops. Time and duration grow over the loops, so there is no seek bar.
+  - Animated AVIF: `loop-file=inf`.
+  - Animations of 10 s or more: `loop-file=inf` with `cache=yes`, `demuxer-seekable-cache=yes`, `force-seekable=yes`, so that the seek bar has a true duration.
+  - These options are needed before the file opens, so core tells the animation from the content first.
+  - ICO: the largest track, chosen by `demux-w` in the preload hook (`file-local-options/vid`).
+- Decoder per format: mpv for everything it reads. In core: SVG with resvg (Apache-2.0 or MIT), JPEG XL with the `jxl` crate of the libjxl project (BSD-3, pure Rust, so libmpv is not rebuilt), CUR by reading it as ICO, RAW preview with rawler (LGPL-2.1). Full RAW development: LibRaw (LGPL-2.1 or CDDL) to be compared with rawler in 7.G. JPEG XR: WIC, Windows only.
+- Metadata: one Rust reader for EXIF (nom-exif, MIT, covers jpg, png, webp, heic, avif, tiff and several RAW formats) checked in 7.H; XMP read by our own code.
+- HDR gain maps: neither mpv 0.42 nor libplacebo applies them. The SDR image is shown first; libultrahdr or the FFmpeg `gainmap` filter in 7.K.
+- Plain wheel on images: zoom.
+- Mixed folders: opening a photo lists photos and videos of the folder; opening a video keeps the video-only list.
+- Seek bar for animations: from 10 s.
+- Images are not added to the recent files ("Continue watching").
+- Decided in their own step: motion playback sound and source (7.J), wide panoramas (7.I), default app (7.L).
 
-### 7.A Core
+### 7.A Shared foundation: one capability set instead of audio booleans (no visible change)
 
-- [ ] Image kind, extensions, `kind_of_path`, detection by content (APNG, animated AVIF/WebP/JXL), image playlist, thumbnails, tests and samples
-- [ ] Metadata reader: EXIF (orientation, camera, date, GPS), XMP (GPano, GCamera, Container, hdrgm), MPF, Samsung SEFT trailer, with tests
-- [ ] Motion photos: extraction of the video part (Google, Samsung, other brands) and Live Photo pairing, with tests
-- [ ] 360° photo detection: full and partial GPano, `.insp`, DJI, GoPro, 2:1 proposal, with tests
+- [x] Core `core/src/media/profile.rs`: `MediaProfile` for Video and Audio, `for_kind`, `for_info`, `Default`, with tests
+- [x] Core `commands.rs`: `CommandContext.profile` instead of `audio_file`, one capability per menu entry instead of `video` and `flat_video`
+- [x] UniFFI: `MediaProfile`, `CommandContext`, `CommandCapabilities`, `media_profile`, `default_media_profile`, `command_capabilities`, with tests
+- [x] Windows: `App.profile`; every gate about what the file allows reads it, `win.audio` stays for the compact layout only
+- [x] Linux: `State.profile`, same split
+- [x] macOS: `ControlsController.profile`, same split; `MenuRules.swift` and `MenuModel.swift` ask core instead of repeating the rules
+- [x] Cards `media-formats`, `audio-mode`, `menus`, `uniffi-bridge`
+- [ ] CI green on the three platforms, merged
 
-### 7.B Windows
+### 7.B Core: image kind, formats read by mpv, loading
 
-- [ ] Image mode: window size, bar, zoom and panning, rotation, previous and next, keys; animated images in a loop
-- [ ] Formats outside libmpv: SVG, JXL, RAW (preview, then full), JPEG XR through WIC
-- [ ] 360° photos and partial panoramas, manual activation
-- [ ] Motion photos and Live Photos
-- [ ] HDR photos with gain maps
-- [ ] Slideshow and information panel; entries disabled in image mode; accessibility
-- [ ] "Apri" filter, drag and drop, installer ProgID and "Apri con", `test-install.ps1`
-- [ ] Text in the ten languages, `docs/core-spec.md`, `docs/windows-app-spec.md`, `docs/user-checks.md`
-- [ ] Verification:
-  - tests and clippy;
-  - every format opened on screen;
-  - real 360° photos, motion photos and HDR photos;
-  - times and memory;
-  - video startup unchanged;
-  - 3.O usability test.
+- [ ] `MediaKind::Image`, `IMAGE_EXTENSIONS` (formats confirmed in 7.0 for mpv), `is_image_file`; tests `image_extensions_do_not_overlap_video_or_audio`, `kind_of_path_image`
+- [ ] `core/src/image/format.rs` and `sniff.rs`: `ImageFormat`, `format_of_path`, `route`, `sniff(path) -> Result<Sniffed { format, animated, frame_count, loop_count }>`; tests on synthetic samples: APNG `acTL`, GIF with one and several frames, animated WebP, AVIF `avis`, JXL animation, PNG named `.jpg`, truncated file
+- [ ] Kind at load: `media_kind_from_tracks` returns Image when the only video track is an image (mpv `image` field) or the file is a sniffed animation, and not cover art; `MediaInfo.image` filled; tests `audio_with_cover_stays_audio`, `still_png_is_image`, `gif_is_animated_image`, `mp4_stays_video`
+- [ ] `image/playback.rs` and the generic hook in `engine/player/load.rs`: per-file options for images only; loop count from the file; integration test `image_stays_on_screen` (no end-of-file after 3 s) and `video_options_unchanged`
+- [ ] `MediaProfile` Image row in `for_info` (still, short animation, long animation, 360° photo); resume and recent not written for images; tests
+- [ ] Playlist `same_group` with the 7.0 decision; tests `photo_folder_lists_photos`, `video_opened_keeps_video_only_list`, `mixed_folder_from_photo`
+- [ ] Thumbnails: `ThumbnailGenerator::image_thumbnail(&Path) -> Result<PathBuf>`, keyed by path and modification time; Windows and Linux `controls/thumb.rs` and macOS `RecentThumbnails.swift` ask by `MediaProfile`/kind, not by extension; tests
+- [ ] The decoder list test in `core/tests/integration/playback.rs` also names the image decoders and demuxers expected on every platform
+- [ ] Card `features/image-formats`; `features/playback-engine`, `features/playlist`, `features/thumbnails` updated; commit
 
-### 7.C macOS
+### 7.C Core: image view and slideshow
 
-- [ ] Image mode with the same features; formats through ImageIO where it is better (HEIC with gain map, RAW); document types in `Info.plist`
-- [ ] Verification on the Mac with the real samples
+- [ ] `image/view.rs`: `ImageView`, `Zoom`, `zoom_at`, `pan_by`, `props`; tests `fit_is_zoom_zero`, `actual_size_on_hidpi`, `zoom_at_keeps_point_under_cursor`, `pan_clamped_to_edges`, `rotation_swaps_fit`, `exif_orientation_counted_once`
+- [ ] `Player::set_image_view(&ImageViewProps)` in `engine/player/view.rs`; reset on every load; no effect while the 360° view is on (it forces its own zoom and pan)
+- [ ] `image/slideshow.rs`: `Slideshow { interval, next_due }`, `tick(now) -> Option<SlideshowStep>`, pause on user input, stop at the end without repeat; settings key `slideshow_interval_secs` in `core/src/settings`; tests
+- [ ] UniFFI: `ImageView`, `Slideshow`, `set_image_view`; tests
+- [ ] Card `features/image-mode` (core part); commit
 
-### 7.D Linux
+### 7.D Windows image mode
 
-- [ ] Image mode with the same features; formats and libraries in the Flatpak; `MimeType` in the `.desktop` file; Flatpak permissions
-- [ ] Verification on the Linux virtual machine; real PC by the user
+- [ ] `windows/src/image_mode.rs` + `image_mode/`: enter and leave on `Loaded` from the profile, window size from the image with the 3.H rules, video frame kept and given back as for audio
+- [ ] `BarMode::Image` layout: previous, next, zoom (fit and 100%), rotate, slideshow, information, fullscreen; play and pause only for animations; seek bar only above the threshold
+- [ ] `KeyScope` (`Any`, `Timed`, `Image`) in core and as a column of the shortcut table; the same on macOS and Linux in 7.E and 7.F
+- [ ] Pointer and keys: drag to pan, wheel and Ctrl+wheel as decided, Z, R, arrows, Space; `KeyScope::Image` rows; tests for the table and for `image_mode` geometry
+- [ ] Slideshow timer and the start/stop message
+- [ ] Open filter "Images" from `IMAGE_EXTENSIONS`; drag and drop through `prepare_open`
+- [ ] Accessibility names and announcements for the new buttons
+- [ ] Verification: every 7.0 sample opens on screen; image → video → audio → image in a row; damaged file; huge image; time to first picture of a 24 MP JPEG and memory; video startup unchanged; commit
 
-### 7.E Release
+### 7.E macOS image mode
 
+- [ ] `image_mode/` and `BarMode.image` with the same layout, pointer, keys, slideshow, open panel types from `image_extensions`, accessibility
+- [ ] `swift test`, and on the Mac the same checks as 7.D; commit
+
+### 7.F Linux image mode
+
+- [ ] `image_mode/` and `BarMode::Image` with the same layout, pointer, keys, slideshow, open filter, accessibility; both render paths (GtkGLArea and dmabuf)
+- [ ] `cargo test -p lanterna-linux` and the same checks as 7.D in the VM; real PC by the user; commit
+
+### 7.G Formats outside libmpv
+
+- [ ] `image/prepare.rs`: converted file in the cache, keyed by path, size and modification time, pruned with the thumbnail cache rules (move the shared key and pruning code from `media/thumbnails/cache.rs` to `common/` rather than copying it); `MediaInfo.image.converted`
+- [ ] JPEG XL with the `jxl` crate (`convert/jxl.rs`), still and animated, 16 bit kept; CUR through the ICO reader; tests
+- [ ] SVG and SVGZ with resvg (`convert/svg.rs`), rendered at screen size and again when the zoom passes 2×; tests
+- [ ] RAW (`convert/raw.rs`): embedded preview first, full development after, with the library chosen in 7.0; tests on the brand samples
+- [ ] `ExternalDecoder`: Windows WIC for JPEG XR (`windows/src/image_mode/wic.rs`), macOS ImageIO where 7.0 chose it (`macos/Sources/Lanterna/image_mode/ImageIODecoder.swift` through a UniFFI foreign trait); Linux none unless 7.0 says so (reason in `domain/parity-matrix`)
+- [ ] Extensions of these formats added to `IMAGE_EXTENSIONS`; verification on the three platforms; commit
+
+### 7.H Metadata and information panel
+
+- [ ] `image/meta/`: EXIF (orientation, camera, lens, date, GPS present), XMP, MPF, SEFT readers over a byte reader, no extra crate unless 7.0 says so; tests with real samples and with broken segments
+- [ ] `image/info.rs`: `image_info_rows(&MediaInfo, file_size) -> Vec<InfoRow>`, labels from `shared/i18n`; tests
+- [ ] Panel `panels/image_info/` on Windows, macOS, Linux on top of the glass overlay (`features/panels-scaffold`); menu entry and key; accessibility; commit
+
+### 7.I 360° photos
+
+- [ ] `video360/projection/xmp.rs`: GPano full and partial, `.insp`, DJI, GoPro, Gear 360; `detect` and `applies_to` accept image extensions; tests
+- [ ] Partial panoramas placed in the sphere (`CroppedArea*`, `FullPano*`, pose): extend `Projection` and the shader once for photos and videos
+- [ ] Manual 360° activation for 2:1 images; profile turns `zoom_pan` off and `view360` on
+- [ ] Verification with real photos on the three platforms; card `features/video-360`; commit
+
+### 7.J Motion photos and Live Photos
+
+- [ ] `image/motion/`: `MotionSource { Embedded { offset, len }, Sidecar(PathBuf) }`, `find_motion(path, &ImageMeta)` for Google, Samsung and the brands found in 7.0; Live Photo pairing by content identifier; tests
+- [ ] Playlist hides the `.MOV` of a Live Photo behind its photo (setting)
+- [ ] Motion badge, button and key on the three platforms; playback through the player and back to the photo; commit
+
+### 7.K HDR photos
+
+- [ ] `image/hdr/`: detection of Ultra HDR, ISO 21496-1 and Apple gain maps; `HdrKind` in `ImageDetails`; tests
+- [ ] Gain map applied on HDR screens with the method chosen in 7.0, SDR image otherwise, tone mapping never twice; verification on an HDR screen per platform; commit
+
+### 7.L Integration, documents and release
+
+- [ ] Windows installer: ProgID `Lanterna.ImageFile` from `IMAGE_EXTENSIONS`, "Apri con", `associations.rs` language refresh, `test-install.ps1`; default-app choice as decided in 7.0
+- [ ] macOS `Info.plist` image document types; Linux MIME table, `.desktop` `MimeType`, metainfo; their consistency tests extended to `IMAGE_EXTENSIONS`
+- [ ] Text in the ten languages (Codex), `docs/core-spec.md`, the three app specs, `docs/user-checks.md`, `domain/parity-matrix`, `domain/glossary`, `domain/lifecycles`
+- [ ] Final check: tests and clippy on the three platforms, 3.O usability test, times and memory recorded here
 - [ ] Release, website (format counts, FAQ) and release notes
 
 ## Phase 8 — Android app (`android/`)

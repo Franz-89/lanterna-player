@@ -147,8 +147,8 @@ struct TrackItem: Equatable {
 /// Everything the dynamic menus need to know about the player and the window.
 struct MenuState {
     var hasMedia = false
-    /// An audio file is open: no aspect ratio, 360 view or Picture-in-Picture.
-    var isAudioFile = false
+    /// What the kind of the open file allows.
+    var profile = defaultMediaProfile()
     var audio: [TrackItem] = []
     var audioCurrent: Int64?
     var subtitles: [TrackItem] = []
@@ -209,6 +209,13 @@ struct MenuState {
     var intro = IntroMenuState()
     /// The phone remote control is on.
     var remoteOn = false
+
+    /// Which playback commands are available for this menu state.
+    var capabilities: CommandCapabilities {
+        commandCapabilities(context: CommandContext(
+            hasMedia: hasMedia, profile: profile, is360: is360,
+            loading: false, pip: pip, playlistCount: UInt32(clamping: playlistCount)))
+    }
 }
 
 /// A key shown on a menu item, taken from the keyboard table (`KeyBindings`) so that the menu and the

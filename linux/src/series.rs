@@ -17,7 +17,7 @@ use adw::prelude::*;
 use std::time::{Duration, Instant};
 
 use gtk::glib;
-use lanterna_core::MediaKind;
+use lanterna_core::MediaProfile;
 use lanterna_core::media::chapters::{ChapterKind, skip_segments};
 use lanterna_core::media::next_episode::{NextEpisode, trigger_position};
 use lanterna_core::media::skip::SkipTracker;
@@ -224,7 +224,7 @@ impl Inner {
 
     /// A new file is open: its skippable chapters, the next-episode trigger and the following episode.
     pub(crate) fn series_loaded(self: &Rc<Self>, info: &lanterna_core::MediaInfo) {
-        let video = info.kind != MediaKind::Audio;
+        let video = MediaProfile::for_info(info).series;
         let segments = if video {
             skip_segments(&info.chapters, info.duration)
         } else {
@@ -375,7 +375,7 @@ impl Inner {
         let s = self.s.borrow();
         s.wanted
             && s.loading == 0
-            && !s.audio
+            && s.profile.series
             && !crate::pip::is_pip()
             && !eof
             && !s.panel_open
