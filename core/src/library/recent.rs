@@ -33,9 +33,10 @@ pub struct RecentEntry {
 pub struct RecentList {
     path: PathBuf,
     entries: Vec<RecentEntry>,
-    /// Keys that were in the file when it was read: one missing from memory now was removed by
-    /// this session, one that is only on disk was added by another running instance.
-    loaded_keys: HashSet<OsString>,
+    /// Keys this session knows: those in the file when it was read and those opened since. One
+    /// missing from memory now was removed by this session; one that is only on disk was added by
+    /// another running instance.
+    known_keys: HashSet<OsString>,
     /// The file exists but could not be read: saving would replace it with what is in memory.
     unreadable: bool,
 }
@@ -180,7 +181,7 @@ impl RecentList {
         Self {
             path,
             entries,
-            loaded_keys: seen,
+            known_keys: seen,
             unreadable,
         }
     }
@@ -200,6 +201,7 @@ impl RecentList {
             },
         );
         self.entries.truncate(MAX_RECENT_ENTRIES);
+        self.known_keys.insert(key);
     }
 
     /// Returns the cached list without checking the filesystem.
@@ -244,7 +246,7 @@ impl RecentList {
                     {
                         *ours = theirs;
                     }
-                } else if !self.loaded_keys.contains(&key) {
+                } else if !self.known_keys.contains(&key) {
                     have.insert(key);
                     merged.push(theirs);
                 }

@@ -3,6 +3,7 @@
 pub(crate) mod activate;
 pub(crate) mod animation;
 pub(crate) mod connect;
+pub(crate) mod expand;
 pub(crate) mod layer;
 pub(crate) mod layout;
 pub(crate) mod model;
@@ -16,3 +17,4 @@ pub(crate) mod tooltip;
 pub(crate) mod updates;
 pub(crate) mod video_area;
 pub(crate) mod visibility;
+pub(crate) mod volume;

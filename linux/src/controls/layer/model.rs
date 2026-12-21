@@ -5,7 +5,10 @@ use super::*;
 /// The seek tooltip: the time (and chapter) under the pointer, with a picture of that moment.
 #[derive(Clone)]
 pub struct Tooltip {
+    /// The hovered time.
     pub text: String,
+    /// The chapter at that time: its title, or "Chapter N" when the file names it generically.
+    pub chapter: Option<String>,
     /// Pointer x in layer coordinates.
     pub anchor_x: f32,
     /// Room for a picture is reserved.

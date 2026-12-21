@@ -5,9 +5,9 @@ description: Turns keyboard, mouse, wheel, touchpad gestures and file drops into
 tags: [input, keyboard, shortcuts, mouse]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T15:09:17+01:00
+timestamp: 2026-12-21T15:21:21+01:00
 covers: [windows/src/input.rs, windows/src/input/**, macos/Sources/Lanterna/input/**, macos/Tests/LanternaTests/input/**, linux/src/input.rs, linux/src/input/**]
-src_hash: f69f61006208
+src_hash: bd4941c99b58
 ---
 PURPOSE: one player, one set of keys. Every platform maps the same physical keys to the same player actions (Space/K pause, arrows seek and volume, J/L ±10 s, M, [ ], N/P, S/A, F, I, R...), with the platform's primary modifier for app-level chords (Ctrl on Windows and Linux, ⌘ on macOS). The table is the single source for the keys, the menu key hints and the shortcuts panel, so they cannot drift.
 ENTRY:
@@ -26,6 +26,7 @@ CONTRACT: the OSD strings and `Text`/`Key` ids for shortcut descriptions live in
 RULES:
 - Same keys everywhere unless the platform forbids them; differences are listed below with the reason.
 - `Modifier::None` ignores Shift (Shift+K is K); `Shift` rows are tried first while Shift is held so Shift+← (frame step while paused, else ±60 s) beats ← (seek).
+- Linux also maps the YouTube keys Windows has: `C` toggles subtitles, `0`–`9` seek to a percentage, `,` / `.` step a frame while paused (video only), `<` / `>` change speed by the character typed (numpad keys give the same characters). On a focused speaker or volume slider the arrows step 5, and Home/End/PageUp/PageDown move the slider (`input/volume_keys.rs`).
 - A binding can be conditioned (`When::Focused/Unfocused/Always`): Space and Enter activate the focused bar control after reconciling focus with visible controls (`reconcile_focus` / `is_widget_activatable`), otherwise pause/fullscreen. Arrow keys on focused `Mute`/`Volume` step from `playback_view().volume` (including TV volume while casting); focused `Volume` also accepts `Home` (0 %), `End` (100 %, then 130 %) and `PageUp`/`PageDown` (±10 %).
 - Gear restores logical bar focus to Settings on dismissal. Keyboard input controls the ring separately. Within gear, Right activates a focused category or choice.
 - Table rows are the only place keys are declared; menus and the panel read them. Add a command → add a row + panel text + menu hint.

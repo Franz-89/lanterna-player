@@ -46,18 +46,25 @@ fn bar_controls_have_the_windows_names_roles_and_values() {
         (WidgetId::Previous, Role::Button, i18n::acc_previous()),
         (WidgetId::PlayPause, Role::Button, i18n::acc_pause()),
         (WidgetId::Next, Role::Button, i18n::acc_next()),
-        (WidgetId::Elapsed, Role::Label, "Tempo trascorso: 01:23"),
+        (WidgetId::Mute, Role::Button, i18n::acc_mute()),
+        // Closed, but still there for a screen reader.
+        (WidgetId::Volume, Role::Slider, i18n::acc_volume()),
+        (WidgetId::Elapsed, Role::Button, "Tempo trascorso: 1:23"),
         (WidgetId::Seek, Role::Slider, i18n::acc_seek()),
         (WidgetId::Total, Role::Button, "Durata: 10:00"),
-        (WidgetId::Mute, Role::Button, i18n::acc_mute()),
-        (WidgetId::Volume, Role::Slider, i18n::acc_volume()),
-        (WidgetId::Subtitles, Role::Button, i18n::acc_subtitles()),
+        (
+            WidgetId::Subtitles,
+            Role::Button,
+            i18n::subtitles_unavailable(),
+        ),
+        (WidgetId::Settings, Role::Button, i18n::settings_title()),
+        (WidgetId::Pip, Role::Button, i18n::picture_in_picture()),
         (WidgetId::Fullscreen, Role::Button, i18n::acc_fullscreen()),
     ];
     assert_eq!(
         specs.len(),
         table.len(),
-        "the PiP buttons are not part of the full bar"
+        "the restore and close buttons are not part of the full bar"
     );
     for (s, (id, role, name)) in specs.iter().zip(&table) {
         assert_eq!(
@@ -80,8 +87,8 @@ fn bar_controls_have_the_windows_names_roles_and_values() {
         (0.0, 130.0, 40.0, None)
     );
     assert!(
-        !find(&specs, Key::Bar(WidgetId::Elapsed)).focusable,
-        "a plain label takes no focus"
+        find(&specs, Key::Bar(WidgetId::Elapsed)).focusable,
+        "the elapsed time is a button: it toggles the remaining time"
     );
     assert!(
         !find(&specs, Key::Bar(WidgetId::Previous)).enabled,
@@ -211,7 +218,7 @@ fn pip_bar_has_restore_play_and_close() {
     // In the order of the bar's widgets, as on Windows (and as Tab goes).
     assert_eq!(
         names,
-        vec![i18n::acc_pause(), i18n::pip_restore(), i18n::pip_close()]
+        vec![i18n::pip_restore(), i18n::acc_pause(), i18n::pip_close()]
     );
     assert!(specs.iter().all(|s| s.role == Role::Button));
 }

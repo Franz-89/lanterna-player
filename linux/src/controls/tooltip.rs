@@ -43,20 +43,24 @@ impl Inner {
         let (bx, _) = self.to_bar(mouse_x, 0.0);
         let secs = f64::from(layout::fraction_at(seek, bx)) * duration;
         let bucket = bucket_of(secs);
-        let (text, with_thumb, aspect, cached) = {
+        let (text, chapter, with_thumb, aspect, cached) = {
             let mut s = self.s.borrow_mut();
-            let mut text = util::fmt_time(secs);
-            if let Some((i, _)) = s
+            let text = util::fmt_bar_time(secs);
+            // A meaningful title as it is; a generic one ("Chapter 3", a timestamp) as "Chapter N".
+            let chapter = s
                 .chapters
                 .iter()
                 .enumerate()
                 .rev()
                 .find(|(_, start)| **start <= secs + 0.001)
-                && let Some(title) = s.chapter_titles.get(i)
-                && !title.is_empty()
-            {
-                text = format!("{text}  \u{b7}  {}", i18n::chapter(i, title));
-            }
+                .map(|(i, _)| {
+                    let title = s.chapter_titles.get(i).map_or("", |t| t.trim());
+                    if lanterna_core::media::chapters::is_generic_title(title) {
+                        i18n::chapter(i, "")
+                    } else {
+                        title.to_owned()
+                    }
+                });
             let with_thumb = s.has_video
                 && s.media_path.is_some()
                 && !s.thumb_failed.contains(&bucket)
@@ -67,7 +71,7 @@ impl Inner {
                 None
             };
             s.tooltip_visible = true;
-            (text, with_thumb, s.thumb_aspect, cached)
+            (text, chapter, with_thumb, s.thumb_aspect, cached)
         };
         let has_cached = cached.is_some();
         self.layer.with(|m| {
@@ -77,6 +81,7 @@ impl Inner {
                 .filter(|_| with_thumb);
             m.tooltip = Some(Tooltip {
                 text,
+                chapter,
                 anchor_x: mouse_x,
                 with_thumb,
                 thumb,
