@@ -22,22 +22,26 @@ import Testing
     @Test func rootRowsReflectStateAndHideAudioWithAtMostOneTrack() {
         let one = panel(state(audio: 1, subtitles: 2))
         #expect(one.view == .root)
-        #expect(one.items.count == 2)
+        // The sleep timer row is always there and always last, as on Windows.
+        #expect(one.items.count == 3)
         #expect(one.items[0].label == Strings.speedMenu)
         #expect(one.items[0].valueText == Strings.speedNormalLabel)
         #expect(one.items[1].label == Strings.subtitlesMenu)
         #expect(one.items[1].valueText == Strings.subtitlesNone)
+        #expect(one.items[2].label == Strings.text(.menuSleepTimer))
+        #expect(one.items[2].subpanelTarget == .sleep)
 
         var s = state(audio: 2, subtitles: 2)
         s.speed = 1.25
         s.audioCurrent = 2
         s.subtitleCurrent = 12
         let two = panel(s)
-        #expect(two.items.count == 3)
+        #expect(two.items.count == 4)
         #expect(two.items[0].valueText == MenuModel.speedLabel(1.25))
         #expect(two.items[1].valueText == "Sub 2")
         #expect(two.items[2].label == Strings.audioTracks)
         #expect(two.items[2].valueText == "Audio 2")
+        #expect(two.items[3].label == Strings.text(.menuSleepTimer))
     }
 
     @Test func subpagesMatchTheChoicesAndCheckedRows() {
@@ -93,12 +97,14 @@ import Testing
         #expect(r6 == .none)
         #expect(p.focusVisible)
 
-        // Up, Down and Tab wrap around the three rows.
+        // Up, Down and Tab wrap around the four rows (speed, subtitles, audio, sleep timer).
         _ = p.key(.up, s)
-        #expect(p.focus == .item(2))
+        #expect(p.focus == .item(3))
         _ = p.key(.tab(backwards: false), s)
         #expect(p.focus == .item(0))
         _ = p.key(.tab(backwards: true), s)
+        #expect(p.focus == .item(3))
+        _ = p.key(.up, s)
         #expect(p.focus == .item(2))
 
         // Into Audio: Back, then both tracks.

@@ -33,5 +33,6 @@ GOTCHAS:
 - Stepping clears the A-B loop, and in audio mode the cover (Windows `step_file`); `play` after `next_in_folder` unpauses because mpv pauses at EOF in keep-open mode.
 - Shuffle keeps `natural_indices` to restore order; changing items under it must go through the playlist methods.
 - Folders dropped on a window are skipped; there is no open-folder or open-URL (gap on all three platforms).
+- macOS playlist names use `episodeLabel(path:)` from the FFI ("S01E04 · Title") and fall back to the file name.
 CHANGE: ordering/selection rule → `core/src/library/playlist.rs` + `playlist/tests.rs`; new panel behaviour → change all three panel models and their tests (`playlist_panel/tests.rs`, `panels/playlist/tests.rs`, Mac `PlaylistModel`). Verify `cargo test -p lanterna-core library::playlist`.
 SEE: features/series-playback, features/playback-engine, features/network-playback, features/media-formats, features/panels-scaffold, features/settings-panel-macos, features/camera-formats, features/media-session

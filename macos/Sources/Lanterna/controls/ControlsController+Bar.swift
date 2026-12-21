@@ -173,7 +173,9 @@ extension ControlsController {
         return canStepInFolder(index: UInt32(folder.index), count: UInt32(folder.count), forward: forward, repeat: repeatMode)
     }
 
-    func stepFile(forward: Bool, play: Bool = false) {
+    /// `expecting` is the load the step was decided for: nothing at all happens if another file is open by now.
+    func stepFile(forward: Bool, play: Bool = false, expecting load: Int? = nil) {
+        if let load, load != loadID { return }
         if !canStep(forward: forward) {
             osd(forward ? Strings.lastFile : Strings.firstFile)
             return

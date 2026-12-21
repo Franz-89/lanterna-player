@@ -65,3 +65,10 @@ graphics_card_none = "Sem chip da Apple: a tradução não está disponível nes
 translation_confirm_download = "Para traduzir legendas neste Mac, o Lanterna baixa:\n{items}\nTotal de {total} MB, salvos em\n{folder}\nAs legendas nunca saem deste Mac."
 setting_translate_auto_hint = "Tudo fica neste Mac."
 mac_translation_needs_apple_chip = "requer um Mac com chip da Apple"
+
+# Sleep timer: the Mac sleeps or shuts down
+sleep_then_suspend = "Depois, colocar o Mac em repouso"
+sleep_then_shutdown = "Depois, desligar o Mac"
+sleep_countdown_suspend = "O Mac entrará em repouso em {seconds} segundos."
+sleep_countdown_shutdown = "O Mac será desligado em {seconds} segundos."
+error_power = "Não foi possível colocar o Mac em repouso ou desligá-lo"

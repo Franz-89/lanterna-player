@@ -5,9 +5,9 @@ description: macOS settings overlay panel in Swift, its rows and changes, the sh
 tags: [settings, macos, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T15:27:22+01:00
+timestamp: 2026-12-21T16:14:43+01:00
 covers: [macos/Sources/Lanterna/panels/settings/**, macos/Tests/LanternaTests/panels/settings/**]
-src_hash: e3a67e81ec56
+src_hash: 2ddc68d905d6
 ---
 PURPOSE: the settings overlay of the Mac app (⌘,), a Swift port of the Windows panel with the same rows, minus the update and processor-check rows. Changes apply at once and the file is written. It is an overlay on the video window, not a separate window.
 ENTRY: `SettingsController.toggle` / `open` / `close` in `macos/Sources/Lanterna/panels/settings/SettingsController.swift`; rows `SettingsRows.rows(for:hardware:speechBytes:)`; change `SettingsRows.apply(_:to:)`; save `PlayerController.updateSettings` (`macos/Sources/Lanterna/app/PlayerController.swift`) → `AppSettingsFile.save`.
@@ -29,5 +29,6 @@ GOTCHAS:
 - Never save with a `Settings` built from defaults: the mirror lacks fields; go through `AppSettingsFile.save` (FFI overlays on the file).
 - `SettingsController` is also the owner of the other three panels (`aboutPanel`, `shortcutsPanel`, `playlistPanel`); their `SettingsController+*.swift` extensions live in their own folders.
 - `Theme.settingsW`/`settingsInset` change width of everything laid out beside the panel.
+- The rows `skipIntro` (segmented) and `autoNextEpisode` (toggle) follow `seekStep`; changing them calls `SeriesController.settingsChanged`. The gear panel has a Sleep timer row and page.
 CHANGE: new row → case in `SettingsRowID` + `SettingsRows.rows`/`apply` + strings (`shared/i18n` or `macos/i18n` for Mac wording) + `SettingsModelTests`; core field first (see settings-core). Verify `swift test` in `macos/`.
 SEE: features/settings-core, features/settings-panel-windows, features/i18n, features/theme, features/panels-scaffold, features/about-panel, features/playlist, features/empty-state

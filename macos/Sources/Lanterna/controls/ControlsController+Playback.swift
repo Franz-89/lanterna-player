@@ -22,6 +22,7 @@ extension ControlsController {
         guard hasMedia, mode != repeatMode else { return }
         repeatMode = mode
         player?.setRepeat(mode)
+        series.settingsChanged()
         syncBar()
         osd(RepeatModes.message(mode))
     }
@@ -83,6 +84,7 @@ extension ControlsController {
                 self.syncBar()
             }
         }
+        series.settingsChanged()
         syncBar()
         osd(abLoop.message)
     }

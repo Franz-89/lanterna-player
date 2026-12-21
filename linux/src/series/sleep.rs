@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use lanterna_core::media::sleep::{POWER_COUNTDOWN_SECS, SLEEP_MINUTES, SleepAction, SleepSetting};
 
-use super::PowerCountdown;
+use super::{PowerCountdown, SleepHold};
 use crate::app::state::{Inner, alive};
 use crate::dialogs::confirm::{self, PowerChoice};
 use crate::i18n::{self, Key};
@@ -151,6 +151,7 @@ impl Inner {
         self.series.borrow_mut().sleep.set(setting, now);
         self.series_ask_power();
         if setting == SleepSetting::Off {
+            self.end_countdown_cancelled("the timer was turned off");
             self.restore_volume();
         }
         self.series_ensure_timer();
@@ -226,25 +227,7 @@ impl Inner {
             return;
         }
         let current = self.controller.state().volume;
-        let volume = {
-            let mut sr = self.series.borrow_mut();
-            // A volume the fade did not ask for is the user's own: it becomes the one to give back.
-            let changed = sr
-                .fade
-                .sent
-                .iter()
-                .all(|sent| (sent - current).abs() > SAME_VOLUME);
-            if sr.fade.base.is_none() || (changed && !sr.fade.sent.is_empty()) {
-                sr.fade.base = Some(current);
-                sr.fade.sent.clear();
-            }
-            let volume = sr.fade.base.unwrap_or(current) * gain;
-            sr.fade.sent.push(volume);
-            if sr.fade.sent.len() > SENT_KEPT {
-                sr.fade.sent.remove(0);
-            }
-            volume
-        };
+        let volume = { fade_step(&mut self.series.borrow_mut().fade, current, gain) };
         // Not `Controller::set_volume`: the faded volume is never saved as the user's.
         self.controller
             .run("sleep fade", Some("volume"), move |p| p.set_volume(volume));
@@ -285,9 +268,16 @@ impl Inner {
     }
 
     fn pause_for_sleep(&self) {
-        if !self.controller.state().paused {
+        let paused = self.controller.state().paused;
+        if !paused {
             self.controller.set_paused(true);
         }
+        let now = self.series_now_ms();
+        self.series.borrow_mut().sleep_hold = if paused {
+            SleepHold::Paused
+        } else {
+            SleepHold::Pausing(now)
+        };
     }
 
     fn begin_power_countdown(self: &Rc<Self>, action: SleepAction) {
@@ -310,12 +300,15 @@ impl Inner {
             alive(&weak, |i| i.on_power_answer(choice, answered.get()))
         });
         log::info!("sleep timer: countdown before {action:?} started");
+        let loaded_at = self.series.borrow().loaded_at;
+        let deadline_ms = self.series_now_ms() + u64::from(POWER_COUNTDOWN_SECS) * 1000;
         self.series.borrow_mut().countdown = Some(PowerCountdown {
             action,
-            deadline_ms: self.series_now_ms() + u64::from(POWER_COUNTDOWN_SECS) * 1000,
+            deadline_ms,
             dialog,
             forced,
             expired: false,
+            loaded_at,
             shown_secs: POWER_COUNTDOWN_SECS,
         });
         self.series_ensure_timer();
@@ -337,7 +330,7 @@ impl Inner {
                 // The dialog never answered (it was never shown, or it ignored the forced close):
                 // the countdown ends as cancelled, never as "do it".
                 drop(sr);
-                self.end_countdown_cancelled();
+                self.end_countdown_cancelled("the dialog gave no answer");
                 return;
             }
             if left == 0 {
@@ -373,12 +366,13 @@ impl Inner {
         }
     }
 
-    /// Ends a countdown whose dialog gave no answer; the PC is left alone.
-    fn end_countdown_cancelled(self: &Rc<Self>) {
+    /// Ends the countdown as cancelled and leaves the PC alone: the user is awake (another file
+    /// was opened or failed, a cast started, the timer was turned off) or its dialog gave no answer.
+    pub(crate) fn end_countdown_cancelled(self: &Rc<Self>, why: &str) {
         let Some(countdown) = self.series.borrow_mut().countdown.take() else {
             return;
         };
-        log::warn!("sleep timer: the countdown dialog gave no answer, cancelled");
+        log::info!("sleep timer: countdown cancelled, {why}");
         countdown.dialog.force_close();
         self.osd(
             || i18n::text(Key::OsdSleepCancelled).to_owned(),
@@ -407,6 +401,25 @@ impl Inner {
             self.osd_error(|| i18n::text(Key::ErrorPower).to_owned());
         }
     }
+}
+
+/// One fade step: the volume to ask for, `gain` times the user's own. A current volume the fade did
+/// not ask for is the user's own change, whichever control made it: it becomes the one to give back.
+pub(crate) fn fade_step(fade: &mut super::Fade, current: f64, gain: f64) -> f64 {
+    let changed = fade
+        .sent
+        .iter()
+        .all(|sent| (sent - current).abs() > SAME_VOLUME);
+    if fade.base.is_none() || (changed && !fade.sent.is_empty()) {
+        fade.base = Some(current);
+        fade.sent.clear();
+    }
+    let volume = fade.base.unwrap_or(current) * gain;
+    fade.sent.push(volume);
+    if fade.sent.len() > SENT_KEPT {
+        fade.sent.remove(0);
+    }
+    volume
 }
 
 /// Whether the volume may fade: not while casting, with passthrough audio or with nothing open.

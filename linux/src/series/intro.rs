@@ -343,8 +343,9 @@ impl Inner {
     /// Playback state changed: a file that could not be fingerprinted when it opened (its audio
     /// track was not selected yet) gets its intro looked up now.
     pub(crate) fn intro_state_changed(self: &Rc<Self>) {
-        // The state ticks often: a file already looked up (or reset) costs nothing here.
-        if self.series.borrow().intro.looked_up.is_some() {
+        // The state ticks often: a file already looked up (or reset) costs nothing here, and
+        // neither do audio files and images, which have no intro to look for.
+        if self.series.borrow().intro.looked_up.is_some() || !self.s.borrow().has_video {
             return;
         }
         let file = self.intro_audio().map(|s| s.path);

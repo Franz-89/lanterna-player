@@ -133,6 +133,12 @@ pub struct Settings {
     pub translate_never_ask: bool,
     /// Save complete generated and translated subtitles next to the video.
     pub save_subtitles_next_to_video: bool,
+    /// What happens in an intro, recap, credits or preview chapter.
+    pub skip_intro: SkipMode,
+    /// The next episode starts by itself, after a countdown the user can cancel.
+    pub auto_next_episode: bool,
+    /// What the sleep timer does when it ends.
+    pub sleep_action: SleepAction,
 }
 
 /// The model that recognizes the speech: automatic, accurate (large) or fast (small).
@@ -185,6 +191,9 @@ impl From<lc::Settings> for Settings {
             translate_auto: s.translate_auto,
             translate_never_ask: s.translate_never_ask,
             save_subtitles_next_to_video: s.save_subtitles_next_to_video,
+            skip_intro: s.skip_intro.into(),
+            auto_next_episode: s.auto_next_episode,
+            sleep_action: s.sleep_action.into(),
         }
     }
 }
@@ -223,6 +232,9 @@ impl Settings {
             translate_auto: self.translate_auto,
             translate_never_ask: self.translate_never_ask,
             save_subtitles_next_to_video: self.save_subtitles_next_to_video,
+            skip_intro: self.skip_intro.into(),
+            auto_next_episode: self.auto_next_episode,
+            sleep_action: self.sleep_action.into(),
             ..base
         }
     }

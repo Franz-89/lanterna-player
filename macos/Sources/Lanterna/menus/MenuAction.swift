@@ -92,6 +92,22 @@ enum MenuAction: Equatable {
     case subtitleSync
     /// Brings back the subtitle the synchronization replaced.
     case undoSubtitleSync
+    /// Series intro: marks where the opening starts here, where it ends here, or forgets the mark of the series.
+    case markIntroStart, markIntroEnd, forgetIntro
+    /// The sleep timer: what it waits for.
+    case sleepSetting(SleepSetting)
+    /// What the sleep timer does when it ends.
+    case sleepAction(SleepAction)
+}
+
+/// The intro marking, for its submenu.
+struct IntroMenuState: Equatable {
+    /// The open file can be marked (a local video with a selected audio track, played here).
+    var canMark = false
+    /// Where the start was marked in this file, seconds.
+    var startAt: Double?
+    /// The series has a mark, or one is being made.
+    var hasMark = false
 }
 
 /// The second subtitle as the menus show it.
@@ -178,6 +194,10 @@ struct MenuState {
     var subStyle = SubStyleMenuState()
     var secondary = SecondaryMenuState()
     var subtitleSync = SyncMenuState()
+    /// The sleep timer: what it waits for, how long is left and what it does at the end.
+    var sleep = SleepMenuState()
+    /// The series intro marking.
+    var intro = IntroMenuState()
 }
 
 /// A key shown on a menu item, taken from the keyboard table (`KeyBindings`) so that the menu and the
@@ -191,6 +211,9 @@ struct MenuKey: Equatable {
         modifiers = chord.modifiers
     }
 
+    /// The hint of "Mark intro start here": the shortcut marks the start, then the end.
+    static var markIntro: MenuKey? { KeyBindings.all.first { $0.text == .shortcutMarkIntro }.map { MenuKey($0.chord) } }
+
     /// The key of a menu command, `nil` when the table has none.
     static func of(_ command: MenuCommand) -> MenuKey? { KeyBindings.chord(of: command).map(MenuKey.init) }
 }
@@ -201,6 +224,14 @@ indirect enum MenuEntry: Equatable {
     case item(action: MenuAction, title: String, checked: Bool, enabled: Bool, key: MenuKey?)
     case submenu(title: String, enabled: Bool, items: [MenuEntry])
     case separator
+
+    /// The same line without the key shown on it.
+    var withoutKey: MenuEntry {
+        if case .item(let action, let title, let checked, let enabled, _) = self {
+            return .item(action: action, title: title, checked: checked, enabled: enabled, key: nil)
+        }
+        return self
+    }
 
     var title: String? {
         switch self {
