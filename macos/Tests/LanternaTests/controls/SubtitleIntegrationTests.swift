@@ -166,4 +166,58 @@ final class SubtitleIntegrationTests: XCTestCase {
         controls.toggleOriginalSubtitle(12)
         XCTAssertFalse(controls.subtitleSync.isRunning)
     }
+
+    // MARK: Review
+
+    func testStoppingForCastingEndsTheRunSilently() {
+        controls.subtitleSync.beginRun(path: "/tmp/a.mkv")
+        controls.stopSubtitleSync()
+        settle()
+        XCTAssertNil(controls.subtitleSync.progress)
+        XCTAssertNil(controls.syncWorkingText)
+    }
+
+    func testOnlyAReadyResultMarksTheSubtitleAsTheUsersChoice() {
+        let sync = controls.subtitleSync
+        sync.beginRun(path: "/tmp/a.mkv")
+        sync.cancel(announce: true)
+        XCTAssertEqual(sync.userChoices, 0, "a cancelled run")
+        sync.beginRun(path: "/tmp/a.mkv")
+        sync.finished(outcome: .refused(reason: .poorMatch))
+        settle()
+        XCTAssertEqual(sync.userChoices, 0, "a refused run")
+        sync.beginRun(path: "/tmp/a.mkv")
+        sync.ready()
+        settle()
+        XCTAssertEqual(sync.userChoices, 1)
+    }
+
+    func testACancelAtTheLastMomentStillShowsWhatThePlayerHas() {
+        let sync = controls.subtitleSync
+        sync.beginRun(path: "/tmp/a.mkv")
+        sync.cancel(announce: false)
+        XCTAssertNil(sync.progress)
+        // The core had already selected the synchronized track: the window is told and shows it.
+        sync.finished(outcome: .done(shiftMs: -2500, variable: false, losesStyling: false))
+        settle()
+        XCTAssertNil(sync.progress)
+        XCTAssertNil(controls.syncWorkingText)
+        XCTAssertTrue(controls.view.osd.isActive, "the result is announced")
+    }
+
+    func testWithoutRoomForThePillTheProgressComesAsANotice() {
+        let sync = controls.subtitleSync
+        sync.beginRun(path: "/tmp/a.mkv")
+        XCTAssertFalse(controls.view.osd.isActive, "the pill shows it")
+        XCTAssertTrue(controls.view.working.hasRoom, "a normal window has room")
+        sync.cancel(announce: false)
+        settle()
+        // A window too small for the strip.
+        window.setContentSize(NSSize(width: 300, height: 160))
+        controls.view.frame = NSRect(x: 0, y: 0, width: 300, height: 160)
+        controls.view.layoutSubtreeIfNeeded()
+        XCTAssertFalse(controls.view.working.hasRoom)
+        sync.beginRun(path: "/tmp/a.mkv")
+        XCTAssertTrue(controls.view.osd.isActive, "the percentage is a notice")
+    }
 }

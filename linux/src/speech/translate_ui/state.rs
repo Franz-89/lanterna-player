@@ -64,6 +64,7 @@ impl Inner {
             translate.target = None;
         }
         translate.track = None;
+        translate.original = None;
         if translate
             .follow
             .as_ref()

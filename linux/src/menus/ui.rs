@@ -47,6 +47,22 @@ fn route(action: &Action) -> (&'static str, Option<glib::Variant>) {
         Action::Audio(id) => ("player.audio", Some(id.to_variant())),
         Action::Subtitle(id) => ("player.subtitle", Some(id.unwrap_or(-1).to_variant())),
         Action::LoadSubtitles => ("player.load-subtitles", None),
+        Action::SecondarySubtitle(id) => (
+            "player.secondary-subtitle",
+            Some(id.unwrap_or(-1).to_variant()),
+        ),
+        Action::SecondaryDelay(step) => (
+            "player.secondary-delay",
+            Some(step.unwrap_or(NONE_I64).to_variant()),
+        ),
+        Action::SecondaryPosition(position) => (
+            "player.secondary-position",
+            Some(i64::from(*position).to_variant()),
+        ),
+        Action::ShowOriginalSubtitle(_) => ("player.show-original", None),
+        Action::SubtitleSync => ("player.subtitle-sync", None),
+        Action::UndoSubtitleSync => ("player.undo-subtitle-sync", None),
+        Action::SubtitleDelay(step) => ("player.sub-delay", Some(step.to_variant())),
         Action::Speed(v) => ("player.speed", Some(v.to_variant())),
         Action::Aspect(a) => ("player.aspect", Some(a.key().to_variant())),
         Action::Projection(choice) => (
@@ -153,6 +169,7 @@ fn is_check(action: &Action) -> bool {
     matches!(
         action,
         Action::ToggleSubtitleBackground
+            | Action::ShowOriginalSubtitle(_)
             | Action::ToggleKeepSubStyle
             | Action::ToggleClearerDialogue
             | Action::ToggleLevelHorizon
@@ -229,6 +246,15 @@ impl Inner {
             Box::new(|i, p| {
                 p.get::<i64>()
                     .is_some_and(|id| i.pick_subtitle((id >= 0).then_some(id)))
+            }),
+        );
+        stateful(
+            "secondary-subtitle",
+            glib::VariantTy::INT64,
+            NONE_I64.to_variant(),
+            Box::new(|i, p| {
+                p.get::<i64>()
+                    .is_some_and(|id| i.pick_secondary((id >= 0).then_some(id)))
             }),
         );
         stateful(
@@ -347,6 +373,7 @@ impl Inner {
             ("clearer-dialogue", |i| i.toggle_clearer_dialogue()),
             ("level-horizon", |i| i.toggle_level_horizon()),
             ("keep-sub-style", |i| i.toggle_keep_sub_style()),
+            ("show-original", |i| i.toggle_original_subtitle()),
             ("repeat-ab", |i| i.cycle_ab_loop()),
             ("shuffle", |i| i.toggle_shuffle()),
             ("fill-screen", |i| i.toggle_fill_screen()),
@@ -390,6 +417,8 @@ impl Inner {
         plain("pip", true, |i| i.toggle_pip());
         plain("playlist", true, |i| i.toggle_playlist());
         plain("screenshot", true, |i| i.execute(Command::Screenshot));
+        plain("subtitle-sync", true, |i| i.toggle_subtitle_sync());
+        plain("undo-subtitle-sync", true, |i| i.undo_subtitle_sync());
         plain("reset-sub-delay", true, |i| i.change_delay(false, None));
         plain("reset-audio-delay", true, |i| i.change_delay(true, None));
         plain("clear-recent", true, |i| i.clear_recent());
@@ -397,6 +426,26 @@ impl Inner {
         plain("cast-search", true, |i| i.search_again());
         plain("speech-toggle", true, |i| i.speech_toggle());
         plain("translate-toggle", true, |i| i.translate_toggle());
+        let stepped = |name: &str, run: fn(&Rc<Inner>, i64)| {
+            let action = gio::SimpleAction::new(name, Some(glib::VariantTy::INT64));
+            let weak = weak.clone();
+            action.connect_activate(move |_, param| {
+                if let Some(value) = param.and_then(|p| p.get::<i64>()) {
+                    alive(&weak, |i| run(i, value));
+                }
+            });
+            actions.add_action(&action);
+        };
+        stepped("sub-delay", |i, ms| i.change_delay(false, Some(ms)));
+        stepped("secondary-delay", |i, ms| {
+            i.controller
+                .change_secondary_delay((ms != NONE_I64).then_some(ms))
+        });
+        stepped("secondary-position", |i, position| {
+            if let Ok(position) = u8::try_from(position) {
+                i.controller.set_secondary_position(position);
+            }
+        });
         let cast_to = gio::SimpleAction::new("cast-to", Some(glib::VariantTy::INT64));
         cast_to.connect_activate({
             let weak = weak.clone();

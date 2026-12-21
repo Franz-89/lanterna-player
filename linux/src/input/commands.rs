@@ -467,6 +467,8 @@ impl Inner {
             return;
         }
         let current = self.controller.state().subtitle_track;
+        self.cancel_subtitle_sync(false);
+        self.s.borrow_mut().last_secondary_subtitle = None;
         self.auto_user_chose_subtitle();
         let ids: Vec<i64> = subs.iter().map(|t| t.id).collect();
         let next =
@@ -501,6 +503,7 @@ impl Inner {
         let t = next
             .and_then(|id| audio.iter().find(|t| t.id == id))
             .unwrap_or(&audio[0]);
+        self.cancel_subtitle_sync(false);
         self.controller.select_audio(t.id);
         self.cast_tracks_changed();
         self.osd(

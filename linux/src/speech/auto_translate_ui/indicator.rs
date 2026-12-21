@@ -18,9 +18,16 @@ impl Inner {
             let s = self.s.borrow();
             s.wanted && s.loading == 0
         } && !self.is_audio()
-            && !crate::pip::is_pip()
-            && self.auto_working();
-        let text = show.then(|| i18n::text(Key::TranslateWorking).to_string());
+            && !crate::pip::is_pip();
+        // The alignment of the subtitles with the audio comes before the automatic translation.
+        let text = if show {
+            self.subtitle_sync_status().or_else(|| {
+                self.auto_working()
+                    .then(|| i18n::text(Key::TranslateWorking).to_string())
+            })
+        } else {
+            None
+        };
         let (w, h) = (self.layer.width() as f32, self.layer.height() as f32);
         let (changed, visible) = self.layer.with(|m| {
             let changed = m.set_working(text.as_deref());
@@ -45,6 +52,13 @@ impl Inner {
                 flow
             });
         }
+    }
+
+    /// The working pill is on screen.
+    pub(crate) fn working_pill_visible(&self) -> bool {
+        let (w, h) = (self.layer.width() as f32, self.layer.height() as f32);
+        self.layer
+            .read(|m| m.working_visible(m.content_width(w), h))
     }
 
     fn on_working_tick(self: &Rc<Self>) -> glib::ControlFlow {

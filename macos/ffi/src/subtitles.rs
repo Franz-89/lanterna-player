@@ -123,6 +123,9 @@ pub enum SubtitleSyncOutcome {
 pub trait SubtitleSyncObserver: Send + Sync {
     /// 0..=100, never going back, in steps of 2 below 20 and of 5 above.
     fn progress(&self, percent: u8);
+    /// The alignment is ready and is about to be applied (the app marks the subtitle as chosen by the user
+    /// before it changes). Called on the worker thread, not after `cancel`.
+    fn ready(&self);
     fn finished(&self, outcome: SubtitleSyncOutcome);
 }
 
@@ -200,6 +203,12 @@ impl SubtitleSync {
                         reason: SubtitleSyncRefusal::ReadFailed,
                     }));
                 match outcome {
+                    // The synchronized track is selected: the app is told even if a cancel came at the last
+                    // moment, so what it shows is what the player has.
+                    Some(done @ SubtitleSyncOutcome::Done { .. }) => {
+                        me.release(&run_stop);
+                        me.observer.finished(done);
+                    }
                     Some(outcome) => me.finish(&run_stop, outcome),
                     None => me.release(&run_stop),
                 }
@@ -216,7 +225,8 @@ impl SubtitleSync {
         true
     }
 
-    /// Stops the run, if any. Nothing more is reported for it.
+    /// Stops the run, if any. Nothing more is reported for it, except that a synchronized track that was
+    /// already selected is reported as done.
     pub fn cancel(&self) {
         if let Some(stop) = lock_unpoisoned(&self.stop).take() {
             stop.store(true, Ordering::SeqCst);
@@ -298,6 +308,10 @@ impl Job {
         };
         let correction = synced.correction;
         let loses_styling = synced.loses_styling;
+        if self.stop.load(Ordering::SeqCst) {
+            return None;
+        }
+        self.observer.ready();
         match self
             .player
             .apply_subtitle_sync(&request, synced, self.title.clone(), &self.stop)

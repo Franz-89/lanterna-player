@@ -5,16 +5,26 @@ import LanternaCore
 /// above the subtitles, words the result, and undoes it. The alignment itself runs in the core on a thread of its
 /// own and never changes the subtitle file; the core refuses to apply a result that belongs to another file or other
 /// tracks, and this class cancels the run when the file, the audio or the subtitle change.
-final class SubtitleSyncUI: SubtitleSyncObserver, @unchecked Sendable {
+final class SubtitleSyncUI: @unchecked Sendable {
     private unowned let controls: ControlsController
     private var sync: SubtitleSync?
     private let lock = NSLock()
     /// The percentage of the run that is going; `nil` without one. Main thread.
     private(set) var progress: UInt8?
+    /// How many times the subtitle was marked as chosen by the user (a result being applied, an undo).
+    private(set) var userChoices = 0
     /// The file the run belongs to (a result for another file is dropped).
     private var runPath: String?
+    /// The file of the last run: its result is still told when a cancel came at the last moment.
+    private var lastPath: String?
 
-    init(controls: ControlsController) { self.controls = controls }
+    /// Taken on the main thread: `ready` runs on the worker and must not be the first to touch a lazy property.
+    private let speech: SpeechUI
+
+    init(controls: ControlsController) {
+        speech = controls.speech
+        self.controls = controls
+    }
 
     var isRunning: Bool { progress != nil }
 
@@ -35,12 +45,10 @@ final class SubtitleSyncUI: SubtitleSyncObserver, @unchecked Sendable {
         guard let ffmpeg = FfmpegLocator.find() else { return controls.osd(Strings.text(.speechErrorFfmpeg), severity: .error) }
         let sync = lock.withLock { () -> SubtitleSync in
             if let existing = self.sync { return existing }
-            let created = SubtitleSync(player: ffi, ffmpegPath: ffmpeg, cacheDir: nil, observer: self)
+            let created = SubtitleSync(player: ffi, ffmpegPath: ffmpeg, cacheDir: nil, observer: Forward(self))
             self.sync = created
             return created
         }
-        // A choice of the user: automatic translation leaves the subtitles of this file alone from now on.
-        controls.speech.userChoseSubtitle()
         beginRun(path: info.path)
         if !sync.start(path: info.path, title: Strings.text(.subtitleSyncTrack)) { clear() }
     }
@@ -48,6 +56,7 @@ final class SubtitleSyncUI: SubtitleSyncObserver, @unchecked Sendable {
     /// The run of `path` is under way: the pill shows 0%.
     func beginRun(path: String) {
         runPath = path
+        lastPath = path
         show(0)
     }
 
@@ -73,6 +82,7 @@ final class SubtitleSyncUI: SubtitleSyncObserver, @unchecked Sendable {
     /// The synchronized copy goes back to the original.
     func undo() {
         guard controls.canUndoSync, let path = controls.info?.path, let player = controls.player else { return }
+        userChoices += 1
         controls.speech.userChoseSubtitle()
         player.undoSubtitleSync(path: path) { [weak self] undone in
             guard let self, controls.info?.path == path else { return }
@@ -92,8 +102,8 @@ final class SubtitleSyncUI: SubtitleSyncObserver, @unchecked Sendable {
         let text = Strings.format(.subtitleSyncProgress, ["percent": "\(percent)"])
         controls.syncWorkingText = text
         controls.updateWorking()
-        // Where the pill is not shown (a small window, an audio file) the words come as a notice.
-        if percent == 0 || controls.window.isPip { controls.osd(text) }
+        // Where the pill has no room (a small window, picture in picture, an audio file) the words come as a notice.
+        if !controls.view.working.hasRoom { controls.osd(text) }
     }
 
     private func clear() {
@@ -103,7 +113,13 @@ final class SubtitleSyncUI: SubtitleSyncObserver, @unchecked Sendable {
         controls.updateWorking()
     }
 
-    // MARK: SubtitleSyncObserver (worker thread)
+    // MARK: What the core reports (worker thread, through `Forward`)
+
+    func ready() {
+        DispatchQueue.main.async { [self] in userChoices += 1 }
+        // A choice of the user: automatic translation leaves the subtitles of this file alone from now on.
+        speech.userChoseSubtitle()
+    }
 
     func progress(percent: UInt8) {
         DispatchQueue.main.async { [self] in
@@ -114,18 +130,21 @@ final class SubtitleSyncUI: SubtitleSyncObserver, @unchecked Sendable {
 
     func finished(outcome: SubtitleSyncOutcome) {
         DispatchQueue.main.async { [self] in
-            guard isRunning, controls.info?.path == runPath else { return }
-            clear()
-            switch outcome {
-            case .done(let shiftMs, let variable, let losesStyling):
+            if case .done(let shiftMs, let variable, let losesStyling) = outcome {
+                // The synchronized track is in the player, even when the user cancelled at the last moment.
+                let path = lastPath
+                if isRunning { clear() }
+                guard controls.info?.path == path else { return }
                 controls.reloadSubtitlePreferences()
                 var message = Strings.format(
                     variable ? .subtitleSyncVariable : .subtitleSyncShifted, ["value": DelayFormat.text(Int(shiftMs))])
                 if losesStyling { message += "\n" + Strings.text(.subtitleSyncStyleLost) }
                 controls.osd(message)
-            case .refused(let reason):
-                refused(reason)
+                return
             }
+            guard isRunning, controls.info?.path == runPath else { return }
+            clear()
+            if case .refused(let reason) = outcome { refused(reason) }
         }
     }
 
@@ -141,4 +160,13 @@ final class SubtitleSyncUI: SubtitleSyncObserver, @unchecked Sendable {
             }
         controls.osd(Strings.format(.subtitleSyncRefused, ["reason": Strings.text(why)]), severity: .warning)
     }
+}
+
+/// What the core's thread holds: it does not keep the window side alive.
+private final class Forward: SubtitleSyncObserver, @unchecked Sendable {
+    weak var target: SubtitleSyncUI?
+    init(_ target: SubtitleSyncUI) { self.target = target }
+    func progress(percent: UInt8) { target?.progress(percent: percent) }
+    func ready() { target?.ready() }
+    func finished(outcome: SubtitleSyncOutcome) { target?.finished(outcome: outcome) }
 }

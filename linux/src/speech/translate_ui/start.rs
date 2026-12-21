@@ -47,6 +47,21 @@ impl Inner {
         self.translate.borrow().track.as_ref()?.id
     }
 
+    /// The id of the track the selected translation was made from, when the player still lists it.
+    pub(crate) fn translation_original(&self) -> Option<i64> {
+        if !self.selected_is_translated() {
+            return None;
+        }
+        let original = self.translate.borrow().track.as_ref()?.original.clone()?;
+        match original {
+            SubtitleSource::Track(id) => Some(id),
+            SubtitleSource::Generated(key) if self.speech_track_key().as_ref() == Some(&key) => {
+                self.speech_track_id()
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn translate_take_after_hardware(&self) -> Option<(String, SubtitleSource, Launch)> {
         self.translate.borrow_mut().take_after_hardware()
     }
@@ -175,6 +190,7 @@ impl Inner {
             let mut translate = self.translate.borrow_mut();
             if !setup_only {
                 translate.target = Some(target);
+                translate.original = Some(source.clone());
                 translate.follow = None;
             }
             translate.run = Some(Run {

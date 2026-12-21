@@ -173,6 +173,8 @@ Use the network-enabled DLL set alongside the Windows executable. For a developm
 - [ ] Narrow the window step by step: Picture-in-Picture, Cast, total time, Previous/Next and elapsed time hide in that order, and the seek bar never shrinks below its minimum.
 - [ ] Audio file: the compact window opens 660 px wide, cannot be narrower than 432 px, and has one row with a slider that opens.
 - [ ] Keys: `C`, `0`–`9`, `,` and `.` (paused), `<` and `>`; the shortcuts panel lists them.
+- [ ] On Linux, with a file that has two subtitle tracks: the Subtitles menu shows Delay, Appearance, Second subtitle and Sync with audio in that order; picking a second track shows both lines (the second above the control bar's lift), its Delay and Position submenus move it, and the choice comes back when the file is reopened; for a translated subtitle, "Also show the original" shows the source language; the gear's Subtitles page has the same Second subtitle row.
+- [ ] On Linux, with a video whose subtitles are late: Sync with audio shows "Syncing subtitles (N%)" in the pill above the bar (or as a notice when the bar is hidden), Cancel stops it, a finished run says how far the subtitles moved and selects "Synchronized subtitles", Undo synchronization brings the original back, and the subtitle file on disk is unchanged. Changing file, track or closing the window stops the work.
 
 ## Items still open in the plan that depend on you
 

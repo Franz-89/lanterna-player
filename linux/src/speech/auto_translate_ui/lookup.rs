@@ -109,9 +109,13 @@ impl Inner {
                 self.auto.borrow().file,
             ) && !self.cast_active();
             if select && !complete && auto::needs_translation(&self.auto_need(&target, true)) {
-                self.auto.borrow_mut().resume = lookup_source;
+                self.auto.borrow_mut().resume = lookup_source.clone();
             }
-            self.translate.borrow_mut().target = Some(target);
+            {
+                let mut translate = self.translate.borrow_mut();
+                translate.target = Some(target);
+                translate.original = lookup_source;
+            }
             self.translate_show_track(srt, select);
         }
         self.auto_check();

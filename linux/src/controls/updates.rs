@@ -19,6 +19,8 @@ impl Inner {
     pub(crate) fn on_update(self: &Rc<Self>, update: &Update) {
         match update {
             Update::Loaded(info) => {
+                self.cancel_subtitle_sync(false);
+                self.s.borrow_mut().last_secondary_subtitle = None;
                 self.on_loaded(info);
                 self.speech_loaded(info);
                 self.translate_loaded(info);
@@ -26,6 +28,11 @@ impl Inner {
                 self.auto_check();
                 self.menus_file_changed();
             }
+            Update::SubtitlePrefs => {
+                self.refresh_gear();
+                self.refresh_menu_if_closed();
+            }
+            Update::SubtitleSync(event) => self.on_subtitle_sync_event(event.clone()),
             Update::PreviewLoaded(info) => self.on_preview_loaded(info),
             // A late verdict about the file that is being replaced says nothing about the next one.
             Update::SlowPlayback if self.s.borrow().loading == 0 => {
@@ -52,6 +59,7 @@ impl Inner {
                 self.show_controls();
             }
             Update::Opening => {
+                self.cancel_subtitle_sync(false);
                 self.speech_opening();
                 // A TV playing the old file keeps playing until the new file has loaded
                 // (`cast_file_loaded`), so a refused open does not drop the cast.

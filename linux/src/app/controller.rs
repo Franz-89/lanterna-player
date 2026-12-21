@@ -23,6 +23,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use gtk::glib;
+use lanterna_core::library::resume::SubtitlePrefs;
 use lanterna_core::{
     EndReason, FilePrefs, MediaInfo, PlaybackState, Player, PlayerListener, Projection,
     ProjectionOverride, RecentEntry, Repeat, Result as CoreResult, SeekPrecision, Settings, Track,
@@ -37,6 +38,7 @@ mod bridge;
 mod commands;
 mod recent_files;
 mod settings;
+mod subtitles;
 mod worker;
 
 pub(crate) use bridge::*;
@@ -78,6 +80,11 @@ pub enum Update {
     Screenshot(bool),
     /// A subtitle file was added: it was (true) or not.
     SubtitlesLoaded(bool),
+    /// The open file's remembered second subtitle and synchronized copy changed:
+    /// [`Controller::subtitle_preferences`].
+    SubtitlePrefs,
+    /// A step of the audio alignment of the subtitles finished or advanced.
+    SubtitleSync(crate::tracks::sync::Event),
     /// The 360 projection of the open file changed (detected, or chosen from the menu).
     Projection(Projection),
     /// The settings changed: [`Controller::settings`].
@@ -152,6 +159,8 @@ pub struct Controller {
     /// The open file's remembered preferences, kept here so the menu never has to ask the core
     /// (whose lock a command on the worker thread can hold) from the main thread.
     file_prefs: RefCell<(String, FilePrefs)>,
+    /// The open file's second subtitle and synchronized copy, kept the same way.
+    sub_prefs: RefCell<(String, SubtitlePrefs)>,
     /// The remembered output device is missing and playback runs on the default one.
     device_fallback: Cell<bool>,
     recent: RefCell<RecentState>,
@@ -257,6 +266,7 @@ impl Controller {
             save_timer: RefCell::new(None),
             repeat: Cell::new(Repeat::Off),
             file_prefs: RefCell::new((String::new(), FilePrefs::default())),
+            sub_prefs: RefCell::new((String::new(), SubtitlePrefs::default())),
             device_fallback: Cell::new(false),
             recent: RefCell::new(RecentState::default()),
         });
@@ -382,6 +392,8 @@ impl Controller {
                     *self.media.borrow_mut() = Some(info.clone());
                     *self.file_prefs.borrow_mut() = (info.path.clone(), FilePrefs::default());
                     self.read_file_preferences(info.path.clone());
+                    *self.sub_prefs.borrow_mut() = (info.path.clone(), SubtitlePrefs::default());
+                    self.read_subtitle_preferences();
                     self.check_audio_device();
                     self.notify(&Update::Loaded(info));
                 }
@@ -427,6 +439,20 @@ impl Controller {
                         cached.1 = prefs;
                     }
                 }
+                Raw::SubtitlePrefs { path, prefs } => {
+                    let current = {
+                        let mut cached = self.sub_prefs.borrow_mut();
+                        let current = cached.0 == path;
+                        if current {
+                            cached.1 = prefs;
+                        }
+                        current
+                    };
+                    if current {
+                        self.notify(&Update::SubtitlePrefs);
+                    }
+                }
+                Raw::SubtitleSync(event) => self.notify(&Update::SubtitleSync(event)),
                 Raw::AudioDevice { name, present } => self.on_audio_device(&name, present),
                 Raw::NotOpened => self.notify(&Update::NotOpened),
                 Raw::Rotated {

@@ -48,6 +48,7 @@ impl Inner {
         if self.cast_active() || !self.s.borrow().wanted || self.cast.borrow().closed {
             return;
         }
+        self.cancel_subtitle_sync(false);
         let Some(device) = self
             .cast
             .borrow()

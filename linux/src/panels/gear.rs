@@ -30,6 +30,7 @@ pub enum GearView {
     Root,
     Speed,
     Subtitles,
+    SecondarySubtitles,
     Audio,
     Chapters,
 }
@@ -39,6 +40,7 @@ impl GearView {
         match self {
             Self::Root => None,
             Self::Speed | Self::Subtitles | Self::Audio | Self::Chapters => Some(Self::Root),
+            Self::SecondarySubtitles => Some(Self::Subtitles),
         }
     }
 }
@@ -51,6 +53,10 @@ pub enum GearAction {
     /// `None` turns subtitles off.
     Subtitle(Option<i64>),
     LoadSubtitles,
+    /// The second subtitle: `None` turns it off.
+    SecondarySubtitle(Option<i64>),
+    /// Shows or hides the original of the translation as the second subtitle.
+    ShowOriginal(i64),
     /// Seeks to chapter `index` of the file that was open when the panel was built.
     Chapter {
         load: u64,
@@ -62,7 +68,8 @@ pub enum GearAction {
 pub enum ItemKind {
     Subpanel {
         target: GearView,
-        icon: Icon,
+        /// A page without an icon (the second subtitle) lines its label up with the others.
+        icon: Option<Icon>,
         value: String,
     },
     Action {
@@ -118,6 +125,11 @@ impl GearItem {
                 checked,
                 ..
             } => Some(checked),
+            ItemKind::Action {
+                action: GearAction::ShowOriginal(_),
+                checked,
+                ..
+            } => Some(checked),
             _ => None,
         }
     }
@@ -131,6 +143,8 @@ enum ItemKey {
     Speed(u64),
     Audio(i64),
     Subtitle(Option<i64>),
+    SecondarySubtitle(Option<i64>),
+    ShowOriginal(i64),
     LoadSubtitles,
     Chapter(usize),
 }
@@ -143,6 +157,8 @@ impl GearItem {
                 GearAction::Speed(speed) => ItemKey::Speed(speed.to_bits()),
                 GearAction::Audio(id) => ItemKey::Audio(*id),
                 GearAction::Subtitle(id) => ItemKey::Subtitle(*id),
+                GearAction::SecondarySubtitle(id) => ItemKey::SecondarySubtitle(*id),
+                GearAction::ShowOriginal(id) => ItemKey::ShowOriginal(*id),
                 GearAction::LoadSubtitles => ItemKey::LoadSubtitles,
                 GearAction::Chapter { index, .. } => ItemKey::Chapter(*index),
             },
@@ -274,6 +290,16 @@ impl GearPanel {
         }
         if self.view == GearView::Chapters && (state.chapters.is_empty() || state.load.is_none()) {
             self.switch_view(GearView::Root, state, None);
+            return RefreshResult::StructureChanged;
+        }
+        if self.view == GearView::SecondarySubtitles
+            && !menus::has_secondary_subtitles(&state.menu, can_video(&state.menu))
+        {
+            self.switch_view(
+                GearView::Subtitles,
+                state,
+                Some(GearView::SecondarySubtitles),
+            );
             return RefreshResult::StructureChanged;
         }
         let (title, items) = build_view(self.view, state);
@@ -647,6 +673,15 @@ fn can_video(s: &MenuState) -> bool {
 
 fn subtitle_summary(s: &MenuState) -> String {
     s.subtitle_current
+        .or(s.secondary.current)
+        .and_then(|id| s.subtitles.iter().find(|t| t.id == id))
+        .map(|t| t.label.clone())
+        .unwrap_or_else(|| i18n::subtitles_none().to_string())
+}
+
+fn secondary_summary(s: &MenuState) -> String {
+    s.secondary
+        .current
         .and_then(|id| s.subtitles.iter().find(|t| t.id == id))
         .map(|t| t.label.clone())
         .unwrap_or_else(|| i18n::subtitles_none().to_string())
@@ -719,6 +754,8 @@ fn items_from_entries(entries: Vec<Entry>) -> Vec<GearItem> {
                     Action::Audio(id) => GearAction::Audio(id),
                     Action::Subtitle(id) => GearAction::Subtitle(id),
                     Action::LoadSubtitles => GearAction::LoadSubtitles,
+                    Action::SecondarySubtitle(id) => GearAction::SecondarySubtitle(id),
+                    Action::ShowOriginalSubtitle(id) => GearAction::ShowOriginal(id),
                     _ => return None,
                 };
                 Some(GearItem {
@@ -748,7 +785,7 @@ fn build_view(view: GearView, g: &GearState) -> (Option<String>, Vec<GearItem>) 
                     enabled: s.has_media,
                     kind: ItemKind::Subpanel {
                         target: GearView::Speed,
-                        icon: Icon::Speed,
+                        icon: Some(Icon::Speed),
                         value: i18n::speed_label(s.speed),
                     },
                 },
@@ -757,7 +794,7 @@ fn build_view(view: GearView, g: &GearState) -> (Option<String>, Vec<GearItem>) 
                     enabled: video,
                     kind: ItemKind::Subpanel {
                         target: GearView::Subtitles,
-                        icon: Icon::ClosedCaption,
+                        icon: Some(Icon::ClosedCaption),
                         value: subtitle_summary(s),
                     },
                 },
@@ -768,7 +805,7 @@ fn build_view(view: GearView, g: &GearState) -> (Option<String>, Vec<GearItem>) 
                     enabled: true,
                     kind: ItemKind::Subpanel {
                         target: GearView::Audio,
-                        icon: Icon::GraphicEq,
+                        icon: Some(Icon::GraphicEq),
                         value: audio_summary(s),
                     },
                 });
@@ -779,7 +816,7 @@ fn build_view(view: GearView, g: &GearState) -> (Option<String>, Vec<GearItem>) 
                     enabled: !g.casting,
                     kind: ItemKind::Subpanel {
                         target: GearView::Chapters,
-                        icon: Icon::FormatListBulleted,
+                        icon: Some(Icon::FormatListBulleted),
                         value: chapter_summary(g),
                     },
                 });
@@ -806,8 +843,21 @@ fn build_view(view: GearView, g: &GearState) -> (Option<String>, Vec<GearItem>) 
                     checked: false,
                 },
             });
+            items.push(GearItem {
+                label: i18n::text(Key::SecondSubtitle).to_string(),
+                enabled: menus::has_secondary_subtitles(s, video),
+                kind: ItemKind::Subpanel {
+                    target: GearView::SecondarySubtitles,
+                    icon: None,
+                    value: secondary_summary(s),
+                },
+            });
             (Some(i18n::menu_subtitles().to_string()), items)
         }
+        GearView::SecondarySubtitles => (
+            Some(i18n::text(Key::SecondSubtitle).to_string()),
+            items_from_entries(menus::secondary_subtitle_track_entries(s, video)),
+        ),
         GearView::Audio => (
             Some(i18n::menu_audio().to_string()),
             items_from_entries(menus::audio_track_entries(s)),

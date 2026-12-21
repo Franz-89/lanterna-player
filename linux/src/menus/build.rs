@@ -2,6 +2,8 @@
 
 use super::*;
 
+use lanterna_core::engine::player::{SECONDARY_SUBTITLE_MAX_POSITION, SECONDARY_SUBTITLE_POSITION};
+
 /// The choices of the 360 submenu, in display order, with the key the menu action carries.
 pub fn projection_choices() -> [(Option<ProjectionOverride>, &'static str, &'static str); 4] {
     let mono = StereoLayout::Mono;
@@ -192,27 +194,69 @@ pub(super) fn menu_keys(label: &str, commands: &[Command]) -> String {
     i18n::menu_keys(label, &keys.join(" / "))
 }
 
-/// The delay line and its reset, for the subtitles (`audio` false) or the audio track.
-pub(super) fn delay_items(delay: f64, audio: bool, enabled: bool) -> [Entry; 2] {
+/// The audio delay line and its reset.
+pub(super) fn audio_delay_items(delay: f64, enabled: bool) -> [Entry; 2] {
     let value = i18n::text_with(
         Key::MenuDelay,
         &[("value", &i18n::delay_ms(delay_millis(delay)))],
     );
-    let (keys, reset) = if audio {
-        (
-            [Command::AudioDelay(-50), Command::AudioDelay(50)],
+    let keys = [Command::AudioDelay(-50), Command::AudioDelay(50)];
+    [
+        plain(Action::DelayValue, menu_keys(&value, &keys), false, None),
+        plain(
             Action::ResetAudioDelay,
+            i18n::reset_delay(),
+            enabled && delay != 0.0,
+            None,
+        ),
+    ]
+}
+
+/// The delay submenu of a subtitle: its title shows the delay (and the keys, for the primary one),
+/// the entries move it earlier or later and reset it.
+pub(super) fn subtitle_delay(delay: f64, secondary: bool, enabled: bool) -> Entry {
+    let ms = delay_millis(delay);
+    let label = i18n::text_with(Key::MenuDelay, &[("value", &i18n::delay_ms(ms))]);
+    let (label, step, earlier, later, reset) = if secondary {
+        (
+            label,
+            "50",
+            Action::SecondaryDelay(Some(-50)),
+            Action::SecondaryDelay(Some(50)),
+            Action::SecondaryDelay(None),
         )
     } else {
         (
-            [Command::SubtitleDelay(-100), Command::SubtitleDelay(100)],
+            menu_keys(
+                &label,
+                &[Command::SubtitleDelay(-100), Command::SubtitleDelay(100)],
+            ),
+            "100",
+            Action::SubtitleDelay(-100),
+            Action::SubtitleDelay(100),
             Action::ResetSubtitleDelay,
         )
     };
-    [
-        plain(Action::DelayValue, menu_keys(&value, &keys), false, None),
-        plain(reset, i18n::reset_delay(), enabled && delay != 0.0, None),
-    ]
+    let step = i18n::text_with(Key::DelayMs, &[("value", step)]);
+    Entry::Submenu {
+        label,
+        enabled,
+        items: vec![
+            plain(
+                earlier,
+                i18n::text_with(Key::SubtitleEarlier, &[("value", &step)]),
+                true,
+                None,
+            ),
+            plain(
+                later,
+                i18n::text_with(Key::SubtitleLater, &[("value", &step)]),
+                true,
+                None,
+            ),
+            plain(reset, i18n::reset_delay(), ms != 0, None),
+        ],
+    }
 }
 
 pub(super) fn output_devices(s: &MenuState) -> Vec<Entry> {
@@ -338,6 +382,113 @@ pub fn audio_track_entries(s: &MenuState) -> Vec<Entry> {
         .collect()
 }
 
+/// The second subtitle's choices: Off, the tracks other than the primary one, and the original of
+/// a translation.
+pub fn secondary_subtitle_track_entries(s: &MenuState, video: bool) -> Vec<Entry> {
+    let second = s.secondary;
+    let mut items = vec![radio(
+        Action::SecondarySubtitle(None),
+        i18n::subtitles_none(),
+        second.current.is_none(),
+    )];
+    items.extend(
+        s.subtitles
+            .iter()
+            .filter(|t| Some(t.id) != s.subtitle_current)
+            .map(|t| {
+                radio(
+                    Action::SecondarySubtitle(Some(t.id)),
+                    &t.label,
+                    second.current == Some(t.id),
+                )
+            }),
+    );
+    if let Some(id) = second.original {
+        items.push(toggle(
+            Action::ShowOriginalSubtitle(id),
+            i18n::text(Key::SubtitleShowOriginal),
+            second.current == Some(id),
+            video,
+            None,
+        ));
+    }
+    items
+}
+
+/// A second subtitle needs a track other than the primary one.
+pub fn has_secondary_subtitles(s: &MenuState, video: bool) -> bool {
+    video && s.subtitles.iter().any(|t| Some(t.id) != s.subtitle_current)
+}
+
+fn secondary_subtitles(s: &MenuState, video: bool) -> Entry {
+    let second = s.secondary;
+    let mut items = secondary_subtitle_track_entries(s, video);
+    let enabled = second.current.is_some();
+    let position = second.position.unwrap_or(SECONDARY_SUBTITLE_POSITION);
+    items.extend([
+        Entry::Separator,
+        subtitle_delay(second.delay, true, enabled),
+        Entry::Submenu {
+            label: i18n::text_with(
+                Key::SecondarySubtitlePosition,
+                &[("value", &position.to_string())],
+            ),
+            enabled,
+            items: vec![
+                plain(
+                    Action::SecondaryPosition(position.saturating_sub(5)),
+                    i18n::text(Key::SubtitleHigher),
+                    position > 0,
+                    None,
+                ),
+                plain(
+                    Action::SecondaryPosition((position + 5).min(SECONDARY_SUBTITLE_MAX_POSITION)),
+                    i18n::text(Key::SubtitleLower),
+                    position < SECONDARY_SUBTITLE_MAX_POSITION,
+                    None,
+                ),
+                plain(
+                    Action::SecondaryPosition(SECONDARY_SUBTITLE_POSITION),
+                    i18n::text(Key::SubtitleResetPosition),
+                    position != SECONDARY_SUBTITLE_POSITION,
+                    None,
+                ),
+            ],
+        },
+    ]);
+    Entry::Submenu {
+        label: i18n::text(Key::SecondSubtitle).into(),
+        enabled: has_secondary_subtitles(s, video),
+        items,
+    }
+}
+
+/// The alignment entry: start (or cancel, with the percent), or undo once it is done.
+fn sync_entry(s: &MenuState, video: bool) -> Entry {
+    let sync = s.subtitle_sync;
+    if sync.undo {
+        return plain(
+            Action::UndoSubtitleSync,
+            i18n::text(Key::SubtitleSyncUndo),
+            video,
+            None,
+        );
+    }
+    let label = match sync.progress {
+        Some(percent) => i18n::text_with(
+            Key::SubtitleSyncCancel,
+            &[("percent", &percent.to_string())],
+        ),
+        None => i18n::text(Key::SubtitleSyncAudio).into(),
+    };
+    plain(
+        Action::SubtitleSync,
+        label,
+        sync.progress.is_some() || (video && sync.enabled),
+        None,
+    )
+}
+
 /// "Off" and the subtitle tracks as radio entries; `video` is false for a file with no picture.
 pub fn subtitle_track_entries(s: &MenuState, video: bool) -> Vec<Entry> {
     let mut entries = vec![radio_when(
@@ -386,9 +537,8 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
     let (video, flat_video) = (can.video, can.flat_video);
     let mut audio = audio_track_entries(s);
     audio.push(Entry::Separator);
-    audio.extend(delay_items(
+    audio.extend(audio_delay_items(
         s.audio_delay,
-        true,
         s.has_media && !s.audio.is_empty(),
     ));
     audio.push(Entry::Submenu {
@@ -411,8 +561,8 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         video,
         None,
     ));
-    subtitles.extend(delay_items(s.sub_delay, false, video));
-    subtitles.push(Entry::Submenu {
+    subtitles.push(subtitle_delay(s.sub_delay, false, video));
+    let mut appearance = vec![Entry::Submenu {
         label: i18n::subtitle_size().into(),
         enabled: true,
         items: SUBTITLE_SIZES
@@ -425,8 +575,8 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
                 )
             })
             .collect(),
-    });
-    subtitles.push(toggle(
+    }];
+    appearance.push(toggle(
         Action::ToggleSubtitleBackground,
         i18n::subtitle_background(),
         s.subtitle_background,
@@ -434,7 +584,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         None,
     ));
     if s.sub_style.shown {
-        subtitles.push(if s.sub_style.no_encoder {
+        appearance.push(if s.sub_style.no_encoder {
             toggle(
                 Action::ToggleKeepSubStyle,
                 i18n::text(Key::MenuKeepSubStyleNoEncoder),
@@ -452,6 +602,13 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             )
         });
     }
+    subtitles.push(Entry::Submenu {
+        label: i18n::text(Key::SubtitleAppearance).into(),
+        enabled: true,
+        items: appearance,
+    });
+    subtitles.push(secondary_subtitles(s, video));
+    subtitles.push(sync_entry(s, video));
     subtitles.extend(speech_items(s));
     subtitles.push(translate_item(s));
     let speeds = speed_entries(s);
