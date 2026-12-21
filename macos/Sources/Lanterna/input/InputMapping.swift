@@ -49,6 +49,8 @@ enum KeyAction: Equatable {
     case markIntro
     /// T : the sleep timer's next setting.
     case cycleSleepTimer
+    /// ⌘V : plays the address on the clipboard.
+    case pasteAddress
 
     /// Whether the action belongs to 360 video: elsewhere the key is left alone.
     var needs360: Bool {
@@ -73,11 +75,12 @@ enum KeyMap {
     static let left: UInt16 = 123, right: UInt16 = 124, down: UInt16 = 125, up: UInt16 = 126
 
     /// `characters` is `charactersIgnoringModifiers`. Keys with ⌘, ⌃ or ⌥ are never ours (menu shortcuts
-    /// and system ones) except the 360 keys: ⌥ + arrows and ⌘+ / ⌘− (⌃ + arrows belong to Mission
+    /// and system ones) except ⌘V (the copied address) and the 360 keys: ⌥ + arrows and ⌘+ / ⌘− (⌃ + arrows belong to Mission
     /// Control's spaces); ⇧ only changes the arrows.
     static func action(keyCode: UInt16, characters: String?, modifiers: NSEvent.ModifierFlags) -> KeyAction? {
         let mods = modifiers.intersection([.command, .control, .option, .shift])
         if let action = view360Action(keyCode: keyCode, characters: characters, modifiers: mods) { return action }
+        if mods == [.command], characters?.lowercased() == "v" { return .pasteAddress }
         let shift = mods == [.shift]
         guard mods.isEmpty || shift else { return nil }
         switch keyCode {

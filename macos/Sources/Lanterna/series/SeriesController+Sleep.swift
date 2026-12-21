@@ -47,6 +47,12 @@ extension SeriesController {
             restoreVolume()
             return
         }
+        // The volume belongs to the receiver while the audio goes out as a bitstream. When that begins in the middle
+        // of a fade, the level the fade took is given back.
+        if controls.passthroughActive {
+            restoreVolume()
+            return
+        }
         guard !controls.cast.isActive, controls.hasMedia else { return }
         let base = fadeBase ?? controls.state.volume
         fadeBase = base

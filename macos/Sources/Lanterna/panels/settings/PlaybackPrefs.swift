@@ -70,7 +70,7 @@ enum RecentRules {
     static let rowPitch: CGFloat = 46
     static let bottomPad: CGFloat = 6
 
-    static func name(_ entry: RecentEntry) -> String { URL(fileURLWithPath: entry.path).lastPathComponent }
+    static func name(_ entry: RecentEntry) -> String { SourceName.display(entry.path) }
 
     /// How much of the file was watched, 0 to 1.
     static func progress(_ entry: RecentEntry) -> CGFloat {

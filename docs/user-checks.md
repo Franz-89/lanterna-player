@@ -34,6 +34,15 @@ Use the network-enabled DLL set alongside the Windows executable. For a developm
 - [ ] Submit an address over 8 KiB from Open ▸ Address… and with Ctrl+V. Verify both routes show the invalid address notice. Close the dialog with Esc and confirm it can reopen.
 - [ ] At high DPI, verify the dark address field with keyboard navigation, paste and Esc. Verify F1, the Statistics controls and screen-reader labels. Compare `--measure` startup timing with the preceding build.
 
+## macOS: addresses, passthrough, statistics and speed
+
+- [ ] With a network-enabled libmpv (the bundled one has no network), open a real MP4 over HTTPS from File ▸ Address… (⌘L) and paste a real address with ⌘V on the video and on the start screen. Check that ⌘V inside the sheet's field still pastes.
+- [ ] Reopen it from recents after watching past the resume threshold and check it resumes. Check the address is not in the Dock or Finder recent documents.
+- [ ] Open an address with dummy credentials and a query. Check the window title, recents, Statistics copy and Console log show no credentials or query.
+- [ ] With a compatible HDMI receiver and a build that has the S/PDIF muxer, play AC-3 with passthrough on. Check the volume bar, mute, Audio menu and keys are disabled with the notice, VoiceOver reads it, and normal audio has working volume again.
+- [ ] Open Video ▸ Statistics (⌘I) on a real 4K HDR video: check the rows, that hardware decoding reads VideoToolbox, copy, Esc, scrolling in a small window and VoiceOver. Open another file with the panel open.
+- [ ] Choose 1.5× for one file, advance within its playlist (it carries), reopen the file (it comes back at 1.5×), open a new file from Finder (it starts at 1×).
+
 ## Common features (3.P)
 
 - [ ] Clearer dialogue: listen to a real movie with stereo output and a 5.1 track; the selected filter needs to be confirmed or adjusted.

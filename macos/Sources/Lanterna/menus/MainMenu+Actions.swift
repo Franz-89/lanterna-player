@@ -9,6 +9,8 @@ extension MainMenu {
     // MARK: Actions
 
     @objc func showAbout(_ sender: Any?) { controls.showAbout() }
+    @objc func openAddress(_ sender: Any?) { openAddressSheet() }
+    @objc func showStatistics(_ sender: Any?) { controls.toggleStatistics() }
     /// The submenu's own item: it only needs an action so that it can be enabled and disabled.
     @objc func openSubmenu(_ sender: Any?) {}
     @objc func runMenuAction(_ sender: NSMenuItem) {
@@ -46,9 +48,11 @@ extension MainMenu {
         case .toggleTopmost: toggleTopmost(nil)
         case .togglePip: togglePip(nil)
         case .openFile: openFile()
+        case .openAddress: openAddress(nil)
+        case .showStatistics: showStatistics(nil)
         case .openSettings: showSettings(nil)
         case .openAbout: showAbout(nil)
-        case .openRecent(let url): openPath(url.path)
+        case .openRecent(let path): openPath(path)
         case .clearRecents: recents.clear()
         case .markIntroStart: controls.series.markIntroStart()
         case .markIntroEnd: controls.series.markIntroEnd()
@@ -96,6 +100,7 @@ extension MainMenu {
     @objc func toggleFullscreen(_ sender: Any?) { window.toggleFullScreen(nil) }
 
     @objc func toggleMute(_ sender: Any?) {
+        if controls.passthroughBlocksMute() { return }
         let muted = !controls.state.muted
         player()?.setMuted(muted)
         controls.osd(muted ? Strings.muted : Strings.unmuted)
@@ -187,6 +192,7 @@ extension MainMenu {
     }
 
     private func setVolume(_ volume: Double) {
+        if controls.passthroughVolumeNotice() { return }
         let clamped = min(max(volume, 0), controls.cast.isActive ? 100 : InputController.maxVolume)
         player()?.setVolume(clamped)
         controls.osd(Strings.volume(clamped))
