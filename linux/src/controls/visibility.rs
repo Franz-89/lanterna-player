@@ -83,6 +83,7 @@ impl Inner {
             && !st.eof_reached
             && !s.popover_open
             && !s.panel_open
+            && s.full_question.is_none()
     }
 
     /// The bar in layer coordinates, within the room the side panel leaves.

@@ -45,6 +45,10 @@ The Linux player: a native Rust app (`linux/`, crate `lanterna-linux`) built wit
 - Commands from the phone run on the main thread through the keyboard and bar paths (volume with the passthrough notice, next/previous, tracks, speed, full screen, the series skip button, the TV while casting), and are dropped while a file loads. State goes to the phone live, only while a phone is connected.
 - No firewall prompt and no public-network warning, as for casting. The address is chosen at start: after a network change turn the remote off and on. The link uses the first private network of a usable interface (127.0.0.1 when there is none); a firewall zone that blocks the port is the user's to open. The Flatpak's `--share=network` is enough to listen.
 
+## Insta360 previews
+
+- **Full resolution offer.** Explicitly opening an Insta360 low-resolution preview (an `LRV_…` file) that has a complete original beside it (both lens files, or a two-track original) asks "Play the video at full resolution?" in an `adw::AlertDialog`: "Play at full resolution" is the default, "Keep the preview", Esc or closing the dialog keeps the preview. The same wording and rules as Windows. It is asked for every explicit open (file manager, command line, second instance, picker, drop, Recent files and Continue watching, MPRIS OpenUri); playlist steps, the slow-playback fallback and series advance never ask. Nothing is opened until the answer; the window behind takes no commands while the question is up, and a file opened meanwhile takes the question back, and the pointer and controls show while it is up. Closing the window with the question up opens nothing.
+
 ## Distribution (Flatpak)
 
 - One sandboxed build for every distribution, in `linux/flatpak/`; CI builds it for x86_64 next to the native build, clippy and tests. Build steps: the README and `docs/agent/system/build-linux.md`.

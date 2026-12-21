@@ -84,7 +84,14 @@ impl Inner {
                 self.show_cursor();
                 self.show_controls();
             }
+            Update::FullResolution {
+                serial,
+                paths,
+                index,
+                original,
+            } => self.ask_full_resolution(*serial, paths.clone(), *index, original.clone()),
             Update::Opening => {
+                self.withdraw_full_question();
                 // Whoever opens a file is awake: no suspend or shut down after it.
                 self.end_countdown_cancelled("another file was requested");
                 self.cancel_subtitle_sync(false);
