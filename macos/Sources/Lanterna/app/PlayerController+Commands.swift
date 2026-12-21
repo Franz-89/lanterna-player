@@ -29,6 +29,7 @@ extension PlayerController {
         run("previous chapter") { try $0.previousChapter() }
     }
     func selectAudio(_ id: Int64) {
+        subtitleSync?.tracksChanged()
         run("audio track") { try $0.selectAudio(id: id) }
         cast?.tracksChanged()
     }
@@ -48,6 +49,55 @@ extension PlayerController {
             guard player.state().path == path else { return }
             let prefs = player.filePreferences()
             DispatchQueue.main.async { done(prefs) }
+        }
+    }
+
+    /// Reads what is remembered about the second subtitle and the synchronized copy of `path`; `done` runs on the
+    /// main thread (nothing when another file plays).
+    func readSubtitlePreferences(path: String, done: @escaping (SubtitlePreferences) -> Void) {
+        run("read subtitle preferences") { player in
+            guard player.state().path == path else { return }
+            let prefs = player.subtitlePreferences()
+            DispatchQueue.main.async { done(prefs) }
+        }
+    }
+
+    /// Selects the second subtitle track (`nil`: off) of `path`; `done` runs on the main thread afterwards.
+    func selectSecondarySubtitle(_ id: Int64?, path: String, done: @escaping () -> Void) {
+        run("second subtitle") { player in
+            guard player.state().path == path else { return }
+            try player.selectSecondarySubtitle(id: id)
+            DispatchQueue.main.async { done() }
+        }
+    }
+
+    /// Sets the delay of the second subtitle, in milliseconds (a step from the one the core has, or 0 for `nil`).
+    func changeSecondaryDelay(step: Int?, path: String, done: @escaping (SubtitlePreferences) -> Void) {
+        run("second subtitle delay") { player in
+            guard player.state().path == path else { return }
+            let old = DelayFormat.millis(player.subtitlePreferences().secondaryDelay ?? 0)
+            let ms = step.map { old &+ $0 } ?? 0
+            try player.setSecondarySubtitleDelay(seconds: Double(ms) / 1000)
+            let prefs = player.subtitlePreferences()
+            DispatchQueue.main.async { done(prefs) }
+        }
+    }
+
+    func setSecondaryPosition(_ position: UInt8, path: String, done: @escaping (SubtitlePreferences) -> Void) {
+        run("second subtitle position") { player in
+            guard player.state().path == path else { return }
+            try player.setSecondarySubtitlePosition(position: position)
+            let prefs = player.subtitlePreferences()
+            DispatchQueue.main.async { done(prefs) }
+        }
+    }
+
+    /// Brings back the subtitle a synchronization replaced; `done` runs on the main thread with whether it did.
+    func undoSubtitleSync(path: String, done: @escaping (Bool) -> Void) {
+        run("undo subtitle sync") { player in
+            guard player.state().path == path else { return }
+            let undone = (try? player.undoSubtitleSync()) ?? false
+            DispatchQueue.main.async { done(undone) }
         }
     }
 
@@ -150,6 +200,7 @@ extension PlayerController {
 
     /// Loads an external subtitle file; `done` is called on the main thread with the failure, if any.
     func addSubtitleFile(_ path: String, done: @escaping (Error?) -> Void) {
+        subtitleSync?.tracksChanged()
         perform { try $0.addSubtitleFile(path: path) } done: { done($0) }
     }
 

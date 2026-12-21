@@ -18,7 +18,7 @@ import Testing
     private var local: PlaybackState {
         PlaybackState(
             path: "/a.mp4", position: 5, duration: 100, paused: true, volume: 90, muted: false, speed: 2,
-            audioTrack: 1, subtitleTrack: nil, eofReached: true, buffering: false, buffered: 50)
+            audioTrack: 1, subtitleTrack: nil, secondarySubtitleTrack: nil, eofReached: true, buffering: false, buffered: 50)
     }
 
     // MARK: The bar
@@ -153,7 +153,10 @@ import Testing
             var s = MenuState()
             s.hasMedia = true
             s.subStyle = style
-            return MenuModel.subtitles(s).first { if case .item(.toggleKeepSubStyle, _, _, _, _) = $0 { true } else { false } }
+            for case .submenu(let title, _, let items) in MenuModel.subtitles(s) where title == Strings.text(.subtitleAppearance) {
+                return items.first { if case .item(.toggleKeepSubStyle, _, _, _, _) = $0 { true } else { false } }
+            }
+            return nil
         }
         #expect(entry(SubStyleMenuState()) == nil)
         guard case .item(_, let title, let checked, let enabled, _)? = entry(SubStyleMenuState(shown: true, on: true)) else {

@@ -65,23 +65,97 @@ enum MenuModel {
         }
     }
 
+    /// The Subtitles menu, in the order of the Windows menu: the tracks, loading a file, the delay, the
+    /// appearance, the second subtitle, the synchronization with the audio, then generated and translated subtitles.
     static func subtitles(_ s: MenuState) -> [MenuEntry] {
         let video = s.hasMedia && !s.isAudioFile
         var entries = subtitleTracks(s)
         entries.append(.separator)
         entries.append(choice(.loadSubtitles, Strings.loadSubtitles, checked: false, enabled: video))
-        entries += delay(s.subtitleDelay, audio: false, enabled: video)
-        entries.append(.submenu(title: Strings.text(.subtitleSize), enabled: true, items: SubtitleSizes.all.map {
-            choice(.subtitleSize($0.size), Strings.text($0.key), checked: s.subtitleSize == $0.size)
-        }))
-        entries.append(choice(.toggleSubtitleBackground, Strings.text(.subtitleBackground), checked: s.subtitleBackground, enabled: true))
+        entries.append(delayMenu(s.subtitleDelay, secondary: false, enabled: video))
+        entries.append(.submenu(title: Strings.text(.subtitleAppearance), enabled: true, items: appearance(s)))
+        entries.append(secondarySubtitles(s, video: video))
+        entries.append(syncEntry(s, video: video))
+        entries += speechEntries(s, video: video)
+        return entries
+    }
+
+    /// Size, background and, while casting could print them, the keep-the-style choice.
+    private static func appearance(_ s: MenuState) -> [MenuEntry] {
+        var entries = [
+            MenuEntry.submenu(title: Strings.text(.subtitleSize), enabled: true, items: SubtitleSizes.all.map {
+                choice(.subtitleSize($0.size), Strings.text($0.key), checked: s.subtitleSize == $0.size)
+            }),
+            choice(.toggleSubtitleBackground, Strings.text(.subtitleBackground), checked: s.subtitleBackground, enabled: true),
+        ]
         if s.subStyle.shown {
             entries.append(s.subStyle.noEncoder
                 ? choice(.toggleKeepSubStyle, Strings.text(.menuKeepSubStyleNoEncoder), checked: false, enabled: false)
                 : choice(.toggleKeepSubStyle, Strings.text(.menuKeepSubStyle), checked: s.subStyle.on, enabled: true))
         }
-        entries += speechEntries(s, video: video)
         return entries
+    }
+
+    /// "Delay: +300 ms" with the earlier, later and reset choices below it. The first track moves by 100 ms, the
+    /// second by 50 ms.
+    static func delayMenu(_ seconds: Double, secondary: Bool, enabled: Bool) -> MenuEntry {
+        let ms = DelayFormat.millis(seconds)
+        let step = Strings.format(.delayMs, ["value": secondary ? "50" : "100"])
+        let size = secondary ? 50 : DelayFormat.subtitleStep
+        return .submenu(title: DelayFormat.menuLabel(seconds), enabled: enabled, items: [
+            choice(secondary ? .secondaryDelay(-size) : .subtitleDelay(-size),
+                   Strings.format(.subtitleEarlier, ["value": step]), checked: false),
+            choice(secondary ? .secondaryDelay(size) : .subtitleDelay(size),
+                   Strings.format(.subtitleLater, ["value": step]), checked: false),
+            choice(secondary ? .secondaryDelay(nil) : .resetSubtitleDelay, Strings.text(.resetDelay), checked: false, enabled: ms != 0),
+        ])
+    }
+
+    /// The tracks that can be the second one: every track but the one shown first.
+    static func hasSecondarySubtitles(_ s: MenuState, video: Bool) -> Bool {
+        video && s.subtitles.contains { $0.id != s.subtitleCurrent }
+    }
+
+    /// Off, the other tracks and, for a translation, its original: shared by the menu and the gear panel.
+    static func secondaryTracks(_ s: MenuState, video: Bool) -> [MenuEntry] {
+        var entries = [choice(.secondarySubtitle(nil), Strings.subtitlesNone, checked: s.secondary.current == nil)]
+        entries += s.subtitles.filter { $0.id != s.subtitleCurrent }.map {
+            choice(.secondarySubtitle($0.id), $0.label, checked: s.secondary.current == $0.id)
+        }
+        if let original = s.secondary.original {
+            entries.append(choice(.showOriginalSubtitle(original), Strings.text(.subtitleShowOriginal),
+                                  checked: s.secondary.current == original, enabled: video))
+        }
+        return entries
+    }
+
+    private static func secondarySubtitles(_ s: MenuState, video: Bool) -> MenuEntry {
+        let enabled = s.secondary.current != nil
+        let standard = secondarySubtitleDefaultPosition()
+        let top = secondarySubtitleMaxPosition()
+        let position = s.secondary.position ?? standard
+        var entries = secondaryTracks(s, video: video)
+        entries.append(.separator)
+        entries.append(delayMenu(s.secondary.delay, secondary: true, enabled: enabled))
+        entries.append(.submenu(
+            title: Strings.format(.secondarySubtitlePosition, ["value": "\(position)"]), enabled: enabled,
+            items: [
+                choice(.secondaryPosition(position >= 5 ? position - 5 : 0), Strings.text(.subtitleHigher), checked: false,
+                       enabled: position > 0),
+                choice(.secondaryPosition(min(position + 5, top)), Strings.text(.subtitleLower), checked: false,
+                       enabled: position < top),
+                choice(.secondaryPosition(standard), Strings.text(.subtitleResetPosition), checked: false,
+                       enabled: position != standard),
+            ]))
+        return .submenu(title: Strings.text(.secondSubtitle), enabled: hasSecondarySubtitles(s, video: video), items: entries)
+    }
+
+    /// "Synchronize with audio", the percentage with a way to cancel while it runs, or the way back afterwards.
+    private static func syncEntry(_ s: MenuState, video: Bool) -> MenuEntry {
+        let sync = s.subtitleSync
+        if sync.undo { return choice(.undoSubtitleSync, Strings.text(.subtitleSyncUndo), checked: false, enabled: video) }
+        let title = sync.progress.map { Strings.format(.subtitleSyncCancel, ["percent": "\($0)"]) } ?? Strings.text(.subtitleSyncAudio)
+        return choice(.subtitleSync, title, checked: false, enabled: sync.progress != nil || (video && sync.enabled))
     }
 
     /// The entry that generates (or stops generating) subtitles, the language of the speech, and the entry that

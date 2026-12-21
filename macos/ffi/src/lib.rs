@@ -40,6 +40,7 @@ pub mod cast;
 mod speech;
 mod speech_ctl;
 mod strings;
+mod subtitles;
 
 pub use about::*;
 pub use cast::*;
@@ -52,6 +53,7 @@ pub use player::*;
 pub use recent::*;
 pub use settings::*;
 pub use speech_ctl::*;
+pub use subtitles::*;
 pub use thumbnail::*;
 pub use ui_language::*;
 pub use view360::*;

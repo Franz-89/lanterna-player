@@ -163,6 +163,7 @@ final class InputController {
         let tracks = controls.info?.tracks.filter { $0.kind == .subtitle } ?? []
         guard !tracks.isEmpty else { return controls.osd(Strings.noSubtitles) }
         if let current = controls.state.subtitleTrack { controls.lastSubtitleTrack = current }
+        controls.lastSecondarySubtitleTrack = nil
         let id = TrackCycle.next(ids: tracks.map(\.id), current: controls.state.subtitleTrack, allowOff: true)
         player.selectSubtitle(id)
         if let id, let track = tracks.first(where: { $0.id == id }) {

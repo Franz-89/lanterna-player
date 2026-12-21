@@ -66,6 +66,14 @@ Use the network-enabled DLL set alongside the Windows executable. For a developm
 - [ ] Synchronize an ASS or VTT track and check the result notice mentions style and position loss. Select a generated or translated track, reopen the video, and check that it stays primary. Promote a secondary track to primary and check that reopening leaves the secondary slot empty.
 - [ ] Run the NAS regression with `LANTERNA_SYNC_MOVIES` pointing to the film folders and `LANTERNA_SYNC_SUBTITLES` pointing to the matching SRTs. Use `cargo test --release -p lanterna-core --test integration subtitle_sync_nas_films -- --ignored --nocapture`. Compare the printed offset, rate and run time for the original, shifted and drifted variants.
 
+## Dual subtitles and audio synchronization on macOS
+
+- [ ] Open a video with two subtitle tracks. In Subtitles ▸ Second subtitle (menu bar and right-click menu) select the other track, then do it again from the gear panel (Subtitles ▸ Second subtitle). Check the smaller line sits above the primary and both lift when the bar appears. Change the second track's delay and position, open another video, reopen the first and check all three come back. Press C: both lines go; press C again: both return.
+- [ ] Check Subtitles ▸ Delay shows "Delay: +0 ms" and moves by 100 ms, Appearance holds size, background and (with a cast-capable build) keep style, and the order matches the Windows menu.
+- [ ] Select a translation (or use an existing one) and toggle Second subtitle ▸ "Show the original too": the original appears and the translation stays selected.
+- [ ] Open a video with speech and a late SRT (the Windows sample works), choose Subtitles ▸ "Synchronize with audio". The percentage appears in the pill above the subtitles at once and rises; the result notice names the shift. Reopen the video: the synchronized track returns. Choose Undo: the late timing returns. Cancel a run half way: the original stays selected. Change the audio track or open another file while it runs: nothing is applied and no notice appears. Try a mismatched subtitle: the refusal gives a reason.
+- [ ] Quit the app while a synchronization runs: no `ffmpeg` process is left behind.
+
 ## Automatic subtitle translation (3.U)
 
 - [ ] Set Italian as the preferred subtitle language, set Subtitles to «Sempre» and leave automatic translation off. Open a real movie with only embedded English subtitles and check that Lanterna offers to translate them into Italian. Open a movie with Italian subtitles and check that the prompt does not appear.
