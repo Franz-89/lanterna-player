@@ -3,7 +3,7 @@ use crate::controls::osd::Osd;
 use crate::draw::SettingsUi;
 use crate::draw::gfx::Canvas;
 use crate::panels::overlay::OverlayKind;
-use crate::panels::settings::settings_panel::{Control, Row, RowId, SettingsPanel};
+use crate::panels::settings::settings_panel::{Control, Row, RowId, SettingsPanel, Stop};
 use crate::platform::{clipboard, util::Rect};
 use crate::strings::{self, Key};
 use crate::theme::Color;
@@ -17,9 +17,7 @@ impl App {
         let qr = self.remote.image.clone();
         self.show_overlay(OverlayKind::PhoneRemote, |app| {
             app.with_ui(|ui| {
-                let mut panel = SettingsPanel::new(rows, ui.settings_rect_px().h / ui.scale);
-                panel.title = Key::RemoteTitle;
-                panel.remote_qr = qr;
+                let panel = new_panel(rows, ui.settings_rect_px().h / ui.scale, qr);
                 ui.replace_overlay(|_, t| SettingsUi::bare(panel, t))
             });
         });
@@ -49,6 +47,31 @@ impl App {
         let Some(control) = &self.remote.control else {
             return Vec::new();
         };
+        let clients: Vec<String> = self
+            .remote
+            .clients
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        build_rows(&control.address(), control.code(), &clients)
+    }
+}
+
+/// The panel opens on the copy-link row: the scaffold focuses the first control, which must
+/// never be the one that turns the remote off.
+fn new_panel(rows: Vec<Row>, height: f32, qr: Option<Box<qr::Matrix>>) -> SettingsPanel {
+    let mut panel = SettingsPanel::new(rows, height);
+    panel.title = Key::RemoteTitle;
+    panel.remote_qr = qr;
+    if let Some(i) = panel.rows.iter().position(|r| r.id == RowId::RemoteAddress) {
+        panel.focus = Stop::Row(i);
+    }
+    panel
+}
+
+/// QR first so it stays on screen in small windows, then the link, the code and the stop button.
+fn build_rows(address: &str, code: &str, clients: &[String]) -> Vec<Row> {
+    {
         let info = |id, key, value| Row {
             id,
             label: strings::text(key),
@@ -67,34 +90,25 @@ impl App {
                 enabled: true,
             },
         };
-        let clients = if self.remote.clients.is_empty() {
+        let clients = if clients.is_empty() {
             strings::text(Key::RemoteNoPhones).to_owned()
         } else {
-            self.remote
-                .clients
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join("\n")
+            clients.join("\n")
         };
         vec![
+            info(RowId::RemoteQr, Key::RemoteScan, String::new()),
+            action(
+                RowId::RemoteAddress,
+                Key::RemoteAddress,
+                Some(address.to_owned()),
+                Key::RemoteCopy,
+            ),
+            info(RowId::RemoteCode, Key::RemoteCode, code.to_owned()),
             action(
                 RowId::RemoteStop,
                 Key::RemoteConnectedPhones,
                 Some(clients),
                 Key::RemoteStop,
-            ),
-            info(RowId::RemoteQr, Key::RemoteScan, String::new()),
-            action(
-                RowId::RemoteAddress,
-                Key::RemoteAddress,
-                Some(control.address()),
-                Key::RemoteCopy,
-            ),
-            info(
-                RowId::RemoteCode,
-                Key::RemoteCode,
-                control.code().to_owned(),
             ),
         ]
     }
@@ -135,5 +149,38 @@ pub(crate) fn draw_qr(canvas: &Canvas, rect: Rect, matrix: &qr::Matrix) {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rows() -> Vec<Row> {
+        build_rows("http://192.168.1.5:4000/r/abc/", "abc", &[])
+    }
+
+    #[test]
+    fn qr_is_the_first_row_and_stop_the_last() {
+        let rows = rows();
+        assert_eq!(rows.first().map(|r| r.id), Some(RowId::RemoteQr));
+        assert_eq!(rows.last().map(|r| r.id), Some(RowId::RemoteStop));
+    }
+
+    #[test]
+    fn qr_ends_within_a_small_window() {
+        let panel = new_panel(rows(), 700.0, None);
+        let bottom = panel.row_top(0) + panel.rows[0].height();
+        assert!(bottom < 400.0, "QR row ends at {bottom}");
+    }
+
+    #[test]
+    fn opens_on_copy_link_not_on_stop() {
+        let panel = new_panel(rows(), 700.0, None);
+        let Stop::Row(i) = panel.focus else {
+            panic!("focus on the close button");
+        };
+        assert_eq!(panel.rows[i].id, RowId::RemoteAddress);
+        assert!(!panel.focus_visible);
     }
 }

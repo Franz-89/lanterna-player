@@ -907,10 +907,11 @@
 - Small page embedded in the executable (HTML, CSS and JavaScript, no external libraries), with the app's visual style and languages: title and thumbnail, play/pause, −10/+10 s, progress bar, volume, previous and next file, audio and subtitle tracks, speed, full screen, "Salta intro" when it appears. State updated from the PC in real time (server events), commands responding in under 200 ms on the local network.
 - QR code generated in Rust with a small crate and a compatible license; size measured.
 
-- [ ] Core: remote control commands and state on top of the existing HTTP server, session code, with tests
+- [x] Core: remote control commands and state on top of the existing HTTP server, session code, with tests
 - [ ] Embedded remote control page, with the app's languages; test on an Android phone and an iPhone (user verification)
-- [ ] Windows: panel with QR code, connected phones, firewall and shutdown
-- [ ] Text in the ten languages, documentation
+- [x] Windows: panel with QR code, connected phones, firewall and shutdown
+- [x] Text in the ten languages, documentation
+  - Done on 2026-12-21: routes on the cast server under `/r/<code>/` with their own connection budget (6), LAN and Host checks, constant-time code check, per-peer wrong-code limit; SSE state, POST commands; own QR encoder with mask selection (+5 KB, decoded with OpenCV). Live from this PC (loopback and Chrome): no port before opening or after turning off, QR equals the link, wrong/missing code 404 then 429, GET on a command 405, foreign Origin/Host 403, every command 14–159 ms, page in Italian follows the PC live, new code after turning on again. The consent dialog leads to the cast firewall rule (UAC). Still open: the page on a real Android phone and iPhone, subtitle switching on a file with subtitles, 3.O usability test.
 - [ ] Verification: tests and clippy; real-world test from the user's phone; incorrect code rejected; no port open while the remote control is off; 3.O usability test
 - [ ] Website and release notes updated
 
