@@ -96,6 +96,13 @@ pub static BINDINGS: &[Binding] = &[
         Text::ShortcutSkip,
     ),
     row(
+        Ch('x'),
+        Shift,
+        C::MarkIntro,
+        T::Playback,
+        Text::ShortcutMarkIntro,
+    ),
+    row(
         Ch('t'),
         Plain,
         C::CycleSleepTimer,

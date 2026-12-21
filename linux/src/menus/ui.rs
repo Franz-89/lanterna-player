@@ -89,6 +89,9 @@ fn route(action: &Action) -> (&'static str, Option<glib::Variant>) {
         Action::RepeatAb => ("player.repeat-ab", None),
         Action::ToggleShuffle => ("player.shuffle", None),
         Action::OpenPlaylist => ("player.playlist", None),
+        Action::MarkIntroStart => ("player.mark-intro-start", None),
+        Action::MarkIntroEnd => ("player.mark-intro-end", None),
+        Action::ClearIntro => ("player.clear-intro", None),
         Action::SleepSetting(setting) => (
             "player.sleep-setting",
             Some(menus::sleep_setting_key(*setting).to_variant()),
@@ -457,6 +460,9 @@ impl Inner {
         plain("screenshot", true, |i| i.execute(Command::Screenshot));
         plain("subtitle-sync", true, |i| i.toggle_subtitle_sync());
         plain("undo-subtitle-sync", true, |i| i.undo_subtitle_sync());
+        plain("mark-intro-start", true, |i| i.mark_intro_start());
+        plain("mark-intro-end", true, |i| i.mark_intro_end());
+        plain("clear-intro", true, |i| i.clear_intro());
         plain("reset-sub-delay", true, |i| i.change_delay(false, None));
         plain("reset-audio-delay", true, |i| i.change_delay(true, None));
         plain("clear-recent", true, |i| i.clear_recent());
