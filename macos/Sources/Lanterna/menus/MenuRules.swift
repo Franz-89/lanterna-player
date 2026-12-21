@@ -3,6 +3,10 @@ import Foundation
 /// The commands of the menu bar that depend on what is loaded.
 enum MenuCommand: CaseIterable {
     case about, settings, open, close
+    /// File > "Address…": plays a network address.
+    case openAddress
+    /// Video > "Statistics": the playback diagnostics panel.
+    case statistics
     /// "Scorciatoie da tastiera" (F1): the panel that lists the keys.
     case shortcuts
     case playPause, seekForward, seekBack, nextFile, previousFile, nextChapter, previousChapter
@@ -60,6 +64,8 @@ struct MenuContext: Equatable {
     var canRepeatAb = false
     /// Files in the playlist.
     var playlistCount = 0
+    /// The audio goes to a receiver, which has the volume.
+    var passthrough = false
 }
 
 enum MenuRules {
@@ -67,8 +73,11 @@ enum MenuRules {
         if command.usesBareKey && !c.playerWindowIsKey { return false }
         switch command {
         case .alwaysOnTop: return !c.pip
-        case .about, .open, .close, .fullscreen, .recentMenu, .settings, .shortcuts, .sleepMenu, .introMenu: return true
-        case .playPause, .seekForward, .seekBack, .speedUp, .speedDown, .volumeUp, .volumeDown, .mute,
+        case .statistics: return c.hasMedia && !c.pip
+        // The volume is the receiver's while the audio goes out as a bitstream.
+        case .volumeUp, .volumeDown, .mute: return c.hasMedia && !c.passthrough
+        case .about, .open, .openAddress, .close, .fullscreen, .recentMenu, .settings, .shortcuts, .sleepMenu, .introMenu: return true
+        case .playPause, .seekForward, .seekBack, .speedUp, .speedDown,
              .speedMenu, .castMenu, .repeatMenu, .cycleRepeat:
             return c.hasMedia
         // Subtitle files only go on a video (audio files show no subtitles).

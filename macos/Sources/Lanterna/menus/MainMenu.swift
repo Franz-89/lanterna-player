@@ -24,6 +24,8 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     let player: () -> PlayerController?
     let openFile: () -> Void
     let openPath: (String) -> Void
+    /// File > Address…: asks for an address.
+    let openAddressSheet: () -> Void
     let recents: RecentStore
     // The submenus below are filled when they open (`menuNeedsUpdate`), so start-up builds none of them.
     // They are made again with the whole menu bar when the interface language changes (`install`).
@@ -45,13 +47,15 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
 
     init(
         window: PlayerWindow, controls: ControlsController, player: @escaping () -> PlayerController?,
-        openFile: @escaping () -> Void, openPath: @escaping (String) -> Void, recents: RecentStore = SystemRecentStore()
+        openFile: @escaping () -> Void, openPath: @escaping (String) -> Void, openAddress: @escaping () -> Void = {},
+        recents: RecentStore = SystemRecentStore()
     ) {
         self.window = window
         self.controls = controls
         self.player = player
         self.openFile = openFile
         self.openPath = openPath
+        self.openAddressSheet = openAddress
         self.recents = recents
         super.init()
         controls.gearSource = GearSource(state: { [weak self] in self?.menuState() ?? MenuState() }, run: { [weak self] in self?.perform($0) })
@@ -89,6 +93,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         })
         main.addItem(submenu(Strings.fileMenu) { menu in
             add(menu, Strings.open, #selector(openDocument(_:)), command: .open)
+            add(menu, Strings.text(.menuAddress), #selector(openAddress(_:)), command: .openAddress)
             menu.addItem(lazySubmenu(Strings.openRecent, recentMenu, command: .recentMenu))
             menu.addItem(.separator())
             add(menu, Strings.close, #selector(closeWindow(_:)), command: .close)
@@ -136,6 +141,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         main.addItem(submenu(Strings.videoMenu) { menu in
             add(menu, Strings.fullscreen, #selector(toggleFullscreen(_:)), command: .fullscreen)
             add(menu, Strings.screenshot, #selector(takeScreenshot(_:)), command: .screenshot)
+            add(menu, Strings.text(.statisticsTitle), #selector(showStatistics(_:)), command: .statistics)
             add(menu, Strings.pictureInPicture, #selector(togglePip(_:)), command: .pictureInPicture)
             menu.addItem(lazySubmenu(Strings.text(.menuCast), castMenu, command: .castMenu))
             menu.addItem(.separator())

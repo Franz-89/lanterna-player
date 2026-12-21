@@ -20,10 +20,12 @@ extension SettingsContentView {
             }
             if top < model.height, top + row.height > Theme.settingsHeaderH { drawRow(ctx, i, row, hairline: hairline) }
         }
-        let footTop = model.rowTop(model.rows.count) - model.scroll
-        drawText(
-            Strings.settingsFootnote, in: CGRect(x: Theme.settingsPad, y: footTop + 4, width: Theme.settingsW - 2 * Theme.settingsPad, height: 40),
-            font: small, color: Theme.textDim, alignment: .left, wrap: true)
+        if !model.isStatistics {
+            let footTop = model.rowTop(model.rows.count) - model.scroll
+            drawText(
+                Strings.settingsFootnote, in: CGRect(x: Theme.settingsPad, y: footTop + 4, width: Theme.settingsW - 2 * Theme.settingsPad, height: 40),
+                font: small, color: Theme.textDim, alignment: .left, wrap: true)
+        }
         ctx.restoreGState()
         if model.maxScroll > 0 {
             PanelPaint.scrollThumb(
@@ -37,7 +39,7 @@ extension SettingsContentView {
 
     private func drawHeader(_ ctx: CGContext, hairline: CGFloat) {
         let x = Theme.settingsPad
-        drawText(Strings.settingsTitle, in: CGRect(x: x, y: 18, width: 220, height: 36), font: Theme.titleFont, color: Theme.text, alignment: .left)
+        drawText(model.title, in: CGRect(x: x, y: 18, width: 220, height: 36), font: Theme.titleFont, color: Theme.text, alignment: .left)
         let close = SettingsPanelModel.closeRect
         PanelPaint.closeButton(ctx, close, highlight: highlight(.close), focused: model.focusVisible && model.focus == .close, hairline: hairline)
         fill(ctx, CGRect(x: x, y: Theme.settingsHeaderH - 10, width: Theme.settingsW - 2 * x, height: hairline), radius: 0, Theme.buttonBorder)
@@ -71,9 +73,9 @@ extension SettingsContentView {
             let b = SettingsPanelModel.actionButton(r)
             drawText(value, in: CGRect(x: r.minX + 14, y: r.minY, width: r.width - b.width - 14, height: r.height), font: button, color: Theme.text, alignment: .left)
             let face = b.insetBy(dx: 4, dy: 4)
-            fill(ctx, face, radius: radius - 4, highlight(.action(i)) ?? Theme.buttonBg)
+            fill(ctx, face, radius: radius - 4, (row.actionDisabled ? nil : highlight(.action(i))) ?? Theme.buttonBg)
             stroke(ctx, face, radius: radius - 4, width: hairline, Theme.buttonBorder)
-            drawText(label, in: b, font: button, color: Theme.text, alignment: .center)
+            drawText(label, in: b, font: button, color: row.actionDisabled ? Theme.textDim.withAlphaComponent(0.45) : Theme.text, alignment: .center)
         case .info(let value):
             drawText(value, in: CGRect(x: r.minX + 14, y: r.minY, width: r.width - 28, height: r.height), font: button, color: Theme.text, alignment: .left)
         case .stepper(let options, let selected):

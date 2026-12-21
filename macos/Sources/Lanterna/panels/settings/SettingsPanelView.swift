@@ -20,10 +20,18 @@ final class SettingsPanelView: GlassPanelView {
     init(model: SettingsPanelModel) {
         let content = SettingsContentView(model: model)
         self.content = content
-        super.init(content: content, accessibilityLabel: Strings.settingsTitle)
+        super.init(content: content, accessibilityLabel: model.title)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// Shows new readings in the rows of the statistics, without moving what the user is looking at.
+    func setRows(_ rows: [SettingsRow]) {
+        guard content.model.rows != rows else { return }
+        content.model.setRows(rows)
+        content.needsDisplay = true
+        content.refreshAccessibility()
+    }
 
     /// Takes a new height (the window was resized).
     func setHeight(_ height: CGFloat) {
@@ -41,7 +49,7 @@ final class SettingsPanelView: GlassPanelView {
     /// Replaces the rows (the panel opens again) and starts at the first row.
     func reset(model: SettingsPanelModel) {
         content.model = model
-        setAccessibilityLabel(Strings.settingsTitle)
+        setAccessibilityLabel(model.title)
         content.needsDisplay = true
         content.refreshAccessibility()
     }
@@ -50,7 +58,7 @@ final class SettingsPanelView: GlassPanelView {
     /// language, the scroll position and the focus stay.
     func refreshLanguage(rows: [SettingsRow]) {
         content.model.rows = rows
-        setAccessibilityLabel(Strings.settingsTitle)
+        setAccessibilityLabel(content.model.title)
         content.needsDisplay = true
         content.refreshAccessibility()
     }

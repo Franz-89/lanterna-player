@@ -14,6 +14,9 @@ final class SeekPreview {
     private var chapters: [Chapter] = []
     private var aspect: CGFloat = 16.0 / 9.0
     private var hasVideo = false
+    /// An address gets thumbnails only when the core says its timeline is finite and not adaptive (see `addressPreview`);
+    /// a local file always does.
+    private var addressAllowsThumbnails = false
 
     init(tooltip: SeekTooltipView) {
         self.tooltip = tooltip
@@ -43,7 +46,17 @@ final class SeekPreview {
         // An audio file shows the time only, even with a cover (no frames to preview).
         hasVideo = info?.kind == .video && (info?.videoWidth ?? 0) > 0 && (info?.videoHeight ?? 0) > 0
         if let info, hasVideo { aspectChanged(info) }
+        addressAllowsThumbnails = false
         sourceBox.path = path
+    }
+
+    private var isAddress: Bool { path.map(SourceName.isAddress) ?? false }
+
+    /// The player's state says whether the address being played can have previews (its timeline is finite and the
+    /// stream is not adaptive). Only for the file this preview was told about.
+    func stateChanged(_ state: PlaybackState) {
+        guard isAddress, state.path == path else { return }
+        addressAllowsThumbnails = state.addressPreview
     }
 
     /// The picture is shown turned: the thumbnails take its new shape.
@@ -57,7 +70,7 @@ final class SeekPreview {
     func hover(fraction: Double, anchorX: CGFloat, barTop: CGFloat, containerWidth: CGFloat) {
         guard duration > 0, path != nil else { return hide() }
         let secs = min(max(fraction, 0), 1) * duration
-        let thumbs = hasVideo && !loader.isUnsupported
+        let thumbs = hasVideo && !loader.isUnsupported && (!isAddress || addressAllowsThumbnails)
         tooltip.show(
             text: TimeFormat.clock(secs), chapter: ChapterText.tooltipText(at: secs, chapters: chapters),
             withThumb: thumbs, aspect: aspect,

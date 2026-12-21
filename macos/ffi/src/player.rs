@@ -301,6 +301,12 @@ impl Player {
         Ok(self.inner.reset_view()?)
     }
 
+    /// What the Statistics panel shows about the loaded file, `None` while nothing is loaded or the file
+    /// changed during the reading. Reads libmpv properties, which can wait: call it off the main thread.
+    pub fn statistics(&self) -> Res<Option<PlaybackStatistics>> {
+        Ok(self.inner.statistics()?.map(Into::into))
+    }
+
     /// Reads an mpv property as text (for example `video-params/gamma`); an error when it is unavailable.
     pub fn mpv_property(&self, name: String) -> Res<String> {
         Ok(self.inner.mpv_property(&name)?)

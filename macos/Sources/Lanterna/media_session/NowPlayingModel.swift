@@ -24,7 +24,7 @@ struct MediaSnapshot: Equatable {
     /// The title shown for a file: its media title, else the file name.
     static func title(mediaTitle: String?, path: String) -> String {
         if let mediaTitle, !mediaTitle.isEmpty { return mediaTitle }
-        return URL(fileURLWithPath: path).lastPathComponent
+        return SourceName.display(path)
     }
 }
 

@@ -6,7 +6,7 @@ extension AppDelegate {
     /// (or a file without a cover) leaves them as they are.
     func loadCover(_ info: MediaInfo) {
         covers.cancel()
-        guard info.kind == .audio else { return }
+        guard info.kind == .audio, !SourceName.isAddress(info.path) else { return }
         let path = info.path
         covers.load(path: path) { [weak self] image in
             self?.controls.setCover(image)
@@ -29,7 +29,9 @@ extension AppDelegate {
     /// Adds the file to the recent list (File > Apri recenti, the Dock and Finder). Not before the first
     /// frame: start-up does not wait for it. A `--measure` run leaves the list alone.
     func noteRecent(_ path: String) {
-        guard !measure, controller?.settings?.rememberRecent ?? true else { return }
+        // The system's list is shared with Finder and keeps the whole item: an address (with its user name, password
+        // and query) stays in the app's own list only.
+        guard !measure, !SourceName.isAddress(path), controller?.settings?.rememberRecent ?? true else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { SystemRecentStore().note(URL(fileURLWithPath: path)) }
     }
 
@@ -46,7 +48,7 @@ extension AppDelegate {
     }
 
     /// The file cannot be played: the window goes back to the empty state with the error pill, no alert.
-    func openFailed(_ message: String) {
+    func openFailed(_ message: String, notice: String = Strings.cannotOpen) {
         Log.error(message)
         recent.record()
         recent.cancelManualResume()
@@ -58,7 +60,7 @@ extension AppDelegate {
         window.setAudio(false)
         controls.mediaFailed()
         showEmptyState(true)
-        controls.showError(Strings.cannotOpen)
+        controls.showError(notice)
     }
 
     /// The empty state replaces the video while nothing plays.

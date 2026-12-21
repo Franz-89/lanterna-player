@@ -102,6 +102,8 @@ pub struct Settings {
     pub remember_recent: bool,
     /// Compress the dynamics and lift the centre channel so speech is easier to follow.
     pub clearer_dialogue: bool,
+    /// Send the audio as an encoded bitstream to a receiver (HDMI or S/PDIF), so the receiver decodes it and sets the volume.
+    pub audio_passthrough: bool,
     /// mpv name of the audio output device; `None` follows the system default.
     pub audio_device: Option<String>,
     pub hardware_decoding: bool,
@@ -173,6 +175,7 @@ impl From<lc::Settings> for Settings {
             remember_position: s.remember_position,
             remember_recent: s.remember_recent,
             clearer_dialogue: s.clearer_dialogue,
+            audio_passthrough: s.audio_passthrough,
             audio_device: s.audio_device,
             hardware_decoding: s.hardware_decoding,
             seek_step_secs: s.seek_step_secs,
@@ -214,6 +217,7 @@ impl Settings {
             remember_position: self.remember_position,
             remember_recent: self.remember_recent,
             clearer_dialogue: self.clearer_dialogue,
+            audio_passthrough: self.audio_passthrough,
             audio_device: self.audio_device,
             hardware_decoding: self.hardware_decoding,
             seek_step_secs: self.seek_step_secs,

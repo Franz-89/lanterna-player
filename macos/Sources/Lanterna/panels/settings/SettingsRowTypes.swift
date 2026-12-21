@@ -8,6 +8,25 @@ enum SettingsRowID: CaseIterable {
     case skipIntro, autoNextEpisode
     case subtitleSize, subtitleBackground, rememberRecent, clearerDialogue
     case speechModel, graphicsCard, translationModel, translateAuto, saveSubtitles, speechSpace
+    case audioPassthrough
+    /// The rows of the Statistics panel, which uses the same panel as the settings: the copy button, then the readings.
+    case statisticsCopy, statisticsSource, statisticsContainer, statisticsVideoCodec, statisticsAudioCodec
+    case statisticsResolution, statisticsFps, statisticsHdr, statisticsDolbyVision, statisticsBitrate
+    case statisticsHwdec, statisticsDecoderDropped, statisticsOutputDropped, statisticsAvSync, statisticsAudioOutput
+
+    /// The rows of the settings, which the Statistics panel does not show.
+    static var settingsRows: [SettingsRowID] { allCases.filter { !$0.isStatistics } }
+
+    var isStatistics: Bool {
+        switch self {
+        case .statisticsCopy, .statisticsSource, .statisticsContainer, .statisticsVideoCodec, .statisticsAudioCodec,
+             .statisticsResolution, .statisticsFps, .statisticsHdr, .statisticsDolbyVision, .statisticsBitrate,
+             .statisticsHwdec, .statisticsDecoderDropped, .statisticsOutputDropped, .statisticsAvSync, .statisticsAudioOutput:
+            true
+        default:
+            false
+        }
+    }
 
     /// The group title drawn above the row, on the first row of each group (Playback, Audio, Subtitles, Window).
     var heading: Key? {
@@ -61,6 +80,9 @@ struct SettingsRow: Equatable {
     }
 
     func isDisabled(_ j: Int) -> Bool { disabled.indices.contains(j) && disabled[j] }
+
+    /// The button of an action row cannot be pressed (the copy button while there is nothing to copy).
+    var actionDisabled: Bool { isDisabled(0) }
 
     /// The next choice from `at` in `delta` direction that can be picked, or nil when there is none.
     func enabledOption(from at: Int, delta: Int, wrap: Bool) -> Int? {

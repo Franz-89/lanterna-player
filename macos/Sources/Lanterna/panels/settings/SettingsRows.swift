@@ -128,6 +128,9 @@ enum SettingsRows {
             SettingsRow(
                 id: .clearerDialogue, label: Strings.text(.clearerDialogue), hint: nil, control: .toggle(on: s.clearerDialogue)),
             SettingsRow(
+                id: .audioPassthrough, label: Strings.text(.settingPassthrough), hint: Strings.text(.settingPassthroughHint),
+                control: .toggle(on: s.audioPassthrough)),
+            SettingsRow(
                 id: .volumeStep, label: Strings.settingVolumeStep, hint: nil,
                 control: .segmented(
                     options: volumeSteps.map(Strings.volumeStep), selected: volumeSteps.firstIndex(of: s.volumeStep) ?? 1)),
@@ -205,6 +208,7 @@ enum SettingsRows {
         case .subtitleBackground: s.subtitleBackground = change.index == 1
         case .rememberRecent: s.rememberRecent = change.index == 1
         case .clearerDialogue: s.clearerDialogue = change.index == 1
+        case .audioPassthrough: s.audioPassthrough = change.index == 1
         case .speechModel: s.speechModel = speechModels.indices.contains(change.index) ? speechModels[change.index].model : .auto
         case .translateAuto: s.translateAuto = change.index == 1
         case .saveSubtitles: s.saveSubtitlesNextToVideo = change.index == 1
@@ -212,6 +216,11 @@ enum SettingsRows {
             s.translationChoice = translationModels.indices.contains(change.index) ? translationModels[change.index].choice : .auto
         // The graphics card is only shown; the button of the space row deletes the models and changes no setting.
         case .graphicsCard, .speechSpace: break
+        // The statistics have nothing to change; the copy button is handled by the statistics panel.
+        case .statisticsCopy, .statisticsSource, .statisticsContainer, .statisticsVideoCodec, .statisticsAudioCodec,
+             .statisticsResolution, .statisticsFps, .statisticsHdr, .statisticsDolbyVision, .statisticsBitrate,
+             .statisticsHwdec, .statisticsDecoderDropped, .statisticsOutputDropped, .statisticsAvSync, .statisticsAudioOutput:
+            break
         }
         return s != before
     }

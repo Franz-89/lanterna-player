@@ -47,7 +47,8 @@ extension SeriesController {
             restoreVolume()
             return
         }
-        guard !controls.cast.isActive, controls.hasMedia else { return }
+        // The volume belongs to the receiver while the audio goes out as a bitstream.
+        guard !controls.cast.isActive, !controls.passthroughActive, controls.hasMedia else { return }
         let base = fadeBase ?? controls.state.volume
         fadeBase = base
         hooks.setVolume(base * gain)

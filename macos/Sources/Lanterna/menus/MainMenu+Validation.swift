@@ -16,7 +16,8 @@ extension MainMenu {
             speed: controls.state.speed,
             is360: controls.look.is360,
             playerWindowIsKey: NSApp.keyWindow === window,
-            pip: window.isPip, audio: controls.isAudio, canRepeatAb: controls.canRepeatAb, playlistCount: controls.folder?.count ?? 0)
+            pip: window.isPip, audio: controls.isAudio, canRepeatAb: controls.canRepeatAb, playlistCount: controls.folder?.count ?? 0,
+            passthrough: controls.passthroughActive)
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
@@ -75,6 +76,7 @@ extension MainMenu {
             state.clearerDialogue = settings.clearerDialogue
             state.rememberRecent = settings.rememberRecent
         }
+        state.passthrough = controls.passthroughActive
         state.aspect = aspect
         state.projection = controls.look.choice
         state.is360 = controls.look.is360
