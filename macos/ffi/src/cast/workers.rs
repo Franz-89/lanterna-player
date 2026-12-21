@@ -124,6 +124,7 @@ pub(super) fn run_start(job: &CastJob, recasts: &Recasts) {
     let encoders = *job.encoders.get_or_init(|| EncoderCaps::probe(&job.ffmpeg));
     let mut config = ControllerConfig::new(job.ffmpeg.clone());
     config.encoders = encoders;
+    config.cancel = Some(Arc::clone(&job.cancel));
     config.on_ffmpeg = Some(FfmpegObserver(Arc::new(|info| {
         // The transcoder logs the command line itself at INFO.
         log::debug!(

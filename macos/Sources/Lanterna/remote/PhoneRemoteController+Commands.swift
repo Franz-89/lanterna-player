@@ -20,6 +20,14 @@ extension PhoneRemoteController {
     /// Whether the commands after this one still belong to the same file.
     private func apply(_ command: PhoneCommand, load: Int) -> Bool {
         let input = controls.window.input
+        // A question is waiting on the window (sleep, address, Insta360, consent): the phone may only do what the
+        // sheet leaves a viewer to do, not change the file, the tracks, the speed, the window or skip.
+        if controls.window.attachedSheet != nil {
+            switch command {
+            case .playPause, .seekRelative, .seekTo, .volume, .mute: break
+            default: return true
+            }
+        }
         switch command {
         case .playPause: _ = input?.perform(.togglePause)
         case .seekRelative(let secs): _ = input?.perform(.seekSeconds(secs))

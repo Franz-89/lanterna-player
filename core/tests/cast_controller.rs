@@ -281,6 +281,48 @@ fn phone_remote_and_tv_share_a_port_and_release_it_independently() {
 }
 
 #[test]
+fn a_new_cast_waits_for_the_old_one_to_finish_stopping_its_tv() {
+    use lanterna_core::cast::http::LanHttp;
+
+    let lan = Arc::new(LanHttp::default());
+    let connect = |fake: &Fake| {
+        CastController::connect_on(
+            renderer(fake),
+            ControllerConfig::new(PathBuf::new()),
+            Arc::new(Rec::default()),
+            Some(&lan),
+        )
+    };
+    let fake = Fake::start_with_sink(SINK);
+    let first = Arc::new(connect(&fake).unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("example.mp4");
+    std::fs::write(&file, b"example video").unwrap();
+    first
+        .cast(&mp4_media(), source(&file, 0.0), &CastPrefs::default())
+        .unwrap();
+    assert!(poll_until(
+        Duration::from_secs(3),
+        Duration::from_millis(10),
+        || { !fake.body_of("SetAVTransportURI").is_empty() }
+    ));
+    // The TV is slow to answer the stop: the lease is held until it has.
+    fake.state.lock().unwrap().stop_delay = Duration::from_millis(1500);
+    let stopping = {
+        let first = Arc::clone(&first);
+        thread::spawn(move || first.disconnect())
+    };
+    thread::sleep(Duration::from_millis(300));
+    // "Stop casting" and an immediate choice of a TV must not fail with "already has a TV".
+    let other = Fake::start_with_sink(SINK);
+    let second = connect(&other).expect("the second cast waits for the first one's listener");
+    // The first stop reached its TV before the lease went.
+    assert!(fake.state.lock().unwrap().log.iter().filter(|(a, _)| a == "Stop").count() >= 2);
+    stopping.join().unwrap();
+    second.disconnect();
+}
+
+#[test]
 fn direct_cast_sends_stop_set_uri_play_and_the_tv_can_download_the_file() {
     require_samples!("h264-1080p.mp4");
     let (fake, c, rec) = setup(5000, ffmpeg());

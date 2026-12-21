@@ -31,13 +31,27 @@ final class PhoneRemoteController {
     private var revision: UInt64 = 0
     private var thumbnailRequested = false
     private var finished = false
+    #if DEBUG
     /// Serves this Mac's own browser only (127.0.0.1): the tests use it so they do not depend on the network.
     var thisMacOnly = false
+    #endif
+    /// Whether the question before a start is on screen.
+    private(set) var asking = false
+    /// Asks the user, in a sheet on the window, whether phones may control Lanterna; calls `answer` with the reply on
+    /// the main thread. The tests answer without a sheet.
+    var ask: (_ answer: @escaping (Bool) -> Void) -> Void = { _ in }
 
     /// How often the phones get the player's state while at least one is connected.
     static let interval: TimeInterval = 0.1
 
-    init(controls: ControlsController) { self.controls = controls }
+    init(controls: ControlsController) {
+        self.controls = controls
+        ask = { [weak self] answer in
+            guard let self else { return answer(false) }
+            let alert = ConfirmDialog.makeAlert(Strings.text(.remoteConsent), buttons: .okCancel)
+            alert.beginSheetModal(for: controls.window) { answer($0 == .alertFirstButtonReturn) }
+        }
+    }
 
     var isOn: Bool { session != nil }
     var isStarting: Bool { starting }
@@ -51,13 +65,27 @@ final class PhoneRemoteController {
     func open() {
         guard !finished, !controls.window.isPip else { return }
         if session != nil { return showPanel() }
-        guard !starting else { return }
-        starting = true
+        guard !starting, !asking, controls.window.attachedSheet == nil else { return }
+        // Before anything listens, each time a session starts: anyone with the link controls playback.
+        asking = true
         generation += 1
         let mine = generation
+        ask { [weak self] agreed in
+            guard let self, mine == generation, asking, !finished else { return }
+            asking = false
+            if agreed { begin(generation: mine) }
+        }
+    }
+
+    private func begin(generation mine: Int) {
+        starting = true
         let remote = ensureRemote()
         let page = PhoneRemotePage.make()
+        #if DEBUG
         let loopback = thisMacOnly
+        #else
+        let loopback = false
+        #endif
         sessions.async { [weak self] in
             let result = Result { try remote.start(page: page, thisMacOnly: loopback) }
             DispatchQueue.main.async { self?.started(result, generation: mine) }
@@ -95,6 +123,7 @@ final class PhoneRemoteController {
     func stop() {
         generation += 1
         starting = false
+        asking = false
         guard let remote else { return }
         let wasOn = session != nil
         session = nil

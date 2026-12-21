@@ -48,6 +48,7 @@ final class PhoneRemoteIntegrationTests: XCTestCase {
         controls.connect(player: controller)
         controller.onFileLoaded = { [unowned self] info in controls.fileLoaded(info) }
         controls.phoneRemote.thisMacOnly = true
+        controls.phoneRemote.ask = { $0(true) }
     }
 
     override func tearDown() async throws {
@@ -277,6 +278,54 @@ final class PhoneRemoteIntegrationTests: XCTestCase {
         XCTAssertFalse(controls.phoneRemote.isPolling)
         let (_, status) = try await fetch("")
         XCTAssertEqual(status, 200)
+    }
+
+    func testAnswerCancelLeavesNothingListeningAndEachStartAsks() async throws {
+        var asked = 0
+        controls.phoneRemote.ask = { answer in asked += 1; answer(false) }
+        controls.showPhoneRemote()
+        XCTAssertEqual(asked, 1)
+        XCTAssertNil(controls.phoneRemote.remote, "no bridge object, so no socket")
+        XCTAssertFalse(controls.phoneRemote.isOn || controls.phoneRemote.isStarting)
+        controls.phoneRemote.ask = { answer in asked += 1; answer(true) }
+        try await switchOn()
+        XCTAssertEqual(asked, 2)
+        // The panel opened again on the running session does not ask.
+        controls.settingsPanel?.close()
+        controls.showPhoneRemote()
+        XCTAssertEqual(asked, 2)
+        XCTAssertTrue(controls.settingsPanel?.remoteOpen ?? false)
+        // Turned off, the next start asks again.
+        controls.phoneRemote.stop()
+        controls.showPhoneRemote()
+        XCTAssertEqual(asked, 3)
+    }
+
+    func testWhileASheetIsOpenOnlyPlayPauseSeekVolumeAndMuteAct() async throws {
+        try await open("multi-audio-subs.mkv")
+        try await switchOn()
+        let tracks = controls.info?.tracks ?? []
+        let audio = tracks.first { $0.kind == .audio }!.id
+        let sheet = NSAlert()
+        sheet.messageText = "question"
+        sheet.beginSheetModal(for: window)
+        XCTAssertNotNil(window.attachedSheet)
+        _ = try await send(#"{"command":"audio","value":\#(audio)}"#)
+        _ = try await send(#"{"command":"subtitle","value":null}"#)
+        _ = try await send(#"{"command":"speed","value":1.5}"#)
+        _ = try await send(#"{"command":"fullscreen"}"#)
+        _ = try await send(#"{"command":"skip"}"#)
+        _ = try await send(#"{"command":"next"}"#)
+        let before = controller.folderPosition()?.index
+        _ = try await send(#"{"command":"volume","value":33.0}"#)
+        try await until("volume still acts") { self.controller.currentState()?.volume == 33 }
+        _ = try await send(#"{"command":"play_pause"}"#)
+        try await until("play still acts") { self.controls.localState.paused == false }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertTrue(ran.isEmpty, "tracks and speed are dropped: \(ran)")
+        XCTAssertEqual(controller.folderPosition()?.index, before, "next is dropped")
+        XCTAssertFalse(window.styleMask.contains(.fullScreen))
+        window.endSheet(sheet.window)
     }
 
     func testTheMenuEntryIsCheckedWhileOnAndOffInPictureInPicture() async throws {

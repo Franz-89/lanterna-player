@@ -63,6 +63,9 @@ pub struct ControllerConfig {
     pub connect_timeout: Duration,
     /// How long `ffmpeg` may run to convert or extract a subtitle. Default 60 s.
     pub subtitle_timeout: Duration,
+    /// Set by the host when this cast is no longer wanted: a connect that is waiting for the shared
+    /// listener to be free gives up instead of waiting out its time.
+    pub cancel: Option<Arc<AtomicBool>>,
 }
 
 impl ControllerConfig {
@@ -73,6 +76,7 @@ impl ControllerConfig {
             on_ffmpeg: None,
             connect_timeout: Duration::from_secs(8),
             subtitle_timeout: Duration::from_secs(60),
+            cancel: None,
         }
     }
 }
@@ -181,7 +185,7 @@ impl CastController {
         let (server, lan_lease) = match (lan, bind_ip, tv_ip) {
             (Some(lan), IpAddr::V4(local), IpAddr::V4(tv)) => {
                 let lease = lan
-                    .attach_cast(local, tv)
+                    .attach_cast(local, tv, config.cancel.as_deref())
                     .map_err(|e| CastError::Server(e.to_string()))?;
                 (lease.server.clone(), Some(lease))
             }
