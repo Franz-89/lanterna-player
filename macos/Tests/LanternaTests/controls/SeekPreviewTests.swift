@@ -174,3 +174,13 @@ final class LockedBox<T>: @unchecked Sendable {
     var value: T { lock.withLock { _value } }
     func update(_ body: (inout T) -> Void) { lock.withLock { body(&_value) } }
 }
+
+final class TooltipFieldSlackTests: XCTestCase {
+    func testChapterCardKeepsRoomForTheTextFieldAroundTheName() {
+        let name: CGFloat = 80 + TooltipMath.fieldSlack
+        let card = TooltipMath.size(textWidth: 30, chapterWidth: name, withThumb: false, aspect: 16.0 / 9.0).size
+        // The name's field is the card minus 12 on each side: it must be at least as wide as the name measured.
+        XCTAssertGreaterThanOrEqual(card.width - 24, name)
+        XCTAssertGreaterThan(TooltipMath.fieldSlack, 0)
+    }
+}

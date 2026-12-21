@@ -64,6 +64,7 @@ final class BottomBarView: NSView {
     private var expandState = VolumeExpand.State()
     private var pointer: CGPoint?
     private var accessibilityVolumeFocus = false
+    private var pipButtonsBuilt = false
     private var collapseTimer: Timer?
     private var expandTimer: Timer?
     private var expandTarget: CGFloat = 0
@@ -105,6 +106,7 @@ final class BottomBarView: NSView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     deinit {
+        NotificationCenter.default.removeObserver(self)
         collapseTimer?.invalidate()
         expandTimer?.invalidate()
     }
@@ -115,6 +117,24 @@ final class BottomBarView: NSView {
         super.viewDidChangeBackingProperties()
         glass.setScale(window?.backingScaleFactor ?? 2)
     }
+
+    /// Assistive technology's focus is not on the speaker or the slider any more (it left the bar, or the bar
+    /// hid, or the window lost focus): the slider may close.
+    func clearAccessibilityVolumeFocus() {
+        guard accessibilityVolumeFocus else { return }
+        accessibilityVolumeFocus = false
+        syncVolumeExpand()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
+        guard let window else { return }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(windowResigned), name: NSWindow.didResignKeyNotification, object: window)
+    }
+
+    @objc private func windowResigned() { clearAccessibilityVolumeFocus() }
 
     private func hookAccessibilityFocus() {
         for (item, view) in controls {
@@ -129,6 +149,14 @@ final class BottomBarView: NSView {
             }
             (view as? HoverControl)?.onAccessibilityFocus = hook
             (view as? SliderView)?.onAccessibilityFocus = hook
+        }
+        if pipButtonsBuilt {
+            for view in [restore, close] {
+                view.onAccessibilityFocus = { [weak self] in
+                    self?.clearAccessibilityVolumeFocus()
+                    self?.onAccessibilityFocus?()
+                }
+            }
         }
     }
 
@@ -188,9 +216,10 @@ final class BottomBarView: NSView {
         if new == .pip, restore.superview == nil {
             addSubview(restore)
             addSubview(close)
+            pipButtonsBuilt = true
             restore.onClick = { [weak self] in self?.onRestore?() }
             close.onClick = { [weak self] in self?.onClose?() }
-            for view in [restore, close] { view.onAccessibilityFocus = onAccessibilityFocus }
+            hookAccessibilityFocus()
         }
         if new != .full { collapseVolumeNow() }
         applyIconSizes()
@@ -381,7 +410,9 @@ final class BottomBarView: NSView {
         mute.setAccessibilityLabel(silent ? Strings.unmute : Strings.mute)
         // The local slider reaches 130 %; a TV's stays at 100.
         let volumeMax = new.casting ? VolumeTrack.normalVolume : VolumeTrack.maxVolume
-        volume.configureKnob(rest: Theme.barKnobRestR, hover: Theme.barKnobRestR, color: Theme.sliderPlayed, boost: !new.casting)
+        if volume.hasBoost == new.casting {
+            volume.configureKnob(rest: Theme.barKnobRestR, hover: Theme.barKnobRestR, color: Theme.sliderPlayed, boost: !new.casting)
+        }
         volume.accessibilityMaximum = volumeMax
         volume.accessibilityValueText = Strings.percent(new.muted ? 0 : new.volume)
         if !volume.isDragging { volume.value = new.muted ? 0 : min(max(new.volume / volumeMax, 0), 1) }

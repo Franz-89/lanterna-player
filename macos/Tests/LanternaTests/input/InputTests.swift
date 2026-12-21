@@ -223,6 +223,9 @@ final class VolumeStepTests: XCTestCase {
         XCTAssertEqual(InputController.steppedVolume(from: 100, steps: 1, step: 5), 105)
         XCTAssertEqual(InputController.steppedVolume(from: 128, steps: 1, step: 5), 130)
         XCTAssertEqual(InputController.steppedVolume(from: 2, steps: -1, step: 5), 0)
+        // A TV stops at 100, like its slider.
+        XCTAssertEqual(InputController.steppedVolume(from: 98, steps: 1, step: 5, casting: true), 100)
+        XCTAssertEqual(InputController.steppedVolume(from: 100, steps: 1, step: 5, casting: true), 100)
     }
 }
 

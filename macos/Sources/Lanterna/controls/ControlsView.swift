@@ -197,7 +197,10 @@ final class ControlsView: NSView {
         guard shown != isShown else { return }
         isShown = shown
         placeWorking()
-        if !shown { tooltip.hide() }
+        if !shown {
+            tooltip.hide()
+            bottomBar.clearAccessibilityVolumeFocus()
+        }
         compass.setControlsShown(shown)
         if osd.isActive { placeOSD() }
         guard animated else {

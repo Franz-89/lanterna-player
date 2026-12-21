@@ -12,6 +12,9 @@ enum TooltipMath {
         return CGSize(width: source.width * k, height: source.height * k)
     }
 
+    /// Room a text field needs beyond the width of its text, or it ellipsises ("Chapter two" as "Chapter…").
+    static let fieldSlack: CGFloat = 4
+
     /// Height of the text under the thumbnail: the time alone, or the chapter name and the time.
     static func textBlock(hasChapter: Bool) -> CGFloat { hasChapter ? 48 : Theme.tooltipCaptionH }
 
@@ -124,8 +127,8 @@ final class SeekTooltipView: NSView {
         hasChapter = name != nil
         chapterLabel.stringValue = name ?? ""
         label.textColor = hasChapter ? Theme.textDim : Theme.tooltipText
-        let textWidth = ceil(label.attributedStringValue.size().width)
-        let chapterWidth = name == nil ? 0 : ceil(chapterLabel.attributedStringValue.size().width)
+        let textWidth = ceil(label.attributedStringValue.size().width) + TooltipMath.fieldSlack
+        let chapterWidth = name == nil ? 0 : ceil(chapterLabel.attributedStringValue.size().width) + TooltipMath.fieldSlack
         let fit = TooltipMath.size(
             textWidth: textWidth, chapterWidth: chapterWidth, withThumb: withThumb, aspect: aspect, barTop: barTop)
         self.withThumb = fit.thumb

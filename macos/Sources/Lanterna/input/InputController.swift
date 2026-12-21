@@ -145,13 +145,13 @@ final class InputController {
     static let maxVolume = 130.0
 
     /// The volume after `steps` steps of `step` percent, kept between 0 and `maxVolume`.
-    static func steppedVolume(from base: Double, steps: Int, step: Double) -> Double {
-        min(max(base + Double(steps) * step, 0), maxVolume)
+    static func steppedVolume(from base: Double, steps: Int, step: Double, casting: Bool = false) -> Double {
+        min(max(base + Double(steps) * step, 0), casting ? 100 : maxVolume)
     }
 
     private func stepVolume(by steps: Int) {
         let base = requestedVolume.flatMap { Date().timeIntervalSince($0.at) < 0.5 ? $0.value : nil } ?? controls.state.volume
-        let volume = Self.steppedVolume(from: base, steps: steps, step: volumeStep)
+        let volume = Self.steppedVolume(from: base, steps: steps, step: volumeStep, casting: controls.cast.isActive)
         requestedVolume = (volume, Date())
         player()?.setVolume(volume)
         controls.osd(Strings.volume(volume))

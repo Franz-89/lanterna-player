@@ -167,7 +167,7 @@ extension MainMenu {
     }
 
     private func setVolume(_ volume: Double) {
-        let clamped = min(max(volume, 0), 100)
+        let clamped = min(max(volume, 0), controls.cast.isActive ? 100 : InputController.maxVolume)
         player()?.setVolume(clamped)
         controls.osd(Strings.volume(clamped))
     }
