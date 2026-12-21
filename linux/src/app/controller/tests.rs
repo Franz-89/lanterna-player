@@ -81,17 +81,17 @@ fn split_recording(dir: &Path) -> (PathBuf, PathBuf) {
 #[test]
 fn a_preview_with_its_original_beside_it_is_asked_about() {
     let dir = tempfile::tempdir().unwrap();
-    let (preview, _) = split_recording(dir.path());
+    let (preview, original) = split_recording(dir.path());
     assert_eq!(
         preview_to_ask_about(std::slice::from_ref(&preview)),
-        Some(0)
+        Some((0, original.clone()))
     );
     // A list is asked about the file it starts with, the first media file.
     let other = dir.path().join("clip.mp4");
     std::fs::write(&other, []).unwrap();
     assert_eq!(
         preview_to_ask_about(&[PathBuf::from("/x/notes.txt"), preview.clone()]),
-        Some(1)
+        Some((1, original))
     );
     // Only the entry that plays first is eligible.
     assert_eq!(preview_to_ask_about(&[other, preview]), None);

@@ -5,7 +5,7 @@ description: What differs between the Windows, macOS and Linux apps today, which
 tags: [parity, platforms]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T17:16:03+01:00
+timestamp: 2026-12-21T19:29:31+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -36,6 +36,7 @@ GOTCHAS:
   - Casting an address: macOS and Linux disable the cast menu entry and button while an address plays (the TV cannot be given a stream the app does not serve, so it only fails); Windows still offers it.
   - Always on top: unavailable on Wayland, so Linux shows a hint (`pip_keep_on_top_hint`, linux/src/pip/ui.rs) and PiP is not pinned; the app cannot read or set its window position on Wayland, so Linux saves size and maximised state only, x/y stay 0 (linux/src/window/geometry.rs).
   - Window chrome: Windows uses the native caption and has no in-window top bar nor menu bar (context popup, taskbar thumbnail buttons); macOS has a custom top bar (TopBarView.swift), a full menu bar and a Dock menu; Linux has a libadwaita header bar (hidden in full screen and PiP) with a menu button and F10.
+  - Several files picked in a file manager: Windows merges separate rapid launches into one playlist (`OpenBurst`, windows/src/video/engine.rs); the Linux `.desktop` has `Exec=lanterna %U`, so the file manager hands all selected files to one process and no merge is needed.
   - Single instance: Windows tags the window and forwards files (windows/src/app/single.rs); Linux uses GApplication; macOS relies on LaunchServices.
   - Video surface: Windows embeds mpv in a native window (`wid`), macOS and Linux use the libmpv render API; Linux can switch to dmabuf offload with `LANTERNA_VIDEO=offload` (linux/src/video.rs).
   - Media sessions: SMTC (Windows), Now Playing (macOS), MPRIS (Linux): same feature, other OS API.
