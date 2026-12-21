@@ -606,6 +606,7 @@ error_power = "PC konnte nicht in den Standby versetzt oder heruntergefahren wer
 remote_menu = "Handy-Fernbedienung…"
 remote_title = "Handy-Fernbedienung"
 remote_explain = "Dürfen Handys in diesem Netzwerk Lanterna steuern? Wer den Kopplungslink hat, kann die Wiedergabe steuern. Windows fragt möglicherweise nach einer Berechtigung."
+remote_consent = "Dürfen Handys in diesem Netzwerk Lanterna steuern? Wer den Kopplungslink hat, kann die Wiedergabe steuern."
 remote_public_network = "Dieses Netzwerk ist als öffentlich eingestellt. Die Windows-Netzwerkeinstellungen öffnen, um es auf privat umzustellen?"
 remote_scan = "Mit der Handykamera scannen"
 remote_address = "Kopplungslink"

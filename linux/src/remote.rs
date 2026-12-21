@@ -61,6 +61,8 @@ pub(crate) struct Remote {
     wake: Arc<AtomicBool>,
     /// The timer is running its callback now.
     in_tick: bool,
+    /// The question before starting is on screen.
+    asking: bool,
 }
 
 impl Remote {
@@ -76,6 +78,7 @@ impl Remote {
             timer: None,
             wake: Arc::default(),
             in_tick: false,
+            asking: false,
         }
     }
 
@@ -114,16 +117,41 @@ impl Inner {
         self.remote.borrow().is_on()
     }
 
-    /// Playback ▸ Phone remote control…: starts the session, or shows its panel when it runs.
+    /// Playback ▸ Phone remote control…: shows the panel of a running session. Starting one asks
+    /// first, every time: anyone with the link controls the player, and nothing listens before
+    /// the user says yes. Cancel, Esc or a closed window leave nothing open.
     pub(crate) fn open_phone_remote(self: &Rc<Self>) {
         if crate::pip::is_pip() || self.cast.borrow().closed {
             return;
         }
-        if !self.phone_remote_on() && !self.start_phone_remote() {
-            self.osd_error(|| i18n::text(Key::RemoteFailed).to_owned());
+        if self.phone_remote_on() {
+            self.show_phone_remote_panel();
             return;
         }
-        self.show_phone_remote_panel();
+        if std::mem::replace(&mut self.remote.borrow_mut().asking, true) {
+            return;
+        }
+        self.s.borrow_mut().dialog_open = true;
+        let weak = Rc::downgrade(self);
+        crate::dialogs::confirm::ask(
+            &self.window,
+            i18n::text(Key::RemoteConsent),
+            crate::dialogs::confirm::Buttons::OkCancel,
+            move |accepted| {
+                crate::app::state::alive(&weak, |i| {
+                    i.remote.borrow_mut().asking = false;
+                    i.s.borrow_mut().dialog_open = false;
+                    if !accepted || crate::pip::is_pip() || i.cast.borrow().closed {
+                        return;
+                    }
+                    if i.start_phone_remote() {
+                        i.show_phone_remote_panel();
+                    } else {
+                        i.osd_error(|| i18n::text(Key::RemoteFailed).to_owned());
+                    }
+                })
+            },
+        );
     }
 
     /// Opens the listener and the pairing. False when the system refuses.
@@ -380,8 +408,14 @@ impl Inner {
             if !ready {
                 continue;
             }
-            // Behind a dialog nothing else acts: only the transport keeps working.
-            if self.s.borrow().dialog_open && !is_transport(command) {
+            // The phone saw the file of the last state it was sent: a command made for an earlier
+            // load never acts on the next one.
+            let shown = self.remote.borrow().media;
+            if self.controller.media().map(|m| m.loaded_at) != shown {
+                continue;
+            }
+            // Behind a dialog only the transport and the sound act.
+            if self.s.borrow().dialog_open && !works_behind_a_dialog(command) {
                 continue;
             }
             self.run_phone_command(command);
@@ -493,11 +527,16 @@ impl Inner {
     }
 }
 
-/// Commands that move the playback without changing what is on screen.
-fn is_transport(command: RemoteCommand) -> bool {
+/// Commands that still act behind a dialog: the transport and the sound change nothing on screen
+/// that the dialog is about. Everything else waits for the user.
+fn works_behind_a_dialog(command: RemoteCommand) -> bool {
     matches!(
         command,
-        RemoteCommand::PlayPause | RemoteCommand::SeekRelative(_) | RemoteCommand::SeekTo(_)
+        RemoteCommand::PlayPause
+            | RemoteCommand::SeekRelative(_)
+            | RemoteCommand::SeekTo(_)
+            | RemoteCommand::Volume(_)
+            | RemoteCommand::Mute
     )
 }
 

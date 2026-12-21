@@ -35,7 +35,7 @@ use crate::panels::about::Part as AboutPart;
 use crate::panels::gear::{GearPanel, Stop as GearStop};
 use crate::panels::panel::Panel;
 use crate::panels::playlist::{Part as PlaylistPart, PlaylistPanel};
-use crate::panels::settings::{Control, Part as SettingsPart, SettingsPanel, Stop};
+use crate::panels::settings::{Control, Part as SettingsPart, RowId, SettingsPanel, Stop};
 use crate::panels::shortcuts::ShortcutsPanel;
 use crate::platform::util::fmt_time;
 use crate::view360::orient_sphere;

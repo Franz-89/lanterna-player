@@ -348,8 +348,17 @@ pub(super) fn settings_specs(p: &SettingsPanel, at: Rect, out: &mut Vec<Spec>) {
         s.focusable = !row.is_info();
         match &row.control {
             Control::Info { value } => {
-                // Read-only: the label with the value as its description.
-                s.description = Some(value.clone());
+                // Read-only: the label with the value as its description. The QR code has no
+                // value: it is described by the link it holds, from the link row.
+                s.description = Some(if row.id == RowId::RemoteQr {
+                    p.rows
+                        .iter()
+                        .find(|r| r.id == RowId::RemoteAddress)
+                        .and_then(|r| r.detail.clone())
+                        .unwrap_or_default()
+                } else {
+                    value.clone()
+                });
             }
             Control::Switch { on } => {
                 s.role = Role::Switch;

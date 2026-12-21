@@ -44,18 +44,26 @@ fn the_skip_button_is_offered_as_the_phone_knows_it() {
 }
 
 #[test]
-fn behind_a_dialog_only_the_transport_runs() {
-    assert!(is_transport(RemoteCommand::PlayPause));
-    assert!(is_transport(RemoteCommand::SeekTo(3.0)));
-    assert!(is_transport(RemoteCommand::SeekRelative(-10.0)));
-    for other in [
+fn behind_a_dialog_only_the_transport_and_the_sound_run() {
+    for command in [
+        RemoteCommand::PlayPause,
+        RemoteCommand::SeekTo(3.0),
+        RemoteCommand::SeekRelative(-10.0),
         RemoteCommand::Volume(10.0),
         RemoteCommand::Mute,
+    ] {
+        assert!(works_behind_a_dialog(command), "{command:?}");
+    }
+    for other in [
         RemoteCommand::Next,
+        RemoteCommand::Previous,
         RemoteCommand::Fullscreen,
         RemoteCommand::Skip,
         RemoteCommand::Audio(1),
+        RemoteCommand::Subtitle(None),
+        RemoteCommand::CycleAudio,
+        RemoteCommand::Speed(1.5),
     ] {
-        assert!(!is_transport(other), "{other:?}");
+        assert!(!works_behind_a_dialog(other), "{other:?}");
     }
 }

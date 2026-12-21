@@ -41,9 +41,9 @@ The Linux player: a native Rust app (`linux/`, crate `lanterna-linux`) built wit
 ## Phone remote control
 
 - **Playback ▸ Phone remote control…** starts a session and opens a glass panel with the QR code of the pairing link, the link with a Copy button, the session code, and the connected phones with the Turn off button (same texts, order and states as Windows). The phone opens the page in its browser, with no app.
-- Nothing listens before the user asks. The session ends with Turn off or when the window closes; closing only the panel keeps it, and opening it again shows the same code. Every start has a new random code.
+- Every start asks first (OK / Cancel; Cancel, Esc or a closed window leave nothing open): anyone with the link controls the player. Reopening the panel of a running session asks nothing. The session ends with Turn off or when the window closes; closing only the panel keeps it, and opening it again shows the same code. Every start has a new random code.
 - Commands from the phone run on the main thread through the keyboard and bar paths (volume with the passthrough notice, next/previous, tracks, speed, full screen, the series skip button, the TV while casting), and are dropped while a file loads. State goes to the phone live, only while a phone is connected.
-- No firewall prompt, as for casting: the link uses the first private network of a usable interface (127.0.0.1 when there is none); a firewall zone that blocks the port is the user's to open. The Flatpak's `--share=network` is enough to listen.
+- No firewall prompt and no public-network warning, as for casting. The address is chosen at start: after a network change turn the remote off and on. The link uses the first private network of a usable interface (127.0.0.1 when there is none); a firewall zone that blocks the port is the user's to open. The Flatpak's `--share=network` is enough to listen.
 
 ## Distribution (Flatpak)
 
