@@ -5,7 +5,7 @@ description: What differs between the Windows, macOS and Linux apps today, which
 tags: [parity, platforms]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T16:25:16+01:00
+timestamp: 2026-12-21T19:29:31+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -19,7 +19,7 @@ GOTCHAS:
 - Open gaps (fix on the named platform):
   - macOS and Linux lack the Playback menu entry, QR/link/code panel, connected-phone list and phone session start, stop and exit integration. They expose no localized browser remote, playback or playlist commands, track and speed selection, full-screen control, skip prompts, thumbnails or live state over SSE. Core owns the browser assets and authenticated LAN protocol. Platform permission integration follows each OS.
   - Series playback and "Mark the intro" (Playback ▸ Series intro, Shift+X; the intro found by sound in the other episodes of the folder) are on all three apps. The intro fingerprint (`media::intro`) is core. macOS shows the clock as `1:05` in "Mark intro end here (started at 1:05)" where Windows writes `01:05`, and its menu bar copy of the start entry carries no ⇧X hint.
-  - macOS and Linux open an explicitly selected Insta360 LRV directly. Windows offers full resolution when a complete original is beside it (`windows/src/video/engine.rs`, `windows/src/dialogs/open_files.rs`).
+  - macOS opens an explicitly selected Insta360 LRV directly. Windows and Linux offer full resolution when a complete original is beside it (`windows/src/video/engine.rs`, `windows/src/dialogs/open_files.rs`; Linux `linux/src/app/controller/commands.rs`, `linux/src/dialogs/ui.rs`).
   - macOS cuts a notice wider than `OSD_W` on one line (macos/Sources/Lanterna/controls/OSDView.swift, `byTruncatingTail`); Windows and Linux wrap it onto up to 3 lines (`notice::pill_height`).
   - macOS has no Menu key / Shift+F10 for the context menu (macos/Sources/Lanterna/input/KeyBindings.swift; Windows `Topic::Focus` in windows/src/input/types.rs, Linux linux/src/input.rs have them). Mouse right/Ctrl-click works.
   - macOS has no processor-check or CPU-limit rows in Settings: translation needs an Apple chip (`noAppleChip` in macos panels/settings/SettingsRows.swift); Windows and Linux show the processor check.
@@ -36,6 +36,7 @@ GOTCHAS:
   - Casting an address: macOS and Linux disable the cast menu entry and button while an address plays (the TV cannot be given a stream the app does not serve, so it only fails); Windows still offers it.
   - Always on top: unavailable on Wayland, so Linux shows a hint (`pip_keep_on_top_hint`, linux/src/pip/ui.rs) and PiP is not pinned; the app cannot read or set its window position on Wayland, so Linux saves size and maximised state only, x/y stay 0 (linux/src/window/geometry.rs).
   - Window chrome: Windows uses the native caption and has no in-window top bar nor menu bar (context popup, taskbar thumbnail buttons); macOS has a custom top bar (TopBarView.swift), a full menu bar and a Dock menu; Linux has a libadwaita header bar (hidden in full screen and PiP) with a menu button and F10.
+  - Several files picked in a file manager: Windows merges separate rapid launches into one playlist (`OpenBurst`, windows/src/video/engine.rs); the Linux `.desktop` has `Exec=lanterna %U`, so the file manager hands all selected files to one process and no merge is needed.
   - Single instance: Windows tags the window and forwards files (windows/src/app/single.rs); Linux uses GApplication; macOS relies on LaunchServices.
   - Video surface: Windows embeds mpv in a native window (`wid`), macOS and Linux use the libmpv render API; Linux can switch to dmabuf offload with `LANTERNA_VIDEO=offload` (linux/src/video.rs).
   - Media sessions: SMTC (Windows), Now Playing (macOS), MPRIS (Linux): same feature, other OS API.

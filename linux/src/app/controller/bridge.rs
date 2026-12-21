@@ -60,6 +60,15 @@ pub(crate) enum Raw {
     },
     /// The playlist or its order changed.
     Playlist,
+    /// The first file of an explicit open is an Insta360 preview with a complete original beside
+    /// it: ask which to play. `serial` is the open request's count, `paths` the selection.
+    FullResolution {
+        serial: u64,
+        paths: Vec<std::path::PathBuf>,
+        index: usize,
+        /// The complete original of `paths[index]`.
+        original: std::path::PathBuf,
+    },
     /// An Insta360 file plays slowly and has no LRV preview to fall back to.
     SlowPlayback,
     /// The player has the new horizon levelling setting.
