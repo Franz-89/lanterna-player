@@ -38,3 +38,4 @@ The macOS player: a native Swift + AppKit app (`macos/`) built on `lanterna-core
 - The release app is ad-hoc signed only: no Developer ID signing or notarization yet (`.github/workflows/release.yml` tells users how to open it the first time).
 - Visual changes made on Windows are brought to the Mac with the same values; only the Mac-specific differences above are adapted.
 - Verification: `macos/build.sh release` without warnings, `swift test`, and `cargo test` and `cargo clippy --all-targets` in `macos/ffi`; UI checks use real input and window captures on the development Mac.
+- **Gear panel and bar keyboard.** The gear button opens a glass panel above the bar (Speed, Subtitles, Audio, Chapters), settings stay in the menus; bar buttons have delayed tooltips; Tab moves a focus ring over the bar and Space/Return use it.

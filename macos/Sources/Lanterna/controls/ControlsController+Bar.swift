@@ -21,12 +21,15 @@ extension ControlsController {
             hasNext: canStep(forward: true),
             hasSubtitles: info?.tracks.contains { $0.kind == .subtitle } ?? false,
             subtitlesOn: state.subtitleTrack != nil,
-            settingsOpen: settingsOpen,
+            gearOpen: gearOpen,
             castAvailable: cast.isAvailable,
             casting: cast.isActive,
             fullscreen: window.styleMask.contains(.fullScreen),
             showRemaining: showRemaining,
             chapters: info?.chapters.map(\.start) ?? [], abLoop: abLoop))
+        reconcileBarFocus()
+        refreshBarTooltip()
+        refreshGear()
     }
 
     func wireBar() {
@@ -40,11 +43,14 @@ extension ControlsController {
         }
         bar.onMute = { [weak self] in self?.toggleMute() }
         bar.onSubtitles = { [weak self] in self?.toggleSubtitles() }
-        bar.onSettings = { [weak self] in self?.toggleSettings() }
+        bar.onSettings = { [weak self] in
+            guard let self else { return }
+            toggleGear(byKeyboard: keyboardActivation)
+        }
         bar.onPip = { [weak self] in self?.togglePip() }
         bar.volumeMayOpen = { [weak self] in
             guard let self else { return false }
-            return !menuOpen && !settingsOpen
+            return !menuOpen && !settingsOpen && !gearOpen
         }
         bar.onVolumeClosed = { [weak self] in self?.activity() }
         bar.onCast = { [weak self] anchor in self?.showCastMenu(from: anchor) }
@@ -78,6 +84,7 @@ extension ControlsController {
         bar.volume.onAccessibilityStep = { [weak self] direction in self?.accessibilityVolume(direction) }
         bar.volume.onAccessibilitySet = { [weak self] f in self?.setVolume(f) }
         bar.onAccessibilityFocus = { [weak self] in self?.activity() }
+        bar.onControlHover = { [weak self] control, inside in self?.barHover(control, inside: inside) }
         view.compass.onAccessibilityFocus = { [weak self] in self?.activity() }
     }
 
@@ -90,10 +97,10 @@ extension ControlsController {
     }
 
     /// What the full volume slider stands for in percent: 130 for the local player, 100 for a TV.
-    private var volumeRange: Double { cast.isActive ? VolumeTrack.normalVolume : VolumeTrack.maxVolume }
+    var volumeRange: Double { cast.isActive ? VolumeTrack.normalVolume : VolumeTrack.maxVolume }
 
     /// `fraction` of the slider's whole range (0...1).
-    private func setVolume(_ fraction: Double) {
+    func setVolume(_ fraction: Double) {
         let volume = (fraction * volumeRange).rounded()
         localState.volume = volume
         player?.setVolume(volume)
@@ -151,6 +158,13 @@ extension ControlsController {
         else { return }
         if forward { player?.nextChapter() } else { player?.previousChapter() }
         osd(ChapterText.osdText(index: target, title: chapters[target].title))
+    }
+
+    /// The chapter `index` from the gear panel, with its name on screen. Does nothing on a TV.
+    func jumpToChapter(_ index: Int) {
+        guard !cast.isActive, let chapters = info?.chapters, chapters.indices.contains(index) else { return }
+        player?.seek(to: chapters[index].start, precision: .exact)
+        osd(ChapterText.osdText(index: index, title: chapters[index].title))
     }
 
     /// Whether there is a file to step to: the folder's edges count only without "repeat folder", which wraps.

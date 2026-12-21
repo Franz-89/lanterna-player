@@ -7,7 +7,10 @@ extension ControlsController {
     /// Starts or ends Picture-in-Picture. The settings panel closes first: there is no room for it.
     func togglePip() {
         guard (hasMedia && !isAudio) || window.isPip else { return }
-        if !window.isPip, settingsOpen { settingsPanel?.close() }
+        if !window.isPip {
+            closeGear()
+            if settingsOpen { settingsPanel?.close() }
+        }
         window.togglePip()
     }
 

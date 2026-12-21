@@ -1,0 +1,229 @@
+import AppKit
+
+/// Where the gear panel gets what it lists and how a choice is run: the menu bar owns both (the same entries and
+/// actions as its menus).
+struct GearSource {
+    var state: () -> MenuState
+    var run: (MenuAction) -> Void
+}
+
+/// Opens and closes the gear panel above the bar, and routes its keys and the clicks outside it. The panel fades
+/// in over 260 ms (it does not slide, and it takes no room from the video). Built the first time it opens.
+final class GearController: NSObject {
+    unowned let window: PlayerWindow
+    private let source: () -> GearSource?
+    /// The bar's frame in the host view (top-left origin) and the load of the open file.
+    private let barFrame: () -> CGRect
+    private let loadID: () -> Int?
+    private(set) var panel: GearPanelView?
+    private var link: CADisplayLink?
+    private var animation: (from: Double, to: Double, start: CFTimeInterval)?
+    private(set) var progress: Double = 0
+    private(set) var isOpen = false
+    /// What the panel showed last, to rebuild it only when something it lists changed.
+    private var status: Status?
+
+    /// Called when the panel opens (`true`) or starts to close (`false`); on closing, whether the keyboard
+    /// ring was showing.
+    var onOpenChanged: ((Bool, _ keyboardFocus: Bool) -> Void)?
+
+    private struct Status: Equatable {
+        var speed: Double
+        var audio: Int64?
+        var subtitle: Int64?
+        var chapter: Int?
+        var casting: Bool
+        var tracks: Int
+    }
+
+    init(window: PlayerWindow, source: @escaping () -> GearSource?, barFrame: @escaping () -> CGRect, loadID: @escaping () -> Int?) {
+        self.window = window
+        self.source = source
+        self.barFrame = barFrame
+        self.loadID = loadID
+        super.init()
+    }
+
+    private var host: NSView? { window.contentView }
+
+    // MARK: Opening and closing
+
+    func toggle(byKeyboard: Bool) {
+        if isOpen { close() } else { open(byKeyboard: byKeyboard) }
+    }
+
+    func open(byKeyboard: Bool) {
+        guard !isOpen, let host, let source = source(), loadID() != nil else { return }
+        let state = source.state()
+        let model = GearPanelModel(state: state, maxHeight: maxHeight(in: host), focusVisible: byKeyboard)
+        status = makeStatus(state)
+        if let panel {
+            panel.reset(model: model)
+        } else {
+            let view = GearPanelView(model: model)
+            view.state = { [weak self] in self?.source()?.state() ?? MenuState() }
+            view.onOutcome = { [weak self] in self?.apply($0) }
+            host.addSubview(view)
+            panel = view
+        }
+        guard let panel else { return }
+        isOpen = true
+        panel.isHidden = false
+        place(panel)
+        onOpenChanged?(true, byKeyboard)
+        animate(to: 1)
+        NSAccessibility.post(element: panel, notification: .layoutChanged)
+    }
+
+    func close() {
+        guard isOpen else { return }
+        isOpen = false
+        let keyboard = panel?.model.focusVisible ?? false
+        panel?.content.model.pressed = nil
+        onOpenChanged?(false, keyboard)
+        animate(to: 0)
+    }
+
+    // MARK: State
+
+    private func makeStatus(_ s: MenuState) -> Status {
+        Status(
+            speed: s.speed, audio: s.audioCurrent, subtitle: s.subtitleCurrent, chapter: s.chapterCurrent, casting: s.cast.casting,
+            tracks: s.audio.count + s.subtitles.count)
+    }
+
+    /// Something the panel lists may have changed (the player's state or the track list): the rows are rebuilt when
+    /// it did, and the panel closes when another file loaded.
+    func refresh(force: Bool = false) {
+        guard isOpen, let panel, let source = source() else { return }
+        if panel.model.isStale(current: loadID()) { return close() }
+        let state = source.state()
+        let now = makeStatus(state)
+        guard force || now != status else { return }
+        status = now
+        panel.update(state: state)
+        if panel.model.maxHeight != maxHeight(in: host) { windowResized() }
+        place(panel)
+    }
+
+    func languageChanged() { refresh(force: true) }
+
+    /// The window changed size: the panel keeps its place above the bar and the room above it.
+    func windowResized() {
+        guard let panel, let host else { return }
+        panel.setMaxHeight(maxHeight(in: host))
+        place(panel)
+    }
+
+    private func apply(_ outcome: GearOutcome) {
+        switch outcome {
+        case .none, .navigated: place(panel)
+        case .close: close()
+        case .pick(let action):
+            guard let panel, !panel.model.isStale(current: loadID()) else { return close() }
+            close()
+            source()?.run(action)
+        }
+    }
+
+    private func place(_ view: NSView?) {
+        guard let view = view as? GearPanelView, let host else { return }
+        let bar = barFrame()
+        let inset = Theme.settingsInset
+        let width = Theme.gearW
+        let height = view.model.height
+        let x = min(max(bar.maxX - width, inset), max(host.bounds.width - inset - width, inset)).rounded()
+        var y = max(bar.minY - Theme.gearGap - height, inset).rounded()
+        if !host.isFlipped { y = host.bounds.height - y - height.rounded() }
+        view.frame = CGRect(x: x, y: y, width: width, height: height.rounded())
+        view.alphaValue = CGFloat(progress)
+    }
+
+    /// The tallest the panel gets: 70 % of the window, and never above the top margin.
+    private func maxHeight(in host: NSView?) -> CGFloat {
+        guard let host else { return 0 }
+        let aboveBar = max(barFrame().minY - Theme.gearGap - Theme.settingsInset, 0)
+        return min(host.bounds.height * Theme.gearMaxHFraction, aboveBar)
+    }
+
+    // MARK: Events
+
+    /// A key while the panel is open. Returns whether the panel took it: Tab, the arrows, Space, Return, Backspace,
+    /// Page keys, Home and End; Esc steps back or closes. Everything else keeps its normal meaning.
+    func handleKey(_ event: NSEvent) -> Bool {
+        guard isOpen, let panel else { return false }
+        guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
+        let repeating = event.isARepeat
+        let key: GearKey
+        switch event.keyCode {
+        case 53: key = .escape
+        case 51: key = .back
+        case 123: key = .left
+        case 124: key = .right
+        case 125: key = .down
+        case 126: key = .up
+        case 48: key = .tab(backwards: event.modifierFlags.contains(.shift))
+        case 49, 36, 76: key = .activate
+        case 116: key = .scroll(.page(-1))
+        case 121: key = .scroll(.page(1))
+        case 115: key = .scroll(.home)
+        case 119: key = .scroll(.end)
+        default: return false
+        }
+        // Only the arrows and the scroll keys repeat.
+        if repeating, ![.left, .down, .up].contains(key), !isScroll(key) { return true }
+        panel.handle(key: key)
+        return true
+    }
+
+    private func isScroll(_ key: GearKey) -> Bool {
+        if case .scroll = key { return true }
+        return false
+    }
+
+    /// A click outside the panel closes it. A left click is then spent (the traffic lights keep working); a right
+    /// click goes on to open the context menu.
+    func handleOutsideClick(_ event: NSEvent) -> Bool {
+        guard isOpen, let panel else { return false }
+        if panel.bounds.contains(panel.convert(event.locationInWindow, from: nil)) { return false }
+        if SettingsController.isOnWindowButton(event.locationInWindow, in: window) { return false }
+        close()
+        return event.type == .leftMouseDown
+    }
+
+    // MARK: Motion
+
+    private func animate(to target: Double) {
+        animation = (progress, target, CACurrentMediaTime())
+        guard link == nil, let created = host?.displayLink(target: self, selector: #selector(tick(_:))) else {
+            finish(target)
+            return
+        }
+        created.add(to: .main, forMode: .common)
+        link = created
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        guard let animation else { return stop() }
+        let linear = min((CACurrentMediaTime() - animation.start) / Theme.settingsFade, 1)
+        setProgress(animation.from + (animation.to - animation.from) * Motion.easeOutCubic(linear))
+        if linear >= 1 { finish(animation.to) }
+    }
+
+    private func finish(_ target: Double) {
+        setProgress(target)
+        animation = nil
+        stop()
+        if target == 0 { panel?.isHidden = true }
+    }
+
+    private func stop() {
+        link?.invalidate()
+        link = nil
+    }
+
+    private func setProgress(_ value: Double) {
+        progress = value
+        panel?.alphaValue = CGFloat(value)
+    }
+}

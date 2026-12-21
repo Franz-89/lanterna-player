@@ -139,6 +139,14 @@ Use the network-enabled DLL set alongside the Windows executable. For a developm
 
 - [ ] macOS control bar: open a video with chapters and subtitles in Lanterna for Mac. Check the single 60 pt row (Material icons, Previous/Next dimmed at the ends of the folder, subtitle button underlined when on and dimmed without tracks, gear turned while Settings is open, Picture-in-Picture button), hover the speaker to open the volume slider (it closes 400 ms after leaving), drag it past 100 % (gap, snap, amber boost, VoiceOver value up to 130), click elapsed and total, hover the seek bar for thumbnail, chapter name and time, jump chapters (PageUp/PageDown) for the on-screen chapter name, shrink the window to 480 wide for the hiding order, open an audio file for the single-row 660-wide window, and try C, comma, period, Shift+comma/period and the digits.
 
+## Gear panel, tooltips and keyboard focus (macOS)
+
+- [ ] Click the gear on the bar: a glass panel fades in at the bar's right edge, 12 pt above it, with Speed, Subtitles, Audio (two or more tracks) and Chapters (chaptered file). Pick a speed: it applies and the panel closes. Click outside, press Esc, or click the gear again: it closes. The bar stays while it is open.
+- [ ] Open Subtitles, use Back or the left arrow, scroll a long chapter list with the wheel and with Page keys, Home and End. With Tab or the arrows the amber ring follows the rows.
+- [ ] Hover each bar button for about 0.4 s: a tooltip "Name (key)" appears and goes when the pointer leaves or you click. Hover the elapsed time: "Show remaining time".
+- [ ] Press Tab: an amber ring lands on the first control; Tab and Shift+Tab move it, Space or Return press it (the gear opens with its ring and returns the ring to the gear on close), Esc lets go. F1 lists these under "Keyboard focus".
+- [ ] With VoiceOver on, move through the bar and the open gear panel: names, "selected" on the chosen row, Back reads the page title. With Full Keyboard Access on, Tab still works in dialogs.
+
 ## Items still open in the plan that depend on you
 
 - [ ] Taskbar (phase 3, Windows): check the button icons in the preview and the progress on the Lanterna button. The taskbar is hidden on this PC; the ready-to-use script is `windows/tools/check-taskbar.ps1`.

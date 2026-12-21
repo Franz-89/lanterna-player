@@ -33,6 +33,9 @@ final class ControlsController: NSObject {
     var info: MediaInfo?
     var folder: (index: Int, count: Int)?
     private(set) var hasMedia = false
+    /// Identifies the load of the open file; `nil` without media. A panel opened for one file is stale after another loads.
+    private(set) var loadID: Int?
+    private var loadCount = 0
     /// The repeat mode (it stays across files, like the player's).
     var repeatMode = Repeat.off
     /// The A-B repeat of the current file (cleared when another file starts).
@@ -58,6 +61,16 @@ final class ControlsController: NSObject {
     var menuOpen = false
     /// The settings panel: built the first time it is opened.
     var settingsPanel: SettingsController?
+    /// The gear panel above the bar: built the first time it is opened.
+    var gear: GearController?
+    /// Where the gear panel gets the state it lists and how it runs a choice (set by the menu bar, which owns both).
+    var gearSource: GearSource?
+    /// A bar control is being activated from the keyboard (the gear then opens with its focus ring).
+    var keyboardActivation = false
+    /// The bar control whose tooltip is shown, or about to be, and the timer that shows it.
+    var tooltipTarget: NSView?
+    var tooltipTimer: Timer?
+    var tooltipShown = false
     /// Reports how far the settings panel is shown, 0 to 1 (the empty state dims with it).
     var onSettingsProgress: ((CGFloat) -> Void)?
     /// Called after the user picked another interface language in the settings (the choice is saved).
@@ -153,6 +166,9 @@ final class ControlsController: NSObject {
             return
         }
         info = loaded
+        loadCount += 1
+        loadID = loadCount
+        closeGear()
         speech.loaded(loaded)
         #if DEBUG
         if ProcessInfo.processInfo.environment["LANTERNA_DEBUG_SPEECH"] == "generate" {
@@ -206,6 +222,7 @@ final class ControlsController: NSObject {
     func tracksChanged(_ tracks: [Track]) {
         guard info != nil else { return }
         info?.tracks = tracks
+        refreshGear(force: true)
         speech.tracksChanged(tracks)
     }
 
@@ -218,6 +235,8 @@ final class ControlsController: NSObject {
     /// The file could not be played: back to a state without media (the empty state shows instead).
     func mediaFailed() {
         hasMedia = false
+        loadID = nil
+        closeGear()
         isAudio = false
         info = nil
         folder = nil
@@ -289,6 +308,7 @@ final class ControlsController: NSObject {
         updateTitleBar()
         syncBar()
         settingsPanel?.windowResized()
+        gear?.windowResized()
         subtitleLift.viewResized()
     }
 

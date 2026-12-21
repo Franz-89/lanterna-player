@@ -5,6 +5,8 @@ import AppKit
 /// Subclasses add the content on top: an icon or a text.
 class HoverControl: NSView {
     var onClick: (() -> Void)?
+    /// The pointer entered or left, whether or not the control is enabled (a disabled one still has a tooltip).
+    var onHoverChanged: ((Bool) -> Void)?
     /// A disabled control ignores the pointer and shows no fill.
     var isEnabled = true {
         didSet {
@@ -85,8 +87,15 @@ class HoverControl: NSView {
             rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
     }
 
-    override func mouseEntered(with event: NSEvent) { setHovered(true) }
-    override func mouseExited(with event: NSEvent) { setHovered(false) }
+    override func mouseEntered(with event: NSEvent) {
+        setHovered(true)
+        onHoverChanged?(true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        setHovered(false)
+        onHoverChanged?(false)
+    }
 
     override func mouseDown(with event: NSEvent) {
         guard isEnabled, isClickable else { return }

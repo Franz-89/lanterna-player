@@ -5,9 +5,9 @@ description: The keyboard shortcuts help panel (F1) generated from the shortcut 
 tags: [panel, shortcuts, help]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T08:30:59+01:00
+timestamp: 2026-12-21T15:20:27+01:00
 covers: [windows/src/panels/shortcuts.rs, windows/src/panels/shortcuts/**, macos/Sources/Lanterna/panels/shortcuts/**, macos/Tests/LanternaTests/panels/shortcuts/**, linux/src/panels/shortcuts.rs, linux/src/panels/shortcuts/**]
-src_hash: 52138f2ee152
+src_hash: 5ebbc9a1a7fb
 ---
 PURPOSE: show the user every keyboard shortcut, grouped by topic, in a wide overlay panel (F1 toggles it). The list is generated from the input table, so the panel never lists a key that does not work.
 ENTRY:
@@ -34,3 +34,4 @@ GOTCHAS:
 - Layout numbers are duplicated across the three ports (cap height 22, entry height 30, gaps); change them in all three.
 CHANGE: new shortcut → add the table row (see input card), a description text key in shared i18n, nothing in the panel; new layout rule → edit all three models and their tests (windows `shortcuts_panel/tests.rs`, linux `shortcuts/tests.rs`, macos ShortcutsPanelTests.swift).
 SEE: features/input-shortcuts, features/panels-scaffold, features/accessibility, features/i18n
+- macOS: the table has a `KeyTopic.focus` group ("Keyboard focus": Tab, Shift+Tab, Space, Return) shown last, as on Windows `Topic::Focus`.
