@@ -24,6 +24,8 @@ struct BarModel: Equatable {
     var casting = false
     var fullscreen = false
     var showRemaining = false
+    /// The audio goes to a receiver, which has the volume: the screen reader finds the volume controls unavailable.
+    var volumeBlocked = false
     /// Chapter start times in seconds.
     var chapters: [Double] = []
     /// The A-B repeat, drawn on the seek bar.

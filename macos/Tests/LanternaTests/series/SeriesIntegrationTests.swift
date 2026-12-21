@@ -137,7 +137,7 @@ final class SeriesIntegrationTests: XCTestCase {
         XCTAssertEqual(clips.chapters.map(\.title), ["Cold open", "Intro", "Story", "Credits"])
         settings = Settings(
             audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, subtitleScale: .normal, subtitleBackground: false,
-            volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioDevice: nil,
+            volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioPassthrough: false, audioDevice: nil,
             hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5, autoUpdate: nil, uiLanguage: nil, windowSize: .original,
             window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: [], speechModel: .auto, speechLanguage: nil,
             speechTurboRtf: nil, translationChoice: .auto, translateAuto: false, translateNeverAsk: false,
@@ -172,6 +172,7 @@ final class SeriesIntegrationTests: XCTestCase {
     override func tearDown() {
         Announcer.sink = nil
         controls?.closeGear()
+        if window?.isPip == true { window.leavePip(animated: false) }
         window?.close()
         if let clips { try? FileManager.default.removeItem(at: clips.folder) }
         controls = nil
@@ -415,6 +416,90 @@ final class SeriesIntegrationTests: XCTestCase {
         XCTAssertEqual(steps, 1)
     }
 
+    // MARK: Picture-in-picture
+
+    private func enterPip() throws {
+        window.videoSize = NSSize(width: 160, height: 90)
+        window.enterPip()
+        try XCTSkipUnless(window.isPip, "picture-in-picture is not available here")
+    }
+
+    func testInPictureInPictureNoButtonShowsAndTheNextEpisodeStartsAtTheEnd() throws {
+        try enterPip()
+        play(at: 31)
+        XCTAssertTrue(controls.view.nextPrompt.isHidden)
+        for _ in 0..<80 {
+            advance(250)
+            play(at: 31)
+        }
+        XCTAssertEqual(steps, 0, "the countdown is not cut short while nobody can see it")
+        play(at: 39.9)
+        XCTAssertEqual(series.fileEnded(), .advanced)
+        XCTAssertEqual(steps, 1)
+        XCTAssertEqual(stepLoads, [controls.loadID])
+        XCTAssertTrue(window.isPip, "picture-in-picture stays open")
+    }
+
+    func testEnteringPictureInPictureDuringTheCountdownHidesItAndTheFileGoesOnToItsEnd() throws {
+        play(at: 31)
+        XCTAssertFalse(controls.view.nextPrompt.isHidden)
+        try enterPip()
+        XCTAssertTrue(controls.view.nextPrompt.isHidden)
+        advance(15_000)
+        play(at: 35)
+        XCTAssertEqual(steps, 0)
+        XCTAssertEqual(series.fileEnded(), .advanced)
+        XCTAssertEqual(steps, 1, "once, not twice")
+    }
+
+    func testLeavingPictureInPictureAfterTheTriggerShowsTheCountdownAgain() throws {
+        try enterPip()
+        play(at: 20)
+        play(at: 31)
+        window.leavePip(animated: false)
+        play(at: 32)
+        XCTAssertFalse(controls.view.nextPrompt.isHidden)
+        XCTAssertEqual(steps, 0)
+        for _ in 0..<45 {
+            advance(250)
+            play(at: 33)
+        }
+        XCTAssertEqual(steps, 1, "once")
+    }
+
+    func testTheLastEpisodeStartsNothingInPictureInPicture() throws {
+        playlist = ([clips.first, clips.second], 1)
+        controls.folder = (1, 2)
+        load(clips.second, duration: 40, chapters: [])
+        series.playlistChanged()
+        try enterPip()
+        play(at: 39.9)
+        XCTAssertEqual(series.fileEnded(), .carryOn)
+        XCTAssertEqual(steps, 0)
+    }
+
+    func testAnEscBeforeEnteringPictureInPictureKeepsTheNextEpisodeFromStarting() throws {
+        play(at: 31)
+        XCTAssertNil(controls.handle(key(KeyMap.escape)))
+        try enterPip()
+        play(at: 39.9)
+        XCTAssertEqual(series.fileEnded(), .stop)
+        XCTAssertEqual(steps, 0)
+    }
+
+    func testPictureInPictureWithTheSettingOffOrTheSleepTimerOnTheEndOfTheFileStartsNothing() throws {
+        try enterPip()
+        settings.autoNextEpisode = false
+        series.settingsChanged()
+        play(at: 39.9)
+        XCTAssertEqual(series.fileEnded(), .carryOn)
+        settings.autoNextEpisode = true
+        series.settingsChanged()
+        series.setSleepTimer(.endOfFile)
+        XCTAssertEqual(series.fileEnded(), .stop)
+        XCTAssertEqual(steps, 0)
+    }
+
     // MARK: Panels, casting, files
 
     func testAPanelHidesBothButtonsAndHoldsTheCountdown() {
@@ -525,6 +610,24 @@ final class SeriesIntegrationTests: XCTestCase {
         XCTAssertEqual(volumes.last, 60)
         XCTAssertNil(series.fadeBase)
         XCTAssertEqual(announced.last, Strings.text(.osdSleepPaused))
+    }
+
+    func testPassthroughBeginningDuringTheFadeGivesTheVolumeBack() {
+        controls.localState.volume = 70
+        series.setSleepTimer(.minutes(minutes: 15))
+        advance(15 * 60_000 - 4_000)
+        play(at: 12)
+        XCTAssertNotNil(series.fadeBase)
+        let faded = volumes.count
+        controls.localState.audioPassthrough = true
+        advance(1_000)
+        play(at: 13)
+        XCTAssertNil(series.fadeBase, "the receiver has the volume now")
+        XCTAssertEqual(volumes.last, 70)
+        XCTAssertGreaterThan(volumes.count, faded)
+        advance(1_000)
+        play(at: 14)
+        XCTAssertEqual(volumes.last, 70, "the fade does not touch the volume again")
     }
 
     func testTurningTheTimerOffGivesTheVolumeBack() {

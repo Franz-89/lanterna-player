@@ -18,6 +18,7 @@ extension SettingsContentView {
             }
             var enabled = true
             if case .segment(let i, let j) = part { enabled = !model.rows[i].isDisabled(j) }
+            if case .action(let i) = part { enabled = !model.rows[i].actionDisabled }
             out.append(element(role: role(of: part), label: label(of: part), value: value(of: part), rect: rect, part: part, enabled: enabled))
         }
         // The graphics card has no control to press: it is text to read.

@@ -6,7 +6,7 @@ final class SettingsModelTests: XCTestCase {
     private func settings(_ edit: (inout Settings) -> Void = { _ in }) -> Settings {
         var s = Settings(
             audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, subtitleScale: .normal, subtitleBackground: false,
-            volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioDevice: nil,
+            volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioPassthrough: false, audioDevice: nil,
             hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5,
             autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: [],
             speechModel: .auto, speechLanguage: nil, speechTurboRtf: nil, translationChoice: .auto, translateAuto: false, translateNeverAsk: false, saveSubtitlesNextToVideo: true, skipIntro: .ask, autoNextEpisode: true, sleepAction: .pause)
@@ -25,7 +25,7 @@ final class SettingsModelTests: XCTestCase {
             $0.audioLanguages = ["fr", "en"]; $0.subtitleLanguages = []; $0.subtitleMode = .always
             $0.rememberPosition = false; $0.seekStepSecs = 10; $0.volumeStep = 2
         })
-        XCTAssertEqual(Set(rows.map(\.id)), Set(SettingsRowID.allCases))
+        XCTAssertEqual(Set(rows.map(\.id)), Set(SettingsRowID.settingsRows))
         func row(_ id: SettingsRowID) -> SettingsRow { rows[index(id, in: rows)] }
         XCTAssertEqual(row(.uiLanguage).selectedLabel, Strings.settingUiLanguageAuto)
         XCTAssertEqual(row(.audioLanguage).selectedLabel, "Francese")
@@ -216,7 +216,7 @@ final class SettingsModelTests: XCTestCase {
         let rows = SettingsRows.rows(for: settings())
         XCTAssertEqual(rows.map(\.id), [
             .rememberPosition, .rememberRecent, .hardwareDecoding, .seekStep, .skipIntro, .autoNextEpisode, .castQuality,
-            .audioLanguage, .clearerDialogue, .volumeStep,
+            .audioLanguage, .clearerDialogue, .audioPassthrough, .volumeStep,
             .subtitleLanguage, .subtitleMode, .subtitleSize, .subtitleBackground,
             .speechModel, .graphicsCard, .translationModel, .translateAuto, .saveSubtitles, .speechSpace,
             .uiLanguage, .windowSize,
@@ -269,7 +269,7 @@ final class SettingsModelTests: XCTestCase {
     func testChangesAreWrittenToTheSettings() {
         var s = Settings(
             audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, subtitleScale: .normal, subtitleBackground: false,
-            volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioDevice: nil,
+            volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioPassthrough: false, audioDevice: nil,
             hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5,
             autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: [],
             speechModel: .auto, speechLanguage: nil, speechTurboRtf: nil, translationChoice: .auto, translateAuto: false, translateNeverAsk: false, saveSubtitlesNextToVideo: true, skipIntro: .ask, autoNextEpisode: true, sleepAction: .pause)
@@ -377,7 +377,7 @@ final class SettingsModelTests: XCTestCase {
 private func defaultPanelRows() -> [SettingsRow] {
     SettingsRows.rows(for: Settings(
         audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, subtitleScale: .normal, subtitleBackground: false,
-        volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioDevice: nil,
+        volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioPassthrough: false, audioDevice: nil,
         hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5,
         autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: [],
         speechModel: .auto, speechLanguage: nil, speechTurboRtf: nil, translationChoice: .auto, translateAuto: false, translateNeverAsk: false, saveSubtitlesNextToVideo: true, skipIntro: .ask, autoNextEpisode: true, sleepAction: .pause))

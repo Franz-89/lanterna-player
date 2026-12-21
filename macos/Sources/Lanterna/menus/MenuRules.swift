@@ -3,6 +3,10 @@ import Foundation
 /// The commands of the menu bar that depend on what is loaded.
 enum MenuCommand: CaseIterable {
     case about, settings, open, close
+    /// File > "Address…": plays a network address.
+    case openAddress
+    /// Video > "Statistics": the playback diagnostics panel.
+    case statistics
     /// "Scorciatoie da tastiera" (F1): the panel that lists the keys.
     case shortcuts
     case playPause, seekForward, seekBack, nextFile, previousFile, nextChapter, previousChapter
@@ -19,6 +23,8 @@ enum MenuCommand: CaseIterable {
     case repeatAb, shuffle, playlist
     /// Playback > "Sleep timer": it can be set before a file is open.
     case sleepMenu
+    /// Playback > "Series intro": the marks are enabled one by one.
+    case introMenu
     /// Video > "Riempi lo schermo" (Z) and the "Ruota" submenu.
     case fillScreen, rotateMenu
     case fullscreen, screenshot, pictureInPicture
@@ -58,6 +64,11 @@ struct MenuContext: Equatable {
     var canRepeatAb = false
     /// Files in the playlist.
     var playlistCount = 0
+    /// The audio goes to a receiver, which has the volume.
+    var passthrough = false
+    var muted = false
+    /// The open file is a network address.
+    var address = false
 }
 
 enum MenuRules {
@@ -65,9 +76,16 @@ enum MenuRules {
         if command.usesBareKey && !c.playerWindowIsKey { return false }
         switch command {
         case .alwaysOnTop: return !c.pip
-        case .about, .open, .close, .fullscreen, .recentMenu, .settings, .shortcuts, .sleepMenu: return true
-        case .playPause, .seekForward, .seekBack, .speedUp, .speedDown, .volumeUp, .volumeDown, .mute,
-             .speedMenu, .castMenu, .repeatMenu, .cycleRepeat:
+        case .statistics: return c.hasMedia && !c.pip
+        // The volume is the receiver's while the audio goes out as a bitstream.
+        case .volumeUp, .volumeDown: return c.hasMedia && !c.passthrough
+        // A mute that is on can be turned off whatever the audio output.
+        case .mute: return c.hasMedia && (!c.passthrough || c.muted)
+        // A TV cannot play an address the app does not serve: the entry would only fail.
+        case .castMenu: return c.hasMedia && !c.address
+        case .about, .open, .openAddress, .close, .fullscreen, .recentMenu, .settings, .shortcuts, .sleepMenu, .introMenu: return true
+        case .playPause, .seekForward, .seekBack, .speedUp, .speedDown,
+             .speedMenu, .repeatMenu, .cycleRepeat:
             return c.hasMedia
         // Subtitle files only go on a video (audio files show no subtitles).
         case .loadSubtitles: return c.hasMedia && !c.audio

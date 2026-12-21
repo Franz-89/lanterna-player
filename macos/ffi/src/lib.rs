@@ -21,8 +21,10 @@
 //!   `preferredLanguageOptions(current:)`, `applyPreferredLanguage(list:index:)`, `screenshotFileName(title:fallback:timestamp:)`.
 
 mod about;
+mod address;
 mod error;
 mod functions;
+mod intro;
 mod listener;
 mod media;
 mod mirror;
@@ -44,9 +46,11 @@ mod strings;
 mod subtitles;
 
 pub use about::*;
+pub use address::*;
 pub use cast::*;
 pub use error::*;
 pub use functions::*;
+pub use intro::*;
 pub use listener::*;
 pub use media::*;
 pub use playback::*;

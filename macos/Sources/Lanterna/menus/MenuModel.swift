@@ -25,6 +25,8 @@ enum MenuModel {
                 .submenu(title: Strings.text(.menuOutputDevice), enabled: true, items: outputDevices(s)),
                 choice(.toggleClearerDialogue, Strings.text(.clearerDialogue), checked: s.clearerDialogue, enabled: true),
             ]
+            // The volume items are off while a receiver has the volume: this line, greyed, says where it is.
+            + (s.passthrough ? [choice(.delayValue, Strings.text(.volumePassthrough), checked: false, enabled: false)] : [])
     }
 
     static func audio(_ s: MenuState) -> [MenuEntry] {
@@ -204,7 +206,21 @@ enum MenuModel {
                    enabled: s.hasMedia && s.playlistCount > 1),
             choice(.openPlaylist, Strings.text(.playlistTitle), checked: false,
                    enabled: s.hasMedia && s.playlistCount > 0 && !s.pip, key: MenuKey.of(.playlist)),
+            .submenu(title: Strings.text(.menuIntro), enabled: true, items: intro(s)),
             .submenu(title: sleepTitle(s.sleep), enabled: true, items: sleep(s)),
+        ]
+    }
+
+    /// Series intro: mark where the opening starts and ends in this episode, or forget the mark of the series. The
+    /// same entries, order and enabled states as the Windows menu.
+    static func intro(_ s: MenuState) -> [MenuEntry] {
+        let intro = s.intro
+        let end = intro.startAt.map { Strings.format(.introMarkEndFrom, ["time": TimeFormat.clock($0)]) } ?? Strings.text(.introMarkEnd)
+        return [
+            choice(.markIntroStart, Strings.text(.introMarkStart), checked: false, enabled: intro.canMark, key: MenuKey.markIntro),
+            choice(.markIntroEnd, end, checked: false, enabled: intro.canMark && intro.startAt != nil),
+            .separator,
+            choice(.forgetIntro, Strings.text(.introForget), checked: false, enabled: intro.hasMark),
         ]
     }
 
@@ -284,7 +300,7 @@ enum MenuModel {
         /// File > Apri recenti: the list, then "Cancella menu". Nothing is listed while the setting is off.
     static func recents(_ s: MenuState) -> [MenuEntry] {
         let files = s.rememberRecent ? s.recents : []
-        var entries = files.map { choice(.openRecent($0.url), $0.title, checked: false) }
+        var entries = files.map { choice(.openRecent($0.path), $0.title, checked: false) }
         if !entries.isEmpty { entries.append(.separator) }
         entries.append(choice(.clearRecents, Strings.clearRecents, checked: false, enabled: !files.isEmpty))
         return entries
@@ -302,6 +318,7 @@ enum MenuModel {
                 .submenu(title: Strings.text(.menuRepeat), enabled: s.hasMedia, items: repeatModes(s)),
             ] + playbackExtras(s)),
             .submenu(title: Strings.videoMenu, enabled: video, items: [
+                choice(.showStatistics, Strings.text(.statisticsTitle), checked: false, enabled: s.hasMedia && !s.pip, key: MenuKey.of(.statistics)),
                 .submenu(title: Strings.aspectMenu, enabled: video, items: aspect(s)),
             ] + pictureOptions(s) + [
                 .submenu(title: Strings.menu360, enabled: video, items: projection(s)),
@@ -313,7 +330,10 @@ enum MenuModel {
             choice(.togglePip, Strings.pictureInPicture, checked: s.pip, enabled: video, key: MenuKey.of(.pictureInPicture)),
             .submenu(title: Strings.text(.menuCast), enabled: s.hasMedia, items: cast(s.cast)),
             .separator,
-            choice(.openFile, Strings.open, checked: false, key: MenuKey.of(.open)),
+            .submenu(title: Strings.text(.menuOpen), enabled: true, items: [
+                choice(.openFile, Strings.text(.menuOpenFile), checked: false, key: MenuKey.of(.open)),
+                choice(.openAddress, Strings.text(.menuAddress), checked: false, key: MenuKey.of(.openAddress)),
+            ]),
             .submenu(title: Strings.openRecent, enabled: s.rememberRecent && !s.recents.isEmpty, items: recents(s)),
             choice(.openSettings, Strings.settings, checked: false, enabled: s.settingsEnabled, key: MenuKey.of(.settings)),
             choice(.openAbout, Strings.about, checked: false, enabled: s.aboutEnabled),

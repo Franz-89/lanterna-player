@@ -10,6 +10,8 @@ final class InputController {
     private let player: () -> PlayerController?
     /// Builds the right-click menu (set once the menu bar exists).
     var contextMenu: (() -> NSMenu)?
+    /// ⌘V: plays the copied address (set by the app delegate).
+    var onPasteAddress: (() -> Void)?
 
     // Clicks and drags
     private var pressEvent: NSEvent?
@@ -68,9 +70,16 @@ final class InputController {
         case .cycleSleepTimer:
             controls.series.cycleSleepTimer()
             return true
+        case .pasteAddress:
+            onPasteAddress?()
+            return true
         case .skipChapter:
             guard controls.hasMedia else { return false }
             controls.series.skipNow()
+            return true
+        case .markIntro:
+            guard controls.hasMedia else { return false }
+            controls.series.markIntro()
             return true
         default: break
         }
@@ -98,6 +107,7 @@ final class InputController {
             }
         case .volumeStep(let direction): stepVolume(by: direction)
         case .toggleMute:
+            if controls.passthroughBlocksMute() { break }
             let muted = !controls.state.muted
             player.setMuted(muted)
             controls.osd(muted ? Strings.muted : Strings.unmuted)
@@ -123,7 +133,7 @@ final class InputController {
         case .toggleFillScreen: controls.toggleFillScreen()
         case .nextFile: controls.stepFile(forward: true)
         case .previousFile: controls.stepFile(forward: false)
-        case .toggleFullscreen, .leaveFullscreen, .togglePip, .skipChapter, .cycleSleepTimer, .look, .zoomView, .resetView: break
+        case .toggleFullscreen, .leaveFullscreen, .togglePip, .skipChapter, .markIntro, .cycleSleepTimer, .pasteAddress, .look, .zoomView, .resetView: break
         }
         return true
     }
@@ -158,6 +168,7 @@ final class InputController {
     }
 
     private func stepVolume(by steps: Int) {
+        if controls.passthroughVolumeNotice() { return }
         let base = requestedVolume.flatMap { Date().timeIntervalSince($0.at) < 0.5 ? $0.value : nil } ?? controls.state.volume
         let volume = Self.steppedVolume(from: base, steps: steps, step: volumeStep, casting: controls.cast.isActive)
         requestedVolume = (volume, Date())

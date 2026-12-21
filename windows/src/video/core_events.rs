@@ -75,6 +75,7 @@ impl App {
                 }
                 CoreEvent::Failed(msg) => {
                     log::error!("engine failed: {msg}");
+                    self.series_file_gone("the engine failed");
                     self.loading = false;
                     self.osd(Osd::error(Key::ErrorEngine));
                     self.after_media_change();
@@ -152,7 +153,7 @@ impl App {
                 CoreEvent::Translate(event) => self.on_translate_event(event),
                 CoreEvent::SubtitleSync(event) => self.on_subtitle_sync_event(event),
                 CoreEvent::Intro(event) => self.on_intro_event(event),
-                CoreEvent::PowerAnswer(answer) => self.on_power_answer(answer),
+                CoreEvent::PowerAnswer(id, answer) => self.on_power_answer(id, answer),
                 CoreEvent::CredentialsCleaned => {
                     if !self.settings.credentials_cleaned {
                         self.settings.credentials_cleaned = true;
@@ -184,6 +185,10 @@ impl App {
         }
         if let Some(id) = self.st.subtitle_track {
             self.last_subtitle_track = Some(id);
+        }
+        // The pause the timer asked for arrived, or the user resumed a file that was already paused.
+        if self.st.paused || old.paused {
+            self.series.sleep_stopped = false;
         }
         if self.has_media && old.paused != self.st.paused {
             if !self.st.eof_reached && !self.cast_active() {
@@ -363,6 +368,7 @@ impl App {
     /// only the request is over, and the error is shown. With nothing playing, the empty state returns.
     fn on_open_refused(&mut self, msg: &str) {
         log::warn!("open refused: {msg}");
+        self.end_countdown_cancelled("a file failed to open");
         self.loading = false;
         self.osd(Osd::error(Key::ErrorOpen));
         self.after_media_change();
@@ -376,6 +382,7 @@ impl App {
         self.subtitle_sync.prefs = Default::default();
         self.record_recent_progress();
         log::warn!("playback error: {msg}");
+        self.series_file_gone("the file failed or was closed");
         crate::speech::file_changed();
         self.speech_cancel(false);
         self.translate_cancel(false);

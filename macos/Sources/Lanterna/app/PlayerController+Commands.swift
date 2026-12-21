@@ -44,6 +44,16 @@ extension PlayerController {
     }
 
     /// Reads the delays remembered for `path`; `done` runs on the main thread (nothing when another file plays).
+    /// Reads the playback statistics on the command queue (mpv properties can wait); `done` runs on the main thread
+    /// with `nil` when nothing is loaded or the file changed during the reading. A request replaces one that has not
+    /// started yet.
+    func readStatistics(done: @escaping (PlaybackStatistics?) -> Void) {
+        runKeyed("statistics") { player in
+            let snapshot = try player.statistics()
+            DispatchQueue.main.async { done(snapshot) }
+        }
+    }
+
     func readFilePreferences(path: String, done: @escaping (FilePrefs) -> Void) {
         run("read preferences") { player in
             guard player.state().path == path else { return }

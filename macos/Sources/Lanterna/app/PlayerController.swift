@@ -17,6 +17,8 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     var onState: ((PlaybackState) -> Void)?
     var onEndOfFile: ((EndReason) -> Void)?
     var onError: ((String) -> Void)?
+    /// A network address could not be played (the connection, the server or the stream failed).
+    var onAddressError: ((String) -> Void)?
     /// The 360 mode of the current file changed after loading (see `setProjection`).
     var onProjection: ((Projection) -> Void)?
     /// The user asked to seek (the bar, the keys, the menu, a chapter): from here on the position is real progress.
@@ -242,6 +244,10 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
 
     func onError(message: String) {
         DispatchQueue.main.async { [self] in onError?(message) }
+    }
+
+    func onAddressError(message: String) {
+        DispatchQueue.main.async { [self] in onAddressError?(message) }
     }
 
     func onPlaybackRestarted() {}

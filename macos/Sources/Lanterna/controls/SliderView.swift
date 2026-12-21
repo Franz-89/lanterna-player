@@ -189,14 +189,16 @@ final class SliderView: NSView {
     // MARK: Accessibility
 
     override func isAccessibilityElement() -> Bool { true }
-    override func isAccessibilityEnabled() -> Bool { isEnabled }
+    /// The slider works for the pointer but not for a screen reader (the volume while a receiver has it).
+    var accessibilityUnavailable = false
+    override func isAccessibilityEnabled() -> Bool { isEnabled && !accessibilityUnavailable }
     override func accessibilityValue() -> Any? { NSNumber(value: value * accessibilityMaximum) }
     override func accessibilityMinValue() -> Any? { NSNumber(value: 0) }
     override func accessibilityMaxValue() -> Any? { NSNumber(value: accessibilityMaximum) }
     override func accessibilityValueDescription() -> String? { accessibilityValueText }
 
     override func setAccessibilityValue(_ accessibilityValue: Any?) {
-        guard isEnabled, accessibilityMaximum > 0, let number = (accessibilityValue as? NSNumber)?.doubleValue else { return }
+        guard isEnabled, !accessibilityUnavailable, accessibilityMaximum > 0, let number = (accessibilityValue as? NSNumber)?.doubleValue else { return }
         onAccessibilitySet?(min(max(number / accessibilityMaximum, 0), 1))
     }
 
@@ -204,7 +206,7 @@ final class SliderView: NSView {
     override func accessibilityPerformDecrement() -> Bool { accessibilityStep(-1) }
 
     private func accessibilityStep(_ direction: Int) -> Bool {
-        guard isEnabled, let onAccessibilityStep else { return false }
+        guard isEnabled, !accessibilityUnavailable, let onAccessibilityStep else { return false }
         onAccessibilityStep(direction)
         return true
     }

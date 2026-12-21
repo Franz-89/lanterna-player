@@ -142,6 +142,7 @@ enum KeyBindings {
         row(.char("b"), .menu(.repeatAb), .playback, .shortcutRepeatAb),
         row(.char("b"), .keyMap(.repeatAb), .playback, .shortcutRepeatAb),
         row(.char("x"), .keyMap(.skipChapter), .playback, .shortcutSkip),
+        row(KeyChord(modifiers: .shift, key: .char("x")), .keyMap(.markIntro), .playback, .shortcutMarkIntro),
         row(.char("t"), .keyMap(.cycleSleepTimer), .playback, .shortcutSleepTimer),
         row(.char("p", .command), .menu(.playlist), .playback, .shortcutPlaylist),
         row(.char("p"), .keyMap(.previousFile), .playback, .accPrevious),
@@ -203,6 +204,9 @@ enum KeyBindings {
         row(.char("r"), .keyMap(.resetView), .view360, .resetView),
         // General
         row(.char("o", .command), .menu(.open), .general, .openFile),
+        row(.char("l", .command), .menu(.openAddress), .general, .menuAddress),
+        row(.char("v", .command), .keyMap(.pasteAddress), .general, .shortcutPasteAddress),
+        row(.char("i", .command), .menu(.statistics), .general, .statisticsTitle),
         row(.char("s", [.command, .shift]), .menu(.screenshot), .general, .menuScreenshot),
         row(.char(",", .command), .menu(.settings), .general, .settingsTitle),
         row(.plain(.function(1)), .menu(.shortcuts), .general, .shortcutsTitle),

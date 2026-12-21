@@ -1,5 +1,6 @@
 use super::sleep::{
-    LADDER, PowerAnswer, next_setting, power_goes_ahead, read_power_answer, run_power, setting_text,
+    LADDER, PowerAnswer, fade_allowed, next_setting, other_load, power_goes_ahead,
+    read_power_answer, run_power, setting_text,
 };
 use crate::platform::power::fake::RecordingPower;
 use lanterna_core::media::sleep::{SleepAction, SleepSetting};
@@ -189,4 +190,49 @@ fn the_intro_uses_the_selected_internal_audio_tracks_index_and_language() {
     assert_eq!(index, 1);
     assert_eq!(selected.lang.as_deref(), Some("eng"));
     assert!(selected_audio_stream(&tracks, Some(3)).is_none());
+}
+
+#[test]
+fn the_beat_where_the_sleep_timer_fires_runs_no_prompt_tick() {
+    use super::{TickPlan, tick_plan};
+    assert_eq!(tick_plan(true, true), TickPlan::Sleeping);
+    assert_eq!(tick_plan(true, false), TickPlan::Sleeping);
+    assert_eq!(tick_plan(false, true), TickPlan::Prompts);
+    assert_eq!(tick_plan(false, false), TickPlan::Held);
+}
+
+#[test]
+fn a_fade_gives_the_volume_back_when_casting_or_passthrough_starts_or_the_file_closes() {
+    assert!(fade_allowed(false, false, true));
+    assert!(!fade_allowed(true, false, true));
+    assert!(!fade_allowed(false, true, true));
+    assert!(!fade_allowed(false, false, false));
+}
+
+#[test]
+fn only_another_file_counts_as_the_user_being_awake() {
+    assert!(
+        !other_load(Some("a.mkv"), "a.mkv"),
+        "late event or the Insta360 switch"
+    );
+    assert!(other_load(Some("a.mkv"), "b.mkv"));
+    assert!(other_load(None, "a.mkv"));
+}
+
+#[test]
+fn the_pause_of_the_timer_holds_the_next_episode_until_it_is_reported() {
+    use super::next::{FileEnd, decide_file_end};
+    use super::{TickPlan, tick_plan};
+    // The beat after the timer fired: still waiting for the pause.
+    assert_eq!(tick_plan(true, true), TickPlan::Sleeping);
+    assert_eq!(
+        decide_file_end(true, false, true, false, false, false, true),
+        FileEnd::Stop,
+        "the end of the file is held while the pause is on its way"
+    );
+    assert_eq!(
+        decide_file_end(false, false, true, false, false, false, true),
+        FileEnd::Advanced,
+        "nothing stays held once the pause was reported or the user resumed"
+    );
 }

@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use lanterna_core::media::sleep::{POWER_COUNTDOWN_SECS, SLEEP_MINUTES, SleepAction, SleepSetting};
 
-use super::PowerCountdown;
+use super::{PowerCountdown, SleepHold};
 use crate::app::state::{Inner, alive};
 use crate::dialogs::confirm::{self, PowerChoice};
 use crate::i18n::{self, Key};
@@ -268,9 +268,16 @@ impl Inner {
     }
 
     fn pause_for_sleep(&self) {
-        if !self.controller.state().paused {
+        let paused = self.controller.state().paused;
+        if !paused {
             self.controller.set_paused(true);
         }
+        let now = self.series_now_ms();
+        self.series.borrow_mut().sleep_hold = if paused {
+            SleepHold::Paused
+        } else {
+            SleepHold::Pausing(now)
+        };
     }
 
     fn begin_power_countdown(self: &Rc<Self>, action: SleepAction) {

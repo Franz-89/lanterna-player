@@ -24,6 +24,8 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     let player: () -> PlayerController?
     let openFile: () -> Void
     let openPath: (String) -> Void
+    /// File > Address…: asks for an address.
+    let openAddressSheet: () -> Void
     let recents: RecentStore
     // The submenus below are filled when they open (`menuNeedsUpdate`), so start-up builds none of them.
     // They are made again with the whole menu bar when the interface language changes (`install`).
@@ -39,18 +41,21 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     var recentMenu = NSMenu()
     var castMenu = NSMenu()
     var sleepMenu = NSMenu()
+    var introMenu = NSMenu()
     /// The aspect ratio forced on the video (it stays across files, as mpv keeps it).
     var aspect = AspectChoice.auto
 
     init(
         window: PlayerWindow, controls: ControlsController, player: @escaping () -> PlayerController?,
-        openFile: @escaping () -> Void, openPath: @escaping (String) -> Void, recents: RecentStore = SystemRecentStore()
+        openFile: @escaping () -> Void, openPath: @escaping (String) -> Void, openAddress: @escaping () -> Void = {},
+        recents: RecentStore = SystemRecentStore()
     ) {
         self.window = window
         self.controls = controls
         self.player = player
         self.openFile = openFile
         self.openPath = openPath
+        self.openAddressSheet = openAddress
         self.recents = recents
         super.init()
         controls.gearSource = GearSource(state: { [weak self] in self?.menuState() ?? MenuState() }, run: { [weak self] in self?.perform($0) })
@@ -71,6 +76,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         recentMenu = NSMenu(title: Strings.openRecent)
         castMenu = NSMenu(title: Strings.text(.menuCast))
         sleepMenu = NSMenu(title: Strings.text(.menuSleepTimer))
+        introMenu = NSMenu(title: Strings.text(.menuIntro))
         let main = NSMenu()
         main.addItem(submenu(Strings.appName) { menu in
             add(menu, Strings.about, #selector(showAbout(_:)), command: .about)
@@ -87,6 +93,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         })
         main.addItem(submenu(Strings.fileMenu) { menu in
             add(menu, Strings.open, #selector(openDocument(_:)), command: .open)
+            add(menu, Strings.text(.menuAddress), #selector(openAddress(_:)), command: .openAddress)
             menu.addItem(lazySubmenu(Strings.openRecent, recentMenu, command: .recentMenu))
             menu.addItem(.separator())
             add(menu, Strings.close, #selector(closeWindow(_:)), command: .close)
@@ -114,6 +121,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             add(menu, Strings.text(.menuRepeatAb), #selector(repeatAb(_:)), command: .repeatAb)
             add(menu, Strings.text(.menuShuffle), #selector(toggleShuffle(_:)), command: .shuffle)
             add(menu, Strings.text(.playlistTitle), #selector(showPlaylist(_:)), command: .playlist)
+            menu.addItem(lazySubmenu(Strings.text(.menuIntro), introMenu, command: .introMenu))
             menu.addItem(lazySubmenu(Strings.text(.menuSleepTimer), sleepMenu, command: .sleepMenu))
         })
         main.addItem(submenu(Strings.audioMenu) { menu in
@@ -133,6 +141,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         main.addItem(submenu(Strings.videoMenu) { menu in
             add(menu, Strings.fullscreen, #selector(toggleFullscreen(_:)), command: .fullscreen)
             add(menu, Strings.screenshot, #selector(takeScreenshot(_:)), command: .screenshot)
+            add(menu, Strings.text(.statisticsTitle), #selector(showStatistics(_:)), command: .statistics)
             add(menu, Strings.pictureInPicture, #selector(togglePip(_:)), command: .pictureInPicture)
             menu.addItem(lazySubmenu(Strings.text(.menuCast), castMenu, command: .castMenu))
             menu.addItem(.separator())

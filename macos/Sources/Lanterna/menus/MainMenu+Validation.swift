@@ -16,7 +16,9 @@ extension MainMenu {
             speed: controls.state.speed,
             is360: controls.look.is360,
             playerWindowIsKey: NSApp.keyWindow === window,
-            pip: window.isPip, audio: controls.isAudio, canRepeatAb: controls.canRepeatAb, playlistCount: controls.folder?.count ?? 0)
+            pip: window.isPip, audio: controls.isAudio, canRepeatAb: controls.canRepeatAb, playlistCount: controls.folder?.count ?? 0,
+            passthrough: controls.passthroughActive, muted: controls.state.muted,
+            address: SourceName.isAddress(controls.state.path ?? ""))
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
@@ -75,6 +77,7 @@ extension MainMenu {
             state.clearerDialogue = settings.clearerDialogue
             state.rememberRecent = settings.rememberRecent
         }
+        state.passthrough = controls.passthroughActive
         state.aspect = aspect
         state.projection = controls.look.choice
         state.is360 = controls.look.is360
@@ -89,6 +92,7 @@ extension MainMenu {
         state.secondary = controls.secondaryMenuState
         state.subtitleSync = controls.syncMenuState
         state.sleep = controls.series.sleepMenuState
+        state.intro = controls.series.introMenuState
         state.subStyle = controls.cast.subStyleState(info: controls.info, subtitleTrack: controls.state.subtitleTrack)
         if withRecents { state.recents = RecentFiles.list(recents) }
         return state
@@ -116,6 +120,9 @@ extension MainMenu {
         } else if menu === recentMenu {
             recents.refresh()
             entries = MenuModel.recents(menuState(withRecents: true))
+        } else if menu === introMenu {
+            // The key lives in the keyboard table: a key equivalent here would only ever mark the start.
+            entries = MenuModel.intro(menuState()).map(\.withoutKey)
         } else if menu === sleepMenu {
             entries = MenuModel.sleep(menuState())
         } else if menu === castMenu {

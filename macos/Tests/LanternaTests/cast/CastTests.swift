@@ -17,7 +17,7 @@ import Testing
 
     private var local: PlaybackState {
         PlaybackState(
-            path: "/a.mp4", position: 5, duration: 100, paused: true, volume: 90, muted: false, speed: 2,
+            path: "/a.mp4", position: 5, duration: 100, paused: true, volume: 90, muted: false, speed: 2, audioPassthrough: false, addressSeekable: false, addressPreview: false,
             audioTrack: 1, subtitleTrack: nil, secondarySubtitleTrack: nil, eofReached: true, buffering: false, buffered: 50)
     }
 
@@ -176,7 +176,7 @@ import Testing
     @Test func theQualityRowWritesAndReadsTheSettings() {
         var s = Settings(
             audioLanguages: [], subtitleLanguages: [], subtitleMode: .auto, subtitleScale: .normal, subtitleBackground: false,
-            volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioDevice: nil,
+            volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioPassthrough: false, audioDevice: nil,
             hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5, autoUpdate: nil, uiLanguage: nil, windowSize: .original,
             window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: [],
             speechModel: .auto, speechLanguage: nil, speechTurboRtf: nil, translationChoice: .auto, translateAuto: false, translateNeverAsk: false, saveSubtitlesNextToVideo: true, skipIntro: .ask, autoNextEpisode: true, sleepAction: .pause)

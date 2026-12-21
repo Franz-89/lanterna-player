@@ -117,10 +117,11 @@ extension SeriesController {
             showNext(nil)
             return .stop
         }
+        let pipEligible = autoplayEligible
         let finished = next.fileEnded()
         let decision = SeriesRules.fileEnd(
             sleepStopped: sleepStopped, overlayHeld: false, nextFinishedAtEnd: finished, nextCancelled: next.isCancelled(),
-            sleepPlaysThrough: sleepTimer.playsThrough(), isLast: last)
+            sleepPlaysThrough: sleepTimer.playsThrough(), isLast: last, pip: controls.window.isPip, pipEligible: pipEligible)
         if finished {
             nextCounting = false
             showNext(nil)
