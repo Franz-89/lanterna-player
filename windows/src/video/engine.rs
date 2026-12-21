@@ -111,6 +111,11 @@ pub enum CoreEvent {
     ShutdownDone,
     /// Something happened with TV casting (a search finished, the TV reported, ...).
     Cast(crate::cast::CastEvent),
+    RemoteReady(
+        Arc<AtomicBool>,
+        Result<lanterna_core::cast::http::remote::RemoteNetwork, crate::cast::Failure>,
+    ),
+    RemoteCommands,
     /// Generated subtitles: a run of the recognizer reported something.
     Speech(crate::speech::SpeechEvent),
     Translate(crate::speech::TranslateEvent),

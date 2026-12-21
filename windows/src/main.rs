@@ -22,6 +22,7 @@ mod input;
 mod media_session;
 mod menus;
 mod panels;
+mod phone_remote;
 mod pip;
 mod platform;
 mod series;

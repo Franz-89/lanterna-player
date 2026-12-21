@@ -5,9 +5,9 @@ description: One CastController drives one TV (connect, cast a file, transport c
 tags: [cast, controller, state-machine]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T22:07:45+01:00
+timestamp: 2026-12-20T23:12:27+01:00
 covers: [core/src/cast/controller.rs, core/src/cast/controller/**, core/src/cast/machine.rs, core/src/cast/machine/**, core/src/cast/jobs.rs, core/src/cast/jobs/**, core/src/cast/children.rs, core/src/cast/children/**, core/tests/cast_controller.rs, core/tests/dlna.rs, core/examples/dlna_cast.rs, core/src/cast/mod.rs]
-src_hash: e386132ba6d5
+src_hash: cb6eb80ebabf
 ---
 PURPOSE: cast the open file to one DLNA TV and turn the window into its remote control. Core holds everything that is the same on Windows, macOS and Linux; the apps keep their UI, their preflight and their event queue.
 ENTRY: core/src/cast/mod.rs (re-exports `CastController`, `CastListener`, `CastSource`, `ControllerConfig`, `FfmpegObserver`)
@@ -15,7 +15,7 @@ ENTRY: core/src/cast/mod.rs (re-exports `CastController`, `CastListener`, `CastS
 - shared worker pieces: `cast::jobs` (`load_current`, `Recasts`, `stop_in_background`, `disconnect_within`, `start_position`, `Relay`)
 - window logic: `cast::machine::Machine` (`on_tv`, `tick`, `reload`, `started`) and `plan_notice`
 FLOW:
-1. App worker (after its own preflight) builds `ControllerConfig` (ffmpeg path, `EncoderCaps` probed once per session, optional `FfmpegObserver`) and calls `connect`: reads `GetProtocolInfo` (no ConnectionManager → cautious profile), builds the `DeviceProfile`, starts the `CastServer` bound to the interface facing the TV, opens the `CastSession` (command queue + poll threads, integrations/dlna-upnp).
+1. App worker (after its own preflight) builds `ControllerConfig` (ffmpeg path, `EncoderCaps` probed once per session, optional `FfmpegObserver`) and calls `connect`: reads `GetProtocolInfo` (no ConnectionManager → cautious profile), builds the `DeviceProfile`, starts the HTTP routes and opens `CastSession` (command queue + poll threads, integrations/dlna-upnp). Windows `connect_on` leases the shared IPv4 listener with a TV-specific destination and peer.
 2. `cast`: `decide` → `CastPlan` (features/cast-http-transcode); Direct → `server.set_file`, Remux/Convert → `FfmpegSource` served live with `estimate_len`; sidecar subtitle prepared (`controller/subtitles.rs`: external SRT as is, ASS/VTT converted, embedded text extracted with ffmpeg, SRT kept in `sub_cache`); cover served; DIDL built; `session.load(url, didl, start_at)`.
 3. `spawn_watchdog`: if the TV makes no request to the server within `connect_timeout` (8 s) → `CastListener::no_connection` (firewall or network).
 4. TV reports reach the app through `Relay` (events `Tv::{State, Position, Loaded, Error, SubtitleUnavailable, NoConnection}`), tagged with the session id and queued for the UI thread, where `Machine::on_tv` and `tick` (about 1/s) produce `Effect`s: `Hint(Notice)`, `CommandFailed`, `Leave(Ended | StoppedOnTv | Lost | LoadFailed)`.
@@ -28,13 +28,13 @@ RULES:
 - `run_pipe_cancellable` shares the launch and child-adoption path with subtitle sync and drains its audio through a streaming reader. `run_stderr_cancellable` shares that process path for the intro stream probe and reads diagnostics even when ffmpeg exits unsuccessfully. Capture caps are 64 KiB for command diagnostics and 1 MiB for the probe. Excess stderr is drained.
 - Cast mode is one TV, one file; a new file ends the cast (apps call their leave-for-new-file).
 - A stop that is not the end counts only after `STOP_DEBOUNCE` (seeks pass through Stopped); while `reloading` a Stopped is the load's own.
-- Stop/cast race: `epoch` + `gate` mutex. A cast prepared before a stop never loads (`CastError::Disconnected`, server cleared); the stop takes the gate so it cannot fall between the epoch check and the load.
+- Stop/cast race: `epoch` + `gate` mutex. A cast prepares subtitles outside the gate and checks the epoch before installing HTTP resources and loading the TV under the gate. Disconnect releases the TV lease, so a superseded cast cannot clear another controller's resources.
 - `cast` can block (long subtitle extraction): call it from a worker. Everything else returns at once.
 - A subtitle that cannot be prepared never fails the cast: the file plays without it and `subtitle_unavailable` fires.
 - `start_position`: a file near its end by the resume rules restarts from 0 on the TV; `MIN_START_AT` 1 s or less starts from the beginning.
 - Seek order: `server.seek_hint(secs)` first so the live stream restarts at that time, then `session.seek`.
 GOTCHAS:
-- The only server bind address is the interface towards the TV (`local_ip_towards`); see features/cast-http-transcode for the access model.
+- The dedicated cast listener binds the interface towards the TV (`local_ip_towards`). The shared Windows listener advertises that address and filters the cast route by destination and peer.
 - `CastTarget::volume` (the TV's volume after a load) is a blocking SOAP call through `session().renderer()`: call it off the UI thread.
 - Windows and macOS map `Phase` and `Notice` to their own texts; Linux the same through `cast/machine.rs`. Keep new variants covered in all three.
 CHANGE: new TV event or machine rule → `core/src/cast/machine.rs` (+ `machine/tests.rs`) and the three app mappings; new shared worker step → `core/src/cast/jobs.rs`; controller behaviour → `controller.rs`/`controller/*` (+ `controller/tests.rs`, `core/tests/cast_controller.rs`).

@@ -222,6 +222,65 @@ fn set_uri_body(fake: &Fake) -> String {
 }
 
 #[test]
+fn phone_remote_and_tv_share_a_port_and_release_it_independently() {
+    use lanterna_core::cast::http::LanHttp;
+    use lanterna_core::cast::http::remote::{RemoteControl, RemoteNetwork, RemotePage};
+    use std::net::Ipv4Addr;
+
+    let lan = Arc::new(LanHttp::default());
+    let start_remote = || {
+        RemoteControl::start(
+            Arc::clone(&lan),
+            RemoteNetwork::new(Ipv4Addr::LOCALHOST, 8).unwrap(),
+            RemotePage {
+                language: "en".into(),
+                strings: serde_json::Value::Null,
+                theme: String::new(),
+            },
+            || {},
+        )
+        .unwrap()
+    };
+    let remote = start_remote();
+    let old_address = remote.address();
+    let (address, _) = host_port(&old_address);
+    let fake = Fake::start_with_sink(SINK);
+    let controller = CastController::connect_on(
+        renderer(&fake),
+        ControllerConfig::new(PathBuf::new()),
+        Arc::new(Rec::default()),
+        Some(&lan),
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("example.mp4");
+    std::fs::write(&file, b"example video").unwrap();
+    controller
+        .cast(&mp4_media(), source(&file, 0.0), &CastPrefs::default())
+        .unwrap();
+    assert!(poll_until(
+        Duration::from_secs(3),
+        Duration::from_millis(10),
+        || { !fake.body_of("SetAVTransportURI").is_empty() }
+    ));
+    let media = url_with(&set_uri_body(&fake), "/media/").unwrap();
+    assert_eq!(host_port(&media).0, address);
+    assert_eq!(get(&old_address, None).0, 200);
+    drop(remote);
+    assert_eq!(get(&old_address, None).0, 404);
+    assert_eq!(get(&media, None), (200, b"example video".to_vec()));
+
+    let remote = start_remote();
+    assert_eq!(host_port(&remote.address()).0, address);
+    assert_eq!(get(&old_address, None).0, 404);
+    controller.disconnect();
+    assert_eq!(get(&media, None).0, 404);
+    assert_eq!(get(&remote.address(), None).0, 200);
+    drop(remote);
+    assert!(TcpStream::connect(&address).is_err());
+}
+
+#[test]
 fn direct_cast_sends_stop_set_uri_play_and_the_tv_can_download_the_file() {
     require_samples!("h264-1080p.mp4");
     let (fake, c, rec) = setup(5000, ffmpeg());

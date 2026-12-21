@@ -38,9 +38,6 @@ const BUTTON_SEARCH_AGE: Duration = Duration::from_secs(10);
 const MENU_SEARCH_AGE: Duration = Duration::from_secs(60);
 /// A track change casts again after this quiet time (several quick changes make one load).
 const RECAST_DEBOUNCE_MS: u32 = 400;
-/// Closing the application waits this long for the TV to be stopped.
-const EXIT_WAIT: Duration = Duration::from_millis(3200);
-
 /// What happens to the local playback when the cast ends.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Resume {
@@ -224,6 +221,7 @@ impl App {
             _ => self.title.clone(),
         };
         Some(CastJob {
+            lan: Arc::clone(&self.remote.lan),
             id: active_id,
             device: device.clone(),
             owner: self.hwnd.0 as isize,
@@ -408,11 +406,11 @@ impl App {
         if let Some(active) = self.cast.active.take() {
             active.cancel.store(true, Ordering::SeqCst);
             if let Some(controller) = cast::release_controller(&active.slot) {
-                cast::disconnect_within(controller, EXIT_WAIT);
+                cast::disconnect_within(controller, cast::STOP_WAIT);
             }
         }
         // A stop the user asked for earlier may still be on its way to the TV.
-        cast::wait_for_stops(EXIT_WAIT.saturating_sub(started.elapsed()));
+        cast::wait_for_stops(cast::STOP_WAIT.saturating_sub(started.elapsed()));
     }
 
     // ------------------------------------------------------------------ events

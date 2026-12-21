@@ -24,7 +24,7 @@ fn adapter(
         description: description.into(),
         if_type,
         up,
-        addresses: addresses.iter().map(|a| a.parse().unwrap()).collect(),
+        addresses: addresses.iter().map(|a| (a.parse().unwrap(), 24)).collect(),
     }
 }
 

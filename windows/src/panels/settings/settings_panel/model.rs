@@ -48,6 +48,10 @@ pub enum RowId {
     StatisticsAudioOutput,
     SkipIntro = 100,
     AutoNextEpisode = 101,
+    RemoteQr = 102,
+    RemoteStop,
+    RemoteAddress,
+    RemoteCode,
 }
 
 impl RowId {
@@ -159,6 +163,9 @@ impl Row {
     }
 
     pub(crate) fn info_value_height(&self) -> f32 {
+        if self.id == RowId::RemoteQr {
+            return crate::phone_remote::panel::QR_HEIGHT;
+        }
         match &self.control {
             Control::Info { value } if !value.is_empty() => {
                 measure_note_height(value, SettingsPanel::inner_w())

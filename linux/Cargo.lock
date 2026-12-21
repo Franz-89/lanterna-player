@@ -565,6 +565,7 @@ name = "lanterna-core"
 version = "0.8.1"
 dependencies = [
  "dirs",
+ "getrandom 0.4.4",
  "libloading",
  "log",
  "rustix",
@@ -572,6 +573,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "subtle",
  "thiserror",
  "toml",
  "ureq",

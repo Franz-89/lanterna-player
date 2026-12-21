@@ -6,6 +6,7 @@
 mod common;
 
 mod insta360;
+mod phone_remote;
 mod playback;
 mod playlist;
 mod projection;

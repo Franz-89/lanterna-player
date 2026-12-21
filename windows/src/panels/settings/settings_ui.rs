@@ -102,6 +102,7 @@ impl App {
             return;
         }
         self.stop_statistics_poll();
+        self.remote.panel_open = false;
         self.settings_open = false;
         self.about_open = false;
         self.shortcuts_open = false;
@@ -148,6 +149,13 @@ impl App {
             Outcome::Close => self.close_settings(),
             Outcome::Changed(change) if change.row == RowId::StatisticsCopy => {
                 self.copy_statistics()
+            }
+            Outcome::Changed(change) if change.row == RowId::RemoteStop => {
+                self.stop_phone_remote();
+                self.close_settings();
+            }
+            Outcome::Changed(change) if change.row == RowId::RemoteAddress => {
+                self.copy_phone_remote();
             }
             Outcome::Changed(change) if change.row == RowId::SpeechSpace => {
                 SPACE.with(|c| c.borrow_mut().watch_from(Instant::now()));
@@ -245,6 +253,7 @@ impl App {
             && !self.shortcuts_open
             && !self.playlist_open
             && self.statistics_poll.is_none()
+            && !self.remote.panel_open
     }
 
     pub(crate) fn refresh_settings_rows(&mut self) {

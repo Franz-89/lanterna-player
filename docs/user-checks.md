@@ -13,6 +13,13 @@ Things Claude cannot do alone: listen, use physical devices, or test the screen 
 - [ ] Screen reader on the F1 panel: does it read the title, the rows ("Ctrl+O: Apri file") and the Close button?
 - [ ] On Windows, explicitly open an Insta360 LRV from Explorer, the picker, a drop, Recent files and Continue watching. With both lens files or a two-track original beside it, verify each button loads the chosen version. Remove one file of a split pair and verify the preview opens directly. Verify slow-playback fallback, playlist navigation and automatic startup restore never ask.
 
+## Phone remote control
+
+- [ ] Open a playlist with multiple audio or subtitle tracks. On this PC, choose **Playback ▸ Phone remote control…**, accept the prompt, copy the link and open it in a browser. The same link also works with the address replaced by `127.0.0.1`, keeping the port and complete path. Confirm that local controls update the page and that the browser changes playback on the PC.
+- [ ] On the same Wi-Fi, scan the QR code on Android Chrome and iPhone Safari. Test the title and thumbnail, play/pause, both 10-second jumps, drag and release on seek and volume, mute, previous/next, track selection, speed and PC full screen. Verify that intro, recap, credits and preview skips, and undo when offered, appear and disappear with the PC pill. Check command acknowledgement in the browser network inspector on the LAN against the 200 ms target.
+- [ ] Connect two phones and verify both IPs appear in the panel. Close one tab and confirm it disappears. Check an incomplete or altered link gives no pairing information, **Turn off** disconnects both pages, and the old port is closed when TV casting is idle. Turn it back on and verify the old code fails. Repeat shutdown by closing Lanterna with a phone connected. With a TV casting, verify **Turn off** leaves the TV playing and the phone link stops working.
+- [ ] On a fresh Windows install or separate app copy, check the first-use firewall permission, the public-network warning, and cancellation before listening. Check the menu and panel with keyboard and Narrator, and inspect QR legibility, link wrapping, the stop button and scrolling at 1366×768 and 200% scaling. Repeat pairing after selecting another app language.
+
 ## Addresses, passthrough, statistics and speed
 
 Use the network-enabled DLL set alongside the Windows executable. For a development test with a standalone network-enabled DLL, copy the player into a separate directory beside that DLL. Run with `--verbose` and an isolated `--profile-dir` to collect `lanterna.log` without using the installed profile.

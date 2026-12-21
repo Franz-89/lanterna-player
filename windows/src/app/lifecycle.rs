@@ -77,6 +77,7 @@ impl App {
             integrations: integrations::Integrations::default(),
             language_updates: language::LanguageUpdates::default(),
             cast: crate::cast::CastState::new(),
+            remote: crate::phone_remote::PhoneRemote::default(),
             speech: speech_ui::SpeechUi::new(speech_dirs),
             auto: auto_translate_ui::AutoUi::default(),
             translate: translate_ui::TranslateUi::new(),
@@ -265,6 +266,7 @@ impl App {
             return;
         }
         self.shutting_down = true;
+        self.stop_phone_remote();
         self.intro_closed();
         self.stop_statistics_poll();
         self.save_settings();
@@ -320,6 +322,7 @@ impl App {
         let already = self.shutting_down;
         if !already {
             self.shutting_down = true;
+            self.stop_phone_remote();
             self.intro_closed();
             self.stop_statistics_poll();
             self.auto.question_withdrawn(false);

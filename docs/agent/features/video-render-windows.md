@@ -5,9 +5,9 @@ description: How the Windows app shows video: mpv draws into a child window, and
 tags: [windows, video, mpv]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T22:07:45+01:00
+timestamp: 2026-12-20T23:12:27+01:00
 covers: [windows/src/video.rs, windows/src/video/engine.rs, windows/src/video/core_events.rs, windows/src/video/engine/**, windows/src/video/core_events/**]
-src_hash: 1d9f5300062d
+src_hash: c1a9e33cb578
 ---
 PURPOSE: Windows shows video through mpv's own window (`wid`), and keeps the UI thread free of libmpv: all player calls run on one worker thread, all core callbacks come back as queued events handled on the UI thread.
 ENTRY: windows/src/video/engine.rs `start` (worker spawn), `Engine::run`, `Engine::run_keyed`, `Engine::run_notify`, `Engine::open`; `Events::push`/`drain`; windows/src/video/core_events.rs `App::on_core_events`; window setup in windows/src/window.rs `create_windows`; boot in windows/src/main.rs `run`.
@@ -28,6 +28,7 @@ RULES:
 - Skip jobs carry the load timestamp from `CoreEvent::Loaded`; the core validates it before seeking.
 - `CoreEvent::SubtitleSync` carries per-file subtitle preferences, progress and task results. The engine queue prepares, applies and undoes synchronized subtitles.
 - UI thread never calls a blocking player method. Cheap setters that must not queue (360 view drag) use `Engine::player()` directly.
+- `CoreEvent::RemoteReady` completes firewall preflight on the window thread. `RemoteCommands` wakes the window to drain the current remote session's bounded queue through the usual playback actions.
 - `Events::push` coalesces: consecutive `State` events keep only the newest; consecutive cast position events too.
 - Mouse never reaches mpv's child window (`WS_DISABLED` container): hit-testing falls to the main window, which owns all input.
 - `Loaded` carries `audio_width` read from config only for audio files (audio-mode frame width).

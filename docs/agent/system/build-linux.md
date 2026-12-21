@@ -5,9 +5,9 @@ description: How the Linux app builds, installs and ships: Cargo and GTK4 depend
 tags: [linux, build, flatpak, gtk4]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T10:24:29+01:00
+timestamp: 2026-12-20T23:12:27+01:00
 covers: [linux/Cargo.toml, linux/Cargo.lock, linux/build.rs, linux/flatpak/**, linux/data/**, linux/tools/**, linux/src/tests.rs]
-src_hash: c7c1344ebd43
+src_hash: f0a34c00904e
 ---
 PURPOSE: Build `lanterna` (GTK 4 + libadwaita, Rust) on Linux, install it for one user or as a Flatpak, publish the Flatpak through Lanterna's own GPG-signed repository, and develop it from a Mac in a Fedora VM. Targets Fedora GNOME on Wayland first.
 ENTRY: `cd linux && cargo build --release` → `linux/target/release/lanterna`; `linux/tools/install-local.sh`; `flatpak-builder ... linux/flatpak/io.github.franz_89.lanterna-player.yml`; `linux/flatpak/build-repo.sh`; `linux/tools/vm/vm.sh`
@@ -34,6 +34,7 @@ CONTRACT:
 RULES:
 - Release profile matches the root workspace (`opt-level 3`, `lto`, `codegen-units 1`, panics unwind).
 - Linux is its own cargo workspace (own `Cargo.lock` and `linux/target`); CI builds it with `--locked`, clippy `-D warnings`, `cargo test -- --test-threads=1`, `cargo fmt --check`, and also runs core tests.
+- Core's phone protocol dependencies `getrandom` and `subtle` use packages already in the Flatpak source inventory. Linux has no phone adapter.
 - libmpv in the Flatpak is built here, not taken from the runtime: the runtime's FFmpeg is the patent-free subset, so decoders would be missing.
 - The Flatpak source is the whole repository (core is a path dependency), minus build dirs and other platforms.
 GOTCHAS:

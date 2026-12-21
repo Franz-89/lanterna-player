@@ -5,7 +5,7 @@
 //! Nothing here touches the UI: results travel to the UI thread as [`CastEvent`]s through the
 //! application's event queue, and `cast/cast_ui.rs` applies them.
 
-mod adapters;
+pub(crate) mod adapters;
 mod cast_ui;
 mod children;
 mod discovery;

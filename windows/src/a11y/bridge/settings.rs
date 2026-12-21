@@ -105,7 +105,14 @@ pub(crate) fn settings_elem_info(
             let i = panel.rows.iter().position(|r| r.id == row_id)?;
             let row = &panel.rows[i];
             let label = match &row.control {
-                Control::Action { button, .. } if row.id == RowId::StatisticsCopy => *button,
+                Control::Action { button, .. }
+                    if matches!(
+                        row.id,
+                        RowId::StatisticsCopy | RowId::RemoteStop | RowId::RemoteAddress
+                    ) =>
+                {
+                    *button
+                }
                 _ => row.label,
             };
             let mut info = Info::new(label, Role::Group, format!("Setting{}", row.id as usize));

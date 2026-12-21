@@ -30,31 +30,37 @@ impl App {
             return;
         }
         let target = f64::from(self.slider_fraction(WidgetId::Seek, x_px)) * dur;
-        if self.cast_active() {
-            // The TV jumps once, when the knob is released.
-            if release {
-                self.cast_seek_to(target);
-            } else {
-                self.scrub = Some(target);
-                self.sync_bar();
-            }
+        if release {
+            self.seek_to(target, SeekPrecision::Exact);
             return;
         }
-        let precision = if release {
-            SeekPrecision::Exact
+        if !self.cast_active() {
+            self.recent_user_seeked();
+            self.engine.run_keyed("seek", move |p| {
+                p.seek_absolute_with(target, SeekPrecision::Keyframes)
+            });
+        }
+        self.scrub = Some(target);
+        self.sync_bar();
+    }
+
+    pub(crate) fn seek_to(&mut self, value: f64, precision: SeekPrecision) -> bool {
+        let duration = self.view_duration();
+        if !value.is_finite() || duration <= 0.0 {
+            return false;
+        }
+        if self.cast_active() {
+            self.cast_seek_to(value);
         } else {
-            SeekPrecision::Keyframes
-        };
-        self.recent_user_seeked();
-        self.engine
-            .run_keyed("seek", move |p| p.seek_absolute_with(target, precision));
-        if release {
+            let target = value.clamp(0.0, duration);
+            self.recent_user_seeked();
+            self.engine
+                .run_keyed("seek", move |p| p.seek_absolute_with(target, precision));
             self.scrub = None;
             self.seek_shown = Some((target, Instant::now() + theme::SEEK_SETTLE));
-        } else {
-            self.scrub = Some(target);
+            self.sync_bar();
         }
-        self.sync_bar();
+        true
     }
 
     pub(crate) fn volume_to(&mut self, x_px: i32) {
