@@ -1554,14 +1554,17 @@
 
 ### 7.D Windows image mode
 
-- [ ] `windows/src/image_mode.rs` + `image_mode/`: enter and leave on `Loaded` from the profile, window size from the image with the 3.H rules, video frame kept and given back as for audio
-- [ ] `BarMode::Image` layout: previous, next, zoom (fit and 100%), rotate, slideshow, information, fullscreen; play and pause only for animations; seek bar only above the threshold
-- [ ] `KeyScope` (`Any`, `Timed`, `Image`) in core and as a column of the shortcut table; the same on macOS and Linux in 7.E and 7.F
-- [ ] Pointer and keys: drag to pan, wheel and Ctrl+wheel as decided, Z, R, arrows, Space; `KeyScope::Image` rows; tests for the table and for `image_mode` geometry
-- [ ] Slideshow button and key through `Player::set_slideshow`, and the start/stop message (the timer is in core)
-- [ ] Open filter "Images" from `IMAGE_EXTENSIONS`; drag and drop through `prepare_open`
-- [ ] Accessibility names and announcements for the new buttons
-- [ ] Verification: every 7.0 sample opens on screen; image → video → audio → image in a row; damaged file; huge image; time to first picture of a 24 MP JPEG and memory; video startup unchanged; commit
+- [x] `windows/src/image_mode.rs` + `image_mode/`: enter and leave on load and close; window size from the picture when it is opened, kept from image to image and on rotation
+- [x] `BarMode::Image`: previous, next, zoom, rotate, slideshow, settings, fullscreen; play and pause only for animations; seek bar only from 10 s. The information button comes with its panel (7.H)
+- [x] `KeyScope` (`Any`, `Timed`, `Image`) in core and as a column of the shortcut table
+- [x] Pointer and keys: drag to pan, wheel at the pointer, arrows, Space, Z, plus and minus, R; topic "Images" in the shortcuts panel
+- [x] Slideshow through `Player::set_slideshow`, messages, interval in the settings
+- [x] Menu, gear panel, filter "Images" in the open dialog, accessibility names, phone remote, media keys
+- [x] `keep_awake` in core: a still photo lets the screen turn off, a slideshow does not
+- [x] Strings translated in the ten languages
+- [x] Checked in the real app: 21 formats, orientations, animations, broken files, 24 MP (0.8 s to the picture) and 200 MP, zoom, pan, rotation, slideshow with a video in the folder, image → video → audio → image, 0% CPU on a still
+- [ ] CI green on the three platforms, merged
+- Not checked: Ctrl and Shift shortcuts with real keys, a touchpad, a screen reader.
 
 ### 7.E macOS image mode
 

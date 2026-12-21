@@ -726,7 +726,8 @@ fn subtitles_submenu(s: &MenuState, subtitles: bool, scope: KeyScope) -> Entry {
     items.push(translate_item(s, subtitles));
     Entry::Submenu {
         label: strings::menu_subtitles().into(),
-        enabled: true,
+        // Open without a file and for music too: it holds preferences. A picture has no use for them.
+        enabled: !s.has_media || s.profile.volume,
         items,
     }
 }

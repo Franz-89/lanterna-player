@@ -1263,8 +1263,9 @@ fn image_menu_has_navigation_slideshow_zoom_rotate_360_screenshot_and_disables_s
     };
     let menu = build(&s);
 
-    // Audio submenu is disabled; Subtitles items disabled; Cast and PiP disabled.
+    // Audio and Subtitles submenus are disabled; Cast and PiP disabled.
     assert!(matches!(&menu[0], Entry::Submenu { enabled: false, .. }));
+    assert!(matches!(&menu[1], Entry::Submenu { enabled: false, .. }));
     let subs = items(&menu, 1);
     assert!(matches!(
         item_with(subs, Action::LoadSubtitles),
