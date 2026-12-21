@@ -104,6 +104,7 @@ impl Harness {
             position: Arc::new(AtomicU64::new(0f64.to_bits())),
             stop: Arc::clone(&handle.stop),
             slot: Arc::clone(&handle.slot),
+            save_next_to_video: true,
             feed_run: feed.started(),
             feed,
         };

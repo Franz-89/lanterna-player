@@ -6,7 +6,7 @@ import LanternaCore
 enum SettingsRowID: CaseIterable {
     case uiLanguage, audioLanguage, subtitleLanguage, subtitleMode, rememberPosition, hardwareDecoding, windowSize, seekStep, volumeStep, castQuality
     case subtitleSize, subtitleBackground, rememberRecent, clearerDialogue
-    case speechModel, graphicsCard, translationModel, translateAuto, speechSpace
+    case speechModel, graphicsCard, translationModel, translateAuto, saveSubtitles, speechSpace
 
     /// The group title drawn above the row, on the first row of each group (Playback, Audio, Subtitles, Window).
     var heading: Key? {

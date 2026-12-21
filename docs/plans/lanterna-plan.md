@@ -966,6 +966,16 @@
 - [ ] Linux: same layout and icons
 - [ ] Website (screenshots, demo window) and release notes
 
+### 3.AC AI subtitles saved next to the video
+
+- Generated subtitles (speech to text) and AI translations, once complete, are also written next to the video so Jellyfin, other players and other computers find them; partial ones stay only in Lanterna's cache. Chapters are not touched (they come from the file).
+- Name as Jellyfin expects, `<video name>.<language>.srt` (for example `Film.it.srt`); an existing file is never overwritten (a fallback name is used). A folder that cannot be written (read-only share, offline NAS) keeps only the cache copy, without an error dialog.
+- Setting "Save generated subtitles next to the video", on by default, on the three apps.
+
+- [x] Core: write a complete generated or translated subtitle next to the video (naming, no overwrite, atomic write, unwritable folder), no duplicate track when the sidecar is also loaded
+- [x] Setting in the three apps, text in the ten languages
+- [ ] Verification: tests; live on Windows with a local folder and a read-only folder; Jellyfin picks the file up (user)
+
 ## Phase 4 — macOS interface (`macos/`)
 
 - Requires a Mac to build and test.

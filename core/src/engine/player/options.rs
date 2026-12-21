@@ -237,7 +237,10 @@ impl Player {
         let secondary = s.mpv.get_property_i64("secondary-sid").ok();
         let mut was_selected = false;
         let mut was_secondary = false;
-        for path in remove {
+        // The same subtitles saved next to the video and loaded by mpv: this track replaces that one.
+        let mut remove = remove.to_vec();
+        remove.extend(self.duplicate_subtitle_files(add, &remove));
+        for path in &remove {
             for (id, selected) in self.external_subtitle_tracks(path) {
                 was_selected |= selected;
                 was_secondary |= secondary == Some(id);
@@ -277,6 +280,28 @@ impl Player {
             s.remember_secondary_replacement(&file, Some(add));
         }
         Ok(id)
+    }
+
+    /// The external subtitle files of the loaded video, other than `add` and `skip`, whose content is the
+    /// same as `add`: the saved copy of a generated or translated subtitle that mpv found next to the video.
+    fn duplicate_subtitle_files(&self, add: &str, skip: &[String]) -> Vec<String> {
+        let Some(count) = self
+            .mpv_property("track-list/count")
+            .ok()
+            .and_then(|c| c.trim().parse::<usize>().ok())
+        else {
+            return Vec::new();
+        };
+        let external: Vec<String> = (0..count)
+            .filter_map(|i| {
+                let property =
+                    |name: &str| self.mpv_property(&format!("track-list/{i}/{name}")).ok();
+                (property("type")? == "sub")
+                    .then(|| property("external-filename"))
+                    .flatten()
+            })
+            .collect();
+        crate::speech::sidecar::identical_copies(add, &external, skip)
     }
 
     /// Applies new settings at runtime. Preferred languages and the subtitle mode apply to the next

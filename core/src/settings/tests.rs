@@ -602,3 +602,25 @@ fn series_settings_default_and_round_trip() {
     assert_eq!(loaded.skip_intro, SkipMode::Ask);
     assert!(!loaded.auto_next_episode);
 }
+
+#[test]
+fn saving_subtitles_next_to_the_video_is_on_unless_the_user_turns_it_off() {
+    let dir = tempfile::tempdir().unwrap();
+    // A file from before the setting existed.
+    std::fs::write(dir.path().join(SETTINGS_FILE), "volume = 80\n").unwrap();
+    assert!(
+        Settings::load(dir.path())
+            .unwrap()
+            .save_subtitles_next_to_video
+    );
+    let off = Settings {
+        save_subtitles_next_to_video: false,
+        ..Settings::default()
+    };
+    off.save(dir.path()).unwrap();
+    assert!(
+        !Settings::load(dir.path())
+            .unwrap()
+            .save_subtitles_next_to_video
+    );
+}

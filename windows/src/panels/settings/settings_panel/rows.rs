@@ -366,6 +366,15 @@ pub fn rows_with(
             },
         },
         Row {
+            id: RowId::SaveSubtitles,
+            label: strings::text(Key::SettingSaveSubtitles),
+            hint: Some(strings::text(Key::SettingSaveSubtitlesHint)),
+            detail: None,
+            control: Control::Switch {
+                on: s.save_subtitles_next_to_video,
+            },
+        },
+        Row {
             id: RowId::SpeechSpace,
             label: strings::text(Key::SettingSpeechSpace),
             hint: None,
@@ -524,6 +533,7 @@ pub fn apply_change(s: &mut Settings, c: Change) -> bool {
                 .unwrap_or_default()
         }
         RowId::TranslateAuto => s.translate_auto = c.index == 1,
+        RowId::SaveSubtitles => s.save_subtitles_next_to_video = c.index == 1,
         // Buttons and info rows, not settings: the application handles their actions directly.
         _ => {}
     }

@@ -297,6 +297,7 @@ impl App {
             position: Arc::clone(&self.translate.position),
             stop: Arc::clone(&handle.stop),
             slot: Arc::clone(&handle.slot),
+            save_next_to_video: self.settings.save_subtitles_next_to_video,
             feed: Arc::clone(&self.speech.feed),
         };
         if !setup_only {

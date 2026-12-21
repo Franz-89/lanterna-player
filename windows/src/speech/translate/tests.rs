@@ -170,6 +170,7 @@ fn config(dir: &std::path::Path, events: &Arc<Events>, source: Source, duration:
         position: Arc::new(AtomicU64::new(0f64.to_bits())),
         stop: Arc::new(AtomicBool::new(false)),
         slot: Arc::new(ServerSlot::default()),
+        save_next_to_video: true,
         feed: Arc::new(Feed::default()),
     }
 }

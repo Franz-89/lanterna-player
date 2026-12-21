@@ -79,6 +79,8 @@ pub struct Config {
     pub slot: Arc<ServerSlot>,
     /// Says when the generated text grows and whether it still can.
     pub feed: Arc<Feed>,
+    /// Copy the finished subtitles next to the video (the setting when the run started).
+    pub save_next_to_video: bool,
     /// Only gets the engine and the model ready (the question, the download) and ends: the opt-in
     /// of the automatic translation, before there is anything to translate.
     pub setup_only: bool,

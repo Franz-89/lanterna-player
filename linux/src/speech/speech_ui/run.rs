@@ -48,6 +48,7 @@ impl Inner {
                 position: Arc::clone(&speech.position),
                 stop: Arc::clone(&handle.stop),
                 slot: Arc::clone(&handle.slot),
+                save_next_to_video: settings.save_subtitles_next_to_video,
                 feed: Arc::clone(&speech.feed),
                 feed_run,
             };

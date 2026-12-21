@@ -115,6 +115,7 @@ pub(crate) fn translate_with(
         position: &cfg.position,
         stop: &cfg.stop,
         feed: &cfg.feed,
+        save_next_to_video: cfg.save_next_to_video,
         stamp_model: Some(plan.model.id()),
         covered_after_progress: true,
     };

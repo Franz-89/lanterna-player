@@ -25,6 +25,7 @@ pub enum RowId {
     ClearerDialogue = 14,
     SpeechModel = 15,
     SpeechSpace = 16,
+    SaveSubtitles = 110,
     UpdateCheck = 19,
     TranslateAuto = 20,
     TranslationModel = 21,

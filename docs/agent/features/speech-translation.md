@@ -5,9 +5,9 @@ description: Local-only subtitle translation - Hy-MT3 model policy, the translat
 tags: [speech, translation, llama, hardware, security]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T16:46:29+01:00
+timestamp: 2026-12-21T13:08:34+01:00
 covers: [core/src/speech/translate.rs, core/src/speech/translate/**, core/src/speech/translation.rs, core/src/speech/translation/**, core/src/speech/auto_translate.rs, core/src/speech/auto_translate/**, core/src/speech/http.rs, core/src/speech/http/**, core/src/speech/install.rs, core/src/speech/install/**, core/src/speech/model_policy.rs, core/src/speech/model_policy/**]
-src_hash: 9c5f32c530cb
+src_hash: 72b46490d687
 ---
 PURPOSE: show subtitles in the user's language by translating them on the PC with a local model, while watching: generated subtitles are followed as they grow, embedded and external text tracks are read once. Subtitle text never leaves the machine: the only server contacted is a `llama-server` child on loopback. The user can also let Lanterna start it automatically.
 ENTRY: core/src/speech/mod.rs (re-exports `ChatClient`, `LocalHttp`, `Translated`); catalog data is core/src/speech/catalog.rs (integrations/external-services)
@@ -22,7 +22,8 @@ FLOW:
 3. Cache first: a complete translation (`lookup_translation`, entry `tr-<target>-<source_tag>`) is served before any hardware, model or calibration check, and does not depend on the model that made it.
 4. Readiness (app): hardware reading → `choose_translation` → missing components → confirm dialog (sizes, folder; also states that an old Gemma model file will be removed) → `install_components` (verified SHA-256, staged unpack, progress) → start `llama-server` (below) → for the processor path a calibration run (`run_cpu_calibration`).
 5. Loop: plans the next stretch around the playback position, `ChatClient::translate_cues_detailed` in batches of `BATCH_LINES` 10 with `CONTEXT_LINES` 2 earlier lines; a batch that does not map back (`SpeechError::BadBatch`) is redone line by line, an unmappable line keeps its original text and `done = false` so a later run retries it (`MAX_LINE_TRIES` 2); lines are committed to the cache entry and the app adds or refreshes the track (`TranslationEvent::{Phase, Progress, Covered, Track}`).
-6. End: `Complete`, `UpTo` (everything translatable is done), `Cancelled`, `Failed(MissingFfmpeg | Source | Unknown | Engine | Service(TranslateFail))`. 3 failures (`MAX_FAILURES`) or a final one stop the run; `is_final` treats HTTP 401, 403 and 404 as final on all three apps.
+6. When the translation completes and has lines, `sidecar::save_complete` copies its SRT next to the video under the target language (naming and rules: features/speech-generation); `UpTo` and partial entries never write one.
+7. End: `Complete`, `UpTo` (everything translatable is done), `Cancelled`, `Failed(MissingFfmpeg | Source | Unknown | Engine | Service(TranslateFail))`. 3 failures (`MAX_FAILURES`) or a final one stop the run; `is_final` treats HTTP 401, 403 and 404 as final on all three apps.
 DATA: settings `translation_choice` (Auto/Light/Accurate), `translate_auto`, `translate_never_ask`, `translation_cpu_check` (`CpuCheck { cpu, model, secs, limit }`: saved calibration verdict per processor and model), `credentials_cleaned`. Models: Hy-MT3 1.8B Q4_K_M ("Light", 1.35 GB) and 7B Q4_K_M ("Accurate", 5.15 GB), Apache 2.0, plus `llama-server`, in the models folder.
 CONTRACT: `llama-server` OpenAI-style `POST <base>/v1/chat/completions` (`chat_url`, JSON body from `chat_body`, answer read by `parse_chat_reply`: content and `finish_reason`), `GET /health`; prompt from `build_prompt` (numbered lines, ` / ` for line breaks inside a cue). Env `LANTERNA_LLAMA_SERVER` overrides the program (Linux, macOS).
 RULES:

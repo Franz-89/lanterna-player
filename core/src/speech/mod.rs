@@ -16,6 +16,7 @@ pub mod planner;
 pub mod process;
 #[cfg(unix)]
 pub mod runtime;
+pub mod sidecar;
 pub mod source;
 pub mod srt;
 pub mod translate;
