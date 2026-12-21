@@ -4,7 +4,6 @@
 use lanterna_core as lc;
 use lanterna_core::media::address;
 
-
 /// The address in `input` when it is a direct HTTP or HTTPS one (surrounding white space removed, the
 /// rest kept as typed), `None` for anything else.
 #[uniffi::export]

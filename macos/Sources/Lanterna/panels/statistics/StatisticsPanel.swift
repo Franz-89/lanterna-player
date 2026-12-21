@@ -15,12 +15,16 @@ final class StatisticsPanel {
     /// The file the open panel shows readings of, as the window knows it (`ControlsController.loadID`).
     private var shownLoad: Int?
     private(set) var rows: [SettingsRow] = StatisticsRows.make(nil)
+    /// Where the report goes (tests use a pasteboard of their own).
+    var pasteboard = NSPasteboard.general
 
     init(controls: ControlsController) { self.controls = controls }
 
     var isOpen: Bool { controls.settingsPanel?.statisticsOpen ?? false }
     /// Whether the once-a-second reading is running.
     var isPolling: Bool { timer != nil }
+    /// Seconds between the readings of the timer that runs now, 0 when none does.
+    var pollInterval: TimeInterval { timer?.timeInterval ?? 0 }
 
     /// The shortcut and the menu item: opens the panel, or closes it when it is open.
     func toggle() {
@@ -96,7 +100,6 @@ final class StatisticsPanel {
     /// The copy button: the displayed readings go to the clipboard as plain text.
     func copyReport() {
         guard isOpen else { return }
-        let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         if pasteboard.setString(StatisticsRows.report(rows), forType: .string) {
             controls.osd(Strings.text(.statisticsCopied))

@@ -5,12 +5,12 @@ description: Read-only playback diagnostics and a plain-text copy action in the 
 tags: [statistics, playback, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T14:30:27+01:00
-covers: [core/src/engine/player/statistics.rs, windows/src/panels/statistics.rs]
-src_hash: 924e412b4b64
+timestamp: 2026-12-21T16:54:52+01:00
+covers: [core/src/engine/player/statistics.rs, windows/src/panels/statistics.rs, macos/Sources/Lanterna/panels/statistics/**, macos/Tests/LanternaTests/panels/statistics/**]
+src_hash: 08757b8be514
 ---
 PURPOSE: inspect the loaded source and output properties and copy them into a playback report.
-ENTRY: `Player::statistics` reads libmpv properties. Windows Video ▸ Statistics or Ctrl+I → `App::toggle_statistics`.
+ENTRY: `Player::statistics` reads libmpv properties. Windows Video ▸ Statistics or Ctrl+I → `App::toggle_statistics`. macOS Video ▸ Statistics or ⌘I → `ControlsController.toggleStatistics` → `StatisticsPanel` (`panels/statistics/`).
 FLOW:
 1. Windows installs the read-only row model in the shared glass overlay and starts `TIMER_STATISTICS`.
 2. Each tick coalesces a request on the engine worker. The first request runs on open. Core captures source identity and generation under the file lock, reads mpv unlocked and drops a snapshot for a superseded load. The active token and full source identity gate UI updates.
@@ -19,6 +19,7 @@ DATA: `PlaybackStatistics` carries source, container, codecs, resolution, fps, H
 RULES:
 - Read only on demand. Missing properties render as an em dash. Report formatting and translations live in the app.
 - Windows uses the settings row model for keyboard focus, scroll, hit testing and accessibility. The panel uses no mpv overlay or Lua script.
-- macOS and Linux have the core snapshot API. Their panel integration is open.
+- macOS reuses its settings overlay (`SettingsController.Content.statistics`, one panel slot) with the same rows and order, formats from `StatisticsRows`, a `Timer` of 1 s that exists only while the panel is open, readings through `PlayerController.readStatistics` (keyed command queue, never the main thread) gated by `ControlsController.loadID`. A new file keeps the panel open with dashes, then its own readings; a failed open closes it. Copy goes to `NSPasteboard` with an OSD notice. Hardware decoding reads the mpv name (`videotoolbox`, `videotoolbox-copy`) or the software text.
+- Linux has the core snapshot API; its panel integration is open.
 CHANGE: new statistic → core snapshot plus label and read-only Windows row. Verify `core/tests/integration/playback.rs` and Windows menus and shortcuts.
 SEE: features/playback-engine, features/panels-scaffold, features/settings-panel-windows, features/input-shortcuts, features/platform-services, domain/parity-matrix

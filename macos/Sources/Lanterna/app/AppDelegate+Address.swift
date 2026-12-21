@@ -17,7 +17,7 @@ extension AppDelegate {
     /// ⌘V on the video or the start screen: plays the address that was copied. Text in a field keeps its own paste
     /// (the key never reaches here then).
     func pasteAddress() {
-        guard window.attachedSheet == nil, let text = NSPasteboard.general.string(forType: .string) else { return }
+        guard window.attachedSheet == nil, let text = pasteboard.string(forType: .string) else { return }
         openAddress(text)
     }
 

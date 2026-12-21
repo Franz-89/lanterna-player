@@ -50,6 +50,9 @@ final class SeekPreview {
         sourceBox.path = path
     }
 
+    /// Whether hovering the seek bar shows pictures of the video.
+    var showsThumbnails: Bool { hasVideo && (!isAddress || addressAllowsThumbnails) }
+
     private var isAddress: Bool { path.map(SourceName.isAddress) ?? false }
 
     /// The player's state says whether the address being played can have previews (its timeline is finite and the

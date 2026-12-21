@@ -32,7 +32,7 @@ extension AppDelegate {
         // The system's list is shared with Finder and keeps the whole item: an address (with its user name, password
         // and query) stays in the app's own list only.
         guard !measure, !SourceName.isAddress(path), controller?.settings?.rememberRecent ?? true else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { SystemRecentStore().note(URL(fileURLWithPath: path)) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.systemRecents.note(URL(fileURLWithPath: path)) }
     }
 
     /// The request was refused before anything changed: what plays keeps playing, with its title and controls;

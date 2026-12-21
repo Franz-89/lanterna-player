@@ -20,6 +20,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var pendingFile: MediaFiles.OpenRequest?
     /// The address sheet is on screen.
     var addressSheetOpen = false
+    /// Now Playing, media keys and the system's recent-documents list are fed (a test turns them off, so it never
+    /// touches the person's media keys or recent items).
+    var integratesWithSystem = true
+    /// The system's list of recent documents (Dock, Finder).
+    var systemRecents: RecentStore = SystemRecentStore()
+    /// Where ⌘V reads the copied address (tests use a pasteboard of their own).
+    var pasteboard = NSPasteboard.general
     /// The failure of a network address was shown; the end of that file that follows adds nothing.
     var addressFailed = false
     /// The player could not start: opens have nothing to run on and say so.
@@ -95,6 +102,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // panel, rotates the picture, or sets the A-B stretch (and pauses so the bar stays), to check how they look.
         let args = CommandLine.arguments
         func value(_ name: String) -> String? { args.first { $0.hasPrefix(name + "=") }.map { String($0.dropFirst(name.count + 1)) } }
+        // `--debug-statistics`: opens the statistics panel once the file plays.
+        if args.contains("--debug-statistics") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.controls.toggleStatistics() }
+        }
         if args.contains("--debug-playlist") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.controls.togglePlaylist() }
         }
@@ -182,7 +193,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 recent.refresh()
             } else {
                 recent.clear()
-                SystemRecentStore().clear()
+                systemRecents.clear()
             }
         case .clearerDialogue: controls.clearerDialogueNotice()
         case .translateAuto: controls.speech.translateAutoChanged(controller?.settings?.translateAuto == true)
@@ -228,7 +239,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         Timing.mark("playerReady")
         controller = ready.controller
         renderer = ready.renderer
-        let nowPlaying = NowPlaying(controller: ready.controller)
+        let nowPlaying = integratesWithSystem ? NowPlaying(controller: ready.controller) : nil
         self.nowPlaying = nowPlaying
         ready.controller.onEndOfFile = { [weak self] reason in
             guard let self else { return }
