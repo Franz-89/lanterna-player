@@ -120,9 +120,9 @@ final class SeriesIntegrationTests: XCTestCase {
     private var settings: Settings!
     private var nowMs: UInt64 = 1_000
     private var playlist: (paths: [String], index: Int)?
-    private var seeks: [(Double, String)] = []
+    private var seeks: [(Double, Int?)] = []
     private var steps = 0
-    private var stepPaths: [String] = []
+    private var stepLoads: [Int?] = []
     private var pauses = 0
     private var volumes: [Double] = []
     private var quits = 0
@@ -159,7 +159,7 @@ final class SeriesIntegrationTests: XCTestCase {
             settings: { [unowned self] in settings }, saveSettings: { [unowned self] in settings = $0 },
             playlist: { [unowned self] in playlist }, seek: { [unowned self] in seeks.append(($0, $1)) },
             pause: { [unowned self] in pauses += 1 }, setVolume: { [unowned self] in volumes.append($0) },
-            stepToNextFile: { [unowned self] in steps += 1; stepPaths.append($0) }, quit: { [unowned self] in quits += 1 },
+            stepToNextFile: { [unowned self] in steps += 1; stepLoads.append($0) }, quit: { [unowned self] in quits += 1 },
             presentCountdown: { [unowned self] text, answer in
                 let dialog = FakeCountdownDialog(text: text, answer: answer)
                 dialogs.append(dialog)
@@ -255,7 +255,7 @@ final class SeriesIntegrationTests: XCTestCase {
         click(prompt)
         XCTAssertEqual(seeks.count, 1)
         XCTAssertEqual(seeks.first?.0, 10)
-        XCTAssertEqual(seeks.first?.1, clips.first)
+        XCTAssertEqual(seeks.first?.1, controls.loadID)
         XCTAssertTrue(prompt.isHidden)
     }
 
@@ -375,7 +375,7 @@ final class SeriesIntegrationTests: XCTestCase {
             play(at: 31)
         }
         XCTAssertEqual(steps, 1)
-        XCTAssertEqual(stepPaths, [clips.first])
+        XCTAssertEqual(stepLoads, [controls.loadID])
         XCTAssertTrue(controls.view.nextPrompt.isHidden)
     }
 
@@ -606,7 +606,7 @@ final class SeriesIntegrationTests: XCTestCase {
     func testTheNextEpisodeIsStartedForTheFileItWasDecidedFor() {
         play(at: 31)
         XCTAssertNil(controls.handle(key(KeyMap.returnKey)))
-        XCTAssertEqual(stepPaths, [clips.first])
+        XCTAssertEqual(stepLoads, [controls.loadID])
     }
 
     func testTheCountdownDoesNotStartTheNextFileInTheTickWhereTheTimerPauses() {
@@ -649,6 +649,89 @@ final class SeriesIntegrationTests: XCTestCase {
         XCTAssertEqual(volumes.last, 80)
         // The player has not reported the restored volume yet: the one to remember is the user's.
         XCTAssertEqual(series.rememberedVolume(40), 80)
+    }
+
+    // MARK: Review fixes
+
+    /// A sleep or shut-down countdown is waiting with its sheet up.
+    private func armPowerCountdown() -> FakeCountdownDialog {
+        settings.sleepAction = .shutdown
+        series.setSleepTimer(.endOfFile)
+        series.fileEnded()
+        XCTAssertNotNil(series.countdown)
+        return dialogs[dialogs.count - 1]
+    }
+
+    private func assertWithdrawn(_ dialog: FakeCountdownDialog, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertNil(series.countdown, file: file, line: line)
+        XCTAssertTrue(dialog.closedByApp, "the sheet is closed too", file: file, line: line)
+        advance(40_000)
+        series.tick()
+        XCTAssertTrue(power.calls.isEmpty, "the Mac is left alone", file: file, line: line)
+    }
+
+    func testOpeningAnotherFileWithdrawsTheCountdown() {
+        let dialog = armPowerCountdown()
+        load(clips.second, duration: 40, chapters: [])
+        assertWithdrawn(dialog)
+    }
+
+    func testAFileThatFailsWithdrawsTheCountdown() {
+        let dialog = armPowerCountdown()
+        controls.mediaFailed()
+        assertWithdrawn(dialog)
+    }
+
+    func testCastingStartingWithdrawsTheCountdownAndGivesTheVolumeBack() {
+        controls.localState.volume = 80
+        let dialog = armPowerCountdown()
+        controls.cast.accept(CastSnapshot(
+            devices: [], searching: false,
+            session: CastSessionInfo(deviceName: "Salotto", phase: .playing, position: 30, duration: 120, volume: 40, muted: false, leaving: false),
+            seq: 1))
+        series.overlayChanged()
+        assertWithdrawn(dialog)
+    }
+
+    func testTurningTheTimerOffWithdrawsTheCountdown() {
+        let dialog = armPowerCountdown()
+        series.setSleepTimer(.off)
+        assertWithdrawn(dialog)
+    }
+
+    func testTheEndOfFileDoesNotStartTheNextEpisodeWhenTheTimerJustFired() {
+        play(at: 39.9)
+        series.sleepStopped = true
+        XCTAssertEqual(series.fileEnded(), .stop)
+        XCTAssertEqual(steps, 0)
+    }
+
+    func testAFileAlreadyPausedWhenTheTimerFiresIsFreeAgainWhenTheUserResumes() {
+        controls.localState.paused = true
+        series.setSleepTimer(.minutes(minutes: 15))
+        advance(15 * 60_000 + 1_000)
+        series.tick()
+        XCTAssertTrue(series.sleepStopped)
+        let old = controls.localState
+        controls.localState.paused = false
+        series.stateChanged(old: old)
+        XCTAssertFalse(series.sleepStopped)
+    }
+
+    func testAStaleNextStepDoesNothingAtAll() {
+        controls.folder = (1, 2)
+        let load = controls.loadID
+        let before = announced.count
+        controls.stepFile(forward: true, play: true, expecting: (load ?? 0) + 1)
+        XCTAssertEqual(announced.count, before, "not even the last-file notice")
+        controls.stepFile(forward: true, play: true, expecting: load)
+        XCTAssertEqual(announced.last, Strings.lastFile)
+    }
+
+    func testTheSheetAnswersEscWhateverTheLanguage() {
+        let sheet = SheetCountdown(window: nil, text: "x") { _ in }
+        XCTAssertEqual(sheet.alert.buttons[0].keyEquivalent, "\u{1b}")
+        XCTAssertEqual(sheet.alert.buttons[1].keyEquivalent, "")
     }
 
     func testAnEscapedOrClosedDialogKeepsTheMacOn() {

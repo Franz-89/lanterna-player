@@ -39,6 +39,10 @@ pub enum RowId {
     HardwareDecoding,
     WindowSize,
     SeekStep,
+    /// Whether and how the intro, recap, credits and preview chapters are skipped.
+    SkipIntro,
+    /// Play the next episode by itself after a countdown.
+    AutoNextEpisode,
     VolumeStep,
     SubtitleSize,
     SubtitleBackground,
@@ -243,6 +247,13 @@ pub fn apply_change(s: &mut Settings, c: Change) -> bool {
         RowId::HardwareDecoding => s.hardware_decoding = c.index == 1,
         RowId::WindowSize => s.window_size = WINDOW_SIZES.get(c.index).copied().unwrap_or_default(),
         RowId::SeekStep => s.seek_step_secs = SEEK_STEPS.get(c.index).copied().unwrap_or(5),
+        RowId::SkipIntro => {
+            s.skip_intro = SKIP_MODES
+                .get(c.index)
+                .map(|(mode, _)| *mode)
+                .unwrap_or_default()
+        }
+        RowId::AutoNextEpisode => s.auto_next_episode = c.index == 1,
         RowId::VolumeStep => s.volume_step = VOLUME_STEPS.get(c.index).copied().unwrap_or(5),
         RowId::SubtitleSize => {
             s.subtitle_scale = SUBTITLE_SIZES

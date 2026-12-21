@@ -67,7 +67,6 @@ extension SeriesController {
 
     /// The button was pressed, or Return: starts the following episode now, after checking it is still due.
     func nextPlayNow() {
-        let now = hooks.now()
         let following = followingEpisode()
         next.setCandidate(candidate: following != nil)
         nextLabel = following
@@ -78,7 +77,6 @@ extension SeriesController {
             showNext(nil)
             return
         }
-        _ = now
         if next.playNow() {
             nextCounting = false
             showNext(nil)
@@ -88,8 +86,8 @@ extension SeriesController {
 
     /// Plays the following episode of the file that is open now.
     func startNextFile() {
-        guard let path = controls.info?.path else { return }
-        hooks.stepToNextFile(path)
+        guard controls.info != nil else { return }
+        hooks.stepToNextFile(controls.loadID)
     }
 
     /// Cancel: the file plays to its end and playback stops there.
@@ -121,12 +119,12 @@ extension SeriesController {
         }
         let finished = next.fileEnded()
         let decision = SeriesRules.fileEnd(
-            sleepStopped: false, overlayHeld: false, nextFinishedAtEnd: finished, nextCancelled: next.isCancelled(),
+            sleepStopped: sleepStopped, overlayHeld: false, nextFinishedAtEnd: finished, nextCancelled: next.isCancelled(),
             sleepPlaysThrough: sleepTimer.playsThrough(), isLast: last)
         if finished {
             nextCounting = false
             showNext(nil)
-            startNextFile()
+            if decision == .advanced { startNextFile() }
         } else if decision == .advanced {
             startNextFile()
         }

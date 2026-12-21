@@ -23,14 +23,15 @@ final class SystemPower: Power {
     func sleep() throws { try send(Self.sleepEvent) }
     func shutDown() throws { try send(Self.shutDownEvent) }
 
-    /// Sent without waiting for an answer: a sleeping Mac does not give one.
+    /// Sent without waiting for an answer: a sleeping Mac does not give one. `.canInteract` (not `.neverInteract`) so
+    /// that macOS may show its first-use "allow Lanterna to control the login window" question instead of refusing.
     private func send(_ event: AEEventID) throws {
         let target = NSAppleEventDescriptor(bundleIdentifier: Self.loginWindow)
         let descriptor = NSAppleEventDescriptor(
             eventClass: AEEventClass(kCoreEventClass), eventID: event, targetDescriptor: target,
             returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
         do {
-            _ = try descriptor.sendEvent(options: [.noReply, .neverInteract], timeout: 10)
+            _ = try descriptor.sendEvent(options: [.noReply, .canInteract], timeout: 10)
         } catch {
             throw PowerError.refused((error as NSError).code)
         }

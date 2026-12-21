@@ -153,6 +153,7 @@ impl Inner {
             speech,
             translate: self.translate_menu_state(),
             can_generate,
+            sleep: self.sleep_menu_state(),
         };
         let entries = menus::build(&state);
         // A new model each time: GTK keeps the pages of the submenus it has built when items are
@@ -183,6 +184,8 @@ impl Inner {
         set("projection", String::new().to_variant());
         set("sub-size", String::new().to_variant());
         set("repeat", String::new().to_variant());
+        set("sleep-setting", String::new().to_variant());
+        set("sleep-action", String::new().to_variant());
         set("audio-device", NO_DEVICE.to_variant());
         set("spoken-language", NO_DEVICE.to_variant());
         set("sub-background", settings.subtitle_background.to_variant());

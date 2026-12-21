@@ -91,7 +91,7 @@ final class CastController: NSObject, CastObserver, @unchecked Sendable {
 
     /// Reports come from several threads, so an old one can arrive late: it is dropped, and so is any session
     /// while the cast is leaving (the leave decides the end).
-    private func accept(_ new: CastSnapshot) {
+    func accept(_ new: CastSnapshot) {
         guard new.seq > lastSeq else { return }
         lastSeq = new.seq
         var new = new

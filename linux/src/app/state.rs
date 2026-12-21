@@ -204,6 +204,8 @@ pub(crate) struct Inner {
     pub(crate) auto: RefCell<crate::speech::auto_translate_ui::AutoUi>,
     /// The audio alignment of the subtitles that runs, if one does.
     pub(crate) sync: RefCell<crate::tracks::sync::SubtitleSyncUi>,
+    /// Skip button, next episode and sleep timer.
+    pub(crate) series: RefCell<crate::series::Series>,
 }
 
 pub struct Controls {
@@ -268,6 +270,7 @@ impl Controls {
             translate: RefCell::new(crate::speech::translate_ui::TranslateUi::new()),
             auto: RefCell::default(),
             sync: RefCell::default(),
+            series: RefCell::new(crate::series::Series::new()),
             s: RefCell::new(State {
                 anim: Animator::default(),
                 ticking: false,

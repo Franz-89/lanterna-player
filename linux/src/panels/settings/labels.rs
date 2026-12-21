@@ -39,6 +39,12 @@ pub fn detail_lines(detail: &str) -> usize {
 }
 pub const SEEK_STEPS: [u32; 2] = [5, 10];
 pub const VOLUME_STEPS: [u32; 3] = [2, 5, 10];
+/// The choices of the skip-intro row, in display order.
+pub(super) const SKIP_MODES: [(lanterna_core::SkipMode, i18n::Key); 3] = [
+    (lanterna_core::SkipMode::Ask, i18n::Key::SkipModeAsk),
+    (lanterna_core::SkipMode::Auto, i18n::Key::SkipModeAuto),
+    (lanterna_core::SkipMode::Never, i18n::Key::SkipModeNever),
+];
 /// The quality choices of casting to a TV, in the order the row shows them.
 pub(super) const CAST_QUALITIES: [(Quality, i18n::Key); 4] = [
     (Quality::Auto, i18n::Key::CastQualityAuto),

@@ -156,7 +156,10 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
         if let casting { return casting.setMuted(muted) }
         run("mute") { try $0.setMuted(muted: muted) }
     }
+    /// Told of every volume the user chooses (keys, slider, wheel, menu, gear, media keys), before it is applied.
+    var userVolume: ((Double) -> Void)?
     func setVolume(_ volume: Double) {
+        userVolume?(volume)
         if let casting { return casting.setVolume(volume) }
         runKeyed("volume") { try $0.setVolume(volume: volume) }
     }
@@ -179,13 +182,11 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     /// Moves to the next or previous file of the folder.
     /// `play` also starts playback: mpv pauses at the end of a file, and a step made by the player itself (repeat
     /// folder) must carry on.
-    /// `expecting` is the file the step was decided for: it is ignored when another file is open by then.
-    func stepFile(forward: Bool, play: Bool = false, expecting path: String? = nil) {
+    func stepFile(forward: Bool, play: Bool = false) {
         cast?.leaveForNewFile()
         speech?.opening()
         subtitleSync?.tracksChanged()
         run("change file") { player in
-            if let path, player.state().path != path { return }
             let changed = forward ? try player.nextInFolder() : try player.previousInFolder()
             if changed, play { try player.setPaused(paused: false) }
         }

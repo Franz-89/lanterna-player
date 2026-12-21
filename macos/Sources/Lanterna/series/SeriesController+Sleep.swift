@@ -11,6 +11,7 @@ extension SeriesController {
     func setSleepTimer(_ setting: SleepSetting) {
         sleepTimer.set(setting: setting, nowMs: hooks.now())
         sleepStopped = false
+        cancelCountdown()
         if setting == .off { restoreVolume() }
         ensureTimer()
         // The end-of-file setting stops automatic advance: the button and the key follow it.
@@ -150,6 +151,7 @@ extension SeriesController {
         guard let current = countdown else { return }
         countdown = nil
         current.dialog?.close()
+        controls.osd(Strings.text(.osdSleepCancelled))
     }
 }
 
@@ -160,10 +162,10 @@ struct SleepMenuState: Equatable {
     var action = SleepAction.pause
 }
 
-/// The countdown dialog as a sheet of the player window: "Cancel" is the default button (Return, Esc), "Do it now"
-/// the second.
+/// The countdown dialog as a sheet of the player window: "Cancel" is the first button and answers Esc, "Do it
+/// now" the second (no key reaches it).
 final class SheetCountdown: CountdownDialog {
-    private let alert = NSAlert()
+    let alert = NSAlert()
     private weak var window: NSWindow?
     private var closedByApp = false
 
@@ -173,6 +175,9 @@ final class SheetCountdown: CountdownDialog {
         alert.alertStyle = .warning
         alert.addButton(withTitle: Strings.text(.setupCancel))
         alert.addButton(withTitle: Strings.text(.sleepNow))
+        // Esc cancels in every language: NSAlert only finds its Esc button by the English title "Cancel".
+        // Return then does nothing and Space presses the focused Cancel: no key reaches "Do it now".
+        alert.buttons[0].keyEquivalent = "\u{1b}"
         let finish: (NSApplication.ModalResponse) -> Void = { response in
             switch response {
             case .alertFirstButtonReturn: answer(0)

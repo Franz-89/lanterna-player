@@ -5,9 +5,9 @@ description: How the Linux app builds, installs and ships: Cargo and GTK4 depend
 tags: [linux, build, flatpak, gtk4]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T15:39:02+01:00
+timestamp: 2026-12-21T16:02:00+01:00
 covers: [linux/Cargo.toml, linux/Cargo.lock, linux/build.rs, linux/flatpak/**, linux/data/**, linux/tools/**, linux/src/tests.rs]
-src_hash: fb9e6cf0615a
+src_hash: 9307241cd28f
 ---
 PURPOSE: Build `lanterna` (GTK 4 + libadwaita, Rust) on Linux, install it for one user or as a Flatpak, publish the Flatpak through Lanterna's own GPG-signed repository, and develop it from a Mac in a Fedora VM. Targets Fedora GNOME on Wayland first.
 ENTRY: `cd linux && cargo build --release` → `linux/target/release/lanterna`; `linux/tools/install-local.sh`; `flatpak-builder ... linux/flatpak/io.github.franz_89.lanterna-player.yml`; `linux/flatpak/build-repo.sh`; `linux/tools/vm/vm.sh`
@@ -38,6 +38,7 @@ RULES:
 - Core's phone protocol dependencies `getrandom` and `subtle` use packages already in the Flatpak source inventory. Linux has no phone adapter.
 - libmpv in the Flatpak is built here, not taken from the runtime: the runtime's FFmpeg is the patent-free subset, so decoders would be missing.
 - The Flatpak source is the whole repository (core is a path dependency), minus build dirs and other platforms.
+- The Flatpak holds `--system-talk-name=org.freedesktop.login1` so the sleep timer can ask logind to suspend or power off.
 GOTCHAS:
 - GTK and libadwaita are newer than Ubuntu runners ship: the native CI job runs in a Fedora container; the Flatpak jobs use a fresh `FLATPAK_SYSTEM_DIR` to avoid an "Invalid cross-device link" when Flathub has a newer GNOME SDK.
 - Playback tests skip themselves without libmpv; pure-logic tests still run.

@@ -89,6 +89,14 @@ fn route(action: &Action) -> (&'static str, Option<glib::Variant>) {
         Action::RepeatAb => ("player.repeat-ab", None),
         Action::ToggleShuffle => ("player.shuffle", None),
         Action::OpenPlaylist => ("player.playlist", None),
+        Action::SleepSetting(setting) => (
+            "player.sleep-setting",
+            Some(menus::sleep_setting_key(*setting).to_variant()),
+        ),
+        Action::SleepAction(action) => (
+            "player.sleep-action",
+            Some(menus::sleep_action_key(*action).to_variant()),
+        ),
         Action::ToggleFillScreen => ("player.fill-screen", None),
         Action::Rotate(degrees) => ("player.rotate", Some(i64::from(*degrees).to_variant())),
         Action::OutputDevice(name) => (
@@ -312,6 +320,36 @@ impl Inner {
                     return false;
                 };
                 i.set_subtitle_size(size);
+                true
+            }),
+        );
+        stateful(
+            "sleep-setting",
+            glib::VariantTy::STRING,
+            String::new().to_variant(),
+            Box::new(|i, p| {
+                let Some(setting) = p
+                    .get::<String>()
+                    .and_then(|k| menus::sleep_setting_from_key(&k))
+                else {
+                    return false;
+                };
+                i.set_sleep_timer(setting);
+                true
+            }),
+        );
+        stateful(
+            "sleep-action",
+            glib::VariantTy::STRING,
+            String::new().to_variant(),
+            Box::new(|i, p| {
+                let Some(action) = p
+                    .get::<String>()
+                    .and_then(|k| menus::sleep_action_from_key(&k))
+                else {
+                    return false;
+                };
+                i.set_sleep_action(action);
                 true
             }),
         );

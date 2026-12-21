@@ -161,7 +161,6 @@ final class InputController {
         let base = requestedVolume.flatMap { Date().timeIntervalSince($0.at) < 0.5 ? $0.value : nil } ?? controls.state.volume
         let volume = Self.steppedVolume(from: base, steps: steps, step: volumeStep, casting: controls.cast.isActive)
         requestedVolume = (volume, Date())
-        controls.series.userSetVolume(volume)
         player()?.setVolume(volume)
         controls.osd(Strings.volume(volume))
     }

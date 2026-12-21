@@ -125,6 +125,15 @@ impl Controller {
         });
     }
 
+    /// Seek of the skip button: it runs only if the file that was open when it was asked for is
+    /// still the one that plays.
+    pub fn seek_loaded_file(&self, loaded_at: Instant, secs: f64) {
+        self.recent.borrow_mut().tracker.user_seeked();
+        self.run("skip chapter", None, move |p| {
+            p.seek_loaded_file(loaded_at, secs)
+        });
+    }
+
     pub fn seek_relative(&self, secs: f64) {
         self.recent.borrow_mut().tracker.user_seeked();
         self.run("seek", None, move |p| p.seek_relative(secs));
@@ -331,10 +340,14 @@ impl Controller {
     }
 
     /// Next file of the folder, playing at once (mpv pauses at the end of a file, also when the
-    /// shell moves on): what repeating the folder does at the end of the last file.
-    pub fn next_in_folder_playing(&self) {
+    /// shell moves on), for the load that reported `loaded_at`: it does nothing when another file
+    /// is open by the time it runs.
+    pub fn next_in_folder_playing_after(&self, loaded_at: Instant) {
         let bridge = self.bridge.clone();
         self.run("next file", None, move |p| {
+            if !p.is_loaded_at(loaded_at) {
+                return Ok(());
+            }
             let moved = p.next_in_folder();
             if matches!(moved, Ok(true)) {
                 p.set_paused(false)?;

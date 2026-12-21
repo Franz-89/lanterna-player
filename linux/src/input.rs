@@ -85,6 +85,10 @@ pub enum Command {
     ToggleClearerDialogue,
     /// Ctrl+R: off, repeat the file, repeat the folder.
     CycleRepeat,
+    /// X: skips the intro, recap, credits or preview that plays, or undoes an automatic skip.
+    SkipIntro,
+    /// T: the sleep timer goes to its next setting.
+    CycleSleepTimer,
     /// B: sets point A, then point B, then clears the A-B repeat.
     RepeatAb,
     /// Z: the picture fills the window, cropping what does not fit.
@@ -370,6 +374,7 @@ pub fn works_without_media(cmd: Command) -> bool {
             | Command::ToggleMute
             | Command::OpenSettings
             | Command::ToggleClearerDialogue
+            | Command::CycleSleepTimer
     )
 }
 

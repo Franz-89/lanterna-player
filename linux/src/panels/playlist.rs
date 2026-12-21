@@ -85,10 +85,13 @@ impl PlaylistPanel {
         self.names = paths
             .iter()
             .map(|p| {
-                p.file_name()
-                    .unwrap_or(p.as_os_str())
-                    .to_string_lossy()
-                    .into_owned()
+                // An episode reads "S01E04 · Title"; any other file shows its name.
+                lanterna_core::library::series::playlist_label(p).unwrap_or_else(|| {
+                    p.file_name()
+                        .unwrap_or(p.as_os_str())
+                        .to_string_lossy()
+                        .into_owned()
+                })
             })
             .collect();
         self.paths = paths;
