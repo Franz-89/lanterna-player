@@ -64,6 +64,14 @@ final class InputController {
             guard controls.hasMedia, !controls.isAudio else { return false }
             controls.togglePip()
             return true
+        // The sleep timer works without a file too.
+        case .cycleSleepTimer:
+            controls.series.cycleSleepTimer()
+            return true
+        case .skipChapter:
+            guard controls.hasMedia else { return false }
+            controls.series.skipNow()
+            return true
         default: break
         }
         guard controls.hasMedia, let player = player() else { return false }
@@ -115,7 +123,7 @@ final class InputController {
         case .toggleFillScreen: controls.toggleFillScreen()
         case .nextFile: controls.stepFile(forward: true)
         case .previousFile: controls.stepFile(forward: false)
-        case .toggleFullscreen, .leaveFullscreen, .togglePip, .look, .zoomView, .resetView: break
+        case .toggleFullscreen, .leaveFullscreen, .togglePip, .skipChapter, .cycleSleepTimer, .look, .zoomView, .resetView: break
         }
         return true
     }
@@ -153,6 +161,7 @@ final class InputController {
         let base = requestedVolume.flatMap { Date().timeIntervalSince($0.at) < 0.5 ? $0.value : nil } ?? controls.state.volume
         let volume = Self.steppedVolume(from: base, steps: steps, step: volumeStep, casting: controls.cast.isActive)
         requestedVolume = (volume, Date())
+        controls.series.userSetVolume(volume)
         player()?.setVolume(volume)
         controls.osd(Strings.volume(volume))
     }

@@ -179,11 +179,13 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     /// Moves to the next or previous file of the folder.
     /// `play` also starts playback: mpv pauses at the end of a file, and a step made by the player itself (repeat
     /// folder) must carry on.
-    func stepFile(forward: Bool, play: Bool = false) {
+    /// `expecting` is the file the step was decided for: it is ignored when another file is open by then.
+    func stepFile(forward: Bool, play: Bool = false, expecting path: String? = nil) {
         cast?.leaveForNewFile()
         speech?.opening()
         subtitleSync?.tracksChanged()
         run("change file") { player in
+            if let path, player.state().path != path { return }
             let changed = forward ? try player.nextInFolder() : try player.previousInFolder()
             if changed, play { try player.setPaused(paused: false) }
         }

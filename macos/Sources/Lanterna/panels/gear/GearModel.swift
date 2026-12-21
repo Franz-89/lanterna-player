@@ -1,8 +1,9 @@
 import CoreGraphics
+import LanternaCore
 
 /// The pages of the gear panel: the root list and the sub-pages it opens in place.
 enum GearView: Equatable {
-    case root, speed, subtitles, secondarySubtitles, audio, chapters
+    case root, speed, subtitles, secondarySubtitles, audio, chapters, sleep
 
     /// The page Back and Esc return to.
     var parent: GearView? {
@@ -33,6 +34,8 @@ enum GearItemKey: Hashable {
     case showOriginal(Int64)
     case loadSubtitles
     case chapter(Int)
+    case sleepSetting(SleepSetting)
+    case sleepAction(SleepAction)
 }
 
 struct GearItem: Equatable {
@@ -75,6 +78,8 @@ struct GearItem: Equatable {
             case .showOriginalSubtitle(let id): return .showOriginal(id)
             case .loadSubtitles: return .loadSubtitles
             case .chapter(let index): return .chapter(index)
+            case .sleepSetting(let setting): return .sleepSetting(setting)
+            case .sleepAction(let action): return .sleepAction(action)
             default: return nil
             }
         }
@@ -258,6 +263,9 @@ struct GearPanelModel: PanelPointerModel {
                     label: Strings.text(.accChapters), enabled: !s.cast.casting,
                     kind: .subpanel(target: .chapters, icon: .formatListBulleted, value: chapterSummary(s))))
             }
+            rows.append(GearItem(
+                label: Strings.text(.menuSleepTimer), enabled: true,
+                kind: .subpanel(target: .sleep, icon: .bedtime, value: sleepSummary(s.sleep))))
             return (nil, rows)
         case .speed:
             return (Strings.speedMenu, rows(of: MenuModel.speed(s)))
@@ -276,6 +284,8 @@ struct GearPanelModel: PanelPointerModel {
             return (Strings.audioTracks, rows(of: MenuModel.audioTracks(s)))
         case .chapters:
             return (Strings.text(.accChapters), rows(of: MenuModel.chapters(s)))
+        case .sleep:
+            return (Strings.text(.menuSleepTimer), rows(of: MenuModel.sleep(s)))
         }
     }
 
@@ -288,6 +298,14 @@ struct GearPanelModel: PanelPointerModel {
             case .item(let action, let title, let checked, let enabled, _):
                 return GearItem(label: title, enabled: enabled, kind: .action(action: action, radio: action != .loadSubtitles, checked: checked))
             }
+        }
+    }
+
+    /// What the Sleep timer row shows: off, the minutes left, or what it waits for.
+    private static func sleepSummary(_ sleep: SleepMenuState) -> String {
+        switch sleep.setting {
+        case .minutes(let minutes): Strings.format(.sleepMinutes, ["minutes": "\(sleep.minutesLeft ?? minutes)"])
+        default: SeriesRules.sleepChoiceText(sleep.setting)
         }
     }
 

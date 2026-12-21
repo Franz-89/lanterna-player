@@ -5,9 +5,9 @@ description: The macOS side of casting to a TV - Swift CastController and status
 tags: [cast, macos, swift, uniffi]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T15:37:06+01:00
+timestamp: 2026-12-21T16:14:43+01:00
 covers: [macos/Sources/Lanterna/cast/**, macos/Tests/LanternaTests/cast/**]
-src_hash: e187d945ddd8
+src_hash: e05c5f9ca4e0
 ---
 PURPOSE: connect the shared cast core to the AppKit window. State and workers live in Rust (`CastCoordinator`, UniFFI object); Swift only draws, drives timers and resumes local playback.
 ENTRY: `macos/Sources/Lanterna/cast/CastController.swift` (`CastController: CastObserver`, main thread); Rust twin `macos/ffi/src/cast.rs` (`CastCoordinator`, files `macos/ffi/src/cast/{commands,devices,machine,state,types,workers}.rs`, owned by integrations/uniffi-bridge)
@@ -29,5 +29,6 @@ GOTCHAS:
 - Sleep: only the cast holds an activity (the render API means mpv does not block the screensaver during normal playback).
 - Swift never keeps cast state beyond the last snapshot: a new UI element reads `snapshot`, it does not track events.
 - The Rust files of the coordinator are not in this card's `covers`; a change there still needs this card re-read (the stale check will not flag it).
+- Starting a cast calls `series.overlayChanged()`: prompts clear, the next-episode countdown is held and a faded volume is given back.
 CHANGE: UI/texts → `CastController.swift`, `CastModel.swift`, `CastStatusView.swift`; new observer method → `macos/ffi/src/cast/types.rs` + regenerate bindings (system/build-macos) + Swift conformance. Verify: `swift test` in `macos/` (`CastTests.swift`), `cargo test -p lanterna-ffi cast`.
 SEE: features/cast-session, features/cast-discovery, features/cast-http-transcode, integrations/uniffi-bridge, features/cast-ui-windows, features/cast-ui-linux, features/menus (Cast submenu), features/controls-bottom-bar, features/speech-ui-macos (`castActive`)

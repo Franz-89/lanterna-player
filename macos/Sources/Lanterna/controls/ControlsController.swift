@@ -30,6 +30,8 @@ final class ControlsController: NSObject {
         speech.onRowsChanged = { [weak self] in self?.settingsPanel?.refreshSpeechRows() }
         return speech
     }()
+    /// Skippable chapters, the next-episode button and the sleep timer: made when the first file loads.
+    private(set) lazy var series = SeriesController(controls: self)
     var info: MediaInfo?
     var folder: (index: Int, count: Int)?
     private(set) var hasMedia = false
@@ -209,6 +211,7 @@ final class ControlsController: NSObject {
         abLoop = .off
         rotation = 0
         syncPlaylist()
+        series.fileLoaded(loaded)
         subtitleDelay = 0
         audioDelay = 0
         checkRememberedDevice()
@@ -283,6 +286,7 @@ final class ControlsController: NSObject {
         view.videoArea.hasMedia = false
         NSAccessibility.post(element: view, notification: .layoutChanged)
         look.mediaFailed()
+        series.mediaFailed()
         view.setShown(false, animated: false)
         subtitleLift.setShown(false, animated: false)
         fadeTrafficLights(to: 1)
@@ -332,6 +336,7 @@ final class ControlsController: NSObject {
             if new.paused { showControls() } else { lastActivity = Date() }
         }
         if new.eofReached, !old.eofReached, !cast.isActive { showControls() }
+        if hasMedia, old.paused != new.paused || old.eofReached != new.eofReached { series.stateChanged(old: old) }
         if let settling, abs(new.position - settling.target) < 1 || Date() > settling.until { self.settling = nil }
         syncBar()
         reschedule()

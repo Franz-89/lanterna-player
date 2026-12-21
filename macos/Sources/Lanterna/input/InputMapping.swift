@@ -43,6 +43,10 @@ enum KeyAction: Equatable {
     case zoomView(steps: Int)
     /// R (360 video only): back to the initial view.
     case resetView
+    /// X : skips the intro, recap, credits or preview being played.
+    case skipChapter
+    /// T : the sleep timer's next setting.
+    case cycleSleepTimer
 
     /// Whether the action belongs to 360 video: elsewhere the key is left alone.
     var needs360: Bool {
@@ -119,6 +123,8 @@ enum KeyMap {
         case "b": return .repeatAb
         case "z": return .toggleFillScreen
         case "r": return .resetView
+        case "x": return .skipChapter
+        case "t": return .cycleSleepTimer
         default:
             if let digit = Int(key), (0...9).contains(digit) { return .seekPercent(digit) }
             return nil

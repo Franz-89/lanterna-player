@@ -103,6 +103,7 @@ extension ControlsController {
     func setVolume(_ fraction: Double) {
         let volume = (fraction * volumeRange).rounded()
         localState.volume = volume
+        series.userSetVolume(volume)
         player?.setVolume(volume)
         // Moving the slider unmutes, like the keys and the wheel (all three apps).
         if localState.muted && volume > 0 {
@@ -173,11 +174,11 @@ extension ControlsController {
         return canStepInFolder(index: UInt32(folder.index), count: UInt32(folder.count), forward: forward, repeat: repeatMode)
     }
 
-    func stepFile(forward: Bool, play: Bool = false) {
+    func stepFile(forward: Bool, play: Bool = false, expecting path: String? = nil) {
         if !canStep(forward: forward) {
             osd(forward ? Strings.lastFile : Strings.firstFile)
             return
         }
-        player?.stepFile(forward: forward, play: play)
+        player?.stepFile(forward: forward, play: play, expecting: path)
     }
 }

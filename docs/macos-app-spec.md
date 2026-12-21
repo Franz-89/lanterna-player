@@ -24,6 +24,7 @@ The macOS player: a native Swift + AppKit app (`macos/`) built on `lanterna-core
 - **Settings** live in `~/Library/Application Support/Lanterna` and are never shared with Windows.
 - **Subtitle generation and translation** run in child processes (whisper-server, llama-server) on Apple Silicon only (Metal). The GPU budget is two thirds of the unified memory; there is no processor path, and Intel Macs get a clear "unavailable" reason. Translation is local only, as on Windows (`docs/agent/features/speech-ui-macos.md`, `speech-translation.md`).
 - **TV casting** uses a Rust `CastCoordinator` in `macos/ffi/src/cast.rs`; the Local Network permission prompt appears when the user first opens the cast list (`docs/agent/features/cast-ui-macos.md`).
+- **Series** (chapter skip, next episode, sleep timer): the logic is the core's (`SkipTracker`, `NextEpisode`, `SleepTimer`, episode labels), reached through the FFI crate. The buttons are plain views on the video area that follow the bar; the sleep action for the Mac goes through an Apple event to the login window (no admin rights, nothing is force-quit), asked after a cancellable 30 s countdown sheet. "Mark the intro" is not on macOS yet.
 
 ## Rejected approaches
 
