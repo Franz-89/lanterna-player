@@ -14,7 +14,7 @@ pub(crate) enum Raw {
     Tracks(Vec<Track>),
     Ended(EndReason),
     Error(String),
-    UnsupportedRaw(String),
+    UnsupportedCamera(String),
     Screenshot(bool),
     SubtitlesLoaded(bool),
     Projection(Projection),

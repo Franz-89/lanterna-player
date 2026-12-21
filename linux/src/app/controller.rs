@@ -441,8 +441,8 @@ impl Controller {
                     self.check_audio_device();
                     self.notify(&Update::Error(message))
                 }
-                Raw::UnsupportedRaw(_) if self.closing.get() => {}
-                Raw::UnsupportedRaw(maker) => self.notify(&Update::UnsupportedRaw(maker)),
+                Raw::UnsupportedCamera(_) if self.closing.get() => {}
+                Raw::UnsupportedCamera(maker) => self.notify(&Update::UnsupportedRaw(maker)),
                 Raw::Screenshot(saved) => self.notify(&Update::Screenshot(saved)),
                 Raw::SubtitlesLoaded(ok) => self.notify(&Update::SubtitlesLoaded(ok)),
                 Raw::Projection(p) => self.notify(&Update::Projection(p)),

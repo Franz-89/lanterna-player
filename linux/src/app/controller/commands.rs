@@ -162,7 +162,7 @@ impl Controller {
             };
             result.inspect_err(|e| {
                 if let Some(maker) = e.unsupported_raw_maker() {
-                    bridge.push(Raw::UnsupportedRaw(maker.to_string()));
+                    bridge.push(Raw::UnsupportedCamera(maker.to_string()));
                 } else {
                     bridge.push(Raw::Error(format!(
                         "cannot open {}: {e}",
