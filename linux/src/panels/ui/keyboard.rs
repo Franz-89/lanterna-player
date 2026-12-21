@@ -21,6 +21,10 @@ impl Inner {
             self.toggle_settings();
             return true;
         }
+        // The gear panel takes Escape for itself: it steps back a page before it closes.
+        if !ctrl && !alt && self.gear_showing() {
+            return self.gear_key(key, shift, repeat);
+        }
         if key == gdk::Key::Escape {
             self.close_panel();
             return true;
@@ -45,7 +49,7 @@ impl Inner {
             self.layer.with(|m| match &mut m.panel {
                 Some(Panel::About(a)) => a.scroll_key(scroll),
                 Some(Panel::Shortcuts(s)) => s.scroll_key(scroll),
-                Some(Panel::Playlist(_)) => {}
+                Some(Panel::Playlist(_) | Panel::Gear(_)) => {}
                 Some(Panel::Settings(s)) => s.scroll_by(match scroll {
                     about::Scroll::Page(d) => d as f32 * 300.0,
                     about::Scroll::Home => -1.0e6,
@@ -76,7 +80,7 @@ impl Inner {
             Some(Panel::Settings(s)) => Some(Reported::Settings(s.key(key))),
             Some(Panel::About(a)) => Some(Reported::About(a.key(key))),
             Some(Panel::Shortcuts(s)) => Some(Reported::Shortcuts(s.key(key))),
-            Some(Panel::Playlist(_)) | None => None,
+            Some(Panel::Playlist(_) | Panel::Gear(_)) | None => None,
         });
         match reported {
             Some(Reported::Settings(outcome)) => self.settings_outcome(outcome),

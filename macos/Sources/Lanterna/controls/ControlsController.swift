@@ -127,6 +127,7 @@ final class ControlsController: NSObject {
         look.on360Changed = { [weak window] sphere in window?.setAspectLocked(!sphere) }
         wireBar()
         let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(windowResignedKey(_:)), name: NSWindow.didResignKeyNotification, object: window)
         center.addObserver(self, selector: #selector(pipChanged(_:)), name: PlayerWindow.pipDidChange, object: window)
         for name in [NSWindow.didResizeNotification, NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
             center.addObserver(self, selector: #selector(windowGeometryChanged(_:)), name: name, object: window)

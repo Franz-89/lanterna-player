@@ -4,7 +4,7 @@ import Foundation
 /// in brackets (`tooltip_for_widget` in `windows/src/controls/scrub.rs`).
 enum BarTooltips {
     enum Kind: Equatable {
-        case previous, playPause, next, mute, volume, subtitles, settings, pip, cast, fullscreen, time, restore, close
+        case previous, playPause, next, mute, subtitles, settings, pip, cast, fullscreen, time, restore, close
     }
 
     /// The facts the wording depends on.
@@ -12,7 +12,6 @@ enum BarTooltips {
         var paused = false
         var ended = false
         var muted = false
-        var volume = 100.0
         var hasSubtitles = false
         var fullscreen = false
         var showRemaining = false
@@ -25,7 +24,6 @@ enum BarTooltips {
         case .playPause: withKey(c.ended ? Strings.text(.accReplay) : c.paused ? Strings.play : Strings.pause, .togglePause)
         case .next: withKey(Strings.nextFile, .nextFile)
         case .mute: withKey(c.muted ? Strings.unmute : Strings.mute, .toggleMute)
-        case .volume: "\(Int((c.muted ? 0 : c.volume).rounded())) %"
         case .subtitles: c.hasSubtitles ? withKey(Strings.subtitles, .toggleSubtitles) : Strings.text(.subtitlesUnavailable)
         case .settings: Strings.settingsTitle
         case .pip: withKey(Strings.pictureInPicture, .togglePip)

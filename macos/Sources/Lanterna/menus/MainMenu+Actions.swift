@@ -130,6 +130,7 @@ extension MainMenu {
     }
 
     @objc private func loadSubtitles(_ sender: Any?) {
+        controls.dismissTransient()
         let panel = NSOpenPanel()
         panel.message = Strings.loadSubtitlesMessage
         panel.allowedContentTypes = SubtitleFiles.extensions.compactMap { UTType(filenameExtension: $0) }

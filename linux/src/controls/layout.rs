@@ -50,6 +50,10 @@ pub enum WidgetId {
     Mute,
     Volume,
     Subtitles,
+    /// The gear: opens the settings.
+    Settings,
+    /// Picture-in-Picture: shrinks the window to the small floating one.
+    Pip,
     /// Cast to a TV: shown only while a TV is known, on the full bar.
     Cast,
     Fullscreen,
@@ -59,83 +63,257 @@ pub enum WidgetId {
     Close,
 }
 
-/// Which control sits where, for a bar `width` wide; panel-local rectangles. The least important
-/// elements go first when the bar narrows: the volume slider, then previous / next / mute, then the
-/// times.
-///
-/// In Picture-in-Picture (`pip`) the bar only has restore, play / pause and close.
-#[cfg(test)]
-pub fn compute_layout(width: f32, pip: bool) -> Vec<(WidgetId, Rect)> {
-    compute_layout_with(width, pip, false)
+/// Which set of controls the bar shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BarMode {
+    #[default]
+    Full,
+    /// Picture-in-Picture: restore, play / pause and close only.
+    Pip,
+    /// Single row of controls to the right of the cover in the compact audio window.
+    Audio,
 }
 
-/// Like [`compute_layout`]; `cast` adds the cast button (full bar only, never at the cost of the
-/// seek bar: it needs a button of room more than the narrow layout does).
-pub fn compute_layout_with(width: f32, pip: bool, cast: bool) -> Vec<(WidgetId, Rect)> {
+impl BarMode {
+    pub fn height(self) -> f32 {
+        match self {
+            BarMode::Full => theme::BAR_H,
+            BarMode::Pip => theme::PIP_BAR_H,
+            BarMode::Audio => theme::AUDIO_BAR_H,
+        }
+    }
+}
+
+/// Inputs to the responsive single-row layout of the bar.
+#[derive(Debug, Clone, Copy)]
+pub struct LayoutParams {
+    pub width: f32,
+    pub mode: BarMode,
+    /// The Picture-in-Picture button may be shown (not for audio).
+    pub pip_allowed: bool,
+    pub cast: bool,
+    /// How far the volume slider has opened, 0..1.
+    pub volume_expand_t: f32,
+    /// Widths of the two time labels, text and padding.
+    pub elapsed_w: f32,
+    pub total_w: f32,
+}
+
+impl Default for LayoutParams {
+    fn default() -> Self {
+        Self {
+            width: theme::BAR_MAX_W,
+            mode: BarMode::Full,
+            pip_allowed: true,
+            cast: false,
+            volume_expand_t: 0.0,
+            elapsed_w: 48.0,
+            total_w: 56.0,
+        }
+    }
+}
+
+/// Panel-local rectangles for a bar `width` wide, without the optional extras.
+#[cfg(test)]
+pub fn compute_layout(width: f32, mode: BarMode) -> Vec<(WidgetId, Rect)> {
+    compute_layout_with(width, mode, false)
+}
+
+/// Like [`compute_layout`]; `cast` adds the cast button.
+#[cfg(test)]
+pub fn compute_layout_with(width: f32, mode: BarMode, cast: bool) -> Vec<(WidgetId, Rect)> {
+    compute_layout_params(&LayoutParams {
+        width,
+        mode,
+        cast,
+        ..LayoutParams::default()
+    })
+}
+
+/// One row, left to right: previous, play / pause, next, mute with the volume slider that opens on
+/// hover, elapsed time, the seek bar taking what is left, total time, then subtitles, settings,
+/// Picture-in-Picture, cast and full screen. When the bar narrows the optional controls go in a
+/// fixed order: Picture-in-Picture, cast, total time, previous and next together, elapsed time.
+/// The room of the open volume slider is always reserved, so hovering never moves anything.
+///
+/// In Picture-in-Picture the bar only has restore, play / pause and close. In the compact audio
+/// window the buttons are smaller, there are no video buttons and the slider is shorter.
+pub fn compute_layout_params(p: &LayoutParams) -> Vec<(WidgetId, Rect)> {
     use theme::*;
-    let cy = bar_height(pip) / 2.0;
-    let btn = |x: f32, w: f32, h: f32| Rect::new(x, cy - h / 2.0, w, h);
-    if pip {
+    let cy = p.mode.height() / 2.0;
+    if p.mode == BarMode::Pip {
+        let btn = |x: f32, w: f32, h: f32| Rect::new(x, cy - h / 2.0, w, h);
         return vec![
             (WidgetId::Restore, btn(6.0, BUTTON_SIZE, BUTTON_SIZE)),
             (
                 WidgetId::PlayPause,
-                btn((width - PLAY_SIZE) / 2.0, PLAY_SIZE, PLAY_SIZE),
+                btn((p.width - PLAY_SIZE) / 2.0, PLAY_SIZE, PLAY_SIZE),
             ),
             (
                 WidgetId::Close,
-                btn(width - 6.0 - BUTTON_SIZE, BUTTON_SIZE, BUTTON_SIZE),
+                btn(p.width - 6.0 - BUTTON_SIZE, BUTTON_SIZE, BUTTON_SIZE),
             ),
         ];
     }
-    let show_volume = width >= BAR_COMPACT_W;
-    let show_skip = width >= BAR_NARROW_W;
-    let show_times = width >= BAR_TINY_W;
-    let mut out = Vec::new();
-    let mut x = BAR_PAD;
-    if show_skip {
-        out.push((WidgetId::Previous, btn(x, BUTTON_SIZE, BUTTON_SIZE)));
-        x += BUTTON_SIZE + BAR_GAP;
-    }
-    out.push((WidgetId::PlayPause, btn(x, PLAY_SIZE, PLAY_SIZE)));
-    x += PLAY_SIZE;
-    if show_skip {
-        x += BAR_GAP;
-        out.push((WidgetId::Next, btn(x, BUTTON_SIZE, BUTTON_SIZE)));
-        x += BUTTON_SIZE;
-    }
-    x += 8.0;
-    if show_times {
-        out.push((WidgetId::Elapsed, btn(x, TIME_W, 24.0)));
-        x += TIME_W + 8.0;
-    }
-    let seek_x = x;
 
-    let mut rx = width - BAR_PAD;
-    rx -= BUTTON_SIZE;
-    out.push((WidgetId::Fullscreen, btn(rx, BUTTON_SIZE, BUTTON_SIZE)));
-    rx -= BAR_GAP + BUTTON_SIZE;
-    out.push((WidgetId::Subtitles, btn(rx, BUTTON_SIZE, BUTTON_SIZE)));
-    if cast && width >= BAR_NARROW_W + BUTTON_SIZE + BAR_GAP {
-        rx -= BAR_GAP + BUTTON_SIZE;
-        out.push((WidgetId::Cast, btn(rx, BUTTON_SIZE, BUTTON_SIZE)));
+    let is_audio = p.mode == BarMode::Audio;
+    let pad = if is_audio { 6.0 } else { BAR_PAD };
+    let btn_s = if is_audio { 32.0 } else { BUTTON_SIZE };
+    let play_s = if is_audio { 36.0 } else { PLAY_SIZE };
+    let btn_gap = BAR_BUTTON_GAP;
+    let group_gap = if is_audio { 4.0 } else { 8.0 };
+    let vol_max = if is_audio { 48.0 } else { BAR_VOLUME_W };
+    let vol_gap = 4.0;
+    let seek_gap = pad + BAR_KNOB_HOVER_R;
+    let show_video_right = !is_audio;
+    let elapsed_w = p.elapsed_w.max(36.0);
+    let total_w = p.total_w.max(40.0);
+
+    let mut show_pip = show_video_right && p.pip_allowed;
+    let mut show_cast = p.cast;
+    let mut show_total = true;
+    let mut show_skip = true;
+    let mut show_elapsed = true;
+
+    let right_width = |pip: bool, cast: bool| -> f32 {
+        if show_video_right {
+            let count = 3 + usize::from(pip) + usize::from(cast);
+            count as f32 * btn_s + (count - 1) as f32 * btn_gap
+        } else if cast {
+            btn_s
+        } else {
+            0.0
+        }
+    };
+
+    let required =
+        |skip: bool, elapsed: bool, total: bool, pip: bool, cast: bool, vol_w: f32| -> f32 {
+            let transport_w = if skip {
+                btn_s + btn_gap + play_s + btn_gap + btn_s
+            } else {
+                play_s
+            };
+            let left_w = transport_w
+                + group_gap
+                + btn_s
+                + if vol_w > 0.0 { vol_gap + vol_w } else { 0.0 }
+                + if elapsed { group_gap + elapsed_w } else { 0.0 };
+            let rw = right_width(pip, cast);
+            let after_seek = if total {
+                seek_gap + total_w + if rw > 0.0 { group_gap + rw } else { 0.0 } + pad
+            } else if rw > 0.0 {
+                seek_gap + rw + pad
+            } else {
+                seek_gap
+            };
+            pad + left_w + seek_gap + SEEK_MIN_W + after_seek
+        };
+
+    let fits = |skip: bool, elapsed: bool, total: bool, pip: bool, cast: bool| -> bool {
+        required(skip, elapsed, total, pip, cast, vol_max) <= p.width + 0.01
+    };
+
+    if show_pip && !fits(show_skip, show_elapsed, show_total, show_pip, show_cast) {
+        show_pip = false;
     }
-    if show_volume {
-        rx -= 8.0 + VOLUME_W;
+    if show_cast && !fits(show_skip, show_elapsed, show_total, show_pip, show_cast) {
+        show_cast = false;
+    }
+    if !fits(show_skip, show_elapsed, show_total, show_pip, show_cast) {
+        show_total = false;
+    }
+    if !fits(show_skip, show_elapsed, show_total, show_pip, show_cast) {
+        show_skip = false;
+    }
+    if !fits(show_skip, show_elapsed, show_total, show_pip, show_cast) {
+        show_elapsed = false;
+    }
+
+    let vol_w_target = vol_max * p.volume_expand_t.clamp(0.0, 1.0);
+    let vol_w = if vol_w_target > 0.0 {
+        let used_no_vol = required(
+            show_skip,
+            show_elapsed,
+            show_total,
+            show_pip,
+            show_cast,
+            0.0,
+        );
+        let free = (p.width - used_no_vol - vol_gap).max(0.0);
+        vol_w_target.min(free)
+    } else {
+        0.0
+    };
+
+    let box_at = |x: f32, side: f32| Rect::new(x, cy - side / 2.0, side, side);
+    let mut out = Vec::new();
+    let mut x = pad;
+    if show_skip {
+        out.push((WidgetId::Previous, box_at(x, btn_s)));
+        x += btn_s + btn_gap;
+    }
+    out.push((WidgetId::PlayPause, box_at(x, play_s)));
+    x += play_s;
+    if show_skip {
+        x += btn_gap;
+        out.push((WidgetId::Next, box_at(x, btn_s)));
+        x += btn_s;
+    }
+    x += group_gap;
+    out.push((WidgetId::Mute, box_at(x, btn_s)));
+    x += btn_s;
+    if vol_w >= 8.0 {
         out.push((
             WidgetId::Volume,
-            Rect::new(rx, cy - VOLUME_TRACK_H / 2.0, VOLUME_W, VOLUME_TRACK_H),
+            Rect::new(
+                x + vol_gap,
+                cy - VOLUME_TRACK_H / 2.0,
+                vol_w,
+                VOLUME_TRACK_H,
+            ),
         ));
     }
-    if show_skip {
-        rx -= 8.0 + BUTTON_SIZE;
-        out.push((WidgetId::Mute, btn(rx, BUTTON_SIZE, BUTTON_SIZE)));
+    if vol_w > 0.0 {
+        x += vol_gap + vol_w;
     }
-    if show_times {
-        rx -= 8.0 + TOTAL_W;
-        out.push((WidgetId::Total, btn(rx, TOTAL_W, 24.0)));
+    if show_elapsed {
+        x += group_gap;
+        out.push((WidgetId::Elapsed, Rect::new(x, cy - 16.0, elapsed_w, 32.0)));
+        x += elapsed_w;
     }
-    let seek_w = (rx - 8.0 - seek_x).max(20.0);
+    let seek_x = x + seek_gap;
+
+    let rw = right_width(show_pip, show_cast);
+    let mut rx = p.width - pad;
+    if rw > 0.0 {
+        let mut r_start = rx - rw;
+        if show_video_right {
+            out.push((WidgetId::Subtitles, box_at(r_start, btn_s)));
+            r_start += btn_s + btn_gap;
+            out.push((WidgetId::Settings, box_at(r_start, btn_s)));
+            r_start += btn_s + btn_gap;
+            if show_pip {
+                out.push((WidgetId::Pip, box_at(r_start, btn_s)));
+                r_start += btn_s + btn_gap;
+            }
+            if show_cast {
+                out.push((WidgetId::Cast, box_at(r_start, btn_s)));
+                r_start += btn_s + btn_gap;
+            }
+            out.push((WidgetId::Fullscreen, box_at(r_start, btn_s)));
+        } else if show_cast {
+            out.push((WidgetId::Cast, box_at(r_start, btn_s)));
+        }
+        rx -= rw + if show_total { group_gap } else { seek_gap };
+    }
+    if show_total {
+        rx -= total_w;
+        out.push((WidgetId::Total, Rect::new(rx, cy - 16.0, total_w, 32.0)));
+        rx -= seek_gap;
+    } else if rw == 0.0 {
+        rx -= BAR_KNOB_HOVER_R;
+    }
+    let seek_w = (rx - seek_x).max(0.0);
     out.push((
         WidgetId::Seek,
         Rect::new(seek_x, cy - SEEK_TRACK_H / 2.0, seek_w, SEEK_TRACK_H),
@@ -178,7 +356,7 @@ pub fn content_width(client_w: f32, panel_t: f32) -> f32 {
 pub fn bar_width_with_panel(client_w: f32, panel_t: f32, pip: bool) -> f32 {
     let width = bar_width(content_width(client_w, panel_t), pip);
     if panel_t > 0.0 {
-        width.max(theme::BAR_MIN_W.min(bar_width(client_w, pip)))
+        width.max(theme::BAR_FULL_MIN_W.min(bar_width(client_w, pip)))
     } else {
         width
     }
@@ -212,6 +390,23 @@ pub fn panel_rect(client_w: f32, client_h: f32, top: f32, panel_w: f32) -> Rect 
         panel_w,
         (client_h - top - 2.0 * inset).max(0.0),
     )
+}
+
+/// Tallest the gear panel may be: `GEAR_MAX_H_FRACTION` of the window, and never up into the
+/// header (`top`) or the inset above the bar's top (`bar_top`).
+pub fn gear_max_height(client_h: f32, bar_top: f32, top: f32) -> f32 {
+    let room = (bar_top - theme::GEAR_GAP - top - theme::SETTINGS_INSET).max(0.0);
+    (client_h * theme::GEAR_MAX_H_FRACTION).min(room)
+}
+
+/// Where the gear panel sits: `GEAR_GAP` above the bar and aligned to the bar's right edge, kept
+/// `SETTINGS_INSET` from the window edges and below the header (`top`).
+pub fn gear_rect(client_w: f32, bar: Rect, top: f32, height: f32) -> Rect {
+    let w = theme::GEAR_W;
+    let inset = theme::SETTINGS_INSET;
+    let x = (bar.right() - w).clamp(inset, (client_w - inset - w).max(inset));
+    let y = (bar.y - theme::GEAR_GAP - height).max(top + inset);
+    Rect::new(x, y, w, height)
 }
 
 /// The bar in window coordinates, without the slide of its fade.
@@ -249,50 +444,6 @@ pub fn audio_bar_rect(w: f32, h: f32) -> Rect {
         bar_w,
         theme::AUDIO_BAR_H,
     )
-}
-
-/// Controls of the compact audio window, panel-local, for a bar `width` wide: the seek row on top
-/// (elapsed time, track, total), then previous, play / pause, next on the left and mute and
-/// volume on the right. Same numbers as the Windows app.
-pub fn compute_audio_layout(width: f32) -> Vec<(WidgetId, Rect)> {
-    use theme::*;
-    let time_y = 14.0;
-    let controls_y = 46.0;
-    let button = |x: f32, side: f32| Rect::new(x, controls_y - side / 2.0, side, side);
-    let small = 28.0;
-    let play = 36.0;
-    let pad = 8.0;
-    let elapsed = Rect::new(pad, time_y - 10.0, 47.0, 20.0);
-    let total = Rect::new(width - pad - 54.0, time_y - 10.0, 54.0, 20.0);
-    let seek_x = elapsed.right() + 8.0;
-    let vol_w = (width - 148.0).clamp(34.0, VOLUME_W);
-    let vol_x = width - pad - vol_w;
-    vec![
-        (WidgetId::Elapsed, elapsed),
-        (
-            WidgetId::Seek,
-            Rect::new(
-                seek_x,
-                time_y - SEEK_TRACK_H / 2.0,
-                (total.x - seek_x - 8.0).max(1.0),
-                SEEK_TRACK_H,
-            ),
-        ),
-        (WidgetId::Total, total),
-        (WidgetId::Previous, button(pad, small)),
-        (WidgetId::PlayPause, button(pad + small, play)),
-        (WidgetId::Next, button(pad + small + play, small)),
-        (WidgetId::Mute, button(vol_x - small - 6.0, small)),
-        (
-            WidgetId::Volume,
-            Rect::new(
-                vol_x,
-                controls_y - VOLUME_TRACK_H / 2.0,
-                vol_w,
-                VOLUME_TRACK_H,
-            ),
-        ),
-    ]
 }
 
 /// Where the cover and the texts of an audio file sit, in content coordinates.
@@ -388,23 +539,28 @@ pub fn hit_rect(id: WidgetId, r: Rect) -> Rect {
     }
 }
 
-/// Where the seek tooltip goes: its glass body, the picture inside and the caption line.
+/// Where the seek tooltip goes: its glass body, the picture inside and the lines of text.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TooltipGeom {
     pub body: Rect,
     pub image: Option<Rect>,
-    pub caption: Rect,
+    /// The chapter name, when there is one: above the time.
+    pub chapter: Option<Rect>,
+    pub time: Rect,
     /// Corner radius of the body.
     pub radius: f32,
 }
 
 /// Places the tooltip above the bar, centred on the pointer and kept inside the window (8 px from
-/// each edge). The picture shrinks when the window is too short to hold it above the bar.
+/// each edge). The picture shrinks when the window is too short to hold it above the bar. With a
+/// chapter name the text takes two lines: the name, then the time. `time_w` and `chapter_w` are the
+/// widths of the two texts.
 pub fn tooltip_geometry(
     anchor_x: f32,
     bar_y: f32,
     content_w: f32,
-    text_w: f32,
+    time_w: f32,
+    chapter_w: Option<f32>,
     aspect: f32,
     with_thumb: bool,
 ) -> TooltipGeom {
@@ -414,27 +570,48 @@ pub fn tooltip_geometry(
     } else {
         16.0 / 9.0
     };
+    let text_block = if chapter_w.is_some() { 48.0 } else { caption };
     let th = (theme::TOOLTIP_THUMB_W / aspect)
         .min(theme::TOOLTIP_THUMB_MAX_H)
-        .min((bar_y - theme::TOOLTIP_GAP - caption - pad - 8.0).max(0.0));
+        .min((bar_y - theme::TOOLTIP_GAP - text_block - pad - 8.0).max(0.0));
     let tw = (th * aspect).min(theme::TOOLTIP_THUMB_W);
     let image = with_thumb && th > 1.0 && tw > 1.0;
-    let text = text_w.ceil() + 32.0;
-    let w = if image {
-        (tw + 2.0 * pad).max(text)
+    let time_w = time_w.ceil() + 32.0;
+    let (w, h) = if image {
+        (
+            (tw + 2.0 * pad).max(time_w).min(theme::TOOLTIP_MAX_W),
+            pad + th + text_block,
+        )
+    } else if let Some(ch_w) = chapter_w {
+        (
+            (ch_w.ceil() + 24.0)
+                .max(time_w)
+                .min(theme::TOOLTIP_CAPTION_MAX_W),
+            50.0,
+        )
     } else {
-        text
-    }
-    .min(theme::TOOLTIP_MAX_W);
-    let h = if image { pad + th + caption } else { caption };
+        (time_w.min(theme::TOOLTIP_CAPTION_MAX_W), caption)
+    };
     let max_x = (content_w - w - 8.0).max(8.0);
     let x = (anchor_x - w / 2.0).clamp(8.0, max_x);
     let y = (bar_y - theme::TOOLTIP_GAP - h).max(0.0);
-    let body = Rect::new(x, y, w, h);
+    let line = |y: f32| Rect::new(x + 12.0, y, (w - 24.0).max(0.0), 20.0);
+    let (chapter, time) = match (image, chapter_w) {
+        (true, Some(_)) => (
+            Some(Rect::new(x + (w - tw) / 2.0, y + pad + th + 4.0, tw, 20.0)),
+            line(y + pad + th + 24.0),
+        ),
+        (false, Some(_)) => (Some(line(y + 5.0)), line(y + 25.0)),
+        (_, None) => (
+            None,
+            Rect::new(x + 12.0, y + h - caption, (w - 24.0).max(0.0), caption),
+        ),
+    };
     TooltipGeom {
-        body,
+        body: Rect::new(x, y, w, h),
         image: image.then(|| Rect::new(x + (w - tw) / 2.0, y + pad, tw, th)),
-        caption: Rect::new(x + 12.0, y + h - caption, (w - 24.0).max(0.0), caption),
+        chapter,
+        time,
         radius: theme::TOOLTIP_RADIUS.min(h / 2.0),
     }
 }

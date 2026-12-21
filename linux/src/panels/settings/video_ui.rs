@@ -36,7 +36,9 @@ impl Inner {
     }
 
     /// Another file was asked for: the gate stays closed until each request has loaded or failed.
-    pub(crate) fn begin_loading(&self) {
+    pub(crate) fn begin_loading(self: &Rc<Self>) {
+        // The gear panel describes the file that is being replaced.
+        self.close_gear();
         let mut s = self.s.borrow_mut();
         s.loading = s.loading.saturating_add(1);
     }
@@ -48,7 +50,7 @@ impl Inner {
     }
 
     /// Forgets the loop (and its marks on the bar) as another file is about to start.
-    pub(crate) fn clear_ab_loop(&self) {
+    pub(crate) fn clear_ab_loop(self: &Rc<Self>) {
         if std::mem::take(&mut self.s.borrow_mut().ab_loop) != AbLoop::Off {
             self.sync_bar();
         }
@@ -94,7 +96,7 @@ impl Inner {
     }
 
     /// The player could not set the loop (another file took over): the marks go.
-    pub(crate) fn ab_loop_refused(&self) {
+    pub(crate) fn ab_loop_refused(self: &Rc<Self>) {
         self.clear_ab_loop();
     }
 

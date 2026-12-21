@@ -41,7 +41,12 @@ extension ControlsController {
         }
         created.onOpenChanged = { [weak self] open in
             guard let self else { return }
-            if open { showControls() } else { lastActivity = Date() }
+            if open {
+                dismissTransient()
+                showControls()
+            } else {
+                lastActivity = Date()
+            }
             speech.settingsOpenChanged(open)
             syncBar()
             reschedule()

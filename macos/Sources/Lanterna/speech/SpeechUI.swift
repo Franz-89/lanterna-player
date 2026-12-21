@@ -167,6 +167,7 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
 
     func confirmDelete(megabytes: UInt64) {
         DispatchQueue.main.async { [self] in
+            controls.dismissTransient()
             let yes = ConfirmDialog.ask(Strings.format(.speechDeleteConfirm, ["size": "\(megabytes)"]), buttons: .yesNo)
             controller?.answerDelete(yes: yes)
         }
@@ -193,6 +194,7 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
             #endif
             let alert = Self.autoAlert(source: source, target: target)
             openQuestions[id] = alert
+            controls.dismissTransient()
             let answer = ConfirmDialog.askWithCheck(alert)
             openQuestions[id] = nil
             let withdrawn = withdrawnQuestions.remove(id) != nil

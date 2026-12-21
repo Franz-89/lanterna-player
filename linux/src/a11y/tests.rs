@@ -46,18 +46,25 @@ fn bar_controls_have_the_windows_names_roles_and_values() {
         (WidgetId::Previous, Role::Button, i18n::acc_previous()),
         (WidgetId::PlayPause, Role::Button, i18n::acc_pause()),
         (WidgetId::Next, Role::Button, i18n::acc_next()),
-        (WidgetId::Elapsed, Role::Label, "Tempo trascorso: 01:23"),
+        (WidgetId::Mute, Role::Button, i18n::acc_mute()),
+        // Closed, but still there for a screen reader.
+        (WidgetId::Volume, Role::Slider, i18n::acc_volume()),
+        (WidgetId::Elapsed, Role::Button, "Tempo trascorso: 1:23"),
         (WidgetId::Seek, Role::Slider, i18n::acc_seek()),
         (WidgetId::Total, Role::Button, "Durata: 10:00"),
-        (WidgetId::Mute, Role::Button, i18n::acc_mute()),
-        (WidgetId::Volume, Role::Slider, i18n::acc_volume()),
-        (WidgetId::Subtitles, Role::Button, i18n::acc_subtitles()),
+        (
+            WidgetId::Subtitles,
+            Role::Button,
+            i18n::subtitles_unavailable(),
+        ),
+        (WidgetId::Settings, Role::Button, i18n::settings_title()),
+        (WidgetId::Pip, Role::Button, i18n::picture_in_picture()),
         (WidgetId::Fullscreen, Role::Button, i18n::acc_fullscreen()),
     ];
     assert_eq!(
         specs.len(),
         table.len(),
-        "the PiP buttons are not part of the full bar"
+        "the restore and close buttons are not part of the full bar"
     );
     for (s, (id, role, name)) in specs.iter().zip(&table) {
         assert_eq!(
@@ -80,8 +87,8 @@ fn bar_controls_have_the_windows_names_roles_and_values() {
         (0.0, 130.0, 40.0, None)
     );
     assert!(
-        !find(&specs, Key::Bar(WidgetId::Elapsed)).focusable,
-        "a plain label takes no focus"
+        find(&specs, Key::Bar(WidgetId::Elapsed)).focusable,
+        "the elapsed time is a button: it toggles the remaining time"
     );
     assert!(
         !find(&specs, Key::Bar(WidgetId::Previous)).enabled,
@@ -211,7 +218,7 @@ fn pip_bar_has_restore_play_and_close() {
     // In the order of the bar's widgets, as on Windows (and as Tab goes).
     assert_eq!(
         names,
-        vec![i18n::acc_pause(), i18n::pip_restore(), i18n::pip_close()]
+        vec![i18n::pip_restore(), i18n::acc_pause(), i18n::pip_close()]
     );
     assert!(specs.iter().all(|s| s.role == Role::Button));
 }
@@ -558,6 +565,69 @@ fn playlist_panel_lists_the_close_button_the_list_and_its_rows() {
     let focused: Vec<_> = specs.iter().filter(|s| s.focused).map(|s| s.key).collect();
     assert_eq!(focused, [Key::PlaylistItem(2)]);
     assert!(specs[3..].iter().all(|s| s.focusable));
+}
+
+#[test]
+fn gear_panel_names_its_rows_and_marks_the_chosen_one() {
+    use crate::menus::{MenuState, TrackItem};
+    use crate::panels::gear::{GearPanel, GearState, GearView};
+    i18n::set_language(i18n::Lang::En);
+    let state = GearState {
+        menu: MenuState {
+            has_media: true,
+            audio: vec![
+                TrackItem {
+                    id: 1,
+                    label: "English".into(),
+                },
+                TrackItem {
+                    id: 2,
+                    label: "Italian".into(),
+                },
+            ],
+            audio_current: Some(2),
+            speed: 1.5,
+            ..MenuState::default()
+        },
+        ..GearState::default()
+    };
+    let mut m = playing();
+    m.panel_open = true;
+    m.panel = Some(Panel::Gear(GearPanel::new(&state, 500.0, Some(1), true)));
+    let specs = describe(&m, 1280.0, 720.0);
+    let gear: Vec<_> = specs
+        .iter()
+        .filter(|s| matches!(s.key, Key::Gear | Key::GearBack | Key::GearItem(_)))
+        .map(|s| (s.key, s.role, s.name.as_str(), s.description.as_deref()))
+        .collect();
+    assert_eq!(
+        gear,
+        [
+            (Key::Gear, Role::Group, "Settings", None),
+            (Key::GearItem(0), Role::Button, "Speed", Some("1.5×")),
+            (Key::GearItem(1), Role::Button, "Subtitles", Some("Off")),
+            (Key::GearItem(2), Role::Button, "Audio", Some("Italian")),
+        ]
+    );
+    assert!(find(&specs, Key::GearItem(0)).focused);
+
+    // A sub-page has a Back button that names the page, and its choices are radio buttons.
+    let mut panel = GearPanel::new(&state, 500.0, Some(1), true);
+    panel.open_subpanel(GearView::Audio, &state);
+    m.panel = Some(Panel::Gear(panel));
+    let specs = describe(&m, 1280.0, 720.0);
+    let back = find(&specs, Key::GearBack);
+    assert_eq!(
+        (back.role, back.name.as_str(), back.description.as_deref()),
+        (Role::Button, "Back", Some("Audio"))
+    );
+    let (english, italian) = (
+        find(&specs, Key::GearItem(0)),
+        find(&specs, Key::GearItem(1)),
+    );
+    assert_eq!((english.role, english.checked), (Role::Radio, Some(false)));
+    assert_eq!((italian.role, italian.checked), (Role::Radio, Some(true)));
+    assert!(italian.focused);
 }
 
 #[test]

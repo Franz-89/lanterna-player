@@ -5,7 +5,7 @@ description: The keyboard shortcuts help panel (F1) generated from the shortcut 
 tags: [panel, shortcuts, help]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T15:20:27+01:00
+timestamp: 2026-12-21T15:27:22+01:00
 covers: [windows/src/panels/shortcuts.rs, windows/src/panels/shortcuts/**, macos/Sources/Lanterna/panels/shortcuts/**, macos/Tests/LanternaTests/panels/shortcuts/**, linux/src/panels/shortcuts.rs, linux/src/panels/shortcuts/**]
 src_hash: 5ebbc9a1a7fb
 ---

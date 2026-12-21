@@ -5,7 +5,7 @@ description: What differs between the Windows, macOS and Linux apps today, which
 tags: [parity, platforms]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T15:04:35+01:00
+timestamp: 2026-12-21T15:21:21+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -17,9 +17,7 @@ RULES:
 - All three apps are always dark; no theme setting.
 GOTCHAS:
 - Open gaps (fix on the named platform):
-  - Linux still uses hand-drawn Cairo icons and fixed width tiers (`linux/src/controls/layout.rs`). Windows and macOS use the redesigned single-row `60` DIP bar with shared Material Symbols Rounded paths (`shared/icons/material/`), transport cluster always shown (`Previous`/`Next` dimmed when unavailable), collapsible hover/focus volume slider, clickable `Elapsed`/`Total` labels, subtitle underline, Picture-in-Picture and gear buttons, and the narrow-window hiding order. On macOS the gear panel has no Sleep timer row and no secondary subtitles page (those features are not on macOS yet).
-  - Windows and macOS default the compact audio window to 660 with a 432 minimum and a single-row audio bar. Linux uses a two-row audio bar with a 440 default and 360 minimum.
-  - Windows and macOS video and audio sliders let the pointer reach 130 % using a boost segment after the 100 % gap. Linux pointer sliders reach 100 %; its keys and wheel can reach 130 %. Linux also exposes the full local range through AT-SPI.
+  - The settings gear panel on macOS and Linux has no Sleep timer row and no second-subtitle row: neither app has those features yet (macos/Sources/Lanterna/panels/gear, linux/src/panels/gear).
   - macOS and Linux lack the Playback menu entry, QR/link/code panel, connected-phone list and phone session start, stop and exit integration. They expose no localized browser remote, playback or playlist commands, track and speed selection, full-screen control, skip prompts, thumbnails or live state over SSE. Core owns the browser assets and authenticated LAN protocol. Platform permission integration follows each OS.
   - macOS and Linux lack the Windows Subtitles ▸ Appearance and primary Delay submenus.
   - macOS and Linux lack secondary track selection, independent delay and position, per-file secondary memory and the translation source toggle. Core owns the secondary track and overlay lift.

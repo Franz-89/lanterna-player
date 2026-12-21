@@ -15,9 +15,11 @@ use gtk::subclass::prelude::*;
 use gtk::{gdk, glib};
 
 use super::layout::{self, Rect, Shape, WidgetId, shape_of};
-use super::model::{Bar, Icon, Kind, Slider, Widget};
+use super::model::{Bar, Kind, Slider, Widget};
 use super::notice::{self, Severity};
+use super::volume::VolumeTrack;
 use crate::a11y;
+use crate::draw::icons::Icon;
 use crate::draw::paint::{Align, Cache, Font, Painter};
 use crate::panels::panel::Panel;
 use crate::theme::{self, Color};

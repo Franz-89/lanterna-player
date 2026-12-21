@@ -88,10 +88,6 @@ final class BottomBarView: NSView {
                 if let self, let control { self.onControlHover?(control, inside) }
             }
         }
-        volume.onHover = { [weak self] fraction in
-            guard let self else { return }
-            self.onControlHover?(self.volume, fraction != nil)
-        }
         seek.configureKnob(rest: Theme.barKnobRestR, hover: Theme.barKnobHoverR, color: Theme.warm)
         volume.configureKnob(rest: Theme.barKnobRestR, hover: Theme.barKnobRestR, color: Theme.sliderPlayed, boost: true)
         volume.pointerMapping = { [weak self] pointer, dragging in

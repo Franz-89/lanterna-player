@@ -34,6 +34,10 @@ pub enum Key {
     PlaylistList,
     /// Row `.0` of the playlist.
     PlaylistItem(usize),
+    Gear,
+    GearBack,
+    /// Row `.0` of the gear panel.
+    GearItem(usize),
 }
 
 /// The roles in use, with their UI Automation counterpart on Windows.
@@ -176,7 +180,7 @@ pub fn describe(m: &Model, w: f32, h: f32) -> Vec<Spec> {
                 ));
             }
         }
-        for widget in m.bar.widgets.iter().filter(|w| w.visible) {
+        for widget in &m.bar.a11y_widgets() {
             out.push(bar_spec(m, widget, bar, panel.is_some()));
         }
         if let Some(view) = m.orient {
@@ -195,12 +199,13 @@ pub fn describe(m: &Model, w: f32, h: f32) -> Vec<Spec> {
             out.push(s);
         }
     }
-    let at = layout::panel_rect(w, h, m.panel_top, m.panel_width(w));
+    let at = m.panel_rect(w, h);
     match panel {
         Some(Panel::Settings(s)) => settings_specs(s, at, &mut out),
         Some(Panel::About(a)) => about_specs(a, at, &mut out),
         Some(Panel::Shortcuts(s)) => shortcuts_specs(s, at, &mut out),
         Some(Panel::Playlist(l)) => playlist_specs(l, at, &mut out),
+        Some(Panel::Gear(g)) => gear_specs(g, at, &mut out),
         None => {}
     }
     out
@@ -209,7 +214,9 @@ pub fn describe(m: &Model, w: f32, h: f32) -> Vec<Spec> {
 pub(super) fn bar_name(m: &Model, w: &Widget) -> String {
     let v = &m.bar.view;
     match w.id {
-        WidgetId::PlayPause => if v.paused {
+        WidgetId::PlayPause => if v.has_media && v.ended {
+            i18n::acc_replay()
+        } else if v.paused {
             i18n::acc_play()
         } else {
             i18n::acc_pause()
@@ -237,7 +244,10 @@ pub(super) fn bar_name(m: &Model, w: &Widget) -> String {
         }
         .to_string(),
         WidgetId::Volume => i18n::acc_volume().to_string(),
+        WidgetId::Subtitles if !v.has_subtitles => i18n::subtitles_unavailable().to_string(),
         WidgetId::Subtitles => i18n::acc_subtitles().to_string(),
+        WidgetId::Settings => i18n::settings_title().to_string(),
+        WidgetId::Pip => i18n::picture_in_picture().to_string(),
         WidgetId::Cast => i18n::acc_cast().to_string(),
         WidgetId::Fullscreen => if v.fullscreen {
             i18n::acc_windowed()
@@ -483,5 +493,57 @@ pub(super) fn playlist_specs(l: &PlaylistPanel, at: Rect, out: &mut Vec<Spec>) {
         item.focused = l.focus_visible && l.focus == PlaylistPart::File(index);
         item.selected = Some(index == l.current);
         out.push(item);
+    }
+}
+
+/// The gear panel: a group named like the settings, a Back button on the sub-pages (the page title
+/// as its description) and one child per row. A radio row is checked or not; a row that opens a
+/// page is a button with the current choice as its description.
+pub(super) fn gear_specs(g: &GearPanel, at: Rect, out: &mut Vec<Spec>) {
+    out.push(Spec::new(
+        Key::Gear,
+        None,
+        Role::Group,
+        i18n::settings_title(),
+        at,
+    ));
+    let parent = Some(Key::Gear);
+    if let Some(back) = g.back_rect() {
+        let mut s = Spec::button(
+            Key::GearBack,
+            parent,
+            i18n::text(i18n::Key::GearBack),
+            back,
+            g.focus_visible && g.focus == GearStop::Back,
+        );
+        s.description = g.title.clone();
+        out.push(s);
+    }
+    for (i, item) in g
+        .items
+        .iter()
+        .enumerate()
+        .filter(|(_, it)| !it.is_divider())
+    {
+        // A row scrolled out of the viewport keeps an empty place.
+        let bounds = g.visible_item_rect(i).unwrap_or_default();
+        let mut s = Spec::new(
+            Key::GearItem(i),
+            parent,
+            Role::Button,
+            item.label.as_str(),
+            bounds,
+        );
+        s.enabled = item.enabled;
+        s.focusable = item.enabled;
+        s.focused = item.enabled && g.focus_visible && g.focus == GearStop::Item(i);
+        match item.checked_state() {
+            Some(checked) => {
+                s.role = Role::Radio;
+                s.checked = Some(checked);
+            }
+            None => s.description = item.value_text().map(str::to_string),
+        }
+        out.push(s);
     }
 }

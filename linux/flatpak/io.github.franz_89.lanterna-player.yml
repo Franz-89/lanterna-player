@@ -321,6 +321,8 @@ modules:
       # What the About panel lists and opens (it looks in ../share/lanterna next to the executable).
       - install -Dm644 linux/flatpak/licenses-README.txt /app/share/lanterna/licenses/README.txt
       - install -Dm644 linux/flatpak/THIRD-PARTY-NOTICES.txt /app/share/lanterna/THIRD-PARTY-NOTICES.txt
+      # The licence of the Material Symbols icons drawn on the control bar.
+      - install -Dm644 shared/icons/material/LICENSE /app/share/lanterna/licenses/Material-Symbols-Apache-2.0.txt
       # Lanterna's own licence (GPL-3.0-or-later), where Flatpak apps keep theirs.
       - install -Dm644 LICENSE /app/share/licenses/io.github.franz_89.lanterna-player/LICENSE
       # The copyright notices and licence texts of the Rust crates linked into the executable, read from the

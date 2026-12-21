@@ -33,6 +33,8 @@ extension ControlsController {
         scheduleBarTooltip()
     }
 
+    @objc func windowResignedKey(_ notification: Notification) { hideBarTooltip() }
+
     func hideBarTooltip() {
         tooltipTimer?.invalidate()
         tooltipTimer = nil
@@ -44,7 +46,7 @@ extension ControlsController {
     /// The facts the tooltips depend on, from the player (or the TV).
     private var tooltipContext: BarTooltips.Context {
         BarTooltips.Context(
-            paused: state.paused, ended: state.eofReached && !cast.isActive, muted: state.muted, volume: state.volume,
+            paused: state.paused, ended: state.eofReached && !cast.isActive, muted: state.muted,
             hasSubtitles: info?.tracks.contains { $0.kind == .subtitle } ?? false,
             fullscreen: window.styleMask.contains(.fullScreen), showRemaining: showRemaining)
     }
@@ -55,7 +57,6 @@ extension ControlsController {
         case bar.playPause: .playPause
         case bar.next: .next
         case bar.mute: .mute
-        case bar.volume: .volume
         case bar.subtitles: .subtitles
         case bar.settings: .settings
         case bar.pip: .pip
@@ -69,7 +70,8 @@ extension ControlsController {
     }
 
     private var tooltipAllowed: Bool {
-        view.isShown && hasMedia && !menuOpen && !settingsOpen && !gearOpen && !bar.volume.isDragging && !bar.seek.isDragging
+        view.isShown && hasMedia && (window.isKeyWindow || window.isPip) && !menuOpen && !settingsOpen && !gearOpen
+            && !bar.volume.isDragging && !bar.seek.isDragging
     }
 
     private func showBarTooltip() {

@@ -19,7 +19,9 @@ impl Inner {
             WidgetId::Mute => self.toggle_mute_with_osd(),
             WidgetId::Subtitles => self.toggle_subtitles(),
             WidgetId::Fullscreen => self.toggle_fullscreen(),
-            WidgetId::Total => {
+            WidgetId::Settings => self.toggle_gear(),
+            WidgetId::Pip => self.toggle_pip(),
+            WidgetId::Elapsed | WidgetId::Total => {
                 {
                     let mut s = self.s.borrow_mut();
                     s.show_remaining = !s.show_remaining;
@@ -28,7 +30,7 @@ impl Inner {
             }
             WidgetId::Restore => self.leave_pip(),
             WidgetId::Close => self.window.close(),
-            WidgetId::Elapsed | WidgetId::Seek | WidgetId::Volume => {}
+            WidgetId::Seek | WidgetId::Volume => {}
         }
     }
 }

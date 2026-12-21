@@ -1,13 +1,14 @@
-//! The side panel laid over the video: the settings, about, shortcuts or playlist panel, drawn in panel-local
+//! The panel laid over the video: the settings, about, shortcuts, playlist or gear panel, drawn in panel-local
 //! coordinates (the origin is the panel's top-left corner) like windows/src/panels/settings/settings_panel.rs and
 //! about_panel.rs. The layer places the glass body and fades and slides it in.
 
 use super::about::AboutPanel;
+use super::gear::GearPanel;
 use super::playlist::PlaylistPanel;
 use super::settings::SettingsPanel;
 use super::shortcuts::ShortcutsPanel;
 use crate::controls::layout::Rect;
-use crate::controls::model::Icon;
+use crate::draw::icons::Icon;
 use crate::draw::paint::{Align, Font, Painter};
 use crate::theme::{self, Color};
 
@@ -17,16 +18,19 @@ pub enum Panel {
     About(AboutPanel),
     Shortcuts(ShortcutsPanel),
     Playlist(PlaylistPanel),
+    /// The small settings panel above the bar's gear button.
+    Gear(GearPanel),
 }
 
 impl Panel {
-    /// Brings the panel in line with a window `client_w` wide and a panel `height` tall.
+    /// Brings the panel in line with a window `client_w` wide and room for a panel `height` tall.
     pub fn set_size(&mut self, client_w: f32, height: f32) {
         match self {
             Panel::Settings(p) => p.set_height(height),
             Panel::About(p) => p.set_height(height),
             Panel::Shortcuts(p) => p.set_size(ShortcutsPanel::width_for(client_w), height),
             Panel::Playlist(p) => p.set_size(PlaylistPanel::width_for(client_w), height),
+            Panel::Gear(p) => p.set_max_height(height),
         }
     }
 
@@ -36,6 +40,7 @@ impl Panel {
         match self {
             Panel::Shortcuts(_) => ShortcutsPanel::width_for(client_w),
             Panel::Playlist(_) => PlaylistPanel::width_for(client_w),
+            Panel::Gear(_) => theme::GEAR_W,
             _ => theme::SETTINGS_W,
         }
     }
@@ -46,6 +51,7 @@ impl Panel {
             Panel::About(p) => p.height,
             Panel::Shortcuts(p) => p.height,
             Panel::Playlist(p) => p.height,
+            Panel::Gear(p) => p.height(),
         }
     }
 
@@ -55,6 +61,7 @@ impl Panel {
             Panel::About(a) => crate::panels::about::draw::draw_about(p, a),
             Panel::Shortcuts(s) => s.draw(p),
             Panel::Playlist(l) => l.draw(p),
+            Panel::Gear(g) => g.draw(p),
         }
     }
 }
@@ -128,7 +135,7 @@ pub(crate) fn draw_header(
     p.fill_rrect(close, close.h / 2.0, close_bg.unwrap_or(theme::BUTTON_BG));
     p.stroke_rrect(close, close.h / 2.0, p.hairline, theme::BUTTON_BORDER);
     let (cx, cy) = close.center();
-    p.icon(Icon::Close, cx, cy, theme::CHEVRON_SIZE, theme::ICON);
+    p.icon(Icon::Close, cx, cy, theme::PANEL_ICON_SIZE, theme::ICON);
     if close_focused {
         p.focus(close, close.h / 2.0);
     }

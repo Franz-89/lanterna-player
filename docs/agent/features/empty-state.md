@@ -5,9 +5,9 @@ description: The screen shown while no file is open: lantern, open prompt and th
 tags: [empty-state, recent, ui]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T15:04:47+01:00
+timestamp: 2026-12-21T15:31:23+01:00
 covers: [windows/src/empty_state/**, windows/src/empty_state.rs, macos/Sources/Lanterna/empty_state/**, linux/src/empty_state/**, linux/src/empty_state.rs]
-src_hash: 6e06ae2c9ee4
+src_hash: 7c160cb45c94
 ---
 PURPOSE: what the window shows before a file plays: the lantern, the app name, a hint and an "open file" button; once files were watched, up to five "Continue watching" rows (thumbnail, name, progress) that reopen a file where it was left. Also owns, per app, the thread that keeps `recent.json` current and tracks the progress of the open file.
 ENTRY: Windows `empty::layout_recent`, `recent_ui::History` + `App::{refresh_recent, open_recent, clear_recent, track_recent_progress}` (`windows/src/empty_state/`); Linux `widget.rs` widget + `recent.rs` worker + `ui.rs` (`set_empty`, `sync_recent_view`); macOS `EmptyStateView`, `RecentTracker`, `RecentRowsView`, `RecentThumbnails`, `RecentFiles` (`macos/Sources/Lanterna/empty_state/`).
@@ -17,7 +17,7 @@ FLOW:
 3. Row thumbnails: Windows skips address rows so startup performs no network reads. For local media, one request per (path, position) through the app's thumbnail worker/generator (see thumbnails); `thumb_key` includes the position so a moved entry gets a new image; images arrive later and fill the rows.
 4. Click or Enter on a row → `open_recent(index)` opens the path and `tracker.continue_from(path, resume_position)`; the next load of that path continues there (the core did not resume it, the shell seeks: `Loaded::seek_to`). Opening anything else → `cancel_continue`.
 5. While playing: `track` per playback state, save when due (30 s), `user_seeked` ends the pending-resume phase, `finish` on close/quit. `remember_recent` off → list cleared and not tracked.
-6. Window shows the start screen again when playback is closed; `reset_to_empty` (Linux) / `set_empty_visible` (Windows).
+6. Window shows the start screen again when playback is closed; `reset_to_empty` (Linux, which also closes a playlist or gear panel) / `set_empty_visible` (Windows).
 DATA: no own storage; reads `recent.json` (see resume-recent). Texts: `empty_hint` (`shared/i18n`; macOS overrides it for ⌘O in `macos/i18n`), `open_file`, continue-watching heading keys.
 CONTRACT: Windows and Linux use core `RecentTracker`/`Progress`; macOS has its own Swift `RecentTracker` (`@unchecked Sendable`, one background queue, `RecentHistory` FFI) with `saveEvery` 30 s and `quitWait` 1 s (the longest a closing app waits for the last save). macOS also feeds the system recent-documents store (`RecentStore`, Dock and Finder menus) and clears it with the list.
 RULES:

@@ -5,9 +5,9 @@ description: Linux GTK settings side panel (pure model drawn on a layer), its ro
 tags: [settings, linux, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T13:03:13+01:00
+timestamp: 2026-12-21T15:19:08+01:00
 covers: [linux/src/panels/settings/**, linux/src/panels/settings.rs]
-src_hash: 7109971f435b
+src_hash: 511c642240b5
 ---
 PURPOSE: the settings side panel of the GTK app (Ctrl+,): same rows and keyboard model as the Windows panel, drawn by the shared panel layer, with no updater rows. Changes apply to the player at once and are written to `settings.toml` after a short delay.
 ENTRY: `Inner::toggle_settings` / `open_settings` in `linux/src/panels/ui.rs`; model `settings::SettingsPanel` (`linux/src/panels/settings.rs`, `settings/panel.rs`); rows `settings/rows.rs`; change `settings::apply_change`; outcome `Inner::settings_outcome` in `linux/src/panels/ui/outcomes.rs`.
@@ -25,6 +25,7 @@ RULES:
 - Not persisted when `persist` is false (`--measure`, forwarding launch); a settings file that failed to parse is renamed `settings.toml.bad` by the first save (`invalid_file` flag).
 - No update rows (Flatpak/package manager updates); `Settings.auto_update` is unused here.
 GOTCHAS:
+- `begin_loading` (panels/settings/video_ui.rs) also closes an open gear panel, which belongs to the file being replaced.
 - Panel code is shared with About/Shortcuts/Playlist through `Panel` (see panels-scaffold); `panel_open` and `sync_subtitle_inset` keep subtitles above the bar while a panel is open.
 - `video_ui.rs` and `options.rs` carry Windows-menu behaviour: change both platforms' messages together when wording changes.
 - Final save on exit goes through `save_on_close(window)` in `recent_files.rs` (which also stores the window geometry).

@@ -15,6 +15,14 @@ extension ControlsController {
 
     func closeGear() { gear?.close() }
 
+    /// Something else takes over (a file or dialog opens, a menu shows, a panel opens, the window goes compact): the
+    /// gear closes, the keyboard leaves the bar and the tooltip goes.
+    func dismissTransient() {
+        closeGear()
+        clearBarFocus()
+        hideBarTooltip()
+    }
+
     /// The player's state or the track list changed: the open panel lists the new state.
     func refreshGear(force: Bool = false) { gear?.refresh(force: force) }
 

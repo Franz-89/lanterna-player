@@ -5,7 +5,10 @@ use super::*;
 /// The seek tooltip: the time (and chapter) under the pointer, with a picture of that moment.
 #[derive(Clone)]
 pub struct Tooltip {
+    /// The hovered time.
     pub text: String,
+    /// The chapter at that time: its title, or "Chapter N" when the file names it generically.
+    pub chapter: Option<String>,
     /// Pointer x in layer coordinates.
     pub anchor_x: f32,
     /// Room for a picture is reserved.
@@ -222,10 +225,10 @@ impl Model {
         }
     }
 
-    /// How far the side panel has pushed the video area aside: the wide shortcuts panel covers
-    /// the picture instead of squeezing it.
+    /// How far the side panel has pushed the video area aside: the wide shortcuts panel and the
+    /// floating gear panel cover the picture instead of squeezing it.
     pub fn reserve_t(&self) -> f32 {
-        if matches!(self.panel, Some(Panel::Shortcuts(_))) {
+        if matches!(self.panel, Some(Panel::Shortcuts(_) | Panel::Gear(_))) {
             0.0
         } else {
             self.panel_t
@@ -239,6 +242,27 @@ impl Model {
             .map_or(theme::SETTINGS_W, |p| p.width_for(w))
     }
 
+    /// The panel in layer coordinates when fully shown: a side panel on the right edge, the gear
+    /// panel above the bar's right end.
+    pub fn panel_rect(&self, w: f32, h: f32) -> Rect {
+        match &self.panel {
+            Some(Panel::Gear(g)) => {
+                layout::gear_rect(w, self.bar_rect(w, h), self.panel_top, g.height())
+            }
+            _ => layout::panel_rect(w, h, self.panel_top, self.panel_width(w)),
+        }
+    }
+
+    /// The tallest the panel may be in a `w` x `h` layer.
+    fn panel_room(&self, w: f32, h: f32) -> f32 {
+        match &self.panel {
+            Some(Panel::Gear(_)) => {
+                layout::gear_max_height(h, self.bar_rect(w, h).y, self.panel_top)
+            }
+            _ => layout::panel_rect(w, h, self.panel_top, self.panel_width(w)).h,
+        }
+    }
+
     /// Brings what depends on the layer's size and on the side panel back in line: the width of
     /// the bar and the height of the panel.
     pub fn sync_geometry(&mut self, w: f32, h: f32) {
@@ -249,7 +273,7 @@ impl Model {
         if self.bar.width != bar_w {
             self.bar.set_width(bar_w);
         }
-        let height = layout::panel_rect(w, h, self.panel_top, self.panel_width(w)).h;
+        let height = self.panel_room(w, h);
         if let Some(panel) = self.panel.as_mut() {
             panel.set_size(w, height);
         }

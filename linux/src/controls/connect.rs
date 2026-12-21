@@ -43,7 +43,12 @@ impl Inner {
         };
         self.window.connect_fullscreened_notify({
             let changed = window_state_changed.clone();
-            move |_| changed()
+            let weak = weak.clone();
+            move |_| {
+                // The gear panel does not follow the window into or out of full screen.
+                alive(&weak, |i| i.close_gear());
+                changed()
+            }
         });
         self.window
             .connect_maximized_notify(move |_| window_state_changed());

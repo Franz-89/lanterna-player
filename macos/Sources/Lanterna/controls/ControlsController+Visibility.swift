@@ -31,11 +31,14 @@ extension ControlsController {
     /// focused control, Esc lets go of it, and the arrows step the volume while it is on the speaker or the slider.
     /// Space is play/pause and Return full screen while nothing is focused.
     private func handleBarKey(_ event: NSEvent) -> Bool {
-        guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty, !(window.firstResponder is NSText) else { return false }
+        guard !settingsOpen, !gearOpen, !menuOpen, event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+            !(window.firstResponder is NSText)
+        else { return false }
         let shift = event.modifierFlags.contains(.shift)
         switch event.keyCode {
         case 48:
-            guard hasMedia else { return false }
+            // Tab goes on to the system when the bar has nothing to focus, and always with Full Keyboard Access on.
+            guard hasMedia, view.isShown || bar.focused != nil, !NSApp.isFullKeyboardAccessEnabled, !bar.focusOrder().isEmpty else { return false }
             if event.isARepeat { return true }
             activity()
             moveBarFocus(backwards: shift)

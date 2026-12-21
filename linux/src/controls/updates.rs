@@ -100,8 +100,12 @@ impl Inner {
                 self.osd_error(|| i18n::subtitles_failed().to_owned())
             }
             // A menu that is open keeps what it shows; the next one starts from the new list.
-            Update::Tracks if !self.s.borrow().popover_open => self.refresh_menu(),
-            Update::Tracks => {}
+            Update::Tracks => {
+                self.refresh_gear();
+                if !self.s.borrow().popover_open {
+                    self.refresh_menu();
+                }
+            }
             Update::Delay { audio, ms } => self.delay_notice(*audio, *ms),
             Update::Repeat(mode) => {
                 // Repeating the folder makes the previous and next buttons usable at its ends.
@@ -124,6 +128,8 @@ impl Inner {
     }
 
     fn on_loaded(self: &Rc<Self>, info: &lanterna_core::MediaInfo) {
+        self.close_gear();
+        self.s.borrow_mut().load_serial += 1;
         self.cast_file_loaded(&info.path);
         self.video.new_file();
         // A subtitle track id belongs to its file: the CC key must not reuse the previous one.

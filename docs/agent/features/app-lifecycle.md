@@ -5,9 +5,9 @@ description: How each app starts (player thread, first window, first file), rece
 tags: [startup, lifecycle, single-instance, session-end, controller]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T12:06:11+01:00
+timestamp: 2026-12-21T15:31:23+01:00
 covers: [windows/src/app/**, windows/src/app.rs, macos/Sources/Lanterna/app/**, macos/Tests/LanternaTests/app/**, linux/src/app/**, linux/src/app.rs, windows/src/main.rs, macos/Sources/Lanterna/main.swift, linux/src/main.rs]
-src_hash: b9c29b0c4f8e
+src_hash: 4c7693f29a70
 ---
 PURPOSE: get the first frame on screen fast, then wire the player, open the file the user asked for, route later "open" requests to the one running instance, and persist settings, window frame and resume position however the app ends. Each platform's app object also holds the central state/controller that other features talk to.
 ENTRY: Windows windows/src/main.rs (main, run) → windows/src/app.rs (App, with_app, defer) + windows/src/app/lifecycle.rs (App::new, init_ui, close_requested, end_session, save_settings), windows/src/app/single.rs (claim, send, decode), windows/src/app/integrations.rs; macOS macos/Sources/Lanterna/main.swift → app/Startup.swift, app/AppDelegate.swift (prepare, playerReady, shutdownPlayer, remember), app/AppDelegate+Open.swift (open), app/SessionEnd.swift; Linux linux/src/main.rs (main, show) → linux/src/app/startup.rs (Startup), app/session_end.rs, app/controller.rs (Controller), app/state.rs (Controls).
@@ -30,6 +30,7 @@ RULES:
 - Opening a file that is refused (folder, vanished path) leaves what plays untouched and shows the error pill (macOS `openRefused`).
 - A `--measure` run (all apps) saves nothing and no recent entry; Windows skips the single-instance claim.
 GOTCHAS:
+- Linux `Inner` state keeps `load_serial` (counts loaded files; the gear panel and its chapter picks belong to one), `gear_status` and the bar tooltip candidate/timer fields.
 - `App.series` (skip tracker, next-episode state, sleep timer, power seam) is created with the app; its timer `TIMER_SERIES` is armed by `series_loaded` / `set_sleep_timer` and kills itself when nothing needs it. `save_settings` writes `series.fade.base` (the user's volume) while the sleep timer fades the sound (features/series-playback).
 - Windows `App` is behind `with_app`: re-entrant calls return `Unavailable::Busy` and the work is deferred through flags (`defer(DEFER_SIZE|DEFER_CORE|DEFER_EXTERNAL|DEFER_CLOSE)`, `defer_end_session`). Never hold `&mut App` across a call that sends messages to the window.
 - Windows `single::claim` waits ≤ 5 s for the other instance's window; if it never appears, the new process runs as primary without the mutex guard.

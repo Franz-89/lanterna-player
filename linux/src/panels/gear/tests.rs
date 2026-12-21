@@ -1,0 +1,334 @@
+use super::*;
+use crate::i18n::Lang;
+use crate::menus::{SPEEDS, TrackItem};
+
+fn sample_state(audio_count: usize, subtitle_count: usize) -> GearState {
+    let audio = (1..=audio_count)
+        .map(|i| TrackItem {
+            id: i as i64,
+            label: format!("Audio {i}"),
+        })
+        .collect();
+    let subtitles = (1..=subtitle_count)
+        .map(|i| TrackItem {
+            id: 10 + i as i64,
+            label: format!("Sub {i}"),
+        })
+        .collect();
+    GearState {
+        menu: MenuState {
+            has_media: true,
+            audio,
+            audio_current: (audio_count > 0).then_some(1),
+            subtitles,
+            subtitle_current: None,
+            speed: 1.0,
+            ..MenuState::default()
+        },
+        ..GearState::default()
+    }
+}
+
+#[test]
+fn root_rows_and_values_reflect_state_and_hide_audio_when_at_most_one_track() {
+    i18n::set_language(Lang::It);
+    let s1 = sample_state(1, 2);
+    let p1 = GearPanel::new(&s1, 500.0, None, false);
+    assert_eq!(p1.view, GearView::Root);
+    assert_eq!(p1.items.len(), 2);
+    assert_eq!(p1.items[0].label, i18n::menu_speed());
+    assert_eq!(p1.items[0].value_text(), Some("Normale"));
+    assert_eq!(p1.items[1].label, i18n::menu_subtitles());
+    assert_eq!(p1.items[1].value_text(), Some("Disattivati"));
+
+    let mut s2 = sample_state(2, 2);
+    s2.menu.speed = 1.25;
+    s2.menu.audio_current = Some(2);
+    s2.menu.subtitle_current = Some(12);
+    let p2 = GearPanel::new(&s2, 500.0, None, false);
+    assert_eq!(p2.items.len(), 3);
+    assert_eq!(p2.items[0].value_text(), Some("1,25×"));
+    assert_eq!(p2.items[1].value_text(), Some("Sub 2"));
+    assert_eq!(p2.items[2].label, i18n::menu_audio());
+    assert_eq!(p2.items[2].value_text(), Some("Audio 2"));
+}
+
+#[test]
+fn subpanels_match_existing_choices_and_checked_items() {
+    i18n::set_language(Lang::En);
+    let mut s = sample_state(2, 2);
+    s.menu.speed = 1.5;
+    s.menu.subtitle_current = Some(11);
+    let mut p = GearPanel::new(&s, 500.0, None, true);
+
+    // Speed subpanel
+    assert_eq!(p.key(GearKey::Right, &s), Outcome::Navigated);
+    assert_eq!(p.view, GearView::Speed);
+    assert_eq!(p.items.len(), SPEEDS.len());
+    let checked_speed: Vec<_> = p
+        .items
+        .iter()
+        .filter(|it| it.checked_state() == Some(true))
+        .collect();
+    assert_eq!(checked_speed.len(), 1);
+    assert_eq!(checked_speed[0].label, i18n::speed_label(1.5));
+
+    // Back to root, open Subtitles
+    assert_eq!(p.key(GearKey::Left, &s), Outcome::Navigated);
+    assert_eq!(p.view, GearView::Root);
+    assert_eq!(p.focus, Stop::Item(0));
+    p.key(GearKey::Down, &s);
+    assert_eq!(p.key(GearKey::Activate, &s), Outcome::Navigated);
+    assert_eq!(p.view, GearView::Subtitles);
+    // Off + 2 tracks + Divider + LoadSubtitles
+    assert_eq!(p.items.len(), 5);
+    assert_eq!(p.items[0].checked_state(), Some(false));
+    assert_eq!(p.items[1].checked_state(), Some(true));
+    assert!(p.items[3].is_divider());
+    assert_eq!(
+        p.items[4].kind,
+        ItemKind::Action {
+            action: GearAction::LoadSubtitles,
+            radio: false,
+            checked: false,
+        }
+    );
+
+    // Back returns to the root with the focus on Subtitles.
+    assert_eq!(p.key(GearKey::Back, &s), Outcome::Navigated);
+    assert_eq!(p.view, GearView::Root);
+    assert_eq!(p.focus, Stop::Item(1));
+}
+
+#[test]
+fn navigation_state_machine_and_focus_visibility() {
+    i18n::set_language(Lang::En);
+    let s = sample_state(2, 1);
+    let mut p = GearPanel::new(&s, 500.0, None, false);
+    assert!(!p.focus_visible);
+    assert_eq!(p.focus, Stop::Item(0));
+
+    // Left / Backspace at root do nothing
+    assert_eq!(p.key(GearKey::Left, &s), Outcome::None);
+    assert_eq!(p.key(GearKey::Back, &s), Outcome::None);
+    assert!(p.focus_visible);
+
+    // Up/Down/Tab cycle through root items
+    p.key(GearKey::Up, &s);
+    assert_eq!(p.focus, Stop::Item(2));
+    p.key(GearKey::Tab { backwards: false }, &s);
+    assert_eq!(p.focus, Stop::Item(0));
+    p.key(GearKey::Tab { backwards: true }, &s);
+    assert_eq!(p.focus, Stop::Item(2));
+
+    // Open the Audio sub-page: Tab cycles through Back and the two tracks.
+    assert_eq!(p.key(GearKey::Activate, &s), Outcome::Navigated);
+    assert_eq!(p.view, GearView::Audio);
+    assert_eq!(p.stops().len(), 3);
+    assert_eq!(p.stops()[0], Stop::Back);
+
+    // Esc in a sub-page returns to root; Esc at root closes
+    assert_eq!(p.key(GearKey::Escape, &s), Outcome::Navigated);
+    assert_eq!(p.view, GearView::Root);
+    assert_eq!(p.focus, Stop::Item(2));
+    assert_eq!(p.key(GearKey::Escape, &s), Outcome::Close);
+}
+
+#[test]
+fn picking_choice_returns_action_and_mouse_click_hides_focus_ring() {
+    i18n::set_language(Lang::En);
+    let s = sample_state(2, 1);
+    let mut p = GearPanel::new(&s, 500.0, None, true);
+    assert_eq!(p.click(Part::Item(0), &s), Outcome::Navigated);
+    assert!(!p.focus_visible);
+    assert_eq!(p.view, GearView::Speed);
+    let idx = SPEEDS
+        .iter()
+        .position(|v| (*v - 1.25).abs() < 0.005)
+        .unwrap();
+    assert_eq!(
+        p.click(Part::Item(idx), &s),
+        Outcome::Pick(GearAction::Speed(1.25))
+    );
+}
+
+#[test]
+fn stale_on_file_change_and_refresh_updates_or_falls_back() {
+    i18n::set_language(Lang::En);
+    let mut s = sample_state(2, 2);
+    let mut p = GearPanel::new(&s, 500.0, Some(1), false);
+    assert!(!p.is_stale(Some(1)));
+    assert!(p.is_stale(Some(2)));
+    assert!(p.is_stale(None));
+
+    // Unchanged state reports Unchanged
+    assert_eq!(p.refresh(&s), RefreshResult::Unchanged);
+
+    // Speed change updates value in place
+    s.menu.speed = 2.0;
+    assert_eq!(p.refresh(&s), RefreshResult::Updated);
+    assert_eq!(p.items[0].value_text(), Some("2×"));
+
+    // Open Audio subpanel, then audio tracks drop to 1 -> falls back to Root
+    p.open_subpanel(GearView::Audio, &s);
+    assert_eq!(p.view, GearView::Audio);
+    s.menu.audio.truncate(1);
+    assert_eq!(p.refresh(&s), RefreshResult::StructureChanged);
+    assert_eq!(p.view, GearView::Root);
+}
+
+#[test]
+fn long_subpanel_clamps_height_and_scrolls_offscreen_items() {
+    i18n::set_language(Lang::En);
+    let s = sample_state(1, 15);
+    let mut p = GearPanel::new(&s, 220.0, None, false);
+    p.open_subpanel(GearView::Subtitles, &s);
+    assert_eq!(p.height(), 220.0);
+    assert!(p.max_scroll() > 0.0);
+    assert!(p.visible_item_rect(0).is_some());
+    assert!(p.visible_item_rect(14).is_none());
+
+    p.scroll_key(Scroll::End);
+    assert_eq!(p.scroll, p.max_scroll());
+    assert!(p.visible_item_rect(0).is_none());
+    assert!(p.visible_item_rect(14).is_some());
+}
+
+#[test]
+fn chapters_row_only_appears_with_chapters_and_opens_checked_subpanel() {
+    i18n::set_language(Lang::It);
+    let load = 7;
+    let mut s = sample_state(1, 1);
+    s.load = Some(load);
+    let p_no_chapters = GearPanel::new(&s, 500.0, Some(load), false);
+    assert!(
+        !p_no_chapters
+            .items
+            .iter()
+            .any(|it| it.subpanel_target() == Some(GearView::Chapters))
+    );
+
+    s.chapters = vec![
+        (0, "Chapter 01".into(), 0.0),
+        (1, "  Titoli di testa  ".into(), 12.0),
+        (2, "00:05:00".into(), 300.0),
+    ];
+    s.chapter_current = Some(0);
+    let mut p = GearPanel::new(&s, 500.0, Some(load), true);
+    let ch_idx = p
+        .items
+        .iter()
+        .position(|it| it.subpanel_target() == Some(GearView::Chapters))
+        .expect("Chapters row shown");
+    assert_eq!(p.items[ch_idx].label, i18n::text(Key::AccChapters));
+    assert_eq!(p.items[ch_idx].value_text(), Some("Capitolo 1"));
+
+    s.chapter_current = Some(1);
+    assert_eq!(p.refresh(&s), RefreshResult::Updated);
+    assert_eq!(
+        p.items[ch_idx].value_text(),
+        Some("Capitolo 2: Titoli di testa")
+    );
+
+    assert_eq!(p.click(Part::Item(ch_idx), &s), Outcome::Navigated);
+    assert_eq!(p.view, GearView::Chapters);
+    assert_eq!(p.items.len(), 3);
+    assert_eq!(p.items[0].label, "Capitolo 1");
+    assert_eq!(p.items[0].checked_state(), Some(false));
+    assert_eq!(p.items[1].label, "Capitolo 2: Titoli di testa");
+    assert_eq!(p.items[1].checked_state(), Some(true));
+    assert_eq!(p.items[2].label, "Capitolo 3");
+    assert_eq!(p.items[2].checked_state(), Some(false));
+
+    assert_eq!(
+        p.click(Part::Item(2), &s),
+        Outcome::Pick(GearAction::Chapter { load, index: 2 })
+    );
+
+    // If chapters vanish while the sub-page is open, refresh falls back to Root.
+    s.chapters.clear();
+    assert_eq!(p.refresh(&s), RefreshResult::StructureChanged);
+    assert_eq!(p.view, GearView::Root);
+}
+
+#[test]
+fn chapters_are_greyed_out_while_casting() {
+    i18n::set_language(Lang::En);
+    let mut s = sample_state(1, 1);
+    s.load = Some(1);
+    s.chapters = vec![(0, "Intro".into(), 0.0), (1, "Main".into(), 30.0)];
+    s.casting = true;
+    let p = GearPanel::new(&s, 500.0, Some(1), false);
+    let row = p
+        .items
+        .iter()
+        .find(|it| it.subpanel_target() == Some(GearView::Chapters))
+        .unwrap();
+    assert!(!row.enabled);
+    assert!(!row.is_interactive());
+}
+
+#[test]
+fn refresh_keeps_the_focused_track_and_cancels_a_replaced_press() {
+    let mut state = sample_state(1, 3);
+    let mut panel = GearPanel::new(&state, 500.0, None, true);
+    panel.open_subpanel(GearView::Subtitles, &state);
+    assert!(panel.focus_stop(Stop::Item(2)));
+    let key = panel.items[2].key();
+    panel.pressed = Some(Part::Item(2));
+    state.menu.subtitles.remove(0);
+    assert_eq!(panel.refresh(&state), RefreshResult::StructureChanged);
+    assert_eq!(panel.focus, Stop::Item(1));
+    assert_eq!(panel.items[1].key(), key);
+    assert_eq!(panel.pressed, None);
+    assert_eq!(
+        panel.key(GearKey::Right, &state),
+        Outcome::Pick(GearAction::Subtitle(Some(12)))
+    );
+
+    panel.pressed = Some(Part::Item(1));
+    state.menu.subtitle_current = Some(12);
+    assert_eq!(panel.refresh(&state), RefreshResult::Updated);
+    assert_eq!(panel.pressed, Some(Part::Item(1)));
+}
+
+#[test]
+fn viewport_shrink_keeps_the_keyboard_row_visible_and_hittable() {
+    let mut state = sample_state(1, 0);
+    state.load = Some(1);
+    state.chapters = (0..1000)
+        .map(|i| (i, format!("Scene {i}"), i as f64))
+        .collect();
+    state.chapter_current = Some(900);
+    for focus_visible in [false, true] {
+        let mut panel = GearPanel::new(&state, 500.0, state.load, focus_visible);
+        panel.open_subpanel(GearView::Chapters, &state);
+        panel.set_max_height(150.0);
+        assert_eq!(panel.focus, Stop::Item(900));
+        let rect = panel.visible_item_rect(900).unwrap();
+        let (x, y) = rect.center();
+        assert_eq!(panel.hit(x, y), Some(Part::Item(900)));
+        assert!(panel.visible_range().contains(&900));
+        assert!(panel.visible_range().len() <= 4);
+    }
+}
+
+#[test]
+fn the_panel_sits_above_the_bar_and_keeps_to_the_window() {
+    use crate::controls::layout::{Rect, gear_max_height, gear_rect};
+    // A bar 960 wide centred in a 1280 x 720 window, 76 from the bottom edge.
+    let bar = Rect::new(160.0, 600.0, 960.0, 60.0);
+    let at = gear_rect(1280.0, bar, 0.0, 200.0);
+    assert_eq!(at.w, theme::GEAR_W);
+    assert_eq!(at.right(), bar.right());
+    assert_eq!(at.bottom(), bar.y - theme::GEAR_GAP);
+    // A narrow window: the bar's right edge is past what fits, the panel stays inside the inset.
+    let narrow = gear_rect(400.0, Rect::new(0.0, 600.0, 400.0, 60.0), 0.0, 200.0);
+    assert_eq!(narrow.right(), 400.0 - theme::SETTINGS_INSET);
+    // Never taller than 70% of the window, nor than the room above the bar.
+    assert_eq!(gear_max_height(720.0, 600.0, 0.0), 504.0);
+    assert_eq!(
+        gear_max_height(720.0, 200.0, 0.0),
+        200.0 - theme::GEAR_GAP - theme::SETTINGS_INSET
+    );
+}
