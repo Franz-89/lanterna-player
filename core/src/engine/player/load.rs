@@ -502,6 +502,16 @@ impl Shared {
         let kind = media_kind_from_tracks(&tracks, sniffed.as_ref());
         let is_image = kind == MediaKind::Image;
         f.kind = Some(kind);
+        if is_image && sniffed.is_none() {
+            // mpv took it for a picture from its name alone: only the rules of a still report that
+            // nothing in it can be shown.
+            for (name, value) in crate::image::playback::STILL_OPTIONS {
+                let name = format!("file-local-options/{name}");
+                if let Err(e) = self.mpv.set_property_string(&name, value) {
+                    log::warn!("cannot set {name}={value}: {e}");
+                }
+            }
+        }
         let preview = f.preview.as_ref().map(|p| (p.identity.clone(), p.size));
         // A preview, or the original loaded again after its preview failed, keeps the view.
         let keeps_view = preview.is_some() || f.returned.is_some();

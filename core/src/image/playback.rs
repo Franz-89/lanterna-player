@@ -8,6 +8,13 @@ pub const TIMELINE_MIN_SECS: f64 = 10.0;
 
 const COMMON_OPTIONS: &str = "hwdec=no,sub-auto=no,audio-file-auto=no,cover-art-auto=no,speed=1";
 
+/// What keeps a still on screen, and reports one that cannot be decoded.
+pub const STILL_OPTIONS: [(&str, &str); 3] = [
+    ("image-display-duration", "inf"),
+    ("keep-open", "no"),
+    ("loop-file", "no"),
+];
+
 /// Whether an image gets a seekable timeline in the UI and state snapshots.
 pub fn has_timeline(sniffed: &Sniffed) -> bool {
     sniffed.animated && sniffed.duration.is_some_and(|d| d >= TIMELINE_MIN_SECS)
@@ -24,7 +31,11 @@ fn loop_file_option(loop_count: Option<u32>) -> String {
 /// Per-file mpv options passed to `loadfile` for an image.
 pub fn load_options(sniffed: &Sniffed) -> String {
     if !sniffed.animated {
-        return format!("{COMMON_OPTIONS},image-display-duration=inf,keep-open=no,loop-file=no");
+        return STILL_OPTIONS
+            .iter()
+            .fold(COMMON_OPTIONS.to_string(), |all, (name, value)| {
+                format!("{all},{name}={value}")
+            });
     }
     if has_timeline(sniffed) {
         let loop_val = loop_file_option(sniffed.loop_count);
