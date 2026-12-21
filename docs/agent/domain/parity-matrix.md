@@ -5,7 +5,7 @@ description: What differs between the Windows, macOS and Linux apps today, which
 tags: [parity, platforms]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T16:02:24+01:00
+timestamp: 2026-12-21T16:25:16+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -17,6 +17,7 @@ RULES:
 - All three apps are always dark; no theme setting.
 GOTCHAS:
 - Open gaps (fix on the named platform):
+  - Windows keeps the 30 s suspend/shut-down countdown alive when another file is opened, fails, a cast starts or the timer is set to Off; Linux ends it as cancelled in all those cases (`end_countdown_cancelled`, linux/src/series/sleep.rs), because whoever opens a file is awake (windows/src/series/sleep.rs).
   - The settings gear panel on macOS has no Sleep timer row: macOS has no sleep timer yet (macos/Sources/Lanterna/panels/gear).
   - macOS and Linux lack the Playback menu entry, QR/link/code panel, connected-phone list and phone session start, stop and exit integration. They expose no localized browser remote, playback or playlist commands, track and speed selection, full-screen control, skip prompts, thumbnails or live state over SSE. Core owns the browser assets and authenticated LAN protocol. Platform permission integration follows each OS.
   - Series playback is on Windows and Linux; macOS lacks the skip button and key (X), the next-episode countdown button with Enter/Esc, the sleep timer (T, menu submenu, suspend/shut-down countdown, volume fade), the settings rows "Skip intro and credits" / "Next episode automatically", the "S01E04 · Title" playlist labels and "Mark the intro", missing on Linux as well (Playback ▸ Series intro, Shift+X; the intro found by sound in the other episodes of the folder). Core already owns episode recognition and folder ordering (`library::series`, used by `FolderPlaylist::for_file`), chapter classification, `SkipTracker`, `NextEpisode` and `SleepTimer`, so both apps get episode order now and need only UI (features/series-playback). The intro fingerprint (`media::intro`: mark, search, per-file answers, `SkipTracker::add_segment`) is core too and needs only the menu entries, the worker thread and the bundled ffmpeg path.

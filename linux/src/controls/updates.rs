@@ -75,6 +75,8 @@ impl Inner {
                 self.show_controls();
             }
             Update::Opening => {
+                // Whoever opens a file is awake: no suspend or shut down after it.
+                self.end_countdown_cancelled("another file was requested");
                 self.cancel_subtitle_sync(false);
                 self.speech_opening();
                 // A TV playing the old file keeps playing until the new file has loaded
@@ -100,6 +102,7 @@ impl Inner {
             }
             // Never started: what was playing, if anything, keeps playing.
             Update::Error(message) if message.starts_with("cannot open") => {
+                self.end_countdown_cancelled("a file failed to open");
                 self.end_loading_request();
                 self.osd_error(|| i18n::error_open().to_owned());
                 if !self.s.borrow().wanted {
