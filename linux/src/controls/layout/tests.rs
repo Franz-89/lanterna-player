@@ -487,3 +487,113 @@ fn fullscreen_audio_centres_a_big_cover_above_the_bar() {
     let short = audio_geometry(800.0, 300.0, false, true);
     assert!(short.bounds.y >= 0.0);
 }
+
+fn image_params(width: f32, play_pause: bool, timeline: bool) -> LayoutParams {
+    LayoutParams {
+        width,
+        mode: BarMode::Image,
+        play_pause,
+        timeline,
+        ..LayoutParams::default()
+    }
+}
+
+fn has(l: &[(WidgetId, Rect)], id: WidgetId) -> bool {
+    rect_of(l, id).is_some()
+}
+
+#[test]
+fn a_still_picture_bar_is_as_wide_as_its_controls_and_holds_no_time_or_play_button() {
+    let (bar_w, l) = compute_layout_with_width(&image_params(theme::BAR_MAX_W, false, false));
+    assert!(bar_w < theme::BAR_MAX_W);
+    for id in [
+        WidgetId::Previous,
+        WidgetId::Next,
+        WidgetId::Zoom,
+        WidgetId::Rotate,
+        WidgetId::Slideshow,
+        WidgetId::Settings,
+        WidgetId::Fullscreen,
+    ] {
+        assert!(has(&l, id), "{id:?}");
+    }
+    for id in [
+        WidgetId::PlayPause,
+        WidgetId::Elapsed,
+        WidgetId::Seek,
+        WidgetId::Total,
+    ] {
+        assert!(!has(&l, id), "{id:?}");
+    }
+    assert_row_fits(bar_w, l.iter());
+    // The content is padded the same on both sides.
+    let first = l.iter().map(|(_, r)| r.x).fold(f32::MAX, f32::min);
+    let last = l.iter().map(|(_, r)| r.right()).fold(0.0, f32::max);
+    assert!((first - (bar_w - last)).abs() < 0.01);
+}
+
+#[test]
+fn an_animation_bar_fills_the_width_with_the_timeline_and_the_play_button() {
+    let (bar_w, l) = compute_layout_with_width(&image_params(theme::BAR_MAX_W, true, true));
+    assert_eq!(bar_w, theme::BAR_MAX_W);
+    for id in [
+        WidgetId::PlayPause,
+        WidgetId::Elapsed,
+        WidgetId::Seek,
+        WidgetId::Total,
+    ] {
+        assert!(has(&l, id), "{id:?}");
+    }
+    assert_row_fits(bar_w, l.iter());
+    let seek = rect_of(&l, WidgetId::Seek).unwrap();
+    assert!(seek.w >= theme::SEEK_MIN_W);
+}
+
+#[test]
+fn a_narrow_picture_bar_drops_total_elapsed_rotate_zoom_then_previous_and_next() {
+    let mut order: Vec<Vec<WidgetId>> = Vec::new();
+    let mut last: Option<Vec<WidgetId>> = None;
+    let optional = [
+        WidgetId::Total,
+        WidgetId::Elapsed,
+        WidgetId::Rotate,
+        WidgetId::Zoom,
+        WidgetId::Previous,
+    ];
+    let mut width = theme::BAR_MAX_W;
+    while width >= 340.0 {
+        let (bar_w, l) = compute_layout_with_width(&image_params(width, true, true));
+        assert_row_fits(bar_w, l.iter());
+        let kept: Vec<WidgetId> = optional.iter().copied().filter(|id| has(&l, *id)).collect();
+        // Next goes with Previous.
+        assert_eq!(has(&l, WidgetId::Previous), has(&l, WidgetId::Next));
+        if last.as_ref() != Some(&kept) {
+            order.push(kept.clone());
+            last = Some(kept);
+        }
+        width -= 1.0;
+    }
+    // Each step removes the next control of the order and never brings one back.
+    assert_eq!(order[0], optional);
+    for (i, step) in order.iter().enumerate().skip(1) {
+        assert_eq!(step.as_slice(), &optional[i..], "step {i}");
+    }
+    assert!(order.len() >= 2, "{order:?}");
+}
+
+#[test]
+fn the_picture_bar_keeps_settings_slideshow_and_full_screen_at_any_width() {
+    for width in [360.0, 420.0, 480.0, 640.0] {
+        for (play, timeline) in [(false, false), (true, true)] {
+            let (bar_w, l) = compute_layout_with_width(&image_params(width, play, timeline));
+            assert_row_fits(bar_w, l.iter());
+            for id in [
+                WidgetId::Slideshow,
+                WidgetId::Settings,
+                WidgetId::Fullscreen,
+            ] {
+                assert!(has(&l, id), "{id:?} at {width}");
+            }
+        }
+    }
+}

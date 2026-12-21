@@ -13,7 +13,7 @@ use crate::controls::model::AbLoop;
 use crate::empty_state::recent::recent_name;
 use crate::i18n;
 use crate::i18n::Key;
-use crate::input::{self, Command};
+use crate::input::{self, Command, KeyScope};
 
 mod build;
 mod model;

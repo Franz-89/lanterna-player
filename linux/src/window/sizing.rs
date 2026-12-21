@@ -80,15 +80,31 @@ pub struct Sizing {
     pub(crate) widget: gtk::Widget,
     /// Counts the holds of the video: a late release belongs to its own.
     pub(crate) hold: Rc<Cell<u32>>,
+    /// The open file is a picture.
+    pub(crate) image: Cell<bool>,
+    /// The open file is a picture that followed a picture: the window stays as it is.
+    pub(crate) keep_window: Cell<bool>,
 }
 
 impl Sizing {
+    /// A new file is about to be sized (once per file, before its first `load`): says whether it
+    /// is a picture, and so whether the window stays as it is.
+    pub fn begin_file(&self, image: bool) {
+        let was_image = self.image.replace(image);
+        self.keep_window
+            .set(!crate::image_mode::fits_window(image, was_image));
+    }
+
     /// A file loaded: sizes the window for it. `video` is the displayed size in pixels (0 for a
     /// file without video).
     pub fn load(&self, window: &adw::ApplicationWindow, video: (u32, u32), mode: WindowSize) {
         self.video.set(Some(video).filter(|v| v.0 > 0 && v.1 > 0));
         self.mode.set(mode);
-        self.apply(window);
+        if self.keep_window.get() {
+            self.deferred.set(false);
+        } else {
+            self.apply(window);
+        }
     }
 
     /// The picture was turned: the open video is sized again for its new shape, as for a new file.
@@ -96,8 +112,9 @@ impl Sizing {
     pub fn rotated(&self, window: &adw::ApplicationWindow, video: (u32, u32), mode: WindowSize) {
         self.video.set(Some(video).filter(|v| v.0 > 0 && v.1 > 0));
         self.mode.set(mode);
-        if mode == WindowSize::Custom {
-            // The window stays as it is, and no earlier fit is left waiting for a normal window.
+        if mode == WindowSize::Custom || self.image.get() {
+            // The window stays as it is (a picture turned fits the window like any other), and no
+            // earlier fit is left waiting for a normal window.
             self.deferred.set(false);
         } else {
             self.apply(window);

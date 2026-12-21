@@ -28,6 +28,9 @@ impl Inner {
                 }
                 self.sync_bar();
             }
+            WidgetId::Zoom => self.execute(Command::ImageToggleActualSize),
+            WidgetId::Rotate => self.execute(Command::RotateStep(1)),
+            WidgetId::Slideshow => self.execute(Command::ToggleSlideshow),
             WidgetId::Skip => self.skip_now(),
             WidgetId::NextPlay => self.next_play_now(),
             WidgetId::Restore => self.leave_pip(),

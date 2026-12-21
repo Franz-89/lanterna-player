@@ -31,6 +31,28 @@ fn the_audio_filter_lists_the_core_audio_extensions() {
 }
 
 #[test]
+fn the_images_filter_lists_the_core_image_extensions_and_no_other_kind() {
+    let list = image_suffixes();
+    for ext in ["jpg", "png", "gif", "webp", "heic", "tiff"] {
+        assert!(list.contains(&ext), "{ext}");
+    }
+    assert!(
+        list.iter()
+            .all(|e| !e.starts_with('.') && *e == e.to_lowercase())
+    );
+    assert!(
+        list.iter()
+            .all(|e| !video_suffixes().contains(e) && !audio_suffixes().contains(e))
+    );
+}
+
+#[test]
+fn a_drop_takes_pictures_too() {
+    let p = paths(&["/a/notes.txt", "/a/b.JPG", "/a/a.png"]);
+    assert_eq!(files_to_open(&p), paths(&["/a/b.JPG", "/a/a.png"]));
+}
+
+#[test]
 fn a_drop_keeps_media_in_order_and_skips_folders() {
     let p = paths(&["/a/notes.txt", "/a/ep10.MKV", "/a/ep2.mkv", "/a/song.flac"]);
     assert_eq!(

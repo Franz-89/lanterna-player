@@ -329,13 +329,23 @@ impl Inner {
 
     fn on_state(self: &Rc<Self>) {
         let st = self.controller.state();
-        let (wanted, paused_changed, eof_started) = {
+        let (wanted, paused_changed, eof_started, slideshow_changed) = {
             let mut s = self.s.borrow_mut();
             let old = s.last_paused.replace(st.paused);
             let eof_started = st.eof_reached && !s.last_eof;
             s.last_eof = st.eof_reached;
-            (s.wanted, old.is_some_and(|o| o != st.paused), eof_started)
+            let slideshow_changed =
+                std::mem::replace(&mut s.last_slideshow, st.slideshow) != st.slideshow;
+            (
+                s.wanted,
+                old.is_some_and(|o| o != st.paused),
+                eof_started,
+                slideshow_changed,
+            )
         };
+        if wanted && slideshow_changed {
+            self.slideshow_changed(st.slideshow);
+        }
         if wanted && paused_changed {
             if !st.eof_reached && !self.cast_active() {
                 self.pop_glyph(!st.paused);

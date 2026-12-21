@@ -33,6 +33,8 @@ enum MenuCommand: CaseIterable {
     case fullscreen, screenshot, pictureInPicture
     /// The "Video a 360°" submenu, its four modes, and "Ripristina vista".
     case projectionMenu, projectionMode, resetView
+    /// Playback > "Slideshow", and Video > "Zoom" with its four entries (pictures).
+    case slideshow, zoomMenu, zoomFit, zoomActual, zoomIn, zoomOut
 
     /// Commands whose menu key is a bare key (arrows, Space, brackets...). They would swallow typing in
     /// another window's field, so they only work while the player window is the key window.
@@ -72,6 +74,8 @@ struct MenuContext: Equatable {
     var muted = false
     /// The open file is a network address.
     var address = false
+    /// The slideshow runs, or the folder has more than one file to show.
+    var canSlideshow = false
 }
 
 enum MenuRules {
@@ -84,15 +88,20 @@ enum MenuRules {
         case .alwaysOnTop, .phoneRemote: return !c.pip
         case .statistics: return c.hasMedia && !c.pip
         // The volume is the receiver's while the audio goes out as a bitstream.
-        case .volumeUp, .volumeDown: return c.hasMedia && !c.passthrough
+        case .volumeUp, .volumeDown: return c.hasMedia && c.profile.volume && !c.passthrough
         // A mute that is on can be turned off whatever the audio output.
-        case .mute: return c.hasMedia && (!c.passthrough || c.muted)
+        case .mute: return c.hasMedia && c.profile.volume && (!c.passthrough || c.muted)
         // A TV cannot play an address the app does not serve: the entry would only fail.
         case .castMenu: return c.hasMedia && !c.address
-        case .about, .open, .openAddress, .close, .fullscreen, .recentMenu, .settings, .shortcuts, .sleepMenu, .introMenu: return true
-        case .playPause, .seekForward, .seekBack, .speedUp, .speedDown,
-             .speedMenu, .repeatMenu, .cycleRepeat:
-            return c.hasMedia
+        case .about, .open, .openAddress, .close, .fullscreen, .recentMenu, .settings, .shortcuts: return true
+        // A picture has no sleep timer or series to mark.
+        case .sleepMenu, .introMenu: return !(c.hasMedia && c.profile.slideshow)
+        case .slideshow: return c.hasMedia && c.canSlideshow
+        case .zoomMenu, .zoomFit, .zoomActual, .zoomIn, .zoomOut: return c.hasMedia && c.profile.zoomPan && !c.is360
+        case .playPause: return c.hasMedia && c.profile.playPause
+        case .seekForward, .seekBack: return c.hasMedia && c.profile.timeline
+        case .speedUp, .speedDown, .speedMenu: return c.hasMedia && c.profile.speed
+        case .repeatMenu, .cycleRepeat: return c.hasMedia
         case .loadSubtitles: return caps.subtitles
         case .screenshot: return caps.screenshot
         case .pictureInPicture: return caps.pip
@@ -107,7 +116,7 @@ enum MenuRules {
         case .nextFile: return c.hasMedia && c.hasNextFile
         case .previousFile: return c.hasMedia && c.hasPreviousFile
         case .nextChapter, .previousChapter: return c.hasMedia && c.chapterCount > 0
-        case .speedReset: return c.hasMedia && abs(c.speed - 1) > 0.001
+        case .speedReset: return c.hasMedia && c.profile.speed && abs(c.speed - 1) > 0.001
         case .audioTracks: return c.hasMedia && c.audioTrackCount > 0
         }
     }

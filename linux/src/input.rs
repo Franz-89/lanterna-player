@@ -16,6 +16,7 @@ use crate::input::Modifier::Ctrl;
 use crate::input::Modifier::Plain;
 use crate::input::Modifier::Shift;
 pub(crate) use bindings::*;
+pub(crate) use lanterna_core::media::profile::KeyScope;
 pub(crate) use volume_keys::volume_focus_key;
 pub(crate) use wheel::*;
 
@@ -127,6 +128,55 @@ pub enum Command {
     ZoomView(i32),
     /// R (360 video): back to the initial view.
     ResetView,
+    /// Space (pictures): starts or stops the slideshow.
+    ToggleSlideshow,
+    /// Z (pictures): between fitting the window and the actual size.
+    ImageToggleActualSize,
+    /// Plus and Minus (pictures): zoom in (+1) or out (-1) around the centre.
+    ImageZoom(i32),
+    /// Ctrl+0 (pictures): fit the window again.
+    ImageResetView,
+    /// R and Shift+R (pictures): turn a quarter clockwise (+1) or back (-1).
+    RotateStep(i32),
+}
+
+impl Command {
+    /// The scope a binding of this command has unless its row says another.
+    pub const fn default_scope(self) -> KeyScope {
+        match self {
+            Command::TogglePause
+            | Command::SeekSecs(_)
+            | Command::SeekStep(_)
+            | Command::SeekPercent(_)
+            | Command::VolumeStep(_)
+            | Command::ToggleMute
+            | Command::SpeedStep(_)
+            | Command::SpeedReset
+            | Command::NextChapter
+            | Command::PreviousChapter
+            | Command::ToggleSubtitles
+            | Command::CycleSubtitles
+            | Command::CycleAudio
+            | Command::SubtitleDelay(_)
+            | Command::AudioDelay(_)
+            | Command::ToggleClearerDialogue
+            | Command::SkipIntro
+            | Command::MarkIntro
+            | Command::CycleSleepTimer
+            | Command::RepeatAb
+            | Command::ToggleFillScreen
+            | Command::TogglePip
+            | Command::LookStep { .. }
+            | Command::ZoomView(_)
+            | Command::ResetView => KeyScope::Timed,
+            Command::ToggleSlideshow
+            | Command::ImageToggleActualSize
+            | Command::ImageZoom(_)
+            | Command::ImageResetView
+            | Command::RotateStep(_) => KeyScope::Image,
+            _ => KeyScope::Any,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -146,13 +196,14 @@ pub enum Topic {
     Window,
     Video,
     View360,
+    Images,
     General,
     Focus,
 }
 
 impl Topic {
     /// Display order of the panel.
-    pub const ALL: [Topic; 9] = [
+    pub const ALL: [Topic; 10] = [
         Topic::Playback,
         Topic::Seeking,
         Topic::Volume,
@@ -160,6 +211,7 @@ impl Topic {
         Topic::Window,
         Topic::Video,
         Topic::View360,
+        Topic::Images,
         Topic::General,
         Topic::Focus,
     ];
@@ -173,6 +225,7 @@ impl Topic {
             Topic::Window => Text::ShortcutsWindow,
             Topic::Video => Text::MenuVideo,
             Topic::View360 => Text::Menu360,
+            Topic::Images => Text::ImageFiles,
             Topic::General => Text::ShortcutsGeneral,
             Topic::Focus => Text::ShortcutsFocus,
         })
@@ -221,6 +274,8 @@ pub struct Binding {
     pub key: Key,
     pub modifier: Modifier,
     pub when: When,
+    /// The media mode the key acts in.
+    pub scope: KeyScope,
     pub command: Command,
     pub topic: Topic,
     /// What the shortcut does, in the user's language. Bindings of one topic with the same text
@@ -233,6 +288,7 @@ const fn row(key: Key, modifier: Modifier, command: Command, topic: Topic, text:
         key,
         modifier,
         when: When::Always,
+        scope: command.default_scope(),
         command,
         topic,
         text,
@@ -244,14 +300,24 @@ const fn row_when(key: Key, when: When, command: Command, topic: Topic, text: Te
         key,
         modifier: Modifier::Plain,
         when,
+        scope: command.default_scope(),
         command,
         topic,
         text,
     }
 }
 
-/// Maps a key press to a command. `focus_active` is true while a control has the keyboard focus.
-pub fn map_key(key: Key, m: Mods, focus_active: bool) -> Option<Command> {
+impl Binding {
+    /// The same row acting in `scope`.
+    const fn in_scope(mut self, scope: KeyScope) -> Self {
+        self.scope = scope;
+        self
+    }
+}
+
+/// Maps a key press to a command for the media mode `scope`. `focus_active` is true while a
+/// control has the keyboard focus.
+pub fn map_key(key: Key, m: Mods, focus_active: bool, scope: KeyScope) -> Option<Command> {
     // Alt and Ctrl bindings ignore Shift; with Shift alone the Shift rows come before the plain ones.
     let passes: &[Modifier] = if m.alt {
         &[Alt]
@@ -265,7 +331,12 @@ pub fn map_key(key: Key, m: Mods, focus_active: bool) -> Option<Command> {
     passes.iter().find_map(|pass| {
         BINDINGS
             .iter()
-            .find(|b| b.modifier == *pass && b.key == key && b.when.holds(focus_active))
+            .find(|b| {
+                b.modifier == *pass
+                    && b.key == key
+                    && b.when.holds(focus_active)
+                    && b.scope.matches(scope)
+            })
             .map(|b| b.command)
     })
 }
@@ -285,17 +356,26 @@ pub fn caps(b: &Binding, spoken: bool) -> Vec<String> {
     caps
 }
 
-/// The key shown in the tooltip of a bar button for `cmd`, from the same table as the shortcuts
-/// panel. A plain letter wins when several keys do the same (shown lowercase, as on YouTube).
-pub fn tooltip_key(cmd: Command) -> Option<String> {
-    let binding = BINDINGS
-        .iter()
-        .find(|b| {
-            b.command == cmd
-                && b.modifier == Modifier::Plain
-                && matches!(b.key, Key::Char(c) if c.is_ascii_alphabetic())
-        })
-        .or_else(|| BINDINGS.iter().find(|b| b.command == cmd))?;
+/// The binding of `cmd` to show for `scope`: the one made for that scope first, then one that acts
+/// in it.
+pub fn binding_for(cmd: Command, scope: KeyScope) -> Option<&'static Binding> {
+    let plain_letter = |b: &&Binding| {
+        b.modifier == Modifier::Plain && matches!(b.key, Key::Char(c) if c.is_ascii_alphabetic())
+    };
+    let find = |fits: &dyn Fn(&&Binding) -> bool| {
+        BINDINGS
+            .iter()
+            .find(|b| b.command == cmd && fits(b) && plain_letter(b))
+            .or_else(|| BINDINGS.iter().find(|b| b.command == cmd && fits(b)))
+    };
+    find(&|b| b.scope == scope).or_else(|| find(&|b| b.scope.matches(scope)))
+}
+
+/// The key shown in the tooltip of a bar button for `cmd` in `scope`, from the same table as the
+/// shortcuts panel. A plain letter wins when several keys do the same (shown lowercase, as on
+/// YouTube).
+pub fn tooltip_key(cmd: Command, scope: KeyScope) -> Option<String> {
+    let binding = binding_for(cmd, scope)?;
     let joined = caps(binding, false).join("+");
     if binding.modifier == Modifier::Plain && joined.chars().count() == 1 {
         Some(joined.to_lowercase())
@@ -363,6 +443,7 @@ pub fn repeats(cmd: Command) -> bool {
             | Command::FrameStep(_)
             | Command::LookStep { .. }
             | Command::ZoomView(_)
+            | Command::ImageZoom(_)
             | Command::SubtitleDelay(_)
             | Command::AudioDelay(_)
     )

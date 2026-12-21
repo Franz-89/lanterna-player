@@ -106,6 +106,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             menu.addItem(.separator())
             add(menu, Strings.nextFile, #selector(nextFile(_:)), command: .nextFile)
             add(menu, Strings.previousFile, #selector(previousFile(_:)), command: .previousFile)
+            add(menu, Strings.text(.slideshow), #selector(toggleSlideshow(_:)), command: .slideshow)
             menu.addItem(.separator())
             add(menu, Strings.nextChapter, #selector(nextChapter(_:)), command: .nextChapter)
             add(menu, Strings.previousChapter, #selector(previousChapter(_:)), command: .previousChapter)
@@ -149,6 +150,13 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             menu.addItem(lazySubmenu(Strings.aspectMenu, aspectMenu, command: .aspectMenu))
             add(menu, Strings.text(.menuFillScreen), #selector(toggleFillScreen(_:)), command: .fillScreen)
             menu.addItem(lazySubmenu(Strings.text(.menuRotate), rotateMenu, command: .rotateMenu))
+            menu.addItem(submenu(Strings.text(.menuZoom)) { zoom in
+                add(zoom, Strings.text(.zoomFit), #selector(imageFit(_:)), command: .zoomFit)
+                add(zoom, Strings.text(.zoomActual), #selector(imageActualSize(_:)), command: .zoomActual)
+                zoom.addItem(.separator())
+                add(zoom, Strings.text(.shortcutZoomIn), #selector(imageZoomIn(_:)), command: .zoomIn)
+                add(zoom, Strings.text(.shortcutZoomOut), #selector(imageZoomOut(_:)), command: .zoomOut)
+            })
             menu.addItem(lazySubmenu(Strings.menu360, projectionMenu, command: .projectionMenu))
         })
         let windowMenu = submenu(Strings.windowMenu) { menu in

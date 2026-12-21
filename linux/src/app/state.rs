@@ -165,6 +165,10 @@ pub(crate) struct State {
     pub(crate) proj_choice: Option<ProjectionOverride>,
     /// A drag on the video that turns a 360 view.
     pub(crate) look: Option<crate::view360::look::LookDrag>,
+    /// A drag that moves an enlarged picture: where the pointer was last.
+    pub(crate) image_pan: Option<(f32, f32)>,
+    /// Whether the slideshow ran at the last state report (a change is told on screen).
+    pub(crate) last_slideshow: bool,
     /// The view keeps turning after a drag was released.
     pub(crate) inertia: Option<lanterna_core::video360::look::Inertia>,
     pub(crate) inertia_t: Instant,
@@ -347,6 +351,8 @@ impl Controls {
                 proj_choice: None,
                 pip_hint_shown: false,
                 look: None,
+                image_pan: None,
+                last_slideshow: false,
                 inertia: None,
                 inertia_t: Instant::now(),
                 inertia_ticking: false,

@@ -5,9 +5,9 @@ description: Small per-OS services the apps need around playback: sleep inhibiti
 tags: [platform, sleep-inhibit, taskbar, logging, timing, portal, mime]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T00:21:01+01:00
+timestamp: 2026-12-22T00:43:29+01:00
 covers: [windows/src/platform.rs, windows/src/platform/clipboard.rs, windows/src/platform/logging.rs, windows/src/platform/power.rs, windows/src/platform/sleep_guard.rs, windows/src/platform/timing.rs, windows/src/platform/taskbar.rs, windows/src/platform/taskbar/**, windows/src/platform/util.rs, windows/src/platform/util/**, windows/kit/src/platform.rs, windows/kit/src/platform/**, macos/Sources/Lanterna/platform/Log.swift, macos/Sources/Lanterna/platform/SleepInhibitor.swift, macos/Sources/Lanterna/platform/Timing.swift, macos/Tests/LanternaTests/media_session/SleepInhibitorTests.swift, linux/src/platform.rs, linux/src/platform/**]
-src_hash: af158acfed24
+src_hash: 1bcf73ed0d51
 ---
 PURPOSE: OS-facing helpers that are not UI and not core: suspend or shut down the PC for the sleep timer (`platform::power::Power`, Windows only; `SetSuspendState` and `shutdown.exe /s /t 0`; tests use a recording fake), keep the machine awake while playing, show progress and prev/play/next on the Windows taskbar, write logs, measure startup (`--measure`), resolve Flatpak document-portal paths, keep the desktop MIME list in step with the core's formats, plus small Win32 string/geometry helpers. Each platform has its own implementation; no shared core code.
 ENTRY:
@@ -22,7 +22,7 @@ FLOW:
 2. Playback tick → `progress_for` → `ProgressGate::next` → taskbar button progress.
 3. `--measure` run → marks → one `LANTERNA_TIMING {...}` stdout line + `timings.log`.
 DATA:
-- Hold rule (Windows `hold_for_profile` reads core `keep_awake`, which also covers photos and slideshows, features/image-mode; Linux `wanted_flags` has the same rule for video and audio): video playing → screen + system; audio playing → system only; paused/stopped/ended → nothing. Linux adds suspend-only hold for the whole cast. macOS `wantsDisplayAwake`: playing video only, nothing for audio.
+- Hold rule: core `keep_awake` decides for all three (Windows `hold_for_profile`, Linux `wanted_flags`, macOS `SleepInhibitor.hold`), photos and slideshows included (features/image-mode): video playing → screen + system; audio playing → system only; paused/stopped/ended → nothing. Linux adds suspend-only hold for the whole cast.
 - Windows `Progress`: None (no media, ended, unknown/zero duration, non-finite), `Normal(‰)` green while playing, `Paused(‰)` yellow.
 - Files: Windows `<data dir>/lanterna.log` (opened on first message, trimmed at `MAX_BYTES` 512 KiB; warn/error, everything with `--verbose`); `timings.log` next to the exe on Windows and macOS (macOS `LANTERNA_TIMINGS_LOG` overrides), `~/.local/share/Lanterna/timings.log` on Linux.
 CONTRACT:
@@ -48,5 +48,5 @@ GOTCHAS:
 - macOS `SleepInhibitorTests.swift` lives in `Tests/LanternaTests/media_session/` next to Now Playing tests.
 - windows/src/platform.rs also declares `associations` (file associations), owned by features/windows-installer.
 - Linux `platform/test_support.rs` is test-only helper code.
-CHANGE: new hold rule → change core `keep_awake` + `wanted_flags` + `wantsDisplayAwake` together and their tests; new timing mark → add to all three `timing` modules so reports stay comparable; new Win32 helper shared with installer → windows/kit/src/platform.
+CHANGE: new hold rule → change core `keep_awake` and its tests, then the app tests; new timing mark → add to all three `timing` modules so reports stay comparable; new Win32 helper shared with installer → windows/kit/src/platform.
 SEE: features/media-session, features/windows-installer, features/i18n, system/build-windows

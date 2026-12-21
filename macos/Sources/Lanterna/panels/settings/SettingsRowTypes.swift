@@ -5,7 +5,7 @@ import LanternaCore
 /// The settings the panel edits, in the order of the rows.
 enum SettingsRowID: CaseIterable {
     case uiLanguage, audioLanguage, subtitleLanguage, subtitleMode, rememberPosition, hardwareDecoding, windowSize, seekStep, volumeStep, castQuality
-    case skipIntro, autoNextEpisode
+    case skipIntro, autoNextEpisode, slideshowInterval
     case subtitleSize, subtitleBackground, rememberRecent, clearerDialogue
     case speechModel, graphicsCard, translationModel, translateAuto, saveSubtitles, speechSpace
     case audioPassthrough

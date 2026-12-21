@@ -47,7 +47,7 @@ extension ControlsController {
 
     var canRotate: Bool { hasMedia && profile.rotate && !look.is360 }
 
-    var canRepeatAb: Bool { hasMedia && !cast.isActive && state.duration > 0 }
+    var canRepeatAb: Bool { hasMedia && profile.abLoop && !cast.isActive && state.duration > 0 }
 
     /// Z and the menu item: crops the black bars until the picture fills the window.
     func toggleFillScreen() {
@@ -61,7 +61,9 @@ extension ControlsController {
     func rotateVideo(_ degrees: Int) {
         // The core ignores a rotation the file already has, so a not yet read `rotation` cannot cause a wrong skip.
         guard canRotate, let info else { return }
-        player?.rotate(to: UInt32(degrees), path: info.path) { [weak self] effective in
+        // A picture has no saved rotation for the core to compare with: it is compared here.
+        if profile.zoomPan, rotation == degrees { return }
+        player?.rotate(to: UInt32(degrees), path: info.path, skipsSame: !profile.zoomPan) { [weak self] effective in
             guard let self, var current = self.info, current.path == info.path else { return }
             current.videoRotation = effective
             self.info = current

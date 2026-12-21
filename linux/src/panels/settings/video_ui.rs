@@ -32,7 +32,10 @@ impl Inner {
             let s = self.s.borrow();
             s.wanted && s.loading == 0
         };
-        ready && !self.cast_active() && self.controller.state().duration > 0.0
+        ready
+            && self.profile().ab_loop
+            && !self.cast_active()
+            && self.controller.state().duration > 0.0
     }
 
     /// Another file was asked for: the gate stays closed until each request has loaded or failed.

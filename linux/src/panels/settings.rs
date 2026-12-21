@@ -46,6 +46,8 @@ pub enum RowId {
     SkipIntro,
     /// Play the next episode by itself after a countdown.
     AutoNextEpisode,
+    /// How long a picture stays on screen during a slideshow.
+    SlideshowInterval,
     VolumeStep,
     SubtitleSize,
     SubtitleBackground,
@@ -311,6 +313,12 @@ pub fn apply_change(s: &mut Settings, c: Change) -> bool {
                 .unwrap_or_default()
         }
         RowId::AutoNextEpisode => s.auto_next_episode = c.index == 1,
+        RowId::SlideshowInterval => {
+            let (values, _) = slideshow_interval_values(s.slideshow_interval_secs);
+            if let Some(&secs) = values.get(c.index) {
+                s.slideshow_interval_secs = secs;
+            }
+        }
         RowId::VolumeStep => s.volume_step = VOLUME_STEPS.get(c.index).copied().unwrap_or(5),
         RowId::SubtitleSize => {
             s.subtitle_scale = SUBTITLE_SIZES

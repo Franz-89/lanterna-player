@@ -14,7 +14,7 @@ use lanterna_core::media::tracks::next_track_id;
 use crate::app::state::Inner;
 use crate::controls::layout::WidgetId;
 use crate::i18n;
-use crate::input::{self, Command, Key, Mods};
+use crate::input::{self, Command, Key, KeyScope, Mods};
 use crate::theme;
 
 /// A GDK key as the toolkit-independent one of the input map; None for keys it does not know.
@@ -139,7 +139,8 @@ impl Inner {
         if wanted && self.next_prompt_key(k, mods_of(state), repeat) {
             return glib::Propagation::Stop;
         }
-        let Some(cmd) = input::map_key(k, mods_of(state), focus_active) else {
+        let scope = KeyScope::for_state(wanted, self.profile(), self.is_360());
+        let Some(cmd) = input::map_key(k, mods_of(state), focus_active, scope) else {
             return glib::Propagation::Proceed;
         };
         if !wanted {
@@ -204,7 +205,8 @@ impl Inner {
         self.s.borrow_mut().held.clear();
     }
 
-    /// The wheel: `delta` in steps (a notch is 1, positive is down) zooms a 360 video or is the volume.
+    /// The wheel: `delta` in steps (a notch is 1, positive is down) zooms a picture or a 360 video,
+    /// or is the volume.
     pub(crate) fn on_wheel(self: &Rc<Self>, delta: f64, ctrl: bool) {
         self.activity();
         // Over an open panel the wheel scrolls it.
@@ -215,13 +217,20 @@ impl Inner {
         let over_volume = mouse.is_some_and(|(x, y)| {
             matches!(self.hit(x, y), Some(WidgetId::Mute | WidgetId::Volume))
         });
-        let target = input::wheel_target(self.is_360(), ctrl, over_volume);
+        let target =
+            input::wheel_target(self.is_360(), self.can_image_zoom_pan(), ctrl, over_volume);
+        // A picture zooms in proportion to the scroll, in fractions of a notch too.
+        if target == input::WheelTarget::ImageZoom {
+            self.zoom_image_by_wheel(-delta);
+            return;
+        }
         let steps = self.s.borrow_mut().wheel.push(delta);
         if steps != 0 {
             match target {
                 // Scrolling up (negative) zooms in.
                 input::WheelTarget::Zoom => self.zoom_steps(f64::from(-steps)),
                 input::WheelTarget::Volume => self.execute(Command::VolumeStep(-steps)),
+                input::WheelTarget::ImageZoom => {}
             }
         }
     }
@@ -233,6 +242,10 @@ impl Inner {
     pub(crate) fn execute(self: &Rc<Self>, cmd: Command) {
         let wanted = self.s.borrow().wanted;
         if !wanted && !input::works_without_media(cmd) {
+            return;
+        }
+        // What the open file does not offer does nothing and shows nothing.
+        if wanted && !self.profile_allows(cmd) {
             return;
         }
         // While casting the transport commands go to the TV.
@@ -363,6 +376,11 @@ impl Inner {
                 }
             }
             Command::ResetView => self.reset_view(),
+            Command::ToggleSlideshow => self.toggle_slideshow(),
+            Command::ImageToggleActualSize => self.toggle_image_actual_size(),
+            Command::ImageZoom(steps) => self.zoom_image_by_key(steps),
+            Command::ImageResetView => self.reset_image_view(),
+            Command::RotateStep(steps) => self.rotate_image_step(steps),
             Command::MoveFocus { backwards } => self.move_focus(backwards),
             Command::ActivateFocused => {
                 let focus = self.s.borrow().focus;
@@ -407,7 +425,42 @@ impl Inner {
         }
     }
 
+    /// Whether the kind of the open file has what `cmd` works on.
+    fn profile_allows(&self, cmd: Command) -> bool {
+        let p = self.profile();
+        match cmd {
+            Command::TogglePause => p.play_pause,
+            Command::SeekSecs(_)
+            | Command::SeekStep(_)
+            | Command::SeekPercent(_)
+            | Command::NextChapter
+            | Command::PreviousChapter => p.timeline,
+            Command::VolumeStep(_)
+            | Command::ToggleMute
+            | Command::CycleAudio
+            | Command::AudioDelay(_)
+            | Command::ToggleClearerDialogue => p.volume,
+            Command::SpeedStep(_) | Command::SpeedReset => p.speed,
+            Command::SkipIntro | Command::MarkIntro => p.series,
+            Command::CycleSleepTimer => !p.slideshow,
+            Command::ToggleSubtitles | Command::CycleSubtitles | Command::SubtitleDelay(_) => {
+                p.subtitles
+            }
+            Command::RepeatAb => p.ab_loop,
+            Command::FrameStep(_) => p.frame_step,
+            Command::ToggleSlideshow => p.slideshow,
+            Command::ImageToggleActualSize | Command::ImageZoom(_) | Command::ImageResetView => {
+                p.zoom_pan
+            }
+            Command::RotateStep(_) => p.rotate,
+            _ => true,
+        }
+    }
+
     fn seek_by(self: &Rc<Self>, secs: f64) {
+        if !self.profile().timeline {
+            return;
+        }
         self.controller.seek_relative(secs);
         self.osd(move || i18n::seek_offset(secs), theme::OSD_HOLD);
     }

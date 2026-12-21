@@ -118,6 +118,11 @@ enum SettingsRows {
                 id: .autoNextEpisode, label: Strings.text(.settingAutoNext), hint: Strings.text(.settingAutoNextHint),
                 control: .toggle(on: s.autoNextEpisode)),
             SettingsRow(
+                id: .slideshowInterval, label: Strings.text(.settingSlideshowInterval), hint: nil,
+                control: .stepper(
+                    options: slideshowChoices(s.slideshowIntervalSecs).map(Strings.seekStep),
+                    selected: slideshowChoices(s.slideshowIntervalSecs).firstIndex(of: s.slideshowIntervalSecs) ?? 0)),
+            SettingsRow(
                 id: .castQuality, label: Strings.text(.settingCastQuality), hint: Strings.text(.settingCastQualityHint),
                 control: .segmented(
                     options: CastModel.qualities.map(CastModel.qualityName),
@@ -185,6 +190,9 @@ enum SettingsRows {
         ]
     }
 
+    /// The interval choices for a saved value: the presets, with the value among them in its place when it is not one.
+    static func slideshowChoices(_ current: UInt32) -> [UInt32] { MenuModel.slideshowIntervalChoices(current: current) }
+
     /// Writes a change into the settings. Returns false when nothing changed.
     static func apply(_ change: SettingsChange, to s: inout Settings) -> Bool {
         let before = s
@@ -202,6 +210,9 @@ enum SettingsRows {
         case .volumeStep: s.volumeStep = volumeSteps.indices.contains(change.index) ? volumeSteps[change.index] : 5
         case .skipIntro: s.skipIntro = skipModes.indices.contains(change.index) ? skipModes[change.index].mode : .ask
         case .autoNextEpisode: s.autoNextEpisode = change.index == 1
+        case .slideshowInterval:
+            let choices = slideshowChoices(s.slideshowIntervalSecs)
+            if choices.indices.contains(change.index) { s.slideshowIntervalSecs = choices[change.index] }
         case .castQuality: s.castQuality = CastModel.qualities.indices.contains(change.index) ? CastModel.qualities[change.index] : .auto
         case .subtitleSize:
             s.subtitleScale = SubtitleSizes.all.indices.contains(change.index) ? SubtitleSizes.all[change.index].size : .normal

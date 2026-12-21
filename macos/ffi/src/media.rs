@@ -75,6 +75,30 @@ pub enum MediaKind {
 
 mirror_enum!(lc::MediaKind, MediaKind; Video, Audio, Image);
 
+/// Which media mode a keyboard shortcut applies to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum KeyScope {
+    /// Every mode.
+    Any,
+    /// Video, audio, 360 views and the empty window.
+    Timed,
+    /// Flat images.
+    Image,
+}
+
+mirror_enum!(lc::media::profile::KeyScope, KeyScope; Any, Timed, Image);
+
+/// What power hold playback needs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum KeepAwake {
+    /// Keep the Mac and the display awake.
+    Display,
+    /// Keep the Mac awake while the display may turn off.
+    System,
+}
+
+mirror_enum!(lc::media::profile::KeepAwake, KeepAwake; Display, System);
+
 /// Container or codec family of an image file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum ImageFormat {

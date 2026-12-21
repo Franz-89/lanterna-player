@@ -29,6 +29,8 @@ pub(super) struct Inner {
     announced_art: RefCell<Option<PathBuf>>,
     /// A file is being opened: Play and Pause already apply to it.
     opening: Cell<bool>,
+    /// What the kind of the current file allows: a still picture has no play, pause or time.
+    profile: Cell<MediaProfile>,
     /// Path of the current file, to tell its position from the previous file's.
     track_path: RefCell<Option<String>>,
     sent: Cell<Option<Snapshot>>,
@@ -59,6 +61,7 @@ impl Mpris {
             art_file: RefCell::new(None),
             announced_art: RefCell::new(None),
             opening: Cell::new(false),
+            profile: Cell::new(MediaProfile::default()),
             track_path: RefCell::new(None),
             sent: Cell::new(None),
             flush: RefCell::new(None),
@@ -172,10 +175,13 @@ impl Inner {
         } else {
             (false, false)
         };
+        let profile = self.profile.get();
         Snapshot {
-            status: Status::of(has_media, st.paused, st.eof_reached),
+            status: Status::of(has_media, st.paused || !profile.play_pause, st.eof_reached),
             track_rev: self.track_rev.get(),
             has_media,
+            can_pause: has_media && profile.play_pause,
+            can_seek: has_media && profile.timeline,
             volume: st.volume.round() as i32,
             rate: (st.speed * 1000.0).round() as i32,
             can_previous,
@@ -218,6 +224,8 @@ impl Inner {
     }
 
     fn on_loaded(self: &Rc<Self>, info: &MediaInfo) {
+        let profile = MediaProfile::for_info(info);
+        self.profile.set(profile);
         let n = self.next_track.get();
         self.next_track.set(n + 1);
         let path = PathBuf::from(&info.path);
@@ -229,7 +237,11 @@ impl Inner {
                 || gio::File::for_path(&path).uri().to_string(),
                 address::log_label,
             ),
-            length_us: to_micros(info.duration),
+            length_us: if profile.timeline {
+                to_micros(info.duration)
+            } else {
+                0
+            },
             art_url: None,
             artist: info
                 .artist
@@ -360,6 +372,7 @@ impl Inner {
     fn property(&self, iface: &str, name: &str) -> Option<glib::Variant> {
         let st = self.controller.state();
         let has_media = self.has_media();
+        let profile = self.profile.get();
         let value = match (iface, name) {
             (ROOT_IFACE, "CanQuit" | "CanRaise") => true.to_variant(),
             (ROOT_IFACE, "HasTrackList") => false.to_variant(),
@@ -367,15 +380,20 @@ impl Inner {
             (ROOT_IFACE, "DesktopEntry") => APP_ID.to_variant(),
             (ROOT_IFACE, "SupportedUriSchemes") => vec!["file".to_owned()].to_variant(),
             (ROOT_IFACE, "SupportedMimeTypes") => self.mimes.to_variant(),
-            (PLAYER_IFACE, "PlaybackStatus") => Status::of(has_media, st.paused, st.eof_reached)
-                .as_str()
-                .to_variant(),
+            (PLAYER_IFACE, "PlaybackStatus") => {
+                Status::of(has_media, st.paused || !profile.play_pause, st.eof_reached)
+                    .as_str()
+                    .to_variant()
+            }
             (PLAYER_IFACE, "Rate") => st.speed.to_variant(),
             (PLAYER_IFACE, "Metadata") => metadata(self.track.borrow().as_ref()).to_variant(),
             (PLAYER_IFACE, "Volume") => (st.volume / 100.0).to_variant(),
-            (PLAYER_IFACE, "Position") => {
-                to_micros(if has_media { st.position } else { 0.0 }).to_variant()
-            }
+            (PLAYER_IFACE, "Position") => to_micros(if has_media && profile.timeline {
+                st.position
+            } else {
+                0.0
+            })
+            .to_variant(),
             (PLAYER_IFACE, "MinimumRate") => MIN_RATE.to_variant(),
             (PLAYER_IFACE, "MaximumRate") => MAX_RATE.to_variant(),
             (PLAYER_IFACE, "CanGoNext" | "CanGoPrevious") => {
@@ -387,7 +405,10 @@ impl Inner {
                 };
                 (if name == "CanGoNext" { next } else { previous }).to_variant()
             }
-            (PLAYER_IFACE, "CanPlay" | "CanPause" | "CanSeek") => has_media.to_variant(),
+            (PLAYER_IFACE, "CanPlay" | "CanPause") => {
+                (has_media && profile.play_pause).to_variant()
+            }
+            (PLAYER_IFACE, "CanSeek") => (has_media && profile.timeline).to_variant(),
             (PLAYER_IFACE, "CanControl") => true.to_variant(),
             _ => return None,
         };
@@ -422,8 +443,10 @@ impl Inner {
     ) {
         let controller = &self.controller;
         let has_media = self.has_media();
+        let profile = self.profile.get();
         // Between the request for a file and its load, Play and Pause apply to the file being opened.
-        let can_toggle = has_media || self.opening.get();
+        let can_toggle = (has_media && profile.play_pause) || self.opening.get();
+        let can_seek = has_media && profile.timeline;
         // While casting, the TV is the player: the keys go there.
         let key = match (iface, method) {
             (PLAYER_IFACE, "Play") => Some(MediaKey::Play),
@@ -457,12 +480,12 @@ impl Inner {
             (PLAYER_IFACE, "PlayPause") if can_toggle => controller.toggle_pause(),
             (PLAYER_IFACE, "Next") => controller.next_in_folder(),
             (PLAYER_IFACE, "Previous") => controller.previous_in_folder(),
-            (PLAYER_IFACE, "Seek") if has_media => {
+            (PLAYER_IFACE, "Seek") if can_seek => {
                 if let Some((offset,)) = params.get::<(i64,)>() {
                     controller.seek_relative(from_micros(offset));
                 }
             }
-            (PLAYER_IFACE, "SetPosition") if has_media => {
+            (PLAYER_IFACE, "SetPosition") if can_seek => {
                 if let Some((id, position)) = params.get::<(glib::variant::ObjectPath, i64)>() {
                     let current = self
                         .track

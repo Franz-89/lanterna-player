@@ -158,6 +158,8 @@ fn snap() -> Snapshot {
         status: Status::Playing,
         track_rev: 1,
         has_media: true,
+        can_pause: true,
+        can_seek: true,
         volume: 100,
         rate: 1000,
         can_previous: false,
@@ -185,6 +187,22 @@ fn only_differences_are_reported() {
         changed(&a, &c),
         ["Metadata", "CanGoNext", "CanPlay", "CanPause", "CanSeek"]
     );
+}
+
+#[test]
+fn moving_between_a_video_and_a_picture_reports_what_can_be_done() {
+    let video = snap();
+    let picture = Snapshot {
+        can_pause: false,
+        can_seek: false,
+        track_rev: 2,
+        ..video
+    };
+    assert_eq!(
+        changed(&video, &picture),
+        ["Metadata", "CanPlay", "CanPause", "CanSeek"]
+    );
+    assert_eq!(changed(&picture, &picture), Vec::<&str>::new());
 }
 
 #[test]

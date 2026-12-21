@@ -110,6 +110,10 @@ pub struct Snapshot {
     pub status: Status,
     pub track_rev: u64,
     pub has_media: bool,
+    /// The file can be played and paused (a still picture cannot).
+    pub can_pause: bool,
+    /// The file has a time to seek in.
+    pub can_seek: bool,
     /// Volume in hundredths (app volume 0-130 is MPRIS 0.0-1.3).
     pub volume: i32,
     /// Speed in thousandths.
@@ -132,9 +136,17 @@ pub fn changed(old: &Snapshot, new: &Snapshot) -> Vec<&'static str> {
     add(old.rate != new.rate, "Rate");
     add(old.can_next != new.can_next, "CanGoNext");
     add(old.can_previous != new.can_previous, "CanGoPrevious");
-    if old.has_media != new.has_media {
-        names.extend(["CanPlay", "CanPause", "CanSeek"]);
-    }
+    let mut add_once = |differs: bool, name: &'static str| {
+        if differs && !names.contains(&name) {
+            names.push(name);
+        }
+    };
+    add_once(old.has_media != new.has_media, "CanPlay");
+    add_once(old.has_media != new.has_media, "CanPause");
+    add_once(old.has_media != new.has_media, "CanSeek");
+    add_once(old.can_pause != new.can_pause, "CanPlay");
+    add_once(old.can_pause != new.can_pause, "CanPause");
+    add_once(old.can_seek != new.can_seek, "CanSeek");
     names
 }
 

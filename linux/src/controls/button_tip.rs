@@ -68,6 +68,25 @@ pub(crate) fn tooltip_for_widget(
             Key::ShowRemainingTime
         })
         .to_string(),
+        WidgetId::Zoom => label_with_key(
+            i18n::text(if view.image_zoomed {
+                Key::ZoomFit
+            } else {
+                Key::ZoomActual
+            }),
+            Command::ImageToggleActualSize,
+        ),
+        WidgetId::Rotate => {
+            label_with_key(i18n::text(Key::RotateClockwise), Command::RotateStep(1))
+        }
+        WidgetId::Slideshow => label_with_key(
+            i18n::text(if view.slideshow {
+                Key::SlideshowStop
+            } else {
+                Key::SlideshowStart
+            }),
+            Command::ToggleSlideshow,
+        ),
         WidgetId::Restore => i18n::pip_restore().to_string(),
         WidgetId::Close => i18n::pip_close().to_string(),
         _ => return None,
@@ -83,6 +102,10 @@ pub(crate) struct ButtonState {
     pub has_subtitles: bool,
     pub fullscreen: bool,
     pub show_remaining: bool,
+    /// The picture is zoomed past Fit.
+    pub image_zoomed: bool,
+    /// The slideshow runs.
+    pub slideshow: bool,
 }
 
 impl Inner {
@@ -106,8 +129,12 @@ impl Inner {
                 .is_empty(),
             fullscreen: self.window.is_fullscreen(),
             show_remaining: self.s.borrow().show_remaining,
+            image_zoomed: self.image_view_state().is_some_and(|v| !v.fit),
+            slideshow: st.slideshow,
         };
-        tooltip_for_widget(id, &view, &input::tooltip_key)
+        let scope =
+            input::KeyScope::for_state(self.s.borrow().wanted, self.profile(), self.is_360());
+        tooltip_for_widget(id, &view, &|cmd| input::tooltip_key(cmd, scope))
     }
 
     /// The control a tooltip may be going to describe: the one under the pointer, or a disabled one

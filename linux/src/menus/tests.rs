@@ -1408,3 +1408,157 @@ fn each_picture_menu_entry_follows_its_own_profile_capability() {
     assert!(!enabled(&e, &Action::TogglePip));
     assert!(!enabled(&e, &Action::LoadSubtitles));
 }
+
+fn picture_state() -> MenuState {
+    MenuState {
+        profile: MediaProfile::for_kind(MediaKind::Image),
+        has_previous: true,
+        has_next: true,
+        playlist_count: 3,
+        ..state()
+    }
+}
+
+#[test]
+fn a_picture_menu_leads_the_playback_submenu_with_the_folder_and_the_slideshow() {
+    i18n::set_language(i18n::Lang::En);
+    let e = build(&picture_state());
+    let playback = items(&e[2]);
+    let actions: Vec<&Action> = playback
+        .iter()
+        .filter_map(|e| match e {
+            Entry::Item { action, .. } => Some(action),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        actions[..3],
+        [
+            &Action::PreviousFile,
+            &Action::NextFile,
+            &Action::ToggleSlideshow
+        ]
+    );
+    assert!(matches!(&playback[3], Entry::Separator));
+    // The keys of the picture scope.
+    assert!(matches!(
+        &playback[0],
+        Entry::Item { label, .. } if label.contains('\u{2190}')
+    ));
+    assert!(matches!(
+        &playback[2],
+        Entry::Item { label, enabled: true, checked: false, .. } if label.contains("Space")
+    ));
+    // Speed is off, and so are the series and the sleep timer.
+    assert!(!submenu_enabled(playback, i18n::menu_speed()));
+    assert!(
+        playback.iter().all(|e| !matches!(
+            e,
+            Entry::Submenu { label, .. } if label == i18n::text(Key::MenuIntro)
+                || label.starts_with(i18n::text(Key::MenuSleepTimer))
+        )),
+        "{playback:?}"
+    );
+}
+
+#[test]
+fn the_slideshow_needs_a_folder_and_shows_when_it_runs() {
+    i18n::set_language(i18n::Lang::En);
+    let mut s = picture_state();
+    s.playlist_count = 1;
+    let alone = build(&s);
+    assert!(!enabled(&alone, &Action::ToggleSlideshow));
+    s.slideshow = true;
+    let running = build(&s);
+    assert!(enabled(&running, &Action::ToggleSlideshow));
+    assert!(matches!(
+        entry_for(&running, &Action::ToggleSlideshow),
+        Some(Entry::Item { checked: true, .. })
+    ));
+    s.has_previous = false;
+    assert!(!enabled(&build(&s), &Action::PreviousFile));
+}
+
+#[test]
+fn a_picture_has_no_audio_subtitles_or_speed_and_a_video_has_no_picture_items() {
+    let picture = build(&picture_state());
+    assert!(matches!(&picture[0], Entry::Submenu { enabled: false, .. }));
+    assert!(matches!(&picture[1], Entry::Submenu { enabled: false, .. }));
+    let video = build(&state());
+    assert!(matches!(&video[0], Entry::Submenu { enabled: true, .. }));
+    assert!(matches!(&video[1], Entry::Submenu { enabled: true, .. }));
+    for action in [
+        Action::PreviousFile,
+        Action::ToggleSlideshow,
+        Action::ImageZoomIn,
+    ] {
+        assert!(entry_for(&video, &action).is_none(), "{action:?}");
+    }
+}
+
+#[test]
+fn the_zoom_submenu_checks_fit_or_actual_size_and_the_rotation_shows_its_key() {
+    i18n::set_language(i18n::Lang::En);
+    let mut s = picture_state();
+    s.rotation = 90;
+    let e = build(&s);
+    let video = items(&e[3]);
+    let zoom = video
+        .iter()
+        .find(|e| matches!(e, Entry::Submenu { label, .. } if label == i18n::text(Key::MenuZoom)))
+        .unwrap();
+    assert!(matches!(zoom, Entry::Submenu { enabled: true, .. }));
+    assert_eq!(checked_labels(zoom).len(), 1);
+    assert!(checked_labels(zoom)[0].starts_with(i18n::text(Key::ZoomFit)));
+    // Zoomed to 1:1: the actual size is the checked one.
+    s.image_view = Some(lanterna_core::ImageViewState {
+        scale: 1.0,
+        fit: false,
+        pannable: true,
+    });
+    let e = build(&s);
+    let zoom = items(&e[3])
+        .iter()
+        .find(|e| matches!(e, Entry::Submenu { label, .. } if label == i18n::text(Key::MenuZoom)))
+        .unwrap();
+    assert!(checked_labels(zoom)[0].starts_with(i18n::text(Key::ZoomActual)));
+    // The turn has its key in the picture scope, and every angle is offered.
+    let rotate = video
+        .iter()
+        .find(|e| matches!(e, Entry::Submenu { label, .. } if label.starts_with(i18n::text(Key::MenuRotate))))
+        .unwrap();
+    assert!(matches!(rotate, Entry::Submenu { label, .. } if label.contains("(R)")));
+    assert_eq!(items(rotate).len(), ROTATIONS.len());
+    assert_eq!(checked_labels(rotate), ["90\u{b0}"]);
+    // A 360 view has no zoom of its own to offer.
+    s.is_360 = true;
+    let e = build(&s);
+    let zoom = items(&e[3])
+        .iter()
+        .find(|e| matches!(e, Entry::Submenu { label, .. } if label == i18n::text(Key::MenuZoom)))
+        .unwrap();
+    assert!(matches!(zoom, Entry::Submenu { enabled: false, .. }));
+}
+
+#[test]
+fn the_interval_choices_check_the_current_one_and_keep_an_unlisted_one() {
+    i18n::set_language(i18n::Lang::En);
+    let values = |current| -> Vec<(Action, bool)> {
+        slideshow_interval_entries(current)
+            .into_iter()
+            .filter_map(|e| match e {
+                Entry::Item {
+                    action, checked, ..
+                } => Some((action, checked)),
+                _ => None,
+            })
+            .collect()
+    };
+    let listed = values(5);
+    assert_eq!(listed.len(), 7);
+    assert_eq!(listed.iter().filter(|(_, on)| *on).count(), 1);
+    assert_eq!(listed[2], (Action::SlideshowInterval(5), true));
+    let unlisted = values(15);
+    assert_eq!(unlisted.len(), 8);
+    assert_eq!(unlisted[4], (Action::SlideshowInterval(15), true));
+}

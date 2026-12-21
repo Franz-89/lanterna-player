@@ -131,6 +131,8 @@ pub fn build(
         bounds: Cell::new(None),
         widget: video.clone(),
         hold: Rc::new(Cell::new(0)),
+        image: Cell::new(false),
+        keep_window: Cell::new(false),
     });
     SIZING.with(|s| *s.borrow_mut() = Rc::downgrade(&sizing));
     // The compositor's own idea of the largest window, for the sizing.

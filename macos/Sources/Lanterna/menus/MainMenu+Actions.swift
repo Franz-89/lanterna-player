@@ -71,6 +71,14 @@ extension MainMenu {
         case .secondaryPosition(let position): controls.changeSecondaryPosition(position)
         case .subtitleSync: controls.subtitleSync.toggle()
         case .undoSubtitleSync: controls.subtitleSync.undo()
+        case .previousFile: controls.stepFile(forward: false)
+        case .nextFile: controls.stepFile(forward: true)
+        case .toggleSlideshow: controls.toggleSlideshow()
+        case .slideshowInterval(let secs): controls.changeSettings { $0.slideshowIntervalSecs = secs }
+        case .imageFit: controls.resetImageView()
+        case .imageActualSize: controls.toggleImageActualSize()
+        case .imageZoomIn: controls.zoomImage(steps: 1)
+        case .imageZoomOut: controls.zoomImage(steps: -1)
         }
     }
 
@@ -92,6 +100,11 @@ extension MainMenu {
     @objc func seekBack(_ sender: Any?) { seek(-Double(seekStep)) }
     @objc func nextFile(_ sender: Any?) { player()?.stepFile(forward: true) }
     @objc func previousFile(_ sender: Any?) { player()?.stepFile(forward: false) }
+    @objc func toggleSlideshow(_ sender: Any?) { controls.toggleSlideshow() }
+    @objc func imageFit(_ sender: Any?) { controls.resetImageView() }
+    @objc func imageActualSize(_ sender: Any?) { controls.toggleImageActualSize() }
+    @objc func imageZoomIn(_ sender: Any?) { controls.zoomImage(steps: 1) }
+    @objc func imageZoomOut(_ sender: Any?) { controls.zoomImage(steps: -1) }
     @objc func nextChapter(_ sender: Any?) { controls.jumpChapter(forward: true) }
     @objc func previousChapter(_ sender: Any?) { controls.jumpChapter(forward: false) }
     @objc func speedUp(_ sender: Any?) { setSpeed(controls.state.speed + 0.25) }

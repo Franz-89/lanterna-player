@@ -168,6 +168,10 @@ impl Inner {
             self.look_move(x, y);
             return;
         }
+        if self.s.borrow().image_pan.is_some() {
+            self.image_pan_move(x, y);
+            return;
+        }
         self.maybe_move_window(gesture, x, y);
         let (pressed, drag) = {
             let s = self.s.borrow();
@@ -192,6 +196,7 @@ impl Inner {
     pub(crate) fn reset_press(self: &Rc<Self>) {
         self.panel_cancel();
         self.end_look(false);
+        self.end_image_pan();
         {
             let mut s = self.s.borrow_mut();
             s.window_drag_from = None;
@@ -243,6 +248,10 @@ impl Inner {
             return;
         }
         if self.end_look(true) {
+            self.activity();
+            return;
+        }
+        if self.end_image_pan() {
             self.activity();
             return;
         }

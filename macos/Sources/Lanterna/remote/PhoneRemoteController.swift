@@ -251,11 +251,15 @@ final class PhoneRemoteController {
             }
         }
         let casting = controls.cast.isActive
+        // A still picture has no time, no play or pause, no sound and no speed.
+        let profile = controls.profile
+        let timed = media && profile.timeline
         return PhoneState(
             title: media ? WindowTitle.make(mediaTitle: controls.info?.title, path: controls.info?.path) : "",
-            media: media, canSeek: media && s.duration > 0, position: s.position, duration: s.duration, paused: s.paused,
-            volume: s.volume, muted: s.muted, volumeEnabled: !controls.passthroughActive, volumeMax: controls.volumeRange,
-            speed: s.speed, speedEnabled: !casting, fullscreen: controls.window.styleMask.contains(.fullScreen),
+            media: media, canSeek: timed && s.duration > 0, position: timed ? s.position : 0, duration: timed ? s.duration : 0,
+            paused: !profile.playPause || s.paused,
+            volume: s.volume, muted: s.muted, volumeEnabled: profile.volume && !controls.passthroughActive, volumeMax: controls.volumeRange,
+            speed: s.speed, speedEnabled: profile.speed && !casting, fullscreen: controls.window.styleMask.contains(.fullScreen),
             canFullscreen: media && !controls.isAudio, previous: media && controls.canStep(forward: false),
             next: media && controls.canStep(forward: true), audio: list(.audio), subtitles: list(.subtitle),
             audioId: s.audioTrack, subtitleId: s.subtitleTrack, skip: media ? skipOffer() : nil)

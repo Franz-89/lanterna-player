@@ -196,6 +196,7 @@ text_functions! {
     first_file => FirstFile,
     frame_back => FrameBack,
     frame_forward => FrameForward,
+    image_files => ImageFiles,
     last_file => LastFile,
     load_subtitles => LoadSubtitles,
     load_subtitles_title => LoadSubtitlesTitle,
@@ -290,6 +291,14 @@ pub fn shortcut_spoken(keys: &str, description: &str) -> String {
         Key::ShortcutsSpoken,
         &[("keys", keys), ("description", description)],
     )
+}
+
+/// OSD text for the zoom of a picture: the percentage, or "Fit" while it fills the window.
+pub fn image_zoom(percent: Option<u32>) -> String {
+    match percent {
+        Some(percent) => format_text(Key::OsdZoom, &[("percent", &percent.to_string())]),
+        None => text(Key::ZoomFit).to_owned(),
+    }
 }
 
 /// OSD text for the field of view of a 360 video.

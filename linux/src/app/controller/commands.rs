@@ -368,18 +368,31 @@ impl Controller {
         });
     }
 
+    /// Starts or stops the slideshow of the open picture; the state comes back with the
+    /// playback state. It stays off when there is no other picture to go to.
+    pub fn set_slideshow(&self, on: bool) {
+        self.run("slideshow", None, move |p| p.set_slideshow(on).map(|_| ()));
+    }
+
     /// Turns the open file to `degrees` (0, 90, 180 or 270) on top of its own rotation and
     /// remembers it for the file; [`Update::Rotated`] follows. Nothing happens when the file is
     /// already turned that far, is a sphere, or is not the open one any more.
     pub fn rotate(&self, degrees: u32) {
-        let Some(path) = self.media.borrow().as_ref().map(|m| m.path.clone()) else {
+        let Some((path, picture)) = self.media.borrow().as_ref().map(|m| {
+            let picture = lanterna_core::MediaProfile::for_info(m).zoom_pan;
+            (m.path.clone(), picture)
+        }) else {
             return;
         };
+        // The core keeps no preferences for a picture: its rotation is compared here.
+        if picture && self.file_preferences().rotation.unwrap_or_default() == degrees {
+            return;
+        }
         let bridge = self.bridge.clone();
         self.run("video rotation", None, move |p| {
             if p.state().path.as_deref() == Some(path.as_str())
                 && !p.projection().is_360()
-                && p.file_preferences().rotation.unwrap_or_default() != degrees
+                && (picture || p.file_preferences().rotation.unwrap_or_default() != degrees)
             {
                 p.set_rotation(degrees)?;
                 let effective = (p.source_rotation()? + degrees) % 360;

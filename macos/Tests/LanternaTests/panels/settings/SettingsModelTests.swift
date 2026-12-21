@@ -215,7 +215,7 @@ final class SettingsModelTests: XCTestCase {
     func testRowsAreInTheGroupsOfTheWindowsPanel() {
         let rows = SettingsRows.rows(for: settings())
         XCTAssertEqual(rows.map(\.id), [
-            .rememberPosition, .rememberRecent, .hardwareDecoding, .seekStep, .skipIntro, .autoNextEpisode, .castQuality,
+            .rememberPosition, .rememberRecent, .hardwareDecoding, .seekStep, .skipIntro, .autoNextEpisode, .slideshowInterval, .castQuality,
             .audioLanguage, .clearerDialogue, .audioPassthrough, .volumeStep,
             .subtitleLanguage, .subtitleMode, .subtitleSize, .subtitleBackground,
             .speechModel, .graphicsCard, .translationModel, .translateAuto, .saveSubtitles, .speechSpace,
@@ -227,7 +227,7 @@ final class SettingsModelTests: XCTestCase {
         let playback = index(.rememberPosition, in: rows), recent = index(.rememberRecent, in: rows)
         XCTAssertEqual(p.rowTop(playback), Theme.settingsHeaderH + 30)
         XCTAssertEqual(p.rowTop(recent) - p.rowTop(playback), Theme.settingsSwitchRowH)
-        let audio = index(.audioLanguage, in: rows), cast = index(.castQuality, in: rows), seek = index(.autoNextEpisode, in: rows)
+        let audio = index(.audioLanguage, in: rows), cast = index(.castQuality, in: rows), seek = index(.slideshowInterval, in: rows)
         XCTAssertEqual(p.rowTop(cast) - p.rowTop(seek), rows[seek].height)
         XCTAssertEqual(p.rowTop(audio) - p.rowTop(cast), rows[cast].height + 30)
         let window = index(.windowSize, in: rows)
@@ -467,5 +467,28 @@ final class SettingsAccessibilityAndClickTests: XCTestCase {
         XCTAssertFalse(outcomes().contains(.close))
         XCTAssertNotNil(panel.superview)
         XCTAssertFalse(panel.isHidden)
+    }
+}
+
+extension SettingsModelTests {
+    func testTheRowOffersTheIntervalsAndRoundTripsEachOne() {
+        for (index, secs) in ([2, 3, 5, 10, 20, 30, 60] as [UInt32]).enumerated() {
+            var s = settings()
+            _ = SettingsRows.apply(SettingsChange(row: .slideshowInterval, index: index), to: &s)
+            XCTAssertEqual(s.slideshowIntervalSecs, secs)
+            let row = SettingsRows.rows(for: s).first { $0.id == .slideshowInterval }
+            XCTAssertEqual(row?.selected, index)
+        }
+    }
+
+    func testAnUnlistedValueIsShownAsItIsAndSteppingMovesToTheNextPreset() {
+        var s = settings()
+        s.slideshowIntervalSecs = 15
+        let row = SettingsRows.rows(for: s).first { $0.id == .slideshowInterval }
+        guard case .stepper(let options, let selected)? = row?.control else { return XCTFail("a stepper") }
+        XCTAssertEqual(options.count, 8)
+        XCTAssertEqual(selected, 4)
+        XCTAssertTrue(SettingsRows.apply(SettingsChange(row: .slideshowInterval, index: 5), to: &s))
+        XCTAssertEqual(s.slideshowIntervalSecs, 20)
     }
 }

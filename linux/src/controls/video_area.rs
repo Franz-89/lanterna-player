@@ -43,6 +43,12 @@ impl Inner {
             self.look_move(x, y);
             return;
         }
+        if self.drag_pans_image() {
+            // An enlarged picture: the drag moves the picture, from the point of the press.
+            self.begin_image_pan((fx, fy));
+            self.image_pan_move(x, y);
+            return;
+        }
         if self.window.is_fullscreen() {
             return;
         }

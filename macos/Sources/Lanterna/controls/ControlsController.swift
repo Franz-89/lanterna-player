@@ -355,10 +355,12 @@ final class ControlsController: NSObject {
         // A new file is starting (playlist jump, auto-advance, open): the loop belonged to the old one.
         if abLoop != .off, old.path != new.path { abLoop = .off }
         // The local pause that goes with casting is not the user's: no glyph, and the TV's state rules the bar.
-        if hasMedia, old.paused != new.paused, !cast.isActive {
+        // A picture that cannot be paused shows neither the glyph nor the bar for it.
+        if hasMedia, old.paused != new.paused, !cast.isActive, profile.playPause {
             if !new.eofReached, !isAudio { view.glyph.pop(playing: !new.paused) }
             if new.paused { showControls() } else { lastActivity = Date() }
         }
+        if hasMedia, old.slideshow != new.slideshow { slideshowChanged(running: new.slideshow) }
         if new.eofReached, !old.eofReached, !cast.isActive { showControls() }
         if hasMedia, old.paused != new.paused || old.eofReached != new.eofReached { series.stateChanged(old: old) }
         if let settling, abs(new.position - settling.target) < 1 || Date() > settling.until { self.settling = nil }

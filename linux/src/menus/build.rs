@@ -184,14 +184,158 @@ pub fn delay_millis(seconds: f64) -> i64 {
     (seconds * 1000.0).round() as i64
 }
 
-/// A label followed by the keys of `commands`, taken from the keyboard table the F1 panel shows.
+/// A label followed by the keys of `commands` for videos, taken from the keyboard table the F1
+/// panel shows.
 pub(super) fn menu_keys(label: &str, commands: &[Command]) -> String {
+    menu_keys_in(label, commands, KeyScope::Timed)
+}
+
+/// A label followed by the keys of `commands` in `scope`: the binding made for that scope first,
+/// then one that acts in it.
+pub(super) fn menu_keys_in(label: &str, commands: &[Command], scope: KeyScope) -> String {
     let keys: Vec<String> = commands
         .iter()
-        .filter_map(|cmd| input::BINDINGS.iter().find(|b| b.command == *cmd))
+        .filter_map(|cmd| input::binding_for(*cmd, scope))
         .map(|b| input::caps(b, false).join("+"))
         .collect();
     i18n::menu_keys(label, &keys.join(" / "))
+}
+
+/// The slideshow interval choices as radio entries (the seconds the picture stays), with the
+/// current one checked; an interval that is not on the list is shown too.
+pub fn slideshow_interval_entries(current: u32) -> Vec<Entry> {
+    let (values, selected) = crate::panels::settings::slideshow_interval_values(current);
+    values
+        .into_iter()
+        .enumerate()
+        .map(|(i, secs)| {
+            radio(
+                Action::SlideshowInterval(secs),
+                i18n::seek_step(secs),
+                i == selected,
+            )
+        })
+        .collect()
+}
+
+/// The rotation choices as radio entries.
+pub fn rotation_entries(s: &MenuState, enabled: bool) -> Vec<Entry> {
+    ROTATIONS
+        .into_iter()
+        .map(|degrees| {
+            radio_when(
+                Action::Rotate(degrees),
+                format!("{degrees}\u{b0}"),
+                s.rotation == degrees,
+                enabled,
+            )
+        })
+        .collect()
+}
+
+/// The choices of the 360 submenu: the modes, then the horizon and the view.
+pub fn projection_entries(s: &MenuState) -> Vec<Entry> {
+    let mut spherical: Vec<Entry> = projection_choices()
+        .into_iter()
+        .map(|(choice, _, label)| radio(Action::Projection(choice), label, s.projection == choice))
+        .collect();
+    spherical.push(Entry::Separator);
+    spherical.push(toggle(
+        Action::ToggleLevelHorizon,
+        i18n::text(i18n::Key::LevelHorizon),
+        s.level_horizon,
+        s.is_360 && s.can_level,
+        None,
+    ));
+    spherical.push(plain(
+        Action::ResetView,
+        i18n::reset_view(),
+        s.is_360,
+        s.is_360.then_some("r"),
+    ));
+    spherical
+}
+
+/// The Zoom submenu of a flat picture.
+fn zoom_submenu(s: &MenuState, scope: KeyScope) -> Entry {
+    let enabled = s.has_media && s.profile.zoom_pan && !s.is_360;
+    let fit = s.image_view.is_none_or(|v| v.fit);
+    let actual = s
+        .image_view
+        .is_some_and(|v| !v.fit && (v.scale - 1.0).abs() < 0.005);
+    Entry::Submenu {
+        label: i18n::text(Key::MenuZoom).into(),
+        enabled,
+        items: vec![
+            radio_when(
+                Action::ImageFit,
+                menu_keys_in(i18n::text(Key::ZoomFit), &[Command::ImageResetView], scope),
+                fit,
+                enabled,
+            ),
+            radio_when(
+                Action::ImageActualSize,
+                menu_keys_in(
+                    i18n::text(Key::ZoomActual),
+                    &[Command::ImageToggleActualSize],
+                    scope,
+                ),
+                actual,
+                enabled,
+            ),
+            Entry::Separator,
+            plain(
+                Action::ImageZoomIn,
+                menu_keys_in(
+                    i18n::text(Key::ShortcutZoomIn),
+                    &[Command::ImageZoom(1)],
+                    scope,
+                ),
+                enabled,
+                None,
+            ),
+            plain(
+                Action::ImageZoomOut,
+                menu_keys_in(
+                    i18n::text(Key::ShortcutZoomOut),
+                    &[Command::ImageZoom(-1)],
+                    scope,
+                ),
+                enabled,
+                None,
+            ),
+        ],
+    }
+}
+
+/// What the Playback submenu starts with for a picture: the folder and the slideshow.
+fn picture_playback(s: &MenuState, scope: KeyScope) -> Vec<Entry> {
+    vec![
+        plain(
+            Action::PreviousFile,
+            menu_keys_in(i18n::acc_previous(), &[Command::PreviousFile], scope),
+            s.has_previous,
+            None,
+        ),
+        plain(
+            Action::NextFile,
+            menu_keys_in(i18n::acc_next(), &[Command::NextFile], scope),
+            s.has_next,
+            None,
+        ),
+        toggle(
+            Action::ToggleSlideshow,
+            menu_keys_in(
+                i18n::text(Key::Slideshow),
+                &[Command::ToggleSlideshow],
+                scope,
+            ),
+            s.slideshow,
+            s.has_media && (s.slideshow || s.playlist_count > 1),
+            None,
+        ),
+        Entry::Separator,
+    ]
 }
 
 /// The choices of the "Sleep timer" submenu: what to wait for, then what to do at the end. An
@@ -623,6 +767,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             playlist_count: s.playlist_count,
         },
     );
+    let scope = KeyScope::for_state(s.has_media, s.profile, s.is_360);
     let mut audio = audio_track_entries(s);
     audio.push(Entry::Separator);
     audio.extend(audio_delay_items(
@@ -712,28 +857,16 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         .iter()
         .map(|a| radio(Action::Aspect(*a), a.label(), s.aspect == *a))
         .collect();
-    let mut spherical: Vec<Entry> = projection_choices()
-        .into_iter()
-        .map(|(choice, _, label)| radio(Action::Projection(choice), label, s.projection == choice))
-        .collect();
-    spherical.push(Entry::Separator);
-    spherical.push(toggle(
-        Action::ToggleLevelHorizon,
-        i18n::text(i18n::Key::LevelHorizon),
-        s.level_horizon,
-        s.is_360 && s.can_level,
-        None,
-    ));
-    spherical.push(plain(
-        Action::ResetView,
-        i18n::reset_view(),
-        s.is_360,
-        Some("r"),
-    ));
-    let playback = vec![
+    let spherical = projection_entries(s);
+    let mut playback = if s.profile.slideshow {
+        picture_playback(s, scope)
+    } else {
+        Vec::new()
+    };
+    playback.extend([
         Entry::Submenu {
             label: i18n::menu_speed().into(),
-            enabled: s.has_media,
+            enabled: s.has_media && s.profile.speed,
             items: speeds,
         },
         Entry::Submenu {
@@ -764,17 +897,29 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             can.playlist,
             Some("<Control>p"),
         ),
-        intro_submenu(&s.intro),
-        sleep_submenu(&s.sleep),
-        toggle(
-            Action::PhoneRemote,
-            i18n::text(Key::RemoteMenu),
-            s.remote_on,
-            !s.pip,
-            None,
-        ),
-    ];
-    let video_items = vec![
+    ]);
+    // A slideshow has no series and no sleep timer.
+    if !s.profile.slideshow {
+        playback.push(intro_submenu(&s.intro));
+        playback.push(sleep_submenu(&s.sleep));
+    }
+    playback.push(toggle(
+        Action::PhoneRemote,
+        i18n::text(Key::RemoteMenu),
+        s.remote_on,
+        !s.pip,
+        None,
+    ));
+    let rotate_label = if scope == KeyScope::Image {
+        menu_keys_in(
+            i18n::text(i18n::Key::MenuRotate),
+            &[Command::RotateStep(1)],
+            scope,
+        )
+    } else {
+        i18n::text(i18n::Key::MenuRotate).to_owned()
+    };
+    let mut video_items = vec![
         plain(
             Action::ShowStatistics,
             i18n::text(i18n::Key::StatisticsTitle),
@@ -791,22 +936,12 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             i18n::text(i18n::Key::MenuFillScreen),
             s.fill_screen,
             can.fill_screen,
-            Some("z"),
+            can.fill_screen.then_some("z"),
         ),
         Entry::Submenu {
-            label: i18n::text(i18n::Key::MenuRotate).into(),
+            label: rotate_label,
             enabled: can.rotate,
-            items: ROTATIONS
-                .into_iter()
-                .map(|degrees| {
-                    radio_when(
-                        Action::Rotate(degrees),
-                        format!("{degrees}\u{b0}"),
-                        s.rotation == degrees,
-                        can.rotate,
-                    )
-                })
-                .collect(),
+            items: rotation_entries(s, can.rotate),
         },
         Entry::Submenu {
             label: i18n::menu_360().into(),
@@ -821,17 +956,25 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             Some("<Control>s"),
         ),
     ];
-    let has_video_menu =
-        can.aspect || can.fill_screen || can.rotate || can.view360 || can.screenshot;
+    if s.profile.zoom_pan {
+        video_items.insert(1, zoom_submenu(s, scope));
+    }
+    let has_video_menu = can.aspect
+        || can.fill_screen
+        || can.rotate
+        || can.view360
+        || can.screenshot
+        || (s.has_media && s.profile.zoom_pan);
     vec![
         Entry::Submenu {
             label: i18n::menu_audio().into(),
-            enabled: true,
+            enabled: !s.has_media || s.profile.volume,
             items: audio,
         },
         Entry::Submenu {
             label: i18n::menu_subtitles().into(),
-            enabled: true,
+            // Open without a file and for music too: it holds preferences. A picture has no use for them.
+            enabled: !s.has_media || s.profile.volume,
             items: subtitles,
         },
         Entry::Submenu {
@@ -853,7 +996,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         ),
         Entry::Submenu {
             label: i18n::text(i18n::Key::MenuCast).into(),
-            enabled: s.has_media,
+            enabled: s.has_media && s.profile.cast,
             items: build_cast(&s.cast),
         },
         Entry::Separator,

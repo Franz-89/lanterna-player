@@ -832,3 +832,30 @@ fn the_passthrough_row_follows_the_clearer_dialogue_with_its_hint() {
     );
     assert_eq!(rows[i].selected(), 0);
 }
+
+#[test]
+fn the_slideshow_interval_row_saves_the_presets_and_shows_an_unlisted_value() {
+    let mut s = Settings::default();
+    let rows = rows_for(&s, 0);
+    let i = at(&rows, RowId::SlideshowInterval);
+    assert_eq!(
+        rows[i].label,
+        i18n::text(i18n::Key::SettingSlideshowInterval)
+    );
+    assert!(at(&rows, RowId::AutoNextEpisode) < i);
+    assert_eq!(rows[i].option_count(), SLIDESHOW_INTERVALS.len());
+    for (index, secs) in SLIDESHOW_INTERVALS.into_iter().enumerate() {
+        let row = RowId::SlideshowInterval;
+        assert!(apply_change(&mut s, Change { row, index }));
+        assert_eq!(s.slideshow_interval_secs, secs);
+        let rows = rows_for(&s, 0);
+        assert_eq!(rows[at(&rows, row)].selected(), index);
+    }
+    // A value from the settings file that is not a preset stays in its place in the list.
+    s.slideshow_interval_secs = 15;
+    let rows = rows_for(&s, 0);
+    let row = &rows[at(&rows, RowId::SlideshowInterval)];
+    assert_eq!(row.option_count(), SLIDESHOW_INTERVALS.len() + 1);
+    assert_eq!(row.selected(), 4);
+    assert_eq!(row.selected_label(), i18n::seek_step(15));
+}

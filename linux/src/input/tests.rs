@@ -339,7 +339,7 @@ fn no_two_rows_conflict() {
         for b in &BINDINGS[i + 1..] {
             let same_keys = a.key == b.key && a.modifier == b.modifier;
             assert!(
-                !(same_keys && a.when.overlaps(b.when)),
+                !(same_keys && a.when.overlaps(b.when) && a.scope.overlaps(b.scope)),
                 "{a:?} conflicts with {b:?}"
             );
         }
@@ -410,17 +410,17 @@ fn empty_state_keeps_plain_up_and_down() {
 
 #[test]
 fn the_wheel_zooms_a_360_video_except_over_the_volume_controls() {
-    assert_eq!(wheel_target(true, false, false), WheelTarget::Zoom);
-    assert_eq!(wheel_target(true, true, false), WheelTarget::Zoom);
-    assert_eq!(wheel_target(true, false, true), WheelTarget::Volume);
-    assert_eq!(wheel_target(true, true, true), WheelTarget::Zoom);
+    assert_eq!(wheel_target(true, false, false, false), WheelTarget::Zoom);
+    assert_eq!(wheel_target(true, false, true, false), WheelTarget::Zoom);
+    assert_eq!(wheel_target(true, false, false, true), WheelTarget::Volume);
+    assert_eq!(wheel_target(true, false, true, true), WheelTarget::Zoom);
 }
 
 #[test]
 fn the_wheel_is_the_volume_on_flat_video() {
     for ctrl in [false, true] {
         for over in [false, true] {
-            assert_eq!(wheel_target(false, ctrl, over), WheelTarget::Volume);
+            assert_eq!(wheel_target(false, false, ctrl, over), WheelTarget::Volume);
         }
     }
 }
@@ -480,4 +480,170 @@ fn ctrl_l_asks_for_an_address_and_ctrl_v_opens_the_copied_one_even_with_nothing_
     assert!(works_without_media(Command::PasteAddress));
     // The statistics are of the open file.
     assert!(!works_without_media(Command::ShowStatistics));
+}
+
+#[test]
+fn the_wheel_zooms_a_flat_picture_with_or_without_ctrl_even_over_the_volume() {
+    for ctrl in [false, true] {
+        for over in [false, true] {
+            assert_eq!(
+                wheel_target(false, true, ctrl, over),
+                WheelTarget::ImageZoom
+            );
+        }
+    }
+    // A 360 view comes first.
+    assert_eq!(wheel_target(true, true, false, false), WheelTarget::Zoom);
+}
+
+#[test]
+fn picture_keys_map_in_the_picture_scope() {
+    assert_eq!(
+        map_image_key(Key::Left, NONE, false),
+        Some(Command::PreviousFile)
+    );
+    assert_eq!(
+        map_image_key(Key::Right, NONE, false),
+        Some(Command::NextFile)
+    );
+    assert_eq!(
+        map_image_key(Key::Space, NONE, false),
+        Some(Command::ToggleSlideshow)
+    );
+    // With the focus ring on a control, Space presses it.
+    assert_eq!(
+        map_image_key(Key::Space, NONE, true),
+        Some(Command::ActivateFocused)
+    );
+    assert_eq!(
+        map_image_key(c('z'), NONE, false),
+        Some(Command::ImageToggleActualSize)
+    );
+    for ch in ['+', '='] {
+        assert_eq!(
+            map_image_key(c(ch), NONE, false),
+            Some(Command::ImageZoom(1))
+        );
+        assert_eq!(
+            map_image_key(c(ch), CTRL, false),
+            Some(Command::ImageZoom(1))
+        );
+    }
+    for ch in ['-', '_'] {
+        assert_eq!(
+            map_image_key(c(ch), NONE, false),
+            Some(Command::ImageZoom(-1))
+        );
+        assert_eq!(
+            map_image_key(c(ch), CTRL, false),
+            Some(Command::ImageZoom(-1))
+        );
+    }
+    assert_eq!(
+        map_image_key(c('0'), CTRL, false),
+        Some(Command::ImageResetView)
+    );
+    assert_eq!(
+        map_image_key(c('r'), NONE, false),
+        Some(Command::RotateStep(1))
+    );
+    assert_eq!(
+        map_image_key(c('r'), SHIFT, false),
+        Some(Command::RotateStep(-1))
+    );
+    // The keys of every scope stay.
+    assert_eq!(
+        map_image_key(c('k'), NONE, false),
+        Some(Command::TogglePause)
+    );
+    assert_eq!(
+        map_image_key(c(','), NONE, false),
+        Some(Command::FrameStep(-1))
+    );
+    assert_eq!(
+        map_image_key(c('.'), NONE, false),
+        Some(Command::FrameStep(1))
+    );
+    assert_eq!(
+        map_image_key(Key::Left, SHIFT, false),
+        Some(Command::FrameOrMinute(-1))
+    );
+    assert_eq!(
+        map_image_key(c('f'), NONE, false),
+        Some(Command::ToggleFullscreen)
+    );
+}
+
+#[test]
+fn keys_that_mean_nothing_for_a_picture_map_to_nothing() {
+    for key in [
+        c('j'),
+        c('l'),
+        c('m'),
+        c('a'),
+        c('c'),
+        c('s'),
+        c('b'),
+        c('x'),
+        c('t'),
+        c('i'),
+        c('['),
+        c('1'),
+        Key::Up,
+        Key::Down,
+        Key::PageUp,
+        Key::Backspace,
+    ] {
+        assert_eq!(map_image_key(key, NONE, false), None, "{key:?}");
+    }
+    assert_eq!(map_image_key(Key::Left, CTRL, false), None);
+}
+
+#[test]
+fn video_keys_keep_their_meaning_outside_the_picture_scope() {
+    assert_eq!(map_key(Key::Right, NONE, false), Some(Command::SeekStep(1)));
+    assert_eq!(map_key(c('r'), NONE, false), Some(Command::ResetView));
+    assert_eq!(
+        map_key(c('z'), NONE, false),
+        Some(Command::ToggleFillScreen)
+    );
+    assert_eq!(map_key(c('+'), CTRL, false), Some(Command::ZoomView(1)));
+    // The picture keys do nothing there.
+    assert_eq!(map_key(c('+'), NONE, false), None);
+    assert_eq!(map_key(c('0'), CTRL, false), None);
+    assert_eq!(map_key(c('r'), SHIFT, false), Some(Command::ResetView));
+}
+
+#[test]
+fn the_scope_follows_the_open_file() {
+    use lanterna_core::{MediaKind, MediaProfile};
+    let image = MediaProfile::for_kind(MediaKind::Image);
+    let video = MediaProfile::for_kind(MediaKind::Video);
+    assert_eq!(KeyScope::for_state(true, image, false), KeyScope::Image);
+    assert_eq!(KeyScope::for_state(true, image, true), KeyScope::Timed);
+    assert_eq!(KeyScope::for_state(true, video, false), KeyScope::Timed);
+    assert_eq!(KeyScope::for_state(false, image, false), KeyScope::Timed);
+}
+
+#[test]
+fn tooltips_name_the_key_of_the_scope() {
+    i18n::set_language(i18n::Lang::En);
+    assert_eq!(
+        tooltip_key(Command::PreviousFile, KeyScope::Image).as_deref(),
+        Some("\u{2190}")
+    );
+    assert_eq!(
+        tooltip_key(Command::ToggleSlideshow, KeyScope::Image).as_deref(),
+        Some("Space")
+    );
+    assert_eq!(
+        tooltip_key(Command::ImageToggleActualSize, KeyScope::Image).as_deref(),
+        Some("z")
+    );
+    assert_eq!(
+        tooltip_key(Command::RotateStep(1), KeyScope::Image).as_deref(),
+        Some("r")
+    );
+    // A picture-only command has no key in the video scope.
+    assert_eq!(tooltip_key(Command::ToggleSlideshow, KeyScope::Timed), None);
 }

@@ -211,7 +211,16 @@ impl Model {
                 let r = layout::audio_bar_rect(w, (h - a.top).max(0.0));
                 Rect::new(r.x, r.y + a.top, r.w, r.h)
             }
-            None => layout::bar_rect(w, h, self.reserve_t(), self.pip),
+            None => {
+                let r = layout::bar_rect(w, h, self.reserve_t(), self.pip);
+                // The picture bar without a timeline is only as wide as its controls: centred.
+                let own = if self.bar.image {
+                    self.bar.width.min(r.w)
+                } else {
+                    r.w
+                };
+                Rect::new((r.x + (r.w - own) / 2.0).round(), r.y, own, r.h)
+            }
         }
     }
 
@@ -270,7 +279,7 @@ impl Model {
             Some(a) => layout::audio_bar_width(w, (h - a.top).max(0.0)),
             None => layout::bar_width_with_panel(w, self.reserve_t(), self.pip),
         };
-        if self.bar.width != bar_w {
+        if self.bar.max_width() != bar_w {
             self.bar.set_width(bar_w);
         }
         let height = self.panel_room(w, h);

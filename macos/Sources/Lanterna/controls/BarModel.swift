@@ -30,4 +30,13 @@ struct BarModel: Equatable {
     var chapters: [Double] = []
     /// The A-B repeat, drawn on the seek bar.
     var abLoop = AbLoop.off
+    /// A picture has no play/pause (a still) or no timeline (a still, or an animation without a duration).
+    var hasPlayPause = true
+    var hasTimeline = true
+    /// Picture bar: zoom works on this file, the picture is zoomed past Fit, a quarter turn works, the slideshow can start.
+    var canZoom = false
+    var zoomed = false
+    var canRotate = false
+    var canSlideshow = false
+    var slideshowOn = false
 }

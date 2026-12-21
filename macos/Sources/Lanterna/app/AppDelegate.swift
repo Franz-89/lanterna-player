@@ -269,7 +269,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // Turning the picture a quarter changes its shape: the window follows, as it does when a file opens.
         controls.onRotated = { [weak self] info in
             guard let self else { return }
-            window.fitRotated(toVideo: info.displaySize, mode: controller?.settings?.windowSize ?? .original)
+            // A picture keeps the window the way the user has it; a video takes the new shape.
+            if controls.profile.zoomPan {
+                window.keepSize(forVideo: info.displaySize)
+            } else {
+                window.fitRotated(toVideo: info.displaySize, mode: controller?.settings?.windowSize ?? .original)
+            }
         }
         ready.controller.onUserSeek = { [weak self] in self?.recent.userSeeked() }
         ready.controller.onError = { [weak self] message in self?.report(message) }
@@ -301,6 +306,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             guard let self else { return }
             addressFailed = false
             let audio = info.kind == .audio
+            let previousKind = controls.hasMedia ? controls.info?.kind : nil
             renderer?.fileLoaded(hasVideo: !audio && info.videoWidth > 0, headroom: videoView.edrHeadroom)
             // The low-resolution preview takes over from the original: only the picture changes.
             if controls.continuesSession(with: info) {
@@ -313,7 +319,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.setAudio(audio, rememberedWidth: audio ? AudioWidthStore.load(from: URL(fileURLWithPath: defaultDirs().configDir, isDirectory: true)) : nil)
             // After leaving the audio window the previous video frame is back, so the size rule applies to it.
             if !audio {
-                window.fit(toVideo: info.displaySize, mode: controller?.settings?.windowSize ?? .original, isAudio: false)
+                if ImageRules.shouldFitWindow(opening: info.kind, previous: previousKind) {
+                    window.fit(toVideo: info.displaySize, mode: controller?.settings?.windowSize ?? .original, isAudio: false)
+                } else {
+                    // From one picture to the next the window stays as it is; only its shape is learned.
+                    window.keepSize(forVideo: info.displaySize)
+                }
             }
             let title = WindowTitle.make(mediaTitle: info.title, path: info.path)
             window.title = audio ? Strings.audioWindowTitle(title: title, artist: info.artist) : title

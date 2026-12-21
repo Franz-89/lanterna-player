@@ -2,7 +2,7 @@
 //! windows/src/controls/bottom_bar.rs `BarView` / `apply_view`). No GTK in here.
 
 use super::layout::{
-    BarMode, LayoutParams, Rect, Shape, WidgetId, compute_layout_params, shape_of,
+    BarMode, LayoutParams, Rect, Shape, WidgetId, compute_layout_with_width, shape_of,
 };
 use super::volume::{NORMAL_FRACTION, NORMAL_VOLUME};
 use crate::draw::icons::Icon;
@@ -41,6 +41,16 @@ pub struct BarView {
     /// The file has at least one subtitle track.
     pub has_subtitles: bool,
     pub subtitles_on: bool,
+    /// The picture is shown as a sphere: the flat-picture controls are off.
+    pub is_360: bool,
+    /// Another file was asked for and has not loaded yet.
+    pub loading: bool,
+    /// The picture is zoomed past Fit: the zoom button goes back to Fit.
+    pub image_zoomed: bool,
+    /// The slideshow runs.
+    pub slideshow: bool,
+    /// The playlist has more than one file, so a slideshow can start.
+    pub can_slideshow: bool,
     /// The settings are open: the gear shows it.
     pub gear_open: bool,
     /// A TV is known and a file is open: the cast button is shown.
@@ -142,15 +152,23 @@ impl Widget {
 
 pub struct Bar {
     pub widgets: Vec<Widget>,
+    /// The width the bar has: all of `max_width`, except for the picture bar without a timeline,
+    /// which is as wide as its controls.
     pub width: f32,
+    /// The most the bar may take.
+    max_width: f32,
     /// Picture-in-Picture: the compact bar with restore, play / pause and close.
     pub pip: bool,
     /// The compact audio window: one row of controls beside the cover.
     pub audio: bool,
+    /// A picture is open: the bar of image mode.
+    pub image: bool,
     /// The Picture-in-Picture button may be shown (not for audio files).
     pip_allowed: bool,
     /// The cast button takes part in the layout.
     pub cast: bool,
+    play_pause: bool,
+    timeline: bool,
     volume_expand_t: f32,
     elapsed_w: f32,
     total_w: f32,
@@ -209,6 +227,9 @@ impl Bar {
                 WidgetId::Subtitles,
                 icon(Icon::ClosedCaption, PANEL_ICON_SIZE),
             ),
+            Widget::new(WidgetId::Zoom, icon(Icon::ZoomIn, PANEL_ICON_SIZE)),
+            Widget::new(WidgetId::Rotate, icon(Icon::RotateRight, PANEL_ICON_SIZE)),
+            Widget::new(WidgetId::Slideshow, icon(Icon::Slideshow, PANEL_ICON_SIZE)),
             Widget::new(WidgetId::Settings, icon(Icon::Settings, PANEL_ICON_SIZE)),
             Widget::new(
                 WidgetId::Pip,
@@ -230,10 +251,14 @@ impl Bar {
         let mut bar = Bar {
             widgets,
             width: 0.0,
+            max_width: 0.0,
             pip: false,
             audio: false,
+            image: false,
             pip_allowed: true,
             cast: false,
+            play_pause: true,
+            timeline: true,
             volume_expand_t: 0.0,
             elapsed_w: 48.0,
             total_w: 56.0,
@@ -256,6 +281,8 @@ impl Bar {
             BarMode::Pip
         } else if self.audio {
             BarMode::Audio
+        } else if self.image {
+            BarMode::Image
         } else {
             BarMode::Full
         }
@@ -277,6 +304,14 @@ impl Bar {
         }
     }
 
+    /// Switches between the full bar and the one of a picture.
+    pub fn set_image(&mut self, image: bool) {
+        if self.image != image {
+            self.image = image;
+            self.relayout();
+        }
+    }
+
     /// How far the volume slider has opened, 0..1.
     pub fn volume_expand_t(&self) -> f32 {
         self.volume_expand_t
@@ -294,22 +329,30 @@ impl Bar {
         true
     }
 
-    /// Re-lays out the widgets for a bar `width` wide.
+    /// Re-lays out the widgets for a bar that may be `width` wide.
     pub fn set_width(&mut self, width: f32) {
-        self.width = width;
+        self.max_width = width;
         self.relayout();
     }
 
+    /// The most the bar may take, whatever width its controls leave it.
+    pub fn max_width(&self) -> f32 {
+        self.max_width
+    }
+
     fn relayout(&mut self) {
-        let layout = compute_layout_params(&LayoutParams {
-            width: self.width,
+        let (width, layout) = compute_layout_with_width(&LayoutParams {
+            width: self.max_width,
             mode: self.mode(),
             pip_allowed: self.pip_allowed,
             cast: self.cast,
+            play_pause: self.play_pause,
+            timeline: self.timeline,
             volume_expand_t: self.volume_expand_t,
             elapsed_w: self.elapsed_w,
             total_w: self.total_w,
         });
+        self.width = width;
         for w in &mut self.widgets {
             if matches!(w.kind, Kind::Prompt(_)) {
                 continue;
@@ -534,11 +577,15 @@ impl Bar {
         }) + theme::BAR_TIME_PAD;
         if self.cast != v.cast_available
             || self.pip_allowed != v.profile.pip
+            || self.play_pause != v.profile.play_pause
+            || self.timeline != v.profile.timeline
             || (self.elapsed_w - next_elapsed_w).abs() > 0.5
             || (self.total_w - next_total_w).abs() > 0.5
         {
             self.cast = v.cast_available;
             self.pip_allowed = v.profile.pip;
+            self.play_pause = v.profile.play_pause;
+            self.timeline = v.profile.timeline;
             self.elapsed_w = next_elapsed_w;
             self.total_w = next_total_w;
             self.relayout();
@@ -666,6 +713,33 @@ impl Bar {
                 } else {
                     Icon::ClosedCaptionDisabled
                 },
+                size: icon_s,
+            };
+        });
+        set(self, WidgetId::Zoom, &|w| {
+            w.enabled = v.has_media && v.profile.zoom_pan && !v.is_360;
+            w.active = v.image_zoomed;
+            w.kind = Kind::Icon {
+                icon: if v.image_zoomed {
+                    Icon::ZoomOut
+                } else {
+                    Icon::ZoomIn
+                },
+                size: icon_s,
+            };
+        });
+        set(self, WidgetId::Rotate, &|w| {
+            w.enabled = v.has_media && v.profile.rotate && !v.is_360 && !v.loading;
+            w.kind = Kind::Icon {
+                icon: Icon::RotateRight,
+                size: icon_s,
+            };
+        });
+        set(self, WidgetId::Slideshow, &|w| {
+            w.enabled = v.has_media && v.profile.slideshow && (v.slideshow || v.can_slideshow);
+            w.active = v.slideshow;
+            w.kind = Kind::Icon {
+                icon: Icon::Slideshow,
                 size: icon_s,
             };
         });
