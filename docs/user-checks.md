@@ -137,6 +137,14 @@ Use the network-enabled DLL set alongside the Windows executable. For a developm
 - [ ] Tooltips & YouTube keys: hover buttons for `400` ms to verify `"Name (key)"` tooltips (`P`, `K`, `N`, `M`, `C`, `I`, `F`, etc.); verify `0`–`9` jump to `0%`–`90%`, `<` / `>` change speed (even on non-US keyboards), and `,` / `.` step frames when paused; inspect F1 shortcuts overlay.
 - [ ] Narrator / UI Automation: Tab through the bar left to right, verify `Volume` exposes range/offscreen when collapsed, `Subtitles` announces toggle and disabled state, and `Previous` / `Next` / `Elapsed` / `Total` / `Settings` / `Pip` invoke properly. In gear, verify that categories announce their current values and the submenu owner reports expanded. Collapse it and check that focus returns to the category.
 
+## Linux control bar (as on Windows)
+
+- [ ] On Linux (GNOME, Wayland and X11, scale 100 % and 200 %): the bar is one 60 px row with crisp icons; Previous/Next are dimmed when there is no neighbour; the volume slider opens when the pointer is on the speaker or when Tab focuses it, and shows an amber part above 100 % with a gap at 100 %; the gear opens the settings panel and stays lit while it is open; CC shows an underline when subtitles are on and is dimmed when the file has none; Picture-in-Picture starts from its button.
+- [ ] Hover the seek bar of a chaptered video: thumbnail, chapter name and time stack as on Windows. Clicking the elapsed or total time switches to the remaining time.
+- [ ] Narrow the window step by step: Picture-in-Picture, Cast, total time, Previous/Next and elapsed time hide in that order, and the seek bar never shrinks below its minimum.
+- [ ] Audio file: the compact window opens 660 px wide, cannot be narrower than 432 px, and has one row with a slider that opens.
+- [ ] Keys: `C`, `0`–`9`, `,` and `.` (paused), `<` and `>`; the shortcuts panel lists them.
+
 ## Items still open in the plan that depend on you
 
 - [ ] Taskbar (phase 3, Windows): check the button icons in the preview and the progress on the Lanterna button. The taskbar is hidden on this PC; the ready-to-use script is `windows/tools/check-taskbar.ps1`.

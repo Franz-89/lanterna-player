@@ -115,63 +115,60 @@ pub(super) fn draw_widget(p: &Painter, w: &Widget) {
     let r = w.rect;
     let radius = r.h / 2.0;
     match &w.kind {
-        Kind::Icon(icon) => {
-            let is_play = w.id == WidgetId::PlayPause;
-            if is_play {
-                p.medallion(r, theme::MEDALLION);
-            }
+        Kind::Icon { icon, size } => {
             draw_hover(p, w);
             if w.pressed && w.enabled {
                 p.fill_rrect(r.inflate(-1.0, -1.0), radius - 1.0, theme::PRESSED_BG);
             }
             let color = if !w.enabled {
                 theme::ICON_DISABLED
-            } else if w.active {
+            } else if w.id == WidgetId::Cast && w.active {
                 theme::WARM
             } else {
                 theme::ICON
             };
-            let size = if is_play {
-                theme::PLAY_ICON_SIZE
+            // The gear turns a little while the settings are open.
+            let angle = if w.id == WidgetId::Settings && w.active {
+                30.0
             } else {
-                theme::ICON_SIZE
+                0.0
             };
-            // The visual centre of the triangular play glyph is left of its box centre.
             let (cx, cy) = r.center();
-            let dx = if *icon == Icon::Play { 1.0 } else { 0.0 };
-            p.icon(*icon, cx + dx, cy, size, color);
-            if w.active {
-                p.fill_circle(cx, cy + 13.0, 1.6, theme::WARM);
+            p.icon_rotated(*icon, cx, cy, *size, color, angle);
+            // A line under the CC while the subtitles are on.
+            if w.id == WidgetId::Subtitles && w.active {
+                p.fill_rrect(
+                    Rect::new(
+                        cx - theme::CC_UNDERLINE_W / 2.0,
+                        cy + theme::CC_UNDERLINE_OFFSET,
+                        theme::CC_UNDERLINE_W,
+                        theme::CC_UNDERLINE_H,
+                    ),
+                    theme::CC_UNDERLINE_H / 2.0,
+                    theme::WARM,
+                );
             }
         }
-        Kind::Label {
-            text,
-            right_aligned,
-        } => {
+        Kind::Label { text, .. } => {
             draw_hover(p, w);
-            let color = if w.enabled && *right_aligned {
-                theme::TEXT
-            } else {
-                theme::TEXT_DIM
-            };
             if w.pressed && w.clickable {
                 p.fill_rrect(r, radius, theme::PRESSED_BG);
             }
             p.text(
                 text,
                 r,
-                if *right_aligned {
-                    Align::Right
+                Align::Center,
+                Font::TIME,
+                if w.enabled {
+                    theme::TEXT
                 } else {
-                    Align::Left
+                    theme::TEXT_DIM
                 },
-                Font::BODY,
-                color,
             );
         }
         Kind::Slider(s) => {
             let expanded = if w.pressed { 1.0 } else { w.hover_t };
-            draw_slider(p, r, s, w.enabled, expanded);
+            draw_slider(p, r, w.id, s, w.enabled, expanded);
             if w.focused {
                 p.focus(r.inflate(5.0, 8.0), 10.0);
             }
@@ -202,20 +199,45 @@ pub(super) fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
-pub(super) fn draw_slider(p: &Painter, rect: Rect, s: &Slider, enabled: bool, expanded: f32) {
+pub(super) fn draw_slider(
+    p: &Painter,
+    rect: Rect,
+    id: WidgetId,
+    s: &Slider,
+    enabled: bool,
+    expanded: f32,
+) {
     let th = lerp(s.track_h, s.track_hover_h, expanded);
     let (_, cy) = rect.center();
     let track = Rect::new(rect.x, cy - th / 2.0, rect.w, th);
     let dim = if enabled { 1.0 } else { 0.5 };
-    let played_x = track.x + track.w * s.value;
+    // The volume has two parts, normal and boost, with a gap at 100 %.
+    let volume = (id == WidgetId::Volume && !s.ticks.is_empty()).then(|| VolumeTrack::new(track.w));
+    let knob_at = volume.as_ref().map_or(s.value, |v| v.knob(s.value));
+    let played_x = track.x + track.w * knob_at;
     let buffered_x = track.x + track.w * s.buffered;
     for (a, b) in layout::track_segments(&s.ticks) {
         let gap = theme::CHAPTER_GAP / 2.0;
-        let x0 = track.x + track.w * a + if a > 0.0 { gap } else { 0.0 };
-        let x1 = track.x + track.w * b - if b < 1.0 { gap } else { 0.0 };
+        let (x0, x1) = if let Some(volume) = &volume {
+            if a == 0.0 {
+                (track.x, track.x + track.w * volume.normal_end)
+            } else {
+                (track.x + track.w * volume.boost_start, track.right())
+            }
+        } else {
+            (
+                track.x + track.w * a + if a > 0.0 { gap } else { 0.0 },
+                track.x + track.w * b - if b < 1.0 { gap } else { 0.0 },
+            )
+        };
         if x1 <= x0 {
             continue;
         }
+        let played_color = if id == WidgetId::Volume && (a > 0.0 || volume.is_none()) {
+            theme::WARM
+        } else {
+            theme::SLIDER_PLAYED
+        };
         p.push_clip(Rect::new(x0, track.y, x1 - x0, track.h));
         p.fill_rrect(track, th / 2.0, theme::SLIDER_REST.faded(dim));
         if buffered_x > x0 {
@@ -229,7 +251,7 @@ pub(super) fn draw_slider(p: &Painter, rect: Rect, s: &Slider, enabled: bool, ex
             p.fill_rrect(
                 Rect::new(track.x, track.y, played_x - track.x, track.h),
                 th / 2.0,
-                theme::SLIDER_PLAYED.faded(dim),
+                played_color.faded(dim),
             );
         }
         p.pop();
@@ -255,15 +277,42 @@ pub(super) fn draw_slider(p: &Painter, rect: Rect, s: &Slider, enabled: bool, ex
                 ),
             }
         }
-        let knob = lerp(3.5, theme::KNOB_R, expanded);
+        let (knob, knob_color) = if id == WidgetId::Seek {
+            (
+                lerp(theme::BAR_KNOB_REST_R, theme::BAR_KNOB_HOVER_R, expanded),
+                theme::WARM,
+            )
+        } else {
+            (theme::BAR_KNOB_REST_R, theme::SLIDER_PLAYED)
+        };
         p.fill_circle(played_x, cy + 0.75, knob + 1.0, Color::black(0.28));
-        p.fill_circle(played_x, cy, knob, theme::SLIDER_PLAYED);
+        p.fill_circle(played_x, cy, knob, knob_color);
+        if let Some(notch) = volume
+            .as_ref()
+            .and_then(|v| v.split_notch(track, played_x, cy, knob))
+        {
+            p.fill_rrect(notch, 0.5, theme::GLASS);
+        }
     }
 }
 
 pub(super) fn draw_tooltip(p: &Painter, tip: &Tooltip, bar_y: f32, w: f32) {
-    let text_w = p.measure(&tip.text, Font::CAPTION);
-    let g = layout::tooltip_geometry(tip.anchor_x, bar_y, w, text_w, tip.aspect, tip.with_thumb);
+    let time_font = if tip.chapter.is_some() {
+        Font::TIME
+    } else {
+        Font::BUTTON
+    };
+    let time_w = p.measure(&tip.text, time_font);
+    let chapter_w = tip.chapter.as_ref().map(|c| p.measure(c, Font::BUTTON));
+    let g = layout::tooltip_geometry(
+        tip.anchor_x,
+        bar_y,
+        w,
+        time_w,
+        chapter_w,
+        tip.aspect,
+        tip.with_thumb,
+    );
     p.glass(g.body, g.radius, theme::FLOATING_GLASS);
     if let Some(area) = g.image {
         let inner = (g.radius - theme::TOOLTIP_PAD)
@@ -275,13 +324,19 @@ pub(super) fn draw_tooltip(p: &Painter, tip: &Tooltip, bar_y: f32, w: f32) {
         }
         p.stroke_rrect(area, inner, p.hairline, theme::BUTTON_BORDER);
     }
-    p.text(
-        &tip.text,
-        g.caption,
-        Align::Center,
-        Font::CAPTION,
-        theme::TEXT,
-    );
+    match (&tip.chapter, g.chapter) {
+        (Some(chapter), Some(at)) => {
+            p.text(chapter, at, Align::Center, Font::BUTTON, theme::TEXT);
+            p.text(
+                &tip.text,
+                g.time,
+                Align::Center,
+                Font::TIME,
+                theme::TEXT_DIM,
+            );
+        }
+        _ => p.text(&tip.text, g.time, Align::Center, Font::BUTTON, theme::TEXT),
+    }
 }
 
 pub(super) fn draw_glyph(p: &Painter, m: &Model, w: f32, h: f32) {
@@ -294,12 +349,12 @@ pub(super) fn draw_glyph(p: &Painter, m: &Model, w: f32, h: f32) {
     p.snap.scale(k, k);
     let d = theme::GLYPH_DIAMETER;
     p.glass(Rect::new(-d / 2.0, -d / 2.0, d, d), d / 2.0, theme::GLASS);
-    let (icon, dx) = if m.glyph_playing {
-        (Icon::Pause, 0.0)
+    let icon = if m.glyph_playing {
+        Icon::Pause
     } else {
-        (Icon::Play, 1.5)
+        Icon::PlayArrow
     };
-    p.icon(icon, dx, 0.0, theme::GLYPH_ICON_SIZE, theme::TEXT);
+    p.icon(icon, 0.0, 0.0, theme::GLYPH_ICON_SIZE, theme::TEXT);
     p.snap.restore();
     p.snap.pop();
 }

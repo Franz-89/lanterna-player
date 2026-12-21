@@ -3,9 +3,10 @@
 use crate::app::state::Inner;
 use crate::controls::model::AbLoop;
 use crate::controls::model::BarView;
+use crate::panels::panel::Panel;
 use crate::theme;
 use adw::prelude::*;
-use lanterna_core::PlaybackState;
+use lanterna_core::{PlaybackState, TrackKind};
 
 impl Inner {
     // ------------------------------------------------------------------ model -> layer
@@ -16,18 +17,27 @@ impl Inner {
         // While casting the bar shows the TV: its position, state and volume.
         let tv = self.cast_bar_overrides();
         let (cast_available, casting) = self.cast_bar_flags();
+        let has_subtitles = !self.tracks_of(TrackKind::Subtitle).is_empty();
+        let gear_open = self
+            .layer
+            .read(|m| matches!(m.panel, Some(Panel::Settings(_))));
+        let audio_mode = self.is_audio();
         let s = self.s.borrow();
         BarView {
             has_media: s.wanted,
+            audio_mode,
             position,
             duration: tv.as_ref().and_then(|t| t.duration).unwrap_or(st.duration),
             buffered: if casting { 0.0 } else { st.buffered },
             paused: tv.as_ref().map_or(st.paused, |t| t.paused),
+            ended: st.eof_reached && !casting,
             volume: tv.as_ref().map_or(st.volume, |t| t.volume),
             muted: tv.as_ref().map_or(st.muted, |t| t.muted),
             has_previous: self.can_step_file(false),
             has_next: self.can_step_file(true),
+            has_subtitles,
             subtitles_on: st.subtitle_track.is_some(),
+            gear_open,
             cast_available,
             casting,
             fullscreen: self.window.is_fullscreen(),
@@ -75,8 +85,12 @@ impl Inner {
             .borrow()
             .focus
             .is_some_and(|id| !self.layer.read(|m| m.bar.can_focus(id)));
-        if lost {
-            self.focus_clear();
+        if lost && let Some(id) = self.s.borrow_mut().focus.take() {
+            self.layer.with(|m| {
+                if let Some(w) = m.bar.widget_mut(id) {
+                    w.focused = false;
+                }
+            });
         }
         if changed {
             self.redraw();

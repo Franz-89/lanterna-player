@@ -10,7 +10,7 @@ use gtk::{gdk, graphene, gsk, pango};
 
 use super::raster;
 use crate::controls::layout::Rect;
-use crate::controls::model::Icon;
+use crate::draw::icons::Icon;
 use crate::theme::{self, Color};
 
 pub fn rgba(c: Color) -> gdk::RGBA {
@@ -62,6 +62,11 @@ impl Font {
         size: theme::FONT_OSD,
         weight: pango::Weight::Semibold,
     };
+    /// The two times of the bar and the time of the seek preview.
+    pub const TIME: Font = Font {
+        size: theme::FONT_BODY,
+        weight: pango::Weight::Medium,
+    };
     pub const BUTTON: Font = Font {
         size: theme::FONT_BODY,
         weight: pango::Weight::Semibold,
@@ -98,11 +103,6 @@ pub enum Key {
         icon: Icon,
         size: u32,
         color: u32,
-        scale: i32,
-    },
-    Medallion {
-        d: u32,
-        fill: u32,
         scale: i32,
     },
     Lantern {
@@ -257,20 +257,13 @@ impl<'a> Painter<'a> {
         self.snap.restore();
     }
 
-    /// The disc behind the play button.
-    pub fn medallion(&self, r: Rect, fill: Color) {
-        let scale = self.widget.scale_factor().max(1);
-        let key = Key::Medallion {
-            d: r.h.to_bits(),
-            fill: bits(fill),
-            scale,
-        };
-        let texture = self.cached(key, || raster::medallion(r.h, fill, scale));
-        self.snap.append_texture(&texture, &graphene_rect(r));
-    }
-
     /// An icon centred at (`cx`, `cy`), `size` wide; cached by shape, size and colour.
     pub fn icon(&self, icon: Icon, cx: f32, cy: f32, size: f32, c: Color) {
+        self.icon_rotated(icon, cx, cy, size, c, 0.0);
+    }
+
+    /// Like [`Painter::icon`], turned clockwise by `degrees` around its centre.
+    pub fn icon_rotated(&self, icon: Icon, cx: f32, cy: f32, size: f32, c: Color, degrees: f32) {
         if c.a <= 0.0 {
             return;
         }
@@ -283,10 +276,19 @@ impl<'a> Painter<'a> {
         };
         let texture = self.cached(key, || raster::icon(icon, size, c, scale));
         let ext = size + 2.0 * raster::ICON_PAD;
-        self.snap.append_texture(
-            &texture,
-            &graphene_rect(Rect::new(cx - ext / 2.0, cy - ext / 2.0, ext, ext)),
-        );
+        let at = Rect::new(-ext / 2.0, -ext / 2.0, ext, ext);
+        if degrees == 0.0 {
+            self.snap.append_texture(
+                &texture,
+                &graphene_rect(Rect::new(cx + at.x, cy + at.y, ext, ext)),
+            );
+            return;
+        }
+        self.snap.save();
+        self.translate(cx, cy);
+        self.snap.rotate(degrees);
+        self.snap.append_texture(&texture, &graphene_rect(at));
+        self.snap.restore();
     }
 
     fn cached(&self, key: Key, make: impl FnOnce() -> gdk::Texture) -> gdk::Texture {

@@ -11,7 +11,7 @@ use gtk::prelude::*;
 use gtk::{cairo, gdk, glib};
 
 use crate::controls::layout::Rect;
-use crate::controls::model::Icon;
+use crate::draw::icons::{self, Icon};
 use crate::theme::{self, Color};
 
 /// Room kept around a glass panel for its shadow.
@@ -138,239 +138,20 @@ pub fn glass(w: f32, h: f32, radius: f32, tint: Color, scale: i32) -> gdk::Textu
     texture_from(s)
 }
 
-/// The round medallion behind the play button: a light disc with the rim of the glass.
-pub fn medallion(d: f32, fill: Color, scale: i32) -> gdk::Texture {
-    let (s, cr) = surface(d, d, scale);
-    let body = Rect::new(0.0, 0.0, d, d);
-    fill_rrect(&cr, body, d / 2.0, fill);
-    rim(&cr, body, d / 2.0, scale);
-    drop(cr);
-    texture_from(s)
-}
-
-/// Stroke width of the outline icons, relative to the icon size.
-const LINE: f64 = 0.085;
-
-struct Pen<'a> {
-    cr: &'a cairo::Context,
-    cx: f64,
-    cy: f64,
-    size: f64,
-}
-
-impl Pen<'_> {
-    fn pt(&self, x: f64, y: f64) -> (f64, f64) {
-        (self.cx + x * self.size, self.cy + y * self.size)
-    }
-
-    fn polygon_path(&self, pts: &[(f64, f64)]) {
-        for (i, (x, y)) in pts.iter().enumerate() {
-            let (x, y) = self.pt(*x, *y);
-            if i == 0 {
-                self.cr.move_to(x, y)
-            } else {
-                self.cr.line_to(x, y)
-            }
-        }
-    }
-
-    /// A polygon with softly rounded corners: filled, then stroked with a round join.
-    fn rounded_polygon(&self, pts: &[(f64, f64)], round: f64) {
-        self.polygon_path(pts);
-        self.cr.close_path();
-        self.cr.set_line_join(cairo::LineJoin::Round);
-        self.cr.set_line_width(round * self.size);
-        let _ = self.cr.fill_preserve();
-        let _ = self.cr.stroke();
-    }
-
-    fn bar(&self, x: f64, y: f64, w: f64, h: f64, radius: f64) {
-        let (px, py) = self.pt(x, y);
-        rrect_path(
-            self.cr,
-            Rect::new(
-                px as f32,
-                py as f32,
-                (w * self.size) as f32,
-                (h * self.size) as f32,
-            ),
-            (radius * self.size) as f32,
-        );
-        let _ = self.cr.fill();
-    }
-
-    fn polyline(&self, pts: &[(f64, f64)], width: f64) {
-        self.polygon_path(pts);
-        self.cr.set_line_cap(cairo::LineCap::Round);
-        self.cr.set_line_join(cairo::LineJoin::Round);
-        self.cr.set_line_width(width * self.size);
-        let _ = self.cr.stroke();
-    }
-
-    fn speaker(&self) {
-        self.rounded_polygon(
-            &[
-                (-0.44, -0.13),
-                (-0.28, -0.13),
-                (-0.04, -0.33),
-                (-0.04, 0.33),
-                (-0.28, 0.13),
-                (-0.44, 0.13),
-            ],
-            0.06,
-        );
-    }
-
-    /// One arc of the sound wave, `r` away from the speaker, plus and minus 48 degrees.
-    fn wave(&self, r: f64) {
-        let (cx, cy) = self.pt(0.04, 0.0);
-        let a = 48f64.to_radians();
-        self.cr.new_sub_path();
-        self.cr.arc(cx, cy, r * self.size, -a, a);
-        self.cr.set_line_cap(cairo::LineCap::Round);
-        self.cr.set_line_width(LINE * self.size);
-        let _ = self.cr.stroke();
-    }
-
-    fn corner(&self, vertex: (f64, f64), arm_x: f64, arm_y: f64) {
-        self.polyline(
-            &[
-                (vertex.0 + arm_x, vertex.1),
-                vertex,
-                (vertex.0, vertex.1 + arm_y),
-            ],
-            LINE,
-        );
-    }
-}
-
-fn draw_icon(pen: &Pen, icon: Icon) {
-    match icon {
-        Icon::Play => pen.rounded_polygon(&[(-0.25, -0.38), (0.33, 0.0), (-0.25, 0.38)], 0.12),
-        Icon::Pause => {
-            pen.bar(-0.27, -0.33, 0.19, 0.66, 0.045);
-            pen.bar(0.08, -0.33, 0.19, 0.66, 0.045);
-        }
-        Icon::Previous => {
-            pen.bar(-0.40, -0.33, 0.11, 0.66, 0.035);
-            pen.rounded_polygon(&[(-0.19, 0.0), (0.35, -0.30), (0.35, 0.30)], 0.06);
-        }
-        Icon::Next => {
-            pen.bar(0.29, -0.33, 0.11, 0.66, 0.035);
-            pen.rounded_polygon(&[(0.19, 0.0), (-0.35, -0.30), (-0.35, 0.30)], 0.06);
-        }
-        Icon::VolumeHigh | Icon::VolumeMid | Icon::VolumeLow => {
-            pen.speaker();
-            let waves = match icon {
-                Icon::VolumeLow => 1,
-                Icon::VolumeMid => 2,
-                _ => 3,
-            };
-            for i in 0..waves {
-                pen.wave(0.22 + 0.15 * f64::from(i));
-            }
-        }
-        Icon::Mute => {
-            pen.speaker();
-            pen.polyline(&[(0.10, -0.17), (0.40, 0.17)], LINE);
-            pen.polyline(&[(0.10, 0.17), (0.40, -0.17)], LINE);
-        }
-        Icon::Subtitles => {
-            let (x, y) = pen.pt(-0.44, -0.33);
-            rrect_path(
-                pen.cr,
-                Rect::new(
-                    x as f32,
-                    y as f32,
-                    (0.88 * pen.size) as f32,
-                    (0.66 * pen.size) as f32,
-                )
-                .inflate(
-                    -(LINE * pen.size / 2.0) as f32,
-                    -(LINE * pen.size / 2.0) as f32,
-                ),
-                (0.12 * pen.size) as f32,
-            );
-            pen.cr.set_line_width(LINE * pen.size);
-            let _ = pen.cr.stroke();
-            pen.polyline(&[(-0.28, -0.04), (-0.04, -0.04)], 0.075);
-            pen.polyline(&[(0.08, -0.04), (0.28, -0.04)], 0.075);
-            pen.polyline(&[(-0.28, 0.14), (-0.10, 0.14)], 0.075);
-            pen.polyline(&[(0.02, 0.14), (0.28, 0.14)], 0.075);
-        }
-        Icon::Tv => {
-            // A rounded screen on a short foot, like the TV glyph of Segoe Fluent Icons.
-            let (x, y) = pen.pt(-0.44, -0.36);
-            rrect_path(
-                pen.cr,
-                Rect::new(
-                    x as f32,
-                    y as f32,
-                    (0.88 * pen.size) as f32,
-                    (0.58 * pen.size) as f32,
-                )
-                .inflate(
-                    -(LINE * pen.size / 2.0) as f32,
-                    -(LINE * pen.size / 2.0) as f32,
-                ),
-                (0.1 * pen.size) as f32,
-            );
-            pen.cr.set_line_width(LINE * pen.size);
-            let _ = pen.cr.stroke();
-            pen.polyline(&[(-0.2, 0.36), (0.2, 0.36)], LINE);
-        }
-        Icon::Fullscreen => {
-            for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                pen.corner((0.42 * sx, 0.42 * sy), -0.26 * sx, -0.26 * sy);
-            }
-        }
-        Icon::Folder => {
-            pen.polygon_path(&[
-                (-0.44, -0.31),
-                (-0.15, -0.31),
-                (-0.04, -0.19),
-                (0.44, -0.19),
-                (0.44, 0.32),
-                (-0.44, 0.32),
-            ]);
-            pen.cr.close_path();
-            pen.cr.set_line_cap(cairo::LineCap::Round);
-            pen.cr.set_line_join(cairo::LineJoin::Round);
-            pen.cr.set_line_width(LINE * pen.size);
-            let _ = pen.cr.stroke();
-        }
-        Icon::Close => {
-            pen.polyline(&[(-0.27, -0.27), (0.27, 0.27)], LINE);
-            pen.polyline(&[(-0.27, 0.27), (0.27, -0.27)], LINE);
-        }
-        Icon::ChevronLeft => pen.polyline(&[(0.12, -0.3), (-0.14, 0.0), (0.12, 0.3)], LINE),
-        Icon::ChevronRight => pen.polyline(&[(-0.12, -0.3), (0.14, 0.0), (-0.12, 0.3)], LINE),
-        Icon::Windowed => {
-            for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                pen.corner((0.16 * sx, 0.16 * sy), 0.28 * sx, 0.28 * sy);
-            }
-        }
-    }
-}
-
-/// An icon `size` wide, centred in a square texture of `size + 2 * ICON_PAD`. The shapes follow
-/// the Segoe Fluent Icons glyphs of Windows (rounded triangle for play, two bars for pause, a
-/// speaker with one to three waves, ...). Drawn opaque as one group, then painted at the colour's
-/// alpha, so overlapping fills and strokes do not show.
+/// An icon `size` wide, centred in a square texture of `size + 2 * ICON_PAD`: the Material path
+/// filled with `color`.
 pub fn icon(icon: Icon, size: f32, color: Color, scale: i32) -> gdk::Texture {
     let ext = size + 2.0 * ICON_PAD;
     let (s, cr) = surface(ext, ext, scale);
-    cr.push_group();
-    source(&cr, color.with_alpha(1.0));
-    let pen = Pen {
-        cr: &cr,
-        cx: f64::from(ext) / 2.0,
-        cy: f64::from(ext) / 2.0,
-        size: f64::from(size),
-    };
-    draw_icon(&pen, icon);
-    let _ = cr.pop_group_to_source();
-    let _ = cr.paint_with_alpha(f64::from(color.a));
+    source(&cr, color);
+    icons::append_path(
+        &cr,
+        icon,
+        f64::from(ICON_PAD),
+        f64::from(ICON_PAD),
+        f64::from(size),
+    );
+    let _ = cr.fill();
     drop(cr);
     texture_from(s)
 }

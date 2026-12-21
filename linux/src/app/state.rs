@@ -94,6 +94,9 @@ pub(crate) struct State {
     /// Rate limit of the keyframe seeks while dragging, and the trailing one.
     pub(crate) scrub_throttle: Throttle,
     pub(crate) scrub_timer: Option<glib::SourceId>,
+    /// The volume slider beside the speaker: wanted open, or closing after its delay.
+    pub(crate) volume_expand: crate::controls::volume::VolumeExpandState,
+    pub(crate) volume_collapse_timer: Option<glib::SourceId>,
     pub(crate) popover_open: bool,
     /// Aspect ratio chosen from the menu for the open file.
     pub(crate) aspect: crate::menus::Aspect,
@@ -282,6 +285,8 @@ impl Controls {
                 tooltip_visible: false,
                 scrub_throttle: Throttle::new(theme::SCRUB_INTERVAL),
                 scrub_timer: None,
+                volume_expand: Default::default(),
+                volume_collapse_timer: None,
                 popover_open: false,
                 aspect: crate::menus::Aspect::Auto,
                 ab_loop: AbLoop::Off,

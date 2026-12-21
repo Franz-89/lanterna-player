@@ -23,7 +23,7 @@ whisper.cpp 1.9.6 (MIT, separate program whisper-server)   https://github.com/gg
 
 Files in this folder: mpv-LICENSE.LGPL, mpv-Copyright, FFmpeg-COPYING.LGPLv2.1, FFmpeg-LICENSE.md,
 libplacebo-LICENSE, fast_float-LICENSE-MIT, fast_float-LICENSE-APACHE, libass-COPYING, uchardet-COPYING, libdisplay-info-LICENSE,
-whisper.cpp-LICENSE.
+whisper.cpp-LICENSE, Material-Symbols-Apache-2.0.txt (the icons Lanterna draws).
 
 FFmpeg configuration: --enable-shared --disable-static --disable-programs --enable-ffmpeg --disable-doc
 --disable-debug --disable-network --disable-avdevice --disable-devices --disable-encoders

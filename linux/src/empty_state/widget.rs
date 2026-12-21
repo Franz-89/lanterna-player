@@ -17,7 +17,7 @@ use gtk::{gdk, glib};
 
 use crate::controls::layer;
 use crate::controls::layout::Rect;
-use crate::controls::model::Icon;
+use crate::draw::icons::Icon;
 use crate::draw::paint::{Align, Cache, Font, Painter};
 use crate::empty_state::recent;
 use crate::empty_state::recent::{progress, recent_name};
@@ -229,7 +229,7 @@ mod imp {
                 Icon::Folder,
                 x + 9.0,
                 r.center().1,
-                theme::ICON_SIZE,
+                theme::PANEL_ICON_SIZE,
                 theme::INK,
             );
             p.text(
