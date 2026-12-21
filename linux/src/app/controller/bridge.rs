@@ -69,6 +69,9 @@ pub struct Bridge {
     queue: Mutex<VecDeque<Raw>>,
     /// A wake-up is already on its way to the main loop.
     pending: AtomicBool,
+    /// The load of the newest file the core reported, set on the core's thread so a command can
+    /// tell whether it still belongs to the file it was asked for.
+    loaded_at: Mutex<Option<Instant>>,
 }
 
 thread_local! {
@@ -81,7 +84,13 @@ impl Bridge {
         Arc::new(Bridge {
             queue: Mutex::new(VecDeque::new()),
             pending: AtomicBool::new(false),
+            loaded_at: Mutex::new(None),
         })
+    }
+
+    /// The load of the newest file the core reported.
+    pub(crate) fn loaded_at(&self) -> Option<Instant> {
+        *lock(&self.loaded_at)
     }
 
     /// The listener to give to the core.
@@ -128,6 +137,7 @@ impl PlayerListener for BridgeListener {
     fn on_file_loaded(&self, info: MediaInfo) {
         // Marked here, not after the hop to the main loop, so the measure does not include the wait.
         timing::mark_loaded();
+        *lock(&self.0.loaded_at) = Some(info.loaded_at);
         self.0.push(Raw::Loaded(info));
     }
 

@@ -5,6 +5,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::time::Instant;
 
 use lanterna_core::TrackKind;
 use lanterna_core::media::tracks::sync::{
@@ -36,8 +37,8 @@ pub(crate) enum Event {
     Ready(Arc<AtomicBool>, SyncRequest, Synced),
     Failed(Arc<AtomicBool>, SyncError),
     Applied(Arc<AtomicBool>, Result<(Correction, bool), SyncError>),
-    /// The file's path and whether the original subtitles came back.
-    Undone(String, bool),
+    /// The file's path and load, and whether the original subtitles came back.
+    Undone(String, Instant, bool),
 }
 
 /// The text of the persistent indicator and of the notice that stands in for it.
@@ -234,7 +235,7 @@ impl Inner {
     /// Goes back to the subtitles as they were before the alignment.
     pub(crate) fn undo_subtitle_sync(self: &Rc<Self>) {
         self.auto_user_chose_subtitle();
-        let Some(path) = self.controller.media().map(|m| m.path) else {
+        let Some((path, load)) = self.controller.media().map(|m| (m.path, m.loaded_at)) else {
             return;
         };
         let bridge = self.controller.bridge();
@@ -246,7 +247,7 @@ impl Inner {
                     false
                 }
             };
-            bridge.push(Raw::SubtitleSync(Event::Undone(path, undone)));
+            bridge.push(Raw::SubtitleSync(Event::Undone(path, load, undone)));
             Ok(())
         });
     }
@@ -320,8 +321,11 @@ impl Inner {
                     Err(error) => self.subtitle_sync_refused(&error),
                 }
             }
-            Event::Undone(path, undone)
-                if self.controller.media().is_some_and(|m| m.path == path) =>
+            Event::Undone(path, load, undone)
+                if self
+                    .controller
+                    .media()
+                    .is_some_and(|m| m.path == path && m.loaded_at == load) =>
             {
                 if undone {
                     self.refresh_subtitle_sync_preferences();
@@ -333,6 +337,9 @@ impl Inner {
                     self.osd_warning(|| i18n::text(Key::SubtitleSyncFailed).to_owned());
                 }
             }
+            // A run cancelled after its result went to the player may still have been applied:
+            // read what the core holds so the menu offers Undo.
+            Event::Applied(_, Ok(_)) => self.refresh_subtitle_sync_preferences(),
             _ => {}
         }
         self.refresh_menu_if_closed();
