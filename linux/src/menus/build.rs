@@ -227,6 +227,43 @@ pub(crate) fn sleep_entries(sleep: &SleepMenu) -> Vec<Entry> {
     items
 }
 
+/// The "Series intro" submenu: mark where the opening starts and ends, or forget it.
+fn intro_submenu(intro: &IntroMenu) -> Entry {
+    let start = plain(
+        Action::MarkIntroStart,
+        menu_keys(i18n::text(Key::IntroMarkStart), &[Command::MarkIntro]),
+        intro.can_mark,
+        None,
+    );
+    let end_label = match intro.start_at {
+        Some(at) => i18n::text_with(
+            Key::IntroMarkEndFrom,
+            &[(
+                "time",
+                &lanterna_core::common::time_format::format_clock(at),
+            )],
+        ),
+        None => i18n::text(Key::IntroMarkEnd).to_string(),
+    };
+    let end = plain(
+        Action::MarkIntroEnd,
+        end_label,
+        intro.can_mark && intro.start_at.is_some(),
+        None,
+    );
+    let forget = plain(
+        Action::ClearIntro,
+        i18n::text(Key::IntroForget),
+        intro.has_mark,
+        None,
+    );
+    Entry::Submenu {
+        label: i18n::text(Key::MenuIntro).to_string(),
+        enabled: true,
+        items: vec![start, end, Entry::Separator, forget],
+    }
+}
+
 /// The "Sleep timer" submenu; while the timer runs its label says how long is left.
 fn sleep_submenu(sleep: &SleepMenu) -> Entry {
     let title = i18n::text(Key::MenuSleepTimer);
@@ -720,6 +757,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             can.playlist,
             Some("<Control>p"),
         ),
+        intro_submenu(&s.intro),
         sleep_submenu(&s.sleep),
     ];
     let video_items = vec![

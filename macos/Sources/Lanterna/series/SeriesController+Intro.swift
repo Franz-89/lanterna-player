@@ -16,8 +16,8 @@ struct IntroTracking {
     var lookupLoadID: Int?
     /// The file the marking run is in.
     var markedPath: String?
-    /// What the marking run found in the other files so far, by path.
-    var results: [String: IntroFound?] = [:]
+    /// What the marking run found in the other files so far, by path, with the identity of the file as it was searched.
+    var results: [String: (identity: String, found: IntroFound?)] = [:]
     /// The intro joined to the skip button of the open file.
     var applied: IntroFound?
     /// The file whose intro was last looked up (its audio track is known only after it loaded).
@@ -91,8 +91,12 @@ extension SeriesController {
         intro.lookedUp = source.path
         if skip.segments().contains(where: { $0.kind == .intro }) { return }
         if let known = intro.results[source.path] {
-            if let found = known { introApply(found) }
-            return
+            // An answer is for the file as it was searched: a file replaced since is searched again.
+            if known.identity == introIdentity(path: source.path) {
+                if let found = known.found { introApply(found) }
+                return
+            }
+            intro.results[source.path] = nil
         }
         // The marking run reports every file of the folder itself.
         guard intro.scanRun == 0, hooks.introFfmpeg() != nil else { return }
@@ -180,9 +184,14 @@ extension SeriesController {
 
     func introMarked(run: UInt64, found: IntroFound) {
         guard run == intro.scanRun, let marked = intro.markedPath else { return }
-        intro.results = [marked: found]
+        intro.results = [:]
         intro.hasMark = true
-        if controls.info?.path == marked { introApply(found) }
+        if controls.info?.path == marked {
+            // Marking again in the open episode replaces the range on its skip button (a chapter intro stays).
+            rebuildSkip()
+            intro.applied = nil
+            introApply(found)
+        }
         controls.osd(Strings.text(.introSearching))
     }
 
@@ -199,7 +208,7 @@ extension SeriesController {
         controls.osd(Strings.text(key), severity: .warning)
     }
 
-    func introSearched(run: UInt64, path: String, found: IntroFound?) {
+    func introSearched(run: UInt64, path: String, identity: String, found: IntroFound?) {
         let scanning = run == intro.scanRun, looking = run == intro.lookupRun
         guard scanning || looking else { return }
         if looking {
@@ -208,7 +217,13 @@ extension SeriesController {
             guard intro.lookupLoadID == controls.loadID else { return }
             intro.hasMark = true
         } else {
-            intro.results[path] = .some(found)
+            intro.results[path] = (identity, found)
+        }
+        // The file at that path may have been replaced since it was searched.
+        guard identity == introIdentity(path: path) else {
+            intro.results[path] = nil
+            if looking { intro.lookedUp = nil }
+            return
         }
         if let found, controls.info?.path == path, intro.applied == nil, introSource?.path == path { introApply(found) }
     }
@@ -242,8 +257,10 @@ final class IntroForward: IntroObserver, @unchecked Sendable {
     func markFailed(run: UInt64, failure: IntroFailure) {
         DispatchQueue.main.async { [weak target] in target?.introMarkFailed(run: run, failure: failure) }
     }
-    func searched(run: UInt64, path: String, found: IntroFound?) {
-        DispatchQueue.main.async { [weak target] in target?.introSearched(run: run, path: path, found: found) }
+    func searched(run: UInt64, path: String, identity: String, found: IntroFound?) {
+        DispatchQueue.main.async { [weak target] in
+            target?.introSearched(run: run, path: path, identity: identity, found: found)
+        }
     }
     func scanDone(run: UInt64, found: UInt32, total: UInt32) {
         DispatchQueue.main.async { [weak target] in target?.introScanDone(run: run, found: found, total: total) }

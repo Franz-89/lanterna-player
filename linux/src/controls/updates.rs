@@ -34,7 +34,11 @@ impl Inner {
                 self.refresh_menu_if_closed();
             }
             Update::SubtitleSync(event) => self.on_subtitle_sync_event(event.clone()),
-            Update::PreviewLoaded(info) => self.on_preview_loaded(info),
+            Update::Intro(event) => self.on_intro_event(event.clone()),
+            Update::PreviewLoaded(info) => {
+                self.series_preview_loaded(info);
+                self.on_preview_loaded(info)
+            }
             // A late verdict about the file that is being replaced says nothing about the next one.
             Update::SlowPlayback if self.s.borrow().loading == 0 => {
                 self.osd_warning(|| i18n::text(Key::OsdInsta360Slow).to_owned())
@@ -75,6 +79,8 @@ impl Inner {
                 self.show_controls();
             }
             Update::Opening => {
+                // Whoever opens a file is awake: no suspend or shut down after it.
+                self.end_countdown_cancelled("another file was requested");
                 self.cancel_subtitle_sync(false);
                 self.speech_opening();
                 // A TV playing the old file keeps playing until the new file has loaded
@@ -100,6 +106,7 @@ impl Inner {
             }
             // Never started: what was playing, if anything, keeps playing.
             Update::Error(message) if message.starts_with("cannot open") => {
+                self.end_countdown_cancelled("a file failed to open");
                 self.end_loading_request();
                 self.osd_error(|| i18n::error_open().to_owned());
                 if !self.s.borrow().wanted {
@@ -318,6 +325,7 @@ impl Inner {
             self.show_controls();
         }
         self.speech_state();
+        self.intro_state_changed();
         self.translate_state();
         self.sync_bar();
         self.sync_working();

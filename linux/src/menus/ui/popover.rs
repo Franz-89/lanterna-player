@@ -154,6 +154,7 @@ impl Inner {
             translate: self.translate_menu_state(),
             can_generate,
             sleep: self.sleep_menu_state(),
+            intro: self.intro_menu_state(),
         };
         let entries = menus::build(&state);
         // A new model each time: GTK keeps the pages of the submenus it has built when items are

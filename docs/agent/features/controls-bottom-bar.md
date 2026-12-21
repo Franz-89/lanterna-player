@@ -12,7 +12,7 @@ src_hash: 9812e2646f39
 PURPOSE: the controls drawn over the video: floating bottom bar, seek tooltip, delayed button tooltips, top title gradient, auto-hide of bar and cursor. The video is the interface: controls show on activity and hide while playing.
 ENTRY: Windows `App::bar_view` / `App::sync_bar` (windows/src/controls/bar.rs) feeds `BottomBar` (`BarMode`, `LayoutParams`, `compute_layout_params` in bottom_bar.rs); input in windows/src/app + scrub.rs, visibility.rs.
 - macOS `ControlsController` (controls/ControlsController*.swift) owns player ↔ bar; `ControlsView` holds bar, top bar, OSD, glyph, tooltip.
-- Linux `controls/connect.rs` wires GTK controllers; `layer.rs` (`Layer` widget) draws; `updates.rs`/`sync.rs` push player state into `model.rs`.
+- Linux `controls/connect.rs` wires GTK controllers; `layer.rs` (`Layer` widget) draws; `updates.rs` (also routes `Update::Intro` to the series intro and checks `intro_state_changed` on each state)/`sync.rs` push player state into `model.rs`.
 FLOW:
 1. Player state (or the TV's while casting) → bar view (`BarView` / `BarModel` / `BarView` in linux model.rs) → widgets enabled/filled. Windows shares `Playback` with accessibility and phone remote state.
 2. Layout is pure maths (windows `compute_layout_params`, macOS `BarLayout.frames`, linux `layout::compute_layout_params`):

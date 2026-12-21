@@ -3,6 +3,7 @@
 //! the core; this folder keeps the clock, shows the prompts and carries out the actions. Same
 //! behaviour as `windows/src/series.rs`.
 
+pub(crate) mod intro;
 mod next;
 pub(crate) use next::FileEnd;
 pub(crate) mod prompts;
@@ -48,6 +49,9 @@ pub(crate) struct PowerCountdown {
     /// The application closed the question because the time ran out.
     pub forced: Rc<Cell<bool>>,
     pub expired: bool,
+    /// The load that was open when the timer fired: only another load counts as the user being
+    /// awake.
+    pub loaded_at: Option<Instant>,
     /// The last whole second shown.
     pub shown_secs: u32,
 }
@@ -77,6 +81,10 @@ pub(crate) struct Series {
     pub next_label: Option<String>,
     pub next_shown: bool,
     pub next_counting: bool,
+    /// The next episode was asked for from this file: it is never asked for twice.
+    pub next_started: bool,
+    /// The sleep timer paused the file and the user has not resumed it.
+    pub sleep_hold: SleepHold,
     /// Length and load of the open file, and whether it has a picture.
     pub duration: f64,
     pub loaded_at: Option<Instant>,
@@ -87,6 +95,8 @@ pub(crate) struct Series {
     pub animating: bool,
     /// Whole minutes left of the timer as the gear last showed them.
     pub shown_minutes: Option<u32>,
+    /// The intro of the series in the open folder: the mark, the answers and the workers.
+    pub intro: intro::IntroState,
 }
 
 impl Series {
@@ -108,12 +118,15 @@ impl Series {
             next_label: None,
             next_shown: false,
             next_counting: false,
+            next_started: false,
+            sleep_hold: SleepHold::None,
             duration: 0.0,
             loaded_at: None,
             video: false,
             timer: None,
             animating: false,
             shown_minutes: None,
+            intro: intro::IntroState::default(),
         }
     }
 }
@@ -135,8 +148,66 @@ pub(crate) enum TickPlan {
     Held,
 }
 
-pub(crate) fn tick_plan(sleep_fired: bool, prompts_allowed: bool) -> TickPlan {
-    if sleep_fired {
+/// Whether a load that reports `loaded` is another file than the one open when the countdown began
+/// (`counting`); late events of the same load are not.
+pub(crate) fn other_load(counting: Option<Instant>, loaded: Instant) -> bool {
+    counting != Some(loaded)
+}
+
+/// The load a request (a skip seek, the next episode, a power countdown) was decided for, after the
+/// same file reloaded as its Insta360 preview: a request for the load that is replaced follows it
+/// to the new one, any other stays as it is. A file the user reopens by hand is another load and
+/// reaches `series_loaded` instead.
+pub(crate) fn follow_preview(
+    decided_for: Option<Instant>,
+    replaced: Option<Instant>,
+    new: Instant,
+) -> Option<Instant> {
+    if decided_for == replaced {
+        Some(new)
+    } else {
+        decided_for
+    }
+}
+
+/// What the sleep timer's pause is doing to the next-episode countdown, the skips and the end of
+/// the file. The pause is asynchronous, so from the moment the timer fires until the player says it
+/// is paused the file still reads as playing: nothing may start a file then. Once paused, the hold
+/// lasts until the user resumes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(crate) enum SleepHold {
+    #[default]
+    None,
+    /// The pause was asked for at this clock reading (ms) and is not reported yet.
+    Pausing(u64),
+    /// The file is paused by the sleep timer.
+    Paused,
+}
+
+/// How long a pause request may stay unreported before the hold is dropped (the user resumed in the
+/// meantime, or the file was already paused and resumed at once).
+const PAUSE_REPORT_MS: u64 = 2000;
+
+impl SleepHold {
+    pub(crate) fn is_held(self) -> bool {
+        self != Self::None
+    }
+
+    /// The hold after one beat: `paused` is what the player reports.
+    pub(crate) fn advance(self, paused: bool, now_ms: u64) -> Self {
+        match self {
+            Self::None => Self::None,
+            Self::Pausing(_) if paused => Self::Paused,
+            Self::Pausing(since) if now_ms.saturating_sub(since) >= PAUSE_REPORT_MS => Self::None,
+            Self::Pausing(since) => Self::Pausing(since),
+            Self::Paused if paused => Self::Paused,
+            Self::Paused => Self::None,
+        }
+    }
+}
+
+pub(crate) fn tick_plan(sleep_held: bool, prompts_allowed: bool) -> TickPlan {
+    if sleep_held {
         TickPlan::Sleeping
     } else if prompts_allowed {
         TickPlan::Prompts
@@ -168,12 +239,24 @@ impl Inner {
             sr.skip = SkipTracker::new(segments, mode);
             sr.next = NextEpisode::new(trigger);
             sr.next_counting = false;
+            sr.next_started = false;
+            sr.sleep_hold = SleepHold::None;
             sr.auto_kind = None;
             sr.duration = info.duration;
             sr.loaded_at = Some(info.loaded_at);
             sr.video = video;
         }
+        let awake = self
+            .series
+            .borrow()
+            .countdown
+            .as_ref()
+            .is_some_and(|c| other_load(c.loaded_at, info.loaded_at));
+        if awake {
+            self.end_countdown_cancelled("another file was opened");
+        }
         self.series_hide_prompts();
+        self.intro_loaded();
         self.series_playlist_changed();
         self.series_ensure_timer();
     }
@@ -186,13 +269,29 @@ impl Inner {
             sr.next = NextEpisode::new(None);
             sr.next_label = None;
             sr.next_counting = false;
+            sr.next_started = false;
+            sr.sleep_hold = SleepHold::None;
             sr.auto_kind = None;
             sr.loaded_at = None;
             sr.video = false;
         }
+        self.intro_closed();
+        // Whoever closes the file or whose file failed is awake.
+        self.end_countdown_cancelled("the file was closed");
         // The file is gone: a fade in progress gives the volume back.
         self.restore_volume();
         self.series_hide_prompts();
+    }
+
+    /// The open Insta360 file reloaded as its LRV preview: the same file under a new load, which
+    /// keeps its skips, its next episode and a power countdown.
+    pub(crate) fn series_preview_loaded(self: &Rc<Self>, info: &lanterna_core::MediaInfo) {
+        let mut sr = self.series.borrow_mut();
+        let old = sr.loaded_at;
+        sr.loaded_at = Some(info.loaded_at);
+        if let Some(c) = sr.countdown.as_mut() {
+            c.loaded_at = follow_preview(c.loaded_at, old, info.loaded_at);
+        }
     }
 
     /// The playlist changed (a file opened, shuffle, repeat, rows added, removed or moved): is the
@@ -286,15 +385,26 @@ impl Inner {
     /// One beat of the clock. Returns whether it keeps running.
     fn on_series_timer(self: &Rc<Self>) -> bool {
         let now = self.series_now_ms();
-        let fired = self.tick_sleep(now);
-        let plan = tick_plan(fired, self.series_prompts_allowed());
+        self.tick_sleep(now);
+        let paused = self.controller.state().paused;
+        let held = {
+            let mut sr = self.series.borrow_mut();
+            sr.sleep_hold = sr.sleep_hold.advance(paused, now);
+            sr.sleep_hold.is_held()
+        };
+        let plan = tick_plan(held, self.series_prompts_allowed());
         if plan == TickPlan::Prompts {
             if !self.tick_next(now) {
                 self.tick_skip(now);
             }
         } else if plan == TickPlan::Sleeping {
-            // Pausing is asynchronous: the next-episode countdown must not start a file in this
-            // beat, and the prompts go with the sleep.
+            // Pausing is asynchronous: until the player reports it, and while the sleep pause
+            // lasts, no countdown or skip counts and the prompts stay away.
+            {
+                let mut sr = self.series.borrow_mut();
+                sr.skip.hold(now);
+                sr.next.hold(now);
+            }
             self.series_hide_prompts();
         } else {
             // Hidden prompts do not use up the automatic skip or the countdown.

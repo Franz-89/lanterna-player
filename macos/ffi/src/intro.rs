@@ -49,6 +49,15 @@ pub fn intro_audio_track(tracks: Vec<Track>, audio_track: Option<i64>) -> Option
     })
 }
 
+/// A token for the content of a file (its path, size and modification time) as the core keys its answers; `None`
+/// when the file cannot be read. An answer belongs to the file only while this is unchanged.
+#[uniffi::export]
+pub fn intro_identity(path: String) -> Option<String> {
+    EpisodeIdentity::read(std::path::Path::new(&path))
+        .ok()
+        .map(|episode| format!("{episode:?}"))
+}
+
 /// Where an intro lies in an episode, in seconds.
 #[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
 pub struct IntroFound {
@@ -88,8 +97,9 @@ pub trait IntroObserver: Send + Sync {
     /// The mark is made and kept; the other episodes are searched next.
     fn marked(&self, run: u64, found: IntroFound);
     fn mark_failed(&self, run: u64, failure: IntroFailure);
-    /// One file was searched (or answered from what the core kept).
-    fn searched(&self, run: u64, path: String, found: Option<IntroFound>);
+    /// One file was searched (or answered from what the core kept). `identity` is what `intro_identity` gives
+    /// for that file as it was searched: the answer is only for a file that still has it.
+    fn searched(&self, run: u64, path: String, identity: String, found: Option<IntroFound>);
     /// All the other episodes were searched.
     fn scan_done(&self, run: u64, found: u32, total: u32);
     /// The folder has no mark, or the search of the file failed.
@@ -161,6 +171,7 @@ impl SeriesIntro {
         };
         self.cancel();
         let run = self.new_run();
+        let id = run.id;
         *lock_unpoisoned(&self.scan) = Some(run.clone());
         let job = Scan {
             observer: Arc::clone(&self.observer),
@@ -179,7 +190,6 @@ impl SeriesIntro {
         let spawned = std::thread::Builder::new()
             .name("lanterna-intro-scan".into())
             .spawn(move || {
-                let id = job.run.id;
                 if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job.run())).is_err() {
                     log::warn!("intro: the marking run panicked");
                     if !run.stop.load(Ordering::SeqCst) {
@@ -193,7 +203,7 @@ impl SeriesIntro {
             *lock_unpoisoned(&self.scan) = None;
             return 0;
         }
-        run_id(&self.scan)
+        id
     }
 
     /// Looks up the intro of the file at `path` from the folder's mark, answering from what the core kept when
@@ -223,7 +233,7 @@ impl SeriesIntro {
                         return Some(None);
                     };
                     match intro::search_cached(&dir, &ffmpeg, &media, &mark, &job_run.stop) {
-                        Ok((_, found)) => Some(Some(found)),
+                        Ok((episode, found)) => Some(Some((format!("{episode:?}"), found))),
                         Err(IntroError::Cancelled) => None,
                         Err(e) => {
                             log::warn!("intro: search of {path} failed: {e}");
@@ -234,9 +244,9 @@ impl SeriesIntro {
                 .unwrap_or(Some(None));
                 if !job_run.stop.load(Ordering::SeqCst) {
                     match outcome {
-                        Some(Some(found)) => {
+                        Some(Some((identity, found))) => {
                             me.observer
-                                .searched(job_run.id, path, found.map(Into::into));
+                                .searched(job_run.id, path, identity, found.map(Into::into));
                         }
                         Some(None) => observer.no_mark(job_run.id),
                         None => {}
@@ -317,10 +327,6 @@ impl SeriesIntro {
     }
 }
 
-fn run_id(slot: &Mutex<Option<Run>>) -> u64 {
-    lock_unpoisoned(slot).as_ref().map_or(0, |r| r.id)
-}
-
 struct Scan {
     observer: Arc<dyn IntroObserver>,
     dir: PathBuf,
@@ -385,13 +391,14 @@ impl Scan {
                 return;
             }
             match intro::search_cached(&self.dir, &self.ffmpeg, &other, &mark, stop) {
-                Ok((_, found)) => {
+                Ok((episode, found)) => {
                     found_count += u32::from(found.is_some());
                     log::info!("intro: {} -> {found:?}", other.display());
                     if self.live() {
                         self.observer.searched(
                             self.run.id,
                             other.to_string_lossy().into_owned(),
+                            format!("{episode:?}"),
                             found.map(Into::into),
                         );
                     }
