@@ -5,9 +5,9 @@ description: Shared glass overlay for in-window panels, including opening, repla
 tags: [panels, overlay, scroll, windows, macos, linux]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T15:19:08+01:00
+timestamp: 2026-12-21T15:30:21+01:00
 covers: [windows/src/panels.rs, windows/src/panels/overlay.rs, windows/src/panels/overlay_draw.rs, windows/src/panels/overlay_input.rs, windows/src/panels/scroll.rs, macos/Sources/Lanterna/panels/GlassPanelView.swift, macos/Sources/Lanterna/panels/PaintedPanelContentView.swift, macos/Sources/Lanterna/panels/PanelScroll.swift, macos/Tests/LanternaTests/panels/PanelTestSupport.swift, linux/src/panels.rs, linux/src/panels/panel.rs, linux/src/panels/ui.rs, linux/src/panels/ui/**]
-src_hash: d516f16cdcdf
+src_hash: efe795bba5ef
 ---
 PURPOSE: one glass panel slot for settings, About, shortcuts, playlist, Windows statistics and phone remote. Shared fade, video inset, header, scrolling, pointer capture and keyboard routing. Each panel owns content and actions.
 ENTRY: Windows `App::show_overlay(OverlayKind, open)`, `Ui::replace_overlay` (windows/src/panels/overlay.rs). macOS `ControlsController.overlay()` builds the `SettingsController` (macos/Sources/Lanterna/panels/settings/SettingsController.swift) that hosts all four panels. Linux `Inner::show_panel` / `close_panel` / `toggle_panel` (linux/src/panels/ui.rs) with the `Panel` enum (panel.rs).
@@ -29,7 +29,7 @@ RULES:
 - Opening a panel shows the controls and keeps them (auto-hide is off while a panel is open).
 - Panels never write settings themselves: outcomes go back through the controller (Linux `ui/outcomes.rs`, macOS `onSettingChanged`).
 GOTCHAS:
-- Linux `ui.rs` also owns the subtitle lift sender (`sync_subtitle_inset`) and the keyboard/pointer/outcome routing for every panel; bar rule in features/controls-bottom-bar.
+- Linux `ui.rs` also owns the subtitle lift sender (`sync_subtitle_inset`) and the keyboard/pointer/outcome routing for every panel; bar rule in features/controls-bottom-bar. `show_panel` builds the panel before it borrows the layer: the layer model sits in a `RefCell`, so a closure given to `layer.with` must never call `layer.read` or `layer.with` again (opening the gear panel reads the layer to size itself).
 - Windows Statistics reuses the scrollable settings row model and stops its timer when the slot closes or is replaced.
 - Windows phone remote uses the settings row model in the same slot. Closing or replacing the panel leaves the separately owned remote session active.
 - Windows keeps overlay flags on `App` (`settings_open`, `about_open`, `shortcuts_open`, `playlist_open`) and the playlist capture is released separately (`release_panel_capture` / `release_playlist_capture`).

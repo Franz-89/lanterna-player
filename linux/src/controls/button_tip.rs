@@ -132,6 +132,16 @@ impl Inner {
             .filter(|id| self.bar_tooltip_text(*id).is_some())
     }
 
+    /// Forgets the button the tooltip was for and stops its delay.
+    pub(crate) fn reset_bar_tooltip(&self) {
+        let mut s = self.s.borrow_mut();
+        s.bar_tooltip_candidate = None;
+        s.bar_tooltip_for = None;
+        if let Some(timer) = s.bar_tooltip_timer.take() {
+            timer.remove();
+        }
+    }
+
     /// Follows the pointer: a new candidate restarts the delay and takes the old tooltip away.
     pub(crate) fn sync_bar_tooltip(self: &Rc<Self>) {
         let candidate = self.bar_tooltip_wanted();

@@ -207,9 +207,11 @@ impl Inner {
         let top = self.panel_top();
         let height = layout::panel_rect(w, h, top, theme::SETTINGS_W).h;
         self.layer.start_a11y();
+        // Built before the layer is borrowed: a panel may read the layer to size itself.
+        let panel = make(height);
         self.layer.with(|m| {
             m.panel_top = top;
-            m.panel = Some(make(height));
+            m.panel = Some(panel);
             m.panel_open = true;
         });
         if !was_open {

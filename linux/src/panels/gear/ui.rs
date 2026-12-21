@@ -322,7 +322,7 @@ impl Inner {
             return true;
         }
         if !self.gear_load_is_current() {
-            return true;
+            return false;
         }
         let state = self.gear_state();
         let load = self.gear_load();
