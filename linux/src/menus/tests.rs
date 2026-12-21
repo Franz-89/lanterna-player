@@ -969,7 +969,7 @@ fn audio_mode_disables_the_video_only_entries_like_windows() {
     let video = build(&s);
     assert!(enabled(&video, &Action::LoadSubtitles));
     assert!(enabled(&video, &Action::ResetSubtitleDelay));
-    assert!(submenu_enabled(&items(&video[1]), "Delay: +100 ms"));
+    assert!(submenu_enabled(items(&video[1]), "Delay: +100 ms"));
     assert!(enabled(&video, &Action::Subtitle(None)));
     s.audio_file = true;
     let audio = build(&s);

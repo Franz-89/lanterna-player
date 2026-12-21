@@ -5,9 +5,9 @@ description: The GTK4 side of generated and translated subtitles - worker thread
 tags: [speech, linux, gtk, flatpak, whisper, llama]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T13:08:34+01:00
+timestamp: 2026-12-21T15:39:02+01:00
 covers: [linux/src/speech/**]
-src_hash: cd020a2c241f
+src_hash: cc2c852f8e05
 ---
 PURPOSE: run the shared speech engine (features/speech-generation, features/speech-translation) in the GTK app, native or Flatpak: threads, processes, downloads, questions, the track in mpv and the menu/settings states. Same flow as the Windows app; the differences are the engine search, the hardware reading and the Flatpak rules.
 ENTRY: `linux/src/speech/mod.rs` (events, `Dirs`, phases, failures); `speech_ui.rs` + `speech_ui/{run,state,models}.rs`, `translate_ui.rs` + `translate_ui/{start,state}.rs`, `auto_translate_ui.rs` + `auto_translate_ui/{check,lookup,indicator,options}.rs` (all `impl Inner`, quick main-loop code)
@@ -18,7 +18,7 @@ ENTRY: `linux/src/speech/mod.rs` (events, `Dirs`, phases, failures); `speech_ui.
 FLOW:
 1. Generation: the menu entry builds a `Config` (model choice, `turbo_rtf`, audio, language) and spawns one thread; `worker.rs` resolves the engine with `runtime::resolve_runtime_here(models, RuntimeKind::Whisper)`: `Found` → use it; `Download(component)` → confirm and install; `Unavailable` → failure text. Then the shared loop runs; events carry the session number and counters `file_session`/`file_changed` drop late events of an earlier file.
 2. Translation: `translate/session.rs` resolves `RuntimeKind::Llama` the same way (`backend::local_plan`: `Ready { exe, download }` or `Unavailable`), plans the model from hardware (`models::choose`, `TranslationPolicy::CpuFallback`), asks before downloading, starts `llama-server` with key and port check, calibrates on the processor path when needed, then runs the core loop; `translate/cleanup.rs` removes model files of an earlier layout and of a model the user dropped, once the server is stopped.
-3. Automatic translation mirrors `windows/src/speech/auto_translate_ui/`: numbered lookups and checks, the question dialog (with "don't ask again"), subtitle hiding while waiting (`indicator.rs` draws the "Translating subtitles..." pill), `options.rs` for the option and the subtitle the user chose.
+3. Automatic translation mirrors `windows/src/speech/auto_translate_ui/`: numbered lookups and checks, the question dialog (with "don't ask again"), subtitle hiding while waiting (`indicator.rs` draws the "Translating subtitles..." pill, which shows "Syncing subtitles (N%)" instead while an audio alignment of the subtitles runs, features/tracks-subtitles); a translation remembers what it was made from (`TranslateUi::original`, `translation_original`) so the menus can offer the original as the second subtitle, `options.rs` for the option and the subtitle the user chose.
 4. Starting a cast cancels generation and translation.
 DATA: `Dirs::resolve()` = `$XDG_DATA_HOME/Lanterna/models` and `subtitles` (inside the app's data folder in the Flatpak); `LANTERNA_MODELS_DIR` moves the models. Same settings as Windows (`speech_model`, `speech_language`, `speech_turbo_rtf`, `translation_choice`, `translate_auto`, `translate_never_ask`, `translation_cpu_check`, `credentials_cleaned`).
 CONTRACT: core `GenerationRuntime`, `TranslationRuntime`, `InstallBackend`, `ManagedChild`; i18n keys `speech_*`, `translation_*`, plus the Linux-only `translation_local_unavailable`; settings rows in features/settings-panel-linux.

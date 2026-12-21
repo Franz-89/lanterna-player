@@ -5,9 +5,9 @@ description: How audio and subtitle tracks are chosen automatically and by the u
 tags: [tracks, subtitles, audio, core]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T15:04:47+01:00
+timestamp: 2026-12-21T15:39:02+01:00
 covers: [core/src/media/tracks.rs, core/src/media/tracks/**, core/src/engine/player/subtitles.rs, windows/src/tracks.rs, windows/src/tracks/**, macos/Sources/Lanterna/tracks/**, macos/Tests/LanternaTests/tracks/**, linux/src/tracks.rs, linux/src/tracks/**, core/tests/integration/tracks_and_settings.rs]
-src_hash: 2db65244ce40
+src_hash: 33a45c5f181d
 ---
 PURPOSE: pick the right audio and subtitle track the moment a file opens (no decoder restart), let the user change them (menu, S and A keys, load a subtitle file), remember each file's choice, and show tracks with readable labels in the interface language.
 ENTRY: core/src/media/tracks.rs `choose_tracks_with_file_prefs`, `next_track_id`, `track_label_parts`, `canonical_language`, `lang_matches`, `preferred_language_options`, `apply_preferred_language`; player side `Shared::apply_choice` (engine/player/load.rs), `Player::select_audio`, `select_subtitle`, `add_subtitle_file`, `replace_external_subtitle`, `set_subtitle_bottom_inset` (engine/player/options.rs). Apps: windows/src/tracks/cycle.rs `cycle_subtitles`, `cycle_audio`, `load_subtitles`; linux/src/tracks/subtitles.rs `toggle_subtitles`, `track_osd` (cycling in linux/src/input/commands.rs); macOS ControlsController+Subtitles.swift `showSubtitleMenu`, TrackCycle.swift.
@@ -43,7 +43,7 @@ RULES:
   - Windows: windows/src/tracks/cycle.rs holds `toggle_subtitles` (C key / CC button: off clears both primary and secondary subtitle tracks and remembers them; on restores the last valid primary and, if it was active, distinct secondary track, keeping a valid remembered secondary and picking the primary fallback among the other tracks when the old primary vanished, or falls back to the first track), load, cycle subtitles (S) and cycle audio (A); picking from the menu is in features/menus; the subtitle lift is computed in windows/src/window/geometry.rs.
   - Windows: tracks/sync.rs runs alignment off the UI and player threads and posts progress, cancellation and completion through `CoreEvent`. The current translation's original can be selected as the second track.
   - macOS: subtitle button opens an `NSMenu` (None + tracks, check mark on the selected one); `SubtitleLift` animates the inset with a display link only during the bar's fade (inset = bar height + margin + 8 pt gap, in backing pixels; PiP uses its own bar sizes); `SubtitleFiles.extensions` feeds the open panel.
-  - Linux: `toggle_subtitles` remembers `last_subtitle` and re-selects it (or the first); cycling in input/commands.rs; inset sent from app/controller/recent_files.rs.
+  - Linux: tracks/subtitles.rs `toggle_subtitles` (CC key and button) uses `pick_toggle_subtitles` like Windows (off clears and remembers both the primary and the second track, on restores them); cycling in input/commands.rs; inset sent from app/controller/recent_files.rs. The second subtitle, its delay and position go through `Controller::select_secondary`, `change_secondary_delay`, `set_secondary_position`; the per-file `SubtitlePrefs` are cached in the controller (`subtitle_preferences`, `Update::SubtitlePrefs`). tracks/sync.rs runs the audio alignment: `toggle_subtitle_sync` prepares on the player queue, aligns on a `lanterna-subtitle-sync` thread (ffmpeg from `cast::find_ffmpeg`), reports through `Raw::SubtitleSync` → `Update::SubtitleSync`, and `cancel_subtitle_sync` stops it on a file change, track or subtitle choice, cast, window close and error. Progress shows in the bar's working pill (the same one as automatic translation; a notice stands in while the bar is hidden).
 GOTCHAS:
 - mpv emits no `sid`/`aid` change when the value equals the previous file's: state is set from the choice at FILE_LOADED (features/playback-engine).
 - `replace_external_subtitle` blocks on the player: call from a worker thread.
