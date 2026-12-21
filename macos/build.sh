@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Builds Lanterna.app: the Rust FFI library, the generated Swift bindings, the Swift package and the app bundle.
 # Usage: build.sh [debug|release] [--bundle|--no-bundle]   (default: release)
-#        build.sh --check   runs the tests of the string-table and theme generators (tools/test_gen_strings.py,
-#                           tools/test_gen_theme.py), checks that shared/theme/theme.toml generates, and stops
+#        build.sh --check   runs the tests of the string-table, theme and icon generators (tools/test_gen_strings.py,
+#                           tools/test_gen_theme.py, tools/test_gen_icons.py), checks that shared/theme/theme.toml and
+#                           shared/icons/material generate, and stops
 # A release build is universal (arm64 + x86_64): the Rust library, the Swift executable and the bundled libmpv. It builds
 # libmpv and its libraries from source the first time (tools/build-deps.sh, cached in ~/Library/Caches/lanterna-deps, about
 # 4 minutes once, then a second) and copies them into Contents/Frameworks (tools/bundle-libmpv.py), so the app runs without
@@ -14,9 +15,12 @@ if [ "${1:-}" = "--check" ]; then
   here="$(cd "$(dirname "$0")" && pwd)"
   python3 "$here/tools/test_gen_strings.py"
   python3 "$here/tools/test_gen_theme.py"
+  python3 "$here/tools/test_gen_icons.py"
   python3 -W ignore "$here/../tools/test_gen_rust_notices.py"
   # The shared theme values must generate cleanly: gen-theme.py fails on a bad section, key or type.
   python3 "$here/tools/gen-theme.py" --out "$(mktemp -d)/ThemeValues.swift"
+  # The shared icons must generate cleanly: gen-icons.py fails on an unknown path command or a coordinate outside the box.
+  python3 "$here/tools/gen-icons.py" --out "$(mktemp -d)/MaterialIcons.swift"
   exit 0
 fi
 
@@ -46,6 +50,9 @@ python3 tools/gen-strings.py
 
 # The interface values shared with Windows and Linux (shared/theme/theme.toml) become Swift constants.
 python3 tools/gen-theme.py
+
+# The interface icons (shared/icons/material/*.svg) become Swift CGPath glyphs.
+python3 tools/gen-icons.py
 
 deps_lib="${LANTERNA_DEPS_DIR:-$HOME/Library/Caches/lanterna-deps}/universal/lib"
 if [ "$profile" = release ]; then
@@ -89,14 +96,17 @@ sys.stdout.write(text.replace("@COMPONENTS@", "\n".join(components)))
 PY
     # Lanterna's own licence (GPL-3.0-or-later) and the attribution notices of the linked Rust crates.
     cp "$here/../LICENSE" "$licenses/LICENSE"
+    # The interface icons are Material Symbols Rounded (Apache-2.0): the licence text travels with the app.
+    cp "$here/../shared/icons/material/LICENSE" "$licenses/Material-Symbols-Apache-2.0.txt"
     python3 "$here/../tools/gen-rust-notices.py" --manifest-path "$here/ffi/Cargo.toml" \
       --target aarch64-apple-darwin --target x86_64-apple-darwin --out "$licenses/THIRD-PARTY-RUST.txt"
     # A release must not lose a notice silently.
     for f in README.txt THIRD-PARTY-NOTICES.txt THIRD-PARTY-RUST.txt LICENSE mpv-Copyright mpv-LICENSE.LGPL \
-        ffmpeg-COPYING.LGPLv2.1 libplacebo-LICENSE fast_float-LICENSE-MIT Vulkan-Headers-LICENSE.md; do
+        ffmpeg-COPYING.LGPLv2.1 libplacebo-LICENSE fast_float-LICENSE-MIT Vulkan-Headers-LICENSE.md \
+        Material-Symbols-Apache-2.0.txt; do
       [ -s "$licenses/$f" ] || { echo "build.sh: $licenses/$f is missing or empty" >&2; exit 1; }
     done
-    for word in "GPL-3.0-or-later" "Hy-MT3" "llama.cpp" "FreeType Project" "Written offer"; do
+    for word in "GPL-3.0-or-later" "Hy-MT3" "llama.cpp" "FreeType Project" "Written offer" "Material Symbols"; do
       grep -q "$word" "$licenses/THIRD-PARTY-NOTICES.txt" \
         || { echo "build.sh: THIRD-PARTY-NOTICES.txt does not mention '$word'" >&2; exit 1; }
     done

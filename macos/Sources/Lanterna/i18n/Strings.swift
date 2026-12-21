@@ -136,6 +136,7 @@ enum Strings {
         let value = Int(secs.rounded())
         return format(value >= 0 ? .seekOffset : .seekOffsetNegative, ["value": "\(abs(value))"])
     }
+    static func seekPercent(percent: Int, time: String) -> String { format(.osdSeekPercent, ["percent": "\(percent)", "time": time]) }
     static func speed(_ value: Double) -> String { format(.speed, ["value": decimal(value)]) }
     static func audioTrack(_ label: String) -> String { format(.audioTrack, ["label": label]) }
     static var quit: String { text(.macQuit) }

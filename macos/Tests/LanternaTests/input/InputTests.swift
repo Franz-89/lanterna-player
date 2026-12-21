@@ -41,8 +41,49 @@ final class KeyMapTests: XCTestCase {
         XCTAssertNil(action(1, "s", .shift))
         XCTAssertNil(action(KeyMap.up, nil, .shift))
         XCTAssertNil(action(12, "q"))
-        XCTAssertNil(action(18, "1"))
         XCTAssertNil(action(0, "ab"))
+    }
+
+    func testDigitsSeekToATenthOfTheFile() {
+        for digit in 0...9 { XCTAssertEqual(action(18, String(digit)), .seekPercent(digit)) }
+        XCTAssertNil(action(18, "1", .shift), "⇧1 is !")
+        XCTAssertNil(action(18, "1", .command))
+        XCTAssertNil(action(18, "1", .option))
+        XCTAssertEqual(InputController.percentTarget(tenth: 0, duration: 200), 0)
+        XCTAssertEqual(InputController.percentTarget(tenth: 5, duration: 200), 100)
+        XCTAssertEqual(InputController.percentTarget(tenth: 9, duration: 200), 180)
+        XCTAssertEqual(InputController.percentTarget(tenth: 12, duration: 200), 180, "never past 90%")
+    }
+
+    func testCommaAndPeriodStepOneFrame() {
+        XCTAssertEqual(action(43, ","), .frameStep(forward: false))
+        XCTAssertEqual(action(47, "."), .frameStep(forward: true))
+        XCTAssertNil(action(43, ",", .command), "⌘, is Settings")
+        XCTAssertTrue(KeyAction.frameStep(forward: true).repeats)
+    }
+
+    func testShiftedCommaAndPeriodChangeTheSpeed() {
+        XCTAssertEqual(action(43, "<", .shift), .speedStep(direction: -1))
+        XCTAssertEqual(action(47, ">", .shift), .speedStep(direction: 1))
+        XCTAssertEqual(action(43, ",", .shift), .speedStep(direction: -1), "layouts that report the unshifted key")
+        XCTAssertEqual(action(47, ".", .shift), .speedStep(direction: 1))
+        XCTAssertFalse(KeyAction.speedStep(direction: 1).repeats)
+        XCTAssertEqual(InputController.steppedSpeed(from: 1, steps: 1), 1.25)
+        XCTAssertEqual(InputController.steppedSpeed(from: 1, steps: -1), 0.75)
+        XCTAssertEqual(InputController.steppedSpeed(from: 0.3, steps: 1), 0.5, "snaps to a quarter")
+        XCTAssertEqual(InputController.steppedSpeed(from: 0.25, steps: -1), 0.25)
+        XCTAssertEqual(InputController.steppedSpeed(from: 4, steps: 1), 4)
+    }
+
+    func testCTogglesSubtitles() {
+        XCTAssertEqual(action(8, "c"), .toggleSubtitles)
+        XCTAssertEqual(action(8, "C"), .toggleSubtitles, "caps lock")
+        XCTAssertNil(action(8, "c", .command))
+        XCTAssertNil(SubtitleToggle.next(ids: [10, 20], current: 20, last: 20), "showing: off")
+        XCTAssertEqual(SubtitleToggle.next(ids: [10, 20], current: nil, last: 20), 20, "back to the last one")
+        XCTAssertEqual(SubtitleToggle.next(ids: [10, 20], current: nil, last: nil), 10, "else the first")
+        XCTAssertEqual(SubtitleToggle.next(ids: [10, 20], current: nil, last: 99), 10, "a vanished track")
+        XCTAssertNil(SubtitleToggle.next(ids: [], current: nil, last: nil))
     }
 
     func testOnlySeekingAndVolumeRepeat() {
