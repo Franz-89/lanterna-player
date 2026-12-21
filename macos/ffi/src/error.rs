@@ -18,6 +18,9 @@ pub enum LanternaError {
     /// An open request was refused while the previous media stayed loaded.
     #[error("cannot open: {message}")]
     OpenRefused { message: String },
+    /// An unsupported camera RAW format was opened; the previous media stayed loaded.
+    #[error("unsupported RAW format ({maker})")]
+    UnsupportedRaw { maker: String },
     #[error("request cancelled")]
     Cancelled,
     #[error("already shut down")]
@@ -35,6 +38,7 @@ impl From<lc::CoreError> for LanternaError {
             C::InvalidArgument(message) => LanternaError::InvalidArgument { message },
             C::Unsupported(message) => LanternaError::Unsupported { message },
             C::OpenRefused(message) => LanternaError::OpenRefused { message },
+            C::UnsupportedRaw { maker } => LanternaError::UnsupportedRaw { maker },
             C::Cancelled => LanternaError::Cancelled,
             C::Shutdown => LanternaError::Shutdown,
         }

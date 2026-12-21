@@ -71,6 +71,7 @@ Root: HKA; Subkey: "Software\Classes\.nuv\OpenWithProgids"; ValueType: string; V
 Root: HKA; Subkey: "Software\Classes\.gxf\OpenWithProgids"; ValueType: string; ValueName: "{#ProgID}"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\.lrv\OpenWithProgids"; ValueType: string; ValueName: "{#ProgID}"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\.vro\OpenWithProgids"; ValueType: string; ValueName: "{#ProgID}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.mod\OpenWithProgids"; ValueType: string; ValueName: "{#ProgID}"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\.insv\OpenWithProgids"; ValueType: string; ValueName: "{#ProgID}"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\.osv\OpenWithProgids"; ValueType: string; ValueName: "{#ProgID}"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\.360\OpenWithProgids"; ValueType: string; ValueName: "{#ProgID}"; ValueData: ""; Flags: uninsdeletevalue
@@ -179,6 +180,7 @@ Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; Val
 Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".gxf"; ValueData: ""
 Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".lrv"; ValueData: ""
 Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".vro"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".mod"; ValueData: ""
 Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".insv"; ValueData: ""
 Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".osv"; ValueData: ""
 Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".360"; ValueData: ""
@@ -290,6 +292,7 @@ Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType:
 Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".gxf"; ValueData: "{#ProgID}"
 Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".lrv"; ValueData: "{#ProgID}"
 Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".vro"; ValueData: "{#ProgID}"
+Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mod"; ValueData: "{#ProgID}"
 Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".insv"; ValueData: "{#ProgID}"
 Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".osv"; ValueData: "{#ProgID}"
 Root: HKA; Subkey: "Software\Lanterna\Capabilities\FileAssociations"; ValueType: string; ValueName: ".360"; ValueData: "{#ProgID}"

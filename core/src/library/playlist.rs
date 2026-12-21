@@ -6,7 +6,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::series;
 use crate::common::util::{canonical_media_path, folder};
-use crate::media::formats::{MediaKind, is_media_file, kind_of_path};
+use crate::media::avchd;
+use crate::media::formats::{MediaKind, is_accepted_media_file, is_media_file, kind_of_path};
 pub use crate::media::formats::{VIDEO_EXTENSIONS, is_video_file};
 use crate::media::split;
 use crate::video360::insta360::{file_ignoring_case, lrv_original_of, primary_of};
@@ -195,8 +196,11 @@ pub fn same_group(opened: MediaKind, candidate: MediaKind) -> bool {
     }
 }
 
-/// Decides what to open from `paths`, keeping their order: first the directories and (with
-/// `media_first`) the non-media files are left out, then (with `prune_missing`) the missing ones.
+/// Decides what to open from `paths`, keeping their order: first the directories (with
+/// `skip_directories`) and (with `media_first`) the files without a media extension are left out,
+/// then (with `prune_missing`) the missing ones. It only stats paths and never reads a file or a
+/// folder's content, so a shell can call it from its UI thread; the player decides later whether a
+/// folder is an AVCHD structure and whether a `.mod` is video.
 /// When a selection contains audio files, images are dropped so an album's cover is not queued.
 pub fn prepare_open(paths: Vec<PathBuf>, policy: OpenSelectionPolicy) -> OpenSelection {
     let mut paths = paths;
@@ -204,7 +208,11 @@ pub fn prepare_open(paths: Vec<PathBuf>, policy: OpenSelectionPolicy) -> OpenSel
         paths.retain(|p| !p.is_dir());
     }
     if policy.media_first {
-        let mut media: Vec<PathBuf> = paths.iter().filter(|p| is_media_file(p)).cloned().collect();
+        let mut media: Vec<PathBuf> = paths
+            .iter()
+            .filter(|p| is_media_file(p) || p.is_dir())
+            .cloned()
+            .collect();
         if media
             .iter()
             .any(|p| kind_of_path(p) == Some(MediaKind::Audio))
@@ -218,7 +226,7 @@ pub fn prepare_open(paths: Vec<PathBuf>, policy: OpenSelectionPolicy) -> OpenSel
         };
     }
     if policy.prune_missing {
-        let existing: Vec<PathBuf> = paths.iter().filter(|p| p.is_file()).cloned().collect();
+        let existing: Vec<PathBuf> = paths.iter().filter(|p| p.exists()).cloned().collect();
         if !existing.is_empty() {
             paths = existing;
         }
@@ -294,7 +302,40 @@ impl FolderPlaylist {
         Self::for_open(path).0
     }
 
+    pub(crate) fn for_avchd(dir: &Path) -> Option<Self> {
+        let avchd = avchd::resolve_folder(dir)?;
+        (!avchd.entries.is_empty()).then(|| Self::new(avchd.entries, 0))
+    }
+
     pub(crate) fn for_open(path: &Path) -> (Self, Option<(split::Recording, f64)>) {
+        if path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("mts"))
+            && let Some(avchd) = avchd::resolve_stream_dir(folder(path))
+        {
+            let recordings = split::avchd_recordings(&avchd);
+            let opened = recordings
+                .into_iter()
+                .find_map(|r| r.start(path).map(|start| (r, start)));
+            let target = opened.as_ref().map_or(path, |(r, _)| r.first());
+            let target_name = target
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let items = avchd.entries;
+            let index = items
+                .iter()
+                .position(|p| p.file_name() == target.file_name())
+                .or_else(|| {
+                    items.iter().position(|p| {
+                        p.file_name()
+                            .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(&target_name))
+                    })
+                })
+                .unwrap_or(0);
+            return (Self::new(items, index), opened);
+        }
         let path = &primary_of(path);
         let kind = kind_of_path(path).unwrap_or(MediaKind::Video);
         let mut items: Vec<PathBuf> = std::fs::read_dir(folder(path))
@@ -304,6 +345,7 @@ impl FolderPlaylist {
                     .filter(|p| {
                         kind_of_path(p).is_some_and(|c| same_group(kind, c))
                             && p.is_file()
+                            && is_accepted_media_file(p)
                             && !is_hidden_insta360(p)
                     })
                     .collect()
@@ -380,12 +422,14 @@ impl FolderPlaylist {
         let mut items: Vec<PathBuf> = Vec::new();
         let mut seen = std::collections::HashSet::new();
         let mut first_selected = None;
-        for path in &collected {
-            let Some(kind) = kind_of_path(path) else {
-                continue;
-            };
-            if has_audio && kind == MediaKind::Image {
-                continue;
+        // `resolved`: the path is already one entry per recording (an AVCHD folder's clip).
+        let mut push_path = |path: &Path, resolved: bool| {
+            if resolved {
+                first_selected.get_or_insert_with(|| path.to_path_buf());
+                if seen.insert(recording_entry_key(path)) {
+                    items.push(path.to_path_buf());
+                }
+                return;
             }
             let primary = primary_of(path);
             first_selected.get_or_insert_with(|| primary.clone());
@@ -398,6 +442,22 @@ impl FolderPlaylist {
             if !deduplicate || seen.insert(recording_entry_key(entry)) {
                 items.push(entry.to_path_buf());
             }
+        };
+        for path in &collected {
+            if path.is_dir()
+                && let Some(avchd) = avchd::resolve_folder(path)
+            {
+                // The folder was just resolved: its entries are already one per recording.
+                for entry in &avchd.entries {
+                    push_path(entry, true);
+                }
+                continue;
+            }
+            let queued_cover = has_audio && kind_of_path(path) == Some(MediaKind::Image);
+            if queued_cover || !is_accepted_media_file(path) {
+                continue;
+            }
+            push_path(path, false);
         }
         (Self::new(items, 0), first_selected)
     }

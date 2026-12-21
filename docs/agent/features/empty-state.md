@@ -5,7 +5,7 @@ description: The screen shown while no file is open: lantern, open prompt and th
 tags: [empty-state, recent, ui]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T22:10:33+01:00
+timestamp: 2026-12-21T23:20:55+01:00
 covers: [windows/src/empty_state/**, windows/src/empty_state.rs, macos/Sources/Lanterna/empty_state/**, linux/src/empty_state/**, linux/src/empty_state.rs]
 src_hash: fe4be03d7e8c
 ---

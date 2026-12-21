@@ -92,6 +92,7 @@
                 <string>org.videolan.tod</string>
                 <string>io.github.franz-89.lanterna.trp</string>
                 <string>org.videolan.vro</string>
+                <string>io.github.franz-89.lanterna.mod</string>
                 <string>org.videolan.wtv</string>
                 <string>io.github.franz-89.lanterna.y4m</string>
             </array>
@@ -601,6 +602,23 @@
                 <key>public.filename-extension</key>
                 <array>
                     <string>vro</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>io.github.franz-89.lanterna.mod</string>
+            <key>UTTypeDescription</key>
+            <string>MOD camcorder video</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.movie</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>mod</string>
                 </array>
             </dict>
         </dict>

@@ -194,6 +194,12 @@ pub fn is_media_file(path: String) -> bool {
     lc::media::formats::is_media_file(Path::new(&path))
 }
 
+/// Whether `path` is or contains an AVCHD structure (`BDMV/STREAM/*.MTS`, not Blu-ray).
+#[uniffi::export]
+pub fn is_avchd_folder(path: String) -> bool {
+    lc::media::avchd::is_folder(Path::new(&path))
+}
+
 /// The full-resolution recording to offer for an Insta360 low-resolution preview (LRV) the user opened,
 /// or `None` when the file is not a preview or its original is missing or incomplete.
 #[uniffi::export]
