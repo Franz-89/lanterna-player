@@ -2,9 +2,10 @@
 
 use crate::app::integrations;
 use crate::app::{
-    App, AppInit, Drag, EndSessionAction, TIMER_ANIM, TIMER_CAST_RECAST, TIMER_CAST_SEARCH,
-    TIMER_CAST_TICK, TIMER_CLICK, TIMER_IDLE, TIMER_INTEGRATE, TIMER_MEASURE, TIMER_MEASURE_LIMIT,
-    TIMER_OSD, TIMER_REBUILD, TIMER_THUMB, TIMER_UPDATE, TIMER_WORKING, end_session_action,
+    App, AppInit, Drag, EndSessionAction, TIMER_ANIM, TIMER_BAR_TOOLTIP, TIMER_CAST_RECAST,
+    TIMER_CAST_SEARCH, TIMER_CAST_TICK, TIMER_CLICK, TIMER_IDLE, TIMER_INTEGRATE, TIMER_MEASURE,
+    TIMER_MEASURE_LIMIT, TIMER_OSD, TIMER_REBUILD, TIMER_THUMB, TIMER_UPDATE,
+    TIMER_VOLUME_COLLAPSE, TIMER_WORKING, end_session_action,
 };
 use crate::draw::Ui;
 use crate::draw::anim::Animator;
@@ -105,6 +106,8 @@ impl App {
             },
             file_prefs: lanterna_core::FilePrefs::default(),
             info: None,
+            last_subtitle_track: None,
+            last_secondary_subtitle_track: None,
             has_media: false,
             loading,
             engine_ready: false,
@@ -134,6 +137,10 @@ impl App {
             thumb_wanted: None,
             thumb_shown_for: None,
             last_tooltip: None,
+            bar_tooltip_candidate: None,
+            bar_tooltip_for: None,
+            volume_expand_wanted: false,
+            volume_collapse_armed: false,
             projection: Projection::flat(),
             proj_choice: None,
             look: None,
@@ -208,18 +215,37 @@ impl App {
                 return;
             }
         }
-        self.after_geometry_change();
+        // The new layer has no panel: close whatever the app believed was open, so both agree.
+        self.close_settings();
+        self.volume_expand_wanted = false;
+        if self.volume_collapse_armed {
+            self.volume_collapse_armed = false;
+            // SAFETY: plain timer call on our own window.
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), TIMER_VOLUME_COLLAPSE);
+            }
+        }
         if self.win.audio {
+            self.sync_audio_layout();
             self.sync_audio_labels();
             if let Some(ui) = &mut self.ui {
                 ui.set_audio_cover(self.cover.clone());
             }
+        } else if self.win.is_pip() {
+            self.with_ui(|ui| ui.set_pip(true));
         }
         if self.empty_visible() {
             self.sync_recent_view();
         }
-        // The new layer has no panel: close whatever the app believed was open, so both agree.
-        self.close_settings();
+        // Restore the bar model before after_geometry_change() reconciles keyboard focus.
+        self.sync_bar();
+        self.after_geometry_change();
+        if let Some(id) = self.focus
+            && let Some(w) = self.ui.as_mut().and_then(|u| u.widget_mut(id))
+        {
+            w.focused = true;
+        }
+        self.sync_volume_expand();
         self.redraw_all();
     }
 
@@ -287,6 +313,8 @@ impl App {
                 TIMER_CAST_RECAST,
                 TIMER_WORKING,
                 TIMER_REBUILD,
+                TIMER_VOLUME_COLLAPSE,
+                TIMER_BAR_TOOLTIP,
             ] {
                 let _ = KillTimer(Some(self.hwnd), id);
             }
@@ -341,6 +369,8 @@ impl App {
                     TIMER_UPDATE,
                     TIMER_WORKING,
                     TIMER_REBUILD,
+                    TIMER_VOLUME_COLLAPSE,
+                    TIMER_BAR_TOOLTIP,
                 ] {
                     let _ = KillTimer(Some(self.hwnd), id);
                 }

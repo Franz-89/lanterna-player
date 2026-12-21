@@ -14,7 +14,7 @@ pub mod theme;
 pub mod window;
 
 pub use a11y::uia;
-pub use draw::{anim, controls, gfx, widgets};
+pub use draw::{anim, controls, gfx, icons, widgets};
 pub use i18n::strings;
 pub use platform::util;
 pub use theme::notice;

@@ -2,7 +2,7 @@
 //! close button and divider, the proportional scroll bar and the clipped content pass.
 
 use crate::draw::gfx::Canvas;
-use crate::draw::widgets::glyph;
+use crate::draw::icons::Icon;
 use crate::platform::util::Rect;
 use crate::theme;
 
@@ -42,7 +42,7 @@ pub fn draw_header(c: &Canvas, h: OverlayHeader<'_>) {
         h.close_fill.unwrap_or(theme::BUTTON_BG),
     );
     c.stroke_rrect(close, close.h / 2.0, c.hairline(), theme::BUTTON_BORDER);
-    c.icon(glyph::CLOSE, close, theme::CHEVRON_SIZE, theme::ICON);
+    let _ = c.icon(Icon::Close, close, theme::PANEL_ICON_SIZE, theme::ICON);
     if h.close_focused {
         c.focus(close, close.h / 2.0);
     }

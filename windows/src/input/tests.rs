@@ -1,26 +1,10 @@
 use super::*;
 use crate::strings;
-use windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_ADD;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_APPS;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_BACK;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_DOWN;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_F1;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_F10;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_LEFT;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_NEXT;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_OEM_COMMA;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_OEM_MINUS;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_OEM_PLUS;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_PRIOR;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_RETURN;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_RIGHT;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_SNAPSHOT;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_SPACE;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_SUBTRACT;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_TAB;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_UP;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    VIRTUAL_KEY, VK_ADD, VK_APPS, VK_BACK, VK_DOWN, VK_ESCAPE, VK_F1, VK_F10, VK_LEFT, VK_NEXT,
+    VK_NUMPAD0, VK_NUMPAD9, VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PLUS, VK_PRIOR, VK_RETURN, VK_RIGHT,
+    VK_SNAPSHOT, VK_SPACE, VK_SUBTRACT, VK_TAB, VK_UP,
+};
 
 fn key(c: char) -> VIRTUAL_KEY {
     VIRTUAL_KEY(c as u16)
@@ -290,4 +274,36 @@ fn caps_name_the_modifier_first() {
     );
     assert_eq!(caps(find(Command::ShowShortcuts), false), ["F1"]);
     assert_eq!(caps(find(Command::SpeedStep(1)), false), ["]"]);
+}
+
+#[test]
+fn youtube_keys_map_without_conflicts() {
+    assert_eq!(
+        map_key(key('C'), NONE, false),
+        Some(Command::ToggleSubtitles)
+    );
+    assert_eq!(map_char(','), Some(Command::FrameStep(-1)));
+    assert_eq!(map_char('.'), Some(Command::FrameStep(1)));
+    assert_eq!(map_char('<'), Some(Command::SpeedStep(-1)));
+    assert_eq!(map_char('>'), Some(Command::SpeedStep(1)));
+    // Bound by character so layout differences (e.g. Shift+< on Italian) still match `<` and `>`.
+    assert_eq!(map_key(VK_OEM_COMMA, NONE, false), None);
+    assert_eq!(map_key(VK_OEM_COMMA, SHIFT, false), None);
+    for d in 0u8..=9 {
+        let ch = (b'0' + d) as char;
+        assert_eq!(map_key(key(ch), NONE, false), Some(Command::SeekPercent(d)));
+        let num = VIRTUAL_KEY(VK_NUMPAD0.0 + u16::from(d));
+        assert_eq!(map_key(num, NONE, false), Some(Command::SeekPercent(d)));
+    }
+    assert_eq!(
+        map_key(VK_NUMPAD0, NONE, false),
+        Some(Command::SeekPercent(0))
+    );
+    assert_eq!(
+        map_key(VK_NUMPAD9, NONE, false),
+        Some(Command::SeekPercent(9))
+    );
+    assert_eq!(tooltip_key(Command::ToggleFullscreen).as_deref(), Some("f"));
+    assert_eq!(tooltip_key(Command::TogglePause).as_deref(), Some("k"));
+    assert_eq!(tooltip_key(Command::ToggleSubtitles).as_deref(), Some("c"));
 }

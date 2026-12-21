@@ -6,6 +6,7 @@ use crate::controls::bottom_bar::BarView;
 use crate::draw::Ui;
 use crate::panels::settings::preferences::AbLoop;
 use crate::strings::{self, Key};
+use lanterna_core::TrackKind;
 use windows::Win32::UI::WindowsAndMessaging::{IsIconic, KillTimer, SetTimer};
 
 /// What the bar shows of the playback: the local player, or the TV while casting. The bar and
@@ -41,20 +42,51 @@ impl App {
         }
     }
 
+    pub(crate) fn current_chapter_index(&self, pos: f64) -> Option<usize> {
+        let chapters = &self.info.as_ref()?.chapters;
+        if chapters.is_empty() {
+            return None;
+        }
+        Some(
+            chapters
+                .iter()
+                .rposition(|c| c.start <= pos + 0.05)
+                .unwrap_or(0),
+        )
+    }
+
     fn bar_view(&self) -> BarView {
         let tv = self.cast.active.as_ref();
         let playback = self.playback_view();
+        let has_subtitles = self
+            .info
+            .as_ref()
+            .is_some_and(|i| i.tracks.iter().any(|t| t.kind == TrackKind::Subtitle));
+        let chapter_name = if tv.is_some() {
+            None
+        } else {
+            self.current_chapter_index(playback.position)
+                .and_then(|idx| {
+                    let title = &self.info.as_ref()?.chapters[idx].title;
+                    (!lanterna_core::media::chapters::is_generic_title(title))
+                        .then(|| title.trim().to_string())
+                })
+        };
         BarView {
             has_media: self.has_media,
+            audio_mode: self.win.audio,
             position: playback.position,
             duration: playback.duration,
             buffered: if tv.is_some() { 0.0 } else { self.st.buffered },
             paused: playback.paused,
+            ended: self.st.eof_reached && tv.is_none(),
             volume: playback.volume,
             muted: playback.muted,
-            has_previous: self.can_step_file(false),
+            has_playlist: self.folder.is_some_and(|(_, count)| count > 1),
             has_next: self.can_step_file(true),
-            subtitles_on: self.st.subtitle_track.is_some(),
+            has_subtitles,
+            subtitles_on: self.st.subtitle_track.is_some()
+                || self.st.secondary_subtitle_track.is_some(),
             cast_available: self.cast_available(),
             casting: tv.is_some(),
             fullscreen: self.win.fullscreen,
@@ -63,6 +95,7 @@ impl App {
                 .info
                 .as_ref()
                 .map_or_else(Vec::new, |i| i.chapters.iter().map(|c| c.start).collect()),
+            chapter_name,
             ab_loop: if tv.is_some() {
                 AbLoop::Off
             } else {
@@ -72,9 +105,18 @@ impl App {
     }
 
     pub(crate) fn sync_bar(&mut self) {
-        let view = self.bar_view();
-        if self.ui.as_mut().is_some_and(|ui| ui.apply_bar_view(&view)) {
-            self.dirty_bar = true;
+        let bar_visible =
+            self.controls_visible || self.ui.as_ref().is_some_and(|u| u.controls_t() > 0.0);
+        if bar_visible || crate::a11y::uia::clients_are_listening() {
+            let view = self.bar_view();
+            if self
+                .ui
+                .as_mut()
+                .is_some_and(|ui| ui.apply_bar_view(&view, bar_visible))
+            {
+                self.dirty_bar = true;
+            }
+            self.reconcile_focus();
         }
         let status = self.cast_status_text();
         if self.ui.as_mut().is_some_and(|ui| ui.set_status(&status)) {

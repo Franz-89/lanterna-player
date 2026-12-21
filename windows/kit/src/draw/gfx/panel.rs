@@ -176,6 +176,7 @@ impl Panel {
                     dc: &gfx.dc,
                     brush: &gfx.brush,
                     gradients: &gfx.gradients,
+                    icons: &gfx.icons,
                     fonts: &gfx.fonts,
                     scale: self.scale,
                 };

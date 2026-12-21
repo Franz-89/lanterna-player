@@ -589,11 +589,12 @@ impl App {
                 self.cast_set_volume(input::stepped_volume(current, d, self.settings.volume_step));
             }
             Command::ToggleMute => self.cast_toggle_mute(),
-            // Speed and chapters do not exist on the TV.
+            // Speed, chapters and frame stepping do not exist on the TV.
             Command::SpeedStep(_)
             | Command::SpeedReset
             | Command::NextChapter
-            | Command::PreviousChapter => {}
+            | Command::PreviousChapter
+            | Command::FrameStep(_) => {}
             _ => return false,
         }
         true

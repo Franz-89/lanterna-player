@@ -1106,3 +1106,99 @@ fn the_intro_submenu_marks_the_end_only_after_a_start_and_forgets_only_a_mark() 
         Entry::Item { label, .. } if label.contains("01:05")
     ));
 }
+
+#[test]
+fn gear_menu_reuses_speed_subtitles_audio_and_sleep_submenus() {
+    strings::set_language(strings::Lang::En);
+    let s = state();
+    let gear = build_gear(&s);
+    assert_eq!(gear.len(), 4);
+    assert!(matches!(&gear[0], Entry::Submenu { label, .. } if label == strings::menu_speed()));
+    assert!(matches!(&gear[1], Entry::Submenu { label, .. } if label == strings::menu_subtitles()));
+    assert!(matches!(&gear[2], Entry::Submenu { label, .. } if label == strings::menu_audio()));
+    assert!(
+        matches!(&gear[3], Entry::Submenu { label, .. } if label.contains(strings::text(Key::MenuSleepTimer)))
+    );
+    let full = build(&s);
+    assert_eq!(gear[1], full[1]);
+    assert_eq!(gear[2], full[0]);
+}
+
+#[test]
+fn chapters_menu_checks_the_current_chapter_and_binds_load() {
+    strings::set_language(strings::Lang::En);
+    let load = std::time::Instant::now();
+    let chapters = vec![
+        (0, "Opening".to_string(), 0.0),
+        (1, String::new(), 90.0),
+        (2, "00:13:19.000".to_string(), 799.0),
+        (3, "Capitolo 4".to_string(), 900.0),
+    ];
+    let entries = build_chapters(load, &chapters, Some(1));
+    assert_eq!(entries.len(), 4);
+    assert!(matches!(
+        &entries[0],
+        Entry::Item {
+            action: Action::Chapter { load: l, index: 0 },
+            checked: false,
+            radio: true,
+            label,
+            ..
+        } if *l == load && label == "Chapter 1: Opening\t00:00"
+    ));
+    assert!(matches!(
+        &entries[1],
+        Entry::Item {
+            action: Action::Chapter { load: l, index: 1 },
+            checked: true,
+            radio: true,
+            label,
+            ..
+        } if *l == load && label == "Chapter 2\t01:30"
+    ));
+    assert!(matches!(
+        &entries[2],
+        Entry::Item {
+            action: Action::Chapter { load: l, index: 2 },
+            checked: false,
+            radio: true,
+            label,
+            ..
+        } if *l == load && label == "Chapter 3\t13:19"
+    ));
+    assert!(matches!(
+        &entries[3],
+        Entry::Item {
+            action: Action::Chapter { load: l, index: 3 },
+            checked: false,
+            radio: true,
+            label,
+            ..
+        } if *l == load && label == "Chapter 4\t15:00"
+    ));
+
+    let mut s = state();
+    s.loaded_at = Some(load);
+    s.chapters = chapters;
+    s.chapter_current = Some(0);
+    let menu = build(&s);
+    let playback = items(&menu, 2);
+    let chap = submenu_with(playback, strings::text(Key::AccChapters));
+    assert_eq!(checked_labels(chap).len(), 1);
+}
+
+#[test]
+fn bar_menu_anchor_sits_above_the_whole_bar() {
+    let bar = crate::platform::util::Rect::new(160.0, 624.0, 960.0, 80.0);
+    let gear = crate::platform::util::Rect::new(826.0, 32.0, 40.0, 40.0);
+    let (ax, ay, excl) = super::super::menu_ui::bar_menu_anchor_rect(bar, gear, 1.0, true);
+    assert_eq!(ax, 160 + 826 + 40);
+    assert_eq!(ay, 624);
+    assert_eq!(excl, bar);
+
+    let chapter = crate::platform::util::Rect::new(260.0, 36.0, 120.0, 32.0);
+    let (cx, cy, cexcl) = super::super::menu_ui::bar_menu_anchor_rect(bar, chapter, 1.5, false);
+    assert_eq!(cx, (160.0 + 260.0 * 1.5) as i32);
+    assert_eq!(cy, 624);
+    assert_eq!(cexcl, bar);
+}

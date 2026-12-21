@@ -35,6 +35,9 @@ impl App {
                         info.tracks = tracks;
                         self.intro_state_changed();
                         self.auto_check();
+                        self.sync_bar();
+                        self.sync_bar_tooltip();
+                        self.update_tooltip();
                     }
                 }
                 CoreEvent::Projection(p) => self.on_projection(*p),
@@ -178,6 +181,9 @@ impl App {
                 self.st.subtitle_track
             );
         }
+        if let Some(id) = self.st.subtitle_track {
+            self.last_subtitle_track = Some(id);
+        }
         if self.has_media && old.paused != self.st.paused {
             if !self.st.eof_reached && !self.cast_active() {
                 self.pop_glyph(!self.st.paused);
@@ -219,6 +225,8 @@ impl App {
             return;
         }
         self.ab_loop = AbLoop::Off;
+        self.last_subtitle_track = None;
+        self.last_secondary_subtitle_track = None;
         self.file_prefs = lanterna_core::FilePrefs::default();
         self.read_file_preferences(info.path.clone());
         self.recent_loaded(&info);
@@ -367,6 +375,8 @@ impl App {
         self.has_media = false;
         self.loading = false;
         self.info = None;
+        self.last_subtitle_track = None;
+        self.last_secondary_subtitle_track = None;
         self.ab_loop = AbLoop::Off;
         if self.playlist_open || self.statistics_poll.is_some() {
             self.close_settings();

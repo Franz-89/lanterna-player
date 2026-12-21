@@ -23,21 +23,24 @@ try {
   Check "cursor back on move" ([NI]::CursorVisible())
 
   # hover the seek slider: tooltip + thumbnail
-  Move-Client $h $g.SeekX0 $g.Cy; Start-Sleep -Milliseconds 100
-  Move-Client $h ($g.SeekX0 + ($g.SeekX1 - $g.SeekX0) * 0.6) $g.Cy; Start-Sleep 1.8
+  Move-Client $h $g.SeekX0 $g.SeekCy; Start-Sleep -Milliseconds 100
+  Move-Client $h ($g.SeekX0 + ($g.SeekX1 - $g.SeekX0) * 0.6) $g.SeekCy; Start-Sleep 1.8
   Shot-Bar $h "$shots\03-hover-seek.png"
   Check "controls stay while pointer is over them" (Bar-Visible $h)
   Start-Sleep 2.5
   Check "controls still visible after 2 s hovering the bar" (Bar-Visible $h)
 
   # click to seek at 25 %, then drag to 75 %
-  Click-Client $h ($g.SeekX0 + ($g.SeekX1 - $g.SeekX0) * 0.25) $g.Cy; Start-Sleep 0.8
+  Click-Client $h ($g.SeekX0 + ($g.SeekX1 - $g.SeekX0) * 0.25) $g.SeekCy; Start-Sleep 0.8
   Shot-Bar $h "$shots\04-click-seek-25.png"
-  Drag-Client $h ($g.SeekX0 + ($g.SeekX1 - $g.SeekX0) * 0.25) $g.Cy ($g.SeekX0 + ($g.SeekX1 - $g.SeekX0) * 0.75) $g.Cy
+  Drag-Client $h ($g.SeekX0 + ($g.SeekX1 - $g.SeekX0) * 0.25) $g.SeekCy ($g.SeekX0 + ($g.SeekX1 - $g.SeekX0) * 0.75) $g.SeekCy
   Start-Sleep 0.8; Shot-Bar $h "$shots\05-drag-seek-75.png"
 
-  # volume: click on the slider (30 %), wheel, keys
-  Click-Client $h ($g.VolX0 + ($g.VolX1 - $g.VolX0) * 0.3) $g.Cy; Start-Sleep 0.5
+  # volume: hover speaker to expand slider, fetch live slider bounds after expansion, click (30 %), wheel, keys
+  $gMute = Bar-Geom $h
+  Move-Client $h $gMute.Mute $gMute.Cy; Start-Sleep -Milliseconds 350
+  $gVol = Bar-Geom $h
+  Click-Client $h ($gVol.VolX0 + ($gVol.VolX1 - $gVol.VolX0) * 0.3) $gVol.Cy; Start-Sleep 0.5
   Shot-Bar $h "$shots\06-volume-30.png"
   Move-Client $h 600 400; Wheel 120; Wheel 120; Start-Sleep 0.4; Shot-Bar $h "$shots\07-wheel-up.png"
   Press 0x28; Press 0x28; Start-Sleep 0.4; Shot-Bar $h "$shots\08-keys-down.png"

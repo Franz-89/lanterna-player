@@ -5,7 +5,9 @@ use crate::app::WM_FILE_PICKED;
 use crate::controls::osd::Osd;
 use crate::dialogs::{self, PickKind};
 use crate::input::{self, Command};
-use crate::strings::Key;
+use crate::platform::util::fmt_time;
+use crate::strings::{self, Key};
+use lanterna_core::SeekPrecision;
 
 impl App {
     pub fn execute(&mut self, cmd: Command) {
@@ -62,6 +64,18 @@ impl App {
             Command::SeekStep(d) => {
                 self.seek_relative(f64::from(d) * f64::from(self.settings.seek_step_secs))
             }
+            Command::SeekPercent(n) => {
+                let dur = self.view_duration();
+                if dur > 0.0 {
+                    let target = dur * f64::from(n.min(9)) / 10.0;
+                    if self.seek_to(target, SeekPrecision::Exact) {
+                        self.osd(Osd::Message(strings::seek_percent(
+                            n.min(9) * 10,
+                            &fmt_time(target),
+                        )));
+                    }
+                }
+            }
             Command::FrameOrMinute(d) => {
                 if self.st.paused {
                     if self.win.audio {
@@ -75,6 +89,17 @@ impl App {
                     }
                 } else {
                     self.seek_relative(f64::from(d) * 60.0);
+                }
+            }
+            Command::FrameStep(d) => {
+                if self.st.paused && !self.win.audio {
+                    if d > 0 {
+                        self.engine.run("frame step", |p| p.frame_step());
+                        self.osd(Key::FrameForward);
+                    } else {
+                        self.engine.run("frame back step", |p| p.frame_back_step());
+                        self.osd(Key::FrameBack);
+                    }
                 }
             }
             Command::VolumeStep(d) => {
@@ -100,6 +125,7 @@ impl App {
             Command::CycleSleepTimer => self.cycle_sleep_timer(),
             Command::NextFile => self.step_file(true, false),
             Command::PreviousFile => self.step_file(false, false),
+            Command::ToggleSubtitles => self.toggle_subtitles(),
             Command::CycleSubtitles => self.cycle_subtitles(),
             Command::CycleAudio => self.cycle_audio(),
             Command::SubtitleDelay(step) => self.change_delay(false, Some(step)),
@@ -128,7 +154,10 @@ impl App {
             Command::ResetView => self.reset_view(),
             Command::MoveFocus { backwards } => self.move_focus(backwards),
             Command::ActivateFocused => {
-                if let Some(id) = self.focus {
+                self.reconcile_focus();
+                if let Some(id) = self.focus
+                    && self.is_widget_activatable(id)
+                {
                     self.activate(id);
                 }
             }

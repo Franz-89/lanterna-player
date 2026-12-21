@@ -5,9 +5,9 @@ description: Player facade over libmpv in core: load, transport, options, state 
 tags: [core, playback, mpv]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T22:07:45+01:00
+timestamp: 2026-12-21T08:59:40+01:00
 covers: [core/src/engine.rs, core/src/engine/player.rs, core/src/engine/player/load.rs, core/src/engine/player/transport.rs, core/src/engine/player/options.rs, core/src/engine/player/types.rs, core/src/engine/player/media_info.rs, core/src/engine/player/speed_watch.rs, core/src/engine/player/level.rs, core/src/engine/player/dialogue.rs, core/src/engine/player/view.rs, core/src/engine/player/subtitle_style.rs, core/src/engine/player/tests.rs, core/src/common/time_format.rs, core/src/common/time_format/**, core/tests/integration/playback.rs]
-src_hash: b581afa4ebaa
+src_hash: dae838dfb15f
 ---
 PURPOSE: one UI-agnostic `Player` that all three apps drive. It owns one libmpv handle, one event thread, playback state, per-file track/option choice, resume, network source identity, the folder playlist and the 360 view. Apps only draw and marshal callbacks; they never talk to libmpv directly.
 ENTRY: `core/src/engine/player.rs` Player::new(PlayerConfig, Arc<dyn PlayerListener>) → Arc<Player>; Player::shutdown (also on Drop)
@@ -44,7 +44,7 @@ RULES:
 - Dialogue filter label `@lanterna-dialogue`: compressor, or centre-weighted stereo downmix when source has >2 channels and output is stereo; re-evaluated when channel counts change.
 - Subtitle bottom inset uses `sub-pos` (moves text and ASS alike); `subtitle_pos_for_inset` converts pixels against a 720-high reference margin of 22.
 - `hardware_decoding` toggled during a merged Insta360 file is applied on the next ordinary file (`hwdec_resync`).
-- `format_clock` (core/src/common/time_format.rs): `mm:ss`, `h:mm:ss` from 1 h, floors, non-finite or negative → `00:00`.
+- `format_clock` (core/src/common/time_format.rs): `mm:ss`, `h:mm:ss` from 1 h, floors, non-finite or negative → `00:00`; `format_clock_compact` shares the formatter without leading zero on minutes (`m:ss` / `h:mm:ss`).
 GOTCHAS:
 - The wakeup callback holds only the wake flag and condvar, never `Shared`: dropping the last `Arc<Shared>` inside libmpv's callback would deadlock on its wakeup lock.
 - mpv emits no `aid`/`sid` change when the new file's value equals the previous one: state is set from `FileCtx::chosen` at FILE_LOADED.

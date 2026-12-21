@@ -5,9 +5,9 @@ description: Exposes the custom-drawn player controls to screen readers (UI Auto
 tags: [accessibility, uia, voiceover, at-spi, screen-reader]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T23:12:27+01:00
+timestamp: 2026-12-21T09:33:43+01:00
 covers: [windows/src/a11y.rs, windows/src/a11y/**, windows/kit/src/a11y.rs, windows/kit/src/a11y/**, macos/Sources/Lanterna/a11y/**, macos/Tests/LanternaTests/a11y/**, linux/src/a11y.rs, linux/src/a11y/**]
-src_hash: e894995deb4d
+src_hash: e961db4d8dd1
 ---
 PURPOSE: controls are painted by the app (Windows GDI/D2D layer, Linux GTK layer, macOS custom views), so the OS knows nothing about them. This feature builds the accessibility tree by hand so NVDA/Narrator, VoiceOver and Orca read bar buttons, sliders, panels and on-screen messages. Names, roles and values are the same on the three apps (Italian labels come from shared i18n).
 ENTRY:
@@ -16,20 +16,21 @@ ENTRY:
 - macOS: no central tree; views are real `NSView`s with accessibility properties. `NSView.panelElement` (a11y/ActionAccessibilityElement.swift) makes stand-ins for drawn parts; `Announcer.say` speaks messages.
 FLOW:
 1. Model change → snapshot of exposed elements (name, role, rect, enabled, focus, range, toggle, selected, value).
-2. Windows: UIA asks provider → `App::uia_info/children/parent/hit/focus`; actions → `uia_invoke/toggle/select/set_range`. Events: `events::changes(before, after)` → `uia::raise_name_changed/value_changed/toggle_changed`; structure/focus raised by panels/overlay.rs and playlist_ui.rs.
+2. Windows: UIA asks provider → `App::uia_info/children/parent/hit/focus`; actions → `uia_invoke/toggle/select/set_range/focus_bar`. Events: `events::changes(before, after)` + `bar_structure_changed` → `uia::raise_name_changed/value_changed/toggle_changed/enabled_changed/offscreen_changed/root_structure_changed`; overlay/playlist structure and focus raised by panels/overlay.rs and playlist_ui.rs.
 3. Linux: `describe` → `Tree` pushes only changed specs to GTK accessible objects (nodes.rs); screen reader value set → `a11y_value` (value.rs) → same path as pointer drag.
 4. On-screen message (OSD) → announcement on all three (below).
 DATA:
-- Windows `ElemId` (uia.rs): Root, Bar(WidgetId), Orient, AudioTitle/Details, Settings*/About*/Shortcuts*/Playlist* panes, rows, segments, list items. `Role`: Button, Slider, Text, CheckBox, RadioButton, Group, Pane, List, ListItem. Linux `Key` mirrors `ElemId`; `Role` adds Switch (Orca).
+- Windows `ElemId` (uia.rs): Root, Bar(WidgetId), Orient, AudioTitle/Details, Settings*/About*/Shortcuts*/Playlist* panes, rows, segments, list items. Bar elements cover `Seek`, `PlayPause` (relabelled `acc_replay` at EOF), `Next`, `Mute`, collapsible `Volume` (exposed in the tree with `offscreen = true` while collapsed), combined `Time` (`acc_time_label`), `Chapter` (expand/collapse + menu), `Subtitles` (`Toggle` pattern, disabled at 40% alpha when unavailable), `Settings` (gear menu), `Pip`, `Cast`, and `Fullscreen`. `Role`: Button, Slider, Text, CheckBox, RadioButton, Group, Pane, List, ListItem. Linux `Key` mirrors `ElemId`; `Role` adds Switch (Orca).
 - Seek slider: 0..duration seconds, text "01:23 di 10:00"; volume 0..100 % (muted = 0; max 130 while playing locally, `volume_max`: 100 while casting). Orient sphere = button "Ripristina vista", value heading, help heading + field of view.
 CONTRACT:
 - Announcement priority is one shared rule: every message is queued after current speech, never interrupts, errors included. Windows `Processing::Queued` (`osd_notification`, events.rs) via `UiaRaiseNotificationEvent`; macOS `NSAccessibilityPriorityLevel.medium`; Linux `Priority::Medium` (`announcement`, announce.rs).
 - Windows kit `uia` (windows/kit/src/a11y/uia.rs: `options`, `answer_root`, `clients_are_listening`, `null`, `unavailable`) is shared with the installer's own provider (windows/setup/src/ui/window/accessibility.rs).
-- Windows UIA events: name change; range value only when the rounded number changes (a ticking seek bar must not flood); toggle change.
+- Windows UIA events: name change; range value only when the rounded number changes (a ticking seek bar must not flood); toggle, enabled (`UIA_IsEnabledPropertyId`), offscreen (`UIA_IsOffscreenPropertyId`), and root structure (`ChildrenInvalidated`) changes when bar children appear/disappear or `Volume`/controls change visibility.
+- Windows `ElementProvider::SetFocus` routes bar elements (`ElemId::Bar`) through `App::uia_focus_bar` (same focus path as Tab, waking auto-hidden controls).
 RULES:
 - Windows Statistics and Phone remote share the settings pane tree with their own localized titles, row IDs and action button names. The address dialog uses a native edit control.
 - Windows volume and mute expose the receiver-volume help text while audio passthrough is active.
-- Nothing built or raised without a listener: Windows skips events unless `clients_are_listening()`; the first sync only records state. Linux builds nothing until AT asks for children or the focus ring first moves.
+- Nothing raised without a listener: Windows keeps a lightweight child/property baseline (`bar_snapshots`, skipping `ClientToScreen` and full `Info` construction) independent of `clients_are_listening()` and raises events only while a client is subscribed; `uia_focus_bar` revalidates widget availability after `activity()` wakes and relayouts the bar. Linux builds nothing until AT asks for children or the focus ring first moves.
 - Language switch renames elements: `uia_names` before, `uia_announce_renames` after (i18n/language.rs).
 - No announcement for an empty message; Linux also none while a slider is dragged with the pointer (screen reader reads the value itself); macOS announces only the final volume value of a drag.
 - Controls stay in the tree while hidden (fade/auto-hide only change opacity). macOS auto-hide keeps controls shown while VoiceOver runs (`AutoHide.Situation.assistiveTechnology`), assistive focus shows them.

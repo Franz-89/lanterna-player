@@ -6,8 +6,10 @@ use super::d2d_rect;
 use super::device::Gradients;
 use super::fonts::Align;
 use super::fonts::Fonts;
+use crate::draw::icons::{Icon, build_geometry};
 use crate::theme::{self, Color};
 use crate::util::{Rect, utf16};
+use std::cell::RefCell;
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED,
     D2D1_FIGURE_END_OPEN, D2D1_GRADIENT_STOP,
@@ -19,7 +21,8 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP,
     D2D1_INTERPOLATION_MODE_LINEAR, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
     D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES, D2D1_ROUNDED_RECT, D2D1_SWEEP_DIRECTION_CLOCKWISE,
-    ID2D1Bitmap, ID2D1DeviceContext, ID2D1LinearGradientBrush, ID2D1SolidColorBrush,
+    ID2D1Bitmap, ID2D1DeviceContext, ID2D1LinearGradientBrush, ID2D1PathGeometry,
+    ID2D1SolidColorBrush,
 };
 use windows::Win32::Graphics::DirectWrite::{DWRITE_MEASURING_MODE_NATURAL, IDWriteTextFormat};
 use windows_numerics::{Matrix3x2, Vector2};
@@ -29,6 +32,7 @@ pub struct Canvas<'a> {
     pub dc: &'a ID2D1DeviceContext,
     pub(crate) brush: &'a ID2D1SolidColorBrush,
     pub(crate) gradients: &'a Gradients,
+    pub(crate) icons: &'a RefCell<[Option<ID2D1PathGeometry>; Icon::COUNT]>,
     pub fonts: &'a Fonts,
     pub scale: f32,
 }
@@ -225,10 +229,39 @@ impl Canvas<'_> {
         }
     }
 
-    /// One icon-font glyph centred in `r`.
-    pub fn icon(&self, glyph: char, r: Rect, size: f32, c: Color) {
-        let mut buf = [0u8; 4];
-        self.text(glyph.encode_utf8(&mut buf), r, self.fonts.icon(size), c);
+    /// Draws a cached vector `icon` centred in `r` at `size` x `size` dip.
+    pub fn icon(&self, icon: Icon, r: Rect, size: f32, c: Color) -> Result<()> {
+        let mut icons = self.icons.borrow_mut();
+        let slot = &mut icons[icon as usize];
+        let geom = match slot {
+            Some(g) => g,
+            None => {
+                // SAFETY: GetFactory returns the live factory of this device context.
+                let factory = unsafe { self.dc.GetFactory()? };
+                let g = build_geometry(&factory, icon)?;
+                slot.insert(g)
+            }
+        };
+        let k = size / 24.0;
+        let ox = r.x + (r.w - size) / 2.0;
+        let oy = r.y + (r.h - size) / 2.0;
+        let mut prev = Matrix3x2::default();
+        // SAFETY: transform is saved and restored around FillGeometry inside BeginDraw/EndDraw.
+        unsafe {
+            self.dc.GetTransform(&mut prev);
+            let next = Matrix3x2 {
+                m11: k * prev.m11,
+                m12: k * prev.m12,
+                m21: k * prev.m21,
+                m22: k * prev.m22,
+                m31: prev.m31 + ox * prev.m11 + oy * prev.m21,
+                m32: prev.m32 + ox * prev.m12 + oy * prev.m22,
+            };
+            self.dc.SetTransform(&next);
+            self.dc.FillGeometry(&*geom, self.solid(c), None);
+            self.dc.SetTransform(&prev);
+        }
+        Ok(())
     }
 
     fn gradient(&self, r: Rect, colors: [Color; 4]) -> Result<ID2D1LinearGradientBrush> {

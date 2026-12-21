@@ -102,10 +102,10 @@ enum BarLayout {
             out[.next] = box(x, Theme.buttonSize, Theme.buttonSize)
             x += Theme.buttonSize
         }
-        x += Theme.barGroupGap
+        x += Theme.singleRowGroupGap
         if showTimes {
             out[.elapsed] = box(x, Theme.timeW, Theme.labelH)
-            x += Theme.timeW + Theme.barGroupGap
+            x += Theme.timeW + Theme.singleRowGroupGap
         }
         let seekX = x
 
@@ -120,18 +120,18 @@ enum BarLayout {
             out[.cast] = box(rx, Theme.buttonSize, Theme.buttonSize)
         }
         if showVolume {
-            rx -= Theme.barGroupGap + Theme.volumeW
+            rx -= Theme.singleRowGroupGap + Theme.volumeW
             out[.volume] = CGRect(x: rx, y: cy - Theme.volumeTrackH / 2, width: Theme.volumeW, height: Theme.volumeTrackH)
         }
         if showSkip {
-            rx -= Theme.barGroupGap + Theme.buttonSize
+            rx -= Theme.singleRowGroupGap + Theme.buttonSize
             out[.mute] = box(rx, Theme.buttonSize, Theme.buttonSize)
         }
         if showTimes {
-            rx -= Theme.barGroupGap + Theme.totalW
+            rx -= Theme.singleRowGroupGap + Theme.totalW
             out[.total] = box(rx, Theme.totalW, Theme.labelH)
         }
-        let seekW = max(rx - Theme.barGroupGap - seekX, 20)
+        let seekW = max(rx - Theme.singleRowGroupGap - seekX, 20)
         out[.seek] = CGRect(x: seekX, y: cy - Theme.seekTrackH / 2, width: seekW, height: Theme.seekTrackH)
         return out
     }

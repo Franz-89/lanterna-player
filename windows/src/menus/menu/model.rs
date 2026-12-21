@@ -5,6 +5,7 @@ use crate::strings::{self, Key};
 use lanterna_core::media::sleep::{SleepAction, SleepSetting};
 use lanterna_core::{FilePrefs, ProjectionOverride, Repeat, SubtitleSize};
 use std::path::PathBuf;
+use std::time::Instant;
 
 /// Display aspect ratios the menu offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -119,6 +120,11 @@ pub enum Action {
     MarkIntroEnd,
     /// Forget the intro of the series.
     ClearIntro,
+    /// Jump to chapter at `index` of the file loaded at `load`.
+    Chapter {
+        load: Instant,
+        index: usize,
+    },
 }
 
 /// The intro marking, for its submenu.
@@ -270,6 +276,9 @@ pub struct MenuState {
     pub translate: TranslateMenu,
     pub sleep: SleepMenu,
     pub intro: IntroMenu,
+    pub loaded_at: Option<Instant>,
+    pub chapters: Vec<(usize, String, f64)>,
+    pub chapter_current: Option<usize>,
     /// A local file with an audio stream, not being cast: subtitles can be generated for it.
     pub can_generate: bool,
 }

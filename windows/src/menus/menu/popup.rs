@@ -16,16 +16,26 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCSTR, PWSTR, w};
 
+/// Which popup menu to show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuKind {
+    Context,
+    Cast,
+    Gear,
+    Chapters,
+}
+
 /// Where the menu opens.
 #[derive(Debug, Clone, Copy)]
 pub struct Anchor {
     /// Screen position of the pointer or of the corner the menu grows from.
     pub x: i32,
     pub y: i32,
-    /// When set, the menu opens above and to the left of `(x, y)` and avoids this screen rectangle.
+    /// When set, the menu opens above `(x, y)` and avoids this screen rectangle.
     pub avoid: Option<RECT>,
-    /// The list of TVs opens instead of the context menu (the cast button was pressed).
-    pub cast: bool,
+    /// Right-align above the button (false aligns left edge with `x`).
+    pub align_right: bool,
+    pub kind: MenuKind,
 }
 
 /// `&` starts a mnemonic in menu strings: double it so track titles show literally.
@@ -177,7 +187,11 @@ pub fn show(hwnd: HWND, entries: &[Entry], anchor: Anchor) -> Option<Action> {
         };
         let exclude = match anchor.avoid {
             Some(r) => {
-                flags |= TPM_RIGHTALIGN | TPM_BOTTOMALIGN;
+                flags |= if anchor.align_right {
+                    TPM_RIGHTALIGN
+                } else {
+                    TPM_LEFTALIGN
+                } | TPM_BOTTOMALIGN;
                 params.rcExclude = r;
                 Some(&raw const params)
             }

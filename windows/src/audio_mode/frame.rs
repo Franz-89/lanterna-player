@@ -25,7 +25,7 @@ pub fn load_audio_width(dir: &Path) -> Option<u32> {
         .trim()
         .parse::<u32>()
         .ok()
-        .filter(|&w| w >= theme::AUDIO_MIN_W)
+        .filter(|&w| w >= theme::AUDIO_TWO_ROW_MIN_W)
 }
 
 /// Written through the core's atomic write: a unique temporary file, synced, then renamed, so two
@@ -99,13 +99,16 @@ pub fn fit_to_audio(hwnd: HWND, state: &mut WindowState) {
         let dpi = dpi_of(hwnd);
         let requested = state.audio_width.unwrap_or(theme::AUDIO_CLIENT_W);
         let work = work_area(&r);
-        let (min, _) = audio_outer_size(dpi, theme::AUDIO_MIN_W);
+        let (min, _) = audio_outer_size(dpi, theme::AUDIO_TWO_ROW_MIN_W);
         let work_width = work.right - work.left;
         // Limit the request before computing the framed size, including for hand-edited settings.
         let max_dip = ((work_width.max(0) as f64 * 96.0) / f64::from(dpi)).ceil() as u32;
         let (w, h) = audio_outer_size(
             dpi,
-            requested.clamp(theme::AUDIO_MIN_W, max_dip.max(theme::AUDIO_MIN_W)),
+            requested.clamp(
+                theme::AUDIO_TWO_ROW_MIN_W,
+                max_dip.max(theme::AUDIO_TWO_ROW_MIN_W),
+            ),
         );
         let w = w.min(work_width.max(min));
         let x = r.left.clamp(work.left, (work.right - w).max(work.left));

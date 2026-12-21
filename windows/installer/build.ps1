@@ -51,6 +51,7 @@ foreach ($f in @('lanterna.exe', 'libmpv-2.dll', 'ffmpeg.exe', 'lanterna-uninsta
 }
 # Licences of libmpv and the libraries linked into it (LGPL: the user must be able to read them and replace the DLL).
 Copy-Item 'vendor\libmpv\licenses' (Join-Path $stage 'licenses') -Recurse
+Copy-Item 'shared\icons\material\LICENSE' (Join-Path $stage 'licenses\Material-Symbols-Apache-2.0.txt')
 Copy-Item 'windows\installer\THIRD-PARTY-NOTICES.txt' $stage
 # Lanterna's own licence (GPL-3.0-or-later) and the attribution notices of the linked Rust crates.
 Copy-Item 'LICENSE' $stage

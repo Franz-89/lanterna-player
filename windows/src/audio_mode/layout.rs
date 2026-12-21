@@ -45,7 +45,7 @@ impl Layout {
         let width = (w - 2.0 * pad).clamp(side, side.max(560.0));
         let title_y = side + 12.0;
         let height = title_y + title_h + if details { details_h } else { 0.0 };
-        let bottom = h - theme::BAR_H - 2.0 * theme::BAR_MARGIN;
+        let bottom = h - theme::BAR_TWO_ROW_H - 2.0 * theme::BAR_MARGIN;
         let y = ((h - side) / 2.0).min(bottom - height).max(0.0);
         Self {
             bounds: Rect::new((w - width) / 2.0, y, width, height),

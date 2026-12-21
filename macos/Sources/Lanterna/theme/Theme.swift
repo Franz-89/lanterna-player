@@ -37,8 +37,8 @@ enum Theme {
     static let knobShadowDrop: CGFloat = 0.75
     /// Height of the time labels in the bar.
     static let labelH: CGFloat = 24
-    /// Space between the groups of the bar (Windows uses a literal 8).
-    static let barGroupGap: CGFloat = 8
+    /// Gap between groups of the single-row Mac bar; the shared two-row layout uses `barGroupGap`.
+    static let singleRowGroupGap: CGFloat = 8
 
     // MARK: Audio window
 

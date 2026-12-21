@@ -2,7 +2,9 @@
 
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 
-pub use lanterna_kit::util::{Rect, fmt_time, interface_language, os_languages, wide};
+pub use lanterna_kit::util::{
+    Rect, fmt_bar_time, fmt_time, interface_language, os_languages, wide,
+};
 
 /// AppUserModelID shared by the process (taskbar grouping, "now playing" name) and the installer's
 /// Start menu shortcut (formerly in the Inno Setup script).

@@ -151,6 +151,8 @@ fn every_language_formats_every_function_without_leftover_braces() {
             speed(1.25),
             speed_label(1.25),
             menu_shortcut("Label", "Ctrl+O"),
+            bar_tooltip_with_key("Full screen", "f"),
+            seek_percent(50, "05:00"),
             resume(754.0),
             chapter(0, ""),
             chapter(0, "Intro"),

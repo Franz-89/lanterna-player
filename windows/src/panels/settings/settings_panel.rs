@@ -648,7 +648,7 @@ impl SettingsPanel {
                         self.highlight(Part::Previous(i)),
                         self.highlight(Part::Next(i)),
                     ],
-                );
+                )?;
             }
             Control::Action {
                 value,

@@ -19,6 +19,8 @@ pub struct Snapshot {
     pub name: String,
     pub value: Option<f64>,
     pub toggle: Option<bool>,
+    pub enabled: bool,
+    pub offscreen: bool,
 }
 
 impl Snapshot {
@@ -28,6 +30,8 @@ impl Snapshot {
             name: info.name.clone(),
             value: info.range.map(|r| r.value),
             toggle: info.toggle,
+            enabled: info.enabled,
+            offscreen: info.offscreen,
         }
     }
 }
@@ -50,6 +54,41 @@ pub enum Change {
         old: bool,
         new: bool,
     },
+    Enabled {
+        id: ElemId,
+        old: bool,
+        new: bool,
+    },
+    Offscreen {
+        id: ElemId,
+        old: bool,
+        new: bool,
+    },
+}
+
+/// True when the ordered list of bar/root children changed after an initial snapshot was recorded.
+pub fn bar_structure_changed(before: &[Snapshot], after: &[Snapshot]) -> bool {
+    !before.is_empty()
+        && (before.len() != after.len() || before.iter().zip(after).any(|(a, b)| a.id != b.id))
+}
+
+/// Applies `now` against `baseline`. Always updates `baseline` so transitions right after a client
+/// subscribes are detected; returns `(structure_changed, property_changes)` only when `listening`.
+pub fn sync_baseline(
+    baseline: &mut Vec<Snapshot>,
+    now: Vec<Snapshot>,
+    listening: bool,
+) -> (bool, Vec<Change>) {
+    let result = if listening {
+        (
+            bar_structure_changed(baseline, &now),
+            changes(baseline, &now),
+        )
+    } else {
+        (false, Vec::new())
+    };
+    *baseline = now;
+    result
 }
 
 /// The changes between two snapshots, for the elements present in both.
@@ -82,6 +121,20 @@ pub fn changes(before: &[Snapshot], after: &[Snapshot]) -> Vec<Change> {
                 id: now.id,
                 old,
                 new,
+            });
+        }
+        if was.enabled != now.enabled {
+            out.push(Change::Enabled {
+                id: now.id,
+                old: was.enabled,
+                new: now.enabled,
+            });
+        }
+        if was.offscreen != now.offscreen {
+            out.push(Change::Offscreen {
+                id: now.id,
+                old: was.offscreen,
+                new: now.offscreen,
             });
         }
     }

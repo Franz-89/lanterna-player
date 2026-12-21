@@ -1,6 +1,7 @@
 //! Widget model of the retained-mode UI layer: plain data plus hit testing and the geometry of
 //! sliders. The player draws these widgets in its bottom bar and empty state.
 
+use crate::draw::icons::Icon;
 use crate::util::Rect;
 
 /// Identifies a control; also names it for the input and (later) accessibility layers.
@@ -9,12 +10,14 @@ pub enum WidgetId {
     Previous,
     PlayPause,
     Next,
-    Elapsed,
+    Time,
+    Chapter,
     Seek,
-    Total,
     Mute,
     Volume,
     Subtitles,
+    Settings,
+    Pip,
     /// Opens the list of TVs (shown only when one is known).
     Cast,
     Fullscreen,
@@ -43,26 +46,6 @@ impl WidgetId {
     }
 }
 
-/// Icon-font code points (Segoe Fluent Icons / Segoe MDL2 Assets share them).
-pub mod glyph {
-    pub const PLAY: char = '\u{E768}';
-    pub const PAUSE: char = '\u{E769}';
-    pub const PREVIOUS: char = '\u{E892}';
-    pub const NEXT: char = '\u{E893}';
-    pub const VOLUME_HIGH: char = '\u{E995}';
-    pub const VOLUME_MID: char = '\u{E994}';
-    pub const VOLUME_LOW: char = '\u{E993}';
-    pub const MUTE: char = '\u{E74F}';
-    pub const SUBTITLES: char = '\u{E7F0}';
-    pub const TV: char = '\u{E7F4}';
-    pub const FULLSCREEN: char = '\u{E740}';
-    pub const WINDOWED: char = '\u{E73F}';
-    pub const FOLDER: char = '\u{ED25}';
-    pub const CLOSE: char = '\u{E711}';
-    pub const CHEVRON_LEFT: char = '\u{E76B}';
-    pub const CHEVRON_RIGHT: char = '\u{E76C}';
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Slider {
     /// Position of the knob, 0..1.
@@ -79,7 +62,7 @@ pub struct Slider {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
-    IconButton { glyph: char, size: f32 },
+    IconButton { icon: Icon, size: f32 },
     TextButton { label: &'static str },
     Label { text: String, right_aligned: bool },
     Slider(Slider),

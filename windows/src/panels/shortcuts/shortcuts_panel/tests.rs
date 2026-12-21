@@ -75,8 +75,8 @@ fn every_binding_shows_up_exactly_once() {
         .flat_map(|g| &g.entries)
         .map(|e| e.alternatives.len())
         .sum();
-    // Only the two numpad keys are folded into their twins.
-    assert_eq!(chords, input::BINDINGS.len() - 2);
+    // Only the two numpad zoom keys and the ten numpad digit keys are folded into their twins.
+    assert_eq!(chords, input::BINDINGS.len() - 12);
     assert!(
         groups
             .iter()

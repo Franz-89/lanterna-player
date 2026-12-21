@@ -1,19 +1,54 @@
 use super::*;
 
 #[test]
-fn glyphs_render_as_light_shapes_with_alpha() {
-    for g in [glyph::PLAY, glyph::PAUSE, glyph::PREVIOUS, glyph::NEXT] {
-        let px = render_glyph(g, 24).expect("rendering");
+fn icons_render_as_light_shapes_with_alpha() {
+    for icon in [
+        Icon::PlayArrow,
+        Icon::Pause,
+        Icon::SkipPrevious,
+        Icon::SkipNext,
+    ] {
+        let px = render_icon_pixels(icon, 24).expect("rendering");
         let covered = px.iter().filter(|p| **p >> 24 > 128).count();
         assert!(
             covered > 20 && covered < 24 * 24 / 2,
-            "glyph {g:?} covers {covered} pixels"
+            "icon {icon:?} covers {covered} pixels"
         );
         assert!(
-            px.iter().all(|p| p & 0x00FF_FFFF == 0x00FF_FFFF),
-            "colour is white"
+            px.iter().all(|p| {
+                let a = (*p >> 24) as i32;
+                let r = ((*p >> 16) & 0xFF) as i32;
+                let g = ((*p >> 8) & 0xFF) as i32;
+                let b = (*p & 0xFF) as i32;
+                r == g && g == b && (r - a).abs() <= 1
+            }),
+            "premultiplied white pixels"
         );
+        let hicon = render_icon(icon, 24).expect("valid HICON");
+        // SAFETY: `hicon` is a live icon created right above and destroyed right after inspection.
+        unsafe {
+            let mut info = ICONINFO::default();
+            assert!(windows::Win32::UI::WindowsAndMessaging::GetIconInfo(hicon, &mut info).is_ok());
+            assert!(info.fIcon.as_bool());
+            assert!(!info.hbmColor.is_invalid());
+            assert!(!info.hbmMask.is_invalid());
+            let _ = DeleteObject(HGDIOBJ(info.hbmColor.0));
+            let _ = DeleteObject(HGDIOBJ(info.hbmMask.0));
+            let _ = DestroyIcon(hicon);
+        }
     }
+}
+
+#[test]
+fn alpha_mask_sets_transparent_bits_and_word_pads_rows() {
+    // 3x3: top-left transparent, centre opaque, rest transparent -> stride = 2 bytes per row.
+    let mut px = vec![0u32; 9];
+    px[4] = 0xFFFF_FFFF;
+    let mask = alpha_mask_bits(&px, 3);
+    assert_eq!(mask.len(), 6);
+    assert_eq!(mask[0], 0b1110_0000);
+    assert_eq!(mask[2], 0b1010_0000);
+    assert_eq!(mask[4], 0b1110_0000);
 }
 
 #[test]

@@ -179,3 +179,44 @@ fn implausible_ranges_are_left_out() {
     assert!(skip_segments(&[chapter("Credits", 100.0)], 0.0).is_empty());
     assert!(skip_segments(&[chapter("Intro", 10.0), chapter("Main", 10.2)], 100.0).is_empty());
 }
+
+#[test]
+fn detects_empty_timestamps_and_generic_numbered_chapter_titles() {
+    for generic in [
+        "",
+        "   ",
+        "00:00:00.000",
+        "1:23:45",
+        "01",
+        "Chapter 01",
+        "Capitolo 3",
+        "Chapitre 2",
+        "Kapitel 4",
+        "Capítulo 5",
+        "Глава 6",
+        "章节 1",
+        "第1章",
+        "第１章",
+        "第１２章",
+        "チャプター 1",
+        "チャプター３",
+        "챕터 1",
+        "제1장",
+        "Part 1",
+    ] {
+        assert!(is_generic_title(generic), "{generic:?} should be generic");
+    }
+    for meaningful in [
+        "Opening",
+        "Cold Open",
+        "1. Arrival",
+        "Chapter 1: Departure",
+        "Capitolo 3 - La fuga",
+        "Introduction to Thermodynamics",
+    ] {
+        assert!(
+            !is_generic_title(meaningful),
+            "{meaningful:?} should be meaningful"
+        );
+    }
+}

@@ -6,7 +6,7 @@
 
 pub(crate) mod scene;
 
-pub use lanterna_kit::{anim, gfx, widgets};
+pub use lanterna_kit::{anim, gfx, icons, widgets};
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -79,6 +79,101 @@ pub struct SettingsUi {
     pub(crate) t: f32,
 }
 
+/// Shape of the formatted duration string for caching measured bar time widths without
+/// re-running DirectWrite layouts on every playback tick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TimeShape {
+    None,
+    Minutes1,
+    Minutes2,
+    Hours(u8),
+}
+
+impl TimeShape {
+    pub(crate) fn for_duration(dur: f64) -> Self {
+        if !dur.is_finite() || dur <= 0.0 {
+            return Self::None;
+        }
+        let secs = dur as u64;
+        if secs < 600 {
+            Self::Minutes1
+        } else if secs < 3600 {
+            Self::Minutes2
+        } else {
+            let mut hours = secs / 3600;
+            let mut digits = 1u8;
+            while hours >= 10 {
+                hours /= 10;
+                digits = digits.saturating_add(1);
+            }
+            Self::Hours(digits)
+        }
+    }
+
+    fn probe(self, dur: f64) -> String {
+        if self == Self::None {
+            return "0:00:00".to_string();
+        }
+        let total = crate::platform::util::fmt_bar_time(dur);
+        let zeros: String = total
+            .chars()
+            .map(|c| if c.is_ascii_digit() { '0' } else { c })
+            .collect();
+        format!(
+            "{} / {total}",
+            crate::strings::text_with(crate::strings::Key::RemainingTime, &[("time", &zeros)])
+        )
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct BarWidthCache {
+    time: Option<(TimeShape, u64, u32, f32)>,
+    chapter: Option<(String, u64, u32, f32)>,
+}
+
+impl BarWidthCache {
+    pub(crate) fn time_width(
+        &mut self,
+        dur: f64,
+        fonts_gen: u64,
+        scale: f32,
+        measure: impl FnOnce(&str) -> f32,
+    ) -> f32 {
+        let shape = TimeShape::for_duration(dur);
+        let key = (shape, fonts_gen, scale.to_bits());
+        if let Some((s, g, sc, w)) = self.time
+            && (s, g, sc) == key
+        {
+            return w;
+        }
+        let w = measure(&shape.probe(dur)).ceil() + theme::BAR_TIME_PAD;
+        self.time = Some((key.0, key.1, key.2, w));
+        w
+    }
+
+    pub(crate) fn chapter_width(
+        &mut self,
+        name: Option<&str>,
+        fonts_gen: u64,
+        scale: f32,
+        measure: impl FnOnce(&str) -> f32,
+    ) -> Option<f32> {
+        let name = name?;
+        let scale_bits = scale.to_bits();
+        if let Some((cached, g, sc, w)) = &self.chapter
+            && cached == name
+            && *g == fonts_gen
+            && *sc == scale_bits
+        {
+            return Some(*w);
+        }
+        let w = measure(name).ceil() + theme::BAR_TIME_PAD;
+        self.chapter = Some((name.to_string(), fonts_gen, scale_bits, w));
+        Some(w)
+    }
+}
+
 /// Layout and input work immediately. The device and all surfaces are created
 /// on the UI thread, at the first commit that actually needs pixels.
 pub struct Ui {
@@ -87,6 +182,8 @@ pub struct Ui {
     pub(crate) scale: f32,
     pub(crate) client_px: (i32, i32),
     pub bar: BottomBar,
+    pub(crate) fonts_gen: u64,
+    pub(crate) bar_width_cache: BarWidthCache,
     pub empty_widgets: Vec<Widget>,
     pub(crate) recent_entries: Vec<RecentEntry>,
     pub(crate) recent_images: HashMap<(PathBuf, u64), Image>,
@@ -130,6 +227,8 @@ impl Ui {
             client_px,
             scene: RefCell::new(None),
             bar: BottomBar::new(),
+            fonts_gen: 0,
+            bar_width_cache: BarWidthCache::default(),
             empty_widgets: empty::widgets(),
             recent_entries: Vec::new(),
             recent_images: HashMap::new(),
@@ -242,7 +341,8 @@ impl Ui {
             bar_width(self.content_width_dip(), self.bar.mode)
         };
         if self.bar.mode == BarMode::Full && self.settings_t() > 0.0 {
-            width = width.max(theme::BAR_MIN_W.min(bar_width(self.client_dip().0, self.bar.mode)));
+            width = width
+                .max(theme::BAR_TWO_ROW_MIN_W.min(bar_width(self.client_dip().0, self.bar.mode)));
         }
         self.bar.set_width(width);
         self.layout_prompts();
@@ -296,6 +396,7 @@ impl Ui {
         }
         self.orient_dirty.set(true);
         self.tooltip_dirty.set(true);
+        self.fonts_gen = self.fonts_gen.wrapping_add(1);
         if let Some(scene) = self.scene.get_mut() {
             scene.refresh_text_formats()?;
         }
@@ -362,8 +463,25 @@ impl Ui {
         }
     }
 
-    pub fn apply_bar_view(&mut self, v: &BarView) -> bool {
-        self.bar.apply_view(v)
+    pub fn apply_bar_view(&mut self, v: &BarView, measure: bool) -> bool {
+        let dur = v.duration.max(0.0);
+        let (time_w, chapter_w) = if measure && let Some(scene) = self.scene.borrow().as_ref() {
+            let f = &scene.gfx.fonts;
+            let tw = Some(
+                self.bar_width_cache
+                    .time_width(dur, self.fonts_gen, self.scale, |s| f.measure(s, &f.time)),
+            );
+            let cw = self.bar_width_cache.chapter_width(
+                v.chapter_name.as_deref(),
+                self.fonts_gen,
+                self.scale,
+                |s| f.measure(s, &f.chapter),
+            );
+            (tw, cw)
+        } else {
+            (None, None)
+        };
+        self.bar.apply_view_with_widths(v, time_w, chapter_w)
             || (self.scene.borrow().is_none() && crate::platform::timing::first_frame_done())
     }
 
