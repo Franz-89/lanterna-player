@@ -5,15 +5,6 @@ use super::*;
 /// Record id of the motion sensor samples (accelerometer and gyroscope).
 const RECORD_IMU: u8 = 3;
 
-/// Record id of the record index that some cameras (X4, X5) write last.
-const RECORD_INDEX: u8 = 0;
-
-/// One index entry: id u8, format u8, size u32 LE, offset u32 LE from the start of the trailer.
-const INDEX_ENTRY: usize = 10;
-
-/// Largest record index read (one entry per record type).
-const MAX_INDEX: u64 = 256 * INDEX_ENTRY as u64;
-
 /// Most motion samples averaged: at most 16384 * 56 bytes, under 1 MiB.
 const MAX_IMU_SAMPLES: u64 = 16_384;
 
@@ -451,40 +442,6 @@ fn ticks_per_second(median_step: f64) -> f64 {
 
 pub(super) fn norm(v: [f64; 3]) -> f64 {
     (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
-}
-
-/// Position and size of record `id`: found by walking the descriptors back from the footer, or in
-/// the record index when the walk meets one (cameras that write an index may not close every record
-/// with a descriptor).
-fn find_record<R: Read + Seek>(r: &mut R, len: u64, size: u64, id: u8) -> Option<(u64, u64)> {
-    let start = len - size;
-    let mut offset = FOOTER_LEN + 6;
-    for _ in 0..MAX_RECORDS {
-        if offset > size {
-            return None;
-        }
-        let d = read_at(r, len - offset, 6, len)?;
-        let rec = u64::from(u32::from_le_bytes(d[2..6].try_into().ok()?));
-        if offset + rec > size {
-            return None;
-        }
-        let pos = len - offset - rec;
-        if d[1] == id {
-            return Some((pos, rec));
-        }
-        if d[1] == RECORD_INDEX && rec <= MAX_INDEX {
-            let index = read_at(r, pos, rec, len)?;
-            for e in index.as_chunks::<INDEX_ENTRY>().0 {
-                let rec = u64::from(u32::from_le_bytes([e[2], e[3], e[4], e[5]]));
-                let at = u64::from(u32::from_le_bytes([e[6], e[7], e[8], e[9]]));
-                if e[0] == id && at + rec <= size - FOOTER_LEN {
-                    return Some((start + at, rec));
-                }
-            }
-        }
-        offset += rec + 6;
-    }
-    None
 }
 
 /// The sample format out of the metadata protobuf (fields 24, 62 and 65).
