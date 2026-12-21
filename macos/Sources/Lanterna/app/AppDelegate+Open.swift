@@ -15,15 +15,78 @@ extension AppDelegate {
     }
 
     /// Opens a request. While the player is still starting the request waits (`pendingFile`); when it
-    /// could not start, there is nothing to open with and the error is shown.
+    /// could not start, there is nothing to open with and the error is shown. An Insta360 preview with its
+    /// complete original beside it first asks, in a sheet, whether to play the original; a request that comes
+    /// meanwhile replaces the question and the one it belonged to.
     func open(_ request: MediaFiles.OpenRequest) {
         controls?.dismissTransient()
-        guard let controller else {
+        guard controller != nil else {
             if engineFailed { controls.showError(Strings.text(.errorEngine)) } else { pendingFile = request }
             return
         }
-        controller.open(request, refused: { [weak self] message in self?.openRefused(message) },
-                        failed: { [weak self] message in self?.openFailed("\(Strings.cannotOpen): \(message)") })
+        openGeneration += 1
+        let generation = openGeneration
+        cancelFullResolutionQuestion()
+        guard Insta360FullResolution.mayOffer(for: request) else { start(request); return }
+        // The original is looked up on the disk, off the main thread: a slow volume must not freeze the window.
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let full = Insta360FullResolution.fullResolution(for: request)
+            DispatchQueue.main.async {
+                guard let self, generation == self.openGeneration else { return }
+                if let full { self.askFullResolution(request, full: full, generation: generation) } else { self.start(request) }
+            }
+        }
+    }
+
+    private func start(_ request: MediaFiles.OpenRequest) {
+        controller?.open(request, refused: { [weak self] message in self?.openRefused(message) },
+                         failed: { [weak self] message in self?.openFailed("\(Strings.cannotOpen): \(message)") })
+    }
+
+    /// The sheet of the window: "Play at full resolution" is the default button, Esc keeps the preview. With no
+    /// window to hang it on, or another sheet already up, the preview plays as it was opened. A sheet of an ended
+    /// question is waited for, so that a second preview is asked about too.
+    private func askFullResolution(_ request: MediaFiles.OpenRequest, full: MediaFiles.OpenRequest, generation: Int, retries: Int = 20) {
+        if let sheet = window.attachedSheet {
+            if sheet === closingQuestionSheet, retries > 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                    guard let self, generation == self.openGeneration else { return }
+                    self.askFullResolution(request, full: full, generation: generation, retries: retries - 1)
+                }
+            } else {
+                start(request)
+            }
+            return
+        }
+        closingQuestionSheet = nil
+        guard window.isVisible || window.isMiniaturized else { return start(request) }
+        // A full-screen video hides the pointer and the controls: the question must be seen and answerable.
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        NSCursor.setHiddenUntilMouseMoves(false)
+        controls?.activity()
+        let alert = MainActor.assumeIsolated { ConfirmDialog.makeAlert(Insta360FullResolution.text, buttons: .fullResolution) }
+        fullResolutionAlert = alert
+        alert.beginSheetModal(for: window) { [weak self] response in
+            // A newer request already ended the question: nothing starts for this one.
+            guard let self, generation == self.openGeneration else { return }
+            self.fullResolutionAlert = nil
+            self.start(response == .alertFirstButtonReturn ? full : request)
+        }
+    }
+
+    /// Ends the question that is on screen, if any, without answering it.
+    func cancelFullResolutionQuestion() {
+        guard let alert = fullResolutionAlert else { return }
+        fullResolutionAlert = nil
+        closingQuestionSheet = alert.window
+        window.endSheet(alert.window, returnCode: .abort)
+    }
+
+    /// Forgets the question and the lookup that wait for an answer: another file starts by another route (a playlist
+    /// step, the next episode, a media key, the phone) or the app is quitting. The request that asked is not played.
+    func dropPendingOpen() {
+        openGeneration += 1
+        cancelFullResolutionQuestion()
     }
 
     /// Adds the file to the recent list (File > Apri recenti, the Dock and Finder). Not before the first

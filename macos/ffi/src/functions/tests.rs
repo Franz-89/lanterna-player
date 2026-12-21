@@ -174,3 +174,25 @@ fn the_subtitle_picker_offers_the_core_list() {
     assert!(list.iter().any(|e| e == "smi"));
     assert_eq!(list.len(), lc::media::formats::SUBTITLE_EXTENSIONS.len());
 }
+
+#[test]
+fn an_lrv_preview_offers_its_complete_original_only() {
+    let dir = scratch("lrv-offer");
+    let preview = dir.join("LRV_20220625_140410_11_008.lrv");
+    let primary = dir.join("VID_20220625_140410_00_008.insv");
+    let twin = dir.join("VID_20220625_140410_10_008.insv");
+    let preview_text = preview.to_string_lossy().into_owned();
+    assert_eq!(full_resolution_for_lrv(preview_text.clone()), None);
+    std::fs::write(&primary, []).unwrap();
+    assert_eq!(full_resolution_for_lrv(preview_text.clone()), None);
+    std::fs::write(&twin, []).unwrap();
+    assert_eq!(
+        full_resolution_for_lrv(preview_text),
+        Some(primary.to_string_lossy().into_owned())
+    );
+    assert_eq!(
+        full_resolution_for_lrv(primary.to_string_lossy().into_owned()),
+        None
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
