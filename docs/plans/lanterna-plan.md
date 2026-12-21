@@ -1147,9 +1147,9 @@
 - [x] Step 53: subtitles (3.W): Appearance and Delay submenus, second subtitle, sync with audio
 - [x] Step 54: series (3.V): skip button, next episode, sleep timer, settings, playlist labels
 - [x] Step 55: series: "Mark the intro" and search in the other episodes
-- [ ] Step 56: addresses, passthrough, statistics panel (3.X)
-- [ ] Step 57: phone remote control (3.Y)
-- [ ] Step 58: small gaps: Insta360 full-resolution prompt, long notices on up to 3 lines, context menu from the keyboard
+- [x] Step 56: addresses, passthrough, statistics panel (3.X)
+- [x] Step 57: phone remote control (3.Y)
+- [x] Step 58: small gaps: Insta360 full-resolution prompt, long notices on up to 3 lines, context menu from the keyboard
 - [ ] Step 59: final verification: universal release build, tests, on-screen walkthrough, spec and user checks
 
 ## Phase 5 — Release
@@ -1299,9 +1299,9 @@
 - [x] Step 53: subtitles (3.W): Appearance and Delay submenus, second subtitle, sync with audio
 - [x] Step 54: series (3.V): skip button, next episode, sleep timer, settings, playlist labels
 - [x] Step 55: series: "Mark the intro" and search in the other episodes
-- [ ] Step 56: addresses, passthrough, statistics panel (3.X)
-- [ ] Step 57: phone remote control (3.Y)
-- [ ] Step 58: small gaps: Insta360 full-resolution prompt
+- [x] Step 56: addresses, passthrough, statistics panel (3.X)
+- [x] Step 57: phone remote control (3.Y)
+- [x] Step 58: small gaps: Insta360 full-resolution prompt
 - [ ] Step 59: final verification: tests, Flatpak build, on-screen walkthrough in the VM, spec and user checks
 
 ### 6.E Waiting for the user
