@@ -41,6 +41,33 @@ pub(super) fn decide_next_prompt_key(
     }
 }
 
+/// What the end of a file in picture-in-picture needs to know: no button or countdown shows there,
+/// but the file plays to its real end and the next episode then starts by itself when the
+/// countdown would have been allowed in the normal window.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct PipEnd {
+    pub in_pip: bool,
+    /// "Next episode automatically" is on and neither repeat file, an A-B loop nor an end-of-file
+    /// sleep timer forbids it.
+    pub autoplay_allowed: bool,
+    /// The next file is the following episode.
+    pub following_episode: bool,
+    /// The file has a countdown trigger (it is long enough).
+    pub has_trigger: bool,
+    /// The next episode was already started (by Enter, or by this end).
+    pub started: bool,
+}
+
+impl PipEnd {
+    fn plays_on(self) -> bool {
+        self.in_pip
+            && self.autoplay_allowed
+            && self.following_episode
+            && self.has_trigger
+            && !self.started
+    }
+}
+
 pub(super) fn decide_file_end(
     sleep_stopped: bool,
     overlay_held: bool,
@@ -48,6 +75,7 @@ pub(super) fn decide_file_end(
     next_cancelled: bool,
     sleep_plays_through: bool,
     is_last: bool,
+    pip: PipEnd,
 ) -> FileEnd {
     if sleep_stopped || overlay_held {
         return FileEnd::Stop;
@@ -57,6 +85,9 @@ pub(super) fn decide_file_end(
     }
     if next_cancelled {
         return FileEnd::Stop;
+    }
+    if pip.plays_on() {
+        return FileEnd::Advanced;
     }
     if sleep_plays_through && !is_last {
         return FileEnd::Advanced;
@@ -120,7 +151,11 @@ impl Inner {
 
     /// Starts the next file, but only if the file this was decided for is still the open one.
     pub(crate) fn play_following_episode(&self) {
-        let loaded_at = self.series.borrow().loaded_at;
+        let loaded_at = {
+            let mut sr = self.series.borrow_mut();
+            sr.next_started = true;
+            sr.loaded_at
+        };
         if let Some(loaded_at) = loaded_at {
             self.controller.next_in_folder_playing_after(loaded_at);
         }
@@ -267,13 +302,32 @@ impl Inner {
                 sr.sleep.plays_through(),
             )
         };
-        let decision = decide_file_end(false, false, finished, cancelled, plays_through, is_last);
+        let pip = {
+            let sr = self.series.borrow();
+            PipEnd {
+                in_pip: crate::pip::is_pip(),
+                autoplay_allowed: enabled,
+                following_episode: sr.next.is_candidate(),
+                has_trigger: sr.next.has_trigger(),
+                started: sr.next_started,
+            }
+        };
+        let sleep_held = self.series.borrow().sleep_hold.is_held();
+        let decision = decide_file_end(
+            sleep_held,
+            false,
+            finished,
+            cancelled,
+            plays_through,
+            is_last,
+            pip,
+        );
         if finished {
-            log::info!("next episode: file ended, playing next");
             self.series.borrow_mut().next_counting = false;
             self.show_next(None, self.series_now_ms());
-            self.play_following_episode();
-        } else if decision == FileEnd::Advanced {
+        }
+        if decision == FileEnd::Advanced {
+            log::info!("next episode: file ended, playing next");
             self.play_following_episode();
         }
         decision

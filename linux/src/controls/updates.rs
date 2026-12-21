@@ -35,7 +35,10 @@ impl Inner {
             }
             Update::SubtitleSync(event) => self.on_subtitle_sync_event(event.clone()),
             Update::Intro(event) => self.on_intro_event(event.clone()),
-            Update::PreviewLoaded(info) => self.on_preview_loaded(info),
+            Update::PreviewLoaded(info) => {
+                self.series_preview_loaded(info);
+                self.on_preview_loaded(info)
+            }
             // A late verdict about the file that is being replaced says nothing about the next one.
             Update::SlowPlayback if self.s.borrow().loading == 0 => {
                 self.osd_warning(|| i18n::text(Key::OsdInsta360Slow).to_owned())
