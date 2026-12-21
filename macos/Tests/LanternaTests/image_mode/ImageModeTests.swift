@@ -204,7 +204,8 @@ import Testing
         #expect(zoom?.enabled == true)
         #expect(submenu(video?.items ?? [], Strings.text(.menuRotate))?.enabled == true)
         #expect(submenu(video?.items ?? [], Strings.menu360)?.enabled == true)
-        #expect(actions(video?.items ?? []).contains(.screenshot))
+        let videoActions = actions(video?.items ?? [])
+        #expect(videoActions.contains(.screenshot))
     }
 
     @Test func audioSubtitlesSpeedAndCastAreOffOnAPicture() {
@@ -222,7 +223,8 @@ import Testing
         #expect(submenu(menu, Strings.audioTracks)?.enabled == true)
         let video = submenu(menu, Strings.videoMenu)
         #expect(submenu(video?.items ?? [], Strings.text(.menuZoom)) == nil)
-        #expect(!actions(submenu(menu, Strings.playbackMenu)?.items ?? []).contains(.toggleSlideshow))
+        let playbackActions = actions(submenu(menu, Strings.playbackMenu)?.items ?? [])
+        #expect(!playbackActions.contains(.toggleSlideshow))
     }
 
     @Test func theSlideshowEntryNeedsMoreThanOnePictureAndShowsWhenItRuns() {

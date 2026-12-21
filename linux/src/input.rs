@@ -356,8 +356,8 @@ pub fn caps(b: &Binding, spoken: bool) -> Vec<String> {
     caps
 }
 
-/// The binding of `cmd` to show for `scope`: the one made for that scope first, then one that acts
-/// in it.
+/// The binding of `cmd` to show for `scope`: for a picture the one made for pictures first, then any
+/// that acts in the scope.
 pub fn binding_for(cmd: Command, scope: KeyScope) -> Option<&'static Binding> {
     let plain_letter = |b: &&Binding| {
         b.modifier == Modifier::Plain && matches!(b.key, Key::Char(c) if c.is_ascii_alphabetic())
@@ -368,7 +368,8 @@ pub fn binding_for(cmd: Command, scope: KeyScope) -> Option<&'static Binding> {
             .find(|b| b.command == cmd && fits(b) && plain_letter(b))
             .or_else(|| BINDINGS.iter().find(|b| b.command == cmd && fits(b)))
     };
-    find(&|b| b.scope == scope).or_else(|| find(&|b| b.scope.matches(scope)))
+    find(&|b| scope == KeyScope::Image && b.scope == scope)
+        .or_else(|| find(&|b| b.scope.matches(scope)))
 }
 
 /// The key shown in the tooltip of a bar button for `cmd` in `scope`, from the same table as the

@@ -335,8 +335,13 @@ fn mods_of(m: Modifier) -> Mods {
 #[test]
 fn every_table_row_maps_back_to_its_command() {
     for b in BINDINGS {
+        let map = if b.scope == KeyScope::Image {
+            map_image_key
+        } else {
+            map_key
+        };
         assert_eq!(
-            map_key(b.key, mods_of(b.modifier), b.when == When::Focused),
+            map(b.key, mods_of(b.modifier), b.when == When::Focused),
             Some(b.command),
             "{b:?}"
         );
