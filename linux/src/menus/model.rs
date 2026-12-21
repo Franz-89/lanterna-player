@@ -215,6 +215,12 @@ pub enum Action {
     /// Translates the selected subtitles into the target language, or stops the translation (or
     /// its download) that runs.
     TranslateToggle,
+    /// Marks where the intro of the series starts at the position.
+    MarkIntroStart,
+    /// Marks where it ends and starts looking for it in the other episodes.
+    MarkIntroEnd,
+    /// Forgets the intro of the series.
+    ClearIntro,
     /// Sets the sleep timer.
     SleepSetting(SleepSetting),
     /// What the sleep timer does when it ends.
@@ -332,6 +338,17 @@ pub struct SyncMenu {
     pub undo: bool,
 }
 
+/// The intro marking, for its submenu.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct IntroMenu {
+    /// The open file can be marked (a local video with an audio track).
+    pub can_mark: bool,
+    /// Where the intro start was marked in this file, seconds.
+    pub start_at: Option<f64>,
+    /// The series has a mark, or one is being made.
+    pub has_mark: bool,
+}
+
 /// The sleep timer, for its submenu and the gear panel.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SleepMenu {
@@ -398,4 +415,5 @@ pub struct MenuState {
     /// Subtitles can be generated for the open file (a local file with sound of its own).
     pub can_generate: bool,
     pub sleep: SleepMenu,
+    pub intro: IntroMenu,
 }

@@ -87,6 +87,8 @@ pub enum Command {
     CycleRepeat,
     /// X: skips the intro, recap, credits or preview that plays, or undoes an automatic skip.
     SkipIntro,
+    /// Shift+X: marks the start of the series intro, then its end.
+    MarkIntro,
     /// T: the sleep timer goes to its next setting.
     CycleSleepTimer,
     /// B: sets point A, then point B, then clears the A-B repeat.
