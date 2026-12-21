@@ -20,25 +20,33 @@ impl Controller {
         self.on_subtitles(|_| Ok(()));
     }
 
-    /// Runs `apply` on the player's queue for the open file only, then reports the preferences
-    /// that result.
+    /// Runs `apply` on the player's queue for the open file only (same path and same load), then
+    /// reports the preferences the core holds, also when `apply` failed, so the menus and the gear
+    /// panel show what is really selected.
     pub(crate) fn on_subtitles(
         &self,
         apply: impl FnOnce(&Player) -> CoreResult<()> + Send + 'static,
     ) {
-        let Some(path) = self.media.borrow().as_ref().map(|m| m.path.clone()) else {
+        let Some((path, load)) = self
+            .media
+            .borrow()
+            .as_ref()
+            .map(|m| (m.path.clone(), m.loaded_at))
+        else {
             return;
         };
         let bridge = self.bridge.clone();
         self.run("subtitle preferences", None, move |p| {
-            if p.state().path.as_deref() == Some(path.as_str()) {
-                apply(p)?;
-                bridge.push(Raw::SubtitlePrefs {
-                    path,
-                    prefs: p.subtitle_preferences(),
-                });
+            if bridge.loaded_at() != Some(load) || p.state().path.as_deref() != Some(path.as_str())
+            {
+                return Ok(());
             }
-            Ok(())
+            let result = apply(p);
+            bridge.push(Raw::SubtitlePrefs {
+                path,
+                prefs: p.subtitle_preferences(),
+            });
+            result
         });
     }
 

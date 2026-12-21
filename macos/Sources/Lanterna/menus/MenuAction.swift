@@ -35,6 +35,8 @@ enum MenuAction: Equatable {
     case loadSubtitles
     /// The "Ritardo: +300 ms" line: it only shows the value and is never run.
     case delayValue
+    /// Moves the primary subtitle delay by this many milliseconds.
+    case subtitleDelay(Int)
     case resetSubtitleDelay
     case resetAudioDelay
     case subtitleSize(SubtitleSize)
@@ -78,6 +80,40 @@ enum MenuAction: Equatable {
     case spokenLanguage(String?)
     /// Translate the selected subtitles, or stop the translation that runs.
     case translateToggle
+    /// The second subtitle track; `nil` turns it off.
+    case secondarySubtitle(Int64?)
+    /// Shows (or hides) the original of the translation as the second track.
+    case showOriginalSubtitle(Int64)
+    /// Moves the second track's delay by this many milliseconds; `nil` sets it back to 0.
+    case secondaryDelay(Int?)
+    /// The second track's position, in percent of the picture's height.
+    case secondaryPosition(UInt8)
+    /// Aligns the subtitle with the audio, or cancels the run that does.
+    case subtitleSync
+    /// Brings back the subtitle the synchronization replaced.
+    case undoSubtitleSync
+}
+
+/// The second subtitle as the menus show it.
+struct SecondaryMenuState: Equatable {
+    /// The track shown as the second one.
+    var current: Int64?
+    /// The original of the translation on screen, which can be shown next to it.
+    var original: Int64?
+    /// The second track's delay in seconds.
+    var delay = 0.0
+    /// The second track's position; `nil` is the default.
+    var position: UInt8?
+}
+
+/// The "synchronize with audio" entry as the menus show it.
+struct SyncMenuState: Equatable {
+    /// The subtitle shown can be synchronized.
+    var enabled = false
+    /// The percentage of the run that is going.
+    var progress: UInt8?
+    /// A synchronized copy is in use: the original can come back.
+    var undo = false
 }
 
 struct TrackItem: Equatable {
@@ -140,6 +176,8 @@ struct MenuState {
         run: .idle, language: nil, canGenerate: false, translateRun: .idle, translateTarget: "", translate: .noSubtitle)
     /// The "keep the subtitle style" entry of the Subtitles menu.
     var subStyle = SubStyleMenuState()
+    var secondary = SecondaryMenuState()
+    var subtitleSync = SyncMenuState()
 }
 
 /// A key shown on a menu item, taken from the keyboard table (`KeyBindings`) so that the menu and the

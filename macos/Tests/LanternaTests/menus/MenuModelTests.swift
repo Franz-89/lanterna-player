@@ -154,20 +154,122 @@ import Testing
         #expect(checked(modes(playing())) == ["Automatico"])
     }
 
+    // MARK: Second subtitle, delay and synchronization
+
+    private func actionsOf(_ entries: [MenuEntry]) -> [MenuAction] {
+        entries.compactMap { entry -> MenuAction? in
+            if case .item(let action, _, _, _, _) = entry { action } else { nil }
+        }
+    }
+
+    @Test func theSubtitlesMenuKeepsTheWindowsOrder() {
+        let entries = MenuModel.subtitles(playing())
+        #expect(entries.map { $0.title ?? "-" } == [
+            "Disattivati", "Italiano", "-", Strings.loadSubtitles, "Ritardo: 0 ms", Strings.text(.subtitleAppearance),
+            Strings.text(.secondSubtitle), Strings.text(.subtitleSyncAudio), Strings.text(.menuSpeechGenerate),
+            Strings.text(.menuSpeechLanguage), Strings.format(.menuTranslate, ["language": ""]),
+        ])
+    }
+
+    @Test func theDelayMenuStepsByAHundredAndTheSecondOnesByFifty() {
+        let first = submenu(MenuModel.subtitles(playing { $0.subtitleDelay = -0.1 }), "Ritardo: \u{2212}100 ms")?.items
+        #expect(actionsOf(first ?? []) == [
+            .subtitleDelay(-100), .subtitleDelay(100), .resetSubtitleDelay,
+        ])
+        let entries = MenuModel.subtitles(playing { $0.subtitles.append(TrackItem(id: 4, label: "Inglese")); $0.secondary.current = 4; $0.secondary.delay = 0.05 })
+        let second = submenu(submenu(entries, Strings.text(.secondSubtitle))?.items ?? [], "Ritardo: +50 ms")
+        #expect(second?.enabled == true)
+        #expect(actionsOf(second?.items ?? []) == [
+            .secondaryDelay(-50), .secondaryDelay(50), .secondaryDelay(nil),
+        ])
+    }
+
+    @Test func theSecondSubtitleListsTheOtherTracksAndNeedsOneToBeEnabled() {
+        var state = playing { $0.subtitleCurrent = 3 }
+        #expect(submenu(MenuModel.subtitles(state), Strings.text(.secondSubtitle))?.enabled == false, "no other track")
+        state.subtitles.append(TrackItem(id: 4, label: "Inglese"))
+        let second = submenu(MenuModel.subtitles(state), Strings.text(.secondSubtitle))
+        #expect(second?.enabled == true)
+        #expect(second?.items.prefix(2).map { $0.title ?? "-" } == ["Disattivati", "Inglese"])
+        #expect(checked(second?.items ?? []) == ["Disattivati"])
+        // Off and the position and delay choices wait for a second track.
+        let position = second?.items.compactMap { entry -> (Bool, [MenuEntry])? in
+            if case .submenu(let title, let enabled, let items) = entry, title.contains("82") { (enabled, items) } else { nil }
+        }.first
+        #expect(position?.0 == false)
+        state.secondary.current = 4
+        #expect(checked(submenu(MenuModel.subtitles(state), Strings.text(.secondSubtitle))?.items ?? []) == ["Inglese"])
+    }
+
+    @Test func thePositionStepsStayInsideTheScreenAndResetOnlyWhenMoved() {
+        func actions(_ position: UInt8?) -> [(action: MenuAction, enabled: Bool)] {
+            var s = playing { $0.subtitles.append(TrackItem(id: 4, label: "Inglese")); $0.secondary.current = 4 }
+            s.secondary.position = position
+            let items = submenu(MenuModel.subtitles(s), Strings.text(.secondSubtitle))?.items ?? []
+            for case .submenu(_, _, let inner) in items where actionsOf(inner).contains(where: { if case .secondaryPosition = $0 { true } else { false } }) {
+                return inner.compactMap { if case .item(let a, _, _, let e, _) = $0 { (a, e) } else { nil } }
+            }
+            return []
+        }
+        let standard = secondarySubtitleDefaultPosition()
+        let top = secondarySubtitleMaxPosition()
+        #expect(actions(nil).map(\.action) == [.secondaryPosition(standard - 5), .secondaryPosition(standard + 5), .secondaryPosition(standard)])
+        #expect(actions(nil).map(\.enabled) == [true, true, false])
+        #expect(actions(top).map(\.action)[1] == .secondaryPosition(top), "never lower than the lowest")
+        #expect(actions(top).map(\.enabled) == [true, false, true])
+        #expect(actions(0).map(\.action)[0] == .secondaryPosition(0))
+        #expect(actions(0).map(\.enabled)[0] == false)
+    }
+
+    @Test func theTranslationOriginalCanBeShownAsSecond() {
+        var state = playing { $0.subtitleCurrent = 3; $0.subtitles.append(TrackItem(id: 4, label: "Inglese")); $0.secondary.original = 4 }
+        func original() -> (checked: Bool, enabled: Bool)? {
+            for case .item(.showOriginalSubtitle(4), _, let checked, let enabled, _) in submenu(MenuModel.subtitles(state), Strings.text(.secondSubtitle))?.items ?? [] {
+                return (checked, enabled)
+            }
+            return nil
+        }
+        #expect(original()?.checked == false)
+        #expect(original()?.enabled == true)
+        state.secondary.current = 4
+        #expect(original()?.checked == true)
+        state.secondary.original = nil
+        #expect(original() == nil)
+    }
+
+    @Test func theSyncEntryIsOfferedCancelsWhileRunningAndTurnsIntoUndo() {
+        func entry(_ sync: SyncMenuState, media: Bool = true) -> MenuEntry? {
+            var s = playing { $0.subtitleSync = sync; $0.hasMedia = media }
+            s.isAudioFile = false
+            return MenuModel.subtitles(s).first {
+                if case .item(let a, _, _, _, _) = $0 { a == .subtitleSync || a == .undoSubtitleSync } else { false }
+            }
+        }
+        #expect(entry(SyncMenuState(enabled: true)) == .item(
+            action: .subtitleSync, title: Strings.text(.subtitleSyncAudio), checked: false, enabled: true, key: nil))
+        #expect(entry(SyncMenuState(enabled: false)) == .item(
+            action: .subtitleSync, title: Strings.text(.subtitleSyncAudio), checked: false, enabled: false, key: nil))
+        #expect(entry(SyncMenuState(enabled: false, progress: 35)) == .item(
+            action: .subtitleSync, title: Strings.format(.subtitleSyncCancel, ["percent": "35"]), checked: false, enabled: true, key: nil))
+        #expect(entry(SyncMenuState(enabled: true, progress: nil, undo: true)) == .item(
+            action: .undoSubtitleSync, title: Strings.text(.subtitleSyncUndo), checked: false, enabled: true, key: nil))
+    }
+
     @Test func delaysShowSignedValuesAndResetOnlyWhenNeeded() {
         var state = playing { $0.subtitleDelay = 0.30000000000000004; $0.audioDelay = -0.05 }
         func lines(_ entries: [MenuEntry]) -> [String] {
             entries.compactMap { if case .item(.delayValue, let title, _, false, _) = $0 { title } else { nil } }
         }
-        #expect(lines(MenuModel.subtitles(state)) == ["Ritardo: +300 ms"])
+        // The subtitle delay is a submenu named by its value, with earlier, later and reset below it.
+        #expect(submenu(MenuModel.subtitles(state), "Ritardo: +300 ms")?.items.count == 3)
         #expect(lines(MenuModel.audioOptions(state)) == ["Ritardo: \u{2212}50 ms"])
         func reset(_ entries: [MenuEntry], _ action: MenuAction) -> Bool? {
             for case .item(let a, _, _, let enabled, _) in entries where a == action { return enabled }
             return nil
         }
-        #expect(reset(MenuModel.subtitles(state), .resetSubtitleDelay) == true)
+        #expect(reset(submenu(MenuModel.subtitles(state), "Ritardo: +300 ms")?.items ?? [], .resetSubtitleDelay) == true)
         state.subtitleDelay = 0
-        #expect(reset(MenuModel.subtitles(state), .resetSubtitleDelay) == false)
+        #expect(reset(submenu(MenuModel.subtitles(state), "Ritardo: 0 ms")?.items ?? [], .resetSubtitleDelay) == false)
         #expect(reset(MenuModel.audioOptions(state), .resetAudioDelay) == true)
     }
 
@@ -179,8 +281,9 @@ import Testing
                                AudioDevice(name: "coreaudio/b", description: "Headphones")]
         }
         let subs = MenuModel.subtitles(state)
-        #expect(checked(submenu(subs, "Dimensione")?.items ?? []) == ["Molto grande"])
-        #expect(checked(subs).contains("Sfondo scuro"))
+        let appearance = submenu(subs, Strings.text(.subtitleAppearance))?.items ?? []
+        #expect(checked(submenu(appearance, "Dimensione")?.items ?? []) == ["Molto grande"])
+        #expect(checked(appearance).contains("Sfondo scuro"))
         #expect(checked(MenuModel.repeatModes(state)) == ["Cartella"])
         let audio = MenuModel.audio(state)
         #expect(checked(audio).contains("Dialoghi più chiari"))

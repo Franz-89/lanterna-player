@@ -31,6 +31,8 @@ final class GearController: NSObject {
         var speed: Double
         var audio: Int64?
         var subtitle: Int64?
+        var secondary: Int64?
+        var original: Int64?
         var chapter: Int?
         var casting: Bool
         var tracks: Int
@@ -88,7 +90,8 @@ final class GearController: NSObject {
 
     private func makeStatus(_ s: MenuState) -> Status {
         Status(
-            speed: s.speed, audio: s.audioCurrent, subtitle: s.subtitleCurrent, chapter: s.chapterCurrent, casting: s.cast.casting,
+            speed: s.speed, audio: s.audioCurrent, subtitle: s.subtitleCurrent, secondary: s.secondary.current,
+            original: s.secondary.original, chapter: s.chapterCurrent, casting: s.cast.casting,
             tracks: s.audio.count + s.subtitles.count)
     }
 

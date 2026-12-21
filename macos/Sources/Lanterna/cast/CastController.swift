@@ -167,6 +167,8 @@ final class CastController: NSObject, CastObserver, @unchecked Sendable {
             volume: min(max(local.volume, 0), 100), paused: local.paused, quality: controls.castQuality,
             audioTrack: local.audioTrack, subTrack: local.subtitleTrack, keepSubStyle: keepSubStyle)
         guard coordinator.start(player: player, request: request) else { return }
+        // Casting and the synchronization compete for the same disk and ffmpeg: the run stops, and does not come back.
+        controls.stopSubtitleSync()
         // The mode is on from here on, before the core's own report arrives.
         castPath = info.path
         leavingForNewFile = false

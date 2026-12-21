@@ -2,10 +2,16 @@ import CoreGraphics
 
 /// The pages of the gear panel: the root list and the sub-pages it opens in place.
 enum GearView: Equatable {
-    case root, speed, subtitles, audio, chapters
+    case root, speed, subtitles, secondarySubtitles, audio, chapters
 
     /// The page Back and Esc return to.
-    var parent: GearView? { self == .root ? nil : .root }
+    var parent: GearView? {
+        switch self {
+        case .root: nil
+        case .secondarySubtitles: .subtitles
+        default: .root
+        }
+    }
 }
 
 enum GearItemKind: Equatable {
@@ -23,6 +29,8 @@ enum GearItemKey: Hashable {
     case speed(UInt64)
     case audio(Int64)
     case subtitle(Int64?)
+    case secondarySubtitle(Int64?)
+    case showOriginal(Int64)
     case loadSubtitles
     case chapter(Int)
 }
@@ -63,6 +71,8 @@ struct GearItem: Equatable {
             case .speed(let speed): return .speed(speed.bitPattern)
             case .audio(let id): return .audio(id)
             case .subtitle(let id): return .subtitle(id)
+            case .secondarySubtitle(let id): return .secondarySubtitle(id)
+            case .showOriginalSubtitle(let id): return .showOriginal(id)
             case .loadSubtitles: return .loadSubtitles
             case .chapter(let index): return .chapter(index)
             default: return nil
@@ -256,7 +266,12 @@ struct GearPanelModel: PanelPointerModel {
             rows.append(.divider)
             rows.append(GearItem(
                 label: Strings.loadSubtitles, enabled: video, kind: .action(action: .loadSubtitles, radio: false, checked: false)))
+            rows.append(GearItem(
+                label: Strings.text(.secondSubtitle), enabled: MenuModel.hasSecondarySubtitles(s, video: video),
+                kind: .subpanel(target: .secondarySubtitles, icon: nil, value: secondarySummary(s))))
             return (Strings.subtitlesMenu, rows)
+        case .secondarySubtitles:
+            return (Strings.text(.secondSubtitle), rows(of: MenuModel.secondaryTracks(s, video: video)))
         case .audio:
             return (Strings.audioTracks, rows(of: MenuModel.audioTracks(s)))
         case .chapters:
@@ -280,6 +295,10 @@ struct GearPanelModel: PanelPointerModel {
         s.subtitleCurrent.flatMap { id in s.subtitles.first { $0.id == id }?.label } ?? Strings.subtitlesNone
     }
 
+    private static func secondarySummary(_ s: MenuState) -> String {
+        s.secondary.current.flatMap { id in s.subtitles.first { $0.id == id }?.label } ?? Strings.subtitlesNone
+    }
+
     private static func audioSummary(_ s: MenuState) -> String {
         s.audioCurrent.flatMap { id in s.audio.first { $0.id == id }?.label } ?? ""
     }
@@ -300,6 +319,10 @@ struct GearPanelModel: PanelPointerModel {
         }
         if view == .chapters, state.chapters.isEmpty || state.loadID == nil {
             switchView(.root, state, focusChild: nil)
+            return .structureChanged
+        }
+        if view == .secondarySubtitles, !MenuModel.hasSecondarySubtitles(state, video: state.hasMedia && !state.isAudioFile) {
+            switchView(.subtitles, state, focusChild: .secondarySubtitles)
             return .structureChanged
         }
         let built = Self.build(view, state)

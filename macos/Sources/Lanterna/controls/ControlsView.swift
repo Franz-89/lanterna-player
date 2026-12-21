@@ -15,6 +15,8 @@ final class ControlsView: NSView {
     let castStatus = CastStatusView()
     /// "Translating subtitles…", above the subtitle area, while an automatic translation is catching up.
     let working = WorkingView()
+    /// What the pill says when it is not the translation indicator.
+    private var workingText: String?
     let glyph = GlyphView()
     let tooltip = SeekTooltipView()
     /// The 360 orientation sphere (hidden for flat video), top right. Named `compass` for what it replaced.
@@ -168,14 +170,16 @@ final class ControlsView: NSView {
     }
 
     /// The core says whether the translation indicator is needed.
-    func setWorking(_ on: Bool) {
-        working.setText(Strings.text(.translateWorking))
+    func setWorking(_ on: Bool, text: String? = nil) {
+        // The words stay while the pill fades out.
+        if on { workingText = text }
+        working.setText(workingText ?? Strings.text(.translateWorking))
         working.setWanted(on)
     }
 
     /// The indicator goes above the subtitles (and above the bar while it is shown), where the window leaves room for it.
     private func placeWorking() {
-        working.setText(Strings.text(.translateWorking))
+        working.setText(workingText ?? Strings.text(.translateWorking))
         working.place(
             area: WorkingGeometry.area(
                 contentWidth: contentWidth, height: bounds.height, controlsShown: isShown, pip: isPip, audio: isAudio,

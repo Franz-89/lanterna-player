@@ -1144,7 +1144,7 @@
 - [x] Step 51: control bar and icons as on Windows (3.AA): single row, collapsible volume with boost up to 130 %, clickable times, seek preview with chapter name, chapter OSD, YouTube keys, narrow tiers, audio window
 - [x] Step 52: gear panel (Speed, Subtitles, Audio, Chapters) and keyboard focus over the bar
   - Note: the running Mac app has not been checked by hand yet (hover, VoiceOver, Tab with Full Keyboard Access); real window and controller are covered by tests. Hand check in step 59.
-- [ ] Step 53: subtitles (3.W): Appearance and Delay submenus, second subtitle, sync with audio
+- [x] Step 53: subtitles (3.W): Appearance and Delay submenus, second subtitle, sync with audio
 - [ ] Step 54: series (3.V): skip button, next episode, sleep timer, settings, playlist labels
 - [ ] Step 55: series: "Mark the intro" and search in the other episodes
 - [ ] Step 56: addresses, passthrough, statistics panel (3.X)
@@ -1296,7 +1296,7 @@
 - Same request, rules and order as 4.G, for the Linux app; built and tested in the Fedora VM, or in a Fedora container with Xvfb while the VM cannot be reached. Every step drives the running app: the gear crashed on its first click with all unit tests green.
 - [x] Step 51: control bar and icons as on Windows (3.AA)
 - [x] Step 52: gear panel (Speed, Subtitles, Audio, Chapters)
-- [ ] Step 53: subtitles (3.W): Appearance and Delay submenus, second subtitle, sync with audio
+- [x] Step 53: subtitles (3.W): Appearance and Delay submenus, second subtitle, sync with audio
 - [ ] Step 54: series (3.V): skip button, next episode, sleep timer, settings, playlist labels
 - [ ] Step 55: series: "Mark the intro" and search in the other episodes
 - [ ] Step 56: addresses, passthrough, statistics panel (3.X)

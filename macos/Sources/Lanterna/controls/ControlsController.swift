@@ -15,7 +15,7 @@ final class ControlsController: NSObject {
     /// What the local player reports. While a TV is cast to, the player is paused behind the window.
     var localState = PlaybackState(
         path: nil, position: 0, duration: 0, paused: false, volume: 100, muted: false, speed: 1,
-        audioTrack: nil, subtitleTrack: nil, eofReached: false, buffering: false, buffered: 0)
+        audioTrack: nil, subtitleTrack: nil, secondarySubtitleTrack: nil, eofReached: false, buffering: false, buffered: 0)
     /// What the window shows and every command works from: the player's state, or the TV's while casting.
     var state: PlaybackState { CastModel.overlay(localState, session: cast.session) }
     /// TV casting: the list of TVs and the mode in which the window is a remote control.
@@ -51,6 +51,26 @@ final class ControlsController: NSObject {
     /// Delays of the current file in seconds, as the core remembers them.
     var subtitleDelay = 0.0
     var audioDelay = 0.0
+    /// What the core remembers about the second subtitle and the synchronized copy of the current file.
+    var secondaryDelay = 0.0
+    var secondaryPosition: UInt8?
+    var canUndoSync = false
+    /// Where the second subtitle sits and the synchronization with the audio: built the first time they are used.
+    private var createdSubtitleSync: SubtitleSyncUI?
+    var subtitleSync: SubtitleSyncUI {
+        if let createdSubtitleSync { return createdSubtitleSync }
+        let sync = SubtitleSyncUI(controls: self)
+        createdSubtitleSync = sync
+        player?.subtitleSync = sync
+        return sync
+    }
+    /// The run is over (another file, another track): nothing happens when the feature was never used.
+    func stopSubtitleSync() { createdSubtitleSync?.tracksChanged() }
+    /// The text the pill shows while a synchronization runs (it wins over the translation indicator).
+    var syncWorkingText: String?
+    var speechWorking = false
+    /// The second track the user turned off with C, and brings back with it.
+    var lastSecondarySubtitleTrack: Int64?
     /// Bumped when the user changes a delay, so the stored values read after a load do not overwrite it.
     var delayEdits = 0
     /// An audio file is open: the compact window with the cover, no picture-only features.
@@ -169,6 +189,8 @@ final class ControlsController: NSObject {
         info = loaded
         loadCount += 1
         loadID = loadCount
+        stopSubtitleSync()
+        resetSubtitlePreferences()
         closeGear()
         speech.loaded(loaded)
         #if DEBUG
@@ -197,6 +219,7 @@ final class ControlsController: NSObject {
             self.audioDelay = prefs.audioDelay ?? 0
             self.rotation = Int(prefs.rotation ?? 0)
         }
+        reloadSubtitlePreferences()
         preview.fileChanged(loaded)
         look.fileLoaded(loaded)
         if look.is360 { fillScreen = false }
@@ -237,6 +260,8 @@ final class ControlsController: NSObject {
     func mediaFailed() {
         hasMedia = false
         loadID = nil
+        stopSubtitleSync()
+        resetSubtitlePreferences()
         closeGear()
         isAudio = false
         info = nil
@@ -267,7 +292,17 @@ final class ControlsController: NSObject {
 
     /// The translation indicator shows or hides.
     func setWorking(_ on: Bool) {
-        view.setWorking(on)
+        speechWorking = on
+        updateWorking()
+    }
+
+    /// The synchronization's percentage wins over the translation indicator.
+    func updateWorking() {
+        if let syncWorkingText {
+            view.setWorking(true, text: syncWorkingText)
+        } else {
+            view.setWorking(speechWorking)
+        }
     }
 
     /// A message for the pill (`hold` is how long it stays before fading).

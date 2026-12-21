@@ -85,6 +85,8 @@ extension MainMenu {
         state.aboutEnabled = MenuRules.isEnabled(.about, context)
         state.cast = controls.cast.menuState
         state.speech = controls.speech.menuState
+        state.secondary = controls.secondaryMenuState
+        state.subtitleSync = controls.syncMenuState
         state.subStyle = controls.cast.subStyleState(info: controls.info, subtitleTrack: controls.state.subtitleTrack)
         if withRecents { state.recents = RecentFiles.list(recents) }
         return state
