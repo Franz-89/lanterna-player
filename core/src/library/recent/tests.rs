@@ -86,6 +86,23 @@ fn missing_files_are_hidden_but_kept_and_clear_persists_atomically() {
 }
 
 #[test]
+fn clear_also_forgets_files_saved_by_the_same_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut list = RecentList::load(dir.path());
+    list.touch(Path::new("/videos/a.mkv"), 1.0, 10.0);
+    list.save().unwrap();
+    // Another running instance adds a file of its own.
+    let mut other = RecentList::load(dir.path());
+    other.touch(Path::new("/videos/b.mkv"), 2.0, 10.0);
+    other.save().unwrap();
+    list.clear();
+    list.save().unwrap();
+    let left = RecentList::load(dir.path());
+    assert_eq!(left.entries().len(), 1);
+    assert_eq!(left.entries()[0].path, Path::new("/videos/b.mkv"));
+}
+
+#[test]
 fn corrupt_file_gives_empty_list() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join(RECENT_FILE), "broken!").unwrap();
