@@ -1530,15 +1530,18 @@
 
 ### 7.B Core: image kind, formats read by mpv, loading
 
-- [ ] `MediaKind::Image`, `IMAGE_EXTENSIONS` (formats confirmed in 7.0 for mpv), `is_image_file`; tests `image_extensions_do_not_overlap_video_or_audio`, `kind_of_path_image`
-- [ ] `core/src/image/format.rs` and `sniff.rs`: `ImageFormat`, `format_of_path`, `route`, `sniff(path) -> Result<Sniffed { format, animated, frame_count, loop_count }>`; tests on synthetic samples: APNG `acTL`, GIF with one and several frames, animated WebP, AVIF `avis`, JXL animation, PNG named `.jpg`, truncated file
-- [ ] Kind at load: `media_kind_from_tracks` returns Image when the only video track is an image (mpv `image` field) or the file is a sniffed animation, and not cover art; `MediaInfo.image` filled; tests `audio_with_cover_stays_audio`, `still_png_is_image`, `gif_is_animated_image`, `mp4_stays_video`
-- [ ] `image/playback.rs` and the generic hook in `engine/player/load.rs`: per-file options for images only; loop count from the file; integration test `image_stays_on_screen` (no end-of-file after 3 s) and `video_options_unchanged`
-- [ ] `MediaProfile` Image row in `for_info` (still, short animation, long animation, 360° photo); resume and recent not written for images; tests
-- [ ] Playlist `same_group` with the 7.0 decision; tests `photo_folder_lists_photos`, `video_opened_keeps_video_only_list`, `mixed_folder_from_photo`
-- [ ] Thumbnails: `ThumbnailGenerator::image_thumbnail(&Path) -> Result<PathBuf>`, keyed by path and modification time; Windows and Linux `controls/thumb.rs` and macOS `RecentThumbnails.swift` ask by `MediaProfile`/kind, not by extension; tests
-- [ ] The decoder list test in `core/tests/integration/playback.rs` also names the image decoders and demuxers expected on every platform
-- [ ] Card `features/image-formats`; `features/playback-engine`, `features/playlist`, `features/thumbnails` updated; commit
+- [x] `MediaKind::Image`, `IMAGE_EXTENSIONS`, `is_image_file`, with tests
+- [x] `core/src/image/`: `format.rs`, `sniff.rs` (format, animation, frames, loops, length of one pass from the content), `orientation.rs`, `playback.rs` (mpv options per file), with tests
+- [x] Kind at load from the content and the `image` field of the tracks; `MediaInfo.image`; largest size of an ICO
+- [x] Images leave no trace: no resume, no recent entry, no per-file preferences; the user's speed returns with the next video
+- [x] `MediaProfile` row for images; play, click, frame step for animations, timeline from 10 s
+- [x] Playlist `same_group`; images of an audio selection left out
+- [x] Integration tests on real files (`core/tests/integration/image.rs`), image decoders in the decoder list test
+- [x] UniFFI: `MediaKind::Image`, `ImageFormat`, `ImageDetails`, `image_extensions`, `media_profile(kind, duration, image)`
+- [x] Card `features/image-formats`; `media-formats`, `playlist`, `resume-recent`, `media-session`, `playback-engine`
+- [ ] CI green on the three platforms, merged
+- No image thumbnails: the playlist panel shows names only and images are not in the recent list, so nothing would use them.
+- `route` and `DecodeRoute` come with the first converted format (7.G).
 
 ### 7.C Core: image view and slideshow
 

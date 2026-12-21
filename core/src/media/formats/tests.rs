@@ -6,8 +6,14 @@ use super::*;
 fn extensions_are_unique_lowercase_and_dotless() {
     assert_eq!(VIDEO_EXTENSIONS.len(), 56);
     assert_eq!(AUDIO_EXTENSIONS.len(), 48);
+    assert_eq!(IMAGE_EXTENSIONS.len(), 41);
     let mut seen = HashSet::new();
-    for &extension in VIDEO_EXTENSIONS.iter().chain(AUDIO_EXTENSIONS) {
+    for &extension in VIDEO_EXTENSIONS
+        .iter()
+        .chain(AUDIO_EXTENSIONS)
+        .chain(IMAGE_EXTENSIONS)
+        .chain(SUBTITLE_EXTENSIONS)
+    {
         assert!(!extension.is_empty() && !extension.contains('.'));
         assert_eq!(extension, extension.to_ascii_lowercase());
         assert!(seen.insert(extension), "duplicate extension: {extension}");
@@ -83,6 +89,9 @@ fn classifies_paths_by_case_insensitive_extension() {
     for (name, kind) in [
         ("A.FLAC", Some(MediaKind::Audio)),
         ("x.MkV", Some(MediaKind::Video)),
+        ("photo.JPG", Some(MediaKind::Image)),
+        ("anim.WebP", Some(MediaKind::Image)),
+        ("icon.ico", Some(MediaKind::Image)),
         ("x.txt", None),
         ("x.dvr-ms", Some(MediaKind::Video)),
         ("x", None),
@@ -92,6 +101,7 @@ fn classifies_paths_by_case_insensitive_extension() {
         assert_eq!(is_media_file(path), kind.is_some());
         assert_eq!(is_video_file(path), kind == Some(MediaKind::Video));
         assert_eq!(is_audio_file(path), kind == Some(MediaKind::Audio));
+        assert_eq!(is_image_file(path), kind == Some(MediaKind::Image));
     }
 }
 

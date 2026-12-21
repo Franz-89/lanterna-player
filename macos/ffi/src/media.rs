@@ -70,9 +70,99 @@ impl From<lc::Chapter> for Chapter {
 pub enum MediaKind {
     Video,
     Audio,
+    Image,
 }
 
-mirror_enum!(lc::MediaKind, MediaKind; Video, Audio);
+mirror_enum!(lc::MediaKind, MediaKind; Video, Audio, Image);
+
+/// Container or codec family of an image file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ImageFormat {
+    Jpeg,
+    Png,
+    Gif,
+    Webp,
+    Avif,
+    Heif,
+    Bmp,
+    Tiff,
+    Ico,
+    Tga,
+    Qoi,
+    Pnm,
+    Exr,
+    Hdr,
+    Dds,
+    Psd,
+    Jpeg2000,
+    Pcx,
+    Sgi,
+    SunRaster,
+    Xbm,
+    JpegLs,
+    Dpx,
+    Xwd,
+}
+
+mirror_enum!(
+    lc::ImageFormat,
+    ImageFormat;
+    Jpeg,
+    Png,
+    Gif,
+    Webp,
+    Avif,
+    Heif,
+    Bmp,
+    Tiff,
+    Ico,
+    Tga,
+    Qoi,
+    Pnm,
+    Exr,
+    Hdr,
+    Dds,
+    Psd,
+    Jpeg2000,
+    Pcx,
+    Sgi,
+    SunRaster,
+    Xbm,
+    JpegLs,
+    Dpx,
+    Xwd,
+);
+
+/// Image-specific facts about a loaded image file.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ImageDetails {
+    pub format: Option<ImageFormat>,
+    pub animated: bool,
+    pub frame_count: Option<u32>,
+    pub loop_count: Option<u32>,
+}
+
+impl From<lc::ImageDetails> for ImageDetails {
+    fn from(d: lc::ImageDetails) -> Self {
+        ImageDetails {
+            format: d.format.map(Into::into),
+            animated: d.animated,
+            frame_count: d.frame_count,
+            loop_count: d.loop_count,
+        }
+    }
+}
+
+impl From<ImageDetails> for lc::ImageDetails {
+    fn from(d: ImageDetails) -> Self {
+        lc::ImageDetails {
+            format: d.format.map(Into::into),
+            animated: d.animated,
+            frame_count: d.frame_count,
+            loop_count: d.loop_count,
+        }
+    }
+}
 
 /// What the player offers for each kind of file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
@@ -90,6 +180,14 @@ pub struct MediaProfile {
     pub speech: bool,
     pub series: bool,
     pub auto_hide: bool,
+    pub play_pause: bool,
+    pub timeline: bool,
+    pub volume: bool,
+    pub speed: bool,
+    pub ab_loop: bool,
+    pub cast: bool,
+    pub zoom_pan: bool,
+    pub slideshow: bool,
 }
 
 impl From<lc::MediaProfile> for MediaProfile {
@@ -108,6 +206,14 @@ impl From<lc::MediaProfile> for MediaProfile {
             speech: p.speech,
             series: p.series,
             auto_hide: p.auto_hide,
+            play_pause: p.play_pause,
+            timeline: p.timeline,
+            volume: p.volume,
+            speed: p.speed,
+            ab_loop: p.ab_loop,
+            cast: p.cast,
+            zoom_pan: p.zoom_pan,
+            slideshow: p.slideshow,
         }
     }
 }
@@ -128,6 +234,14 @@ impl From<MediaProfile> for lc::MediaProfile {
             speech: p.speech,
             series: p.series,
             auto_hide: p.auto_hide,
+            play_pause: p.play_pause,
+            timeline: p.timeline,
+            volume: p.volume,
+            speed: p.speed,
+            ab_loop: p.ab_loop,
+            cast: p.cast,
+            zoom_pan: p.zoom_pan,
+            slideshow: p.slideshow,
         }
     }
 }
@@ -213,6 +327,9 @@ pub struct MediaInfo {
     /// Clockwise rotation the picture is shown with (the file's metadata plus the user's own): 0, 90, 180 or 270.
     /// At 90 or 270 the picture is as wide as `video_height` and as tall as `video_width`.
     pub video_rotation: u32,
+    /// Image-specific facts when `kind` is `Image`, `None` for video and audio.
+    #[uniffi(default = None)]
+    pub image: Option<ImageDetails>,
 }
 
 impl From<lc::MediaInfo> for MediaInfo {
@@ -234,6 +351,7 @@ impl From<lc::MediaInfo> for MediaInfo {
             insta360_missing_lens: m.insta360_missing_lens,
             insta360_preview: m.insta360_preview,
             video_rotation: m.video_rotation,
+            image: m.image.map(Into::into),
         }
     }
 }

@@ -8,6 +8,7 @@ pub mod cast;
 pub mod common;
 pub mod engine;
 pub mod error;
+pub mod image;
 pub mod library;
 pub mod media;
 pub mod settings;
@@ -22,10 +23,11 @@ pub use cast::{
 pub use cast::{CastServer, LiveSource, ServerConfig, SidecarSub, local_ip_towards};
 pub use cast::{CastSession, DlnaError, Renderer, RendererInfo, SessionListener, TransportState};
 pub use engine::player::{
-    Chapter, EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, RenderHost,
-    SeekPrecision, VOLUME_MAX,
+    Chapter, EndReason, ImageDetails, MediaInfo, PlaybackState, Player, PlayerConfig,
+    PlayerListener, RenderHost, SeekPrecision, VOLUME_MAX,
 };
 pub use error::{CoreError, Result};
+pub use image::ImageFormat;
 pub use library::playlist::{FolderPlaylist, Repeat};
 pub use library::recent::{RecentEntry, RecentList, same_recent_file};
 pub use library::resume::{FilePrefs, ResumeRules, ResumeStore, SubtitleTrackChoice};

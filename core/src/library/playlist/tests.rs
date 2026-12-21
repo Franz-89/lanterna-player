@@ -346,7 +346,7 @@ fn several_dropped_files_are_one_playlist_in_the_order_received() {
 
 #[test]
 fn a_drop_without_media_opens_the_first_file() {
-    let p = paths(&["/a/notes.txt", "/a/pic.png"]);
+    let p = paths(&["/a/notes.txt", "/a/doc.pdf"]);
     assert_eq!(
         prepare_open(p, DROP),
         OpenSelection::Single(PathBuf::from("/a/notes.txt"))
@@ -522,4 +522,67 @@ fn folder_playlists_keep_mpeg_mod_and_exclude_tracker_mod_and_raw() {
         ),
         OpenSelection::Playlist(vec![tracker_mod, video])
     );
+}
+
+#[test]
+fn photo_folder_lists_photos_and_videos() {
+    let dir = tempfile::tempdir().unwrap();
+    let img1 = touch(dir.path(), "IMG_001.jpg");
+    let clip = touch(dir.path(), "IMG_002.mp4");
+    let img2 = touch(dir.path(), "IMG_003.png");
+    let _song = touch(dir.path(), "track.flac");
+    let _note = touch(dir.path(), "readme.txt");
+
+    let list = FolderPlaylist::for_file(&img1);
+    assert_eq!(list.items(), [img1.clone(), clip, img2]);
+    assert_eq!(list.current(), Some(img1.as_path()));
+}
+
+#[test]
+fn video_opened_keeps_video_only_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let _img = touch(dir.path(), "IMG_001.jpg");
+    let clip1 = touch(dir.path(), "IMG_002.mp4");
+    let clip2 = touch(dir.path(), "IMG_003.mkv");
+    let _song = touch(dir.path(), "track.mp3");
+
+    let list = FolderPlaylist::for_file(&clip1);
+    assert_eq!(list.items(), [clip1.clone(), clip2]);
+    assert_eq!(list.current(), Some(clip1.as_path()));
+}
+
+#[test]
+fn album_cover_is_not_a_playlist_entry() {
+    let policy = OpenSelectionPolicy {
+        media_first: true,
+        ..OpenSelectionPolicy::default()
+    };
+    let album = paths(&["cover.jpg", "01.flac", "02.flac"]);
+    assert_eq!(
+        prepare_open(album.clone(), policy),
+        OpenSelection::Playlist(paths(&["01.flac", "02.flac"]))
+    );
+    assert_eq!(
+        FolderPlaylist::from_files(&album).items(),
+        paths(&["01.flac", "02.flac"])
+    );
+    assert_eq!(
+        prepare_open(paths(&["cover.jpg", "01.flac"]), policy),
+        OpenSelection::Single(PathBuf::from("01.flac"))
+    );
+
+    // Pure image selections and mixed image+video selections keep all items.
+    let photos = paths(&["a.jpg", "b.png"]);
+    assert_eq!(
+        prepare_open(photos.clone(), policy),
+        OpenSelection::Playlist(photos.clone())
+    );
+    assert_eq!(FolderPlaylist::from_files(&photos).items(), photos);
+
+    let camera = paths(&["a.jpg", "clip.mp4", "b.webp"]);
+    assert_eq!(
+        prepare_open(camera.clone(), policy),
+        OpenSelection::Playlist(camera.clone())
+    );
+    assert_eq!(FolderPlaylist::from_files(&camera).items(), camera);
 }

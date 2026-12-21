@@ -404,12 +404,14 @@ impl Controller {
                     self.notify(&Update::State);
                 }
                 Raw::Loaded(info) if self.is_preview_switch(&info) => {
+                    let info = *info;
                     log::info!("the LRV preview now stands in for {}", info.path);
                     *self.tracks.borrow_mut() = info.tracks.clone();
                     *self.media.borrow_mut() = Some(info.clone());
                     self.notify(&Update::PreviewLoaded(info));
                 }
                 Raw::Loaded(info) => {
+                    let info = *info;
                     // The speed belongs to the file: the core reports the one the new file starts
                     // with (1x, or the one remembered for it, or the playlist's), and a choice made
                     // a moment before must not hide it.

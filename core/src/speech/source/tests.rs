@@ -79,6 +79,7 @@ fn track(id: i64, kind: TrackKind, external: bool) -> Track {
         forced: false,
         external,
         albumart: false,
+        image: false,
     }
 }
 
@@ -201,6 +202,7 @@ fn sub(codec: &str, lang: Option<&str>) -> Track {
         forced: false,
         external: false,
         albumart: false,
+        image: false,
     }
 }
 

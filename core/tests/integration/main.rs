@@ -5,6 +5,7 @@
 #[path = "../common/mod.rs"]
 mod common;
 
+mod image;
 mod insta360;
 mod passthrough;
 mod phone_remote;

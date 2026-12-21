@@ -226,7 +226,7 @@ final class ControlsController: NSObject {
         cast.fileLoaded(path: loaded.path)
         hasMedia = true
         isAudio = loaded.kind == .audio
-        profile = mediaProfile(infoKind: loaded.kind)
+        profile = mediaProfile(kind: loaded.kind, duration: loaded.duration, image: loaded.image)
         abLoop = .off
         rotation = 0
         syncPlaylist()

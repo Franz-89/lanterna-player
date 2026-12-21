@@ -1,0 +1,112 @@
+//! Image format enum and extension classification.
+
+use std::path::Path;
+
+/// Container or codec family of an image file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ImageFormat {
+    Jpeg,
+    Png,
+    Gif,
+    Webp,
+    Avif,
+    Heif,
+    Bmp,
+    Tiff,
+    Ico,
+    Tga,
+    Qoi,
+    Pnm,
+    Exr,
+    Hdr,
+    Dds,
+    Psd,
+    Jpeg2000,
+    Pcx,
+    Sgi,
+    SunRaster,
+    Xbm,
+    JpegLs,
+    Dpx,
+    Xwd,
+}
+
+impl ImageFormat {
+    /// Formats without a reliable magic header fall back on the file extension when no known
+    /// signature matched.
+    pub(crate) const fn allows_extension_fallback(self) -> bool {
+        matches!(
+            self,
+            Self::Tga
+                | Self::Pcx
+                | Self::Pnm
+                | Self::Xbm
+                | Self::Sgi
+                | Self::SunRaster
+                | Self::Dpx
+                | Self::Xwd
+        )
+    }
+}
+
+/// Classifies an image format by its file extension, ignoring ASCII case.
+pub fn format_of_path(path: &Path) -> Option<ImageFormat> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    let format = match ext.as_str() {
+        "jpg" | "jpeg" | "jpe" | "jfif" | "mpo" | "jps" => ImageFormat::Jpeg,
+        "png" | "apng" => ImageFormat::Png,
+        "gif" => ImageFormat::Gif,
+        "webp" => ImageFormat::Webp,
+        "avif" => ImageFormat::Avif,
+        "heic" | "heif" | "hif" => ImageFormat::Heif,
+        "bmp" | "dib" => ImageFormat::Bmp,
+        "tif" | "tiff" => ImageFormat::Tiff,
+        "ico" => ImageFormat::Ico,
+        "tga" => ImageFormat::Tga,
+        "qoi" => ImageFormat::Qoi,
+        "pbm" | "pgm" | "ppm" | "pnm" | "pam" | "pfm" => ImageFormat::Pnm,
+        "exr" => ImageFormat::Exr,
+        "hdr" => ImageFormat::Hdr,
+        "dds" => ImageFormat::Dds,
+        "psd" => ImageFormat::Psd,
+        "jp2" | "j2k" => ImageFormat::Jpeg2000,
+        "pcx" => ImageFormat::Pcx,
+        "sgi" | "rgb" => ImageFormat::Sgi,
+        "ras" => ImageFormat::SunRaster,
+        "xbm" => ImageFormat::Xbm,
+        "jls" => ImageFormat::JpegLs,
+        "dpx" => ImageFormat::Dpx,
+        "xwd" => ImageFormat::Xwd,
+        _ => return None,
+    };
+    Some(format)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::media::formats::IMAGE_EXTENSIONS;
+
+    #[test]
+    fn every_image_extension_maps_to_a_format() {
+        for ext in IMAGE_EXTENSIONS {
+            let path = format!("sample.{ext}");
+            assert!(
+                format_of_path(Path::new(&path)).is_some(),
+                "unmapped image extension: {ext}"
+            );
+        }
+    }
+
+    #[test]
+    fn format_of_path_ignores_ascii_case() {
+        assert_eq!(
+            format_of_path(Path::new("IMG.JPEG")),
+            Some(ImageFormat::Jpeg)
+        );
+        assert_eq!(format_of_path(Path::new("a.APNG")), Some(ImageFormat::Png));
+        assert_eq!(format_of_path(Path::new("a.Hif")), Some(ImageFormat::Heif));
+        assert_eq!(format_of_path(Path::new("a.mp4")), None);
+        assert_eq!(format_of_path(Path::new("noext")), None);
+    }
+}
