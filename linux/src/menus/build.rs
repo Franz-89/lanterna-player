@@ -767,6 +767,13 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         ),
         intro_submenu(&s.intro),
         sleep_submenu(&s.sleep),
+        toggle(
+            Action::PhoneRemote,
+            i18n::text(Key::RemoteMenu),
+            s.remote_on,
+            !s.pip,
+            None,
+        ),
     ];
     let video_items = vec![
         plain(

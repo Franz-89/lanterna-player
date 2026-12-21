@@ -132,6 +132,10 @@ pub(crate) struct State {
     pub(crate) click_timer: Option<glib::SourceId>,
     /// The open dialog is on screen.
     pub(crate) dialog_open: bool,
+    /// The window received its close request: nothing may open from now on.
+    pub(crate) closing: bool,
+    /// The question about playing an Insta360 original instead of the preview that was opened.
+    pub(crate) full_question: Option<crate::dialogs::ui::FullQuestion>,
     /// The statistics panel's once-a-second refresh, while that panel is open.
     pub(crate) statistics_poll: Option<crate::panels::statistics::Poll>,
     /// The settings or the about panel is open (or sliding in).
@@ -208,6 +212,8 @@ pub(crate) struct Inner {
     pub(crate) sync: RefCell<crate::tracks::sync::SubtitleSyncUi>,
     /// Skip button, next episode and sleep timer.
     pub(crate) series: RefCell<crate::series::Series>,
+    /// The phone remote session, off until the user opens it.
+    pub(crate) remote: RefCell<crate::remote::Remote>,
 }
 
 pub struct Controls {
@@ -234,6 +240,13 @@ pub fn stop_previews() {
 pub fn stop_cast(session_ending: bool) {
     if let Some(inner) = ACTIVE.with(|a| a.borrow().upgrade()) {
         inner.cast_shutdown(session_ending);
+    }
+}
+
+/// Turns the phone remote off (main thread): call when the application shuts down.
+pub fn stop_remote() {
+    if let Some(inner) = ACTIVE.with(|a| a.borrow().upgrade()) {
+        inner.phone_remote_shutdown();
     }
 }
 
@@ -274,6 +287,7 @@ impl Controls {
             auto: RefCell::default(),
             sync: RefCell::default(),
             series: RefCell::new(crate::series::Series::new()),
+            remote: RefCell::new(crate::remote::Remote::new()),
             s: RefCell::new(State {
                 anim: Animator::default(),
                 ticking: false,
@@ -343,6 +357,8 @@ impl Controls {
                 sub_hidden: false,
                 crop: None,
                 dialog_open: false,
+                closing: false,
+                full_question: None,
                 statistics_poll: None,
                 panel_open: false,
                 panel_pressed: None,
@@ -361,6 +377,7 @@ impl Controls {
         inner.connect();
         inner.install_menus();
         inner.install_cast();
+        inner.install_remote();
         inner.install_speech();
         inner.install_credentials_cleanup();
         let weak = Rc::downgrade(&inner);
@@ -376,6 +393,16 @@ impl Controls {
         } else {
             ON_FIRST_FRAME.set(Some(Box::new(ready)));
         }
+        window.connect_close_request({
+            let weak = Rc::downgrade(&inner);
+            move |_| {
+                alive(&weak, |i| {
+                    i.s.borrow_mut().closing = true;
+                    i.withdraw_full_question();
+                });
+                glib::Propagation::Proceed
+            }
+        });
         Controls { inner }
     }
 }

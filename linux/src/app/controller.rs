@@ -118,6 +118,14 @@ pub enum Update {
     /// [`Controller::media`] and [`Controller::tracks`] changed, the rest of the session (path,
     /// remembered delays and tracks, A-B loop, recent-files progress) is the same file's.
     PreviewLoaded(MediaInfo),
+    /// An explicitly opened Insta360 preview has a complete original beside it: the interface asks
+    /// which to play and answers with [`Controller::open_resolved`]. Nothing is opened until then.
+    FullResolution {
+        serial: u64,
+        paths: Vec<PathBuf>,
+        index: usize,
+        original: PathBuf,
+    },
     /// The open Insta360 file plays slowly on this computer and has no LRV preview to switch to.
     SlowPlayback,
     /// The player levels the horizon (or stops) as the settings now say: the 360 picture is drawn
@@ -473,6 +481,17 @@ impl Controller {
                 Raw::Intro(event) => self.notify(&Update::Intro(event)),
                 Raw::AudioDevice { name, present } => self.on_audio_device(&name, present),
                 Raw::NotOpened => self.notify(&Update::NotOpened),
+                Raw::FullResolution {
+                    serial,
+                    paths,
+                    index,
+                    original,
+                } => self.notify(&Update::FullResolution {
+                    serial,
+                    paths,
+                    index,
+                    original,
+                }),
                 Raw::Rotated {
                     path,
                     degrees,

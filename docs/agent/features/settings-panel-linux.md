@@ -5,9 +5,9 @@ description: Linux GTK settings side panel (pure model drawn on a layer), its ro
 tags: [settings, linux, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T16:48:45+01:00
+timestamp: 2026-12-21T17:12:08+01:00
 covers: [linux/src/panels/settings/**, linux/src/panels/settings.rs]
-src_hash: 18e02941ebb2
+src_hash: 9a9006adba4b
 ---
 PURPOSE: the settings side panel of the GTK app (Ctrl+,): same rows and keyboard model as the Windows panel, drawn by the shared panel layer, with no updater rows. Changes apply to the player at once and are written to `settings.toml` after a short delay.
 ENTRY: `Inner::toggle_settings` / `open_settings` in `linux/src/panels/ui.rs`; model `settings::SettingsPanel` (`linux/src/panels/settings.rs`, `settings/panel.rs`); rows `settings/rows.rs`; change `settings::apply_change`; outcome `Inner::settings_outcome` in `linux/src/panels/ui/outcomes.rs`.
@@ -32,5 +32,6 @@ GOTCHAS:
 - Panel code is shared with About/Shortcuts/Playlist through `Panel` (see panels-scaffold); `panel_open` and `sync_subtitle_inset` keep subtitles above the bar while a panel is open.
 - `video_ui.rs` and `options.rs` carry Windows-menu behaviour: change both platforms' messages together when wording changes.
 - Final save on exit goes through `save_on_close(window)` in `recent_files.rs` (which also stores the window geometry).
+- Phone remote panel: `PanelKind::Remote` rows `RemoteQr`, `RemoteAddress` (Copy link), `RemoteCode`, `RemoteStop` (Turn off); built by `remote::panel::remote_rows`, opens on the link row, no footnote.
 CHANGE: new row → `RowId` + `rows.rs` + `apply_change` + labels + strings in `shared/i18n` + `settings/tests.rs`; core field first (see settings-core). Verify `cargo test -p lanterna-linux settings` from `linux/`.
 SEE: features/settings-core, features/settings-panel-windows, features/i18n, features/panels-scaffold, features/speech-ui-linux, features/app-lifecycle

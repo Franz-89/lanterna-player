@@ -5,9 +5,9 @@ description: The GTK4 side of casting to a TV - interface filter, ffmpeg lookup,
 tags: [cast, linux, gtk, flatpak]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T17:06:51+01:00
+timestamp: 2026-12-21T19:27:47+01:00
 covers: [linux/src/cast/**, linux/src/cast.rs]
-src_hash: 0edc0acd1ed6
+src_hash: 761effcebd72
 ---
 PURPOSE: connect the shared cast core to the GTK app, without the firewall step Windows has: search from the right interfaces, find an ffmpeg, run start/stop on workers and make the window a remote while a TV plays.
 ENTRY: `linux/src/cast.rs` (module root: `discovery`, `events`, `machine`, `media_keys`, `network`, `sleep_guard`, `state`); `linux/src/cast/ui.rs` and `cast/ui/{search,start,stop,events,commands,bar}.rs` (`impl Inner`, the UI side)
@@ -33,5 +33,6 @@ GOTCHAS:
 - Firewall: nothing prompts. The TV must reach a TCP port above 1024 and SSDP answers return on a UDP port above 1024; firewalld's `public` zone blocks them (Fedora Workstation's default zone allows 1025-65535). A blocked cast shows the `no_connection` notice after 8 s.
 - A VPN or container bridge with an unusual name can be picked as an interface and hide the real LAN: extend `VIRTUAL_PREFIXES`.
 - Casting is tested with rygel's Playbin renderer on the same machine: it ignores `CaptionInfo.sec`, so subtitles on screen are not checked there.
+- The TV and the phone remote share one `LanHttp` (`CastJob::lan`, `connect_on`): the first to need the listener opens it and the last to leave closes it. While a TV is cast to, the listener is open on every interface and refuses anyone but the TV (and, if on, the phone's subnet), as on Windows. Still no firewall step: nothing tells the user about firewalls or public networks, the remote included (features/phone-remote).
 CHANGE: interface/ffmpeg rules → `cast/network.rs` (+ `cast/tests.rs`); UI behaviour → `cast/ui/*.rs`; worker flow → `cast/events.rs`; new failure → `Failure` + `cast/ui/events.rs` + i18n keys in all languages. Verify: `cargo test -p lanterna-linux cast`.
 SEE: features/cast-session, features/cast-discovery, features/cast-http-transcode, features/cast-ui-windows, features/cast-ui-macos, features/menus (Cast submenu), features/controls-bottom-bar, features/media-session (MPRIS), features/platform-services, system/build-linux (Flatpak ffmpeg), features/speech-ui-linux

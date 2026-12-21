@@ -17,6 +17,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use gtk::prelude::*;
 use gtk::{gdk, glib};
 use lanterna_core::ThumbnailGenerator;
+use lanterna_core::cast::http::remote::RemoteThumbnail;
 use lanterna_core::engine::mpv::MpvLib;
 
 /// Seconds covered by one thumbnail; the core caches one JPEG per bucket.
@@ -219,6 +220,9 @@ struct Slot {
     cover: Latest<ThumbRequest>,
     /// The rows of Continue watching, as `(file, position)`: produced one after the other.
     recent: Latest<Vec<(PathBuf, f64)>>,
+    /// The picture the phone remote shows for the open file, as `(file, second or cover)`; the
+    /// newest request wins.
+    remote: Option<(PathBuf, Option<f64>, RemoteThumbnail)>,
     stop: bool,
 }
 
@@ -226,6 +230,7 @@ struct Slot {
 enum Job {
     Preview(u64, ThumbRequest),
     Recent(u64, Vec<(PathBuf, f64)>),
+    Remote(PathBuf, Option<f64>, RemoteThumbnail),
 }
 
 fn lock(m: &Mutex<Slot>) -> MutexGuard<'_, Slot> {
@@ -279,6 +284,14 @@ impl ThumbWorker {
             slot.latest.put(request);
         }
         drop(slot);
+        self.shared.cv.notify_one();
+    }
+
+    /// Asks for the picture of the open file for the phone remote: the frame at `secs`, or the
+    /// cover of an audio file when `secs` is `None`. It goes straight to the session, which drops
+    /// it when the file or the session has changed meanwhile.
+    pub fn request_remote(&self, path: PathBuf, secs: Option<f64>, target: RemoteThumbnail) {
+        lock(&self.shared.slot).remote = Some((path, secs, target));
         self.shared.cv.notify_one();
     }
 
@@ -350,6 +363,9 @@ fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path) {
                 if let Some((generation, request)) = s.latest.take() {
                     break Job::Preview(generation, request);
                 }
+                if let Some((path, secs, target)) = s.remote.take() {
+                    break Job::Remote(path, secs, target);
+                }
                 if let Some((generation, files)) = s.recent.take() {
                     break Job::Recent(generation, files);
                 }
@@ -373,6 +389,24 @@ fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path) {
         };
         let (generation, request) = match job {
             Job::Preview(generation, request) => (generation, request),
+            Job::Remote(path, secs, target) => {
+                if target.is_current() {
+                    let image = match secs {
+                        Some(secs) => g.thumbnail_at(&path, secs).map(Some),
+                        None => g.cover_art(&path),
+                    };
+                    match image {
+                        Ok(Some(image)) => {
+                            if let Err(e) = target.load(&image) {
+                                eprintln!("lanterna: phone thumbnail unavailable: {e}");
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(e) => eprintln!("lanterna: phone thumbnail failed: {e}"),
+                    }
+                }
+                continue;
+            }
             Job::Recent(generation, files) => {
                 for (path, position) in files {
                     // One file at a time, so a cancelled list stops after the frame in progress.
