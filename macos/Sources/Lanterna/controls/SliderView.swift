@@ -13,6 +13,13 @@ final class SliderLayer: CALayer {
     var isEnabled = true
     var trackHeight: CGFloat = Theme.seekTrackH
     var trackHoverHeight: CGFloat = Theme.seekTrackHoverH
+    /// The knob grows from `knobRestRadius` to `knobHoverRadius` on hover; the seek bar's knob is amber.
+    var knobRestRadius = Theme.barKnobRestR
+    var knobHoverRadius = Theme.barKnobRestR
+    var knobColor = Theme.sliderPlayed
+    /// The local volume slider: 0...130 % in two segments with a gap at 100 % and amber above it. `value` is
+    /// then the fraction of the whole 130 % range.
+    var hasBoost = false
 
     override init() { super.init() }
 
@@ -27,6 +34,10 @@ final class SliderLayer: CALayer {
         isEnabled = other.isEnabled
         trackHeight = other.trackHeight
         trackHoverHeight = other.trackHoverHeight
+        knobRestRadius = other.knobRestRadius
+        knobHoverRadius = other.knobHoverRadius
+        knobColor = other.knobColor
+        hasBoost = other.hasBoost
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -38,9 +49,11 @@ final class SliderLayer: CALayer {
     override func draw(in ctx: CGContext) {
         let h = trackHeight + (trackHoverHeight - trackHeight) * grow
         let cy = bounds.midY
-        let track = CGRect(x: Theme.knobR, y: cy - h / 2, width: bounds.width - 2 * Theme.knobR, height: h)
+        let edge = BarLayout.sliderEdge
+        let track = CGRect(x: edge, y: cy - h / 2, width: bounds.width - 2 * edge, height: h)
         let dim: CGFloat = isEnabled ? 1 : 0.5
-        let playedX = track.minX + track.width * CGFloat(value)
+        let boost = hasBoost ? VolumeTrack(width: track.width) : nil
+        let playedX = track.minX + track.width * CGFloat(boost?.knob(value: value) ?? value)
         let bufferedX = track.minX + track.width * CGFloat(buffered)
 
         func fill(_ rect: CGRect, _ color: NSColor) {
@@ -49,13 +62,18 @@ final class SliderLayer: CALayer {
             ctx.addPath(CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil))
             ctx.fillPath()
         }
-        for span in SliderMath.segmentSpans(ticks: ticks, width: track.width) {
+        var spans = SliderMath.segmentSpans(ticks: ticks, width: track.width)
+        if let boost {
+            spans = [(0, track.width * CGFloat(boost.normalEnd)), (track.width * CGFloat(boost.boostStart), track.width)]
+        }
+        for (index, span) in spans.enumerated() {
             let x0 = track.minX + span.x0, x1 = track.minX + span.x1
+            let playedColor = boost != nil && index > 0 ? Theme.warm : Theme.sliderPlayed
             ctx.saveGState()
             ctx.clip(to: CGRect(x: x0, y: track.minY, width: x1 - x0, height: h))
             fill(track, Theme.sliderRest)
             if bufferedX > x0 { fill(CGRect(x: track.minX, y: track.minY, width: bufferedX - track.minX, height: h), Theme.sliderBuffered) }
-            if playedX > x0 { fill(CGRect(x: track.minX, y: track.minY, width: playedX - track.minX, height: h), Theme.sliderPlayed) }
+            if playedX > x0 { fill(CGRect(x: track.minX, y: track.minY, width: playedX - track.minX, height: h), playedColor) }
             ctx.restoreGState()
         }
         if isEnabled, let loop = loopPoints {
@@ -70,18 +88,24 @@ final class SliderLayer: CALayer {
         }
         if isEnabled {
             // The knob is always there: small at rest, full size on hover; a soft shadow sits under it.
-            let knob = Theme.knobRestR + (Theme.knobR - Theme.knobRestR) * grow
+            let knob = knobRestRadius + (knobHoverRadius - knobRestRadius) * grow
             ctx.setFillColor(Theme.knobShadow.cgColor)
             let sy = cy + Theme.knobShadowDrop * (contentsAreFlipped() ? 1 : -1)
             ctx.fillEllipse(in: CGRect(x: playedX - knob - 1, y: sy - knob - 1, width: 2 * knob + 2, height: 2 * knob + 2))
-            ctx.setFillColor(Theme.sliderPlayed.cgColor)
+            ctx.setFillColor(knobColor.cgColor)
             ctx.fillEllipse(in: CGRect(x: playedX - knob, y: cy - knob, width: 2 * knob, height: 2 * knob))
+            if let notch = boost?.splitNotch(track: track, playedX: playedX, cy: cy, knobR: knob) {
+                // Keeps the 100 % boundary visible while the knob sits over it.
+                ctx.setFillColor(Theme.glass.cgColor)
+                ctx.addPath(CGPath(roundedRect: notch, cornerWidth: 0.5, cornerHeight: 0.5, transform: nil))
+                ctx.fillPath()
+            }
         }
     }
 }
 
 /// A horizontal slider over `SliderLayer`. Its frame is the hit area (`BarLayout.sliderHitFrame`); the
-/// track sits inside it with `Theme.knobR` of room on each side for the knob.
+/// track sits inside it with `BarLayout.sliderEdge` of room on each side for the knob.
 final class SliderView: NSView {
     /// A press or a drag: the position under the pointer as a fraction of the track (0...1).
     var onBegin: ((Double) -> Void)?
@@ -90,6 +114,13 @@ final class SliderView: NSView {
     /// The pointer moves over the slider without a button down (fraction), or leaves it (`nil`). The seek
     /// tooltip and the thumbnails hang on this.
     var onHover: ((Double?) -> Void)?
+
+    /// Turns a pointer position on the track (0...1) into the slider's value; the volume slider uses it for its
+    /// boost segment and the snap at 100 %. `dragging` is false for the press itself. The value, not the pointer
+    /// position, goes to `onBegin`/`onChange`/`onEnd`.
+    var pointerMapping: ((Double, _ dragging: Bool) -> Double)?
+    /// The drag started or ended (the volume slider stays open while it is dragged).
+    var onDraggingChanged: ((Bool) -> Void)?
 
     /// Assistive technology moves the slider one step up (+1) or down (-1), or sets it to a fraction (0...1).
     var onAccessibilityStep: ((Int) -> Void)?
@@ -103,6 +134,21 @@ final class SliderView: NSView {
     var accessibilityValueText: String?
 
     private let sliderLayer = SliderLayer()
+
+    /// Width of the track inside the hit frame.
+    var trackWidth: CGFloat { max(bounds.width - 2 * BarLayout.sliderEdge, 0) }
+
+    /// Seek bar: amber knob growing on hover. Volume: `boost` adds the 100 %-130 % segment.
+    func configureKnob(rest: CGFloat, hover: CGFloat, color: NSColor, boost: Bool = false) {
+        sliderLayer.knobRestRadius = rest
+        sliderLayer.knobHoverRadius = hover
+        sliderLayer.knobColor = color
+        sliderLayer.hasBoost = boost
+        sliderLayer.setNeedsDisplay()
+    }
+
+    /// Whether this is the volume slider with the boost segment.
+    var hasBoost: Bool { sliderLayer.hasBoost }
     private(set) var isDragging = false
     private var hovered = false
 
@@ -201,7 +247,7 @@ final class SliderView: NSView {
 
     private func fraction(_ event: NSEvent) -> Double {
         let x = convert(event.locationInWindow, from: nil).x
-        return SliderMath.fraction(x: x, trackX: Theme.knobR, trackWidth: bounds.width - 2 * Theme.knobR)
+        return SliderMath.fraction(x: x, trackX: BarLayout.sliderEdge, trackWidth: trackWidth)
     }
 
     override func mouseEntered(with event: NSEvent) {
@@ -244,23 +290,28 @@ final class SliderView: NSView {
     /// A press: the slider follows the pointer by itself. While it is dragged the owner does not push
     /// the player's value back (that would make the knob lag behind), so the drawn value has to come
     /// from here; it is also what stays drawn once the drag ends.
-    func begin(at fraction: Double) {
+    func begin(at pointer: Double) {
         guard isEnabled else { return }
+        let fraction = pointerMapping?(pointer, false) ?? pointer
         isDragging = true
+        onDraggingChanged?(true)
         animateGrow(to: 1)
         value = fraction
         onBegin?(fraction)
     }
 
-    func move(to fraction: Double) {
+    func move(to pointer: Double) {
         guard isDragging else { return }
+        let fraction = pointerMapping?(pointer, true) ?? pointer
         value = fraction
         onChange?(fraction)
     }
 
-    func end(at fraction: Double) {
+    func end(at pointer: Double) {
         guard isDragging else { return }
+        let fraction = pointerMapping?(pointer, true) ?? pointer
         isDragging = false
+        onDraggingChanged?(false)
         if !hovered { animateGrow(to: 0) }
         value = fraction
         onEnd?(fraction)

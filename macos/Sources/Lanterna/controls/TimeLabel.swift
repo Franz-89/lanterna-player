@@ -1,23 +1,21 @@
 import AppKit
 
-/// A time shown in the bar. The elapsed time is a plain label; the total is clickable and toggles
-/// between the duration and the time remaining.
+/// A time shown in the bar. Both the elapsed time and the total are buttons: a click on either toggles the
+/// total between the duration and the time remaining.
 final class TimeLabel: HoverControl {
     private let field = NSTextField(labelWithString: "")
-    private let rightAligned: Bool
 
-    init(rightAligned: Bool, clickable: Bool, label: String) {
-        self.rightAligned = rightAligned
+    init(clickable: Bool, label: String) {
         super.init()
         isClickable = clickable
         field.font = Theme.bodyFont
-        field.alignment = rightAligned ? .right : .left
+        field.alignment = .center
         field.lineBreakMode = .byClipping
-        field.textColor = rightAligned ? Theme.text : Theme.textDim
+        field.textColor = Theme.text
         addSubview(field)
         field.setAccessibilityElement(false)  // the label itself speaks for it
         setAccessibilityLabel(label)
-        setAccessibilityRole(clickable ? .button : .staticText)
+        setAccessibilityRole(.button)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -31,8 +29,8 @@ final class TimeLabel: HoverControl {
         }
     }
 
-    /// The elapsed time is bright while there is media; the total is always the dimmer colour.
-    override func needsContentUpdate() { field.textColor = isEnabled && rightAligned ? Theme.text : Theme.textDim }
+    /// Bright while there is media, dimmer without.
+    override func needsContentUpdate() { field.textColor = isEnabled ? Theme.text : Theme.textDim }
 
     override func layoutContent() {
         let h = ceil(field.intrinsicContentSize.height)

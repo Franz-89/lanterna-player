@@ -53,6 +53,8 @@ final class ControlsController: NSObject {
     /// An audio file is open: the compact window with the cover, no picture-only features.
     private(set) var isAudio = false
     var showRemaining = false
+    /// The subtitle track showing before the last switch off, brought back by the subtitles button and C.
+    var lastSubtitleTrack: Int64?
     var menuOpen = false
     /// The settings panel: built the first time it is opened.
     var settingsPanel: SettingsController?

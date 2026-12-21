@@ -5,9 +5,9 @@ description: The compact player window an audio file gets: cover art, title and 
 tags: [audio, window, cover-art]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T11:16:01+01:00
+timestamp: 2026-12-21T15:04:35+01:00
 covers: [windows/src/audio_mode.rs, windows/src/audio_mode/**, macos/Sources/Lanterna/audio_mode/**, macos/Tests/LanternaTests/audio_mode/**, linux/src/audio_mode.rs, linux/src/audio_mode/**]
-src_hash: b05e1f9f5bf8
+src_hash: 709883af2c89
 ---
 PURPOSE: playing music should not leave a big black video window. When the loaded file has no picture, the window shrinks to a small player: cover on the left, title and "artist · album" on the right, the control bar beside or below. In fullscreen it shows a large centred cover with the text below. There is no visualiser: the picture is only the cover, or the app's lantern when the file has none.
 ENTRY: Windows windows/src/audio_mode/mode.rs `App::set_audio_mode`, `request_cover`, `on_cover_ready`, `clear_cover`; frame.rs `set_audio_mode`, `fit_to_audio`, `load_audio_width`, `save_audio_width`; layout.rs `Layout::new`; ui_audio.rs. macOS macos/Sources/Lanterna/audio_mode/PlayerWindow+Audio.swift `setAudio`, AudioView.swift, AudioGeometry.swift `AudioWidthStore`. Linux linux/src/audio_mode/ui.rs `sync_media_kind`, `enter_audio`, `leave_audio`, `request_cover`, `on_cover`; linux/src/audio_mode.rs (window sizing, width file).
@@ -16,7 +16,7 @@ FLOW:
 2. Enter audio: leave Picture-in-Picture, cancel hover/tooltip/click/glyph state, hide the video surface (Windows hides the container window), give the window the compact size and the remembered width; video-only features go off (aspect, 360, PiP, screenshot, seek previews).
 3. Cover: ask for the cover off the UI thread (Windows `ThumbRequest::Cover`, macOS `CoverArtLoader`, Linux `ThumbWorker` with `cover: true`) → core thumbnail generator `cover_art` (Swift `coverArt`): embedded picture, else `cover|folder|front|albumart` image in the folder (features/thumbnails). The result is dropped when another file is open by then or the window is out of audio mode.
 4. Leave audio (next file is video, or nothing): restore the video window geometry saved on entry and the video surface; Windows `sync_audio_layout`.
-5. Resize: width is user-changeable, height fixed (`AUDIO_CLIENT_H` 160). Windows defaults to 660 DIP with a 432 DIP minimum, macOS and Linux default to 440 with a 360 minimum. The chosen width is saved to a file named `audio-width` (plain number) next to the settings: Windows writes through the core's `write_atomic`, Linux and macOS through a temporary file renamed over it; read once when the first audio file opens.
+5. Resize: width is user-changeable, height fixed (`AUDIO_CLIENT_H` 160). Windows and macOS default to 660 with a 432 minimum (macOS `Theme.audioWindowDefaultW`/`audioWindowMinW`), Linux defaults to 440 with a 360 minimum. The chosen width is saved to a file named `audio-width` (plain number) next to the settings: Windows writes through the core's `write_atomic`, Linux and macOS through a temporary file renamed over it; read once when the first audio file opens.
 DATA: constants shared from shared/theme (pinned by shared/build/theme_pins.rs): `AUDIO_CLIENT_W` 440, `AUDIO_CLIENT_H` 160, `AUDIO_MIN_W` 360, `AUDIO_PAD` 16, `AUDIO_BAR_H` 66, `AUDIO_COVER_RADIUS` 10, `AUDIO_COVER_FRACTION` 0.40 (fullscreen cover = 40% of the shorter side). Compact cover side = client height − 2×pad. Windows `AUDIO_WINDOW_DEFAULT_W` / `AUDIO_WINDOW_MIN_W` are sized for the single-row controls beside the cover. `BarMode::Audio` uses the layout (`Previous · PlayPause · Next · Mute`/collapsible `Volume` · `Elapsed` · `Seek` · `Total`, optional `Cast`, same hiding rules, no video-only buttons).
 CONTRACT: core `MediaInfo{kind, artist, album, title}` and the cover generator; strings `audio_details(artist, album)` per app (features/i18n); media session cover for OS integrations (Windows `sync_smtc_cover`, macOS Now Playing: features/media-session).
 RULES:
@@ -28,7 +28,7 @@ RULES:
 - Screenshot command is ignored in audio mode on all three apps.
 - Per platform:
   - Windows: custom compositor draws cover/text (`ui_audio.rs`); the same geometry feeds UI Automation (`layout.rs`); `AUDIO_FRAMED` flag keeps audio resize rules while the placement is restored; outer size computed from client size and DPI (`audio_outer_size`).
-  - macOS: window content area 440×160 pt under a title bar (`AudioGeometry`); `AudioView` is a layer view; `CoverArtLoader` decodes ≤ 1600 px.
+  - macOS: window content area 660×160 pt under a title bar (`AudioGeometry`); `AudioView` is a layer view; `CoverArtLoader` decodes ≤ 1600 px.
   - Linux: libadwaita header bar counts in the height (`header_height`, `HEADER_MIN_H` 47); `pip_into_audio` and `hold_audio_size` cover PiP transitions and size locks.
 GOTCHAS:
 - Audio files with a cover embedded as a video track have `albumart` set; if that flag were missed the file would open as video.

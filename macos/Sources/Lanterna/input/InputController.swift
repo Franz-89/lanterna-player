@@ -94,7 +94,7 @@ final class InputController {
             player.setMuted(muted)
             controls.osd(muted ? Strings.muted : Strings.unmuted)
         case .cycleSubtitles: cycleSubtitles(player)
-        case .toggleSubtitles: toggleSubtitles(player)
+        case .toggleSubtitles: controls.toggleSubtitles()
         case .seekPercent(let tenth): seekPercent(tenth, player)
         case .frameStep(let forward):
             // Only while paused, and never on audio or a TV, which have no frames.
@@ -162,25 +162,8 @@ final class InputController {
     private func cycleSubtitles(_ player: PlayerController) {
         let tracks = controls.info?.tracks.filter { $0.kind == .subtitle } ?? []
         guard !tracks.isEmpty else { return controls.osd(Strings.noSubtitles) }
-        if let current = controls.state.subtitleTrack { lastSubtitleTrack = current }
+        if let current = controls.state.subtitleTrack { controls.lastSubtitleTrack = current }
         let id = TrackCycle.next(ids: tracks.map(\.id), current: controls.state.subtitleTrack, allowOff: true)
-        player.selectSubtitle(id)
-        if let id, let track = tracks.first(where: { $0.id == id }) {
-            controls.osd(Strings.subtitleTrack(label(track)))
-        } else {
-            controls.osd(Strings.subtitlesOff)
-        }
-    }
-
-    /// The subtitle track showing before the last switch off, brought back by C.
-    private var lastSubtitleTrack: Int64?
-
-    private func toggleSubtitles(_ player: PlayerController) {
-        let tracks = controls.info?.tracks.filter { $0.kind == .subtitle } ?? []
-        guard !tracks.isEmpty else { return controls.osd(Strings.noSubtitles) }
-        let current = controls.state.subtitleTrack
-        if let current { lastSubtitleTrack = current }
-        let id = SubtitleToggle.next(ids: tracks.map(\.id), current: current, last: lastSubtitleTrack)
         player.selectSubtitle(id)
         if let id, let track = tracks.first(where: { $0.id == id }) {
             controls.osd(Strings.subtitleTrack(label(track)))
