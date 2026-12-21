@@ -6,6 +6,7 @@
 use std::ops::Range;
 
 use lanterna_core::media::commands::{CommandContext, capabilities};
+use lanterna_core::media::sleep::{SleepAction, SleepSetting};
 
 use super::about::Scroll;
 use crate::controls::layout::Rect;
@@ -33,13 +34,17 @@ pub enum GearView {
     SecondarySubtitles,
     Audio,
     Chapters,
+    /// The sleep timer: what to wait for and what to do at the end.
+    Sleep,
 }
 
 impl GearView {
     pub fn parent(self) -> Option<Self> {
         match self {
             Self::Root => None,
-            Self::Speed | Self::Subtitles | Self::Audio | Self::Chapters => Some(Self::Root),
+            Self::Speed | Self::Subtitles | Self::Audio | Self::Chapters | Self::Sleep => {
+                Some(Self::Root)
+            }
             Self::SecondarySubtitles => Some(Self::Subtitles),
         }
     }
@@ -62,6 +67,10 @@ pub enum GearAction {
         load: u64,
         index: usize,
     },
+    /// Sets the sleep timer.
+    SleepSetting(SleepSetting),
+    /// What the sleep timer does when it ends.
+    SleepAction(SleepAction),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -147,6 +156,8 @@ enum ItemKey {
     ShowOriginal(i64),
     LoadSubtitles,
     Chapter(usize),
+    SleepSetting(SleepSetting),
+    SleepAction(SleepAction),
 }
 
 impl GearItem {
@@ -161,6 +172,8 @@ impl GearItem {
                 GearAction::ShowOriginal(id) => ItemKey::ShowOriginal(*id),
                 GearAction::LoadSubtitles => ItemKey::LoadSubtitles,
                 GearAction::Chapter { index, .. } => ItemKey::Chapter(*index),
+                GearAction::SleepSetting(setting) => ItemKey::SleepSetting(*setting),
+                GearAction::SleepAction(action) => ItemKey::SleepAction(*action),
             },
             ItemKind::Divider => return None,
         })
@@ -704,6 +717,17 @@ pub(crate) fn chapter_label(index: usize, title: &str) -> String {
     }
 }
 
+/// What the timer is set to, for the row of the root page.
+fn sleep_summary(sleep: &crate::menus::SleepMenu) -> String {
+    match sleep.setting {
+        SleepSetting::Minutes(m) => i18n::text_with(
+            Key::SleepMinutes,
+            &[("minutes", &sleep.minutes_left.unwrap_or(m).to_string())],
+        ),
+        setting => crate::series::sleep::setting_label(setting),
+    }
+}
+
 fn chapter_summary(s: &GearState) -> String {
     s.chapter_current
         .and_then(|idx| s.chapters.iter().find(|(i, _, _)| *i == idx))
@@ -756,6 +780,8 @@ fn items_from_entries(entries: Vec<Entry>) -> Vec<GearItem> {
                     Action::LoadSubtitles => GearAction::LoadSubtitles,
                     Action::SecondarySubtitle(id) => GearAction::SecondarySubtitle(id),
                     Action::ShowOriginalSubtitle(id) => GearAction::ShowOriginal(id),
+                    Action::SleepSetting(setting) => GearAction::SleepSetting(setting),
+                    Action::SleepAction(action) => GearAction::SleepAction(action),
                     _ => return None,
                 };
                 Some(GearItem {
@@ -821,8 +847,21 @@ fn build_view(view: GearView, g: &GearState) -> (Option<String>, Vec<GearItem>) 
                     },
                 });
             }
+            items.push(GearItem {
+                label: i18n::text(Key::MenuSleepTimer).to_string(),
+                enabled: true,
+                kind: ItemKind::Subpanel {
+                    target: GearView::Sleep,
+                    icon: Some(Icon::Bedtime),
+                    value: sleep_summary(&s.sleep),
+                },
+            });
             (None, items)
         }
+        GearView::Sleep => (
+            Some(i18n::text(Key::MenuSleepTimer).to_string()),
+            items_from_entries(menus::sleep_entries(&s.sleep)),
+        ),
         GearView::Speed => (
             Some(i18n::menu_speed().to_string()),
             items_from_entries(menus::speed_entries(s)),

@@ -133,6 +133,7 @@ impl Inner {
                 pip: crate::pip::is_pip(),
                 audio_file: is_audio,
                 loading: s.loading > 0,
+                sleep: self.sleep_menu_state(),
                 playlist_count: s.folder.map_or(0, |(_, count)| count),
                 ..MenuState::default()
             },
@@ -265,6 +266,8 @@ impl Inner {
                 }
             }
             GearAction::Chapter { index, .. } => self.seek_to_chapter(index),
+            GearAction::SleepSetting(setting) => self.set_sleep_timer(setting),
+            GearAction::SleepAction(action) => self.set_sleep_action(action),
         }
     }
 

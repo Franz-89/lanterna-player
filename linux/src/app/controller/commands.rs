@@ -125,6 +125,15 @@ impl Controller {
         });
     }
 
+    /// Seek of the skip button: it runs only if the file that was open when it was asked for is
+    /// still the one that plays.
+    pub fn seek_loaded_file(&self, loaded_at: Instant, secs: f64) {
+        self.recent.borrow_mut().tracker.user_seeked();
+        self.run("skip chapter", None, move |p| {
+            p.seek_loaded_file(loaded_at, secs)
+        });
+    }
+
     pub fn seek_relative(&self, secs: f64) {
         self.recent.borrow_mut().tracker.user_seeked();
         self.run("seek", None, move |p| p.seek_relative(secs));

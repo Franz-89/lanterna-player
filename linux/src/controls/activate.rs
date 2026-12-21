@@ -28,6 +28,8 @@ impl Inner {
                 }
                 self.sync_bar();
             }
+            WidgetId::Skip => self.skip_now(),
+            WidgetId::NextPlay => self.next_play_now(),
             WidgetId::Restore => self.leave_pip(),
             WidgetId::Close => self.window.close(),
             WidgetId::Seek | WidgetId::Volume => {}

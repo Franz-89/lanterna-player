@@ -62,6 +62,44 @@ pub fn ask(
     );
 }
 
+/// How the question before suspending or shutting down was answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PowerChoice {
+    /// "Do it now".
+    Now,
+    /// The Cancel button.
+    Cancel,
+    /// Esc, or the dialog was closed by the application.
+    Closed,
+}
+
+/// Asks `text` over `parent`'s window with Cancel as the default answer and "Do it now" as the
+/// second one. The returned dialog may be closed by the application (`force_close`) when time runs
+/// out, and its text may change while it is open.
+pub fn ask_power(
+    parent: &impl IsA<gtk::Widget>,
+    text: &str,
+    answer: impl FnOnce(PowerChoice) + 'static,
+) -> adw::AlertDialog {
+    let dialog = adw::AlertDialog::new(None, Some(text));
+    dialog.add_responses(&[
+        ("cancel", i18n::text(Key::SetupCancel)),
+        ("now", i18n::text(Key::SleepNow)),
+    ]);
+    dialog.set_default_response(Some("cancel"));
+    dialog.set_close_response("closed");
+    dialog
+        .clone()
+        .choose(Some(parent), gio::Cancellable::NONE, move |response| {
+            answer(match response.as_str() {
+                "now" => PowerChoice::Now,
+                "cancel" => PowerChoice::Cancel,
+                _ => PowerChoice::Closed,
+            });
+        });
+    dialog
+}
+
 /// Like [`ask`], with `link` (an address inside `text`) clickable in the body.
 pub fn ask_linked(
     parent: &impl IsA<gtk::Widget>,

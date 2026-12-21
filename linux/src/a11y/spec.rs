@@ -255,6 +255,10 @@ pub(super) fn bar_name(m: &Model, w: &Widget) -> String {
             i18n::acc_fullscreen()
         }
         .to_string(),
+        WidgetId::Skip | WidgetId::NextPlay => match &w.kind {
+            Kind::Prompt(Some(prompt)) => prompt.label.clone(),
+            _ => String::new(),
+        },
         WidgetId::Restore => i18n::pip_restore().to_string(),
         WidgetId::Close => i18n::pip_close().to_string(),
     }
@@ -273,6 +277,9 @@ pub(super) fn bar_spec(m: &Model, w: &Widget, bar: Rect, panel_open: bool) -> Sp
     // The open panel has the keyboard; the ring of the bar is gone then.
     s.focused = w.focused && !panel_open;
     let v = &m.bar.view;
+    if let Kind::Prompt(Some(prompt)) = &w.kind {
+        s.description = prompt.help().map(str::to_owned);
+    }
     s.range = match w.id {
         WidgetId::Seek => {
             s.ticking = v.has_media && !v.paused;

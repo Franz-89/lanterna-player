@@ -89,6 +89,20 @@ pub static BINDINGS: &[Binding] = &[
     ),
     row(Ch('n'), Plain, C::NextFile, T::Playback, Text::AccNext),
     row(
+        Ch('x'),
+        Plain,
+        C::SkipIntro,
+        T::Playback,
+        Text::ShortcutSkip,
+    ),
+    row(
+        Ch('t'),
+        Plain,
+        C::CycleSleepTimer,
+        T::Playback,
+        Text::ShortcutSleepTimer,
+    ),
+    row(
         Ch('b'),
         Plain,
         C::RepeatAb,

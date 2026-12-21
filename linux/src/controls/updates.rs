@@ -22,6 +22,7 @@ impl Inner {
                 self.cancel_subtitle_sync(false);
                 self.s.borrow_mut().last_secondary_subtitle = None;
                 self.on_loaded(info);
+                self.series_loaded(info);
                 self.speech_loaded(info);
                 self.translate_loaded(info);
                 self.auto_loaded();
@@ -43,8 +44,23 @@ impl Inner {
             Update::Projection(p) => self.on_projection(*p),
             Update::State => self.on_state(),
             Update::Ended(reason) => {
+                let eof = *reason == lanterna_core::EndReason::Eof;
+                // The next episode, the sleep timer or a cancelled countdown decide first.
+                let end = if eof
+                    && self.s.borrow().wanted
+                    && self.s.borrow().loading == 0
+                    && !self.cast_active()
+                {
+                    self.series_file_ended()
+                } else {
+                    crate::series::FileEnd::Continue
+                };
+                if end == crate::series::FileEnd::Advanced {
+                    return;
+                }
                 // Repeating the folder: the last file is followed by the first.
-                if *reason == lanterna_core::EndReason::Eof
+                if end == crate::series::FileEnd::Continue
+                    && eof
                     && self.controller.repeat() == lanterna_core::Repeat::Folder
                     && self.s.borrow().wanted
                     && self.can_step_file(true)
@@ -131,7 +147,8 @@ impl Inner {
             Update::Rotated { degrees, effective } => self.on_rotated(*degrees, *effective),
             Update::AbLoopRefused => self.ab_loop_refused(),
             Update::Playlist => self.sync_playlist(),
-            Update::Ready | Update::Error(_) | Update::Settings => {}
+            Update::Settings => self.series_settings_changed(),
+            Update::Ready | Update::Error(_) => {}
         }
     }
 

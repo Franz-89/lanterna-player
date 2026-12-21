@@ -61,6 +61,10 @@ pub enum WidgetId {
     Restore,
     /// Picture-in-Picture: close the window.
     Close,
+    /// The button above the bar that skips an intro, recap, credits or preview (or undoes it).
+    Skip,
+    /// The button above the bar that plays the next episode, with its countdown.
+    NextPlay,
 }
 
 /// Which set of controls the bar shows.

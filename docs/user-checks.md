@@ -164,3 +164,9 @@ Use the network-enabled DLL set alongside the Windows executable. For a developm
 - [ ] Taskbar (phase 3, Windows): check the button icons in the preview and the progress on the Lanterna button. The taskbar is hidden on this PC; the ready-to-use script is `windows/tools/check-taskbar.ps1`.
 - [ ] Code signing certificate: purchase it, then sign the installer and program for the first public release.
 - [ ] Phase 4 (macOS) and UniFFI bindings for Swift: a Mac is needed to build and test.
+
+### Linux: series, next episode and sleep timer
+
+- [ ] Open an episode with chapters named like an intro, recap and credits (`Show S01E01 Title.mkv`, plus an S01E02 beside it): the playlist panel lists "S01E01 · Title". An amber "Skip intro" pill sits bottom left above the bar and skips on click or X; with "Auto" it counts down and offers Undo; with "Never" no button shows but X still skips. Settings has the rows "Skip intro and credits" and "Next episode automatically".
+- [ ] In the credits an amber "Next episode" pill fills left to right on the bottom right. Click or Enter starts the next file; Esc shows "Next episode cancelled" and the credits skip comes back; letting it fill starts the next file. The last episode shows no next button. Tab reaches the pills after the bar and Orca reads their names.
+- [ ] Press T to cycle the sleep timer, or use Playback ▸ Sleep timer or the gear's Sleep timer row. With "end of this file" and "Then pause" playback pauses at the end; "Then close Lanterna" closes the window. "Then suspend the PC" and "Then shut down the PC" only appear where logind allows them: at the end a dialog counts 30 s with Cancel (default) and "Do it now"; Cancel or Esc leaves the PC on. Let it run out once on a spare machine.

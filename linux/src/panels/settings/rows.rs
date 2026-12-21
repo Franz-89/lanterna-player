@@ -129,6 +129,33 @@ pub fn rows_with(s: &Settings, speech_bytes: u64, models_view: &ModelsView) -> V
             ),
         },
         Row {
+            id: RowId::SkipIntro,
+            detail: None,
+            disabled: Vec::new(),
+            label: i18n::text(i18n::Key::SettingSkipIntro),
+            hint: Some(i18n::text(i18n::Key::SettingSkipIntroHint)),
+            control: segmented(
+                SKIP_MODES
+                    .iter()
+                    .map(|(_, key)| i18n::text(*key).to_string())
+                    .collect(),
+                SKIP_MODES
+                    .iter()
+                    .position(|(mode, _)| *mode == s.skip_intro)
+                    .unwrap_or(0),
+            ),
+        },
+        Row {
+            id: RowId::AutoNextEpisode,
+            detail: None,
+            disabled: Vec::new(),
+            label: i18n::text(i18n::Key::SettingAutoNext),
+            hint: Some(i18n::text(i18n::Key::SettingAutoNextHint)),
+            control: Control::Switch {
+                on: s.auto_next_episode,
+            },
+        },
+        Row {
             id: RowId::CastQuality,
             detail: None,
             disabled: Vec::new(),
