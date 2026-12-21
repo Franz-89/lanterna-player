@@ -56,7 +56,7 @@ import Testing
     @Test func withoutMediaOnlyTheFileAndWindowItemsWork() {
         let ctx = MenuContext()
         let on = MenuCommand.allCases.filter { enabled($0, ctx) }
-        #expect(Set(on) == [.about, .open, .close, .fullscreen, .alwaysOnTop, .recentMenu, .settings, .shortcuts])
+        #expect(Set(on) == [.about, .open, .close, .fullscreen, .alwaysOnTop, .recentMenu, .settings, .shortcuts, .sleepMenu])
     }
 
     @Test func pictureInPictureNeedsAFileAndFreezesAlwaysOnTop() {
