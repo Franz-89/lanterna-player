@@ -352,12 +352,36 @@ fn a_countdown_whose_dialog_never_answers_ends_a_second_after_the_deadline() {
 }
 
 #[test]
-fn the_beat_where_the_sleep_timer_fires_runs_no_prompt_tick() {
+fn while_the_sleep_pause_lasts_no_prompt_tick_runs() {
     use super::{TickPlan, tick_plan};
     assert_eq!(tick_plan(true, true), TickPlan::Sleeping);
     assert_eq!(tick_plan(true, false), TickPlan::Sleeping);
     assert_eq!(tick_plan(false, true), TickPlan::Prompts);
     assert_eq!(tick_plan(false, false), TickPlan::Held);
+}
+
+#[test]
+fn the_sleep_hold_lasts_from_the_firing_until_the_user_resumes() {
+    use super::SleepHold::{None, Paused, Pausing};
+    // The pause is not reported yet: held, even though the file still reads as playing.
+    assert_eq!(Pausing(1000).advance(false, 1250), Pausing(1000));
+    assert!(Pausing(1000).advance(false, 1250).is_held());
+    // Reported: held for as long as it stays paused.
+    assert_eq!(Pausing(1000).advance(true, 1500), Paused);
+    assert_eq!(Paused.advance(true, 60_000), Paused);
+    // The user resumes: nothing stays held.
+    assert_eq!(Paused.advance(false, 61_000), None);
+    // A file that was already paused and resumed before it was reported does not hold for ever.
+    assert_eq!(Pausing(1000).advance(false, 3000), None);
+    assert_eq!(None.advance(false, 0), None);
+}
+
+#[test]
+fn the_end_of_the_file_does_not_advance_while_the_sleep_pause_is_held() {
+    assert_eq!(
+        decide_file_end(true, false, true, false, true, false, pip_end()),
+        FileEnd::Stop
+    );
 }
 
 #[test]
@@ -466,4 +490,21 @@ fn in_picture_in_picture_a_timer_that_fired_or_holds_the_end_wins() {
         decide_file_end(false, true, false, false, false, false, pip_end()),
         FileEnd::Stop
     );
+}
+
+#[test]
+fn the_preview_switch_keeps_the_countdown_and_a_manual_reopen_does_not() {
+    use super::{follow_preview, other_load};
+    use std::time::{Duration, Instant};
+    let original = Instant::now();
+    let preview = original + Duration::from_secs(2);
+    // The preview takes the original's place under the same session: the countdown follows it.
+    let followed = follow_preview(Some(original), Some(original), preview);
+    assert_eq!(followed, Some(preview));
+    assert!(!other_load(followed, preview));
+    // A countdown decided for some other load is left alone.
+    assert_eq!(follow_preview(None, Some(original), preview), None);
+    // The user reopening the file by hand is a new load that is not the one the countdown knows.
+    let reopened = preview + Duration::from_secs(5);
+    assert!(other_load(followed, reopened));
 }

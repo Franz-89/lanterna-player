@@ -312,8 +312,9 @@ impl Inner {
                 started: sr.next_started,
             }
         };
+        let sleep_held = self.series.borrow().sleep_hold.is_held();
         let decision = decide_file_end(
-            false,
+            sleep_held,
             false,
             finished,
             cancelled,
@@ -322,11 +323,11 @@ impl Inner {
             pip,
         );
         if finished {
-            log::info!("next episode: file ended, playing next");
             self.series.borrow_mut().next_counting = false;
             self.show_next(None, self.series_now_ms());
-            self.play_following_episode();
-        } else if decision == FileEnd::Advanced {
+        }
+        if decision == FileEnd::Advanced {
+            log::info!("next episode: file ended, playing next");
             self.play_following_episode();
         }
         decision
