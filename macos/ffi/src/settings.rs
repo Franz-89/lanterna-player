@@ -141,6 +141,9 @@ pub struct Settings {
     pub auto_next_episode: bool,
     /// What the sleep timer does when it ends.
     pub sleep_action: SleepAction,
+    /// Seconds each picture stays on screen during a slideshow (1..=3600).
+    #[uniffi(default = 5)]
+    pub slideshow_interval_secs: u32,
 }
 
 /// The model that recognizes the speech: automatic, accurate (large) or fast (small).
@@ -197,6 +200,7 @@ impl From<lc::Settings> for Settings {
             skip_intro: s.skip_intro.into(),
             auto_next_episode: s.auto_next_episode,
             sleep_action: s.sleep_action.into(),
+            slideshow_interval_secs: s.slideshow_interval_secs,
         }
     }
 }
@@ -239,6 +243,7 @@ impl Settings {
             skip_intro: self.skip_intro.into(),
             auto_next_episode: self.auto_next_episode,
             sleep_action: self.sleep_action.into(),
+            slideshow_interval_secs: self.slideshow_interval_secs,
             ..base
         }
     }

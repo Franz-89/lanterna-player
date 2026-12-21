@@ -624,3 +624,71 @@ fn saving_subtitles_next_to_the_video_is_on_unless_the_user_turns_it_off() {
             .save_subtitles_next_to_video
     );
 }
+
+#[test]
+fn slideshow_interval_defaults_clamps_and_roundtrips() {
+    let dir = tempfile::tempdir().unwrap();
+    // An older file without the key gets the default of 5 s.
+    std::fs::write(dir.path().join(SETTINGS_FILE), "volume = 80\n").unwrap();
+    assert_eq!(
+        Settings::load(dir.path()).unwrap().slideshow_interval_secs,
+        5
+    );
+
+    // Out-of-range values are clamped to 1..=3600 on load.
+    std::fs::write(
+        dir.path().join(SETTINGS_FILE),
+        "slideshow_interval_secs = 0\n",
+    )
+    .unwrap();
+    assert_eq!(
+        Settings::load(dir.path()).unwrap().slideshow_interval_secs,
+        1
+    );
+
+    std::fs::write(
+        dir.path().join(SETTINGS_FILE),
+        "slideshow_interval_secs = 99999\n",
+    )
+    .unwrap();
+    assert_eq!(
+        Settings::load(dir.path()).unwrap().slideshow_interval_secs,
+        3600
+    );
+
+    // A wrong type drops only that key and keeps the rest.
+    let (s, dropped) =
+        Settings::parse_lenient("volume = 70\nslideshow_interval_secs = \"fast\"\n", None).unwrap();
+    assert_eq!(dropped, ["slideshow_interval_secs"]);
+    assert_eq!(s.volume, 70);
+    assert_eq!(s.slideshow_interval_secs, 5);
+
+    // Roundtrip of a valid value.
+    let s = Settings {
+        slideshow_interval_secs: 12,
+        ..Settings::default()
+    };
+    s.save(dir.path()).unwrap();
+    let text = std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap();
+    assert!(text.contains("slideshow_interval_secs = 12"));
+    assert_eq!(
+        Settings::load(dir.path()).unwrap().slideshow_interval_secs,
+        12
+    );
+    assert_eq!(
+        Settings {
+            slideshow_interval_secs: 0,
+            ..Settings::default()
+        }
+        .slideshow_interval(),
+        std::time::Duration::from_secs(1)
+    );
+    assert_eq!(
+        Settings {
+            slideshow_interval_secs: 9999,
+            ..Settings::default()
+        }
+        .slideshow_interval(),
+        std::time::Duration::from_secs(3600)
+    );
+}

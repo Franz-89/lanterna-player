@@ -98,7 +98,9 @@ impl Player {
         s.change_file_preferences(
             |mpv| apply_rotation(mpv, degrees),
             |prefs| prefs.rotation = Some(degrees),
-        )
+        )?;
+        s.on_image_rotated(degrees);
+        Ok(())
     }
 
     /// Source rotation before any user override.
@@ -343,6 +345,10 @@ impl Player {
             // The view thread pushes the new parameters (only while the 360 mode is on).
             *lock(&s.view_dirty) = true;
             s.view_cv.notify_one();
+        }
+        if old.slideshow_interval_secs != new.slideshow_interval_secs {
+            lock(&s.slideshow).set_interval(new.slideshow_interval());
+            s.wake_events();
         }
         let mut f = lock(&s.file);
         if old.audio_passthrough != new.audio_passthrough {

@@ -15,6 +15,7 @@ use crate::engine::mpv::{
     EndFileReason, GlRenderCallbacks, GlRenderContext, Mpv, MpvEvent, MpvFormat, MpvLib, MpvNode,
 };
 use crate::error::{CoreError, Result};
+pub use crate::image::ImageViewState;
 use crate::library::playlist::{FolderPlaylist, Repeat};
 use crate::library::resume::{
     AUDIO_MIN_RESUME_DURATION, FilePrefs, ResumeRules, ResumeStore, SubtitleTrackChoice,
@@ -51,6 +52,7 @@ const RESUME_GUARD: Duration = Duration::from_secs(3);
 mod bitstream;
 mod dialogue;
 mod events;
+mod image_view;
 mod level;
 mod load;
 mod media_info;
@@ -271,6 +273,8 @@ impl Player {
             // A new device can negotiate the same channel count as the previous device.
             (AUDIO_OUTPUT_CHANNELS, MpvFormat::None),
             ("audio-out-params/format", MpvFormat::String),
+            ("osd-dimensions", MpvFormat::Node),
+            ("video-params", MpvFormat::Node),
         ];
         for (i, (name, fmt)) in observed.iter().enumerate() {
             mpv.observe(name, *fmt, i as u64 + 1)?;
@@ -287,6 +291,7 @@ impl Player {
             ..PlaybackState::default()
         };
         let level = config.settings.level_horizon;
+        let slideshow_interval = config.settings.slideshow_interval();
         let shared = Arc::new(Shared {
             render: Mutex::new(None),
             render_host: Mutex::new(None),
@@ -322,6 +327,9 @@ impl Player {
             view_cv: Condvar::new(),
             projection_notice: Mutex::new(None),
             level_loader: Mutex::new(None),
+            image_view: Mutex::new(image_view::ImageViewCtrl::default()),
+            slideshow: Mutex::new(crate::image::Slideshow::new(slideshow_interval)),
+            state_dirty: AtomicBool::new(false),
         });
 
         // The callback holds only the wake flag and its condition variable, never the player

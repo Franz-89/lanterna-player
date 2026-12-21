@@ -16,6 +16,19 @@ pub const SETTINGS_FILE: &str = "settings.toml";
 /// Most TVs remembered in the settings.
 pub const MAX_KNOWN_TVS: usize = 8;
 
+/// Bounds and default for [`Settings::slideshow_interval_secs`].
+pub const SLIDESHOW_INTERVAL_MIN: u32 = 1;
+pub const SLIDESHOW_INTERVAL_MAX: u32 = 3600;
+pub const SLIDESHOW_INTERVAL_DEFAULT: u32 = 5;
+
+fn deserialize_slideshow_interval<'de, D>(deserializer: D) -> std::result::Result<u32, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let secs = u32::deserialize(deserializer)?;
+    Ok(secs.clamp(SLIDESHOW_INTERVAL_MIN, SLIDESHOW_INTERVAL_MAX))
+}
+
 /// A TV that was found on the network once.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct KnownTv {
@@ -142,6 +155,9 @@ pub struct Settings {
     pub hardware_decoding: bool,
     pub seek_step_secs: u32,
     pub volume_step: u32,
+    /// Seconds each picture stays on screen during a slideshow, clamped to `1..=3600`.
+    #[serde(deserialize_with = "deserialize_slideshow_interval")]
+    pub slideshow_interval_secs: u32,
     /// Automatic updates: `None` follows the installer's choice (or defaults to enabled).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auto_update: Option<bool>,
@@ -226,6 +242,7 @@ impl Settings {
             hardware_decoding: true,
             seek_step_secs: 5,
             volume_step: 5,
+            slideshow_interval_secs: SLIDESHOW_INTERVAL_DEFAULT,
             auto_update: None,
             ui_language: None,
             window_size: WindowSize::default(),
@@ -247,6 +264,14 @@ impl Settings {
             window: None,
             preserved: Preserved::default(),
         }
+    }
+
+    /// Clamped slideshow interval duration (`1..=3600` seconds).
+    pub fn slideshow_interval(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(u64::from(
+            self.slideshow_interval_secs
+                .clamp(SLIDESHOW_INTERVAL_MIN, SLIDESHOW_INTERVAL_MAX),
+        ))
     }
 }
 
