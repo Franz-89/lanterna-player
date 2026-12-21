@@ -23,8 +23,13 @@ struct SettingsPanelModel {
     var focusVisible = false
     /// The panel shows the playback statistics: another title and no footnote.
     var isStatistics = false
+    /// The panel shows the phone remote control: its own title and no footnote.
+    var isRemote = false
     /// The title at the top of the panel.
-    var title: String { isStatistics ? Strings.text(.statisticsTitle) : Strings.settingsTitle }
+    var title: String {
+        if isRemote { return Strings.text(.remoteTitle) }
+        return isStatistics ? Strings.text(.statisticsTitle) : Strings.settingsTitle
+    }
 
     /// Height of the footnote area under the last row.
     static let footnoteH: CGFloat = 52
@@ -47,7 +52,10 @@ struct SettingsPanelModel {
     }
 
     /// Total height of the rows and the footnote.
-    var contentHeight: CGFloat { rowTop(rows.count) + (isStatistics ? Self.statisticsBottomH : Self.footnoteH) }
+    var contentHeight: CGFloat { rowTop(rows.count) + (hasFootnote ? Self.footnoteH : Self.statisticsBottomH) }
+
+    /// Only the settings end with a footnote.
+    var hasFootnote: Bool { !isStatistics && !isRemote }
 
     var maxScroll: CGFloat { max(contentHeight - height, 0) }
 
@@ -80,6 +88,8 @@ struct SettingsPanelModel {
         if case .toggle = rows[i].control {
             return CGRect(x: Theme.settingsPad, y: top, width: innerW, height: Theme.settingsSwitchRowH - 6)
         }
+        // The value of a note row sits right under its label.
+        if rows[i].isNote { return CGRect(x: Theme.settingsPad, y: top + 22, width: innerW, height: rows[i].noteHeight) }
         return CGRect(x: Theme.settingsPad, y: top + 25 + rows[i].hintHeight, width: innerW, height: Theme.settingsControlH)
     }
 

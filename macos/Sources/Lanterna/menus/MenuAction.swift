@@ -66,6 +66,8 @@ enum MenuAction: Equatable {
     case openFile
     /// Asks for a network address and plays it.
     case openAddress
+    /// Opens the phone remote control panel (switching the remote on when it is off).
+    case phoneRemote
     /// Shows or hides the playback statistics.
     case showStatistics
     case openSettings
@@ -205,6 +207,8 @@ struct MenuState {
     var sleep = SleepMenuState()
     /// The series intro marking.
     var intro = IntroMenuState()
+    /// The phone remote control is on.
+    var remoteOn = false
 }
 
 /// A key shown on a menu item, taken from the keyboard table (`KeyBindings`) so that the menu and the

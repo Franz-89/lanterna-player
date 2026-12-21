@@ -5,9 +5,9 @@ description: How Lanterna.app is built on macOS: Rust FFI crate, generated Swift
 tags: [macos, build, swiftpm, uniffi, libmpv]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T17:03:30+01:00
+timestamp: 2026-12-21T19:37:34+01:00
 covers: [macos/Package.swift, macos/Info.plist, macos/build.sh, macos/THIRD-PARTY-NOTICES.template.txt, macos/Assets/**, macos/tools/build-deps.sh, macos/tools/build-speech-runtime.sh, macos/tools/bundle-libmpv.py, macos/tools/make-icon.swift, macos/tools/patches/**, macos/ffi/Cargo.toml, macos/ffi/Cargo.lock, macos/ffi/generate-swift.sh, macos/ffi/bindgen/**, macos/.gitignore]
-src_hash: def4061ed8e6
+src_hash: 46bed28c9138
 ---
 PURPOSE: Produce `macos/build/Lanterna.app` (universal in release) from the Swift sources and the Rust FFI crate, with an LGPL libmpv bundled so the app runs without Homebrew.
 ENTRY: `bash macos/build.sh [debug|release] [--bundle|--no-bundle]` (default release); `bash macos/build.sh --check` (tests of the generators, then stops); `macos/ffi/generate-swift.sh [--debug|--release] [--universal]`
@@ -40,6 +40,7 @@ GOTCHAS:
 - Swift tests need the generated bindings first: `python3 tools/gen-strings.py; python3 tools/gen-theme.py; python3 tools/gen-icons.py; bash ffi/generate-swift.sh --debug`, then `swift test`.
 - `Contents/Resources/Licenses` holds: the libmpv licence texts and README from `build-deps.sh`, `LICENSE` (Lanterna GPL-3.0-or-later), `THIRD-PARTY-NOTICES.txt` (= `THIRD-PARTY-NOTICES.template.txt` with the README component lines and the version filled in; names the mpv patch, the written offer, the downloaded engines and models) and `THIRD-PARTY-RUST.txt` (`tools/gen-rust-notices.py`) and `Material-Symbols-Apache-2.0.txt` (copied from `shared/icons/material/LICENSE`; the notices template lists Material Symbols Rounded). `build.sh` fails when a file is missing or the notice does not mention the patch (while `tools/patches/*.patch` exist).
 - A release build with no universal libmpv fails; only debug builds fall back to Homebrew. `build-deps.sh --package-sources DIR` writes the corresponding source of the bundled libraries (release workflow publishes it).
+- `NSLocalNetworkUsageDescription` names both TV casting and the phone remote (one listener serves both).
 - `Info.plist` carries `NSAppleEventsUsageDescription` for the sleep and shut-down request sent to the login window.
 CHANGE: new Rust export → `macos/ffi/src`, rerun `generate-swift.sh`. New dependency library → `build-deps.sh` (pin URL + SHA-256, options) and check `bundle-libmpv.py` finds it. New supported file type → `Info.plist` document types. Bump version → `macos/Info.plist` and `macos/ffi/Cargo.toml` with the others. Verify: `bash macos/build.sh debug`, `cd macos/ffi && cargo test`, `cd macos && swift test --skip FileAssociationTests`.
 SEE: system/architecture, system/release-ci, system/shared-generators, integrations/uniffi-bridge, integrations/libmpv-render, integrations/external-services

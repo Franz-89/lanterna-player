@@ -5,7 +5,7 @@ description: The macOS side of casting to a TV - Swift CastController and status
 tags: [cast, macos, swift, uniffi]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T16:54:51+01:00
+timestamp: 2026-12-21T17:13:36+01:00
 covers: [macos/Sources/Lanterna/cast/**, macos/Tests/LanternaTests/cast/**]
 src_hash: 9b0ee846fee3
 ---
@@ -22,7 +22,7 @@ FLOW:
 DATA: `CastSnapshot { devices, searching, session: CastSessionInfo?, seq }` is the only cast state Swift keeps; `keepSubStyle` is per session; remembered TVs are persisted by the app through `onKnownTvs` into settings `cast_known_tvs`.
 CONTRACT: UniFFI types `CastQuality`, `CastPhase`, `CastNotice`, `CastLeft`, `CastResume`, `KnownTv`; settings `cast_quality` (settings row in features/settings-panel-macos). `NSLocalNetworkUsageDescription` in `macos/Info.plist` is what the system prompt shows.
 RULES:
-- Interfaces (`devices.rs`): up, not loopback, not point-to-point, name `en<N>` only (Ethernet, Wi-Fi, Thunderbolt, USB adapters; `utun`, `awdl`, VM bridges excluded), private IPv4 only. Addresses come from `getifaddrs`. No firewall step on macOS.
+- Interfaces (`devices.rs`): up, not loopback, not point-to-point, name `en<N>` only (Ethernet, Wi-Fi, Thunderbolt, USB adapters; `utun`, `awdl`, VM bridges excluded), private IPv4 only. Addresses come from `getifaddrs`. No firewall step on macOS. The cast controller connects with `CastController::connect_on` on the process's shared `LanHttp` (`phone_remote::lan()`), so a cast and the phone remote start and stop independently on one listener; the Local Network text in `Info.plist` covers both.
 - `FfmpegLocator.find()` order: `LANTERNA_FFMPEG`, `Contents/Frameworks/ffmpeg`, `Contents/MacOS/ffmpeg`, then Homebrew paths in a debug build only. None found: files the TV plays as they are still cast; others report that they cannot be converted (`encoders_known_missing` greys the entry once the first cast probed the encoders). Encoder: VideoToolbox (`h264_videotoolbox`, `hevc_videotoolbox`).
 - While casting, the bar, keys and media keys drive the TV; the window shows the TV's position, volume and state (`CastModel.overlay`). The cast button appears only when a TV is known and a file is loaded (`CastController.isAvailable`).
 GOTCHAS:

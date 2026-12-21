@@ -23,6 +23,8 @@ pub struct SettingsPanel {
     pub focus_visible: bool,
     /// Measured height of the wrapped footnote in dip; it depends on the language.
     pub footnote_h: f32,
+    /// The QR code the remote panel draws in its first row.
+    pub remote_qr: Option<Box<lanterna_core::cast::http::remote::qr::Matrix>>,
 }
 
 impl SettingsPanel {
@@ -37,6 +39,7 @@ impl SettingsPanel {
             focus: Stop::Row(0),
             focus_visible: false,
             footnote_h: FOOTNOTE_H,
+            remote_qr: None,
         }
     }
 
@@ -49,7 +52,27 @@ impl SettingsPanel {
         }
     }
 
-    /// Replaces the rows of the statistics panel with new values, keeping the scroll position and
+    /// The phone remote panel: read-only and action rows with the QR code, no footnote, opening
+    /// on the pairing link row (never on the button that turns the remote off).
+    pub fn remote(
+        rows: Vec<Row>,
+        height: f32,
+        qr: Option<Box<lanterna_core::cast::http::remote::qr::Matrix>>,
+    ) -> SettingsPanel {
+        let focus = rows
+            .iter()
+            .position(|r| r.id == RowId::RemoteAddress)
+            .map_or(Stop::Close, Stop::Row);
+        SettingsPanel {
+            kind: PanelKind::Remote,
+            footnote_h: 0.0,
+            remote_qr: qr,
+            focus,
+            ..SettingsPanel::new(rows, height)
+        }
+    }
+
+    /// Replaces the rows of a read-only panel with new values, keeping the scroll position and
     /// a focus that still exists.
     pub fn set_rows(&mut self, rows: Vec<Row>) {
         self.rows = rows;
@@ -61,7 +84,7 @@ impl SettingsPanel {
 
     /// Sets the measured height of the footnote and keeps the scroll position inside the new extent.
     pub fn set_footnote_height(&mut self, height: f32) {
-        if self.kind == PanelKind::Statistics {
+        if !self.kind.has_footnote() {
             return;
         }
         self.footnote_h = height.max(FOOTNOTE_H);
@@ -97,7 +120,9 @@ impl SettingsPanel {
             PanelKind::Settings => {
                 self.row_top(self.rows.len()) + FOOTNOTE_GAP + self.footnote_h + FOOTNOTE_BOTTOM
             }
-            PanelKind::Statistics => self.row_top(self.rows.len()) + FOOTNOTE_BOTTOM,
+            PanelKind::Statistics | PanelKind::Remote => {
+                self.row_top(self.rows.len()) + FOOTNOTE_BOTTOM
+            }
         }
     }
 
@@ -130,6 +155,9 @@ impl SettingsPanel {
     /// Rectangle of the control of row `i` (scrolled), panel-local dip.
     pub fn control_rect(&self, i: usize) -> Rect {
         let top = self.row_top(i) - self.scroll;
+        if self.rows[i].id == RowId::RemoteQr {
+            return Rect::new(theme::SETTINGS_PAD, top + 25.0, Self::inner_w(), QR_HEIGHT);
+        }
         match self.rows[i].control {
             Control::Switch { .. } => Rect::new(
                 theme::SETTINGS_PAD,

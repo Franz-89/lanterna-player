@@ -5,9 +5,9 @@ description: Shared glass overlay for in-window panels, including opening, repla
 tags: [panels, overlay, scroll, windows, macos, linux]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T16:48:45+01:00
+timestamp: 2026-12-21T17:12:08+01:00
 covers: [windows/src/panels.rs, windows/src/panels/overlay.rs, windows/src/panels/overlay_draw.rs, windows/src/panels/overlay_input.rs, windows/src/panels/scroll.rs, macos/Sources/Lanterna/panels/GlassPanelView.swift, macos/Sources/Lanterna/panels/PaintedPanelContentView.swift, macos/Sources/Lanterna/panels/PanelScroll.swift, macos/Tests/LanternaTests/panels/PanelTestSupport.swift, linux/src/panels.rs, linux/src/panels/panel.rs, linux/src/panels/ui.rs, linux/src/panels/ui/**]
-src_hash: 81de87f8e30f
+src_hash: fed6e3765d86
 ---
 PURPOSE: one glass panel slot for settings, About, shortcuts, playlist, Windows statistics and phone remote. Shared fade, video inset, header, scrolling, pointer capture and keyboard routing. Each panel owns content and actions.
 ENTRY: Windows `App::show_overlay(OverlayKind, open)`, `Ui::replace_overlay` (windows/src/panels/overlay.rs). macOS `ControlsController.overlay()` builds the `SettingsController` (macos/Sources/Lanterna/panels/settings/SettingsController.swift) that hosts all four panels. Linux `Inner::show_panel` / `close_panel` / `toggle_panel` (linux/src/panels/ui.rs) with the `Panel` enum (panel.rs).
@@ -36,6 +36,7 @@ GOTCHAS:
 - Windows keeps overlay flags on `App` (`settings_open`, `about_open`, `shortcuts_open`, `playlist_open`) and the playlist capture is released separately (`release_panel_capture` / `release_playlist_capture`).
 - macOS paints panel content with `PanelPaint` (macos/Sources/Lanterna/draw/PanelPaint.swift, features/drawing-primitives); the glass is the shared `GlassLayer`, painted once per size.
 - Files in the panels folders that belong to single panels (settings, about, shortcuts, playlist) are covered by those panels' cards, not here.
+- `PanelKind::Remote` is the settings panel with the phone remote rows and the QR (`SettingsPanel::remote`, `Row::height` special-cases `RowId::RemoteQr`); `show_panel` is `pub(crate)` for it.
 CHANGE: new panel → add a kind to the three slots (OverlayKind / Panel / content kind in SettingsController), width rule, a close path, accessibility group, and decide whether it reserves video space. Scroll or header change → overlay_draw.rs + scroll.rs + PanelPaint/PanelScroll + linux panel draw, keep numbers equal. Verify: windows overlay_draw/overlay_input/scroll tests, mac PanelTestSupport-based panel tests.
 SEE: features/playback-statistics, features/settings-panel-windows, features/settings-panel-macos, features/settings-panel-linux, features/about-panel, features/shortcuts-panel, features/playlist, features/controls-bottom-bar, features/drawing-primitives, features/accessibility
 - macOS gear panel is not part of the `SettingsController` slot: `GearController` owns its own view above the bar (`GlassPanelView` takes the corner radius), and every side panel entry point (`toggleSettings`, `toggleShortcuts`, `showAbout`, `togglePlaylist`) closes it first.

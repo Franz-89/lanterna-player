@@ -2,6 +2,9 @@
 
 use super::{remote::Session, *};
 
+/// Longest a new cast waits for the old one to release the listener: the stop (3 s) and the session shutdown.
+const LEASE_WAIT: Duration = Duration::from_secs(6);
+
 #[derive(Default)]
 pub(super) struct Routes {
     pub shared: bool,
@@ -30,22 +33,35 @@ impl LanHttp {
         Ok(slot.as_ref().unwrap())
     }
 
+    /// Takes the TV route. The previous cast keeps it until its TV has answered the stop (up to 3 s) and its
+    /// session is shut down, so a cast started right after "stop casting" waits for it (at most
+    /// [`LEASE_WAIT`]) without holding any lock. Blocks: call it from a worker thread. Gives up at once
+    /// when `cancel` is set.
     pub(crate) fn attach_cast(
         self: &Arc<Self>,
         local: Ipv4Addr,
         tv: Ipv4Addr,
+        cancel: Option<&AtomicBool>,
     ) -> Result<CastLease> {
-        let mut slot = lock(&self.server);
-        let server = Self::open(&mut slot)?;
-        let mut routes = lock(&server.inner.routes);
-        if routes.cast.is_some() {
-            return Err(CoreError::Io("LAN listener already has a TV".into()));
+        let deadline = Instant::now() + LEASE_WAIT;
+        loop {
+            {
+                let mut slot = lock(&self.server);
+                let server = Self::open(&mut slot)?;
+                let mut routes = lock(&server.inner.routes);
+                if routes.cast.is_none() {
+                    routes.cast = Some((local, tv));
+                    return Ok(CastLease {
+                        service: Arc::clone(self),
+                        server: Arc::clone(server),
+                    });
+                }
+            }
+            if Instant::now() >= deadline || cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
+                return Err(CoreError::Io("LAN listener already has a TV".into()));
+            }
+            std::thread::sleep(Duration::from_millis(20));
         }
-        routes.cast = Some((local, tv));
-        Ok(CastLease {
-            service: Arc::clone(self),
-            server: Arc::clone(server),
-        })
     }
 
     pub(super) fn attach_remote(&self, remote: Arc<Session>) -> Result<u16> {

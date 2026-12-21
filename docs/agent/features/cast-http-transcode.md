@@ -5,15 +5,16 @@ description: The cast compatibility decision (direct, remux, convert), the ffmpe
 tags: [cast, http, ffmpeg, transcode, security]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T23:27:41+01:00
+timestamp: 2026-12-21T19:31:30+01:00
 covers: [core/src/cast/http.rs, core/src/cast/http/server.rs, core/src/cast/http/request.rs, core/src/cast/http/helpers.rs, core/src/cast/http/range.rs, core/src/cast/http/shared.rs, core/src/cast/http/tests.rs, core/src/cast/transcode.rs, core/src/cast/transcode/**, core/src/cast/plan.rs, core/src/cast/plan/**, core/src/cast/media.rs, core/src/cast/media/**, core/tests/cast_http.rs, core/tests/cast_transcode.rs, core/examples/cast_serve.rs]
-src_hash: 501be241695f
+src_hash: 2e01544c9e55
 ---
 PURPOSE: a DLNA TV does not receive the video, it fetches it by URL. This card owns what is served (the file, or a live MPEG-TS made by ffmpeg), the decision of how to serve it for a given TV, and the small HTTP server that only that TV may reach.
 ENTRY: core/src/cast/mod.rs re-exports
 - decision: `plan::decide(media, profile, prefs, encoders)` → `CastPlan { mode, video, audio, subtitles, reasons }` (`CastMode::{Direct, Remux, Convert}`)
 - server: `CastServer::start(ServerConfig { bind_ip, allowed_peers })`, `set_file`, `set_live`/`set_live_with`, `set_cover`, `subtitle_url`, `seek_hint`, `clear`, `stop`, `requests_served`
 - Windows: `LanHttp` leases the same server to a cast controller and a phone remote with independent route ownership.
+- `LanHttp::attach_cast` waits up to 6 s (no lock held, polling) for the previous cast's route, which `CastController::disconnect` keeps until the TV answered the stop (up to 3 s); `ControllerConfig::cancel` ends the wait early. It blocks, so call `connect_on` from a worker thread (Windows job, macOS worker; Linux does not use `LanHttp`).
 - stream: `FfmpegSource` (a `LiveSource`), `FfmpegArgs::build`, `EncoderCaps::probe(ffmpeg)`, `estimate_len`
 - input: `CastMedia::from_mpv(...)` in `media.rs` (container, video/audio/subtitle streams, HDR, bit depth)
 FLOW:

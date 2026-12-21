@@ -752,3 +752,32 @@ fn the_statistics_panel_is_named_and_its_facts_read_as_label_and_value() {
     assert_eq!(source.description.as_deref(), Some("\u{2014}"));
     assert!(!source.focusable);
 }
+
+#[test]
+fn the_phone_remote_panel_describes_its_qr_code_with_the_link() {
+    let mut m = playing();
+    let link = "http://192.168.1.5:4000/r/abc/";
+    m.panel = Some(Panel::Settings(SettingsPanel::remote(
+        crate::remote::panel::remote_rows(link, "abc", &["192.168.1.9".into()]),
+        600.0,
+        None,
+    )));
+    m.panel_open = true;
+    let specs = describe(&m, 1280.0, 720.0);
+    assert_eq!(
+        find(&specs, Key::Settings).name,
+        i18n::text(i18n::Key::RemoteTitle)
+    );
+    let qr = find(&specs, Key::Row(0));
+    assert_eq!(qr.name, i18n::text(i18n::Key::RemoteScan));
+    assert_eq!(qr.description.as_deref(), Some(link));
+    assert!(!qr.focusable);
+    // The link and the phones are buttons that say their content.
+    let copy = find(&specs, Key::Row(1));
+    assert_eq!(copy.role, Role::Button);
+    assert_eq!(copy.description.as_deref(), Some(link));
+    assert_eq!(
+        find(&specs, Key::Row(3)).description.as_deref(),
+        Some("192.168.1.9")
+    );
+}

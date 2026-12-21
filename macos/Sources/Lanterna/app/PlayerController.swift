@@ -59,6 +59,15 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
             mpvOptions: [], settings: loaded, listener: self)
     }
 
+    #if DEBUG
+    /// For tests: a controller around a player the test makes itself (it is given the controller to use as the
+    /// player's listener), so a test can run the real commands without a window's renderer.
+    init(settings: Settings, makePlayer: (PlayerController) throws -> Player) rethrows {
+        self.settings = settings
+        player = try makePlayer(self)
+    }
+    #endif
+
     /// Applies and keeps changed settings: the core re-applies what it can to the current file and the next
     /// ones (the language preferences only from the next video), and the file is written so a restart keeps them.
     func updateSettings(_ new: Settings) {
@@ -71,6 +80,10 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
         run("update settings") { try $0.updateSettings(settings: new) }
         AppSettingsFile.save(new)
     }
+
+    /// Called when a file starts by a way other than `open(_:refused:failed:)`: a step in the folder, a playlist item,
+    /// the next episode. A question about another file stops waiting then.
+    var onStartingFile: (() -> Void)?
 
     /// Opens a file before the window exists (start-up, on its own thread): nothing plays yet, so nothing
     /// has to be kept when it fails.
@@ -185,6 +198,7 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     /// `play` also starts playback: mpv pauses at the end of a file, and a step made by the player itself (repeat
     /// folder) must carry on.
     func stepFile(forward: Bool, play: Bool = false) {
+        onStartingFile?()
         cast?.leaveForNewFile()
         speech?.opening()
         subtitleSync?.tracksChanged()

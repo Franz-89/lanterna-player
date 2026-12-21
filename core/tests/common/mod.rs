@@ -28,6 +28,8 @@ pub struct FakeState {
     pub log: Vec<(String, String)>,
     /// Time `SetAVTransportURI` takes to answer.
     pub set_uri_delay: Duration,
+    /// Time `Stop` takes to answer.
+    pub stop_delay: Duration,
 }
 
 pub struct Fake {
@@ -249,6 +251,10 @@ fn handle(
             .unwrap()
             .log
             .push((action.clone(), body.clone()));
+    }
+    if action == "Stop" {
+        let d = state.lock().unwrap().stop_delay;
+        thread::sleep(d);
     }
     if action == "SetAVTransportURI" {
         let d = state.lock().unwrap().set_uri_delay;

@@ -23,6 +23,8 @@ enum MenuCommand: CaseIterable {
     case repeatAb, shuffle, playlist
     /// Playback > "Sleep timer": it can be set before a file is open.
     case sleepMenu
+    /// Playback > "Phone remote control…": it can be switched on before a file is open.
+    case phoneRemote
     /// Playback > "Series intro": the marks are enabled one by one.
     case introMenu
     /// Video > "Riempi lo schermo" (Z) and the "Ruota" submenu.
@@ -75,7 +77,7 @@ enum MenuRules {
     static func isEnabled(_ command: MenuCommand, _ c: MenuContext) -> Bool {
         if command.usesBareKey && !c.playerWindowIsKey { return false }
         switch command {
-        case .alwaysOnTop: return !c.pip
+        case .alwaysOnTop, .phoneRemote: return !c.pip
         case .statistics: return c.hasMedia && !c.pip
         // The volume is the receiver's while the audio goes out as a bitstream.
         case .volumeUp, .volumeDown: return c.hasMedia && !c.passthrough
