@@ -48,8 +48,10 @@ final class PhoneRemoteController {
         self.controls = controls
         ask = { [weak self] answer in
             guard let self else { return answer(false) }
-            let alert = ConfirmDialog.makeAlert(Strings.text(.remoteConsent), buttons: .okCancel)
-            alert.beginSheetModal(for: controls.window) { answer($0 == .alertFirstButtonReturn) }
+            MainActor.assumeIsolated {
+                let alert = ConfirmDialog.makeAlert(Strings.text(.remoteConsent), buttons: .okCancel)
+                alert.beginSheetModal(for: controls.window) { answer($0 == .alertFirstButtonReturn) }
+            }
         }
     }
 

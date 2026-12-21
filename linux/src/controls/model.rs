@@ -47,6 +47,8 @@ pub struct BarView {
     pub cast_available: bool,
     /// The window is a remote control for a TV.
     pub casting: bool,
+    /// The sound goes undecoded to a receiver: only it sets the volume.
+    pub passthrough: bool,
     pub fullscreen: bool,
     pub show_remaining: bool,
     /// Chapter start times in seconds.

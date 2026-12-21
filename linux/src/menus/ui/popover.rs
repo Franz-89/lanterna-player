@@ -112,6 +112,7 @@ impl Inner {
         let (speech, can_generate) = self.speech_menu_state();
         let state = MenuState {
             has_media: wanted,
+            audio_passthrough: self.passthrough_active(),
             audio: of(TrackKind::Audio),
             audio_current: st.audio_track,
             subtitles: of(TrackKind::Subtitle),

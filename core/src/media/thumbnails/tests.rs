@@ -157,3 +157,14 @@ fn other_files_get_no_filter() {
         None
     );
 }
+
+#[test]
+fn a_remote_cover_job_loads_with_the_restricted_protocols_and_no_references() {
+    let remote = cover_options(true);
+    assert!(remote.contains("access-references=no"), "{remote}");
+    assert!(remote.contains(&address::load_options()), "{remote}");
+    // A local file keeps the plain options: nothing to restrict.
+    let local = cover_options(false);
+    assert!(!local.contains("access-references") && !local.contains("protocol_whitelist"));
+    assert!(local.starts_with("vid=no,"));
+}

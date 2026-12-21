@@ -317,7 +317,16 @@ fn a_new_cast_waits_for_the_old_one_to_finish_stopping_its_tv() {
     let other = Fake::start_with_sink(SINK);
     let second = connect(&other).expect("the second cast waits for the first one's listener");
     // The first stop reached its TV before the lease went.
-    assert!(fake.state.lock().unwrap().log.iter().filter(|(a, _)| a == "Stop").count() >= 2);
+    assert!(
+        fake.state
+            .lock()
+            .unwrap()
+            .log
+            .iter()
+            .filter(|(a, _)| a == "Stop")
+            .count()
+            >= 2
+    );
     stopping.join().unwrap();
     second.disconnect();
 }

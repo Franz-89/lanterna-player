@@ -35,6 +35,7 @@ use crate::platform::{inhibit, logging, portal, timing, util};
 use crate::video::VideoView;
 use adw::prelude::*;
 use gtk::{gio, glib};
+use lanterna_core::media::address;
 use lanterna_core::{MediaKind, media::formats};
 
 /// Longest a `--measure` run with a file may take before it reports and quits.
@@ -105,6 +106,9 @@ fn main() -> glib::ExitCode {
             // An existing file wins over URI parsing: `a:b.mkv` is a name, not a scheme.
             if Path::new(arg).exists() {
                 Some(PathBuf::from(arg))
+            } else if let Ok(address) = address::parse(arg) {
+                // A direct HTTP or HTTPS address plays as it is: the core knows it by its text.
+                Some(PathBuf::from(address))
             } else {
                 gio::File::for_commandline_arg(arg).path()
             }
@@ -399,8 +403,14 @@ fn show(
         }
     });
     // A first launch with a file that is not local (the player opens local ones by itself).
-    if files.iter().any(|f| f.path().is_none()) {
-        open_forwarded(&controller, files);
+    // The command line already handed the addresses to the player.
+    let unsupported: Vec<gio::File> = files
+        .iter()
+        .filter(|f| f.path().is_none() && window::address_of(f).is_none())
+        .cloned()
+        .collect();
+    if !unsupported.is_empty() {
+        open_forwarded(&controller, &unsupported);
     }
     startup::connect(move |event| match event {
         Event::Ready(player) => {
@@ -412,17 +422,21 @@ fn show(
     });
 }
 
-/// Opens the files handed over by the desktop (several are one playlist). Only local files can be
-/// played: another kind of URI (a network share without a mounted path) shows the same "cannot
+/// Opens the files handed over by the desktop (several are one playlist) and the HTTP and HTTPS
+/// addresses. Another kind of URI (a network share without a mounted path) shows the same "cannot
 /// open" message as a bad file.
 fn open_forwarded(controller: &Rc<Controller>, files: &[gio::File]) {
     let mut local = Vec::new();
     for file in files {
         match file.path() {
             Some(path) => local.push(path),
-            None => {
-                controller.report_error(format!("cannot open {}: not a local file", file.uri()))
-            }
+            None => match window::address_of(file) {
+                Some(address) => local.push(address),
+                None => controller.report_error(format!(
+                    "cannot open {}: not a local file",
+                    file.uri_scheme().unwrap_or_default()
+                )),
+            },
         }
     }
     controller.open_paths(local);

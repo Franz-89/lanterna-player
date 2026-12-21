@@ -5,7 +5,7 @@ description: What differs between the Windows, macOS and Linux apps today, which
 tags: [parity, platforms]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T17:13:36+01:00
+timestamp: 2026-12-21T19:31:16+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -17,7 +17,7 @@ RULES:
 - All three apps are always dark; no theme setting.
 GOTCHAS:
 - Open gaps (fix on the named platform):
-  - Linux lacks the phone remote control: no Playback menu entry, QR/link/code panel, connected-phone list or session start, stop and exit integration. Core owns the browser assets and authenticated LAN protocol; the Linux app has no adapter yet. macOS has it (no consent step: no firewall flow on macOS, and its context menu holds the entry only while a file is open, because that menu's Playback submenu is off without one).
+  - Linux lacks the phone remote control: no Playback menu entry, QR/link/code panel, connected-phone list or session start, stop and exit integration. Core owns the browser assets and authenticated LAN protocol; the Linux app has no adapter yet. macOS has it (consent sheet before each start as on Windows, but no public-network detection or firewall flow on macOS; behind any sheet only play/pause, seek, volume and mute act, and Windows has no such guard; and its context menu holds the entry only while a file is open, because that menu's Playback submenu is off without one).
   - Series playback and "Mark the intro" (Playback ▸ Series intro, Shift+X; the intro found by sound in the other episodes of the folder) are on all three apps. The intro fingerprint (`media::intro`) is core. macOS shows the clock as `1:05` in "Mark intro end here (started at 1:05)" where Windows writes `01:05`, and its menu bar copy of the start entry carries no ⇧X hint.
   - macOS and Linux open an explicitly selected Insta360 LRV directly. Windows offers full resolution when a complete original is beside it (`windows/src/video/engine.rs`, `windows/src/dialogs/open_files.rs`).
   - macOS cuts a notice wider than `OSD_W` on one line (macos/Sources/Lanterna/controls/OSDView.swift, `byTruncatingTail`); Windows and Linux wrap it onto up to 3 lines (`notice::pill_height`).
@@ -26,10 +26,9 @@ GOTCHAS:
   - Taskbar/Dock progress on the app icon: Windows only (windows/src/platform/taskbar.rs, ITaskbarList3); macOS has a Dock menu but no Dock tile progress, Linux has no launcher progress.
   - HDR output is explicit only on macOS (EDR in macos/Sources/Lanterna/video/GLRenderer.swift, HDR.swift); Windows and Linux play HDR with mpv defaults and no tone-mapping options.
   - Pinch: macOS pinch toggles full screen on flat video and zooms 360 (InputController.magnify); Linux pinch zooms 360 only; Windows has no pinch handler. On a 360 video the wheel (two-finger scroll on macOS) zooms everywhere, except over the speaker button and volume slider where it stays the volume; Ctrl (⌘ on macOS) zooms there too.
-  - Linux lacks the Open Address dialog, clipboard shortcut, address recents entry flow, localized input error and network-specific notice. Core shares the address length limit, restricted protocols, network timeout and seek/preview eligibility. macOS has them, but its bundled libmpv is built without network, so addresses only play with a network-enabled libmpv until that build changes.
-  - Linux lacks the passthrough setting row and receiver-volume menu/OSD/accessibility feedback. Core owns the option and reports negotiated output. macOS has them, but its bundled libmpv has no S/PDIF muxer and macOS has no volume media keys.
-  - Linux lacks the glass Statistics panel, once-per-second refresh, clipboard report and shortcut. Core exposes the snapshot and redacted source label.
-  - Playlist steps carry the active speed. Reopening a file on its own restores its remembered speed. A new file opened from outside the playlist starts at 1×. Core shares these rules. macOS and Linux live UI verification is open.
+  - Addresses: macOS and Linux both have the dialog, clipboard shortcut and notices. macOS plays them only with a network-enabled libmpv (its bundled one is built without network); Linux has no link drag because Windows has none either.
+  - Passthrough: macOS and Linux both have the setting row and receiver-volume feedback. macOS's bundled libmpv has no S/PDIF muxer and macOS has no volume media keys; Linux also locks the MPRIS volume while the output is negotiated.
+  - Playlist steps carry the active speed. Reopening a file on its own restores its remembered speed. A new file opened from outside the playlist starts at 1×. Core shares these rules. Linux was checked live; macOS live UI verification is open.
   - All three open local file selections and build sibling playlists. Dropped folders are skipped. 360 look by pointer position and Google Cast are outside the current feature set.
 - Differences by design:
   - Updates: Windows only (windows/src/updates, features/windows-updates); macOS ships a dmg; the Linux Flatpak updates from Lanterna's signed Flatpak repository through Flatpak itself (system/build-linux); the auto-update setting and rows exist only on Windows.

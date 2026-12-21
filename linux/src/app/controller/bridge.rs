@@ -64,6 +64,12 @@ pub(crate) enum Raw {
     SlowPlayback,
     /// The player has the new horizon levelling setting.
     LevelApplied,
+    /// Statistics read for the poll `token`, for the load that began at `loaded_at`.
+    Statistics {
+        token: Arc<AtomicBool>,
+        loaded_at: Option<Instant>,
+        snapshot: Option<Box<PlaybackStatistics>>,
+    },
 }
 
 /// Queue shared between the core's threads and the main loop.

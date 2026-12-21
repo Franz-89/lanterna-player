@@ -308,7 +308,7 @@ final class PhoneRemoteIntegrationTests: XCTestCase {
         let audio = tracks.first { $0.kind == .audio }!.id
         let sheet = NSAlert()
         sheet.messageText = "question"
-        sheet.beginSheetModal(for: window)
+        sheet.beginSheetModal(for: window, completionHandler: { _ in })
         XCTAssertNotNil(window.attachedSheet)
         _ = try await send(#"{"command":"audio","value":\#(audio)}"#)
         _ = try await send(#"{"command":"subtitle","value":null}"#)
@@ -318,7 +318,7 @@ final class PhoneRemoteIntegrationTests: XCTestCase {
         _ = try await send(#"{"command":"next"}"#)
         let before = controller.folderPosition()?.index
         _ = try await send(#"{"command":"volume","value":33.0}"#)
-        try await until("volume still acts") { self.controller.currentState()?.volume == 33 }
+        try await until("volume still acts") { self.controls.localState.volume == 33 }
         _ = try await send(#"{"command":"play_pause"}"#)
         try await until("play still acts") { self.controls.localState.paused == false }
         try await Task.sleep(nanoseconds: 300_000_000)

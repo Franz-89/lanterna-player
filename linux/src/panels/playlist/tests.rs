@@ -141,3 +141,18 @@ fn episodes_read_as_season_episode_and_title_and_other_files_by_name() {
     assert_eq!(p.names()[1], "S01E05 \u{b7} Gray Matter");
     assert_eq!(p.names()[2], "notes.txt.mp4");
 }
+
+#[test]
+fn an_address_is_named_by_its_path_never_by_its_query_or_credentials() {
+    let list = vec![
+        PathBuf::from(
+            "http://user:secret@host.example/shows/Pilot.mkv?x=S01E04.Title.mkv&token=abc",
+        ),
+        PathBuf::from("folder/Show.S01E02.Name.mkv"),
+    ];
+    let p = PlaylistPanel::new(theme::SETTINGS_W, 400.0, list, 0);
+    assert_eq!(p.names[0], "Pilot.mkv");
+    assert!(!p.names[0].contains("secret") && !p.names[0].contains("token"));
+    // A local episode keeps its series label.
+    assert_ne!(p.names[1], "Show.S01E02.Name.mkv");
+}

@@ -14,6 +14,10 @@ impl Inner {
             settings::Outcome::Changed(change) if change.row == settings::RowId::SpeechSpace => {
                 self.speech_delete_models()
             }
+            // The button of the statistics panel.
+            settings::Outcome::Changed(change) if change.row == settings::RowId::StatisticsCopy => {
+                self.copy_statistics()
+            }
             // The button of the processor check: measure it again.
             settings::Outcome::Changed(change) if change.row == settings::RowId::ProcessorCheck => {
                 self.auto_run_processor_check()

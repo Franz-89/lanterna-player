@@ -38,6 +38,7 @@ impl Inner {
             gear_open,
             cast_available,
             casting,
+            passthrough: super::passthrough::volume_locked(st.audio_passthrough, casting),
             fullscreen: self.window.is_fullscreen(),
             show_remaining: s.show_remaining,
             chapters: s.chapters.clone(),

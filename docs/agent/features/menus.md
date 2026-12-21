@@ -5,9 +5,9 @@ description: Context menu and application menus built from one plain-data model 
 tags: [menus, context-menu, menu-bar]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T17:13:42+01:00
+timestamp: 2026-12-21T19:31:30+01:00
 covers: [windows/src/menus.rs, windows/src/menus/**, macos/Sources/Lanterna/menus/**, macos/Tests/LanternaTests/menus/**, linux/src/menus.rs, linux/src/menus/**]
-src_hash: 14af3230e620
+src_hash: 5f19996fff73
 ---
 PURPOSE: every player action reachable by mouse or keyboard menu: tracks, subtitles, playback speed/repeat, video (aspect, rotate, 360), cast, speech, open/recent, settings, About, Picture-in-Picture. One model describes the entries as plain data, so structure, order, checks and enabled state are unit tested without a toolkit; each platform only renders it natively.
 ENTRY:
@@ -23,7 +23,7 @@ DATA: fixed choices shared by all apps live in core (`SPEEDS` etc. in core/src/m
 CONTRACT: key hints come from the shortcut table (`menu_keys` on Windows and Linux, `MenuKey.of(command)` → `KeyBindings.chord` on macOS). Order, labels and submenus share the same model conventions across platforms.
 RULES:
 - Windows dismisses open gear before posting the native context menu.
-- Windows Open groups the file and address pickers. Video exposes Statistics for audio and video playback. Audio shows the receiver-volume notice when negotiated passthrough is active.
+- Windows and Linux Open group the file and address pickers (Linux: `Open` submenu with Ctrl+O and Ctrl+L; Statistics, Ctrl+I, is the first Video item, off without media or in PiP; the Audio menu adds a disabled receiver-volume line while `MenuState.audio_passthrough`). Video exposes Statistics for audio and video playback. Audio shows the receiver-volume notice when negotiated passthrough is active (Windows and Linux).
 - Windows Subtitles groups appearance and delay controls, offers a separate Second subtitle submenu, and shows the audio sync action as Start, Cancel with progress or Undo.
 - Windows Playback offers Phone remote control even on the empty screen, and checks it while a session is active. The entry is disabled in PiP.
 - Same entries and order as Windows; a platform omits only what it cannot do.

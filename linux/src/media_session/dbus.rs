@@ -224,7 +224,11 @@ impl Inner {
         *self.track.borrow_mut() = Some(TrackMeta {
             id: track_id(n),
             title: window::media_title(info),
-            url: gio::File::for_path(&path).uri().to_string(),
+            // An address is told without user info or query: other programs read this.
+            url: address::from_path(&path).map_or_else(
+                || gio::File::for_path(&path).uri().to_string(),
+                address::log_label,
+            ),
             length_us: to_micros(info.duration),
             art_url: None,
             artist: info
@@ -392,6 +396,8 @@ impl Inner {
 
     fn set_property(&self, iface: &str, name: &str, value: &glib::Variant) -> bool {
         match (iface, name, value.get::<f64>()) {
+            // The receiver sets the volume while the sound goes to it undecoded.
+            (PLAYER_IFACE, "Volume", Some(_)) if self.controller.state().audio_passthrough => false,
             (PLAYER_IFACE, "Volume", Some(v)) if v.is_finite() => {
                 // Same path as the volume slider: clamped, remembered and saved like it.
                 self.controller.set_volume(v * 100.0);
@@ -494,8 +500,15 @@ impl Inner {
     fn request_art(self: &Rc<Self>, info: &MediaInfo) {
         let generation = self.art_gen.get() + 1;
         self.art_gen.set(generation);
+        let is_address = address::from_path(Path::new(&info.path)).is_some();
         if info.kind == MediaKind::Audio {
-            self.request_cover(generation, info);
+            if !is_address {
+                self.request_cover(generation, info);
+            }
+            return;
+        }
+        // A network address has no preview picture.
+        if is_address {
             return;
         }
         let Some(secs) = art_seconds(info.duration).filter(|_| info.video_width > 0) else {

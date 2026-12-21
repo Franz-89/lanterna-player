@@ -24,7 +24,7 @@ use crate::panels::gear;
 use crate::panels::panel::Panel;
 use crate::panels::playlist;
 use crate::panels::settings;
-use crate::panels::settings::{PanelKey, SettingsPanel};
+use crate::panels::settings::{PanelKey, PanelKind, SettingsPanel};
 use crate::panels::shortcuts;
 use crate::panels::shortcuts::ShortcutsPanel;
 use crate::theme;
@@ -104,7 +104,10 @@ impl Inner {
     }
 
     pub(crate) fn toggle_settings(self: &Rc<Self>) {
-        self.toggle_panel(|p| matches!(p, Panel::Settings(_)), Self::open_settings);
+        self.toggle_panel(
+            |p| matches!(p, Panel::Settings(s) if s.kind == PanelKind::Settings),
+            Self::open_settings,
+        );
     }
 
     pub(crate) fn open_settings(self: &Rc<Self>) {
@@ -133,7 +136,9 @@ impl Inner {
         let speech_bytes = self.speech_space();
         let view = self.models_view_for(settings);
         self.layer.with(|m| {
-            if let Some(Panel::Settings(s)) = &mut m.panel {
+            if let Some(Panel::Settings(s)) = &mut m.panel
+                && s.kind == PanelKind::Settings
+            {
                 s.refresh(settings, speech_bytes, &view);
                 true
             } else {
@@ -199,6 +204,8 @@ impl Inner {
     /// Puts a panel in the side slot. From another panel it replaces it without a new animation.
     pub(super) fn show_panel(self: &Rc<Self>, make: impl FnOnce(f32) -> Panel) {
         let was_open = std::mem::replace(&mut self.s.borrow_mut().panel_open, true);
+        // Another panel takes the slot: the statistics stop being read.
+        self.stop_statistics_poll();
         self.focus_clear();
         self.set_hot(None);
         self.hide_tooltip();
@@ -227,6 +234,7 @@ impl Inner {
             return;
         }
         self.s.borrow_mut().panel_pressed = None;
+        self.stop_statistics_poll();
         // Closed from the keyboard, the gear panel hands the ring back to the gear button.
         let gear_ring = self
             .layer

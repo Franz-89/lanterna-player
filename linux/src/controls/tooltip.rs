@@ -11,9 +11,23 @@ use crate::platform::util;
 use crate::{i18n, theme};
 use adw::prelude::*;
 use gtk::glib;
+use lanterna_core::media::address;
+use std::path::Path;
 use std::rc::Rc;
 
 impl Inner {
+    /// Whether pictures of the open file may be made (seek previews): a local file always, a
+    /// network address only when it is finite and not adaptive (`address_preview`) for this load.
+    pub(crate) fn media_preview_allowed(&self) -> bool {
+        let path = self.s.borrow().media_path.clone();
+        let Some(path) = path else { return true };
+        if address::from_path(&path).is_none() {
+            return true;
+        }
+        let st = self.controller.state();
+        st.address_preview && st.path.as_deref().map(Path::new) == Some(path.as_path())
+    }
+
     // ------------------------------------------------------------------ seek tooltip
 
     /// Shows, moves or hides the tooltip of the seek bar: time and chapter under the pointer, and
@@ -47,6 +61,7 @@ impl Inner {
         let (bx, _) = self.to_bar(mouse_x, 0.0);
         let secs = f64::from(layout::fraction_at(seek, bx)) * duration;
         let bucket = bucket_of(secs);
+        let preview_allowed = self.media_preview_allowed();
         let (text, chapter, with_thumb, aspect, cached) = {
             let mut s = self.s.borrow_mut();
             let text = util::fmt_bar_time(secs);
@@ -67,6 +82,7 @@ impl Inner {
                 });
             let with_thumb = s.has_video
                 && s.media_path.is_some()
+                && preview_allowed
                 && !s.thumb_failed.contains(&bucket)
                 && !s.thumbs.as_ref().is_some_and(ThumbWorker::unavailable);
             let cached = if with_thumb {
