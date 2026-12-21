@@ -13,7 +13,7 @@ name = "lanterna"
 path = "src/main.rs"
 
 [dependencies]
-lanterna-core = { path = "../core", features = ["https-download"] }
+lanterna-core = { path = "../core", features = ["https-download", "subtitle-sync"] }
 gtk = { package = "gtk4", version = "0.11", features = ["v4_20"] }
 adw = { package = "libadwaita", version = "0.9", features = ["v1_8"] }
 libc = "0.2"

@@ -28,6 +28,13 @@ pub(crate) enum Raw {
         path: String,
         prefs: FilePrefs,
     },
+    /// The second subtitle and synchronized copy the core remembers for `path`.
+    SubtitlePrefs {
+        path: String,
+        prefs: SubtitlePrefs,
+    },
+    /// The audio alignment of the subtitles has news.
+    SubtitleSync(crate::tracks::sync::Event),
     /// The remembered audio device was looked up in a non-empty device list.
     AudioDevice {
         name: String,
@@ -62,6 +69,9 @@ pub struct Bridge {
     queue: Mutex<VecDeque<Raw>>,
     /// A wake-up is already on its way to the main loop.
     pending: AtomicBool,
+    /// The load of the newest file the core reported, set on the core's thread so a command can
+    /// tell whether it still belongs to the file it was asked for.
+    loaded_at: Mutex<Option<Instant>>,
 }
 
 thread_local! {
@@ -74,7 +84,13 @@ impl Bridge {
         Arc::new(Bridge {
             queue: Mutex::new(VecDeque::new()),
             pending: AtomicBool::new(false),
+            loaded_at: Mutex::new(None),
         })
+    }
+
+    /// The load of the newest file the core reported.
+    pub(crate) fn loaded_at(&self) -> Option<Instant> {
+        *lock(&self.loaded_at)
     }
 
     /// The listener to give to the core.
@@ -121,6 +137,7 @@ impl PlayerListener for BridgeListener {
     fn on_file_loaded(&self, info: MediaInfo) {
         // Marked here, not after the hop to the main loop, so the measure does not include the wait.
         timing::mark_loaded();
+        *lock(&self.0.loaded_at) = Some(info.loaded_at);
         self.0.push(Raw::Loaded(info));
     }
 

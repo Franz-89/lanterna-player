@@ -80,8 +80,8 @@ fn subpanels_match_existing_choices_and_checked_items() {
     p.key(GearKey::Down, &s);
     assert_eq!(p.key(GearKey::Activate, &s), Outcome::Navigated);
     assert_eq!(p.view, GearView::Subtitles);
-    // Off + 2 tracks + Divider + LoadSubtitles
-    assert_eq!(p.items.len(), 5);
+    // Off + 2 tracks + Divider + LoadSubtitles + Second subtitle
+    assert_eq!(p.items.len(), 6);
     assert_eq!(p.items[0].checked_state(), Some(false));
     assert_eq!(p.items[1].checked_state(), Some(true));
     assert!(p.items[3].is_divider());
@@ -93,6 +93,25 @@ fn subpanels_match_existing_choices_and_checked_items() {
             checked: false,
         }
     );
+
+    // The second subtitle opens a page of the other tracks, without an icon on its row.
+    assert_eq!(
+        p.items[5].subpanel_target(),
+        Some(GearView::SecondarySubtitles)
+    );
+    assert!(matches!(
+        p.items[5].kind,
+        ItemKind::Subpanel { icon: None, .. }
+    ));
+    p.focus_stop(Stop::Item(5));
+    assert_eq!(p.key(GearKey::Activate, &s), Outcome::Navigated);
+    assert_eq!(p.view, GearView::SecondarySubtitles);
+    // Off and the track that is not the primary one.
+    assert_eq!(p.items.len(), 2);
+    assert_eq!(p.items[0].checked_state(), Some(true));
+    assert_eq!(p.key(GearKey::Back, &s), Outcome::Navigated);
+    assert_eq!(p.view, GearView::Subtitles);
+    assert_eq!(p.focus, Stop::Item(5));
 
     // Back returns to the root with the focus on Subtitles.
     assert_eq!(p.key(GearKey::Back, &s), Outcome::Navigated);

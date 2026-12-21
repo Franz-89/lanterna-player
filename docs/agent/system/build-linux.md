@@ -5,9 +5,9 @@ description: How the Linux app builds, installs and ships: Cargo and GTK4 depend
 tags: [linux, build, flatpak, gtk4]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T15:02:53+01:00
+timestamp: 2026-12-21T15:39:02+01:00
 covers: [linux/Cargo.toml, linux/Cargo.lock, linux/build.rs, linux/flatpak/**, linux/data/**, linux/tools/**, linux/src/tests.rs]
-src_hash: 08bc233ed630
+src_hash: fb9e6cf0615a
 ---
 PURPOSE: Build `lanterna` (GTK 4 + libadwaita, Rust) on Linux, install it for one user or as a Flatpak, publish the Flatpak through Lanterna's own GPG-signed repository, and develop it from a Mac in a Fedora VM. Targets Fedora GNOME on Wayland first.
 ENTRY: `cd linux && cargo build --release` → `linux/target/release/lanterna`; `linux/tools/install-local.sh`; `flatpak-builder ... linux/flatpak/io.github.franz_89.lanterna-player.yml`; `linux/flatpak/build-repo.sh`; `linux/tools/vm/vm.sh`
@@ -29,7 +29,7 @@ CONTRACT:
 - The app id is also the Flatpak ref and the repository's `.flatpakref` name: never change it again (users' installs and updates follow it). The keyring cleanup keeps the old id in `speech/keyring.rs` `LEGACY_SCHEMA` on purpose.
 - Release bundles are built on Flatpak branch `stable` and carry the repository URL and key (`build-bundle --repo-url --gpg-keys`), so a bundle install updates from the repository (system/release-ci).
 - Version: `linux/Cargo.toml` equals `windows/Cargo.toml`; the newest `<release version>` in the metainfo must equal it too (release workflow `prepare` job fails otherwise).
-- Core dependency: path `../core` with feature `https-download`; `libsecret` only clears legacy API keys from the keyring.
+- Core dependency: path `../core` with features `https-download` and `subtitle-sync` (alass and WebRTC VAD crates for the audio alignment of subtitles; its audio comes from the ffmpeg found by `cast::find_ffmpeg`); `libsecret` only clears legacy API keys from the keyring.
 - Env: `LANTERNA_MPV_DLL` (libmpv path, default `libmpv.so.2`), `LANTERNA_VIDEO=offload` (dmabuf video path, opt-in), `--measure` flag.
 - After a `linux/Cargo.lock` change regenerate `cargo-sources.json` with `flatpak-cargo-generator.py` (flatpak-builder-tools).
 RULES:

@@ -14,6 +14,10 @@ use crate::speech::source::{self, TrackSource};
 
 pub const SECONDARY_SUBTITLE_POSITION: u8 = 82;
 pub const SECONDARY_SUBTITLE_MAX_POSITION: u8 = 87;
+/// libmpv's `MPV_ERROR_PROPERTY_NOT_FOUND`.
+const MPV_PROPERTY_NOT_FOUND: i32 = -8;
+/// The missing second-subtitle scale was already mentioned in the log.
+static SCALE_NOTED: AtomicBool = AtomicBool::new(false);
 const SECONDARY_DELAY: &str = "file-local-options/secondary-sub-delay";
 pub(super) const SECONDARY_ID: &str = "file-local-options/secondary-sid";
 const SUB_DELAY: &str = "file-local-options/sub-delay";
@@ -202,8 +206,24 @@ impl Shared {
     fn apply_secondary_style(&self, prefs: &SubtitlePrefs) -> Result<()> {
         self.mpv
             .set_property_f64(SECONDARY_DELAY, prefs.secondary_delay.unwrap_or_default())?;
-        self.mpv
-            .set_property_f64("file-local-options/secondary-sub-scale", 0.75)?;
+        // Older libmpv builds have no scale for the second subtitle: it is then drawn at full
+        // size, and the rest of the setup goes on.
+        match self
+            .mpv
+            .set_property_f64("file-local-options/secondary-sub-scale", 0.75)
+        {
+            Err(CoreError::Mpv {
+                code: MPV_PROPERTY_NOT_FOUND,
+                ..
+            }) => {
+                if !SCALE_NOTED.swap(true, Ordering::Relaxed) {
+                    log::debug!(
+                        "this libmpv has no secondary-sub-scale: second subtitle at full size"
+                    );
+                }
+            }
+            other => other?,
+        }
         self.mpv
             .set_property_bool("file-local-options/secondary-sub-visibility", true)?;
         self.update_secondary_position(prefs, self.subtitle_bottom_position())

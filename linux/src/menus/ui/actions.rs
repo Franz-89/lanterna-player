@@ -13,6 +13,7 @@ impl Inner {
             return false;
         };
         let render = crate::tracks::subtitles::track_osd(i18n::audio_track, t);
+        self.cancel_subtitle_sync(false);
         self.controller.select_audio(id);
         self.cast_tracks_changed();
         self.osd(render, theme::OSD_HOLD);
@@ -40,6 +41,8 @@ impl Inner {
                 Box::new(|| i18n::subtitles_off().to_owned())
             }
         };
+        self.cancel_subtitle_sync(false);
+        self.s.borrow_mut().last_secondary_subtitle = None;
         self.auto_user_chose_subtitle();
         self.controller.select_subtitle(id);
         self.cast_tracks_changed();
@@ -62,7 +65,10 @@ impl Inner {
     pub(crate) fn load_subtitles_dialog(self: &Rc<Self>) {
         self.pick_file(
             subtitles_dialog(),
-            |i, path| i.controller.add_subtitle_file(path),
+            |i, path| {
+                i.cancel_subtitle_sync(false);
+                i.controller.add_subtitle_file(path)
+            },
             i18n::subtitles_failed,
         );
     }

@@ -25,6 +25,7 @@ pub(crate) struct GearStatus {
     speed: f64,
     audio: Option<i64>,
     subtitle: Option<i64>,
+    secondary: Option<i64>,
     chapter: Option<usize>,
     casting: bool,
 }
@@ -67,6 +68,7 @@ impl Inner {
             speed: st.speed,
             audio: st.audio_track,
             subtitle: st.subtitle_track,
+            secondary: st.secondary_subtitle_track,
             chapter: self.gear_chapter(st.position),
             casting: self.cast_active(),
         }
@@ -125,6 +127,7 @@ impl Inner {
                 audio_current: st.audio_track,
                 subtitles: of(TrackKind::Subtitle),
                 subtitle_current: st.subtitle_track,
+                secondary: self.secondary_menu_state(),
                 speed: st.speed,
                 is_360: s.projection.is_360(),
                 pip: crate::pip::is_pip(),
@@ -253,6 +256,14 @@ impl Inner {
                 self.pick_subtitle(id);
             }
             GearAction::LoadSubtitles => self.load_subtitles_dialog(),
+            GearAction::SecondarySubtitle(id) => {
+                self.pick_secondary(id);
+            }
+            GearAction::ShowOriginal(original) => {
+                if self.secondary_menu_state().original == Some(original) {
+                    self.toggle_original_subtitle();
+                }
+            }
             GearAction::Chapter { index, .. } => self.seek_to_chapter(index),
         }
     }

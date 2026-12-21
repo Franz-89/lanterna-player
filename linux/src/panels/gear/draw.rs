@@ -90,14 +90,18 @@ impl GearPanel {
             let mid = r.y + r.h / 2.0;
             match &item.kind {
                 ItemKind::Subpanel { icon, value, .. } => {
-                    p.icon(
-                        *icon,
-                        r.x + 10.0 + theme::BAR_ICON_SIZE / 2.0,
-                        mid,
-                        theme::BAR_ICON_SIZE,
-                        icon_color,
-                    );
-                    let label_x = r.x + 44.0;
+                    let label_x = if let Some(icon) = icon {
+                        p.icon(
+                            *icon,
+                            r.x + 10.0 + theme::BAR_ICON_SIZE / 2.0,
+                            mid,
+                            theme::BAR_ICON_SIZE,
+                            icon_color,
+                        );
+                        r.x + 44.0
+                    } else {
+                        r.x + 42.0
+                    };
                     let chev_x = r.right() - 8.0 - theme::ICON_SIZE;
                     p.icon(
                         Icon::ChevronRight,
