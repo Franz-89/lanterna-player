@@ -59,6 +59,15 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
             mpvOptions: [], settings: loaded, listener: self)
     }
 
+    #if DEBUG
+    /// For tests: a controller around a player the test makes itself (it is given the controller to use as the
+    /// player's listener), so a test can run the real commands without a window's renderer.
+    init(settings: Settings, makePlayer: (PlayerController) throws -> Player) rethrows {
+        self.settings = settings
+        player = try makePlayer(self)
+    }
+    #endif
+
     /// Applies and keeps changed settings: the core re-applies what it can to the current file and the next
     /// ones (the language preferences only from the next video), and the file is written so a restart keeps them.
     func updateSettings(_ new: Settings) {

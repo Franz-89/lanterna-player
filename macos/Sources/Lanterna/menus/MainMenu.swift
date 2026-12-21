@@ -123,6 +123,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             add(menu, Strings.text(.playlistTitle), #selector(showPlaylist(_:)), command: .playlist)
             menu.addItem(lazySubmenu(Strings.text(.menuIntro), introMenu, command: .introMenu))
             menu.addItem(lazySubmenu(Strings.text(.menuSleepTimer), sleepMenu, command: .sleepMenu))
+            add(menu, Strings.text(.remoteMenu), #selector(showPhoneRemote(_:)), command: .phoneRemote)
         })
         main.addItem(submenu(Strings.audioMenu) { menu in
             audioTopMenu = menu

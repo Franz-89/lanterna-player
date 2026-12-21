@@ -188,3 +188,20 @@ fn phone_commands_change_libmpv_state_and_updates_stream_back() {
         assert!(update["position"].as_f64().unwrap() >= 5.9);
     });
 }
+
+#[test]
+fn phones_connecting_and_leaving_are_reported_without_polling() {
+    let (remote, _) = remote(Arc::new(LanHttp::default()));
+    let (changes, seen) = mpsc::channel();
+    remote.on_clients_changed(move || {
+        let _ = changes.send(());
+    });
+    let (address, target) = host_port(&remote.address());
+    let mut events = BufReader::new(get(&address, &format!("{target}events"), &address));
+    sse(&mut events);
+    seen.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!(remote.clients().len(), 1);
+    drop(events);
+    seen.recv_timeout(Duration::from_secs(5)).unwrap();
+    wait_for(5, "the phone to leave", || remote.clients().is_empty());
+}

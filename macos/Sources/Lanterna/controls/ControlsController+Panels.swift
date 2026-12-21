@@ -27,6 +27,9 @@ extension ControlsController {
     /// ⌘I and the Video menu: opens the playback statistics, or closes them when they are open.
     func toggleStatistics() { statistics.toggle() }
 
+    /// Playback > Phone remote control…: opens the panel with the QR code, switching the remote on when it is off.
+    func showPhoneRemote() { phoneRemote.open() }
+
     /// "Informazioni su Lanterna": opens the About panel in the settings' place.
     func showAbout() {
         guard !window.isPip else { return }
@@ -57,6 +60,7 @@ extension ControlsController {
         }
         created.onPlayPlaylistItem = { [weak self] index, path in self?.playPlaylistItem(index: index, path: path) }
         created.onLanguageChanged = { [weak self] in self?.onLanguageChanged?() }
+        created.onRemoteLanguageChanged = { [weak self] in self?.createdPhoneRemote?.languageChanged() }
         created.onSettingChanged = { [weak self] row in
             self?.series.settingsChanged()
             self?.onSettingChanged?(row)
@@ -67,6 +71,7 @@ extension ControlsController {
         created.onAction = { [weak self] row in
             if row == .speechSpace { self?.speech.deleteModels() }
             if row == .statisticsCopy { self?.createdStatistics?.copyReport() }
+            if row == .remoteAddress || row == .remoteStop { self?.createdPhoneRemote?.perform(row) }
         }
         settingsPanel = created
         return created

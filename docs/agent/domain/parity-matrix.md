@@ -5,7 +5,7 @@ description: What differs between the Windows, macOS and Linux apps today, which
 tags: [parity, platforms]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T19:29:31+01:00
+timestamp: 2026-12-21T19:31:16+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -18,7 +18,7 @@ RULES:
 GOTCHAS:
 - Phone remote differences: Linux asks the same OK/Cancel question as Windows before every start, but has no public-network detection (nothing on Linux reports it; a blocking firewall zone is the user's). Windows has no guard for commands behind a dialog; Linux (and macOS) let only play/pause, seek, volume and mute act behind one and drop the rest.
 - Open gaps (fix on the named platform):
-  - macOS lacks the Playback menu entry, QR/link/code panel, connected-phone list and phone session start, stop and exit integration. It exposes no localized browser remote, playback or playlist commands, track and speed selection, full-screen control, skip prompts, thumbnails or live state over SSE. Core owns the browser assets and authenticated LAN protocol. Platform permission integration follows each OS. Linux has all of it (no firewall prompt, as for casting).
+  - Phone remote control: all three have the menu entry, panel, session and commands. macOS and Linux ask for consent before each start as Windows does, but have no public-network detection and no firewall flow. Behind a dialog or sheet macOS and Linux act only on play/pause, seek, volume and mute from the phone; Windows has no such guard. The macOS context menu holds the entry only while a file is open, because that menu's Playback submenu is off without one.
   - Series playback and "Mark the intro" (Playback ▸ Series intro, Shift+X; the intro found by sound in the other episodes of the folder) are on all three apps. The intro fingerprint (`media::intro`) is core. macOS shows the clock as `1:05` in "Mark intro end here (started at 1:05)" where Windows writes `01:05`, and its menu bar copy of the start entry carries no ⇧X hint.
   - macOS opens an explicitly selected Insta360 LRV directly. Windows and Linux offer full resolution when a complete original is beside it (`windows/src/video/engine.rs`, `windows/src/dialogs/open_files.rs`; Linux `linux/src/app/controller/commands.rs`, `linux/src/dialogs/ui.rs`).
   - macOS cuts a notice wider than `OSD_W` on one line (macos/Sources/Lanterna/controls/OSDView.swift, `byTruncatingTail`); Windows and Linux wrap it onto up to 3 lines (`notice::pill_height`).

@@ -11,6 +11,7 @@ extension MainMenu {
     @objc func showAbout(_ sender: Any?) { controls.showAbout() }
     @objc func openAddress(_ sender: Any?) { openAddressSheet() }
     @objc func showStatistics(_ sender: Any?) { controls.toggleStatistics() }
+    @objc func showPhoneRemote(_ sender: Any?) { controls.showPhoneRemote() }
     /// The submenu's own item: it only needs an action so that it can be enabled and disabled.
     @objc func openSubmenu(_ sender: Any?) {}
     @objc func runMenuAction(_ sender: NSMenuItem) {
@@ -49,6 +50,7 @@ extension MainMenu {
         case .togglePip: togglePip(nil)
         case .openFile: openFile()
         case .openAddress: openAddress(nil)
+        case .phoneRemote: showPhoneRemote(nil)
         case .showStatistics: showStatistics(nil)
         case .openSettings: showSettings(nil)
         case .openAbout: showAbout(nil)
