@@ -10,6 +10,9 @@ final class InputController {
     private let player: () -> PlayerController?
     /// Builds the right-click menu (set once the menu bar exists).
     var contextMenu: (() -> NSMenu)?
+    /// Shows a menu from the keyboard at a point of the content view; it returns when the menu closes. Tests replace
+    /// it, since the real one waits for a person.
+    var presentMenu: (NSMenu, NSPoint, NSView) -> Void = { menu, point, view in menu.popUp(positioning: nil, at: point, in: view) }
     /// ⌘V: plays the copied address (set by the app delegate).
     var onPasteAddress: (() -> Void)?
 
@@ -73,6 +76,8 @@ final class InputController {
         case .pasteAddress:
             onPasteAddress?()
             return true
+        case .showContextMenu:
+            return showContextMenuFromKeyboard()
         case .skipChapter:
             guard controls.hasMedia else { return false }
             controls.series.skipNow()
@@ -133,7 +138,7 @@ final class InputController {
         case .toggleFillScreen: controls.toggleFillScreen()
         case .nextFile: controls.stepFile(forward: true)
         case .previousFile: controls.stepFile(forward: false)
-        case .toggleFullscreen, .leaveFullscreen, .togglePip, .skipChapter, .markIntro, .cycleSleepTimer, .pasteAddress, .look, .zoomView, .resetView: break
+        case .toggleFullscreen, .leaveFullscreen, .togglePip, .skipChapter, .markIntro, .cycleSleepTimer, .pasteAddress, .showContextMenu, .look, .zoomView, .resetView: break
         }
         return true
     }
@@ -228,6 +233,26 @@ final class InputController {
         guard !controls.look.isDragging, let menu = contextMenu?(), let view = window.contentView else { return }
         controls.look.cancelMotion()
         NSMenu.popUpContextMenu(menu, with: event, for: view)
+    }
+
+    /// ⇧F10, the Menu key, ⌃↩: the menu of the video opens by the control the keyboard is on, else in the middle of
+    /// the video, with nothing chosen: the arrows move into it. Not while a sheet is up or a 360 drag is looking around.
+    /// Text being edited never gets here (`keyDown`), and a menu that is open keeps its own keys.
+    func showContextMenuFromKeyboard() -> Bool {
+        guard window.attachedSheet == nil, !controls.look.isDragging, !controls.menuOpen, let view = window.contentView,
+            let menu = contextMenu?()
+        else { return false }
+        controls.look.cancelMotion()
+        presentMenu(menu, Self.menuSpot(in: view, focus: controls.keyboardFocusView), view)
+        return true
+    }
+
+    /// The point a keyboard menu opens at: the bottom left of the focused control (its top left when the view is not
+    /// flipped), else the middle of the view, as on Windows.
+    static func menuSpot(in view: NSView, focus: NSView?) -> NSPoint {
+        guard let focus, focus.window === view.window else { return NSPoint(x: view.bounds.midX, y: view.bounds.midY) }
+        let frame = view.convert(focus.bounds, from: focus)
+        return NSPoint(x: frame.minX, y: view.isFlipped ? frame.maxY : frame.minY)
     }
 
     func mouseDragged(_ event: NSEvent) {

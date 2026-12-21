@@ -166,6 +166,13 @@ pub fn is_media_file(path: String) -> bool {
     lc::media::formats::is_media_file(Path::new(&path))
 }
 
+/// The full-resolution recording to offer for an Insta360 low-resolution preview (LRV) the user opened,
+/// or `None` when the file is not a preview or its original is missing or incomplete.
+#[uniffi::export]
+pub fn full_resolution_for_lrv(path: String) -> Option<String> {
+    lc::video360::insta360::full_resolution_for_lrv(Path::new(&path)).map(|p| path_string(&p))
+}
+
 /// The track to select after `current` when cycling through `ids` (in track order): the first one when
 /// `current` is not in the list, `None` ("off") after the last one when `allow_off`, else the first again.
 #[uniffi::export]

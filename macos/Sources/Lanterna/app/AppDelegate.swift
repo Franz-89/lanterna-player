@@ -20,6 +20,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var pendingFile: MediaFiles.OpenRequest?
     /// The address sheet is on screen.
     var addressSheetOpen = false
+    /// Counts the requests to open something: an answer or a lookup that belongs to an older one is dropped.
+    var openGeneration = 0
+    /// The question "play at full resolution?", while its sheet is on screen.
+    var fullResolutionAlert: NSAlert?
     /// Whether `NowPlaying` is created: Control Center, the media keys and the Dock menu. A test turns it off so it
     /// never touches the person's media keys. It does not affect the recent-documents list (that is `systemRecents`).
     var integratesWithSystem = true

@@ -51,6 +51,8 @@ enum KeyAction: Equatable {
     case cycleSleepTimer
     /// ⌘V : plays the address on the clipboard.
     case pasteAddress
+    /// ⇧F10, the Menu key, ⌃↩ : the context menu, at the focused control or the middle of the video.
+    case showContextMenu
 
     /// Whether the action belongs to 360 video: elsewhere the key is left alone.
     var needs360: Bool {
@@ -72,6 +74,8 @@ enum KeyAction: Equatable {
 /// Key press to action. Pure: no AppKit state, so the table can be tested.
 enum KeyMap {
     static let returnKey: UInt16 = 36, keypadEnter: UInt16 = 76, escape: UInt16 = 53
+    /// F10 and the Menu key of a PC keyboard (`kVK_F10`, `kVK_ContextualMenu`).
+    static let f10: UInt16 = 109, contextMenu: UInt16 = 110
     static let left: UInt16 = 123, right: UInt16 = 124, down: UInt16 = 125, up: UInt16 = 126
 
     /// `characters` is `charactersIgnoringModifiers`. Keys with ⌘, ⌃ or ⌥ are never ours (menu shortcuts
@@ -81,11 +85,16 @@ enum KeyMap {
         let mods = modifiers.intersection([.command, .control, .option, .shift])
         if let action = view360Action(keyCode: keyCode, characters: characters, modifiers: mods) { return action }
         if mods == [.command], characters?.lowercased() == "v" { return .pasteAddress }
+        // ⌃↩ is the system's own shortcut for the context menu on macOS 15 and later; bound here so that it works
+        // wherever the system leaves it to the app.
+        if mods == [.control], keyCode == returnKey || keyCode == keypadEnter { return .showContextMenu }
         let shift = mods == [.shift]
         guard mods.isEmpty || shift else { return nil }
         switch keyCode {
         case returnKey, keypadEnter: return shift ? nil : .toggleFullscreen
         case escape: return shift ? nil : .leaveFullscreen
+        case f10: return shift ? .showContextMenu : nil
+        case contextMenu: return shift ? nil : .showContextMenu
         case left: return shift ? .frameOrMinute(forward: false) : .seekStep(direction: -1)
         case right: return shift ? .frameOrMinute(forward: true) : .seekStep(direction: 1)
         case up: return shift ? nil : .volumeStep(direction: 1)

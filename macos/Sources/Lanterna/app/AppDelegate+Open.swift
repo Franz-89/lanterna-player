@@ -15,15 +15,53 @@ extension AppDelegate {
     }
 
     /// Opens a request. While the player is still starting the request waits (`pendingFile`); when it
-    /// could not start, there is nothing to open with and the error is shown.
+    /// could not start, there is nothing to open with and the error is shown. An Insta360 preview with its
+    /// complete original beside it first asks, in a sheet, whether to play the original; a request that comes
+    /// meanwhile replaces the question and the one it belonged to.
     func open(_ request: MediaFiles.OpenRequest) {
         controls?.dismissTransient()
-        guard let controller else {
+        guard controller != nil else {
             if engineFailed { controls.showError(Strings.text(.errorEngine)) } else { pendingFile = request }
             return
         }
-        controller.open(request, refused: { [weak self] message in self?.openRefused(message) },
-                        failed: { [weak self] message in self?.openFailed("\(Strings.cannotOpen): \(message)") })
+        openGeneration += 1
+        let generation = openGeneration
+        cancelFullResolutionQuestion()
+        guard Insta360FullResolution.mayOffer(for: request) else { start(request); return }
+        // The original is looked up on the disk, off the main thread: a slow volume must not freeze the window.
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let full = Insta360FullResolution.fullResolution(for: request)
+            DispatchQueue.main.async {
+                guard let self, generation == self.openGeneration else { return }
+                if let full { self.askFullResolution(request, full: full, generation: generation) } else { self.start(request) }
+            }
+        }
+    }
+
+    private func start(_ request: MediaFiles.OpenRequest) {
+        controller?.open(request, refused: { [weak self] message in self?.openRefused(message) },
+                         failed: { [weak self] message in self?.openFailed("\(Strings.cannotOpen): \(message)") })
+    }
+
+    /// The sheet of the window: "Play at full resolution" is the default button, Esc keeps the preview. With no
+    /// window to hang it on, or another sheet already up, the preview plays as it was opened.
+    private func askFullResolution(_ request: MediaFiles.OpenRequest, full: MediaFiles.OpenRequest, generation: Int) {
+        guard window.isVisible || window.isMiniaturized, window.attachedSheet == nil else { return start(request) }
+        let alert = MainActor.assumeIsolated { ConfirmDialog.makeAlert(Insta360FullResolution.text, buttons: .fullResolution) }
+        fullResolutionAlert = alert
+        alert.beginSheetModal(for: window) { [weak self] response in
+            // A newer request already ended the question: nothing starts for this one.
+            guard let self, generation == self.openGeneration else { return }
+            self.fullResolutionAlert = nil
+            self.start(response == .alertFirstButtonReturn ? full : request)
+        }
+    }
+
+    /// Ends the question that is on screen, if any, without answering it.
+    func cancelFullResolutionQuestion() {
+        guard let alert = fullResolutionAlert else { return }
+        fullResolutionAlert = nil
+        window.endSheet(alert.window, returnCode: .abort)
     }
 
     /// Adds the file to the recent list (File > Apri recenti, the Dock and Finder). Not before the first

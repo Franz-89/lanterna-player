@@ -7,12 +7,15 @@ Timing.detailed = arguments.measure
 Timing.mark("main")
 Prewarm.start()
 let startup = Startup()
-startup.begin(file: arguments.file)
+// A file that may be an Insta360 preview waits for the window: the question about its original is a sheet.
+let askFirst = arguments.file.map(Insta360FullResolution.mayBePreview) ?? false
+startup.begin(file: askFirst ? nil : arguments.file)
 
 let app = NSApplication.shared
 Timing.mark("appShared")
 let delegate = AppDelegate(initialFile: arguments.file, measure: arguments.measure, startup: startup)
 app.delegate = delegate
+if askFirst, let file = arguments.file { delegate.pendingFile = .single(file) }
 app.setActivationPolicy(.regular)
 InterfaceLanguage.applyAtLaunch()
 delegate.prepare()
