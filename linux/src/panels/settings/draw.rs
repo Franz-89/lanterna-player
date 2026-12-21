@@ -1,7 +1,7 @@
 //! Drawing the settings panel.
 
 use crate::controls::layout::Rect;
-use crate::controls::model::Icon;
+use crate::draw::icons::Icon;
 use crate::draw::paint::{Align, Font, Painter};
 use crate::i18n;
 use crate::panels::panel::Frame;
@@ -186,7 +186,7 @@ pub(crate) fn draw_row(p: &Painter, s: &SettingsPanel, i: usize, row: &Row) {
                     hl(part).unwrap_or(theme::BUTTON_BG),
                 );
                 let (cx, cy) = button.center();
-                p.icon(icon, cx, cy, theme::CHEVRON_SIZE, theme::ICON);
+                p.icon(icon, cx, cy, theme::PANEL_ICON_SIZE, theme::ICON);
             }
             let value = options.get(*selected).map_or("", String::as_str);
             p.text(

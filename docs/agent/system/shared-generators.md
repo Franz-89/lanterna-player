@@ -5,7 +5,7 @@ description: The shared translation and theme files in shared/ and the build-tim
 tags: [i18n, theme, build, generators]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T08:59:40+01:00
+timestamp: 2026-12-21T15:02:53+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -13,7 +13,7 @@ PURPOSE: Interface texts (ten languages) and interface values (colours, sizes, d
 ENTRY: `shared/i18n/<lang>.toml`, `shared/theme/theme.toml`, `shared/icons/material/*.svg`; generators: `shared/build/i18n_catalog.rs`, `shared/build/theme_values.rs`, `shared/build/icons.rs` (included by `windows/kit/build.rs` and `linux/build.rs` with `#[path]`), `macos/tools/gen-strings.py`, `macos/tools/gen-theme.py` (run by `macos/build.sh`)
 FLOW:
 1. Windows: `windows/kit/build.rs` → `i18n_catalog::load_dir(shared/i18n)`, `validate`, `generate` → `OUT_DIR/i18n.rs` (`Lang`, `Key`, `TEXT` table); `theme_values::generate(shared/theme/theme.toml)` → `OUT_DIR/theme.rs`; `icons::generate(shared/icons/material)` parses `*.svg` into absolute M/L/C/Q/Z paths inside `0..=24` and writes `OUT_DIR/icons.rs` (`Icon`, `PathOp`, `Icon::ALL`, `Icon::ops`). Installer, file types, cast and phone remote text lives in the shared catalog. Phone pairing serves these texts and the generated palette to the embedded page.
-2. Linux: `linux/build.rs` loads `shared/i18n` and `linux/i18n`, asserts both hold the same language set, validates each against its own Italian file, merges them (a Linux key repeating a shared key is a build error), generates `i18n.rs`; same `theme.rs` as Windows.
+2. Linux: `linux/build.rs` loads `shared/i18n` and `linux/i18n`, asserts both hold the same language set, validates each against its own Italian file, merges them (a Linux key repeating a shared key is a build error), generates `i18n.rs`; same `theme.rs` as Windows; `icons::load_svg_icons` + `render_rust` write `OUT_DIR/icons.rs` (consumed by `linux/src/draw/icons.rs`).
 3. macOS: `gen-strings.py` merges `shared/i18n` with `macos/i18n` (Mac file wins) into static Swift tables; `gen-theme.py` writes `extension Theme` constants (durations in seconds, names in lowerCamelCase). `build.sh --check` runs the two `test_gen_*.py` and a trial theme generation.
 4. Apps read the generated tables at start and on language change (features/i18n, features/theme); nothing is read from disk at run time.
 DATA:

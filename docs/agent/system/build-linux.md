@@ -5,9 +5,9 @@ description: How the Linux app builds, installs and ships: Cargo and GTK4 depend
 tags: [linux, build, flatpak, gtk4]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T23:12:27+01:00
+timestamp: 2026-12-21T15:02:53+01:00
 covers: [linux/Cargo.toml, linux/Cargo.lock, linux/build.rs, linux/flatpak/**, linux/data/**, linux/tools/**, linux/src/tests.rs]
-src_hash: f0a34c00904e
+src_hash: 08bc233ed630
 ---
 PURPOSE: Build `lanterna` (GTK 4 + libadwaita, Rust) on Linux, install it for one user or as a Flatpak, publish the Flatpak through Lanterna's own GPG-signed repository, and develop it from a Mac in a Fedora VM. Targets Fedora GNOME on Wayland first.
 ENTRY: `cd linux && cargo build --release` → `linux/target/release/lanterna`; `linux/tools/install-local.sh`; `flatpak-builder ... linux/flatpak/io.github.franz_89.lanterna-player.yml`; `linux/flatpak/build-repo.sh`; `linux/tools/vm/vm.sh`
@@ -23,6 +23,7 @@ DATA:
 - App id and file names: `io.github.franz_89.lanterna-player` (desktop file, metainfo with `<release>` entries, icons under `data/icons/hicolor/<size>/apps/`).
 - Flatpak sandbox: Wayland + fallback X11, DRI, PulseAudio, `--filesystem=host:ro` (folder playlist and sibling subtitles), `xdg-pictures/Lanterna:create` (screenshots), own name `org.mpris.MediaPlayer2.lanterna`, `--share=network` (DLNA search and HTTP server).
 - Repository: served at `https://lanternaplayer.com/flatpak` (`repo/`, `lanterna.flatpakrepo`, `lanterna-player.flatpakref`); ref `app/io.github.franz_89.lanterna-player/<arch>/stable`; signing key fingerprint `68E0187644BFA42C06520C93B92B0CDA0C43446C` (private key only in the `FLATPAK_GPG_PRIVATE_KEY` secret, public key `flatpak/lanterna-repo.gpg`).
+- The Apache-2.0 licence of the Material Symbols icons (`shared/icons/material/LICENSE`) is installed as `licenses/Material-Symbols-Apache-2.0.txt` and listed in the notices.
 - Licence texts of the built libraries are installed to `/app/share/lanterna/licenses/` plus `THIRD-PARTY-NOTICES.txt`, `THIRD-PARTY-RUST.txt` (generated during the build by `tools/gen-rust-notices.py` from the vendored crates) and `licenses-README.txt` (what the About panel lists); Lanterna's own `LICENSE` goes to `/app/share/licenses/<app-id>/`; keep module licence `install` lines in sync with new modules.
 CONTRACT:
 - The app id is also the Flatpak ref and the repository's `.flatpakref` name: never change it again (users' installs and updates follow it). The keyring cleanup keeps the old id in `speech/keyring.rs` `LEGACY_SCHEMA` on purpose.

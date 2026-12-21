@@ -424,3 +424,41 @@ fn the_wheel_is_the_volume_on_flat_video() {
         }
     }
 }
+
+#[test]
+fn youtube_keys_map_without_conflicts() {
+    assert_eq!(map_key(c('c'), NONE, false), Some(Command::ToggleSubtitles));
+    assert_eq!(map_key(c('s'), NONE, false), Some(Command::CycleSubtitles));
+    assert_eq!(map_key(c(','), NONE, false), Some(Command::FrameStep(-1)));
+    assert_eq!(map_key(c('.'), NONE, false), Some(Command::FrameStep(1)));
+    // `<` and `>` need Shift on most layouts: the character is what counts.
+    assert_eq!(map_key(c('<'), SHIFT, false), Some(Command::SpeedStep(-1)));
+    assert_eq!(map_key(c('>'), SHIFT, false), Some(Command::SpeedStep(1)));
+    assert_eq!(map_key(c('['), NONE, false), Some(Command::SpeedStep(-1)));
+    for d in 0u8..=9 {
+        let ch = (b'0' + d) as char;
+        assert_eq!(map_key(c(ch), NONE, false), Some(Command::SeekPercent(d)));
+        // On layouts where the digits need Shift the character still counts.
+        assert_eq!(map_key(c(ch), SHIFT, false), Some(Command::SeekPercent(d)));
+    }
+    // What was already there keeps its meaning.
+    assert_eq!(map_key(c(','), CTRL, false), Some(Command::OpenSettings));
+    assert_eq!(map_key(c('s'), CTRL, false), Some(Command::Screenshot));
+}
+
+#[test]
+fn the_youtube_keys_are_in_the_shortcuts_panel_and_repeat_where_it_makes_sense() {
+    let find = |command| BINDINGS.iter().find(|b| b.command == command).unwrap();
+    assert_eq!(caps(find(Command::ToggleSubtitles), false), ["C"]);
+    assert_eq!(caps(find(Command::FrameStep(1)), false), ["."]);
+    assert!(
+        BINDINGS
+            .iter()
+            .filter(|b| matches!(b.command, Command::SeekPercent(_)))
+            .count()
+            >= 10
+    );
+    assert!(repeats(Command::FrameStep(1)));
+    assert!(!repeats(Command::SeekPercent(5)));
+    assert!(!repeats(Command::ToggleSubtitles));
+}

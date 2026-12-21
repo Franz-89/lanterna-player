@@ -90,7 +90,7 @@ impl Inner {
 
     /// The compact bar and the content area follow the window: full screen has the big cover and
     /// the normal bar, the window has the small one under the header bar.
-    pub(super) fn sync_audio_view(&self) {
+    pub(super) fn sync_audio_view(self: &Rc<Self>) {
         let compact = audio_mode::audio_compact(&self.window);
         let top = if compact {
             audio_mode::header_height(&self.header) as f32
@@ -112,13 +112,13 @@ impl Inner {
     }
 
     /// Full screen or maximizing started or ended: the compact size (or the big layout) follows.
-    pub(crate) fn audio_window_changed(&self) {
+    pub(crate) fn audio_window_changed(self: &Rc<Self>) {
         audio_mode::settle_audio(&self.window, &self.header);
         self.sync_audio_view();
     }
 
     /// The window was given a new size: only its width may change in the compact window.
-    pub(crate) fn audio_resized(&self) {
+    pub(crate) fn audio_resized(self: &Rc<Self>) {
         audio_mode::hold_audio_size(&self.window, &self.header);
         if self.is_audio() {
             self.sync_audio_view();

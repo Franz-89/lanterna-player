@@ -39,6 +39,7 @@ impl Inner {
         self.focus_clear();
         self.set_hot(None);
         self.apply_controls();
+        self.sync_volume_expand();
         self.animate(Target::Controls, 0.0, theme::FADE_OUT);
     }
 
@@ -136,7 +137,7 @@ impl Inner {
                 s.last_activity.elapsed(),
             )
         };
-        let busy = busy || self.pointer_on_controls();
+        let busy = busy || self.pointer_on_controls() || self.volume_expanded();
         if busy || idle < theme::HIDE_AFTER {
             // A pointer resting on the controls keeps them; check again later.
             let wait = if busy {

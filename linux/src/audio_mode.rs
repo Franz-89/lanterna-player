@@ -44,9 +44,9 @@ pub fn is_audio() -> bool {
 /// Width the compact window opens with: the remembered one (never below the minimum, never wider
 /// than `max`, the monitor) or the default.
 pub fn audio_width(remembered: Option<u32>, max: Option<i32>) -> u32 {
-    let wanted = remembered.unwrap_or(theme::AUDIO_CLIENT_W);
+    let wanted = remembered.unwrap_or(theme::AUDIO_WINDOW_DEFAULT_W);
     let max = max.map_or(u32::MAX, |m| m.max(0) as u32);
-    wanted.min(max).max(theme::AUDIO_MIN_W)
+    wanted.min(max).max(theme::AUDIO_WINDOW_MIN_W)
 }
 
 /// Window size of the compact window of `width`, under a header bar `top` tall.
@@ -61,7 +61,7 @@ pub fn load_audio_width(dir: &std::path::Path) -> Option<u32> {
         .trim()
         .parse::<u32>()
         .ok()
-        .filter(|w| *w >= theme::AUDIO_MIN_W)
+        .filter(|w| *w >= theme::AUDIO_WINDOW_MIN_W)
 }
 
 /// Remembers the width of the compact window.
@@ -125,7 +125,7 @@ pub fn audio_initial(width: Option<u32>, monitor: Option<(i32, i32)>) -> Initial
 
 /// The user (or the first allocation) gave the compact window this width.
 pub fn note_audio_width(width: i32) {
-    if width >= theme::AUDIO_MIN_W as i32 {
+    if width >= theme::AUDIO_WINDOW_MIN_W as i32 {
         AUDIO.with(|a| a.borrow_mut().width = Some(width as u32));
     }
 }
@@ -204,7 +204,7 @@ pub fn settle_audio(window: &adw::ApplicationWindow, header: &adw::HeaderBar) {
     });
     let width = audio_width(width, monitor_size(window).map(|m| m.0));
     let (w, h) = audio_window_size(width, top);
-    window.set_size_request(theme::AUDIO_MIN_W as i32, h);
+    window.set_size_request(theme::AUDIO_WINDOW_MIN_W as i32, h);
     window.set_default_size(w, h);
 }
 
@@ -251,7 +251,7 @@ pub fn hold_audio_size(window: &adw::ApplicationWindow, header: &adw::HeaderBar)
     AUDIO.with(|a| a.borrow_mut().top = top);
     let (_, target) = audio_window_size(0, top);
     if h != target {
-        window.set_size_request(theme::AUDIO_MIN_W as i32, target);
+        window.set_size_request(theme::AUDIO_WINDOW_MIN_W as i32, target);
         window.set_default_size(w, target);
     } else {
         note_audio_width(w);

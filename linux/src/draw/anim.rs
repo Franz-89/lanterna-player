@@ -20,6 +20,8 @@ pub enum Target {
     ViewReset,
     /// Hover amount 0..1 of a widget.
     Hover(WidgetId),
+    /// How far the volume slider has opened beside the speaker, 0..1.
+    VolumeExpand,
 }
 
 /// Cubic ease-out: fast start, gentle stop.

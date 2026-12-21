@@ -7,7 +7,7 @@ use super::playlist::PlaylistPanel;
 use super::settings::SettingsPanel;
 use super::shortcuts::ShortcutsPanel;
 use crate::controls::layout::Rect;
-use crate::controls::model::Icon;
+use crate::draw::icons::Icon;
 use crate::draw::paint::{Align, Font, Painter};
 use crate::theme::{self, Color};
 
@@ -128,7 +128,7 @@ pub(crate) fn draw_header(
     p.fill_rrect(close, close.h / 2.0, close_bg.unwrap_or(theme::BUTTON_BG));
     p.stroke_rrect(close, close.h / 2.0, p.hairline, theme::BUTTON_BORDER);
     let (cx, cy) = close.center();
-    p.icon(Icon::Close, cx, cy, theme::CHEVRON_SIZE, theme::ICON);
+    p.icon(Icon::Close, cx, cy, theme::PANEL_ICON_SIZE, theme::ICON);
     if close_focused {
         p.focus(close, close.h / 2.0);
     }

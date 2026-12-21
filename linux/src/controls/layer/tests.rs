@@ -49,6 +49,110 @@ pub(crate) fn render_png(dir: &str) {
         m.bar.apply_view(&view(ab_loop));
         m
     };
+    // The bar as on Windows: the slider open with a boost volume, the subtitles and the gear on,
+    // a TV, the seek preview with a chapter name, a narrow window and the compact audio window.
+    let full_view = |tweak: &dyn Fn(&mut BarView)| {
+        let mut v = view(AbLoop::Off);
+        v.has_subtitles = true;
+        v.chapters = vec![0.0, 200.0, 400.0];
+        tweak(&mut v);
+        v
+    };
+    let mut m = model(AbLoop::Off);
+    m.bar.apply_view(&full_view(&|v| {
+        v.volume = 115.0;
+        v.subtitles_on = true;
+        v.gear_open = true;
+        v.cast_available = true;
+    }));
+    m.bar.set_volume_expand(1.0);
+    frame("bar-volume-open", &m);
+    m.bar.set_volume_expand(0.0);
+    m.bar.apply_view(&full_view(&|v| {
+        v.volume = 40.0;
+        v.paused = true;
+        v.show_remaining = true;
+        v.cast_available = true;
+        v.casting = true;
+        v.has_previous = false;
+    }));
+    if let Some(w) = m.bar.widget_mut(WidgetId::Seek) {
+        w.hover_t = 1.0;
+    }
+    if let Some(w) = m.bar.widget_mut(WidgetId::Fullscreen) {
+        w.hover_t = 1.0;
+    }
+    frame("bar-casting-hover", &m);
+    for (name, chapter, thumb) in [
+        ("tooltip-picture-chapter", Some("The long road home"), true),
+        ("tooltip-chapter", Some("Chapter 2"), false),
+        ("tooltip-time", None, false),
+    ] {
+        let mut m = model(AbLoop::Off);
+        m.bar.apply_view(&full_view(&|_| {}));
+        let bar_y = m.bar_rect(w, h).y;
+        m.tooltip = Some(Tooltip {
+            text: "4:10".into(),
+            chapter: chapter.map(str::to_owned),
+            anchor_x: 520.0,
+            with_thumb: thumb,
+            thumb: None,
+            aspect: 16.0 / 9.0,
+        });
+        let _ = bar_y;
+        frame(name, &m);
+    }
+    let mut narrow = model(AbLoop::Off);
+    narrow.sync_geometry(480.0, 300.0);
+    narrow.bar.apply_view(&full_view(&|_| {}));
+    let snap = gtk::Snapshot::new();
+    snap.append_color(
+        &gtk::gdk::RGBA::new(0.35, 0.45, 0.55, 1.0),
+        &gtk::graphene::Rect::new(0.0, 0.0, 480.0, 300.0),
+    );
+    let cache = RefCell::new(crate::draw::paint::Cache::new());
+    draw(&Painter::new(&snap, &widget, &cache), &narrow, 480.0, 300.0);
+    crate::platform::test_support::save_png(
+        &snap.to_node().expect("something was drawn"),
+        &format!("{dir}/bar-narrow-480x300.png"),
+    );
+    for (name, width) in [
+        ("audio-default", theme::AUDIO_WINDOW_DEFAULT_W as f32),
+        ("audio-min", theme::AUDIO_WINDOW_MIN_W as f32),
+    ] {
+        let (aw, ah) = (width, theme::AUDIO_CLIENT_H as f32);
+        let mut m = Model {
+            wanted: true,
+            empty: false,
+            controls_t: 1.0,
+            audio: Some(AudioView {
+                compact: true,
+                top: 0.0,
+                title: "A song title".into(),
+                details: "The Artist \u{b7} The Album".into(),
+                cover: None,
+            }),
+            ..Model::default()
+        };
+        m.bar.set_audio(true);
+        m.sync_geometry(aw, ah);
+        m.bar.apply_view(&BarView {
+            audio_mode: true,
+            ..full_view(&|_| {})
+        });
+        m.bar.set_volume_expand(1.0);
+        let snap = gtk::Snapshot::new();
+        snap.append_color(
+            &gtk::gdk::RGBA::new(0.12, 0.12, 0.14, 1.0),
+            &gtk::graphene::Rect::new(0.0, 0.0, aw, ah),
+        );
+        let cache = RefCell::new(crate::draw::paint::Cache::new());
+        draw(&Painter::new(&snap, &widget, &cache), &m, aw, ah);
+        crate::platform::test_support::save_png(
+            &snap.to_node().expect("something was drawn"),
+            &format!("{dir}/{name}-{}x{}.png", aw as i32, ah as i32),
+        );
+    }
     frame("ab-point", &model(AbLoop::Point(120.0)));
     frame("ab-range", &model(AbLoop::Range(120.0, 300.0)));
     // The indicator of the automatic translation, with and without the controls.
