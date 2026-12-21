@@ -4,7 +4,7 @@ use super::*;
 
 #[test]
 fn extensions_are_unique_lowercase_and_dotless() {
-    assert_eq!(VIDEO_EXTENSIONS.len(), 54);
+    assert_eq!(VIDEO_EXTENSIONS.len(), 55);
     assert_eq!(AUDIO_EXTENSIONS.len(), 48);
     let mut seen = HashSet::new();
     for &extension in VIDEO_EXTENSIONS.iter().chain(AUDIO_EXTENSIONS) {

@@ -16,7 +16,7 @@ pub const VIDEO_EXTENSIONS: &[&str] = &[
     "flv", "f4v", "ts", "mts", "m2ts", "m2t", "mpg", "mpeg", "m2v", "vob", "ogv", "ogm", "mxf",
     "rm", "rmvb", "dv", "3gpp", "3gp2", "m1v", "mpe", "m2p", "tod", "tp", "trp", "evo", "wtv",
     "dvr-ms", "ivf", "nut", "y4m", "amv", "bik", "mj2", "dav", "nsv", "nuv", "gxf", "lrv", "vro",
-    "insv", "osv",
+    "insv", "osv", "360",
 ];
 
 /// Extensions treated as audio, lowercase without the dot.

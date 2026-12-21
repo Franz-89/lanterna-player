@@ -5,16 +5,16 @@ description: Folder or explicit-selection playlist model (order, repeat, shuffle
 tags: [playlist, library, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T17:06:51+01:00
+timestamp: 2026-12-21T21:53:32+01:00
 covers: [core/src/library/playlist.rs, core/src/library/playlist/**, core/tests/integration/playlist.rs, windows/src/panels/playlist/**, windows/src/panels/playlist.rs, macos/Sources/Lanterna/panels/playlist/**, linux/src/panels/playlist/**, linux/src/panels/playlist.rs]
-src_hash: 1c18cd41b42f
+src_hash: d275f4fd3a13
 ---
 PURPOSE: opening one file plays its folder as a playlist (previous/next, repeat, shuffle); several files opened together play in the order received. A side panel (Ctrl+P, ⌘P) lists the files in playing order with the current one marked and lets the user jump.
 ENTRY: core `FolderPlaylist::{for_file, from_files, from_selection}` (`core/src/library/playlist.rs`), owned by `Player` (`core/src/engine/player/transport.rs`: `open`, `open_files`, `next_in_folder`, `previous_in_folder`, `play_playlist_item`, `folder_position`); panels `windows/src/panels/playlist/playlist_ui.rs`, `linux/src/panels/playlist/ui.rs`, `macos/Sources/Lanterna/panels/playlist/SettingsController+Playlist.swift`.
 FLOW:
 1. `FolderPlaylist::for_file(path)`: siblings of the same kind (video or audio) as the opened file, `natural_cmp` order (case-insensitive, digit runs by value: `ep2` < `ep10`), or by (season, episode) when every file parses as an episode (`sort_folder`, `library::series::episode_cmp`: `S01E02` = `1x02` = `Episode 2`, so mixed notations still order); unknown extension selects videos; unreadable folder → one-item playlist.
-2. Insta360 pair: the `_10_` file stands for its `_00_` file (one entry; opening either makes `_00_` current, `set_current_path` follows what really plays); LRV previews whose recording is in the folder are hidden, an opened LRV stays listed.
-3. Several files: `OpenSelection::from_paths` → `Single` (one path: its folder is the playlist) or `Playlist` (given order, supported extensions only). `prepare_open(paths, OpenSelectionPolicy)` drops directories, non-media files (`media_first`) and missing files (`prune_missing`, unless that leaves nothing).
+2. Split GoPro, DJI and Insta360 recordings appear once per contiguous playable run in folder and explicit playlists. The first file names the row. Opening a later part selects that row and starts at the part's offset. Insta360 pair: the `_10_` file stands for its `_00_` file. `set_current_path` follows the played part or lens within the current recording. The folder playlist hides LRV previews whose recording is in the folder and keeps an explicitly opened LRV.
+3. Several files: `OpenSelection::from_paths` → `Single` (one path: its folder is the playlist) or `Playlist` (given order, supported extensions only). `prepare_open(paths, OpenSelectionPolicy)` drops directories, non-media files (`media_first`) and missing files (`prune_missing`, unless that leaves nothing). `for_selected_open` keeps the first selected part for playback, and `from_selection` keeps the current recording when updating the list.
   Windows offers full resolution when the first played file of a new selection is an eligible LRV; acceptance replaces that entry with the primary file. Burst merges, row activation, stepping and auto-advance go directly through playlist playback without a prompt.
 4. Step: `next()` / `previous()` return the new path; wrap only in `Repeat::Folder`. `can_step(position, forward, repeat)` is the one rule for enabling next/previous (media-session controls pass `Repeat::Off`). Repeat `File` is handled by mpv `loop-file`; `Repeat::next` cycles off → file → folder.
 5. `set_shuffle(true)`: random order seeded from the clock, current file first, no repeats; `false` restores natural order at the current file.

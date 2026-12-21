@@ -5,9 +5,9 @@ description: Per-user Rust installer and uninstaller of the Windows player: payl
 tags: [windows, installer, release]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T08:30:24+01:00
+timestamp: 2026-12-21T21:53:32+01:00
 covers: [windows/setup/**, windows/installer/**, windows/src/platform/associations.rs, windows/src/platform/associations/**]
-src_hash: 9764d0cf41d9
+src_hash: 0c00f509ba4d
 ---
 PURPOSE: ship the Windows player as one self-contained per-user setup (no administrator rights, no third-party installer tool) that installs, upgrades, migrates from the old Inno Setup 0.2.0 layout and uninstalls cleanly, and registers Lanterna for the media file types. Windows only.
 ENTRY: crate windows/setup (`lanterna-setup`) with three binaries
@@ -39,7 +39,7 @@ RULES:
 - THIRD-PARTY-NOTICES.txt (windows/installer) lists libmpv components, licences, FFmpeg DLLs, how to replace `libmpv-2.dll` and where the source and build script live (`libmpv/` in the public repository); it and `licenses\` are installed in the app folder and removed on uninstall. Ship only an LGPL libmpv build.
 - File-association texts follow the interface language: windows/src/platform/associations.rs `update_associations(lang)` rewrites the display names of `Lanterna.VideoFile`, `Lanterna.AudioFile` and the Capabilities description when the app language changes (called from windows/src/i18n/language.rs); it does nothing if the video ProgID key is missing (not installed). `Software\Lanterna\Language` is the installer's choice and is never rewritten there.
 GOTCHAS:
-- The silent updater and the wizard share Engine; setup tests are in windows/setup/src/tests.rs, windows/setup/tests/lifecycle.rs (real install flows; skipped on the hosted CI runner, run locally before a release) and windows/installer/test-install.ps1. Fixture: windows/setup/testdata/inno-registry.txt.
+- The silent updater and the wizard share Engine. Setup tests are in windows/setup/src/tests.rs, windows/setup/tests/lifecycle.rs (real install flows; skipped on the hosted CI runner, run locally before a release) and windows/installer/test-install.ps1. Registry parity fixture windows/setup/testdata/inno-registry.txt mirrors the core extension list, including `.360` in OpenWithProgids, SupportedTypes and Capabilities FileAssociations.
 - A test build without `LANTERNA_PAYLOAD` embeds a fixture payload (`cfg(lanterna_fixture)`); its silent install refuses to run.
 - Installer UI strings come from shared i18n through windows/kit (`setup_*` keys), not a Setup catalog.
 - Code signing is optional in build.ps1 (`-CertThumbprint` or `-PfxPath`, env `LANTERNA_SIGN_*`); releases are signed only by sign-release.ps1 with the Certum "Open Source Code Signing in the Cloud" certificate (subject "Open Source Developer Francesco Annunziato", renewed yearly). Its key stays in Certum's cloud and each session needs the owner's one-time code, so CI cannot sign. While the certificate's reputation is new, SmartScreen may still warn on first run. It is Windows-only: macOS needs Apple's Developer ID, Flatpak uses the repository's GPG key.

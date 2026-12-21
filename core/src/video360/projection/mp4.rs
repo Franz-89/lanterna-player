@@ -2,6 +2,36 @@
 
 use super::*;
 
+/// Movie duration from `mvhd`, skipping the media data even when the box follows it.
+pub(crate) fn movie_duration(path: &Path) -> Option<f64> {
+    let mut file = File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let mut steps = 0;
+    let moov = find_moov(&mut file, len, &mut steps)?;
+    let header = children(&mut file, moov.content(), moov.end(), len, &mut steps, 64)
+        .into_iter()
+        .find(|h| &h.kind == b"mvhd")?;
+    let pos = header.content();
+    let version = read_at(&mut file, pos, 1, header.end())?[0];
+    let (scale, duration) = match version {
+        0 => {
+            let data = read_at(&mut file, pos + 12, 8, header.end())?;
+            let duration = be32(&data, 4)?;
+            (
+                be32(&data, 0)?,
+                (duration != u32::MAX).then_some(u64::from(duration))?,
+            )
+        }
+        1 => {
+            let data = read_at(&mut file, pos + 20, 12, header.end())?;
+            let duration = u64::from_be_bytes(data[4..].try_into().ok()?);
+            (be32(&data, 0)?, (duration != u64::MAX).then_some(duration)?)
+        }
+        _ => return None,
+    };
+    (scale > 0 && duration > 0).then(|| duration as f64 / f64::from(scale))
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct BoxHdr {
     pub(crate) pos: u64,
@@ -78,23 +108,24 @@ pub(crate) fn children<R: Read + Seek>(
     out
 }
 
-pub(super) fn detect_mp4<R: Read + Seek>(r: &mut R, len: u64) -> Option<Projection> {
-    let mut steps = 0usize;
-    // Top level: boxes are skipped by size (an `mdat` is never read); the last one may overrun the
-    // file, which is fine for skipping.
+/// Finds a complete top-level `moov` box by skipping media data.
+pub(crate) fn find_moov<R: Read + Seek>(r: &mut R, len: u64, steps: &mut usize) -> Option<BoxHdr> {
     let mut pos = 0u64;
-    while steps < MAX_STEPS {
-        steps += 1;
+    while *steps < MAX_STEPS {
+        *steps += 1;
         let h = box_header(r, pos, len, len)?;
         if &h.kind == b"moov" {
-            if h.end() > len {
-                return None; // truncated before the end of moov
-            }
-            return parse_moov(r, &h, len, &mut steps);
+            return (h.end() <= len).then_some(h);
         }
         pos = h.end();
     }
     None
+}
+
+pub(super) fn detect_mp4<R: Read + Seek>(r: &mut R, len: u64) -> Option<Projection> {
+    let mut steps = 0;
+    let moov = find_moov(r, len, &mut steps)?;
+    parse_moov(r, &moov, len, &mut steps)
 }
 
 fn parse_moov<R: Read + Seek>(

@@ -83,6 +83,7 @@
                 <string>io.github.franz-89.lanterna.insv</string>
                 <string>io.github.franz-89.lanterna.lrv</string>
                 <string>io.github.franz-89.lanterna.osv</string>
+                <string>io.github.franz-89.lanterna.gopro360</string>
                 <string>io.github.franz-89.lanterna.m1v</string>
                 <string>io.github.franz-89.lanterna.mj2</string>
                 <string>org.videolan.nsv</string>
@@ -447,6 +448,23 @@
                 <key>public.filename-extension</key>
                 <array>
                     <string>osv</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>io.github.franz-89.lanterna.gopro360</string>
+            <key>UTTypeDescription</key>
+            <string>GoPro MAX video</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.movie</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>360</string>
                 </array>
             </dict>
         </dict>

@@ -18,11 +18,11 @@ fn require_file(path: &Path) -> Result<()> {
 }
 
 /// The file a selection starts with and the playlist around it, or a refusal when it has none.
-fn first_playable(playlist: FolderPlaylist) -> Result<(PathBuf, FolderPlaylist)> {
-    let path = playlist
-        .current()
-        .ok_or_else(|| CoreError::OpenRefused("no supported media files".into()))?
-        .to_path_buf();
+fn first_playable(
+    paths: impl IntoIterator<Item = impl AsRef<Path>>,
+) -> Result<(PathBuf, FolderPlaylist)> {
+    let (playlist, path) = FolderPlaylist::for_selected_open(paths);
+    let path = path.ok_or_else(|| CoreError::OpenRefused("no supported media files".into()))?;
     require_file(&path)?;
     Ok((path, playlist))
 }
@@ -59,8 +59,9 @@ impl Player {
             return s.load_address(address);
         }
         require_file(path)?;
-        let playlist = FolderPlaylist::for_file(path);
-        s.load(path, Some(playlist))
+        let (playlist, split) = FolderPlaylist::for_open(path);
+        let plan = s.load_plan(path, split);
+        s.load_planned(path, Some(playlist), plan)
     }
 
     /// Opens a direct HTTP(S) address and clears the local playlist.
@@ -71,7 +72,7 @@ impl Player {
     /// Replaces the playlist with the supported files in the selection and opens the first one.
     pub fn open_files(&self, paths: impl IntoIterator<Item = impl AsRef<Path>>) -> Result<()> {
         let s = self.alive()?;
-        let (path, playlist) = first_playable(FolderPlaylist::from_files(paths))?;
+        let (path, playlist) = first_playable(paths)?;
         s.load(&path, Some(playlist))
     }
 
@@ -228,7 +229,7 @@ impl Player {
             return Err(CoreError::Io(format!("not a file: {}", path.display())));
         }
         // Reads the files, so it runs without the lock; the checks are repeated once it is taken.
-        let plan = s.insta_plan(path);
+        let plan = s.load_plan(path, crate::media::split::for_file(path));
         {
             let mut f = lock(&s.file);
             if stale(&f) {
@@ -237,9 +238,7 @@ impl Player {
             if !path.is_file() {
                 return Err(CoreError::Io(format!("not a file: {}", path.display())));
             }
-            let played = plan
-                .as_ref()
-                .map_or_else(|| path.to_path_buf(), |p| p.main.clone());
+            let played = plan.identity(path).to_path_buf();
             s.load_file(&mut f, path, None, plan, false)?;
             if let Some(playlist) = &mut f.playlist {
                 playlist.select(index);
@@ -388,8 +387,7 @@ mod tests {
 
     #[test]
     fn a_selection_without_media_is_refused() {
-        let err = first_playable(FolderPlaylist::from_files(["notes.txt", "dir/readme.md"]))
-            .expect_err("nothing playable");
+        let err = first_playable(["notes.txt", "dir/readme.md"]).expect_err("nothing playable");
         assert!(err.is_open_refused(), "{err}");
     }
 

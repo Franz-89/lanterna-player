@@ -5,9 +5,9 @@ description: Player facade over libmpv in core: load, transport, options, state 
 tags: [core, playback, mpv]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T19:29:31+01:00
+timestamp: 2026-12-21T21:53:32+01:00
 covers: [core/src/engine.rs, core/src/engine/player.rs, core/src/engine/player/bitstream.rs, core/src/engine/player/load.rs, core/src/engine/player/transport.rs, core/src/engine/player/options.rs, core/src/engine/player/types.rs, core/src/engine/player/media_info.rs, core/src/engine/player/speed_watch.rs, core/src/engine/player/level.rs, core/src/engine/player/dialogue.rs, core/src/engine/player/view.rs, core/src/engine/player/subtitle_style.rs, core/src/engine/player/tests.rs, core/src/common/time_format.rs, core/src/common/time_format/**, core/tests/integration/playback.rs, core/tests/integration/passthrough.rs]
-src_hash: 1768381d221a
+src_hash: f2afcc9c3787
 ---
 PURPOSE: one UI-agnostic `Player` that all three apps drive. It owns one libmpv handle, one event thread, playback state, per-file track/option choice, resume, network source identity, the folder playlist and the 360 view. Apps only draw and marshal callbacks; they never talk to libmpv directly.
 ENTRY: `core/src/engine/player.rs` Player::new(PlayerConfig, Arc<dyn PlayerListener>) → Arc<Player>; Player::shutdown (also on Drop)
@@ -16,9 +16,9 @@ ENTRY: `core/src/engine/player.rs` Player::new(PlayerConfig, Arc<dyn PlayerListe
 - Event thread body (`Shared::run`) lives in events.rs, shared state in state.rs: both owned by system/threading.
 FLOW:
 1. Player::new loads libmpv from `PlayerConfig::libmpv_path` (MpvLib::load), creates `data_dir` and `data_dir/shader-cache`, builds the option list, creates `Mpv`, adds the dialogue filter if enabled, observes properties (time-pos, duration, pause, volume, mute, speed, aid, sid, eof-reached, paused-for-cache, path, demuxer-cache-time, track-list, audio channel counts), registers the `on_preloaded` hook, then spawns threads `lanterna-events` and `lanterna-view`.
-2. Local Player::open → require_file → FolderPlaylist::for_file → Shared::load → insta_plan (Insta360 files only) → load_file: `loadfile ... replace` (with the plan's options for Insta360), bumps `FileCtx::generation`, resets per-file state, starts projection detection on its own thread (`lanterna-detect`), stores the playlist. A failed `loadfile` is `CoreError::OpenRefused` and the playing file keeps its state.
+2. Local Player::open → require_file → FolderPlaylist::for_open → Shared::load_plan → load_file: `loadfile ... replace` (with camera options and a split EDL when applicable), bumps `FileCtx::generation`, resets per-file state, starts projection detection on its own thread (`lanterna-detect`), stores the playlist. A failed `loadfile` is `CoreError::OpenRefused` and the playing file keeps its state.
   HTTP(S) Player::open_address → validate → Shared::load_address → load_file with per-file protocol restrictions, clear local playlist and skip disk projection detection.
-3. mpv fires `on_preloaded` before any decoder exists → Shared::on_preloaded: waits ≤3 s for detection (DETECT_TIMEOUT, else plays flat), reads `track-list`, applies stored per-file prefs (sub/audio delay, rotation and speed for direct opens), runs `choose_tracks_with_file_prefs` and sets `aid`/`sid`, prepares the dialogue filter, sets the projection, builds `MediaInfo`, sets `file-local-options/start` from the resume store, stores everything in `FileCtx::pending`. Choosing here costs no decoder restart.
+3. mpv fires `on_preloaded` before any decoder exists → Shared::on_preloaded: waits ≤3 s for detection (DETECT_TIMEOUT, else plays flat), reads `track-list`, applies stored per-file prefs (sub/audio delay, rotation and speed for direct opens), runs `choose_tracks_with_file_prefs` and sets `aid`/`sid`, prepares the dialogue filter, sets the projection, builds `MediaInfo`, sets `file-local-options/start` from the explicitly opened part or the resume store, stores everything in `FileCtx::pending`. Choosing here costs no decoder restart.
 4. FILE_LOADED (events.rs) consumes `pending` → listener `on_file_loaded(MediaInfo)`; later property changes → `on_state_changed(PlaybackState)`; end of file → `on_end_of_file(EndReason)`.
 5. Insta360 merged files: `speed_watch.rs` samples the clock every 250 ms (WATCH_INTERVAL) and, when the PC cannot keep real time, `on_too_slow` switches to the LRV preview next to the file (`switch_to_preview`) or calls `on_slow_playback`; a failed preview reloads the original (`recover_from_failed_preview`). One action per opened file.
   Windows and Linux ask about full resolution before `Player::open` or `open_files` for eligible explicit LRV opens. The core fallback and playlist transport bypass that Windows confirmation.
@@ -39,6 +39,7 @@ RULES:
 - Clamps: volume 0..=130, speed 0.25..=4.0, seek position ≥ 0. Seek precision: Default=`absolute`, Keyframes (scrubbing), Exact (on release).
 - Resuming on a file parked at its last frame (`keep-open`) restarts it from 0 (`restart_if_finished` asks mpv, not the cached state).
 - Playlist steps and same-recording preview swaps carry the active speed. Reopening a file on its own restores its remembered speed. A new file opened from outside the playlist starts at 1×. Only explicit speed changes write preferences.
+- Split EDL loads report the first part as the source path and keep one combined duration. `read_media_info` uses the embedded title tag for joined loads and leaves the title unset when the tag is absent, so the apps can display the first part's filename. The explicitly opened later part starts at its offset. The cast query refuses split EDLs because a single on-disk clip cannot serve the recording.
 - Resume applies only when `remember_position` is on and duration ≥ the rule minimum (audio uses AUDIO_MIN_RESUME_DURATION); seeks guard the stored position for RESUME_GUARD (3 s); periodic save every SAVE_INTERVAL (15 s).
 - Work done for a superseded load is dropped by comparing `generation`. `seek_loaded_file` validates `MediaInfo::loaded_at` and submits an asynchronous seek under the file lock. The event loop logs failed command replies and discards successful replies.
 - A manual projection override applies to one recording; the LRV preview and the reload of the original count as the same recording.
