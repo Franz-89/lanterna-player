@@ -5,6 +5,29 @@ use super::*;
 impl Shared {
     // ----- translation
 
+    pub(super) fn translation_original(&self) -> Option<i64> {
+        let st = self.player.state();
+        let inner = lock(&self.inner);
+        inner
+            .t_track
+            .as_ref()
+            .filter(|t| t.id.is_some() && t.id == st.subtitle_track)?;
+        match inner.t_original.as_ref()? {
+            SubtitleSource::Track(id) => Some(*id),
+            SubtitleSource::Generated(key) => {
+                let generated = inner.track.as_ref()?;
+                let stem = generated
+                    .loaded
+                    .as_ref()
+                    .unwrap_or(&generated.srt)
+                    .file_stem()?
+                    .to_string_lossy();
+                (stem == key.as_str()).then_some(generated.id).flatten()
+            }
+            SubtitleSource::Setup => None,
+        }
+    }
+
     pub(super) fn translation_inputs(&self) -> (Option<lc::Track>, Option<String>) {
         let st = self.player.state();
         let inner = lock(&self.inner);
@@ -179,6 +202,7 @@ impl Shared {
             let mut inner = lock(&self.inner);
             if !setup_only {
                 inner.t_target = Some(target);
+                inner.t_original = Some(source.clone());
                 inner.follow = None;
             }
             inner.t_run = Some(TRun {

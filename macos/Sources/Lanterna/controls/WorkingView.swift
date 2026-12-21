@@ -86,6 +86,8 @@ final class WorkingView: NSView {
     private var hiding: DispatchWorkItem?
     /// The strip the capsule goes in; `nil` where it does not show.
     private var area: CGRect?
+    /// The indicator has room in the window now (it can show).
+    var hasRoom: Bool { area != nil }
 
     override var isFlipped: Bool { true }
 

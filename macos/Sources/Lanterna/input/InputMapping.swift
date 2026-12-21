@@ -147,14 +147,19 @@ enum KeyMap {
     }
 }
 
-/// The subtitle track the C key brings back.
+/// The subtitle tracks the C key brings back.
 enum SubtitleToggle {
-    /// The track to show after the key: `nil` (off) when one is showing, otherwise the one shown last when
-    /// the file still has it, else the first. `nil` too when the file has no subtitle track.
-    static func next(ids: [Int64], current: Int64?, last: Int64?) -> Int64? {
-        guard current == nil, !ids.isEmpty else { return nil }
-        if let last, ids.contains(last) { return last }
-        return ids.first
+    /// The `(first, second)` tracks to show after the key. Both off when either is showing (or the file has no
+    /// subtitle track). Otherwise the first track shown last when the file still has it, else the first track
+    /// that is not the second one; the second comes back when it is still there and not the same track.
+    static func pick(
+        ids: [Int64], currentPrimary: Int64?, currentSecondary: Int64?, lastPrimary: Int64?, lastSecondary: Int64?
+    ) -> (primary: Int64?, secondary: Int64?) {
+        if currentPrimary != nil || currentSecondary != nil || ids.isEmpty { return (nil, nil) }
+        let remembered = lastPrimary.flatMap { ids.contains($0) ? $0 : nil }
+        let secondary = lastSecondary.flatMap { ids.contains($0) && $0 != remembered ? $0 : nil }
+        let primary = remembered ?? ids.first { $0 != secondary } ?? ids.first
+        return (primary, secondary == primary ? nil : secondary)
     }
 }
 

@@ -143,6 +143,8 @@ pub struct PlaybackState {
     pub speed: f64,
     pub audio_track: Option<i64>,
     pub subtitle_track: Option<i64>,
+    /// The second subtitle track shown above or below the primary one.
+    pub secondary_subtitle_track: Option<i64>,
     pub eof_reached: bool,
     pub buffering: bool,
     pub buffered: f64,
@@ -160,6 +162,7 @@ impl From<lc::PlaybackState> for PlaybackState {
             speed: s.speed,
             audio_track: s.audio_track,
             subtitle_track: s.subtitle_track,
+            secondary_subtitle_track: s.secondary_subtitle_track,
             eof_reached: s.eof_reached,
             buffering: s.buffering,
             buffered: s.buffered,
