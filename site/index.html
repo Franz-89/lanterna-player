@@ -81,7 +81,7 @@
               <a href="#playlist">Folder playlists<span>Next and previous with N and P</span></a>
               <a href="#settings">Settings panel<span>Languages, subtitles, hardware decode</span></a>
               <a href="#speed">Startup speed<span>First frames against VLC</span></a>
-              <a href="#next">Coming to Windows<span>Series, two subtitles, a phone remote</span></a>
+              <a href="#next">Coming next<span>Series, two subtitles, a phone remote</span></a>
             </div>
             <div class="menu-col span-3">
               <p class="t-label">Beyond playback</p>
@@ -707,57 +707,63 @@
     </div>
   </section>
 
-  <!-- COMING NEXT: what the upcoming Windows release adds (plan 3.V–3.AC); the Mac and Linux apps follow -->
+  <!-- COMING NEXT: what the next release adds (plan 3.V–3.AC), each card naming the apps that have it so far -->
   <section class="section g2" id="next" aria-labelledby="next-h">
     <div class="wrap">
       <div class="group">
         <div class="section-head">
-          <h2 id="next-h">Coming in the next Windows release</h2>
-          <p>Built and in testing now; the Mac and Linux apps follow. AI subtitles saved as .srt come to all three at once.</p>
+          <h2 id="next-h">Coming in the next release</h2>
+          <p>Built and in testing now. Each card says which apps have it so far; the others follow.</p>
         </div>
-        <ul class="grid nx-grid" aria-label="Features in the next Windows release, first part">
+        <ul class="grid nx-grid" aria-label="Features in the next release, first part">
         <li class="span-4 card m-nolift nx-card">
           <svg class="nx-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H4z M9 20h6 M12 16v4 M14.5 9.5l3 1.5-3 1.5z M7 9h5 M7 12h4"/></svg>
           <h3>Series, episode by episode</h3>
+          <p class="nx-where">Windows and Linux</p>
           <p>Episodes play in order. A Skip intro button shows during the intro and the credits, and a card counts down to the next episode.</p>
           <ul class="rows nx-rows"><li><span class="rows__name">Mark the intro</span><span class="rows__value">Once per series: Lanterna finds it by sound in the other episodes</span></li><li><span class="rows__name">Keys</span><span class="rows__value">X skips, Shift+X marks the intro</span></li></ul>
         </li>
         <li class="span-4 card m-nolift nx-card">
           <svg class="nx-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>
           <h3>Sleep timer</h3>
+          <p class="nx-where">Windows and Linux</p>
           <p>Stop after 15 to 90 minutes, at the end of the file or at the end of the playlist, with the volume fading out.</p>
           <ul class="rows nx-rows"><li><span class="rows__name">Then</span><span class="rows__value">Pause, close Lanterna, suspend or shut down the PC</span></li><li><span class="rows__name">Before shutting down</span><span class="rows__value">A 30-second countdown you can cancel</span></li></ul>
         </li>
         <li class="span-4 card m-nolift nx-card">
           <svg class="nx-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3z M6 12h5 M13 12h5 M6 15.5h8 M15.5 15.5h2.5"/></svg>
           <h3>Two subtitles, kept in sync</h3>
+          <p class="nx-where">Windows, Mac and Linux</p>
           <p>Show a second subtitle above the first, such as the original line over its translation. Sync with audio fixes subtitles that run early, late, drift or skip scenes.</p>
           <ul class="rows nx-rows"><li><span class="rows__name">Sync</span><span class="rows__value">Fixed delays, 25 and 23.976 fps drift and cut scenes; undo in one click</span></li><li><span class="rows__name">Second subtitle</span><span class="rows__value">Its own delay and position, kept per file</span></li></ul>
         </li>
         </ul>
       </div>
       <div class="group">
-        <ul class="grid nx-grid" aria-label="Features in the next Windows release, second part">
+        <ul class="grid nx-grid" aria-label="Features in the next release, second part">
         <li class="span-4 card m-nolift nx-card">
           <svg class="nx-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1 M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>
           <h3>Open a link</h3>
+          <p class="nx-where">Windows</p>
           <p>Paste an HTTP or HTTPS address into the window, or press Ctrl+L. HLS and DASH streams play, and a link resumes where you stopped, like a file.</p>
           <ul class="rows nx-rows"><li><span class="rows__name">Keys</span><span class="rows__value">Ctrl+L opens, Ctrl+V pastes a copied link</span></li><li><span class="rows__name">Statistics</span><span class="rows__value">Ctrl+I: codecs, HDR, bitrate and dropped frames, copied in one click</span></li></ul>
         </li>
         <li class="span-4 card m-nolift nx-card">
           <svg class="nx-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2.5h8a1.5 1.5 0 0 1 1.5 1.5v16a1.5 1.5 0 0 1-1.5 1.5H8A1.5 1.5 0 0 1 6.5 20V4A1.5 1.5 0 0 1 8 2.5z M11 18.5h2 M10 7.5l4 2.5-4 2.5z"/></svg>
           <h3>Phone remote</h3>
+          <p class="nx-where">Windows</p>
           <p>Scan a QR code and your phone’s browser controls Lanterna over your home network, with no app to install.</p>
           <ul class="rows nx-rows"><li><span class="rows__name">From the phone</span><span class="rows__value">Play, seek, volume, tracks, speed and Skip intro</span></li><li><span class="rows__name">Privacy</span><span class="rows__value">Off until you open it, with a new code each time</span></li></ul>
         </li>
         <li class="span-4 card m-nolift nx-card">
           <svg class="nx-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 15h18v5H3z M6 17.5h.01 M9.5 17.5h7 M18.5 4.5v6 M15.5 7.5h6 M8 5.5a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></svg>
           <h3>A control bar you already know</h3>
+          <p class="nx-where">Windows, Mac and Linux</p>
           <p>Laid out like YouTube’s: play, volume and time on the left, subtitles, a gear, Picture-in-Picture and fullscreen on the right.</p>
           <ul class="rows nx-rows"><li><span class="rows__name">Gear</span><span class="rows__value">Speed, subtitles, audio, chapters and the sleep timer</span></li><li><span class="rows__name">Keys</span><span class="rows__value">C subtitles, 0–9 jump, comma and period step frames</span></li></ul>
         </li>
         </ul>
-        <p class="nx-more">Also new: audio passthrough to an amplifier (AC3, E-AC3, DTS, TrueHD), speed kept per file, the mouse wheel zooming 360° video, and an Insta360 .lrv preview that offers its full-resolution original.</p>
+        <p class="nx-more">Also new everywhere: AI subtitles saved as .srt next to the video, speed kept per file and the mouse wheel zooming 360° video. On Windows: audio passthrough to an amplifier (AC3, E-AC3, DTS, TrueHD) and an Insta360 .lrv preview that offers its full-resolution original.</p>
       </div>
     </div>
   </section>
