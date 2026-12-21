@@ -299,6 +299,17 @@ fn an_unreadable_file_is_not_overwritten() {
 }
 
 #[test]
+fn a_position_saved_and_removed_in_one_session_stays_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = ResumeStore::load(dir.path());
+    s.set("film", 100.0, 3600.0);
+    s.save().unwrap();
+    assert!(s.clear("film"));
+    s.save().unwrap();
+    assert!(ResumeStore::load(dir.path()).get("film").is_none());
+}
+
+#[test]
 fn two_instances_keep_each_others_positions() {
     let dir = tempfile::tempdir().unwrap();
     let mut seed = ResumeStore::load(dir.path());
