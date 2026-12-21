@@ -31,6 +31,7 @@ impl Inner {
             WidgetId::Volume if self.cast_active() => {
                 self.cast_set_volume(value.clamp(0.0, super::volume_max(true)))
             }
+            WidgetId::Volume if self.passthrough_volume_notice() => return false,
             WidgetId::Volume => {
                 let v = value.clamp(0.0, super::volume_max(false)).round();
                 self.controller.set_volume(v);

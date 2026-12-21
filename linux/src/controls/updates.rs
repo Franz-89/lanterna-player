@@ -28,7 +28,13 @@ impl Inner {
                 self.auto_loaded();
                 self.auto_check();
                 self.menus_file_changed();
+                self.statistics_file_changed();
             }
+            Update::Statistics {
+                token,
+                loaded_at,
+                snapshot,
+            } => self.on_statistics(token, *loaded_at, snapshot.as_deref()),
             Update::SubtitlePrefs => {
                 self.refresh_gear();
                 self.refresh_menu_if_closed();
@@ -108,6 +114,20 @@ impl Inner {
                     audio_mode::leave_audio(&self.window, &self.header);
                     self.set_empty(true);
                 }
+            }
+            // An address the player refused before starting: the same network notice as one that fails.
+            Update::Error(message) if message.starts_with("cannot open address") => {
+                self.end_loading_request();
+                self.osd_error(|| i18n::text(Key::AddressFailed).to_owned());
+                if !self.s.borrow().wanted {
+                    audio_mode::leave_audio(&self.window, &self.header);
+                    self.set_empty(true);
+                }
+            }
+            // A network source started and failed: nothing plays any more.
+            Update::Error(message) if message.starts_with("cannot play network address") => {
+                self.osd_error(|| i18n::text(Key::AddressFailed).to_owned());
+                self.reset_to_empty();
             }
             // Started and failed: nothing plays any more.
             Update::Error(message) if message.starts_with("cannot play file") => {

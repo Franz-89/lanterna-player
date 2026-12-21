@@ -5,9 +5,9 @@ description: Exposes the custom-drawn player controls to screen readers (UI Auto
 tags: [accessibility, uia, voiceover, at-spi, screen-reader]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T16:02:00+01:00
+timestamp: 2026-12-21T16:48:45+01:00
 covers: [windows/src/a11y.rs, windows/src/a11y/**, windows/kit/src/a11y.rs, windows/kit/src/a11y/**, macos/Sources/Lanterna/a11y/**, macos/Tests/LanternaTests/a11y/**, linux/src/a11y.rs, linux/src/a11y/**]
-src_hash: a43d7a22e6d8
+src_hash: 91d549b5e3dc
 ---
 PURPOSE: controls are painted by the app (Windows GDI/D2D layer, Linux GTK layer, macOS custom views), so the OS knows nothing about them. This feature builds the accessibility tree by hand so NVDA/Narrator, VoiceOver and Orca read bar buttons, sliders, panels and on-screen messages. Names, roles and values are the same on the three apps (Italian labels come from shared i18n).
 ENTRY:
@@ -30,6 +30,7 @@ CONTRACT:
 - Windows `ElementProvider::SetFocus` routes bar elements (`ElemId::Bar`) through `App::uia_focus_bar` (same focus path as Tab, waking auto-hidden controls).
 RULES:
 - Windows Statistics and Phone remote share the settings pane tree with their own localized titles, row IDs and action button names. The address dialog uses a native edit control.
+- Linux volume and mute are disabled with the receiver-volume description while passthrough is negotiated; the volume setter refuses the change. The statistics panel is named by its title and rows read as label and value.
 - Windows volume and mute expose the receiver-volume help text while audio passthrough is active.
 - Nothing raised without a listener: Windows keeps a lightweight child/property baseline (`bar_snapshots`, skipping `ClientToScreen` and full `Info` construction) independent of `clients_are_listening()` and raises events only while a client is subscribed; `uia_focus_bar` revalidates widget availability after `activity()` wakes and relayouts the bar. Linux builds nothing until AT asks for children or the focus ring first moves.
 - Language switch renames elements: `uia_names` before, `uia_announce_renames` after (i18n/language.rs).

@@ -15,7 +15,10 @@ use crate::theme::{self, Color};
 pub fn draw_settings(p: &Painter, s: &SettingsPanel) {
     let close_bg = highlight(s.hot == Some(Part::Close), s.pressed == Some(Part::Close));
     let f = Frame {
-        title: i18n::settings_title(),
+        title: match s.kind {
+            settings::PanelKind::Settings => i18n::settings_title(),
+            settings::PanelKind::Statistics => i18n::text(i18n::Key::StatisticsTitle),
+        },
         close_bg,
         close_focused: s.focus_visible && s.focus == Stop::Close,
         height: s.height,
@@ -43,6 +46,9 @@ pub fn draw_settings(p: &Painter, s: &SettingsPanel) {
             if top < s.height && top + row.height() > theme::SETTINGS_HEADER_H {
                 draw_row(p, s, i, row);
             }
+        }
+        if s.kind == settings::PanelKind::Statistics {
+            return;
         }
         let foot_top = s.row_top(s.rows.len()) - s.scroll;
         p.text_wrapped(

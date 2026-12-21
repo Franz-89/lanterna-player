@@ -1,6 +1,7 @@
 //! The commands the interface sends to the player: queued, so they never block the main loop.
 
 use lanterna_core::library::playlist::{OpenSelection, OpenSelectionPolicy, prepare_open};
+use lanterna_core::media::address;
 
 use super::*;
 
@@ -64,6 +65,14 @@ impl Controller {
     pub fn open_now(&self, paths: Vec<PathBuf>) {
         let bridge = self.bridge.clone();
         self.run("open", None, move |p| {
+            // An address is not a file on disk: pruning missing files would drop it.
+            if let [path] = paths.as_slice()
+                && address::from_path(path).is_some()
+            {
+                return p
+                    .open(path)
+                    .inspect_err(|e| bridge.push(Raw::Error(format!("cannot open address: {e}"))));
+            }
             let selection = prepare_open(
                 paths,
                 OpenSelectionPolicy {
@@ -85,6 +94,28 @@ impl Controller {
                     first.unwrap_or_default()
                 )))
             })
+        });
+    }
+
+    /// Reads the statistics of the playing file on the player's queue (property reads can wait for
+    /// libmpv) and reports them as [`Update::Statistics`]. Skipped when `token` is cleared before
+    /// the read starts; a newer request replaces one that has not started.
+    pub fn request_statistics(&self, token: Arc<AtomicBool>) {
+        let bridge = self.bridge.clone();
+        self.run("statistics", Some("statistics"), move |p| {
+            if !token.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            // Before the read: a load that begins meanwhile makes the snapshot stale, and the
+            // difference shows when the main loop compares it with the file it has.
+            let loaded_at = bridge.loaded_at();
+            let snapshot = p.statistics()?.map(Box::new);
+            bridge.push(Raw::Statistics {
+                token,
+                loaded_at,
+                snapshot,
+            });
+            Ok(())
         });
     }
 

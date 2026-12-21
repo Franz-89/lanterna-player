@@ -10,6 +10,7 @@ pub const FOOTNOTE_H: f32 = 40.0;
 pub(super) const FOOTNOTE_BOTTOM: f32 = 8.0;
 
 pub struct SettingsPanel {
+    pub kind: PanelKind,
     pub rows: Vec<Row>,
     /// Scroll offset of the rows in dip.
     pub scroll: f32,
@@ -27,6 +28,7 @@ pub struct SettingsPanel {
 impl SettingsPanel {
     pub fn new(rows: Vec<Row>, height: f32) -> SettingsPanel {
         SettingsPanel {
+            kind: PanelKind::Settings,
             rows,
             scroll: 0.0,
             height,
@@ -38,8 +40,30 @@ impl SettingsPanel {
         }
     }
 
+    /// The statistics panel: the same panel with read-only rows and no footnote.
+    pub fn statistics(rows: Vec<Row>, height: f32) -> SettingsPanel {
+        SettingsPanel {
+            kind: PanelKind::Statistics,
+            footnote_h: 0.0,
+            ..SettingsPanel::new(rows, height)
+        }
+    }
+
+    /// Replaces the rows of the statistics panel with new values, keeping the scroll position and
+    /// a focus that still exists.
+    pub fn set_rows(&mut self, rows: Vec<Row>) {
+        self.rows = rows;
+        if !self.stops().contains(&self.focus) {
+            self.focus = Stop::Close;
+        }
+        self.scroll = self.scroll.clamp(0.0, self.max_scroll());
+    }
+
     /// Sets the measured height of the footnote and keeps the scroll position inside the new extent.
     pub fn set_footnote_height(&mut self, height: f32) {
+        if self.kind == PanelKind::Statistics {
+            return;
+        }
         self.footnote_h = height.max(FOOTNOTE_H);
         self.scroll = self.scroll.clamp(0.0, self.max_scroll());
     }
@@ -69,7 +93,12 @@ impl SettingsPanel {
 
     /// Total height of the rows and the footnote, in dip.
     pub fn content_height(&self) -> f32 {
-        self.row_top(self.rows.len()) + FOOTNOTE_GAP + self.footnote_h + FOOTNOTE_BOTTOM
+        match self.kind {
+            PanelKind::Settings => {
+                self.row_top(self.rows.len()) + FOOTNOTE_GAP + self.footnote_h + FOOTNOTE_BOTTOM
+            }
+            PanelKind::Statistics => self.row_top(self.rows.len()) + FOOTNOTE_BOTTOM,
+        }
     }
 
     pub fn max_scroll(&self) -> f32 {

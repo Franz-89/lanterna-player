@@ -6,4 +6,5 @@ pub(crate) mod panel;
 pub(crate) mod playlist;
 pub(crate) mod settings;
 pub(crate) mod shortcuts;
+pub(crate) mod statistics;
 pub(crate) mod ui;

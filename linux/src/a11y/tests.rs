@@ -689,3 +689,54 @@ fn drawn_controls_expose_the_role_and_state_a_screen_reader_acts_on() {
     assert_eq!(Role::ListItem.gtk(), gtk::AccessibleRole::ListItem);
     assert_eq!(Role::Button.gtk(), gtk::AccessibleRole::Button);
 }
+
+#[test]
+fn the_speaker_and_the_slider_are_off_and_say_why_while_the_receiver_sets_the_volume() {
+    let mut m = playing();
+    let on = |m: &Model| describe(m, 1280.0, 720.0);
+    for id in [WidgetId::Mute, WidgetId::Volume] {
+        let specs = on(&m);
+        let s = find(&specs, Key::Bar(id));
+        assert!(s.enabled, "{id:?}");
+        assert_eq!(s.description, None);
+    }
+    m.bar.apply_view(&BarView {
+        has_media: true,
+        duration: 600.0,
+        volume: 40.0,
+        passthrough: true,
+        ..BarView::default()
+    });
+    let specs = on(&m);
+    for id in [WidgetId::Mute, WidgetId::Volume] {
+        let s = find(&specs, Key::Bar(id));
+        assert!(!s.enabled, "{id:?}");
+        assert_eq!(
+            s.description.as_deref(),
+            Some(i18n::text(i18n::Key::VolumePassthrough))
+        );
+    }
+    // The other controls are not touched.
+    assert!(find(&specs, Key::Bar(WidgetId::PlayPause)).enabled);
+}
+
+#[test]
+fn the_statistics_panel_is_named_and_its_facts_read_as_label_and_value() {
+    let mut m = playing();
+    m.panel = Some(Panel::Settings(SettingsPanel::statistics(
+        crate::panels::statistics::statistics_rows(None),
+        600.0,
+    )));
+    m.panel_open = true;
+    let specs = describe(&m, 1280.0, 720.0);
+    let panel = find(&specs, Key::Settings);
+    assert_eq!(panel.name, i18n::text(i18n::Key::StatisticsTitle));
+    // The copy button, then one read-only group per fact; the facts cannot take the focus.
+    let copy = find(&specs, Key::Row(0));
+    assert_eq!(copy.role, Role::Button);
+    assert!(copy.focusable);
+    let source = find(&specs, Key::Row(1));
+    assert_eq!(source.name, i18n::text(i18n::Key::StatisticsSource));
+    assert_eq!(source.description.as_deref(), Some("\u{2014}"));
+    assert!(!source.focusable);
+}

@@ -5,9 +5,9 @@ description: Linux GTK settings side panel (pure model drawn on a layer), its ro
 tags: [settings, linux, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T16:02:00+01:00
+timestamp: 2026-12-21T16:48:45+01:00
 covers: [linux/src/panels/settings/**, linux/src/panels/settings.rs]
-src_hash: 3450839c4328
+src_hash: 18e02941ebb2
 ---
 PURPOSE: the settings side panel of the GTK app (Ctrl+,): same rows and keyboard model as the Windows panel, drawn by the shared panel layer, with no updater rows. Changes apply to the player at once and are written to `settings.toml` after a short delay.
 ENTRY: `Inner::toggle_settings` / `open_settings` in `linux/src/panels/ui.rs`; model `settings::SettingsPanel` (`linux/src/panels/settings.rs`, `settings/panel.rs`); rows `settings/rows.rs`; change `settings::apply_change`; outcome `Inner::settings_outcome` in `linux/src/panels/ui/outcomes.rs`.
@@ -21,6 +21,8 @@ DATA: `Settings` (see settings-core). `RowId` order is display order. Footnote t
 CONTRACT: the panel model is GTK-free (testable); `settings/draw.rs` and `panel.rs` paint. Value tables in `labels.rs` (`VOLUME_STEPS` [2, 5, 10], cast qualities, window sizes, language lists from core `PREFERRED_LANGUAGES`). Text from `i18n::Key` (see i18n).
 RULES:
 - Interface-language row: automatic (None) then each bundled language by its own name; a change calls `i18n::apply_setting` before the rows are rebuilt so they appear in the new language.
+- `AudioPassthrough` is a switch right after `ClearerDialogue` (`SettingPassthrough`, hint `SettingPassthroughHint`) on the generic change path.
+- `SettingsPanel.kind` is `Settings` or `Statistics`; the statistics panel reuses the rows, scrolling and drawing with its own title and no footnote, and `toggle_settings` / `refresh_settings_rows_for` only touch `Settings`.
 - `SaveSubtitles` is a switch right after `TranslateAuto` for `save_subtitles_next_to_video`; it takes the generic change path (`update_settings`, delayed save).
 - Not persisted when `persist` is false (`--measure`, forwarding launch); a settings file that failed to parse is renamed `settings.toml.bad` by the first save (`invalid_file` flag).
 - No update rows (Flatpak/package manager updates); `Settings.auto_update` is unused here.
