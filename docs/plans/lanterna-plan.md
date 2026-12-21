@@ -652,12 +652,13 @@
 - Items marked "da verificare" come from quick web searches, not tests.
 - Test files downloaded on 2026-12-18 to `C:\WebDev\campioni-formati` (outside the repo, sources in `SOURCES.md`): AVCHD `.mts` (Canon and Sony), JVC `.mod`, RED `.r3d`, individual GoPro files with GPMF (HERO5, HERO8, HERO10, MAX). Not found online without an account: GoPro and DJI split into chapters, log video, motion photos, iPhone spatial video, `.braw`, ARRIRAW, Canon `.crm`
 
-- [ ] Decide with the user which items to implement and in what order
+- [x] Decide with the user which items to implement and in what order
+  - decided: split recordings, AVCHD + `.mod` + RAW notice, GoPro MAX `.360`, Log video + iPhone spatial video; `.braw` playback excluded
 - [x] Recordings split into chapters (GoPro `GX01xxxx`/`GX02xxxx`, DJI `_001`/`_002`, Insta360): recognize them in the folder and play them as one video with a single timeline (mpv EDL)
   - Verified with synthetic libmpv fixtures for GoPro, explicitly numbered DJI and paired Insta360 using trailer group IDs, including starts and seeks across the shared timeline. Joined 360 recordings use fixed levelling from the first part where supported.
 - [ ] GoPro MAX `.360`: two tracks in EAC projection (equi-angular cubemap), EAC shader with the same track stitching as 3.S; orientation from the GPMF track (to verify)
 - [ ] Log video (DJI D-Log and D-Log M, Sony S-Log, Panasonic V-Log, Apple Log): option to correct colors to Rec.709 with a LUT; manufacturer LUT licenses to verify
-- [ ] AVCHD: open the `BDMV` folder and join split clips; add `.mod`
+- [x] AVCHD: open the `BDMV` folder and join split clips; add `.mod`
 - Motion photos (iPhone Live Photo, Samsung and Google photos with embedded video) moved to phase 7 (image viewer).
 - [x] DJI Osmo 360 `.osv` at 360°: the two tracks (10-bit 3840² HEVC, one per lens, no Insta360 block) are combined like a two-track `.insv` and viewed with the dual fisheye shader from 3.S, with nominal lenses (200°), without horizon leveling; `osv` among video extensions, installer and `docs/core-spec.md`; synthetic sample `samples/insta360/CAM_20990101000000_0001_D.OSV` and tests. Verified in the app on the real file: stitched panorama, initial view on the lens from track 0 (toward the driver, in the sample)
   - On this PC the Osmo 360 cannot keep up: mpv keeps the clock and audio on pace by dropping frames (about 11 per second), so progress and A/V delay were not enough to detect it. The speed check from 3.S now also counts dropped frames (`frame-drop-count`, too slow if frames are dropped in more than half the intervals over the last 3 s): the notice appears after about 6 s; X5 and ONE X2 without notices
@@ -669,8 +670,8 @@
 - [ ] DJI Osmo 360 and 360 II: horizon leveling. The 360 II also saves raw gyroscope (rad/s) and accelerometer (g) readings, already read by `dji::read_motion`; the only 360 II file found is a motorcycle riding straight on a level road (gravity always on the sensor's z axis), so the horizontal axes cannot be verified. Motion data is read (`dji::read_motion`: about 40 orientation quaternions per frame at 1 kHz, already fused by the camera, and angular velocity derived from them; the Osmo 360 does not save raw gyroscope and accelerometer readings, and `camera_acc` is acceleration without gravity). Not enabled: in the sample, orientation in the first 4 s indicates a 20° tilt that the image does not show, and afterward gives about 5° versus the roughly 2° visible on poles, so the mapping between sensor axes and view cannot be verified. A clearly tilted Osmo 360 video is needed
 - [ ] DJI `.lrf` previews (extension, layout and switching to the preview when the `.osv` cannot keep up): a real file is needed. No public `.lrf` found on 2026-12-18 (Gyroflow, telemetry-parser, DJI pages, mirame360, Zenodo, archive.org, Reddit)
 - [ ] iPhone spatial video (MV-HEVC): at least the base view; stereo view if FFmpeg decodes it (to verify)
-- [ ] Blackmagic `.braw`, only if the SDK can be redistributed for free
-- [ ] Clear notice for unsupported RAW formats (`.r3d`, `.ari`, `.crm`) instead of a generic error
+- Blackmagic `.braw` playback is excluded by choice.
+- [x] Clear notice for unsupported RAW formats (`.r3d`, `.ari`, `.crm`) instead of a generic error
 
 ### 3.U Automatic subtitle translation
 

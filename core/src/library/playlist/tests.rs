@@ -427,3 +427,99 @@ fn names_that_differ_only_in_case_are_told_apart() {
         assert_eq!(list.current(), Some(opened.as_path()));
     }
 }
+
+fn write_mpl(path: &Path, items: &[(&str, f64)]) {
+    let mut play_items = Vec::new();
+    for (clip, dur) in items {
+        let mut body = Vec::new();
+        body.extend_from_slice(clip.as_bytes());
+        body.extend_from_slice(b"M2TS\x00\x05\x00");
+        body.extend_from_slice(&27_000_u32.to_be_bytes());
+        body.extend_from_slice(&(27_000 + (*dur * 45_000.0).round() as u32).to_be_bytes());
+        body.extend_from_slice(&[0u8; 12]);
+        play_items.extend_from_slice(&(body.len() as u16).to_be_bytes());
+        play_items.extend_from_slice(&body);
+    }
+    let mut out = b"MPLS0100".to_vec();
+    out.extend_from_slice(&40_u32.to_be_bytes());
+    out.resize(40, 0);
+    out.extend_from_slice(&((6 + play_items.len()) as u32).to_be_bytes());
+    out.extend_from_slice(&0_u16.to_be_bytes());
+    out.extend_from_slice(&(items.len() as u16).to_be_bytes());
+    out.extend_from_slice(&0_u16.to_be_bytes());
+    out.extend_from_slice(&play_items);
+    std::fs::write(path, out).unwrap();
+}
+
+#[test]
+fn avchd_folder_and_single_mts_open_in_recording_order_with_mpl_joins() {
+    let dir = tempfile::tempdir().unwrap();
+    let bdmv = dir.path().join("AVCHD").join("BDMV");
+    let stream = bdmv.join("STREAM");
+    let playlist = bdmv.join("PLAYLIST");
+    std::fs::create_dir_all(&stream).unwrap();
+    std::fs::create_dir_all(&playlist).unwrap();
+    let c0 = touch(&stream, "00000.MTS");
+    let c1 = touch(&stream, "00001.MTS");
+    let c2 = touch(&stream, "00002.MTS");
+    write_mpl(&playlist.join("00000.MPL"), &[("00002", 4.0)]);
+    write_mpl(
+        &playlist.join("00001.MPL"),
+        &[("00000", 2.0), ("00001", 3.0)],
+    );
+
+    let folder_list = FolderPlaylist::for_avchd(dir.path()).unwrap();
+    assert_eq!(folder_list.items(), &[c0.clone(), c2.clone()]);
+    assert_eq!(folder_list.index(), 0);
+
+    let (mts_list, split) = FolderPlaylist::for_open(&c1);
+    assert_eq!(mts_list.items(), &[c0.clone(), c2]);
+    assert_eq!(mts_list.index(), 0);
+    assert_eq!(mts_list.current(), Some(c0.as_path()));
+    let (recording, start) = split.unwrap();
+    assert_eq!(recording.first(), c0);
+    assert!((start - 2.0).abs() < 1e-6);
+
+    assert_eq!(
+        prepare_open(
+            vec![dir.path().to_path_buf()],
+            OpenSelectionPolicy {
+                skip_directories: false,
+                media_first: true,
+                prune_missing: true,
+            }
+        ),
+        OpenSelection::Single(dir.path().to_path_buf())
+    );
+}
+
+#[test]
+fn folder_playlists_keep_mpeg_mod_and_exclude_tracker_mod_and_raw() {
+    let dir = tempfile::tempdir().unwrap();
+    let video = touch(dir.path(), "a.mp4");
+    let mpeg_mod = dir.path().join("b.MOD");
+    std::fs::write(&mpeg_mod, b"\x00\x00\x01\xba\x44\x00\x04\x00").unwrap();
+    let tracker_mod = dir.path().join("c.mod");
+    std::fs::write(&tracker_mod, b"TRACKER\x00\x00\x00\x00\x00").unwrap();
+    for raw in ["d.r3d", "e.ari", "f.arx", "g.crm", "h.braw"] {
+        touch(dir.path(), raw);
+    }
+
+    let list = FolderPlaylist::for_file(&video);
+    assert_eq!(list.items(), &[video.clone(), mpeg_mod.clone()]);
+    // The selection filter only looks at names; the playlist builder reads the `.mod` header.
+    assert_eq!(
+        FolderPlaylist::from_files([&tracker_mod, &video]).items(),
+        std::slice::from_ref(&video)
+    );
+    assert_eq!(
+        prepare_open(
+            vec![tracker_mod.clone(), video.clone()],
+            OpenSelectionPolicy {
+                media_first: true,
+                ..OpenSelectionPolicy::default()
+            }
+        ),
+        OpenSelection::Playlist(vec![tracker_mod, video])
+    );
+}

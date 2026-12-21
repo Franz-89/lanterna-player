@@ -31,6 +31,10 @@ pub enum CoreError {
     /// still loaded and still plays, so the shell keeps its media state and only reports the failure.
     #[error("cannot open: {0}")]
     OpenRefused(String),
+    /// An unsupported camera RAW format was opened; the playing file stays untouched and the shell
+    /// shows a maker-specific export notice.
+    #[error("unsupported RAW format ({maker})")]
+    UnsupportedRaw { maker: String },
     /// The request was superseded by a newer one.
     #[error("request cancelled")]
     Cancelled,
@@ -42,7 +46,18 @@ pub enum CoreError {
 impl CoreError {
     /// Whether this is an open request that was refused while the previous media stayed loaded.
     pub fn is_open_refused(&self) -> bool {
-        matches!(self, CoreError::OpenRefused(_))
+        matches!(
+            self,
+            CoreError::OpenRefused(_) | CoreError::UnsupportedRaw { .. }
+        )
+    }
+
+    /// Camera maker name when the open failed because the file is an unsupported camera RAW format.
+    pub fn unsupported_raw_maker(&self) -> Option<&str> {
+        match self {
+            CoreError::UnsupportedRaw { maker } => Some(maker),
+            _ => None,
+        }
     }
 }
 

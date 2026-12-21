@@ -250,7 +250,7 @@ impl Inner {
                     if accepted {
                         i.controller.open_paths(picked);
                     } else if count > 0 {
-                        // Something was dropped but it cannot be opened: a remote file, or only folders.
+                        // Something was dropped but it cannot be opened: a remote file.
                         i.osd_error(|| i18n::error_open().to_owned())
                     }
                 });

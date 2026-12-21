@@ -161,10 +161,14 @@ impl Controller {
                 OpenSelection::Playlist(paths) => p.open_files(paths),
             };
             result.inspect_err(|e| {
-                bridge.push(Raw::Error(format!(
-                    "cannot open {}: {e}",
-                    first.unwrap_or_default()
-                )))
+                if let Some(maker) = e.unsupported_raw_maker() {
+                    bridge.push(Raw::UnsupportedRaw(maker.to_string()));
+                } else {
+                    bridge.push(Raw::Error(format!(
+                        "cannot open {}: {e}",
+                        first.unwrap_or_default()
+                    )));
+                }
             })
         });
     }

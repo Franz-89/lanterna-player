@@ -4,7 +4,7 @@ use super::*;
 
 #[test]
 fn extensions_are_unique_lowercase_and_dotless() {
-    assert_eq!(VIDEO_EXTENSIONS.len(), 55);
+    assert_eq!(VIDEO_EXTENSIONS.len(), 56);
     assert_eq!(AUDIO_EXTENSIONS.len(), 48);
     let mut seen = HashSet::new();
     for &extension in VIDEO_EXTENSIONS.iter().chain(AUDIO_EXTENSIONS) {
@@ -12,6 +12,70 @@ fn extensions_are_unique_lowercase_and_dotless() {
         assert_eq!(extension, extension.to_ascii_lowercase());
         assert!(seen.insert(extension), "duplicate extension: {extension}");
     }
+}
+
+#[test]
+fn mod_files_are_accepted_only_with_an_mpeg_program_stream_header() {
+    let dir = tempfile::tempdir().unwrap();
+    let video_mod = dir.path().join("MOV001.MOD");
+    std::fs::write(&video_mod, b"\x00\x00\x01\xba\x44\x00\x04\x00").unwrap();
+    assert_eq!(kind_of_path(&video_mod), Some(MediaKind::Video));
+    assert!(is_mpeg_ps_mod(&video_mod));
+    assert!(is_accepted_media_file(&video_mod));
+
+    let mpeg1_mod = dir.path().join("mpeg1.mod");
+    std::fs::write(&mpeg1_mod, b"\x00\x00\x01\xba\x21\x00\x01\x00").unwrap();
+    assert!(is_mpeg_ps_mod(&mpeg1_mod));
+    assert!(is_accepted_media_file(&mpeg1_mod));
+
+    let tracker_mod = dir.path().join("song.mod");
+    let mut tracker = vec![b' '; 1084];
+    tracker[..9].copy_from_slice(b"MOD TITLE");
+    tracker[1080..1084].copy_from_slice(b"M.K.");
+    std::fs::write(&tracker_mod, tracker).unwrap();
+    assert!(!is_mpeg_ps_mod(&tracker_mod));
+    assert!(!is_accepted_media_file(&tracker_mod));
+
+    let empty_mod = dir.path().join("empty.mod");
+    std::fs::write(&empty_mod, b"").unwrap();
+    assert!(!is_mpeg_ps_mod(&empty_mod));
+    assert!(!is_accepted_media_file(&empty_mod));
+}
+
+#[test]
+fn unsupported_raw_detection_uses_extension_and_signature() {
+    let dir = tempfile::tempdir().unwrap();
+    let cases: &[(&str, &[u8], &str)] = &[
+        ("clip.R3D", b"\x00\x00\x01\x44RED1\x04\x01", "RED"),
+        ("clip2.r3d", b"\x00\x00\x04\x89RED2\x05\x10", "RED"),
+        ("shot.ari", b"ARRI\x00\x00\x00\x01", "ARRI"),
+        ("shot.ARX", b"\x06\x0E\x2B\x34\x02\x05\x01\x01", "ARRI"),
+        ("canon.crm", b"\x00\x00\x00\x18ftypcrx ", "Canon"),
+        ("bm.BRAW", b"\x00\x00\x00\x18ftypbraw", "Blackmagic"),
+        (
+            "bm2.braw",
+            b"\x00\x00\x00\x08wide\x00\x00\x00\x10mdat",
+            "Blackmagic",
+        ),
+    ];
+    for (name, bytes, expected) in cases {
+        let path = dir.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        assert_eq!(unsupported_raw_maker(&path), Some(*expected), "{name}");
+        assert!(!is_media_file(&path));
+    }
+
+    let bogus_crm = dir.path().join("notes.crm");
+    std::fs::write(&bogus_crm, b"not a canon raw file").unwrap();
+    assert_eq!(unsupported_raw_maker(&bogus_crm), None);
+
+    let bogus_r3d = dir.path().join("bogus.r3d");
+    std::fs::write(&bogus_r3d, b"plain text").unwrap();
+    assert_eq!(unsupported_raw_maker(&bogus_r3d), None);
+
+    let mp4 = dir.path().join("normal.mp4");
+    std::fs::write(&mp4, b"\x00\x00\x00\x18ftypisom").unwrap();
+    assert_eq!(unsupported_raw_maker(&mp4), None);
 }
 
 #[test]

@@ -1,6 +1,7 @@
 //! Media files: which formats the player opens, their audio and subtitle tracks, thumbnails.
 
 pub mod address;
+pub mod avchd;
 pub mod chapters;
 pub mod commands;
 pub mod formats;
