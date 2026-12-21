@@ -112,6 +112,8 @@ impl Inner {
         if !was {
             return;
         }
+        // A tooltip taken away starts its delay again the next time the pointer rests.
+        self.reset_bar_tooltip();
         if let Some(worker) = &self.s.borrow().thumbs {
             worker.cancel();
         }

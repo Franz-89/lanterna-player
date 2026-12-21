@@ -97,6 +97,10 @@ impl Inner {
         }
         // The open gear panel follows the speed, the tracks, the chapter and the cast.
         self.refresh_gear_if_changed();
+        // A button tooltip that is showing says what the button does now (Space, F, M changed it).
+        if self.s.borrow().bar_tooltip_for.is_some() && self.s.borrow().tooltip_visible {
+            self.update_tooltip();
+        }
     }
 
     /// Redraws the layer, only when something of it is on screen.

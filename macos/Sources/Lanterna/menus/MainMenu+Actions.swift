@@ -13,6 +13,11 @@ extension MainMenu {
     @objc func openSubmenu(_ sender: Any?) {}
     @objc func runMenuAction(_ sender: NSMenuItem) {
         guard let action = (sender as? ActionItem)?.menuAction else { return }
+        perform(action)
+    }
+
+    /// Runs what a menu entry (or a row of the gear panel) stands for.
+    func perform(_ action: MenuAction) {
         switch action {
         case .audio(let id): pickAudio(id)
         case .subtitle(let id): pickSubtitle(id)
@@ -31,6 +36,7 @@ extension MainMenu {
         case .outputDevice(let name): controls.chooseOutputDevice(name)
         case .toggleClearerDialogue: controls.toggleClearerDialogue()
         case .speed(let value): setSpeed(value)
+        case .chapter(let index): controls.jumpToChapter(index)
         case .aspect(let choice): setAspect(choice)
         case .projection(let choice): controls.look.choose(choice)
         case .resetView: controls.look.resetView()
@@ -68,8 +74,8 @@ extension MainMenu {
     @objc func seekBack(_ sender: Any?) { seek(-Double(seekStep)) }
     @objc func nextFile(_ sender: Any?) { player()?.stepFile(forward: true) }
     @objc func previousFile(_ sender: Any?) { player()?.stepFile(forward: false) }
-    @objc func nextChapter(_ sender: Any?) { player()?.nextChapter() }
-    @objc func previousChapter(_ sender: Any?) { player()?.previousChapter() }
+    @objc func nextChapter(_ sender: Any?) { controls.jumpChapter(forward: true) }
+    @objc func previousChapter(_ sender: Any?) { controls.jumpChapter(forward: false) }
     @objc func speedUp(_ sender: Any?) { setSpeed(controls.state.speed + 0.25) }
     @objc func speedDown(_ sender: Any?) { setSpeed(controls.state.speed - 0.25) }
     @objc func speedReset(_ sender: Any?) { setSpeed(1) }
@@ -116,6 +122,7 @@ extension MainMenu {
     }
 
     @objc private func loadSubtitles(_ sender: Any?) {
+        controls.dismissTransient()
         let panel = NSOpenPanel()
         panel.message = Strings.loadSubtitlesMessage
         panel.allowedContentTypes = SubtitleFiles.extensions.compactMap { UTType(filenameExtension: $0) }
@@ -167,7 +174,7 @@ extension MainMenu {
     }
 
     private func setVolume(_ volume: Double) {
-        let clamped = min(max(volume, 0), 100)
+        let clamped = min(max(volume, 0), controls.cast.isActive ? 100 : InputController.maxVolume)
         player()?.setVolume(clamped)
         controls.osd(Strings.volume(clamped))
     }

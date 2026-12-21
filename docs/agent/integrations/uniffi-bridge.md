@@ -5,9 +5,9 @@ description: The Rust crate lanterna-ffi that exposes core to the Swift app thro
 tags: [uniffi, ffi, swift, macos]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:57:15+01:00
+timestamp: 2026-12-21T15:04:47+01:00
 covers: [macos/ffi/src/lib.rs, macos/ffi/src/error.rs, macos/ffi/src/listener.rs, macos/ffi/src/mirror.rs, macos/ffi/src/sync.rs, macos/ffi/src/player.rs, macos/ffi/src/playback.rs, macos/ffi/src/media.rs, macos/ffi/src/functions.rs, macos/ffi/src/functions/**, macos/ffi/src/strings.rs, macos/ffi/src/strings/**, macos/ffi/src/cast.rs, macos/ffi/src/cast/**, macos/ffi/tests/**, macos/ffi/tools/**]
-src_hash: 5ac73f580bba
+src_hash: ecc1d744aad8
 ---
 PURPOSE: Only macOS reaches core through a language bridge (Windows and Linux are Rust and call core directly). `lanterna-ffi` wraps core with UniFFI proc macros (no UDL) so Swift sees plain records, enums, objects and callback protocols, while core stays free of UniFFI. Everything Swift can call is listed here.
 ENTRY: `macos/ffi/src/lib.rs` (module list, `uniffi::setup_scaffolding!()`, re-exports); Swift side: generated `lanterna_ffi.swift` imported as module `LanternaCore` (never committed, see system/build-macos)
@@ -21,7 +21,7 @@ DATA:
 - Mirror types: plain copies of core data with `From` in both directions; fieldless enums use `mirror_enum!(core_path, FfiName; Variants...)` (`mirror.rs`) so both matches stay exhaustive: `SeekPrecision`, `SubtitleMode`, `WindowSize`, `SubtitleSize`, `SpeechModel`, `TranslationChoice`, `ProjectionKind`, `StereoLayout`, `ProjectionSource`, ... Records: `PlaybackState`, `MediaInfo`, `Track`, `Chapter`, `Settings`, `WindowGeometry`, `Dirs`, `MpvOption`, `PlaylistInfo`, `AudioDevice`, `Projection`, `ViewState`, `DualFisheye`, cast records (`CastSnapshot`, `CastDeviceItem`, `KnownTv`, `CastRequest`, ...).
 - Foreign traits (`#[uniffi::export(with_foreign)]`, implemented in Swift): `PlayerListener`, `RenderHost` (`listener.rs`), `CastObserver` (`cast/types.rs`: `on_snapshot`, `on_notice`, `on_left`, `on_known_tvs`), plus the speech observer in `speech_ctl/types.rs`.
 - Errors: `LanternaError` mirrors `CoreError` variant for variant, with `message` fields.
-- Free functions (`functions.rs`): settings load/save (`load_settings(dir, language)`, `save_settings`), `clean_saved_keys` (one-time Keychain cleanup, blocks, call off the main thread), `default_dirs`, `os_language`, `initial_view`, `insta360_twin_of`, extension lists (`video_extensions`, `subtitle_extensions`, `audio_extensions`), `media_kind_of_path`, `is_media_file`, `next_track_id`, preferred-language helpers, screenshot names/paths, resume/recent helpers (`resume_end_margin`, `recent_continue_*`), `repeat_next`, `can_step_in_folder`, `prepare_open_files`.
+- Free functions (`functions.rs`): `is_generic_chapter_title` (seek tooltip and chapter OSD wording), settings load/save (`load_settings(dir, language)`, `save_settings`), `clean_saved_keys` (one-time Keychain cleanup, blocks, call off the main thread), `default_dirs`, `os_language`, `initial_view`, `insta360_twin_of`, extension lists (`video_extensions`, `subtitle_extensions`, `audio_extensions`), `media_kind_of_path`, `is_media_file`, `next_track_id`, preferred-language helpers, screenshot names/paths, resume/recent helpers (`resume_end_margin`, `recent_continue_*`), `repeat_next`, `can_step_in_folder`, `prepare_open_files`.
 - Cast (`cast/`): `CastCoordinator` owns the TV list, start-up of encoders and `CastController` on worker threads, remote-control commands and shutdown; the cast-mode state machine is core's (`lc::cast::machine`), `machine.rs` only maps phases and notices; `devices.rs` picks search addresses from `getifaddrs` (up, non-loopback, non-point-to-point, `enN` names, private IPv4); every event is applied under one lock and delivered as a `CastSnapshot` to the observer.
 - `strings.rs`: Rust-side worker texts (download confirmation, translation unavailable reasons) come from Swift via `set_texts` (keys listed in `Key`/`KEY_NAMES`); a missing text shows its key.
 CONTRACT:

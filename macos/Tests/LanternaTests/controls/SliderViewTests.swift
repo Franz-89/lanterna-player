@@ -36,15 +36,17 @@ final class SliderViewTests: XCTestCase {
         bar.setFrameSize(NSSize(width: 960, height: Theme.barH))
         var model = BarModel(hasMedia: true, duration: 60, volume: 100)
         bar.apply(model)
-        XCTAssertEqual(bar.volume.value, 1, accuracy: 1e-9)
-        bar.volume.begin(at: 0.66)
+        // The slider holds the volume as a fraction of its 0...130 range.
+        XCTAssertEqual(bar.volume.value, 100 / VolumeTrack.maxVolume, accuracy: 1e-9)
+        let dragged = VolumeTrack(width: bar.volume.trackWidth).volume(fraction: 0.4, dragging: false) / VolumeTrack.maxVolume
+        bar.volume.begin(at: 0.4)
         model.volume = 66
         bar.apply(model)           // arrives while dragging: must not pull the slider back
-        bar.volume.end(at: 0.66)
+        bar.volume.end(at: 0.4)
         bar.apply(model)           // identical model after the drag
-        XCTAssertEqual(bar.volume.value, 0.66, accuracy: 1e-9)
+        XCTAssertEqual(bar.volume.value, dragged, accuracy: 1e-9)
         model.volume = 40          // a later change from the player is shown
         bar.apply(model)
-        XCTAssertEqual(bar.volume.value, 0.4, accuracy: 1e-9)
+        XCTAssertEqual(bar.volume.value, 40 / VolumeTrack.maxVolume, accuracy: 1e-9)
     }
 }

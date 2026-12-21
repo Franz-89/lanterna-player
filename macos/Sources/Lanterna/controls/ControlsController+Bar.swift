@@ -14,16 +14,22 @@ extension ControlsController {
             duration: state.duration,
             buffered: state.buffered,
             paused: state.paused,
+            ended: state.eofReached,
             volume: state.volume,
             muted: state.muted,
             hasPrevious: canStep(forward: false),
             hasNext: canStep(forward: true),
+            hasSubtitles: info?.tracks.contains { $0.kind == .subtitle } ?? false,
             subtitlesOn: state.subtitleTrack != nil,
+            gearOpen: gearOpen,
             castAvailable: cast.isAvailable,
             casting: cast.isActive,
             fullscreen: window.styleMask.contains(.fullScreen),
             showRemaining: showRemaining,
             chapters: info?.chapters.map(\.start) ?? [], abLoop: abLoop))
+        reconcileBarFocus()
+        refreshBarTooltip()
+        refreshGear()
     }
 
     func wireBar() {
@@ -36,7 +42,17 @@ extension ControlsController {
             syncBar()
         }
         bar.onMute = { [weak self] in self?.toggleMute() }
-        bar.onSubtitles = { [weak self] anchor in self?.showSubtitleMenu(from: anchor) }
+        bar.onSubtitles = { [weak self] in self?.toggleSubtitles() }
+        bar.onSettings = { [weak self] in
+            guard let self else { return }
+            toggleGear(byKeyboard: keyboardActivation)
+        }
+        bar.onPip = { [weak self] in self?.togglePip() }
+        bar.volumeMayOpen = { [weak self] in
+            guard let self else { return false }
+            return !menuOpen && !settingsOpen && !gearOpen
+        }
+        bar.onVolumeClosed = { [weak self] in self?.activity() }
         bar.onCast = { [weak self] anchor in self?.showCastMenu(from: anchor) }
         bar.onFullscreen = { [weak self] in self?.window.toggleFullScreen(nil) }
         bar.onRestore = { [weak self] in self?.window.leavePip() }
@@ -58,7 +74,7 @@ extension ControlsController {
             self?.volumeDragging = false
             self?.activity()
             // Only the value the drag ends on is spoken, not every step on the way.
-            Announcer.say(Strings.volume((f * 100).rounded()), from: self?.view)
+            Announcer.say(Strings.volume(((f * (self?.volumeRange ?? 100))).rounded()), from: self?.view)
         }
 
         // Assistive technology: increment/decrement and "set value" on the sliders, and the bar waking up
@@ -68,6 +84,7 @@ extension ControlsController {
         bar.volume.onAccessibilityStep = { [weak self] direction in self?.accessibilityVolume(direction) }
         bar.volume.onAccessibilitySet = { [weak self] f in self?.setVolume(f) }
         bar.onAccessibilityFocus = { [weak self] in self?.activity() }
+        bar.onControlHover = { [weak self] control, inside in self?.barHover(control, inside: inside) }
         view.compass.onAccessibilityFocus = { [weak self] in self?.activity() }
     }
 
@@ -79,8 +96,12 @@ extension ControlsController {
         osd(muted ? Strings.muted : Strings.unmuted)
     }
 
-    private func setVolume(_ fraction: Double) {
-        let volume = (fraction * 100).rounded()
+    /// What the full volume slider stands for in percent: 130 for the local player, 100 for a TV.
+    var volumeRange: Double { cast.isActive ? VolumeTrack.normalVolume : VolumeTrack.maxVolume }
+
+    /// `fraction` of the slider's whole range (0...1).
+    func setVolume(_ fraction: Double) {
+        let volume = (fraction * volumeRange).rounded()
         localState.volume = volume
         player?.setVolume(volume)
         // Moving the slider unmutes, like the keys and the wheel (all three apps).
@@ -103,7 +124,7 @@ extension ControlsController {
     /// VoiceOver's increment/decrement on the volume slider: the volume step of the settings.
     private func accessibilityVolume(_ direction: Int) {
         let step = Double(player?.settings?.volumeStep ?? 5) * Double(direction)
-        setVolume(min(max(state.volume + step, 0), 100) / 100)
+        setVolume(min(max(state.volume + step, 0), volumeRange) / volumeRange)
         activity()
     }
 
@@ -128,6 +149,22 @@ extension ControlsController {
             previewSeek(fraction)
         }
         syncBar()
+    }
+
+    /// Next or previous chapter, with the chapter's name on screen. Does nothing on a TV or without chapters.
+    func jumpChapter(forward: Bool) {
+        guard !cast.isActive, let chapters = info?.chapters,
+            let target = ChapterText.jumpTarget(starts: chapters.map(\.start), position: state.position, forward: forward)
+        else { return }
+        if forward { player?.nextChapter() } else { player?.previousChapter() }
+        osd(ChapterText.osdText(index: target, title: chapters[target].title))
+    }
+
+    /// The chapter `index` from the gear panel, with its name on screen. Does nothing on a TV.
+    func jumpToChapter(_ index: Int) {
+        guard !cast.isActive, let chapters = info?.chapters, chapters.indices.contains(index) else { return }
+        player?.seek(to: chapters[index].start, precision: .exact)
+        osd(ChapterText.osdText(index: index, title: chapters[index].title))
     }
 
     /// Whether there is a file to step to: the folder's edges count only without "repeat folder", which wraps.

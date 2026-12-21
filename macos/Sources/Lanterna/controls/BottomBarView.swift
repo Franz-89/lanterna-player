@@ -1,7 +1,8 @@
 import AppKit
 
-/// The floating control bar: previous, play/pause, next, elapsed, seek bar, total, mute, volume,
-/// subtitles, fullscreen. Geometry comes from `BarLayout`; the view only places and updates controls.
+/// The floating control bar, one row as on Windows: previous, play/pause, next, mute with the inline volume
+/// slider, elapsed, seek bar, total, subtitles, settings, picture-in-picture, cast, full screen. Geometry
+/// comes from `BarLayout`; the view only places and updates controls.
 /// Its own coordinates have the origin at the top left, like the Windows bar.
 final class BottomBarView: NSView {
     /// Each control reports through these; `ControlsController` turns them into player commands.
@@ -10,39 +11,43 @@ final class BottomBarView: NSView {
     var onNext: (() -> Void)?
     var onToggleRemaining: (() -> Void)?
     var onMute: (() -> Void)?
-    var onSubtitles: ((NSView) -> Void)?
+    var onSubtitles: (() -> Void)?
+    var onSettings: (() -> Void)?
+    var onPip: (() -> Void)?
     var onFullscreen: (() -> Void)?
     /// The cast button, with itself as the anchor of the list that opens.
     var onCast: ((NSView) -> Void)?
     /// The compact bar's own buttons.
     var onRestore: (() -> Void)?
     var onClose: (() -> Void)?
+    /// Whether the inline volume slider may open: not while a menu or a panel is open.
+    var volumeMayOpen: () -> Bool = { true }
+    /// The inline volume slider finished closing: the owner restarts the idle countdown.
+    var onVolumeClosed: (() -> Void)?
     /// Assistive technology moved its focus onto a control: the owner shows the bar.
     var onAccessibilityFocus: (() -> Void)? {
-        didSet {
-            for (_, view) in controls {
-                (view as? HoverControl)?.onAccessibilityFocus = onAccessibilityFocus
-                (view as? SliderView)?.onAccessibilityFocus = onAccessibilityFocus
-            }
-        }
+        didSet { hookAccessibilityFocus() }
     }
 
-    let previous = IconButton(symbol: Theme.symbolPrevious, pointSize: Theme.iconSize, label: Strings.previousFile)
-    let playPause = IconButton(symbol: Theme.symbolPlay, pointSize: Theme.playIconSize, label: Strings.play, hasMedallion: true)
-    let next = IconButton(symbol: Theme.symbolNext, pointSize: Theme.iconSize, label: Strings.nextFile)
-    let elapsed = TimeLabel(rightAligned: true, clickable: false, label: Strings.elapsed)
+    private let iconSize = Theme.panelIconSize
+    let previous = IconButton(icon: .skipPrevious, size: Theme.panelIconSize, label: Strings.previousFile)
+    let playPause = IconButton(icon: .playArrow, size: Theme.barIconSize, label: Strings.play)
+    let next = IconButton(icon: .skipNext, size: Theme.panelIconSize, label: Strings.nextFile)
+    let elapsed = TimeLabel(clickable: true, label: Strings.elapsed)
     let seek = SliderView(trackHeight: Theme.seekTrackH, trackHoverHeight: Theme.seekTrackHoverH, label: Strings.seek)
-    let total = TimeLabel(rightAligned: false, clickable: true, label: Strings.total)
-    let mute = IconButton(symbol: Theme.symbolVolumeHigh, pointSize: Theme.iconSize, label: Strings.mute)
+    let total = TimeLabel(clickable: true, label: Strings.total)
+    let mute = IconButton(icon: .volumeUp, size: Theme.panelIconSize, label: Strings.mute)
     let volume = SliderView(
         trackHeight: Theme.volumeTrackH, trackHoverHeight: Theme.volumeTrackH + 2, label: Strings.volumeName)
-    let cast = IconButton(symbol: Theme.symbolCast, pointSize: Theme.iconSize, label: Strings.text(.accCast))
-    let subtitles = IconButton(symbol: Theme.symbolSubtitles, pointSize: Theme.iconSize, label: Strings.subtitles)
-    let fullscreen = IconButton(symbol: Theme.symbolFullscreen, pointSize: Theme.iconSize, label: Strings.fullscreen)
+    let cast = IconButton(icon: .cast, size: Theme.panelIconSize, label: Strings.text(.accCast))
+    let subtitles = IconButton(icon: .closedCaption, size: Theme.panelIconSize, label: Strings.subtitles)
+    let settings = IconButton(icon: .settings, size: Theme.panelIconSize, label: Strings.settingsTitle)
+    let pip = IconButton(icon: .pictureInPictureAlt, size: Theme.panelIconSize, label: Strings.pictureInPicture)
+    let fullscreen = IconButton(icon: .fullscreen, size: Theme.panelIconSize, label: Strings.fullscreen)
 
     /// Only built when Picture-in-Picture first opens.
-    private lazy var restore = IconButton(symbol: Theme.symbolPipExit, pointSize: Theme.iconSize, label: Strings.pipRestore)
-    private lazy var close = IconButton(symbol: Theme.symbolClose, pointSize: Theme.iconSize, label: Strings.pipClose)
+    lazy var restore = IconButton(icon: .fullscreenExit, size: Theme.panelIconSize, label: Strings.pipRestore)
+    lazy var close = IconButton(icon: .close, size: Theme.panelIconSize, label: Strings.pipClose)
 
     /// The full bar, the compact one of Picture-in-Picture (restore, play/pause, close), or the audio one.
     private(set) var mode = BarMode.full
@@ -51,6 +56,24 @@ final class BottomBarView: NSView {
     private let glass = GlassLayer(tint: Theme.glass)
     private var model = BarModel()
     private var laidOutWidth: CGFloat = -1
+    private var elapsedW: CGFloat = 48
+    private var totalW: CGFloat = 56
+
+    // The inline volume slider: how open it is, what keeps it open, and the timers that move it.
+    private(set) var volumeExpandT: CGFloat = 0
+    private var expandState = VolumeExpand.State()
+    private var pointer: CGPoint?
+    private var accessibilityVolumeFocus = false
+    /// The keyboard is on the speaker or the volume slider: the slider stays open.
+    var keyboardVolumeFocus = false { didSet { if oldValue != keyboardVolumeFocus { syncVolumeExpand() } } }
+    /// The ring that shows where the keyboard is.
+    private let focusRing = FocusRingView()
+    /// The pointer entered or left a control (a control, not the bar): the owner shows or hides its tooltip.
+    var onControlHover: ((NSView, Bool) -> Void)?
+    private var pipButtonsBuilt = false
+    private var collapseTimer: Timer?
+    private var expandTimer: Timer?
+    private var expandTarget: CGFloat = 0
 
     override var isFlipped: Bool { true }
 
@@ -58,33 +81,95 @@ final class BottomBarView: NSView {
         super.init(frame: .zero)
         wantsLayer = true
         layer?.addSublayer(glass)
-        for control in [previous, playPause, next, elapsed, seek, total, mute, volume, cast, subtitles, fullscreen] as [NSView] {
-            addSubview(control)
+        for (_, control) in controls { addSubview(control) }
+        addSubview(focusRing)
+        for case let control as HoverControl in controls.map(\.1) {
+            control.onHoverChanged = { [weak self, weak control] inside in
+                if let self, let control { self.onControlHover?(control, inside) }
+            }
         }
+        seek.configureKnob(rest: Theme.barKnobRestR, hover: Theme.barKnobHoverR, color: Theme.warm)
+        volume.configureKnob(rest: Theme.barKnobRestR, hover: Theme.barKnobRestR, color: Theme.sliderPlayed, boost: true)
+        volume.pointerMapping = { [weak self] pointer, dragging in
+            guard let self, self.volume.hasBoost else { return pointer }
+            return VolumeTrack(width: self.volume.trackWidth).volume(fraction: pointer, dragging: dragging) / VolumeTrack.maxVolume
+        }
+        subtitles.activeStyle = .underline
+        settings.activeStyle = .turned
         previous.onClick = { [weak self] in self?.onPrevious?() }
         playPause.onClick = { [weak self] in self?.onPlayPause?() }
         next.onClick = { [weak self] in self?.onNext?() }
+        elapsed.onClick = { [weak self] in self?.onToggleRemaining?() }
         total.onClick = { [weak self] in self?.onToggleRemaining?() }
         mute.onClick = { [weak self] in self?.onMute?() }
-        subtitles.onClick = { [weak self] in
-            guard let self else { return }
-            self.onSubtitles?(self.subtitles)
-        }
+        subtitles.onClick = { [weak self] in self?.onSubtitles?() }
+        settings.onClick = { [weak self] in self?.onSettings?() }
+        pip.onClick = { [weak self] in self?.onPip?() }
         cast.onClick = { [weak self] in
             guard let self else { return }
             self.onCast?(self.cast)
         }
         fullscreen.onClick = { [weak self] in self?.onFullscreen?() }
+        volume.onDraggingChanged = { [weak self] _ in self?.syncVolumeExpand() }
+        hookAccessibilityFocus()
         apply(model, force: true)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+        collapseTimer?.invalidate()
+        expandTimer?.invalidate()
+    }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         glass.setScale(window?.backingScaleFactor ?? 2)
+    }
+
+    /// Assistive technology's focus is not on the speaker or the slider any more (it left the bar, or the bar
+    /// hid, or the window lost focus): the slider may close.
+    func clearAccessibilityVolumeFocus() {
+        guard accessibilityVolumeFocus else { return }
+        accessibilityVolumeFocus = false
+        syncVolumeExpand()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
+        guard let window else { return }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(windowResigned), name: NSWindow.didResignKeyNotification, object: window)
+    }
+
+    @objc private func windowResigned() { clearAccessibilityVolumeFocus() }
+
+    private func hookAccessibilityFocus() {
+        for (item, view) in controls {
+            let hook: () -> Void = { [weak self] in
+                guard let self else { return }
+                let onVolume = item == .mute || item == .volume
+                if self.accessibilityVolumeFocus != onVolume {
+                    self.accessibilityVolumeFocus = onVolume
+                    self.syncVolumeExpand()
+                }
+                self.onAccessibilityFocus?()
+            }
+            (view as? HoverControl)?.onAccessibilityFocus = hook
+            (view as? SliderView)?.onAccessibilityFocus = hook
+        }
+        if pipButtonsBuilt {
+            for view in [restore, close] {
+                view.onAccessibilityFocus = { [weak self] in
+                    self?.clearAccessibilityVolumeFocus()
+                    self?.onAccessibilityFocus?()
+                }
+            }
+        }
     }
 
     // MARK: Layout
@@ -97,6 +182,12 @@ final class BottomBarView: NSView {
         layoutControls()
     }
 
+    private var layoutParams: BarLayoutParams {
+        BarLayoutParams(
+            width: bounds.width, mode: mode, pipAllowed: mode != .audio, cast: model.castAvailable,
+            volumeExpandT: volumeExpandT, elapsedW: elapsedW, totalW: totalW)
+    }
+
     private func layoutControls() {
         if mode == .pip {
             let frames = BarLayout.pipFrames(width: bounds.width)
@@ -107,11 +198,12 @@ final class BottomBarView: NSView {
             }
             return
         }
-        let frames = mode == .audio ? BarLayout.audioFrames(width: bounds.width) : BarLayout.frames(width: bounds.width, cast: model.castAvailable)
+        let frames = BarLayout.frames(layoutParams)
         for (item, view) in controls {
             if let frame = frames[item] {
                 view.isHidden = false
-                view.frame = item == .seek || item == .volume ? BarLayout.sliderHitFrame(track: frame) : frame
+                let target = item == .seek || item == .volume ? BarLayout.sliderHitFrame(track: frame) : frame
+                if view.frame != target { view.frame = target }
             } else {
                 view.isHidden = true
             }
@@ -120,9 +212,16 @@ final class BottomBarView: NSView {
             restore.isHidden = true
             close.isHidden = true
         }
+        updateFocusRing()
     }
 
-    /// Switches between the full bar and the compact one. The owner then gives the bar its new frame.
+    private func relayout() {
+        laidOutWidth = -1
+        layoutControls()
+        laidOutWidth = bounds.width
+    }
+
+    /// Switches between the full bar, the compact one and the audio one. The owner then gives the bar its new frame.
     func setMode(_ new: BarMode) {
         guard new != mode else { return }
         mode = new
@@ -130,22 +229,178 @@ final class BottomBarView: NSView {
         if new == .pip, restore.superview == nil {
             addSubview(restore)
             addSubview(close)
+            pipButtonsBuilt = true
             restore.onClick = { [weak self] in self?.onRestore?() }
             close.onClick = { [weak self] in self?.onClose?() }
-            for view in [restore, close] { view.onAccessibilityFocus = onAccessibilityFocus }
+            for control in [restore, close] {
+                control.onHoverChanged = { [weak self, weak control] inside in
+                    if let self, let control { self.onControlHover?(control, inside) }
+                }
+            }
+            hookAccessibilityFocus()
         }
-        laidOutWidth = -1
-        layoutControls()
-        laidOutWidth = bounds.width
+        if new != .full { collapseVolumeNow() }
+        applyIconSizes()
+        relayout()
+    }
+
+    /// Audio windows draw the icons a little smaller, like Windows.
+    private func applyIconSizes() {
+        let small = mode == .audio ? Theme.audioIconSize : Theme.panelIconSize
+        let big = mode == .audio ? Theme.audioPlayIconSize : Theme.barIconSize
+        for button in [previous, next, mute, cast, subtitles, settings, pip, fullscreen] { button.setIcon(button.icon, size: small) }
+        playPause.setIcon(playPause.icon, size: big)
     }
 
     private var controls: [(BarItem, NSView)] {
-        [(.previous, previous), (.playPause, playPause), (.next, next), (.elapsed, elapsed), (.seek, seek),
-         (.total, total), (.mute, mute), (.volume, volume), (.cast, cast), (.subtitles, subtitles), (.fullscreen, fullscreen)]
+        [(.previous, previous), (.playPause, playPause), (.next, next), (.mute, mute), (.volume, volume), (.elapsed, elapsed),
+         (.seek, seek), (.total, total), (.subtitles, subtitles), (.settings, settings), (.pip, pip), (.cast, cast),
+         (.fullscreen, fullscreen)]
+    }
+
+    // MARK: Keyboard focus
+
+    /// The control the keyboard is on, `nil` when it is not on the bar.
+    private(set) var focused: NSView?
+
+    /// The controls Tab visits, left to right: the ones that are shown and can be used.
+    func focusOrder() -> [NSView] {
+        let candidates: [NSView] = mode == .pip ? [restore, playPause, close] : controls.map(\.1)
+        return candidates.filter(isFocusable).sorted { $0.frame.minX < $1.frame.minX }
+    }
+
+    func isFocusable(_ view: NSView) -> Bool {
+        guard !view.isHidden, view.frame.width > 0 else { return false }
+        if let control = view as? HoverControl { return control.isEnabled && control.isClickable }
+        if let slider = view as? SliderView { return slider.isEnabled }
+        return false
+    }
+
+    /// Puts the keyboard on `view` (or takes it off the bar). The volume slider opens while the keyboard is on the
+    /// speaker or on it.
+    func setFocus(_ view: NSView?) {
+        focused = view
+        keyboardVolumeFocus = view === mute || view === volume
+        updateFocusRing()
+    }
+
+    /// What activating the focused control does: a button is pressed; sliders do nothing.
+    func activateFocused() {
+        guard let control = focused as? HoverControl, isFocusable(control) else { return }
+        control.onClick?()
+    }
+
+    private func updateFocusRing() {
+        guard let view = focused, isFocusable(view) else { return focusRing.show(around: nil) }
+        if view is SliderView {
+            let track = view.frame.insetBy(dx: BarLayout.sliderEdge, dy: 0)
+            let rect = CGRect(x: track.minX, y: track.midY - 8, width: track.width, height: 16).insetBy(dx: -5, dy: -8)
+            focusRing.show(around: rect, radius: 10)
+        } else {
+            focusRing.show(around: view.frame, radius: view.frame.height / 2)
+        }
     }
 
     /// Whether `point` (bar-local) is on the bar itself, padding included.
     func contains(_ point: NSPoint) -> Bool { bounds.contains(point) }
+
+    // MARK: Inline volume slider
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(
+            rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self))
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        pointer = convert(event.locationInWindow, from: nil)
+        syncVolumeExpand()
+    }
+
+    override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
+
+    override func mouseExited(with event: NSEvent) {
+        pointer = nil
+        syncVolumeExpand()
+    }
+
+    /// The speaker button, the open slider and the gap between them: the pointer there keeps the slider open.
+    func isInVolumeZone(_ point: CGPoint) -> Bool {
+        guard !mute.isHidden else { return false }
+        if mute.frame.contains(point) { return true }
+        guard volumeExpandT > 0, !volume.isHidden else { return false }
+        let hit = volume.frame
+        let bridge = CGRect(
+            x: mute.frame.maxX, y: min(mute.frame.minY, hit.minY), width: max(hit.maxX - mute.frame.maxX, 0),
+            height: max(mute.frame.height, hit.height))
+        return hit.contains(point) || bridge.contains(point)
+    }
+
+    /// Whether the slider is open or about to be: the controls stay while it is.
+    var isVolumeOpen: Bool { VolumeExpand.isOpen(state: expandState, t: volumeExpandT) }
+
+    /// Re-evaluates what keeps the slider open; called when the pointer, focus, drag or visibility changes.
+    func syncVolumeExpand() {
+        let visible = alphaValue > 0 && !isHidden
+        let hovered = visible && volumeMayOpen() && (pointer.map(isInVolumeZone) ?? false)
+        let wanted = visible && model.hasMedia && mode == .full && (hovered || accessibilityVolumeFocus || keyboardVolumeFocus || volume.isDragging)
+        let (next, step) = VolumeExpand.decide(state: expandState, wanted: wanted, controlsVisible: visible, t: volumeExpandT)
+        if expandState.collapseArmed && !next.collapseArmed { collapseTimer?.invalidate(); collapseTimer = nil }
+        expandState = next
+        switch step {
+        case .none: break
+        case .startExpand: animateVolume(to: 1)
+        case .cancelPendingExpand:
+            expandTimer?.invalidate()
+            expandTimer = nil
+        case .armCollapseTimer:
+            collapseTimer?.invalidate()
+            collapseTimer = Timer.scheduledTimer(withTimeInterval: Theme.volumeCollapse, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated { self?.collapseTimerFired() }
+            }
+        case .collapseNow: animateVolume(to: 0)
+        }
+    }
+
+    private func collapseTimerFired() {
+        collapseTimer = nil
+        expandState.collapseArmed = false
+        animateVolume(to: 0)
+    }
+
+    private func collapseVolumeNow() {
+        collapseTimer?.invalidate()
+        expandTimer?.invalidate()
+        collapseTimer = nil
+        expandTimer = nil
+        expandState = VolumeExpand.State()
+        volumeExpandT = 0
+    }
+
+    /// Moves the slider's opening to `target` over `Theme.volumeExpand`.
+    private func animateVolume(to target: CGFloat) {
+        expandTimer?.invalidate()
+        expandTarget = target
+        let from = volumeExpandT
+        guard from != target else { return }
+        let start = CACurrentMediaTime()
+        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self else { return timer.invalidate() }
+                let u = min((CACurrentMediaTime() - start) / Theme.volumeExpand, 1)
+                self.volumeExpandT = from + (target - from) * CGFloat(u)
+                self.relayout()
+                if u >= 1 {
+                    timer.invalidate()
+                    self.expandTimer = nil
+                    if target == 0 { self.onVolumeClosed?() }
+                }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        expandTimer = timer
+    }
 
     // MARK: Model
 
@@ -157,33 +412,48 @@ final class BottomBarView: NSView {
         seek.setAccessibilityLabel(Strings.seek)
         volume.setAccessibilityLabel(Strings.volumeName)
         subtitles.setAccessibilityLabel(Strings.subtitles)
+        settings.setAccessibilityLabel(Strings.settingsTitle)
+        pip.setAccessibilityLabel(Strings.pictureInPicture)
         cast.setAccessibilityLabel(Strings.text(.accCast))
         restore.setAccessibilityLabel(Strings.pipRestore)
         close.setAccessibilityLabel(Strings.pipClose)
         apply(model, force: true)
     }
 
+    /// The widest the time labels get for a file of this length: its digits all zero, plus padding. The total
+    /// is measured with the minus of the remaining form so toggling it never moves the seek bar.
+    static func timeWidths(duration: Double) -> (elapsed: CGFloat, total: CGFloat) {
+        let zeros = duration > 0 ? String(TimeFormat.clock(duration).map { $0.isNumber ? "0" : $0 }) : "0:00"
+        let width = { (text: String) in ceil(NSAttributedString(string: text, attributes: [.font: Theme.bodyFont]).size().width) }
+        return (width(zeros) + Theme.barTimePad, width("\u{2212}" + zeros) + Theme.barTimePad)
+    }
+
     /// Copies the playback view into the controls. Only what changed is touched.
     func apply(_ new: BarModel, force: Bool = false) {
         guard force || new != model else { return }
-        // The cast button comes and goes with the list of TVs: the controls are placed again.
-        let relayout = new.castAvailable != model.castAvailable
-        model = new
-        if relayout {
-            laidOutWidth = -1
-            layoutControls()
-            laidOutWidth = bounds.width
-        }
         let duration = max(new.duration, 0)
+        let widths = Self.timeWidths(duration: duration)
+        // The cast button comes and goes with the list of TVs, and the time labels grow with the duration.
+        let relayoutNeeded = new.castAvailable != model.castAvailable || abs(widths.elapsed - elapsedW) > 0.5
+            || abs(widths.total - totalW) > 0.5
+        model = new
+        elapsedW = widths.elapsed
+        totalW = widths.total
+        if relayoutNeeded { relayout() }
         let fraction = { (t: Double) in duration > 0 ? min(max(t / duration, 0), 1) : 0 }
 
         playPause.isEnabled = new.hasMedia
-        playPause.setSymbol(new.paused ? Theme.symbolPlay : Theme.symbolPause)
-        playPause.setAccessibilityLabel(new.paused ? Strings.play : Strings.pause)
+        playPause.setIcon(new.hasMedia && new.ended ? .replay : (!new.hasMedia || new.paused ? .playArrow : .pause))
+        playPause.setAccessibilityLabel(new.paused || !new.hasMedia ? Strings.play : Strings.pause)
+        // Previous and next are always there; they dim when there is nothing to step to.
         previous.isEnabled = new.hasPrevious
         next.isEnabled = new.hasNext
+        let clickableTime = new.hasMedia && duration > 0
+        elapsed.isEnabled = new.hasMedia
+        elapsed.isClickable = clickableTime
         elapsed.text = TimeFormat.clock(new.position)
         total.isEnabled = new.hasMedia
+        total.isClickable = clickableTime
         total.setAccessibilityLabel(new.showRemaining ? Strings.remaining : Strings.total)
         total.text = new.showRemaining
             ? TimeFormat.remaining(duration: duration, position: new.position) : TimeFormat.clock(duration)
@@ -197,16 +467,27 @@ final class BottomBarView: NSView {
         seek.loopPoints = new.abLoop.barPoints(duration: duration)
 
         let silent = new.muted || new.volume <= 0.5
-        mute.setSymbol(VolumeIcon.symbol(volume: new.volume, muted: new.muted))
+        mute.setIcon(VolumeIcon.icon(volume: new.volume, muted: new.muted))
         mute.setAccessibilityLabel(silent ? Strings.unmute : Strings.mute)
-        volume.accessibilityMaximum = 100
+        // The local slider reaches 130 %; a TV's stays at 100.
+        let volumeMax = new.casting ? VolumeTrack.normalVolume : VolumeTrack.maxVolume
+        if volume.hasBoost == new.casting {
+            volume.configureKnob(rest: Theme.barKnobRestR, hover: Theme.barKnobRestR, color: Theme.sliderPlayed, boost: !new.casting)
+        }
+        volume.accessibilityMaximum = volumeMax
         volume.accessibilityValueText = Strings.percent(new.muted ? 0 : new.volume)
-        if !volume.isDragging { volume.value = new.muted ? 0 : min(max(new.volume / 100, 0), 1) }
-        subtitles.isEnabled = new.hasMedia
-        subtitles.isActive = new.subtitlesOn
+        if !volume.isDragging { volume.value = new.muted ? 0 : min(max(new.volume / volumeMax, 0), 1) }
+        subtitles.isEnabled = new.hasMedia && new.hasSubtitles
+        subtitles.isActive = new.hasSubtitles && new.subtitlesOn
+        subtitles.setIcon(new.hasSubtitles ? .closedCaption : .closedCaptionDisabled)
         subtitles.setAccessibilityValue(new.subtitlesOn ? Strings.subtitlesActive : Strings.subtitlesInactive)
+        settings.isEnabled = new.hasMedia
+        settings.isActive = new.gearOpen
+        pip.isEnabled = new.hasMedia && mode != .audio
         cast.isActive = new.casting
-        fullscreen.setSymbol(new.fullscreen ? Theme.symbolWindowed : Theme.symbolFullscreen)
+        cast.setIcon(new.casting ? .castConnected : .cast)
+        fullscreen.setIcon(new.fullscreen ? .fullscreenExit : .fullscreen)
         fullscreen.setAccessibilityLabel(new.fullscreen ? Strings.windowed : Strings.fullscreen)
+        syncVolumeExpand()
     }
 }

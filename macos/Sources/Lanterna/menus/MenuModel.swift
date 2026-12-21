@@ -48,10 +48,26 @@ enum MenuModel {
         return entries
     }
 
-    static func subtitles(_ s: MenuState) -> [MenuEntry] {
+    /// Off and the subtitle tracks.
+    static func subtitleTracks(_ s: MenuState) -> [MenuEntry] {
         let video = s.hasMedia && !s.isAudioFile
         var entries = [choice(.subtitle(nil), Strings.subtitlesNone, checked: s.hasMedia && s.subtitleCurrent == nil, enabled: video)]
         entries += s.subtitles.map { choice(.subtitle($0.id), $0.label, checked: s.subtitleCurrent == $0.id) }
+        return entries
+    }
+
+    /// The chapters of the open file; they cannot be jumped to while a TV plays.
+    static func chapters(_ s: MenuState) -> [MenuEntry] {
+        guard s.loadID != nil else { return [] }
+        return s.chapters.enumerated().map { index, chapter in
+            choice(.chapter(index), ChapterText.osdText(index: index, title: chapter.title), checked: s.chapterCurrent == index,
+                   enabled: !s.cast.casting)
+        }
+    }
+
+    static func subtitles(_ s: MenuState) -> [MenuEntry] {
+        let video = s.hasMedia && !s.isAudioFile
+        var entries = subtitleTracks(s)
         entries.append(.separator)
         entries.append(choice(.loadSubtitles, Strings.loadSubtitles, checked: false, enabled: video))
         entries += delay(s.subtitleDelay, audio: false, enabled: video)

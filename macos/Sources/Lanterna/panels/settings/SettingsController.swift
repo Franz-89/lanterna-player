@@ -195,7 +195,7 @@ final class SettingsController: NSObject {
         return true
     }
 
-    private static func isOnWindowButton(_ point: NSPoint, in window: NSWindow) -> Bool {
+    static func isOnWindowButton(_ point: NSPoint, in window: NSWindow) -> Bool {
         [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].contains { kind in
             guard let button = window.standardWindowButton(kind) else { return false }
             return button.convert(button.bounds, to: nil).insetBy(dx: -4, dy: -4).contains(point)

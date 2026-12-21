@@ -29,21 +29,34 @@ enum Theme {
 
     // MARK: Bottom bar
 
-    /// Radius of the dot under the subtitles icon while subtitles are on, and its distance below the centre.
-    static let activeDotRadius: CGFloat = 1.6
-    static let activeDotDrop: CGFloat = 13
-    /// Knob radius at rest (it grows to `knobR` on hover) and how far its shadow sits below it.
-    static let knobRestR: CGFloat = 3.5
+    /// How far the knob's shadow sits below it.
     static let knobShadowDrop: CGFloat = 0.75
-    /// Height of the time labels in the bar.
-    static let labelH: CGFloat = 24
-    /// Gap between groups of the single-row Mac bar; the shared two-row layout uses `barGroupGap`.
-    static let singleRowGroupGap: CGFloat = 8
+    /// Height of the clickable time labels in the bar (a pill, like the buttons).
+    static let timeBoxH: CGFloat = 32
+    /// Gap between the groups of the bar, and between the speaker button and the inline volume slider.
+    static let barGroupGap: CGFloat = 8
+    static let barVolumeGap: CGFloat = 4
+    /// The narrowest the seek track gets before optional controls are dropped, and the narrowest the whole bar
+    /// stays while a panel takes the right of the window.
+    static let seekMinW: CGFloat = 96
+    static let barFullMinW: CGFloat = 424
 
     // MARK: Audio window
 
     /// Corner radius of the bar beside the cover (the other bars are capsules).
     static let audioBarRadius: CGFloat = 12
+    /// The single-row audio bar: padding, button sizes, gap between groups, widest inline volume slider and
+    /// icon sizes, as on Windows.
+    static let audioBarPad: CGFloat = 6
+    static let audioButtonSize: CGFloat = 32
+    static let audioPlaySize: CGFloat = 36
+    static let audioGroupGap: CGFloat = 4
+    static let audioVolumeW: CGFloat = 48
+    static let audioIconSize: CGFloat = 18
+    static let audioPlayIconSize: CGFloat = 20
+    /// Width of the compact audio window when nothing is remembered, and the narrowest it can be made.
+    static let audioWindowDefaultW: CGFloat = 660
+    static let audioWindowMinW: CGFloat = 432
 
     // MARK: Top bar
 
@@ -101,29 +114,6 @@ enum Theme {
     static var osdFont: NSFont { .systemFont(ofSize: fontOsd, weight: .semibold) }
     static var emptyNameFont: NSFont { .systemFont(ofSize: fontEmptyName, weight: .light) }
     static var emptyHintFont: NSFont { .systemFont(ofSize: fontEmptyHint, weight: .regular) }
-
-    // MARK: Icons (SF Symbols; Segoe Fluent Icons on Windows)
-
-    static let symbolPlay = "play.fill"
-    static let symbolPause = "pause.fill"
-    static let symbolPrevious = "backward.end.fill"
-    static let symbolNext = "forward.end.fill"
-    static let symbolVolumeHigh = "speaker.wave.3.fill"
-    static let symbolVolumeMid = "speaker.wave.2.fill"
-    static let symbolVolumeLow = "speaker.wave.1.fill"
-    static let symbolMute = "speaker.slash.fill"
-    static let symbolSubtitles = "captions.bubble"
-    /// The cast button: Windows draws the TV monitor glyph (U+E7F4) of Segoe Fluent Icons, a screen on a stand.
-    static let symbolCast = "display"
-    static let symbolFullscreen = "arrow.up.left.and.arrow.down.right"
-    static let symbolWindowed = "arrow.down.right.and.arrow.up.left"
-    static let symbolFolder = "folder"
-    static let symbolClose = "xmark"
-    static let symbolPipExit = "pip.exit"
-    static let symbolChevronLeft = "chevron.left"
-    static let symbolChevronRight = "chevron.right"
-    /// Differs from Windows and Linux (`CHEVRON_SIZE` is 13 there): an SF Symbol, not the Segoe glyph.
-    static let chevronSize: CGFloat = 12
 
     // MARK: Colour helpers
 

@@ -1,7 +1,7 @@
 import AppKit
 
 /// The big play/pause symbol that pops in the middle of the video when playback toggles: a glass circle of
-/// 80 in a 128 area with a 30 pt symbol. Over 260 ms it grows from 0.78 to 1.10 times (with a small
+/// 80 in a 128 area with a Material icon 1.35 times the glyph icon size. Over 260 ms it grows from 0.78 to 1.10 times (with a small
 /// overshoot) while it fades out.
 final class GlyphView: NSView {
     private let pop = CALayer()
@@ -43,16 +43,12 @@ final class GlyphView: NSView {
     /// Pops the symbol of the new state: the pause symbol while playing, the play symbol while paused.
     func pop(playing: Bool) {
         self.playing = playing
-        let name = playing ? Theme.symbolPause : Theme.symbolPlay
-        let config = NSImage.SymbolConfiguration(pointSize: Theme.glyphIconSize, weight: .medium)
-            .applying(.init(paletteColors: [Theme.text]))
-        if let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config) {
-            var rect = CGRect(origin: .zero, size: image.size)
-            withoutActions {
-                symbolLayer.contents = image.cgImage(forProposedRect: &rect, context: nil, hints: nil)
-                symbolLayer.bounds = CGRect(origin: .zero, size: image.size)
-                centreSymbol()
-            }
+        let image = IconArt.image(playing ? .pause : .playArrow, size: (Theme.glyphIconSize * 1.35).rounded(), color: Theme.text)
+        var rect = CGRect(origin: .zero, size: image.size)
+        withoutActions {
+            symbolLayer.contents = image.cgImage(forProposedRect: &rect, context: nil, hints: nil)
+            symbolLayer.bounds = CGRect(origin: .zero, size: image.size)
+            centreSymbol()
         }
         // p is the eased progress: scale settles (spatial), opacity is 1 - p^2 (monotonic).
         let scale = Motion.curve("transform.scale", duration: Theme.glyphAnim) { u in
@@ -69,8 +65,6 @@ final class GlyphView: NSView {
     }
 
     private func centreSymbol() {
-        // The visual centre of the triangular play symbol sits left of its box centre.
-        let dx: CGFloat = playing ? 0 : 1.5
-        symbolLayer.position = CGPoint(x: bounds.midX + dx, y: bounds.midY)
+        symbolLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
     }
 }

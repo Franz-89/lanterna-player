@@ -37,6 +37,28 @@ final class TooltipMathTests: XCTestCase {
         XCTAssertFalse(TooltipMath.size(textWidth: 40, withThumb: true, aspect: 1.78, barTop: 50).thumb)
     }
 
+    func testAChapterGrowsTheTextBlockAndTheCard() {
+        XCTAssertEqual(TooltipMath.textBlock(hasChapter: false), Theme.tooltipCaptionH)
+        XCTAssertEqual(TooltipMath.textBlock(hasChapter: true), 48)
+        let plain = TooltipMath.thumbSize(aspect: 16.0 / 9.0)
+        XCTAssertEqual(TooltipMath.thumbSize(aspect: 16.0 / 9.0, hasChapter: true), plain, "room is not the limit here")
+        // Little room above the bar: the taller text block leaves 16 less points for the picture.
+        XCTAssertEqual(TooltipMath.thumbSize(aspect: 16.0 / 9.0, barTop: 100, hasChapter: true).height, 23, accuracy: 0.01)
+
+        let card = TooltipMath.size(textWidth: 40, chapterWidth: 100, withThumb: true, aspect: 16.0 / 9.0)
+        XCTAssertTrue(card.thumb)
+        XCTAssertEqual(card.size.height, 7 + 117 + 48, accuracy: 0.01)
+        XCTAssertLessThanOrEqual(card.size.width, Theme.tooltipMaxW)
+        // Without a picture a chapter makes a two-line card as wide as its name needs.
+        let pill = TooltipMath.size(textWidth: 40, chapterWidth: 100, withThumb: false, aspect: 1.78)
+        XCTAssertFalse(pill.thumb)
+        XCTAssertEqual(pill.size, CGSize(width: 124, height: 50))
+        let capped = TooltipMath.size(textWidth: 40, chapterWidth: 5000, withThumb: false, aspect: 1.78)
+        XCTAssertEqual(capped.size.width, Theme.tooltipCaptionMaxW)
+        // No room for a picture even with only the caption: the card has no thumbnail.
+        XCTAssertFalse(TooltipMath.size(textWidth: 40, chapterWidth: 100, withThumb: true, aspect: 1.78, barTop: 50).thumb)
+    }
+
     func testFrameIsCentredAboveTheBarAndKeptInsideTheWindow() {
         let size = CGSize(width: 100, height: 30)
         let mid = TooltipMath.frame(anchorX: 400, size: size, barTop: 500, containerWidth: 800)
@@ -151,4 +173,14 @@ final class LockedBox<T>: @unchecked Sendable {
     init(_ v: T) { _value = v }
     var value: T { lock.withLock { _value } }
     func update(_ body: (inout T) -> Void) { lock.withLock { body(&_value) } }
+}
+
+final class TooltipFieldSlackTests: XCTestCase {
+    func testChapterCardKeepsRoomForTheTextFieldAroundTheName() {
+        let name: CGFloat = 80 + TooltipMath.fieldSlack
+        let card = TooltipMath.size(textWidth: 30, chapterWidth: name, withThumb: false, aspect: 16.0 / 9.0).size
+        // The name's field is the card minus 12 on each side: it must be at least as wide as the name measured.
+        XCTAssertGreaterThanOrEqual(card.width - 24, name)
+        XCTAssertGreaterThan(TooltipMath.fieldSlack, 0)
+    }
 }

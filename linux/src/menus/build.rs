@@ -364,7 +364,6 @@ pub fn build_cast(c: &CastMenu) -> Vec<Entry> {
     entries
 }
 
-/// The entries of the menu for `s`, in display order.
 /// The audio tracks as radio entries, or one greyed line when the file has none. Shared by the
 /// context menu and the gear panel.
 pub fn audio_track_entries(s: &MenuState) -> Vec<Entry> {
@@ -522,6 +521,7 @@ pub fn speed_entries(s: &MenuState) -> Vec<Entry> {
         .collect()
 }
 
+/// The entries of the menu for `s`, in display order.
 pub fn build(s: &MenuState) -> Vec<Entry> {
     // Fill screen and rotation do not apply to a sphere, which has its own view.
     let can = lanterna_core::media::commands::capabilities(

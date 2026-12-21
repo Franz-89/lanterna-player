@@ -54,7 +54,9 @@ import Testing
 
     @Test func aChordDoesOneThing() {
         var seen: [String: Key] = [:]
+        // Space and Return mean something else while the keyboard is on a bar control.
         for b in KeyBindings.all {
+            if case .barFocus = b.handler { continue }
             let id = "\(b.chord.modifiers.rawValue)-\(b.chord.key)"
             if let other = seen[id] { #expect(other == b.text, "\(id) is bound to two different things") }
             seen[id] = b.text
@@ -204,5 +206,15 @@ import Testing
         #expect(alert.messageText == Strings.appName)
         #expect(alert.buttons.map(\.title) == [Strings.text(.settingYes), Strings.text(.settingNo)])
         #expect(alert.buttons.first?.keyEquivalent == "\r")
+    }
+}
+
+@Suite struct ShortcutsFocusGroupTests {
+    @Test func theFocusGroupListsTabSpaceAndReturn() {
+        let groups = ShortcutGroups.from(KeyBindings.all)
+        let focus = groups.first { $0.title == KeyTopic.focus.title }
+        #expect(focus != nil)
+        #expect(focus?.entries.count == 2)
+        #expect(groups.last?.title == KeyTopic.focus.title)
     }
 }

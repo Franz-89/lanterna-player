@@ -50,6 +50,8 @@ enum MenuAction: Equatable {
     case outputDevice(String?)
     case toggleClearerDialogue
     case speed(Double)
+    /// Jump to the chapter with this index.
+    case chapter(Int)
     case aspect(AspectChoice)
     /// The 360 mode of the current file; `nil` follows the file's metadata.
     case projection(ProjectionOverride?)
@@ -92,6 +94,11 @@ struct MenuState {
     var audioCurrent: Int64?
     var subtitles: [TrackItem] = []
     var subtitleCurrent: Int64?
+    /// The chapters of the file and the one the position is in.
+    var chapters: [Chapter] = []
+    var chapterCurrent: Int?
+    /// Identifies the load of the open file (changes with every load); `nil` without media.
+    var loadID: Int?
     var speed = 1.0
     /// Delays of the current file in seconds.
     var subtitleDelay = 0.0

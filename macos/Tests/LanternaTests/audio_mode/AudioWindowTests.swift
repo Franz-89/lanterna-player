@@ -20,11 +20,11 @@ final class AudioWindowTests: XCTestCase {
     }
 
     func testBarSitsBesideTheCoverAndFitsAtTheMinimumWidth() {
-        let bar = AudioGeometry.barFrame(client: CGSize(width: 440, height: 160))
-        XCTAssertEqual(bar, CGRect(x: 160, y: 78, width: 264, height: 66))
+        let bar = AudioGeometry.barFrame(client: CGSize(width: Theme.audioWindowDefaultW, height: 160))
+        XCTAssertEqual(bar, CGRect(x: 160, y: 78, width: 484, height: 66))
         XCTAssertEqual(bar.maxY, 144, "the bar's bottom lines up with the cover's")
-        let narrow = AudioGeometry.barWidth(client: CGSize(width: Theme.audioMinW, height: 160))
-        for (item, r) in BarLayout.audioFrames(width: narrow) {
+        let narrow = AudioGeometry.barWidth(client: CGSize(width: Theme.audioWindowMinW, height: 160))
+        for (item, r) in BarLayout.frames(width: narrow, mode: .audio) {
             XCTAssertGreaterThanOrEqual(r.minX, 0, "\(item)")
             XCTAssertLessThanOrEqual(r.maxX, narrow, "\(item)")
             XCTAssertGreaterThanOrEqual(r.minY, 0, "\(item)")
@@ -33,7 +33,8 @@ final class AudioWindowTests: XCTestCase {
     }
 
     func testAudioBarHasOnlyTheAudioControls() {
-        let items = Set(BarLayout.audioFrames(width: 264).keys)
+        let width = AudioGeometry.barWidth(client: CGSize(width: Theme.audioWindowDefaultW, height: 160))
+        let items = Set(BarLayout.frames(BarLayoutParams(width: width, mode: .audio, pipAllowed: false, volumeExpandT: 1)).keys)
         XCTAssertEqual(items, [.elapsed, .seek, .total, .previous, .playPause, .next, .mute, .volume])
     }
 
@@ -51,8 +52,8 @@ final class AudioWindowTests: XCTestCase {
     // MARK: Window size
 
     func testWidthIsClampedBetweenTheMinimumAndTheScreen() {
-        XCTAssertEqual(AudioGeometry.width(requested: nil, screenWidth: 1440), 440)
-        XCTAssertEqual(AudioGeometry.width(requested: 200, screenWidth: 1440), 360)
+        XCTAssertEqual(AudioGeometry.width(requested: nil, screenWidth: 1440), 660)
+        XCTAssertEqual(AudioGeometry.width(requested: 200, screenWidth: 1440), 432)
         XCTAssertEqual(AudioGeometry.width(requested: 900, screenWidth: 1440), 900)
         XCTAssertEqual(AudioGeometry.width(requested: 9000, screenWidth: 1440), 1440)
     }
@@ -61,7 +62,7 @@ final class AudioWindowTests: XCTestCase {
         let area = NSRect(x: 0, y: 0, width: 1440, height: 900)
         let current = NSRect(x: 300, y: 200, width: 1000, height: 600)
         let frame = AudioGeometry.frame(current: current, titleBar: 28, requestedWidth: nil, area: area)
-        XCTAssertEqual(frame.size, NSSize(width: 440, height: 188))
+        XCTAssertEqual(frame.size, NSSize(width: 660, height: 188))
         XCTAssertEqual(frame.minX, 300)
         XCTAssertEqual(frame.maxY, 800, "the top edge stays")
         // Near the right edge it is pushed back in.

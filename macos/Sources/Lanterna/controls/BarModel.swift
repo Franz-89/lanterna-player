@@ -8,11 +8,16 @@ struct BarModel: Equatable {
     var duration = 0.0
     var buffered = 0.0
     var paused = false
+    var ended = false
     var volume = 100.0
     var muted = false
     var hasPrevious = false
     var hasNext = false
+    /// The file has subtitle tracks.
+    var hasSubtitles = false
     var subtitlesOn = false
+    /// The gear panel is open (the gear is turned).
+    var gearOpen = false
     /// A TV is known: the cast button is shown.
     var castAvailable = false
     /// The window is a remote control for a TV.
