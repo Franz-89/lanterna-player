@@ -5,9 +5,9 @@ description: The GTK4 side of casting to a TV - interface filter, ffmpeg lookup,
 tags: [cast, linux, gtk, flatpak]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T16:21:39+01:00
+timestamp: 2026-12-21T16:24:34+01:00
 covers: [linux/src/cast/**, linux/src/cast.rs]
-src_hash: f2544709ef55
+src_hash: 67a8f1f5765c
 ---
 PURPOSE: connect the shared cast core to the GTK app, without the firewall step Windows has: search from the right interfaces, find an ffmpeg, run start/stop on workers and make the window a remote while a TV plays.
 ENTRY: `linux/src/cast.rs` (module root: `discovery`, `events`, `machine`, `media_keys`, `network`, `sleep_guard`, `state`); `linux/src/cast/ui.rs` and `cast/ui/{search,start,stop,events,commands,bar}.rs` (`impl Inner`, the UI side)
@@ -27,6 +27,7 @@ RULES:
 - ffmpeg lookup `pick_ffmpeg`: executable `ffmpeg` beside the program (a bundled build), else the first on `PATH` (Flatpak: `/app/bin/ffmpeg`). None: a file the TV plays as it is (direct) still casts; any conversion is refused with `NoFfmpeg`.
 - "Keep subtitle style" (burn ASS into the video) is shown for ASS/SSA tracks only and greyed when there is no H.264 encoder or no `subtitles` filter; cast then converts without burning.
 - Encoder expectations (core): VA-API first (Intel gets `tonemap_vaapi`), NVENC, then `libx264`/`libopenh264`. The Flatpak ffmpeg has no software H.264 encoder (licence), so there a GPU encoder is required for conversion.
+- `start_cast` gives back a running sleep-timer fade (`restore_volume`) and sends the user's own volume to the TV.
 GOTCHAS:
 - Firewall: nothing prompts. The TV must reach a TCP port above 1024 and SSDP answers return on a UDP port above 1024; firewalld's `public` zone blocks them (Fedora Workstation's default zone allows 1025-65535). A blocked cast shows the `no_connection` notice after 8 s.
 - A VPN or container bridge with an unusual name can be picked as an interface and hide the real LAN: extend `VIRTUAL_PREFIXES`.

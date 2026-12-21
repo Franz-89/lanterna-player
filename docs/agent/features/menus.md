@@ -5,7 +5,7 @@ description: Context menu and application menus built from one plain-data model 
 tags: [menus, context-menu, menu-bar]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T16:21:39+01:00
+timestamp: 2026-12-21T16:24:34+01:00
 covers: [windows/src/menus.rs, windows/src/menus/**, macos/Sources/Lanterna/menus/**, macos/Tests/LanternaTests/menus/**, linux/src/menus.rs, linux/src/menus/**]
 src_hash: c170680fa4c3
 ---

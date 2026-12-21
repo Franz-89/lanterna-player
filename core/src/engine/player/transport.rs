@@ -154,6 +154,12 @@ impl Player {
         self.seek_absolute_for(secs, precision, None)
     }
 
+    /// Whether the file that is open is the load that reported `loaded_at`.
+    pub fn is_loaded_at(&self, loaded_at: Instant) -> bool {
+        self.alive()
+            .is_ok_and(|s| lock(&s.file).is_loaded_at(loaded_at))
+    }
+
     /// Queues a seek for the load that reported `loaded_at`. Ignores a stale request.
     pub fn seek_loaded_file(&self, loaded_at: Instant, secs: f64) -> Result<()> {
         self.seek_absolute_for(secs, SeekPrecision::Default, Some(loaded_at))
