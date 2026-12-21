@@ -33,7 +33,7 @@ use std::fs::File;
 use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 
-use crate::video360::projection::{BoxHdr, MAX_STEPS, box_header, children, read_at};
+use crate::video360::projection::{BoxHdr, box_header, children, find_moov, read_at};
 
 /// Magic closing every Insta360 trailer.
 const MAGIC: &[u8; 32] = b"8db42d694ccc418790edff439fe026bf";

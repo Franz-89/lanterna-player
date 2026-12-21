@@ -69,13 +69,24 @@ pub(crate) fn mpv_quote(value: &str) -> String {
 
 /// The plan for `path`, decided before the file is loaded. `None` for files that are not Insta360
 /// files (they load with no options at all) and for anything that cannot be read.
-pub(crate) fn plan(path: &Path, hardware_decoding: bool) -> Option<OpenPlan> {
+pub(crate) fn plan(
+    path: &Path,
+    hardware_decoding: bool,
+    joined: bool,
+    joined_twin: Option<&str>,
+) -> Option<OpenPlan> {
     if !insta360::is_insta360_name(path) {
         return None;
     }
     let info = insta360::inspect(path)?;
-    let mut plan = build(path, &info, hardware_decoding, insta360::inspect)?;
-    if plan.merged {
+    let mut plan = build(
+        path,
+        &info,
+        hardware_decoding,
+        joined_twin,
+        insta360::inspect,
+    )?;
+    if plan.merged && !joined {
         plan.preview = preview_of(&plan.main);
     }
     Some(plan)
@@ -93,6 +104,7 @@ fn build(
     opened: &Path,
     info: &InsvInfo,
     hardware_decoding: bool,
+    joined_twin: Option<&str>,
     inspect_other: impl FnOnce(&Path) -> Option<InsvInfo>,
 ) -> Option<OpenPlan> {
     // Quoted: the list has a comma, which would end the option in the `loadfile` options string.
@@ -129,7 +141,9 @@ fn build(
         let options = match external {
             Some(e) => format!(
                 "external-files-append={},{graph}",
-                mpv_quote(&e.to_string_lossy())
+                mpv_quote(
+                    &joined_twin.map_or_else(|| e.to_string_lossy(), std::borrow::Cow::Borrowed)
+                )
             ),
             None => graph,
         };

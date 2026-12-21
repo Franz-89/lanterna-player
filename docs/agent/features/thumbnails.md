@@ -5,17 +5,17 @@ description: Seek-bar preview thumbnails and audio cover art made by a second he
 tags: [thumbnails, cache, controls]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T17:12:08+01:00
+timestamp: 2026-12-21T21:53:32+01:00
 covers: [core/src/media/thumbnails.rs, core/src/media/thumbnails/**, macos/ffi/src/thumbnail.rs, windows/src/controls/thumb.rs, linux/src/controls/thumb/**, linux/src/controls/thumb.rs]
-src_hash: 71a12ff6ceae
+src_hash: 076e26ac5366
 ---
 PURPOSE: hovering the seek bar shows the frame at that time; the start screen's "Continue watching" rows, the audio window and OS now-playing artwork show a picture of the file. One generator in core serves every app, so frames are cached on disk and reused across sessions.
 ENTRY: `ThumbnailGenerator::{new, thumbnail_at, cover_art, shutdown}` (`core/src/media/thumbnails.rs`); macOS FFI object of the same name (`macos/ffi/src/thumbnail.rs`); app workers `ThumbWorker` in `windows/src/controls/thumb.rs` and `linux/src/controls/thumb.rs`; Mac callers `macos/Sources/Lanterna/controls/SeekPreview.swift` (+ `ThumbnailLoader.swift`), `empty_state/RecentThumbnails.swift`, `video/ArtworkGenerator.swift`.
 FLOW:
 1. `new(lib, cache_dir)`: creates `<cache>/.work-<pid>-<n>`, starts a headless mpv (`vo=image`, JPEG quality 80, `vf=scale=320:-2`, `frames=1`, `hr-seek=no`, `ao=null`, `hwdec=no`) and one worker thread `lanterna-thumbs`. Missing image VO → `CoreError::Unsupported`.
 2. The worker first runs `cache::tidy(cache_dir)` (before any job), then loops over jobs.
-3. `thumbnail_at(path, secs)`: invalid or negative time → error; time floored to a bucket of `BUCKET_SECS` = 5 s; output `<cache>/<file_key or address hash>/<bucket 8 digits><version tag>.jpg`; an existing file is returned without a job.
-4. A job plays one frame (`loadfile … start=<secs>`), the VO writes a JPEG into the work dir (name not fixed: highest-numbered file wins), which is moved to the cache name. Wait limits: job 15 s, caller 30 s.
+3. `thumbnail_at(path, secs)`: invalid or negative time → error; time floored to a bucket of `BUCKET_SECS` = 5 s on the playback timeline. `Recording::part_at` converts a joined recording's bucket to its on-disk primary part and local seek time. Output `<cache>/<source file_key or address hash>/<local time><version tag>.jpg`; an existing file is returned without a job.
+4. A job plays one frame (`loadfile … start=<local time>`), applying the camera filter to the selected part. The VO writes a JPEG into the work dir (highest-numbered file wins), which is moved to the cache name. Wait limits: job 15 s, caller 30 s.
 5. A new request for the same file cancels older queued ones (`CoreError::Cancelled`). Windows keeps the latest local request and one latest phone request in the same worker.
 6. `cover_art(path)`: embedded cover, else sibling `cover|folder|front|albumart` + `.jpg/.jpeg/.png`; cached as `cover.jpg`; `None` for video and for audio without cover.
 7. Insta360/DJI files get a front-lens 16:9 crop filter (`thumbnail_version_tag`: `-i360v1`, `-osvv3` for `.osv`) so pictures made by older filters are not served; bump the tag whenever the filter changes.

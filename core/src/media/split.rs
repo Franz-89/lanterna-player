@@ -1,0 +1,282 @@
+//! Split camera recordings and their mpv timelines.
+
+use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+
+use crate::common::util::{canonical_media_path, folder};
+use crate::video360::insta360::{self, Layout, VideoTrack, open::mpv_quote};
+use crate::video360::projection::movie_duration;
+
+#[derive(Debug, PartialEq, Eq, Hash)]
+enum Group {
+    Filename(String),
+    Insta360(u32, String),
+}
+
+fn digits(text: &str, width: usize) -> bool {
+    text.len() == width && text.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn named_part(name: &str) -> Option<(Group, u32)> {
+    let name = name.to_ascii_uppercase();
+    let (stem, ext) = name.rsplit_once('.')?;
+    if matches!(ext, "MP4" | "360") {
+        let camera = stem.get(..2)?;
+        let number = stem.get(4..)?;
+        if digits(number, 4) {
+            if camera == "GO" && ext == "MP4" && stem.starts_with("GOPR") {
+                return Some((Group::Filename(format!("GP{number}.{ext}")), 0));
+            }
+            if (matches!(camera, "GH" | "GX" | "GS") || (camera == "GP" && ext == "MP4"))
+                && let Some(chapter) = stem.get(2..4).filter(|n| digits(n, 2))
+                && let Ok(index @ 1..=99) = chapter.parse()
+            {
+                return Some((Group::Filename(format!("{camera}{number}.{ext}")), index));
+            }
+        }
+    }
+
+    // Both the camera's recording ID and its explicitly numbered continuation must match.
+    let (base, chapter) = stem.rsplit_once('_')?;
+    let mut fields = base.split('_');
+    let camera = fields.next()?;
+    let timestamp = fields.next()?;
+    let number = fields.next()?;
+    if !matches!((camera, ext), ("DJI" | "CAM", "MP4" | "OSV"))
+        || !digits(timestamp, 14)
+        || !digits(number, 4)
+        || fields.next() != Some("D")
+        || fields.next().is_some()
+        || !digits(chapter, 3)
+    {
+        return None;
+    }
+    let index = chapter.parse().ok()?;
+    (index != 0).then(|| (Group::Filename(format!("{base}.{ext}")), index))
+}
+
+fn is_insta_original(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("insv"))
+        && !insta360::is_second_lens_file(path)
+        && insta360::lrv_original_of(path).is_none()
+}
+
+fn part_key(path: &Path) -> Option<(Group, u32)> {
+    if is_insta_original(path) {
+        let group = insta360::read_trailer(path)?.file_group?;
+        // The trailer identifies the sequence. File-name indices can also count separate clips.
+        return Some((Group::Insta360(group.kind, group.identify?), group.index));
+    }
+    named_part(path.file_name()?.to_str()?)
+}
+
+#[derive(Debug, PartialEq)]
+struct LayoutSignature {
+    paired: bool,
+    tracks: Vec<VideoTrack>,
+    audio: bool,
+}
+
+#[derive(Debug)]
+pub(crate) struct Part {
+    pub(crate) path: PathBuf,
+    duration: f64,
+    companion: Option<PathBuf>,
+    layout: Option<LayoutSignature>,
+}
+
+impl Part {
+    fn read(path: &Path) -> Option<Self> {
+        let duration = movie_duration(path)?;
+        let (companion, layout) = if insta360::is_insta360_name(path) {
+            let info = insta360::inspect(path)?;
+            let companion = match &info.layout {
+                Layout::PairOfFiles { twin, .. } => {
+                    let twin = twin.as_ref()?;
+                    let other = insta360::inspect(twin)?;
+                    if info.video_tracks.len() != 1
+                        || info.video_tracks != other.video_tracks
+                        || movie_duration(twin).is_none()
+                    {
+                        return None;
+                    }
+                    Some(twin.clone())
+                }
+                Layout::TwoTracks if !matches!(info.video_tracks.as_slice(), [a, b] if a == b) => {
+                    return None;
+                }
+                _ => None,
+            };
+            if info.video_tracks.is_empty() {
+                return None;
+            }
+            let layout = LayoutSignature {
+                paired: companion.is_some(),
+                tracks: info.video_tracks,
+                audio: info.has_audio,
+            };
+            (companion, Some(layout))
+        } else {
+            (None, None)
+        };
+        Some(Self {
+            path: path.to_path_buf(),
+            duration,
+            companion,
+            layout,
+        })
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct Recording {
+    parts: Vec<Part>,
+}
+
+impl Recording {
+    pub(crate) fn paths(&self) -> impl Iterator<Item = &Path> {
+        self.parts.iter().map(|p| p.path.as_path())
+    }
+
+    pub(crate) fn first(&self) -> &Path {
+        &self.parts[0].path
+    }
+
+    /// Matches a primary path (either lens may have been opened) and returns its timeline offset.
+    pub(crate) fn start(&self, primary: &Path) -> Option<f64> {
+        let recording_dir = folder(self.first());
+        let part_dir = folder(primary);
+        if recording_dir != part_dir
+            && !canonical_media_path(recording_dir)
+                .ok()
+                .zip(canonical_media_path(part_dir).ok())
+                .is_some_and(|(a, b)| a == b)
+        {
+            return None;
+        }
+        let mut start = 0.0;
+        for part in &self.parts {
+            if part
+                .path
+                .file_name()?
+                .eq_ignore_ascii_case(primary.file_name()?)
+            {
+                return Some(start);
+            }
+            start += part.duration;
+        }
+        None
+    }
+
+    /// Maps a recording timestamp to the on-disk primary part and its local time.
+    pub(crate) fn part_at(&self, secs: f64) -> Option<(&Path, f64)> {
+        let mut start = 0.0;
+        for part in &self.parts {
+            let end = start + part.duration;
+            if secs < end {
+                return Some((&part.path, secs - start));
+            }
+            start = end;
+        }
+        None
+    }
+
+    pub(crate) fn edls(&self) -> Option<(String, Option<String>)> {
+        let main = edl(self
+            .parts
+            .iter()
+            .map(|part| (part.path.as_path(), part.duration)))?;
+        // Use the main timeline's boundaries so both lenses switch at the same time.
+        let companion = if self.parts[0].companion.is_some() {
+            Some(edl(self.parts.iter().map(|part| {
+                (
+                    part.companion.as_deref().expect("paired run"),
+                    part.duration,
+                )
+            }))?)
+        } else {
+            None
+        };
+        Some((main, companion))
+    }
+}
+
+pub(crate) fn for_file(path: &Path) -> Option<(Recording, f64)> {
+    let primary = insta360::primary_of(path);
+    let key = part_key(&primary)?.0;
+    let siblings: Vec<_> = std::fs::read_dir(folder(&primary))
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|p| p.is_file())
+        .collect();
+    recordings_matching(&siblings, Some(&key))
+        .into_iter()
+        .find_map(|r| r.start(&primary).map(|start| (r, start)))
+}
+
+pub(crate) fn recordings(paths: &[PathBuf]) -> Vec<Recording> {
+    recordings_matching(paths, None)
+}
+
+fn recordings_matching(paths: &[PathBuf], wanted: Option<&Group>) -> Vec<Recording> {
+    let mut groups = HashMap::<_, Vec<_>>::new();
+    for path in paths {
+        if let Some((group, index)) = part_key(path)
+            && wanted.is_none_or(|key| *key == group)
+        {
+            groups.entry(group).or_default().push((index, path));
+        }
+    }
+
+    let mut recordings = Vec::new();
+    for mut parts in groups.into_values() {
+        parts.sort_unstable_by_key(|(index, _)| *index);
+        // Two files claiming the same part make the group ambiguous.
+        if parts.windows(2).any(|p| p[0].0 == p[1].0) {
+            continue;
+        }
+        for run in parts
+            .chunk_by(|a, b| a.0.checked_add(1) == Some(b.0))
+            .filter(|r| r.len() > 1)
+        {
+            let mut parts = Vec::new();
+            for (_, path) in run {
+                let part = Part::read(path);
+                if part.as_ref().is_none_or(|p| {
+                    parts
+                        .last()
+                        .is_some_and(|last: &Part| last.layout != p.layout)
+                }) {
+                    take_recording(&mut parts, &mut recordings);
+                }
+                parts.extend(part);
+            }
+            take_recording(&mut parts, &mut recordings);
+        }
+    }
+    recordings
+}
+
+fn take_recording(parts: &mut Vec<Part>, recordings: &mut Vec<Recording>) {
+    let parts = std::mem::take(parts);
+    if parts.len() > 1 {
+        recordings.push(Recording { parts });
+    }
+}
+
+fn edl(parts: impl IntoIterator<Item = (impl AsRef<Path>, f64)>) -> Option<String> {
+    let mut result = String::from("edl://!no_chapters");
+    for (path, duration) in parts {
+        let absolute = std::path::absolute(path).ok()?;
+        let filename = mpv_quote(absolute.to_str()?);
+        write!(result, ";{filename},length={duration:.9}").ok()?;
+    }
+    Some(result)
+}
+
+#[cfg(test)]
+mod tests;

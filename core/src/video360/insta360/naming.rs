@@ -1,6 +1,7 @@
 //! File names: which files are Insta360 / DJI recordings and how the two lenses, the low-resolution copy and the original pair up.
 
 use super::*;
+use crate::common::util::folder;
 
 /// Whether the extension is `insv`, `lrv` or `osv` (case-insensitive). `osv` is the DJI Osmo 360
 /// dual-fisheye file: it has no Insta360 trailer but is played the same way as a two-track `.insv`.
@@ -30,14 +31,18 @@ pub fn twin_of(path: &Path) -> Option<PathBuf> {
 pub fn primary_of(path: &Path) -> PathBuf {
     match pair_parts(path) {
         Some((false, other)) => {
-            let primary = path.with_file_name(other);
-            if primary.is_file() {
-                primary
-            } else {
-                path.to_path_buf()
-            }
+            existing_file(path.with_file_name(other)).unwrap_or_else(|| path.to_path_buf())
         }
         _ => path.to_path_buf(),
+    }
+}
+
+/// Prefer the name as given before looking for a differently capitalized file.
+pub(super) fn existing_file(path: PathBuf) -> Option<PathBuf> {
+    if path.is_file() {
+        Some(path)
+    } else {
+        file_ignoring_case(&path)
     }
 }
 
@@ -91,13 +96,9 @@ pub fn full_resolution_for_lrv(path: &Path) -> Option<PathBuf> {
 /// file system misses a `….INSV` one, and a case-insensitive one would echo back the wrong case.
 pub fn file_ignoring_case(path: &Path) -> Option<PathBuf> {
     let name = path.file_name()?.to_str()?;
-    let dir = path
-        .parent()
-        .filter(|d| !d.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
     let mut found = None;
     // A folder of recordings has a few hundred files; the cap only guards against absurd ones.
-    for entry in std::fs::read_dir(dir)
+    for entry in std::fs::read_dir(folder(path))
         .ok()?
         .take(100_000)
         .filter_map(Result::ok)
@@ -120,12 +121,8 @@ pub fn file_ignoring_case(path: &Path) -> Option<PathBuf> {
 /// [`lrv_original_of`] and ignoring letter case. `None` when there is no such file.
 pub fn lrv_of(original: &Path) -> Option<PathBuf> {
     let wanted = original.file_name()?.to_str()?;
-    let dir = original
-        .parent()
-        .filter(|d| !d.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
     // A folder of recordings has a few hundred files; the cap only guards against absurd ones.
-    std::fs::read_dir(dir)
+    std::fs::read_dir(folder(original))
         .ok()?
         .take(100_000)
         .filter_map(Result::ok)

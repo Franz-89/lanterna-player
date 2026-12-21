@@ -5,9 +5,9 @@ description: The static lanternaplayer.com site in site/ (published with GitHub 
 tags: [website, video, pages, release]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T12:35:27+01:00
+timestamp: 2026-12-21T21:35:55+01:00
 covers: [site/**, video/**, .github/workflows/pages.yml]
-src_hash: c4102ae0de59
+src_hash: 0d1147b09a95
 ---
 PURPOSE: public face of Lanterna: a landing page with the tour video, a section per strength (360° camera files, subtitles from speech, casting, startup speed, playback features, Lanterna and VLC) and download cards for Windows, macOS and Linux, plus two detail pages (formats and cameras; Lanterna and VLC). The same deploy serves Lanterna's signed Flatpak repository under `/flatpak`. The video project renders the hero tour that the page plays. Not part of the player.
 ENTRY:
@@ -35,7 +35,7 @@ GOTCHAS:
 - render.mjs needs `ffmpeg` on PATH; on Windows it passes `--gl=angle --concurrency=8`, elsewhere Remotion defaults. The `render:1080` and `render:poster` npm scripts are single-output shortcuts with other quality settings than render.mjs.
 - tour-thumbs.jpg and tour.en.vtt are not produced by any script in the repository; after a re-render their frame grid and cue times must be checked against the new video.
 - Per platform: one download card each. Until a release carries a DMG or Flatpak, the macOS and Linux cards show the "next release" state; that is expected, not a bug.
-- formats.html counts (54 video, 48 audio, 8 subtitle types) and its extension lists copy core/src/media/formats.rs; the camera table copies features/camera-formats. Change them with those lists.
+- formats.html counts (55 video, 48 audio, 8 subtitle types) and its extension lists copy core/src/media/formats.rs; the camera table and split playback notes follow features/camera-formats. Change them with those lists.
 - The header, footer and phone bar of formats.html and compare.html are copies of index.html's with links to `index.html#...`: change all three pages together.
 CHANGE: page text → site/index.html, site/formats.html, site/compare.html; look → site/lanterna.css; home behaviour → site/lanterna.js; downloads → site/downloads.js. New tour scene → video/src/scenes + sequence in video/src/Tour.tsx + `TOUR_DURATION_FRAMES`, then `npm run render` in video/ and commit the files in site/media. Check with a local static server on site/ in a real browser.
 SEE: features/windows-updates, features/windows-installer, features/camera-formats, features/media-formats, system/release-ci, domain/parity-matrix, domain/glossary

@@ -26,6 +26,7 @@ pub(super) fn read_media_info(
     tracks: Vec<Track>,
     list: &MpvNode,
     projection: Projection,
+    joined: bool,
 ) -> MediaInfo {
     let chapters = mpv
         .get_property_node("chapter-list")
@@ -41,9 +42,16 @@ pub(super) fn read_media_info(
     };
     let (artist, album) = artist_and_album(&tags);
     let (w, h) = video_size_from_tracks(list);
-    let title = mpv.get_property_string("media-title").ok().and_then(|t| {
-        crate::media::address::stream_title(std::path::Path::new(&path), &t).map(str::to_owned)
-    });
+    let title = if joined {
+        // Without a title tag, mpv falls back to the EDL text as its filename.
+        find_tag(&tags, "title")
+            .filter(|value| !value.trim().is_empty())
+            .map(str::to_owned)
+    } else {
+        mpv.get_property_string("media-title").ok().and_then(|t| {
+            crate::media::address::stream_title(std::path::Path::new(&path), &t).map(str::to_owned)
+        })
+    };
     MediaInfo {
         path,
         duration: mpv.get_property_f64("duration").unwrap_or(0.0).max(0.0),
@@ -77,15 +85,17 @@ pub(crate) fn media_kind_from_tracks(tracks: &[Track]) -> MediaKind {
 }
 
 pub(super) fn artist_and_album<'a>(tags: &[(&str, &'a str)]) -> (Option<&'a str>, Option<&'a str>) {
-    let find = |name| {
-        tags.iter()
-            .find(|(key, value)| key.eq_ignore_ascii_case(name) && !value.is_empty())
-            .map(|(_, value)| *value)
-    };
+    let find = |name| find_tag(tags, name);
     let artist = find("artist")
         .or_else(|| find("album_artist"))
         .or_else(|| find("album artist"));
     (artist, find("album"))
+}
+
+fn find_tag<'a>(tags: &[(&str, &'a str)], name: &str) -> Option<&'a str> {
+    tags.iter()
+        .find(|(key, value)| key.eq_ignore_ascii_case(name) && !value.is_empty())
+        .map(|(_, value)| *value)
 }
 
 pub(super) fn video_size_from_tracks(list: &MpvNode) -> (u32, u32) {

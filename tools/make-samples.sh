@@ -154,6 +154,24 @@ inject --file-group-type 6 --file-group-index 0 insta360/two-tracks.mp4 insta360
 inject --file-group-type 6 --file-group-index 1 --file-group-identify "SYNTHGRP001" insta360/lrv.mp4 insta360/LRV_20990101_000000_11_001.insv
 cp insta360/VID_20990101_000000_00_001.insv insta360/VID_20990101_000002_00_003.insv
 cp insta360/two-tracks.mp4 insta360/CAM_20990101000000_0001_D.OSV
+
+# --- Split camera recordings ------------------------------------------------------------------
+# Different GoPro part durations make the boundary and the total independently testable.
+mkdir -p split/{gopro,gopro-tagged,dji,insta360}
+ffmpeg "${q[@]}" -f lavfi -i testsrc2=size=160x96:rate=25 -t 2 -c:v libx264 -pix_fmt yuv420p split/gopro/GX011234.MP4
+ffmpeg "${q[@]}" -f lavfi -i color=blue:size=160x96:rate=25 -t 4 -c:v libx264 -pix_fmt yuv420p split/gopro/gx021234.mp4
+ffmpeg "${q[@]}" -i split/gopro/GX011234.MP4 -c copy -metadata 'title=Trail ride' split/gopro-tagged/GX011234.MP4
+cp split/gopro/gx021234.mp4 split/gopro-tagged/gx021234.mp4
+for part in 001 002; do
+  cp insta360/two-tracks.mp4 "split/dji/CAM_20990101000000_0001_D_${part}.OSV"
+done
+inject --file-group-type 0 --file-group-index 0 --file-group-identify "SYNTH-SPLIT" \
+  insta360/lens-a.mp4 split/insta360/VID_20990101_000000_00_001.insv
+inject --file-group-type 0 --file-group-index 1 --file-group-identify "SYNTH-SPLIT" \
+  insta360/lens-a.mp4 split/insta360/VID_20990101_000003_00_002.insv
+cp insta360/lens-b.mp4 split/insta360/VID_20990101_000000_10_001.insv
+cp insta360/lens-b.mp4 split/insta360/vid_20990101_000003_10_002.INSV
+
 rm -f insta360/lens-a.mp4 insta360/lens-b.mp4 insta360/two-tracks.mp4 insta360/lrv.mp4
 
 # --- Series samples -------------------------------------------------------------------------------

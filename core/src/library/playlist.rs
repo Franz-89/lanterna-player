@@ -5,8 +5,10 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::series;
+use crate::common::util::{canonical_media_path, folder};
 use crate::media::formats::{MediaKind, is_media_file, kind_of_path};
 pub use crate::media::formats::{VIDEO_EXTENSIONS, is_video_file};
+use crate::media::split;
 use crate::video360::insta360::{file_ignoring_case, lrv_original_of, primary_of};
 
 /// Case-insensitive natural order: digit runs compare by value (`ep2` < `ep10`).
@@ -245,6 +247,15 @@ pub struct FolderPlaylist {
     shuffle: Option<Shuffle>,
 }
 
+// Directory aliases can name the same recording. The part names still belong to that directory
+// even if different recordings reference the same physical file through a file symlink.
+fn recording_entry_key(path: &Path) -> PathBuf {
+    match (canonical_media_path(folder(path)), path.file_name()) {
+        (Ok(dir), Some(name)) => dir.join(name),
+        _ => path.to_path_buf(),
+    }
+}
+
 impl FolderPlaylist {
     fn new(items: Vec<PathBuf>, index: usize) -> Self {
         Self {
@@ -262,13 +273,13 @@ impl FolderPlaylist {
     /// playlist entry, and opening either file makes the `_00_` file current. An LRV preview whose
     /// `VID_..._00_` recording is in the folder is hidden too; opening the LRV itself keeps it in the list.
     pub fn for_file(path: &Path) -> FolderPlaylist {
+        Self::for_open(path).0
+    }
+
+    pub(crate) fn for_open(path: &Path) -> (Self, Option<(split::Recording, f64)>) {
         let path = &primary_of(path);
-        let dir = path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
         let kind = kind_of_path(path).unwrap_or(MediaKind::Video);
-        let mut items: Vec<PathBuf> = std::fs::read_dir(dir)
+        let mut items: Vec<PathBuf> = std::fs::read_dir(folder(path))
             .map(|rd| {
                 rd.filter_map(|e| e.ok())
                     .map(|e| e.path())
@@ -278,6 +289,16 @@ impl FolderPlaylist {
                     .collect()
             })
             .unwrap_or_default();
+        let recordings = split::recordings(&items);
+        let continuations: std::collections::HashSet<_> = recordings
+            .iter()
+            .flat_map(|recording| recording.paths().skip(1))
+            .collect();
+        items.retain(|p| !continuations.contains(p.as_path()));
+        let opened = recordings
+            .into_iter()
+            .find_map(|r| r.start(path).map(|start| (r, start)));
+        let path = opened.as_ref().map_or(path.as_path(), |(r, _)| r.first());
         let name_of = |p: &Path| {
             p.file_name()
                 .map(|n| n.to_string_lossy().into_owned())
@@ -298,42 +319,58 @@ impl FolderPlaylist {
         }
         sort_folder(&mut items, name_of);
         let index = find(&items).unwrap_or(0);
-        Self::new(items, index)
+        (Self::new(items, index), opened)
     }
 
-    /// Makes the current entry the file that actually plays. For an Insta360 pair the entry is the
-    /// `_00_` file; when only the `_10_` file can be used, that is the file that plays and the entry
-    /// names it (and names the `_00_` file again once that one plays). Any other path, or one that
-    /// does not belong to the current entry's pair, is ignored.
+    /// Makes the current entry the file that actually plays when both paths are in the same split
+    /// recording or name the lenses of the same Insta360 pair.
     pub fn set_current_path(&mut self, played: &Path) {
         let Some(current) = self.items.get_mut(self.index) else {
             return;
         };
-        if current != played
-            && crate::video360::insta360::is_insta360_name(played)
-            && primary_of(played) == primary_of(current)
+        if current == played {
+            return;
+        }
+        let primary = primary_of(played);
+        let same_pair =
+            crate::video360::insta360::is_insta360_name(played) && primary == primary_of(current);
+        if same_pair
+            || split::for_file(current).is_some_and(|(run, _)| run.start(&primary).is_some())
         {
             *current = played.to_path_buf();
         }
     }
 
-    /// Builds a playlist in input order, keeping only supported audio and video extensions.
-    /// The first supported item becomes current.
+    /// Builds a playlist in input order, keeping only supported media and one entry per recording.
     pub fn from_files(paths: impl IntoIterator<Item = impl AsRef<Path>>) -> Self {
+        Self::for_selected_open(paths).0
+    }
+
+    /// Also returns the first selected part, so an explicit open keeps its timeline offset.
+    pub(crate) fn for_selected_open(
+        paths: impl IntoIterator<Item = impl AsRef<Path>>,
+    ) -> (Self, Option<PathBuf>) {
         let mut items: Vec<PathBuf> = Vec::new();
         let mut seen = std::collections::HashSet::new();
+        let mut first_selected = None;
         for path in paths {
             let path = path.as_ref();
             if !is_media_file(path) {
                 continue;
             }
-            // Both files of an Insta360 pair are one entry.
-            let path = primary_of(path);
-            if !crate::video360::insta360::is_insta360_name(&path) || seen.insert(path.clone()) {
-                items.push(path);
+            let primary = primary_of(path);
+            first_selected.get_or_insert_with(|| primary.clone());
+            let recording = split::for_file(&primary);
+            let entry = recording
+                .as_ref()
+                .map_or(primary.as_path(), |(run, _)| run.first());
+            let deduplicate =
+                recording.is_some() || crate::video360::insta360::is_insta360_name(entry);
+            if !deduplicate || seen.insert(recording_entry_key(entry)) {
+                items.push(entry.to_path_buf());
             }
         }
-        Self::new(items, 0)
+        (Self::new(items, 0), first_selected)
     }
 
     /// Builds a playlist from an already ordered selection (supported extensions only). `current`
@@ -343,10 +380,24 @@ impl FolderPlaylist {
         current: Option<&Path>,
     ) -> Self {
         let mut playlist = Self::from_files(paths);
-        if let Some(current) = current
-            && let Some(index) = playlist.items.iter().position(|p| p == current)
-        {
-            playlist.index = index;
+        if let Some(current) = current {
+            let find = |path: &Path| playlist.items.iter().position(|p| p == path);
+            playlist.index = find(current)
+                .or_else(|| {
+                    let primary = primary_of(current);
+                    let recording = split::for_file(&primary);
+                    let entry = recording
+                        .as_ref()
+                        .map_or(primary.as_path(), |(run, _)| run.first());
+                    find(entry).or_else(|| {
+                        let key = recording_entry_key(entry);
+                        playlist
+                            .items
+                            .iter()
+                            .position(|p| recording_entry_key(p) == key)
+                    })
+                })
+                .unwrap_or(0);
         }
         playlist
     }

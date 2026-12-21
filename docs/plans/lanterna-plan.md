@@ -629,7 +629,7 @@
 - [x] Core: recognize the layout (two tracks, file pair, side-by-side preview), find the `_10_` companion file from `_00_` and vice versa, new "doppio fisheye" projection type in `projection.rs`
 - [x] Core: configure mpv to combine the two lenses (tracks or companion file) and return to normal settings for the next file; opening `_10_` opens the pair as `_00_`
 - [x] Core: dual fisheye → perspective shader with field of view, order and rotation per lens and soft blending in the overlap area, from text calibration (equidistant lens), otherwise defaults
-- [ ] Core: join the parts of a long recording into a single timeline (mpv EDL playlist), shared with GoPro and DJI chapters from 3.T
+- [x] Core: join the parts of a long recording into a single timeline (mpv EDL playlist), shared with GoPro and DJI chapters from 3.T
 - [x] Formats: `insv` among video extensions (`core/src/formats.rs` and count tests), Open dialog, installer associations, `setup/testdata/inno-registry.txt`, `docs/core-spec.md` and count on the website
 - [x] Folder playlist: a recording appears only once (hide `_10_` when `_00_` exists, and the `LRV_..._11_...insv` or `.lrv` preview when the original exists; a preview on its own still opens, at 360° like the original)
 - [x] Seek bar thumbnails: straight crop of one lens, not the two circles
@@ -647,13 +647,14 @@
 ### 3.T Other camera formats
 
 - Request from 2026-12-18: evaluate the most common "strani" formats beyond Insta360 (GoPro, RED and similar). The items below are ordered by how many people encounter them; decide with the user which to implement and in what order before starting.
-- Already covered: many extensions are already recognized (`.mts`, `.m2ts`, `.tod`, `.mxf`, `.wtv`, `.dvr-ms`, `.dav`, `.lrv`, `.vob`), and mpv's gpu-next already handles HDR, HLG and the Dolby Vision base layer. Missing `.360` (GoPro MAX), `.lrf` (DJI previews) and `.mod` (JVC cameras); `.osv` (DJI Osmo 360) is done.
+- Already covered: many extensions are already recognized (`.mts`, `.m2ts`, `.tod`, `.mxf`, `.wtv`, `.dvr-ms`, `.dav`, `.lrv`, `.vob`), and mpv's gpu-next already handles HDR, HLG and the Dolby Vision base layer. DJI `.osv` is supported and GoPro MAX `.360` opens and joins chapters. GoPro MAX panorama rendering, DJI `.lrf` and JVC `.mod` remain open.
 - Excluded for a free player for everyone: RED `.r3d`, ARRIRAW `.ari`, Canon `.crm`, Sony X-OCN. They require proprietary SDKs with unclear redistribution licenses, and their users work with professional software. Blackmagic `.braw` only if the free SDK can be redistributed. ProRes RAW is read by FFmpeg 8: check the included version.
 - Items marked "da verificare" come from quick web searches, not tests.
 - Test files downloaded on 2026-12-18 to `C:\WebDev\campioni-formati` (outside the repo, sources in `SOURCES.md`): AVCHD `.mts` (Canon and Sony), JVC `.mod`, RED `.r3d`, individual GoPro files with GPMF (HERO5, HERO8, HERO10, MAX). Not found online without an account: GoPro and DJI split into chapters, log video, motion photos, iPhone spatial video, `.braw`, ARRIRAW, Canon `.crm`
 
 - [ ] Decide with the user which items to implement and in what order
-- [ ] Recordings split into chapters (GoPro `GX01xxxx`/`GX02xxxx`, DJI `_001`/`_002`, Insta360): recognize them in the folder and play them as one video with a single timeline (mpv EDL)
+- [x] Recordings split into chapters (GoPro `GX01xxxx`/`GX02xxxx`, DJI `_001`/`_002`, Insta360): recognize them in the folder and play them as one video with a single timeline (mpv EDL)
+  - Verified with synthetic libmpv fixtures for GoPro, explicitly numbered DJI and paired Insta360 using trailer group IDs, including starts and seeks across the shared timeline. Joined 360 recordings use fixed levelling from the first part where supported.
 - [ ] GoPro MAX `.360`: two tracks in EAC projection (equi-angular cubemap), EAC shader with the same track stitching as 3.S; orientation from the GPMF track (to verify)
 - [ ] Log video (DJI D-Log and D-Log M, Sony S-Log, Panasonic V-Log, Apple Log): option to correct colors to Rec.709 with a LUT; manufacturer LUT licenses to verify
 - [ ] AVCHD: open the `BDMV` folder and join split clips; add `.mod`

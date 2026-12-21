@@ -242,10 +242,7 @@ impl Shared {
     fn on_property(&self, name: &str, value: &MpvNode) -> bool {
         // The LRV preview reports the original's path. Taken before the state lock (file, then state).
         let identity = if name == "path" {
-            let f = lock(&self.file);
-            f.address
-                .clone()
-                .or_else(|| f.preview.as_ref().map(|p| p.identity.clone()))
+            lock(&self.file).source_path()
         } else {
             None
         };
@@ -435,7 +432,7 @@ impl Shared {
             if info.duration > 0.0 {
                 st.duration = info.duration;
             }
-            if let Some(start) = info.resume_position {
+            if let Some((start, _)) = f.guard {
                 st.position = start;
             }
             if let Some(c) = f.chosen.take() {
