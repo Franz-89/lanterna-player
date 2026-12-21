@@ -41,6 +41,7 @@ extension ControlsController {
                 // The keyboard goes back to the gear button when it opened the panel.
                 if keyboard, hasMedia, !window.isPip, !isAudio { setBarFocus(bar.settings) }
             }
+            series.overlayChanged()
             syncBar()
             reschedule()
         }

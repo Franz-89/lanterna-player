@@ -65,3 +65,10 @@ graphics_card_none = "Нет чипа Apple: перевод недоступен
 translation_confirm_download = "Чтобы переводить субтитры на этом Mac, Lanterna загрузит:\n{items}\nВсего {total} МБ, сохранится в\n{folder}\nСубтитры не покидают этот Mac."
 setting_translate_auto_hint = "Всё остаётся на этом Mac."
 mac_translation_needs_apple_chip = "нужен Mac с чипом Apple"
+
+# Sleep timer: the Mac sleeps or shuts down
+sleep_then_suspend = "Затем перевести Mac в режим сна"
+sleep_then_shutdown = "Затем выключить Mac"
+sleep_countdown_suspend = "Mac перейдет в режим сна через {seconds} сек."
+sleep_countdown_shutdown = "Mac выключится через {seconds} сек."
+error_power = "Не удалось перевести Mac в режим сна или выключить его"

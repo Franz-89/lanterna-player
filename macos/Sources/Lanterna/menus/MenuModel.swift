@@ -204,7 +204,27 @@ enum MenuModel {
                    enabled: s.hasMedia && s.playlistCount > 1),
             choice(.openPlaylist, Strings.text(.playlistTitle), checked: false,
                    enabled: s.hasMedia && s.playlistCount > 0 && !s.pip, key: MenuKey.of(.playlist)),
+            .submenu(title: sleepTitle(s.sleep), enabled: true, items: sleep(s)),
         ]
+    }
+
+    /// The title of the sleep submenu: its name, and what it is set to once it is on.
+    static func sleepTitle(_ sleep: SleepMenuState) -> String {
+        guard sleep.setting != .off else { return Strings.text(.menuSleepTimer) }
+        let value = SeriesRules.sleepStateText(sleep.setting, minutesLeft: sleep.minutesLeft)
+        return Strings.format(.menuSleepTimerOn, ["value": value])
+    }
+
+    /// What the sleep timer waits for, then what it does at the end: shared by the menus and the gear panel.
+    static func sleep(_ s: MenuState) -> [MenuEntry] {
+        var entries = SeriesRules.sleepLadder.map {
+            choice(.sleepSetting($0), SeriesRules.sleepChoiceText($0), checked: s.sleep.setting == $0)
+        }
+        entries.append(.separator)
+        entries += [SleepAction.pause, .close, .suspend, .shutdown].map {
+            choice(.sleepAction($0), SeriesRules.sleepActionText($0), checked: s.sleep.action == $0)
+        }
+        return entries
     }
 
     /// Video: the crop that fills the window, and the rotation. Neither applies to audio or 360 video.

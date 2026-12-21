@@ -92,6 +92,10 @@ enum MenuAction: Equatable {
     case subtitleSync
     /// Brings back the subtitle the synchronization replaced.
     case undoSubtitleSync
+    /// The sleep timer: what it waits for.
+    case sleepSetting(SleepSetting)
+    /// What the sleep timer does when it ends.
+    case sleepAction(SleepAction)
 }
 
 /// The second subtitle as the menus show it.
@@ -178,6 +182,8 @@ struct MenuState {
     var subStyle = SubStyleMenuState()
     var secondary = SecondaryMenuState()
     var subtitleSync = SyncMenuState()
+    /// The sleep timer: what it waits for, how long is left and what it does at the end.
+    var sleep = SleepMenuState()
 }
 
 /// A key shown on a menu item, taken from the keyboard table (`KeyBindings`) so that the menu and the

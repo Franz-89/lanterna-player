@@ -1,4 +1,5 @@
 import Foundation
+import LanternaCore
 
 /// What the pointer or the keyboard can be on in the playlist panel.
 enum PlaylistPart: Equatable {
@@ -50,7 +51,7 @@ struct PlaylistPanelModel {
     mutating func replace(paths new: [String], current newCurrent: Int) -> Bool {
         let newCurrent = min(max(newCurrent, 0), max(new.count - 1, 0))
         if paths == new, current == newCurrent { return false }
-        names = new.map { ($0 as NSString).lastPathComponent }
+        names = new.map { episodeLabel(path: $0) ?? ($0 as NSString).lastPathComponent }
         paths = new
         current = newCurrent
         selection = newCurrent

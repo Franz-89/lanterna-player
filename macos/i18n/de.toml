@@ -65,3 +65,10 @@ graphics_card_none = "Kein Apple Chip: Übersetzung ist auf diesem Mac nicht ver
 translation_confirm_download = "Um Untertitel auf diesem Mac zu übersetzen, lädt Lanterna herunter:\n{items}\nInsgesamt {total} MB, gespeichert in\n{folder}\nDie Untertitel verlassen diesen Mac nie."
 setting_translate_auto_hint = "Alles bleibt auf diesem Mac."
 mac_translation_needs_apple_chip = "erfordert einen Mac mit Apple Chip"
+
+# Sleep timer: the Mac sleeps or shuts down
+sleep_then_suspend = "Danach den Mac in den Ruhezustand versetzen"
+sleep_then_shutdown = "Danach den Mac ausschalten"
+sleep_countdown_suspend = "Der Mac wechselt in {seconds} Sekunden in den Ruhezustand."
+sleep_countdown_shutdown = "Der Mac wird in {seconds} Sekunden ausgeschaltet."
+error_power = "Der Mac konnte nicht in den Ruhezustand versetzt oder ausgeschaltet werden"

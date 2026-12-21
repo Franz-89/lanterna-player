@@ -141,6 +141,8 @@ enum KeyBindings {
         row(.plain(.pageDown), .menu(.nextChapter), .playback, .shortcutNextChapter),
         row(.char("b"), .menu(.repeatAb), .playback, .shortcutRepeatAb),
         row(.char("b"), .keyMap(.repeatAb), .playback, .shortcutRepeatAb),
+        row(.char("x"), .keyMap(.skipChapter), .playback, .shortcutSkip),
+        row(.char("t"), .keyMap(.cycleSleepTimer), .playback, .shortcutSleepTimer),
         row(.char("p", .command), .menu(.playlist), .playback, .shortcutPlaylist),
         row(.char("p"), .keyMap(.previousFile), .playback, .accPrevious),
         row(.char("n"), .keyMap(.nextFile), .playback, .accNext),

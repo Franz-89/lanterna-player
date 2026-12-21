@@ -18,6 +18,7 @@ extension ControlsController {
     @objc func pipChanged(_ notification: Notification) {
         dismissTransient()
         view.setPip(window.isPip)
+        series.overlayChanged()
         subtitleLift.setPip(window.isPip)
         if let tracking = pipTracking {
             window.contentView?.removeTrackingArea(tracking)

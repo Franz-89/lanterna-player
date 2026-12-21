@@ -5,9 +5,9 @@ description: The compact, small video window (Picture-in-Picture) on each platfo
 tags: [pip, window, compact]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T15:27:22+01:00
+timestamp: 2026-12-21T16:14:43+01:00
 covers: [windows/src/pip/**, windows/src/pip.rs, macos/Sources/Lanterna/pip/**, macos/Tests/LanternaTests/pip/**, linux/src/pip/**, linux/src/pip.rs]
-src_hash: 50d3d5c919a4
+src_hash: 7088b426b547
 ---
 PURPOSE: lets the user keep a small video on screen while working. It is the same main window restyled as a compact player (never a second window or the OS-native PiP), so video layer, renderer and controls are untouched and nothing draws twice. Toggle: key I / menu entry; Restore, Esc, F, double click leave.
 ENTRY: Windows windows/src/pip/app_pip.rs (App::toggle_pip, enter_pip, leave_pip, display_aspect), windows/src/pip/window.rs (enter_pip, leave_pip, refit_pip, constrain_aspect, pip_hit), windows/src/pip/ui_pip.rs (Ui::set_pip → BarMode::Pip); macOS macos/Sources/Lanterna/pip/PlayerWindow+Pip.swift (enterPip, leavePip, refitPip), PipGeometry.swift, ControlsController+Pip.swift; Linux linux/src/pip.rs (enter_pip, leave_pip, refit_pip, PipState), linux/src/pip/ui.rs (Controller toggle/enter/leave, leave_pip_for_audio).
@@ -32,5 +32,6 @@ GOTCHAS:
 - Linux: Wayland cannot place a window or keep it on top, so PiP is only a size and no header bar; the first time per session an OSD tells the user to use the window menu "always on top" (`pip_hint_shown`). Compositor may answer an earlier fullscreen/maximize request late, so `enter_pip` re-asks the compact size on a 40 ms timer until stable for 8 ticks (max 75 tries), stopping if the user resized.
 - Linux `leave_pip_for_audio`: an audio file ends PiP without restoring the window; the audio window restores later from the same saved geometry.
 - Windows mixes f32 geometry (`Precision::F32`), macOS f64; rounding differences are intentional.
+- macOS `pipChanged` calls `series.overlayChanged()`, so the series prompts follow the picture-in-picture state.
 CHANGE: shape/size/corner rule ⇒ core window_geometry.rs (+tests), then windows/src/pip/window.rs, linux/src/pip.rs, macos/.../PipGeometry.swift (macOS does not call `pip_size`). Compact bar layout ⇒ features/controls-bottom-bar. Verify: windows/src/pip/window/tests.rs, linux/src/pip/tests.rs, macos PipGeometryTests, core window_geometry tests.
 SEE: features/window-management, features/audio-mode, features/controls-bottom-bar, features/input-shortcuts

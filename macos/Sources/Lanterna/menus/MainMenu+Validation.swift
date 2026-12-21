@@ -36,6 +36,7 @@ extension MainMenu {
             item.state = controls.abLoop != .off ? .on : .off
         case .shuffle: item.state = controls.shuffled && context.playlistCount > 1 ? .on : .off
         case .fillScreen: item.state = controls.fillScreen ? .on : .off
+        case .sleepMenu: item.title = MenuModel.sleepTitle(controls.series.sleepMenuState)
         default: break
         }
         return MenuRules.isEnabled(command, context)
@@ -87,6 +88,7 @@ extension MainMenu {
         state.speech = controls.speech.menuState
         state.secondary = controls.secondaryMenuState
         state.subtitleSync = controls.syncMenuState
+        state.sleep = controls.series.sleepMenuState
         state.subStyle = controls.cast.subStyleState(info: controls.info, subtitleTrack: controls.state.subtitleTrack)
         if withRecents { state.recents = RecentFiles.list(recents) }
         return state
@@ -114,6 +116,8 @@ extension MainMenu {
         } else if menu === recentMenu {
             recents.refresh()
             entries = MenuModel.recents(menuState(withRecents: true))
+        } else if menu === sleepMenu {
+            entries = MenuModel.sleep(menuState())
         } else if menu === castMenu {
             controls.cast.searchBeforeMenu(fromButton: false)
             entries = MenuModel.cast(menuState().cast)

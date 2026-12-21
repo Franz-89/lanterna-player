@@ -1,0 +1,133 @@
+import AppKit
+import LanternaCore
+
+extension SeriesController {
+    var nextAutoplaySettingsEnabled: Bool {
+        autoNextEnabled && sleepTimer.setting() != .endOfFile && controls.repeatMode != .file && controls.abLoop == .off
+    }
+
+    var autoplayEligible: Bool {
+        nextAutoplaySettingsEnabled && next.hasTrigger() && next.isCandidate() && !next.isCancelled()
+    }
+
+    /// Returns true when the countdown ran out and playback went on to the next file.
+    @discardableResult
+    func tickNext(_ now: UInt64) -> Bool {
+        next.setEnabled(enabled: nextAutoplaySettingsEnabled)
+        switch next.update(position: controls.state.position, paused: controls.state.paused || sleepStopped, nowMs: now) {
+        case .hidden:
+            nextCounting = false
+            showNext(nil)
+        case .counting(let remaining):
+            nextCounting = true
+            showNext(remaining)
+        case .playNow:
+            nextCounting = false
+            showNext(nil)
+            startNextFile()
+            return true
+        }
+        return false
+    }
+
+    func showNext(_ remainingMs: UInt64?) {
+        let wasShown = nextShown
+        let running = !controls.state.paused && !overlayOpen
+        if let remainingMs, let episode = nextLabel {
+            let help = Strings.format(.nextEpisodeTitle, ["episode": episode])
+            let clock = CountdownClock(remainingMs: remainingMs, capturedAt: hooks.monotonic(), running: running)
+            nextShown = true
+            controls.view.setNextPrompt(label: Strings.text(.nextEpisodeButton), help: help, countdown: clock)
+            if !wasShown { announce(help) }
+        } else {
+            nextShown = false
+            if wasShown { controls.view.clearNextPrompt() }
+        }
+        if wasShown != nextShown { controls.promptFocusLost() }
+    }
+
+    /// Esc cancels the visible countdown, also with a control focused or in full screen; Return plays at once
+    /// when no control has the focus. Returns whether the key was taken.
+    func handleKey(_ event: NSEvent) -> Bool {
+        let active = !controls.settingsOpen && !controls.menuOpen && !controls.gearOpen && !controls.view.nextPrompt.isHidden
+        switch SeriesRules.nextPromptKey(
+            keyCode: event.keyCode, modifiers: event.modifierFlags, isRepeat: event.isARepeat, hasFocus: controls.hasKeyboardFocus,
+            promptActive: active)
+        {
+        case .cancel:
+            nextCancel()
+            return true
+        case .playNow:
+            nextPlayNow()
+            return true
+        case nil:
+            return false
+        }
+    }
+
+    /// The button was pressed, or Return: starts the following episode now, after checking it is still due.
+    func nextPlayNow() {
+        let following = followingEpisode()
+        next.setCandidate(candidate: following != nil)
+        nextLabel = following
+        let enabled = nextAutoplaySettingsEnabled
+        next.setEnabled(enabled: enabled)
+        guard following != nil, enabled, promptsAllowed else {
+            nextCounting = false
+            showNext(nil)
+            return
+        }
+        if next.playNow() {
+            nextCounting = false
+            showNext(nil)
+            startNextFile()
+        }
+    }
+
+    /// Plays the following episode of the file that is open now.
+    func startNextFile() {
+        guard controls.info != nil else { return }
+        hooks.stepToNextFile(controls.loadID)
+    }
+
+    /// Cancel: the file plays to its end and playback stops there.
+    func nextCancel() {
+        let now = hooks.now()
+        next.cancel()
+        nextCounting = false
+        showNext(nil)
+        tickSkip(now)
+        controls.osd(Strings.text(.nextEpisodeCancelled))
+    }
+
+    /// A file reached its end: what the playlist should do.
+    func fileEnded() -> SeriesRules.FileEnd {
+        let last = isLastFile
+        if sleepTimer.fileEnded(isLastFile: last) {
+            sleepFire()
+            return .stop
+        }
+        let following = followingEpisode()
+        next.setCandidate(candidate: following != nil)
+        nextLabel = following
+        next.setEnabled(enabled: nextAutoplaySettingsEnabled)
+        if overlayOpen && (nextCounting || autoplayEligible) {
+            next.cancel()
+            nextCounting = false
+            showNext(nil)
+            return .stop
+        }
+        let finished = next.fileEnded()
+        let decision = SeriesRules.fileEnd(
+            sleepStopped: sleepStopped, overlayHeld: false, nextFinishedAtEnd: finished, nextCancelled: next.isCancelled(),
+            sleepPlaysThrough: sleepTimer.playsThrough(), isLast: last)
+        if finished {
+            nextCounting = false
+            showNext(nil)
+            if decision == .advanced { startNextFile() }
+        } else if decision == .advanced {
+            startNextFile()
+        }
+        return decision
+    }
+}

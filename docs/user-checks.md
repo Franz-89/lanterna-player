@@ -131,6 +131,15 @@ Use the network-enabled DLL set alongside the Windows executable. For a developm
 - [ ] With a real season (several episodes, no intro chapters, cold opens of different length): after marking one episode the message says in how many episodes the intro was found; the button starts within a second of the real start of each opening and ends at its end. Opening an episode with a different intro (a pilot) offers nothing.
 - [ ] Settings ▸ Riproduzione shows «Salta intro e titoli» (Chiedi/Automatico/Mai) and «Prossimo episodio automatico»; the prompt labels and the episode tooltip are translated when the interface language changes.
 
+
+## Series on macOS: skip, next episode, sleep timer
+
+- [ ] Open `samples/series/Some Show - S01E01 - Pilot.mkv` on the Mac: the playlist shows "S01E01 · Pilot" style labels, the chapter buttons appear at the bottom left (intro, recap) or bottom right (credits, preview) above the bar, and X skips the chapter. With the bar hidden the button stays and the pointer can still press it.
+- [ ] Settings ▸ "Skip intro and credits": Ask keeps the button, Automatic counts 3 s then skips and offers Undo for 8 s, Never shows nothing. Tab reaches the visible buttons after the bar controls, and VoiceOver reads their names and the countdown.
+- [ ] At the credits the "Next episode" button fills over 10 s and starts the next file; Return plays it now, Esc cancels and the skip button comes back. Pausing, opening the gear or settings panel, or starting casting holds or clears it.
+- [ ] Playback ▸ Sleep timer and T: 15 minutes shows the minutes left, the volume fades over the last 10 s and is restored afterwards (quit and reopen: the saved volume is the normal one). End of file and end of playlist stop at the right file.
+- [ ] Sleep action "Sleep the Mac" and "Shut down the Mac": a sheet counts down 30 s with Cancel (default, also Esc) and "Do it now". Cancel keeps the Mac on. Letting it run out, or "Do it now", really sleeps or shuts down the Mac; macOS asks once to allow Lanterna to control System Events/the login window the first time. This was not exercised in the automated tests.
+
 ## Control bar layout and shortcuts (3.AA, Windows)
 
 - [ ] Single-row bar visuals at 100%, 150% and 200% DPI (1920×1080 and 1366×768): `60` DIP glass capsule pill with `Previous` (`36`, icon `20`) · `PlayPause` (`40`, icon `24`) · `Next` (`36`, icon `20`), `Mute`, `Elapsed`, centred flexible `Seek` (`≥ 96` DIP), `Total`, `Subtitles`, `Settings`, `Pip`, optional `Cast`, `Fullscreen`, all drawn with crisp Material Symbols Rounded paths (no square boxes or clipping) and `Previous`/`Next` dimmed when unavailable.

@@ -50,6 +50,8 @@ extension MainMenu {
         case .openAbout: showAbout(nil)
         case .openRecent(let url): openPath(url.path)
         case .clearRecents: recents.clear()
+        case .sleepSetting(let setting): controls.series.setSleepTimer(setting)
+        case .sleepAction(let action): controls.series.setSleepAction(action)
         case .castTo, .castStop, .castSearch, .toggleKeepSubStyle: controls.cast.run(action)
         case .speechToggle: controls.speech.toggleGeneration()
         case .spokenLanguage(let code): controls.speech.setSpokenLanguage(code)
