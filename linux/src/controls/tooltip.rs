@@ -19,6 +19,7 @@ impl Inner {
     /// Shows, moves or hides the tooltip of the seek bar: time and chapter under the pointer, and
     /// the preview of that moment once the second mpv has made it.
     pub(crate) fn update_tooltip(self: &Rc<Self>) {
+        self.sync_bar_tooltip();
         let (over, mouse_x) = {
             let s = self.s.borrow();
             let over = s.controls_visible
@@ -37,7 +38,10 @@ impl Inner {
                 .map(|w| w.rect)
         });
         let Some(seek) = seek.filter(|_| over && duration > 0.0) else {
-            self.hide_tooltip();
+            // Not over the seek bar: a button the pointer has rested on explains itself.
+            if !self.show_button_tooltip() {
+                self.hide_tooltip();
+            }
             return;
         };
         let (bx, _) = self.to_bar(mouse_x, 0.0);

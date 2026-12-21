@@ -36,6 +36,7 @@ impl Inner {
         {
             self.close_panel();
         }
+        self.close_gear();
         self.leave_audio();
         self.forget_projection();
         self.cancel_click();

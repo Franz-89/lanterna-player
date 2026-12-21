@@ -32,6 +32,7 @@ use crate::controls::model::{Kind, Widget};
 use crate::i18n;
 use crate::panels::about::AboutPanel;
 use crate::panels::about::Part as AboutPart;
+use crate::panels::gear::{GearPanel, Stop as GearStop};
 use crate::panels::panel::Panel;
 use crate::panels::playlist::{Part as PlaylistPart, PlaylistPanel};
 use crate::panels::settings::{Control, Part as SettingsPart, SettingsPanel, Stop};

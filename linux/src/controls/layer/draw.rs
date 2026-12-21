@@ -12,8 +12,13 @@ pub(super) fn draw(p: &Painter, m: &Model, w: f32, h: f32) {
         draw_subtitle(p, m, cw, h);
     }
     if let Some(audio) = m.audio.as_ref().filter(|_| m.wanted) {
-        // The open settings dim the cover like the rest of the window.
-        p.snap.push_opacity(f64::from(1.0 - 0.58 * m.panel_t));
+        // The open settings dim the cover like the rest of the window; the gear panel does not.
+        let dim = if matches!(m.panel, Some(Panel::Gear(_))) {
+            0.0
+        } else {
+            m.panel_t
+        };
+        p.snap.push_opacity(f64::from(1.0 - 0.58 * dim));
         draw_audio(p, audio, w, h);
         p.snap.pop();
     }
@@ -66,12 +71,7 @@ pub(super) fn draw(p: &Painter, m: &Model, w: f32, h: f32) {
         draw_osd(p, m, cw, h);
     }
     if let Some(panel) = m.panel.as_ref().filter(|_| m.panel_t > 0.0) {
-        draw_panel(
-            p,
-            panel,
-            m.panel_t,
-            layout::panel_rect(w, h, m.panel_top, m.panel_width(w)),
-        );
+        draw_panel(p, panel, m.panel_t, m.panel_rect(w, h));
     }
 }
 
@@ -97,11 +97,22 @@ pub(super) fn draw_audio(p: &Painter, audio: &AudioView, w: f32, h: f32) {
 
 /// The side panel: a glass body that slides in from the right while it fades.
 pub(super) fn draw_panel(p: &Painter, panel: &Panel, t: f32, at: Rect) {
-    let slide = (1.0 - layout::settle(t)) * theme::SETTINGS_SLIDE;
+    // The gear panel only fades; the side panels slide in from the right.
+    let gear = matches!(panel, Panel::Gear(_));
+    let slide = if gear {
+        0.0
+    } else {
+        (1.0 - layout::settle(t)) * theme::SETTINGS_SLIDE
+    };
+    let radius = if gear {
+        theme::GEAR_RADIUS
+    } else {
+        theme::SETTINGS_RADIUS
+    };
     p.snap.push_opacity(f64::from(t));
     p.glass(
         Rect::new(at.x + slide, at.y, at.w, at.h),
-        theme::SETTINGS_RADIUS,
+        radius,
         theme::SETTINGS_BG,
     );
     p.snap.save();

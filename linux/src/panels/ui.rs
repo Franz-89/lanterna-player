@@ -20,6 +20,7 @@ use crate::panels::about;
 use crate::panels::about::AboutPanel;
 use crate::panels::about::licences::discover_licences;
 use crate::panels::about::licences::licence_bases;
+use crate::panels::gear;
 use crate::panels::panel::Panel;
 use crate::panels::playlist;
 use crate::panels::settings;
@@ -45,6 +46,7 @@ pub(crate) enum PanelPart {
     About(about::Part),
     Shortcuts(shortcuts::Part),
     Playlist(playlist::Part),
+    Gear(gear::Part),
 }
 
 fn open_path(path: &Path) {
@@ -61,10 +63,8 @@ impl Inner {
 
     /// Where the panel sits when fully shown, in layer coordinates.
     fn panel_at(&self) -> Rect {
-        let top = self.layer.read(|m| m.panel_top);
-        let w = self.layer.width() as f32;
-        let panel_w = self.layer.read(|m| m.panel_width(w));
-        layout::panel_rect(w, self.layer.height() as f32, top, panel_w)
+        let (w, h) = (self.layer.width() as f32, self.layer.height() as f32);
+        self.layer.read(|m| m.panel_rect(w, h))
     }
 
     /// Top of the panel: below the header bar while that is on screen.
@@ -225,7 +225,18 @@ impl Inner {
             return;
         }
         self.s.borrow_mut().panel_pressed = None;
+        // Closed from the keyboard, the gear panel hands the ring back to the gear button.
+        let gear_ring = self
+            .layer
+            .read(|m| matches!(&m.panel, Some(Panel::Gear(g)) if g.focus_visible))
+            && self.s.borrow().wanted
+            && !crate::pip::is_pip()
+            && !self.is_audio();
+        self.s.borrow_mut().gear_status = None;
         self.layer.with(|m| m.panel_open = false);
+        if gear_ring {
+            self.focus_gear_button();
+        }
         self.animate(Target::Panel, 0.0, theme::SETTINGS_FADE);
         self.schedule_idle();
         self.layer.queue_draw();

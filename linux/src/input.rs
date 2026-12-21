@@ -273,6 +273,25 @@ pub fn caps(b: &Binding, spoken: bool) -> Vec<String> {
     caps
 }
 
+/// The key shown in the tooltip of a bar button for `cmd`, from the same table as the shortcuts
+/// panel. A plain letter wins when several keys do the same (shown lowercase, as on YouTube).
+pub fn tooltip_key(cmd: Command) -> Option<String> {
+    let binding = BINDINGS
+        .iter()
+        .find(|b| {
+            b.command == cmd
+                && b.modifier == Modifier::Plain
+                && matches!(b.key, Key::Char(c) if c.is_ascii_alphabetic())
+        })
+        .or_else(|| BINDINGS.iter().find(|b| b.command == cmd))?;
+    let joined = caps(binding, false).join("+");
+    if binding.modifier == Modifier::Plain && joined.chars().count() == 1 {
+        Some(joined.to_lowercase())
+    } else {
+        Some(joined)
+    }
+}
+
 fn key_name(key: Key, spoken: bool) -> String {
     let arrow = |symbol: &str, word: Text| {
         if spoken {

@@ -3,7 +3,6 @@
 use crate::app::state::Inner;
 use crate::controls::model::AbLoop;
 use crate::controls::model::BarView;
-use crate::panels::panel::Panel;
 use crate::theme;
 use adw::prelude::*;
 use lanterna_core::{PlaybackState, TrackKind};
@@ -19,9 +18,7 @@ impl Inner {
         let tv = self.cast_bar_overrides();
         let (cast_available, casting) = self.cast_bar_flags();
         let has_subtitles = !self.tracks_of(TrackKind::Subtitle).is_empty();
-        let gear_open = self
-            .layer
-            .read(|m| matches!(m.panel, Some(Panel::Settings(_))));
+        let gear_open = self.gear_showing();
         let audio_mode = self.is_audio();
         let s = self.s.borrow();
         BarView {
@@ -98,6 +95,8 @@ impl Inner {
         if changed {
             self.redraw();
         }
+        // The open gear panel follows the speed, the tracks, the chapter and the cast.
+        self.refresh_gear_if_changed();
     }
 
     /// Redraws the layer, only when something of it is on screen.

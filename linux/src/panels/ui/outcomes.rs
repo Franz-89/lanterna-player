@@ -64,6 +64,7 @@ impl Inner {
         // The visible playback message and the seek tooltip keep text built before the switch.
         self.refresh_osd();
         self.update_tooltip();
+        self.refresh_gear();
         self.measure_footnote();
         self.layer.queue_draw();
     }

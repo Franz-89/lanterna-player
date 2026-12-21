@@ -392,6 +392,23 @@ pub fn panel_rect(client_w: f32, client_h: f32, top: f32, panel_w: f32) -> Rect 
     )
 }
 
+/// Tallest the gear panel may be: `GEAR_MAX_H_FRACTION` of the window, and never up into the
+/// header (`top`) or the inset above the bar's top (`bar_top`).
+pub fn gear_max_height(client_h: f32, bar_top: f32, top: f32) -> f32 {
+    let room = (bar_top - theme::GEAR_GAP - top - theme::SETTINGS_INSET).max(0.0);
+    (client_h * theme::GEAR_MAX_H_FRACTION).min(room)
+}
+
+/// Where the gear panel sits: `GEAR_GAP` above the bar and aligned to the bar's right edge, kept
+/// `SETTINGS_INSET` from the window edges and below the header (`top`).
+pub fn gear_rect(client_w: f32, bar: Rect, top: f32, height: f32) -> Rect {
+    let w = theme::GEAR_W;
+    let inset = theme::SETTINGS_INSET;
+    let x = (bar.right() - w).clamp(inset, (client_w - inset - w).max(inset));
+    let y = (bar.y - theme::GEAR_GAP - height).max(top + inset);
+    Rect::new(x, y, w, height)
+}
+
 /// The bar in window coordinates, without the slide of its fade.
 pub fn bar_rect(client_w: f32, client_h: f32, panel_t: f32, pip: bool) -> Rect {
     let w = bar_width_with_panel(client_w, panel_t, pip);
