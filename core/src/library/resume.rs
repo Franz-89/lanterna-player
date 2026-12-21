@@ -235,9 +235,10 @@ pub struct ResumeStore {
     path: PathBuf,
     entries: HashMap<String, ResumeEntry>,
     dirty: bool,
-    /// Keys that were in the file when it was read: one missing from memory now was removed by
-    /// this session, one that is only on disk was added by another running instance.
-    loaded_keys: HashSet<String>,
+    /// Keys this session knows: those in the file when it was read and those it removed. One of
+    /// them missing from memory must not come back from disk; any other key found only on disk
+    /// was added by another running instance.
+    known_keys: HashSet<String>,
     /// The file exists but could not be read: saving would replace it with what is in memory.
     unreadable: bool,
 }
@@ -269,12 +270,12 @@ impl ResumeStore {
             entry.set_preferences(prefs);
             entry.duration != 0.0 || prefs != FilePrefs::default() || !entry.subtitles.is_empty()
         });
-        let loaded_keys = entries.keys().cloned().collect();
+        let known_keys = entries.keys().cloned().collect();
         let mut store = ResumeStore {
             path,
             entries,
             dirty: false,
-            loaded_keys,
+            known_keys,
             unreadable,
         };
         store.prune();
@@ -382,6 +383,9 @@ impl ResumeStore {
     /// Removes an entry; returns true when it existed.
     pub fn clear(&mut self, key: &str) -> bool {
         let changed = self.entries.remove(key).is_some();
+        if changed {
+            self.known_keys.insert(key.to_string());
+        }
         self.dirty |= changed;
         changed
     }
@@ -425,7 +429,7 @@ impl ResumeStore {
                     Some(_) => {
                         merged.insert(key, theirs);
                     }
-                    None if !self.loaded_keys.contains(&key) => {
+                    None if !self.known_keys.contains(&key) => {
                         merged.insert(key, theirs);
                     }
                     None => {}
