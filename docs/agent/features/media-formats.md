@@ -10,13 +10,13 @@ covers: [core/src/media.rs, core/src/media/formats.rs, core/src/media/formats/**
 src_hash: b3d8ae7fd9af
 ---
 PURPOSE: one list of media extensions for all apps (open dialogs, drag and drop, folder playlists, file associations), one `MediaKind` rule, and the platform-independent rules for what the playback menu offers. Keeps the three apps from drifting.
-ENTRY: core/src/media/formats.rs `kind_of_path`, `is_media_file`, `is_video_file`, `is_audio_file`, `VIDEO_EXTENSIONS`, `AUDIO_EXTENSIONS`, `SUBTITLE_EXTENSIONS`; core/src/media/commands.rs `capabilities`; core/src/media/profile.rs `MediaProfile`; macos/Sources/Lanterna/platform/MediaFiles.swift `MediaFiles`.
+ENTRY: core/src/media/formats.rs `kind_of_path`, `is_media_file`, `is_video_file`, `is_audio_file`, `is_image_file`, `VIDEO_EXTENSIONS`, `AUDIO_EXTENSIONS`, `IMAGE_EXTENSIONS`, `SUBTITLE_EXTENSIONS`; core/src/media/commands.rs `capabilities`; core/src/media/profile.rs `MediaProfile`; macos/Sources/Lanterna/platform/MediaFiles.swift `MediaFiles`.
 FLOW:
-1. Callers ask `kind_of_path(path)`: extension lowercased (ASCII) → `MediaKind::Video` if in VIDEO_EXTENSIONS, `Audio` if in AUDIO_EXTENSIONS, else `None` (not media).
-2. GoPro MAX `.360` is a video extension and eligible for split playback. Folder playlists (`core/src/library/playlist.rs`) keep files of the same kind as the opened one; `media_kind_from_tracks` (engine/player/media_info.rs) decides the kind of a loaded file from its tracks: any video track that is not cover art → Video, else Audio.
+1. Callers ask `kind_of_path(path)`: extension lowercased (ASCII) → `MediaKind::Video` if in VIDEO_EXTENSIONS, `Audio` if in AUDIO_EXTENSIONS, `Image` if in IMAGE_EXTENSIONS, else `None` (not media).
+2. GoPro MAX `.360` is a video extension and eligible for split playback. Folder playlists (`core/src/library/playlist.rs`) follow `same_group` (features/playlist); `media_kind_from_tracks` (engine/player/media_info.rs) decides the kind of a loaded file from its tracks: image recognised before loading, or only `image` tracks without audio → Image; any video track that is not cover art → Video; else Audio.
 3. Menus: each app builds native menus, then calls `capabilities(CommandContext{has_media, profile, is_360, loading, pip, playlist_count})` to enable items.
 DATA:
-- `MediaKind` has two values only: Video, Audio. There is no image or playlist-file kind; images are never opened.
+- `MediaKind`: Video, Audio, Image (still and animated; animation is a detail of the loaded file, `MediaInfo.image`). There is no playlist-file kind. `MediaProfile` has one row per kind; `for_info` adds play/pause, click and frame step to animations and the timeline to long ones.
 - Video list includes camera files `insv`, `osv`, `lrv` (see features/camera-formats) and Matroska 3D `mk3d`; audio list includes `mka`, `caf`, `dsf`, `dff`.
 - Subtitle list: srt, ass, ssa, sub, vtt, sup, smi, idx. Only the "load subtitles" pickers use it.
 - `SPEEDS` = 0.5, 0.75, 1.0, 1.25, 1.5, 2.0 and `ROTATIONS` = 0, 90, 180, 270 (clockwise) are the fixed submenu choices.

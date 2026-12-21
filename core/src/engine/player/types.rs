@@ -77,6 +77,15 @@ pub struct Chapter {
     pub start: f64,
 }
 
+/// Image-specific facts about a loaded image file (`None` for video and audio).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageDetails {
+    pub format: Option<crate::image::ImageFormat>,
+    pub animated: bool,
+    pub frame_count: Option<u32>,
+    pub loop_count: Option<u32>,
+}
+
 /// Facts about the file that was just loaded.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MediaInfo {
@@ -111,6 +120,8 @@ pub struct MediaInfo {
     /// The file is playing as its low-resolution LRV preview because this PC could not play the
     /// original in real time. `path` (and everything keyed by it) stays the original's.
     pub insta360_preview: bool,
+    /// Image-specific facts when `kind` is [`MediaKind::Image`], `None` for video and audio.
+    pub image: Option<ImageDetails>,
     /// When the core received mpv's FILE_LOADED event, before any listener work. Use this (not
     /// the time the callback runs on a UI thread) as the real load point.
     pub loaded_at: Instant,

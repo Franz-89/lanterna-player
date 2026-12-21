@@ -154,16 +154,26 @@ pub fn audio_extensions() -> Vec<String> {
         .collect()
 }
 
+/// Extensions treated as images, lowercase without the dot.
+#[uniffi::export]
+pub fn image_extensions() -> Vec<String> {
+    lc::media::formats::IMAGE_EXTENSIONS
+        .iter()
+        .map(|e| e.to_string())
+        .collect()
+}
+
 /// Kind of media a path is by its extension, `None` when it is not a media file.
 #[uniffi::export]
 pub fn media_kind_of_path(path: String) -> Option<MediaKind> {
     lc::media::formats::kind_of_path(Path::new(&path)).map(Into::into)
 }
 
-/// What the player offers for a file of kind `info_kind`.
+/// What the player offers for a file of `kind` with `duration` and optional `image` details.
 #[uniffi::export]
-pub fn media_profile(info_kind: MediaKind) -> MediaProfile {
-    lc::MediaProfile::for_kind(info_kind.into()).into()
+pub fn media_profile(kind: MediaKind, duration: f64, image: Option<ImageDetails>) -> MediaProfile {
+    let image = image.map(lc::ImageDetails::from);
+    lc::MediaProfile::for_parts(kind.into(), duration, image.as_ref()).into()
 }
 
 /// What the player offers while no file is open (nothing ruled out by kind).

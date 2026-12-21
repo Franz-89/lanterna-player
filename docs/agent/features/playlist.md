@@ -23,6 +23,7 @@ FLOW:
 DATA: in memory only. `PlaylistInfo` (FFI) = items + index.
 CONTRACT: macOS FFI exposes `can_step`, `prepare_open` → `OpenSelection` (`macos/ffi/src/functions.rs`), `Player::playlist`, `play_playlist_item`, `set_shuffle`, `set_repeat`. Windows `step_file` (`windows/src/panels/playlist/step.rs`) and the Mac/Linux controllers use `can_step` and show "first/last file" when it is false.
 RULES:
+- `same_group(opened, candidate)`: photo opened → photos and videos of the folder; video → videos only; audio → audio only. A selection or drop with audio files leaves its images out (album cover).
 - Pure panel models: row geometry, keyboard selection (Up/Down, Page, Home/End, Tab between the close button and the list), hit testing; drawing separated. Windows `PlaylistPanel` is the model; macOS `PlaylistPanelModel` and Linux `playlist.rs` are ports with the same behaviour.
 - Moving the selection with keys plays nothing; Enter or Space on a row does.
 - Linux builds accessibility rows only around the visible window (a folder of thousands of files must not make thousands of objects); panel width falls back for narrow (audio) windows.

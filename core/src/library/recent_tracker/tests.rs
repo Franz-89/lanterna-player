@@ -21,6 +21,7 @@ fn info(path: &str, duration: f64, resume: Option<f64>) -> MediaInfo {
         insta360_missing_twin: false,
         insta360_missing_lens: false,
         insta360_preview: false,
+        image: None,
         loaded_at: Instant::now(),
     }
 }
@@ -110,4 +111,21 @@ fn a_seek_makes_the_position_real_progress() {
     t.user_seeked();
     t.track(&state("/m/a.mkv", 5.0, 600.0), t0);
     assert_eq!(t.finish().map(|p| p.position), Some(5.0));
+}
+
+#[test]
+fn loading_an_image_finishes_the_previous_file_and_is_not_tracked() {
+    let t0 = Duration::ZERO;
+    let mut t = RecentTracker::default();
+    t.loaded(&info("/m/a.mkv", 600.0, None), true, t0);
+    t.track(&state("/m/a.mkv", 42.0, 600.0), t0);
+
+    let mut photo = info("/m/photo.jpg", 0.0, None);
+    photo.kind = MediaKind::Image;
+    let loaded = t.loaded(&photo, true, t0);
+    assert_eq!(loaded.previous.map(|p| p.position), Some(42.0));
+    assert_eq!(loaded.current, None);
+    assert_eq!(loaded.seek_to, None);
+    assert_eq!(t.current(), None);
+    assert_eq!(t.finish(), None);
 }

@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use crate::library::recent::same_recent_file;
 use crate::media::address;
+use crate::media::formats::MediaKind;
 use crate::{MediaInfo, PlaybackState};
 
 /// How often the list is saved while a file plays, so a crash does not lose the session.
@@ -131,6 +132,14 @@ impl RecentTracker {
     /// A file was loaded. `remember` is the "remember recent files" setting.
     pub fn loaded(&mut self, info: &MediaInfo, remember: bool, now: Duration) -> Loaded {
         let previous = self.finish();
+        if info.kind == MediaKind::Image {
+            self.resume = None;
+            return Loaded {
+                seek_to: None,
+                previous,
+                current: None,
+            };
+        }
         let path = PathBuf::from(&info.path);
         let manual = self
             .resume

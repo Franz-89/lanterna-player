@@ -44,7 +44,7 @@ final class SeekPreview {
         duration = info?.duration ?? 0
         chapters = info?.chapters ?? []
         // Files without seek preview show the time only (no frames to preview).
-        canPreview = info.map { mediaProfile(infoKind: $0.kind).seekPreview && $0.videoWidth > 0 && $0.videoHeight > 0 } ?? false
+        canPreview = info.map { mediaProfile(kind: $0.kind, duration: $0.duration, image: $0.image).seekPreview && $0.videoWidth > 0 && $0.videoHeight > 0 } ?? false
         if let info, canPreview { aspectChanged(info) }
         addressAllowsThumbnails = false
         sourceBox.path = path

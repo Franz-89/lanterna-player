@@ -27,6 +27,9 @@ pub struct Track {
     /// The video track is an attached cover image.
     #[serde(default)]
     pub albumart: bool,
+    /// The video track is a still image stream.
+    #[serde(default)]
+    pub image: bool,
 }
 
 /// Preferences driving the choice.

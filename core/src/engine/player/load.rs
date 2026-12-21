@@ -7,6 +7,7 @@ use crate::media::split;
 pub(super) struct LoadPlan {
     pub(super) insta: Option<insta360_open::OpenPlan>,
     joined: Option<Joined>,
+    pub(super) image: Option<crate::image::Sniffed>,
 }
 
 struct Joined {
@@ -20,6 +21,7 @@ impl LoadPlan {
         Self {
             insta: Some(insta),
             joined: None,
+            image: None,
         }
     }
 
@@ -38,6 +40,9 @@ impl Shared {
     pub(super) fn cast_media(&self) -> Result<crate::cast::CastMedia> {
         let (cached, loaded) = {
             let f = lock(&self.file);
+            if f.is_image() {
+                return Err(CoreError::Unsupported("casting an image".into()));
+            }
             if f.joined_path.is_some() {
                 return Err(CoreError::Unsupported("casting a split recording".into()));
             }
@@ -119,6 +124,19 @@ impl Shared {
         path: &Path,
         split: Option<(split::Recording, f64)>,
     ) -> LoadPlan {
+        if address::from_path(path).is_none()
+            && !matches!(
+                crate::media::formats::kind_of_path(path),
+                Some(MediaKind::Video | MediaKind::Audio)
+            )
+            && let Some(sniffed) = crate::image::sniff(path)
+        {
+            return LoadPlan {
+                insta: None,
+                joined: None,
+                image: Some(sniffed),
+            };
+        }
         let hardware = lock(&self.settings).hardware_decoding;
         if let Some((recording, start)) = split
             && let Some((edl, twin)) = recording.edls()
@@ -137,12 +155,14 @@ impl Shared {
                         edl,
                         start: (start > 0.0).then_some(start),
                     }),
+                    image: None,
                 };
             }
         }
         LoadPlan {
             insta: insta360_open::plan(path, hardware, false, None),
             joined: None,
+            image: None,
         }
     }
 
@@ -171,18 +191,14 @@ impl Shared {
                 .into(),
         };
         let joined = plan.joined.as_ref();
+        let image = plan.image;
         let plan = &plan.insta;
         self.record_resume(f);
         let previous = f.insta;
         let new = InstaFile::from_plan(plan.as_ref());
         f.insta = new;
-        let address_options = source_address.map(|_| address::load_options());
-        let options = address_options.as_deref().or_else(|| {
-            plan.as_ref()
-                .map(|p| p.options.as_str())
-                .filter(|options| !options.is_empty())
-        });
-        let loaded = match options {
+        let options = loadfile_options(source_address, image.as_ref(), plan.as_ref());
+        let loaded = match options.as_deref() {
             Some(options) => {
                 self.mpv
                     .command(&["loadfile", target_str.as_ref(), "replace", "-1", options])
@@ -219,11 +235,13 @@ impl Shared {
         f.slow_notice_pending = false;
         f.returned = None;
         f.loaded = false;
+        f.kind = None;
+        f.image = image;
         f.key = None;
         f.guard = None;
         f.pending = None;
         f.chosen = None;
-        f.detect = if source_address.is_none() {
+        f.detect = if source_address.is_none() && image.is_none() {
             spawn_detection(target)
         } else {
             None
@@ -258,6 +276,10 @@ impl Shared {
                 ..self.rules
             },
             MediaKind::Video => self.rules,
+            MediaKind::Image => ResumeRules {
+                min_duration: f64::INFINITY,
+                ..self.rules
+            },
         }
     }
 
@@ -470,6 +492,10 @@ impl Shared {
             }
         }
         let tracks = visible_tracks(parse_tracks(&list), insta);
+        let sniffed = f.image;
+        let kind = media_kind_from_tracks(&tracks, sniffed.as_ref());
+        let is_image = kind == MediaKind::Image;
+        f.kind = Some(kind);
         let preview = f.preview.as_ref().map(|p| (p.identity.clone(), p.size));
         // A preview, or the original loaded again after its preview failed, keeps the view.
         let keeps_view = preview.is_some() || f.returned.is_some();
@@ -481,23 +507,48 @@ impl Shared {
                 .source_path()
                 .unwrap_or_else(|| self.mpv.get_property_string("path").unwrap_or_default()),
         };
-        let key = source_key(Path::new(&path)).ok();
-        let prefs = self.file_preferences(key.as_deref());
-        if let Err(e) = self.mpv.set_property_string("sub-visibility", "yes") {
-            log::warn!("cannot restore subtitle visibility: {e}");
-        }
-        self.apply_file_preferences(prefs);
-        if !f.carry_speed {
-            let speed = prefs.speed.unwrap_or(1.0);
-            if let Err(e) = self.mpv.set_property_f64("speed", speed) {
-                log::warn!("cannot apply playback speed: {e}");
+        let mut selected_vid = None;
+        let (key, prefs, choice) = if is_image {
+            if sniffed.is_some_and(|s| s.format == crate::image::ImageFormat::Ico)
+                && let Some(vid) = largest_video_track(&list)
+            {
+                if let Err(e) = self
+                    .mpv
+                    .set_property_string("file-local-options/vid", &vid.to_string())
+                {
+                    log::warn!("cannot select largest ICO track {vid}: {e}");
+                } else {
+                    selected_vid = Some(vid);
+                }
             }
-        }
-        let choice = self.apply_choice(&tracks, prefs);
-        // Allow the audio output to negotiate its layout before selecting a downmix.
-        if let Err(e) = self.update_dialogue_filter(false) {
-            log::warn!("cannot prepare the dialogue audio filter: {e}");
-        }
+            (
+                None,
+                FilePrefs::default(),
+                TrackChoice {
+                    audio: None,
+                    subtitle: None,
+                },
+            )
+        } else {
+            let key = source_key(Path::new(&path)).ok();
+            let prefs = self.file_preferences(key.as_deref());
+            if let Err(e) = self.mpv.set_property_string("sub-visibility", "yes") {
+                log::warn!("cannot restore subtitle visibility: {e}");
+            }
+            self.apply_file_preferences(prefs);
+            if !f.carry_speed {
+                let speed = prefs.speed.unwrap_or(1.0);
+                if let Err(e) = self.mpv.set_property_f64("speed", speed) {
+                    log::warn!("cannot apply playback speed: {e}");
+                }
+            }
+            let choice = self.apply_choice(&tracks, prefs);
+            // Allow the audio output to negotiate its layout before selecting a downmix.
+            if let Err(e) = self.update_dialogue_filter(false) {
+                log::warn!("cannot prepare the dialogue audio filter: {e}");
+            }
+            (key, prefs, choice)
+        };
         // The preview (or the original loaded again after its preview failed) looks the way the
         // file before it does now, from its first frame: the view and the projection choice are the
         // live ones, with any turn or choice made while it loaded.
@@ -529,7 +580,11 @@ impl Shared {
             tracks,
             &list,
             projection,
-            f.joined_path.is_some(),
+            InfoHints {
+                joined: f.joined_path.is_some(),
+                sniffed: sniffed.as_ref(),
+                selected_vid,
+            },
         );
         info.insta360_missing_twin = insta.missing_twin || preview_missing_twin;
         info.insta360_missing_lens = insta.missing_lens || preview_missing_lens;
@@ -538,14 +593,17 @@ impl Shared {
             (info.video_width, info.video_height) = (w, h);
         }
         // The file's own rotation metadata plus the user's override, so portrait clips fit upright.
-        info.video_rotation =
-            combined_rotation(info.video_rotation, prefs.rotation.unwrap_or_default());
+        if !is_image {
+            info.video_rotation =
+                combined_rotation(info.video_rotation, prefs.rotation.unwrap_or_default());
+        }
         // An explicitly opened part or a preview already has a start position.
-        let resume = if preview.is_some() || f.position_carried || f.joined_start.is_some() {
-            None
-        } else {
-            self.resume_start(key.as_deref(), &info)
-        };
+        let resume =
+            if is_image || preview.is_some() || f.position_carried || f.joined_start.is_some() {
+                None
+            } else {
+                self.resume_start(key.as_deref(), &info)
+            };
         let start = f
             .joined_start
             .or(resume)
@@ -556,4 +614,24 @@ impl Shared {
         f.pending = Some(info);
         f.chosen = Some(choice);
     }
+}
+
+/// Per-file `loadfile` options for addresses, images and Insta360 plans (`None` for ordinary video/audio).
+pub(super) fn loadfile_options<'a>(
+    source_address: Option<&str>,
+    image: Option<&crate::image::Sniffed>,
+    insta: Option<&'a insta360_open::OpenPlan>,
+) -> Option<std::borrow::Cow<'a, str>> {
+    if source_address.is_some() {
+        return Some(std::borrow::Cow::Owned(address::load_options()));
+    }
+    if let Some(sniffed) = image {
+        return Some(std::borrow::Cow::Owned(
+            crate::image::playback::load_options(sniffed),
+        ));
+    }
+    insta
+        .map(|p| p.options.as_str())
+        .filter(|options| !options.is_empty())
+        .map(std::borrow::Cow::Borrowed)
 }

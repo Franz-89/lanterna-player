@@ -167,6 +167,7 @@ pub(crate) fn lc_track(t: &Track) -> lc::Track {
         forced: t.forced,
         external: t.external,
         albumart: t.albumart,
+        image: false,
     }
 }
 

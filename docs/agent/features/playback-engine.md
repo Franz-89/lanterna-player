@@ -24,7 +24,7 @@ FLOW:
   Windows and Linux ask about full resolution before `Player::open` or `open_files` for eligible explicit LRV opens. The core fallback and playlist transport bypass that Windows confirmation.
 DATA:
 - `PlaybackState` snapshot (Player::state): path, position, duration, paused, volume, muted, speed, active audio passthrough, address seek/preview eligibility, audio/subtitle track ids, eof_reached, buffering, buffered.
-- `MediaInfo`: duration, kind (`MediaKind`), tags, video display size (`video_width` scaled by `demux-par`), `video_rotation` (file metadata + user override via `combined_rotation`), tracks, chapters, resume_position, projection, insta360_* flags (missing twin/lens, preview).
+- `MediaInfo`: duration, kind (`MediaKind`), tags, video display size (`video_width` scaled by `demux-par`), `video_rotation` (file metadata + user override via `combined_rotation`), tracks, chapters, resume_position, projection, insta360_* flags (missing twin/lens, preview), `image` (features/image-formats).
 - `FileCtx` (state.rs) per loaded file; `V360` for projection/view/level; `ResumeStore` in `data_dir` for positions and per-file prefs (sub_delay, audio_delay, rotation, track choice, speed).
 CONTRACT:
 - `PlayerListener` callbacks run on the event thread. on_state_changed, on_file_loaded, on_end_of_file and on_error are required. on_address_error defaults to on_error. on_playback_restarted, on_tracks_changed, on_projection_changed and on_slow_playback default to no-ops. Every call goes through `guarded`/`call_listener` to log listener panics and keep the player running.
