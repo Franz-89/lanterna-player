@@ -1,5 +1,6 @@
 use lanterna_core as lc;
 
+use crate::mirror::mirror_enum;
 use crate::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -71,11 +72,116 @@ pub enum MediaKind {
     Audio,
 }
 
-impl From<lc::MediaKind> for MediaKind {
-    fn from(k: lc::MediaKind) -> Self {
-        match k {
-            lc::MediaKind::Video => MediaKind::Video,
-            lc::MediaKind::Audio => MediaKind::Audio,
+mirror_enum!(lc::MediaKind, MediaKind; Video, Audio);
+
+/// What the player offers for each kind of file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct MediaProfile {
+    pub subtitles: bool,
+    pub seek_preview: bool,
+    pub screenshot: bool,
+    pub pip: bool,
+    pub frame_step: bool,
+    pub click_to_pause: bool,
+    pub aspect: bool,
+    pub fill_screen: bool,
+    pub rotate: bool,
+    pub view360: bool,
+    pub speech: bool,
+    pub series: bool,
+    pub auto_hide: bool,
+}
+
+impl From<lc::MediaProfile> for MediaProfile {
+    fn from(p: lc::MediaProfile) -> Self {
+        MediaProfile {
+            subtitles: p.subtitles,
+            seek_preview: p.seek_preview,
+            screenshot: p.screenshot,
+            pip: p.pip,
+            frame_step: p.frame_step,
+            click_to_pause: p.click_to_pause,
+            aspect: p.aspect,
+            fill_screen: p.fill_screen,
+            rotate: p.rotate,
+            view360: p.view360,
+            speech: p.speech,
+            series: p.series,
+            auto_hide: p.auto_hide,
+        }
+    }
+}
+
+impl From<MediaProfile> for lc::MediaProfile {
+    fn from(p: MediaProfile) -> Self {
+        lc::MediaProfile {
+            subtitles: p.subtitles,
+            seek_preview: p.seek_preview,
+            screenshot: p.screenshot,
+            pip: p.pip,
+            frame_step: p.frame_step,
+            click_to_pause: p.click_to_pause,
+            aspect: p.aspect,
+            fill_screen: p.fill_screen,
+            rotate: p.rotate,
+            view360: p.view360,
+            speech: p.speech,
+            series: p.series,
+            auto_hide: p.auto_hide,
+        }
+    }
+}
+
+/// What the menu rules need to know about the player.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct CommandContext {
+    pub has_media: bool,
+    pub profile: MediaProfile,
+    pub is_360: bool,
+    pub loading: bool,
+    pub pip: bool,
+    pub playlist_count: u32,
+}
+
+impl From<CommandContext> for lc::media::commands::CommandContext {
+    fn from(c: CommandContext) -> Self {
+        lc::media::commands::CommandContext {
+            has_media: c.has_media,
+            profile: c.profile.into(),
+            is_360: c.is_360,
+            loading: c.loading,
+            pip: c.pip,
+            playlist_count: c.playlist_count as usize,
+        }
+    }
+}
+
+/// Which playback commands a menu offers for a [`CommandContext`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct CommandCapabilities {
+    pub subtitles: bool,
+    pub aspect: bool,
+    pub view360: bool,
+    pub pip: bool,
+    pub screenshot: bool,
+    pub fill_screen: bool,
+    pub rotate: bool,
+    pub shuffle: bool,
+    pub playlist: bool,
+}
+
+impl From<lc::media::commands::CommandCapabilities> for CommandCapabilities {
+    fn from(c: lc::media::commands::CommandCapabilities) -> Self {
+        CommandCapabilities {
+            subtitles: c.subtitles,
+            aspect: c.aspect,
+            view360: c.view360,
+            pip: c.pip,
+            screenshot: c.screenshot,
+            fill_screen: c.fill_screen,
+            rotate: c.rotate,
+            shuffle: c.shuffle,
+            playlist: c.playlist,
         }
     }
 }

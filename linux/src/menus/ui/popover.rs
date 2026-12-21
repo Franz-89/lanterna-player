@@ -127,7 +127,7 @@ impl Inner {
             can_level,
             pip: crate::pip::is_pip(),
             remote_on: self.phone_remote_on(),
-            audio_file: self.is_audio(),
+            profile: self.profile(),
             sub_delay: prefs.sub_delay.unwrap_or_default(),
             audio_delay: prefs.audio_delay.unwrap_or_default(),
             subtitle_size: settings.subtitle_scale,

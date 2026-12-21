@@ -16,9 +16,8 @@ impl Inner {
     pub(crate) fn sync_working(self: &Rc<Self>) {
         let show = {
             let s = self.s.borrow();
-            s.wanted && s.loading == 0
-        } && !self.is_audio()
-            && !crate::pip::is_pip();
+            s.wanted && s.loading == 0 && s.profile.subtitles
+        } && !crate::pip::is_pip();
         // The alignment of the subtitles with the audio comes before the automatic translation.
         let text = if show {
             self.subtitle_sync_status().or_else(|| {

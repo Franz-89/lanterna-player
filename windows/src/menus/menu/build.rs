@@ -250,7 +250,7 @@ fn output_devices(s: &MenuState) -> Vec<Entry> {
 }
 
 /// The secondary subtitle track entries (Off, other tracks, and optional original track).
-pub(crate) fn secondary_subtitle_track_entries(s: &MenuState, video: bool) -> Vec<Entry> {
+pub(crate) fn secondary_subtitle_track_entries(s: &MenuState, subtitles: bool) -> Vec<Entry> {
     let second = s.secondary;
     let mut items = vec![radio(
         Action::SecondarySubtitle(None),
@@ -274,19 +274,19 @@ pub(crate) fn secondary_subtitle_track_entries(s: &MenuState, video: bool) -> Ve
             Action::ShowOriginalSubtitle(id),
             strings::text(Key::SubtitleShowOriginal),
             second.current == Some(id),
-            video,
+            subtitles,
         ));
     }
     items
 }
 
-pub(crate) fn has_secondary_subtitles(s: &MenuState, video: bool) -> bool {
-    video && s.subtitles.iter().any(|t| Some(t.id) != s.subtitle_current)
+pub(crate) fn has_secondary_subtitles(s: &MenuState, subtitles: bool) -> bool {
+    subtitles && s.subtitles.iter().any(|t| Some(t.id) != s.subtitle_current)
 }
 
-fn secondary_subtitles(s: &MenuState, video: bool) -> Entry {
+fn secondary_subtitles(s: &MenuState, subtitles: bool) -> Entry {
     let second = s.secondary;
-    let mut items = secondary_subtitle_track_entries(s, video);
+    let mut items = secondary_subtitle_track_entries(s, subtitles);
     let enabled = second.current.is_some();
     let position = second.position.unwrap_or(SECONDARY_SUBTITLE_POSITION);
     items.extend([
@@ -322,7 +322,7 @@ fn secondary_subtitles(s: &MenuState, video: bool) -> Entry {
     ]);
     Entry::Submenu {
         label: strings::text(Key::SecondSubtitle).into(),
-        enabled: has_secondary_subtitles(s, video),
+        enabled: has_secondary_subtitles(s, subtitles),
         items,
     }
 }
@@ -375,7 +375,7 @@ fn speech_items(s: &MenuState) -> [Entry; 2] {
 
 /// The entry that translates the selected subtitles into the target language, or stops that. When
 /// the subtitles cannot be translated the entry stays, greyed, and says why.
-fn translate_item(s: &MenuState, video: bool) -> Entry {
+fn translate_item(s: &MenuState, subtitles: bool) -> Entry {
     use crate::speech::logic::TranslateAvail;
     let t = &s.translate;
     let language = [("language", t.language.as_str())];
@@ -392,7 +392,7 @@ fn translate_item(s: &MenuState, video: bool) -> Entry {
             true,
         ),
         TranslateRun::Idle => match t.avail {
-            TranslateAvail::Ready => (strings::text_with(Key::MenuTranslate, &language), video),
+            TranslateAvail::Ready => (strings::text_with(Key::MenuTranslate, &language), subtitles),
             TranslateAvail::SameLanguage => {
                 (strings::text_with(Key::MenuTranslateSame, &language), false)
             }
@@ -547,38 +547,38 @@ fn audio_submenu(s: &MenuState) -> Entry {
 }
 
 /// Subtitle track choices (Off + tracks) shared between the context menu and the gear panel.
-pub(crate) fn subtitle_track_entries(s: &MenuState, video: bool) -> Vec<Entry> {
-    let mut subtitles = vec![Entry::Item {
+pub(crate) fn subtitle_track_entries(s: &MenuState, subtitles: bool) -> Vec<Entry> {
+    let mut items = vec![Entry::Item {
         action: Action::Subtitle(None),
         label: strings::subtitles_none().into(),
         checked: s.subtitle_current.is_none(),
         radio: true,
-        enabled: video,
+        enabled: subtitles,
     }];
-    subtitles.extend(s.subtitles.iter().map(|t| {
+    items.extend(s.subtitles.iter().map(|t| {
         radio(
             Action::Subtitle(Some(t.id)),
             t.label.clone(),
             s.subtitle_current == Some(t.id),
         )
     }));
-    subtitles
+    items
 }
 
 /// Builds the `Subtitles` submenu for the context menu.
-fn subtitles_submenu(s: &MenuState, video: bool) -> Entry {
-    let mut subtitles = subtitle_track_entries(s, video);
-    subtitles.push(Entry::Separator);
-    subtitles.push(plain(
+fn subtitles_submenu(s: &MenuState, subtitles: bool) -> Entry {
+    let mut items = subtitle_track_entries(s, subtitles);
+    items.push(Entry::Separator);
+    items.push(plain(
         Action::LoadSubtitles,
         strings::load_subtitles(),
         false,
-        video,
+        subtitles,
     ));
-    subtitles.push(subtitle_delay(
+    items.push(subtitle_delay(
         s.prefs.sub_delay.unwrap_or_default(),
         false,
-        video,
+        subtitles,
     ));
     let mut appearance = vec![Entry::Submenu {
         label: strings::text(Key::SubtitleSize).into(),
@@ -617,12 +617,12 @@ fn subtitles_submenu(s: &MenuState, video: bool) -> Entry {
             )
         });
     }
-    subtitles.push(Entry::Submenu {
+    items.push(Entry::Submenu {
         label: strings::text(Key::SubtitleAppearance).into(),
         enabled: true,
         items: appearance,
     });
-    subtitles.push(secondary_subtitles(s, video));
+    items.push(secondary_subtitles(s, subtitles));
     let sync = s.subtitle_sync;
     let sync_label = match sync.progress {
         Some(percent) => strings::text_with(
@@ -632,26 +632,26 @@ fn subtitles_submenu(s: &MenuState, video: bool) -> Entry {
         None => strings::text(Key::SubtitleSyncAudio).into(),
     };
     if sync.undo {
-        subtitles.push(plain(
+        items.push(plain(
             Action::UndoSubtitleSync,
             strings::text(Key::SubtitleSyncUndo),
             false,
-            video,
+            subtitles,
         ));
     } else {
-        subtitles.push(plain(
+        items.push(plain(
             Action::SubtitleSync,
             sync_label,
             false,
-            sync.progress.is_some() || (video && sync.enabled),
+            sync.progress.is_some() || (subtitles && sync.enabled),
         ));
     }
-    subtitles.extend(speech_items(s));
-    subtitles.push(translate_item(s, video));
+    items.extend(speech_items(s));
+    items.push(translate_item(s, subtitles));
     Entry::Submenu {
         label: strings::menu_subtitles().into(),
         enabled: true,
-        items: subtitles,
+        items,
     }
 }
 
@@ -722,14 +722,13 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
     let can = lanterna_core::media::commands::capabilities(
         &lanterna_core::media::commands::CommandContext {
             has_media: s.has_media,
-            audio_file: s.audio_mode,
+            profile: s.profile,
             is_360: s.is_360,
             loading: s.loading,
             pip: s.pip,
             playlist_count: s.playlist_count,
         },
     );
-    let (video, flat_video) = (can.video, can.flat_video);
     let aspects = Aspect::ALL
         .iter()
         .map(|a| radio(Action::Aspect(*a), a.label(), s.aspect == *a))
@@ -812,7 +811,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         ),
         Entry::Submenu {
             label: strings::menu_aspect().into(),
-            enabled: video,
+            enabled: can.aspect,
             items: aspects,
         },
         plain(
@@ -822,11 +821,11 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
                 &[Command::ToggleFillScreen],
             ),
             s.fill_screen,
-            flat_video,
+            can.fill_screen,
         ),
         Entry::Submenu {
             label: strings::text(Key::MenuRotate).into(),
-            enabled: flat_video,
+            enabled: can.rotate,
             items: ROTATIONS
                 .into_iter()
                 .map(|degrees| Entry::Item {
@@ -834,13 +833,13 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
                     label: format!("{degrees}°"),
                     checked: s.prefs.rotation.unwrap_or_default() == degrees,
                     radio: true,
-                    enabled: flat_video,
+                    enabled: can.rotate,
                 })
                 .collect(),
         },
         Entry::Submenu {
             label: strings::menu_360().into(),
-            enabled: video,
+            enabled: can.view360,
             items: spherical,
         },
         Entry::Separator,
@@ -848,12 +847,12 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             Action::Screenshot,
             strings::menu_shortcut(strings::menu_screenshot(), "Ctrl+S"),
             false,
-            video,
+            can.screenshot,
         ),
     ];
     vec![
         audio_submenu(s),
-        subtitles_submenu(s, video),
+        subtitles_submenu(s, can.subtitles),
         Entry::Submenu {
             label: strings::menu_playback().into(),
             enabled: s.has_media || !s.pip,
@@ -875,7 +874,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             Action::TogglePip,
             strings::menu_shortcut(strings::picture_in_picture(), "I"),
             s.pip,
-            video,
+            can.pip,
         ),
         Entry::Submenu {
             label: strings::text(strings::Key::MenuCast).into(),

@@ -14,7 +14,7 @@ use crate::panels::about::licences::Licences;
 use crate::theme;
 use adw::prelude::*;
 use gtk::{gdk, glib};
-use lanterna_core::{Projection, ProjectionOverride, ViewState};
+use lanterna_core::{MediaProfile, Projection, ProjectionOverride, ViewState};
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 use std::time::Instant;
@@ -81,8 +81,10 @@ pub(crate) struct State {
     /// The open file, for the previews; None for a file without video.
     pub(crate) media_path: Option<std::path::PathBuf>,
     pub(crate) has_video: bool,
-    /// The open file is audio: the compact player window, and no video tools.
+    /// The open file is audio: the compact player window.
     pub(crate) audio: bool,
+    /// What the kind of the open file allows; default while empty.
+    pub(crate) profile: MediaProfile,
     pub(crate) thumb_aspect: f32,
     /// Second mpv that makes the previews, created on the first hover.
     pub(crate) thumbs: Option<ThumbWorker>,
@@ -312,6 +314,7 @@ impl Controls {
                 media_path: None,
                 has_video: false,
                 audio: false,
+                profile: MediaProfile::default(),
                 thumb_aspect: 16.0 / 9.0,
                 thumbs: None,
                 thumb_cache: ThumbCache::textures(),

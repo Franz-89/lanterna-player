@@ -36,7 +36,7 @@ impl Inner {
     /// True when the open video is shown as a sphere.
     pub(crate) fn is_360(&self) -> bool {
         let s = self.s.borrow();
-        s.projection.is_360() && !s.audio
+        s.projection.is_360() && s.profile.view360
     }
 
     /// A drag on the video turns the view of a 360 video; in Picture-in-Picture it moves the window
@@ -319,8 +319,8 @@ impl Inner {
 
     /// The player reported a new projection for the open file.
     pub(crate) fn on_projection(self: &Rc<Self>, p: Projection) {
-        // A late report for the video that was open before: music has no sphere.
-        if self.is_audio() {
+        // A late report for the video that was open before: this kind has no sphere.
+        if !self.profile().view360 {
             return;
         }
         let was_360 = {

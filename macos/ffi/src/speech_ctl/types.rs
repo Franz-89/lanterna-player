@@ -7,8 +7,8 @@ use super::*;
 pub struct SpeechMedia {
     pub path: String,
     pub duration: f64,
-    /// A video (not an audio file).
-    pub is_video: bool,
+    /// Whether subtitles can be generated from the speech of this file.
+    pub speech: bool,
     pub tracks: Vec<Track>,
 }
 

@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 use lanterna_core::media::address;
-use lanterna_core::{MediaInfo, MediaKind};
+use lanterna_core::{MediaInfo, MediaKind, MediaProfile};
 
 use crate::app::state::Inner;
 use crate::audio_mode;
@@ -21,14 +21,19 @@ use crate::draw::anim::Target;
 use crate::{i18n, window};
 
 impl Inner {
-    /// The open file is audio: no picture-in-picture, 360 view, seek previews, aspect ratio or
-    /// screenshot, and the window is the compact player.
+    /// The open file is audio: the window is the compact player.
     pub(crate) fn is_audio(&self) -> bool {
         self.s.borrow().audio
     }
 
+    /// What the kind of the open file allows.
+    pub(crate) fn profile(&self) -> MediaProfile {
+        self.s.borrow().profile
+    }
+
     /// Sets the window and the layer up for the kind of the file that just loaded.
     pub(crate) fn sync_media_kind(self: &Rc<Self>, info: &MediaInfo) {
+        self.s.borrow_mut().profile = MediaProfile::for_info(info);
         if info.kind == MediaKind::Audio {
             self.enter_audio(info);
         } else {

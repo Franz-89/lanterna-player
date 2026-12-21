@@ -13,7 +13,7 @@ final class SeekPreview {
     private var duration: Double = 0
     private var chapters: [Chapter] = []
     private var aspect: CGFloat = 16.0 / 9.0
-    private var hasVideo = false
+    private var canPreview = false
     /// An address gets thumbnails only when the core says its timeline is finite and not adaptive (see `addressPreview`);
     /// a local file always does.
     private var addressAllowsThumbnails = false
@@ -43,15 +43,15 @@ final class SeekPreview {
         path = info?.path
         duration = info?.duration ?? 0
         chapters = info?.chapters ?? []
-        // An audio file shows the time only, even with a cover (no frames to preview).
-        hasVideo = info?.kind == .video && (info?.videoWidth ?? 0) > 0 && (info?.videoHeight ?? 0) > 0
-        if let info, hasVideo { aspectChanged(info) }
+        // Files without seek preview show the time only (no frames to preview).
+        canPreview = info.map { mediaProfile(infoKind: $0.kind).seekPreview && $0.videoWidth > 0 && $0.videoHeight > 0 } ?? false
+        if let info, canPreview { aspectChanged(info) }
         addressAllowsThumbnails = false
         sourceBox.path = path
     }
 
     /// Whether hovering the seek bar shows pictures of the video.
-    var showsThumbnails: Bool { hasVideo && (!isAddress || addressAllowsThumbnails) }
+    var showsThumbnails: Bool { canPreview && (!isAddress || addressAllowsThumbnails) }
 
     private var isAddress: Bool { path.map(SourceName.isAddress) ?? false }
 
@@ -73,7 +73,7 @@ final class SeekPreview {
     func hover(fraction: Double, anchorX: CGFloat, barTop: CGFloat, containerWidth: CGFloat) {
         guard duration > 0, path != nil else { return hide() }
         let secs = min(max(fraction, 0), 1) * duration
-        let thumbs = hasVideo && !loader.isUnsupported && (!isAddress || addressAllowsThumbnails)
+        let thumbs = canPreview && !loader.isUnsupported && (!isAddress || addressAllowsThumbnails)
         tooltip.show(
             text: TimeFormat.clock(secs), chapter: ChapterText.tooltipText(at: secs, chapters: chapters),
             withThumb: thumbs, aspect: aspect,

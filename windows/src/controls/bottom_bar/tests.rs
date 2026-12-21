@@ -764,3 +764,22 @@ fn volume_split_notch_appears_when_knob_covers_unity_gap() {
             .is_none()
     );
 }
+
+#[test]
+fn an_audio_file_has_no_pip_button() {
+    let mut bar = BottomBar::new();
+    bar.set_width(900.0);
+    let mut v = BarView {
+        has_media: true,
+        duration: 60.0,
+        ..BarView::default()
+    };
+    bar.apply_view(&v);
+    let pip = bar.widget(WidgetId::Pip).unwrap();
+    assert!(pip.visible && pip.enabled);
+
+    v.profile = MediaProfile::for_kind(lanterna_core::MediaKind::Audio);
+    assert!(bar.apply_view(&v));
+    let pip = bar.widget(WidgetId::Pip).unwrap();
+    assert!(!pip.visible && !pip.enabled);
+}

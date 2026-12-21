@@ -17,7 +17,7 @@ use crate::platform::timing;
 use crate::speech::{auto_translate_ui, speech_ui, translate_ui};
 use crate::video::engine::CoreEvent;
 use crate::window::{self};
-use lanterna_core::{PlaybackState, Projection, Repeat};
+use lanterna_core::{MediaProfile, PlaybackState, Projection, Repeat};
 use std::cell::OnceCell;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
@@ -111,6 +111,7 @@ impl App {
             last_subtitle_track: None,
             last_secondary_subtitle_track: None,
             has_media: false,
+            profile: MediaProfile::default(),
             loading,
             engine_ready: false,
             folder: None,

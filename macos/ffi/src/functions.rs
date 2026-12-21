@@ -160,6 +160,24 @@ pub fn media_kind_of_path(path: String) -> Option<MediaKind> {
     lc::media::formats::kind_of_path(Path::new(&path)).map(Into::into)
 }
 
+/// What the player offers for a file of kind `info_kind`.
+#[uniffi::export]
+pub fn media_profile(info_kind: MediaKind) -> MediaProfile {
+    lc::MediaProfile::for_kind(info_kind.into()).into()
+}
+
+/// What the player offers while no file is open (nothing ruled out by kind).
+#[uniffi::export]
+pub fn default_media_profile() -> MediaProfile {
+    lc::MediaProfile::default().into()
+}
+
+/// Which playback commands a menu offers for `context`.
+#[uniffi::export]
+pub fn command_capabilities(context: CommandContext) -> CommandCapabilities {
+    lc::media::commands::capabilities(&context.into()).into()
+}
+
 /// Whether the path has a video or audio extension.
 #[uniffi::export]
 pub fn is_media_file(path: String) -> bool {

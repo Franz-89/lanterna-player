@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use lanterna_core::MediaKind;
+use lanterna_core::MediaProfile;
 use lanterna_core::library::playlist::FolderPlaylist;
 use lanterna_core::media::chapters::{ChapterKind, SkipSegment};
 use lanterna_core::media::intro::{
@@ -208,7 +208,7 @@ impl Inner {
         let info = self.controller.media()?;
         let path = PathBuf::from(&info.path);
         if !(path.is_absolute()
-            && info.kind == MediaKind::Video
+            && MediaProfile::for_info(&info).series
             && !info.insta360_preview
             && has_audio(&info.tracks))
         {
@@ -229,7 +229,7 @@ impl Inner {
         let info = self.controller.media()?;
         let path = Path::new(&info.path);
         (path.is_absolute()
-            && info.kind == MediaKind::Video
+            && MediaProfile::for_info(&info).series
             && !info.insta360_preview
             && has_audio(&info.tracks))
         .then(|| path.parent().map(Path::to_path_buf))
@@ -376,10 +376,10 @@ impl Inner {
         let Some(info) = self.controller.media() else {
             return;
         };
-        let segments = if info.kind == MediaKind::Audio {
-            Vec::new()
-        } else {
+        let segments = if MediaProfile::for_info(&info).series {
             lanterna_core::media::chapters::skip_segments(&info.chapters, info.duration)
+        } else {
+            Vec::new()
         };
         let mode = self.controller.settings().skip_intro;
         self.series.borrow_mut().skip =

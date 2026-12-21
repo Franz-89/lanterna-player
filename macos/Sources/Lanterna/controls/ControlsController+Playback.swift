@@ -7,7 +7,7 @@ extension ControlsController {
     /// Moves the subtitle or audio delay by `step` ms, or back to 0 with `nil`; the core saves it for the file.
     /// Subtitles need a video, the audio delay needs an audio track.
     func changeDelay(audio: Bool, step: Int?) {
-        guard let info, hasMedia, let player, audio ? state.audioTrack != nil : !isAudio else { return }
+        guard let info, hasMedia, let player, audio ? state.audioTrack != nil : profile.subtitles else { return }
         delayEdits += 1
         let old = DelayFormat.millis(audio ? audioDelay : subtitleDelay)
         let ms = step.map { old &+ $0 } ?? 0
@@ -42,14 +42,16 @@ extension ControlsController {
 
     // MARK: Video and playlist (fill screen, rotation, A-B repeat, shuffle, playlist)
 
-    /// The video options need a picture that is not a sphere (a 360 video has its own view).
-    var canAdjustPicture: Bool { hasMedia && !isAudio && !look.is360 }
+    /// The video options need a flat picture (a 360 video has its own view).
+    var canFillScreen: Bool { hasMedia && profile.fillScreen && !look.is360 }
+
+    var canRotate: Bool { hasMedia && profile.rotate && !look.is360 }
 
     var canRepeatAb: Bool { hasMedia && !cast.isActive && state.duration > 0 }
 
     /// Z and the menu item: crops the black bars until the picture fills the window.
     func toggleFillScreen() {
-        guard canAdjustPicture else { return }
+        guard canFillScreen else { return }
         fillScreen.toggle()
         player?.setFillScreen(fillScreen)
         osd(Strings.text(fillScreen ? .fillScreenOn : .fillScreenOff))
@@ -58,7 +60,7 @@ extension ControlsController {
     /// The Rotate submenu: adds `degrees` to the file's own rotation. The window follows the new shape.
     func rotateVideo(_ degrees: Int) {
         // The core ignores a rotation the file already has, so a not yet read `rotation` cannot cause a wrong skip.
-        guard canAdjustPicture, let info else { return }
+        guard canRotate, let info else { return }
         player?.rotate(to: UInt32(degrees), path: info.path) { [weak self] effective in
             guard let self, var current = self.info, current.path == info.path else { return }
             current.videoRotation = effective

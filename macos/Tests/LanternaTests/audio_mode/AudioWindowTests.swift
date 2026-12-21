@@ -1,3 +1,4 @@
+import LanternaCore
 import MediaPlayer
 import XCTest
 @testable import Lanterna
@@ -122,7 +123,7 @@ final class AudioWindowTests: XCTestCase {
     func testControlsNeverHideForAudio() {
         var s = AutoHide.Situation(controlsVisible: true, hasMedia: true, idle: 60)
         XCTAssertEqual(AutoHide.decide(s), .hide)
-        s.audio = true
+        s.autoHide = mediaProfile(infoKind: .audio).autoHide
         XCTAssertEqual(AutoHide.decide(s), .stay)
     }
 

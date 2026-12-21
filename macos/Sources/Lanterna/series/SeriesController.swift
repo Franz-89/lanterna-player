@@ -107,9 +107,9 @@ final class SeriesController {
 
     /// A new file is open: its skippable chapters, the next-episode trigger and the following episode.
     func fileLoaded(_ info: MediaInfo) {
-        let video = info.kind != .audio
-        let segments = video ? skipSegments(chapters: info.chapters, duration: info.duration) : []
-        let trigger = video ? nextEpisodeTrigger(segments: segments, duration: info.duration) : nil
+        let allowsSeries = mediaProfile(infoKind: info.kind).series
+        let segments = allowsSeries ? skipSegments(chapters: info.chapters, duration: info.duration) : []
+        let trigger = allowsSeries ? nextEpisodeTrigger(segments: segments, duration: info.duration) : nil
         skip = SkipTracker(segments: segments, mode: skipMode)
         next = NextEpisode(trigger: trigger)
         nextCounting = false
@@ -118,13 +118,13 @@ final class SeriesController {
         cancelCountdown()
         hidePrompts()
         playlistChanged()
-        if video { introFileLoaded(info) } else { introStop() }
+        if allowsSeries { introFileLoaded(info) } else { introStop() }
     }
 
     /// Builds the skip ranges again from the chapters alone (the intro found by sound is gone).
     func rebuildSkip() {
         guard let info = controls.info else { return }
-        let segments = info.kind != .audio ? skipSegments(chapters: info.chapters, duration: info.duration) : []
+        let segments = controls.profile.series ? skipSegments(chapters: info.chapters, duration: info.duration) : []
         skip = SkipTracker(segments: segments, mode: skipMode)
         autoKind = nil
         hidePrompts()
@@ -163,7 +163,7 @@ final class SeriesController {
 
     /// The row text of the next file when it is the following episode of the current one.
     func followingEpisode() -> String? {
-        guard let info = controls.info, info.kind != .audio, let list = hooks.playlist(),
+        guard controls.info != nil, controls.profile.series, let list = hooks.playlist(),
             list.paths.indices.contains(list.index), list.paths.indices.contains(list.index + 1),
             episodeFollows(current: list.paths[list.index], next: list.paths[list.index + 1])
         else { return nil }
@@ -245,7 +245,7 @@ final class SeriesController {
     var overlayOpen: Bool { controls.settingsOpen || controls.gearOpen }
 
     var promptsAllowed: Bool {
-        controls.hasMedia && !controls.isAudio && !controls.window.isPip && !controls.cast.isActive
+        controls.hasMedia && controls.profile.series && !controls.window.isPip && !controls.cast.isActive
             && !controls.state.eofReached && !overlayOpen
     }
 

@@ -9,7 +9,7 @@ use crate::draw::icons::Icon;
 use crate::platform::util::fmt_bar_time;
 use crate::series::prompts::Prompt;
 use crate::{i18n, theme};
-use lanterna_core::VOLUME_MAX;
+use lanterna_core::{MediaProfile, VOLUME_MAX};
 
 pub use lanterna_core::library::playlist::AbLoop;
 
@@ -26,8 +26,8 @@ pub fn ab_menu_key(ab: AbLoop) -> crate::i18n::Key {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct BarView {
     pub has_media: bool,
-    /// The file is an audio one: there is no Picture-in-Picture.
-    pub audio_mode: bool,
+    /// What the kind of the open file allows.
+    pub profile: MediaProfile,
     pub position: f64,
     pub duration: f64,
     pub buffered: f64,
@@ -532,14 +532,13 @@ impl Bar {
         } else {
             "0:00".to_string()
         }) + theme::BAR_TIME_PAD;
-        let pip_allowed = !v.audio_mode;
         if self.cast != v.cast_available
-            || self.pip_allowed != pip_allowed
+            || self.pip_allowed != v.profile.pip
             || (self.elapsed_w - next_elapsed_w).abs() > 0.5
             || (self.total_w - next_total_w).abs() > 0.5
         {
             self.cast = v.cast_available;
-            self.pip_allowed = pip_allowed;
+            self.pip_allowed = v.profile.pip;
             self.elapsed_w = next_elapsed_w;
             self.total_w = next_total_w;
             self.relayout();
@@ -675,7 +674,7 @@ impl Bar {
             w.active = v.gear_open;
         });
         set(self, WidgetId::Pip, &|w| {
-            w.enabled = v.has_media && !v.audio_mode;
+            w.enabled = v.has_media && v.profile.pip;
         });
         set(self, WidgetId::Cast, &|w| {
             w.active = v.casting;

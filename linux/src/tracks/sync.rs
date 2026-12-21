@@ -85,7 +85,7 @@ impl Inner {
     }
 
     fn can_sync_subtitles(&self) -> bool {
-        if self.is_audio() || self.s.borrow().loading > 0 || self.cast_active() {
+        if !self.profile().subtitles || self.s.borrow().loading > 0 || self.cast_active() {
             return false;
         }
         let Some(info) = self.controller.media() else {

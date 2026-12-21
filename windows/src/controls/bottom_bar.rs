@@ -7,7 +7,7 @@ use crate::panels::settings::preferences::AbLoop;
 use crate::platform::util::{Rect, fmt_bar_time};
 use crate::strings;
 use crate::theme;
-use lanterna_core::VOLUME_MAX;
+use lanterna_core::{MediaProfile, VOLUME_MAX};
 
 /// The local volume slider's 100% mark in its logical range.
 const NORMAL_VOLUME: f32 = 100.0;
@@ -72,7 +72,8 @@ impl VolumeTrack {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct BarView {
     pub has_media: bool,
-    pub audio_mode: bool,
+    /// What the kind of the open file allows.
+    pub profile: MediaProfile,
     pub position: f64,
     pub duration: f64,
     pub buffered: f64,
@@ -653,7 +654,7 @@ impl BottomBar {
             };
             estimate_text_width(&probe) + theme::BAR_TIME_PAD
         });
-        let pip_allowed = !v.audio_mode;
+        let pip_allowed = v.profile.pip;
         if self.cast != v.cast_available
             || self.pip_allowed != pip_allowed
             || (self.elapsed_w - next_elapsed_w).abs() > 0.5
@@ -807,7 +808,7 @@ impl BottomBar {
             w.active = v.gear_open;
         });
         set(self, WidgetId::Pip, &|w| {
-            w.enabled = v.has_media && !v.audio_mode;
+            w.enabled = v.has_media && v.profile.pip;
         });
         set(self, WidgetId::Cast, &|w| {
             w.active = v.casting;

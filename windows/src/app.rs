@@ -10,7 +10,8 @@ use crate::video::engine::{Engine, Events};
 use crate::window::WindowState;
 use lanterna_core::video360::look::{Inertia, Sample};
 use lanterna_core::{
-    MediaInfo, PlaybackState, Projection, ProjectionOverride, Repeat, Settings, ViewState,
+    MediaInfo, MediaProfile, PlaybackState, Projection, ProjectionOverride, Repeat, Settings,
+    ViewState,
 };
 use std::cell::{Cell, OnceCell, RefCell};
 use std::path::PathBuf;
@@ -209,6 +210,7 @@ pub struct App {
     pub(crate) last_subtitle_track: Option<i64>,
     pub(crate) last_secondary_subtitle_track: Option<i64>,
     pub(crate) has_media: bool,
+    pub(crate) profile: MediaProfile,
     pub(crate) loading: bool,
     pub(crate) engine_ready: bool,
     pub(crate) folder: Option<(usize, usize)>,

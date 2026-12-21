@@ -501,7 +501,7 @@ impl App {
             });
             self.thumb_wanted = None;
             self.thumb_shown_for = None;
-            if !self.win.audio
+            if self.profile.seek_preview
                 && let Some(w) = &self.thumbs
             {
                 w.cancel();
@@ -533,7 +533,7 @@ impl App {
                 .as_ref()
                 .map_or(&[][..], |i| i.chapters.as_slice());
             let (text, chapter) = seek_tooltip_parts(secs, chapters);
-            let with_thumb = !self.win.audio
+            let with_thumb = self.profile.seek_preview
                 && self.info.as_ref().is_some_and(|i| i.video_width > 0)
                 && self.media_preview_allowed()
                 && !self.thumbs.as_ref().is_some_and(ThumbWorker::unavailable)
@@ -603,7 +603,7 @@ impl App {
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_THUMB);
         }
-        if self.win.audio || !self.media_preview_allowed() {
+        if !self.profile.seek_preview || !self.media_preview_allowed() {
             return;
         }
         let (Some(secs), Some(info)) = (self.thumb_wanted, self.info.as_ref()) else {
@@ -632,7 +632,7 @@ impl App {
         match self.thumbs.as_ref().and_then(ThumbWorker::take_result) {
             Some(ThumbResult::Cover(cover)) => self.on_cover_ready(cover),
             Some(ThumbResult::Frame { secs, image })
-                if !self.win.audio
+                if self.profile.seek_preview
                     && self.media_preview_allowed()
                     && self.last_tooltip.as_ref().is_some_and(|v| v.with_thumb) =>
             {

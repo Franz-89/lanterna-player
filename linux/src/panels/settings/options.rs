@@ -19,7 +19,7 @@ impl Inner {
     pub(crate) fn change_delay(self: &Rc<Self>, audio: bool, step: Option<i64>) {
         let st = self.controller.state();
         let wanted = self.s.borrow().wanted;
-        if !wanted || (audio && st.audio_track.is_none()) || (!audio && self.is_audio()) {
+        if !wanted || (audio && st.audio_track.is_none()) || (!audio && !self.profile().subtitles) {
             return;
         }
         self.controller.change_delay(audio, step);

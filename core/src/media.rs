@@ -6,6 +6,7 @@ pub mod commands;
 pub mod formats;
 pub mod intro;
 pub mod next_episode;
+pub mod profile;
 pub mod skip;
 pub mod sleep;
 pub(crate) mod split;

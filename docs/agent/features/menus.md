@@ -5,9 +5,9 @@ description: Context menu and application menus built from one plain-data model 
 tags: [menus, context-menu, menu-bar]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T19:37:34+01:00
+timestamp: 2026-12-21T22:10:33+01:00
 covers: [windows/src/menus.rs, windows/src/menus/**, macos/Sources/Lanterna/menus/**, macos/Tests/LanternaTests/menus/**, linux/src/menus.rs, linux/src/menus/**]
-src_hash: f3ff20a209bd
+src_hash: d84cd0923784
 ---
 PURPOSE: every player action reachable by mouse or keyboard menu: tracks, subtitles, playback speed/repeat, video (aspect, rotate, 360), cast, speech, open/recent, settings, About, Picture-in-Picture. One model describes the entries as plain data, so structure, order, checks and enabled state are unit tested without a toolkit; each platform only renders it natively.
 ENTRY:
@@ -27,13 +27,13 @@ RULES:
 - Windows Subtitles groups appearance and delay controls, offers a separate Second subtitle submenu, and shows the audio sync action as Start, Cancel with progress or Undo.
 - Windows Playback offers Phone remote control even on the empty screen, and checks it while a session is active. The entry is disabled in PiP.
 - Same entries and order as Windows; a platform omits only what it cannot do.
-- Video and Picture-in-Picture entries are disabled for audio files; 360/aspect/rotate need a video; Cast needs media.
+- Each entry asks the core `capabilities` (features/media-formats) for its own ability, on all three apps: an audio file turns off subtitles, aspect, fill, rotate, 360, screenshot and Picture-in-Picture; the Video submenu is on while any of its abilities is. Cast needs media.
 - Track titles are shown literally (Windows doubles `&` in `menu_text` because it is a mnemonic marker).
 - Open menu owns the keys: Esc closes the menu, not fullscreen.
 - Menus are text from shared i18n in the interface language.
 - Per platform (differences and why):
   - Windows: context menu only (no menu bar); native popup gives keyboard navigation, mnemonics and accessibility; dark theme via `uxtheme` ordinals (`enable_dark_menus`, build-dependent). Includes "Always on top".
-  - macOS: real menu bar (App, File, Playback, Audio, Video, Window, Help) plus the context menu; submenus fill lazily when opened (`menuNeedsUpdate`); enabling by `MenuRules.isEnabled(MenuCommand, MenuContext)`; items with a bare-key equivalent are active only while the player window is key. About replaces the system panel and sits in the app menu.
+  - macOS: real menu bar (App, File, Playback, Audio, Video, Window, Help) plus the context menu; submenus fill lazily when opened (`menuNeedsUpdate`); enabling by `MenuRules.isEnabled(MenuCommand, MenuContext)`, over the core `commandCapabilities`; items with a bare-key equivalent are active only while the player window is key. About replaces the system panel and sits in the app menu.
   - Linux: `GtkPopoverMenu` from a fresh `GMenu` per opening, shared by the context menu and the title-bar menu button. No "Always on top" (Wayland has no such request; the app tells the user when PiP starts). Accelerator strings are hints only; keys are handled by the window controller, which is suspended while a popover is open.
 - Linux: Playback ends with a Sleep timer submenu (`menus::sleep_entries`; radios for the setting and the action, `player.sleep-setting` / `player.sleep-action`, label shows minutes left and the T key); Suspend and Shut down are left out when `MenuState.sleep.can_*` is false. A Series intro submenu (`intro_submenu`, `MenuState.intro: IntroMenu`; actions `player.mark-intro-start` / `mark-intro-end` / `clear-intro`) sits before it: start is enabled for a fingerprintable file, end only after a start in the same file (its label carries the start time), Forget while a mark, a scan or a pending start exists.
 GOTCHAS:

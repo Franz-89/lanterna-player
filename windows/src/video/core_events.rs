@@ -11,7 +11,7 @@ use crate::video::engine::CoreEvent;
 use crate::window;
 use lanterna_core::media::formats::MediaKind;
 use lanterna_core::settings::WindowSize;
-use lanterna_core::{EndReason, MediaInfo, PlaybackState, Projection, Repeat};
+use lanterna_core::{EndReason, MediaInfo, MediaProfile, PlaybackState, Projection, Repeat};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -281,6 +281,7 @@ impl App {
         let cover_path = (audio && lanterna_core::media::address::parse(&info.path).is_err())
             .then(|| PathBuf::from(&info.path));
         let insta360_notice = insta360_notice(&info);
+        self.profile = MediaProfile::for_info(&info);
         self.info = Some(info);
         self.subtitle_sync.prefs = Default::default();
         self.read_subtitle_preferences();
@@ -329,7 +330,7 @@ impl App {
         if let Some(pos) = resumed {
             self.osd(Osd::Resume(pos));
         }
-        if !audio && projection.is_unsupported() {
+        if self.profile.view360 && projection.is_unsupported() {
             self.osd(Osd::warning(Key::Osd360Unsupported));
         }
         if let Some(message) = insta360_notice {
@@ -397,6 +398,7 @@ impl App {
             self.close_settings();
         }
         self.file_prefs = lanterna_core::FilePrefs::default();
+        self.profile = MediaProfile::default();
         if self.win.audio {
             self.clear_cover();
             self.set_audio_mode(false, None);

@@ -104,7 +104,7 @@ impl Inner {
 
     /// Z: the picture fills the window, cropping what does not fit.
     pub(crate) fn toggle_fill_screen(self: &Rc<Self>) {
-        if self.is_audio() || self.is_360() || self.s.borrow().loading > 0 {
+        if !self.profile().fill_screen || self.is_360() || self.s.borrow().loading > 0 {
             return;
         }
         let enabled = {
@@ -125,7 +125,7 @@ impl Inner {
 
     /// Turns the picture to `degrees` on top of the file's own rotation (from the Rotate menu).
     pub(crate) fn rotate_video(&self, degrees: u32) {
-        if self.is_audio() || self.is_360() || self.s.borrow().loading > 0 {
+        if !self.profile().rotate || self.is_360() || self.s.borrow().loading > 0 {
             return;
         }
         self.controller.rotate(degrees);

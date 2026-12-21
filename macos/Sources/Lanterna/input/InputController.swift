@@ -67,7 +67,7 @@ final class InputController {
             window.toggleFullScreen(nil)
             return true
         case .togglePip:
-            guard controls.hasMedia, !controls.isAudio else { return false }
+            guard controls.hasMedia, controls.profile.pip else { return false }
             controls.togglePip()
             return true
         // The sleep timer works without a file too.
@@ -104,8 +104,7 @@ final class InputController {
         case .seekStep(let direction): seek(Double(direction) * seekStep)
         case .seekSeconds(let seconds): seek(seconds)
         case .frameOrMinute(let forward):
-            // Audio has no frames: a minute either way, paused or not (as on Windows).
-            if controls.state.paused, !controls.isAudio, !controls.cast.isActive {
+            if controls.state.paused, controls.profile.frameStep, !controls.cast.isActive {
                 player.frameStep(forward: forward)
                 controls.osd(forward ? Strings.frameForward : Strings.frameBack)
             } else {
@@ -121,8 +120,8 @@ final class InputController {
         case .toggleSubtitles: controls.toggleSubtitles()
         case .seekPercent(let tenth): seekPercent(tenth, player)
         case .frameStep(let forward):
-            // Only while paused, and never on audio or a TV, which have no frames.
-            guard controls.state.paused, !controls.isAudio, !controls.cast.isActive else { break }
+            // Only while paused, and never on a file without frame stepping or on a TV.
+            guard controls.state.paused, controls.profile.frameStep, !controls.cast.isActive else { break }
             player.frameStep(forward: forward)
             controls.osd(forward ? Strings.frameForward : Strings.frameBack)
         case .speedStep(let direction):
@@ -283,8 +282,8 @@ final class InputController {
     func mouseUp(_ event: NSEvent) {
         defer { pressEvent = nil }
         if controls.look.endDrag(coast: true) { return }
-        // A click on the audio window pauses nothing: the cover and text are not a picture.
-        guard !dragged, pressEvent?.clickCount == 1, event.clickCount == 1, controls.hasMedia, !controls.isAudio else { return }
+        // A click on a file without click-to-pause pauses nothing.
+        guard !dragged, pressEvent?.clickCount == 1, event.clickCount == 1, controls.hasMedia, controls.profile.clickToPause else { return }
         let work = DispatchWorkItem { [weak self] in
             self?.pendingPause = nil
             self?.player()?.togglePause()
