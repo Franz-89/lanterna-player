@@ -139,11 +139,16 @@ impl Shared {
     /// The user asked again (another output device, the option switched off and on): the bitstream
     /// is tried once more, and the watch decides once more. Does nothing for a load that plays the
     /// bitstream or decodes by itself.
-    pub(super) fn retry_bitstream(&self) {
+    ///
+    /// The caller holds the file lock (`update_settings`) and passes the guarded context: this
+    /// must not lock `file` again. Lock order everywhere: `file`, then `dialogue_filter`, then
+    /// `settings`; `check_bitstream` and `decode_instead_of_bitstream` take them one at a time.
+    pub(super) fn retry_bitstream(&self, file: &mut FileCtx) {
         if !self.bitstream_declined.swap(false, Ordering::SeqCst) {
             return;
         }
-        lock(&self.file).bitstream.waiting_since = None;
+        file.bitstream.waiting_since = None;
+        log::debug!("trying the audio bitstream again on the user's request");
         let codecs = spdif_codecs(lock(&self.settings).audio_passthrough);
         let _ = self.mpv.set_property_string("audio-spdif", codecs);
         // An unfiltered chain, so mpv can negotiate the bitstream.
