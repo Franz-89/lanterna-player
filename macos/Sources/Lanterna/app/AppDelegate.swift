@@ -304,7 +304,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard !shutDown else { return }
         shutDown = true
         // A TV that is being cast to is stopped first (a few seconds at most).
-        controls?.player?.subtitleSync?.shutdown()
+        controls?.stopSubtitleSync()
         controls?.cast.shutdown()
         controls?.speech.shutdown()
         remember()

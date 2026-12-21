@@ -5,9 +5,9 @@ description: How audio and subtitle tracks are chosen automatically and by the u
 tags: [tracks, subtitles, audio, core]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T15:04:47+01:00
+timestamp: 2026-12-21T15:37:06+01:00
 covers: [core/src/media/tracks.rs, core/src/media/tracks/**, core/src/engine/player/subtitles.rs, windows/src/tracks.rs, windows/src/tracks/**, macos/Sources/Lanterna/tracks/**, macos/Tests/LanternaTests/tracks/**, linux/src/tracks.rs, linux/src/tracks/**, core/tests/integration/tracks_and_settings.rs]
-src_hash: 2db65244ce40
+src_hash: e36a5c3f5a06
 ---
 PURPOSE: pick the right audio and subtitle track the moment a file opens (no decoder restart), let the user change them (menu, S and A keys, load a subtitle file), remember each file's choice, and show tracks with readable labels in the interface language.
 ENTRY: core/src/media/tracks.rs `choose_tracks_with_file_prefs`, `next_track_id`, `track_label_parts`, `canonical_language`, `lang_matches`, `preferred_language_options`, `apply_preferred_language`; player side `Shared::apply_choice` (engine/player/load.rs), `Player::select_audio`, `select_subtitle`, `add_subtitle_file`, `replace_external_subtitle`, `set_subtitle_bottom_inset` (engine/player/options.rs). Apps: windows/src/tracks/cycle.rs `cycle_subtitles`, `cycle_audio`, `load_subtitles`; linux/src/tracks/subtitles.rs `toggle_subtitles`, `track_osd` (cycling in linux/src/input/commands.rs); macOS ControlsController+Subtitles.swift `showSubtitleMenu`, TrackCycle.swift.
@@ -42,7 +42,7 @@ RULES:
 - Per platform:
   - Windows: windows/src/tracks/cycle.rs holds `toggle_subtitles` (C key / CC button: off clears both primary and secondary subtitle tracks and remembers them; on restores the last valid primary and, if it was active, distinct secondary track, keeping a valid remembered secondary and picking the primary fallback among the other tracks when the old primary vanished, or falls back to the first track), load, cycle subtitles (S) and cycle audio (A); picking from the menu is in features/menus; the subtitle lift is computed in windows/src/window/geometry.rs.
   - Windows: tracks/sync.rs runs alignment off the UI and player threads and posts progress, cancellation and completion through `CoreEvent`. The current translation's original can be selected as the second track.
-  - macOS: subtitle button opens an `NSMenu` (None + tracks, check mark on the selected one); `SubtitleLift` animates the inset with a display link only during the bar's fade (inset = bar height + margin + 8 pt gap, in backing pixels; PiP uses its own bar sizes); `SubtitleFiles.extensions` feeds the open panel.
+  - macOS: the second track is chosen in Subtitles ▸ Second subtitle or the gear panel (`ControlsController+Secondary.swift`: choice, ±50 ms delay, position, "show the original"; `secondaryDelay`, `secondaryPosition` and `canUndoSync` are read back from the core per file); C (`toggleSubtitles`, `SubtitleToggle.pick`) hides and restores both tracks as on Windows. Sync with audio is `SubtitleSyncUI` over the FFI `SubtitleSync`: the percentage shows in the bar's pill, Cancel is the same menu entry, a refusal gives its localized reason, and the run is cancelled silently when the file, the audio or the subtitle changes (`PlayerController` hooks) or the app quits; the `ffmpeg` is `FfmpegLocator`'s and the bundled build reads the audio through the WAVE fallback (it has no raw `s16le` muxer). Subtitle button opens an `NSMenu` (None + tracks, check mark on the selected one); `SubtitleLift` animates the inset with a display link only during the bar's fade (inset = bar height + margin + 8 pt gap, in backing pixels; PiP uses its own bar sizes); `SubtitleFiles.extensions` feeds the open panel.
   - Linux: `toggle_subtitles` remembers `last_subtitle` and re-selects it (or the first); cycling in input/commands.rs; inset sent from app/controller/recent_files.rs.
 GOTCHAS:
 - mpv emits no `sid`/`aid` change when the value equals the previous file's: state is set from the choice at FILE_LOADED (features/playback-engine).

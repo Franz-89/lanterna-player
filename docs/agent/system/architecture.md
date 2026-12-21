@@ -5,7 +5,7 @@ description: Shared Rust core plus three native apps (Windows, macOS, Linux): la
 tags: [architecture, core, windows, macos, linux]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T11:40:22+01:00
+timestamp: 2026-12-21T15:37:06+01:00
 covers: [core/src/lib.rs, core/src/error.rs, core/Cargo.toml, Cargo.toml, Cargo.lock]
 src_hash: 6358c1baad3c
 ---
@@ -28,7 +28,7 @@ CONTRACT:
 - Core `LanHttp` hosts TV and authenticated phone routes. The phone session uses `getrandom` for OS entropy and `subtle` for code comparison. The Windows app supplies consent, strings, palette and playback dispatch.
 - Same version number in core, windows, kit, setup, macos/ffi, linux Cargo.toml and macos/Info.plist (checked by the release workflow, see system/release-ci).
 RULES:
-- The Windows adapter enables core feature `subtitle-sync` for ALASS and WebRTC VAD. Core owns the second subtitle and its per-file preferences.
+- The Windows adapter and the macOS FFI crate enable core feature `subtitle-sync` for ALASS and WebRTC VAD (the universal macOS build compiles the VAD C code for both architectures). Core owns the second subtitle and its per-file preferences.
 - `#![deny(unsafe_code)]` in core; `unsafe` is allowed only in `core/src/engine/mpv.rs` and its submodules (libmpv FFI).
 - No panic on bad input files or missing tracks; core wraps mpv callbacks and worker bodies in `catch_unwind`, so release builds keep `panic = unwind` (never `abort`).
 - Core never draws and never touches an OS UI API; platform code never re-implements core logic (track choice, resume rules, cast decisions, settings defaults, extension lists): add it to core and expose it.

@@ -41,9 +41,14 @@ final class SubtitleSyncUI: SubtitleSyncObserver, @unchecked Sendable {
         }
         // A choice of the user: automatic translation leaves the subtitles of this file alone from now on.
         controls.speech.userChoseSubtitle()
-        runPath = info.path
-        show(0)
+        beginRun(path: info.path)
         if !sync.start(path: info.path, title: Strings.text(.subtitleSyncTrack)) { clear() }
+    }
+
+    /// The run of `path` is under way: the pill shows 0%.
+    func beginRun(path: String) {
+        runPath = path
+        show(0)
     }
 
     /// Stops the run without a word, for a file or a track that changes (any thread).

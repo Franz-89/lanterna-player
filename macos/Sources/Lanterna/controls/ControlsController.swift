@@ -56,11 +56,16 @@ final class ControlsController: NSObject {
     var secondaryPosition: UInt8?
     var canUndoSync = false
     /// Where the second subtitle sits and the synchronization with the audio: built the first time they are used.
-    private(set) lazy var subtitleSync: SubtitleSyncUI = {
+    private var createdSubtitleSync: SubtitleSyncUI?
+    var subtitleSync: SubtitleSyncUI {
+        if let createdSubtitleSync { return createdSubtitleSync }
         let sync = SubtitleSyncUI(controls: self)
+        createdSubtitleSync = sync
         player?.subtitleSync = sync
         return sync
-    }()
+    }
+    /// The run is over (another file, another track): nothing happens when the feature was never used.
+    func stopSubtitleSync() { createdSubtitleSync?.tracksChanged() }
     /// The text the pill shows while a synchronization runs (it wins over the translation indicator).
     var syncWorkingText: String?
     var speechWorking = false
@@ -184,7 +189,7 @@ final class ControlsController: NSObject {
         info = loaded
         loadCount += 1
         loadID = loadCount
-        player?.subtitleSync?.tracksChanged()
+        stopSubtitleSync()
         resetSubtitlePreferences()
         closeGear()
         speech.loaded(loaded)
@@ -255,7 +260,7 @@ final class ControlsController: NSObject {
     func mediaFailed() {
         hasMedia = false
         loadID = nil
-        player?.subtitleSync?.tracksChanged()
+        stopSubtitleSync()
         resetSubtitlePreferences()
         closeGear()
         isAudio = false
