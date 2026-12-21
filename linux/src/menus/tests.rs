@@ -72,10 +72,6 @@ fn order_and_separators_follow_windows() {
             Entry::Submenu { label, .. } => label.as_str(),
             Entry::Separator => "-",
             Entry::Item {
-                action: Action::OpenFile,
-                ..
-            } => "open",
-            Entry::Item {
                 action: Action::OpenSettings,
                 ..
             } => "settings",
@@ -101,7 +97,7 @@ fn order_and_separators_follow_windows() {
             "pip",
             i18n::text(i18n::Key::MenuCast),
             "-",
-            "open",
+            i18n::text(i18n::Key::MenuOpen),
             i18n::menu_open_recent(),
             "settings",
             "about"
@@ -256,7 +252,7 @@ fn current_choices_are_checked() {
         checked_labels(&items(&entries[2])[0]),
         vec![i18n::speed_normal()]
     );
-    assert_eq!(checked_labels(&items(&entries[3])[0]), vec!["16:9"]);
+    assert_eq!(checked_labels(&items(&entries[3])[1]), vec!["16:9"]);
 }
 
 #[test]
@@ -292,7 +288,7 @@ fn an_audio_file_has_no_aspect_360_or_picture_in_picture() {
 fn the_360_submenu_checks_the_current_choice_and_resets_only_when_active() {
     let mut s = state();
     let e = build(&s);
-    let sphere = &items(&e[3])[3];
+    let sphere = &items(&e[3])[4];
     assert_eq!(
         labels(sphere),
         vec![
@@ -319,24 +315,24 @@ fn the_360_submenu_checks_the_current_choice_and_resets_only_when_active() {
     assert!(!reset(sphere), "reset is disabled while the video is flat");
     s.projection = Some(ProjectionOverride::Flat);
     assert_eq!(
-        checked_labels(&items(&build(&s)[3])[3]),
+        checked_labels(&items(&build(&s)[3])[4]),
         vec![i18n::projection_off()]
     );
     s.projection = Some(ProjectionOverride::Equirectangular180 {
         stereo: StereoLayout::Mono,
     });
     assert_eq!(
-        checked_labels(&items(&build(&s)[3])[3]),
+        checked_labels(&items(&build(&s)[3])[4]),
         vec![i18n::projection_on_180()]
     );
     s.is_360 = true;
-    assert!(reset(&items(&build(&s)[3])[3]));
+    assert!(reset(&items(&build(&s)[3])[4]));
 }
 
 #[test]
 fn the_level_horizon_entry_follows_the_setting_and_needs_a_levelled_360_video() {
     let level = |s: &MenuState| {
-        items(&items(&build(s)[3])[3]).iter().find_map(|i| match i {
+        items(&items(&build(s)[3])[4]).iter().find_map(|i| match i {
             Entry::Item {
                 action: Action::ToggleLevelHorizon,
                 checked,
@@ -392,7 +388,7 @@ fn speeds_and_aspects_are_the_windows_lists() {
     .to_vec();
     assert_eq!(labels(&items(&e[2])[0]), speeds);
     assert_eq!(
-        labels(&items(&e[3])[0]),
+        labels(&items(&e[3])[1]),
         vec![i18n::aspect_auto(), "16:9", "4:3", "21:9", "1:1"]
     );
 }
@@ -488,11 +484,9 @@ fn menu_without_media_disables_what_needs_a_file() {
     );
     assert!(matches!(
         &entries[8],
-        Entry::Item {
-            action: Action::OpenFile,
-            enabled: true,
-            ..
-        }
+        Entry::Submenu { enabled: true, items, .. }
+            if matches!(&items[0], Entry::Item { action: Action::OpenFile, enabled: true, .. })
+                && matches!(&items[1], Entry::Item { action: Action::OpenAddress, enabled: true, .. })
     ));
     assert!(
         matches!(
@@ -625,10 +619,19 @@ fn the_context_menu_has_the_cast_list_after_picture_in_picture() {
 fn the_video_submenu_holds_aspect_fill_rotation_360_and_the_screenshot() {
     let e = build(&state());
     let video = items(&e[3]);
-    assert_eq!(video.len(), 6);
-    assert!(matches!(&video[0], Entry::Submenu { label, .. } if label == i18n::menu_aspect()));
+    assert_eq!(video.len(), 7);
     assert!(matches!(
-        &video[1],
+        &video[0],
+        Entry::Item {
+            action: Action::ShowStatistics,
+            enabled: true,
+            accel: Some("<Control>i"),
+            ..
+        }
+    ));
+    assert!(matches!(&video[1], Entry::Submenu { label, .. } if label == i18n::menu_aspect()));
+    assert!(matches!(
+        &video[2],
         Entry::Item {
             action: Action::ToggleFillScreen,
             accel: Some("z"),
@@ -636,12 +639,12 @@ fn the_video_submenu_holds_aspect_fill_rotation_360_and_the_screenshot() {
         }
     ));
     assert!(
-        matches!(&video[2], Entry::Submenu { label, .. } if label == i18n::text(Key::MenuRotate))
+        matches!(&video[3], Entry::Submenu { label, .. } if label == i18n::text(Key::MenuRotate))
     );
-    assert!(matches!(&video[3], Entry::Submenu { label, .. } if label == i18n::menu_360()));
-    assert!(matches!(video[4], Entry::Separator));
+    assert!(matches!(&video[4], Entry::Submenu { label, .. } if label == i18n::menu_360()));
+    assert!(matches!(video[5], Entry::Separator));
     assert!(matches!(
-        &video[5],
+        &video[6],
         Entry::Item {
             action: Action::Screenshot,
             enabled: true,
@@ -1286,4 +1289,67 @@ fn the_intro_submenu_marks_the_end_only_after_a_start_and_forgets_only_a_mark() 
         ..IntroMenu::default()
     };
     assert_eq!(state_of(&s), [false, false, true]);
+}
+
+#[test]
+fn open_holds_the_file_and_the_address_and_statistics_need_a_file() {
+    let mut s = state();
+    let e = build(&s);
+    let open = submenu_with(&e, i18n::text(Key::MenuOpen));
+    assert!(matches!(
+        &items(open)[0],
+        Entry::Item {
+            action: Action::OpenFile,
+            accel: Some("<Control>o"),
+            ..
+        }
+    ));
+    assert!(matches!(
+        &items(open)[1],
+        Entry::Item {
+            action: Action::OpenAddress,
+            enabled: true,
+            accel: Some("<Control>l"),
+            ..
+        }
+    ));
+    assert!(enabled(
+        items(submenu_with(&e, i18n::menu_video())),
+        &Action::ShowStatistics
+    ));
+    s.has_media = false;
+    let e = build(&s);
+    assert!(!enabled(
+        items(submenu_with(&e, i18n::menu_video())),
+        &Action::ShowStatistics
+    ));
+    s.has_media = true;
+    s.pip = true;
+    let e = build(&s);
+    assert!(!enabled(
+        items(submenu_with(&e, i18n::menu_video())),
+        &Action::ShowStatistics
+    ));
+}
+
+#[test]
+fn the_audio_menu_says_the_receiver_sets_the_volume_only_while_it_does() {
+    let mut s = state();
+    let has = |s: &MenuState| {
+        let e = build(s);
+        entry_for(
+            items(submenu_with(&e, i18n::menu_audio())),
+            &Action::VolumePassthrough,
+        )
+        .cloned()
+    };
+    assert!(has(&s).is_none());
+    s.audio_passthrough = true;
+    match has(&s) {
+        Some(Entry::Item { label, enabled, .. }) => {
+            assert_eq!(label, i18n::text(Key::VolumePassthrough));
+            assert!(!enabled, "a line to read, not a choice");
+        }
+        other => panic!("{other:?}"),
+    }
 }

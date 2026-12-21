@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gtk::prelude::*;
+use lanterna_core::media::address;
 use lanterna_core::{MediaInfo, MediaKind};
 
 use crate::app::state::Inner;
@@ -128,7 +129,9 @@ impl Inner {
     /// Asks for the cover of the file that just loaded. After the open's own reset of the worker,
     /// which would otherwise drop the request.
     pub(crate) fn request_cover(self: &Rc<Self>, info: &MediaInfo) {
-        if info.kind != MediaKind::Audio {
+        // An address has no cover to look for: the thumbnail instance must not open it, and a
+        // playlist behind it must not reach a local file.
+        if info.kind != MediaKind::Audio || address::parse(&info.path).is_ok() {
             return;
         }
         let path = PathBuf::from(&info.path);

@@ -290,10 +290,7 @@ fn produce(
             None => format!("start={start}"),
         },
         // mpv keeps still images on screen after rendering the frame unless their duration is set.
-        Request::CoverArt => {
-            "vid=no,cover-art-auto=no,audio-display=embedded-first,image-display-duration=0.1"
-                .to_string()
-        }
+        Request::CoverArt => cover_options(remote.is_some()),
     };
     mpv.command(&["loadfile", &target, "replace", "-1", &options])?;
     let began = Instant::now();
@@ -358,6 +355,17 @@ fn produce(
     }
     std::fs::rename(&frame, &job.out)?;
     Ok(Some(job.out.clone()))
+}
+
+/// Load options of a cover job. A remote source gets the restricted protocol set and no playlist
+/// references, so an address can never make this instance read a local file or another host.
+fn cover_options(remote: bool) -> String {
+    let base = "vid=no,cover-art-auto=no,audio-display=embedded-first,image-display-duration=0.1";
+    if remote {
+        format!("{base},access-references=no,{}", address::load_options())
+    } else {
+        base.to_string()
+    }
 }
 
 /// Fraction of a lens circle's diameter that a thumbnail shows (the middle, where distortion is lowest).

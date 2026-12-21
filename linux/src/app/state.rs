@@ -132,6 +132,8 @@ pub(crate) struct State {
     pub(crate) click_timer: Option<glib::SourceId>,
     /// The open dialog is on screen.
     pub(crate) dialog_open: bool,
+    /// The statistics panel's once-a-second refresh, while that panel is open.
+    pub(crate) statistics_poll: Option<crate::panels::statistics::Poll>,
     /// The settings or the about panel is open (or sliding in).
     pub(crate) panel_open: bool,
     /// The part of the panel the button went down on.
@@ -341,6 +343,7 @@ impl Controls {
                 sub_hidden: false,
                 crop: None,
                 dialog_open: false,
+                statistics_poll: None,
                 panel_open: false,
                 panel_pressed: None,
                 licences: None,

@@ -21,3 +21,49 @@ fn only_the_preview_of_the_open_file_keeps_the_session() {
     assert!(!is_preview_switch(None, &preview));
     assert!(!is_preview_switch(Some(&original), &original));
 }
+
+#[test]
+fn a_speed_chosen_just_before_a_new_file_does_not_hide_the_speed_that_file_starts_with() {
+    let bridge = Bridge::new();
+    let controller = Controller::new(
+        bridge.clone(),
+        Some,
+        Settings::default(),
+        std::env::temp_dir(),
+        false,
+        false,
+    );
+    let at = |speed: f64| PlaybackState {
+        speed,
+        ..PlaybackState::default()
+    };
+    controller.set_speed(2.0);
+    // Within the override window the interface keeps the user's choice over a stale report.
+    bridge.push(Raw::State(at(1.0)));
+    controller.drain();
+    assert_eq!(controller.state().speed, 2.0);
+    // A new file loads and starts at 1x: that is what is shown.
+    bridge.push(Raw::Loaded(info("/clips/next.mp4", false)));
+    bridge.push(Raw::State(at(1.0)));
+    controller.drain();
+    assert_eq!(controller.state().speed, 1.0);
+}
+
+#[test]
+fn every_request_for_a_file_voids_the_answers_still_on_their_way() {
+    let controller = Controller::new(
+        Bridge::new(),
+        |_| None,
+        Settings::default(),
+        std::env::temp_dir(),
+        false,
+        false,
+    );
+    let asked = controller.bump_open_serial();
+    assert_eq!(controller.open_serial(), asked);
+    // An open (a drop, a recent row, the picker, another paste) moves the count.
+    controller.open(PathBuf::from("/clips/a.mp4"));
+    assert_ne!(controller.open_serial(), asked);
+    let again = controller.bump_open_serial();
+    assert_ne!(again, asked);
+}

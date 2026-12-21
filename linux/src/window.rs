@@ -1,11 +1,13 @@
 //! The application window: the video surface with a transparent header bar laid over it.
 
 use std::cell::Cell;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{gdk, glib};
 use lanterna_core::WindowGeometry;
+use lanterna_core::media::address;
 use lanterna_core::settings::WindowSize;
 
 use crate::app::state::Parts;
@@ -46,11 +48,25 @@ pub fn media_title(info: &lanterna_core::MediaInfo) -> String {
     info.title
         .clone()
         .filter(|t| !t.is_empty())
-        .unwrap_or_else(|| title_for(Some(&gtk::gio::File::for_path(&info.path))))
+        .unwrap_or_else(|| address::display_name(Path::new(&info.path)))
 }
 
-/// Title shown for a file: its name, or the application name when there is none.
+/// The address a GIO file stands for when it is a direct HTTP or HTTPS one (a link from a browser,
+/// a launcher or `lanterna https://...`): such a file has no path, only the URI.
+pub fn address_of(file: &gtk::gio::File) -> Option<PathBuf> {
+    if file.path().is_some() {
+        return None;
+    }
+    let uri = file.uri();
+    address::parse(&uri).ok().map(PathBuf::from)
+}
+
+/// Title shown for a file: its name, or the application name when there is none. An address is
+/// named by its last path segment, never by its user info or query.
 pub fn title_for(file: Option<&gtk::gio::File>) -> String {
+    if let Some(address) = file.and_then(address_of) {
+        return address::display_name(&address);
+    }
     file.and_then(|f| f.basename()).map_or_else(
         || APP_TITLE.to_owned(),
         |name| name.to_string_lossy().into_owned(),

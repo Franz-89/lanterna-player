@@ -1,6 +1,7 @@
 //! The commands the interface sends to the player: queued, so they never block the main loop.
 
 use lanterna_core::library::playlist::{OpenSelection, OpenSelectionPolicy, prepare_open};
+use lanterna_core::media::address;
 
 use super::*;
 
@@ -34,6 +35,18 @@ impl Controller {
         });
     }
 
+    /// Counts the opens, dialogs and pastes that asked for something to play. An answer that was
+    /// waited for (the clipboard) is dropped when the count moved meanwhile.
+    pub fn open_serial(&self) -> u64 {
+        self.open_serial.get()
+    }
+
+    /// Something else now asks for a file: older pending answers are void. Returns the new count.
+    pub fn bump_open_serial(&self) -> u64 {
+        self.open_serial.set(self.open_serial.get() + 1);
+        self.open_serial.get()
+    }
+
     /// Opens a file; see [`Controller::open_paths`].
     pub fn open(&self, path: PathBuf) {
         self.open_paths(vec![path]);
@@ -52,6 +65,7 @@ impl Controller {
             .into_iter()
             .map(crate::platform::portal::host_path)
             .collect();
+        self.open_serial.set(self.open_serial.get() + 1);
         self.recent.borrow_mut().tracker.cancel_continue();
         self.notify(&Update::Opening);
         if let Some(paths) = (self.request_open)(paths) {
@@ -64,6 +78,29 @@ impl Controller {
     pub fn open_now(&self, paths: Vec<PathBuf>) {
         let bridge = self.bridge.clone();
         self.run("open", None, move |p| {
+            // An address is not a file on disk (pruning missing files would drop it) and cannot
+            // join a playlist of files: files win, and the notice names no address.
+            let (addresses, paths): (Vec<_>, Vec<_>) = paths
+                .into_iter()
+                .partition(|path| address::from_path(path).is_some());
+            if paths.is_empty() {
+                let [first, rest @ ..] = addresses.as_slice() else {
+                    return Ok(());
+                };
+                if !rest.is_empty() {
+                    bridge.push(Raw::Error(
+                        "cannot open more than one address at a time".into(),
+                    ));
+                }
+                return p
+                    .open(first)
+                    .inspect_err(|e| bridge.push(Raw::Error(format!("cannot open address: {e}"))));
+            }
+            if !addresses.is_empty() {
+                bridge.push(Raw::Error(
+                    "cannot open an address together with files".into(),
+                ));
+            }
             let selection = prepare_open(
                 paths,
                 OpenSelectionPolicy {
@@ -85,6 +122,28 @@ impl Controller {
                     first.unwrap_or_default()
                 )))
             })
+        });
+    }
+
+    /// Reads the statistics of the playing file on the player's queue (property reads can wait for
+    /// libmpv) and reports them as [`Update::Statistics`]. Skipped when `token` is cleared before
+    /// the read starts; a newer request replaces one that has not started.
+    pub fn request_statistics(&self, token: Arc<AtomicBool>) {
+        let bridge = self.bridge.clone();
+        self.run("statistics", Some("statistics"), move |p| {
+            if !token.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            // Before the read: a load that begins meanwhile makes the snapshot stale, and the
+            // difference shows when the main loop compares it with the file it has.
+            let loaded_at = bridge.loaded_at();
+            let snapshot = p.statistics()?.map(Box::new);
+            bridge.push(Raw::Statistics {
+                token,
+                loaded_at,
+                snapshot,
+            });
+            Ok(())
         });
     }
 
