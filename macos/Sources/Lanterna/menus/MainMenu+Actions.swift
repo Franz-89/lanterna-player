@@ -23,6 +23,7 @@ extension MainMenu {
         case .subtitle(let id): pickSubtitle(id)
         case .loadSubtitles: loadSubtitles(nil)
         case .delayValue: break
+        case .subtitleDelay(let ms): controls.changeDelay(audio: false, step: ms)
         case .resetSubtitleDelay: controls.changeDelay(audio: false, step: nil)
         case .resetAudioDelay: controls.changeDelay(audio: true, step: nil)
         case .subtitleSize(let size): controls.changeSettings { $0.subtitleScale = size }
@@ -53,6 +54,12 @@ extension MainMenu {
         case .speechToggle: controls.speech.toggleGeneration()
         case .spokenLanguage(let code): controls.speech.setSpokenLanguage(code)
         case .translateToggle: controls.speech.toggleTranslation()
+        case .secondarySubtitle(let id): controls.chooseSecondarySubtitle(id)
+        case .showOriginalSubtitle(let id): controls.toggleOriginalSubtitle(id)
+        case .secondaryDelay(let step): controls.changeSecondaryDelay(step: step)
+        case .secondaryPosition(let position): controls.changeSecondaryPosition(position)
+        case .subtitleSync: controls.subtitleSync.toggle()
+        case .undoSubtitleSync: controls.subtitleSync.undo()
         }
     }
 
@@ -95,6 +102,7 @@ extension MainMenu {
     }
 
     private func pickSubtitle(_ id: Int64?) {
+        controls.lastSecondarySubtitleTrack = nil
         player()?.selectSubtitle(id)
         if let id, let track = controls.info?.tracks.first(where: { $0.id == id }) {
             controls.osd(Strings.subtitleTrack(label(track)))

@@ -88,6 +88,9 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
                 run: .idle, language: nil, canGenerate: false, translateRun: .idle, translateTarget: "", translate: .noSubtitle)
     }
 
+    /// The track the shown translation was made from: the second subtitle can show it next to the translation.
+    var translationOriginal: Int64? { controller?.translationOriginal() }
+
     // MARK: Automatic translation (main thread)
 
     /// The user picked a subtitle track by hand (called before the choice is made).

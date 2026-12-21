@@ -39,6 +39,8 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     weak var cast: CastController?
     /// Generated and translated subtitles: told about every file and track list (from the player's event thread).
     var speech: SpeechUI?
+    /// The synchronization of a subtitle with the audio, once it was used: told when the file or the tracks change.
+    weak var subtitleSync: SubtitleSyncUI?
     var casting: CastController? { cast.flatMap { $0.isActive ? $0 : nil } }
     let lock = NSLock()
     private var pendingState: PlaybackState?
@@ -92,6 +94,7 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
                 // Another file: the TV stops and the new file plays here.
                 cast?.leaveForNewFile()
                 speech?.opening()
+                subtitleSync?.tracksChanged()
                 commands.async { [self] in
                     guard let player else { return }
                     do {
@@ -169,6 +172,7 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     func selectSubtitle(_ id: Int64?) {
         // A choice of the user: automatic translation leaves the subtitles of this file alone from now on.
         speech?.userChoseSubtitle()
+        subtitleSync?.tracksChanged()
         run("subtitle track") { try $0.selectSubtitle(id: id) }
         cast?.tracksChanged()
     }
@@ -178,6 +182,7 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     func stepFile(forward: Bool, play: Bool = false) {
         cast?.leaveForNewFile()
         speech?.opening()
+        subtitleSync?.tracksChanged()
         run("change file") { player in
             let changed = forward ? try player.nextInFolder() : try player.previousInFolder()
             if changed, play { try player.setPaused(paused: false) }

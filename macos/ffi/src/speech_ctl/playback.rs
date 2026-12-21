@@ -66,6 +66,7 @@ impl Shared {
                 inner.t_target = None;
             }
             inner.t_track = None;
+            inner.t_original = None;
             if inner
                 .follow
                 .as_ref()

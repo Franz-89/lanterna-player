@@ -785,10 +785,14 @@ impl Shared {
                     auto::needs_translation(&auto_need(&inner, &st, &target, true))
                 };
                 if needs {
-                    lock(&self.inner).auto.resume = lookup_source;
+                    lock(&self.inner).auto.resume = lookup_source.clone();
                 }
             }
-            lock(&self.inner).t_target = Some(target);
+            {
+                let mut inner = lock(&self.inner);
+                inner.t_target = Some(target);
+                inner.t_original = lookup_source.clone();
+            }
             self.translate_show_track(srt, select);
         }
         self.check();

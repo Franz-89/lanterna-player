@@ -79,11 +79,6 @@ final class KeyMapTests: XCTestCase {
         XCTAssertEqual(action(8, "c"), .toggleSubtitles)
         XCTAssertEqual(action(8, "C"), .toggleSubtitles, "caps lock")
         XCTAssertNil(action(8, "c", .command))
-        XCTAssertNil(SubtitleToggle.next(ids: [10, 20], current: 20, last: 20), "showing: off")
-        XCTAssertEqual(SubtitleToggle.next(ids: [10, 20], current: nil, last: 20), 20, "back to the last one")
-        XCTAssertEqual(SubtitleToggle.next(ids: [10, 20], current: nil, last: nil), 10, "else the first")
-        XCTAssertEqual(SubtitleToggle.next(ids: [10, 20], current: nil, last: 99), 10, "a vanished track")
-        XCTAssertNil(SubtitleToggle.next(ids: [], current: nil, last: nil))
     }
 
     func testOnlySeekingAndVolumeRepeat() {

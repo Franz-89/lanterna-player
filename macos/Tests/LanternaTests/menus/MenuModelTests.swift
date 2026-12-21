@@ -159,15 +159,16 @@ import Testing
         func lines(_ entries: [MenuEntry]) -> [String] {
             entries.compactMap { if case .item(.delayValue, let title, _, false, _) = $0 { title } else { nil } }
         }
-        #expect(lines(MenuModel.subtitles(state)) == ["Ritardo: +300 ms"])
+        // The subtitle delay is a submenu named by its value, with earlier, later and reset below it.
+        #expect(submenu(MenuModel.subtitles(state), "Ritardo: +300 ms")?.items.count == 3)
         #expect(lines(MenuModel.audioOptions(state)) == ["Ritardo: \u{2212}50 ms"])
         func reset(_ entries: [MenuEntry], _ action: MenuAction) -> Bool? {
             for case .item(let a, _, _, let enabled, _) in entries where a == action { return enabled }
             return nil
         }
-        #expect(reset(MenuModel.subtitles(state), .resetSubtitleDelay) == true)
+        #expect(reset(submenu(MenuModel.subtitles(state), "Ritardo: +300 ms")?.items ?? [], .resetSubtitleDelay) == true)
         state.subtitleDelay = 0
-        #expect(reset(MenuModel.subtitles(state), .resetSubtitleDelay) == false)
+        #expect(reset(submenu(MenuModel.subtitles(state), "Ritardo: 0 ms")?.items ?? [], .resetSubtitleDelay) == false)
         #expect(reset(MenuModel.audioOptions(state), .resetAudioDelay) == true)
     }
 
@@ -179,8 +180,9 @@ import Testing
                                AudioDevice(name: "coreaudio/b", description: "Headphones")]
         }
         let subs = MenuModel.subtitles(state)
-        #expect(checked(submenu(subs, "Dimensione")?.items ?? []) == ["Molto grande"])
-        #expect(checked(subs).contains("Sfondo scuro"))
+        let appearance = submenu(subs, Strings.text(.subtitleAppearance))?.items ?? []
+        #expect(checked(submenu(appearance, "Dimensione")?.items ?? []) == ["Molto grande"])
+        #expect(checked(appearance).contains("Sfondo scuro"))
         #expect(checked(MenuModel.repeatModes(state)) == ["Cartella"])
         let audio = MenuModel.audio(state)
         #expect(checked(audio).contains("Dialoghi più chiari"))

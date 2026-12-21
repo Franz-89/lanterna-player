@@ -115,6 +115,8 @@ struct Inner {
     t_next: u64,
     t_track: Option<TrackState>,
     t_target: Option<String>,
+    /// What the translated track was made from: the original that can be shown next to it.
+    t_original: Option<SubtitleSource>,
     t_pending: Option<translate::Config>,
     follow: Option<Follow>,
     // automatic translation
@@ -150,7 +152,7 @@ pub struct SpeechController {
 
 use lanterna_core::speech::source::resolve_track_source;
 
-fn lc_track(t: &Track) -> lc::Track {
+pub(crate) fn lc_track(t: &Track) -> lc::Track {
     lc::Track {
         id: t.id,
         kind: match t.kind {
@@ -305,6 +307,12 @@ impl SpeechController {
     }
 
     // ----- the menu
+
+    /// The track the shown translation was made from, when the shown subtitle is a translation: the second
+    /// subtitle can show it next to the translation.
+    pub fn translation_original(&self) -> Option<i64> {
+        self.shared.translation_original()
+    }
 
     pub fn menu_state(&self) -> SpeechMenuState {
         self.shared.menu_state()

@@ -64,12 +64,13 @@ import Testing
         let r3 = p.key(.activate, s)
         #expect(r3 == .navigated)
         #expect(p.view == .subtitles)
-        // Off, two tracks, a divider and "Load subtitles".
-        #expect(p.items.count == 5)
+        // Off, two tracks, a divider, "Load subtitles" and the second subtitle.
+        #expect(p.items.count == 6)
         #expect(p.items[0].checkedState == false)
         #expect(p.items[1].checkedState == true)
         #expect(p.items[3].isDivider)
         #expect(p.items[4].kind == .action(action: .loadSubtitles, radio: false, checked: false))
+        #expect(p.items[5].subpanelTarget == .secondarySubtitles)
         #expect(p.items[4].checkedState == nil)
 
         let r4 = p.key(.back, s)
