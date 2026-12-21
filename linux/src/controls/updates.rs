@@ -34,6 +34,7 @@ impl Inner {
                 self.refresh_menu_if_closed();
             }
             Update::SubtitleSync(event) => self.on_subtitle_sync_event(event.clone()),
+            Update::Intro(event) => self.on_intro_event(event.clone()),
             Update::PreviewLoaded(info) => self.on_preview_loaded(info),
             // A late verdict about the file that is being replaced says nothing about the next one.
             Update::SlowPlayback if self.s.borrow().loading == 0 => {
@@ -321,6 +322,7 @@ impl Inner {
             self.show_controls();
         }
         self.speech_state();
+        self.intro_state_changed();
         self.translate_state();
         self.sync_bar();
         self.sync_working();

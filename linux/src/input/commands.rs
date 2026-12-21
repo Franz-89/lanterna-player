@@ -310,6 +310,7 @@ impl Inner {
             }
             Command::ToggleSubtitles => self.toggle_subtitles(),
             Command::SkipIntro => self.skip_now(),
+            Command::MarkIntro => self.mark_intro(),
             Command::CycleSleepTimer => self.cycle_sleep_timer(),
             Command::VolumeStep(d) => {
                 let v = input::stepped_volume(st.volume, d, settings.volume_step);

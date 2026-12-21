@@ -85,6 +85,8 @@ pub enum Update {
     SubtitlePrefs,
     /// A step of the audio alignment of the subtitles finished or advanced.
     SubtitleSync(crate::tracks::sync::Event),
+    /// The intro of a series was marked or searched for.
+    Intro(crate::series::intro::Event),
     /// The 360 projection of the open file changed (detected, or chosen from the menu).
     Projection(Projection),
     /// The settings changed: [`Controller::settings`].
@@ -453,6 +455,7 @@ impl Controller {
                     }
                 }
                 Raw::SubtitleSync(event) => self.notify(&Update::SubtitleSync(event)),
+                Raw::Intro(event) => self.notify(&Update::Intro(event)),
                 Raw::AudioDevice { name, present } => self.on_audio_device(&name, present),
                 Raw::NotOpened => self.notify(&Update::NotOpened),
                 Raw::Rotated {
