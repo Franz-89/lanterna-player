@@ -137,17 +137,22 @@ pub(super) fn run_start(job: &CastJob, recasts: &Recasts) {
     let listener = Arc::new(Relay(move |event| {
         shared.on_event(CastEvent::Tv { id, event })
     }));
-    let controller =
-        match CastController::connect(Renderer::new(job.device.info.clone()), config, listener) {
-            Ok(c) => Arc::new(c),
-            Err(e) => {
-                log::warn!("cast: cannot connect to {}: {e}", job.device.name);
-                if job.cancelled() {
-                    return;
-                }
-                return job.fail(failure_of(&e));
+    // The TV and the phone remote share one listener: either may start or stop without closing the other.
+    let controller = match CastController::connect_on(
+        Renderer::new(job.device.info.clone()),
+        config,
+        listener,
+        Some(crate::phone_remote::lan()),
+    ) {
+        Ok(c) => Arc::new(c),
+        Err(e) => {
+            log::warn!("cast: cannot connect to {}: {e}", job.device.name);
+            if job.cancelled() {
+                return;
             }
-        };
+            return job.fail(failure_of(&e));
+        }
+    };
     recasts.run_connected(job, controller);
 }
 

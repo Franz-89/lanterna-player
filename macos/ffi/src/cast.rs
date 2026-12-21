@@ -26,7 +26,7 @@ use lc::settings::KnownTv as CoreKnownTv;
 use crate::Player;
 
 mod commands;
-mod devices;
+pub(crate) mod devices;
 mod machine;
 mod state;
 mod types;

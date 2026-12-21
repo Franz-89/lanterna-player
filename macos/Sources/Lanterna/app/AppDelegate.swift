@@ -334,6 +334,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // A TV that is being cast to is stopped first (a few seconds at most).
         controls?.stopSubtitleSync()
         controls?.series.introStop()
+        // Phones are disconnected and the link stops working before the app goes.
+        controls?.createdPhoneRemote?.shutdown()
         controls?.cast.shutdown()
         controls?.speech.shutdown()
         remember()

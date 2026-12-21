@@ -38,6 +38,7 @@ extension MainMenu {
         case .shuffle: item.state = controls.shuffled && context.playlistCount > 1 ? .on : .off
         case .fillScreen: item.state = controls.fillScreen ? .on : .off
         case .sleepMenu: item.title = MenuModel.sleepTitle(controls.series.sleepMenuState)
+        case .phoneRemote: item.state = controls.createdPhoneRemote?.isOn == true ? .on : .off
         default: break
         }
         return MenuRules.isEnabled(command, context)
@@ -91,6 +92,7 @@ extension MainMenu {
         state.secondary = controls.secondaryMenuState
         state.subtitleSync = controls.syncMenuState
         state.sleep = controls.series.sleepMenuState
+        state.remoteOn = controls.createdPhoneRemote?.isOn == true
         state.intro = controls.series.introMenuState
         state.subStyle = controls.cast.subStyleState(info: controls.info, subtitleTrack: controls.state.subtitleTrack)
         if withRecents { state.recents = RecentFiles.list(recents) }

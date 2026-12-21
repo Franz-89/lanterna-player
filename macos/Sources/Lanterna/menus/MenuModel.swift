@@ -208,6 +208,7 @@ enum MenuModel {
                    enabled: s.hasMedia && s.playlistCount > 0 && !s.pip, key: MenuKey.of(.playlist)),
             .submenu(title: Strings.text(.menuIntro), enabled: true, items: intro(s)),
             .submenu(title: sleepTitle(s.sleep), enabled: true, items: sleep(s)),
+            choice(.phoneRemote, Strings.text(.remoteMenu), checked: s.remoteOn, enabled: !s.pip),
         ]
     }
 
@@ -313,7 +314,7 @@ enum MenuModel {
         return [
             .submenu(title: Strings.audioTracks, enabled: true, items: audio(s)),
             .submenu(title: Strings.subtitlesMenu, enabled: true, items: subtitles(s)),
-            .submenu(title: Strings.playbackMenu, enabled: s.hasMedia, items: [
+            .submenu(title: Strings.playbackMenu, enabled: true, items: [
                 .submenu(title: Strings.speedMenu, enabled: s.hasMedia, items: speed(s)),
                 .submenu(title: Strings.text(.menuRepeat), enabled: s.hasMedia, items: repeatModes(s)),
             ] + playbackExtras(s)),
