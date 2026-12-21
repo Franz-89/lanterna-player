@@ -24,6 +24,9 @@ extension ControlsController {
         overlay().toggleShortcuts()
     }
 
+    /// ⌘I and the Video menu: opens the playback statistics, or closes them when they are open.
+    func toggleStatistics() { statistics.toggle() }
+
     /// "Informazioni su Lanterna": opens the About panel in the settings' place.
     func showAbout() {
         guard !window.isPip else { return }
@@ -63,6 +66,7 @@ extension ControlsController {
         }
         created.onAction = { [weak self] row in
             if row == .speechSpace { self?.speech.deleteModels() }
+            if row == .statisticsCopy { self?.createdStatistics?.copyReport() }
         }
         settingsPanel = created
         return created

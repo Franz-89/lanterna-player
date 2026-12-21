@@ -75,6 +75,10 @@ impl PlayerListener for Recorder {
         self.ev.lock().unwrap().errors.push(message);
         self.cv.notify_all();
     }
+    fn on_address_error(&self, message: String) {
+        self.ev.lock().unwrap().errors.push(message);
+        self.cv.notify_all();
+    }
     fn on_playback_restarted(&self) {}
     fn on_slow_playback(&self) {}
     fn on_tracks_changed(&self, _tracks: Vec<Track>) {}
@@ -315,6 +319,7 @@ fn saving_keeps_the_core_settings_the_mirror_does_not_carry() {
     s.subtitle_background = true;
     s.remember_recent = false;
     s.clearer_dialogue = true;
+    s.audio_passthrough = true;
     s.audio_device = Some("coreaudio/speakers".into());
     save_settings(s.clone(), d.clone()).unwrap();
     let after = lc::Settings::load(dir.path()).unwrap();
@@ -324,7 +329,12 @@ fn saving_keeps_the_core_settings_the_mirror_does_not_carry() {
     assert!(after.translate_never_ask);
     assert_eq!(after.volume, 77);
     assert_eq!(after.subtitle_scale, lc::SubtitleSize::Large);
-    assert!(after.subtitle_background && !after.remember_recent && after.clearer_dialogue);
+    assert!(
+        after.subtitle_background
+            && !after.remember_recent
+            && after.clearer_dialogue
+            && after.audio_passthrough
+    );
     assert_eq!(after.audio_device.as_deref(), Some("coreaudio/speakers"));
     // A fresh process (no settings loaded yet) saving over an existing file keeps the other fields too.
     assert_eq!(load_settings(d, None).unwrap(), s);

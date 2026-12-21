@@ -141,6 +141,12 @@ pub struct PlaybackState {
     pub volume: f64,
     pub muted: bool,
     pub speed: f64,
+    /// The audio output carries an encoded bitstream to a receiver: the volume is the receiver's.
+    pub audio_passthrough: bool,
+    /// A network address with a finite, seekable timeline.
+    pub address_seekable: bool,
+    /// A network address a seek preview can be made for (finite, not an adaptive stream).
+    pub address_preview: bool,
     pub audio_track: Option<i64>,
     pub subtitle_track: Option<i64>,
     /// The second subtitle track shown above or below the primary one.
@@ -160,6 +166,9 @@ impl From<lc::PlaybackState> for PlaybackState {
             volume: s.volume,
             muted: s.muted,
             speed: s.speed,
+            audio_passthrough: s.audio_passthrough,
+            address_seekable: s.address_seekable,
+            address_preview: s.address_preview,
             audio_track: s.audio_track,
             subtitle_track: s.subtitle_track,
             secondary_subtitle_track: s.secondary_subtitle_track,

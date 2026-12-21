@@ -137,7 +137,7 @@ final class SeriesIntegrationTests: XCTestCase {
         XCTAssertEqual(clips.chapters.map(\.title), ["Cold open", "Intro", "Story", "Credits"])
         settings = Settings(
             audioLanguages: ["it"], subtitleLanguages: ["it"], subtitleMode: .auto, subtitleScale: .normal, subtitleBackground: false,
-            volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioDevice: nil,
+            volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioPassthrough: false, audioDevice: nil,
             hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5, autoUpdate: nil, uiLanguage: nil, windowSize: .original,
             window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: [], speechModel: .auto, speechLanguage: nil,
             speechTurboRtf: nil, translationChoice: .auto, translateAuto: false, translateNeverAsk: false,
@@ -610,6 +610,24 @@ final class SeriesIntegrationTests: XCTestCase {
         XCTAssertEqual(volumes.last, 60)
         XCTAssertNil(series.fadeBase)
         XCTAssertEqual(announced.last, Strings.text(.osdSleepPaused))
+    }
+
+    func testPassthroughBeginningDuringTheFadeGivesTheVolumeBack() {
+        controls.localState.volume = 70
+        series.setSleepTimer(.minutes(minutes: 15))
+        advance(15 * 60_000 - 4_000)
+        play(at: 12)
+        XCTAssertNotNil(series.fadeBase)
+        let faded = volumes.count
+        controls.localState.audioPassthrough = true
+        advance(1_000)
+        play(at: 13)
+        XCTAssertNil(series.fadeBase, "the receiver has the volume now")
+        XCTAssertEqual(volumes.last, 70)
+        XCTAssertGreaterThan(volumes.count, faded)
+        advance(1_000)
+        play(at: 14)
+        XCTAssertEqual(volumes.last, 70, "the fade does not touch the volume again")
     }
 
     func testTurningTheTimerOffGivesTheVolumeBack() {

@@ -27,15 +27,17 @@ import Testing
         let menu = MenuModel.contextMenu(playing())
         #expect(menu.map { $0.title ?? "-" } == [
             "Audio", "Sottotitoli", Strings.playbackMenu, Strings.videoMenu, "-",
-            "Sempre in primo piano", "Picture-in-Picture", Strings.text(.menuCast), "-", "Apri…", "Apri recenti", "Impostazioni…", "Informazioni su Lanterna",
+            "Sempre in primo piano", "Picture-in-Picture", Strings.text(.menuCast), "-", Strings.text(.menuOpen), "Apri recenti", "Impostazioni…", "Informazioni su Lanterna",
         ])
         // Playback holds the speed and the repeat modes; Video holds the aspect ratio, the 360 view, a separator and the screenshot.
         #expect(submenu(menu, Strings.playbackMenu)?.items.map { $0.title ?? "-" } == [
             Strings.speedMenu, Strings.text(.menuRepeat), Strings.text(.menuRepeatAb), Strings.text(.menuShuffle), Strings.text(.playlistTitle),
             Strings.text(.menuIntro), Strings.text(.menuSleepTimer),
         ])
+        // Open holds the file and the address, as on Windows.
+        #expect(submenu(menu, Strings.text(.menuOpen))?.items.map { $0.title ?? "-" } == [Strings.text(.menuOpenFile), Strings.text(.menuAddress)])
         #expect(submenu(menu, Strings.videoMenu)?.items.map { $0.title ?? "-" } == [
-            Strings.aspectMenu, Strings.text(.menuFillScreen), Strings.text(.menuRotate), Strings.menu360, "-", Strings.screenshot,
+            Strings.text(.statisticsTitle), Strings.aspectMenu, Strings.text(.menuFillScreen), Strings.text(.menuRotate), Strings.menu360, "-", Strings.screenshot,
         ])
     }
 
@@ -74,7 +76,7 @@ import Testing
         let menu = MenuModel.contextMenu(playing { $0.isAudioFile = true })
         let video = submenu(menu, Strings.videoMenu)
         #expect(video?.enabled == false)
-        #expect(video?.items.count == 6)
+        #expect(video?.items.count == 7)
         #expect(submenu(menu, Strings.playbackMenu)?.enabled == true)
     }
 
@@ -112,7 +114,12 @@ import Testing
         #expect(MenuModel.audioTracks(MenuState()) == [.item(action: .audio(0), title: "Nessuna traccia", checked: false, enabled: false, key: nil)])
         // Opening a file and floating the window need no file.
         #expect(menu.contains { if case .item(.toggleTopmost, _, _, true, _) = $0 { true } else { false } })
-        #expect(menu.contains { if case .item(.openFile, _, _, true, _) = $0 { true } else { false } })
+        let open = submenu(menu, Strings.text(.menuOpen))
+        #expect(open?.enabled == true)
+        #expect(open?.items.contains { if case .item(.openFile, _, _, true, _) = $0 { true } else { false } } == true)
+        #expect(open?.items.contains { if case .item(.openAddress, _, _, true, _) = $0 { true } else { false } } == true)
+        // The statistics need a file.
+        #expect(submenu(menu, Strings.videoMenu)?.items.contains { if case .item(.showStatistics, _, _, false, _) = $0 { true } else { false } } == true)
     }
 
     @Test func aFileWithoutAudioTracksStillOpensTheAudioSubmenuButCannotDelayIt() {
@@ -338,7 +345,7 @@ import Testing
         s.recents = [RecentFile(url: URL(fileURLWithPath: "/v/a.mp4"))]
         let entries = MenuModel.recents(s)
         #expect(entries.compactMap(\.title) == ["a.mp4", "Cancella menu"])
-        #expect(entries.contains(.item(action: .openRecent(URL(fileURLWithPath: "/v/a.mp4")), title: "a.mp4", checked: false, enabled: true, key: nil)))
+        #expect(entries.contains(.item(action: .openRecent("/v/a.mp4"), title: "a.mp4", checked: false, enabled: true, key: nil)))
     }
 }
 

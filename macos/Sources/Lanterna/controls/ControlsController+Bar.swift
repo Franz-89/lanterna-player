@@ -22,10 +22,11 @@ extension ControlsController {
             hasSubtitles: info?.tracks.contains { $0.kind == .subtitle } ?? false,
             subtitlesOn: state.subtitleTrack != nil,
             gearOpen: gearOpen,
-            castAvailable: cast.isAvailable,
+            castAvailable: cast.isAvailable && !SourceName.isAddress(state.path ?? ""),
             casting: cast.isActive,
             fullscreen: window.styleMask.contains(.fullScreen),
             showRemaining: showRemaining,
+            volumeBlocked: passthroughActive,
             chapters: info?.chapters.map(\.start) ?? [], abLoop: abLoop))
         reconcileBarFocus()
         refreshBarTooltip()
@@ -73,6 +74,11 @@ extension ControlsController {
             self?.setVolume(f)
             self?.volumeDragging = false
             self?.activity()
+            // The receiver has the volume: the knob goes back to where the player has it, and nothing is spoken.
+            if self?.passthroughActive == true {
+                self?.syncBar()
+                return
+            }
             // Only the value the drag ends on is spoken, not every step on the way.
             Announcer.say(Strings.volume(((f * (self?.volumeRange ?? 100))).rounded()), from: self?.view)
         }
@@ -89,6 +95,7 @@ extension ControlsController {
     }
 
     private func toggleMute() {
+        if passthroughBlocksMute() { return }
         let muted = !state.muted
         localState.muted = muted
         player?.setMuted(muted)
@@ -101,6 +108,7 @@ extension ControlsController {
 
     /// `fraction` of the slider's whole range (0...1).
     func setVolume(_ fraction: Double) {
+        if passthroughVolumeNotice() { return }
         let volume = (fraction * volumeRange).rounded()
         localState.volume = volume
         player?.setVolume(volume)

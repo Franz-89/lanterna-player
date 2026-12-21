@@ -82,7 +82,8 @@ final class EmptyStateView: NSView {
     /// Asks for the thumbnails of the rows shown that are not on hand yet.
     func loadThumbnails() {
         guard !isHidden, shownRows > 0 else { return }
-        let missing = recentEntries.prefix(shownRows).filter { rows.images[rows.thumbKey($0)] == nil }
+        // An address has no thumbnail: reading it would use the network just to show the start screen.
+        let missing = recentEntries.prefix(shownRows).filter { !SourceName.isAddress($0.path) && rows.images[rows.thumbKey($0)] == nil }
         guard !missing.isEmpty else { return }
         thumbnails.request(missing.map { ($0.path, RecentRules.resumePosition($0) ?? 0) }) { [weak self] path, position, image in
             self?.rows.images[RecentRowsView.ThumbKey(path: path, position: position)] = image

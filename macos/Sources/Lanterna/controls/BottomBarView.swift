@@ -475,6 +475,14 @@ final class BottomBarView: NSView {
             volume.configureKnob(rest: Theme.barKnobRestR, hover: Theme.barKnobRestR, color: Theme.sliderPlayed, boost: !new.casting)
         }
         volume.accessibilityMaximum = volumeMax
+        // The receiver has the volume: the controls stay where they are for the pointer (which says so), but a screen
+        // reader finds them unavailable and is told why.
+        let help = new.volumeBlocked ? Strings.text(.volumePassthrough) : nil
+        // A mute that is already on can still be turned off.
+        mute.accessibilityUnavailable = new.volumeBlocked && !new.muted
+        mute.setAccessibilityHelp(new.muted ? nil : help)
+        volume.accessibilityUnavailable = new.volumeBlocked
+        volume.setAccessibilityHelp(help)
         volume.accessibilityValueText = Strings.percent(new.muted ? 0 : new.volume)
         if !volume.isDragging { volume.value = new.muted ? 0 : min(max(new.volume / volumeMax, 0), 1) }
         subtitles.isEnabled = new.hasMedia && new.hasSubtitles

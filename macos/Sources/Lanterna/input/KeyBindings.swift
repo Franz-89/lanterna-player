@@ -204,6 +204,9 @@ enum KeyBindings {
         row(.char("r"), .keyMap(.resetView), .view360, .resetView),
         // General
         row(.char("o", .command), .menu(.open), .general, .openFile),
+        row(.char("l", .command), .menu(.openAddress), .general, .menuAddress),
+        row(.char("v", .command), .keyMap(.pasteAddress), .general, .shortcutPasteAddress),
+        row(.char("i", .command), .menu(.statistics), .general, .statisticsTitle),
         row(.char("s", [.command, .shift]), .menu(.screenshot), .general, .menuScreenshot),
         row(.char(",", .command), .menu(.settings), .general, .settingsTitle),
         row(.plain(.function(1)), .menu(.shortcuts), .general, .shortcutsTitle),
