@@ -21,9 +21,15 @@ struct SettingsPanelModel {
     var focus: SettingsStop = .row(0)
     /// The focus ring only shows once the keyboard has been used.
     var focusVisible = false
+    /// The panel shows the playback statistics: another title and no footnote.
+    var isStatistics = false
+    /// The title at the top of the panel.
+    var title: String { isStatistics ? Strings.text(.statisticsTitle) : Strings.settingsTitle }
 
     /// Height of the footnote area under the last row.
     static let footnoteH: CGFloat = 52
+    /// Space under the last row of the statistics, which have no footnote.
+    static let statisticsBottomH: CGFloat = 12
     /// Space kept free under the rows.
     static let bottomGap: CGFloat = 8
 
@@ -41,12 +47,19 @@ struct SettingsPanelModel {
     }
 
     /// Total height of the rows and the footnote.
-    var contentHeight: CGFloat { rowTop(rows.count) + Self.footnoteH }
+    var contentHeight: CGFloat { rowTop(rows.count) + (isStatistics ? Self.statisticsBottomH : Self.footnoteH) }
 
     var maxScroll: CGFloat { max(contentHeight - height, 0) }
 
     /// The height of the area the rows scroll in.
     var viewportHeight: CGFloat { max(height - Theme.settingsHeaderH - Self.bottomGap, 0) }
+
+    /// Shows new values in the same rows: the scroll and the keyboard focus stay where they are.
+    mutating func setRows(_ new: [SettingsRow]) {
+        rows = new
+        if case .row(let i) = focus, i >= new.count { focus = .close }
+        scroll = PanelScroll.clamped(scroll, maximum: maxScroll)
+    }
 
     mutating func setHeight(_ newHeight: CGFloat) {
         height = newHeight
@@ -136,7 +149,9 @@ struct SettingsPanelModel {
 
     /// Selects option `index` of row `i` (clamped); reports a change when the value differs.
     mutating func choose(_ i: Int, _ index: Int) -> SettingsOutcome {
-        if case .action = rows[i].control { return .changed(SettingsChange(row: rows[i].id, index: 1)) }
+        if case .action = rows[i].control {
+            return rows[i].actionDisabled ? .none : .changed(SettingsChange(row: rows[i].id, index: 1))
+        }
         if case .info = rows[i].control { return .none }
         let clamped = min(max(index, 0), rows[i].optionCount - 1)
         guard clamped != rows[i].selected, !rows[i].isDisabled(clamped) else { return .none }

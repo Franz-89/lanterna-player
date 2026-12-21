@@ -18,6 +18,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let covers = CoverArtLoader()
     private let startup: Startup
     var pendingFile: MediaFiles.OpenRequest?
+    /// The address sheet is on screen.
+    var addressSheetOpen = false
+    /// Whether `NowPlaying` is created: Control Center, the media keys and the Dock menu. A test turns it off so it
+    /// never touches the person's media keys. It does not affect the recent-documents list (that is `systemRecents`).
+    var integratesWithSystem = true
+    /// The system's list of recent documents (Dock, Finder).
+    var systemRecents: RecentStore = SystemRecentStore()
+    /// Where ⌘V reads the copied address (tests use a pasteboard of their own).
+    var pasteboard = NSPasteboard.general
+    /// The failure of a network address was shown; the end of that file that follows adds nothing.
+    var addressFailed = false
     /// The player could not start: opens have nothing to run on and say so.
     var engineFailed = false
     /// The recent files: the start screen's "Continue watching" and File > Open Recent.
@@ -42,9 +53,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         Timing.markWindow()
         input = InputController(window: window, controls: controls, player: { [weak self] in self?.controller })
         window.input = input
+        input.onPasteAddress = { [weak self] in self?.pasteAddress() }
         menu = MainMenu(
             window: window, controls: controls, player: { [weak self] in self?.controller },
             openFile: { [weak self] in self?.chooseFile() }, openPath: { [weak self] in self?.open(.single($0)) },
+            openAddress: { [weak self] in self?.openAddressSheet() },
             recents: HistoryRecentStore(tracker: recent))
         menu.install()
         input.contextMenu = { [weak menu] in menu?.makeContextMenu() ?? NSMenu() }
@@ -89,6 +102,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // panel, rotates the picture, or sets the A-B stretch (and pauses so the bar stays), to check how they look.
         let args = CommandLine.arguments
         func value(_ name: String) -> String? { args.first { $0.hasPrefix(name + "=") }.map { String($0.dropFirst(name.count + 1)) } }
+        // `--debug-statistics`: opens the statistics panel once the file plays.
+        if args.contains("--debug-statistics") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.controls.toggleStatistics() }
+        }
         if args.contains("--debug-playlist") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.controls.togglePlaylist() }
         }
@@ -176,7 +193,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 recent.refresh()
             } else {
                 recent.clear()
-                SystemRecentStore().clear()
+                systemRecents.clear()
             }
         case .clearerDialogue: controls.clearerDialogueNotice()
         case .translateAuto: controls.speech.translateAutoChanged(controller?.settings?.translateAuto == true)
@@ -222,12 +239,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         Timing.mark("playerReady")
         controller = ready.controller
         renderer = ready.renderer
-        let nowPlaying = NowPlaying(controller: ready.controller)
+        let nowPlaying = integratesWithSystem ? NowPlaying(controller: ready.controller) : nil
         self.nowPlaying = nowPlaying
         ready.controller.onEndOfFile = { [weak self] reason in
             guard let self else { return }
             switch reason {
-            case .error: openFailed(Strings.cannotOpen)
+            case .error:
+                // An address that failed already said so, with its own message.
+                if addressFailed { addressFailed = false } else { openFailed(Strings.cannotOpen) }
             case .eof:
                 // The next episode, or a sleep timer waiting for the end, may take the end of the file first.
                 let end = controls.hasMedia && !controls.cast.isActive ? controls.series.fileEnded() : .carryOn
@@ -246,6 +265,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         ready.controller.onUserSeek = { [weak self] in self?.recent.userSeeked() }
         ready.controller.onError = { [weak self] message in self?.report(message) }
+        ready.controller.onAddressError = { [weak self] message in
+            guard let self else { return }
+            addressFailed = true
+            openFailed(message, notice: Strings.text(.addressFailed))
+        }
         controls.connect(player: ready.controller)
         // The controls own `onState`; Now Playing listens after them.
         let controlsHandler = ready.controller.onState
@@ -267,6 +291,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // Last: setting it replays a file that loaded before this point, and the controls must be connected by then.
         ready.controller.onFileLoaded = { [weak self] info in
             guard let self else { return }
+            addressFailed = false
             let audio = info.kind == .audio
             renderer?.fileLoaded(hasVideo: !audio && info.videoWidth > 0, headroom: videoView.edrHeadroom)
             // The low-resolution preview takes over from the original: only the picture changes.

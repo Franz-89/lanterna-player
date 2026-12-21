@@ -56,7 +56,7 @@ import Testing
     @Test func withoutMediaOnlyTheFileAndWindowItemsWork() {
         let ctx = MenuContext()
         let on = MenuCommand.allCases.filter { enabled($0, ctx) }
-        #expect(Set(on) == [.about, .open, .close, .fullscreen, .alwaysOnTop, .recentMenu, .settings, .shortcuts, .sleepMenu, .introMenu])
+        #expect(Set(on) == [.about, .open, .openAddress, .close, .fullscreen, .alwaysOnTop, .recentMenu, .settings, .shortcuts, .sleepMenu, .introMenu])
     }
 
     @Test func pictureInPictureNeedsAFileAndFreezesAlwaysOnTop() {
@@ -85,6 +85,23 @@ import Testing
         var video = ctx
         video.audio = false
         #expect(enabled(.screenshot, video) && enabled(.pictureInPicture, video) && enabled(.aspectMenu, video))
+    }
+
+    @Test func aMuteThatIsOnCanBeTurnedOffWhilePassthroughHasTheVolume() {
+        var ctx = MenuContext(hasMedia: true, passthrough: true)
+        #expect(!enabled(.mute, ctx) && !enabled(.volumeUp, ctx) && !enabled(.volumeDown, ctx))
+        ctx.muted = true
+        #expect(enabled(.mute, ctx), "turning mute off is always allowed")
+        #expect(!enabled(.volumeUp, ctx) && !enabled(.volumeDown, ctx))
+        #expect(enabled(.mute, MenuContext(hasMedia: true)))
+    }
+
+    @Test func castingNeedsAFileThatIsNotAnAddress() {
+        var ctx = MenuContext(hasMedia: true)
+        #expect(enabled(.castMenu, ctx))
+        ctx.address = true
+        #expect(!enabled(.castMenu, ctx))
+        #expect(!enabled(.castMenu, MenuContext()))
     }
 
     @Test func settingsAreAlwaysAvailable() {

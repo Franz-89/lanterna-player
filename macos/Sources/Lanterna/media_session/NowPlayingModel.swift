@@ -24,7 +24,7 @@ struct MediaSnapshot: Equatable {
     /// The title shown for a file: its media title, else the file name.
     static func title(mediaTitle: String?, path: String) -> String {
         if let mediaTitle, !mediaTitle.isEmpty { return mediaTitle }
-        return URL(fileURLWithPath: path).lastPathComponent
+        return SourceName.display(path)
     }
 }
 
@@ -80,6 +80,12 @@ enum NowPlayingModel {
     }
 
     /// Where the artwork thumbnail is taken, nil when the file has no usable duration.
+    /// A file gets a picture for the system's player; an address only when the core allows previews for it, so the
+    /// second connection it needs is never made for a stream that cannot be read ahead.
+    static func wantsArtwork(path: String, previewAllowed: Bool) -> Bool {
+        !SourceName.isAddress(path) || previewAllowed
+    }
+
     static func artworkSeconds(duration: Double) -> Double? {
         duration > 0 ? duration * artworkFraction : nil
     }

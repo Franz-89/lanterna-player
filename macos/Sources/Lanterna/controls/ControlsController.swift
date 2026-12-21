@@ -15,7 +15,7 @@ final class ControlsController: NSObject {
     /// What the local player reports. While a TV is cast to, the player is paused behind the window.
     var localState = PlaybackState(
         path: nil, position: 0, duration: 0, paused: false, volume: 100, muted: false, speed: 1,
-        audioTrack: nil, subtitleTrack: nil, secondarySubtitleTrack: nil, eofReached: false, buffering: false, buffered: 0)
+        audioPassthrough: false, addressSeekable: false, addressPreview: false, audioTrack: nil, subtitleTrack: nil, secondarySubtitleTrack: nil, eofReached: false, buffering: false, buffered: 0)
     /// What the window shows and every command works from: the player's state, or the TV's while casting.
     var state: PlaybackState { CastModel.overlay(localState, session: cast.session) }
     /// TV casting: the list of TVs and the mode in which the window is a remote control.
@@ -83,6 +83,14 @@ final class ControlsController: NSObject {
     var menuOpen = false
     /// The settings panel: built the first time it is opened.
     var settingsPanel: SettingsController?
+    /// The playback statistics: made the first time they open.
+    private(set) var createdStatistics: StatisticsPanel?
+    var statistics: StatisticsPanel {
+        if let createdStatistics { return createdStatistics }
+        let created = StatisticsPanel(controls: self)
+        createdStatistics = created
+        return created
+    }
     /// The gear panel above the bar: built the first time it is opened.
     var gear: GearController?
     /// Where the gear panel gets the state it lists and how it runs a choice (set by the menu bar, which owns both).
@@ -225,11 +233,12 @@ final class ControlsController: NSObject {
         }
         reloadSubtitlePreferences()
         preview.fileChanged(loaded)
+        createdStatistics?.fileChanged()
         look.fileLoaded(loaded)
         if look.is360 { fillScreen = false }
         scrub = nil
         settling = nil
-        let name = URL(fileURLWithPath: loaded.path).lastPathComponent
+        let name = SourceName.display(loaded.path)
         let title = loaded.title.flatMap { $0.isEmpty ? nil : $0 } ?? name
         view.topBar.title = title
         view.videoArea.title = title
@@ -273,7 +282,7 @@ final class ControlsController: NSObject {
         abLoop = .off
         rotation = 0
         shuffled = false
-        if settingsPanel?.playlistOpen == true { settingsPanel?.close() }
+        if settingsPanel?.playlistOpen == true || settingsPanel?.statisticsOpen == true { settingsPanel?.close() }
         subtitleDelay = 0
         audioDelay = 0
         scrub = nil
@@ -328,6 +337,7 @@ final class ControlsController: NSObject {
         if volumeDragging { new.volume = localState.volume }
         let old = localState
         localState = new
+        if hasMedia, let path = new.path, SourceName.isAddress(path) { preview.stateChanged(new) }
         speech.stateChanged()
         // A new file is starting (playlist jump, auto-advance, open): the loop belonged to the old one.
         if abLoop != .off, old.path != new.path { abLoop = .off }

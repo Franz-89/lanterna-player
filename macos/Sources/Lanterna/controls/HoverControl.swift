@@ -43,10 +43,12 @@ class HoverControl: NSView {
     override func isAccessibilityElement() -> Bool { true }
     /// One element per control: the symbol or the text drawn inside it is not a separate thing to read.
     override func accessibilityChildren() -> [Any]? { [] }
-    override func isAccessibilityEnabled() -> Bool { isEnabled }
+    /// The control works for the pointer but not for a screen reader (the volume while a receiver has it).
+    var accessibilityUnavailable = false
+    override func isAccessibilityEnabled() -> Bool { isEnabled && !accessibilityUnavailable }
 
     override func accessibilityPerformPress() -> Bool {
-        guard isEnabled, isClickable else { return false }
+        guard isEnabled, !accessibilityUnavailable, isClickable else { return false }
         onClick?()
         return true
     }

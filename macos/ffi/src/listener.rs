@@ -12,6 +12,8 @@ pub trait PlayerListener: Send + Sync {
     fn on_file_loaded(&self, info: MediaInfo);
     fn on_end_of_file(&self, reason: EndReason);
     fn on_error(&self, message: String);
+    /// A network address could not be played (the connection, the server or the stream failed).
+    fn on_address_error(&self, message: String);
     /// Playback (re)started after loading or seeking; the first call after `on_file_loaded` means the first frame is on screen.
     fn on_playback_restarted(&self);
     /// The track list of the loaded file changed (a subtitle file was added or removed). Never called
@@ -46,6 +48,9 @@ impl lc::PlayerListener for ListenerAdapter {
     }
     fn on_error(&self, message: String) {
         self.0.on_error(message);
+    }
+    fn on_address_error(&self, message: String) {
+        self.0.on_address_error(message);
     }
     fn on_playback_restarted(&self) {
         self.0.on_playback_restarted();

@@ -71,7 +71,7 @@ enum MediaFiles {
             return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && !isDirectory.boolValue
         }
         switch request {
-        case .single(let path): return isFile(path) ? nil : "not a file: \(path)"
+        case .single(let path): return SourceName.isAddress(path) || isFile(path) ? nil : "not a file: \(path)"
         case .playlist(let paths): return paths.contains(where: isFile) ? nil : "no supported media files"
         }
     }
@@ -84,12 +84,27 @@ enum MediaFiles {
     }
 }
 
+/// What a source (a file path or a network address) is called on screen and in the system.
+enum SourceName {
+    /// Whether the app's path for a source is a network address, which has no file behind it.
+    static func isAddress(_ path: String) -> Bool { LanternaCore.isAddress(path: path) }
+
+    /// The file name, or for an address its last part without user name, password, query and fragment (the
+    /// core's rule, the same as on Windows and Linux).
+    static func display(_ path: String) -> String {
+        isAddress(path) ? sourceDisplayName(path: path) : URL(fileURLWithPath: path).lastPathComponent
+    }
+
+    /// The text a log or a copy may carry: an address without its user name, password, query and fragment.
+    static func loggable(_ path: String) -> String { isAddress(path) ? sourceLogLabel(path: path) : path }
+}
+
 /// The window title: the media title, else the file name, else the app name.
 enum WindowTitle {
     static func make(mediaTitle: String?, path: String?) -> String {
         if let mediaTitle, !mediaTitle.trimmingCharacters(in: .whitespaces).isEmpty { return mediaTitle }
         if let path, !path.isEmpty {
-            let name = URL(fileURLWithPath: path).lastPathComponent
+            let name = SourceName.display(path)
             if !name.isEmpty { return name }
         }
         return Strings.appName

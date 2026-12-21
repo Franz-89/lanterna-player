@@ -87,7 +87,7 @@ fn http_parts(address: &str) -> Option<(&str, &str)> {
 }
 
 /// Source label for diagnostics. Excludes user info, query and fragment from HTTP(S) addresses.
-pub(crate) fn log_label(source: &str) -> String {
+pub fn log_label(source: &str) -> String {
     let Some((scheme, rest)) = http_parts(source) else {
         return source.to_owned();
     };

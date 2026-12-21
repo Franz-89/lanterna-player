@@ -8,6 +8,12 @@ final class NowPlayingTests: XCTestCase {
             ended: false, speed: 1, hasPrevious: true, hasNext: true)
     }
 
+    func testAnAddressGetsAPictureOnlyWhenThePlayerAllowsPreviews() {
+        XCTAssertTrue(NowPlayingModel.wantsArtwork(path: "/v/a.mp4", previewAllowed: false))
+        XCTAssertFalse(NowPlayingModel.wantsArtwork(path: "https://example.test/a.mp4", previewAllowed: false))
+        XCTAssertTrue(NowPlayingModel.wantsArtwork(path: "https://example.test/a.mp4", previewAllowed: true))
+    }
+
     func testTitleFallsBackToFileName() {
         XCTAssertEqual(MediaSnapshot.title(mediaTitle: "Name", path: "/a/b.mp4"), "Name")
         XCTAssertEqual(MediaSnapshot.title(mediaTitle: "", path: "/a/b.mp4"), "b.mp4")
