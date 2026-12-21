@@ -1150,7 +1150,7 @@
 - [x] Step 56: addresses, passthrough, statistics panel (3.X)
 - [x] Step 57: phone remote control (3.Y)
 - [x] Step 58: small gaps: Insta360 full-resolution prompt, long notices on up to 3 lines, context menu from the keyboard
-- [ ] Step 59: final verification: universal release build, tests, on-screen walkthrough, spec and user checks
+- [x] Step 59: final verification: universal release build, tests, on-screen walkthrough, spec and user checks
 
 ## Phase 5 — Release
 
@@ -1302,7 +1302,7 @@
 - [x] Step 56: addresses, passthrough, statistics panel (3.X)
 - [x] Step 57: phone remote control (3.Y)
 - [x] Step 58: small gaps: Insta360 full-resolution prompt
-- [ ] Step 59: final verification: tests, Flatpak build, on-screen walkthrough in the VM, spec and user checks
+- [x] Step 59: final verification: tests, Flatpak build, on-screen walkthrough in the VM, spec and user checks
 
 ### 6.E Waiting for the user
 
