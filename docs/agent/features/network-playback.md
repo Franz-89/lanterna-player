@@ -5,7 +5,7 @@ description: HTTP and HTTPS playback, address identity in recents and resume, an
 tags: [network, playback, address]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-20T15:45:48+01:00
+timestamp: 2026-12-21T17:03:30+01:00
 covers: [core/src/media/address.rs]
 src_hash: 34191510d08d
 ---
@@ -25,5 +25,5 @@ RULES:
 - The opening log line and Statistics panel and clipboard report use `address::log_label` to omit address user info, query and fragment. Playback logs show the loaded speed and negotiated audio mode.
 - Display names (window title, file-name OSD, recents, playlist) come from `address::display_name`: last path segment, else host, never user info, query or fragment, no percent-decoding. `address::stream_title` drops an mpv `media-title` that is derived from the address and keeps real stream metadata titles.
 - Windows supplies the input, recents and OSD flows. macOS and Linux have the core API with open UI gaps.
-CHANGE: address validation, per-load options or preview eligibility → `media::address`; open/failure flow → core player and Windows engine; bundle support → libmpv build. Verify HTTP resume and HLS segment rejection with a network-enabled libmpv.
+CHANGE: address validation, per-load options or preview eligibility → `media::address`; open/failure flow → core player and Windows engine; bundle support → libmpv build (Windows `libmpv/build-libmpv.sh`, macOS `macos/tools/build-deps.sh`, Linux Flatpak manifest: all three enable the same protocols, HLS/DASH demuxing and the `spdif` muxer; the TLS library differs, SChannel, Secure Transport, GnuTLS, and every build gets certificate checking from core's `tls-verify=yes`). Verify HTTP resume and HLS segment rejection with a network-enabled libmpv.
 SEE: features/playback-engine, features/resume-recent, features/dialogs, features/thumbnails, features/platform-services, system/release-ci, domain/parity-matrix

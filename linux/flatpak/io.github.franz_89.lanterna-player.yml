@@ -86,19 +86,29 @@ modules:
       - --enable-ffmpeg
       - --disable-doc
       - --disable-debug
-      - --disable-network
+      # Playing http and https addresses, HLS and DASH: network input limited to the http, https,
+      # httpproxy, tcp, tls and crypto protocols (crypto is HLS's AES-128) on top of the local ones.
+      # TLS is the runtime's GnuTLS (LGPL-2.1-or-later, so the FFmpeg build stays LGPL; certificates
+      # are checked against the system store, mpv's tls-verify is on). DASH manifests are read with
+      # the runtime's libxml2. No new permission: --share=network is already there.
+      - --enable-network
+      - --enable-gnutls
+      - --enable-libxml2
+      - --disable-protocols
+      - --enable-protocol=file,pipe,subfile,data,http,https,httpproxy,tcp,tls,crypto
       - --disable-avdevice
       - --disable-devices
       # PNG and JPEG encoders are what mpv's screenshots use. Casting to a TV adds AAC and AC-3 for the
       # sound, SRT for the subtitles and the VA-API video encoders (Intel and AMD GPUs); no software
       # H.264 encoder: x264 is GPL and OpenH264 is not in the runtime (see docs/linux-app-spec.md).
       # Subtitle generation reads the audio of a media file as 16 kHz mono WAV from `ffmpeg ... -f wav -`
-      # (whisper-server's input), hence pcm_s16le and wav. Decoders, demuxers, protocols and filters
-      # (aresample, via libswresample) are left at their defaults.
+      # (whisper-server's input), hence pcm_s16le and wav. Decoders, demuxers and filters
+      # (aresample, via libswresample) are left at their defaults. The S/PDIF muxer is what mpv's
+      # audio-spdif uses to pass AC-3, E-AC-3, DTS, DTS-HD and TrueHD untouched to an amplifier.
       - --disable-encoders
       - --enable-encoder=png,mjpeg,aac,ac3,srt,h264_vaapi,hevc_vaapi,pcm_s16le
       - --disable-muxers
-      - --enable-muxer=mpegts,adts,srt,wav
+      - --enable-muxer=mpegts,adts,srt,wav,spdif
       # The `subtitles` filter that burns text subtitles into a converted video.
       - --enable-libass
       - --enable-libdav1d
