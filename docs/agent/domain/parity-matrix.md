@@ -5,7 +5,7 @@ description: What differs between the Windows, macOS and Linux apps today, which
 tags: [parity, platforms]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T16:25:16+01:00
+timestamp: 2026-12-21T19:31:16+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -16,16 +16,16 @@ RULES:
 - Modifier mapping is by design: app commands use ⌘ on macOS and Ctrl on Windows/Linux (open, playlist panel, repeat, settings, zoom 360); 360 look uses Option+arrows on macOS (Ctrl+arrows is Mission Control); screenshot is ⇧⌘S on macOS (Ctrl+S, Print elsewhere); macOS has no F11, Alt+Enter, bare Q or bare Print.
 - All three apps are always dark; no theme setting.
 GOTCHAS:
+- Phone remote differences: Linux asks the same OK/Cancel question as Windows before every start, but has no public-network detection (nothing on Linux reports it; a blocking firewall zone is the user's). Windows has no guard for commands behind a dialog; Linux (and macOS) let only play/pause, seek, volume and mute act behind one and drop the rest.
 - Open gaps (fix on the named platform):
-  - macOS and Linux lack the Playback menu entry, QR/link/code panel, connected-phone list and phone session start, stop and exit integration. They expose no localized browser remote, playback or playlist commands, track and speed selection, full-screen control, skip prompts, thumbnails or live state over SSE. Core owns the browser assets and authenticated LAN protocol. Platform permission integration follows each OS.
+  - Phone remote control: all three have the menu entry, panel, session and commands. macOS and Linux ask for consent before each start as Windows does, but have no public-network detection and no firewall flow. Behind a dialog or sheet macOS and Linux act only on play/pause, seek, volume and mute from the phone; Windows has no such guard. The macOS context menu holds the entry only while a file is open, because that menu's Playback submenu is off without one.
   - Series playback and "Mark the intro" (Playback ▸ Series intro, Shift+X; the intro found by sound in the other episodes of the folder) are on all three apps. The intro fingerprint (`media::intro`) is core. macOS shows the clock as `1:05` in "Mark intro end here (started at 1:05)" where Windows writes `01:05`, and its menu bar copy of the start entry carries no ⇧X hint.
-  - Linux opens an explicitly selected Insta360 LRV directly. Windows and macOS offer full resolution when a complete original is beside it (`windows/src/video/engine.rs`, `windows/src/dialogs/open_files.rs`, macos/Sources/Lanterna/app/AppDelegate+Open.swift).
   - macOS has no processor-check or CPU-limit rows in Settings: translation needs an Apple chip (`noAppleChip` in macos panels/settings/SettingsRows.swift); Windows and Linux show the processor check.
   - Taskbar/Dock progress on the app icon: Windows only (windows/src/platform/taskbar.rs, ITaskbarList3); macOS has a Dock menu but no Dock tile progress, Linux has no launcher progress.
   - HDR output is explicit only on macOS (EDR in macos/Sources/Lanterna/video/GLRenderer.swift, HDR.swift); Windows and Linux play HDR with mpv defaults and no tone-mapping options.
   - Pinch: macOS pinch toggles full screen on flat video and zooms 360 (InputController.magnify); Linux pinch zooms 360 only; Windows has no pinch handler. On a 360 video the wheel (two-finger scroll on macOS) zooms everywhere, except over the speaker button and volume slider where it stays the volume; Ctrl (⌘ on macOS) zooms there too.
-  - Addresses: macOS and Linux both have the dialog, clipboard shortcut and notices. macOS plays them only with a network-enabled libmpv (its bundled one is built without network); Linux has no link drag because Windows has none either.
-  - Passthrough: macOS and Linux both have the setting row and receiver-volume feedback. macOS's bundled libmpv has no S/PDIF muxer and macOS has no volume media keys; Linux also locks the MPRIS volume while the output is negotiated.
+  - Addresses: macOS and Linux both have the dialog, clipboard shortcut and notices. Linux has no link drag because Windows has none either.
+  - Passthrough: macOS and Linux both have the setting row and receiver-volume feedback. macOS has no volume media keys; Linux also locks the MPRIS volume while the output is negotiated.
   - Playlist steps carry the active speed. Reopening a file on its own restores its remembered speed. A new file opened from outside the playlist starts at 1×. Core shares these rules. Linux was checked live; macOS live UI verification is open.
   - All three open local file selections and build sibling playlists. Dropped folders are skipped. 360 look by pointer position and Google Cast are outside the current feature set.
 - Differences by design:
@@ -34,6 +34,7 @@ GOTCHAS:
   - Casting an address: macOS and Linux disable the cast menu entry and button while an address plays (the TV cannot be given a stream the app does not serve, so it only fails); Windows still offers it.
   - Always on top: unavailable on Wayland, so Linux shows a hint (`pip_keep_on_top_hint`, linux/src/pip/ui.rs) and PiP is not pinned; the app cannot read or set its window position on Wayland, so Linux saves size and maximised state only, x/y stay 0 (linux/src/window/geometry.rs).
   - Window chrome: Windows uses the native caption and has no in-window top bar nor menu bar (context popup, taskbar thumbnail buttons); macOS has a custom top bar (TopBarView.swift), a full menu bar and a Dock menu; Linux has a libadwaita header bar (hidden in full screen and PiP) with a menu button and F10.
+  - Several files picked in a file manager: Windows merges separate rapid launches into one playlist (`OpenBurst`, windows/src/video/engine.rs); the Linux `.desktop` has `Exec=lanterna %U`, so the file manager hands all selected files to one process and no merge is needed.
   - Single instance: Windows tags the window and forwards files (windows/src/app/single.rs); Linux uses GApplication; macOS relies on LaunchServices.
   - Video surface: Windows embeds mpv in a native window (`wid`), macOS and Linux use the libmpv render API; Linux can switch to dmabuf offload with `LANTERNA_VIDEO=offload` (linux/src/video.rs).
   - Media sessions: SMTC (Windows), Now Playing (macOS), MPRIS (Linux): same feature, other OS API.

@@ -5,9 +5,9 @@ description: The Rust crate lanterna-ffi that exposes core to the Swift app thro
 tags: [uniffi, ffi, swift, macos]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T19:26:58+01:00
+timestamp: 2026-12-21T19:39:23+01:00
 covers: [macos/ffi/src/subtitles.rs, macos/ffi/tests/series_intro.rs, macos/ffi/src/lib.rs, macos/ffi/src/error.rs, macos/ffi/src/listener.rs, macos/ffi/src/mirror.rs, macos/ffi/src/sync.rs, macos/ffi/src/player.rs, macos/ffi/src/playback.rs, macos/ffi/src/media.rs, macos/ffi/src/functions.rs, macos/ffi/src/functions/**, macos/ffi/src/strings.rs, macos/ffi/src/strings/**, macos/ffi/src/cast.rs, macos/ffi/src/cast/**, macos/ffi/tests/**, macos/ffi/tools/**]
-src_hash: ddc07dc2af10
+src_hash: 32d506cf5208
 ---
 PURPOSE: Only macOS reaches core through a language bridge (Windows and Linux are Rust and call core directly). `lanterna-ffi` wraps core with UniFFI proc macros (no UDL) so Swift sees plain records, enums, objects and callback protocols, while core stays free of UniFFI. Everything Swift can call is listed here.
 ENTRY: `macos/ffi/src/lib.rs` (module list, `uniffi::setup_scaffolding!()`, re-exports); Swift side: generated `lanterna_ffi.swift` imported as module `LanternaCore` (never committed, see system/build-macos)
@@ -29,6 +29,7 @@ CONTRACT:
 - Names: Rust snake_case becomes Swift camelCase; `u64` indices, `Option<T>` as optionals, `Vec` as arrays, `HashMap<String,String>` as dictionaries.
 - Swift consumers: `macos/Sources/Lanterna/**` (see features/* macOS parts); `macos/Tests/LanternaTests`.
 RULES:
+- `PhoneRemote` (covered by features/phone-remote) is the object for the phone remote; `phone_remote::lan()` is the one shared LAN listener the cast workers also use. `PhoneRemoteObserver` is a foreign trait called from server threads.
 - Core types never derive UniFFI traits: every new type crossing the boundary gets a mirror here and conversions both ways (a record with a field core has but the mirror lacks must be saved back without losing it: `save_settings` keeps core-only fields).
 - Methods are thin: logic belongs in core, then exposed; helpers that Swift needs for pure decisions (track cycling, extension lists, recent filtering) are exported functions so the three apps share one implementation.
 - Paths cross as `String`, never `PathBuf`; errors always `Res<T>`.

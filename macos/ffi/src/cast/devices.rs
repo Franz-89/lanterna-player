@@ -23,7 +23,7 @@ pub fn usable_addresses(adapters: &[AdapterInfo]) -> Vec<Ipv4Addr> {
 }
 
 /// `en0`, `en1`...: the names macOS gives to Ethernet, Wi-Fi, Thunderbolt and USB network adapters.
-pub(super) fn is_ethernet_name(name: &str) -> bool {
+pub(crate) fn is_ethernet_name(name: &str) -> bool {
     name.strip_prefix("en")
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }

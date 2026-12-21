@@ -13,6 +13,15 @@ fn the_translation_question_offers_translate_and_no() {
 }
 
 #[test]
+fn the_full_resolution_question_plays_the_original_or_keeps_the_preview() {
+    i18n::set_language(i18n::Lang::En);
+    assert_eq!(
+        Buttons::FullResolution.labels(),
+        ("Play at full resolution", "Keep the preview")
+    );
+}
+
+#[test]
 fn a_link_in_the_text_becomes_a_link_and_the_rest_is_escaped() {
     let url = "https://ai.google.dev/gemma/terms";
     let markup = linked_markup(&format!("Saved in /home/a&b/<m>\nTerms: {url}\nDone"), url);
@@ -39,6 +48,7 @@ fn both_answers_have_a_text_in_every_language() {
             Buttons::Download,
             Buttons::Translate,
             Buttons::DeleteKeep,
+            Buttons::FullResolution,
         ] {
             let (accept, refuse) = buttons.labels();
             assert!(!accept.is_empty() && !refuse.is_empty(), "{lang:?}");

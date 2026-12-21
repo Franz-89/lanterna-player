@@ -18,6 +18,13 @@ impl Inner {
             settings::Outcome::Changed(change) if change.row == settings::RowId::StatisticsCopy => {
                 self.copy_statistics()
             }
+            // The buttons of the phone remote panel.
+            settings::Outcome::Changed(change) if change.row == settings::RowId::RemoteStop => {
+                self.turn_off_phone_remote()
+            }
+            settings::Outcome::Changed(change) if change.row == settings::RowId::RemoteAddress => {
+                self.copy_phone_remote()
+            }
             // The button of the processor check: measure it again.
             settings::Outcome::Changed(change) if change.row == settings::RowId::ProcessorCheck => {
                 self.auto_run_processor_check()

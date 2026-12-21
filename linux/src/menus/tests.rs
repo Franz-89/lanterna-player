@@ -653,7 +653,7 @@ fn the_video_submenu_holds_aspect_fill_rotation_360_and_the_screenshot() {
         }
     ));
     let playback = items(&e[2]);
-    assert_eq!(playback.len(), 7);
+    assert_eq!(playback.len(), 8);
     assert!(
         matches!(&playback[5], Entry::Submenu { label, .. } if label == i18n::text(Key::MenuIntro))
     );
@@ -1352,4 +1352,34 @@ fn the_audio_menu_says_the_receiver_sets_the_volume_only_while_it_does() {
         }
         other => panic!("{other:?}"),
     }
+}
+
+#[test]
+fn the_playback_menu_ends_with_the_phone_remote_check_item() {
+    let state = |remote_on: bool, pip: bool| MenuState {
+        remote_on,
+        pip,
+        ..MenuState::default()
+    };
+    let e = build(&state(false, false));
+    assert!(matches!(
+        items(&e[2]).last(),
+        Some(Entry::Item { action: Action::PhoneRemote, checked: false, enabled: true, label, .. })
+            if label == i18n::text(Key::RemoteMenu)
+    ));
+    let e = build(&state(true, false));
+    assert!(matches!(
+        items(&e[2]).last(),
+        Some(Entry::Item {
+            checked: true,
+            enabled: true,
+            ..
+        })
+    ));
+    // The compact window has no panels.
+    let e = build(&state(true, true));
+    assert!(matches!(
+        items(&e[2]).last(),
+        Some(Entry::Item { enabled: false, .. })
+    ));
 }

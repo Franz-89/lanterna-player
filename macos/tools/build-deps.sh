@@ -277,14 +277,19 @@ DAV1D_OPTS=(-Denable_asm=true -Denable_tools=false -Denable_examples=false -Dena
 # muxed to MPEG-TS, MP4, HLS, WebVTT, SRT and ADTS, plus 16 kHz PCM in WAV (the speech recognizer's chunks). The
 # `ffmpeg` command-line program is built from the same configure (--enable-ffmpeg) and linked to the same dylibs, so
 # the app converts files for the TV with it (Contents/Frameworks/ffmpeg); it is the only program. libass gives it
-# the subtitles filter (burnt-in subtitles). No network (only the file, pipe, subfile and data protocols: Lanterna
-# serves files itself), no devices. VideoToolbox gives hardware decoding and encoding, AudioToolbox the system audio
-# codecs. --disable-autodetect keeps the result the same on every Mac whatever is installed. No iconv: mpv converts
+# the subtitles filter (burnt-in subtitles). Network input is limited to what playing an address needs: the http,
+# https, httpproxy, tcp, tls and crypto protocols (crypto is HLS's AES-128), so mpv plays http(s) files, HLS and
+# DASH; the other protocols are file, pipe, subfile and data. TLS goes through macOS itself (Secure Transport,
+# --enable-securetransport): no TLS library is bundled, and the licence stays LGPL. DASH manifests use FFmpeg's
+# libxml2 demuxer, linked to the system libxml2 of the SDK (/usr/lib/libxml2.2.dylib, on every supported macOS, both
+# architectures); its .pc file is written before configure, since the SDK ships none. The S/PDIF muxer is what mpv's
+# audio-spdif uses to pass AC-3, E-AC-3, DTS, DTS-HD and TrueHD untouched to an amplifier. No devices.
+# VideoToolbox gives hardware decoding and encoding, AudioToolbox the system audio codecs. --disable-autodetect keeps the result the same on every Mac whatever is installed. No iconv: mpv converts
 # subtitle charsets itself (and FFmpeg's configure, with autodetection off, enables it without linking libiconv).
-FFMPEG_OPTS=(--disable-autodetect --disable-programs --enable-ffmpeg --disable-doc --disable-avdevice --disable-network
-  --disable-encoders --enable-encoder=mjpeg,png,aac,ac3,webvtt,srt,h264_videotoolbox,hevc_videotoolbox,pcm_s16le
-  --disable-muxers --enable-muxer=mpegts,mp4,hls,webvtt,srt,adts,wav --disable-devices --disable-debug
-  --disable-protocols --enable-protocol=file,pipe,subfile,data
+FFMPEG_OPTS=(--disable-autodetect --disable-programs --enable-ffmpeg --disable-doc --disable-avdevice --enable-network
+  --enable-securetransport --enable-libxml2 --disable-encoders --enable-encoder=mjpeg,png,aac,ac3,webvtt,srt,h264_videotoolbox,hevc_videotoolbox,pcm_s16le
+  --disable-muxers --enable-muxer=mpegts,mp4,hls,webvtt,srt,adts,wav,spdif --disable-devices --disable-debug
+  --disable-protocols --enable-protocol=file,pipe,subfile,data,http,https,httpproxy,tcp,tls,crypto
   --enable-pthreads --enable-zlib --enable-bzlib --disable-iconv --enable-videotoolbox --enable-audiotoolbox
   --enable-libdav1d --enable-libass --enable-shared --disable-static)
 LIBPLACEBO_OPTS=(-Dopengl=enabled -Dvulkan=disabled -Dd3d11=disabled -Dglslang=disabled -Dshaderc=disabled
@@ -340,6 +345,14 @@ build_arch() {
     rm -rf "$build"; mkdir -p "$build"
     [ "$arch" = x86_64 ] && cross=(--enable-cross-compile --arch=x86_64 --target-os=darwin)
     log "[$arch] ffmpeg"
+    # The SDK's libxml2 (headers and the libxml2.tbd stub), described for pkg-config.
+    cat > "$prefix/lib/pkgconfig/libxml-2.0.pc" <<PC
+Name: libXML
+Description: libxml2 of the macOS SDK
+Version: 2.9.13
+Libs: -lxml2
+Cflags: -I$SDKROOT/usr/include/libxml2
+PC
     if ! (cd "$build" && "$src/configure" --prefix="$prefix" ${cross[@]+"${cross[@]}"} --cc="clang -arch $arch" \
           --cxx="clang++ -arch $arch" --objcc="clang -arch $arch" --x86asmexe="$tools/bin/nasm" \
           --pkg-config="$tools/bin/pkg-config" --extra-cflags="-mmacosx-version-min=$MIN_MACOS" \
@@ -465,7 +478,8 @@ Lanterna bundles libmpv and the libraries below as separate dynamic libraries (C
 ffmpeg command-line tool of the same FFmpeg build (it converts files for a TV), built from their official
 source releases by macos/tools/build-deps.sh. mpv carries one upstream patch (commit f32e7ef of mpv, a
 CAMetalLayer cast in video/out/mac/view.swift: macos/tools/patches/mpv-0.42.0-view-without-vulkan.patch); the
-other libraries are unmodified. libmpv, FFmpeg, libplacebo and FriBidi are under the GNU Lesser General Public
+other libraries are unmodified. Network playback uses macOS's own TLS (Secure Transport) and XML library
+(libxml2) from the system, which are not bundled. libmpv, FFmpeg, libplacebo and FriBidi are under the GNU Lesser General Public
 License 2.1 or later; you may replace them with your own builds.
 
 mpv ${MPV[1]} (LGPL-2.1-or-later, built with -Dgpl=false)          ${MPV[2]}

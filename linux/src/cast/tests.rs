@@ -8,6 +8,7 @@ fn iface(name: &str, up: bool, address: &str) -> Interface {
         loopback: false,
         point_to_point: false,
         address: address.parse().unwrap(),
+        prefix: 24,
     }
 }
 
@@ -165,4 +166,22 @@ fn phases_and_notices_have_their_texts() {
         Key::CastSubtitleUnavailable
     );
     assert_eq!(notice_key(Notice::ColorsDiffer), Key::CastColorsDiffer);
+}
+
+#[test]
+fn subnets_are_the_private_addresses_of_usable_interfaces() {
+    let mut office = iface("enp3s0", true, "192.168.1.5");
+    office.prefix = 24;
+    let mut wifi = iface("wlp2s0", true, "10.0.0.7");
+    wifi.prefix = 16;
+    let mut docker = iface("docker0", true, "172.17.0.1");
+    docker.prefix = 16;
+    let down = iface("enp4s0", false, "192.168.9.9");
+    let mut public = iface("eth1", true, "8.8.4.4");
+    public.prefix = 24;
+    let again = office.clone();
+    assert_eq!(
+        usable_subnets(&[office, wifi, docker, down, public, again]),
+        [(ip("192.168.1.5"), 24), (ip("10.0.0.7"), 16)]
+    );
 }

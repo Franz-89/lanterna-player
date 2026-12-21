@@ -5,9 +5,9 @@ description: Context menu and application menus built from one plain-data model 
 tags: [menus, context-menu, menu-bar]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T17:15:11+01:00
+timestamp: 2026-12-21T19:37:34+01:00
 covers: [windows/src/menus.rs, windows/src/menus/**, macos/Sources/Lanterna/menus/**, macos/Tests/LanternaTests/menus/**, linux/src/menus.rs, linux/src/menus/**]
-src_hash: 63034b13cec6
+src_hash: f3ff20a209bd
 ---
 PURPOSE: every player action reachable by mouse or keyboard menu: tracks, subtitles, playback speed/repeat, video (aspect, rotate, 360), cast, speech, open/recent, settings, About, Picture-in-Picture. One model describes the entries as plain data, so structure, order, checks and enabled state are unit tested without a toolkit; each platform only renders it natively.
 ENTRY:
@@ -43,6 +43,8 @@ GOTCHAS:
 - The Subtitles submenu on Linux is built as on Windows: tracks, Load, a primary Delay submenu (earlier, later, reset; title shows value and keys), Appearance (size, background, keep style), Second subtitle (tracks other than the primary, "Also show the original" for a translation, its own Delay and Position submenus, greyed without another track), Sync with audio (cancel with percent while running, Undo synchronization afterwards), then generation and translation. The original-show toggle is a stateful `show-original` action; delay and position entries are plain actions with an integer target (`sub-delay`, `secondary-delay`, `secondary-position`).
 - macOS: `MenuModel` is shared by bar and context menu, so a change there shows in both; `MenuModelTests` check structure.
 - macOS Playback ▸ Series intro is `MenuModel.intro` (same entries, order and enabled states as Windows; state from `SeriesController.introMenuState`; the start entry shows ⇧X in the context menu, the menu bar copy drops the key because a key equivalent there could only mark the start). Playback ▸ Sleep timer is `MenuModel.sleep` (always enabled, also in the context menu through `playbackExtras`); its state comes from `SeriesController.sleepMenuState`. Submenu parents cannot carry a key equivalent, so T is listed only in the shortcuts panel.
+- macOS Playback ends with the checked "Phone remote control…" entry (`MenuAction.phoneRemote`, `MenuCommand.phoneRemote`, `MenuState.remoteOn`), off in Picture-in-Picture; the context menu holds it in its Playback submenu, which is off without a file.
+- Linux Playback ends with a check item "Phone remote control…" (`Action::PhoneRemote`, action `player.phone-remote`): checked while the session runs, off in the compact window; it opens the session panel (features/phone-remote).
 CHANGE: add an item → add the `Action`/`MenuAction` variant, the entry in the model (windows/src/menus/menu/model.rs + build.rs, linux/src/menus/model.rs + build.rs, macos MenuModel.swift/MenuAction.swift), the handler in the app, the render route (linux `route`, macOS `runMenuAction`, Windows action match), and tests (menus tests in each platform).
 SEE: features/series-playback, features/network-playback, features/playback-statistics, features/input-shortcuts, features/shortcuts-panel, features/media-formats, features/tracks-subtitles, features/cast-ui-windows, features/speech-ui-windows, features/pip
 - macOS: the Subtitles menu is built by `MenuModel.subtitles` in the Windows order (tracks, load, `delayMenu` submenu, Appearance, Second subtitle, sync, speech); `delayMenu` is the primary (±100 ms) and second (±50 ms) delay, `secondaryTracks` and `hasSecondarySubtitles` are shared with the gear panel; actions `subtitleDelay`, `secondarySubtitle`, `showOriginalSubtitle`, `secondaryDelay`, `secondaryPosition`, `subtitleSync`, `undoSubtitleSync` run in `MainMenu.perform`; `MenuState.secondary` and `subtitleSync` come from `ControlsController.secondaryMenuState` / `syncMenuState`. The delay submenus show no G and H hints (those keys are key-map rows, not menu commands). `MenuModel.subtitleTracks` and `MenuModel.chapters` are shared by the gear panel, which runs a row through `MainMenu.perform(_:)` (`MenuAction.chapter`); `MenuState` carries `chapters`, `chapterCurrent` and `loadID`.

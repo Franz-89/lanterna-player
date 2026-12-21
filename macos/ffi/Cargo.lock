@@ -457,6 +457,7 @@ dependencies = [
  "libc",
  "log",
  "security-framework",
+ "serde_json",
  "tempfile",
  "thiserror",
  "uniffi",

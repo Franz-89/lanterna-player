@@ -91,6 +91,14 @@ final class ControlsController: NSObject {
         createdStatistics = created
         return created
     }
+    /// The phone remote control: made the first time the user opens it; nothing listens before.
+    private(set) var createdPhoneRemote: PhoneRemoteController?
+    var phoneRemote: PhoneRemoteController {
+        if let createdPhoneRemote { return createdPhoneRemote }
+        let created = PhoneRemoteController(controls: self)
+        createdPhoneRemote = created
+        return created
+    }
     /// The gear panel above the bar: built the first time it is opened.
     var gear: GearController?
     /// Where the gear panel gets the state it lists and how it runs a choice (set by the menu bar, which owns both).
@@ -234,6 +242,7 @@ final class ControlsController: NSObject {
         reloadSubtitlePreferences()
         preview.fileChanged(loaded)
         createdStatistics?.fileChanged()
+        createdPhoneRemote?.fileChanged()
         look.fileLoaded(loaded)
         if look.is360 { fillScreen = false }
         scrub = nil
@@ -297,6 +306,7 @@ final class ControlsController: NSObject {
         NSAccessibility.post(element: view, notification: .layoutChanged)
         look.mediaFailed()
         series.mediaFailed()
+        createdPhoneRemote?.fileChanged()
         view.setShown(false, animated: false)
         subtitleLift.setShown(false, animated: false)
         fadeTrafficLights(to: 1)

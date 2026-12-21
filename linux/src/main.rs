@@ -15,6 +15,7 @@ mod menus;
 mod panels;
 mod pip;
 mod platform;
+mod remote;
 mod series;
 mod speech;
 mod theme;
@@ -163,6 +164,8 @@ fn main() -> glib::ExitCode {
         // The TV stops before the process goes. On a normal close it has its own few seconds before
         // the cleanup deadline starts; when the session is ending that deadline already runs, so
         // the TV gets less and the resume position is still saved in time.
+        // The phone remote goes first: nothing listens on the network once the window is closed.
+        app::state::stop_remote();
         app::state::stop_cast(session_end::deadline_armed());
         // Whatever started the exit, the cleanup below has a deadline until it is done. It runs
         // before the speech cleanup too: a recognizer that does not die must not hold the exit.

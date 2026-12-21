@@ -51,8 +51,9 @@ final class InputController {
         return perform(action)
     }
 
-    /// Whether the action applied; keys that need a video (or a fullscreen window) are left alone otherwise.
-    private func perform(_ action: KeyAction) -> Bool {
+    /// Whether the action applied; keys that need a video (or a fullscreen window) are left alone otherwise. The
+    /// phone remote runs its commands through here too.
+    func perform(_ action: KeyAction) -> Bool {
         switch action {
         case .toggleFullscreen:
             window.toggleFullScreen(nil)

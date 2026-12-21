@@ -597,6 +597,7 @@ dependencies = [
  "libc",
  "libsecret",
  "log",
+ "serde_json",
  "tempfile",
  "toml",
 ]
