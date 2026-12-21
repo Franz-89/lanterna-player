@@ -44,7 +44,7 @@ fn a_speed_chosen_just_before_a_new_file_does_not_hide_the_speed_that_file_start
     controller.drain();
     assert_eq!(controller.state().speed, 2.0);
     // A new file loads and starts at 1x: that is what is shown.
-    bridge.push(Raw::Loaded(info("/clips/next.mp4", false)));
+    bridge.push(Raw::Loaded(Box::new(info("/clips/next.mp4", false))));
     bridge.push(Raw::State(at(1.0)));
     controller.drain();
     assert_eq!(controller.state().speed, 1.0);
