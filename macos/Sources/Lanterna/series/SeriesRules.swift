@@ -67,11 +67,16 @@ enum SeriesRules {
         case carryOn
     }
 
+    /// `pip` and `pipEligible`: in picture-in-picture no countdown is shown, so the next episode starts at the real end of
+    /// the file when the countdown would have been allowed in the normal window (`pipEligible`: the following episode,
+    /// the setting on, no repeat-file, A-B loop or end-of-file timer, not cancelled, a trigger position).
     static func fileEnd(
-        sleepStopped: Bool, overlayHeld: Bool, nextFinishedAtEnd: Bool, nextCancelled: Bool, sleepPlaysThrough: Bool, isLast: Bool
+        sleepStopped: Bool, overlayHeld: Bool, nextFinishedAtEnd: Bool, nextCancelled: Bool, sleepPlaysThrough: Bool, isLast: Bool,
+        pip: Bool = false, pipEligible: Bool = false
     ) -> FileEnd {
         if sleepStopped || overlayHeld { return .stop }
         if nextFinishedAtEnd { return .advanced }
+        if pip && pipEligible && !nextCancelled { return .advanced }
         if nextCancelled { return .stop }
         if sleepPlaysThrough && !isLast { return .advanced }
         return .carryOn
