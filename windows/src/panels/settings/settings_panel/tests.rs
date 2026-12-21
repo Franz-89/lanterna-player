@@ -1405,3 +1405,43 @@ fn series_rows_default_to_ask_and_automatic_next_episode_and_round_trip() {
     assert_eq!(row_for(&rows, RowId::SkipIntro).selected(), 1);
     assert_eq!(row_for(&rows, RowId::AutoNextEpisode).selected(), 0);
 }
+
+#[test]
+fn slideshow_interval_row_round_trips_presets_and_shows_unlisted_value_as_is() {
+    strings::set_language(strings::Lang::En);
+    let mut s = Settings::default();
+    assert_eq!(s.slideshow_interval_secs, 5);
+    let rows = rows_for(&s, true);
+    let row = row_for(&rows, RowId::SlideshowInterval);
+    assert_eq!(row.label, "Slideshow interval");
+    assert_eq!(row.selected_label(), "5 s");
+
+    // Round-trip every preset value.
+    for (idx, &secs) in values::SLIDESHOW_INTERVALS.iter().enumerate() {
+        let mut s = Settings::default();
+        apply_change(
+            &mut s,
+            Change {
+                row: RowId::SlideshowInterval,
+                index: idx,
+            },
+        );
+        assert_eq!(s.slideshow_interval_secs, secs);
+        let rows = rows_for(&s, true);
+        let row = row_for(&rows, RowId::SlideshowInterval);
+        assert_eq!(row.selected(), idx);
+        assert_eq!(row.selected_label(), format!("{secs} s"));
+    }
+
+    // Unlisted value (15 s) is shown as is and stepping moves to the next preset (20 s).
+    s.slideshow_interval_secs = 15;
+    let rows = rows_for(&s, true);
+    let idx = row_index(&rows, RowId::SlideshowInterval);
+    assert_eq!(rows[idx].selected_label(), "15 s");
+    let mut p = SettingsPanel::new(rows, 700.0);
+    let Outcome::Changed(change) = p.click(Part::Next(idx)) else {
+        panic!("stepping from unlisted value must report a change");
+    };
+    assert!(apply_change(&mut s, change));
+    assert_eq!(s.slideshow_interval_secs, 20);
+}

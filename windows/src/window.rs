@@ -43,6 +43,7 @@ const VIDEO_CLASS: PCWSTR = w!("LanternaVideo");
 pub struct WindowState {
     pub fullscreen: bool,
     pub audio: bool,
+    pub image: bool,
     pub audio_width: Option<u32>,
     pub audio_size_pending: bool,
     pub(crate) saved_style: isize,
@@ -58,6 +59,7 @@ impl WindowState {
         WindowState {
             fullscreen: false,
             audio: false,
+            image: false,
             audio_width: None,
             audio_size_pending: false,
             saved_style: 0,

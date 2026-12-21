@@ -10,7 +10,6 @@ use crate::theme;
 use crate::video::engine::CoreEvent;
 use crate::window;
 use lanterna_core::media::formats::MediaKind;
-use lanterna_core::settings::WindowSize;
 use lanterna_core::{EndReason, MediaInfo, MediaProfile, PlaybackState, Projection, Repeat};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -190,11 +189,18 @@ impl App {
         if self.st.paused || old.paused {
             self.series.sleep_stopped = false;
         }
+        if self.has_media && old.slideshow != self.st.slideshow {
+            self.osd(if self.st.slideshow {
+                Key::OsdSlideshowStarted
+            } else {
+                Key::OsdSlideshowStopped
+            });
+        }
         if self.has_media && old.paused != self.st.paused {
-            if !self.st.eof_reached && !self.cast_active() {
+            if self.profile.play_pause && !self.st.eof_reached && !self.cast_active() {
                 self.pop_glyph(!self.st.paused);
             }
-            if self.st.paused {
+            if self.profile.play_pause && self.st.paused {
                 self.show_cursor();
                 self.show_controls();
             } else {
@@ -260,7 +266,9 @@ impl App {
         self.thumb_wanted = None;
         self.thumb_shown_for = None;
         let audio = info.kind == MediaKind::Audio;
+        let image = info.kind == MediaKind::Image;
         let was_audio = self.win.audio;
+        let was_image = self.win.image;
         let center_on_monitor = !audio && std::mem::take(&mut self.center_first_video);
         if was_audio || audio {
             self.clear_cover();
@@ -277,6 +285,7 @@ impl App {
         }
         self.proj_choice = None;
         self.end_look(false);
+        self.end_image_pan();
         self.cancel_view_motion();
         let cover_path = (audio && lanterna_core::media::address::parse(&info.path).is_err())
             .then(|| PathBuf::from(&info.path));
@@ -289,6 +298,7 @@ impl App {
         self.auto_loaded();
         self.auto_check();
         self.set_audio_mode(audio, audio_width);
+        self.set_image_mode(image);
         self.sync_orient();
         if self.aspect != Aspect::Auto {
             // mpv would keep the forced ratio for the next file; the menu starts from "Automatico" again.
@@ -318,10 +328,14 @@ impl App {
                 center_on_monitor,
             };
             let from_audio = self.video_fit_pending.take().is_some() || was_audio;
-            // Custom keeps a window the user shaped; the fixed sizes always apply.
-            let keep_user_shape =
-                self.settings.window_size == WindowSize::Custom && self.win.user_shaped;
-            if self.can_fit_video() && (from_audio || !keep_user_shape) {
+            let should_fit = crate::image_mode::mode::should_fit_window(
+                image,
+                was_image,
+                from_audio,
+                self.settings.window_size,
+                self.win.user_shaped,
+            );
+            if self.can_fit_video() && should_fit {
                 self.apply_video_fit(fit);
             } else if from_audio {
                 self.video_fit_pending = Some(fit);
@@ -399,6 +413,7 @@ impl App {
         }
         self.file_prefs = lanterna_core::FilePrefs::default();
         self.profile = MediaProfile::default();
+        self.set_image_mode(false);
         if self.win.audio {
             self.clear_cover();
             self.set_audio_mode(false, None);

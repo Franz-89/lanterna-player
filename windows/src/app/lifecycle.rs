@@ -148,6 +148,7 @@ impl App {
             projection: Projection::flat(),
             proj_choice: None,
             look: None,
+            image_pan: None,
             inertia: None,
             inertia_t: Instant::now(),
             view_reset: None,
@@ -238,6 +239,10 @@ impl App {
             }
         } else if self.win.is_pip() {
             self.with_ui(|ui| ui.set_pip(true));
+        } else if self.win.image
+            && let Some(ui) = &mut self.ui
+        {
+            ui.set_image_mode(true);
         }
         if self.empty_visible() {
             self.sync_recent_view();

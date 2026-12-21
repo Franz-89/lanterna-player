@@ -333,3 +333,64 @@ fn subtitles_row_uses_subtitles_capability() {
     let p = GearPanel::new(&s, 500.0, None, false);
     assert!(!p.items[1].enabled);
 }
+
+#[test]
+fn image_gear_panel_shows_only_rotate_360_and_slideshow_interval() {
+    strings::set_language(strings::Lang::En);
+    let mut s = MenuState {
+        has_media: true,
+        profile: lanterna_core::MediaProfile::for_kind(lanterna_core::MediaKind::Image),
+        slideshow_interval_secs: 10,
+        ..MenuState::default()
+    };
+    s.prefs.rotation = Some(90);
+
+    let mut p = GearPanel::new(&s, 500.0, None, true);
+    let targets: Vec<_> = p
+        .items
+        .iter()
+        .filter_map(GearItem::subpanel_target)
+        .collect();
+    assert_eq!(
+        targets,
+        vec![
+            GearView::Rotate,
+            GearView::View360,
+            GearView::SlideshowInterval,
+        ]
+    );
+    assert_eq!(p.items[0].value_text(), Some("90°"));
+    assert_eq!(p.items[1].value_text(), Some("Automatic"));
+    assert_eq!(p.items[2].value_text(), Some("10 s"));
+
+    // Navigate into Rotate and pick 180°.
+    assert_eq!(p.click(Part::Item(0), &s), Outcome::Navigated);
+    assert_eq!(p.view, GearView::Rotate);
+    assert_eq!(p.items.len(), 4);
+    assert_eq!(p.items[1].checked_state(), Some(true));
+    assert_eq!(
+        p.click(Part::Item(2), &s),
+        Outcome::Pick(Action::Rotate(180))
+    );
+
+    // Navigate back and into SlideshowInterval.
+    assert_eq!(p.key(GearKey::Back, &s), Outcome::Navigated);
+    assert_eq!(p.click(Part::Item(2), &s), Outcome::Navigated);
+    assert_eq!(p.view, GearView::SlideshowInterval);
+    assert_eq!(p.items.len(), 7);
+    assert_eq!(p.items[3].checked_state(), Some(true));
+    assert_eq!(
+        p.click(Part::Item(5), &s),
+        Outcome::Pick(Action::SlideshowInterval(30))
+    );
+
+    // Without 360 support, only Rotate and SlideshowInterval appear.
+    s.profile.view360 = false;
+    let p_no_360 = GearPanel::new(&s, 500.0, None, false);
+    let targets: Vec<_> = p_no_360
+        .items
+        .iter()
+        .filter_map(GearItem::subpanel_target)
+        .collect();
+    assert_eq!(targets, vec![GearView::Rotate, GearView::SlideshowInterval]);
+}

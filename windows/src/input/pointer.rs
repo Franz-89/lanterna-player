@@ -92,6 +92,7 @@ impl App {
             Drag::Seek(track) => self.scrub_to(track, x, false),
             Drag::Volume => self.volume_to(x, true),
             Drag::None if self.look.is_some() => self.look_move(x, y),
+            Drag::None if self.image_pan.is_some() => self.image_pan_move(x, y),
             Drag::None => {
                 if let Some(p) = self.press {
                     let (tx, ty) = (
@@ -104,6 +105,9 @@ impl App {
                             // 360 video: the drag turns the view, starting from the point of the press.
                             self.begin_look((p.x, p.y));
                             self.look_move(x, y);
+                        } else if self.drag_pans_image() {
+                            self.begin_image_pan((p.x, p.y));
+                            self.image_pan_move(x, y);
                         } else if !self.win.fullscreen {
                             let mut pt = POINT { x, y };
                             // SAFETY: valid point for the conversion; releasing our own capture.
@@ -215,6 +219,7 @@ impl App {
             return;
         }
         self.end_look(true);
+        self.end_image_pan();
         let drag = std::mem::replace(&mut self.drag, Drag::None);
         let pressed = self.pressed.take();
         if let Some(id) = pressed {
@@ -260,6 +265,7 @@ impl App {
         self.press = None;
         self.orient_pressed = false;
         self.end_look(false);
+        self.end_image_pan();
         if let Some(id) = self.pressed.take()
             && let Some(w) = self.ui.as_mut().and_then(|u| u.widget_mut(id))
         {
@@ -284,13 +290,26 @@ impl App {
             self.hit(at.0, at.1),
             Some(WidgetId::Mute | WidgetId::Volume)
         );
-        let target = wheel_target(self.is_360(), Self::mods().ctrl, over_volume);
-        let steps = self.wheel_rest.push(delta);
-        if steps != 0 {
-            match target {
-                // Wheel up (positive) zooms in.
-                WheelTarget::Zoom => self.zoom_view(f64::from(steps)),
-                WheelTarget::Volume => self.execute(Command::VolumeStep(steps)),
+        let target = wheel_target(
+            self.is_360(),
+            self.can_image_zoom_pan(),
+            Self::mods().ctrl,
+            over_volume,
+        );
+        match target {
+            WheelTarget::ImageZoom => self.zoom_image_by_wheel(delta, at),
+            WheelTarget::Zoom => {
+                let steps = self.wheel_rest.push(delta);
+                if steps != 0 {
+                    // Wheel up (positive) zooms in.
+                    self.zoom_view(f64::from(steps));
+                }
+            }
+            WheelTarget::Volume => {
+                let steps = self.wheel_rest.push(delta);
+                if steps != 0 {
+                    self.execute(Command::VolumeStep(steps));
+                }
             }
         }
         self.flush();
@@ -303,6 +322,9 @@ impl App {
             WidgetId::Next => self.execute(Command::NextFile),
             WidgetId::Mute => self.execute(Command::ToggleMute),
             WidgetId::Subtitles => self.toggle_subtitles(),
+            WidgetId::Zoom => self.execute(Command::ImageToggleActualSize),
+            WidgetId::Rotate => self.execute(Command::RotateStep(1)),
+            WidgetId::Slideshow => self.execute(Command::ToggleSlideshow),
             WidgetId::Settings => self.toggle_gear(self.focus == Some(WidgetId::Settings)),
             WidgetId::Pip => self.execute(Command::TogglePip),
             WidgetId::Cast => {

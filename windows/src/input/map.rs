@@ -4,6 +4,7 @@ use super::table::BINDINGS;
 use super::types::Binding;
 use super::types::Command;
 use super::types::KeyCode;
+use super::types::KeyScope;
 use super::types::Modifier;
 use super::types::Mods;
 use crate::strings::{self, Key as Text};
@@ -14,8 +15,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_SUBTRACT, VK_TAB, VK_UP,
 };
 
-/// Maps a key press to a command. `focus_active` is true while a control has the keyboard focus.
-pub fn map_key(vk: VIRTUAL_KEY, m: Mods, focus_active: bool) -> Option<Command> {
+/// Maps a key press to a command for `scope`. `focus_active` is true while a control has the keyboard focus.
+pub fn map_key(vk: VIRTUAL_KEY, m: Mods, focus_active: bool, scope: KeyScope) -> Option<Command> {
     // Alt and Ctrl bindings ignore Shift; with Shift alone the Shift rows come before the plain ones.
     let passes: &[Modifier] = if m.alt {
         &[Alt]
@@ -29,16 +30,21 @@ pub fn map_key(vk: VIRTUAL_KEY, m: Mods, focus_active: bool) -> Option<Command> 
     passes.iter().find_map(|pass| {
         BINDINGS
             .iter()
-            .find(|b| b.modifier == *pass && b.key == KeyCode::Vk(vk) && b.when.holds(focus_active))
+            .find(|b| {
+                b.modifier == *pass
+                    && b.key == KeyCode::Vk(vk)
+                    && b.when.holds(focus_active)
+                    && b.scope.matches(scope)
+            })
             .map(|b| b.command)
     })
 }
 
 /// Layout-independent characters: `[` and `]` need different keys on different keyboards.
-pub fn map_char(c: char) -> Option<Command> {
+pub fn map_char(c: char, scope: KeyScope) -> Option<Command> {
     BINDINGS
         .iter()
-        .find(|b| b.key == KeyCode::Char(c))
+        .find(|b| b.key == KeyCode::Char(c) && b.scope.matches(scope))
         .map(|b| b.command)
 }
 
@@ -59,27 +65,45 @@ pub fn caps(b: &Binding, spoken: bool) -> Vec<String> {
     caps
 }
 
-/// Adds menu shortcuts from the same bindings shown by F1.
-pub fn menu_keys(label: &str, commands: &[Command]) -> String {
+/// Adds menu shortcuts from the same bindings shown by F1, picking the binding for `scope` first.
+pub fn menu_keys(label: &str, commands: &[Command], scope: KeyScope) -> String {
     let keys: Vec<_> = commands
         .iter()
-        .filter_map(|cmd| BINDINGS.iter().find(|b| b.command == *cmd))
+        .filter_map(|cmd| {
+            BINDINGS
+                .iter()
+                .find(|b| b.command == *cmd && b.scope == scope)
+                .or_else(|| {
+                    BINDINGS
+                        .iter()
+                        .find(|b| b.command == *cmd && b.scope.matches(scope))
+                })
+        })
         .map(|b| caps(b, false).join("+"))
         .collect();
     strings::menu_shortcut(label, &keys.join(" / "))
 }
 
-/// Key hint for bar button tooltips, derived from [`BINDINGS`]. Prefers a plain single-letter
-/// key (formatted lowercase as on YouTube) when multiple bindings trigger the same command.
-pub fn tooltip_key(cmd: Command) -> Option<String> {
-    let binding = BINDINGS
-        .iter()
-        .find(|b| {
-            b.command == cmd
-                && b.modifier == Modifier::None
-                && matches!(b.key, KeyCode::Vk(vk) if (u16::from(b'A')..=u16::from(b'Z')).contains(&vk.0))
-        })
-        .or_else(|| BINDINGS.iter().find(|b| b.command == cmd))?;
+/// Key hint for bar button tooltips, derived from [`BINDINGS`] for `scope`. Prefers a binding
+/// specific to [`KeyScope::Image`] while in image scope, otherwise prefers a plain single-letter
+/// key (formatted lowercase as on YouTube) among bindings active in `scope`.
+pub fn tooltip_key(cmd: Command, scope: KeyScope) -> Option<String> {
+    let is_plain_letter = |b: &&Binding| {
+        b.modifier == Modifier::None
+            && matches!(b.key, KeyCode::Vk(vk) if (u16::from(b'A')..=u16::from(b'Z')).contains(&vk.0))
+    };
+    let find_matching = |pred: &dyn Fn(&&Binding) -> bool| {
+        BINDINGS
+            .iter()
+            .find(|b| b.command == cmd && pred(b) && is_plain_letter(b))
+            .or_else(|| BINDINGS.iter().find(|b| b.command == cmd && pred(b)))
+    };
+    let binding = if scope == KeyScope::Image {
+        find_matching(&|b| b.scope == KeyScope::Image)
+            .or_else(|| find_matching(&|b| b.scope.matches(scope)))
+    } else {
+        find_matching(&|b| b.scope.matches(scope))
+    }?;
     let joined = caps(binding, false).join("+");
     if binding.modifier == Modifier::None && joined.len() == 1 {
         Some(joined.to_ascii_lowercase())

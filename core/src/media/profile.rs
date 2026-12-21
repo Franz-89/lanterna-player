@@ -161,6 +161,85 @@ impl Default for MediaProfile {
     }
 }
 
+/// Which media mode a keyboard shortcut applies to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum KeyScope {
+    /// Active in every mode (video, audio, image and empty window).
+    Any,
+    /// Active for video, audio, 360 views and when no file is open.
+    Timed,
+    /// Active for flat images (`profile.zoom_pan` with no 360 view).
+    Image,
+}
+
+impl KeyScope {
+    /// The active scope for the current player state: `Image` when an open file allows zoom/pan
+    /// and no 360 view is active, `Timed` otherwise (including when no file is open).
+    pub const fn for_state(has_media: bool, profile: MediaProfile, is_360: bool) -> Self {
+        if has_media && profile.zoom_pan && !is_360 {
+            Self::Image
+        } else {
+            Self::Timed
+        }
+    }
+
+    /// True when a binding in `self` acts while `active` is the current scope.
+    pub const fn matches(self, active: Self) -> bool {
+        matches!(
+            (self, active),
+            (Self::Any, _) | (Self::Timed, Self::Timed) | (Self::Image, Self::Image)
+        )
+    }
+
+    /// True when two binding scopes can both be active at the same time.
+    pub const fn overlaps(self, other: Self) -> bool {
+        matches!(
+            (self, other),
+            (Self::Any, _)
+                | (_, Self::Any)
+                | (Self::Timed, Self::Timed)
+                | (Self::Image, Self::Image)
+        )
+    }
+}
+
+/// What power-management hold playback needs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeepAwake {
+    /// Keep both the PC and the display awake (playing video, playing animation, or running slideshow).
+    Display,
+    /// Keep the PC awake while allowing the display to turn off (playing audio).
+    System,
+}
+
+/// What power hold to keep for the current playback state.
+///
+/// A still image without a running slideshow lets both the display and the PC sleep.
+/// A running slideshow or a playing animation keeps both awake, as a playing video does.
+/// Playing audio keeps only the system awake.
+pub const fn keep_awake(
+    has_media: bool,
+    profile: MediaProfile,
+    paused: bool,
+    eof_reached: bool,
+    slideshow: bool,
+) -> Option<KeepAwake> {
+    if !has_media {
+        return None;
+    }
+    if slideshow && profile.slideshow {
+        return Some(KeepAwake::Display);
+    }
+    if !profile.play_pause || paused || eof_reached {
+        return None;
+    }
+    if profile.screenshot {
+        Some(KeepAwake::Display)
+    } else {
+        Some(KeepAwake::System)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Instant;
@@ -266,6 +345,107 @@ mod tests {
         assert_eq!(
             MediaProfile::default(),
             MediaProfile::for_kind(MediaKind::Video)
+        );
+    }
+
+    #[test]
+    fn key_scope_follows_profile_and_360_state() {
+        let video = MediaProfile::for_kind(MediaKind::Video);
+        let audio = MediaProfile::for_kind(MediaKind::Audio);
+        let still = MediaProfile::for_kind(MediaKind::Image);
+        let anim = MediaProfile::for_parts(
+            MediaKind::Image,
+            12.0,
+            Some(&ImageDetails {
+                format: Some(ImageFormat::Gif),
+                animated: true,
+                frame_count: Some(10),
+                loop_count: Some(0),
+            }),
+        );
+
+        assert_eq!(KeyScope::for_state(false, still, false), KeyScope::Timed);
+        assert_eq!(KeyScope::for_state(true, video, false), KeyScope::Timed);
+        assert_eq!(KeyScope::for_state(true, audio, false), KeyScope::Timed);
+        assert_eq!(KeyScope::for_state(true, still, false), KeyScope::Image);
+        assert_eq!(KeyScope::for_state(true, anim, false), KeyScope::Image);
+        // 360 view on an image behaves like a 360 video.
+        assert_eq!(KeyScope::for_state(true, still, true), KeyScope::Timed);
+        assert_eq!(KeyScope::for_state(true, anim, true), KeyScope::Timed);
+
+        assert!(KeyScope::Any.matches(KeyScope::Timed));
+        assert!(KeyScope::Any.matches(KeyScope::Image));
+        assert!(KeyScope::Timed.matches(KeyScope::Timed));
+        assert!(!KeyScope::Timed.matches(KeyScope::Image));
+        assert!(KeyScope::Image.matches(KeyScope::Image));
+        assert!(!KeyScope::Image.matches(KeyScope::Timed));
+
+        assert!(KeyScope::Any.overlaps(KeyScope::Timed));
+        assert!(KeyScope::Any.overlaps(KeyScope::Image));
+        assert!(!KeyScope::Timed.overlaps(KeyScope::Image));
+        assert!(!KeyScope::Image.overlaps(KeyScope::Timed));
+        assert!(KeyScope::Timed.overlaps(KeyScope::Timed));
+        assert!(KeyScope::Image.overlaps(KeyScope::Image));
+    }
+
+    #[test]
+    fn keep_awake_lets_still_images_sleep_and_keeps_slideshows_and_animations_awake() {
+        let video = MediaProfile::for_kind(MediaKind::Video);
+        let audio = MediaProfile::for_kind(MediaKind::Audio);
+        let still = MediaProfile::for_kind(MediaKind::Image);
+        let anim = MediaProfile::for_parts(
+            MediaKind::Image,
+            0.0,
+            Some(&ImageDetails {
+                format: Some(ImageFormat::Gif),
+                animated: true,
+                frame_count: Some(4),
+                loop_count: Some(0),
+            }),
+        );
+
+        // No media open -> never hold.
+        assert_eq!(keep_awake(false, video, false, false, false), None);
+        assert_eq!(keep_awake(false, still, false, false, true), None);
+
+        // Video and audio.
+        assert_eq!(
+            keep_awake(true, video, false, false, false),
+            Some(KeepAwake::Display)
+        );
+        assert_eq!(keep_awake(true, video, true, false, false), None);
+        assert_eq!(keep_awake(true, video, false, true, false), None);
+        assert_eq!(
+            keep_awake(true, audio, false, false, false),
+            Some(KeepAwake::System)
+        );
+        assert_eq!(keep_awake(true, audio, true, false, false), None);
+        assert_eq!(keep_awake(true, audio, false, true, false), None);
+
+        // Still image without slideshow -> display and PC may sleep.
+        assert_eq!(keep_awake(true, still, false, false, false), None);
+        assert_eq!(keep_awake(true, still, true, false, false), None);
+
+        // Still image with slideshow -> keeps display and PC awake.
+        assert_eq!(
+            keep_awake(true, still, false, false, true),
+            Some(KeepAwake::Display)
+        );
+
+        // Animated image: playing keeps display awake, paused/EOF sleeps unless slideshow runs.
+        assert_eq!(
+            keep_awake(true, anim, false, false, false),
+            Some(KeepAwake::Display)
+        );
+        assert_eq!(keep_awake(true, anim, true, false, false), None);
+        assert_eq!(keep_awake(true, anim, false, true, false), None);
+        assert_eq!(
+            keep_awake(true, anim, true, false, true),
+            Some(KeepAwake::Display)
+        );
+        assert_eq!(
+            keep_awake(true, anim, false, true, true),
+            Some(KeepAwake::Display)
         );
     }
 }

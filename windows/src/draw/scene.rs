@@ -391,7 +391,9 @@ impl Scene {
     fn controls(&mut self, ui: &Ui) -> Result<()> {
         let s = ui.scale;
         let t = ui.controls_t;
-        let show_title = ui.bar.mode == BarMode::Full && ui.audio.is_none() && !ui.title.is_empty();
+        let show_title = matches!(ui.bar.mode, BarMode::Full | BarMode::Image)
+            && ui.audio.is_none()
+            && !ui.title.is_empty();
         self.top.set_opacity(if show_title { t } else { 0.0 })?;
         let dim = if ui.gear_ref().is_some() {
             0.0
@@ -433,7 +435,7 @@ impl Scene {
         let body = Rect::new(r.x / s, r.y / s + slide, ui.bar.width, ui.bar.mode.height());
         let radius = match ui.bar.mode {
             BarMode::Audio => 12.0,
-            BarMode::Pip | BarMode::Full => body.h / 2.0,
+            BarMode::Pip | BarMode::Full | BarMode::Image => body.h / 2.0,
         };
         self.bar.place(&self.gfx, s, body, radius, theme::GLASS)?;
         if ui.bar_dirty.get() {

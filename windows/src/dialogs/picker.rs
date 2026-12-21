@@ -2,7 +2,9 @@
 
 use crate::platform::util::wide;
 use crate::strings;
-use lanterna_core::media::formats::{AUDIO_EXTENSIONS, SUBTITLE_EXTENSIONS, VIDEO_EXTENSIONS};
+use lanterna_core::media::formats::{
+    AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, SUBTITLE_EXTENSIONS, VIDEO_EXTENSIONS,
+};
 use lanterna_kit::platform::com::Apartment;
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
@@ -52,6 +54,31 @@ pub fn pick_file(hwnd: HWND, message: u32, kind: PickKind) {
     }
 }
 
+fn filter_specs(kind: PickKind) -> Vec<(&'static str, String)> {
+    let pattern = |extensions: &[&str]| {
+        extensions
+            .iter()
+            .map(|e| format!("*.{e}"))
+            .collect::<Vec<_>>()
+            .join(";")
+    };
+    let mut types = if kind == PickKind::Media {
+        let video = pattern(VIDEO_EXTENSIONS);
+        let audio = pattern(AUDIO_EXTENSIONS);
+        let images = pattern(IMAGE_EXTENSIONS);
+        vec![
+            (strings::media_files(), format!("{video};{audio};{images}")),
+            (strings::video_files(), video),
+            (strings::audio_files(), audio),
+            (strings::image_files(), images),
+        ]
+    } else {
+        vec![(strings::subtitle_files(), pattern(SUBTITLE_EXTENSIONS))]
+    };
+    types.push((strings::all_files(), "*.*".into()));
+    types
+}
+
 fn show(owner: HWND, kind: PickKind) -> windows::core::Result<Vec<PathBuf>> {
     // SAFETY: COM is initialised for this thread and released before returning; all strings
     // handed to the dialog outlive the calls that use them.
@@ -60,25 +87,7 @@ fn show(owner: HWND, kind: PickKind) -> windows::core::Result<Vec<PathBuf>> {
         let result = (|| {
             let dialog: IFileOpenDialog =
                 CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
-            let pattern = |extensions: &[&str]| {
-                extensions
-                    .iter()
-                    .map(|e| format!("*.{e}"))
-                    .collect::<Vec<_>>()
-                    .join(";")
-            };
-            let mut types = if kind == PickKind::Media {
-                let video = pattern(VIDEO_EXTENSIONS);
-                let audio = pattern(AUDIO_EXTENSIONS);
-                vec![
-                    (strings::media_files(), format!("{video};{audio}")),
-                    (strings::video_files(), video),
-                    (strings::audio_files(), audio),
-                ]
-            } else {
-                vec![(strings::subtitle_files(), pattern(SUBTITLE_EXTENSIONS))]
-            };
-            types.push((strings::all_files(), "*.*".into()));
+            let types = filter_specs(kind);
             let types: Vec<_> = types
                 .into_iter()
                 .map(|(name, spec)| (wide(name), wide(&spec)))
@@ -148,5 +157,19 @@ mod tests {
         let path = path_from_wide(&wide);
         assert!(String::from_utf16(&wide).is_err());
         assert_eq!(path.as_os_str().encode_wide().collect::<Vec<_>>(), wide);
+    }
+
+    #[test]
+    fn media_filters_include_images_and_put_them_in_all_media() {
+        strings::set_language(strings::Lang::En);
+        let specs = filter_specs(PickKind::Media);
+        assert_eq!(specs.len(), 5);
+        assert_eq!(specs[0].0, "All media files");
+        assert_eq!(specs[3].0, "Images");
+        for ext in IMAGE_EXTENSIONS {
+            let pat = format!("*.{ext}");
+            assert!(specs[0].1.contains(&pat), "all media missing {pat}");
+            assert!(specs[3].1.contains(&pat), "images filter missing {pat}");
+        }
     }
 }

@@ -207,19 +207,31 @@ impl App {
         } else {
             String::new()
         };
-        state.position = view.position;
-        state.duration = view.duration;
-        state.can_seek = media && state.duration > 0.0;
-        state.paused = view.paused;
+        state.position = if self.profile.timeline {
+            view.position
+        } else {
+            0.0
+        };
+        state.duration = if self.profile.timeline {
+            view.duration
+        } else {
+            0.0
+        };
+        state.can_seek = media && self.profile.timeline && state.duration > 0.0;
+        state.paused = if self.profile.play_pause {
+            view.paused
+        } else {
+            true
+        };
         state.volume = view.volume;
         state.muted = view.muted;
-        state.volume_enabled = !self.passthrough_active();
+        state.volume_enabled = self.profile.volume && !self.passthrough_active();
         state.volume_max = if self.cast_active() {
             100.0
         } else {
             lanterna_core::VOLUME_MAX
         };
-        state.speed_enabled = !self.cast_active();
+        state.speed_enabled = self.profile.speed && !self.cast_active();
         state.fullscreen = self.win.fullscreen;
         state.can_fullscreen = media && !self.win.audio;
         state.previous = self.can_step_file(false);
@@ -254,25 +266,37 @@ impl App {
             match command {
                 RemoteCommand::PlayPause => self.execute(Command::TogglePause),
                 RemoteCommand::SeekRelative(v) => self.execute(Command::SeekSecs(v)),
-                RemoteCommand::SeekTo(v) => {
+                RemoteCommand::SeekTo(v) if self.profile.timeline => {
                     self.seek_to(v, SeekPrecision::Exact);
                 }
-                RemoteCommand::Volume(v) => self.set_volume(v, true),
+                RemoteCommand::Volume(v) if self.profile.volume => self.set_volume(v, true),
                 RemoteCommand::Mute => self.execute(Command::ToggleMute),
                 RemoteCommand::Previous => self.execute(Command::PreviousFile),
                 RemoteCommand::Next => self.execute(Command::NextFile),
                 RemoteCommand::CycleAudio => self.execute(Command::CycleAudio),
                 RemoteCommand::CycleSubtitle => self.execute(Command::CycleSubtitles),
-                RemoteCommand::Audio(id) => self.on_menu_action(Action::Audio(id)),
-                RemoteCommand::Subtitle(id) => self.on_menu_action(Action::Subtitle(id)),
-                RemoteCommand::Speed(v) if !self.cast_active() => self.set_speed(v),
+                RemoteCommand::Audio(id) if self.profile.volume => {
+                    self.on_menu_action(Action::Audio(id))
+                }
+                RemoteCommand::Subtitle(id) if self.profile.subtitles => {
+                    self.on_menu_action(Action::Subtitle(id))
+                }
+                RemoteCommand::Speed(v) if self.profile.speed && !self.cast_active() => {
+                    self.set_speed(v)
+                }
                 RemoteCommand::Fullscreen if !self.win.audio => {
                     self.execute(Command::ToggleFullscreen)
                 }
                 RemoteCommand::Skip if self.phone_skip().is_some() => {
                     self.execute(Command::SkipIntro)
                 }
-                RemoteCommand::Speed(_) | RemoteCommand::Fullscreen | RemoteCommand::Skip => {}
+                RemoteCommand::SeekTo(_)
+                | RemoteCommand::Volume(_)
+                | RemoteCommand::Audio(_)
+                | RemoteCommand::Subtitle(_)
+                | RemoteCommand::Speed(_)
+                | RemoteCommand::Fullscreen
+                | RemoteCommand::Skip => {}
             }
         }
         self.poll_phone_remote();

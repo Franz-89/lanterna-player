@@ -17,18 +17,25 @@ use std::path::PathBuf;
 use std::time::Instant;
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
+/// Inputs for building a bar button's localized tooltip.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct TooltipState {
+    pub paused: bool,
+    pub ended: bool,
+    pub muted: bool,
+    pub has_subtitles: bool,
+    pub fullscreen: bool,
+    pub show_remaining: bool,
+    pub image_zoomed: bool,
+    pub slideshow: bool,
+    pub scope: Option<input::KeyScope>,
+}
+
 /// Builds the localized tooltip for a bar button (`"Name (key)"` when bound).
-pub(crate) fn tooltip_for_widget(
-    id: WidgetId,
-    paused: bool,
-    ended: bool,
-    muted: bool,
-    has_subtitles: bool,
-    fullscreen: bool,
-    show_remaining: bool,
-) -> Option<String> {
+pub(crate) fn tooltip_for_widget(id: WidgetId, state: TooltipState) -> Option<String> {
+    let scope = state.scope.unwrap_or(input::KeyScope::Timed);
     let with_key = |label: &str, cmd: Command| -> String {
-        match input::tooltip_key(cmd) {
+        match input::tooltip_key(cmd, scope) {
             Some(key) => strings::bar_tooltip_with_key(label, &key),
             None => label.to_string(),
         }
@@ -36,9 +43,9 @@ pub(crate) fn tooltip_for_widget(
     Some(match id {
         WidgetId::Previous => with_key(strings::acc_previous(), Command::PreviousFile),
         WidgetId::PlayPause => {
-            let label = if ended {
+            let label = if state.ended {
                 strings::acc_replay()
-            } else if paused {
+            } else if state.paused {
                 strings::acc_play()
             } else {
                 strings::acc_pause()
@@ -47,7 +54,7 @@ pub(crate) fn tooltip_for_widget(
         }
         WidgetId::Next => with_key(strings::acc_next(), Command::NextFile),
         WidgetId::Mute => with_key(
-            if muted {
+            if state.muted {
                 strings::acc_unmute()
             } else {
                 strings::acc_mute()
@@ -55,24 +62,41 @@ pub(crate) fn tooltip_for_widget(
             Command::ToggleMute,
         ),
         WidgetId::Subtitles => {
-            if !has_subtitles {
+            if !state.has_subtitles {
                 strings::subtitles_unavailable().to_string()
             } else {
                 with_key(strings::acc_subtitles(), Command::ToggleSubtitles)
             }
         }
+        WidgetId::Zoom => with_key(
+            strings::text(if state.image_zoomed {
+                Key::ZoomFit
+            } else {
+                Key::ZoomActual
+            }),
+            Command::ImageToggleActualSize,
+        ),
+        WidgetId::Rotate => with_key(strings::text(Key::RotateClockwise), Command::RotateStep(1)),
+        WidgetId::Slideshow => with_key(
+            strings::text(if state.slideshow {
+                Key::SlideshowStop
+            } else {
+                Key::SlideshowStart
+            }),
+            Command::ToggleSlideshow,
+        ),
         WidgetId::Settings => strings::settings_title().to_string(),
         WidgetId::Pip => with_key(strings::picture_in_picture(), Command::TogglePip),
         WidgetId::Cast => strings::text(Key::AccCast).to_string(),
         WidgetId::Fullscreen => with_key(
-            if fullscreen {
+            if state.fullscreen {
                 strings::acc_windowed()
             } else {
                 strings::acc_fullscreen()
             },
             Command::ToggleFullscreen,
         ),
-        WidgetId::Elapsed | WidgetId::Total => strings::text(if show_remaining {
+        WidgetId::Elapsed | WidgetId::Total => strings::text(if state.show_remaining {
             Key::ShowElapsedTime
         } else {
             Key::ShowRemainingTime
@@ -432,12 +456,17 @@ impl App {
             .is_some_and(|i| i.tracks.iter().any(|t| t.kind == TrackKind::Subtitle));
         tooltip_for_widget(
             id,
-            playback.paused,
-            self.st.eof_reached && !self.cast_active(),
-            playback.muted,
-            has_subtitles,
-            self.win.fullscreen,
-            self.show_remaining,
+            TooltipState {
+                paused: playback.paused,
+                ended: self.st.eof_reached && !self.cast_active(),
+                muted: playback.muted,
+                has_subtitles,
+                fullscreen: self.win.fullscreen,
+                show_remaining: self.show_remaining,
+                image_zoomed: self.image_view_state().is_some_and(|s| !s.fit),
+                slideshow: self.st.slideshow,
+                scope: Some(self.key_scope()),
+            },
         )
     }
 
@@ -666,76 +695,123 @@ mod tests {
     #[test]
     fn bar_tooltips_include_key_from_bindings_and_localised_label() {
         strings::set_language(strings::Lang::It);
+        let timed = TooltipState {
+            has_subtitles: true,
+            ..TooltipState::default()
+        };
         assert_eq!(
-            tooltip_for_widget(
-                WidgetId::Fullscreen,
-                false,
-                false,
-                false,
-                true,
-                false,
-                false
-            )
-            .as_deref(),
+            tooltip_for_widget(WidgetId::Fullscreen, timed).as_deref(),
             Some("Schermo intero (f)")
         );
         assert_eq!(
-            tooltip_for_widget(WidgetId::PlayPause, true, false, false, true, false, false)
-                .as_deref(),
+            tooltip_for_widget(
+                WidgetId::PlayPause,
+                TooltipState {
+                    paused: true,
+                    ..timed
+                }
+            )
+            .as_deref(),
             Some("Riproduci (k)")
         );
         assert_eq!(
-            tooltip_for_widget(WidgetId::Mute, false, false, false, true, false, false).as_deref(),
+            tooltip_for_widget(WidgetId::Mute, timed).as_deref(),
             Some("Disattiva audio (m)")
         );
         assert_eq!(
-            tooltip_for_widget(WidgetId::Subtitles, false, false, false, true, false, false)
-                .as_deref(),
+            tooltip_for_widget(WidgetId::Subtitles, timed).as_deref(),
             Some("Sottotitoli (c)")
         );
         assert_eq!(
             tooltip_for_widget(
                 WidgetId::Subtitles,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false
+                TooltipState {
+                    has_subtitles: false,
+                    ..timed
+                }
             )
             .as_deref(),
             Some("Sottotitoli non disponibili")
         );
         assert_eq!(
-            tooltip_for_widget(WidgetId::Settings, false, false, false, true, false, false)
-                .as_deref(),
+            tooltip_for_widget(WidgetId::Settings, timed).as_deref(),
             Some("Impostazioni")
         );
         assert_eq!(
-            tooltip_for_widget(WidgetId::Pip, false, false, false, true, false, false).as_deref(),
+            tooltip_for_widget(WidgetId::Pip, timed).as_deref(),
             Some("Picture-in-Picture (i)")
         );
         assert_eq!(
-            tooltip_for_widget(WidgetId::Previous, false, false, false, true, false, false)
-                .as_deref(),
+            tooltip_for_widget(WidgetId::Previous, timed).as_deref(),
             Some("File precedente (p)")
         );
         assert_eq!(
-            tooltip_for_widget(WidgetId::Next, false, false, false, true, false, false).as_deref(),
+            tooltip_for_widget(WidgetId::Next, timed).as_deref(),
             Some("File successivo (n)")
         );
         assert_eq!(
-            tooltip_for_widget(WidgetId::Elapsed, false, false, false, true, false, false)
-                .as_deref(),
+            tooltip_for_widget(WidgetId::Elapsed, timed).as_deref(),
             Some("Mostra il tempo rimanente")
         );
         assert_eq!(
-            tooltip_for_widget(WidgetId::Total, false, false, false, true, false, true).as_deref(),
+            tooltip_for_widget(
+                WidgetId::Total,
+                TooltipState {
+                    show_remaining: true,
+                    ..timed
+                }
+            )
+            .as_deref(),
             Some("Mostra il tempo trascorso")
         );
+        assert_eq!(tooltip_for_widget(WidgetId::Seek, timed), None);
+
+        strings::set_language(strings::Lang::En);
+        let image = TooltipState {
+            scope: Some(input::KeyScope::Image),
+            ..TooltipState::default()
+        };
         assert_eq!(
-            tooltip_for_widget(WidgetId::Seek, false, false, false, true, false, false),
-            None
+            tooltip_for_widget(WidgetId::Previous, image).as_deref(),
+            Some("Previous file (\u{2190})")
+        );
+        assert_eq!(
+            tooltip_for_widget(WidgetId::Next, image).as_deref(),
+            Some("Next file (\u{2192})")
+        );
+        assert_eq!(
+            tooltip_for_widget(WidgetId::Zoom, image).as_deref(),
+            Some("Actual size (z)")
+        );
+        assert_eq!(
+            tooltip_for_widget(
+                WidgetId::Zoom,
+                TooltipState {
+                    image_zoomed: true,
+                    ..image
+                }
+            )
+            .as_deref(),
+            Some("Fit (z)")
+        );
+        assert_eq!(
+            tooltip_for_widget(WidgetId::Rotate, image).as_deref(),
+            Some("Rotate clockwise (r)")
+        );
+        assert_eq!(
+            tooltip_for_widget(WidgetId::Slideshow, image).as_deref(),
+            Some("Start slideshow (Space)")
+        );
+        assert_eq!(
+            tooltip_for_widget(
+                WidgetId::Slideshow,
+                TooltipState {
+                    slideshow: true,
+                    ..image
+                }
+            )
+            .as_deref(),
+            Some("Stop slideshow (Space)")
         );
     }
 

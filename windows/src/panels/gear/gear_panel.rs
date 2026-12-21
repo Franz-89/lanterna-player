@@ -32,15 +32,23 @@ pub enum GearView {
     Audio,
     Chapters,
     Sleep,
+    Rotate,
+    View360,
+    SlideshowInterval,
 }
 
 impl GearView {
     pub fn parent(self) -> Option<Self> {
         match self {
             Self::Root => None,
-            Self::Speed | Self::Subtitles | Self::Audio | Self::Chapters | Self::Sleep => {
-                Some(Self::Root)
-            }
+            Self::Speed
+            | Self::Subtitles
+            | Self::Audio
+            | Self::Chapters
+            | Self::Sleep
+            | Self::Rotate
+            | Self::View360
+            | Self::SlideshowInterval => Some(Self::Root),
             Self::SecondarySubtitles => Some(Self::Subtitles),
         }
     }
@@ -129,6 +137,10 @@ enum ItemKey {
     Chapter(usize),
     SleepSetting(u8, u32),
     SleepAction(u8),
+    Rotate(u32),
+    Projection(u8),
+    ResetView,
+    SlideshowInterval(u32),
 }
 
 impl GearItem {
@@ -154,6 +166,18 @@ impl GearItem {
                     K::SleepSetting(kind, minutes)
                 }
                 Action::SleepAction(action) => K::SleepAction(action as u8),
+                Action::Rotate(degrees) => K::Rotate(degrees),
+                Action::Projection(choice) => {
+                    let tag = match choice {
+                        None => 0,
+                        Some(lanterna_core::ProjectionOverride::Equirectangular { .. }) => 1,
+                        Some(lanterna_core::ProjectionOverride::Equirectangular180 { .. }) => 2,
+                        Some(lanterna_core::ProjectionOverride::Flat) => 3,
+                    };
+                    K::Projection(tag)
+                }
+                Action::ResetView => K::ResetView,
+                Action::SlideshowInterval(secs) => K::SlideshowInterval(secs),
                 _ => unreachable!("gear choice has no identity"),
             },
             ItemKind::Divider => return None,
@@ -292,6 +316,14 @@ impl GearPanel {
                 state,
                 Some(GearView::SecondarySubtitles),
             );
+            return RefreshResult::StructureChanged;
+        }
+        if self.view == GearView::Rotate && !can.rotate {
+            self.switch_view(GearView::Root, state, Some(GearView::Rotate));
+            return RefreshResult::StructureChanged;
+        }
+        if self.view == GearView::View360 && !can.view360 {
+            self.switch_view(GearView::Root, state, Some(GearView::View360));
             return RefreshResult::StructureChanged;
         }
         let owners = self.owners.clone();
@@ -945,14 +977,54 @@ fn items_from_entries(entries: Vec<Entry>) -> Vec<GearItem> {
         .collect()
 }
 
+fn projection_summary(s: &MenuState) -> String {
+    menu::projection_choices()
+        .into_iter()
+        .find(|(choice, _)| *choice == s.projection)
+        .map(|(_, label)| label.to_string())
+        .unwrap_or_else(|| strings::projection_auto().to_string())
+}
+
 fn build_view(view: GearView, s: &MenuState) -> (Option<String>, Vec<GearItem>) {
     let can = gear_capabilities(s);
     match view {
         GearView::Root => {
+            if s.profile.slideshow {
+                let mut items = vec![GearItem {
+                    label: strings::text(Key::MenuRotate).to_string(),
+                    enabled: can.rotate,
+                    kind: ItemKind::Subpanel {
+                        target: GearView::Rotate,
+                        icon: Some(Icon::RotateRight),
+                        value: format!("{}°", s.prefs.rotation.unwrap_or_default()),
+                    },
+                }];
+                if s.profile.view360 {
+                    items.push(GearItem {
+                        label: strings::menu_360().to_string(),
+                        enabled: can.view360,
+                        kind: ItemKind::Subpanel {
+                            target: GearView::View360,
+                            icon: Some(Icon::View360),
+                            value: projection_summary(s),
+                        },
+                    });
+                }
+                items.push(GearItem {
+                    label: strings::text(Key::SettingSlideshowInterval).to_string(),
+                    enabled: true,
+                    kind: ItemKind::Subpanel {
+                        target: GearView::SlideshowInterval,
+                        icon: Some(Icon::Timer),
+                        value: strings::seek_step(s.slideshow_interval_secs),
+                    },
+                });
+                return (None, items);
+            }
             let mut items = vec![
                 GearItem {
                     label: strings::menu_speed().to_string(),
-                    enabled: s.has_media,
+                    enabled: s.has_media && s.profile.speed,
                     kind: ItemKind::Subpanel {
                         target: GearView::Speed,
                         icon: Some(Icon::Speed),
@@ -1048,6 +1120,18 @@ fn build_view(view: GearView, s: &MenuState) -> (Option<String>, Vec<GearItem>) 
         GearView::Sleep => (
             Some(strings::text(Key::MenuSleepTimer).to_string()),
             items_from_entries(menu::sleep_entries(&s.sleep)),
+        ),
+        GearView::Rotate => (
+            Some(strings::text(Key::MenuRotate).to_string()),
+            items_from_entries(menu::rotation_entries(s, can.rotate)),
+        ),
+        GearView::View360 => (
+            Some(strings::menu_360().to_string()),
+            items_from_entries(menu::projection_entries(s, false)),
+        ),
+        GearView::SlideshowInterval => (
+            Some(strings::text(Key::SettingSlideshowInterval).to_string()),
+            items_from_entries(menu::slideshow_interval_entries(s.slideshow_interval_secs)),
         ),
     }
 }

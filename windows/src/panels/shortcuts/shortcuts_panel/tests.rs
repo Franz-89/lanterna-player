@@ -75,8 +75,30 @@ fn every_binding_shows_up_exactly_once() {
         .flat_map(|g| &g.entries)
         .map(|e| e.alternatives.len())
         .sum();
-    // Only the two numpad zoom keys and the ten numpad digit keys are folded into their twins.
-    assert_eq!(chords, input::BINDINGS.len() - 12);
+    // The numpad zoom twins (2 in 360, 4 in Images), Ctrl+Numpad0 (1), and the ten numpad digits fold into their twins.
+    assert_eq!(chords, input::BINDINGS.len() - 17);
+    let images = groups
+        .iter()
+        .find(|g| g.title == "Images")
+        .expect("Images topic present");
+    assert!(
+        images
+            .entries
+            .iter()
+            .any(|e| e.description == "Start / stop slideshow")
+    );
+    assert!(
+        images
+            .entries
+            .iter()
+            .any(|e| e.description == "Fit / actual size")
+    );
+    assert!(
+        images
+            .entries
+            .iter()
+            .any(|e| e.description == "Rotate clockwise")
+    );
     assert!(
         groups
             .iter()

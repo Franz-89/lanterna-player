@@ -89,7 +89,7 @@ impl App {
             auto_hide: self.profile.auto_hide,
             controls_visible: self.controls_visible,
             has_media: self.has_media,
-            paused: self.st.paused,
+            paused: self.profile.play_pause && self.st.paused,
             eof_reached: self.st.eof_reached,
             settings_open: self.settings_open,
             menu_open: self.menu_open,
@@ -138,6 +138,7 @@ impl App {
             || self.pressed.is_some()
             || self.focus.is_some()
             || self.look.is_some()
+            || self.image_pan.is_some()
             || self.orient_pressed;
         if busy || self.last_activity.elapsed() < theme::HIDE_AFTER {
             // Check again later; a pointer resting on the controls keeps them.

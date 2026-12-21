@@ -201,8 +201,10 @@ impl App {
             self.fill_screen = false;
         }
         self.end_look(false);
+        self.end_image_pan();
         self.cancel_view_motion();
         self.sync_orient();
+        self.sync_bar();
         if p.is_360() != was_360 {
             self.osd(if p.is_360() {
                 Key::Osd360On

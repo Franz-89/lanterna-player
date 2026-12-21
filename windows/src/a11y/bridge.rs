@@ -477,6 +477,15 @@ impl App {
                 }
                 usable
             }
+            ElemId::Bar(WidgetId::Slideshow) => {
+                let usable = self
+                    .bar_info(WidgetId::Slideshow)
+                    .is_some_and(|i| i.enabled);
+                if usable {
+                    self.toggle_slideshow();
+                }
+                usable
+            }
             ElemId::SettingRow(row_id) => {
                 let Some(i) = self.settings_row_index(row_id) else {
                     return false;

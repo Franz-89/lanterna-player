@@ -28,6 +28,12 @@ fn every_expected_icon_exists_and_stays_within_the_24x24_box() {
         Icon::GraphicEq,
         Icon::FormatListBulleted,
         Icon::Check,
+        Icon::ZoomIn,
+        Icon::ZoomOut,
+        Icon::RotateRight,
+        Icon::Slideshow,
+        Icon::Timer,
+        Icon::View360,
     ];
     assert_eq!(Icon::COUNT, required.len());
     for icon in Icon::ALL {

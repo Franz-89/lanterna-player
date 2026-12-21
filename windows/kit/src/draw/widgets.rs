@@ -16,6 +16,12 @@ pub enum WidgetId {
     Mute,
     Volume,
     Subtitles,
+    /// Image mode: toggles fit / actual size.
+    Zoom,
+    /// Image mode: rotates 90 degrees clockwise.
+    Rotate,
+    /// Image mode: starts or stops the slideshow.
+    Slideshow,
     Settings,
     Pip,
     /// Opens the list of TVs (shown only when one is known).

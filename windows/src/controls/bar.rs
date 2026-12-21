@@ -77,6 +77,11 @@ impl App {
             has_subtitles,
             subtitles_on: self.st.subtitle_track.is_some()
                 || self.st.secondary_subtitle_track.is_some(),
+            is_360: self.is_360(),
+            loading: self.loading,
+            image_zoomed: self.image_view_state().is_some_and(|s| !s.fit),
+            slideshow: self.st.slideshow,
+            can_slideshow: self.folder.is_some_and(|(_, count)| count > 1),
             gear_open: self.gear_open,
             cast_available: self.cast_available(),
             casting: tv.is_some(),

@@ -256,6 +256,8 @@ pub struct App {
     /// The manual 360 choice of the menu for the current file.
     pub(crate) proj_choice: Option<ProjectionOverride>,
     pub(crate) look: Option<LookDrag>,
+    /// Active pan drag on a zoomed flat image (last client pixel position).
+    pub(crate) image_pan: Option<(i32, i32)>,
     pub(crate) inertia: Option<Inertia>,
     pub(crate) inertia_t: Instant,
     /// Start and end of the running animated reset of the view.
