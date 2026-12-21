@@ -64,6 +64,18 @@ final class InputController {
             guard controls.hasMedia, !controls.isAudio else { return false }
             controls.togglePip()
             return true
+        // The sleep timer works without a file too.
+        case .cycleSleepTimer:
+            controls.series.cycleSleepTimer()
+            return true
+        case .skipChapter:
+            guard controls.hasMedia else { return false }
+            controls.series.skipNow()
+            return true
+        case .markIntro:
+            guard controls.hasMedia else { return false }
+            controls.series.markIntro()
+            return true
         default: break
         }
         guard controls.hasMedia, let player = player() else { return false }
@@ -115,7 +127,7 @@ final class InputController {
         case .toggleFillScreen: controls.toggleFillScreen()
         case .nextFile: controls.stepFile(forward: true)
         case .previousFile: controls.stepFile(forward: false)
-        case .toggleFullscreen, .leaveFullscreen, .togglePip, .look, .zoomView, .resetView: break
+        case .toggleFullscreen, .leaveFullscreen, .togglePip, .skipChapter, .markIntro, .cycleSleepTimer, .look, .zoomView, .resetView: break
         }
         return true
     }

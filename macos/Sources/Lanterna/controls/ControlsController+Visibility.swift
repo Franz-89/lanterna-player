@@ -22,6 +22,7 @@ extension ControlsController {
             }
         }
         if event.type == .leftMouseDown { barPressed() }
+        if event.type == .keyDown, hasMedia, series.handleKey(event) { return nil }
         if event.type == .keyDown, handleBarKey(event) { return nil }
         activity()
         return event
@@ -38,13 +39,15 @@ extension ControlsController {
         switch event.keyCode {
         case 48:
             // Tab goes on to the system when the bar has nothing to focus, and always with Full Keyboard Access on.
-            guard hasMedia, view.isShown || bar.focused != nil, !NSApp.isFullKeyboardAccessEnabled, !bar.focusOrder().isEmpty else { return false }
+            guard hasMedia, view.isShown || hasKeyboardFocus || !view.visiblePrompts.isEmpty, !NSApp.isFullKeyboardAccessEnabled,
+                !bar.focusOrder().isEmpty || !view.visiblePrompts.isEmpty
+            else { return false }
             if event.isARepeat { return true }
             activity()
             moveBarFocus(backwards: shift)
             return true
         case 49, KeyMap.returnKey, KeyMap.keypadEnter:
-            if bar.focused != nil {
+            if hasKeyboardFocus {
                 activity()
                 if !event.isARepeat { activateBarFocus() }
                 return true
@@ -56,7 +59,7 @@ extension ControlsController {
             activity()
             return true
         case KeyMap.escape:
-            guard bar.focused != nil, !window.isPip else { return false }
+            guard hasKeyboardFocus, !window.isPip else { return false }
             clearBarFocus()
             activity()
             return true

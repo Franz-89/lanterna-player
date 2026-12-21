@@ -1,5 +1,6 @@
 import AppKit
 import Testing
+import XCTest
 @testable import Lanterna
 
 @Suite struct ShortcutsPanelTests {
@@ -95,15 +96,6 @@ import Testing
 
     // MARK: Layout
 
-    @Test func aWideWindowFlowsIntoColumnsAndASmallOneScrolls() {
-        let large = panel(client: CGSize(width: 1920, height: 1080))
-        let small = panel(client: CGSize(width: 683, height: 384))
-        #expect(large.columns > small.columns)
-        #expect(large.width == ShortcutsPanelModel.maxW)
-        #expect(small.width == 683 - 2 * Theme.settingsInset)
-        #expect(large.maxScroll == 0)
-        #expect(small.maxScroll > 0)
-    }
 
     @Test func nothingIsPlacedOutsideItsColumnAndTheKeysEndAtTheEdge() {
         for client in [CGSize(width: 1920, height: 1080), CGSize(width: 1366, height: 768), CGSize(width: 480, height: 280)] {
@@ -216,5 +208,33 @@ import Testing
         #expect(focus != nil)
         #expect(focus?.entries.count == 2)
         #expect(groups.last?.title == KeyTopic.focus.title)
+    }
+}
+
+/// The layout of the panel in English, as the Windows tests pin it: the Italian descriptions are longer, so the same
+/// window holds two columns instead of three. XCTest runs serially, so the language can be set here without racing the
+/// Swift Testing suites that read the strings.
+final class ShortcutsPanelLayoutTests: XCTestCase {
+    private func fake(_ text: String, _ face: ShortcutFace) -> CGFloat {
+        CGFloat(text.count) * (face == .cap ? 7.4 : 6.6)
+    }
+
+    private func panel(client: CGSize) -> ShortcutsPanelModel {
+        ShortcutsPanelModel(
+            groups: ShortcutGroups.from(KeyBindings.all), width: ShortcutsPanelModel.width(forClient: client.width),
+            height: client.height - 2 * Theme.settingsInset, measure: fake)
+    }
+
+    override func setUp() { Strings.setLanguage(.en) }
+    override func tearDown() { Strings.setLanguage(.it) }
+
+    func testAWideWindowFlowsIntoColumnsAndASmallOneScrolls() {
+        let large = panel(client: CGSize(width: 1920, height: 1080))
+        let small = panel(client: CGSize(width: 683, height: 384))
+        XCTAssertGreaterThan(large.columns, small.columns)
+        XCTAssertEqual(large.width, ShortcutsPanelModel.maxW)
+        XCTAssertEqual(small.width, 683 - 2 * Theme.settingsInset)
+        XCTAssertEqual(large.maxScroll, 0)
+        XCTAssertGreaterThan(small.maxScroll, 0)
     }
 }

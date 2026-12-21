@@ -48,12 +48,16 @@ extension ControlsController {
                 lastActivity = Date()
             }
             speech.settingsOpenChanged(open)
+            series.overlayChanged()
             syncBar()
             reschedule()
         }
         created.onPlayPlaylistItem = { [weak self] index, path in self?.playPlaylistItem(index: index, path: path) }
         created.onLanguageChanged = { [weak self] in self?.onLanguageChanged?() }
-        created.onSettingChanged = { [weak self] row in self?.onSettingChanged?(row) }
+        created.onSettingChanged = { [weak self] row in
+            self?.series.settingsChanged()
+            self?.onSettingChanged?(row)
+        }
         created.speechRows = { [weak self] in
             self?.speech.spaceUsed ?? 0
         }

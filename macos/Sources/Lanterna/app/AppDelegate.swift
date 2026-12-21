@@ -229,6 +229,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             switch reason {
             case .error: openFailed(Strings.cannotOpen)
             case .eof:
+                // The next episode, or a sleep timer waiting for the end, may take the end of the file first.
+                let end = controls.hasMedia && !controls.cast.isActive ? controls.series.fileEnded() : .carryOn
+                if end != .carryOn { return }
                 // "Repeat folder": after the last file the first one starts again (the playlist wraps).
                 if controls.repeatMode == .folder, controls.hasMedia, controls.canStep(forward: true) {
                     controls.stepFile(forward: true, play: true)
@@ -305,6 +308,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         shutDown = true
         // A TV that is being cast to is stopped first (a few seconds at most).
         controls?.stopSubtitleSync()
+        controls?.series.introStop()
         controls?.cast.shutdown()
         controls?.speech.shutdown()
         remember()
@@ -316,6 +320,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Keeps the window frame and the volume for the next launch (a `--measure` run leaves them alone).
     private func remember() {
         guard !measure, let settings = controller?.settings else { return }
-        WindowMemory.save(settings: settings, volume: controller?.currentState()?.volume, window: window.rememberedGeometry)
+        WindowMemory.save(settings: settings, volume: controls?.series.rememberedVolume(controller?.currentState()?.volume) ?? controller?.currentState()?.volume, window: window.rememberedGeometry)
     }
 }

@@ -43,6 +43,12 @@ enum KeyAction: Equatable {
     case zoomView(steps: Int)
     /// R (360 video only): back to the initial view.
     case resetView
+    /// X : skips the intro, recap, credits or preview being played.
+    case skipChapter
+    /// ⇧X : marks where the intro of the series starts, then where it ends.
+    case markIntro
+    /// T : the sleep timer's next setting.
+    case cycleSleepTimer
 
     /// Whether the action belongs to 360 video: elsewhere the key is left alone.
     var needs360: Bool {
@@ -96,6 +102,7 @@ enum KeyMap {
             case ".": return .speedStep(direction: 1)
             case "g": return .audioDelay(step: -DelayFormat.audioStep)
             case "h": return .audioDelay(step: DelayFormat.audioStep)
+            case "x": return .markIntro
             default: return nil
             }
         }
@@ -119,6 +126,8 @@ enum KeyMap {
         case "b": return .repeatAb
         case "z": return .toggleFillScreen
         case "r": return .resetView
+        case "x": return .skipChapter
+        case "t": return .cycleSleepTimer
         default:
             if let digit = Int(key), (0...9).contains(digit) { return .seekPercent(digit) }
             return nil
