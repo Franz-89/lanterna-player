@@ -20,8 +20,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var pendingFile: MediaFiles.OpenRequest?
     /// The address sheet is on screen.
     var addressSheetOpen = false
-    /// Now Playing, media keys and the system's recent-documents list are fed (a test turns them off, so it never
-    /// touches the person's media keys or recent items).
+    /// Whether `NowPlaying` is created: Control Center, the media keys and the Dock menu. A test turns it off so it
+    /// never touches the person's media keys. It does not affect the recent-documents list (that is `systemRecents`).
     var integratesWithSystem = true
     /// The system's list of recent documents (Dock, Finder).
     var systemRecents: RecentStore = SystemRecentStore()

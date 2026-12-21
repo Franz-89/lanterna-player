@@ -6,9 +6,10 @@ extension SettingsController {
         SettingsRows.rows(for: settings, speechBytes: speechRows?() ?? 0)
     }
 
-    /// Draws the rows again with the current space (the models were deleted).
+    /// Draws the rows again with the current space (the models were deleted). Only when the settings are what the
+    /// shared panel shows: the Statistics or another panel in the slot keeps its own rows.
     func refreshSpeechRows() {
-        guard let panel, let settings = player()?.settings else { return }
+        guard content == .settings, let panel, let settings = player()?.settings else { return }
         panel.refreshLanguage(rows: rows(for: settings))
     }
 }

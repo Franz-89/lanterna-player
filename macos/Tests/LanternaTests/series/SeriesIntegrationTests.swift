@@ -612,6 +612,24 @@ final class SeriesIntegrationTests: XCTestCase {
         XCTAssertEqual(announced.last, Strings.text(.osdSleepPaused))
     }
 
+    func testPassthroughBeginningDuringTheFadeGivesTheVolumeBack() {
+        controls.localState.volume = 70
+        series.setSleepTimer(.minutes(minutes: 15))
+        advance(15 * 60_000 - 4_000)
+        play(at: 12)
+        XCTAssertNotNil(series.fadeBase)
+        let faded = volumes.count
+        controls.localState.audioPassthrough = true
+        advance(1_000)
+        play(at: 13)
+        XCTAssertNil(series.fadeBase, "the receiver has the volume now")
+        XCTAssertEqual(volumes.last, 70)
+        XCTAssertGreaterThan(volumes.count, faded)
+        advance(1_000)
+        play(at: 14)
+        XCTAssertEqual(volumes.last, 70, "the fade does not touch the volume again")
+    }
+
     func testTurningTheTimerOffGivesTheVolumeBack() {
         controls.localState.volume = 70
         series.setSleepTimer(.minutes(minutes: 15))

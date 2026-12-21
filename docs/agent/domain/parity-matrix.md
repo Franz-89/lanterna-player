@@ -34,6 +34,7 @@ GOTCHAS:
 - Differences by design:
   - Updates: Windows only (windows/src/updates, features/windows-updates); macOS ships a dmg; the Linux Flatpak updates from Lanterna's signed Flatpak repository through Flatpak itself (system/build-linux); the auto-update setting and rows exist only on Windows.
   - Cast firewall and public-network prompts: Windows only (windows/src/cast/firewall.rs, Defender Firewall); macOS and Linux need none.
+  - Casting an address: macOS and Linux disable the cast menu entry and button while an address plays (the TV cannot be given a stream the app does not serve, so it only fails); Windows still offers it.
   - Always on top: unavailable on Wayland, so Linux shows a hint (`pip_keep_on_top_hint`, linux/src/pip/ui.rs) and PiP is not pinned; the app cannot read or set its window position on Wayland, so Linux saves size and maximised state only, x/y stay 0 (linux/src/window/geometry.rs).
   - Window chrome: Windows uses the native caption and has no in-window top bar nor menu bar (context popup, taskbar thumbnail buttons); macOS has a custom top bar (TopBarView.swift), a full menu bar and a Dock menu; Linux has a libadwaita header bar (hidden in full screen and PiP) with a menu button and F10.
   - Single instance: Windows tags the window and forwards files (windows/src/app/single.rs); Linux uses GApplication; macOS relies on LaunchServices.

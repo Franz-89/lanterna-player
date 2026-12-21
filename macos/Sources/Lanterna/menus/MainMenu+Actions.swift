@@ -100,7 +100,7 @@ extension MainMenu {
     @objc func toggleFullscreen(_ sender: Any?) { window.toggleFullScreen(nil) }
 
     @objc func toggleMute(_ sender: Any?) {
-        if controls.passthroughVolumeNotice() { return }
+        if controls.passthroughBlocksMute() { return }
         let muted = !controls.state.muted
         player()?.setMuted(muted)
         controls.osd(muted ? Strings.muted : Strings.unmuted)

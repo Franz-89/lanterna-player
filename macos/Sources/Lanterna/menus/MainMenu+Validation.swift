@@ -17,7 +17,8 @@ extension MainMenu {
             is360: controls.look.is360,
             playerWindowIsKey: NSApp.keyWindow === window,
             pip: window.isPip, audio: controls.isAudio, canRepeatAb: controls.canRepeatAb, playlistCount: controls.folder?.count ?? 0,
-            passthrough: controls.passthroughActive)
+            passthrough: controls.passthroughActive, muted: controls.state.muted,
+            address: SourceName.isAddress(controls.state.path ?? ""))
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {

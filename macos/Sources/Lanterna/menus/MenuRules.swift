@@ -66,6 +66,9 @@ struct MenuContext: Equatable {
     var playlistCount = 0
     /// The audio goes to a receiver, which has the volume.
     var passthrough = false
+    var muted = false
+    /// The open file is a network address.
+    var address = false
 }
 
 enum MenuRules {
@@ -75,10 +78,14 @@ enum MenuRules {
         case .alwaysOnTop: return !c.pip
         case .statistics: return c.hasMedia && !c.pip
         // The volume is the receiver's while the audio goes out as a bitstream.
-        case .volumeUp, .volumeDown, .mute: return c.hasMedia && !c.passthrough
+        case .volumeUp, .volumeDown: return c.hasMedia && !c.passthrough
+        // A mute that is on can be turned off whatever the audio output.
+        case .mute: return c.hasMedia && (!c.passthrough || c.muted)
+        // A TV cannot play an address the app does not serve: the entry would only fail.
+        case .castMenu: return c.hasMedia && !c.address
         case .about, .open, .openAddress, .close, .fullscreen, .recentMenu, .settings, .shortcuts, .sleepMenu, .introMenu: return true
         case .playPause, .seekForward, .seekBack, .speedUp, .speedDown,
-             .speedMenu, .castMenu, .repeatMenu, .cycleRepeat:
+             .speedMenu, .repeatMenu, .cycleRepeat:
             return c.hasMedia
         // Subtitle files only go on a video (audio files show no subtitles).
         case .loadSubtitles: return c.hasMedia && !c.audio

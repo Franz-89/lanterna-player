@@ -478,8 +478,9 @@ final class BottomBarView: NSView {
         // The receiver has the volume: the controls stay where they are for the pointer (which says so), but a screen
         // reader finds them unavailable and is told why.
         let help = new.volumeBlocked ? Strings.text(.volumePassthrough) : nil
-        mute.accessibilityUnavailable = new.volumeBlocked
-        mute.setAccessibilityHelp(help)
+        // A mute that is already on can still be turned off.
+        mute.accessibilityUnavailable = new.volumeBlocked && !new.muted
+        mute.setAccessibilityHelp(new.muted ? nil : help)
         volume.accessibilityUnavailable = new.volumeBlocked
         volume.setAccessibilityHelp(help)
         volume.accessibilityValueText = Strings.percent(new.muted ? 0 : new.volume)

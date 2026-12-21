@@ -5,9 +5,9 @@ description: HTTP and HTTPS playback, address identity in recents and resume, an
 tags: [network, playback, address]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T16:54:51+01:00
+timestamp: 2026-12-21T17:05:40+01:00
 covers: [core/src/media/address.rs, macos/ffi/src/address.rs, macos/Tests/LanternaTests/network/**]
-src_hash: 26c84358ad2b
+src_hash: 36038325eea3
 ---
 PURPOSE: open a direct HTTP(S) media source, including HLS or DASH, with the same playback and library controls as a local source.
 ENTRY: `media::address::parse`, `Player::open_address` → `Shared::load_address`. Windows `App::prompt_address` / `paste_address` → `Engine::open`. macOS File ▸ Address… (⌘L) → `AppDelegate.openAddressSheet` (`AddressDialog` sheet), ⌘V → `AppDelegate.pasteAddress`, both → `openAddress`.
@@ -24,7 +24,7 @@ RULES:
 - A finite, fully seekable, non-adaptive source is eligible for seek and taskbar previews. Thumbnail address jobs disable nested references. Adaptive manifests can expose a finite live window, so they use the iconic taskbar representation and omit seek frames. Recent address rows omit thumbnail I/O.
 - The opening log line and Statistics panel and clipboard report use `address::log_label` to omit address user info, query and fragment. Playback logs show the loaded speed and negotiated audio mode.
 - Display names (window title, file-name OSD, recents, playlist) come from `address::display_name`: last path segment, else host, never user info, query or fragment, no percent-decoding. `address::stream_title` drops an mpv `media-title` that is derived from the address and keeps real stream metadata titles.
-- Windows and macOS supply the input, recents and OSD flows; Linux has the core API with an open UI gap. macOS parses through `parseAddress` (FFI over `media::address::parse`), shows names with `SourceName.display` and refuses the input with the same invalid-address notice; core `on_address_error` reaches `AppDelegate` as the network notice. The system recent-documents list (shared with Finder) never gets an address because it would keep the credentials; the app's own recents do, as in core. Address rows have no covers or thumbnails; seek previews only follow `address_preview`.
+- Windows and macOS supply the input, recents and OSD flows; Linux has the core API with an open UI gap. macOS parses through `parseAddress` (FFI over `media::address::parse`), shows names with `SourceName.display` and refuses the input with the same invalid-address notice; core `on_address_error` reaches `AppDelegate` as the network notice. The system recent-documents list (shared with Finder) never gets an address because it would keep the credentials; the app's own recents do, as in core. Address rows have no covers or thumbnails, and Now Playing asks for its picture only once `address_preview` is true for the load (no second connection otherwise); the cast menu and button are off for an address; seek previews only follow `address_preview`.
 - The bundled libmpv (`macos/tools/build-deps.sh`) is built with `--disable-network` and only file, pipe, subfile and data protocols, so it cannot open an address, and it has no S/PDIF muxer; debug builds fall back to the Homebrew libmpv. App Transport Security does not apply: libmpv opens its own sockets.
 CHANGE: address validation, per-load options or preview eligibility → `media::address`; open/failure flow → core player and Windows engine; bundle support → libmpv build. Verify HTTP resume and HLS segment rejection with a network-enabled libmpv.
 SEE: features/playback-engine, features/resume-recent, features/dialogs, features/thumbnails, features/platform-services, system/release-ci, domain/parity-matrix
