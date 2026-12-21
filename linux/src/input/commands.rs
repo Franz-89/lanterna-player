@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Instant;
 
 use adw::prelude::*;
 use gtk::{gdk, glib};
@@ -30,6 +31,8 @@ pub(crate) fn to_key(key: gdk::Key, keycode: u32) -> Option<Key> {
         gdk::Key::Page_Up | gdk::Key::KP_Page_Up => Key::PageUp,
         gdk::Key::Page_Down | gdk::Key::KP_Page_Down => Key::PageDown,
         gdk::Key::Tab | gdk::Key::ISO_Left_Tab => Key::Tab,
+        gdk::Key::Home | gdk::Key::KP_Home => Key::Home,
+        gdk::Key::End | gdk::Key::KP_End => Key::End,
         gdk::Key::F1 | gdk::Key::KP_F1 => Key::F1,
         gdk::Key::F10 => Key::F10,
         gdk::Key::F11 => Key::F11,
@@ -113,6 +116,21 @@ impl Inner {
         } else {
             self.empty.is_shown() && self.empty.has_focus()
         };
+        // On the speaker or the volume slider the arrows (and, on the slider, Home, End and the
+        // page keys) set the volume.
+        if wanted && let Some(id) = self.s.borrow().focus {
+            let casting = self.cast_active();
+            let current = self
+                .cast_bar_overrides()
+                .map_or_else(|| self.controller.state().volume, |t| t.volume);
+            let max = crate::a11y::volume_max(casting);
+            if let Some((v, unmute)) =
+                input::volume_focus_key(id, k, mods_of(state), repeat, current, max)
+            {
+                self.set_volume_by_key(v, unmute, casting);
+                return glib::Propagation::Stop;
+            }
+        }
         let Some(cmd) = input::map_key(k, mods_of(state), focus_active) else {
             return glib::Propagation::Proceed;
         };
@@ -141,6 +159,20 @@ impl Inner {
         }
         self.execute(cmd);
         glib::Propagation::Stop
+    }
+
+    /// Sets the volume from a key on the focused speaker or slider, like the keys and the wheel.
+    fn set_volume_by_key(self: &Rc<Self>, v: f64, unmute: bool, casting: bool) {
+        if casting {
+            self.cast_set_volume(v);
+        } else {
+            self.controller.set_volume(v);
+            if unmute && v > 0.0 && self.controller.state().muted {
+                self.controller.set_muted(false);
+            }
+            self.osd(move || i18n::volume(v), theme::OSD_HOLD);
+        }
+        self.sync_bar();
     }
 
     /// The focused widget takes text or lives in a popover: it handles the keys itself.
@@ -236,6 +268,43 @@ impl Inner {
                     self.seek_by(f64::from(d) * 60.0);
                 }
             }
+            Command::SeekPercent(n) => {
+                let duration = self.view_duration();
+                if duration > 0.0 {
+                    let n = n.min(9);
+                    let target = duration * f64::from(n) / 10.0;
+                    if self.cast_active() {
+                        self.cast_seek_to(target);
+                    } else {
+                        self.controller.seek_exact(target);
+                        self.s.borrow_mut().seek_shown = Some((target, Instant::now()));
+                    }
+                    self.osd(
+                        move || {
+                            i18n::seek_percent(n * 10, &crate::platform::util::fmt_time(target))
+                        },
+                        theme::OSD_HOLD,
+                    );
+                    self.sync_bar();
+                }
+            }
+            Command::FrameStep(d) => {
+                // Frames exist only in a paused video.
+                if st.paused && !self.is_audio() {
+                    self.controller.frame_step(d > 0);
+                    self.osd(
+                        move || {
+                            if d > 0 {
+                                i18n::frame_forward().to_owned()
+                            } else {
+                                i18n::frame_back().to_owned()
+                            }
+                        },
+                        theme::OSD_HOLD,
+                    );
+                }
+            }
+            Command::ToggleSubtitles => self.toggle_subtitles(),
             Command::VolumeStep(d) => {
                 let v = input::stepped_volume(st.volume, d, settings.volume_step);
                 self.controller.set_volume(v);
@@ -471,7 +540,7 @@ impl Inner {
     // ------------------------------------------------------------------ keyboard focus
 
     /// Takes the focus ring off the control that has it.
-    pub(crate) fn focus_clear(&self) {
+    pub(crate) fn focus_clear(self: &Rc<Self>) {
         let Some(id) = self.s.borrow_mut().focus.take() else {
             return;
         };
@@ -481,6 +550,7 @@ impl Inner {
             }
         });
         self.layer.queue_draw();
+        self.sync_volume_expand();
     }
 
     /// Tab and Shift+Tab: the focus ring moves along the controls of the bar.
@@ -510,6 +580,7 @@ impl Inner {
             }
         });
         self.layer.queue_draw();
+        self.sync_volume_expand();
     }
 }
 

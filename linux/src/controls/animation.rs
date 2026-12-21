@@ -18,6 +18,7 @@ impl Inner {
             Target::Panel => m.panel_t,
             Target::ViewReset => 0.0,
             Target::Hover(id) => m.bar.widget(id).map_or(0.0, |w| w.hover_t),
+            Target::VolumeExpand => m.bar.volume_expand_t(),
         });
         {
             let mut s = self.s.borrow_mut();
@@ -66,6 +67,9 @@ impl Inner {
                         if let Some(w) = m.bar.widget_mut(id) {
                             w.hover_t = v;
                         }
+                    }
+                    Target::VolumeExpand => {
+                        m.bar.set_volume_expand(v);
                     }
                 }
             }

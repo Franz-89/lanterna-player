@@ -5,7 +5,7 @@ description: Folder or explicit-selection playlist model (order, repeat, shuffle
 tags: [playlist, library, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T15:20:32+01:00
+timestamp: 2026-12-21T15:27:22+01:00
 covers: [core/src/library/playlist.rs, core/src/library/playlist/**, core/tests/integration/playlist.rs, windows/src/panels/playlist/**, windows/src/panels/playlist.rs, macos/Sources/Lanterna/panels/playlist/**, linux/src/panels/playlist/**, linux/src/panels/playlist.rs]
 src_hash: 8fadd70754c8
 ---

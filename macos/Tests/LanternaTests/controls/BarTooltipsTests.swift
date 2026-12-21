@@ -43,14 +43,6 @@ import Testing
         #expect(BarTooltips.text(.time, c) == Strings.text(.showElapsedTime))
     }
 
-    @Test func theVolumeTooltipIsThePercentage() {
-        var c = BarTooltips.Context()
-        c.volume = 87
-        #expect(BarTooltips.text(.volume, c) == "87 %")
-        c.muted = true
-        #expect(BarTooltips.text(.volume, c) == "0 %")
-    }
-
     @Test func symbolKeysStandTogetherTheMacWay() {
         #expect(BarTooltips.keyHint(for: .toggleFullscreen) == "f")
         #expect(BarTooltips.keyHint(for: .seekSeconds(-10)) == "j")

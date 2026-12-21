@@ -176,7 +176,7 @@ pub fn describe(m: &Model, w: f32, h: f32) -> Vec<Spec> {
                 ));
             }
         }
-        for widget in m.bar.widgets.iter().filter(|w| w.visible) {
+        for widget in &m.bar.a11y_widgets() {
             out.push(bar_spec(m, widget, bar, panel.is_some()));
         }
         if let Some(view) = m.orient {
@@ -209,7 +209,9 @@ pub fn describe(m: &Model, w: f32, h: f32) -> Vec<Spec> {
 pub(super) fn bar_name(m: &Model, w: &Widget) -> String {
     let v = &m.bar.view;
     match w.id {
-        WidgetId::PlayPause => if v.paused {
+        WidgetId::PlayPause => if v.has_media && v.ended {
+            i18n::acc_replay()
+        } else if v.paused {
             i18n::acc_play()
         } else {
             i18n::acc_pause()
@@ -237,7 +239,10 @@ pub(super) fn bar_name(m: &Model, w: &Widget) -> String {
         }
         .to_string(),
         WidgetId::Volume => i18n::acc_volume().to_string(),
+        WidgetId::Subtitles if !v.has_subtitles => i18n::subtitles_unavailable().to_string(),
         WidgetId::Subtitles => i18n::acc_subtitles().to_string(),
+        WidgetId::Settings => i18n::settings_title().to_string(),
+        WidgetId::Pip => i18n::picture_in_picture().to_string(),
         WidgetId::Cast => i18n::acc_cast().to_string(),
         WidgetId::Fullscreen => if v.fullscreen {
             i18n::acc_windowed()

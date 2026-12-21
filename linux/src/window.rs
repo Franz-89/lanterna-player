@@ -97,7 +97,7 @@ pub fn build(
     // A music file starts as the compact window: its own minimum, not the video one.
     if audio_primed() {
         window.set_size_request(
-            theme::AUDIO_MIN_W as i32,
+            theme::AUDIO_WINDOW_MIN_W as i32,
             audio_window_size(0, HEADER_MIN_H).1,
         );
     } else {

@@ -177,6 +177,7 @@ text_functions! {
     acc_pause => AccPause,
     acc_play => AccPlay,
     acc_previous => AccPrevious,
+    acc_replay => AccReplay,
     acc_seek => AccSeek,
     acc_subtitles => AccSubtitles,
     acc_cast => AccCast,
@@ -265,6 +266,7 @@ text_functions! {
     settings_close => SettingsClose,
     settings_footnote => SettingsFootnote,
     settings_title => SettingsTitle,
+    subtitles_unavailable => SubtitlesUnavailable,
     shortcuts_close => ShortcutsClose,
     shortcuts_spoken_or => ShortcutsSpokenOr,
     shortcuts_title => ShortcutsTitle,
@@ -319,6 +321,24 @@ pub fn seek_value(position: &str, duration: &str) -> String {
 /// Text of `key` with the `{name}` placeholders replaced by `values`.
 pub fn text_with(key: Key, values: &[(&str, &str)]) -> String {
     format_text(key, values)
+}
+
+/// "50% · 05:00": the OSD of the digit keys.
+pub fn seek_percent(percent: u8, time: &str) -> String {
+    format_text(
+        Key::OsdSeekPercent,
+        &[("percent", &percent.to_string()), ("time", time)],
+    )
+}
+
+/// The remaining time as the bar shows it: a minus sign, then `m:ss`.
+pub fn remaining_time(secs: f64) -> String {
+    remaining_time_text(&crate::platform::util::fmt_bar_time(secs))
+}
+
+/// The remaining-time text of an already formatted `time`.
+pub fn remaining_time_text(time: &str) -> String {
+    format_text(Key::RemainingTime, &[("time", time)])
 }
 
 /// A signed delay with the language's millisecond unit: "+100 ms", "\u{2212}50 ms", "0 ms".

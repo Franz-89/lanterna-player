@@ -5,6 +5,7 @@ use crate::app::state::Inner;
 use crate::app::state::alive;
 use crate::controls::layout;
 use crate::controls::layout::WidgetId;
+use crate::controls::volume::VolumeTrack;
 use crate::draw::anim::Target;
 use crate::{i18n, theme};
 use adw::prelude::*;
@@ -40,6 +41,7 @@ impl Inner {
         if let Some(id) = hot {
             self.animate(Target::Hover(id), 1.0, theme::HOVER_ANIM);
         }
+        self.sync_volume_expand();
         self.update_tooltip();
     }
 
@@ -69,6 +71,7 @@ impl Inner {
         if self.s.borrow().pressed.is_none() {
             self.set_hot(None);
         }
+        self.sync_volume_expand();
         self.update_tooltip();
         self.schedule_idle();
     }
@@ -142,7 +145,11 @@ impl Inner {
                 _ => Drag::None,
             };
         }
-        self.drag_to(x);
+        if id == WidgetId::Seek {
+            self.volume_expand_reset();
+        }
+        self.drag_to(x, false);
+        self.sync_volume_expand();
         self.update_tooltip();
         self.layer.queue_draw();
     }
@@ -160,7 +167,7 @@ impl Inner {
             (s.pressed, s.drag)
         };
         if drag != Drag::None {
-            self.drag_to(x);
+            self.drag_to(x, true);
             self.update_tooltip();
         } else if let Some(id) = pressed {
             // A button shows as pressed only while the pointer is still over it.
@@ -210,6 +217,7 @@ impl Inner {
             });
         }
         self.sync_bar();
+        self.sync_volume_expand();
         self.schedule_idle();
         self.layer.queue_draw();
     }
@@ -237,7 +245,7 @@ impl Inner {
         };
         let Some(id) = pressed else { return };
         if drag != Drag::None {
-            self.drag_to(x);
+            self.drag_to(x, true);
         }
         let activate = drag == Drag::None && self.hit(x, y) == Some(id);
         self.layer.with(|m| {
@@ -281,11 +289,13 @@ impl Inner {
         self.sync_bar();
         let hot = self.hit(x, y);
         self.set_hot(hot);
+        self.sync_volume_expand();
         self.layer.queue_draw();
     }
 
-    /// Moves the dragged slider to the pointer.
-    fn drag_to(self: &Rc<Self>, x: f32) {
+    /// Moves the dragged slider to the pointer. `dragging` is false for the press itself: the knob
+    /// only snaps to 100 % while it is being dragged.
+    fn drag_to(self: &Rc<Self>, x: f32, dragging: bool) {
         let drag = self.s.borrow().drag;
         let id = match drag {
             Drag::Seek => WidgetId::Seek,
@@ -312,7 +322,8 @@ impl Inner {
             }
             Drag::Volume if self.cast_active() => self.cast_set_volume((frac * 100.0).round()),
             Drag::Volume => {
-                let v = (frac * 100.0).round();
+                // Two parts: normal volume, then the boost to 130 % after the gap at 100 %.
+                let v = VolumeTrack::new(rect.w).volume(frac as f32, dragging);
                 self.controller.set_volume(v);
                 // Dragging the slider unmutes, like the keys and the wheel (all three apps).
                 if v > 0.0 && self.controller.state().muted {

@@ -16,6 +16,7 @@ extension ControlsController {
 
     /// The window turned compact or came back: the controls take the matching layout.
     @objc func pipChanged(_ notification: Notification) {
+        dismissTransient()
         view.setPip(window.isPip)
         subtitleLift.setPip(window.isPip)
         if let tracking = pipTracking {

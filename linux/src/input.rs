@@ -8,6 +8,7 @@ use crate::i18n;
 use crate::i18n::Key as Text;
 
 mod bindings;
+mod volume_keys;
 mod wheel;
 
 use crate::input::Modifier::Alt;
@@ -15,6 +16,7 @@ use crate::input::Modifier::Ctrl;
 use crate::input::Modifier::Plain;
 use crate::input::Modifier::Shift;
 pub(crate) use bindings::*;
+pub(crate) use volume_keys::volume_focus_key;
 pub(crate) use wheel::*;
 
 /// A key, independent of the toolkit. Letters are lower case.
@@ -31,6 +33,8 @@ pub enum Key {
     PageUp,
     PageDown,
     Tab,
+    Home,
+    End,
     F1,
     F10,
     F11,
@@ -53,8 +57,12 @@ pub enum Command {
     SeekSecs(f64),
     /// Seek by `settings.seek_step_secs` in the direction of the sign.
     SeekStep(i32),
+    /// The digit keys: jump to 0-90 % of the file.
+    SeekPercent(u8),
     /// Shift+arrow: one frame while paused, otherwise one minute.
     FrameOrMinute(i32),
+    /// `,` and `.`: one frame back or forward while paused.
+    FrameStep(i32),
     /// Volume in steps of `settings.volume_step`.
     VolumeStep(i32),
     ToggleMute,
@@ -65,6 +73,8 @@ pub enum Command {
     PreviousChapter,
     NextFile,
     PreviousFile,
+    /// C: subtitles on or off.
+    ToggleSubtitles,
     CycleSubtitles,
     CycleAudio,
     /// G and H: the subtitle delay by this many milliseconds.
@@ -282,6 +292,8 @@ fn key_name(key: Key, spoken: bool) -> String {
         Key::Escape => text(Text::KeyEsc),
         Key::Backspace => text(Text::KeyBackspace),
         Key::Tab => text(Text::KeyTab),
+        Key::Home => "Home".to_string(),
+        Key::End => "End".to_string(),
         Key::PageUp => text(Text::KeyPageUp),
         Key::PageDown => text(Text::KeyPageDown),
         Key::Print => text(Text::KeyPrintScreen),
@@ -317,6 +329,7 @@ pub fn repeats(cmd: Command) -> bool {
             | Command::SeekSecs(_)
             | Command::VolumeStep(_)
             | Command::FrameOrMinute(_)
+            | Command::FrameStep(_)
             | Command::LookStep { .. }
             | Command::ZoomView(_)
             | Command::SubtitleDelay(_)

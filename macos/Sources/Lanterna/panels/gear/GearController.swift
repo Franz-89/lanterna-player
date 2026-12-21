@@ -195,7 +195,10 @@ final class GearController: NSObject {
 
     private func animate(to target: Double) {
         animation = (progress, target, CACurrentMediaTime())
-        guard link == nil, let created = host?.displayLink(target: self, selector: #selector(tick(_:))) else {
+        // A running fade only changes direction.
+        if link != nil { return }
+        // A window nobody sees has no frames to fade over.
+        guard host?.window?.isVisible == true, let created = host?.displayLink(target: self, selector: #selector(tick(_:))) else {
             finish(target)
             return
         }
