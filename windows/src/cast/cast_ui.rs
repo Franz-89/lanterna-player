@@ -262,10 +262,8 @@ impl App {
         };
         let id = self.cast.next_session;
         self.cast.next_session += 1;
-        self.end_countdown_cancelled("a cast started");
         // A sleep-timer fade in progress is not the user's volume: send and keep the real one.
         let volume = self.series.fade.base.unwrap_or(self.st.volume);
-        self.restore_volume();
         // A file that has just ended starts from the beginning on the TV (same rule on every platform).
         let start_at =
             lanterna_core::cast::jobs::start_position(self.st.position, self.st.duration);
@@ -301,6 +299,9 @@ impl App {
             known.device.ip,
             start_at
         );
+        // The cast really starts: whoever casts is awake, and a fade gives the volume back.
+        self.end_countdown_cancelled("a cast started");
+        self.restore_volume();
         // Casting and the speech work compete for the same disk, ffmpeg and graphics card: whatever generates
         // or translates subtitles stops (with its servers), and does not come back by itself.
         self.speech_cancel(false);

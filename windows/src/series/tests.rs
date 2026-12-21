@@ -210,10 +210,29 @@ fn a_fade_gives_the_volume_back_when_casting_or_passthrough_starts_or_the_file_c
 }
 
 #[test]
-fn only_another_load_counts_as_the_user_being_awake() {
-    let a = std::time::Instant::now();
-    let b = a + std::time::Duration::from_secs(1);
-    assert!(!other_load(Some(a), a), "late event of the same load");
-    assert!(other_load(Some(a), b));
-    assert!(other_load(None, a));
+fn only_another_file_counts_as_the_user_being_awake() {
+    assert!(
+        !other_load(Some("a.mkv"), "a.mkv"),
+        "late event or the Insta360 switch"
+    );
+    assert!(other_load(Some("a.mkv"), "b.mkv"));
+    assert!(other_load(None, "a.mkv"));
+}
+
+#[test]
+fn the_pause_of_the_timer_holds_the_next_episode_until_it_is_reported() {
+    use super::next::{FileEnd, decide_file_end};
+    use super::{TickPlan, tick_plan};
+    // The beat after the timer fired: still waiting for the pause.
+    assert_eq!(tick_plan(true, true), TickPlan::Sleeping);
+    assert_eq!(
+        decide_file_end(true, false, true, false, false, false, true),
+        FileEnd::Stop,
+        "the end of the file is held while the pause is on its way"
+    );
+    assert_eq!(
+        decide_file_end(false, false, true, false, false, false, true),
+        FileEnd::Advanced,
+        "nothing stays held once the pause was reported or the user resumed"
+    );
 }

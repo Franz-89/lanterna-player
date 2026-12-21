@@ -39,9 +39,10 @@ pub(super) fn decide_next_prompt_key(
     }
 }
 
-/// What the end of a file means. In picture-in-picture (`pip`) no countdown can show, so a file
-/// that would have had one (`pip_eligible`: the following episode, the setting on, no repeat or
-/// A-B loop, a trigger, not cancelled) plays to its real end and then the next episode starts.
+/// What the end of a file means. In picture-in-picture no countdown can show, so a file that would
+/// have had one (`pip_advance`: in picture-in-picture, and the following episode, the setting on, no
+/// repeat or A-B loop, a trigger, not cancelled) plays to its real end and then the next episode
+/// starts.
 pub(super) fn decide_file_end(
     sleep_stopped: bool,
     overlay_held: bool,
@@ -49,8 +50,7 @@ pub(super) fn decide_file_end(
     next_cancelled: bool,
     sleep_plays_through: bool,
     is_last: bool,
-    pip: bool,
-    pip_eligible: bool,
+    pip_advance: bool,
 ) -> FileEnd {
     if sleep_stopped || overlay_held {
         return FileEnd::Stop;
@@ -61,7 +61,7 @@ pub(super) fn decide_file_end(
     if next_cancelled {
         return FileEnd::Stop;
     }
-    if pip && pip_eligible {
+    if pip_advance {
         return FileEnd::Advanced;
     }
     if sleep_plays_through && !is_last {
@@ -225,14 +225,13 @@ impl App {
         }
         let next_finished_at_eof = self.series.next.file_ended();
         let decision = decide_file_end(
-            false,
+            self.series.sleep_stopped,
             false,
             next_finished_at_eof,
             self.series.next.is_cancelled(),
             self.series.sleep.plays_through(),
             is_last,
-            self.win.is_pip(),
-            self.next_autoplay_eligible(),
+            self.win.is_pip() && self.next_autoplay_eligible(),
         );
         if decision == FileEnd::Advanced && !next_finished_at_eof && self.win.is_pip() {
             log::info!("next episode: file ended in picture-in-picture, playing next");
@@ -328,23 +327,23 @@ mod tests {
     #[test]
     fn cancelled_countdown_stops_even_with_end_of_playlist_sleep_timer() {
         assert_eq!(
-            decide_file_end(false, false, false, true, true, false, false, false),
+            decide_file_end(false, false, false, true, true, false, false),
             FileEnd::Stop
         );
         assert_eq!(
-            decide_file_end(false, true, true, false, true, false, false, false),
+            decide_file_end(false, true, true, false, true, false, false),
             FileEnd::Stop
         );
         assert_eq!(
-            decide_file_end(false, false, false, false, true, false, false, false),
+            decide_file_end(false, false, false, false, true, false, false),
             FileEnd::Advanced
         );
         assert_eq!(
-            decide_file_end(false, false, true, false, false, false, false, false),
+            decide_file_end(false, false, true, false, false, false, false),
             FileEnd::Advanced
         );
         assert_eq!(
-            decide_file_end(false, false, false, false, false, false, false, false),
+            decide_file_end(false, false, false, false, false, false, false),
             FileEnd::Continue
         );
     }
@@ -353,36 +352,36 @@ mod tests {
     fn picture_in_picture_starts_the_next_episode_only_when_the_countdown_was_allowed() {
         // Eligible: plays to its end, then the next episode starts.
         assert_eq!(
-            decide_file_end(false, false, false, false, false, false, true, true),
+            decide_file_end(false, false, false, false, false, false, true),
             FileEnd::Advanced
         );
         // Cancelled with Esc before.
         assert_eq!(
-            decide_file_end(false, false, false, true, false, false, true, true),
+            decide_file_end(false, false, false, true, false, false, true),
             FileEnd::Stop
         );
         // Setting off, or last episode: not eligible, the usual end rules apply.
         assert_eq!(
-            decide_file_end(false, false, false, false, false, false, true, false),
+            decide_file_end(false, false, false, false, false, false, false),
             FileEnd::Continue
         );
         assert_eq!(
-            decide_file_end(false, false, false, false, false, true, true, false),
+            decide_file_end(false, false, false, false, false, true, false),
             FileEnd::Continue
         );
         // The sleep timer fired in this file.
         assert_eq!(
-            decide_file_end(true, false, false, false, false, false, true, true),
+            decide_file_end(true, false, false, false, false, false, true),
             FileEnd::Stop
         );
         // A panel open holds it, as in the normal window.
         assert_eq!(
-            decide_file_end(false, true, false, false, false, false, true, true),
+            decide_file_end(false, true, false, false, false, false, true),
             FileEnd::Stop
         );
         // Outside picture-in-picture eligibility alone changes nothing.
         assert_eq!(
-            decide_file_end(false, false, false, false, false, false, false, true),
+            decide_file_end(false, false, false, false, false, false, false),
             FileEnd::Continue
         );
     }

@@ -37,8 +37,8 @@ pub(crate) enum SkipShown {
 pub(crate) struct PowerCountdown {
     /// Tells the answer of this dialog from a late one of an earlier dialog.
     pub id: u64,
-    /// The load that was open when the countdown began.
-    pub loaded_at: Option<std::time::Instant>,
+    /// The file that was open when the countdown began.
+    pub path: Option<String>,
     pub action: SleepAction,
     /// Clock reading (ms) at which the PC goes down.
     pub deadline_ms: u64,
@@ -64,6 +64,9 @@ pub(crate) struct SeriesState {
     pub power: Box<dyn Power>,
     pub countdown: Option<PowerCountdown>,
     pub countdown_seq: u64,
+    /// The timer just ran out and the pause it asked for has not been reported yet: the
+    /// next-episode countdown and the end of the file are held.
+    pub sleep_stopped: bool,
     pub fade: Fade,
     pub skip_shown: SkipShown,
     /// Text of the skip prompt's message as last shown.
@@ -91,6 +94,7 @@ impl SeriesState {
             power,
             countdown: None,
             countdown_seq: 0,
+            sleep_stopped: false,
             fade: Fade::default(),
             skip_shown: SkipShown::Hidden,
             skip_message: None,
@@ -108,7 +112,8 @@ impl SeriesState {
 pub(crate) enum TickPlan {
     /// Run the next-episode and skip ticks.
     Prompts,
-    /// The sleep timer ran out in this beat: no tick may start a file; the prompts go.
+    /// The sleep timer ran out in this beat or its pause is still on its way: no tick may start a
+    /// file; the prompts go.
     Sleeping,
     /// The prompts may not show: they wait and hide.
     Held,
@@ -148,13 +153,13 @@ impl App {
         self.series.next = NextEpisode::new(trigger);
         self.series.next_counting = false;
         self.series.auto_kind = None;
+        self.series.sleep_stopped = false;
         // Whoever opens another file is awake; late events of the open file are not that.
-        let loaded = info.loaded_at;
         let awake = self
             .series
             .countdown
             .as_ref()
-            .is_some_and(|c| sleep::other_load(c.loaded_at, loaded));
+            .is_some_and(|c| sleep::other_load(c.path.as_deref(), &info.path));
         if awake {
             self.end_countdown_cancelled("another file was opened");
         }
@@ -276,7 +281,10 @@ impl App {
     pub fn on_series_timer(&mut self) {
         let now = self.series_now_ms();
         let fired = self.tick_sleep(now);
-        match tick_plan(fired, self.series_prompts_allowed()) {
+        match tick_plan(
+            fired || self.series.sleep_stopped,
+            self.series_prompts_allowed(),
+        ) {
             TickPlan::Prompts => {
                 if !self.tick_next(now) {
                     self.tick_skip(now);
@@ -284,7 +292,11 @@ impl App {
             }
             // Pausing is asynchronous: no tick may start a file or skip in the beat the timer
             // fired, and the prompts go.
-            TickPlan::Sleeping => self.series_hide_prompts(),
+            TickPlan::Sleeping => {
+                // The countdown does not run while the pause is on its way.
+                self.series.next.hold(now);
+                self.series_hide_prompts();
+            }
             TickPlan::Held => {
                 // Hidden prompts do not use up the automatic skip or the countdown.
                 self.series.skip.hold(now);

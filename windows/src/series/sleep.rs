@@ -11,7 +11,6 @@ use lanterna_core::media::sleep::{POWER_COUNTDOWN_SECS, SLEEP_MINUTES, SleepActi
 use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
 use windows::Win32::Foundation::HWND;
 
 /// The settings the sleep key goes through, in order.
@@ -77,9 +76,10 @@ pub(crate) fn power_goes_ahead(answer: PowerAnswer, deadline_passed: bool) -> bo
     }
 }
 
-/// Whether a load that reports `loaded` is another file than the one open when the countdown began
-/// (`counting`); late events of the same load are not.
-pub(crate) fn other_load(counting: Option<Instant>, loaded: Instant) -> bool {
+/// Whether a load of `loaded` is another file than the one open when the countdown began
+/// (`counting`). The same path again (late events, the Insta360 preview and original switching
+/// places) is not: nobody opened anything.
+pub(crate) fn other_load(counting: Option<&str>, loaded: &str) -> bool {
     counting != Some(loaded)
 }
 
@@ -110,6 +110,7 @@ impl App {
         let now = self.series_now_ms();
         log::info!("sleep timer: set to {setting:?}");
         self.series.sleep.set(setting, now);
+        self.series.sleep_stopped = false;
         if setting == SleepSetting::Off {
             self.end_countdown_cancelled("the timer was turned off");
             self.restore_volume();
@@ -182,6 +183,9 @@ impl App {
     pub(crate) fn sleep_fire(&mut self) {
         let action = self.settings.sleep_action;
         log::info!("sleep timer: ended, {action:?}");
+        // Pausing is asynchronous: until the player says so, the countdown and the end of the file
+        // are held. A file that is already paused has nothing to wait for.
+        self.series.sleep_stopped = action != SleepAction::Close && !self.st.paused;
         match action {
             SleepAction::Pause => {
                 if !self.st.paused {
@@ -241,7 +245,7 @@ impl App {
         log::info!("sleep timer: countdown before {action:?} started");
         self.series.countdown = Some(PowerCountdown {
             id,
-            loaded_at: self.info.as_ref().map(|i| i.loaded_at),
+            path: self.info.as_ref().map(|i| i.path.clone()),
             action,
             deadline_ms: self.series_now_ms() + u64::from(POWER_COUNTDOWN_SECS) * 1000,
             stop,

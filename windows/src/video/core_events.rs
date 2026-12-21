@@ -186,6 +186,10 @@ impl App {
         if let Some(id) = self.st.subtitle_track {
             self.last_subtitle_track = Some(id);
         }
+        // The pause the timer asked for arrived, or the user resumed a file that was already paused.
+        if self.st.paused || old.paused {
+            self.series.sleep_stopped = false;
+        }
         if self.has_media && old.paused != self.st.paused {
             if !self.st.eof_reached && !self.cast_active() {
                 self.pop_glyph(!self.st.paused);
