@@ -82,6 +82,10 @@ impl Inner {
         if self.s.borrow().popover_open || self.key_target_is_own() {
             return glib::Propagation::Proceed;
         }
+        // A dialog is modal: a shortcut must not act behind it, even when a button has the focus.
+        if self.dialog_blocks_keys() {
+            return glib::Propagation::Proceed;
+        }
         // Held keys repeat the press: remember which are down to tell the repeats from presses.
         // By the key itself: Shift turns Tab into ISO_Left_Tab, the physical key stays the same.
         let repeat = !self.s.borrow_mut().held.insert(keycode);
@@ -169,6 +173,8 @@ impl Inner {
     fn set_volume_by_key(self: &Rc<Self>, v: f64, unmute: bool, casting: bool) {
         if casting {
             self.cast_set_volume(v);
+        } else if self.passthrough_volume_notice() {
+            return;
         } else {
             self.controller.set_volume(v);
             if unmute && v > 0.0 && self.controller.state().muted {
@@ -312,6 +318,7 @@ impl Inner {
             Command::SkipIntro => self.skip_now(),
             Command::MarkIntro => self.mark_intro(),
             Command::CycleSleepTimer => self.cycle_sleep_timer(),
+            Command::VolumeStep(_) if self.passthrough_volume_notice() => {}
             Command::VolumeStep(d) => {
                 let v = input::stepped_volume(st.volume, d, settings.volume_step);
                 self.controller.set_volume(v);
@@ -339,6 +346,9 @@ impl Inner {
             Command::ToggleFillScreen => self.toggle_fill_screen(),
             Command::ShowPlaylist => self.toggle_playlist(),
             Command::OpenFile => self.open_dialog(),
+            Command::OpenAddress => self.address_dialog(),
+            Command::PasteAddress => self.paste_address(),
+            Command::ShowStatistics => self.toggle_statistics(),
             Command::Screenshot if self.is_audio() => {}
             Command::Screenshot => self.screenshot(),
             Command::Quit => self.window.close(),
@@ -368,6 +378,16 @@ impl Inner {
 
     /// Mutes or unmutes and says which of the two happened.
     pub(crate) fn toggle_mute_with_osd(self: &Rc<Self>) {
+        // Turning a mute off is always allowed; turning it on is the receiver's business.
+        let st = self.controller.state();
+        if crate::controls::passthrough::mute_locked(
+            st.audio_passthrough,
+            self.cast_active(),
+            st.muted,
+        ) && self.passthrough_volume_notice()
+        {
+            return;
+        }
         self.controller.toggle_mute();
         let muted = self.controller.state().muted;
         self.osd(
@@ -525,13 +545,12 @@ impl Inner {
             self.osd_error(|| i18n::screenshot_failed().to_owned());
             return;
         };
-        let title = self
-            .s
-            .borrow()
-            .media_path
-            .as_ref()
-            .and_then(|p| p.file_stem())
-            .map(|s| s.to_string_lossy().into_owned());
+        let title = self.s.borrow().media_path.as_ref().map(|p| {
+            let name = lanterna_core::media::address::display_name(p);
+            std::path::Path::new(&name)
+                .file_stem()
+                .map_or(name.clone(), |s| s.to_string_lossy().into_owned())
+        });
         let stamp = glib::DateTime::now_local()
             .ok()
             .and_then(|t| t.format("%Y-%m-%d %H-%M-%S").ok())

@@ -61,6 +61,7 @@ fn rows_come_in_titled_groups_and_the_new_options_round_trip() {
         (RowId::SubtitleBackground, 1),
         (RowId::RememberRecent, 0),
         (RowId::ClearerDialogue, 1),
+        (RowId::AudioPassthrough, 1),
     ] {
         assert!(apply_change(&mut s, Change { row, index }));
         let rows = rows_for(&s, 0);
@@ -68,6 +69,7 @@ fn rows_come_in_titled_groups_and_the_new_options_round_trip() {
     }
     assert_eq!(s.subtitle_scale, lanterna_core::SubtitleSize::ExtraLarge);
     assert!(s.subtitle_background && s.clearer_dialogue && !s.remember_recent);
+    assert!(s.audio_passthrough);
     let rows = rows_for(&s, 0);
     assert_eq!(
         rows.iter()
@@ -815,4 +817,18 @@ fn the_skip_and_next_episode_rows_save_their_choices() {
 
 fn row_label(rows: &[Row], id: RowId) -> &'static str {
     rows[at(rows, id)].label
+}
+
+#[test]
+fn the_passthrough_row_follows_the_clearer_dialogue_with_its_hint() {
+    let rows = rows_for(&Settings::default(), 0);
+    let i = at(&rows, RowId::AudioPassthrough);
+    assert_eq!(i, at(&rows, RowId::ClearerDialogue) + 1);
+    assert_eq!(i + 1, at(&rows, RowId::VolumeStep));
+    assert_eq!(rows[i].label, i18n::text(i18n::Key::SettingPassthrough));
+    assert_eq!(
+        rows[i].hint,
+        Some(i18n::text(i18n::Key::SettingPassthroughHint))
+    );
+    assert_eq!(rows[i].selected(), 0);
 }

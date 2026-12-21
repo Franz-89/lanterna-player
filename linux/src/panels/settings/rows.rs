@@ -195,6 +195,16 @@ pub fn rows_with(s: &Settings, speech_bytes: u64, models_view: &ModelsView) -> V
             },
         },
         Row {
+            id: RowId::AudioPassthrough,
+            detail: None,
+            disabled: Vec::new(),
+            label: i18n::text(i18n::Key::SettingPassthrough),
+            hint: Some(i18n::text(i18n::Key::SettingPassthroughHint)),
+            control: Control::Switch {
+                on: s.audio_passthrough,
+            },
+        },
+        Row {
             id: RowId::VolumeStep,
             detail: None,
             disabled: Vec::new(),

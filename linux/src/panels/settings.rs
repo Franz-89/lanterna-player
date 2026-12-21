@@ -62,7 +62,33 @@ pub enum RowId {
     SpeechSpace,
     RememberRecent,
     ClearerDialogue,
+    /// Send the undecoded sound to a receiver (HDMI or S/PDIF).
+    AudioPassthrough,
     CastQuality,
+    /// The button of the statistics panel that copies the report.
+    StatisticsCopy,
+    StatisticsSource,
+    StatisticsContainer,
+    StatisticsVideoCodec,
+    StatisticsAudioCodec,
+    StatisticsResolution,
+    StatisticsFps,
+    StatisticsHdr,
+    StatisticsDolbyVision,
+    StatisticsBitrate,
+    StatisticsHwdec,
+    StatisticsDecoderDropped,
+    StatisticsOutputDropped,
+    StatisticsAvSync,
+    StatisticsAudioOutput,
+}
+
+/// What the panel in the settings slot shows: the settings, or the read-only statistics (same
+/// rows, scrolling, keyboard and accessibility, without the footnote).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PanelKind {
+    Settings,
+    Statistics,
 }
 
 impl RowId {
@@ -279,8 +305,24 @@ pub fn apply_change(s: &mut Settings, c: Change) -> bool {
         RowId::SaveSubtitles => s.save_subtitles_next_to_video = c.index == 1,
         // Buttons and information, not settings: the application handles their actions itself.
         RowId::SpeechSpace | RowId::GraphicsCard | RowId::ProcessorCheck => {}
+        RowId::StatisticsCopy
+        | RowId::StatisticsSource
+        | RowId::StatisticsContainer
+        | RowId::StatisticsVideoCodec
+        | RowId::StatisticsAudioCodec
+        | RowId::StatisticsResolution
+        | RowId::StatisticsFps
+        | RowId::StatisticsHdr
+        | RowId::StatisticsDolbyVision
+        | RowId::StatisticsBitrate
+        | RowId::StatisticsHwdec
+        | RowId::StatisticsDecoderDropped
+        | RowId::StatisticsOutputDropped
+        | RowId::StatisticsAvSync
+        | RowId::StatisticsAudioOutput => {}
         RowId::RememberRecent => s.remember_recent = c.index == 1,
         RowId::ClearerDialogue => s.clearer_dialogue = c.index == 1,
+        RowId::AudioPassthrough => s.audio_passthrough = c.index == 1,
         RowId::CastQuality => {
             s.cast_quality = CAST_QUALITIES
                 .get(c.index)

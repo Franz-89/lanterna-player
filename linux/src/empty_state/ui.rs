@@ -35,6 +35,7 @@ impl Inner {
         if self
             .layer
             .read(|m| matches!(m.panel, Some(panel::Panel::Playlist(_))))
+            || self.statistics_showing()
         {
             self.close_panel();
         }

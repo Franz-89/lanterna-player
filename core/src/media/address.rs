@@ -97,6 +97,28 @@ pub fn log_label(source: &str) -> String {
     format!("{scheme}://{host}/{path}")
 }
 
+/// `text` with every HTTP(S) address in it reduced to [`log_label`]: for lines an outside library
+/// writes (mpv warnings can quote the full address it was given, credentials and query included).
+pub fn redact_text(text: &str) -> String {
+    let lower = text.to_ascii_lowercase();
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while let Some(found) = ["http://", "https://"]
+        .iter()
+        .filter_map(|p| lower[at..].find(p).map(|i| at + i))
+        .min()
+    {
+        out.push_str(&text[at..found]);
+        let end = text[found..]
+            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | ')' | ']'))
+            .map_or(text.len(), |i| found + i);
+        out.push_str(&log_label(&text[found..end]));
+        at = end;
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
 /// Name shown for a source: the last path segment of an HTTP(S) address (host when the path is
 /// empty), or the file name of a local path. Never includes user info, query or fragment.
 pub fn display_name(path: &Path) -> String {
@@ -138,6 +160,24 @@ pub fn stream_title<'a>(path: &Path, title: &'a str) -> Option<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn library_log_lines_lose_credentials_query_and_fragment_of_every_address() {
+        let line = "Opening https://user:secret@h.test/a/b.m3u8?token=abc#x, then (HTTP://k.test/c?d=1) failed: \"http://u:p@z.test:81/q?k=v\"";
+        let out = redact_text(line);
+        assert_eq!(
+            out,
+            "Opening https://h.test/a/b.m3u8 then (HTTP://k.test/c) failed: \"http://z.test:81/q\""
+        );
+        for secret in ["secret", "token", "abc", "u:p", "d=1", "k=v"] {
+            assert!(!out.contains(secret), "{secret} in {out}");
+        }
+        // Text without an address is untouched.
+        assert_eq!(
+            redact_text("no address, 100% sure"),
+            "no address, 100% sure"
+        );
+    }
 
     #[test]
     fn addresses_keep_path_and_query_case() {

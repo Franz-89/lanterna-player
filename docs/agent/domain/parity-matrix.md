@@ -5,7 +5,7 @@ description: What differs between the Windows, macOS and Linux apps today, which
 tags: [parity, platforms]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T18:18:25+01:00
+timestamp: 2026-12-21T19:59:38+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -19,17 +19,16 @@ GOTCHAS:
 - Open gaps (fix on the named platform):
   - macOS and Linux lack the Playback menu entry, QR/link/code panel, connected-phone list and phone session start, stop and exit integration. They expose no localized browser remote, playback or playlist commands, track and speed selection, full-screen control, skip prompts, thumbnails or live state over SSE. Core owns the browser assets and authenticated LAN protocol. Platform permission integration follows each OS.
   - Series playback and "Mark the intro" (Playback ▸ Series intro, Shift+X; the intro found by sound in the other episodes of the folder) are on all three apps. The intro fingerprint (`media::intro`) is core. macOS shows the clock as `1:05` in "Mark intro end here (started at 1:05)" where Windows writes `01:05`, and its menu bar copy of the start entry carries no ⇧X hint.
-  - macOS and Linux open an explicitly selected Insta360 LRV directly. Windows offers full resolution when a complete original is beside it (`windows/src/video/engine.rs`, `windows/src/dialogs/open_files.rs`).
+  - macOS opens an explicitly selected Insta360 LRV directly. Windows and Linux offer full resolution when a complete original is beside it (`windows/src/video/engine.rs`, `windows/src/dialogs/open_files.rs`; Linux `linux/src/app/controller/commands.rs`, `linux/src/dialogs/ui.rs`).
   - macOS cuts a notice wider than `OSD_W` on one line (macos/Sources/Lanterna/controls/OSDView.swift, `byTruncatingTail`); Windows and Linux wrap it onto up to 3 lines (`notice::pill_height`).
   - macOS has no Menu key / Shift+F10 for the context menu (macos/Sources/Lanterna/input/KeyBindings.swift; Windows `Topic::Focus` in windows/src/input/types.rs, Linux linux/src/input.rs have them). Mouse right/Ctrl-click works.
   - macOS has no processor-check or CPU-limit rows in Settings: translation needs an Apple chip (`noAppleChip` in macos panels/settings/SettingsRows.swift); Windows and Linux show the processor check.
   - Taskbar/Dock progress on the app icon: Windows only (windows/src/platform/taskbar.rs, ITaskbarList3); macOS has a Dock menu but no Dock tile progress, Linux has no launcher progress.
   - HDR output is explicit only on macOS (EDR in macos/Sources/Lanterna/video/GLRenderer.swift, HDR.swift); Windows and Linux play HDR with mpv defaults and no tone-mapping options.
   - Pinch: macOS pinch toggles full screen on flat video and zooms 360 (InputController.magnify); Linux pinch zooms 360 only; Windows has no pinch handler. On a 360 video the wheel (two-finger scroll on macOS) zooms everywhere, except over the speaker button and volume slider where it stays the volume; Ctrl (⌘ on macOS) zooms there too.
-  - Linux lacks the Open Address dialog, clipboard shortcut, address recents entry flow, localized input error and network-specific notice. Core shares the address length limit, restricted protocols, network timeout and seek/preview eligibility. macOS has them, but its bundled libmpv is built without network, so addresses only play with a network-enabled libmpv until that build changes.
-  - Linux lacks the passthrough setting row and receiver-volume menu/OSD/accessibility feedback. Core owns the option and reports negotiated output. macOS has them, but its bundled libmpv has no S/PDIF muxer and macOS has no volume media keys.
-  - Linux lacks the glass Statistics panel, once-per-second refresh, clipboard report and shortcut. Core exposes the snapshot and redacted source label.
-  - Playlist steps carry the active speed. Reopening a file on its own restores its remembered speed. A new file opened from outside the playlist starts at 1×. Core shares these rules. macOS and Linux live UI verification is open.
+  - Addresses: macOS and Linux both have the dialog, clipboard shortcut and notices. Linux has no link drag because Windows has none either.
+  - Passthrough: macOS and Linux both have the setting row and receiver-volume feedback. macOS has no volume media keys; Linux also locks the MPRIS volume while the output is negotiated.
+  - Playlist steps carry the active speed. Reopening a file on its own restores its remembered speed. A new file opened from outside the playlist starts at 1×. Core shares these rules. Linux was checked live; macOS live UI verification is open.
   - All three open local file selections and build sibling playlists. Dropped folders are skipped. 360 look by pointer position and Google Cast are outside the current feature set.
 - Differences by design:
   - Updates: Windows only (windows/src/updates, features/windows-updates); macOS ships a dmg; the Linux Flatpak updates from Lanterna's signed Flatpak repository through Flatpak itself (system/build-linux); the auto-update setting and rows exist only on Windows.
@@ -38,6 +37,7 @@ GOTCHAS:
   - Always on top: unavailable on Wayland, so Linux shows a hint (`pip_keep_on_top_hint`, linux/src/pip/ui.rs) and PiP is not pinned; the app cannot read or set its window position on Wayland, so Linux saves size and maximised state only, x/y stay 0 (linux/src/window/geometry.rs).
   - Window chrome: Windows uses the native caption and has no in-window top bar nor menu bar (context popup, taskbar thumbnail buttons); macOS has a custom top bar (TopBarView.swift), a full menu bar and a Dock menu; Linux has a libadwaita header bar (hidden in full screen and PiP) with a menu button and F10.
   - File icons: Windows and macOS show Lanterna's own icons for video, audio and 360 (insv, osv) files (macOS `FileVideo`, `FileAudio`, `FileVideo360` in Info.plist; Windows per-extension associations). Linux can only do it for the 360 types, which are Lanterna's own MIME types (`linux/data/io.github.franz_89.lanterna-player.xml`, icon `video-360`); the icons of standard video and audio MIME types belong to the user's icon theme and an app cannot replace them.
+  - Several files picked in a file manager: Windows merges separate rapid launches into one playlist (`OpenBurst`, windows/src/video/engine.rs); the Linux `.desktop` has `Exec=lanterna %U`, so the file manager hands all selected files to one process and no merge is needed.
   - Single instance: Windows tags the window and forwards files (windows/src/app/single.rs); Linux uses GApplication; macOS relies on LaunchServices.
   - Video surface: Windows embeds mpv in a native window (`wid`), macOS and Linux use the libmpv render API; Linux can switch to dmabuf offload with `LANTERNA_VIDEO=offload` (linux/src/video.rs).
   - Media sessions: SMTC (Windows), Now Playing (macOS), MPRIS (Linux): same feature, other OS API.

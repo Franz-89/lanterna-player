@@ -72,6 +72,9 @@ fn route(action: &Action) -> (&'static str, Option<glib::Variant>) {
         Action::ResetView => ("player.reset-view", None),
         Action::ToggleLevelHorizon => ("player.level-horizon", None),
         Action::OpenFile => ("player.open", None),
+        Action::VolumePassthrough => ("player.disabled", None),
+        Action::OpenAddress => ("player.open-address", None),
+        Action::ShowStatistics => ("player.statistics", None),
         Action::OpenSettings => ("player.settings", None),
         Action::OpenAbout => ("player.about", None),
         Action::TogglePip => ("player.pip", None),
@@ -452,6 +455,8 @@ impl Inner {
         };
         plain("reset-view", true, |i| i.reset_view());
         plain("open", true, |i| i.open_dialog());
+        plain("open-address", true, |i| i.address_dialog());
+        plain("statistics", true, |i| i.toggle_statistics());
         plain("load-subtitles", true, |i| i.load_subtitles_dialog());
         plain("settings", true, |i| i.open_settings());
         plain("about", true, |i| i.open_about());

@@ -11,7 +11,7 @@ Things Claude cannot do alone: listen, use physical devices, or test the screen 
 
 - [ ] Screen reader on the confirmation window (test: `lanterna.exe --debug-ask` from a debug build): does it read the message and both buttons?
 - [ ] Screen reader on the F1 panel: does it read the title, the rows ("Ctrl+O: Apri file") and the Close button?
-- [ ] On Windows, explicitly open an Insta360 LRV from Explorer, the picker, a drop, Recent files and Continue watching. With both lens files or a two-track original beside it, verify each button loads the chosen version. Remove one file of a split pair and verify the preview opens directly. Verify slow-playback fallback, playlist navigation and automatic startup restore never ask.
+- [ ] On Windows and Linux, explicitly open an Insta360 LRV from the file manager, the picker, a drop, Recent files and Continue watching. With both lens files or a two-track original beside it, verify each button loads the chosen version. Remove one file of a split pair and verify the preview opens directly. Verify slow-playback fallback, playlist navigation and automatic startup restore never ask.
 - [ ] On a 360 video on each platform, turn the mouse wheel (macOS: two-finger scroll): the view zooms between 25° and 120° and stops at both ends. Over the speaker button and the volume slider the wheel changes the volume, and Ctrl+wheel (⌘+scroll on macOS) zooms there too. On a flat video the wheel is still the volume.
 
 ## Phone remote control
@@ -36,10 +36,10 @@ Use the network-enabled DLL set alongside the Windows executable. For a developm
 
 ## macOS: addresses, passthrough, statistics and speed
 
-- [ ] With a network-enabled libmpv (the bundled one has no network), open a real MP4 over HTTPS from File ▸ Address… (⌘L) and paste a real address with ⌘V on the video and on the start screen. Check that ⌘V inside the sheet's field still pastes.
+- [ ] Open a real MP4 over HTTPS from File ▸ Address… (⌘L) and paste a real address with ⌘V on the video and on the start screen. Check that ⌘V inside the sheet's field still pastes.
 - [ ] Reopen it from recents after watching past the resume threshold and check it resumes. Check the address is not in the Dock or Finder recent documents.
 - [ ] Open an address with dummy credentials and a query. Check the window title, recents, Statistics copy and Console log show no credentials or query.
-- [ ] With a compatible HDMI receiver and a build that has the S/PDIF muxer, play AC-3 with passthrough on. Check the volume bar, mute, Audio menu and keys are disabled with the notice, VoiceOver reads it, and normal audio has working volume again.
+- [ ] With a compatible HDMI receiver, play AC-3 with passthrough on. Check the volume bar, mute, Audio menu and keys are disabled with the notice, VoiceOver reads it, and normal audio has working volume again.
 - [ ] Open Video ▸ Statistics (⌘I) on a real 4K HDR video: check the rows, that hardware decoding reads VideoToolbox, copy, Esc, scrolling in a small window and VoiceOver. Open another file with the panel open.
 - [ ] Choose 1.5× for one file, advance within its playlist (it carries), reopen the file (it comes back at 1.5×), open a new file from Finder (it starts at 1×).
 
@@ -207,3 +207,11 @@ Use the network-enabled DLL set alongside the Windows executable. For a developm
 - [ ] "Forget the intro of this series" removes the button at once and in the other episodes; marking again replaces the mark; closing and reopening Lanterna keeps the mark. A file with an intro chapter keeps the chapter's range.
 - [ ] File icons: on a Mac, build and open the app, then in Finder check that a `.mp4`/`.mkv` shows the Lanterna video icon, a `.mp3`/`.flac` the audio icon and an `.insv` or `.osv` the 360 icon (after `lsregister -f Lanterna.app` or a relaunch of Finder if the old icon sticks). On Linux, install with `linux/tools/install-local.sh` (or the Flatpak), log in again if needed, and check that `.insv` and `.osv` files show the 360 icon in the file manager and offer Lanterna in "Open with"; `.mp4`, `.mkv` and audio keep the icon theme icons by design.
 - [ ] Start screen with Continue watching rows (all three apps): the small lantern stays visible centred above the title, with the title, button, heading and rows centred as one group. Make the window shorter: rows disappear one by one while the lantern stays; when not even one row fits, the big lantern with the hint returns. Hover, click and Tab on rows still work, and an error message appears above the lantern.
+
+## Linux: addresses, passthrough and statistics
+
+- [ ] On a real Linux desktop, open a real MP4 over HTTPS from Open ▸ Address… (Ctrl+L) and paste a real HLS address with Ctrl+V over a video and on the empty screen. Check there are no seek previews for the live stream and that it appears in recents without a thumbnail.
+- [ ] With a Flatpak and a system build, play AC-3 with an HDMI or S/PDIF receiver and passthrough on. Check the receiver identifies the bitstream and that the slider, speaker, volume keys, Audio menu line, screen reader and a media-key volume change all show the receiver notice. Check what happens when that libmpv has no S/PDIF muxer: the volume should keep working.
+- [ ] Open Statistics on a real 4K HDR video; compare the values with the media, copy the report and read the paste. With an address that has dummy credentials and a query, check the panel, the copied report, the window title and the log show none of them.
+- [ ] Check Statistics with a screen reader and at high DPI, and that opening the panel, changing file and closing it leaves no timer running.
+- [ ] On Linux with passthrough on and an AC-3 file, unplug the receiver (or pick an output that refuses the bitstream) while it plays and at start: the sound should come back decoded within a few seconds, the volume and mute work again, and the next file tries the receiver again. Mute before the receiver starts and check the speaker button turns it off.

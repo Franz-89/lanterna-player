@@ -23,6 +23,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use gtk::glib;
+use lanterna_core::engine::player::PlaybackStatistics;
 use lanterna_core::library::resume::SubtitlePrefs;
 use lanterna_core::{
     EndReason, FilePrefs, MediaInfo, PlaybackState, Player, PlayerListener, Projection,
@@ -117,11 +118,26 @@ pub enum Update {
     /// [`Controller::media`] and [`Controller::tracks`] changed, the rest of the session (path,
     /// remembered delays and tracks, A-B loop, recent-files progress) is the same file's.
     PreviewLoaded(MediaInfo),
+    /// An explicitly opened Insta360 preview has a complete original beside it: the interface asks
+    /// which to play and answers with [`Controller::open_resolved`]. Nothing is opened until then.
+    FullResolution {
+        serial: u64,
+        paths: Vec<PathBuf>,
+        index: usize,
+        original: PathBuf,
+    },
     /// The open Insta360 file plays slowly on this computer and has no LRV preview to switch to.
     SlowPlayback,
     /// The player levels the horizon (or stops) as the settings now say: the 360 picture is drawn
     /// differently.
     LevelApplied,
+    /// Statistics for the open statistics panel's poll `token`: the load they were read for and
+    /// the snapshot (none when nothing is loaded).
+    Statistics {
+        token: Arc<AtomicBool>,
+        loaded_at: Option<Instant>,
+        snapshot: Option<Box<PlaybackStatistics>>,
+    },
 }
 
 type Subscriber = Rc<dyn Fn(&Controller, &Update)>;
@@ -142,6 +158,8 @@ pub struct Controller {
     subtitle_override: Cell<Option<(Option<i64>, Instant)>>,
     /// Speed and audio track the user just picked, kept the same way.
     speed_override: Cell<Option<(f64, Instant)>>,
+    /// See [`Controller::open_serial`].
+    open_serial: Cell<u64>,
     audio_override: Cell<Option<(i64, Instant)>>,
     media: RefCell<Option<MediaInfo>>,
     tracks: RefCell<Vec<Track>>,
@@ -256,6 +274,7 @@ impl Controller {
             mute_override: Cell::new(None),
             subtitle_override: Cell::new(None),
             speed_override: Cell::new(None),
+            open_serial: Cell::new(0),
             audio_override: Cell::new(None),
             media: RefCell::new(None),
             tracks: RefCell::new(Vec::new()),
@@ -389,6 +408,10 @@ impl Controller {
                     self.notify(&Update::PreviewLoaded(info));
                 }
                 Raw::Loaded(info) => {
+                    // The speed belongs to the file: the core reports the one the new file starts
+                    // with (1x, or the one remembered for it, or the playlist's), and a choice made
+                    // a moment before must not hide it.
+                    self.speed_override.set(None);
                     self.recent_loaded(&info);
                     *self.tracks.borrow_mut() = info.tracks.clone();
                     *self.media.borrow_mut() = Some(info.clone());
@@ -458,6 +481,17 @@ impl Controller {
                 Raw::Intro(event) => self.notify(&Update::Intro(event)),
                 Raw::AudioDevice { name, present } => self.on_audio_device(&name, present),
                 Raw::NotOpened => self.notify(&Update::NotOpened),
+                Raw::FullResolution {
+                    serial,
+                    paths,
+                    index,
+                    original,
+                } => self.notify(&Update::FullResolution {
+                    serial,
+                    paths,
+                    index,
+                    original,
+                }),
                 Raw::Rotated {
                     path,
                     degrees,
@@ -487,6 +521,16 @@ impl Controller {
                 Raw::Playlist => self.notify(&Update::Playlist),
                 Raw::SlowPlayback => self.notify(&Update::SlowPlayback),
                 Raw::LevelApplied => self.notify(&Update::LevelApplied),
+                Raw::Statistics {
+                    token,
+                    loaded_at,
+                    snapshot,
+                } if !self.closing.get() => self.notify(&Update::Statistics {
+                    token,
+                    loaded_at,
+                    snapshot,
+                }),
+                Raw::Statistics { .. } => {}
                 Raw::Recent {
                     generation,
                     entries,

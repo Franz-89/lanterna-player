@@ -406,6 +406,8 @@ impl Empty {
         imp.entries
             .borrow()
             .iter()
+            // A network address has no preview picture.
+            .filter(|e| lanterna_core::media::address::from_path(&e.path).is_none())
             .filter(|e| !images.contains_key(&recent::thumb_key(e)))
             .map(|e| (e.path.clone(), recent::resume_position(e).unwrap_or(0.0)))
             .collect()

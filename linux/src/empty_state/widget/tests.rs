@@ -213,7 +213,10 @@ fn rows_shrink_with_the_window_and_none_fitting_shows_only_the_big_lantern() {
         match recent_layout(683.0, h as f32, fit) {
             Some(l) => {
                 assert_eq!(l.rows.len(), fit);
-                assert!(l.block.bottom() <= h as f32 - 16.0 + 1.0);
+                // `visible_rows` keeps 16 px of the height free and the block is centred, so
+                // at least 8 px stay above and below it (1 px for rounding).
+                assert!(l.block.y >= 8.0 - 1.0);
+                assert!(l.block.bottom() <= h as f32 - 8.0 + 1.0);
             }
             None => assert_eq!(fit, 0),
         }

@@ -98,6 +98,12 @@ pub enum Command {
     /// Ctrl+P: the playlist side panel (toggles).
     ShowPlaylist,
     OpenFile,
+    /// Ctrl+L: asks for a network address to open.
+    OpenAddress,
+    /// Ctrl+V: opens the address on the clipboard.
+    PasteAddress,
+    /// Ctrl+I: the statistics panel (toggles).
+    ShowStatistics,
     Screenshot,
     Quit,
     /// Ctrl+, : the settings panel.
@@ -369,6 +375,8 @@ pub fn works_without_media(cmd: Command) -> bool {
         Command::ToggleFullscreen
             | Command::LeaveFullscreen
             | Command::OpenFile
+            | Command::OpenAddress
+            | Command::PasteAddress
             | Command::Quit
             | Command::ShowMenu
             | Command::ShowShortcuts

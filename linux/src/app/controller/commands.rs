@@ -1,8 +1,24 @@
 //! The commands the interface sends to the player: queued, so they never block the main loop.
 
 use lanterna_core::library::playlist::{OpenSelection, OpenSelectionPolicy, prepare_open};
+use lanterna_core::media::address;
+use lanterna_core::media::formats::is_media_file;
+use lanterna_core::video360::insta360::{full_resolution_for_lrv, lrv_original_of};
 
 use super::*;
+
+/// The entry of an explicit selection that is an Insta360 LRV preview whose complete original sits
+/// beside it, with that original's path: only the entry this request starts playing is eligible,
+/// the first media file. Reads the disk, so it runs on the command thread.
+pub(super) fn preview_to_ask_about(paths: &[PathBuf]) -> Option<(usize, PathBuf)> {
+    let single = paths.len() == 1;
+    let index = paths.iter().position(|p| single || is_media_file(p))?;
+    let preview = &paths[index];
+    // The name decides first: most files are not LRVs and need no disk access.
+    lrv_original_of(preview)?;
+    preview.is_file().then_some(())?;
+    Some((index, full_resolution_for_lrv(preview)?))
+}
 
 impl Controller {
     // ---- commands (queued; they never block the main loop)
@@ -34,6 +50,18 @@ impl Controller {
         });
     }
 
+    /// Counts the opens, dialogs and pastes that asked for something to play. An answer that was
+    /// waited for (the clipboard) is dropped when the count moved meanwhile.
+    pub fn open_serial(&self) -> u64 {
+        self.open_serial.get()
+    }
+
+    /// Something else now asks for a file: older pending answers are void. Returns the new count.
+    pub fn bump_open_serial(&self) -> u64 {
+        self.open_serial.set(self.open_serial.get() + 1);
+        self.open_serial.get()
+    }
+
     /// Opens a file; see [`Controller::open_paths`].
     pub fn open(&self, path: PathBuf) {
         self.open_paths(vec![path]);
@@ -52,6 +80,7 @@ impl Controller {
             .into_iter()
             .map(crate::platform::portal::host_path)
             .collect();
+        self.open_serial.set(self.open_serial.get() + 1);
         self.recent.borrow_mut().tracker.cancel_continue();
         self.notify(&Update::Opening);
         if let Some(paths) = (self.request_open)(paths) {
@@ -61,9 +90,46 @@ impl Controller {
 
     /// Queues the opening of `paths` (the renderer is attached). Files that do not exist are left
     /// out, unless that leaves nothing: the failure is then reported for the first one.
+    ///
+    /// When the file this request starts is an Insta360 LRV preview with a complete original beside
+    /// it, nothing opens yet: the interface is asked ([`Update::FullResolution`]).
     pub fn open_now(&self, paths: Vec<PathBuf>) {
+        self.queue_open(paths, true);
+    }
+
+    /// Opens `paths` after the Insta360 question was answered: the answer already chose between the
+    /// preview and the original.
+    pub fn open_resolved(&self, paths: Vec<PathBuf>) {
+        self.queue_open(paths, false);
+    }
+
+    fn queue_open(&self, paths: Vec<PathBuf>, may_ask: bool) {
         let bridge = self.bridge.clone();
+        let serial = self.open_serial.get();
         self.run("open", None, move |p| {
+            // An address is not a file on disk (pruning missing files would drop it) and cannot
+            // join a playlist of files: files win, and the notice names no address.
+            let (addresses, paths): (Vec<_>, Vec<_>) = paths
+                .into_iter()
+                .partition(|path| address::from_path(path).is_some());
+            if paths.is_empty() {
+                let [first, rest @ ..] = addresses.as_slice() else {
+                    return Ok(());
+                };
+                if !rest.is_empty() {
+                    bridge.push(Raw::Error(
+                        "cannot open more than one address at a time".into(),
+                    ));
+                }
+                return p
+                    .open(first)
+                    .inspect_err(|e| bridge.push(Raw::Error(format!("cannot open address: {e}"))));
+            }
+            if !addresses.is_empty() {
+                bridge.push(Raw::Error(
+                    "cannot open an address together with files".into(),
+                ));
+            }
             let selection = prepare_open(
                 paths,
                 OpenSelectionPolicy {
@@ -71,6 +137,21 @@ impl Controller {
                     ..OpenSelectionPolicy::default()
                 },
             );
+            let selection = if may_ask {
+                let paths = selection.into_paths();
+                if let Some((index, original)) = preview_to_ask_about(&paths) {
+                    bridge.push(Raw::FullResolution {
+                        serial,
+                        paths,
+                        index,
+                        original,
+                    });
+                    return Ok(());
+                }
+                OpenSelection::from_paths(paths)
+            } else {
+                selection
+            };
             let first = match &selection {
                 OpenSelection::Single(path) => Some(path.display().to_string()),
                 OpenSelection::Playlist(paths) => paths.first().map(|f| f.display().to_string()),
@@ -85,6 +166,28 @@ impl Controller {
                     first.unwrap_or_default()
                 )))
             })
+        });
+    }
+
+    /// Reads the statistics of the playing file on the player's queue (property reads can wait for
+    /// libmpv) and reports them as [`Update::Statistics`]. Skipped when `token` is cleared before
+    /// the read starts; a newer request replaces one that has not started.
+    pub fn request_statistics(&self, token: Arc<AtomicBool>) {
+        let bridge = self.bridge.clone();
+        self.run("statistics", Some("statistics"), move |p| {
+            if !token.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            // Before the read: a load that begins meanwhile makes the snapshot stale, and the
+            // difference shows when the main loop compares it with the file it has.
+            let loaded_at = bridge.loaded_at();
+            let snapshot = p.statistics()?.map(Box::new);
+            bridge.push(Raw::Statistics {
+                token,
+                loaded_at,
+                snapshot,
+            });
+            Ok(())
         });
     }
 
