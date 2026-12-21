@@ -101,6 +101,8 @@ impl App {
     }
 
     fn open_paths_from(&mut self, paths: Vec<PathBuf>, external: bool) {
+        // Whoever opens a file is awake: no suspend or shut down after it.
+        self.end_countdown_cancelled("another file was requested");
         self.cancel_recent_resume();
         self.stop_recent_thumbs();
         self.loading = true;

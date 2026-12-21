@@ -650,12 +650,15 @@ fn the_video_submenu_holds_aspect_fill_rotation_360_and_the_screenshot() {
         }
     ));
     let playback = items(&e[2]);
-    assert_eq!(playback.len(), 6);
+    assert_eq!(playback.len(), 7);
+    assert!(
+        matches!(&playback[5], Entry::Submenu { label, .. } if label == i18n::text(Key::MenuIntro))
+    );
     assert!(matches!(&playback[0], Entry::Submenu { label, .. } if label == i18n::menu_speed()));
     assert!(
         matches!(&playback[1], Entry::Submenu { label, .. } if label.starts_with(i18n::menu_repeat()))
     );
-    let actions: Vec<&Action> = playback[2..]
+    let actions: Vec<&Action> = playback[2..5]
         .iter()
         .filter_map(|e| match e {
             Entry::Item { action, .. } => Some(action),
@@ -1230,4 +1233,57 @@ fn the_sleep_choices_have_stable_keys() {
     }
     assert_eq!(sleep_setting_from_key("7"), None);
     assert_eq!(sleep_action_from_key("hibernate"), None);
+}
+
+#[test]
+fn the_intro_submenu_marks_the_end_only_after_a_start_and_forgets_only_a_mark() {
+    let mut s = state();
+    let actions = [
+        Action::MarkIntroStart,
+        Action::MarkIntroEnd,
+        Action::ClearIntro,
+    ];
+    let order: Vec<_> = {
+        let entries = build(&s);
+        let Entry::Submenu { items, .. } = entries
+            .iter()
+            .find_map(|top| {
+                match top {
+                Entry::Submenu { items, .. } => items.iter().find(|e| {
+                    matches!(e, Entry::Submenu { label, .. } if label == i18n::text(Key::MenuIntro))
+                }),
+                _ => None,
+            }
+            })
+            .expect("intro submenu in Playback")
+        else {
+            unreachable!()
+        };
+        assert!(matches!(items[2], Entry::Separator));
+        items
+            .iter()
+            .filter_map(|e| match e {
+                Entry::Item { action, .. } => Some(action.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(order, actions);
+    let state_of = |s: &MenuState| actions.clone().map(|a| enabled(&build(s), &a));
+    assert_eq!(state_of(&s), [false, false, false]);
+    s.intro.can_mark = true;
+    assert_eq!(state_of(&s), [true, false, false]);
+    s.intro.start_at = Some(65.0);
+    s.intro.has_mark = true;
+    assert_eq!(state_of(&s), [true, true, true]);
+    assert!(matches!(
+        entry_for(&build(&s), &Action::MarkIntroEnd),
+        Some(Entry::Item { label, .. }) if label.contains("01:05")
+    ));
+    // A mark can be forgotten from a file that cannot be fingerprinted.
+    s.intro = IntroMenu {
+        has_mark: true,
+        ..IntroMenu::default()
+    };
+    assert_eq!(state_of(&s), [false, false, true]);
 }

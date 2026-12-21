@@ -6,6 +6,13 @@ extension ControlsController {
     /// has it. Never true while a TV is cast to (its volume is the one in use).
     var passthroughActive: Bool { state.audioPassthrough }
 
+    /// A mute set before the audio went to a receiver must still be undone (the sound would stay off with no way
+    /// to bring it back), so only turning mute on is blocked. Returns whether it was, with the notice shown.
+    @discardableResult
+    func passthroughBlocksMute() -> Bool {
+        state.muted ? false : passthroughVolumeNotice()
+    }
+
     /// Tells the user where the volume is when the audio goes to a receiver. Returns whether it did, in which case
     /// the caller must not change the volume or the mute.
     @discardableResult

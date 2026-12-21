@@ -13,6 +13,7 @@ final class NowPlaying: NSObject {
     private var artwork: MPMediaItemArtwork?
     private var artworkGeneration = 0
     private var currentPath: String?
+    private var previewAllowed = false
     private let artworkQueue = DispatchQueue(label: "lanterna.artwork", qos: .utility)
 
     init(controller: PlayerController) {
@@ -25,6 +26,7 @@ final class NowPlaying: NSObject {
     func fileLoaded(_ info: MediaInfo) {
         let path = info.path
         currentPath = path
+        previewAllowed = false
         let pos = controller?.folderPosition()
         snapshot = MediaSnapshot(
             hasMedia: true, title: MediaSnapshot.title(mediaTitle: info.title, path: path),
@@ -49,6 +51,9 @@ final class NowPlaying: NSObject {
         snapshot.paused = state.paused
         snapshot.ended = state.eofReached
         snapshot.speed = state.speed
+        // A network video is read a second time only when the core says it can be (a finite, seekable file).
+        previewAllowed = state.path == currentPath && state.addressPreview
+        if previewAllowed, started, let info = pendingArtwork { requestArtwork(info) }
         publish()
     }
 
@@ -174,6 +179,8 @@ final class NowPlaying: NSObject {
     /// A thumbnail at 10 % of the duration, made off the main thread with the shared artwork
     /// generator.
     private func requestArtwork(_ info: MediaInfo) {
+        // An address opens a connection of its own for the picture: wait until the player allows previews for it.
+        if !NowPlayingModel.wantsArtwork(path: info.path, previewAllowed: previewAllowed) { return }
         pendingArtwork = nil
         guard info.kind == .video, info.videoWidth > 0, info.videoHeight > 0,
             let secs = NowPlayingModel.artworkSeconds(duration: info.duration)

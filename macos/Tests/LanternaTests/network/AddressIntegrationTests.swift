@@ -131,6 +131,29 @@ final class AddressIntegrationTests: XCTestCase {
         XCTAssertEqual(hardware, Strings.text(.statisticsSoftware))
     }
 
+    func testASpeechRefreshDoesNotWriteSettingsRowsIntoTheStatisticsPanel() throws {
+        app.delegate.open(.single(clips.first))
+        XCTAssertTrue(waitForFile(clips.first))
+        app.controls.toggleStatistics()
+        XCTAssertTrue(app.controls.statistics.isOpen)
+        let panel = try XCTUnwrap(app.controls.settingsPanel)
+        let rows = app.controls.statistics.rows
+        panel.refreshSpeechRows()
+        app.controls.applySpeechSettings(try XCTUnwrap(app.delegate.controller?.settings))
+        panel.languageChanged()
+        XCTAssertTrue(panel.statisticsOpen)
+        XCTAssertEqual(app.controls.statistics.rows, rows)
+        XCTAssertEqual(panel.panel?.content.model.rows.map(\.id), rows.map(\.id), "the panel still shows the statistics")
+    }
+
+    func testTheCastButtonAndMenuAreOffForAnAddress() throws {
+        let address = server.url("clip.mp4")
+        app.delegate.openAddress(address)
+        XCTAssertTrue(waitForFile(address))
+        XCTAssertFalse(SourceName.isAddress(clips.first))
+        XCTAssertTrue(SourceName.isAddress(app.controls.state.path ?? ""))
+    }
+
     // MARK: Passthrough
 
     func testPassthroughOnWithAFileWithoutSuchAudioKeepsTheVolume() throws {

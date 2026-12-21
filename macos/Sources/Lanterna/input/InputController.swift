@@ -108,7 +108,7 @@ final class InputController {
             }
         case .volumeStep(let direction): stepVolume(by: direction)
         case .toggleMute:
-            if controls.passthroughVolumeNotice() { break }
+            if controls.passthroughBlocksMute() { break }
             let muted = !controls.state.muted
             player.setMuted(muted)
             controls.osd(muted ? Strings.muted : Strings.unmuted)

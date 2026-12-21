@@ -240,6 +240,7 @@ pub fn stop_cast(session_ending: bool) {
 pub fn stop_speech() {
     if let Some(inner) = ACTIVE.with(|a| a.borrow().upgrade()) {
         inner.cancel_subtitle_sync(false);
+        inner.intro_closed();
         inner.speech_shutdown();
         inner.translate_shutdown();
     }

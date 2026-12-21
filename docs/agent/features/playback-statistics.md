@@ -20,6 +20,7 @@ RULES:
 - Read only on demand. Missing properties render as an em dash. Report formatting and translations live in the app.
 - Windows uses the settings row model for keyboard focus, scroll, hit testing and accessibility. The panel uses no mpv overlay or Lua script.
 - macOS reuses its settings overlay (`SettingsController.Content.statistics`, one panel slot) with the same rows and order, formats from `StatisticsRows`, a `Timer` of 1 s that exists only while the panel is open, readings through `PlayerController.readStatistics` (keyed command queue, never the main thread) gated by `ControlsController.loadID`. A new file keeps the panel open with dashes, then its own readings; a failed open closes it. Copy goes to `NSPasteboard` with an OSD notice. Hardware decoding reads the mpv name (`videotoolbox`, `videotoolbox-copy`) or the software text.
+- Anything that redraws the settings rows (speech refresh, language) first checks which content the shared slot shows, so it never writes settings rows into the Statistics panel.
 - Linux has the core snapshot API; its panel integration is open.
 CHANGE: new statistic → core snapshot plus label and read-only Windows row. Verify `core/tests/integration/playback.rs` and Windows menus and shortcuts.
 SEE: features/playback-engine, features/panels-scaffold, features/settings-panel-windows, features/input-shortcuts, features/platform-services, domain/parity-matrix

@@ -22,7 +22,7 @@ extension ControlsController {
             hasSubtitles: info?.tracks.contains { $0.kind == .subtitle } ?? false,
             subtitlesOn: state.subtitleTrack != nil,
             gearOpen: gearOpen,
-            castAvailable: cast.isAvailable,
+            castAvailable: cast.isAvailable && !SourceName.isAddress(state.path ?? ""),
             casting: cast.isActive,
             fullscreen: window.styleMask.contains(.fullScreen),
             showRemaining: showRemaining,
@@ -95,7 +95,7 @@ extension ControlsController {
     }
 
     private func toggleMute() {
-        if passthroughVolumeNotice() { return }
+        if passthroughBlocksMute() { return }
         let muted = !state.muted
         localState.muted = muted
         player?.setMuted(muted)

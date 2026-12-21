@@ -105,7 +105,7 @@ fn make_episode(file: &Path, at: Option<f64>, background: u32) -> bool {
 enum Event {
     Marked(u64, IntroFound),
     MarkFailed(u64, IntroFailure),
-    Searched(u64, String, Option<IntroFound>),
+    Searched(u64, String, String, Option<IntroFound>),
     ScanDone(u64, u32, u32),
     NoMark(u64),
 }
@@ -145,8 +145,8 @@ impl IntroObserver for Recorder {
     fn mark_failed(&self, run: u64, failure: IntroFailure) {
         self.push(Event::MarkFailed(run, failure));
     }
-    fn searched(&self, run: u64, path: String, found: Option<IntroFound>) {
-        self.push(Event::Searched(run, path, found));
+    fn searched(&self, run: u64, path: String, identity: String, found: Option<IntroFound>) {
+        self.push(Event::Searched(run, path, identity, found));
     }
     fn scan_done(&self, run: u64, found: u32, total: u32) {
         self.push(Event::ScanDone(run, found, total));
@@ -243,7 +243,7 @@ fn a_mark_in_one_episode_finds_the_opening_in_the_others() {
     assert!(matches!(&events[0], Event::Marked(r, f) if *r == run && near(&Some(*f), 4.0)));
     let found = |file: &Path| {
         events.iter().find_map(|e| match e {
-            Event::Searched(r, p, f) if *r == run && *p == text(file) => Some(*f),
+            Event::Searched(r, p, _, f) if *r == run && *p == text(file) => Some(*f),
             _ => None,
         })
     };
@@ -264,7 +264,7 @@ fn a_mark_in_one_episode_finds_the_opening_in_the_others() {
     let run = intro.clone().lookup(text(&series.files[1]));
     assert!(run > 0);
     let events = recorder.wait("the lookup", |e| !e.is_empty());
-    assert!(matches!(&events[0], Event::Searched(r, _, f) if *r == run && near(f, 12.0)));
+    assert!(matches!(&events[0], Event::Searched(r, _, _, f) if *r == run && near(f, 12.0)));
 
     // Forget: the mark and the answers go; the same lookup then finds no mark.
     assert!(intro.forget(text(&series.folder)));
@@ -352,11 +352,17 @@ fn cancelling_and_changing_a_file_in_the_middle_of_a_search_report_nothing_stale
     // An episode that is replaced after it was searched is searched again, not answered from the old file.
     recorder.take();
     let changed = &series.files[2];
+    let before = intro_identity(text(changed));
+    assert!(before.is_some());
     assert!(make_episode(changed, Some(9.0), 11));
+    assert_ne!(intro_identity(text(changed)), before);
     let run = intro.clone().lookup(text(changed));
     let events = recorder.wait("the lookup of the changed file", |e| !e.is_empty());
     assert!(
-        matches!(&events[0], Event::Searched(r, _, f) if *r == run && near(f, 9.0)),
+        matches!(&events[0], Event::Searched(_, _, id, _) if Some(id) == intro_identity(text(changed)).as_ref())
+    );
+    assert!(
+        matches!(&events[0], Event::Searched(r, _, _, f) if *r == run && near(f, 9.0)),
         "{events:?}"
     );
 }

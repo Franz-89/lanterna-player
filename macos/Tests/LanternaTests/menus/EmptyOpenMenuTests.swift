@@ -87,6 +87,23 @@ import Testing
         #expect(enabled(.screenshot, video) && enabled(.pictureInPicture, video) && enabled(.aspectMenu, video))
     }
 
+    @Test func aMuteThatIsOnCanBeTurnedOffWhilePassthroughHasTheVolume() {
+        var ctx = MenuContext(hasMedia: true, passthrough: true)
+        #expect(!enabled(.mute, ctx) && !enabled(.volumeUp, ctx) && !enabled(.volumeDown, ctx))
+        ctx.muted = true
+        #expect(enabled(.mute, ctx), "turning mute off is always allowed")
+        #expect(!enabled(.volumeUp, ctx) && !enabled(.volumeDown, ctx))
+        #expect(enabled(.mute, MenuContext(hasMedia: true)))
+    }
+
+    @Test func castingNeedsAFileThatIsNotAnAddress() {
+        var ctx = MenuContext(hasMedia: true)
+        #expect(enabled(.castMenu, ctx))
+        ctx.address = true
+        #expect(!enabled(.castMenu, ctx))
+        #expect(!enabled(.castMenu, MenuContext()))
+    }
+
     @Test func settingsAreAlwaysAvailable() {
         #expect(enabled(.settings, MenuContext(hasMedia: true)))
         #expect(enabled(.settings, MenuContext()))

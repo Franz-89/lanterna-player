@@ -188,6 +188,31 @@ final class SeriesIntroTests: XCTestCase {
         XCTAssertTrue(((try? FileManager.default.contentsOfDirectory(atPath: marks.path)) ?? []).isEmpty)
     }
 
+    func testMarkingAgainInTheOpenEpisodeReplacesTheRangeOnTheButton() throws {
+        markFirst()
+        wait("the first range") { intro()?.end == 24 }
+        controls.localState.position = 4
+        XCTAssertTrue(key("X"))
+        controls.localState.position = 30
+        XCTAssertTrue(key("X"))
+        wait("the new range") { intro()?.end == 30 }
+        XCTAssertEqual(try XCTUnwrap(intro()).start, 4, accuracy: 0.01)
+        XCTAssertEqual(series.skip.segments().filter { $0.kind == .intro }.count, 1)
+        wait("the second search") { series.intro.scanRun == 0 }
+    }
+
+    func testAnAnswerForAFileThatWasReplacedIsNotApplied() throws {
+        markFirst()
+        wait("the search") { series.intro.scanRun == 0 }
+        // The second episode is replaced by a file of another size before it is opened: its kept answer is void.
+        let path = clips.episodes[1]
+        try Data(count: 10).write(to: URL(fileURLWithPath: path), options: .atomic)
+        series.intro.results[path] = (identity: "stale", found: IntroFound(start: 12, end: 32, votes: 9, partial: false))
+        load(1)
+        RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+        XCTAssertNil(intro())
+    }
+
     func testStoppingTheSearchSaysNothingMoreAndAppliesNothing() {
         markFirst()
         XCTAssertNotEqual(series.intro.scanRun, 0)
