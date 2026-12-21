@@ -332,6 +332,11 @@ pub fn text_with(key: Key, values: &[(&str, &str)]) -> String {
     format_text(key, values)
 }
 
+/// Notice when opening an unsupported camera RAW file.
+pub fn error_unsupported_raw(maker: &str) -> String {
+    format_text(Key::ErrorUnsupportedRaw, &[("maker", maker)])
+}
+
 /// "50% · 05:00": the OSD of the digit keys.
 pub fn seek_percent(percent: u8, time: &str) -> String {
     format_text(

@@ -37,6 +37,8 @@ pub(crate) enum Osd {
     TranslateDownload(u8),
     /// A message already in words (a failure with its reason).
     Message(String),
+    /// An unsupported camera RAW file was opened (maker name, e.g. RED, ARRI).
+    UnsupportedRaw(String),
     /// Another message that is a problem rather than a change.
     Flagged(Severity, Box<Osd>),
 }
@@ -114,6 +116,9 @@ impl Osd {
                 &[("percent", &percent.to_string())],
             ),
             Self::Message(text) => text.clone(),
+            Self::UnsupportedRaw(maker) => {
+                strings::text_with(Key::ErrorUnsupportedRaw, &[("maker", maker)])
+            }
             Self::Flagged(_, inner) => inner.text(),
             Self::SpeechDownload(part, percent) => {
                 let key = if *part == Part::Engine {

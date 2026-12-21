@@ -119,24 +119,19 @@ impl Inner {
             }
             // An address the player refused before starting: the same network notice as one that fails.
             Update::Error(message) if error_class(message) == ErrorClass::OpenAddress => {
-                self.end_countdown_cancelled("an address failed to open");
-                self.end_loading_request();
-                self.osd_error(|| i18n::text(Key::AddressFailed).to_owned());
-                if !self.s.borrow().wanted {
-                    audio_mode::leave_audio(&self.window, &self.header);
-                    self.set_empty(true);
-                }
+                self.handle_open_refusal("an address failed to open", || {
+                    i18n::text(Key::AddressFailed).to_owned()
+                });
             }
             // Never started: what was playing, if anything, keeps playing.
             Update::Error(message) if error_class(message) == ErrorClass::OpenFile => {
-                self.end_countdown_cancelled("a file failed to open");
-                self.end_loading_request();
-                self.osd_error(|| i18n::error_open().to_owned());
-                if !self.s.borrow().wanted {
-                    // The window may have been made the audio one for a file that did not open.
-                    audio_mode::leave_audio(&self.window, &self.header);
-                    self.set_empty(true);
-                }
+                self.handle_open_refusal("a file failed to open", || i18n::error_open().to_owned());
+            }
+            Update::UnsupportedRaw(maker) => {
+                let maker = maker.clone();
+                self.handle_open_refusal("an unsupported RAW file was opened", move || {
+                    i18n::error_unsupported_raw(&maker)
+                });
             }
             // A network source started and failed: nothing plays any more.
             Update::Error(message) if error_class(message) == ErrorClass::PlayAddress => {
@@ -367,6 +362,20 @@ impl Inner {
         self.translate_state();
         self.sync_bar();
         self.sync_working();
+    }
+
+    fn handle_open_refusal(
+        self: &Rc<Self>,
+        reason: &'static str,
+        render: impl Fn() -> String + 'static,
+    ) {
+        self.end_countdown_cancelled(reason);
+        self.end_loading_request();
+        self.osd_error(render);
+        if !self.s.borrow().wanted {
+            audio_mode::leave_audio(&self.window, &self.header);
+            self.set_empty(true);
+        }
     }
 }
 

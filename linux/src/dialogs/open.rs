@@ -25,13 +25,14 @@ pub fn image_suffixes() -> &'static [&'static str] {
 }
 
 /// The files to open from what was dropped, in the order received: every video, audio and image
-/// file (several become one playlist), or else the first file (the player then reports it as
-/// unplayable, as the Windows app does for a file it cannot open). Folders are skipped: only a
-/// file can be played.
+/// file and every folder (several become one playlist), or else the first file (the player then
+/// reports it as unplayable, as the Windows app does for a file it cannot open). Only the player
+/// looks inside a folder (an AVCHD card is played, any other folder is refused), so this stays
+/// cheap on the UI thread.
 pub fn files_to_open(paths: &[PathBuf]) -> Vec<PathBuf> {
     let policy = OpenSelectionPolicy {
         media_first: true,
-        skip_directories: true,
+        skip_directories: false,
         ..OpenSelectionPolicy::default()
     };
     prepare_open(paths.to_vec(), policy).into_paths()

@@ -44,6 +44,7 @@ pub const MIME_BY_EXTENSION: &[(&str, &[&str])] = &[
     ("mpeg", &["video/mpeg"]),
     ("mpe", &["video/mpeg"]),
     ("vob", &["video/mpeg"]),
+    ("mod", &["video/mpeg"]),
     ("ogv", &["video/ogg"]),
     ("ogm", &["video/x-ogm+ogg"]),
     ("mxf", &["application/mxf"]),

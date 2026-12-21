@@ -235,4 +235,40 @@ for n in 1 2 3; do
     -metadata:s:a:0 language=eng "series-intro/Intro Show - S01E0${n}.mkv"
 done
 
+# --- AVCHD and .mod samples -----------------------------------------------------------------------
+# 00000 + 00001: one recording the camera cut in two (seamless playlist item); 00002: a recording of
+# its own; 00003: an item that starts 2.5 s into its clip (cannot be joined); 00004: in no playlist.
+rm -rf avchd
+mkdir -p avchd/BDMV/{STREAM,PLAYLIST,CLIPINF}
+printf 'INDX0100\0\0\0\0\0\0\0\0' > avchd/BDMV/INDEX.BDM
+mts() { # name seconds colour frequency
+  ffmpeg "${q[@]}" -f lavfi -i "color=$3:size=160x96:rate=25" -f lavfi -i "sine=frequency=$4" \
+    -t "$2" -c:v libx264 -pix_fmt yuv420p -c:a aac -f mpegts "avchd/BDMV/STREAM/$1.MTS"
+}
+mts 00000 2 green 440
+mts 00001 3 blue 660
+mts 00002 2 red 880
+mts 00003 3 yellow 550
+mts 00004 2 white 330
+"$py" -c '
+import pathlib, struct
+START = 63000  # first video timestamp of ffmpeg MPEG-TS output (1.4 s), 45 kHz ticks
+def write_mpl(path, items):
+    body_items = bytearray()
+    for clip, in_t, secs, connection in items:
+        out_t = in_t + int(round(secs * 45000))
+        body = clip.encode("ascii") + b"M2TS\x00" + bytes([connection]) + b"\x00" + struct.pack(">II", in_t, out_t) + b"\x00" * 12
+        body_items += struct.pack(">H", len(body)) + body
+    hdr = b"MPLS0100" + struct.pack(">III", 40, 0, 0) + b"\x00" * 20
+    pl = struct.pack(">IHHH", 6 + len(body_items), 0, len(items), 0) + body_items
+    pathlib.Path(path).write_bytes(hdr + pl)
+# connection 1 = new recording, 5 = continues the previous item seamlessly.
+write_mpl("avchd/BDMV/PLAYLIST/00000.MPL", [("00000", START, 2.0, 1), ("00001", START, 3.0, 5), ("00002", START, 2.0, 1)])
+write_mpl("avchd/BDMV/PLAYLIST/00001.MPL", [("00002", START, 2.0, 1), ("00003", START + 112500, 0.5, 5)])
+'
+
+# Camcorder-style MPEG-2 Program Stream (.mod).
+ffmpeg "${q[@]}" -f lavfi -i testsrc2=size=320x240:rate=25 -f lavfi -i sine=frequency=440 \
+  -t 2 -c:v mpeg2video -c:a ac3 -f dvd camcorder-sample.mod
+
 ls -la "$out"

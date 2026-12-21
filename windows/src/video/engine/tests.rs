@@ -86,6 +86,12 @@ fn a_refused_open_is_not_reported_as_a_lost_file() {
         CoreEvent::OpenRefused(_)
     ));
     assert!(matches!(
+        open_failure(&CoreError::UnsupportedRaw {
+            maker: "RED".into()
+        }),
+        CoreEvent::UnsupportedRaw(maker) if maker == "RED"
+    ));
+    assert!(matches!(
         open_failure(&CoreError::Io("disk".into())),
         CoreEvent::Error(_)
     ));

@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use super::avchd;
 use crate::common::util::{canonical_media_path, folder};
 use crate::video360::insta360::{self, Layout, VideoTrack, open::mpv_quote};
 use crate::video360::projection::movie_duration;
@@ -204,7 +205,35 @@ impl Recording {
     }
 }
 
+pub(crate) fn avchd_recordings(avchd: &avchd::AvchdFolder) -> Vec<Recording> {
+    avchd
+        .recordings
+        .iter()
+        .map(|parts| Recording {
+            parts: parts
+                .iter()
+                .map(|(path, duration)| Part {
+                    path: path.clone(),
+                    duration: *duration,
+                    companion: None,
+                    layout: None,
+                })
+                .collect(),
+        })
+        .collect()
+}
+
 pub(crate) fn for_file(path: &Path) -> Option<(Recording, f64)> {
+    if path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("mts"))
+        && let Some(avchd) = avchd::resolve_stream_dir(folder(path))
+    {
+        return avchd_recordings(&avchd)
+            .into_iter()
+            .find_map(|r| r.start(path).map(|start| (r, start)));
+    }
     let primary = insta360::primary_of(path);
     let key = part_key(&primary)?.0;
     let siblings: Vec<_> = std::fs::read_dir(folder(&primary))
@@ -219,7 +248,30 @@ pub(crate) fn for_file(path: &Path) -> Option<(Recording, f64)> {
 }
 
 pub(crate) fn recordings(paths: &[PathBuf]) -> Vec<Recording> {
-    recordings_matching(paths, None)
+    let mut out = recordings_matching(paths, None);
+    if let Some(stream_dir) = paths
+        .iter()
+        .find(|p| {
+            p.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("mts"))
+        })
+        .map(|p| folder(p))
+        && let Some(avchd) = avchd::resolve_stream_dir(stream_dir)
+    {
+        for r in avchd_recordings(&avchd) {
+            if r.parts.iter().all(|part| {
+                paths.iter().any(|p| {
+                    p.file_name()
+                        .zip(part.path.file_name())
+                        .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+                })
+            }) {
+                out.push(r);
+            }
+        }
+    }
+    out
 }
 
 fn recordings_matching(paths: &[PathBuf], wanted: Option<&Group>) -> Vec<Recording> {

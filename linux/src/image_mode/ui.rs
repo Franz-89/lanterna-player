@@ -179,7 +179,11 @@ impl Inner {
 
     /// R and Shift+R: `steps` quarter turns clockwise (negative: counterclockwise).
     pub(crate) fn rotate_image_step(self: &Rc<Self>, steps: i32) {
-        let current = self.controller.file_preferences().rotation.unwrap_or_default();
+        let current = self
+            .controller
+            .file_preferences()
+            .rotation
+            .unwrap_or_default();
         self.rotate_video(rotation_after(current, steps));
     }
 

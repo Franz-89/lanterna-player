@@ -335,7 +335,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if !measure { recent.fileLoaded(info) }
             noteRecent(info.path)
         }
-        if let error = ready.openError { openFailed("\(Strings.cannotOpen): \(error)") }
+        if let error = ready.openError {
+            if case LanternaError.UnsupportedRaw(let maker) = error {
+                openFailed("\(error)", notice: Strings.unsupportedRaw(maker))
+            } else {
+                openFailed("\(Strings.cannotOpen): \(error)")
+            }
+        }
         if let file = pendingFile { open(file) }
         if !measure { recent.refresh() }
     }
