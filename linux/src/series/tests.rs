@@ -1,5 +1,5 @@
 use super::SkipShown;
-use super::next::{FileEnd, PromptKeyAction, decide_file_end, decide_next_prompt_key};
+use super::next::{FileEnd, PipEnd, PromptKeyAction, decide_file_end, decide_next_prompt_key};
 use super::skip::{end_skip_yields_to_next, skip_prompt, undo_yields_to_next};
 use super::sleep::{
     LADDER, PowerAnswer, next_setting, power_goes_ahead, read_power_answer, run_power, setting_text,
@@ -142,32 +142,32 @@ fn the_prompt_key_accepts_only_fresh_unmodified_presses() {
 #[test]
 fn a_cancelled_countdown_stops_even_with_end_of_playlist_sleep_timer() {
     assert_eq!(
-        decide_file_end(false, false, false, true, true, false),
+        decide_file_end(false, false, false, true, true, false, PipEnd::default()),
         FileEnd::Stop
     );
     assert_eq!(
-        decide_file_end(false, true, true, false, true, false),
+        decide_file_end(false, true, true, false, true, false, PipEnd::default()),
         FileEnd::Stop
     );
     assert_eq!(
-        decide_file_end(false, false, false, false, true, false),
+        decide_file_end(false, false, false, false, true, false, PipEnd::default()),
         FileEnd::Advanced
     );
     assert_eq!(
-        decide_file_end(false, false, true, false, false, false),
+        decide_file_end(false, false, true, false, false, false, PipEnd::default()),
         FileEnd::Advanced
     );
     assert_eq!(
-        decide_file_end(false, false, false, false, false, false),
+        decide_file_end(false, false, false, false, false, false, PipEnd::default()),
         FileEnd::Continue
     );
     // The last file has nothing to play through to.
     assert_eq!(
-        decide_file_end(false, false, false, false, true, true),
+        decide_file_end(false, false, false, false, true, true, PipEnd::default()),
         FileEnd::Continue
     );
     assert_eq!(
-        decide_file_end(true, false, true, false, true, false),
+        decide_file_end(true, false, true, false, true, false, PipEnd::default()),
         FileEnd::Stop
     );
 }
@@ -391,4 +391,79 @@ fn only_another_load_counts_as_the_user_being_awake() {
     assert!(!other_load(Some(a), a), "late event of the same load");
     assert!(other_load(Some(a), b));
     assert!(other_load(None, a));
+}
+
+fn pip_end() -> PipEnd {
+    PipEnd {
+        in_pip: true,
+        autoplay_allowed: true,
+        following_episode: true,
+        has_trigger: true,
+        started: false,
+    }
+}
+
+#[test]
+fn in_picture_in_picture_the_next_episode_starts_at_the_end_of_an_eligible_file() {
+    assert_eq!(
+        decide_file_end(false, false, false, false, false, false, pip_end()),
+        FileEnd::Advanced
+    );
+    // The same file in the normal window: the usual rules.
+    let window = PipEnd {
+        in_pip: false,
+        ..pip_end()
+    };
+    assert_eq!(
+        decide_file_end(false, false, false, false, false, false, window),
+        FileEnd::Continue
+    );
+}
+
+#[test]
+fn in_picture_in_picture_a_cancelled_countdown_still_stops() {
+    assert_eq!(
+        decide_file_end(false, false, false, true, false, false, pip_end()),
+        FileEnd::Stop
+    );
+}
+
+#[test]
+fn in_picture_in_picture_nothing_starts_when_the_setting_the_episode_or_the_trigger_forbid_it() {
+    for pip in [
+        PipEnd {
+            autoplay_allowed: false,
+            ..pip_end()
+        },
+        PipEnd {
+            following_episode: false,
+            ..pip_end()
+        },
+        PipEnd {
+            has_trigger: false,
+            ..pip_end()
+        },
+        PipEnd {
+            started: true,
+            ..pip_end()
+        },
+    ] {
+        assert_eq!(
+            decide_file_end(false, false, false, false, false, true, pip),
+            FileEnd::Continue
+        );
+    }
+}
+
+#[test]
+fn in_picture_in_picture_a_timer_that_fired_or_holds_the_end_wins() {
+    assert_eq!(
+        decide_file_end(true, false, false, false, false, false, pip_end()),
+        FileEnd::Stop
+    );
+    // An open panel still holds the end, as in the window.
+    assert_eq!(
+        decide_file_end(false, true, false, false, false, false, pip_end()),
+        FileEnd::Stop
+    );
 }

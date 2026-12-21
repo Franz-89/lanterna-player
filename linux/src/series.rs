@@ -81,6 +81,8 @@ pub(crate) struct Series {
     pub next_label: Option<String>,
     pub next_shown: bool,
     pub next_counting: bool,
+    /// The next episode was asked for from this file: it is never asked for twice.
+    pub next_started: bool,
     /// Length and load of the open file, and whether it has a picture.
     pub duration: f64,
     pub loaded_at: Option<Instant>,
@@ -114,6 +116,7 @@ impl Series {
             next_label: None,
             next_shown: false,
             next_counting: false,
+            next_started: false,
             duration: 0.0,
             loaded_at: None,
             video: false,
@@ -181,6 +184,7 @@ impl Inner {
             sr.skip = SkipTracker::new(segments, mode);
             sr.next = NextEpisode::new(trigger);
             sr.next_counting = false;
+            sr.next_started = false;
             sr.auto_kind = None;
             sr.duration = info.duration;
             sr.loaded_at = Some(info.loaded_at);
@@ -209,6 +213,7 @@ impl Inner {
             sr.next = NextEpisode::new(None);
             sr.next_label = None;
             sr.next_counting = false;
+            sr.next_started = false;
             sr.auto_kind = None;
             sr.loaded_at = None;
             sr.video = false;
