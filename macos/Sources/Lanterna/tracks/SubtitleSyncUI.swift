@@ -18,7 +18,13 @@ final class SubtitleSyncUI: @unchecked Sendable {
     /// The file of the last run: its result is still told when a cancel came at the last moment.
     private var lastPath: String?
 
-    init(controls: ControlsController) { self.controls = controls }
+    /// Taken on the main thread: `ready` runs on the worker and must not be the first to touch a lazy property.
+    private let speech: SpeechUI
+
+    init(controls: ControlsController) {
+        speech = controls.speech
+        self.controls = controls
+    }
 
     var isRunning: Bool { progress != nil }
 
@@ -112,7 +118,7 @@ final class SubtitleSyncUI: @unchecked Sendable {
     func ready() {
         DispatchQueue.main.async { [self] in userChoices += 1 }
         // A choice of the user: automatic translation leaves the subtitles of this file alone from now on.
-        controls.speech.userChoseSubtitle()
+        speech.userChoseSubtitle()
     }
 
     func progress(percent: UInt8) {
