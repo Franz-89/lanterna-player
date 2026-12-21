@@ -7,7 +7,9 @@ use crate::common::paths::{sample, sample_or_skip};
 use crate::support::*;
 use lanterna_core::engine::mpv::MpvLib;
 use lanterna_core::media::address::display_name;
-use lanterna_core::{ProjectionKind, ResumeRules, ResumeStore, SeekPrecision, ThumbnailGenerator};
+use lanterna_core::{
+    MediaInfo, ProjectionKind, ResumeRules, ResumeStore, SeekPrecision, ThumbnailGenerator,
+};
 
 const GOPRO: [&str; 2] = ["split/gopro/GX011234.MP4", "split/gopro/gx021234.mp4"];
 const GOPRO_TAGGED: [&str; 2] = [
@@ -189,4 +191,113 @@ fn dji_and_insta360_split_recordings_keep_the_merged_picture() {
             f.player.shutdown();
         });
     }
+}
+
+const AVCHD: [&str; 6] = [
+    "avchd/BDMV/PLAYLIST/00000.MPL",
+    "avchd/BDMV/STREAM/00000.MTS",
+    "avchd/BDMV/STREAM/00001.MTS",
+    "avchd/BDMV/STREAM/00002.MTS",
+    "avchd/BDMV/STREAM/00003.MTS",
+    "avchd/BDMV/STREAM/00004.MTS",
+];
+
+/// Opens `path` (a file or a folder) and waits for the next loaded-file event.
+fn open_path_and_wait(f: &Fixture, path: &Path) -> MediaInfo {
+    let before = f.rec.loaded.lock().unwrap().len();
+    f.player.open(path).unwrap();
+    wait_next_loaded(f, before)
+}
+
+fn wait_next_loaded(f: &Fixture, before: usize) -> MediaInfo {
+    wait_for(20, "file loaded", || {
+        f.rec.loaded.lock().unwrap().len() > before
+    });
+    f.rec.loaded.lock().unwrap().last().unwrap().clone()
+}
+
+#[test]
+fn avchd_folder_and_single_mts_join_mpl_clips_and_seek_across_boundary() {
+    if !AVCHD.iter().all(|n| sample_or_skip(n, true)) {
+        return;
+    }
+    run_mpv(45, |dll| {
+        let f = start(&dll, |_| {});
+        f.player.set_paused(true).unwrap();
+        let root = sample("avchd", true);
+        let first = sample(AVCHD[1], true);
+        let part2 = sample(AVCHD[2], true);
+        let third = sample(AVCHD[3], true);
+        let trimmed = sample(AVCHD[4], true);
+        let unlisted = sample(AVCHD[5], true);
+
+        let info = open_path_and_wait(&f, &root);
+        assert_eq!(Path::new(&info.path), first);
+        assert!((info.duration - 5.0).abs() < 0.25, "{info:?}");
+        // The day playlist names every clip, but only the seamless item is joined; the trimmed
+        // item and the clip in no playlist are rows of their own.
+        assert_eq!(
+            f.player.playlist().unwrap().items(),
+            &[first.clone(), third.clone(), trimmed, unlisted]
+        );
+
+        for position in [0.8, 3.2] {
+            f.player
+                .seek_absolute_with(position, SeekPrecision::Exact)
+                .unwrap();
+            wait_for(5, "seek across AVCHD parts", || {
+                (f.player.state().position - position).abs() < 0.15
+            });
+        }
+
+        let before = f.rec.loaded.lock().unwrap().len();
+        assert!(f.player.next_in_folder().unwrap());
+        let next_info = wait_next_loaded(&f, before);
+        assert_eq!(Path::new(&next_info.path), third);
+        assert!((next_info.duration - 2.0).abs() < 0.2, "{next_info:?}");
+
+        // Opening the second clip of the joined recording starts the joined recording at that part.
+        let part2_info = open_path_and_wait(&f, &part2);
+        assert_eq!(Path::new(&part2_info.path), first);
+        wait_for(5, "start at the second AVCHD part", || {
+            (f.player.state().position - 2.0).abs() < 0.15
+        });
+        assert!(f.rec.errors.lock().unwrap().is_empty());
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn mod_video_plays_while_tracker_mod_and_unsupported_raw_keep_playback_intact() {
+    if !sample_or_skip("camcorder-sample.mod", true) {
+        return;
+    }
+    run_mpv(45, |dll| {
+        let f = start(&dll, |_| {});
+        let mod_path = sample("camcorder-sample.mod", true);
+        let info = open_and_wait(&f, "camcorder-sample.mod");
+        assert_eq!(Path::new(&info.path), mod_path);
+        assert!((info.duration - 2.0).abs() < 0.2, "{info:?}");
+
+        let dir = tempfile::tempdir().unwrap();
+        let tracker = dir.path().join("music.mod");
+        std::fs::write(&tracker, b"SONG TITLE\x00\x00\x00\x00\x00\x00").unwrap();
+        let tracker_err = f.player.open(&tracker).unwrap_err();
+        assert!(tracker_err.is_open_refused());
+        assert_eq!(tracker_err.unsupported_raw_maker(), None);
+
+        let r3d = dir.path().join("clip.R3D");
+        std::fs::write(&r3d, b"\x00\x00\x01\x44RED1\x04\x01").unwrap();
+        let raw_err = f.player.open(&r3d).unwrap_err();
+        assert!(raw_err.is_open_refused());
+        assert_eq!(raw_err.unsupported_raw_maker(), Some("RED"));
+
+        // Existing playback was untouched by refused opens.
+        assert_eq!(
+            f.player.state().path.as_deref().map(Path::new),
+            Some(mod_path.as_path())
+        );
+        assert!(f.rec.errors.lock().unwrap().is_empty());
+        f.player.shutdown();
+    });
 }

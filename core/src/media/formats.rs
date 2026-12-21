@@ -1,5 +1,6 @@
-//! Media formats recognised by file extension.
+//! Media formats recognised by file extension and lightweight content checks.
 
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -17,7 +18,7 @@ pub const VIDEO_EXTENSIONS: &[&str] = &[
     "flv", "f4v", "ts", "mts", "m2ts", "m2t", "mpg", "mpeg", "m2v", "vob", "ogv", "ogm", "mxf",
     "rm", "rmvb", "dv", "3gpp", "3gp2", "m1v", "mpe", "m2p", "tod", "tp", "trp", "evo", "wtv",
     "dvr-ms", "ivf", "nut", "y4m", "amv", "bik", "mj2", "dav", "nsv", "nuv", "gxf", "lrv", "vro",
-    "insv", "osv", "360",
+    "mod", "insv", "osv", "360",
 ];
 
 /// Extensions treated as audio, lowercase without the dot.
@@ -66,6 +67,76 @@ pub fn is_video_file(path: &Path) -> bool {
 /// True when the path has a known audio extension.
 pub fn is_audio_file(path: &Path) -> bool {
     kind_of_path(path) == Some(MediaKind::Audio)
+}
+
+fn has_extension(path: &Path, expected: &str) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case(expected))
+}
+
+fn read_prefix<const N: usize>(path: &Path) -> Option<[u8; N]> {
+    // A stat does not block; opening a pipe or device could.
+    if !std::fs::metadata(path).ok()?.is_file() {
+        return None;
+    }
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut buf = [0_u8; N];
+    let mut total = 0;
+    while total < N {
+        let n = file.read(&mut buf[total..]).ok()?;
+        if n == 0 {
+            return None;
+        }
+        total += n;
+    }
+    Some(buf)
+}
+
+/// `.mod` is shared between MPEG-2 PS camcorders (JVC/Panasonic/Canon) and tracker music modules:
+/// only files starting with an MPEG program stream pack header (`00 00 01 BA` + MPEG-1/2 pack bits)
+/// are accepted as video.
+pub fn is_mpeg_ps_mod(path: &Path) -> bool {
+    has_extension(path, "mod")
+        && read_prefix::<5>(path).is_some_and(|b| {
+            b[0..4] == [0x00, 0x00, 0x01, 0xBA] && ((b[4] & 0xC4) == 0x44 || (b[4] & 0xF0) == 0x20)
+        })
+}
+
+/// True when `path` is a supported media file on disk, filtering out tracker `.mod` files.
+pub fn is_accepted_media_file(path: &Path) -> bool {
+    if !is_media_file(path) {
+        return false;
+    }
+    !has_extension(path, "mod") || is_mpeg_ps_mod(path)
+}
+
+/// Returns the camera maker name when `path` is an unsupported camera RAW file (matched by
+/// extension plus header signature). These extensions stay unregistered and out of playlists.
+pub fn unsupported_raw_maker(path: &Path) -> Option<&'static str> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    let maker = match ext.as_str() {
+        "r3d" => {
+            let head = read_prefix::<8>(path)?;
+            matches!(&head[4..8], b"RED1" | b"RED2").then_some("RED")?
+        }
+        "ari" => {
+            let head = read_prefix::<4>(path)?;
+            (head == *b"ARRI").then_some("ARRI")?
+        }
+        "arx" => {
+            let head = read_prefix::<4>(path)?;
+            (head == *b"ARRI" || head == [0x06, 0x0E, 0x2B, 0x34]).then_some("ARRI")?
+        }
+        "crm" => {
+            let head = read_prefix::<8>(path)?;
+            (&head[4..8] == b"ftyp").then_some("Canon")?
+        }
+        // The container layout varies (`wide`/`mdat` can come first): the extension is enough.
+        "braw" => "Blackmagic",
+        _ => return None,
+    };
+    Some(maker)
 }
 
 /// True when the path has a known image extension.

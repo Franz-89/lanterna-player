@@ -77,6 +77,8 @@ pub enum Update {
     Ended(EndReason),
     /// Something went wrong; the text is for the log (the OSD shows its own wording).
     Error(String),
+    /// An unsupported camera RAW file was opened; the playing file stays untouched.
+    UnsupportedRaw(String),
     /// A screenshot was asked for: it was saved (true) or not.
     Screenshot(bool),
     /// A subtitle file was added: it was (true) or not.
@@ -441,6 +443,8 @@ impl Controller {
                     self.check_audio_device();
                     self.notify(&Update::Error(message))
                 }
+                Raw::UnsupportedCamera(_) if self.closing.get() => {}
+                Raw::UnsupportedCamera(maker) => self.notify(&Update::UnsupportedRaw(maker)),
                 Raw::Screenshot(saved) => self.notify(&Update::Screenshot(saved)),
                 Raw::SubtitlesLoaded(ok) => self.notify(&Update::SubtitlesLoaded(ok)),
                 Raw::Projection(p) => self.notify(&Update::Projection(p)),

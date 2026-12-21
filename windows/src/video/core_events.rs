@@ -48,6 +48,7 @@ impl App {
                 CoreEvent::AddressPicked(picked) => self.on_address_picked(picked),
                 CoreEvent::Statistics(poll, stats) => self.on_statistics(&poll, stats.as_deref()),
                 CoreEvent::OpenRefused(msg) => self.on_open_refused(&msg),
+                CoreEvent::UnsupportedRaw(maker) => self.on_unsupported_raw(&maker),
                 CoreEvent::FirstFrame => {
                     if self.opts.measure {
                         // SAFETY: plain timer call.
@@ -369,9 +370,18 @@ impl App {
     /// only the request is over, and the error is shown. With nothing playing, the empty state returns.
     fn on_open_refused(&mut self, msg: &str) {
         log::warn!("open refused: {msg}");
+        self.refuse_open(Osd::error(Key::ErrorOpen));
+    }
+
+    fn on_unsupported_raw(&mut self, maker: &str) {
+        log::warn!("unsupported RAW format ({maker})");
+        self.refuse_open(Osd::error(Osd::UnsupportedRaw(maker.to_string())));
+    }
+
+    fn refuse_open(&mut self, notice: Osd) {
         self.end_countdown_cancelled("a file failed to open");
         self.loading = false;
-        self.osd(Osd::error(Key::ErrorOpen));
+        self.osd(notice);
         self.after_media_change();
         if self.has_media {
             self.show_controls();

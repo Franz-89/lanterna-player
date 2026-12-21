@@ -5,9 +5,9 @@ description: The Rust crate lanterna-ffi that exposes core to the Swift app thro
 tags: [uniffi, ffi, swift, macos]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T23:38:23+01:00
+timestamp: 2026-12-22T00:26:09+01:00
 covers: [macos/ffi/src/subtitles.rs, macos/ffi/tests/series_intro.rs, macos/ffi/src/lib.rs, macos/ffi/src/error.rs, macos/ffi/src/listener.rs, macos/ffi/src/mirror.rs, macos/ffi/src/sync.rs, macos/ffi/src/player.rs, macos/ffi/src/playback.rs, macos/ffi/src/media.rs, macos/ffi/src/functions.rs, macos/ffi/src/functions/**, macos/ffi/src/strings.rs, macos/ffi/src/strings/**, macos/ffi/src/cast.rs, macos/ffi/src/cast/**, macos/ffi/tests/**, macos/ffi/tools/**]
-src_hash: 86d5c05873be
+src_hash: d9064938647b
 ---
 PURPOSE: Only macOS reaches core through a language bridge (Windows and Linux are Rust and call core directly). `lanterna-ffi` wraps core with UniFFI proc macros (no UDL) so Swift sees plain records, enums, objects and callback protocols, while core stays free of UniFFI. Everything Swift can call is listed here.
 ENTRY: `macos/ffi/src/lib.rs` (module list, `uniffi::setup_scaffolding!()`, re-exports); Swift side: generated `lanterna_ffi.swift` imported as module `LanternaCore` (never committed, see system/build-macos)
@@ -35,6 +35,7 @@ RULES:
 - Paths cross as `String`, never `PathBuf`; errors always `Res<T>`.
 - Locking uses `lock_unpoisoned` (`sync.rs`).
 - Listener methods must stay quick: they run on core threads.
+- `LanternaError::UnsupportedRaw{maker}` mirrors the core error (Swift catches it apart from `OpenRefused`); `is_avchd_folder(path)` lets `MediaFiles.refusal` accept an AVCHD folder (background queue only).
 GOTCHAS:
 - Adding a core enum variant breaks the build here (exhaustive matches): that is the intended drift guard.
 - Bindings and static library must come from the same build: a debug library with release bindings (or the reverse) fails the checksum check at launch.
