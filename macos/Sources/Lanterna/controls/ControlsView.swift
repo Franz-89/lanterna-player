@@ -65,6 +65,7 @@ final class ControlsView: NSView {
         topBar.alphaValue = 0
         bottomBar.alphaValue = 0
         compass.alphaValue = 0
+        osd.onExtraHeightChange = { [weak self] in self?.placeCastStatus() }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -162,7 +163,13 @@ final class ControlsView: NSView {
         let x = ((contentWidth - Theme.osdW) / 2).rounded()
         let pillLeft = (contentWidth - osd.pillWidth) / 2
         let collides = isShown && !isPip && !isAudio && topBar.titleEnd + 12 > pillLeft
-        osd.frame.origin = CGPoint(x: x, y: isPip ? Theme.pipOsdTop : collides ? Theme.osdTopBelowTitle : Theme.osdTop)
+        var y = isPip ? Theme.pipOsdTop : collides ? Theme.osdTopBelowTitle : Theme.osdTop
+        // Over the start screen a tall notice rises so that it stays clear of the lantern.
+        if !videoArea.hasMedia, !isPip, !isAudio {
+            let clear = (bounds.height - Theme.emptyH) / 2 + Theme.lanternTop - NoticeLayout.pillHeight(lines: osd.lines) - 8
+            y = min(Theme.osdTop, max(clear, 6))
+        }
+        osd.frame.origin = CGPoint(x: x, y: y)
     }
 
     /// Sets the permanent cast line (empty hides it).
@@ -175,7 +182,8 @@ final class ControlsView: NSView {
         guard !castStatus.isHidden else { return }
         castStatus.set(castStatus.text, maxWidth: min(contentWidth - 16, Theme.osdW))
         castStatus.frame.origin = CGPoint(
-            x: ((contentWidth - Theme.osdW) / 2).rounded(), y: CastStatusView.top(areaHeight: bounds.height, pip: isPip, audio: isAudio))
+            x: ((contentWidth - Theme.osdW) / 2).rounded(),
+            y: CastStatusView.top(areaHeight: bounds.height, pip: isPip, audio: isAudio) + osd.extraHeight)
     }
 
     /// The core says whether the translation indicator is needed.

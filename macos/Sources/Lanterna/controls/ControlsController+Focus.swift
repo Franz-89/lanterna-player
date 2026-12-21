@@ -26,6 +26,9 @@ extension ControlsController {
     /// The keyboard is on a control of the bar or on a button over the video.
     var hasKeyboardFocus: Bool { bar.focused != nil || focusedPrompt != nil }
 
+    /// The control the keyboard is on, if any: where a menu from the keyboard opens.
+    var keyboardFocusView: NSView? { bar.focused ?? focusedPrompt }
+
     func setBarFocus(_ control: NSView?) {
         let prompt = control as? PromptButtonView
         bar.setFocus(prompt == nil ? control : nil)

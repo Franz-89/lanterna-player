@@ -1,4 +1,4 @@
-import CoreGraphics
+import AppKit
 import LanternaCore
 
 
@@ -14,8 +14,18 @@ enum SettingsRowID: CaseIterable {
     case statisticsResolution, statisticsFps, statisticsHdr, statisticsDolbyVision, statisticsBitrate
     case statisticsHwdec, statisticsDecoderDropped, statisticsOutputDropped, statisticsAvSync, statisticsAudioOutput
 
-    /// The rows of the settings, which the Statistics panel does not show.
-    static var settingsRows: [SettingsRowID] { allCases.filter { !$0.isStatistics } }
+    /// The rows of the phone remote panel: the QR code, the pairing link, the code and the turn-off button.
+    case remoteQr, remoteAddress, remoteCode, remoteStop
+
+    /// The rows of the settings, which the Statistics and phone remote panels do not show.
+    static var settingsRows: [SettingsRowID] { allCases.filter { !$0.isStatistics && !$0.isRemote } }
+
+    var isRemote: Bool {
+        switch self {
+        case .remoteQr, .remoteAddress, .remoteCode, .remoteStop: true
+        default: false
+        }
+    }
 
     var isStatistics: Bool {
         switch self {
@@ -55,6 +65,14 @@ enum SettingsControl: Equatable {
     case info(value: String)
 }
 
+/// A QR code: `size` x `size` modules, row by row, true for a dark one.
+struct QRCode: Equatable {
+    var size: Int
+    var modules: [Bool]
+
+    func isDark(row: Int, column: Int) -> Bool { modules[row * size + column] }
+}
+
 struct SettingsRow: Equatable {
     var id: SettingsRowID
     var label: String
@@ -62,6 +80,26 @@ struct SettingsRow: Equatable {
     var control: SettingsControl
     /// The choices of a segmented row that cannot be picked (shown dimmed, the reason is in the hint).
     var disabled: [Bool] = []
+    /// Text under the label that wraps to the panel's width and replaces the hint (the pairing link, the phones).
+    var detail: String?
+    /// The picture of the phone remote's QR row.
+    var qr: QRCode?
+
+    /// The rows of the phone remote panel draw their information as plain text, not in a box.
+    var isNote: Bool {
+        if case .info = control { return id.isRemote }
+        return false
+    }
+
+    /// The height of the picture of the QR row, as on Windows.
+    static let qrHeight: CGFloat = 164
+
+    /// The height the value of a note row takes (the picture of the QR row; the wrapped text of the others).
+    var noteHeight: CGFloat {
+        if id == .remoteQr { return Self.qrHeight }
+        guard case .info(let value) = control, !value.isEmpty else { return 0 }
+        return TextMeasure.height(value, width: Theme.settingsW - 2 * Theme.settingsPad)
+    }
 
     var optionCount: Int {
         switch control {
@@ -108,12 +146,16 @@ struct SettingsRow: Equatable {
 
     var height: CGFloat {
         if case .toggle = control { return Theme.settingsSwitchRowH }
+        if isNote { return 24 + noteHeight + hintHeight + 14 }
         return Theme.settingsRowH + hintHeight
     }
 
     /// A hint under the label of a stepper or segmented row takes a line of its own (one for each line of its
     /// text: the reasons a choice is unavailable come one under the other).
-    var hintHeight: CGFloat { hint.map { 18 * CGFloat($0.split(separator: "\n", omittingEmptySubsequences: false).count) } ?? 0 }
+    var hintHeight: CGFloat {
+        if let detail, !detail.isEmpty { return TextMeasure.height(detail, width: Theme.settingsW - 2 * Theme.settingsPad) }
+        return hint.map { 18 * CGFloat($0.split(separator: "\n", omittingEmptySubsequences: false).count) } ?? 0
+    }
 }
 
 /// A clickable part of the panel.
@@ -151,4 +193,17 @@ enum SettingsKey: Equatable {
     case left, right, up, down
     case tab(backwards: Bool)
     case activate
+}
+
+/// The height wrapped text takes in a panel, in the small panel font.
+enum TextMeasure {
+    static func height(_ text: String, width: CGFloat) -> CGFloat {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byWordWrapping
+        let attributed = NSAttributedString(
+            string: text, attributes: [.font: NSFont.systemFont(ofSize: Theme.fontSmall, weight: .regular), .paragraphStyle: style])
+        let box = attributed.boundingRect(
+            with: CGSize(width: width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin])
+        return ceil(box.height)
+    }
 }

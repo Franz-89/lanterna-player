@@ -5,7 +5,7 @@ description: What differs between the Windows, macOS and Linux apps today, which
 tags: [parity, platforms]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T19:29:31+01:00
+timestamp: 2026-12-21T19:31:16+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -16,12 +16,10 @@ RULES:
 - Modifier mapping is by design: app commands use ⌘ on macOS and Ctrl on Windows/Linux (open, playlist panel, repeat, settings, zoom 360); 360 look uses Option+arrows on macOS (Ctrl+arrows is Mission Control); screenshot is ⇧⌘S on macOS (Ctrl+S, Print elsewhere); macOS has no F11, Alt+Enter, bare Q or bare Print.
 - All three apps are always dark; no theme setting.
 GOTCHAS:
+- Phone remote differences: Linux asks the same OK/Cancel question as Windows before every start, but has no public-network detection (nothing on Linux reports it; a blocking firewall zone is the user's). Windows has no guard for commands behind a dialog; Linux (and macOS) let only play/pause, seek, volume and mute act behind one and drop the rest.
 - Open gaps (fix on the named platform):
-  - macOS and Linux lack the Playback menu entry, QR/link/code panel, connected-phone list and phone session start, stop and exit integration. They expose no localized browser remote, playback or playlist commands, track and speed selection, full-screen control, skip prompts, thumbnails or live state over SSE. Core owns the browser assets and authenticated LAN protocol. Platform permission integration follows each OS.
+  - Phone remote control: all three have the menu entry, panel, session and commands. macOS and Linux ask for consent before each start as Windows does, but have no public-network detection and no firewall flow. Behind a dialog or sheet macOS and Linux act only on play/pause, seek, volume and mute from the phone; Windows has no such guard. The macOS context menu holds the entry only while a file is open, because that menu's Playback submenu is off without one.
   - Series playback and "Mark the intro" (Playback ▸ Series intro, Shift+X; the intro found by sound in the other episodes of the folder) are on all three apps. The intro fingerprint (`media::intro`) is core. macOS shows the clock as `1:05` in "Mark intro end here (started at 1:05)" where Windows writes `01:05`, and its menu bar copy of the start entry carries no ⇧X hint.
-  - macOS opens an explicitly selected Insta360 LRV directly. Windows and Linux offer full resolution when a complete original is beside it (`windows/src/video/engine.rs`, `windows/src/dialogs/open_files.rs`; Linux `linux/src/app/controller/commands.rs`, `linux/src/dialogs/ui.rs`).
-  - macOS cuts a notice wider than `OSD_W` on one line (macos/Sources/Lanterna/controls/OSDView.swift, `byTruncatingTail`); Windows and Linux wrap it onto up to 3 lines (`notice::pill_height`).
-  - macOS has no Menu key / Shift+F10 for the context menu (macos/Sources/Lanterna/input/KeyBindings.swift; Windows `Topic::Focus` in windows/src/input/types.rs, Linux linux/src/input.rs have them). Mouse right/Ctrl-click works.
   - macOS has no processor-check or CPU-limit rows in Settings: translation needs an Apple chip (`noAppleChip` in macos panels/settings/SettingsRows.swift); Windows and Linux show the processor check.
   - Taskbar/Dock progress on the app icon: Windows only (windows/src/platform/taskbar.rs, ITaskbarList3); macOS has a Dock menu but no Dock tile progress, Linux has no launcher progress.
   - HDR output is explicit only on macOS (EDR in macos/Sources/Lanterna/video/GLRenderer.swift, HDR.swift); Windows and Linux play HDR with mpv defaults and no tone-mapping options.

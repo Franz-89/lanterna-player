@@ -136,6 +136,9 @@ pub struct CastJob {
     pub events: Arc<Events>,
     pub slot: ControllerSlot,
     pub cancel: Arc<AtomicBool>,
+    /// The listener the TV and the phone remote share: the first to need it opens it and the last
+    /// to leave closes it.
+    pub lan: Arc<lanterna_core::cast::http::LanHttp>,
 }
 
 impl CastJob {
@@ -244,17 +247,21 @@ pub(super) fn run_start(job: &CastJob, recasts: &Recasts) {
     })));
     let (id, events) = (job.id, Arc::clone(&job.events));
     let listener = Arc::new(Relay(move |event| events.push(CastEvent::Tv { id, event })));
-    let controller =
-        match CastController::connect(Renderer::new(job.device.info.clone()), config, listener) {
-            Ok(c) => Arc::new(c),
-            Err(e) => {
-                log::warn!("cast: cannot connect to {}: {e}", job.device.name);
-                if job.cancelled() {
-                    return;
-                }
-                return job.fail(job.failure_of(&e));
+    let controller = match CastController::connect_on(
+        Renderer::new(job.device.info.clone()),
+        config,
+        listener,
+        Some(&job.lan),
+    ) {
+        Ok(c) => Arc::new(c),
+        Err(e) => {
+            log::warn!("cast: cannot connect to {}: {e}", job.device.name);
+            if job.cancelled() {
+                return;
             }
-        };
+            return job.fail(job.failure_of(&e));
+        }
+    };
     recasts.run_connected(job, controller);
 }
 

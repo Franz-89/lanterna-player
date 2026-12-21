@@ -32,7 +32,7 @@ import Testing
         // Playback holds the speed and the repeat modes; Video holds the aspect ratio, the 360 view, a separator and the screenshot.
         #expect(submenu(menu, Strings.playbackMenu)?.items.map { $0.title ?? "-" } == [
             Strings.speedMenu, Strings.text(.menuRepeat), Strings.text(.menuRepeatAb), Strings.text(.menuShuffle), Strings.text(.playlistTitle),
-            Strings.text(.menuIntro), Strings.text(.menuSleepTimer),
+            Strings.text(.menuIntro), Strings.text(.menuSleepTimer), Strings.text(.remoteMenu),
         ])
         // Open holds the file and the address, as on Windows.
         #expect(submenu(menu, Strings.text(.menuOpen))?.items.map { $0.title ?? "-" } == [Strings.text(.menuOpenFile), Strings.text(.menuAddress)])

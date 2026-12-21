@@ -221,6 +221,8 @@ enum SettingsRows {
              .statisticsResolution, .statisticsFps, .statisticsHdr, .statisticsDolbyVision, .statisticsBitrate,
              .statisticsHwdec, .statisticsDecoderDropped, .statisticsOutputDropped, .statisticsAvSync, .statisticsAudioOutput:
             break
+        // The phone remote's buttons are handled by the remote, not by a setting.
+        case .remoteQr, .remoteAddress, .remoteCode, .remoteStop: break
         }
         return s != before
     }

@@ -606,6 +606,7 @@ error_power = "PC をスリープまたはシャットダウンできません�
 remote_menu = "スマートフォンで操作…"
 remote_title = "スマートフォンで操作"
 remote_explain = "このネットワーク上のスマートフォンから Lanterna を操作できるようにしますか？ペアリングリンクを知っている人は再生を操作できます。Windows が許可を求めることがあります。"
+remote_consent = "このネットワーク上のスマートフォンから Lanterna を操作できるようにしますか？ペアリングリンクを知っている人は再生を操作できます。"
 remote_public_network = "このネットワークはパブリックに設定されています。Windows のネットワーク設定を開いてプライベートに変更しますか？"
 remote_scan = "スマートフォンのカメラで読み取る"
 remote_address = "ペアリングリンク"

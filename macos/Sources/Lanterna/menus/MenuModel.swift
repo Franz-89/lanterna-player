@@ -208,6 +208,7 @@ enum MenuModel {
                    enabled: s.hasMedia && s.playlistCount > 0 && !s.pip, key: MenuKey.of(.playlist)),
             .submenu(title: Strings.text(.menuIntro), enabled: true, items: intro(s)),
             .submenu(title: sleepTitle(s.sleep), enabled: true, items: sleep(s)),
+            choice(.phoneRemote, Strings.text(.remoteMenu), checked: s.remoteOn, enabled: !s.pip),
         ]
     }
 

@@ -239,6 +239,7 @@ pub(super) struct Session {
     commands: Mutex<VecDeque<RemoteCommand>>,
     wake: Box<dyn Fn() + Send + Sync>,
     clients: Mutex<BTreeMap<u64, IpAddr>>,
+    clients_changed: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     wrong: Mutex<WrongCodes>,
     config: Vec<u8>,
     styles: String,
@@ -263,6 +264,14 @@ impl Session {
             bool::from(self.code.ct_eq(&candidate)) && size == code.len()
         })?;
         Ok(resource)
+    }
+
+    /// Tells the host that a phone connected or left. No lock is held while the callback runs.
+    fn notify_clients(&self) {
+        let callback = lock(&self.clients_changed).clone();
+        if let Some(callback) = callback {
+            callback();
+        }
     }
 
     pub(super) fn close(&self) {
@@ -321,6 +330,7 @@ impl RemoteControl {
             commands: Mutex::new(VecDeque::new()),
             wake: Box::new(wake),
             clients: Mutex::new(BTreeMap::new()),
+            clients_changed: Mutex::new(None),
             wrong: Mutex::new(WrongCodes::default()),
             config: serde_json::to_vec(&serde_json::json!({
                 "language": page.language, "strings": page.strings, "speeds": SPEEDS
@@ -354,6 +364,12 @@ impl RemoteControl {
         peers.sort_unstable();
         peers.dedup();
         peers
+    }
+
+    /// Calls `changed` whenever a phone connects or leaves, from the connection's thread, so a host
+    /// needs no timer while nobody is connected.
+    pub fn on_clients_changed(&self, changed: impl Fn() + Send + Sync + 'static) {
+        *lock(&self.session.clients_changed) = Some(Arc::new(changed));
     }
 
     pub fn take_commands(&self) -> Vec<RemoteCommand> {

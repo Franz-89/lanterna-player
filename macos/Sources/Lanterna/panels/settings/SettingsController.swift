@@ -20,7 +20,7 @@ final class SettingsController: NSObject {
     private var link: CADisplayLink?
     private var animation: (from: Double, to: Double, start: CFTimeInterval)?
 
-    enum Content { case settings, about, shortcuts, playlist, statistics }
+    enum Content { case settings, about, shortcuts, playlist, statistics, remote }
 
     var isOpen = false
     /// What the open (or closing) panel shows.
@@ -43,6 +43,8 @@ final class SettingsController: NSObject {
     var onStatisticsLeft: (() -> Void)?
     /// The interface language changed while the statistics are shown: they are worded again.
     var onStatisticsLanguageChanged: (() -> Void)?
+    /// The interface language changed while the phone remote panel is shown: its rows are worded again.
+    var onRemoteLanguageChanged: (() -> Void)?
     /// A row of the playlist panel was chosen: its index and the file it held when it was shown.
     var onPlayPlaylistItem: ((Int, String) -> Void)?
 
@@ -63,7 +65,7 @@ final class SettingsController: NSObject {
     /// The panel the user sees now.
     private var activeView: NSView? {
         switch content {
-        case .settings, .statistics: panel
+        case .settings, .statistics, .remote: panel
         case .about: aboutPanel
         case .shortcuts: shortcutsPanel
         case .playlist: playlistPanel
@@ -75,6 +77,9 @@ final class SettingsController: NSObject {
 
     /// Whether the statistics are what the open panel shows.
     var statisticsOpen: Bool { isOpen && content == .statistics }
+
+    /// Whether the phone remote control is what the open panel shows.
+    var remoteOpen: Bool { isOpen && content == .remote }
 
     /// Whether the playlist is what the open panel shows.
     var playlistOpen: Bool { isOpen && content == .playlist }
@@ -146,6 +151,8 @@ final class SettingsController: NSObject {
     func languageChanged() {
         if content == .statistics {
             onStatisticsLanguageChanged?()
+        } else if content == .remote {
+            onRemoteLanguageChanged?()
         } else if let panel, let settings = player()?.settings {
             panel.refreshLanguage(rows: rows(for: settings))
         }
@@ -225,7 +232,8 @@ final class SettingsController: NSObject {
         switch outcome {
         case .none: break
         case .close: close()
-        case .changed(let change) where change.row == .speechSpace || change.row == .statisticsCopy:
+        case .changed(let change)
+        where change.row == .speechSpace || change.row == .statisticsCopy || change.row == .remoteAddress || change.row == .remoteStop:
             onAction?(change.row)
         case .changed(let change):
             guard let player = player(), var settings = player.settings else { return }

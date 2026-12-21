@@ -6,6 +6,8 @@ enum KeyName: Equatable, Sendable {
     case left, right, up, down
     case space, returnKey, escape, delete, pageUp, pageDown, tab
     case function(Int)
+    /// The Menu key of a PC keyboard (the key with a small menu drawn on it, next to the right Ctrl).
+    case contextMenu
 
     /// The `keyCode` of the physical key (`KeyMap` matches keys by code for the special ones).
     var keyCode: UInt16? {
@@ -17,6 +19,8 @@ enum KeyName: Equatable, Sendable {
         case .returnKey: KeyMap.returnKey
         case .escape: KeyMap.escape
         case .tab: 48
+        case .contextMenu: KeyMap.contextMenu
+        case .function(10): KeyMap.f10
         default: nil
         }
     }
@@ -38,6 +42,8 @@ enum KeyName: Equatable, Sendable {
         case .pageUp: return scalar(NSPageUpFunctionKey)
         case .pageDown: return scalar(NSPageDownFunctionKey)
         case .function(let n): return scalar(NSF1FunctionKey + n - 1)
+        // No menu item takes this key.
+        case .contextMenu: return ""
         }
     }
 }
@@ -77,6 +83,7 @@ struct KeyChord: Equatable, Sendable {
         case .pageUp: return Strings.text(.keyPageUp)
         case .pageDown: return Strings.text(.keyPageDown)
         case .function(let n): return "F\(n)"
+        case .contextMenu: return Strings.text(.keyMenu)
         }
     }
 }
@@ -212,6 +219,10 @@ enum KeyBindings {
         row(.plain(.function(1)), .menu(.shortcuts), .general, .shortcutsTitle),
         row(.char("w", .command), .menu(.close), .general, .macClose),
         row(.char("q", .command), .system, .general, .shortcutQuit),
+        // The context menu from the keyboard: ⇧F10 (with fn on a laptop), the Menu key of a PC keyboard, ⌃↩.
+        row(KeyChord(modifiers: .shift, key: .function(10)), .keyMap(.showContextMenu), .general, .shortcutContextMenu),
+        row(.plain(.contextMenu), .keyMap(.showContextMenu), .general, .shortcutContextMenu),
+        row(KeyChord(modifiers: .control, key: .returnKey), .keyMap(.showContextMenu), .general, .shortcutContextMenu),
         // Keyboard focus over the bar
         row(.plain(.tab), .barFocus, .focus, .shortcutMoveFocus),
         row(KeyChord(modifiers: .shift, key: .tab), .barFocus, .focus, .shortcutMoveFocus),
