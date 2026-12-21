@@ -106,6 +106,8 @@ import Testing
         #expect(action("x") == .skipChapter)
         #expect(action("t") == .cycleSleepTimer)
         #expect(KeyBindings.all.contains { $0.chord == .char("x") && $0.text == .shortcutSkip })
+        #expect(KeyMap.action(keyCode: 7, characters: "X", modifiers: [.shift]) == .markIntro)
+        #expect(KeyBindings.all.contains { $0.chord == KeyChord(modifiers: .shift, key: .char("x")) && $0.text == .shortcutMarkIntro })
         #expect(KeyBindings.all.contains { $0.chord == .char("t") && $0.text == .shortcutSleepTimer })
     }
 }
