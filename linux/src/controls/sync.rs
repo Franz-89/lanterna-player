@@ -7,6 +7,7 @@ use crate::panels::panel::Panel;
 use crate::theme;
 use adw::prelude::*;
 use lanterna_core::{PlaybackState, TrackKind};
+use std::rc::Rc;
 
 impl Inner {
     // ------------------------------------------------------------------ model -> layer
@@ -68,7 +69,7 @@ impl Inner {
         st.position
     }
 
-    pub(crate) fn sync_bar(&self) {
+    pub(crate) fn sync_bar(self: &Rc<Self>) {
         let view = self.bar_view();
         let status = self.cast_status_text();
         let changed = self.layer.with(|m| {
@@ -91,6 +92,8 @@ impl Inner {
                     w.focused = false;
                 }
             });
+            // A focused volume slider was held open: let it close, or it keeps the bar on screen.
+            self.sync_volume_expand();
         }
         if changed {
             self.redraw();
