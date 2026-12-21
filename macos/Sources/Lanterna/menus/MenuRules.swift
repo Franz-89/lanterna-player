@@ -19,6 +19,8 @@ enum MenuCommand: CaseIterable {
     case repeatAb, shuffle, playlist
     /// Playback > "Sleep timer": it can be set before a file is open.
     case sleepMenu
+    /// Playback > "Series intro": the marks are enabled one by one.
+    case introMenu
     /// Video > "Riempi lo schermo" (Z) and the "Ruota" submenu.
     case fillScreen, rotateMenu
     case fullscreen, screenshot, pictureInPicture
@@ -65,7 +67,7 @@ enum MenuRules {
         if command.usesBareKey && !c.playerWindowIsKey { return false }
         switch command {
         case .alwaysOnTop: return !c.pip
-        case .about, .open, .close, .fullscreen, .recentMenu, .settings, .shortcuts, .sleepMenu: return true
+        case .about, .open, .close, .fullscreen, .recentMenu, .settings, .shortcuts, .sleepMenu, .introMenu: return true
         case .playPause, .seekForward, .seekBack, .speedUp, .speedDown, .volumeUp, .volumeDown, .mute,
              .speedMenu, .castMenu, .repeatMenu, .cycleRepeat:
             return c.hasMedia

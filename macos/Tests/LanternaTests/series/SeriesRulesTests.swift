@@ -67,6 +67,29 @@ import Testing
         #expect(end(true) == .stop)
     }
 
+    @Test func inPictureInPictureTheNextEpisodeStartsAtTheRealEndWhenTheCountdownWouldHaveBeenAllowed() {
+        func end(
+            pip: Bool = true, eligible: Bool = true, stopped: Bool = false, held: Bool = false, cancelled: Bool = false,
+            finished: Bool = false, last: Bool = false
+        ) -> SeriesRules.FileEnd {
+            SeriesRules.fileEnd(
+                sleepStopped: stopped, overlayHeld: held, nextFinishedAtEnd: finished, nextCancelled: cancelled, sleepPlaysThrough: false,
+                isLast: last, pip: pip, pipEligible: eligible)
+        }
+        #expect(end() == .advanced)
+        // Not in picture-in-picture nothing changes: no countdown seen, nothing starts by itself.
+        #expect(end(pip: false) == .carryOn)
+        // Cancelled with Esc, setting off / repeat / A-B / end-of-file timer / not an episode / last one (not eligible).
+        #expect(end(cancelled: true) == .stop)
+        #expect(end(eligible: false) == .carryOn)
+        #expect(end(eligible: false, last: true) == .carryOn)
+        // The sleep timer that just fired, and a panel (or a cast) holding the prompts, win.
+        #expect(end(stopped: true) == .stop)
+        #expect(end(held: true) == .stop)
+        // A countdown that was already running when picture-in-picture began still starts once.
+        #expect(end(eligible: false, finished: true) == .advanced)
+    }
+
     @Test func theSleepKeyWalksTheLadderAndComesBackToOff() {
         var setting = SleepSetting.off
         var seen: [SleepSetting] = []
@@ -106,6 +129,8 @@ import Testing
         #expect(action("x") == .skipChapter)
         #expect(action("t") == .cycleSleepTimer)
         #expect(KeyBindings.all.contains { $0.chord == .char("x") && $0.text == .shortcutSkip })
+        #expect(KeyMap.action(keyCode: 7, characters: "X", modifiers: [.shift]) == .markIntro)
+        #expect(KeyBindings.all.contains { $0.chord == KeyChord(modifiers: .shift, key: .char("x")) && $0.text == .shortcutMarkIntro })
         #expect(KeyBindings.all.contains { $0.chord == .char("t") && $0.text == .shortcutSleepTimer })
     }
 }

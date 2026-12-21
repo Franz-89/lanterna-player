@@ -5,9 +5,9 @@ description: Turns keyboard, mouse, wheel, touchpad gestures and file drops into
 tags: [input, keyboard, shortcuts, mouse]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T16:34:25+01:00
+timestamp: 2026-12-21T16:39:03+01:00
 covers: [windows/src/input.rs, windows/src/input/**, macos/Sources/Lanterna/input/**, macos/Tests/LanternaTests/input/**, linux/src/input.rs, linux/src/input/**]
-src_hash: b118e69f3eab
+src_hash: 73dce883b952
 ---
 PURPOSE: one player, one set of keys. Every platform maps the same physical keys to the same player actions (Space/K pause, arrows seek and volume, J/L ±10 s, M, [ ], N/P, S/A, F, I, R...), with the platform's primary modifier for app-level chords (Ctrl on Windows and Linux, ⌘ on macOS). The table is the single source for the keys, the menu key hints and the shortcuts panel, so they cannot drift.
 ENTRY:
@@ -44,7 +44,7 @@ GOTCHAS:
 - macOS: bare-key menu items only work while the player window is key (`MenuCommand.usesBareKey`), else they would swallow typing in other windows. A test checks `KeyMap` keys against `KeyBindings` so the panel stays honest.
 - Linux: Up/Down belong to the empty state rows when it has focus (`empty_state_owns_arrows`).
 - Linux `input::tooltip_key(cmd)` gives the key shown in bar button tooltips (a plain letter in lowercase when one exists, else the first binding), like Windows `tooltip_key`.
-- macOS X (`KeyAction.skipChapter`, needs a file) and T (`.cycleSleepTimer`) are handled before the player guard in `InputController`; both are rows of `KeyBindings`.
+- macOS Shift+X (`KeyAction.markIntro`, needs a file; first press marks the start, second the end) is a `.keyMap` row of `KeyBindings`. macOS X (`KeyAction.skipChapter`, needs a file) and T (`.cycleSleepTimer`) are handled before the player guard in `InputController`; both are rows of `KeyBindings`.
 CHANGE: add/rename a key → edit the table row (windows/src/input/table.rs, linux/src/input/bindings.rs, macos KeyBindings.swift + `KeyMap`), add the `Command`/`KeyAction` handler in `execute`/`perform`, mirror it on the other two platforms, run input tests (windows/src/input/tests.rs, linux/src/input/tests.rs, macos InputTests.swift).
 SEE: features/series-playback, features/shortcuts-panel, features/menus, features/controls-bottom-bar, features/video-360, features/osd, features/window-management, features/playlist
 - macOS: Tab/Shift+Tab, Space and Return over the bar are `KeyBinding.Handler.barFocus` rows (listed in the Focus group of the shortcuts panel); they are read by the controls' key monitor (`ControlsController.handleBarKey`), not by `KeyMap`, because Space and Return keep meaning pause and full screen while nothing is focused. `KeyName.tab` is new.

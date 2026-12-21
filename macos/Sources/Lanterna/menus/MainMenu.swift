@@ -39,6 +39,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     var recentMenu = NSMenu()
     var castMenu = NSMenu()
     var sleepMenu = NSMenu()
+    var introMenu = NSMenu()
     /// The aspect ratio forced on the video (it stays across files, as mpv keeps it).
     var aspect = AspectChoice.auto
 
@@ -71,6 +72,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         recentMenu = NSMenu(title: Strings.openRecent)
         castMenu = NSMenu(title: Strings.text(.menuCast))
         sleepMenu = NSMenu(title: Strings.text(.menuSleepTimer))
+        introMenu = NSMenu(title: Strings.text(.menuIntro))
         let main = NSMenu()
         main.addItem(submenu(Strings.appName) { menu in
             add(menu, Strings.about, #selector(showAbout(_:)), command: .about)
@@ -114,6 +116,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             add(menu, Strings.text(.menuRepeatAb), #selector(repeatAb(_:)), command: .repeatAb)
             add(menu, Strings.text(.menuShuffle), #selector(toggleShuffle(_:)), command: .shuffle)
             add(menu, Strings.text(.playlistTitle), #selector(showPlaylist(_:)), command: .playlist)
+            menu.addItem(lazySubmenu(Strings.text(.menuIntro), introMenu, command: .introMenu))
             menu.addItem(lazySubmenu(Strings.text(.menuSleepTimer), sleepMenu, command: .sleepMenu))
         })
         main.addItem(submenu(Strings.audioMenu) { menu in

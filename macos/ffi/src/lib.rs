@@ -23,6 +23,7 @@
 mod about;
 mod error;
 mod functions;
+mod intro;
 mod listener;
 mod media;
 mod mirror;
@@ -47,6 +48,7 @@ pub use about::*;
 pub use cast::*;
 pub use error::*;
 pub use functions::*;
+pub use intro::*;
 pub use listener::*;
 pub use media::*;
 pub use playback::*;

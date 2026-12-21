@@ -142,6 +142,7 @@ enum KeyBindings {
         row(.char("b"), .menu(.repeatAb), .playback, .shortcutRepeatAb),
         row(.char("b"), .keyMap(.repeatAb), .playback, .shortcutRepeatAb),
         row(.char("x"), .keyMap(.skipChapter), .playback, .shortcutSkip),
+        row(KeyChord(modifiers: .shift, key: .char("x")), .keyMap(.markIntro), .playback, .shortcutMarkIntro),
         row(.char("t"), .keyMap(.cycleSleepTimer), .playback, .shortcutSleepTimer),
         row(.char("p", .command), .menu(.playlist), .playback, .shortcutPlaylist),
         row(.char("p"), .keyMap(.previousFile), .playback, .accPrevious),

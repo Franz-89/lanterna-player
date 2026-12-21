@@ -29,6 +29,9 @@ struct SeriesHooks {
     /// "Then close Lanterna": the app quits.
     var quit: () -> Void
     /// Shows the "going to sleep" dialog; `answer` gets 0 for Cancel, 1 for "Do it now", `nil` when it closed otherwise.
+    /// The `ffmpeg` that reads the audio for the intro, and where its marks are kept (`nil`: the app's data folder).
+    var introFfmpeg: () -> String? = { FfmpegLocator.find() }
+    var introDir: () -> String? = { nil }
     var presentCountdown: (_ text: String, _ answer: @escaping (Int?) -> Void) -> CountdownDialog
 }
 
@@ -64,6 +67,9 @@ final class SeriesController {
     var countdown: PowerCountdown?
     /// The sleep timer ran out: playback is being paused, which takes a moment, and nothing else may start a file.
     var sleepStopped = false
+    /// The intro of the series: what is known of it, and the core's object that marks and searches (made on first use).
+    var intro = IntroTracking()
+    var introFFI: SeriesIntro?
     /// The volume given back and not yet reported by the player (it is what to remember if the app quits now).
     var returnedVolume: Double?
     /// Runs the system's sleep or shutdown request away from the main thread.
@@ -112,10 +118,22 @@ final class SeriesController {
         cancelCountdown()
         hidePrompts()
         playlistChanged()
+        if video { introFileLoaded(info) } else { introStop() }
+    }
+
+    /// Builds the skip ranges again from the chapters alone (the intro found by sound is gone).
+    func rebuildSkip() {
+        guard let info = controls.info else { return }
+        let segments = info.kind != .audio ? skipSegments(chapters: info.chapters, duration: info.duration) : []
+        skip = SkipTracker(segments: segments, mode: skipMode)
+        autoKind = nil
+        hidePrompts()
+        ensureTimer()
     }
 
     /// There is no file any more (it could not be played).
     func mediaFailed() {
+        introStop()
         skip = SkipTracker(segments: [], mode: skipMode)
         next = NextEpisode(trigger: nil)
         nextLabel = nil
@@ -284,6 +302,7 @@ extension SeriesController {
         if let returned = returnedVolume, abs(controls.state.volume - returned) < 0.5 { returnedVolume = nil }
         if nextShown, promptsAllowed, !sleepStopped { tickNext(hooks.now()) }
         if !promptsAllowed, skipShown != .hidden || nextShown { hidePrompts() }
+        introStateChanged()
         ensureTimer()
     }
 }
