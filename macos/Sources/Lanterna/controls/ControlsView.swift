@@ -197,7 +197,10 @@ final class ControlsView: NSView {
         guard shown != isShown else { return }
         isShown = shown
         placeWorking()
-        if !shown { tooltip.hide() }
+        if !shown {
+            tooltip.hide()
+            bottomBar.clearAccessibilityVolumeFocus()
+        }
         compass.setControlsShown(shown)
         if osd.isActive { placeOSD() }
         guard animated else {
@@ -233,7 +236,7 @@ final class ControlsView: NSView {
     /// and the top of the (shown) bar, in this view's coordinates.
     func seekAnchor(fraction: Double) -> (x: CGFloat, barTop: CGFloat) {
         let seek = bottomBar.seek
-        let local = CGPoint(x: seek.frame.minX + Theme.knobR + CGFloat(min(max(fraction, 0), 1)) * (seek.frame.width - 2 * Theme.knobR), y: 0)
+        let local = CGPoint(x: seek.frame.minX + BarLayout.sliderEdge + CGFloat(min(max(fraction, 0), 1)) * seek.trackWidth, y: 0)
         let x = convert(local, from: bottomBar).x
         return (x, barFrame().minY)
     }

@@ -137,6 +137,10 @@ Use the network-enabled DLL set alongside the Windows executable. For a developm
 - [ ] Tooltips & YouTube keys: hover buttons for `400` ms to verify `"Name (key)"` tooltips (`P`, `K`, `N`, `M`, `C`, `I`, `F`, etc.); verify `0`–`9` jump to `0%`–`90%`, `<` / `>` change speed (even on non-US keyboards), and `,` / `.` step frames when paused; inspect F1 shortcuts overlay.
 - [ ] Narrator / UI Automation: Tab through the bar left to right, verify `Volume` exposes range/offscreen when collapsed, `Subtitles` announces toggle and disabled state, and `Previous` / `Next` / `Elapsed` / `Total` / `Settings` / `Pip` invoke properly. In gear, verify that categories announce their current values and the submenu owner reports expanded. Collapse it and check that focus returns to the category.
 
+## macOS control bar (as on Windows)
+
+- [ ] macOS control bar: open a video with chapters and subtitles in Lanterna for Mac. Check the single 60 pt row (Material icons, Previous/Next dimmed at the ends of the folder, subtitle button underlined when on and dimmed without tracks, gear turned while Settings is open, Picture-in-Picture button), hover the speaker to open the volume slider (it closes 400 ms after leaving), drag it past 100 % (gap, snap, amber boost, VoiceOver value up to 130), click elapsed and total, hover the seek bar for thumbnail, chapter name and time, jump chapters (PageUp/PageDown) for the on-screen chapter name, shrink the window to 480 wide for the hiding order, open an audio file for the single-row 660-wide window, and try C, comma, period, Shift+comma/period and the digits.
+
 ## Linux control bar (as on Windows)
 
 - [ ] On Linux (GNOME, Wayland and X11, scale 100 % and 200 %): the bar is one 60 px row with crisp icons; Previous/Next are dimmed when there is no neighbour; the volume slider opens when the pointer is on the speaker or when Tab focuses it, and shows an amber part above 100 % with a gap at 100 %; the gear opens the settings panel and stays lit while it is open; CC shows an underline when subtitles are on and is dimmed when the file has none; Picture-in-Picture starts from its button.

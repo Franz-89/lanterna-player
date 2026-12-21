@@ -68,8 +68,8 @@ extension MainMenu {
     @objc func seekBack(_ sender: Any?) { seek(-Double(seekStep)) }
     @objc func nextFile(_ sender: Any?) { player()?.stepFile(forward: true) }
     @objc func previousFile(_ sender: Any?) { player()?.stepFile(forward: false) }
-    @objc func nextChapter(_ sender: Any?) { player()?.nextChapter() }
-    @objc func previousChapter(_ sender: Any?) { player()?.previousChapter() }
+    @objc func nextChapter(_ sender: Any?) { controls.jumpChapter(forward: true) }
+    @objc func previousChapter(_ sender: Any?) { controls.jumpChapter(forward: false) }
     @objc func speedUp(_ sender: Any?) { setSpeed(controls.state.speed + 0.25) }
     @objc func speedDown(_ sender: Any?) { setSpeed(controls.state.speed - 0.25) }
     @objc func speedReset(_ sender: Any?) { setSpeed(1) }
@@ -167,7 +167,7 @@ extension MainMenu {
     }
 
     private func setVolume(_ volume: Double) {
-        let clamped = min(max(volume, 0), 100)
+        let clamped = min(max(volume, 0), controls.cast.isActive ? 100 : InputController.maxVolume)
         player()?.setVolume(clamped)
         controls.osd(Strings.volume(clamped))
     }

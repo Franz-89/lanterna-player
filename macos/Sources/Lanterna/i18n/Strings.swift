@@ -136,6 +136,7 @@ enum Strings {
         let value = Int(secs.rounded())
         return format(value >= 0 ? .seekOffset : .seekOffsetNegative, ["value": "\(abs(value))"])
     }
+    static func seekPercent(percent: Int, time: String) -> String { format(.osdSeekPercent, ["percent": "\(percent)", "time": time]) }
     static func speed(_ value: Double) -> String { format(.speed, ["value": decimal(value)]) }
     static func audioTrack(_ label: String) -> String { format(.audioTrack, ["label": label]) }
     static var quit: String { text(.macQuit) }
@@ -168,6 +169,12 @@ enum Strings {
     static var firstFile: String { text(.firstFile) }
     static var subtitlesNone: String { text(.subtitlesNone) }
     static func volume(_ percent: Double) -> String { format(.volume, ["value": "\(Int(percent.rounded()))"]) }
+    /// "Chapter 3" or "Chapter 3: Name"; `title` empty for a chapter without a meaningful name.
+    static func chapter(index: Int, title: String) -> String {
+        title.isEmpty
+            ? format(.chapter, ["number": "\(index + 1)"])
+            : format(.chapterWithTitle, ["number": "\(index + 1)", "title": title])
+    }
     static func resume(_ seconds: Double) -> String { format(.resume, ["time": TimeFormat.clock(seconds)]) }
     static func subtitleTrack(_ label: String) -> String { format(.subtitleTrack, ["label": label]) }
 

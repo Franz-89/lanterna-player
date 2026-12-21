@@ -268,6 +268,13 @@ pub fn can_step_in_folder(index: u32, count: u32, forward: bool, repeat: Repeat)
     )
 }
 
+/// Whether a chapter title carries no meaningful name (empty, a timestamp or a numbered label such as
+/// "Chapter 01"), so the apps show "Chapter N" instead.
+#[uniffi::export]
+pub fn is_generic_chapter_title(title: String) -> bool {
+    lc::media::chapters::is_generic_title(title.trim())
+}
+
 fn continue_policy(end_margin: f64) -> lc::library::recent::ContinuePolicy {
     // The watched fraction is compared as the Rust apps do, so an entry right at the threshold is
     // classified the same on every platform.

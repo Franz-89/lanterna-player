@@ -82,7 +82,7 @@ extension PlayerWindow {
         audioFitPending = false
         let titleBar = titleBarHeight
         let height = Theme.audioClientH + titleBar
-        contentMinSize = NSSize(width: Theme.audioMinW, height: height)
+        contentMinSize = NSSize(width: Theme.audioWindowMinW, height: height)
         contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: height)
         guard let area = (screen ?? NSScreen.main)?.visibleFrame else { return }
         let target = AudioGeometry.frame(current: frame, titleBar: titleBar, requestedWidth: audioWidth, area: area)

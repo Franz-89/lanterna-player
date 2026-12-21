@@ -5,7 +5,7 @@ description: What differs between the Windows, macOS and Linux apps today, which
 tags: [parity, platforms]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T15:02:53+01:00
+timestamp: 2026-12-21T15:21:21+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -17,9 +17,8 @@ RULES:
 - All three apps are always dark; no theme setting.
 GOTCHAS:
 - Open gaps (fix on the named platform):
-  - macOS still uses OS-native icons (`SF Symbols`) and fixed width tiers (`macos/Sources/Lanterna/controls/BarLayout.swift`); Linux already has the Windows bar, icons and keys, except the `"Name (key)"` delayed button tooltips, which Linux does not show. Windows uses the redesigned single-row `60` DIP bar with shared Material Symbols Rounded vector paths (`shared/icons/material/`), transport cluster (`Previous` · `PlayPause` · `Next` always shown and dimmed when unavailable), collapsible hover/focus volume slider, clickable `Elapsed`/`Total` labels (`Total` toggles remaining) with state tooltip, centred flexible `Seek` (min `96` DIP) with YouTube-style hover preview (thumbnail, chapter name underneath, hovered time below it), CC toggle underline/disabled state, settings gear glass panel (anchored bottom-right `12` DIP above the bar with Speed, Subtitles, Audio when >1 track, Chapters when chaptered, and Sleep timer in-place sub-panels, keyboard nav, and UIA Menu/ExpandCollapse), Picture-in-Picture bar button, `"Name (key)"` delayed button tooltips, greedy hiding (`Pip` -> `Cast` -> `Total` -> `Previous`/`Next` -> `Elapsed`), and keys `C` (toggle subtitles), `0`–`9` (seek percentage), `,` / `.` (paused frame step) and `<` / `>` (character-mapped speed step).
-  - Windows defaults its compact audio window to 660 DIP with a 432 DIP minimum to leave room for the cover and single-row transport, volume and seek controls. macOS uses a two-row audio bar with a 440 default and 360 minimum.
-  - Windows video and audio sliders let the pointer reach 130 % using a boost segment after the 100 % gap. The macOS pointer slider currently reaches 100 %; its keys and wheel can reach 130 %. The segmented pointer track belongs to the macOS control-bar update.
+  - Windows has the settings gear glass panel (anchored bottom-right `12` DIP above the bar, with Speed, Subtitles, Audio when >1 track, Chapters when chaptered and Sleep timer in-place sub-panels, keyboard navigation, UIA Menu/ExpandCollapse); on macOS and Linux the gear opens the existing settings panel instead.
+  - Windows shows `"Name (key)"` delayed button tooltips (`bar_tooltip_with_key` + `input::BINDINGS`); macOS and Linux do not.
   - macOS and Linux lack the Playback menu entry, QR/link/code panel, connected-phone list and phone session start, stop and exit integration. They expose no localized browser remote, playback or playlist commands, track and speed selection, full-screen control, skip prompts, thumbnails or live state over SSE. Core owns the browser assets and authenticated LAN protocol. Platform permission integration follows each OS.
   - macOS and Linux lack the Windows Subtitles ▸ Appearance and primary Delay submenus.
   - macOS and Linux lack secondary track selection, independent delay and position, per-file secondary memory and the translation source toggle. Core owns the secondary track and overlay lift.
@@ -28,7 +27,6 @@ GOTCHAS:
   - macOS and Linux open an explicitly selected Insta360 LRV directly. Windows offers full resolution when a complete original is beside it (`windows/src/video/engine.rs`, `windows/src/dialogs/open_files.rs`).
   - macOS cuts a notice wider than `OSD_W` on one line (macos/Sources/Lanterna/controls/OSDView.swift, `byTruncatingTail`); Windows and Linux wrap it onto up to 3 lines (`notice::pill_height`).
   - macOS has no keyboard focus over the bottom bar (no Tab/Shift+Tab, no Space/Enter activation, no "Focus" group in the shortcuts panel) and no Menu key / Shift+F10 for the context menu (macos/Sources/Lanterna/input/KeyBindings.swift; Windows `Topic::Focus` in windows/src/input/types.rs, Linux linux/src/input.rs have them). Mouse right/Ctrl-click works.
-  - macOS shows no chapter title in the seek tooltip and no OSD on a chapter jump (ticks only); Windows (`Osd::Chapter`, controls/scrub.rs) and Linux have both.
   - macOS has no processor-check or CPU-limit rows in Settings: translation needs an Apple chip (`noAppleChip` in macos panels/settings/SettingsRows.swift); Windows and Linux show the processor check.
   - Taskbar/Dock progress on the app icon: Windows only (windows/src/platform/taskbar.rs, ITaskbarList3); macOS has a Dock menu but no Dock tile progress, Linux has no launcher progress.
   - HDR output is explicit only on macOS (EDR in macos/Sources/Lanterna/video/GLRenderer.swift, HDR.swift); Windows and Linux play HDR with mpv defaults and no tone-mapping options.

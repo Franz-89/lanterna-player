@@ -40,6 +40,7 @@ extension ControlsController {
             guard let self else { return }
             if open { showControls() } else { lastActivity = Date() }
             speech.settingsOpenChanged(open)
+            syncBar()
             reschedule()
         }
         created.onPlayPlaylistItem = { [weak self] index, path in self?.playPlaylistItem(index: index, path: path) }

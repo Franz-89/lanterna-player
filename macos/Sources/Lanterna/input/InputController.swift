@@ -94,6 +94,19 @@ final class InputController {
             player.setMuted(muted)
             controls.osd(muted ? Strings.muted : Strings.unmuted)
         case .cycleSubtitles: cycleSubtitles(player)
+        case .toggleSubtitles: controls.toggleSubtitles()
+        case .seekPercent(let tenth): seekPercent(tenth, player)
+        case .frameStep(let forward):
+            // Only while paused, and never on audio or a TV, which have no frames.
+            guard controls.state.paused, !controls.isAudio, !controls.cast.isActive else { break }
+            player.frameStep(forward: forward)
+            controls.osd(forward ? Strings.frameForward : Strings.frameBack)
+        case .speedStep(let direction):
+            // The TV has no speed.
+            guard !controls.cast.isActive else { break }
+            let speed = Self.steppedSpeed(from: controls.state.speed, steps: direction)
+            player.setSpeed(speed)
+            controls.osd(Strings.speed(speed))
         case .cycleAudio: cycleAudio(player)
         case .subtitleDelay(let step): controls.changeDelay(audio: false, step: step)
         case .audioDelay(let step): controls.changeDelay(audio: true, step: step)
@@ -112,17 +125,33 @@ final class InputController {
         controls.osd(Strings.seekOffset(seconds))
     }
 
+    /// The speed after `steps` steps of a quarter, kept between 0.25 and 4.
+    static func steppedSpeed(from current: Double, steps: Int) -> Double {
+        min(max(((current * 4).rounded() + Double(steps)) / 4, 0.25), 4)
+    }
+
+    /// The time a digit key jumps to: that tenth of the file.
+    static func percentTarget(tenth: Int, duration: Double) -> Double { duration * Double(min(max(tenth, 0), 9)) / 10 }
+
+    private func seekPercent(_ tenth: Int, _ player: PlayerController) {
+        let duration = controls.state.duration
+        guard duration > 0 else { return }
+        let target = Self.percentTarget(tenth: tenth, duration: duration)
+        player.seek(to: target, precision: .exact)
+        controls.osd(Strings.seekPercent(percent: tenth * 10, time: TimeFormat.clock(target)))
+    }
+
     /// Highest volume the keys reach, the same on every platform (the saved setting allows it too).
     static let maxVolume = 130.0
 
     /// The volume after `steps` steps of `step` percent, kept between 0 and `maxVolume`.
-    static func steppedVolume(from base: Double, steps: Int, step: Double) -> Double {
-        min(max(base + Double(steps) * step, 0), maxVolume)
+    static func steppedVolume(from base: Double, steps: Int, step: Double, casting: Bool = false) -> Double {
+        min(max(base + Double(steps) * step, 0), casting ? 100 : maxVolume)
     }
 
     private func stepVolume(by steps: Int) {
         let base = requestedVolume.flatMap { Date().timeIntervalSince($0.at) < 0.5 ? $0.value : nil } ?? controls.state.volume
-        let volume = Self.steppedVolume(from: base, steps: steps, step: volumeStep)
+        let volume = Self.steppedVolume(from: base, steps: steps, step: volumeStep, casting: controls.cast.isActive)
         requestedVolume = (volume, Date())
         player()?.setVolume(volume)
         controls.osd(Strings.volume(volume))
@@ -133,6 +162,7 @@ final class InputController {
     private func cycleSubtitles(_ player: PlayerController) {
         let tracks = controls.info?.tracks.filter { $0.kind == .subtitle } ?? []
         guard !tracks.isEmpty else { return controls.osd(Strings.noSubtitles) }
+        if let current = controls.state.subtitleTrack { controls.lastSubtitleTrack = current }
         let id = TrackCycle.next(ids: tracks.map(\.id), current: controls.state.subtitleTrack, allowOff: true)
         player.selectSubtitle(id)
         if let id, let track = tracks.first(where: { $0.id == id }) {
