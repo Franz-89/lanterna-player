@@ -123,7 +123,7 @@ final class AudioWindowTests: XCTestCase {
     func testControlsNeverHideForAudio() {
         var s = AutoHide.Situation(controlsVisible: true, hasMedia: true, idle: 60)
         XCTAssertEqual(AutoHide.decide(s), .hide)
-        s.autoHide = mediaProfile(infoKind: .audio).autoHide
+        s.autoHide = mediaProfile(kind: .audio, duration: 0, image: nil).autoHide
         XCTAssertEqual(AutoHide.decide(s), .stay)
     }
 

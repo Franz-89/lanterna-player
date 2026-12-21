@@ -8,6 +8,7 @@ use std::sync::Mutex;
 pub enum MediaKind {
     Video,
     Audio,
+    Image,
 }
 
 /// Extensions treated as video, lowercase without the dot.
@@ -27,6 +28,14 @@ pub const AUDIO_EXTENSIONS: &[&str] = &[
     "m4r", "ec3", "dtshd", "bwf", "gsm", "voc", "vqf", "snd", "mpga",
 ];
 
+/// Extensions treated as images (still and animated), lowercase without the dot.
+pub const IMAGE_EXTENSIONS: &[&str] = &[
+    "jpg", "jpeg", "jpe", "jfif", "mpo", "jps", "png", "apng", "gif", "webp", "avif", "heic",
+    "heif", "hif", "bmp", "dib", "tif", "tiff", "ico", "tga", "qoi", "pbm", "pgm", "ppm", "pnm",
+    "pam", "pfm", "exr", "hdr", "dds", "psd", "jp2", "j2k", "pcx", "sgi", "rgb", "ras", "xbm",
+    "jls", "dpx", "xwd",
+];
+
 /// Extensions of the subtitle files the apps offer in their "load subtitles" picker, lowercase without the dot.
 pub const SUBTITLE_EXTENSIONS: &[&str] = &["srt", "ass", "ssa", "sub", "vtt", "sup", "smi", "idx"];
 
@@ -37,6 +46,8 @@ pub fn kind_of_path(path: &Path) -> Option<MediaKind> {
         Some(MediaKind::Video)
     } else if AUDIO_EXTENSIONS.contains(&extension.as_str()) {
         Some(MediaKind::Audio)
+    } else if IMAGE_EXTENSIONS.contains(&extension.as_str()) {
+        Some(MediaKind::Image)
     } else {
         None
     }
@@ -55,6 +66,11 @@ pub fn is_video_file(path: &Path) -> bool {
 /// True when the path has a known audio extension.
 pub fn is_audio_file(path: &Path) -> bool {
     kind_of_path(path) == Some(MediaKind::Audio)
+}
+
+/// True when the path has a known image extension.
+pub fn is_image_file(path: &Path) -> bool {
+    kind_of_path(path) == Some(MediaKind::Image)
 }
 
 /// Characters a screenshot name cannot hold on some platform (Windows' set, which covers the other two).

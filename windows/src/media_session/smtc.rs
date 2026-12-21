@@ -176,6 +176,10 @@ impl Smtc {
                     music.SetArtist(&HSTRING::from(artist.unwrap_or_default()))?;
                     music.SetAlbumTitle(&HSTRING::from(album.unwrap_or_default()))?;
                 }
+                MediaKind::Image => {
+                    updater.SetType(MediaPlaybackType::Image)?;
+                    updater.ImageProperties()?.SetTitle(&HSTRING::from(title))?;
+                }
             }
             updater.Update()
         })();

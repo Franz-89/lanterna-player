@@ -504,7 +504,7 @@ enum CoverSource {
 
 fn select_cover(mpv: &Mpv) -> Result<CoverSource> {
     let tracks = parse_tracks(&mpv.get_property_node("track-list")?);
-    if media_kind_from_tracks(&tracks) == MediaKind::Video {
+    if media_kind_from_tracks(&tracks, None) != MediaKind::Audio {
         return Ok(CoverSource::Video);
     }
     if let Some(track) = tracks

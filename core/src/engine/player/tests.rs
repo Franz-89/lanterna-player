@@ -418,10 +418,119 @@ fn only_a_real_video_track_makes_media_video() {
     let tracks = parse_tracks(&list);
     assert!(tracks[1].albumart);
     assert!(!tracks[2].albumart);
-    assert_eq!(media_kind_from_tracks(&[]), MediaKind::Audio);
-    assert_eq!(media_kind_from_tracks(&tracks[..1]), MediaKind::Audio);
-    assert_eq!(media_kind_from_tracks(&tracks[..2]), MediaKind::Audio);
-    assert_eq!(media_kind_from_tracks(&tracks), MediaKind::Video);
+    assert_eq!(media_kind_from_tracks(&[], None), MediaKind::Audio);
+    assert_eq!(media_kind_from_tracks(&tracks[..1], None), MediaKind::Audio);
+    assert_eq!(media_kind_from_tracks(&tracks[..2], None), MediaKind::Audio);
+    assert_eq!(media_kind_from_tracks(&tracks, None), MediaKind::Video);
+}
+
+#[test]
+fn image_kind_follows_sniffed_and_track_image_flag() {
+    let image_only = parse_tracks(&MpvNode::Array(vec![map(vec![
+        ("type", MpvNode::String("video".into())),
+        ("id", MpvNode::Int(1)),
+        ("image", MpvNode::Flag(true)),
+    ])]));
+    assert!(image_only[0].image);
+    assert_eq!(media_kind_from_tracks(&image_only, None), MediaKind::Image);
+
+    // Still image track + audio track stays Video.
+    let still_with_audio = parse_tracks(&MpvNode::Array(vec![
+        map(vec![
+            ("type", MpvNode::String("video".into())),
+            ("id", MpvNode::Int(1)),
+            ("image", MpvNode::Flag(true)),
+        ]),
+        map(vec![
+            ("type", MpvNode::String("audio".into())),
+            ("id", MpvNode::Int(1)),
+        ]),
+    ]));
+    assert_eq!(
+        media_kind_from_tracks(&still_with_audio, None),
+        MediaKind::Video
+    );
+
+    // Cover art on an audio track stays Audio even when mpv sets image=true on it.
+    let audio_with_cover = parse_tracks(&MpvNode::Array(vec![
+        map(vec![
+            ("type", MpvNode::String("audio".into())),
+            ("id", MpvNode::Int(1)),
+        ]),
+        map(vec![
+            ("type", MpvNode::String("video".into())),
+            ("id", MpvNode::Int(1)),
+            ("albumart", MpvNode::Flag(true)),
+            ("image", MpvNode::Flag(true)),
+        ]),
+    ]));
+    assert_eq!(
+        media_kind_from_tracks(&audio_with_cover, None),
+        MediaKind::Audio
+    );
+
+    // Sniffed animated image (mpv reports image=false) is still Image.
+    let anim_tracks = parse_tracks(&MpvNode::Array(vec![map(vec![
+        ("type", MpvNode::String("video".into())),
+        ("id", MpvNode::Int(1)),
+        ("image", MpvNode::Flag(false)),
+    ])]));
+    let sniffed = crate::image::Sniffed {
+        format: crate::image::ImageFormat::Gif,
+        animated: true,
+        frame_count: Some(4),
+        loop_count: Some(0),
+        duration: Some(0.4),
+        orientation: 1,
+    };
+    assert_eq!(
+        media_kind_from_tracks(&anim_tracks, Some(&sniffed)),
+        MediaKind::Image
+    );
+}
+
+#[test]
+fn loadfile_options_leaves_ordinary_video_and_audio_unchanged() {
+    use super::load::loadfile_options;
+    assert_eq!(loadfile_options(None, None, None), None);
+    let sniffed = crate::image::Sniffed {
+        format: crate::image::ImageFormat::Png,
+        animated: false,
+        frame_count: None,
+        loop_count: None,
+        duration: None,
+        orientation: 1,
+    };
+    assert_eq!(
+        loadfile_options(None, Some(&sniffed), None).as_deref(),
+        Some(crate::image::playback::load_options(&sniffed).as_str())
+    );
+}
+
+#[test]
+fn largest_video_track_picks_widest_ico_entry() {
+    let list = MpvNode::Array(vec![
+        map(vec![
+            ("type", MpvNode::String("video".into())),
+            ("id", MpvNode::Int(1)),
+            ("demux-w", MpvNode::Int(16)),
+            ("demux-h", MpvNode::Int(16)),
+        ]),
+        map(vec![
+            ("type", MpvNode::String("video".into())),
+            ("id", MpvNode::Int(2)),
+            ("demux-w", MpvNode::Int(64)),
+            ("demux-h", MpvNode::Int(64)),
+        ]),
+        map(vec![
+            ("type", MpvNode::String("video".into())),
+            ("id", MpvNode::Int(3)),
+            ("demux-w", MpvNode::Int(32)),
+            ("demux-h", MpvNode::Int(32)),
+        ]),
+    ]);
+    assert_eq!(largest_video_track(&list), Some(2));
+    assert_eq!(video_size_for_track(&list, Some(2)), (64, 64));
 }
 
 #[test]

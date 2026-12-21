@@ -74,7 +74,7 @@ final class LookController: NSObject {
                 "videoSize": CGSize(width: CGFloat(info.videoWidth), height: CGFloat(info.videoHeight)),
                 "levelHorizon": player()?.settings?.levelHorizon ?? true,
             ])
-        let allows360 = mediaProfile(infoKind: info.kind).view360
+        let allows360 = mediaProfile(kind: info.kind, duration: info.duration, image: info.image).view360
         apply(allows360 ? info.projection : Look360Defaults.flat)
         if allows360, info.projection.kind == .cubemap || info.projection.kind == .mesh { notice(Strings.osd360Unsupported, .warning) }
     }

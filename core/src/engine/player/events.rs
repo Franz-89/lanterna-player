@@ -182,11 +182,15 @@ impl Shared {
                 // the restart of the load's own seek to the stored position may still report the
                 // start, so the position is left alone while the guard runs. The level follows the
                 // reported time either way: it is the frame on screen.
-                let (seeked, guarded) = {
+                let (seeked, guarded, suppress_pos) = {
                     let mut f = lock(&self.file);
-                    (std::mem::take(&mut f.seek_flag), f.guard.is_some())
+                    (
+                        std::mem::take(&mut f.seek_flag),
+                        f.guard.is_some(),
+                        f.is_image() && !f.image_has_timeline(),
+                    )
                 };
-                if let Ok(pos) = self.mpv.get_property_f64("time-pos") {
+                if !suppress_pos && let Ok(pos) = self.mpv.get_property_f64("time-pos") {
                     if !guarded {
                         lock(&self.state).position = pos;
                         *dirty = true;
@@ -240,12 +244,24 @@ impl Shared {
     }
 
     fn on_property(&self, name: &str, value: &MpvNode) -> bool {
-        // The LRV preview reports the original's path. Taken before the state lock (file, then state).
-        let identity = if name == "path" {
-            lock(&self.file).source_path()
-        } else {
-            None
+        // Read file-scoped facts before locking state (lock order: file, then state).
+        let (identity, is_image, image_timeline) = match name {
+            "path" | "time-pos" | "duration" => {
+                let f = lock(&self.file);
+                (
+                    (name == "path").then(|| f.source_path()).flatten(),
+                    f.is_image(),
+                    f.image_has_timeline(),
+                )
+            }
+            _ => (None, false, false),
         };
+        if name == "duration" && is_image {
+            return false;
+        }
+        if name == "time-pos" && is_image && !image_timeline {
+            return false;
+        }
         let mut notify_eof = false;
         let mut save_now = false;
         let mut rearm_watch = false;
@@ -323,7 +339,7 @@ impl Shared {
 
     /// Playback reached the end of the file (`keep-open` keeps the player alive on the last frame).
     fn on_eof(&self) {
-        {
+        let is_image = {
             let mut f = lock(&self.file);
             if !f.loaded {
                 return;
@@ -341,6 +357,10 @@ impl Shared {
             if let Some(key) = f.key.as_deref() {
                 lock(&self.resume).clear_position(key);
             }
+            f.is_image()
+        };
+        if is_image {
+            return;
         }
         self.flush_resume();
         self.call_listener("on_end_of_file", |l| l.on_end_of_file(EndReason::Eof));
@@ -394,7 +414,7 @@ impl Shared {
             {
                 info.tracks = t.clone();
             }
-            if info.video_width == 0 && info.kind == MediaKind::Video {
+            if info.video_width == 0 && matches!(info.kind, MediaKind::Video | MediaKind::Image) {
                 // Rare: the demuxer gave no size. Only this case asks mpv synchronously.
                 info.video_width = self.mpv.get_property_i64("width").unwrap_or(0).max(0) as u32;
                 info.video_height = self.mpv.get_property_i64("height").unwrap_or(0).max(0) as u32;
@@ -424,7 +444,9 @@ impl Shared {
             st.audio_passthrough = passthrough;
             if info.path.is_empty() {
                 info.path = st.path.clone().unwrap_or_default();
-                f.key = source_key(Path::new(&info.path)).ok();
+                if info.kind != MediaKind::Image {
+                    f.key = source_key(Path::new(&info.path)).ok();
+                }
             }
             if !info.path.is_empty() {
                 st.path = Some(info.path.clone());

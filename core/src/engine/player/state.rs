@@ -19,6 +19,8 @@ pub(super) struct FileCtx {
     /// The load point published in `MediaInfo` for file-specific commands.
     pub(super) loaded_at: Option<Instant>,
     pub(super) kind: Option<MediaKind>,
+    /// Image facts sniffed before loading (`None` for video, audio and addresses).
+    pub(super) image: Option<crate::image::Sniffed>,
     /// Start target just applied; saves are skipped until playback reaches it.
     pub(super) guard: Option<(f64, Instant)>,
     pub(super) seek_flag: bool,
@@ -81,6 +83,19 @@ impl FileCtx {
 
     pub(super) fn is_loaded_at(&self, expected: Instant) -> bool {
         self.loaded && self.loaded_at == Some(expected)
+    }
+
+    pub(super) fn is_image(&self) -> bool {
+        match self.kind {
+            Some(kind) => kind == MediaKind::Image,
+            None => self.image.is_some(),
+        }
+    }
+
+    pub(super) fn image_has_timeline(&self) -> bool {
+        self.image
+            .as_ref()
+            .is_some_and(crate::image::playback::has_timeline)
     }
 }
 

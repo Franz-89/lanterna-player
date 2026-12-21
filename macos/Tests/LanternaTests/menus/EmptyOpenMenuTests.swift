@@ -78,16 +78,16 @@ import Testing
     }
 
     @Test func audioFilesTurnOffWhatNeedsAPicture() {
-        let ctx = MenuContext(hasMedia: true, is360: true, profile: mediaProfile(infoKind: .audio))
+        let ctx = MenuContext(hasMedia: true, is360: true, profile: mediaProfile(kind: .audio, duration: 0, image: nil))
         for command in [MenuCommand.loadSubtitles, .screenshot, .pictureInPicture, .aspectMenu, .projectionMenu, .projectionMode, .resetView, .fillScreen, .rotateMenu] {
             #expect(!enabled(command, ctx), "\(command) must be off for audio")
         }
         #expect(enabled(.playPause, ctx) && enabled(.mute, ctx) && enabled(.speedMenu, ctx) && enabled(.fullscreen, ctx))
         var video = ctx
-        video.profile = mediaProfile(infoKind: .video)
+        video.profile = mediaProfile(kind: .video, duration: 0, image: nil)
         #expect(enabled(.loadSubtitles, video) && enabled(.screenshot, video) && enabled(.pictureInPicture, video) && enabled(.aspectMenu, video))
         // Each command reads its own ability from the profile.
-        var custom = mediaProfile(infoKind: .audio)
+        var custom = mediaProfile(kind: .audio, duration: 0, image: nil)
         custom.screenshot = true
         custom.rotate = true
         let partial = MenuContext(hasMedia: true, profile: custom)

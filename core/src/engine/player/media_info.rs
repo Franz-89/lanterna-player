@@ -20,14 +20,25 @@ pub(super) fn track_id(v: &MpvNode) -> Option<i64> {
     }
 }
 
+pub(super) struct InfoHints<'a> {
+    pub(super) joined: bool,
+    pub(super) sniffed: Option<&'a crate::image::Sniffed>,
+    pub(super) selected_vid: Option<i64>,
+}
+
 pub(super) fn read_media_info(
     mpv: &Mpv,
     path: String,
     tracks: Vec<Track>,
     list: &MpvNode,
     projection: Projection,
-    joined: bool,
+    hints: InfoHints<'_>,
 ) -> MediaInfo {
+    let InfoHints {
+        joined,
+        sniffed,
+        selected_vid,
+    } = hints;
     let chapters = mpv
         .get_property_node("chapter-list")
         .map(|n| parse_chapters(&n))
@@ -41,7 +52,7 @@ pub(super) fn read_media_info(
         _ => Vec::new(),
     };
     let (artist, album) = artist_and_album(&tags);
-    let (w, h) = video_size_from_tracks(list);
+    let (w, h) = video_size_for_track(list, selected_vid);
     let title = if joined {
         // Without a title tag, mpv falls back to the EDL text as its filename.
         find_tag(&tags, "title")
@@ -52,16 +63,50 @@ pub(super) fn read_media_info(
             crate::media::address::stream_title(std::path::Path::new(&path), &t).map(str::to_owned)
         })
     };
+    let kind = media_kind_from_tracks(&tracks, sniffed);
+    let (duration, video_rotation, image) = if kind == MediaKind::Image {
+        let duration = sniffed
+            .filter(|s| crate::image::playback::has_timeline(s))
+            .and_then(|s| s.duration)
+            .unwrap_or(0.0);
+        let exif = sniffed.map_or(0, |s| crate::image::orientation::rotation(s.orientation));
+        let video_rotation = if exif != 0 {
+            exif
+        } else {
+            rotation_from_tracks(list)
+        };
+        let details = match sniffed {
+            Some(s) => ImageDetails {
+                format: Some(s.format),
+                animated: s.animated,
+                frame_count: s.frame_count,
+                loop_count: s.loop_count,
+            },
+            None => ImageDetails {
+                format: None,
+                animated: false,
+                frame_count: None,
+                loop_count: None,
+            },
+        };
+        (duration, video_rotation, Some(details))
+    } else {
+        (
+            mpv.get_property_f64("duration").unwrap_or(0.0).max(0.0),
+            rotation_from_tracks(list),
+            None,
+        )
+    };
     MediaInfo {
         path,
-        duration: mpv.get_property_f64("duration").unwrap_or(0.0).max(0.0),
+        duration,
         title,
-        kind: media_kind_from_tracks(&tracks),
+        kind,
         artist: artist.map(str::to_owned),
         album: album.map(str::to_owned),
         video_width: w,
         video_height: h,
-        video_rotation: rotation_from_tracks(list),
+        video_rotation,
         tracks,
         chapters,
         resume_position: None,
@@ -69,18 +114,34 @@ pub(super) fn read_media_info(
         insta360_missing_twin: false,
         insta360_missing_lens: false,
         insta360_preview: false,
+        image,
         loaded_at: Instant::now(),
     }
 }
 
-pub(crate) fn media_kind_from_tracks(tracks: &[Track]) -> MediaKind {
-    if tracks
+pub(crate) fn media_kind_from_tracks(
+    tracks: &[Track],
+    sniffed: Option<&crate::image::Sniffed>,
+) -> MediaKind {
+    if sniffed.is_some() && tracks.iter().any(|t| t.kind == TrackKind::Video) {
+        return MediaKind::Image;
+    }
+    let has_video = tracks
         .iter()
-        .any(|t| t.kind == TrackKind::Video && !t.albumart)
+        .any(|t| t.kind == TrackKind::Video && !t.albumart);
+    if !has_video {
+        return MediaKind::Audio;
+    }
+    let has_audio = tracks.iter().any(|t| t.kind == TrackKind::Audio);
+    if !has_audio
+        && tracks
+            .iter()
+            .filter(|t| t.kind == TrackKind::Video && !t.albumart)
+            .all(|t| t.image)
     {
-        MediaKind::Video
+        MediaKind::Image
     } else {
-        MediaKind::Audio
+        MediaKind::Video
     }
 }
 
@@ -98,28 +159,72 @@ fn find_tag<'a>(tags: &[(&str, &'a str)], name: &str) -> Option<&'a str> {
         .map(|(_, value)| *value)
 }
 
-pub(super) fn video_size_from_tracks(list: &MpvNode) -> (u32, u32) {
-    for t in list.as_array().unwrap_or(&[]) {
-        if t.get("type").and_then(MpvNode::as_str) == Some("video")
-            && t.get("albumart").and_then(MpvNode::as_bool) != Some(true)
-        {
+/// Picks the non-cover video track with the largest `demux-w` (breaking ties by `demux-h`).
+pub(super) fn largest_video_track(list: &MpvNode) -> Option<i64> {
+    list.as_array()
+        .unwrap_or(&[])
+        .iter()
+        .filter(|t| {
+            t.get("type").and_then(MpvNode::as_str) == Some("video")
+                && t.get("albumart").and_then(MpvNode::as_bool) != Some(true)
+        })
+        .filter_map(|t| {
+            let id = t.get("id")?.as_i64()?;
             let w = t
                 .get("demux-w")
                 .and_then(MpvNode::as_i64)
                 .unwrap_or(0)
-                .max(0) as u32;
+                .max(0);
             let h = t
                 .get("demux-h")
                 .and_then(MpvNode::as_i64)
                 .unwrap_or(0)
-                .max(0) as u32;
-            if w > 0 && h > 0 {
-                let par = t.get("demux-par").and_then(MpvNode::as_f64);
-                return display_size(w, h, par);
-            }
+                .max(0);
+            Some((id, w, h))
+        })
+        .max_by_key(|&(_, w, h)| (w, h))
+        .map(|(id, _, _)| id)
+}
+
+#[cfg(test)]
+pub(super) fn video_size_from_tracks(list: &MpvNode) -> (u32, u32) {
+    video_size_for_track(list, None)
+}
+
+pub(super) fn video_size_for_track(list: &MpvNode, selected_vid: Option<i64>) -> (u32, u32) {
+    let size_of = |t: &MpvNode| -> Option<(u32, u32)> {
+        if t.get("type").and_then(MpvNode::as_str) != Some("video")
+            || t.get("albumart").and_then(MpvNode::as_bool) == Some(true)
+        {
+            return None;
         }
+        let w = t
+            .get("demux-w")
+            .and_then(MpvNode::as_i64)
+            .unwrap_or(0)
+            .max(0) as u32;
+        let h = t
+            .get("demux-h")
+            .and_then(MpvNode::as_i64)
+            .unwrap_or(0)
+            .max(0) as u32;
+        if w > 0 && h > 0 {
+            let par = t.get("demux-par").and_then(MpvNode::as_f64);
+            Some(display_size(w, h, par))
+        } else {
+            None
+        }
+    };
+    let tracks = list.as_array().unwrap_or(&[]);
+    if let Some(vid) = selected_vid
+        && let Some(size) = tracks
+            .iter()
+            .find(|t| t.get("id").and_then(MpvNode::as_i64) == Some(vid))
+            .and_then(size_of)
+    {
+        return size;
     }
-    (0, 0)
+    tracks.iter().find_map(size_of).unwrap_or((0, 0))
 }
 
 /// The size the picture is shown at before rotation: the height is kept and the width is scaled by
@@ -180,6 +285,7 @@ pub(crate) fn parse_tracks(list: &MpvNode) -> Vec<Track> {
                 forced: flag("forced"),
                 external: flag("external"),
                 albumart: flag("albumart"),
+                image: flag("image"),
             })
         })
         .collect()

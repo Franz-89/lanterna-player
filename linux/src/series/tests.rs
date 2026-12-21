@@ -329,6 +329,7 @@ fn the_intro_uses_the_selected_internal_audio_tracks_index_and_language() {
         forced: false,
         external,
         albumart: false,
+        image: false,
     };
     let tracks = [
         track(2, TrackKind::Video, "ita", false),

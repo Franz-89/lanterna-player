@@ -7,6 +7,7 @@ fn older_tracks_deserialize_without_albumart() {
     )
     .unwrap();
     assert!(!track.albumart);
+    assert!(!track.image);
 }
 
 fn t(id: i64, kind: TrackKind, lang: &str, default: bool, forced: bool) -> Track {
@@ -24,6 +25,7 @@ fn t(id: i64, kind: TrackKind, lang: &str, default: bool, forced: bool) -> Track
         forced,
         external: false,
         albumart: false,
+        image: false,
     }
 }
 fn a(id: i64, lang: &str, default: bool) -> Track {

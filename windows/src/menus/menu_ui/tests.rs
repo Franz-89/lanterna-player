@@ -11,6 +11,7 @@ fn track(id: i64, kind: TrackKind) -> Track {
         forced: false,
         external: false,
         albumart: false,
+        image: false,
     }
 }
 

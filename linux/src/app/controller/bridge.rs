@@ -10,7 +10,7 @@ pub(crate) enum Raw {
     /// A request to play another file of the folder or list came to nothing (no file loads).
     NotOpened,
     State(PlaybackState),
-    Loaded(MediaInfo),
+    Loaded(Box<MediaInfo>),
     Tracks(Vec<Track>),
     Ended(EndReason),
     Error(String),
@@ -155,7 +155,7 @@ impl PlayerListener for BridgeListener {
         // Marked here, not after the hop to the main loop, so the measure does not include the wait.
         timing::mark_loaded();
         *lock(&self.0.loaded_at) = Some(info.loaded_at);
-        self.0.push(Raw::Loaded(info));
+        self.0.push(Raw::Loaded(Box::new(info)));
     }
 
     fn on_tracks_changed(&self, tracks: Vec<Track>) {

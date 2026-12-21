@@ -5,9 +5,9 @@ description: The compact player window an audio file gets: cover art, title and 
 tags: [audio, window, cover-art]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T22:10:33+01:00
+timestamp: 2026-12-21T23:08:57+01:00
 covers: [windows/src/audio_mode.rs, windows/src/audio_mode/**, macos/Sources/Lanterna/audio_mode/**, macos/Tests/LanternaTests/audio_mode/**, linux/src/audio_mode.rs, linux/src/audio_mode/**]
-src_hash: 50749edd508d
+src_hash: d24ffd4377e8
 ---
 PURPOSE: playing music should not leave a big black video window. When the loaded file has no picture, the window shrinks to a small player: cover on the left, title and "artist · album" on the right, the control bar beside or below. In fullscreen it shows a large centred cover with the text below. There is no visualiser: the picture is only the cover, or the app's lantern when the file has none.
 ENTRY: Windows windows/src/audio_mode/mode.rs `App::set_audio_mode`, `request_cover`, `on_cover_ready`, `clear_cover`; frame.rs `set_audio_mode`, `fit_to_audio`, `load_audio_width`, `save_audio_width`; layout.rs `Layout::new`; ui_audio.rs. macOS macos/Sources/Lanterna/audio_mode/PlayerWindow+Audio.swift `setAudio`, AudioView.swift, AudioGeometry.swift `AudioWidthStore`. Linux linux/src/audio_mode/ui.rs `sync_media_kind`, `enter_audio`, `leave_audio`, `request_cover`, `on_cover`; linux/src/audio_mode.rs (window sizing, width file).
