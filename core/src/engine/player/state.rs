@@ -175,6 +175,9 @@ pub(super) struct Shared {
     pub(super) state: Mutex<PlaybackState>,
     /// Last applied primary inset position. Writes are serialized by the file lock.
     pub(super) subtitle_bottom: AtomicI64,
+    /// No device took the audio bitstream of this load: its audio plays decoded (`bitstream.rs`).
+    /// Atomic so the dialogue filter can read it while the file lock is held.
+    pub(super) bitstream_declined: AtomicBool,
     pub(super) file: Mutex<FileCtx>,
     pub(super) resume: Mutex<ResumeStore>,
     pub(super) dialogue_filter: Mutex<Option<&'static str>>,

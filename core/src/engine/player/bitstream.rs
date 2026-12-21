@@ -20,8 +20,6 @@ const OUTPUT_GRACE: Duration = Duration::from_secs(3);
 pub(super) struct BitstreamWatch {
     /// The pass-through decoder runs and no output is open yet, since when.
     waiting_since: Option<Instant>,
-    /// This load plays decoded audio because no device took the bitstream.
-    pub(super) fell_back: bool,
 }
 
 /// What mpv reports about the audio chain.
@@ -55,6 +53,12 @@ pub(super) enum Verdict {
     Decode,
 }
 
+/// The audio chain is kept free of filters for a bitstream: the option is on and the load has
+/// not fallen back to decoded audio.
+pub(super) fn holds_bitstream(option: bool, declined: bool) -> bool {
+    option && !declined
+}
+
 pub(super) fn decide(p: Probe) -> Verdict {
     if !p.wanted || !p.bitstream_decoder {
         return Verdict::Keep;
@@ -71,11 +75,11 @@ impl Shared {
     /// Called on every turn of the event loop; reads mpv only while the option is on, a file with
     /// audio is loaded and this load has not fallen back.
     pub(super) fn check_bitstream(&self) {
-        let (loaded, fell_back) = {
-            let f = lock(&self.file);
-            (f.loaded, f.bitstream.fell_back)
-        };
-        if !loaded || fell_back || !lock(&self.settings).audio_passthrough {
+        let loaded = lock(&self.file).loaded;
+        if !loaded
+            || self.bitstream_declined.load(Ordering::SeqCst)
+            || !lock(&self.settings).audio_passthrough
+        {
             return;
         }
         let bitstream_decoder = self
@@ -121,18 +125,30 @@ impl Shared {
     /// Plays this load's audio decoded: the option is switched off for the load only and the audio
     /// track is selected again so mpv builds the chain anew, at the same position.
     fn decode_instead_of_bitstream(&self) {
-        {
-            let mut f = lock(&self.file);
-            f.bitstream.fell_back = true;
-            f.bitstream.waiting_since = None;
-        }
+        self.bitstream_declined.store(true, Ordering::SeqCst);
+        lock(&self.file).bitstream.waiting_since = None;
         log::warn!("no output device takes the audio bitstream: playing decoded audio");
-        let aid = self.mpv.get_property_string("aid").ok();
         let _ = self.mpv.set_property_string("audio-spdif", "");
-        if let Some(aid) = aid.filter(|a| a != "no") {
-            let _ = self.mpv.set_property_string("aid", "no");
-            let _ = self.mpv.set_property_string("aid", &aid);
+        // Builds the audio chain anew, at the same position; the track selection is not touched.
+        let _ = self.mpv.command(&["ao-reload"]);
+        // The dialogue filter was held off for the bitstream: decoded audio takes it again.
+        let loaded = lock(&self.file).loaded;
+        let _ = self.update_dialogue_filter(loaded);
+    }
+
+    /// The user asked again (another output device, the option switched off and on): the bitstream
+    /// is tried once more, and the watch decides once more. Does nothing for a load that plays the
+    /// bitstream or decodes by itself.
+    pub(super) fn retry_bitstream(&self) {
+        if !self.bitstream_declined.swap(false, Ordering::SeqCst) {
+            return;
         }
+        lock(&self.file).bitstream.waiting_since = None;
+        let codecs = spdif_codecs(lock(&self.settings).audio_passthrough);
+        let _ = self.mpv.set_property_string("audio-spdif", codecs);
+        // An unfiltered chain, so mpv can negotiate the bitstream.
+        let _ = self.update_dialogue_filter(false);
+        let _ = self.mpv.command(&["ao-reload"]);
     }
 
     /// The open output is the null one: a bitstream "accepted" by it reaches no receiver.
@@ -144,11 +160,11 @@ impl Shared {
 
     /// A new file starts: it tries the bitstream again.
     pub(super) fn reset_bitstream(&self) {
-        let fell_back = std::mem::take(&mut lock(&self.file).bitstream.fell_back);
         lock(&self.file).bitstream.waiting_since = None;
-        if fell_back {
+        if self.bitstream_declined.swap(false, Ordering::SeqCst) {
             let codecs = spdif_codecs(lock(&self.settings).audio_passthrough);
             let _ = self.mpv.set_property_string("audio-spdif", codecs);
+            let _ = self.update_dialogue_filter(false);
         }
     }
 }
@@ -181,6 +197,38 @@ mod tests {
         assert_eq!(decide(probe(None, 0)), Verdict::Wait);
         assert_eq!(decide(probe(None, 2)), Verdict::Wait);
         assert_eq!(decide(probe(None, 3)), Verdict::Decode);
+    }
+
+    #[test]
+    fn the_dialogue_filter_comes_back_with_decoded_audio_and_goes_for_a_retry() {
+        // Option on, bitstream tried: no filter. After the fallback: filter allowed again.
+        assert!(holds_bitstream(true, false));
+        assert!(!holds_bitstream(true, true));
+        // Option off: never held.
+        assert!(!holds_bitstream(false, false));
+        assert!(!holds_bitstream(false, true));
+    }
+
+    #[test]
+    fn a_load_that_fell_back_is_not_judged_again_until_the_user_asks_again() {
+        // `wanted` is the option on and the load not declined: after a fallback it is false, so
+        // the watch cannot loop; a retry makes it true once, and the verdict is one decision.
+        let declined = Probe {
+            wanted: holds_bitstream(true, true),
+            ..probe(Some(Output::Null), 9)
+        };
+        assert_eq!(decide(declined), Verdict::Keep);
+        let retried = Probe {
+            wanted: holds_bitstream(true, false),
+            ..probe(Some(Output::Null), 0)
+        };
+        assert_eq!(decide(retried), Verdict::Decode);
+        // A device that takes the retried bitstream is kept.
+        let accepted = Probe {
+            wanted: true,
+            ..probe(Some(Output::Device), 0)
+        };
+        assert_eq!(decide(accepted), Verdict::Keep);
     }
 
     #[test]
