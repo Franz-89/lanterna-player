@@ -17,7 +17,6 @@ RULES:
 - All three apps are always dark; no theme setting.
 GOTCHAS:
 - Open gaps (fix on the named platform):
-  - Windows keeps the 30 s suspend/shut-down countdown alive when another file is opened, fails, a cast starts or the timer is set to Off; Linux and macOS end it as cancelled in all those cases (`end_countdown_cancelled`, linux/src/series/sleep.rs; `cancelCountdown`, macos/Sources/Lanterna/series/SeriesController+Sleep.swift), because whoever opens a file is awake (windows/src/series/sleep.rs).
   - macOS and Linux lack the Playback menu entry, QR/link/code panel, connected-phone list and phone session start, stop and exit integration. They expose no localized browser remote, playback or playlist commands, track and speed selection, full-screen control, skip prompts, thumbnails or live state over SSE. Core owns the browser assets and authenticated LAN protocol. Platform permission integration follows each OS.
   - Series playback and "Mark the intro" (Playback ▸ Series intro, Shift+X; the intro found by sound in the other episodes of the folder) are on all three apps. The intro fingerprint (`media::intro`) is core. macOS shows the clock as `1:05` in "Mark intro end here (started at 1:05)" where Windows writes `01:05`, and its menu bar copy of the start entry carries no ⇧X hint.
   - macOS and Linux open an explicitly selected Insta360 LRV directly. Windows offers full resolution when a complete original is beside it (`windows/src/video/engine.rs`, `windows/src/dialogs/open_files.rs`).

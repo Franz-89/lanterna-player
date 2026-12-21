@@ -5,9 +5,9 @@ description: The Windows side of casting to a TV - adapter filter, firewall rule
 tags: [cast, windows, firewall]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T08:30:59+01:00
+timestamp: 2026-12-21T16:49:02+01:00
 covers: [windows/src/cast/**, windows/src/cast.rs]
-src_hash: 0a10d2e43233
+src_hash: 0eca98d3c8c2
 ---
 PURPOSE: connect the shared cast core to the Win32 app: which adapters to search from, getting the TV through Windows Defender Firewall, running start/stop on workers, and turning the window into a remote while a TV plays.
 ENTRY: windows/src/cast.rs (module root, re-exports `discovery`, `job`, `machine`, `state`); `windows/src/cast/cast_ui.rs` (`impl App`: the UI side)
