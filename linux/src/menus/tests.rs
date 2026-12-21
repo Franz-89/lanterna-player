@@ -1,4 +1,5 @@
 use super::*;
+use lanterna_core::MediaKind;
 
 fn state() -> MenuState {
     MenuState {
@@ -26,7 +27,7 @@ fn state() -> MenuState {
         level_horizon: false,
         can_level: false,
         pip: false,
-        audio_file: false,
+        profile: MediaProfile::default(),
         cast: CastMenu::default(),
         ..MenuState::default()
     }
@@ -183,12 +184,12 @@ fn translating_subtitles_follows_what_the_selected_subtitle_allows() {
         facts(entry(&s)),
         ("Translate into Italian".to_string(), true)
     );
-    s.audio_file = true;
+    s.profile = MediaProfile::for_kind(MediaKind::Audio);
     assert!(
         !facts(entry(&s)).1,
         "an audio file has no subtitles to translate"
     );
-    s.audio_file = false;
+    s.profile = MediaProfile::default();
     s.translate.avail = TranslateAvail::SameLanguage;
     assert_eq!(
         facts(entry(&s)),
@@ -263,7 +264,7 @@ fn an_audio_file_has_no_aspect_360_or_picture_in_picture() {
     };
     let mut s = state();
     let video = build(&s);
-    s.audio_file = true;
+    s.profile = MediaProfile::for_kind(MediaKind::Audio);
     let audio = build(&s);
     let titles = [i18n::menu_video(), i18n::picture_in_picture()];
     let named = |entries: &[Entry]| -> Vec<bool> {
@@ -677,7 +678,7 @@ fn the_video_submenu_holds_aspect_fill_rotation_360_and_the_screenshot() {
         ]
     );
     let audio = build(&MenuState {
-        audio_file: true,
+        profile: MediaProfile::for_kind(MediaKind::Audio),
         ..state()
     });
     assert!(matches!(&audio[3], Entry::Submenu { enabled: false, .. }));
@@ -705,8 +706,11 @@ fn video_preferences_are_checked_and_unavailable_for_non_flat_video() {
         .expect("rotate submenu");
     assert_eq!(checked_labels(rotate), ["90\u{b0}"]);
     assert_eq!(labels(rotate).len(), 4);
-    for (audio_file, is_360) in [(true, false), (false, true)] {
-        s.audio_file = audio_file;
+    for (profile, is_360) in [
+        (MediaProfile::for_kind(MediaKind::Audio), false),
+        (MediaProfile::default(), true),
+    ] {
+        s.profile = profile;
         s.is_360 = is_360;
         let e = build(&s);
         assert!(!enabled(&e, &Action::ToggleFillScreen));
@@ -977,7 +981,7 @@ fn audio_mode_disables_the_video_only_entries_like_windows() {
     assert!(enabled(&video, &Action::ResetSubtitleDelay));
     assert!(submenu_enabled(items(&video[1]), "Delay: +100 ms"));
     assert!(enabled(&video, &Action::Subtitle(None)));
-    s.audio_file = true;
+    s.profile = MediaProfile::for_kind(MediaKind::Audio);
     let audio = build(&s);
     assert!(!enabled(&audio, &Action::LoadSubtitles));
     assert!(!submenu_enabled(items(&audio[1]), "Delay: +100 ms"));
@@ -1126,7 +1130,7 @@ fn sync_and_second_subtitle_are_off_without_a_picture() {
     let mut s = state();
     s.subtitle_sync.enabled = true;
     s.subtitle_sync.undo = true;
-    s.audio_file = true;
+    s.profile = MediaProfile::for_kind(MediaKind::Audio);
     let entries = build(&s);
     assert!(!enabled(&entries, &Action::UndoSubtitleSync));
     s.subtitle_sync.undo = false;
@@ -1382,4 +1386,25 @@ fn the_playback_menu_ends_with_the_phone_remote_check_item() {
         items(&e[2]).last(),
         Some(Entry::Item { enabled: false, .. })
     ));
+}
+
+#[test]
+fn each_picture_menu_entry_follows_its_own_profile_capability() {
+    let mut s = state();
+    s.profile = MediaProfile {
+        rotate: true,
+        fill_screen: true,
+        ..MediaProfile::for_kind(MediaKind::Audio)
+    };
+    let e = build(&s);
+    assert!(matches!(&e[3], Entry::Submenu { enabled: true, .. }));
+    let video = items(&e[3]);
+    assert!(!submenu_enabled(video, i18n::menu_aspect()));
+    assert!(enabled(&e, &Action::ToggleFillScreen));
+    assert!(submenu_enabled(video, i18n::text(Key::MenuRotate)));
+    assert!(enabled(&e, &Action::Rotate(90)));
+    assert!(!submenu_enabled(video, i18n::menu_360()));
+    assert!(!enabled(&e, &Action::Screenshot));
+    assert!(!enabled(&e, &Action::TogglePip));
+    assert!(!enabled(&e, &Action::LoadSubtitles));
 }

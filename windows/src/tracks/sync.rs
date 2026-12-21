@@ -52,7 +52,7 @@ impl App {
     pub(crate) fn subtitle_menu_is_current(&self) -> bool {
         self.has_media
             && !self.loading
-            && !self.win.audio
+            && self.profile.subtitles
             && self.subtitle_load().is_some()
             && self.subtitle_load() == self.subtitle_sync.menu_file
     }
@@ -98,7 +98,7 @@ impl App {
     }
 
     fn can_sync_subtitles(&self) -> bool {
-        !self.win.audio
+        self.profile.subtitles
             && !self.loading
             && !self.cast_active()
             && self.info.as_ref().is_some_and(|info| {

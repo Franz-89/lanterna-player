@@ -5,9 +5,9 @@ description: Linux video output in GTK4: GtkGLArea default path, optional Waylan
 tags: [linux, video, gtk, wayland]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:57:15+01:00
+timestamp: 2026-12-21T23:20:55+01:00
 covers: [linux/src/video/**, linux/src/video.rs]
-src_hash: 88e93ad892ad
+src_hash: c3369d749e91
 ---
 PURPOSE: show libmpv frames in a GTK4 window with the render API, by default through a `GtkGLArea`, optionally as dmabuf textures GTK can hand to a Wayland compositor without a copy.
 ENTRY: linux/src/video.rs `VideoView::new`, `set_player`, `release`, `redraw`, `new_file`, `set_video_size`; backends `glarea::GlAreaView`, `offload::OffloadView`; GL lookup linux/src/video/gl.rs; player created in linux/src/app/startup.rs `create_player` (`render_api = true`).
@@ -20,6 +20,7 @@ FLOW:
 DATA: `Backend` enum (None, GlArea, Offload); `VideoFrame` custom widget wraps the child and sizes it.
 CONTRACT: core `Player::attach_gl_renderer`, `render_frame`, `report_swap` (features/playback-engine); `gl.rs` answers mpv's GL symbol lookups from the same API as GTK's context (GLX on X11 when GTK uses it, EGL otherwise).
 RULES:
+- On a CPU rasterizer (`gl::is_software_renderer` on `GL_RENDERER`: llvmpipe, softpipe, software) the GLArea path sets mpv's `fbo-format` to `rgba8` before attaching: with the default 16-bit float buffer about one start in 25 under llvmpipe drew black frames for the whole run (mpv's output buffer was black while frames and redraws went on normally). Not applied on the offload path.
 - libgbm and all EGL extensions are resolved at run time; the binary starts where they are missing and the GLArea path is used.
 - Everything in dmabuf lives on the main thread; GTK may drop a texture on another thread, which only lowers the buffer use count, and the buffer is freed on main later.
 - A buffer is reused only after GTK released every texture made from it and the compositor finished reading (sync files in `targets.rs`).

@@ -325,3 +325,11 @@ fn viewport_shrink_keeps_the_keyboard_row_visible_and_hittable() {
         assert!(panel.visible_range().len() <= 4);
     }
 }
+
+#[test]
+fn subtitles_row_uses_subtitles_capability() {
+    let mut s = sample_state(1, 2);
+    s.profile.subtitles = false;
+    let p = GearPanel::new(&s, 500.0, None, false);
+    assert!(!p.items[1].enabled);
+}

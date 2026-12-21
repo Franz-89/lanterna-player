@@ -5,9 +5,9 @@ description: Saving the current video frame as a PNG in Pictures/Lanterna: share
 tags: [screenshot, core, platform]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:57:15+01:00
+timestamp: 2026-12-21T23:20:55+01:00
 covers: [windows/src/video/screenshot.rs]
-src_hash: 704e69e2cc19
+src_hash: 385a18a246dc
 ---
 PURPOSE: let the user keep a still of the video (key, menu). One naming rule and one save command for all apps; each app only chooses the folder, the title and how it tells the result.
 ENTRY: core `Player::screenshot(path)` (engine/player/transport.rs) → mpv `screenshot-to-file <path> video`; core `media::formats::screenshot_path`, `screenshot_name`, `screenshot_base` (features/media-formats). Windows: windows/src/video/screenshot.rs `App::screenshot`. macOS: macos/Sources/Lanterna/menus/MainMenu+Actions.swift `takeScreenshot`, `ScreenshotName` (platform/MediaFiles.swift), `PlayerController.screenshot(to:done:)` (app/PlayerController+Commands.swift). Linux: linux/src/input/commands.rs `screenshot`, `screenshots_dir`; `Controller::screenshot` (app/controller/commands.rs).

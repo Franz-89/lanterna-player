@@ -396,8 +396,8 @@ pub struct MenuState {
     pub pip: bool,
     /// The phone remote session is on.
     pub remote_on: bool,
-    /// The open file is audio: no aspect ratio, 360 view or Picture-in-Picture.
-    pub audio_file: bool,
+    /// What the kind of the open file allows.
+    pub profile: MediaProfile,
     /// Delays of the open file, in seconds.
     pub sub_delay: f64,
     pub audio_delay: f64,

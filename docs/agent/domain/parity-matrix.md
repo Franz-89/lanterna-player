@@ -5,7 +5,7 @@ description: What differs between the Windows, macOS and Linux apps today, which
 tags: [parity, platforms]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T19:31:16+01:00
+timestamp: 2026-12-21T23:20:55+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -16,7 +16,7 @@ RULES:
 - Modifier mapping is by design: app commands use ⌘ on macOS and Ctrl on Windows/Linux (open, playlist panel, repeat, settings, zoom 360); 360 look uses Option+arrows on macOS (Ctrl+arrows is Mission Control); screenshot is ⇧⌘S on macOS (Ctrl+S, Print elsewhere); macOS has no F11, Alt+Enter, bare Q or bare Print.
 - All three apps are always dark; no theme setting.
 GOTCHAS:
-- Phone remote differences: Linux asks the same OK/Cancel question as Windows before every start, but has no public-network detection (nothing on Linux reports it; a blocking firewall zone is the user's). Windows has no guard for commands behind a dialog; Linux (and macOS) let only play/pause, seek, volume and mute act behind one and drop the rest.
+- Phone remote differences: Linux asks the same OK/Cancel question as Windows before every start, but has no public-network detection (nothing on Linux reports it; a blocking firewall zone is the user's). Windows has no guard for commands behind a dialog; Linux (and macOS) let only play/pause, seek, volume and mute act behind one and drop the rest; on Linux the Insta360 full-resolution question counts as a file loading, so there every phone command waits for the answer.
 - Open gaps (fix on the named platform):
   - Phone remote control: all three have the menu entry, panel, session and commands. macOS and Linux ask for consent before each start as Windows does, but have no public-network detection and no firewall flow. Behind a dialog or sheet macOS and Linux act only on play/pause, seek, volume and mute from the phone; Windows has no such guard. The macOS context menu holds the entry only while a file is open, because that menu's Playback submenu is off without one.
   - Series playback and "Mark the intro" (Playback ▸ Series intro, Shift+X; the intro found by sound in the other episodes of the folder) are on all three apps. The intro fingerprint (`media::intro`) is core. macOS shows the clock as `1:05` in "Mark intro end here (started at 1:05)" where Windows writes `01:05`, and its menu bar copy of the start entry carries no ⇧X hint.

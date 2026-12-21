@@ -70,7 +70,7 @@ impl App {
     }
 
     pub(crate) fn toggle_fill_screen(&mut self) {
-        if self.win.audio || self.is_360() || self.loading {
+        if !self.profile.fill_screen || self.is_360() || self.loading {
             return;
         }
         self.fill_screen = !self.fill_screen;
@@ -85,7 +85,7 @@ impl App {
     }
 
     pub(crate) fn rotate_video(&self, degrees: u32) {
-        if self.win.audio || self.is_360() || self.loading {
+        if !self.profile.rotate || self.is_360() || self.loading {
             return;
         }
         let Some(info) = &self.info else { return };
@@ -158,7 +158,7 @@ impl App {
         if !self.has_media
             || self.loading
             || (audio && self.st.audio_track.is_none())
-            || (!audio && self.win.audio)
+            || (!audio && !self.profile.subtitles)
         {
             return;
         }

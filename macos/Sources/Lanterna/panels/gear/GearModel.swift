@@ -242,7 +242,7 @@ struct GearPanelModel: PanelPointerModel {
     /// The title and rows of a page for the current state. The Audio row shows from two tracks, the Chapters row
     /// when the file has chapters.
     static func build(_ view: GearView, _ s: MenuState) -> (title: String?, items: [GearItem]) {
-        let video = s.hasMedia && !s.isAudioFile
+        let subtitles = s.capabilities.subtitles
         switch view {
         case .root:
             var rows = [
@@ -250,7 +250,7 @@ struct GearPanelModel: PanelPointerModel {
                     label: Strings.speedMenu, enabled: s.hasMedia,
                     kind: .subpanel(target: .speed, icon: .speed, value: MenuModel.speedLabel(s.speed))),
                 GearItem(
-                    label: Strings.subtitlesMenu, enabled: video,
+                    label: Strings.subtitlesMenu, enabled: subtitles,
                     kind: .subpanel(target: .subtitles, icon: .closedCaption, value: subtitleSummary(s))),
             ]
             if s.audio.count > 1 {
@@ -273,13 +273,13 @@ struct GearPanelModel: PanelPointerModel {
             var rows = rows(of: MenuModel.subtitleTracks(s))
             rows.append(.divider)
             rows.append(GearItem(
-                label: Strings.loadSubtitles, enabled: video, kind: .action(action: .loadSubtitles, radio: false, checked: false)))
+                label: Strings.loadSubtitles, enabled: subtitles, kind: .action(action: .loadSubtitles, radio: false, checked: false)))
             rows.append(GearItem(
-                label: Strings.text(.secondSubtitle), enabled: MenuModel.hasSecondarySubtitles(s, video: video),
+                label: Strings.text(.secondSubtitle), enabled: MenuModel.hasSecondarySubtitles(s),
                 kind: .subpanel(target: .secondarySubtitles, icon: nil, value: secondarySummary(s))))
             return (Strings.subtitlesMenu, rows)
         case .secondarySubtitles:
-            return (Strings.text(.secondSubtitle), rows(of: MenuModel.secondaryTracks(s, video: video)))
+            return (Strings.text(.secondSubtitle), rows(of: MenuModel.secondaryTracks(s)))
         case .audio:
             return (Strings.audioTracks, rows(of: MenuModel.audioTracks(s)))
         case .chapters:
@@ -339,7 +339,7 @@ struct GearPanelModel: PanelPointerModel {
             switchView(.root, state, focusChild: nil)
             return .structureChanged
         }
-        if view == .secondarySubtitles, !MenuModel.hasSecondarySubtitles(state, video: state.hasMedia && !state.isAudioFile) {
+        if view == .secondarySubtitles, !MenuModel.hasSecondarySubtitles(state) {
             switchView(.subtitles, state, focusChild: .secondarySubtitles)
             return .structureChanged
         }

@@ -110,7 +110,7 @@ extension ControlsController {
             controlsVisible: view.isShown, hasMedia: hasMedia, paused: state.paused, endOfFile: state.eofReached,
             settingsOpen: settingsOpen || gearOpen, menuOpen: menuOpen, pointerOnControls: pointerInsideWindow && (window.isPip || view.isOverBar(pointer) || view.isOverCompass(pointer)),
             assistiveTechnology: NSWorkspace.shared.isVoiceOverEnabled,
-            dragging: bar.seek.isDragging || bar.volume.isDragging || bar.isVolumeOpen, audio: isAudio,
+            dragging: bar.seek.isDragging || bar.volume.isDragging || bar.isVolumeOpen, autoHide: profile.autoHide,
             idle: Date().timeIntervalSince(lastActivity))
     }
 

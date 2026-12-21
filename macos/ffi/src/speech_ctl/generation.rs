@@ -15,7 +15,7 @@ impl Shared {
         let Some(media) = inner.media.as_ref() else {
             return false;
         };
-        media.is_video
+        media.speech
             && media.duration > 0.0
             && inner.local
             && logic::audio_stream_index(&lc_tracks(media), st.audio_track).is_some()

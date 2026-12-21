@@ -73,10 +73,9 @@ impl Inner {
 
     /// First click of a possible double click on the video: pause once the double-click time passed.
     pub(crate) fn on_video_click(self: &Rc<Self>, presses: i32, x: f64, y: f64) {
-        // In the audio window a click on the cover or the texts is not a pause, as on Windows.
         if presses != 1
             || !self.s.borrow().wanted
-            || self.s.borrow().audio
+            || !self.s.borrow().profile.click_to_pause
             || self.s.borrow().window_dragged
         {
             return;

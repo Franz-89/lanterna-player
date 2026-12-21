@@ -23,7 +23,7 @@ const SAMPLE_KEEP: f64 = 0.25;
 impl App {
     /// True when the current video is shown as a sphere.
     pub(crate) fn is_360(&self) -> bool {
-        self.has_media && !self.win.audio && self.projection.is_360()
+        self.has_media && self.profile.view360 && self.projection.is_360()
     }
 
     /// The orient exists for 360 video outside Picture-in-Picture.
@@ -182,7 +182,7 @@ impl App {
 
     /// A 360 mode chosen from the menu (`None`: follow the file).
     pub(crate) fn set_projection_choice(&mut self, choice: Option<ProjectionOverride>) {
-        if self.win.audio {
+        if !self.profile.view360 {
             return;
         }
         self.proj_choice = choice;
@@ -192,7 +192,7 @@ impl App {
 
     /// The player reported a new projection for the current file.
     pub(crate) fn on_projection(&mut self, p: lanterna_core::Projection) {
-        if self.win.audio {
+        if !self.profile.view360 {
             return;
         }
         let was_360 = self.projection.is_360();

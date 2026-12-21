@@ -220,7 +220,7 @@ impl Inner {
             s.chapters = info.chapters.iter().map(|c| c.start).collect();
             s.chapter_titles = info.chapters.iter().map(|c| c.title.clone()).collect();
             s.media_path = Some(std::path::PathBuf::from(&info.path));
-            s.has_video = info.kind == lanterna_core::MediaKind::Video && info.video_width > 0;
+            s.has_video = s.profile.seek_preview && info.video_width > 0;
             let (shown_w, shown_h) = util::rotated_size(s.video_size, s.rotation);
             if shown_w > 0 && shown_h > 0 {
                 s.thumb_aspect = shown_w as f32 / shown_h as f32;

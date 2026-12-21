@@ -5,7 +5,8 @@
 //!
 //! Swift-facing API (names are the Swift names):
 //!
-//! - Records and enums: `PlaybackState`, `MediaInfo`, `MediaKind`, `Track`, `TrackKind`, `Chapter`, `EndReason`,
+//! - Records and enums: `PlaybackState`, `MediaInfo`, `MediaKind`, `MediaProfile`, `CommandContext`,
+//!   `CommandCapabilities`, `Track`, `TrackKind`, `Chapter`, `EndReason`,
 //!   `SeekPrecision`, `Settings`, `SubtitleMode`, `WindowSize`, `WindowGeometry`, `Dirs`, `MpvOption`, and for 360
 //!   video `Projection`, `ProjectionKind`, `StereoLayout`, `ProjectionSource`, `ProjectionOverride`,
 //!   `ViewState`, and for two-lens cameras `DualFisheye`, `FisheyeLens`.
@@ -17,6 +18,7 @@
 //! - Callback interfaces implemented in Swift: `PlayerListener` and `RenderHost`.
 //! - Free functions: `loadSettings(dir:language:)`, `saveSettings(settings:dir:)`, `defaultDirs()`, `osLanguage()`,
 //!   `initialView(projection:)`, `videoExtensions()`, `audioExtensions()`, `mediaKindOfPath(path:)`,
+//!   `mediaProfile(infoKind:)`, `defaultMediaProfile()`, `commandCapabilities(context:)`,
 //!   `isMediaFile(path:)`, `insta360TwinOf(path:)`, `nextTrackId(ids:current:allowOff:)`, `preferredLanguages()`,
 //!   `preferredLanguageOptions(current:)`, `applyPreferredLanguage(list:index:)`, `screenshotFileName(title:fallback:timestamp:)`.
 

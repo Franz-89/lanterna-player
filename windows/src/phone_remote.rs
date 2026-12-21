@@ -14,7 +14,7 @@ use lanterna_core::cast::http::remote::{
     RemoteCommand, RemoteControl, RemoteNetwork, RemoteSkip, RemoteState, RemoteTrack, qr,
 };
 use lanterna_core::media::chapters::ChapterKind;
-use lanterna_core::{MediaKind, SeekPrecision, TrackKind};
+use lanterna_core::{MediaProfile, SeekPrecision, TrackKind};
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
 use crate::app::{App, TIMER_REMOTE};
@@ -168,7 +168,9 @@ impl App {
             && self.media_preview_allowed()
             && let Some(info) = media
         {
-            let secs = (info.kind != MediaKind::Audio).then(|| (info.duration * 0.1).max(0.0));
+            let secs = MediaProfile::for_info(info)
+                .seek_preview
+                .then(|| (info.duration * 0.1).max(0.0));
             thumbnail = Some((
                 PathBuf::from(&info.path),
                 secs,

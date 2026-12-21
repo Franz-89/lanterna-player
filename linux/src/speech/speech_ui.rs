@@ -261,13 +261,13 @@ impl Inner {
         let Some(info) = self.controller.media() else {
             return false;
         };
-        let (wanted, loading) = {
+        let (wanted, loading, speech) = {
             let s = self.s.borrow();
-            (s.wanted, s.loading > 0)
+            (s.wanted, s.loading > 0, s.profile.speech)
         };
         wanted
             && !loading
-            && !self.is_audio()
+            && speech
             && !self.cast_active()
             && info.duration > 0.0
             && logic::audio_stream_index(

@@ -246,8 +246,7 @@ impl Inner {
             // In the compact window full screen is not offered: the key takes the window back.
             Command::ToggleFullscreen if crate::pip::is_pip() => self.leave_pip(),
             Command::ToggleFullscreen => self.toggle_fullscreen(),
-            // A cover has no picture to put in a small window, and nothing to take a picture of.
-            Command::TogglePip if self.is_audio() => {}
+            Command::TogglePip if !self.profile().pip => {}
             Command::TogglePip => self.toggle_pip(),
             Command::LeaveFullscreen => {
                 if crate::pip::is_pip() {
@@ -261,8 +260,7 @@ impl Inner {
             Command::SeekSecs(secs) => self.seek_by(secs),
             Command::SeekStep(d) => self.seek_by(f64::from(d) * f64::from(settings.seek_step_secs)),
             Command::FrameOrMinute(d) => {
-                // Frames exist only in a video; a paused song seeks a minute, as on Windows.
-                if st.paused && !self.is_audio() {
+                if st.paused && self.profile().frame_step {
                     self.controller.frame_step(d > 0);
                     self.osd(
                         move || {
@@ -299,8 +297,7 @@ impl Inner {
                 }
             }
             Command::FrameStep(d) => {
-                // Frames exist only in a paused video.
-                if st.paused && !self.is_audio() {
+                if st.paused && self.profile().frame_step {
                     self.controller.frame_step(d > 0);
                     self.osd(
                         move || {
@@ -349,7 +346,7 @@ impl Inner {
             Command::OpenAddress => self.address_dialog(),
             Command::PasteAddress => self.paste_address(),
             Command::ShowStatistics => self.toggle_statistics(),
-            Command::Screenshot if self.is_audio() => {}
+            Command::Screenshot if !self.profile().screenshot => {}
             Command::Screenshot => self.screenshot(),
             Command::Quit => self.window.close(),
             Command::OpenSettings => self.toggle_settings(),

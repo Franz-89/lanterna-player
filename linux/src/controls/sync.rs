@@ -19,11 +19,10 @@ impl Inner {
         let (cast_available, casting) = self.cast_bar_flags();
         let has_subtitles = !self.tracks_of(TrackKind::Subtitle).is_empty();
         let gear_open = self.gear_showing();
-        let audio_mode = self.is_audio();
         let s = self.s.borrow();
         BarView {
             has_media: s.wanted,
-            audio_mode,
+            profile: s.profile,
             position,
             duration: tv.as_ref().and_then(|t| t.duration).unwrap_or(st.duration),
             buffered: if casting { 0.0 } else { st.buffered },

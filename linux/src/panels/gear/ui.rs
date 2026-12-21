@@ -106,7 +106,6 @@ impl Inner {
             .cast_bar_overrides()
             .map_or(st.position, |tv| tv.position);
         let chapter_current = self.gear_chapter(position);
-        let is_audio = self.is_audio();
         let s = self.s.borrow();
         let chapters = s
             .chapters
@@ -131,7 +130,7 @@ impl Inner {
                 speed: st.speed,
                 is_360: s.projection.is_360(),
                 pip: crate::pip::is_pip(),
-                audio_file: is_audio,
+                profile: s.profile,
                 loading: s.loading > 0,
                 sleep: self.sleep_menu_state(),
                 playlist_count: s.folder.map_or(0, |(_, count)| count),

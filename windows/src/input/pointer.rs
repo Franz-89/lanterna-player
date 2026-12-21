@@ -18,7 +18,7 @@ impl App {
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_CLICK);
         }
-        if self.has_media && !self.win.audio {
+        if self.has_media && self.profile.click_to_pause {
             self.execute(Command::TogglePause);
         }
     }
@@ -238,7 +238,7 @@ impl App {
         if self.ignore_next_up {
             self.ignore_next_up = false;
             self.press = None;
-        } else if self.press.take().is_some() && self.has_media && !self.win.audio {
+        } else if self.press.take().is_some() && self.has_media && self.profile.click_to_pause {
             // A click on the video: toggle pause once the double-click time has passed without a second click.
             // SAFETY: plain timer call.
             unsafe {

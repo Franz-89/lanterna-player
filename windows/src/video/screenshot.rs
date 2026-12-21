@@ -11,7 +11,7 @@ use windows::Win32::UI::Shell::{FOLDERID_Pictures, KF_FLAG_DEFAULT, SHGetKnownFo
 
 impl App {
     pub(crate) fn screenshot(&mut self) {
-        if self.win.audio {
+        if !self.profile.screenshot {
             return;
         }
         let Some(dir) = screenshots_dir() else {

@@ -1,4 +1,5 @@
 import Foundation
+import LanternaCore
 import UniformTypeIdentifiers
 import Testing
 @testable import Lanterna
@@ -77,14 +78,21 @@ import Testing
     }
 
     @Test func audioFilesTurnOffWhatNeedsAPicture() {
-        let ctx = MenuContext(hasMedia: true, is360: true, audio: true)
-        for command in [MenuCommand.screenshot, .pictureInPicture, .aspectMenu, .projectionMenu, .projectionMode, .resetView] {
+        let ctx = MenuContext(hasMedia: true, is360: true, profile: mediaProfile(infoKind: .audio))
+        for command in [MenuCommand.loadSubtitles, .screenshot, .pictureInPicture, .aspectMenu, .projectionMenu, .projectionMode, .resetView, .fillScreen, .rotateMenu] {
             #expect(!enabled(command, ctx), "\(command) must be off for audio")
         }
         #expect(enabled(.playPause, ctx) && enabled(.mute, ctx) && enabled(.speedMenu, ctx) && enabled(.fullscreen, ctx))
         var video = ctx
-        video.audio = false
-        #expect(enabled(.screenshot, video) && enabled(.pictureInPicture, video) && enabled(.aspectMenu, video))
+        video.profile = mediaProfile(infoKind: .video)
+        #expect(enabled(.loadSubtitles, video) && enabled(.screenshot, video) && enabled(.pictureInPicture, video) && enabled(.aspectMenu, video))
+        // Each command reads its own ability from the profile.
+        var custom = mediaProfile(infoKind: .audio)
+        custom.screenshot = true
+        custom.rotate = true
+        let partial = MenuContext(hasMedia: true, profile: custom)
+        #expect(enabled(.screenshot, partial) && enabled(.rotateMenu, partial))
+        #expect(!enabled(.loadSubtitles, partial) && !enabled(.pictureInPicture, partial) && !enabled(.aspectMenu, partial) && !enabled(.fillScreen, partial))
     }
 
     @Test func aMuteThatIsOnCanBeTurnedOffWhilePassthroughHasTheVolume() {

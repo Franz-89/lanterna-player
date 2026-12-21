@@ -150,7 +150,7 @@ final class LoopOnTheSeekBarTests: XCTestCase {
         #expect(key == MenuKey(KeyChord.char("z")))
         #expect(MenuModel.rotations(s).map(\.title) == ["0°", "90°", "180°", "270°"])
         #expect(MenuModel.rotations(s).compactMap { if case .item(_, let t, true, _, _) = $0 { t } else { nil } } == ["90°"])
-        for edit in [{ (s: inout MenuState) in s.isAudioFile = true }, { (s: inout MenuState) in s.is360 = true }] {
+        for edit in [{ (s: inout MenuState) in s.profile = mediaProfile(infoKind: .audio) }, { (s: inout MenuState) in s.is360 = true }] {
             let off = MenuModel.pictureOptions(state(edit))
             guard case .item(_, _, _, false, _) = off[0], case .submenu(_, false, _) = off[1] else { Issue.record("still enabled"); return }
         }

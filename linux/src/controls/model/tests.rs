@@ -1,5 +1,6 @@
 use super::*;
 use crate::controls::layout;
+use lanterna_core::MediaKind;
 
 #[test]
 fn the_cast_button_shows_only_with_a_tv_and_lights_up_while_casting() {
@@ -155,7 +156,7 @@ fn the_gear_and_the_pip_button_follow_the_view() {
     assert!(bar.widget(WidgetId::Settings).unwrap().active);
     assert!(bar.widget(WidgetId::Pip).unwrap().enabled);
     // An audio file has no Picture-in-Picture.
-    v.audio_mode = true;
+    v.profile = MediaProfile::for_kind(MediaKind::Audio);
     bar.apply_view(&v);
     assert!(!bar.widget(WidgetId::Pip).unwrap().visible);
 }

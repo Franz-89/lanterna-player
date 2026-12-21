@@ -64,7 +64,7 @@ impl App {
             .is_some_and(|i| i.tracks.iter().any(|t| t.kind == TrackKind::Subtitle));
         BarView {
             has_media: self.has_media,
-            audio_mode: self.win.audio,
+            profile: self.profile,
             position: playback.position,
             duration: playback.duration,
             buffered: if tv.is_some() { 0.0 } else { self.st.buffered },
@@ -118,14 +118,15 @@ impl App {
 
     pub(crate) fn sync_working(&mut self) {
         let syncing = self.subtitle_sync_status();
-        let text = if self.has_media && !self.loading && !self.win.audio && !self.win.is_pip() {
-            syncing.as_deref().or_else(|| {
-                self.auto_working()
-                    .then(|| strings::text(Key::TranslateWorking))
-            })
-        } else {
-            None
-        };
+        let text =
+            if self.has_media && !self.loading && self.profile.subtitles && !self.win.is_pip() {
+                syncing.as_deref().or_else(|| {
+                    self.auto_working()
+                        .then(|| strings::text(Key::TranslateWorking))
+                })
+            } else {
+                None
+            };
         if let Some(ui) = self.ui.as_mut() {
             self.needs_commit |= ui.set_working(text);
         }

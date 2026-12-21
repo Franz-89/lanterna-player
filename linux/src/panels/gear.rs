@@ -306,7 +306,7 @@ impl GearPanel {
             return RefreshResult::StructureChanged;
         }
         if self.view == GearView::SecondarySubtitles
-            && !menus::has_secondary_subtitles(&state.menu, can_video(&state.menu))
+            && !menus::has_secondary_subtitles(&state.menu, can_subtitles(&state.menu))
         {
             self.switch_view(
                 GearView::Subtitles,
@@ -671,17 +671,17 @@ impl GearPanel {
     }
 }
 
-/// The file has a picture the subtitles can sit on.
-fn can_video(s: &MenuState) -> bool {
+/// The file allows subtitles.
+fn can_subtitles(s: &MenuState) -> bool {
     capabilities(&CommandContext {
         has_media: s.has_media,
-        audio_file: s.audio_file,
+        profile: s.profile,
         is_360: s.is_360,
         loading: s.loading,
         pip: s.pip,
         playlist_count: s.playlist_count,
     })
-    .video
+    .subtitles
 }
 
 fn subtitle_summary(s: &MenuState) -> String {
@@ -802,7 +802,7 @@ fn items_from_entries(entries: Vec<Entry>) -> Vec<GearItem> {
 /// The title and the rows of a page.
 fn build_view(view: GearView, g: &GearState) -> (Option<String>, Vec<GearItem>) {
     let s = &g.menu;
-    let video = can_video(s);
+    let subtitles = can_subtitles(s);
     match view {
         GearView::Root => {
             let mut items = vec![
@@ -817,7 +817,7 @@ fn build_view(view: GearView, g: &GearState) -> (Option<String>, Vec<GearItem>) 
                 },
                 GearItem {
                     label: i18n::menu_subtitles().to_string(),
-                    enabled: video,
+                    enabled: subtitles,
                     kind: ItemKind::Subpanel {
                         target: GearView::Subtitles,
                         icon: Some(Icon::ClosedCaption),
@@ -867,7 +867,7 @@ fn build_view(view: GearView, g: &GearState) -> (Option<String>, Vec<GearItem>) 
             items_from_entries(menus::speed_entries(s)),
         ),
         GearView::Subtitles => {
-            let mut items = items_from_entries(menus::subtitle_track_entries(s, video));
+            let mut items = items_from_entries(menus::subtitle_track_entries(s, subtitles));
             items.push(GearItem {
                 label: String::new(),
                 enabled: false,
@@ -875,7 +875,7 @@ fn build_view(view: GearView, g: &GearState) -> (Option<String>, Vec<GearItem>) 
             });
             items.push(GearItem {
                 label: i18n::load_subtitles().to_string(),
-                enabled: video,
+                enabled: subtitles,
                 kind: ItemKind::Action {
                     action: GearAction::LoadSubtitles,
                     radio: false,
@@ -884,7 +884,7 @@ fn build_view(view: GearView, g: &GearState) -> (Option<String>, Vec<GearItem>) 
             });
             items.push(GearItem {
                 label: i18n::text(Key::SecondSubtitle).to_string(),
-                enabled: menus::has_secondary_subtitles(s, video),
+                enabled: menus::has_secondary_subtitles(s, subtitles),
                 kind: ItemKind::Subpanel {
                     target: GearView::SecondarySubtitles,
                     icon: None,
@@ -895,7 +895,7 @@ fn build_view(view: GearView, g: &GearState) -> (Option<String>, Vec<GearItem>) 
         }
         GearView::SecondarySubtitles => (
             Some(i18n::text(Key::SecondSubtitle).to_string()),
-            items_from_entries(menus::secondary_subtitle_track_entries(s, video)),
+            items_from_entries(menus::secondary_subtitle_track_entries(s, subtitles)),
         ),
         GearView::Audio => (
             Some(i18n::menu_audio().to_string()),

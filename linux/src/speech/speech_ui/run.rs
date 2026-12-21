@@ -115,7 +115,7 @@ impl Inner {
             // Whether the folder of the cache exists is looked at by the thread that looks for the cache, not here.
             let lookup = speech.run.is_none()
                 && self.controller.persists()
-                && info.kind == lanterna_core::MediaKind::Video
+                && lanterna_core::MediaProfile::for_info(info).speech
                 && logic::has_audio(&info.tracks)
                 && speech.local;
             speech.check_for = lookup.then(|| info.path.clone());

@@ -27,7 +27,7 @@ use lanterna_core::cast::http::remote::{
     RemoteCommand, RemoteControl, RemoteNetwork, RemoteSkip, RemoteState, RemoteTrack, qr,
 };
 use lanterna_core::media::chapters::ChapterKind;
-use lanterna_core::{MediaInfo, MediaKind, TrackKind};
+use lanterna_core::{MediaInfo, MediaProfile, TrackKind};
 
 use crate::app::state::Inner;
 use crate::cast::{local_interfaces, usable_subnets};
@@ -260,8 +260,9 @@ impl Inner {
             let needs_thumbnail = new_file || !r.thumbnail_requested;
             let thumbnail = match &media {
                 Some(info) if needs_thumbnail && preview && !clients.is_empty() => {
-                    let secs =
-                        (info.kind != MediaKind::Audio).then(|| (info.duration * 0.1).max(0.0));
+                    let secs = MediaProfile::for_info(info)
+                        .seek_preview
+                        .then(|| (info.duration * 0.1).max(0.0));
                     Some((
                         PathBuf::from(&info.path),
                         secs,
