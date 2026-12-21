@@ -5,9 +5,9 @@ description: Small per-OS services the apps need around playback: sleep inhibiti
 tags: [platform, sleep-inhibit, taskbar, logging, timing, portal, mime]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T16:02:00+01:00
+timestamp: 2026-12-21T16:12:04+01:00
 covers: [windows/src/platform.rs, windows/src/platform/clipboard.rs, windows/src/platform/logging.rs, windows/src/platform/power.rs, windows/src/platform/sleep_guard.rs, windows/src/platform/timing.rs, windows/src/platform/taskbar.rs, windows/src/platform/taskbar/**, windows/src/platform/util.rs, windows/src/platform/util/**, windows/kit/src/platform.rs, windows/kit/src/platform/**, macos/Sources/Lanterna/platform/Log.swift, macos/Sources/Lanterna/platform/SleepInhibitor.swift, macos/Sources/Lanterna/platform/Timing.swift, macos/Tests/LanternaTests/media_session/SleepInhibitorTests.swift, linux/src/platform.rs, linux/src/platform/**]
-src_hash: 56027383c507
+src_hash: 6d0d73cd86f6
 ---
 PURPOSE: OS-facing helpers that are not UI and not core: suspend or shut down the PC for the sleep timer (`platform::power::Power`, Windows only; `SetSuspendState` and `shutdown.exe /s /t 0`; tests use a recording fake), keep the machine awake while playing, show progress and prev/play/next on the Windows taskbar, write logs, measure startup (`--measure`), resolve Flatpak document-portal paths, keep the desktop MIME list in step with the core's formats, plus small Win32 string/geometry helpers. Each platform has its own implementation; no shared core code.
 ENTRY:
@@ -43,7 +43,7 @@ RULES:
 - Taskbar thumbnail toolbar exists only on Windows (shell feature). macOS has the Dock menu (in features/media-session); Linux has no equivalent.
 - Linux `util.rs` holds the non-Win32 part of the Windows util (`fmt_time` = core `format_clock`, `rotated_size`); macOS has none (Swift formats in views).
 - Logging differs: Windows writes a file (GUI app has no console), Linux stderr (Flatpak/journal collect it), macOS stderr; macOS never shows modal alerts, user-visible errors go to the OSD.
-- Linux `platform/power.rs`: `Power` trait (`can_suspend`, `can_shutdown`, `suspend`, `shutdown`) over logind `org.freedesktop.login1.Manager` through gio, 3 s call timeout, `Can*` answers cached; the Flatpak needs `--system-talk-name=org.freedesktop.login1`.
+- Linux `platform/power.rs`: `Power` trait (`can_suspend`, `can_shutdown`, `suspend`, `shutdown`) over logind `org.freedesktop.login1.Manager` through gio, `Can*` asked once and asynchronously (`Power::query`, unknown counts as not available until the answer arrives and the open panel is refreshed); the Flatpak needs `--system-talk-name=org.freedesktop.login1`.
 GOTCHAS:
 - macOS `SleepInhibitorTests.swift` lives in `Tests/LanternaTests/media_session/` next to Now Playing tests.
 - windows/src/platform.rs also declares `associations` (file associations), owned by features/windows-installer.

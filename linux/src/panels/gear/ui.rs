@@ -89,7 +89,7 @@ impl Inner {
     }
 
     /// The player's state as the panel needs it.
-    fn gear_state(&self) -> GearState {
+    fn gear_state(self: &Rc<Self>) -> GearState {
         let st = self.controller.state();
         let tracks = self.controller.tracks();
         let of = |kind: TrackKind| -> Vec<TrackItem> {

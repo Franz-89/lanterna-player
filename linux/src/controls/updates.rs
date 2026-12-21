@@ -68,7 +68,7 @@ impl Inner {
                     // The loop belongs to the file that ended; the next one is on its way.
                     self.clear_ab_loop();
                     self.begin_loading();
-                    self.controller.next_in_folder_playing();
+                    self.play_following_episode();
                     return;
                 }
                 self.show_cursor();

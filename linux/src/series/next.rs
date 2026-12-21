@@ -111,11 +111,19 @@ impl Inner {
                 log::info!("next episode: countdown ended, playing");
                 self.series.borrow_mut().next_counting = false;
                 self.show_next(None, now);
-                self.controller.next_in_folder_playing();
+                self.play_following_episode();
                 return true;
             }
         }
         false
+    }
+
+    /// Starts the next file, but only if the file this was decided for is still the open one.
+    pub(crate) fn play_following_episode(&self) {
+        let loaded_at = self.series.borrow().loaded_at;
+        if let Some(loaded_at) = loaded_at {
+            self.controller.next_in_folder_playing_after(loaded_at);
+        }
     }
 
     pub(super) fn show_next(self: &Rc<Self>, remaining_ms: Option<u64>, now_ms: u64) {
@@ -202,7 +210,7 @@ impl Inner {
             log::info!("next episode: playing now");
             self.series.borrow_mut().next_counting = false;
             self.show_next(None, now);
-            self.controller.next_in_folder_playing();
+            self.play_following_episode();
         }
     }
 
@@ -264,9 +272,9 @@ impl Inner {
             log::info!("next episode: file ended, playing next");
             self.series.borrow_mut().next_counting = false;
             self.show_next(None, self.series_now_ms());
-            self.controller.next_in_folder_playing();
+            self.play_following_episode();
         } else if decision == FileEnd::Advanced {
-            self.controller.next_in_folder_playing();
+            self.play_following_episode();
         }
         decision
     }

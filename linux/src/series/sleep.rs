@@ -116,7 +116,24 @@ const SAME_VOLUME: f64 = 0.6;
 const SENT_KEPT: usize = 4;
 
 impl Inner {
-    pub(crate) fn sleep_menu_state(&self) -> SleepMenu {
+    /// Asks the system, once and without blocking, which power actions it allows; the open
+    /// panel is refreshed when the answer arrives. Suspend and shut down count as unavailable
+    /// until then.
+    pub(crate) fn series_ask_power(self: &Rc<Self>) {
+        let power = Rc::clone(&self.series.borrow().power);
+        let weak = Rc::downgrade(self);
+        power.query(Box::new(move || {
+            alive(&weak, |i| {
+                if i.panel_open() {
+                    i.refresh_gear();
+                }
+                i.refresh_menu_if_closed();
+            });
+        }));
+    }
+
+    pub(crate) fn sleep_menu_state(self: &Rc<Self>) -> SleepMenu {
+        self.series_ask_power();
         let now = self.series_now_ms();
         let sr = self.series.borrow();
         SleepMenu {
@@ -132,6 +149,7 @@ impl Inner {
         let now = self.series_now_ms();
         log::info!("sleep timer: set to {setting:?}");
         self.series.borrow_mut().sleep.set(setting, now);
+        self.series_ask_power();
         if setting == SleepSetting::Off {
             self.restore_volume();
         }
@@ -163,8 +181,10 @@ impl Inner {
         self.refresh_menu_if_closed();
     }
 
-    pub(super) fn tick_sleep(self: &Rc<Self>, now: u64) {
-        if self.series.borrow_mut().sleep.tick(now) {
+    /// Returns whether the timer ran out in this beat.
+    pub(super) fn tick_sleep(self: &Rc<Self>, now: u64) -> bool {
+        let fired = self.series.borrow_mut().sleep.tick(now);
+        if fired {
             self.sleep_fire();
         }
         self.tick_power_countdown(now);
@@ -186,6 +206,7 @@ impl Inner {
         if changed && self.panel_open() {
             self.refresh_gear();
         }
+        fired
     }
 
     /// Sets the volume to `gain` times the user's own; 1 gives the user's volume back.
@@ -194,10 +215,14 @@ impl Inner {
             self.restore_volume();
             return;
         }
-        if self.cast_active() || self.controller.state().audio_passthrough {
-            return;
-        }
-        if !self.s.borrow().wanted {
+        let fading = fade_allowed(
+            self.cast_active(),
+            self.controller.state().audio_passthrough,
+            self.s.borrow().wanted,
+        );
+        if !fading {
+            // A fade that was running gives the volume back.
+            self.restore_volume();
             return;
         }
         let current = self.controller.state().volume;
@@ -306,6 +331,13 @@ impl Inner {
             let secs = left.div_ceil(1000) as u32;
             let changed = secs != c.shown_secs && left > 0;
             if left == 0 && c.expired {
+                if !countdown_is_stuck(now, c.deadline_ms) {
+                    return;
+                }
+                // The dialog never answered (it was never shown, or it ignored the forced close):
+                // the countdown ends as cancelled, never as "do it".
+                drop(sr);
+                self.end_countdown_cancelled();
                 return;
             }
             if left == 0 {
@@ -341,6 +373,19 @@ impl Inner {
         }
     }
 
+    /// Ends a countdown whose dialog gave no answer; the PC is left alone.
+    fn end_countdown_cancelled(self: &Rc<Self>) {
+        let Some(countdown) = self.series.borrow_mut().countdown.take() else {
+            return;
+        };
+        log::warn!("sleep timer: the countdown dialog gave no answer, cancelled");
+        countdown.dialog.force_close();
+        self.osd(
+            || i18n::text(Key::OsdSleepCancelled).to_owned(),
+            theme::OSD_HOLD,
+        );
+    }
+
     /// The countdown dialog closed.
     pub(crate) fn on_power_answer(self: &Rc<Self>, choice: PowerChoice, withdrawn: bool) {
         let Some(countdown) = self.series.borrow_mut().countdown.take() else {
@@ -362,6 +407,19 @@ impl Inner {
             self.osd_error(|| i18n::text(Key::ErrorPower).to_owned());
         }
     }
+}
+
+/// Whether the volume may fade: not while casting, with passthrough audio or with nothing open.
+pub(crate) fn fade_allowed(casting: bool, passthrough: bool, open: bool) -> bool {
+    !casting && !passthrough && open
+}
+
+/// How long past the deadline a countdown waits for its dialog to answer after the forced close.
+const FORCED_CLOSE_GRACE_MS: u64 = 1000;
+
+/// Whether a countdown that was force-closed is still waiting for an answer that will not come.
+pub(crate) fn countdown_is_stuck(now: u64, deadline_ms: u64) -> bool {
+    now >= deadline_ms + FORCED_CLOSE_GRACE_MS
 }
 
 fn countdown_key(action: SleepAction) -> Key {

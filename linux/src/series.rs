@@ -124,6 +124,27 @@ impl Default for Series {
     }
 }
 
+/// What one beat of the clock does with the prompts.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum TickPlan {
+    /// Run the next-episode and skip ticks.
+    Prompts,
+    /// The sleep timer ran out in this beat: no tick may start a file; the prompts go.
+    Sleeping,
+    /// The prompts may not show: they wait and hide.
+    Held,
+}
+
+pub(crate) fn tick_plan(sleep_fired: bool, prompts_allowed: bool) -> TickPlan {
+    if sleep_fired {
+        TickPlan::Sleeping
+    } else if prompts_allowed {
+        TickPlan::Prompts
+    } else {
+        TickPlan::Held
+    }
+}
+
 impl Inner {
     /// The clock of this feature, in milliseconds.
     pub(crate) fn series_now_ms(&self) -> u64 {
@@ -169,6 +190,8 @@ impl Inner {
             sr.loaded_at = None;
             sr.video = false;
         }
+        // The file is gone: a fade in progress gives the volume back.
+        self.restore_volume();
         self.series_hide_prompts();
     }
 
@@ -263,11 +286,16 @@ impl Inner {
     /// One beat of the clock. Returns whether it keeps running.
     fn on_series_timer(self: &Rc<Self>) -> bool {
         let now = self.series_now_ms();
-        self.tick_sleep(now);
-        if self.series_prompts_allowed() {
+        let fired = self.tick_sleep(now);
+        let plan = tick_plan(fired, self.series_prompts_allowed());
+        if plan == TickPlan::Prompts {
             if !self.tick_next(now) {
                 self.tick_skip(now);
             }
+        } else if plan == TickPlan::Sleeping {
+            // Pausing is asynchronous: the next-episode countdown must not start a file in this
+            // beat, and the prompts go with the sleep.
+            self.series_hide_prompts();
         } else {
             // Hidden prompts do not use up the automatic skip or the countdown.
             {

@@ -214,3 +214,29 @@ fn an_end_skip_yields_to_eligible_autoplay_before_the_countdown_shows() {
     assert!(undo_yields_to_next(ChapterKind::Credits, true));
     assert!(!undo_yields_to_next(ChapterKind::Intro, true));
 }
+
+#[test]
+fn a_countdown_whose_dialog_never_answers_ends_a_second_after_the_deadline() {
+    use super::sleep::countdown_is_stuck;
+    assert!(!countdown_is_stuck(30_000, 30_000));
+    assert!(!countdown_is_stuck(30_999, 30_000));
+    assert!(countdown_is_stuck(31_000, 30_000));
+}
+
+#[test]
+fn the_beat_where_the_sleep_timer_fires_runs_no_prompt_tick() {
+    use super::{TickPlan, tick_plan};
+    assert_eq!(tick_plan(true, true), TickPlan::Sleeping);
+    assert_eq!(tick_plan(true, false), TickPlan::Sleeping);
+    assert_eq!(tick_plan(false, true), TickPlan::Prompts);
+    assert_eq!(tick_plan(false, false), TickPlan::Held);
+}
+
+#[test]
+fn a_fade_gives_the_volume_back_when_casting_or_passthrough_starts_or_the_file_closes() {
+    use super::sleep::fade_allowed;
+    assert!(fade_allowed(false, false, true));
+    assert!(!fade_allowed(true, false, true));
+    assert!(!fade_allowed(false, true, true));
+    assert!(!fade_allowed(false, false, false));
+}
