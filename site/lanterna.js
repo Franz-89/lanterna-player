@@ -605,10 +605,11 @@ const bar4kLt = document.getElementById('race-4k-lt');
 const bar4kVlc = document.getElementById('race-4k-vlc');
 
 if (raceBtn && bar1080Lt && bar1080Vlc && bar4kLt && bar4kVlc) {
-  /* Relative bar lengths from the measured medians in bench-results.md */
-  const R_1080_LT = 0.544;
-  const R_1080_VLC = 0.707;
-  const R_4K_LT = 0.758;
+  /* Bar lengths from the measured medians (docs/vlc-comparison.md): each card is scaled to VLC on
+     its own clip, so both VLC bars fill the track. 1080p H.264 518 vs 674 ms, 4K HDR10 722 vs 953 ms. */
+  const R_1080_LT = 518 / 674;
+  const R_1080_VLC = 1.0;
+  const R_4K_LT = 722 / 953;
   const R_4K_VLC = 1.0;
   let rafId = 0;
 
@@ -627,9 +628,8 @@ if (raceBtn && bar1080Lt && bar1080Vlc && bar4kLt && bar4kVlc) {
       bar4kLt.style.setProperty('--p', String(Math.min(1, t / R_4K_LT)));
       bar4kVlc.style.setProperty('--p', String(Math.min(1, t / R_4K_VLC)));
       if (raceStatus) {
-        if (t < R_1080_LT) raceStatus.textContent = 'Launching 1080p and 4K HDR10…';
-        else if (t < R_4K_LT) raceStatus.textContent = 'Lanterna 1080p first frame up · 30% faster';
-        else if (t < 1) raceStatus.textContent = 'Lanterna 4K HDR10 first frame up · 32% faster';
+        if (t < Math.min(R_1080_LT, R_4K_LT)) raceStatus.textContent = 'Launching 1080p and 4K HDR10…';
+        else if (t < 1) raceStatus.textContent = 'Lanterna first frames up · VLC still starting';
         else raceStatus.textContent = '1080p: 30% faster · 4K HDR10: 32% faster';
       }
       if (t < 1) rafId = requestAnimationFrame(step);

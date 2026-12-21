@@ -1475,8 +1475,6 @@
   }
   .fm-ext { display: flex; flex-wrap: wrap; gap: 4px 14px; word-spacing: normal; }
   .fm-ext span { white-space: nowrap; }
-  .view-card { margin-top: var(--s-5); padding: 0; overflow: hidden; }
-  .view-card .panel { --p-h: 260px; }
   .fm-h3 { font-size: var(--t-h3); font-weight: var(--display-weight, 500); letter-spacing: var(--display-tracking); }
   @media (min-width: 1024px) {
     :is(#cameras, #cast) > .wrap { display: flex; flex-direction: column; }
@@ -1564,3 +1562,73 @@
   .lt-playlist .ui-win__who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .lt-playlist .ui-win__st:empty { display: none; }
   .lt-playlist .ui-win__row > * { align-self: center; margin: 0; }
+
+  /* ------------------------------------------------ 360° view: a picture to drag around, turning slowly on its own (view360.js) */
+  .v360 { position: relative; align-self: start; width: 100%; max-width: none; aspect-ratio: 4 / 3; border-radius: 18px; overflow: hidden; isolation: isolate; background: #0b0d13 var(--v360-src, none) 0 50% / auto 100% repeat-x; border: 1px solid #ffebbd45; box-shadow: inset 0 1px #fff3, 0 26px 56px -14px #000d, 0 0 50px #ffa34b26; font-family: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", var(--font-text); cursor: grab; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+  .v360.is-dragging { cursor: grabbing; }
+  .v360:focus-visible { outline: 2px solid #ffd485; outline-offset: 3px; }
+  .v360__canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; opacity: 0; transition: opacity .6s ease; }
+  .v360.is-ready .v360__canvas { opacity: 1; }
+  .v360--flat { animation: v360-pan 120s linear infinite alternate; }
+  .v360--flat .v360__canvas, .v360--flat .v360__tools { display: none; }
+  @keyframes v360-pan { to { background-position-x: -3000px; } }
+  .v360__top { position: absolute; top: 12px; left: 12px; right: 12px; display: flex; align-items: center; gap: 8px; pointer-events: none; }
+  .v360__file { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 6px 10px; border-radius: 8px; background: rgba(8, 10, 15, .72); border: 1px solid rgba(255, 255, 255, .12); color: #f1f2f5; font-size: 13px; backdrop-filter: blur(8px); }
+  .v360__tag { flex: none; padding: 5px 9px; border-radius: 999px; background: rgba(255, 194, 99, .18); border: 1px solid rgba(255, 194, 99, .45); color: #ffda98; font: 500 12px/1 var(--font-mono); }
+  .v360__hint { position: absolute; left: 12px; bottom: 16px; display: flex; align-items: center; gap: 8px; padding: 9px 14px; border-radius: 999px; background: rgba(8, 10, 15, .72); border: 1px solid rgba(255, 255, 255, .14); color: #fff; font-size: 14px; font-weight: 500; white-space: nowrap; pointer-events: none; backdrop-filter: blur(8px); }
+  .v360__hint svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+  .v360.is-touched .v360__hint { animation: v360-hint-out .35s ease forwards; }
+  @keyframes v360-hint-out { to { opacity: 0; scale: .96; } }
+  .v360__tools { position: absolute; right: 12px; bottom: 12px; display: flex; align-items: center; gap: 6px; }
+  .v360__btn, .v360__dial { display: grid; place-items: center; padding: 0; border: 1px solid rgba(255, 255, 255, .16); background: rgba(8, 10, 15, .72); color: #f1f2f5; cursor: pointer; backdrop-filter: blur(8px); }
+  .v360__btn { width: 36px; height: 36px; border-radius: 10px; }
+  .v360__btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+  .v360__dial { width: 44px; height: 44px; border-radius: 50%; }
+  .v360__dial svg { width: 32px; height: 32px; overflow: visible; }
+  .v360__dial circle:first-child { fill: none; stroke: rgba(255, 255, 255, .35); stroke-width: 1.2; }
+  .v360__cone { transform-box: view-box; transform-origin: 16px 16px; }
+  .v360__cone path { fill: rgba(255, 194, 99, .55); stroke: #ffc263; stroke-width: 1; stroke-linejoin: round; }
+  .v360__dot { fill: #fff; }
+  :is(.v360__btn, .v360__dial):hover { border-color: rgba(255, 255, 255, .4); background: rgba(20, 22, 30, .85); }
+  :is(.v360__btn, .v360__dial):focus-visible { outline: 2px solid #ffd485; outline-offset: 2px; }
+  @media (max-width: 1023px) { #cameras .v360 { margin-top: 12px; } }
+  @media (min-width: 640px) and (max-width: 1023px) { #cameras .v360 { aspect-ratio: 16 / 10; } }
+  @media (max-width: 639px) { .v360, .view-v360 { aspect-ratio: 4 / 3; } .v360__file { font-size: 12px; } .v360__btn { display: none; } }
+  @media (prefers-reduced-motion: reduce) { .v360--flat { animation: none; } .v360.is-touched .v360__hint { display: none; } }
+  /* formats.html: the view stands under the copy, in the narrow column */
+  .view-v360 { aspect-ratio: 16 / 10; margin-top: 8px; }
+
+  /* ------------------------------------------------ AI marks: the three sparkles and the word AI wherever the AI does the work */
+  .ai-spark { width: 1em; height: 1em; flex: none; fill: currentColor; }
+  .ai-badge { display: inline-flex; align-items: center; gap: 8px; width: fit-content; padding: 6px 12px 6px 10px; border-radius: 999px; background: linear-gradient(100deg, rgba(255, 194, 99, .2), rgba(250, 151, 48, .1)); border: 1px solid rgba(255, 194, 99, .45); color: #ffda98; font: 500 14px/1 var(--font-text); letter-spacing: .01em; }
+  .ai-badge .ai-spark { width: 16px; height: 16px; color: #ffc263; }
+  .sub-demo__chip { position: absolute; top: 10px; left: 10px; display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px 5px 8px; border-radius: 999px; background: rgba(8, 10, 15, .78); border: 1px solid rgba(255, 194, 99, .45); color: #ffda98; font-size: 13px; font-weight: 500; backdrop-filter: blur(8px); }
+  .sub-demo__chip .ai-spark { width: 14px; height: 14px; color: #ffc263; }
+  .lt-menu__item--ai .ai-spark { position: absolute; left: 9px; top: 50%; width: 14px; height: 14px; margin-top: -7px; color: #ffc263; }
+  .lt-menu__item--ai:not(.is-on) { color: #fff; }
+  .menu-ai, .rows__name .ai-spark { color: #ffc263; }
+  .rows__name .ai-spark { width: 13px; height: 13px; margin-right: 6px; vertical-align: -1px; }
+  @media (max-width: 639px) { .lt-menu__item--ai .ai-spark { left: 6px; } }
+  .menu-col a .menu-ai-row { display: inline-flex; align-items: center; gap: 7px; font-weight: 500; font-size: inherit; color: inherit; }
+  .menu-col a .menu-ai { width: 15px; height: 15px; color: #ffc263; }
+
+  /* Lanterna vs VLC: the measured time at the end of each bar */
+  .speed-bar-row { grid-template-columns: 76px minmax(0, 1fr) 4.6em; }
+  .speed-bar-row__ms { font: 400 13px/1 var(--font-mono); color: #cdd0d9; text-align: right; white-space: nowrap; }
+  @media (max-width: 639px) { .speed-bar-row { grid-template-columns: 64px minmax(0, 1fr) 4.4em; } .speed-bar-row__ms { font-size: 12px; } }
+
+  /* ------------------------------------------------ Coming in the next Windows release: six cards of what is new */
+  .nx-grid { list-style: none; padding: 0; margin: 0; row-gap: var(--g, 24px); }
+  .nx-card { display: grid; grid-template-rows: auto auto 1fr auto; gap: 12px; align-content: start; padding: clamp(22px, 2.2vw, 32px); }
+  .nx-card h3 { font-weight: 550; }
+  .nx-card > p { color: #cdd0d9; }
+  .nx-ico { width: 30px; height: 30px; padding: 7px; box-sizing: content-box; border-radius: 12px; background: rgba(255, 194, 99, .12); border: 1px solid rgba(255, 194, 99, .3); fill: none; stroke: #ffc263; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .nx-rows { margin: 4px 0 0; border-top: 1px solid var(--line); }
+  #next .nx-rows > li:first-child { padding-top: 10px; }
+  #next .nx-rows > li:last-child { border-bottom: 0; padding-bottom: 0; }
+  #next .nx-rows > li { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; padding-block: 10px; }
+  #next .nx-rows .rows__name { color: #bfc2cd; font-weight: 400; font-size: var(--t-small); }
+  #next .nx-rows .rows__value { grid-column: 1; grid-row: 2; max-width: none; text-align: left; color: #fff; font-weight: 500; line-height: 1.4; white-space: normal; text-wrap: pretty; }
+  .nx-more { margin-top: var(--s-5); max-width: 80ch; color: #cdd0d9; font-size: var(--t-small); }
+  @media (max-width: 1023px) { .nx-grid > .span-4 { grid-column: span 6; } }
+  @media (max-width: 639px) { .nx-grid > .span-4 { grid-column: 1 / -1; } }
