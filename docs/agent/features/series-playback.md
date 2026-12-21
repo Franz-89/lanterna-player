@@ -5,7 +5,7 @@ description: Episode recognition, skippable chapters, intros found by sound, ski
 tags: [series, episodes, skip, intro, fingerprint, next-episode, sleep-timer, chapters, windows, linux, macos]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T16:30:51+01:00
+timestamp: 2026-12-21T16:33:21+01:00
 covers: [core/src/library/series.rs, core/src/library/series/**, core/src/media/chapters.rs, core/src/media/chapters/**, core/src/media/skip.rs, core/src/media/skip/**, core/src/media/intro.rs, core/src/media/intro/**, core/tests/intro.rs, core/src/media/next_episode.rs, core/src/media/next_episode/**, core/src/media/sleep.rs, core/src/media/sleep/**, windows/src/series.rs, windows/src/series/**, linux/src/series.rs, linux/src/series/**, macos/ffi/src/series.rs, macos/ffi/src/intro.rs, macos/Sources/Lanterna/series/**, macos/Tests/LanternaTests/series/**]
 src_hash: 953b48a1c4ee
 ---
