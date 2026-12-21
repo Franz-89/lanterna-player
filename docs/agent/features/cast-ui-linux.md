@@ -5,9 +5,9 @@ description: The GTK4 side of casting to a TV - interface filter, ffmpeg lookup,
 tags: [cast, linux, gtk, flatpak]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T15:39:02+01:00
+timestamp: 2026-12-21T16:21:39+01:00
 covers: [linux/src/cast/**, linux/src/cast.rs]
-src_hash: bc0f871cc1a2
+src_hash: f2544709ef55
 ---
 PURPOSE: connect the shared cast core to the GTK app, without the firewall step Windows has: search from the right interfaces, find an ffmpeg, run start/stop on workers and make the window a remote while a TV plays.
 ENTRY: `linux/src/cast.rs` (module root: `discovery`, `events`, `machine`, `media_keys`, `network`, `sleep_guard`, `state`); `linux/src/cast/ui.rs` and `cast/ui/{search,start,stop,events,commands,bar}.rs` (`impl Inner`, the UI side)
@@ -16,7 +16,7 @@ ENTRY: `linux/src/cast.rs` (module root: `discovery`, `events`, `machine`, `medi
 - events: `CastEvent` through `Events` → main loop (`cast/ui/events.rs`); transport commands in `cast/ui/commands.rs`; media keys (MPRIS) routed by `cast/media_keys.rs` (`MediaKey`)
 FLOW:
 1. Search: first 3 s after launch, then every 5 min while not casting, refreshed before the list opens (button 10 s, menus 60 s). `search_addresses()` → core `discover(.., false)` → `CastEvent::Devices`; the main loop stores the remembered TVs in settings.
-2. `start_cast`: not while casting, with no media, or after close; `cast_job` takes `find_ffmpeg()`, prefs (`cast_quality`, tracks, `keep_sub_style`), the shared `encoders` and `burn_filter` cells; cancels speech generation and translation (they do not come back by themselves); pauses the player; 1 s tick timer; `spawn_start`.
+2. `start_cast`: not while casting, with no media, or after close; it first stops the subtitle alignment and the intro workers (`intro_closed`); `cast_job` takes `find_ffmpeg()`, prefs (`cast_quality`, tracks, `keep_sub_style`), the shared `encoders` and `burn_filter` cells; cancels speech generation and translation (they do not come back by themselves); pauses the player; 1 s tick timer; `spawn_start`.
 3. `run_start` (worker): `EncoderCaps::probe` once per session (≈ 0.3 s on a PC, up to ≈ 5 s in a VM), `has_subtitles_filter(ffmpeg)` (libass for burnt-in subtitles) cached in `burn_filter`, `CastController::connect`, `Recasts::run_connected`. `failure_of`: `NoEncoder` with no ffmpeg → `Failure::NoFfmpeg` ("Install FFmpeg to cast this file", key `cast_no_ffmpeg`), `NoEncoder` → `Failure::NoEncoder`, else `Other`.
 4. Events reach `Machine::on_tv` and the tick; effects become OSD hints (`cast/machine.rs` maps `Phase` and `Notice` to i18n keys) or `Leave` + resume locally (stop by the user plays on from the TV position, end by itself pauses there).
 5. While casting a `SleepGuard` holds a GTK `SUSPEND` inhibitor for the whole cast (portal inside the Flatpak); the screen may blank because the local video is paused. Exit waits ≤ `EXIT_WAIT` 3.2 s for the TV to stop.

@@ -35,6 +35,8 @@ pub(crate) enum Raw {
     },
     /// The audio alignment of the subtitles has news.
     SubtitleSync(crate::tracks::sync::Event),
+    /// The intro of a series was marked or searched for.
+    Intro(crate::series::intro::Event),
     /// The remembered audio device was looked up in a non-empty device list.
     AudioDevice {
         name: String,

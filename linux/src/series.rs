@@ -3,6 +3,7 @@
 //! the core; this folder keeps the clock, shows the prompts and carries out the actions. Same
 //! behaviour as `windows/src/series.rs`.
 
+pub(crate) mod intro;
 mod next;
 pub(crate) use next::FileEnd;
 pub(crate) mod prompts;
@@ -87,6 +88,8 @@ pub(crate) struct Series {
     pub animating: bool,
     /// Whole minutes left of the timer as the gear last showed them.
     pub shown_minutes: Option<u32>,
+    /// The intro of the series in the open folder: the mark, the answers and the workers.
+    pub intro: intro::IntroState,
 }
 
 impl Series {
@@ -114,6 +117,7 @@ impl Series {
             timer: None,
             animating: false,
             shown_minutes: None,
+            intro: intro::IntroState::default(),
         }
     }
 }
@@ -153,6 +157,7 @@ impl Inner {
             sr.video = video;
         }
         self.series_hide_prompts();
+        self.intro_loaded();
         self.series_playlist_changed();
         self.series_ensure_timer();
     }
@@ -169,6 +174,7 @@ impl Inner {
             sr.loaded_at = None;
             sr.video = false;
         }
+        self.intro_closed();
         self.series_hide_prompts();
     }
 

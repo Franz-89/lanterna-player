@@ -447,6 +447,13 @@ fn youtube_keys_map_without_conflicts() {
 }
 
 #[test]
+fn shift_x_marks_the_intro_and_plain_x_still_skips() {
+    assert_eq!(map_key(c('x'), SHIFT, false), Some(Command::MarkIntro));
+    assert_eq!(map_key(c('x'), NONE, false), Some(Command::SkipIntro));
+    assert!(BINDINGS.iter().any(|b| b.command == Command::MarkIntro));
+}
+
+#[test]
 fn the_youtube_keys_are_in_the_shortcuts_panel_and_repeat_where_it_makes_sense() {
     let find = |command| BINDINGS.iter().find(|b| b.command == command).unwrap();
     assert_eq!(caps(find(Command::ToggleSubtitles), false), ["C"]);
