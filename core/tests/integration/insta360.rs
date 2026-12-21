@@ -49,6 +49,17 @@ fn synthetic_insta360_samples_are_recognised_with_their_calibration() {
             .expect("the pair shares the trailer of the _00_ file");
         assert_eq!(t.model.as_deref(), Some("Insta360 Synthetic"));
         assert_eq!(t.version, 3);
+        assert_eq!(t.fov_type, Some(3));
+        assert_eq!(t.focus_sensor, Some(3));
+        assert_eq!(t.expect_output_type, Some(0));
+        let fg = t.file_group.as_ref().expect("file_group");
+        assert_eq!(
+            (fg.kind, fg.index, fg.identify.as_deref()),
+            (6, 0, Some("SYNTHGRP001"))
+        );
+        let ov3 = t.offset_v3.as_ref().expect("offset_v3");
+        assert_eq!((ov3.eq_width, ov3.eq_height), (1920, 960));
+        assert!((ov3.lenses[0].xi - 1.7).abs() < 1e-6);
         let c = t.calibration.as_ref().expect("calibration");
         assert_eq!((c.eq_width, c.eq_height), (1920, 960));
         let (l0, l1) = (c.scaled(0, 960), c.scaled(1, 960));
@@ -64,11 +75,15 @@ fn synthetic_insta360_samples_are_recognised_with_their_calibration() {
     let two = info(2);
     assert_eq!(two.layout, Layout::TwoTracks);
     assert_eq!(two.video_tracks.len(), 2);
-    assert!(
-        two.trailer
+    let two_trailer = two.trailer.as_ref().expect("two-tracks trailer");
+    assert!(two_trailer.calibration.is_some());
+    assert!(two_trailer.offset_v3.is_some());
+    assert_eq!(
+        two_trailer
+            .file_group
             .as_ref()
-            .and_then(|t| t.calibration.as_ref())
-            .is_some()
+            .map(|g| (g.kind, g.index, g.identify.as_deref())),
+        Some((6, 0, None))
     );
 
     let lrv = info(3);
@@ -77,9 +92,14 @@ fn synthetic_insta360_samples_are_recognised_with_their_calibration() {
         (lrv.video_tracks[0].width, lrv.video_tracks[0].height),
         (1920, 960)
     );
+    let lrv_trailer = lrv.trailer.as_ref().expect("lrv trailer");
+    assert_eq!(lrv_trailer.model.as_deref(), Some("Insta360 Synthetic"));
     assert_eq!(
-        lrv.trailer.as_ref().and_then(|t| t.model.as_deref()),
-        Some("Insta360 Synthetic")
+        lrv_trailer
+            .file_group
+            .as_ref()
+            .map(|g| (g.kind, g.index, g.identify.as_deref())),
+        Some((6, 1, Some("SYNTHGRP001")))
     );
 
     let lonely = info(4);

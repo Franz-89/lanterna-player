@@ -117,6 +117,7 @@ rm -f 360-stereo-tb-raw.mp4
 # offset by +960 in x; the radius is the image of the ray 95 degrees off the axis (480 * 95 / 100 = 456)
 # and a3 = 90 means upright circles, as on the X3/X5:
 INSV_CALIB='2_456.000_480.000_480.000_0.000_0.000_90.000_456.000_1440.000_480.000_0.000_0.000_90.000_1920_960_960'
+INSV_OFFSET_V3='2_1.700000_730.000_730.000_480.000_480.000_0.000_0.000_180.000_0.000000_0.000000_0.000000_0.20000000_-0.15000000_-0.90000000_-0.00020000_-0.00005000_1920_960_41_1.700000_730.000_730.000_1440.000_480.000_0.000_0.000_0.000_0.000000_0.000000_0.000000_0.21000000_-0.16000000_-0.85000000_0.00030000_0.00006000_1920_960_41'
 # Files in samples/insta360 (all 3 s, 25 fps, H.264):
 #   VID_20990101_000000_00_001.insv  lens A, 960x960, AAC audio, trailer        (pair, primary)
 #   VID_20990101_000000_10_001.insv  lens B, 960x960, no audio, NO trailer      (pair, twin)
@@ -146,11 +147,11 @@ ffmpeg "${q[@]}" "${src[@]}" "${sine[@]}" -filter_complex "$(fish 0)[a];$(fish 1
 ffmpeg "${q[@]}" "${src[@]}" "${sine[@]}" -filter_complex "$(fish 0)[a];$(fish 180)[b];[a][b]hstack[v]" \
   -map "[v]" -map 1:a "${enci[@]}" -crf 34 -c:a aac -b:a 24k -shortest insta360/lrv.mp4
 
-inject() { "$py" "$root/tools/inject-insta360.py" --model "Insta360 Synthetic" --calibration "$INSV_CALIB" --version 3 "$@"; }
-inject insta360/lens-a.mp4 insta360/VID_20990101_000000_00_001.insv
+inject() { "$py" "$root/tools/inject-insta360.py" --model "Insta360 Synthetic" --calibration "$INSV_CALIB" --offset-v3 "$INSV_OFFSET_V3" --fov-type 3 --focus-sensor 3 --expect-output-type 0 --version 3 "$@"; }
+inject --file-group-type 6 --file-group-index 0 --file-group-identify "SYNTHGRP001" insta360/lens-a.mp4 insta360/VID_20990101_000000_00_001.insv
 cp insta360/lens-b.mp4 insta360/VID_20990101_000000_10_001.insv
-inject insta360/two-tracks.mp4 insta360/VID_20990101_000001_00_002.insv
-inject insta360/lrv.mp4 insta360/LRV_20990101_000000_11_001.insv
+inject --file-group-type 6 --file-group-index 0 insta360/two-tracks.mp4 insta360/VID_20990101_000001_00_002.insv
+inject --file-group-type 6 --file-group-index 1 --file-group-identify "SYNTHGRP001" insta360/lrv.mp4 insta360/LRV_20990101_000000_11_001.insv
 cp insta360/VID_20990101_000000_00_001.insv insta360/VID_20990101_000002_00_003.insv
 cp insta360/two-tracks.mp4 insta360/CAM_20990101000000_0001_D.OSV
 rm -f insta360/lens-a.mp4 insta360/lens-b.mp4 insta360/two-tracks.mp4 insta360/lrv.mp4
