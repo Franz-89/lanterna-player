@@ -240,3 +240,27 @@ fn a_fade_gives_the_volume_back_when_casting_or_passthrough_starts_or_the_file_c
     assert!(!fade_allowed(false, true, true));
     assert!(!fade_allowed(false, false, false));
 }
+
+#[test]
+fn a_volume_the_user_sets_during_the_fade_becomes_the_one_to_give_back() {
+    use super::sleep::fade_step;
+    let mut fade = super::Fade::default();
+    assert_eq!(fade_step(&mut fade, 80.0, 0.5), 40.0);
+    // The player reports what the fade asked for: the base stays.
+    assert_eq!(fade_step(&mut fade, 40.0, 0.25), 20.0);
+    assert_eq!(fade.base, Some(80.0));
+    // A key, the wheel, a slider, the menu or MPRIS set 60: the next step fades from it.
+    assert_eq!(fade_step(&mut fade, 60.0, 0.5), 30.0);
+    assert_eq!(fade.base, Some(60.0));
+}
+
+#[test]
+fn only_another_load_counts_as_the_user_being_awake() {
+    use super::other_load;
+    use std::time::{Duration, Instant};
+    let a = Instant::now();
+    let b = a + Duration::from_secs(1);
+    assert!(!other_load(Some(a), a), "late event of the same load");
+    assert!(other_load(Some(a), b));
+    assert!(other_load(None, a));
+}

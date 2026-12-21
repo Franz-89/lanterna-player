@@ -49,6 +49,7 @@ impl Inner {
             return;
         }
         self.cancel_subtitle_sync(false);
+        self.end_countdown_cancelled("a cast started");
         let Some(device) = self
             .cast
             .borrow()

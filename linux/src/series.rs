@@ -48,6 +48,9 @@ pub(crate) struct PowerCountdown {
     /// The application closed the question because the time ran out.
     pub forced: Rc<Cell<bool>>,
     pub expired: bool,
+    /// The load that was open when the timer fired: only another load counts as the user being
+    /// awake.
+    pub loaded_at: Option<Instant>,
     /// The last whole second shown.
     pub shown_secs: u32,
 }
@@ -135,6 +138,12 @@ pub(crate) enum TickPlan {
     Held,
 }
 
+/// Whether a load that reports `loaded` is another file than the one open when the countdown began
+/// (`counting`); late events of the same load are not.
+pub(crate) fn other_load(counting: Option<Instant>, loaded: Instant) -> bool {
+    counting != Some(loaded)
+}
+
 pub(crate) fn tick_plan(sleep_fired: bool, prompts_allowed: bool) -> TickPlan {
     if sleep_fired {
         TickPlan::Sleeping
@@ -173,6 +182,15 @@ impl Inner {
             sr.loaded_at = Some(info.loaded_at);
             sr.video = video;
         }
+        let awake = self
+            .series
+            .borrow()
+            .countdown
+            .as_ref()
+            .is_some_and(|c| other_load(c.loaded_at, info.loaded_at));
+        if awake {
+            self.end_countdown_cancelled("another file was opened");
+        }
         self.series_hide_prompts();
         self.series_playlist_changed();
         self.series_ensure_timer();
@@ -190,6 +208,8 @@ impl Inner {
             sr.loaded_at = None;
             sr.video = false;
         }
+        // Whoever closes the file or whose file failed is awake.
+        self.end_countdown_cancelled("the file was closed");
         // The file is gone: a fade in progress gives the volume back.
         self.restore_volume();
         self.series_hide_prompts();
