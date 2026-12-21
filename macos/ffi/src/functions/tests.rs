@@ -203,7 +203,9 @@ fn media_profiles_and_command_capabilities_follow_core() {
     let audio = media_profile(MediaKind::Audio);
     assert_eq!(default_media_profile(), video);
     assert!(video.subtitles && video.view360 && video.speech && video.series && video.auto_hide);
-    assert!(!audio.subtitles && !audio.view360 && !audio.speech && !audio.series && !audio.auto_hide);
+    assert!(
+        !audio.subtitles && !audio.view360 && !audio.speech && !audio.series && !audio.auto_hide
+    );
 
     let ctx = CommandContext {
         has_media: true,
@@ -222,14 +224,21 @@ fn media_profiles_and_command_capabilities_follow_core() {
         ..ctx
     });
     assert!(!audio_caps.subtitles && !audio_caps.aspect && !audio_caps.view360);
-    assert!(!audio_caps.pip && !audio_caps.screenshot && !audio_caps.fill_screen && !audio_caps.rotate);
+    assert!(
+        !audio_caps.pip && !audio_caps.screenshot && !audio_caps.fill_screen && !audio_caps.rotate
+    );
     assert!(audio_caps.shuffle && audio_caps.playlist);
 
     let sphere_caps = command_capabilities(CommandContext {
         is_360: true,
         ..ctx
     });
-    assert!(sphere_caps.view360 && sphere_caps.aspect && !sphere_caps.fill_screen && !sphere_caps.rotate);
+    assert!(
+        sphere_caps.view360
+            && sphere_caps.aspect
+            && !sphere_caps.fill_screen
+            && !sphere_caps.rotate
+    );
 
     let pip_caps = command_capabilities(CommandContext { pip: true, ..ctx });
     assert!(!pip_caps.playlist && pip_caps.shuffle);
