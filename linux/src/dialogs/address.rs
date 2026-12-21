@@ -85,7 +85,9 @@ impl Inner {
 
     /// A dialog is on screen (ours or the portal's): the window behind takes no commands.
     pub(crate) fn dialog_blocks_keys(&self) -> bool {
-        self.s.borrow().dialog_open || self.window.visible_dialog().is_some()
+        self.s.borrow().dialog_open
+            || self.s.borrow().full_question.is_some()
+            || self.window.visible_dialog().is_some()
     }
 
     /// Opens `input` when it is an address the player accepts; otherwise says so. Side panels

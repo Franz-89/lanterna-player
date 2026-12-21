@@ -132,6 +132,8 @@ pub(crate) struct State {
     pub(crate) click_timer: Option<glib::SourceId>,
     /// The open dialog is on screen.
     pub(crate) dialog_open: bool,
+    /// The window received its close request: nothing may open from now on.
+    pub(crate) closing: bool,
     /// The question about playing an Insta360 original instead of the preview that was opened.
     pub(crate) full_question: Option<crate::dialogs::ui::FullQuestion>,
     /// The statistics panel's once-a-second refresh, while that panel is open.
@@ -345,6 +347,7 @@ impl Controls {
                 sub_hidden: false,
                 crop: None,
                 dialog_open: false,
+                closing: false,
                 full_question: None,
                 statistics_poll: None,
                 panel_open: false,
@@ -379,6 +382,16 @@ impl Controls {
         } else {
             ON_FIRST_FRAME.set(Some(Box::new(ready)));
         }
+        window.connect_close_request({
+            let weak = Rc::downgrade(&inner);
+            move |_| {
+                alive(&weak, |i| {
+                    i.s.borrow_mut().closing = true;
+                    i.withdraw_full_question();
+                });
+                glib::Propagation::Proceed
+            }
+        });
         Controls { inner }
     }
 }

@@ -36,6 +36,8 @@ enum CastModel {
         state.buffered = 0
         state.eofReached = false
         state.speed = 1
+        // The TV's volume is the one in use, whatever the local output does.
+        state.audioPassthrough = false
         return state
     }
 

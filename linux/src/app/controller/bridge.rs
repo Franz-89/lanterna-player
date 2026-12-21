@@ -66,6 +66,8 @@ pub(crate) enum Raw {
         serial: u64,
         paths: Vec<std::path::PathBuf>,
         index: usize,
+        /// The complete original of `paths[index]`.
+        original: std::path::PathBuf,
     },
     /// An Insta360 file plays slowly and has no LRV preview to fall back to.
     SlowPlayback,

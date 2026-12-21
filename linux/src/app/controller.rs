@@ -124,6 +124,7 @@ pub enum Update {
         serial: u64,
         paths: Vec<PathBuf>,
         index: usize,
+        original: PathBuf,
     },
     /// The open Insta360 file plays slowly on this computer and has no LRV preview to switch to.
     SlowPlayback,
@@ -484,10 +485,12 @@ impl Controller {
                     serial,
                     paths,
                     index,
+                    original,
                 } => self.notify(&Update::FullResolution {
                     serial,
                     paths,
                     index,
+                    original,
                 }),
                 Raw::Rotated {
                     path,

@@ -6,7 +6,6 @@ use crate::dialogs::{confirm, open};
 use crate::i18n;
 use adw::prelude::*;
 use gtk::gio;
-use lanterna_core::video360::insta360::full_resolution_for_lrv;
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -54,17 +53,23 @@ impl Inner {
     }
 
     /// The user opened an Insta360 preview that has a complete original: asks which to play.
-    /// Nothing else acts behind the question; a newer open or load takes it back
-    /// ([`Inner::withdraw_full_question`]); closing the window leaves nothing opened.
+    /// Nothing else acts behind the question; a newer open takes it back
+    /// ([`Inner::withdraw_full_question`]), and so does closing the window, so the answer can
+    /// never queue an open while the app quits. `original` is the file to play instead.
     pub(crate) fn ask_full_resolution(
         self: &Rc<Self>,
         serial: u64,
         mut paths: Vec<PathBuf>,
         index: usize,
+        original: PathBuf,
     ) {
-        // Another open came after this one, or one question is already up: this one is void.
-        if self.controller.open_serial() != serial || self.s.borrow().full_question.is_some() {
-            self.controller.drop_open_request();
+        // Another open came after this one, the window is closing, or a question is already up:
+        // this one is void.
+        if self.controller.open_serial() != serial
+            || self.s.borrow().closing
+            || self.s.borrow().full_question.is_some()
+        {
+            self.end_loading_request();
             return;
         }
         let withdrawn = Rc::new(Cell::new(false));
@@ -75,34 +80,30 @@ impl Inner {
                 if flag.get() {
                     return;
                 }
-                {
-                    let mut s = i.s.borrow_mut();
-                    s.dialog_open = false;
-                    s.full_question = None;
-                }
-                if !i.window.is_visible() || i.controller.open_serial() != serial {
-                    i.controller.drop_open_request();
+                i.s.borrow_mut().full_question = None;
+                if i.s.borrow().closing || i.controller.open_serial() != serial {
+                    i.end_loading_request();
                     return;
                 }
-                if full && let Some(original) = full_resolution_for_lrv(&paths[index]) {
+                if full {
                     paths[index] = original;
                 }
                 i.controller.open_resolved(std::mem::take(&mut paths));
             })
         });
-        let mut s = self.s.borrow_mut();
-        s.dialog_open = true;
-        s.full_question = Some(FullQuestion { dialog, withdrawn });
+        self.s.borrow_mut().full_question = Some(FullQuestion { dialog, withdrawn });
+        // The pointer and the controls come back, also in full screen or PiP with them hidden.
+        self.activity();
     }
 
-    /// Takes the Insta360 question back, if it is on screen: something else is being opened.
+    /// Takes the Insta360 question back, if it is on screen: something else is being opened, or
+    /// the window is closing. The request it held stops counting as loading.
     pub(crate) fn withdraw_full_question(&self) {
         let Some(question) = self.s.borrow_mut().full_question.take() else {
             return;
         };
-        self.s.borrow_mut().dialog_open = false;
         question.withdrawn.set(true);
         question.dialog.force_close();
-        self.controller.drop_open_request();
+        self.end_loading_request();
     }
 }

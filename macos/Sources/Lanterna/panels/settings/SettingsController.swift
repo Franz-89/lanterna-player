@@ -20,7 +20,7 @@ final class SettingsController: NSObject {
     private var link: CADisplayLink?
     private var animation: (from: Double, to: Double, start: CFTimeInterval)?
 
-    enum Content { case settings, about, shortcuts, playlist }
+    enum Content { case settings, about, shortcuts, playlist, statistics }
 
     var isOpen = false
     /// What the open (or closing) panel shows.
@@ -39,6 +39,10 @@ final class SettingsController: NSObject {
     var speechRows: (() -> UInt64)?
     /// A button of an action row was pressed.
     var onAction: ((SettingsRowID) -> Void)?
+    /// The statistics panel stopped being shown (closed, or another panel took its place): its readings stop.
+    var onStatisticsLeft: (() -> Void)?
+    /// The interface language changed while the statistics are shown: they are worded again.
+    var onStatisticsLanguageChanged: (() -> Void)?
     /// A row of the playlist panel was chosen: its index and the file it held when it was shown.
     var onPlayPlaylistItem: ((Int, String) -> Void)?
 
@@ -59,7 +63,7 @@ final class SettingsController: NSObject {
     /// The panel the user sees now.
     private var activeView: NSView? {
         switch content {
-        case .settings: panel
+        case .settings, .statistics: panel
         case .about: aboutPanel
         case .shortcuts: shortcutsPanel
         case .playlist: playlistPanel
@@ -68,6 +72,9 @@ final class SettingsController: NSObject {
 
     /// Whether the shown panel takes its width from the video area. The wide shortcuts panel covers the video instead.
     var reservesSpace: Bool { content != .shortcuts }
+
+    /// Whether the statistics are what the open panel shows.
+    var statisticsOpen: Bool { isOpen && content == .statistics }
 
     /// Whether the playlist is what the open panel shows.
     var playlistOpen: Bool { isOpen && content == .playlist }
@@ -85,6 +92,8 @@ final class SettingsController: NSObject {
         reset: (View) -> Void
     ) {
         let existing = self[keyPath: slot]
+        let leavesStatistics = isOpen && content == .statistics && kind != .statistics
+        defer { if leavesStatistics { onStatisticsLeft?() } }
         for other in [panel, aboutPanel, shortcutsPanel, playlistPanel] as [NSView?] where other !== existing { other?.isHidden = true }
         let wasOpen = isOpen
         content = kind
@@ -126,14 +135,20 @@ final class SettingsController: NSObject {
 
     func close() {
         guard isOpen else { return }
+        let wasStatistics = content == .statistics
         isOpen = false
+        if wasStatistics { onStatisticsLeft?() }
         onOpenChanged?(false)
         animate(to: 0)
     }
 
     /// The interface language changed: the panels that exist are redrawn in the new language.
     func languageChanged() {
-        if let panel, let settings = player()?.settings { panel.refreshLanguage(rows: rows(for: settings)) }
+        if content == .statistics {
+            onStatisticsLanguageChanged?()
+        } else if let panel, let settings = player()?.settings {
+            panel.refreshLanguage(rows: rows(for: settings))
+        }
         aboutPanel?.refreshLanguage()
         playlistPanel?.refreshLanguage()
         // The shortcuts are worded again in the new language.
@@ -206,11 +221,11 @@ final class SettingsController: NSObject {
     func debugScroll(_ delta: CGFloat) { panel?.content.debugScroll(delta) }
     #endif
 
-    private func apply(_ outcome: SettingsOutcome) {
+    func apply(_ outcome: SettingsOutcome) {
         switch outcome {
         case .none: break
         case .close: close()
-        case .changed(let change) where change.row == .speechSpace:
+        case .changed(let change) where change.row == .speechSpace || change.row == .statisticsCopy:
             onAction?(change.row)
         case .changed(let change):
             guard let player = player(), var settings = player.settings else { return }

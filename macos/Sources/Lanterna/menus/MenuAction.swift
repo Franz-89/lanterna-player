@@ -64,9 +64,14 @@ enum MenuAction: Equatable {
     case toggleTopmost
     case togglePip
     case openFile
+    /// Asks for a network address and plays it.
+    case openAddress
+    /// Shows or hides the playback statistics.
+    case showStatistics
     case openSettings
     case openAbout
-    case openRecent(URL)
+    /// A file of the recent list, or an address: the path as the list keeps it.
+    case openRecent(String)
     case clearRecents
     /// Start casting to the TV with this id.
     case castTo(UInt64)
@@ -170,6 +175,8 @@ struct MenuState {
     /// The saved output device; `nil` is the system default.
     var audioDevice: String?
     var clearerDialogue = false
+    /// The audio goes to a receiver, which has the volume.
+    var passthrough = false
     /// The recent files are kept (the setting).
     var rememberRecent = true
     var aspect = AspectChoice.auto
