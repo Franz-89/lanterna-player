@@ -5,7 +5,7 @@ description: The pill that names what just changed or went wrong, with its sever
 tags: [osd, notice, ui, windows, macos, linux]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T19:26:51+01:00
+timestamp: 2026-12-21T19:26:58+01:00
 covers: [windows/src/controls/osd.rs, windows/src/controls/osd/**, windows/src/controls/osd_ui.rs, macos/Sources/Lanterna/controls/OSDView.swift, macos/Sources/Lanterna/controls/NoticeSeverity.swift, macos/Sources/Lanterna/controls/GlyphView.swift, linux/src/controls/osd.rs, linux/src/controls/notice.rs, linux/src/controls/notice/**]
 src_hash: 40366f80250f
 ---
