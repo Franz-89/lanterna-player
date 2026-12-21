@@ -1,16 +1,16 @@
 ---
 type: Agent Card
 title: Phone remote control
-description: Pairing a phone to Lanterna's shared LAN listener, browser playback controls and the Windows session panel.
-tags: [remote, playback, windows, http, sse]
+description: Pairing a phone to Lanterna's shared LAN listener, browser playback controls and the session panel on Windows and macOS.
+tags: [remote, playback, windows, macos, http, sse]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T12:06:11+01:00
-covers: [core/src/cast/http/remote.rs, core/src/cast/http/remote/**, windows/src/phone_remote.rs, windows/src/phone_remote/**, core/tests/integration/phone_remote.rs]
-src_hash: 93223564c3d1
+timestamp: 2026-12-21T17:13:36+01:00
+covers: [core/src/cast/http/remote.rs, core/src/cast/http/remote/**, windows/src/phone_remote.rs, windows/src/phone_remote/**, core/tests/integration/phone_remote.rs, macos/ffi/src/phone_remote.rs, macos/ffi/src/phone_remote/**, macos/Sources/Lanterna/remote/**, macos/Tests/LanternaTests/remote/**]
+src_hash: c54f5c52a6cb
 ---
 PURPOSE: control playback on the PC from a phone browser on the local network.
-ENTRY: Windows Playback ▸ Phone remote control… → `App::open_phone_remote` → `RemoteControl::start` on `LanHttp`.
+ENTRY: Windows Playback ▸ Phone remote control… → `App::open_phone_remote` → `RemoteControl::start` on `LanHttp`. macOS the same menu item → `ControlsController.showPhoneRemote` → `PhoneRemoteController.open` → bridge `PhoneRemote.start` (macos/ffi/src/phone_remote.rs) on the process's one `LanHttp`, which TV casting shares (`CastController::connect_on`).
 FLOW:
 1. Windows picks an up private IPv4 Ethernet or Wi-Fi subnet, with a loopback fallback. Shared cast preflight asks for consent and handles public-network and firewall decisions before binding.
 2. Core generates 128 bits of OS randomness and exposes the paired `/r/<code>/` page. Windows draws the in-tree QR matrix with a four-module quiet zone and shows it first, then the link, code and live peer addresses with the turn-off button last, in the shared settings row overlay. The panel opens focused on the copy-link row, never on turn off.
@@ -23,6 +23,7 @@ RULES:
 - Remote route accepts peers on the selected private subnet at its local address, or loopback at 127.0.0.1. Host must match the numeric socket destination and port. Origin, if present, must match. Wrong codes get a generic 404. After six misses in a 30-second window, the peer gets 429 before any further code comparison. A full miss table (128 peers) evicts its oldest entry for a new failing peer and never blocks a correct code. Code comparison uses `subtle`.
 - Four SSE connections within a six-connection remote budget that is counted apart from the TV's eight, so the phone never takes cast slots. Connections that are not from the TV are tagged with the remote's cancel flag on accept, so turning the remote off closes sockets still sending headers. The command queue holds 32 entries. Request head and body have deadlines and size caps. Remote responses use no-store, no-referrer and a same-origin content policy.
 - Core serializes no file paths. Thumbnail revisions track the loaded file and bounded image reads occur off the UI thread.
-- Per platform: Windows owns consent, session panel and player integration. macOS and Linux have the core protocol and no app adapter.
-CHANGE: protocol, client limits or page → `core/src/cast/http/remote/`; localized labels → `windows/src/phone_remote/page.rs` and all ten shared catalogs; Windows controls or panel → `windows/src/phone_remote/`. Verify with `cargo test -p lanterna-core --test integration phone_remote -- --test-threads=1`, core unit tests and the phone checks in `docs/user-checks.md`.
-SEE: features/cast-http-transcode, features/cast-ui-windows, features/panels-scaffold, features/menus, features/thumbnails, features/i18n, domain/parity-matrix
+- Per platform: Windows owns consent, session panel and player integration. macOS has no consent step (no firewall flow; the Local Network prompt text in `Info.plist` names phones as well as TVs); Linux has the core protocol and no app adapter.
+- macOS: nothing exists until the first open (no bridge object, no socket). The address is the first up `enN` private IPv4 with its prefix, loopback when none qualifies. Start and stop run on a serial queue off the main thread (a start overtaken by a stop is closed); quit stops and waits (`shutdown`). The bridge calls `commands_ready` and `clients_changed` from server threads with no lock held; the Swift observer holds the controller weakly and hops to the main thread. The 100 ms state refresh runs only while a phone is connected (`RemoteControl::on_clients_changed` starts and stops it). Commands run on the main thread through `InputController.perform`, `ControlsController.setVolume` / `scrub` / `stepFile(expecting:)`, the menu actions and `SeriesController.skipNow`; a batch stops when the file changed or after next/previous, and a file change drops what is queued. Mute-on and volume are refused while passthrough is active, as for the keyboard.
+CHANGE: protocol, client limits or page → `core/src/cast/http/remote/`; localized labels → `windows/src/phone_remote/page.rs`, `macos/Sources/Lanterna/remote/PhoneRemotePage.swift` and all ten shared catalogs; Windows controls or panel → `windows/src/phone_remote/`; macOS session, commands and state → `macos/Sources/Lanterna/remote/`, panel rows → `PhoneRemoteRows.swift`, bridge → `macos/ffi/src/phone_remote.rs`. Verify with `cargo test -p lanterna-core --test integration phone_remote -- --test-threads=1`, `cargo test --lib phone_remote` in `macos/ffi`, `swift test --filter PhoneRemote`, core unit tests and the phone checks in `docs/user-checks.md`.
+SEE: features/cast-http-transcode, features/cast-ui-windows, features/cast-ui-macos, features/panels-scaffold, features/menus, features/thumbnails, features/i18n, domain/parity-matrix

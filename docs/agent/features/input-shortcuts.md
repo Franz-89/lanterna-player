@@ -5,9 +5,9 @@ description: Turns keyboard, mouse, wheel, touchpad gestures and file drops into
 tags: [input, keyboard, shortcuts, mouse]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T17:05:40+01:00
+timestamp: 2026-12-21T17:13:36+01:00
 covers: [windows/src/input.rs, windows/src/input/**, macos/Sources/Lanterna/input/**, macos/Tests/LanternaTests/input/**, linux/src/input.rs, linux/src/input/**]
-src_hash: 1aceb7ded360
+src_hash: 5a942512f6e0
 ---
 PURPOSE: one player, one set of keys. Every platform maps the same physical keys to the same player actions (Space/K pause, arrows seek and volume, J/L ±10 s, M, [ ], N/P, S/A, F, I, R...), with the platform's primary modifier for app-level chords (Ctrl on Windows and Linux, ⌘ on macOS). The table is the single source for the keys, the menu key hints and the shortcuts panel, so they cannot drift.
 ENTRY:
@@ -24,6 +24,7 @@ FLOW:
 DATA: `settings.seek_step_secs`, `settings.volume_step` (core settings) set step sizes. Speed steps 0.25 in 0.25..4; volume clamped (Linux 0..130).
 CONTRACT: the OSD strings and `Text`/`Key` ids for shortcut descriptions live in shared i18n; the shortcuts panel and menus read the table. `Topic` order: Playback, Seeking, Volume, Subtitles, Window, Video, View360, General (+ Focus on Windows and Linux).
 RULES:
+- macOS `InputController.perform(_:)` is internal: the phone remote runs its play/pause, relative seek, mute, track cycling and skip through it, so a phone has the keyboard's rules.
 - Same keys everywhere unless the platform forbids them; differences are listed below with the reason.
 - `Modifier::None` ignores Shift (Shift+K is K); `Shift` rows are tried first while Shift is held so Shift+← (frame step while paused, else ±60 s) beats ← (seek).
 - Linux also maps the YouTube keys Windows has: `C` toggles subtitles, `0`–`9` seek to a percentage, `,` / `.` step a frame while paused (video only), `<` / `>` change speed by the character typed (numpad keys give the same characters). On a focused speaker or volume slider the arrows step 5, and Home/End/PageUp/PageDown move the slider (`input/volume_keys.rs`).
