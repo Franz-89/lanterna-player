@@ -125,7 +125,7 @@ pub enum CoreEvent {
     /// Legacy online translation keys in Windows Credential Manager were removed.
     CredentialsCleaned,
     /// The sleep timer's countdown dialog closed; how it ended.
-    PowerAnswer(crate::series::sleep::PowerAnswer),
+    PowerAnswer(u64, crate::series::sleep::PowerAnswer),
 }
 
 /// Queue of events for the UI thread.

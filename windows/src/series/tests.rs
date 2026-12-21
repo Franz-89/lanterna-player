@@ -1,5 +1,6 @@
 use super::sleep::{
-    LADDER, PowerAnswer, next_setting, power_goes_ahead, read_power_answer, run_power, setting_text,
+    LADDER, PowerAnswer, fade_allowed, next_setting, other_load, power_goes_ahead,
+    read_power_answer, run_power, setting_text,
 };
 use crate::platform::power::fake::RecordingPower;
 use lanterna_core::media::sleep::{SleepAction, SleepSetting};
@@ -189,4 +190,30 @@ fn the_intro_uses_the_selected_internal_audio_tracks_index_and_language() {
     assert_eq!(index, 1);
     assert_eq!(selected.lang.as_deref(), Some("eng"));
     assert!(selected_audio_stream(&tracks, Some(3)).is_none());
+}
+
+#[test]
+fn the_beat_where_the_sleep_timer_fires_runs_no_prompt_tick() {
+    use super::{TickPlan, tick_plan};
+    assert_eq!(tick_plan(true, true), TickPlan::Sleeping);
+    assert_eq!(tick_plan(true, false), TickPlan::Sleeping);
+    assert_eq!(tick_plan(false, true), TickPlan::Prompts);
+    assert_eq!(tick_plan(false, false), TickPlan::Held);
+}
+
+#[test]
+fn a_fade_gives_the_volume_back_when_casting_or_passthrough_starts_or_the_file_closes() {
+    assert!(fade_allowed(false, false, true));
+    assert!(!fade_allowed(true, false, true));
+    assert!(!fade_allowed(false, true, true));
+    assert!(!fade_allowed(false, false, false));
+}
+
+#[test]
+fn only_another_load_counts_as_the_user_being_awake() {
+    let a = std::time::Instant::now();
+    let b = a + std::time::Duration::from_secs(1);
+    assert!(!other_load(Some(a), a), "late event of the same load");
+    assert!(other_load(Some(a), b));
+    assert!(other_load(None, a));
 }

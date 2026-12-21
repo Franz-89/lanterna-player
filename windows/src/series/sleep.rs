@@ -11,6 +11,7 @@ use lanterna_core::media::sleep::{POWER_COUNTDOWN_SECS, SLEEP_MINUTES, SleepActi
 use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 use windows::Win32::Foundation::HWND;
 
 /// The settings the sleep key goes through, in order.
@@ -76,6 +77,17 @@ pub(crate) fn power_goes_ahead(answer: PowerAnswer, deadline_passed: bool) -> bo
     }
 }
 
+/// Whether a load that reports `loaded` is another file than the one open when the countdown began
+/// (`counting`); late events of the same load are not.
+pub(crate) fn other_load(counting: Option<Instant>, loaded: Instant) -> bool {
+    counting != Some(loaded)
+}
+
+/// Whether the volume may fade: not while casting, with passthrough audio or with nothing open.
+pub(crate) fn fade_allowed(casting: bool, passthrough: bool, open: bool) -> bool {
+    !casting && !passthrough && open
+}
+
 /// Carries out an action that stops the PC.
 pub(crate) fn run_power(power: &dyn Power, action: SleepAction) -> io::Result<()> {
     match action {
@@ -99,6 +111,7 @@ impl App {
         log::info!("sleep timer: set to {setting:?}");
         self.series.sleep.set(setting, now);
         if setting == SleepSetting::Off {
+            self.end_countdown_cancelled("the timer was turned off");
             self.restore_volume();
         }
         self.series_ensure_timer();
@@ -118,8 +131,10 @@ impl App {
         }
     }
 
-    pub(super) fn tick_sleep(&mut self, now: u64) {
-        if self.series.sleep.tick(now) {
+    /// Returns whether the timer ran out in this beat.
+    pub(super) fn tick_sleep(&mut self, now: u64) -> bool {
+        let fired = self.series.sleep.tick(now);
+        if fired {
             self.sleep_fire();
         }
         self.tick_power_countdown(now);
@@ -133,6 +148,7 @@ impl App {
         };
         let gain = self.series.sleep.minutes_gain(now).min(end_gain);
         self.apply_fade(gain);
+        fired
     }
 
     /// Sets the volume to `gain` times the user's own; 1 gives the user's volume back.
@@ -141,7 +157,13 @@ impl App {
             self.restore_volume();
             return;
         }
-        if self.cast_active() || self.passthrough_active() || !self.has_media {
+        if !fade_allowed(
+            self.cast_active(),
+            self.passthrough_active(),
+            self.has_media,
+        ) {
+            // A fade that was running gives the volume back.
+            self.restore_volume();
             return;
         }
         let base = *self.series.fade.base.get_or_insert(self.st.volume);
@@ -185,6 +207,8 @@ impl App {
         }
         let stop = Arc::new(AtomicBool::new(false));
         let owner = self.hwnd.0 as isize;
+        self.series.countdown_seq += 1;
+        let id = self.series.countdown_seq;
         let events = Arc::clone(&self.events);
         let flag = Arc::clone(&stop);
         let key = if action == SleepAction::Shutdown {
@@ -207,7 +231,7 @@ impl App {
                     Some(0)
                 });
                 let answer = read_power_answer(chosen, flag.load(Ordering::SeqCst));
-                events.push(CoreEvent::PowerAnswer(answer));
+                events.push(CoreEvent::PowerAnswer(id, answer));
             });
         if let Err(e) = spawned {
             // Without a way to cancel, the PC is left alone.
@@ -216,6 +240,8 @@ impl App {
         }
         log::info!("sleep timer: countdown before {action:?} started");
         self.series.countdown = Some(PowerCountdown {
+            id,
+            loaded_at: self.info.as_ref().map(|i| i.loaded_at),
             action,
             deadline_ms: self.series_now_ms() + u64::from(POWER_COUNTDOWN_SECS) * 1000,
             stop,
@@ -250,8 +276,23 @@ impl App {
         }
     }
 
+    /// Ends the countdown as cancelled and leaves the PC alone: the user is awake (another file
+    /// was opened or failed, a cast started, the timer was turned off). The dialog is closed; its
+    /// late answer finds no countdown with its id and is ignored.
+    pub(crate) fn end_countdown_cancelled(&mut self, why: &str) {
+        let Some(countdown) = self.series.countdown.take() else {
+            return;
+        };
+        log::info!("sleep timer: countdown cancelled, {why}");
+        countdown.stop.store(true, Ordering::SeqCst);
+        self.osd(Osd::Text(Key::OsdSleepCancelled));
+    }
+
     /// The countdown dialog closed.
-    pub(crate) fn on_power_answer(&mut self, answer: PowerAnswer) {
+    pub(crate) fn on_power_answer(&mut self, id: u64, answer: PowerAnswer) {
+        if self.series.countdown.as_ref().is_none_or(|c| c.id != id) {
+            return;
+        }
         let Some(countdown) = self.series.countdown.take() else {
             return;
         };
