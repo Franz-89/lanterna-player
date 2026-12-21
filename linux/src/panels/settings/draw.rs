@@ -15,10 +15,7 @@ use crate::theme::{self, Color};
 pub fn draw_settings(p: &Painter, s: &SettingsPanel) {
     let close_bg = highlight(s.hot == Some(Part::Close), s.pressed == Some(Part::Close));
     let f = Frame {
-        title: match s.kind {
-            settings::PanelKind::Settings => i18n::settings_title(),
-            settings::PanelKind::Statistics => i18n::text(i18n::Key::StatisticsTitle),
-        },
+        title: s.kind.title(),
         close_bg,
         close_focused: s.focus_visible && s.focus == Stop::Close,
         height: s.height,
@@ -47,7 +44,7 @@ pub fn draw_settings(p: &Painter, s: &SettingsPanel) {
                 draw_row(p, s, i, row);
             }
         }
-        if s.kind == settings::PanelKind::Statistics {
+        if !s.kind.has_footnote() {
             return;
         }
         let foot_top = s.row_top(s.rows.len()) - s.scroll;
@@ -142,6 +139,12 @@ pub(crate) fn draw_row(p: &Painter, s: &SettingsPanel, i: usize, row: &Row) {
             }
         }
         Control::Info { value } => {
+            if row.id == settings::RowId::RemoteQr {
+                if let Some(matrix) = &s.remote_qr {
+                    crate::remote::panel::draw_qr(p, r, matrix);
+                }
+                return;
+            }
             p.text(
                 value,
                 Rect::new(r.x + 14.0, r.y, r.w - 28.0, r.h),

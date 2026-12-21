@@ -202,7 +202,7 @@ impl Inner {
     }
 
     /// Puts a panel in the side slot. From another panel it replaces it without a new animation.
-    pub(super) fn show_panel(self: &Rc<Self>, make: impl FnOnce(f32) -> Panel) {
+    pub(crate) fn show_panel(self: &Rc<Self>, make: impl FnOnce(f32) -> Panel) {
         let was_open = std::mem::replace(&mut self.s.borrow_mut().panel_open, true);
         // Another panel takes the slot: the statistics stop being read.
         self.stop_statistics_poll();

@@ -75,6 +75,7 @@ fn route(action: &Action) -> (&'static str, Option<glib::Variant>) {
         Action::VolumePassthrough => ("player.disabled", None),
         Action::OpenAddress => ("player.open-address", None),
         Action::ShowStatistics => ("player.statistics", None),
+        Action::PhoneRemote => ("player.phone-remote", None),
         Action::OpenSettings => ("player.settings", None),
         Action::OpenAbout => ("player.about", None),
         Action::TogglePip => ("player.pip", None),
@@ -190,6 +191,7 @@ fn is_check(action: &Action) -> bool {
             | Action::RepeatAb
             | Action::ToggleShuffle
             | Action::ToggleFillScreen
+            | Action::PhoneRemote
     )
 }
 
@@ -421,6 +423,7 @@ impl Inner {
             ("repeat-ab", |i| i.cycle_ab_loop()),
             ("shuffle", |i| i.toggle_shuffle()),
             ("fill-screen", |i| i.toggle_fill_screen()),
+            ("phone-remote", |i| i.open_phone_remote()),
         ] {
             let action = gio::SimpleAction::new_stateful(name, None, &false.to_variant());
             let weak = weak.clone();

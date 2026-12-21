@@ -20,6 +20,8 @@ libc = "0.2"
 # The system keyring (GNOME Keyring or the Secret portal in the Flatpak) holds the API keys of online translation services.
 libsecret = "0.9"
 log = { version = "0.4.35", features = ["std"] }
+# The phone remote hands its page the words as JSON.
+serde_json = "1.0.157"
 toml = "1.2.3"
 
 [dev-dependencies]

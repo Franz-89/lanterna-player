@@ -5,9 +5,9 @@ description: Exposes the custom-drawn player controls to screen readers (UI Auto
 tags: [accessibility, uia, voiceover, at-spi, screen-reader]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T17:06:51+01:00
+timestamp: 2026-12-21T19:27:47+01:00
 covers: [windows/src/a11y.rs, windows/src/a11y/**, windows/kit/src/a11y.rs, windows/kit/src/a11y/**, macos/Sources/Lanterna/a11y/**, macos/Tests/LanternaTests/a11y/**, linux/src/a11y.rs, linux/src/a11y/**]
-src_hash: 5938f0112137
+src_hash: 4dadc731dc39
 ---
 PURPOSE: controls are painted by the app (Windows GDI/D2D layer, Linux GTK layer, macOS custom views), so the OS knows nothing about them. This feature builds the accessibility tree by hand so NVDA/Narrator, VoiceOver and Orca read bar buttons, sliders, panels and on-screen messages. Names, roles and values are the same on the three apps (Italian labels come from shared i18n).
 ENTRY:
@@ -51,6 +51,7 @@ GOTCHAS:
 - Windows `Bar` elements come from `WidgetId`; adding a bar widget needs bridge/bar.rs naming or it is silent.
 - Linux Orca stays on a control after the bar hides; `Tree` keeps the last focused control until another takes focus or the window deactivates.
 - Tests: windows a11y/*/tests.rs (pure), linux a11y/tests.rs (`describe`, `announcement`), macOS AccessibilityTests.swift (sink `Announcer.sink`). Real screen reader sessions are not covered.
+- Phone remote panel (`PanelKind::Remote`): rows named as Windows; an action row with no value describes itself with its detail (the link, the connected phones). The QR row is a non-focusable label described by the pairing link.
 CHANGE: new control → Windows `ElemId` + `uia_info/children/parent` + bridge file of its panel; Linux `Key` + `describe`; macOS set label/role on its view. New message path → call `uia_announce` / `announcement` / `Announcer.say`.
 SEE: features/series-playback, features/controls-bottom-bar, features/i18n, features/settings-core
 - macOS gear panel: the glass view is a `menu`; Back is a `button` valued with the page title; each row is a `menuItem` named "label: value", `selected` for the checked choice and `expanded` false for rows that open a page (`GearContentView.accessibilityChildren`, rebuilt on page changes). The keyboard focus ring over the bar is not an accessibility element and never becomes first responder, so VoiceOver's cursor and Full Keyboard Access are unaffected.

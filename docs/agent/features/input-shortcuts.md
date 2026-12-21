@@ -5,9 +5,9 @@ description: Turns keyboard, mouse, wheel, touchpad gestures and file drops into
 tags: [input, keyboard, shortcuts, mouse]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T17:15:11+01:00
+timestamp: 2026-12-21T19:27:47+01:00
 covers: [windows/src/input.rs, windows/src/input/**, macos/Sources/Lanterna/input/**, macos/Tests/LanternaTests/input/**, linux/src/input.rs, linux/src/input/**]
-src_hash: 30d0ecc771bf
+src_hash: f590b42e3752
 ---
 PURPOSE: one player, one set of keys. Every platform maps the same physical keys to the same player actions (Space/K pause, arrows seek and volume, J/L ±10 s, M, [ ], N/P, S/A, F, I, R...), with the platform's primary modifier for app-level chords (Ctrl on Windows and Linux, ⌘ on macOS). The table is the single source for the keys, the menu key hints and the shortcuts panel, so they cannot drift.
 ENTRY:
@@ -45,6 +45,7 @@ GOTCHAS:
 - Linux: Up/Down belong to the empty state rows when it has focus (`empty_state_owns_arrows`).
 - Linux `input::tooltip_key(cmd)` gives the key shown in bar button tooltips (a plain letter in lowercase when one exists, else the first binding), like Windows `tooltip_key`.
 - macOS Shift+X (`KeyAction.markIntro`, needs a file; first press marks the start, second the end) is a `.keyMap` row of `KeyBindings`. macOS X (`KeyAction.skipChapter`, needs a file) and T (`.cycleSleepTimer`) are handled before the player guard in `InputController`; both are rows of `KeyBindings`.
+- `set_volume_by_key` and `set_speed` are `pub(crate)`: the phone remote runs its volume and speed commands through them, like the keys.
 - macOS ⌘V (`KeyAction.pasteAddress`) plays the copied address from the window or the start screen and is handled before the has-media check; a text field is first responder for its own paste, so the key never reaches the map there. ⌘L (Address…) and ⌘I (Statistics) are `.menu` rows of `KeyBindings`.
 CHANGE: add/rename a key → edit the table row (windows/src/input/table.rs, linux/src/input/bindings.rs, macos KeyBindings.swift + `KeyMap`), add the `Command`/`KeyAction` handler in `execute`/`perform`, mirror it on the other two platforms, run input tests (windows/src/input/tests.rs, linux/src/input/tests.rs, macos InputTests.swift).
 SEE: features/series-playback, features/shortcuts-panel, features/menus, features/controls-bottom-bar, features/video-360, features/osd, features/window-management, features/playlist

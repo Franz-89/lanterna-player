@@ -114,6 +114,7 @@ struct Client<'a> {
 impl Drop for Client<'_> {
     fn drop(&mut self) {
         lock(&self.remote.clients).remove(&self.id);
+        self.remote.notify_clients();
     }
 }
 
@@ -125,6 +126,7 @@ fn events(stream: &mut TcpStream, remote: &Session, conn: &Connection) -> io::Re
         }
         clients.insert(conn.id, conn.peer.ip());
     }
+    remote.notify_clients();
     let _client = Client {
         remote,
         id: conn.id,

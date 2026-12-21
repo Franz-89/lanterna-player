@@ -205,6 +205,8 @@ pub enum Action {
     VolumePassthrough,
     /// The statistics panel (Video submenu).
     ShowStatistics,
+    /// The phone remote control panel, starting the session when it is off (Playback submenu).
+    PhoneRemote,
     OpenSettings,
     OpenAbout,
     TogglePip,
@@ -392,6 +394,8 @@ pub struct MenuState {
     pub can_level: bool,
     /// The compact Picture-in-Picture window is on: no panels there.
     pub pip: bool,
+    /// The phone remote session is on.
+    pub remote_on: bool,
     /// The open file is audio: no aspect ratio, 360 view or Picture-in-Picture.
     pub audio_file: bool,
     /// Delays of the open file, in seconds.
