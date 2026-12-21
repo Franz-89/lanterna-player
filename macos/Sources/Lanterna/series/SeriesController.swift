@@ -20,11 +20,12 @@ struct SeriesHooks {
     var saveSettings: (Settings) -> Void
     var playlist: () -> (paths: [String], index: Int)?
     /// Seeks to `target` seconds if the file at `path` is still the one playing.
-    var seek: (Double, String) -> Void
+    /// Seeks in the file loaded as this load; nothing happens if another file is open by then.
+    var seek: (Double, Int?) -> Void
     var pause: () -> Void
     var setVolume: (Double) -> Void
-    /// Plays the file after the one at this path, unless another file is open by then.
-    var stepToNextFile: (String) -> Void
+    /// Plays the file after the one loaded as this load, unless another file is open by then.
+    var stepToNextFile: (Int?) -> Void
     /// "Then close Lanterna": the app quits.
     var quit: () -> Void
     /// Shows the "going to sleep" dialog; `answer` gets 0 for Cancel, 1 for "Do it now", `nil` when it closed otherwise.
@@ -114,6 +115,7 @@ final class SeriesController {
         nextCounting = false
         autoKind = nil
         sleepStopped = false
+        cancelCountdown()
         hidePrompts()
         playlistChanged()
         if video { introFileLoaded(info) } else { introStop() }
@@ -138,6 +140,7 @@ final class SeriesController {
         nextCounting = false
         autoKind = nil
         hidePrompts()
+        cancelCountdown()
         restoreVolume()
         ensureTimer()
     }
@@ -219,6 +222,11 @@ final class SeriesController {
     /// A panel opened or closed: the buttons hide and the countdowns hold while one is open.
     func overlayChanged() {
         controls.view.setPromptsAvailable(!overlayOpen)
+        if controls.cast.isActive {
+            // The TV plays now: a faded volume goes back and a waiting sleep or shut-down is withdrawn.
+            cancelCountdown()
+            restoreVolume()
+        }
         if controls.hasMedia, timer != nil || needsTimer {
             tick()
             ensureTimer()
@@ -264,11 +272,11 @@ extension SeriesHooks {
             settings: { [weak controls] in controls?.player?.settings },
             saveSettings: { [weak controls] in controls?.player?.updateSettings($0) },
             playlist: { [weak controls] in controls?.player?.playlist() },
-            seek: { [weak controls] target, path in
-                guard let player = controls?.player else { return }
+            seek: { [weak controls] target, load in
+                guard let controls, let player = controls.player, controls.loadID == load, let path = controls.info?.path else { return }
                 player.onUserSeek?()
                 player.run("skip chapter") { core in
-                    // Not for another file that started meanwhile.
+                    // The file can still change between this call and the command running.
                     guard core.state().path == path else { return }
                     try core.seekAbsolute(secs: target)
                 }
@@ -278,7 +286,7 @@ extension SeriesHooks {
             setVolume: { [weak controls] volume in
                 controls?.player?.runKeyed("volume") { try $0.setVolume(volume: volume) }
             },
-            stepToNextFile: { [weak controls] path in controls?.stepFile(forward: true, play: true, expecting: path) },
+            stepToNextFile: { [weak controls] load in controls?.stepFile(forward: true, play: true, expecting: load) },
             quit: { NSApp.terminate(nil) },
             presentCountdown: { [weak controls] text, answer in
                 SheetCountdown(window: controls?.window, text: text, answer: answer)
@@ -289,7 +297,8 @@ extension SeriesHooks {
 extension SeriesController {
     /// The pause or the end of the file changed: the countdown follows the pause, the buttons go at the end.
     func stateChanged(old: PlaybackState) {
-        if controls.state.paused { sleepStopped = false }
+        // The pause the timer asked for arrived, or the user resumed a file that was already paused.
+        if controls.state.paused || old.paused { sleepStopped = false }
         if let returned = returnedVolume, abs(controls.state.volume - returned) < 0.5 { returnedVolume = nil }
         if nextShown, promptsAllowed, !sleepStopped { tickNext(hooks.now()) }
         if !promptsAllowed, skipShown != .hidden || nextShown { hidePrompts() }

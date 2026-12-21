@@ -60,8 +60,8 @@ extension SeriesController {
     }
 
     private func seekForSkip(_ target: Double) {
-        guard let path = controls.info?.path else { return }
-        hooks.seek(target, path)
+        guard controls.info != nil else { return }
+        hooks.seek(target, controls.loadID)
     }
 
     /// The skip key, or a press on the button: skips the chapter being played, or takes back an automatic skip.

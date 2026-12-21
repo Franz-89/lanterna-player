@@ -23,10 +23,14 @@ impl Inner {
     }
 
     pub(crate) fn hit(&self, x: f32, y: f32) -> Option<WidgetId> {
+        let (bx, by) = self.to_bar(x, y);
+        // The skip and next-episode buttons stay while the bar is hidden.
+        if let Some(id) = self.layer.read(|m| m.bar.prompt_hit(bx, by)) {
+            return Some(id);
+        }
         if !self.s.borrow().controls_visible {
             return None;
         }
-        let (bx, by) = self.to_bar(x, y);
         self.layer.read(|m| m.bar.hit(bx, by))
     }
 
@@ -89,11 +93,11 @@ impl Inner {
             let solid = s.wanted && s.controls_visible && self.layer.read(|m| m.controls_t >= 0.5);
             let bar = self.bar_rect();
             (
-                if solid {
+                self.layer.read(|m| m.bar.prompt_hit(bx, by)).or(if solid {
                     self.layer.read(|m| m.bar.hit(bx, by))
                 } else {
                     None
-                },
+                }),
                 solid && bar.contains(x, y),
             )
         };

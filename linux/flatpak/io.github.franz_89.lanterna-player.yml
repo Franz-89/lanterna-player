@@ -27,6 +27,9 @@ finish-args:
   # Media keys and GNOME's media controls (MPRIS). Sleep and screen-saver inhibition needs no
   # entry: inside the sandbox GTK goes through the Inhibit portal, not org.gnome.SessionManager.
   - --own-name=org.mpris.MediaPlayer2.lanterna
+  # The sleep timer's "suspend" and "shut down" actions: logind's Manager (CanSuspend, Suspend,
+  # CanPowerOff, PowerOff). The portals offer no such calls; without this name both are hidden.
+  - --system-talk-name=org.freedesktop.login1
   # Casting to a TV (DLNA): the SSDP search on the home network (UDP multicast) and the small HTTP
   # server the TV reads the video from.
   - --share=network

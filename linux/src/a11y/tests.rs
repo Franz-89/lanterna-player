@@ -607,6 +607,7 @@ fn gear_panel_names_its_rows_and_marks_the_chosen_one() {
             (Key::GearItem(0), Role::Button, "Speed", Some("1.5×")),
             (Key::GearItem(1), Role::Button, "Subtitles", Some("Off")),
             (Key::GearItem(2), Role::Button, "Audio", Some("Italian")),
+            (Key::GearItem(3), Role::Button, "Sleep timer", Some("Off")),
         ]
     );
     assert!(find(&specs, Key::GearItem(0)).focused);

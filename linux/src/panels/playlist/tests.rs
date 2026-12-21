@@ -128,3 +128,16 @@ fn only_the_rows_near_the_visible_ones_are_described() {
         vec![0, 1, 2]
     );
 }
+
+#[test]
+fn episodes_read_as_season_episode_and_title_and_other_files_by_name() {
+    let list = vec![
+        PathBuf::from("show/Breaking.Bad.S01E04.Cancer.Man.mkv"),
+        PathBuf::from("show/Breaking.Bad.S01E05.Gray.Matter.mkv"),
+        PathBuf::from("show/notes.txt.mp4"),
+    ];
+    let p = PlaylistPanel::new(theme::SETTINGS_W, 400.0, list, 0);
+    assert_eq!(p.names()[0], "S01E04 \u{b7} Cancer Man");
+    assert_eq!(p.names()[1], "S01E05 \u{b7} Gray Matter");
+    assert_eq!(p.names()[2], "notes.txt.mp4");
+}
