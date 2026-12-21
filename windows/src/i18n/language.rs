@@ -88,6 +88,7 @@ impl App {
         self.dirty_empty = true;
         self.dirty_bar = true;
         self.sync_bar();
+        self.refresh_gear();
         self.sync_audio_labels();
         self.refresh_osd();
         self.update_tooltip();

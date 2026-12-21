@@ -85,7 +85,7 @@ function render(next) {
   byId("play").textContent = state.paused ? "▶" : "⏸";
   name("play", state.paused ? words.play : words.pause);
   const volume = byId("volume");
-  volume.max = state.volume_max;
+  if (state.volume_max > 0) volume.max = state.volume_max;
   volume.disabled = byId("mute").disabled = !state.volume_enabled;
   if (!editing.has("volume")) volume.value = state.volume;
   byId("mute").textContent = state.muted ? "♪̸" : "♪";

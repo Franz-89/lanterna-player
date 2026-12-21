@@ -95,6 +95,10 @@ fn runtime_ids_are_unique() {
         ElemId::ShortcutsClose,
         ElemId::ShortcutsItem(0),
         ElemId::ShortcutsItem(60),
+        ElemId::GearPane,
+        ElemId::GearBack(20_000),
+        ElemId::GearItem(20_001),
+        ElemId::GearItem(20_020),
     ];
     let mut codes: Vec<i32> = ids.iter().map(|i| i.code()).collect();
     codes.sort_unstable();

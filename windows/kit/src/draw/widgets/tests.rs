@@ -17,9 +17,9 @@ fn hit_test_picks_enabled_interactive_widget() {
     let mut a = button(WidgetId::Previous, 0.0);
     let b = button(WidgetId::PlayPause, 40.0);
     let mut label = Widget::new(
-        WidgetId::Time,
+        WidgetId::Elapsed,
         Kind::Label {
-            text: "00:00 / 00:00".into(),
+            text: "0:00".into(),
             right_aligned: false,
         },
     );

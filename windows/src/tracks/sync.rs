@@ -122,7 +122,7 @@ impl App {
         };
         let (load, path, events) = (info.loaded_at, info.path.clone(), Arc::clone(&self.events));
         self.engine.run("subtitle preferences", move |p| {
-            if p.state().path.as_deref() == Some(&path) {
+            if events.matches_load(p, load, &path) {
                 apply(p)?;
                 notify(
                     &events,

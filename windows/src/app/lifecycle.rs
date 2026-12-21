@@ -99,6 +99,8 @@ impl App {
             about_open: false,
             shortcuts_open: false,
             playlist_open: false,
+            gear_open: false,
+            gear_status: None,
             dirty_settings: false,
             st: PlaybackState {
                 speed: 1.0,
@@ -127,6 +129,7 @@ impl App {
             ignore_next_up: false,
             wheel_rest: Default::default(),
             focus: None,
+            focus_visible: false,
             scrub: None,
             seek_shown: None,
             osd_alpha: 0.0,
@@ -191,6 +194,7 @@ impl App {
     pub(crate) fn rebuild_ui(&mut self) {
         log::warn!("graphics device lost, rebuilding the UI layer");
         self.rebuild_pending = false;
+        self.release_gear_capture();
         self.ui = None;
         let client = self.client();
         match Ui::new(self.hwnd, self.scale, client) {
@@ -243,7 +247,7 @@ impl App {
         if let Some(id) = self.focus
             && let Some(w) = self.ui.as_mut().and_then(|u| u.widget_mut(id))
         {
-            w.focused = true;
+            w.focused = self.focus_visible;
         }
         self.sync_volume_expand();
         self.redraw_all();
@@ -419,7 +423,7 @@ impl App {
             .base
             .unwrap_or(self.st.volume)
             .round()
-            .clamp(0.0, 130.0) as u32;
+            .clamp(0.0, lanterna_core::VOLUME_MAX) as u32;
         if !self.win.audio
             && self.video_fit_pending.is_none()
             && let Some(g) = window::capture_geometry(self.hwnd, &self.win)

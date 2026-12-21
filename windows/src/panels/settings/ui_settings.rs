@@ -23,6 +23,8 @@ impl Ui {
         self.settings = None;
         if self.content_width_px() != before {
             self.layout();
+        } else {
+            self.layout_prompts();
         }
         Ok(())
     }
@@ -51,6 +53,7 @@ impl Ui {
         let before = self.content_width_px();
         let h = self.settings_rect_px().h / self.scale;
         let playlist_w = PlaylistPanel::width_for(self.client_dip().0);
+        let gear_max_h = self.gear_max_height_dip();
         if let Some(s) = self.settings.as_mut() {
             s.model.set_height(h);
             if let Some(a) = s.about.as_mut() {
@@ -58,6 +61,9 @@ impl Ui {
             }
             if let Some(p) = s.playlist.as_mut() {
                 p.set_size(playlist_w, h);
+            }
+            if let Some(g) = s.gear.as_mut() {
+                g.set_max_height(gear_max_h);
             }
         }
         let w = self.shortcuts_width();
@@ -71,6 +77,9 @@ impl Ui {
 
     /// Where the overlay sits when fully shown, in client pixels.
     pub fn settings_rect_px(&self) -> Rect {
+        if self.gear_ref().is_some() {
+            return self.gear_rect_px();
+        }
         let w = self.overlay_width() * self.scale;
         let inset = (theme::SETTINGS_INSET * self.scale).round();
         Rect::new(

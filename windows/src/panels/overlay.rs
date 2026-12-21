@@ -14,6 +14,7 @@ pub(crate) enum OverlayKind {
     About,
     Shortcuts,
     Playlist,
+    Gear,
     Statistics,
     PhoneRemote,
 }
@@ -26,6 +27,7 @@ impl SettingsUi {
             about: None,
             shortcuts: None,
             playlist: None,
+            gear: None,
             t,
         }
     }
@@ -43,6 +45,8 @@ impl Ui {
         self.settings = Some(build(self.settings.take(), t));
         if self.content_width_px() != before {
             self.layout();
+        } else {
+            self.layout_prompts();
         }
         self.draw_settings()
     }
@@ -53,11 +57,16 @@ impl App {
     /// of the panel being replaced, focus, `open` (which installs the panel in the compositor), hover, tooltip,
     /// fade-in and redraw. `open` runs after the flags are set and the focus is cleared.
     pub(crate) fn show_overlay(&mut self, kind: OverlayKind, open: impl FnOnce(&mut App)) {
+        self.release_gear_capture();
         self.stop_statistics_poll();
         self.remote.panel_open = kind == OverlayKind::PhoneRemote;
         self.settings_open = true;
         self.about_open = kind == OverlayKind::About;
         self.shortcuts_open = kind == OverlayKind::Shortcuts;
+        self.gear_open = kind == OverlayKind::Gear;
+        if kind != OverlayKind::Gear {
+            self.gear_status = None;
+        }
         if kind == OverlayKind::Playlist {
             self.release_panel_capture();
             self.playlist_open = true;
@@ -66,6 +75,10 @@ impl App {
             self.playlist_open = false;
         }
         self.focus_clear();
+        let now = self.series_now_ms();
+        self.series.skip.hold(now);
+        self.series.next.hold(now);
+        self.series_hide_prompts();
         open(self);
         self.set_hover(None);
         self.update_tooltip();

@@ -10,9 +10,9 @@ pub enum WidgetId {
     Previous,
     PlayPause,
     Next,
-    Time,
-    Chapter,
+    Elapsed,
     Seek,
+    Total,
     Mute,
     Volume,
     Subtitles,
@@ -29,10 +29,8 @@ pub enum WidgetId {
     Close,
     /// The button that skips an intro, recap or credits chapter (or undoes the automatic skip).
     Skip,
-    /// The next-episode card: play it now.
+    /// Plays the next episode.
     NextPlay,
-    /// The next-episode card: cancel it.
-    NextCancel,
 }
 
 impl WidgetId {
@@ -42,7 +40,7 @@ impl WidgetId {
 
     /// The buttons of the prompts over the video (skip, next episode).
     pub fn is_prompt(self) -> bool {
-        matches!(self, Self::Skip | Self::NextPlay | Self::NextCancel)
+        matches!(self, Self::Skip | Self::NextPlay)
     }
 }
 

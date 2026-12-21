@@ -103,13 +103,16 @@ impl App {
     fn open_paths_from(&mut self, paths: Vec<PathBuf>, external: bool) {
         self.cancel_recent_resume();
         self.stop_recent_thumbs();
+        self.loading = true;
+        if self.gear_open {
+            self.close_settings();
+        }
         self.focus_clear();
         // A TV playing the old file keeps playing until the new file has loaded (`cast_file_loaded`), so a
         // refused open does not drop the cast.
         if self.win.audio {
             self.clear_cover();
         }
-        self.loading = true;
         self.translate_loading();
         self.cancel_subtitle_sync(false);
         self.auto_show_subtitles();

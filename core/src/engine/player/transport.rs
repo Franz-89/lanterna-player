@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// Maximum player volume in percent (allows boosting above 100 %).
+pub const VOLUME_MAX: f64 = 130.0;
+
 /// A path that is not a regular file cannot be opened; the refusal leaves the playing file alone.
 fn require_file(path: &Path) -> Result<()> {
     if path.is_file() {
@@ -248,12 +251,12 @@ impl Player {
         s.seek_command(&["seek", &format!("{secs:.3}"), "relative+exact"])
     }
 
-    /// Volume in percent, clamped to 0..=130.
+    /// Volume in percent, clamped to 0..=[`VOLUME_MAX`].
     pub fn set_volume(&self, volume: f64) -> Result<()> {
         check_finite(volume)?;
         self.alive()?
             .mpv
-            .set_property_f64("volume", volume.clamp(0.0, 130.0))
+            .set_property_f64("volume", volume.clamp(0.0, VOLUME_MAX))
     }
 
     pub fn set_muted(&self, muted: bool) -> Result<()> {

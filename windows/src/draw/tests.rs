@@ -117,8 +117,8 @@ fn client_bounds_and_hit_testing_agree_at_fractional_dpi() {
             if !pip {
                 assert_eq!(
                     ui.bar_top_inset_px(),
-                    ((theme::BAR_TWO_ROW_H + theme::BAR_MARGIN + theme::SUBTITLE_BAR_GAP) * s)
-                        .round() as u32
+                    ((theme::BAR_H + theme::BAR_MARGIN + theme::SUBTITLE_BAR_GAP) * s).round()
+                        as u32
                 );
             }
             for widget in ui.bar.widgets.iter().filter(|w| w.is_interactive()) {
@@ -149,42 +149,84 @@ fn animation_ticks_do_not_invalidate_widget_pixels() {
 fn bar_width_cache_reuses_measurements_until_shape_text_format_or_dpi_changes() {
     let mut cache = BarWidthCache::default();
     let calls = Cell::new(0usize);
-    let mut measure_time = |dur: f64, fonts_gen: u64, scale: f32| {
-        cache.time_width(dur, fonts_gen, scale, |s| {
+    let mut measure_elapsed = |dur: f64, fonts_gen: u64, scale: f32| {
+        cache.elapsed_width(dur, fonts_gen, scale, |s| {
             calls.set(calls.get() + 1);
             s.len() as f32 * 7.0
         })
     };
 
-    let w1 = measure_time(120.0, 0, 1.0);
-    let w2 = measure_time(300.0, 0, 1.0); // same shape (Minutes1)
+    let w1 = measure_elapsed(120.0, 0, 1.0);
+    let w2 = measure_elapsed(300.0, 0, 1.0); // same shape (Minutes1)
     assert_eq!(w1, w2);
     assert_eq!(calls.get(), 1);
 
-    let _ = measure_time(700.0, 0, 1.0); // shape changes to Minutes2
+    let _ = measure_elapsed(700.0, 0, 1.0); // shape changes to Minutes2
     assert_eq!(calls.get(), 2);
 
-    let _ = measure_time(700.0, 1, 1.0); // text format generation changes (language switch)
+    let _ = measure_elapsed(700.0, 1, 1.0); // text format generation changes (language switch)
     assert_eq!(calls.get(), 3);
 
-    let _ = measure_time(700.0, 1, 1.5); // DPI changes
+    let _ = measure_elapsed(700.0, 1, 1.5); // DPI changes
     assert_eq!(calls.get(), 4);
 
-    let mut ch_calls = 0usize;
-    let cw1 = cache.chapter_width(Some("Opening"), 1, 1.5, |s| {
-        ch_calls += 1;
-        s.len() as f32 * 8.0
+    let mut total_calls = 0usize;
+    let tw1 = cache.total_width(120.0, 1, 1.5, |s| {
+        total_calls += 1;
+        s.len() as f32 * 7.0
     });
-    let cw2 = cache.chapter_width(Some("Opening"), 1, 1.5, |s| {
-        ch_calls += 1;
-        s.len() as f32 * 8.0
+    let tw2 = cache.total_width(300.0, 1, 1.5, |s| {
+        total_calls += 1;
+        s.len() as f32 * 7.0
     });
-    assert_eq!(cw1, cw2);
-    assert_eq!(ch_calls, 1);
+    assert_eq!(tw1, tw2);
+    assert_eq!(total_calls, 1);
 
-    let _ = cache.chapter_width(Some("Credits"), 1, 1.5, |s| {
-        ch_calls += 1;
-        s.len() as f32 * 8.0
+    let _ = cache.total_width(4000.0, 1, 1.5, |s| {
+        total_calls += 1;
+        s.len() as f32 * 7.0
     });
-    assert_eq!(ch_calls, 2);
+    assert_eq!(total_calls, 2);
+}
+
+#[test]
+fn any_modal_overlay_hides_series_prompts_until_closed() {
+    use crate::menus::menu::MenuState;
+    use crate::series::prompts::{CountdownClock, PromptButton};
+    use lanterna_core::media::chapters::ChapterKind;
+
+    let mut ui = Ui::new(HWND::default(), 1.0, (800, 450)).unwrap();
+    ui.set_skip(Some(PromptButton::skip(
+        ChapterKind::Intro,
+        "Skip intro",
+        None,
+    )));
+    ui.set_next(Some(PromptButton::next(
+        "Next episode",
+        "Next: S01E02".into(),
+        CountdownClock::new(5_000, std::time::Instant::now(), true),
+    )));
+    assert_eq!(ui.prompts.visible().count(), 2);
+
+    ui.open_settings(settings_panel::rows_for(&Settings::default(), true))
+        .unwrap();
+    assert_eq!(ui.prompts.visible().count(), 0);
+    ui.close_settings().unwrap();
+    assert_eq!(ui.prompts.visible().count(), 2);
+
+    ui.open_playlist(vec![std::path::PathBuf::from("a.mkv")], 0)
+        .unwrap();
+    assert_eq!(ui.prompts.visible().count(), 0);
+    ui.close_settings().unwrap();
+    assert_eq!(ui.prompts.visible().count(), 2);
+
+    ui.open_shortcuts().unwrap();
+    assert_eq!(ui.prompts.visible().count(), 0);
+    ui.close_settings().unwrap();
+    assert_eq!(ui.prompts.visible().count(), 2);
+
+    ui.open_gear(&MenuState::default(), None, false).unwrap();
+    assert_eq!(ui.prompts.visible().count(), 0);
+    ui.close_settings().unwrap();
+    assert_eq!(ui.prompts.visible().count(), 2);
 }

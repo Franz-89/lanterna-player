@@ -5,7 +5,7 @@ use crate::strings::{self, Key};
 use crate::theme;
 
 /// The settings the panel edits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RowId {
     // UI Automation IDs stay stable when the display order changes.
     AudioLanguage = 0,

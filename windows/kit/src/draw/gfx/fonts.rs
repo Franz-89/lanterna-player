@@ -25,10 +25,11 @@ pub enum Align {
 pub struct Fonts {
     pub dwrite: IDWriteFactory,
     pub body: IDWriteTextFormat,
+    pub body_ellipsis: IDWriteTextFormat,
     pub body_right: IDWriteTextFormat,
     /// Tabular time display (`0:12 / 1:23:45`), 13/500 centred.
     pub time: IDWriteTextFormat,
-    /// Bar chapter title, 13/500 left-aligned with ellipsis.
+    /// Gear sub-panel header title, 13/500 left-aligned with ellipsis.
     pub chapter: IDWriteTextFormat,
     /// Small left-aligned text, one line.
     pub note: IDWriteTextFormat,
@@ -39,6 +40,7 @@ pub struct Fonts {
     /// The notice font, wrapping onto several lines instead of one trimmed line.
     pub osd_wrap: IDWriteTextFormat,
     pub button: IDWriteTextFormat,
+    pub prompt_note: IDWriteTextFormat,
     /// Cardinal letters of the 360 compass.
     pub compass: IDWriteTextFormat,
     pub empty_name: IDWriteTextFormat,
@@ -140,7 +142,8 @@ impl Fonts {
         let n = DWRITE_FONT_WEIGHT_NORMAL;
         Ok(Fonts {
             body: format(&ui, n, theme::FONT_BODY, Align::Left, false)?,
-            body_right: format(&ui, n, theme::FONT_BODY, Align::Right, false)?,
+            body_ellipsis: format(&ui, n, theme::FONT_BODY, Align::Left, true)?,
+            body_right: format(&ui, n, theme::FONT_BODY, Align::Right, true)?,
             time: format(
                 &ui,
                 DWRITE_FONT_WEIGHT_MEDIUM,
@@ -207,6 +210,7 @@ impl Fonts {
                 Align::Center,
                 true,
             )?,
+            prompt_note: format(&ui, n, theme::FONT_SMALL, Align::Center, true)?,
             compass: format(
                 &ui,
                 DWRITE_FONT_WEIGHT_SEMI_BOLD,

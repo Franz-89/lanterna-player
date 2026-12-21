@@ -1,73 +1,117 @@
 use super::*;
-use crate::draw::widgets::WidgetId;
+use std::time::Duration;
 
-fn laid_out(skip: bool, next: bool) -> Prompts {
-    let mut p = Prompts::default();
-    if skip {
-        p.skip = Some(SkipPill::new(Some("Skipping in 3 s".into()), "Skip intro"));
-    }
-    if next {
-        p.next = Some(NextCard::new(
+fn prompts(kind: ChapterKind) -> Prompts {
+    Prompts {
+        skip: Some(PromptButton::skip(kind, "Skip chapter", None)),
+        next: Some(PromptButton::next(
+            "Next episode",
             "Next: S01E02".into(),
-            "Starting in 10 s".into(),
-            0.0,
-            "Play now",
-            "Cancel",
-            true,
-        ));
-    }
-    p.layout((1280.0, 720.0), 1280.0, 100.0);
-    p
-}
-
-#[test]
-fn the_pill_sits_at_the_right_above_the_controls() {
-    let p = laid_out(true, false);
-    let body = p.skip.as_ref().unwrap().body;
-    assert!(body.right() <= 1280.0 - 24.0 + 0.5);
-    assert!(body.bottom() <= 720.0 - 100.0);
-}
-
-#[test]
-fn the_card_stacks_above_the_pill_without_overlap() {
-    let p = laid_out(true, true);
-    let pill = p.skip.as_ref().unwrap().body;
-    let card = p.next.as_ref().unwrap().body;
-    assert!(card.bottom() <= pill.y);
-}
-
-#[test]
-fn a_click_on_a_button_hits_it_and_one_elsewhere_does_not() {
-    let p = laid_out(true, true);
-    for id in [WidgetId::Skip, WidgetId::NextPlay, WidgetId::NextCancel] {
-        let r = p.widget_rect(id).unwrap();
-        let (cx, cy) = r.center();
-        assert_eq!(p.hit(cx, cy), Some(id));
-    }
-    assert_eq!(p.hit(5.0, 5.0), None);
-    assert!(!p.covers(5.0, 5.0));
-}
-
-#[test]
-fn the_card_buttons_do_not_overlap() {
-    let p = laid_out(false, true);
-    let play = p.widget_rect(WidgetId::NextPlay).unwrap();
-    let cancel = p.widget_rect(WidgetId::NextCancel).unwrap();
-    assert!(play.right() <= cancel.x);
-}
-
-#[test]
-fn narrow_windows_keep_the_prompts_inside() {
-    let mut p = laid_out(true, true);
-    p.layout((300.0, 400.0), 300.0, 100.0);
-    for b in [p.skip.as_ref().unwrap().body, p.next.as_ref().unwrap().body] {
-        assert!(b.x >= 0.0 && b.right() <= 300.0, "{b:?}");
+            CountdownClock::new(5_000, Instant::now(), true),
+        )),
     }
 }
 
 #[test]
-fn hidden_prompts_take_no_clicks() {
-    let p = laid_out(false, false);
-    assert!(p.is_empty());
-    assert_eq!(p.hit(600.0, 500.0), None);
+fn prompts_align_with_the_bar_and_follow_its_slide() {
+    for (kind, end) in [
+        (ChapterKind::Intro, false),
+        (ChapterKind::Recap, false),
+        (ChapterKind::Credits, true),
+        (ChapterKind::Preview, true),
+    ] {
+        let mut p = prompts(kind);
+        p.next = None;
+        for y in [600.0, 611.0] {
+            let bar = Rect::new(145.0, y, 960.0, 60.0);
+            p.layout(bar, true);
+            let skip = p.widget_rect(WidgetId::Skip).unwrap();
+            assert_eq!(skip.bottom(), y - GAP_ABOVE_BAR);
+            assert_eq!(skip.h, 40.0);
+            if end {
+                assert_eq!(skip.right(), bar.right());
+            } else {
+                assert_eq!(skip.x, bar.x);
+            }
+        }
+    }
+}
+
+#[test]
+fn next_and_start_prompts_share_a_row_at_opposite_edges() {
+    let mut p = prompts(ChapterKind::Intro);
+    let bar = Rect::new(28.0, 260.0, 424.0, 60.0);
+    p.layout(bar, true);
+    let skip = p.widget_rect(WidgetId::Skip).unwrap();
+    let next = p.widget_rect(WidgetId::NextPlay).unwrap();
+    assert_eq!(next.right(), bar.right());
+    assert_eq!(skip.y, next.y);
+    assert!(skip.right() < next.x);
+    assert_eq!(
+        p.hit(skip.center().0, skip.center().1),
+        Some(WidgetId::Skip)
+    );
+    assert_eq!(
+        p.hit(next.center().0, next.center().1),
+        Some(WidgetId::NextPlay)
+    );
+    assert_eq!(p.hit(bar.center().0, next.center().1), None);
+}
+
+#[test]
+fn next_wins_over_credits_or_preview_and_removal_restores_skip() {
+    for kind in [ChapterKind::Credits, ChapterKind::Preview] {
+        let mut p = prompts(kind);
+        let bar = Rect::new(28.0, 260.0, 424.0, 60.0);
+        p.layout(bar, true);
+        assert!(p.widget(WidgetId::Skip).is_none());
+        assert_eq!(p.visible().count(), 1);
+        p.next = None;
+        p.layout(bar, true);
+        assert_eq!(p.widget_rect(WidgetId::Skip).unwrap().right(), bar.right());
+    }
+}
+
+#[test]
+fn narrow_collision_hides_the_start_prompt_and_modal_hides_both() {
+    let mut p = prompts(ChapterKind::Intro);
+    let bar = Rect::new(8.0, 200.0, 210.0, 60.0);
+    p.layout(bar, true);
+    assert!(p.widget(WidgetId::Skip).is_none());
+    assert_eq!(
+        p.widget_rect(WidgetId::NextPlay).unwrap().right(),
+        bar.right()
+    );
+    p.layout(bar, false);
+    assert_eq!(p.visible().count(), 0);
+    p.layout(Rect { w: 424.0, ..bar }, true);
+    assert_eq!(p.visible().count(), 2);
+}
+
+#[test]
+fn elapsed_countdown_lights_the_button_from_left_to_right() {
+    assert_eq!(countdown_progress(COUNTDOWN_MS + 1), 0.0);
+    assert_eq!(countdown_progress(COUNTDOWN_MS), 0.0);
+    assert_eq!(countdown_progress(COUNTDOWN_MS / 2), 0.5);
+    assert_eq!(countdown_progress(0), 1.0);
+    let mut p = prompts(ChapterKind::Intro);
+    p.layout(Rect::new(0.0, 200.0, 424.0, 60.0), true);
+    assert_eq!(p.description(WidgetId::NextPlay), Some("Next: S01E02"));
+}
+
+#[test]
+fn smooth_countdown_clock_advances_with_elapsed_time_and_freezes_when_paused() {
+    let start = Instant::now();
+    let running = CountdownClock::new(COUNTDOWN_MS, start, true);
+    assert_eq!(running.progress_at(start), 0.0);
+    assert!((running.progress_at(start + Duration::from_millis(1_250)) - 0.125).abs() < 1e-5);
+    assert!((running.progress_at(start + Duration::from_millis(5_000)) - 0.5).abs() < 1e-5);
+    assert_eq!(
+        running.progress_at(start + Duration::from_millis(15_000)),
+        1.0
+    );
+
+    let paused = CountdownClock::new(4_000, start, false);
+    assert!((paused.progress_at(start) - 0.6).abs() < 1e-5);
+    assert!((paused.progress_at(start + Duration::from_millis(3_000)) - 0.6).abs() < 1e-5);
 }

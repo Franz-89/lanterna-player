@@ -21,8 +21,6 @@ use windows::core::{PCSTR, PWSTR, w};
 pub enum MenuKind {
     Context,
     Cast,
-    Gear,
-    Chapters,
 }
 
 /// Where the menu opens.

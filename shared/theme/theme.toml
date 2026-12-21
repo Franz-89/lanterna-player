@@ -90,23 +90,12 @@ seek_track_hover_h = 6.0
 volume_track_h = 4.0
 knob_r = 6.0
 chapter_gap = 2.0
-bar_two_row_h = 80.0
-bar_radius = 30.0
-bar_top_pad = 8.0
-bar_bottom_pad = 4.0
-bar_progress_row_h = 20.0
-bar_controls_row_h = 48.0
-bar_button_size = 40.0
 bar_button_gap = 2.0
-bar_group_gap = 16.0
 bar_icon_size = 24.0
 bar_volume_w = 64.0
 bar_knob_rest_r = 6.0
 bar_knob_hover_r = 8.0
 bar_time_pad = 16.0
-chapter_label_min_w = 96.0
-chapter_label_max_w = 220.0
-bar_two_row_min_w = 362.0
 cc_underline_w = 16.0
 cc_underline_h = 2.0
 cc_underline_offset = 12.0
@@ -173,6 +162,13 @@ settings_control_h = 40.0
 settings_slide = 30.0
 switch_w = 46.0
 switch_h = 26.0
+# ---- gear panel
+gear_w = 320.0
+gear_row_h = 44.0
+gear_pad = 8.0
+gear_gap = 12.0
+gear_radius = 18.0
+gear_max_h_fraction = 0.7
 # ---- window
 # Share of the work area a freshly opened video may take.
 fit_fraction = 0.7

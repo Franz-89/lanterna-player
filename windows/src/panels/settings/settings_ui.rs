@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use crate::app::App;
 use crate::draw::Ui;
 use crate::draw::anim::Target;
+use crate::draw::widgets::WidgetId;
 use crate::input::Mods;
 use crate::panels::overlay::OverlayKind;
 use crate::panels::overlay_input::{OverlayModel, nav_key, scroll_key};
@@ -101,6 +102,10 @@ impl App {
         if !self.settings_open {
             return;
         }
+        let restore_gear_focus =
+            self.gear_open && self.has_media && !self.win.is_pip() && !self.win.audio;
+        let focus_visible = self.gear_ref().is_some_and(|g| g.focus_visible);
+        self.release_gear_capture();
         self.stop_statistics_poll();
         self.remote.panel_open = false;
         self.settings_open = false;
@@ -108,6 +113,22 @@ impl App {
         self.shortcuts_open = false;
         self.release_playlist_capture();
         self.playlist_open = false;
+        self.gear_open = false;
+        self.gear_status = None;
+        if restore_gear_focus {
+            self.focus = Some(WidgetId::Settings);
+            self.focus_visible = focus_visible;
+            if let Some(w) = self
+                .ui
+                .as_mut()
+                .and_then(|u| u.widget_mut(WidgetId::Settings))
+            {
+                w.focused = focus_visible;
+            }
+            self.dirty_bar = true;
+            self.sync_volume_expand();
+        }
+        self.sync_bar();
         self.animate(Target::Settings, 0.0, theme::SETTINGS_FADE);
         self.notify_overlay_closed();
         self.auto_check();
@@ -252,6 +273,7 @@ impl App {
             && !self.about_open
             && !self.shortcuts_open
             && !self.playlist_open
+            && !self.gear_open
             && self.statistics_poll.is_none()
             && !self.remote.panel_open
     }
@@ -295,6 +317,9 @@ impl App {
         if self.playlist_open {
             return self.playlist_hover(x, y);
         }
+        if self.gear_open {
+            return self.gear_hover(x, y);
+        }
         self.overlay_hover(x, y, Ui::settings_hit, Self::settings_model);
     }
 
@@ -309,6 +334,9 @@ impl App {
         if self.playlist_open {
             return self.playlist_button_down(x, y);
         }
+        if self.gear_open {
+            return self.gear_button_down(x, y);
+        }
         self.overlay_press(x, y, Ui::settings_hit, Self::settings_model)
     }
 
@@ -322,6 +350,9 @@ impl App {
         }
         if self.playlist_open {
             return self.playlist_button_up(x, y);
+        }
+        if self.gear_open {
+            return self.gear_button_up(x, y);
         }
         let Some((part, still_over)) =
             self.overlay_release(x, y, Ui::settings_hit, Self::settings_model)
@@ -345,6 +376,9 @@ impl App {
         if self.playlist_open {
             return self.playlist_capture_lost();
         }
+        if self.gear_open {
+            return self.gear_capture_lost();
+        }
         self.overlay_capture_lost(Self::settings_model);
     }
 
@@ -357,6 +391,9 @@ impl App {
         }
         if self.playlist_open {
             return self.playlist_wheel(delta);
+        }
+        if self.gear_open {
+            return self.gear_wheel(delta);
         }
         self.overlay_wheel(delta, Ui::settings_hit, Self::settings_model)
     }
@@ -371,6 +408,9 @@ impl App {
         }
         if self.playlist_open {
             return self.playlist_key(vk, mods, repeat);
+        }
+        if self.gear_open {
+            return self.gear_key(vk, mods, repeat);
         }
         let key = match vk {
             v if v == VK_ESCAPE.0 => {

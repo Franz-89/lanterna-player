@@ -62,16 +62,6 @@ impl App {
             .info
             .as_ref()
             .is_some_and(|i| i.tracks.iter().any(|t| t.kind == TrackKind::Subtitle));
-        let chapter_name = if tv.is_some() {
-            None
-        } else {
-            self.current_chapter_index(playback.position)
-                .and_then(|idx| {
-                    let title = &self.info.as_ref()?.chapters[idx].title;
-                    (!lanterna_core::media::chapters::is_generic_title(title))
-                        .then(|| title.trim().to_string())
-                })
-        };
         BarView {
             has_media: self.has_media,
             audio_mode: self.win.audio,
@@ -82,11 +72,12 @@ impl App {
             ended: self.st.eof_reached && tv.is_none(),
             volume: playback.volume,
             muted: playback.muted,
-            has_playlist: self.folder.is_some_and(|(_, count)| count > 1),
+            has_previous: self.can_step_file(false),
             has_next: self.can_step_file(true),
             has_subtitles,
             subtitles_on: self.st.subtitle_track.is_some()
                 || self.st.secondary_subtitle_track.is_some(),
+            gear_open: self.gear_open,
             cast_available: self.cast_available(),
             casting: tv.is_some(),
             fullscreen: self.win.fullscreen,
@@ -95,7 +86,6 @@ impl App {
                 .info
                 .as_ref()
                 .map_or_else(Vec::new, |i| i.chapters.iter().map(|c| c.start).collect()),
-            chapter_name,
             ab_loop: if tv.is_some() {
                 AbLoop::Off
             } else {
@@ -105,6 +95,7 @@ impl App {
     }
 
     pub(crate) fn sync_bar(&mut self) {
+        self.refresh_gear_if_changed();
         let bar_visible =
             self.controls_visible || self.ui.as_ref().is_some_and(|u| u.controls_t() > 0.0);
         if bar_visible || crate::a11y::uia::clients_are_listening() {

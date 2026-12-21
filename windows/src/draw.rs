@@ -26,11 +26,12 @@ use crate::controls::thumb::Image;
 use crate::controls::ui_bar::Working;
 use crate::empty_state::empty;
 use crate::panels::about::about_panel::AboutPanel;
+use crate::panels::gear::gear_panel::GearPanel;
 use crate::panels::playlist::playlist_panel::PlaylistPanel;
 use crate::panels::settings::settings_panel::{Row, SettingsPanel};
 use crate::panels::shortcuts::shortcuts_panel::ShortcutsPanel;
 use crate::platform::util::Rect;
-use crate::series::prompts::{NextCard, Prompts, SkipPill};
+use crate::series::prompts::{PromptButton, Prompts};
 use crate::theme;
 use crate::view360::orient_sphere::OrientView;
 use lanterna_kit::notice::Severity;
@@ -39,8 +40,11 @@ use lanterna_kit::notice::Severity;
 #[derive(Debug, Clone, PartialEq)]
 pub struct TooltipView {
     pub text: String,
+    pub chapter: Option<String>,
     /// Horizontal anchor in client pixels (the pointer position).
     pub anchor_px: f32,
+    /// A prompt tooltip follows the button as the bar slides.
+    pub prompt: Option<WidgetId>,
     /// Reserve room for a thumbnail.
     pub with_thumb: bool,
 }
@@ -75,6 +79,7 @@ pub struct SettingsUi {
     /// So does the keyboard shortcuts panel, which is wider than the settings.
     pub shortcuts: Option<ShortcutsPanel>,
     pub playlist: Option<PlaylistPanel>,
+    pub gear: Option<GearPanel>,
     /// 0 hidden, 1 fully shown.
     pub(crate) t: f32,
 }
@@ -110,30 +115,34 @@ impl TimeShape {
         }
     }
 
-    fn probe(self, dur: f64) -> String {
+    fn probe_elapsed(self, dur: f64) -> String {
         if self == Self::None {
-            return "0:00:00".to_string();
+            return "0:00".to_string();
         }
         let total = crate::platform::util::fmt_bar_time(dur);
-        let zeros: String = total
+        total
             .chars()
             .map(|c| if c.is_ascii_digit() { '0' } else { c })
-            .collect();
-        format!(
-            "{} / {total}",
-            crate::strings::text_with(crate::strings::Key::RemainingTime, &[("time", &zeros)])
-        )
+            .collect()
+    }
+
+    fn probe_total(self, dur: f64) -> String {
+        if self == Self::None {
+            return "0:00".to_string();
+        }
+        let zeros = self.probe_elapsed(dur);
+        crate::strings::text_with(crate::strings::Key::RemainingTime, &[("time", &zeros)])
     }
 }
 
 #[derive(Default)]
 pub(crate) struct BarWidthCache {
-    time: Option<(TimeShape, u64, u32, f32)>,
-    chapter: Option<(String, u64, u32, f32)>,
+    elapsed: Option<(TimeShape, u64, u32, f32)>,
+    total: Option<(TimeShape, u64, u32, f32)>,
 }
 
 impl BarWidthCache {
-    pub(crate) fn time_width(
+    pub(crate) fn elapsed_width(
         &mut self,
         dur: f64,
         fonts_gen: u64,
@@ -142,35 +151,33 @@ impl BarWidthCache {
     ) -> f32 {
         let shape = TimeShape::for_duration(dur);
         let key = (shape, fonts_gen, scale.to_bits());
-        if let Some((s, g, sc, w)) = self.time
+        if let Some((s, g, sc, w)) = self.elapsed
             && (s, g, sc) == key
         {
             return w;
         }
-        let w = measure(&shape.probe(dur)).ceil() + theme::BAR_TIME_PAD;
-        self.time = Some((key.0, key.1, key.2, w));
+        let w = measure(&shape.probe_elapsed(dur)).ceil() + theme::BAR_TIME_PAD;
+        self.elapsed = Some((key.0, key.1, key.2, w));
         w
     }
 
-    pub(crate) fn chapter_width(
+    pub(crate) fn total_width(
         &mut self,
-        name: Option<&str>,
+        dur: f64,
         fonts_gen: u64,
         scale: f32,
         measure: impl FnOnce(&str) -> f32,
-    ) -> Option<f32> {
-        let name = name?;
-        let scale_bits = scale.to_bits();
-        if let Some((cached, g, sc, w)) = &self.chapter
-            && cached == name
-            && *g == fonts_gen
-            && *sc == scale_bits
+    ) -> f32 {
+        let shape = TimeShape::for_duration(dur);
+        let key = (shape, fonts_gen, scale.to_bits());
+        if let Some((s, g, sc, w)) = self.total
+            && (s, g, sc) == key
         {
-            return Some(*w);
+            return w;
         }
-        let w = measure(name).ceil() + theme::BAR_TIME_PAD;
-        self.chapter = Some((name.to_string(), fonts_gen, scale_bits, w));
-        Some(w)
+        let w = measure(&shape.probe_total(dur)).ceil() + theme::BAR_TIME_PAD;
+        self.total = Some((key.0, key.1, key.2, w));
+        w
     }
 }
 
@@ -207,10 +214,8 @@ pub struct Ui {
     /// The 360 orient while the video is a sphere (and not in Picture-in-Picture).
     pub(crate) orient: Option<OrientView>,
     pub(crate) orient_hot: bool,
-    /// The skip button and the next-episode card over the video.
+    /// The skip and next-episode buttons over the video.
     pub(crate) prompts: Prompts,
-    /// The picture on the next-episode card.
-    pub(crate) next_thumb: Option<ThumbBitmap>,
     // App::flush holds a shared reference while it batches these invalidations.
     pub(crate) bar_dirty: Cell<bool>,
     pub(crate) empty_dirty: Cell<bool>,
@@ -251,7 +256,6 @@ impl Ui {
             orient: None,
             orient_hot: false,
             prompts: Prompts::default(),
-            next_thumb: None,
             orient_dirty: Cell::new(true),
             bar_dirty: Cell::new(true),
             empty_dirty: Cell::new(true),
@@ -319,8 +323,8 @@ impl Ui {
         if matches!(self.bar.mode, BarMode::Pip | BarMode::Audio) {
             return full;
         }
-        // The wide shortcuts panel covers the video instead of squeezing it.
-        let reserve = if self.shortcuts_ref().is_some() {
+        // The wide shortcuts panel and the floating gear panel cover the video instead of squeezing it.
+        let reserve = if self.shortcuts_ref().is_some() || self.gear_ref().is_some() {
             0.0
         } else {
             (self.overlay_width() + theme::SETTINGS_INSET) * self.scale * self.settings_t()
@@ -336,13 +340,13 @@ impl Ui {
     pub(crate) fn layout(&mut self) {
         let mut width = if self.bar.mode == BarMode::Audio {
             let (w, h) = self.client_dip();
-            (w - 3.0 * theme::AUDIO_PAD - audio::cover_side(h)).max(0.0)
+            audio::bar_width(w, h)
         } else {
             bar_width(self.content_width_dip(), self.bar.mode)
         };
         if self.bar.mode == BarMode::Full && self.settings_t() > 0.0 {
-            width = width
-                .max(theme::BAR_TWO_ROW_MIN_W.min(bar_width(self.client_dip().0, self.bar.mode)));
+            width =
+                width.max(theme::BAR_FULL_MIN_W.min(bar_width(self.client_dip().0, self.bar.mode)));
         }
         self.bar.set_width(width);
         self.layout_prompts();
@@ -403,53 +407,56 @@ impl Ui {
         Ok(())
     }
 
-    /// Width of the overlay in dip: the settings width, or the shortcuts panel's own.
+    /// Width of the overlay in dip: the settings width, or the shortcuts/playlist/gear panel's own.
     pub fn overlay_width(&self) -> f32 {
         self.settings.as_ref().map_or(theme::SETTINGS_W, |s| {
             s.shortcuts
                 .as_ref()
                 .map(|p| p.width)
                 .or_else(|| s.playlist.as_ref().map(|p| p.width))
+                .or_else(|| s.gear.as_ref().map(|_| theme::GEAR_W))
                 .unwrap_or(theme::SETTINGS_W)
         })
     }
 
-    /// Shows, changes or removes the skip button.
-    pub(crate) fn set_skip(&mut self, pill: Option<SkipPill>) {
-        self.prompts.skip = pill;
-        self.layout_prompts();
-    }
-
-    /// Shows, changes or removes the next-episode card.
-    pub(crate) fn set_next_card(&mut self, card: Option<NextCard>) {
-        if card.is_none() {
-            self.next_thumb = None;
+    pub(crate) fn set_skip(&mut self, mut skip: Option<PromptButton>) {
+        if let (Some(old), Some(new)) = (&self.prompts.skip, &mut skip) {
+            new.button.hot = old.button.hot;
+            new.button.pressed = old.button.pressed;
+            new.button.focused = old.button.focused;
         }
-        self.prompts.next = card;
+        self.prompts.skip = skip;
         self.layout_prompts();
     }
 
-    /// Puts the picture of the next episode on the card.
-    pub(crate) fn set_next_thumb(&mut self, image: &Image) -> Result<()> {
-        let scene = match self.scene.get_mut() {
-            Some(scene) => scene,
-            slot => slot.insert(Scene::new(self.hwnd)?),
-        };
-        self.next_thumb = Some(ThumbBitmap::new(&scene.gfx, image)?);
-        Ok(())
+    pub(crate) fn set_next(&mut self, mut next: Option<PromptButton>) {
+        if let (Some(old), Some(new)) = (&self.prompts.next, &mut next) {
+            new.button.hot = old.button.hot;
+            new.button.pressed = old.button.pressed;
+            new.button.focused = old.button.focused;
+        }
+        self.prompts.next = next;
+        self.layout_prompts();
     }
 
     pub(crate) fn clear_prompts(&mut self) {
-        self.next_thumb = None;
         self.prompts = Prompts::default();
     }
 
-    /// Places the prompts above the controls at the right of the video.
+    /// The bar's animated top and outer edges anchor the buttons in client DIP.
     pub(crate) fn layout_prompts(&mut self) {
-        let client = self.client_dip();
-        let width = self.content_width_dip();
-        let gap = self.bar.mode.margin() + self.bar.mode.height();
-        self.prompts.layout(client, width, gap);
+        if self.prompts.is_empty() {
+            return;
+        }
+        let r = self.bar_rect_px();
+        let s = self.scale;
+        let y = r.y / s + self.bar_slide_dip();
+        let bar = Rect::new(r.x / s, y, r.w / s, r.h / s);
+        self.prompts.layout(bar, !self.settings_open());
+    }
+
+    pub(crate) fn bar_slide_dip(&self) -> f32 {
+        (1.0 - crate::draw::anim::settle(self.controls_t)) * theme::BAR_SLIDE
     }
 
     /// Widgets of the bar, of the empty state or of the prompts, by id.
@@ -465,23 +472,22 @@ impl Ui {
 
     pub fn apply_bar_view(&mut self, v: &BarView, measure: bool) -> bool {
         let dur = v.duration.max(0.0);
-        let (time_w, chapter_w) = if measure && let Some(scene) = self.scene.borrow().as_ref() {
+        let (elapsed_w, total_w) = if measure && let Some(scene) = self.scene.borrow().as_ref() {
             let f = &scene.gfx.fonts;
+            let ew =
+                Some(
+                    self.bar_width_cache
+                        .elapsed_width(dur, self.fonts_gen, self.scale, |s| f.measure(s, &f.time)),
+                );
             let tw = Some(
                 self.bar_width_cache
-                    .time_width(dur, self.fonts_gen, self.scale, |s| f.measure(s, &f.time)),
+                    .total_width(dur, self.fonts_gen, self.scale, |s| f.measure(s, &f.time)),
             );
-            let cw = self.bar_width_cache.chapter_width(
-                v.chapter_name.as_deref(),
-                self.fonts_gen,
-                self.scale,
-                |s| f.measure(s, &f.chapter),
-            );
-            (tw, cw)
+            (ew, tw)
         } else {
             (None, None)
         };
-        self.bar.apply_view_with_widths(v, time_w, chapter_w)
+        self.bar.apply_view_with_widths(v, elapsed_w, total_w)
             || (self.scene.borrow().is_none() && crate::platform::timing::first_frame_done())
     }
 
@@ -514,12 +520,6 @@ impl Ui {
             );
         }
         None
-    }
-
-    /// True when the pixel lies on a prompt (a click there is not a click on the video).
-    pub fn over_prompt(&self, x_px: i32, y_px: i32) -> bool {
-        self.prompts
-            .covers(x_px as f32 / self.scale, y_px as f32 / self.scale)
     }
 
     /// True when the pixel lies on the bar surface (also on its padding), for click swallowing.

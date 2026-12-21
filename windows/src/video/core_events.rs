@@ -35,6 +35,7 @@ impl App {
                         info.tracks = tracks;
                         self.intro_state_changed();
                         self.auto_check();
+                        self.refresh_gear();
                         self.sync_bar();
                         self.sync_bar_tooltip();
                         self.update_tooltip();
@@ -194,6 +195,10 @@ impl App {
             } else {
                 self.last_activity = Instant::now();
             }
+            if self.series.next_shown && self.series_prompts_allowed() {
+                let now = self.series_now_ms();
+                self.tick_next(now);
+            }
             self.schedule_idle();
         }
         if self.st.eof_reached && !old.eof_reached {
@@ -214,6 +219,9 @@ impl App {
     }
 
     fn on_loaded(&mut self, info: MediaInfo, audio_width: Option<u32>) {
+        if self.gear_open {
+            self.close_settings();
+        }
         self.cancel_subtitle_sync(false);
         // The same recording now plays as its low-resolution preview: nothing of the session changes.
         if info.insta360_preview && self.info.as_ref().is_some_and(|i| i.path == info.path) {
@@ -378,7 +386,7 @@ impl App {
         self.last_subtitle_track = None;
         self.last_secondary_subtitle_track = None;
         self.ab_loop = AbLoop::Off;
-        if self.playlist_open || self.statistics_poll.is_some() {
+        if self.playlist_open || self.statistics_poll.is_some() || self.gear_open {
             self.close_settings();
         }
         self.file_prefs = lanterna_core::FilePrefs::default();

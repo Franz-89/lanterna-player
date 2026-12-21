@@ -212,7 +212,11 @@ impl App {
         state.volume = view.volume;
         state.muted = view.muted;
         state.volume_enabled = !self.passthrough_active();
-        state.volume_max = if self.cast_active() { 100.0 } else { 130.0 };
+        state.volume_max = if self.cast_active() {
+            100.0
+        } else {
+            lanterna_core::VOLUME_MAX
+        };
         state.speed_enabled = !self.cast_active();
         state.fullscreen = self.win.fullscreen;
         state.can_fullscreen = media && !self.win.audio;

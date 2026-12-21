@@ -881,7 +881,7 @@ fn second_subtitle_excludes_the_primary_and_checks_the_translation_source() {
         Entry::Item { checked: true, .. }
     ));
     assert!(matches!(
-        item_with(items, Action::ShowOriginalSubtitle),
+        item_with(items, Action::ShowOriginalSubtitle(2)),
         Entry::Item { checked: true, .. }
     ));
     assert!(!items.iter().any(|e| matches!(
@@ -1108,23 +1108,6 @@ fn the_intro_submenu_marks_the_end_only_after_a_start_and_forgets_only_a_mark() 
 }
 
 #[test]
-fn gear_menu_reuses_speed_subtitles_audio_and_sleep_submenus() {
-    strings::set_language(strings::Lang::En);
-    let s = state();
-    let gear = build_gear(&s);
-    assert_eq!(gear.len(), 4);
-    assert!(matches!(&gear[0], Entry::Submenu { label, .. } if label == strings::menu_speed()));
-    assert!(matches!(&gear[1], Entry::Submenu { label, .. } if label == strings::menu_subtitles()));
-    assert!(matches!(&gear[2], Entry::Submenu { label, .. } if label == strings::menu_audio()));
-    assert!(
-        matches!(&gear[3], Entry::Submenu { label, .. } if label.contains(strings::text(Key::MenuSleepTimer)))
-    );
-    let full = build(&s);
-    assert_eq!(gear[1], full[1]);
-    assert_eq!(gear[2], full[0]);
-}
-
-#[test]
 fn chapters_menu_checks_the_current_chapter_and_binds_load() {
     strings::set_language(strings::Lang::En);
     let load = std::time::Instant::now();
@@ -1134,7 +1117,13 @@ fn chapters_menu_checks_the_current_chapter_and_binds_load() {
         (2, "00:13:19.000".to_string(), 799.0),
         (3, "Capitolo 4".to_string(), 900.0),
     ];
-    let entries = build_chapters(load, &chapters, Some(1));
+    let chapter_state = MenuState {
+        loaded_at: Some(load),
+        chapters,
+        chapter_current: Some(1),
+        ..MenuState::default()
+    };
+    let entries = chapter_entries(&chapter_state, true);
     assert_eq!(entries.len(), 4);
     assert!(matches!(
         &entries[0],
@@ -1179,7 +1168,7 @@ fn chapters_menu_checks_the_current_chapter_and_binds_load() {
 
     let mut s = state();
     s.loaded_at = Some(load);
-    s.chapters = chapters;
+    s.chapters = chapter_state.chapters;
     s.chapter_current = Some(0);
     let menu = build(&s);
     let playback = items(&menu, 2);

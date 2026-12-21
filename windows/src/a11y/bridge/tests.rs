@@ -149,11 +149,12 @@ fn a_disabled_segment_is_reported_not_enabled_nor_focusable() {
 #[test]
 fn bar_elem_ids_have_distinct_codes() {
     let ids = [
+        ElemId::Bar(WidgetId::Previous),
         ElemId::Bar(WidgetId::PlayPause),
         ElemId::Bar(WidgetId::Next),
-        ElemId::Bar(WidgetId::Time),
+        ElemId::Bar(WidgetId::Elapsed),
         ElemId::Bar(WidgetId::Seek),
-        ElemId::Bar(WidgetId::Chapter),
+        ElemId::Bar(WidgetId::Total),
         ElemId::Bar(WidgetId::Mute),
         ElemId::Bar(WidgetId::Volume),
         ElemId::Bar(WidgetId::Subtitles),
@@ -166,4 +167,137 @@ fn bar_elem_ids_have_distinct_codes() {
     codes.sort_unstable();
     codes.dedup();
     assert_eq!(codes.len(), ids.len());
+}
+
+#[test]
+fn gear_panel_exposes_menu_items_values_selected_and_expand_collapse() {
+    use super::gear::{gear_elem_children, gear_elem_info, gear_elem_parent, gear_part};
+    use crate::menus::menu::{MenuState, TrackItem};
+    use crate::panels::gear::gear_panel::{GearKey, GearPanel, GearView};
+    use crate::strings;
+
+    strings::set_language(strings::Lang::En);
+    let state = MenuState {
+        has_media: true,
+        speed: 1.25,
+        subtitles: vec![TrackItem {
+            id: 10,
+            label: "English".into(),
+        }],
+        subtitle_current: Some(10),
+        ..MenuState::default()
+    };
+    let mut panel = GearPanel::new(&state, 400.0, None, true);
+
+    let (pane_info, _) = gear_elem_info(&panel, ElemId::GearPane).unwrap();
+    assert_eq!(pane_info.role, Role::Menu);
+    let root_children = gear_elem_children(&panel, ElemId::GearPane);
+    assert_eq!(root_children.len(), 3);
+    let speed = root_children[0];
+    let (speed_info, _) = gear_elem_info(&panel, speed).unwrap();
+    assert_eq!(
+        speed_info.name,
+        strings::accessibility_time(strings::menu_speed(), &strings::speed_label(1.25))
+    );
+    assert_eq!(speed_info.role, Role::MenuItem);
+    assert_eq!(speed_info.value.as_deref(), Some("1.25×"));
+    assert_eq!(speed_info.expand_collapse, Some(false));
+    assert_eq!(speed_info.selected, None);
+    assert!(speed_info.focused);
+
+    // Open Speed sub-panel
+    panel.key(GearKey::Right, &state);
+    assert_eq!(panel.view, GearView::Speed);
+    assert_eq!(gear_elem_children(&panel, ElemId::GearPane), vec![speed]);
+    assert_eq!(
+        gear_elem_info(&panel, speed).unwrap().0.expand_collapse,
+        Some(true)
+    );
+    assert!(gear_part(&panel, speed).is_none());
+    assert!(gear_elem_info(&panel, root_children[1]).is_none());
+    let sub_children = gear_elem_children(&panel, speed);
+    let back = ElemId::GearBack(panel.back_id);
+    assert_eq!(sub_children[0], back);
+    assert_eq!(gear_elem_parent(&panel, back), Some(speed));
+    let (back_info, _) = gear_elem_info(&panel, back).unwrap();
+    assert_eq!(back_info.role, Role::Button);
+    assert_eq!(back_info.value.as_deref(), Some(strings::menu_speed()));
+
+    let checked_idx = panel
+        .items
+        .iter()
+        .position(|it| it.checked_state() == Some(true))
+        .unwrap();
+    let choice = ElemId::GearItem(panel.item_id(checked_idx).unwrap());
+    assert_eq!(gear_elem_parent(&panel, choice), Some(speed));
+    let (choice_info, _) = gear_elem_info(&panel, choice).unwrap();
+    assert_eq!(choice_info.role, Role::MenuItem);
+    assert_eq!(choice_info.selected, Some(true));
+    assert_eq!(choice_info.expand_collapse, None);
+    assert!(choice_info.focused);
+    panel.close_subpanel(GearView::Speed, &state);
+    assert_eq!(
+        gear_elem_info(&panel, speed).unwrap().0.expand_collapse,
+        Some(false)
+    );
+    assert!(gear_elem_info(&panel, choice).is_none());
+    assert!(gear_part(&panel, back).is_none());
+}
+
+#[test]
+fn gear_refresh_reports_value_name_and_checked_choice_changes() {
+    use super::gear::gear_elem_info;
+    use crate::a11y::events::{Change, Snapshot, changes};
+    use crate::menus::menu::{MenuState, SleepMenu};
+    use crate::panels::gear::gear_panel::{GearPanel, GearView};
+    use lanterna_core::media::sleep::SleepSetting;
+
+    let mut state = MenuState {
+        has_media: true,
+        speed: 1.0,
+        sleep: SleepMenu {
+            setting: SleepSetting::Minutes(30),
+            minutes_left: Some(12),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut panel = GearPanel::new(&state, 500.0, None, true);
+    let snap = |p: &GearPanel, id: ElemId| Snapshot::of(id, &gear_elem_info(p, id).unwrap().0);
+    let sleep = ElemId::GearItem(panel.item_id(2).unwrap());
+    let before = snap(&panel, sleep);
+    state.sleep.minutes_left = Some(11);
+    panel.refresh(&state);
+    let after = snap(&panel, sleep);
+    let events = changes(&[before], &[after]);
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Change::Name { id, .. } if *id == sleep))
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Change::TextValue { id, .. } if *id == sleep))
+    );
+
+    panel.open_subpanel(GearView::Speed, &state);
+    let selected = match panel.focus {
+        crate::panels::gear::gear_panel::Stop::Item(i) => {
+            ElemId::GearItem(panel.item_id(i).unwrap())
+        }
+        _ => panic!("a speed is checked"),
+    };
+    let before = snap(&panel, selected);
+    state.speed = 1.5;
+    panel.refresh(&state);
+    let after = snap(&panel, selected);
+    assert_eq!(
+        changes(&[before], &[after]),
+        vec![Change::Selected {
+            id: selected,
+            old: true,
+            new: false
+        }]
+    );
 }

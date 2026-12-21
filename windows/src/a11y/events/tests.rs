@@ -7,6 +7,9 @@ fn snap(id: ElemId, name: &str, value: Option<f64>, toggle: Option<bool>) -> Sna
         name: name.into(),
         value,
         toggle,
+        text_value: None,
+        selected: None,
+        expanded: None,
         enabled: true,
         offscreen: false,
     }

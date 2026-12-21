@@ -29,5 +29,9 @@ pub fn announcement(text: &str, slider_dragged: bool) -> Option<(String, Priorit
 /// The largest volume a screen reader may set: the player's limit while playing here, 100 while
 /// the window controls a TV.
 pub fn volume_max(casting: bool) -> f64 {
-    if casting { 100.0 } else { 130.0 }
+    if casting {
+        100.0
+    } else {
+        lanterna_core::VOLUME_MAX
+    }
 }

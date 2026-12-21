@@ -1,5 +1,5 @@
-//! Series playback on the Windows side: the skip button, the next-episode card and the sleep
-//! timer. The rules (which chapters skip, when the card appears, what the timer waits for) are in
+//! Series playback on the Windows side: the skip button, the next-episode button and the sleep
+//! timer. The rules (which chapters skip, when the button appears, what the timer waits for) are in
 //! the core; this folder keeps the clock, draws the prompts and carries out the actions.
 
 pub(crate) mod intro;
@@ -67,9 +67,8 @@ pub(crate) struct SeriesState {
     pub auto_kind: Option<ChapterKind>,
     /// The following episode of the open file, when the next file of the playlist is one.
     pub next_label: Option<String>,
-    /// The file the card announces.
-    pub next_path: Option<std::path::PathBuf>,
     pub next_shown: bool,
+    pub next_counting: bool,
     pub ticking: bool,
 }
 
@@ -91,8 +90,8 @@ impl SeriesState {
             skip_message: None,
             auto_kind: None,
             next_label: None,
-            next_path: None,
             next_shown: false,
+            next_counting: false,
             ticking: false,
         }
     }
@@ -104,7 +103,7 @@ impl App {
         self.epoch.elapsed().as_millis() as u64
     }
 
-    /// A new file is open: its skippable chapters, the card's trigger and the following episode.
+    /// A new file is open: its skippable chapters, the next-episode trigger and the following episode.
     pub(crate) fn series_loaded(&mut self) {
         let Some(info) = self.info.as_ref() else {
             return;
@@ -120,6 +119,7 @@ impl App {
             .flatten();
         self.series.skip = SkipTracker::new(segments, self.settings.skip_intro);
         self.series.next = NextEpisode::new(trigger);
+        self.series.next_counting = false;
         self.series.auto_kind = None;
         self.series_hide_prompts();
         self.intro_loaded();
@@ -150,9 +150,17 @@ impl App {
     pub(crate) fn series_playlist_changed(&mut self) {
         let following = self.following_episode();
         self.series.next.set_candidate(following.is_some());
-        let (label, path) = following.unzip();
-        self.series.next_label = label;
-        self.series.next_path = path;
+        self.series.next_label = following;
+        if self.series.next_shown {
+            if self.series_prompts_allowed() {
+                let now = self.series_now_ms();
+                if !self.tick_next(now) {
+                    self.tick_skip(now);
+                }
+            } else {
+                self.series_hide_prompts();
+            }
+        }
         self.series_ensure_timer();
     }
 
@@ -162,7 +170,7 @@ impl App {
     }
 
     /// The row text of the next file when it is the following episode of the current one.
-    fn following_episode(&self) -> Option<(String, std::path::PathBuf)> {
+    fn following_episode(&self) -> Option<String> {
         if self
             .info
             .as_ref()
@@ -176,11 +184,11 @@ impl App {
         if !lanterna_core::library::series::follows(current, next) {
             return None;
         }
-        lanterna_core::library::series::playlist_label(next).map(|label| (label, next.clone()))
+        lanterna_core::library::series::playlist_label(next)
     }
 
     /// Starts the clock when something needs it. The clock runs only while a skippable chapter, an
-    /// armed next-episode card, a visible prompt or the sleep timer has work to do.
+    /// armed next-episode button, a visible prompt or the sleep timer has work to do.
     pub(crate) fn series_ensure_timer(&mut self) {
         if self.series.ticking || !self.series_needs_timer() {
             return;
@@ -204,22 +212,30 @@ impl App {
             || self.series.fade.base.is_some()
     }
 
+    /// Whether any modal overlay panel (gear, settings, about, shortcuts, playlist, etc.) is open
+    /// or still fading out.
+    pub(crate) fn overlay_open(&self) -> bool {
+        self.settings_open || self.ui.as_ref().is_some_and(crate::draw::Ui::settings_open)
+    }
+
     /// Whether the prompts over the video may show now.
-    fn series_prompts_allowed(&self) -> bool {
+    pub(crate) fn series_prompts_allowed(&self) -> bool {
         self.has_media
             && !self.loading
             && !self.win.audio
             && !self.win.is_pip()
             && !self.cast_active()
             && !self.st.eof_reached
+            && !self.overlay_open()
     }
 
     pub fn on_series_timer(&mut self) {
         let now = self.series_now_ms();
         self.tick_sleep(now);
         if self.series_prompts_allowed() {
-            self.tick_skip(now);
-            self.tick_next(now);
+            if !self.tick_next(now) {
+                self.tick_skip(now);
+            }
         } else {
             // Hidden prompts do not use up the automatic skip or the countdown.
             self.series.skip.hold(now);
@@ -233,6 +249,7 @@ impl App {
             }
             self.series.ticking = false;
         }
+        self.refresh_gear_if_changed();
         self.flush();
     }
 
@@ -267,6 +284,11 @@ impl App {
         if gone(self.pressed) {
             self.pressed = None;
         }
+        if gone(self.focus) {
+            self.reconcile_focus();
+        }
+        self.sync_bar_tooltip();
+        self.update_tooltip();
     }
 }
 

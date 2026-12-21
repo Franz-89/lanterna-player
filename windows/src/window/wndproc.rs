@@ -220,7 +220,7 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                     // Not while maximized: the max track size would also clamp the maximized height.
                     let size = crate::audio_mode::frame::audio_outer_size(
                         window::dpi_of(hwnd),
-                        theme::AUDIO_TWO_ROW_MIN_W,
+                        theme::AUDIO_WINDOW_MIN_W,
                     );
                     info.ptMaxTrackSize.y = size.1;
                     size

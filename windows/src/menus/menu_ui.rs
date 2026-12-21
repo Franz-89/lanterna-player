@@ -51,6 +51,9 @@ impl App {
 
     /// Menu at a screen position (right click).
     pub fn request_menu_at(&mut self, screen: (i32, i32)) {
+        if self.gear_open {
+            self.close_settings();
+        }
         self.post_menu_request(Anchor {
             x: screen.0,
             y: screen.1,
@@ -67,8 +70,6 @@ impl App {
         let bar = ui.bar_rect_px();
         let (kind, align_right) = match id {
             WidgetId::Cast => (MenuKind::Cast, true),
-            WidgetId::Settings => (MenuKind::Gear, true),
-            WidgetId::Chapter => (MenuKind::Chapters, false),
             _ => (MenuKind::Context, true),
         };
         let (ax, ay, excl) = bar_menu_anchor_rect(bar, w.rect, self.scale, align_right);
@@ -149,9 +150,7 @@ impl App {
             .unwrap_or_default()
     }
 
-    pub(super) fn menu_state(&self) -> MenuState {
-        let (speech, can_generate) = self.speech_menu_state();
-        let translate = self.translate_menu_state();
+    pub(crate) fn gear_menu_state(&self) -> MenuState {
         MenuState {
             has_media: self.has_media,
             loading: self.loading,
@@ -161,15 +160,32 @@ impl App {
             subtitles: self.track_items(TrackKind::Subtitle),
             subtitle_current: self.st.subtitle_track,
             secondary: self.secondary_menu_state(),
-            subtitle_sync: self.subtitle_sync_menu_state(),
             speed: self.st.speed,
+            is_360: self.is_360(),
+            pip: self.win.is_pip(),
+            cast: menu::CastMenu {
+                casting: self.cast_active(),
+                ..Default::default()
+            },
+            playlist_count: self.folder.map_or(0, |(_, count)| count),
+            sleep: self.sleep_menu_state(),
+            loaded_at: self.info.as_ref().map(|info| info.loaded_at),
+            chapters: self.chapter_menu_items(),
+            chapter_current: self.current_chapter_index(self.playback_view().position),
+            ..MenuState::default()
+        }
+    }
+
+    pub(crate) fn menu_state(&self) -> MenuState {
+        let (speech, can_generate) = self.speech_menu_state();
+        let translate = self.translate_menu_state();
+        MenuState {
+            subtitle_sync: self.subtitle_sync_menu_state(),
             aspect: self.aspect,
             projection: self.proj_choice,
-            is_360: self.is_360(),
             level_horizon: self.settings.level_horizon,
             can_level: self.projection.can_level(),
             topmost: self.topmost,
-            pip: self.win.is_pip(),
             remote_on: self.remote.control.is_some(),
             cast: self.cast_menu_state(),
             sub_style: self.sub_style_menu_state(),
@@ -179,7 +195,6 @@ impl App {
             repeat: self.repeat,
             ab_loop: self.ab_loop,
             can_repeat_ab: self.can_repeat_ab(),
-            playlist_count: self.folder.map_or(0, |(_, count)| count),
             shuffled: self.shuffled && self.folder.is_some_and(|(_, count)| count > 1),
             fill_screen: self.fill_screen,
             audio_passthrough: self.passthrough_active(),
@@ -199,12 +214,9 @@ impl App {
             remember_recent: self.settings.remember_recent,
             speech,
             translate,
-            sleep: self.sleep_menu_state(),
             intro: self.intro_menu_state(),
-            loaded_at: self.info.as_ref().map(|info| info.loaded_at),
-            chapters: self.chapter_menu_items(),
-            chapter_current: self.current_chapter_index(self.playback_view().position),
             can_generate,
+            ..self.gear_menu_state()
         }
     }
 
@@ -223,19 +235,6 @@ impl App {
         let anchor = self.pending_menu.take()?;
         let entries = match anchor.kind {
             MenuKind::Cast => menu::build_cast(&self.cast_menu_state()),
-            MenuKind::Chapters => {
-                let load = self.info.as_ref().map(|info| info.loaded_at)?;
-                let chapters = self.chapter_menu_items();
-                if chapters.is_empty() {
-                    return None;
-                }
-                let current = self.current_chapter_index(self.playback_view().position);
-                menu::build_chapters(load, &chapters, current)
-            }
-            MenuKind::Gear => {
-                self.subtitle_sync.menu_file = self.info.as_ref().map(|info| info.loaded_at);
-                menu::build_gear(&self.menu_state())
-            }
             MenuKind::Context => {
                 self.search_before_menu(false);
                 self.subtitle_sync.menu_file = self.info.as_ref().map(|info| info.loaded_at);
@@ -275,7 +274,7 @@ impl App {
             Action::Audio(id) => {
                 self.cancel_subtitle_sync(false);
                 self.st.audio_track = Some(id);
-                self.engine.run("audio track", move |p| p.select_audio(id));
+                self.run_track_choice("audio track", move |p| p.select_audio(id));
                 self.cast_tracks_changed();
                 self.osd(Osd::AudioTrack(self.track_for_notice(TrackKind::Audio, id)));
             }
@@ -311,12 +310,13 @@ impl App {
             Action::SecondaryPosition(position) if self.subtitle_menu_is_current() => {
                 self.change_secondary_position(position)
             }
-            Action::ShowOriginalSubtitle if self.subtitle_menu_is_current() => {
-                if let Some(original) = self.secondary_menu_state().original {
-                    self.select_secondary(
-                        (self.st.secondary_subtitle_track != Some(original)).then_some(original),
-                    );
-                }
+            Action::ShowOriginalSubtitle(original)
+                if self.subtitle_menu_is_current()
+                    && self.secondary_menu_state().original == Some(original) =>
+            {
+                self.select_secondary(
+                    (self.st.secondary_subtitle_track != Some(original)).then_some(original),
+                );
             }
             Action::SubtitleSync if self.subtitle_menu_is_current() => self.toggle_subtitle_sync(),
             Action::UndoSubtitleSync if self.subtitle_menu_is_current() => {
@@ -325,7 +325,7 @@ impl App {
             Action::SecondarySubtitle(_)
             | Action::SecondaryDelay(_)
             | Action::SecondaryPosition(_)
-            | Action::ShowOriginalSubtitle
+            | Action::ShowOriginalSubtitle(_)
             | Action::SubtitleSync
             | Action::UndoSubtitleSync => {}
             Action::DelayValue => {}

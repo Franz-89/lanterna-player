@@ -5,9 +5,9 @@ description: How audio and subtitle tracks are chosen automatically and by the u
 tags: [tracks, subtitles, audio, core]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T09:33:43+01:00
+timestamp: 2026-12-21T11:13:17+01:00
 covers: [core/src/media/tracks.rs, core/src/media/tracks/**, core/src/engine/player/subtitles.rs, windows/src/tracks.rs, windows/src/tracks/**, macos/Sources/Lanterna/tracks/**, macos/Tests/LanternaTests/tracks/**, linux/src/tracks.rs, linux/src/tracks/**, core/tests/integration/tracks_and_settings.rs]
-src_hash: 3951ac8ffe70
+src_hash: a04e6feef7e8
 ---
 PURPOSE: pick the right audio and subtitle track the moment a file opens (no decoder restart), let the user change them (menu, S and A keys, load a subtitle file), remember each file's choice, and show tracks with readable labels in the interface language.
 ENTRY: core/src/media/tracks.rs `choose_tracks_with_file_prefs`, `next_track_id`, `track_label_parts`, `canonical_language`, `lang_matches`, `preferred_language_options`, `apply_preferred_language`; player side `Shared::apply_choice` (engine/player/load.rs), `Player::select_audio`, `select_subtitle`, `add_subtitle_file`, `replace_external_subtitle`, `set_subtitle_bottom_inset` (engine/player/options.rs). Apps: windows/src/tracks/cycle.rs `cycle_subtitles`, `cycle_audio`, `load_subtitles`; linux/src/tracks/subtitles.rs `toggle_subtitles`, `track_osd` (cycling in linux/src/input/commands.rs); macOS ControlsController+Subtitles.swift `showSubtitleMenu`, TrackCycle.swift.
@@ -32,6 +32,7 @@ CONTRACT:
 - Subtitle extensions for pickers: `SUBTITLE_EXTENSIONS` (features/media-formats).
 - macOS exposes the helpers by UniFFI (`nextTrackId`, `preferredLanguageOptions`, `subtitleExtensions`).
 RULES:
+- Windows queues primary, menu audio and secondary track choices with the active load timestamp and source path.
 - Initial track choice happens inside the hook before decoders exist. Restoring added tracks and changing any track preference use the file lock so a load cannot slip between mpv and the store.
 - Manual choice always beats automatic; Off is remembered and beats forced.
 - Synchronization maps the selected audio by FFmpeg stream index when available, guesses standard frame-rate ratios using overlap scoring, then aligns with split penalty 7. It compares speech overlap at the fit with nearby displaced timings, clips isolated boundary cues and tries a single shift if the split fit fails validation. The SRT copy loses ASS and VTT styling and positioning. Cache hits survive undo.

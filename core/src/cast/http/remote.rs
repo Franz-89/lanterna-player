@@ -82,7 +82,7 @@ impl RemoteCommand {
         match self {
             Self::SeekRelative(v) => (-600.0..=600.0).contains(&v),
             Self::SeekTo(v) => v.is_finite() && v >= 0.0,
-            Self::Volume(v) => (0.0..=130.0).contains(&v),
+            Self::Volume(v) => (0.0..=crate::VOLUME_MAX).contains(&v),
             Self::Audio(id) | Self::Subtitle(Some(id)) => id > 0,
             Self::Speed(v) => SPEEDS.contains(&v),
             _ => true,
@@ -143,7 +143,7 @@ impl RemoteState {
             volume: playback.volume,
             muted: playback.muted,
             volume_enabled: !playback.audio_passthrough,
-            volume_max: 130.0,
+            volume_max: crate::VOLUME_MAX,
             speed: playback.speed,
             audio_id: playback.audio_track,
             subtitle_id: playback.subtitle_track,

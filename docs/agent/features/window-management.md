@@ -5,9 +5,9 @@ description: How the main window is sized for a video, placed, put in fullscreen
 tags: [window, geometry, fullscreen, settings]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T09:33:43+01:00
+timestamp: 2026-12-21T11:13:17+01:00
 covers: [core/src/common/window_geometry.rs, core/src/common/window_geometry/**, macos/ffi/src/window_rules.rs, windows/src/window/**, windows/src/window.rs, macos/Sources/Lanterna/window/**, macos/Tests/LanternaTests/window/**, linux/src/window/**, linux/src/window.rs]
-src_hash: 07359f12258b
+src_hash: 0035fbe38674
 ---
 PURPOSE: one window per app that opens at a sensible size for each video ("Window size" setting), comes back where it was last run, and switches to fullscreen / compact / audio forms without losing the normal geometry. Pure arithmetic is shared in core so the three apps decide alike; each app keeps its own units and native calls.
 ENTRY: core/src/common/window_geometry.rs (rules); Windows windows/src/window.rs (initial_placement, fit_to_video, capture_geometry, toggle_fullscreen), windows/src/window/geometry.rs (App::on_size, on_dpi_changed, set_window_title), windows/src/window/wndproc.rs (wndproc); macOS macos/Sources/Lanterna/window/PlayerWindow.swift (fit, rememberedGeometry); Linux linux/src/window.rs (build), linux/src/window/sizing.rs (Sizing), linux/src/window/geometry.rs (initial_size, capture_geometry).
@@ -23,6 +23,7 @@ RULES:
 - `restore_geometry` returns None when smaller than `min_size`, larger than `max_size`, or less than half on one screen (`Visibility::HalfOnOneScreen`); position is returned unchanged; `fit_into` shrinks width/height (≥1) to a screen.
 - `remember_geometry`: the normal window before the first active mode that knows it, checked in order Audio, Pip, Fullscreen; Audio active with no known video window ⇒ None (saved geometry stays); else `current`. Compact/audio/fullscreen frames are never persisted.
 - Policies: Windows min 200x150, no max, half-visible, shrink to the monitor work area; macOS min = window minimum, half-visible on `visibleFrame`s; Linux min MIN_CLIENT_*, max 16384, visibility Ignored.
+- Windows handles the audio client width minimum in `WM_GETMINMAXINFO` with `AUDIO_WINDOW_MIN_W` (432 DIP), including the compact cover and expanded volume slider.
 - Sizing never exceeds the work area and never goes below the minimum, aspect kept; the area wins when the minimum cannot fit.
 - A user move/resize/maximize marks the window user-shaped (Windows `WindowState.user_shaped`, macOS `userResized`, Linux `Sizing.user_shaped`): Custom then leaves it alone. A restored geometry counts as user-shaped.
 - Windows `WM_GETMINMAXINFO` min track size depends on mode: compact (PIP_MIN_W), audio framed (fixed height), else `min_outer_size`.
