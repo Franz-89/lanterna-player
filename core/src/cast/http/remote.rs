@@ -238,21 +238,14 @@ pub(super) struct Session {
     changed: Condvar,
     commands: Mutex<VecDeque<RemoteCommand>>,
     wake: Box<dyn Fn() + Send + Sync>,
-    /// Told when a phone connects or leaves, so the host need not look for it on a timer.
-    presence: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     clients: Mutex<BTreeMap<u64, IpAddr>>,
+    clients_changed: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     wrong: Mutex<WrongCodes>,
     config: Vec<u8>,
     styles: String,
 }
 
 impl Session {
-    fn clients_changed(&self) {
-        if let Some(notify) = lock(&self.presence).as_ref() {
-            notify();
-        }
-    }
-
     pub(super) fn allows(&self, local: IpAddr, peer: IpAddr) -> bool {
         self.network.allows(local, peer)
     }
@@ -271,6 +264,14 @@ impl Session {
             bool::from(self.code.ct_eq(&candidate)) && size == code.len()
         })?;
         Ok(resource)
+    }
+
+    /// Tells the host that a phone connected or left. No lock is held while the callback runs.
+    fn notify_clients(&self) {
+        let callback = lock(&self.clients_changed).clone();
+        if let Some(callback) = callback {
+            callback();
+        }
     }
 
     pub(super) fn close(&self) {
@@ -328,8 +329,8 @@ impl RemoteControl {
             changed: Condvar::new(),
             commands: Mutex::new(VecDeque::new()),
             wake: Box::new(wake),
-            presence: Mutex::new(None),
             clients: Mutex::new(BTreeMap::new()),
+            clients_changed: Mutex::new(None),
             wrong: Mutex::new(WrongCodes::default()),
             config: serde_json::to_vec(&serde_json::json!({
                 "language": page.language, "strings": page.strings, "speeds": SPEEDS
@@ -365,10 +366,10 @@ impl RemoteControl {
         peers
     }
 
-    /// Calls `notify` (from a server thread) whenever a phone connects or leaves. The host should
-    /// only hand the work over to its own thread and read [`RemoteControl::clients`] there.
-    pub fn on_clients_changed(&self, notify: impl Fn() + Send + Sync + 'static) {
-        *lock(&self.session.presence) = Some(Box::new(notify));
+    /// Calls `changed` whenever a phone connects or leaves, from the connection's thread, so a host
+    /// needs no timer while nobody is connected.
+    pub fn on_clients_changed(&self, changed: impl Fn() + Send + Sync + 'static) {
+        *lock(&self.session.clients_changed) = Some(Arc::new(changed));
     }
 
     pub fn take_commands(&self) -> Vec<RemoteCommand> {
