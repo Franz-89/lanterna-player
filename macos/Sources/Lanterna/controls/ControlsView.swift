@@ -10,6 +10,14 @@ final class ControlsView: NSView {
     let audio = AudioView()
     let topBar = TopBarView()
     let bottomBar = BottomBarView()
+    /// The skip button (bottom left for an intro or recap, bottom right for credits or a preview) and the
+    /// next-episode button (bottom right), above the bar.
+    let skipPrompt = PromptButtonView(role: .skip)
+    let nextPrompt = PromptButtonView(role: .next)
+    private var skipContent: PromptLayout.Content?
+    private var nextContent: PromptLayout.Content?
+    /// False while a panel covers the video: the buttons are laid out but not shown.
+    private(set) var promptsAvailable = true
     let osd = OSDView()
     /// "Casting to <TV> · state", while the window is a remote control for a TV.
     let castStatus = CastStatusView()
@@ -52,7 +60,7 @@ final class ControlsView: NSView {
     init() {
         super.init(frame: .zero)
         autoresizingMask = [.width, .height]
-        for sub in [videoArea, audio, topBar, bottomBar, compass, castStatus, working, osd, glyph, tooltip] as [NSView] { addSubview(sub) }
+        for sub in [videoArea, audio, topBar, bottomBar, skipPrompt, nextPrompt, compass, castStatus, working, osd, glyph, tooltip] as [NSView] { addSubview(sub) }
         audio.isHidden = true
         topBar.alphaValue = 0
         bottomBar.alphaValue = 0
@@ -76,6 +84,7 @@ final class ControlsView: NSView {
             audio.place(client: CGSize(width: w, height: h - audioInset), inset: audioInset, compact: isAudioCompact)
         }
         bottomBar.frame = barFrame()
+        layoutPrompts()
         compass.frame.origin = OrientGeometry.origin(containerWidth: contentWidth)
         placeOSD()
         placeCastStatus()
@@ -200,6 +209,7 @@ final class ControlsView: NSView {
     func setShown(_ shown: Bool, animated: Bool = true) {
         guard shown != isShown else { return }
         isShown = shown
+        layoutPrompts()
         placeWorking()
         if !shown {
             tooltip.hide()
@@ -228,6 +238,14 @@ final class ControlsView: NSView {
             return Double(Theme.barSlide) * (1 - Motion.settle(shown ? eased : 1 - eased))
         }
         bottomBar.layer?.add(slide, forKey: "slide")
+        // The buttons stay while the bar goes, and follow its slide: they sit in the bar's resting place, and the
+        // curve ends where the bar's would (11 points lower when hidden).
+        let rest = shown ? 0 : Double(Theme.barSlide)
+        let follow = Motion.curve("transform.translation.y", duration: duration, additive: true) { u in
+            let eased = Motion.easeOutCubic(u)
+            return Double(Theme.barSlide) * (1 - Motion.settle(shown ? eased : 1 - eased)) - rest
+        }
+        for prompt in [skipPrompt, nextPrompt] where !prompt.isHidden { prompt.layer?.add(follow, forKey: "slide") }
         // The compass slides the other way: it sits at the top, so it rises while it is out.
         let rise = Motion.curve("transform.translation.y", duration: duration, additive: true) { u in
             let eased = Motion.easeOutCubic(u)
@@ -245,9 +263,72 @@ final class ControlsView: NSView {
         return (x, barFrame().minY)
     }
 
+    // MARK: Prompts
+
+    /// Shows the skip button; a second line (`message`) rides under the label.
+    func setSkipPrompt(label: String, message: String?, end: Bool, help: String? = nil) {
+        skipContent = PromptLayout.Content(label: label, message: message, end: end)
+        skipPrompt.show(label: label, message: message, help: help)
+        layoutPrompts()
+    }
+
+    func clearSkipPrompt() {
+        guard skipContent != nil else { return }
+        skipContent = nil
+        skipPrompt.isHidden = true
+        skipPrompt.isFocused = false
+        layoutPrompts()
+    }
+
+    func setNextPrompt(label: String, help: String, countdown: CountdownClock) {
+        nextContent = PromptLayout.Content(label: label, message: nil, end: true)
+        nextPrompt.show(label: label, help: help, countdown: countdown)
+        layoutPrompts()
+    }
+
+    func clearNextPrompt() {
+        guard nextContent != nil else { return }
+        nextContent = nil
+        nextPrompt.isHidden = true
+        nextPrompt.isFocused = false
+        nextPrompt.show(label: "")
+        layoutPrompts()
+    }
+
+    func setPromptsAvailable(_ available: Bool) {
+        guard available != promptsAvailable else { return }
+        promptsAvailable = available
+        layoutPrompts()
+    }
+
+    /// Whether a button is on screen (it needs room and the video must be free of panels).
+    var visiblePrompts: [PromptButtonView] { [skipPrompt, nextPrompt].filter { !$0.isHidden } }
+
+    /// The buttons sit 14 points above the bar: left for a start chapter, right for an end chapter and the next
+    /// episode. They follow the bar's resting place, 11 points lower while it is hidden.
+    private func layoutPrompts() {
+        guard skipContent != nil || nextContent != nil || !skipPrompt.isHidden || !nextPrompt.isHidden else { return }
+        let bar = barFrame()
+        let anchor = isShown ? bar : bar.offsetBy(dx: 0, dy: Theme.barSlide)
+        let placed = PromptLayout.layout(skip: skipContent, next: nextContent, bar: anchor, available: promptsAvailable)
+        for (view, spot) in [(skipPrompt, placed.skip), (nextPrompt, placed.next)] {
+            guard let spot else {
+                view.isHidden = true
+                continue
+            }
+            view.isHidden = !spot.visible
+            let reach = PromptLayout.ringReach
+            view.frame = spot.rect.insetBy(dx: -reach, dy: -reach)
+        }
+    }
+
     // MARK: Hit testing
 
     override func hitTest(_ point: NSPoint) -> NSView? {
+        // The buttons take the pointer also while the bar is hidden.
+        for prompt in [nextPrompt, skipPrompt] where !prompt.isHidden {
+            if let hit = prompt.hitTest(point) { return hit }
+        }
         guard isShown else { return nil }
         let hit = super.hitTest(point)
         if isPip, let hit, hit.isDescendant(of: compass) { return nil }

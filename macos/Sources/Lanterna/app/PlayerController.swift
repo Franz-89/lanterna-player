@@ -156,7 +156,10 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
         if let casting { return casting.setMuted(muted) }
         run("mute") { try $0.setMuted(muted: muted) }
     }
+    /// Told of every volume the user chooses (keys, slider, wheel, menu, gear, media keys), before it is applied.
+    var userVolume: ((Double) -> Void)?
     func setVolume(_ volume: Double) {
+        userVolume?(volume)
         if let casting { return casting.setVolume(volume) }
         runKeyed("volume") { try $0.setVolume(volume: volume) }
     }

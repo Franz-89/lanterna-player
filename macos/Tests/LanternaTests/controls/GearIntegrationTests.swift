@@ -141,7 +141,7 @@ final class GearIntegrationTests: XCTestCase {
     func testAccessibilityTreeBuildsOnEveryPage() throws {
         controls.bar.settings.onClick?()
         let panel = try XCTUnwrap(controls.gear?.panel)
-        XCTAssertEqual(panel.content.accessibilityChildren()?.count, 4)
+        XCTAssertEqual(panel.content.accessibilityChildren()?.count, 5)
         _ = controls.handle(key(124))
         XCTAssertGreaterThan(panel.content.accessibilityChildren()?.count ?? 0, 1)
     }

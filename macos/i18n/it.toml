@@ -67,3 +67,10 @@ graphics_card_none = "Nessun chip Apple: la traduzione non è disponibile su que
 translation_confirm_download = "Per tradurre i sottotitoli su questo Mac, Lanterna scarica:\n{items}\nTotale {total} MB, salvato in\n{folder}\nI sottotitoli non lasciano mai questo Mac."
 setting_translate_auto_hint = "Tutto resta su questo Mac."
 mac_translation_needs_apple_chip = "richiede un Mac con chip Apple"
+
+# Sleep timer: the Mac sleeps or shuts down
+sleep_then_suspend = "Poi metti in stop il Mac"
+sleep_then_shutdown = "Poi spegni il Mac"
+sleep_countdown_suspend = "Il Mac entrerà in stop tra {seconds} secondi."
+sleep_countdown_shutdown = "Il Mac si spegnerà tra {seconds} secondi."
+error_power = "Impossibile mettere in stop o spegnere il Mac"

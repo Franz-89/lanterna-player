@@ -32,10 +32,37 @@ import Testing
         // Playback holds the speed and the repeat modes; Video holds the aspect ratio, the 360 view, a separator and the screenshot.
         #expect(submenu(menu, Strings.playbackMenu)?.items.map { $0.title ?? "-" } == [
             Strings.speedMenu, Strings.text(.menuRepeat), Strings.text(.menuRepeatAb), Strings.text(.menuShuffle), Strings.text(.playlistTitle),
+            Strings.text(.menuIntro), Strings.text(.menuSleepTimer),
         ])
         #expect(submenu(menu, Strings.videoMenu)?.items.map { $0.title ?? "-" } == [
             Strings.aspectMenu, Strings.text(.menuFillScreen), Strings.text(.menuRotate), Strings.menu360, "-", Strings.screenshot,
         ])
+    }
+
+    @Test func theIntroSubmenuMarksTheEndOnlyAfterAStartAndForgetsOnlyAMark() {
+        func intro(_ edit: (inout IntroMenuState) -> Void) -> [MenuEntry] {
+            let menu = MenuModel.contextMenu(playing { edit(&$0.intro) })
+            let items = submenu(menu, Strings.playbackMenu)?.items ?? []
+            return submenu(items, Strings.text(.menuIntro))?.items ?? []
+        }
+        func enabled(_ entries: [MenuEntry], _ action: MenuAction) -> Bool? {
+            for case .item(let a, _, _, let on, _) in entries where a == action { return on }
+            return nil
+        }
+        let none = intro { _ in }
+        #expect(none.count == 4 && none[2] == .separator)
+        #expect(enabled(none, .markIntroStart) == false)
+        #expect(enabled(intro { $0.canMark = true }, .markIntroStart) == true)
+        #expect(enabled(intro { $0.canMark = true }, .markIntroEnd) == false)
+        #expect(enabled(intro { $0.canMark = true }, .forgetIntro) == false)
+        let started = intro { $0.canMark = true; $0.startAt = 65; $0.hasMark = true }
+        #expect(enabled(started, .markIntroEnd) == true)
+        #expect(enabled(started, .forgetIntro) == true)
+        #expect(started[1].title == Strings.format(.introMarkEndFrom, ["time": TimeFormat.clock(65)]))
+        #expect(none[1].title == Strings.text(.introMarkEnd))
+        // The start entry shows the shortcut; a search going on can be forgotten while nothing can be marked.
+        if case .item(_, _, _, _, let key) = none[0] { #expect(key?.modifiers == .shift && key?.key == "x") }
+        #expect(enabled(intro { $0.hasMark = true }, .forgetIntro) == true)
     }
 
     @Test func theFirstLevelHasNoMoreEntriesThanBefore() {

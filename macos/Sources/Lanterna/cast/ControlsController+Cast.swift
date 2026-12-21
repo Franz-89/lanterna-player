@@ -26,6 +26,7 @@ extension ControlsController {
             abLoop = .off
             player?.setAbLoop(path: path, range: nil) {}
         }
+        series.overlayChanged()
         syncBar()
         reschedule()
     }
