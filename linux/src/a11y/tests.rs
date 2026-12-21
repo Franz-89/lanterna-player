@@ -718,6 +718,18 @@ fn the_speaker_and_the_slider_are_off_and_say_why_while_the_receiver_sets_the_vo
     }
     // The other controls are not touched.
     assert!(find(&specs, Key::Bar(WidgetId::PlayPause)).enabled);
+    // A mute that was set before still comes off: the speaker stays usable, the slider does not.
+    m.bar.apply_view(&BarView {
+        has_media: true,
+        duration: 600.0,
+        volume: 40.0,
+        muted: true,
+        passthrough: true,
+        ..BarView::default()
+    });
+    let specs = on(&m);
+    assert!(find(&specs, Key::Bar(WidgetId::Mute)).enabled);
+    assert!(!find(&specs, Key::Bar(WidgetId::Volume)).enabled);
 }
 
 #[test]

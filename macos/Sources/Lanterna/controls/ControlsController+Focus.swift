@@ -5,10 +5,11 @@ extension ControlsController {
 
     /// Tab and Shift+Tab: the keyboard moves to the next control of the bar (the first when it was nowhere).
     func moveBarFocus(backwards: Bool) {
-        guard hasMedia, view.isShown else { return }
-        let order = bar.focusOrder()
+        guard hasMedia, view.isShown || !view.visiblePrompts.isEmpty else { return }
+        // The bar's controls, then the buttons over the video.
+        let order = (view.isShown ? bar.focusOrder() : []) + view.visiblePrompts
         guard !order.isEmpty else { return }
-        let current = bar.focused.flatMap { order.firstIndex(of: $0) }
+        let current = (bar.focused ?? focusedPrompt).flatMap { order.firstIndex(of: $0) }
         let next: Int
         switch (current, backwards) {
         case (nil, false): next = 0
@@ -19,22 +20,39 @@ extension ControlsController {
         setBarFocus(order[next])
     }
 
+    /// The button over the video the keyboard is on, if any.
+    var focusedPrompt: PromptButtonView? { view.visiblePrompts.first { $0.isFocused } }
+
+    /// The keyboard is on a control of the bar or on a button over the video.
+    var hasKeyboardFocus: Bool { bar.focused != nil || focusedPrompt != nil }
+
     func setBarFocus(_ control: NSView?) {
-        bar.setFocus(control)
+        let prompt = control as? PromptButtonView
+        bar.setFocus(prompt == nil ? control : nil)
+        for button in [view.skipPrompt, view.nextPrompt] { button.isFocused = button === prompt }
         hideBarTooltip()
         NSAccessibility.post(element: control ?? bar, notification: .focusedUIElementChanged)
     }
 
     func clearBarFocus() {
-        guard bar.focused != nil else { return }
+        guard hasKeyboardFocus else { return }
         setBarFocus(nil)
     }
 
     /// Space and Return while the keyboard is on a control.
     func activateBarFocus() {
         keyboardActivation = true
-        bar.activateFocused()
+        if let prompt = focusedPrompt { prompt.press() } else { bar.activateFocused() }
         keyboardActivation = false
+    }
+
+    /// A button over the video went away or was hidden: its focus and pointer state go with it.
+    func promptFocusLost() {
+        for button in [view.skipPrompt, view.nextPrompt] where button.isHidden {
+            button.isFocused = false
+            button.setHot(false)
+        }
+        NSAccessibility.post(element: view, notification: .layoutChanged)
     }
 
     /// The focus left a control that went away (the file closed, the control was disabled).

@@ -150,6 +150,8 @@ pub struct Controller {
     subtitle_override: Cell<Option<(Option<i64>, Instant)>>,
     /// Speed and audio track the user just picked, kept the same way.
     speed_override: Cell<Option<(f64, Instant)>>,
+    /// See [`Controller::open_serial`].
+    open_serial: Cell<u64>,
     audio_override: Cell<Option<(i64, Instant)>>,
     media: RefCell<Option<MediaInfo>>,
     tracks: RefCell<Vec<Track>>,
@@ -264,6 +266,7 @@ impl Controller {
             mute_override: Cell::new(None),
             subtitle_override: Cell::new(None),
             speed_override: Cell::new(None),
+            open_serial: Cell::new(0),
             audio_override: Cell::new(None),
             media: RefCell::new(None),
             tracks: RefCell::new(Vec::new()),

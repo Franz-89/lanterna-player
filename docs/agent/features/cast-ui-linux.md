@@ -5,9 +5,9 @@ description: The GTK4 side of casting to a TV - interface filter, ffmpeg lookup,
 tags: [cast, linux, gtk, flatpak]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T16:48:45+01:00
+timestamp: 2026-12-21T17:12:08+01:00
 covers: [linux/src/cast/**, linux/src/cast.rs]
-src_hash: b495afd962d2
+src_hash: 761effcebd72
 ---
 PURPOSE: connect the shared cast core to the GTK app, without the firewall step Windows has: search from the right interfaces, find an ffmpeg, run start/stop on workers and make the window a remote while a TV plays.
 ENTRY: `linux/src/cast.rs` (module root: `discovery`, `events`, `machine`, `media_keys`, `network`, `sleep_guard`, `state`); `linux/src/cast/ui.rs` and `cast/ui/{search,start,stop,events,commands,bar}.rs` (`impl Inner`, the UI side)
@@ -23,6 +23,7 @@ FLOW:
 DATA: `CastState` (devices, ids, `encoders`, `burn_filter`, `keep_sub_style`, search timer, `active`, `closed`); `Failure { NoEncoder, NoFfmpeg, Other }`; settings `cast_quality`, `cast_known_tvs`.
 CONTRACT: core `cast::{jobs, machine, discovery}` (features/cast-session, cast-discovery); i18n keys `cast_*` (the Windows-only `cast_firewall_*` and `cast_public_network` keys exist in the files but this app does not use them).
 RULES:
+- The cast button and menu entry are offered for local files only: `cast_available` is false while an HTTP(S) address plays and `start_cast` returns for one (the sender serves files of this PC).
 - Interfaces (`cast/network.rs`): from `getifaddrs`, up, not loopback, not point-to-point, name not starting with a virtual prefix (`docker`, `br-`, `virbr`, `veth`, `vnet`, `tun`, `tap`, `wg`, `tailscale`, `zt`, `vmnet`, `vboxnet`, `lxc`, `lxdbr`, `podman`, `cni`, `flannel`), private IPv4. When nothing is left, the address of the default route (`local_ip_towards` 239.255.255.250) if private.
 - ffmpeg lookup `pick_ffmpeg`: executable `ffmpeg` beside the program (a bundled build), else the first on `PATH` (Flatpak: `/app/bin/ffmpeg`). None: a file the TV plays as it is (direct) still casts; any conversion is refused with `NoFfmpeg`.
 - "Keep subtitle style" (burn ASS into the video) is shown for ASS/SSA tracks only and greyed when there is no H.264 encoder or no `subtitles` filter; cast then converts without burning.
@@ -32,5 +33,6 @@ GOTCHAS:
 - Firewall: nothing prompts. The TV must reach a TCP port above 1024 and SSDP answers return on a UDP port above 1024; firewalld's `public` zone blocks them (Fedora Workstation's default zone allows 1025-65535). A blocked cast shows the `no_connection` notice after 8 s.
 - A VPN or container bridge with an unusual name can be picked as an interface and hide the real LAN: extend `VIRTUAL_PREFIXES`.
 - Casting is tested with rygel's Playbin renderer on the same machine: it ignores `CaptionInfo.sec`, so subtitles on screen are not checked there.
+- The TV and the phone remote share one `LanHttp` (`CastJob::lan`, `connect_on`): the first to need the listener opens it and the last to leave closes it. Still no firewall step: the remote tells the user nothing either (features/phone-remote).
 CHANGE: interface/ffmpeg rules → `cast/network.rs` (+ `cast/tests.rs`); UI behaviour → `cast/ui/*.rs`; worker flow → `cast/events.rs`; new failure → `Failure` + `cast/ui/events.rs` + i18n keys in all languages. Verify: `cargo test -p lanterna-linux cast`.
 SEE: features/cast-session, features/cast-discovery, features/cast-http-transcode, features/cast-ui-windows, features/cast-ui-macos, features/menus (Cast submenu), features/controls-bottom-bar, features/media-session (MPRIS), features/platform-services, system/build-linux (Flatpak ffmpeg), features/speech-ui-linux

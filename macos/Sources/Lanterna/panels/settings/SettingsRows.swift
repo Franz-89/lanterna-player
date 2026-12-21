@@ -9,6 +9,8 @@ enum SettingsRows {
         languageCodes.map { ($0, Strings.languageName($0) ?? $0.uppercased()) }
     }
     static let seekSteps: [UInt32] = [5, 10]
+    /// What "Skip intro and credits" can be, in the order of the row.
+    static let skipModes: [(mode: SkipMode, key: Key)] = [(.ask, .skipModeAsk), (.auto, .skipModeAuto), (.never, .skipModeNever)]
     static let volumeSteps: [UInt32] = [2, 5, 10]
     static let modes: [SubtitleMode] = [.auto, .always, .off]
     static let windowSizes: [WindowSize] = [.half, .original, .double, .custom]
@@ -108,6 +110,14 @@ enum SettingsRows {
                 control: .segmented(
                     options: seekSteps.map(Strings.seekStep), selected: seekSteps.firstIndex(of: s.seekStepSecs) ?? 0)),
             SettingsRow(
+                id: .skipIntro, label: Strings.text(.settingSkipIntro), hint: Strings.text(.settingSkipIntroHint),
+                control: .segmented(
+                    options: skipModes.map { Strings.text($0.key) },
+                    selected: skipModes.firstIndex { $0.mode == s.skipIntro } ?? 0)),
+            SettingsRow(
+                id: .autoNextEpisode, label: Strings.text(.settingAutoNext), hint: Strings.text(.settingAutoNextHint),
+                control: .toggle(on: s.autoNextEpisode)),
+            SettingsRow(
                 id: .castQuality, label: Strings.text(.settingCastQuality), hint: Strings.text(.settingCastQualityHint),
                 control: .segmented(
                     options: CastModel.qualities.map(CastModel.qualityName),
@@ -187,6 +197,8 @@ enum SettingsRows {
         case .windowSize: s.windowSize = windowSizes.indices.contains(change.index) ? windowSizes[change.index] : .original
         case .seekStep: s.seekStepSecs = seekSteps.indices.contains(change.index) ? seekSteps[change.index] : 5
         case .volumeStep: s.volumeStep = volumeSteps.indices.contains(change.index) ? volumeSteps[change.index] : 5
+        case .skipIntro: s.skipIntro = skipModes.indices.contains(change.index) ? skipModes[change.index].mode : .ask
+        case .autoNextEpisode: s.autoNextEpisode = change.index == 1
         case .castQuality: s.castQuality = CastModel.qualities.indices.contains(change.index) ? CastModel.qualities[change.index] : .auto
         case .subtitleSize:
             s.subtitleScale = SubtitleSizes.all.indices.contains(change.index) ? SubtitleSizes.all[change.index].size : .normal

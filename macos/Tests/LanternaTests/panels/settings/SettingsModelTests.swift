@@ -9,7 +9,7 @@ final class SettingsModelTests: XCTestCase {
             volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioDevice: nil,
             hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5,
             autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: [],
-            speechModel: .auto, speechLanguage: nil, speechTurboRtf: nil, translationChoice: .auto, translateAuto: false, translateNeverAsk: false, saveSubtitlesNextToVideo: true)
+            speechModel: .auto, speechLanguage: nil, speechTurboRtf: nil, translationChoice: .auto, translateAuto: false, translateNeverAsk: false, saveSubtitlesNextToVideo: true, skipIntro: .ask, autoNextEpisode: true, sleepAction: .pause)
         edit(&s)
         return s
     }
@@ -215,7 +215,7 @@ final class SettingsModelTests: XCTestCase {
     func testRowsAreInTheGroupsOfTheWindowsPanel() {
         let rows = SettingsRows.rows(for: settings())
         XCTAssertEqual(rows.map(\.id), [
-            .rememberPosition, .rememberRecent, .hardwareDecoding, .seekStep, .castQuality,
+            .rememberPosition, .rememberRecent, .hardwareDecoding, .seekStep, .skipIntro, .autoNextEpisode, .castQuality,
             .audioLanguage, .clearerDialogue, .volumeStep,
             .subtitleLanguage, .subtitleMode, .subtitleSize, .subtitleBackground,
             .speechModel, .graphicsCard, .translationModel, .translateAuto, .saveSubtitles, .speechSpace,
@@ -227,8 +227,8 @@ final class SettingsModelTests: XCTestCase {
         let playback = index(.rememberPosition, in: rows), recent = index(.rememberRecent, in: rows)
         XCTAssertEqual(p.rowTop(playback), Theme.settingsHeaderH + 30)
         XCTAssertEqual(p.rowTop(recent) - p.rowTop(playback), Theme.settingsSwitchRowH)
-        let audio = index(.audioLanguage, in: rows), cast = index(.castQuality, in: rows), seek = index(.seekStep, in: rows)
-        XCTAssertEqual(p.rowTop(cast) - p.rowTop(seek), Theme.settingsRowH)
+        let audio = index(.audioLanguage, in: rows), cast = index(.castQuality, in: rows), seek = index(.autoNextEpisode, in: rows)
+        XCTAssertEqual(p.rowTop(cast) - p.rowTop(seek), rows[seek].height)
         XCTAssertEqual(p.rowTop(audio) - p.rowTop(cast), rows[cast].height + 30)
         let window = index(.windowSize, in: rows)
         XCTAssertEqual(rows[window].height, Theme.settingsRowH + 18, "the hint of the window size takes a line")
@@ -272,7 +272,7 @@ final class SettingsModelTests: XCTestCase {
             volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioDevice: nil,
             hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5,
             autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: [],
-            speechModel: .auto, speechLanguage: nil, speechTurboRtf: nil, translationChoice: .auto, translateAuto: false, translateNeverAsk: false, saveSubtitlesNextToVideo: true)
+            speechModel: .auto, speechLanguage: nil, speechTurboRtf: nil, translationChoice: .auto, translateAuto: false, translateNeverAsk: false, saveSubtitlesNextToVideo: true, skipIntro: .ask, autoNextEpisode: true, sleepAction: .pause)
         XCTAssertTrue(SettingsRows.apply(SettingsChange(row: .seekStep, index: 1), to: &s))
         XCTAssertEqual(s.seekStepSecs, 10)
         XCTAssertTrue(SettingsRows.apply(SettingsChange(row: .volumeStep, index: 2), to: &s))
@@ -380,7 +380,7 @@ private func defaultPanelRows() -> [SettingsRow] {
         volume: 100, rememberPosition: true, rememberRecent: true, clearerDialogue: false, audioDevice: nil,
         hardwareDecoding: true, seekStepSecs: 5, volumeStep: 5,
         autoUpdate: nil, uiLanguage: nil, windowSize: .original, window: nil, levelHorizon: true, castQuality: .auto, castKnownTvs: [],
-        speechModel: .auto, speechLanguage: nil, speechTurboRtf: nil, translationChoice: .auto, translateAuto: false, translateNeverAsk: false, saveSubtitlesNextToVideo: true))
+        speechModel: .auto, speechLanguage: nil, speechTurboRtf: nil, translationChoice: .auto, translateAuto: false, translateNeverAsk: false, saveSubtitlesNextToVideo: true, skipIntro: .ask, autoNextEpisode: true, sleepAction: .pause))
 }
 
 /// The painted view in a real (offscreen) window: points and accessibility frames agree with the model.

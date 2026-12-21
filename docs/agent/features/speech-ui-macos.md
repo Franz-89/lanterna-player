@@ -5,9 +5,9 @@ description: The macOS side of generated and translated subtitles - the Rust Spe
 tags: [speech, macos, swift, uniffi, metal]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T15:37:06+01:00
+timestamp: 2026-12-21T16:14:43+01:00
 covers: [macos/Sources/Lanterna/speech/**, macos/Tests/LanternaTests/speech/**, macos/ffi/src/speech/**, macos/ffi/src/speech_ctl/**, macos/ffi/src/speech_ctl.rs]
-src_hash: ada4763e3668
+src_hash: 3d8986724716
 ---
 PURPOSE: run the shared speech engine on a Mac. The window logic that Windows and Linux keep in UI code lives here in Rust (`SpeechController`, an exported UniFFI object); Swift only reports playback, draws questions with the native dialog and shows messages.
 ENTRY: `macos/ffi/src/speech_ctl.rs` (`SpeechController`, `SpeechHost` trait implemented by Swift), `macos/Sources/Lanterna/speech/SpeechUI.swift` (the host), `SettingsController+Speech.swift`
@@ -32,5 +32,6 @@ GOTCHAS:
 - `SpeechHost` methods can arrive on any thread: UI code must hop to main; `castActive` is mirrored from the cast controller.
 - ffmpeg for audio chunks comes from `FfmpegLocator` (the bundled `Contents/Frameworks/ffmpeg` in release builds).
 - Anything cached for the translation (key, stamp) is the shared core cache; macOS adds nothing of its own.
+- Unchanged behaviour; the card is stamped because the Mac strings file it covers gained the sleep strings.
 CHANGE: new menu state or message → `speech_ctl/types.rs` + `SpeechUI.swift` + i18n keys; flow change → the matching file in `speech_ctl/`; engine change → `speech/`. Mirror behaviour changes in the Windows and Linux twins. Verify: `cargo test -p lanterna-ffi speech`, `swift test` (`SpeechSettingsMergeTests`).
 SEE: features/speech-generation, features/speech-translation, features/speech-ui-windows, features/speech-ui-linux, integrations/uniffi-bridge, integrations/external-services, features/settings-panel-macos, features/cast-ui-macos, system/build-macos
