@@ -1134,6 +1134,23 @@
   - Done on 2026-12-19 (step 48): PR #143: `build-macos` job on the `xcode-27` runner, ad hoc signed universal DMG `Lanterna-<versione>-macOS-universal.dmg` in the same release as the Windows installer, Mac versions updated to 0.7.1 and checked by `prepare`, `FileAssociationTests` skipped in CI because it depends on the runner's type database, first cold-cache build about 24 min.
 - [x] Step 49: final 4.F verification (universal release build, on-screen walkthrough of new features, tests) and PR `macos-development` → `initial-development`
   - Done on 2026-12-19 (step 49): full checks on the branch with steps 45-48: clippy `-D warnings` clean on the core and FFI bridge; core tests 400+15+17+9+12 passed and integration 78 passed / 3 failed (the 3 known 360 sample failures); FFI bridge tests 150 passed (the `cast` test timed out once in the full run and passes 2 out of 2 times on its own); `test_gen_strings.py` 8 passed; `swift test` 229 tests without errors, including `FileAssociationTests`; `macos/build.sh release` passed: executable and included ffmpeg `x86_64 arm64`, `codesign --verify --deep --strict` passed. On-screen walkthrough with a disposable HOME: the release app opens and plays a 360 video with the compass; settings and context menu were not tested on screen because computer access could not be approved remotely.
+### 4.G Fourth alignment with Windows (after 0.8.1)
+
+- Request from 2026-12-21: check whether the Mac and Linux apps need testing or realigning with Windows, and do it. Both are missing the interface of everything Windows gained after 0.8.1 (3.V, 3.W, 3.X, 3.Y, 3.AA); the core parts are already shared. The open gaps are listed in `docs/agent/domain/parity-matrix.md`.
+- Same rule as 4.D: inside the window the same values as Windows; Mac-native frame, menus, shortcuts and system dialogs. Text comes from the existing `shared/i18n` keys.
+- Same step on Mac and Linux (6.G) at the same time, in separate working directories, one PR each into `initial-development`; the PR is reviewed and merged before the next step. The parity matrix rows are updated in the same PR.
+- Order: the bar first, because prompts, panels and the gear hang from it.
+- [ ] Step 50: baseline tests on Mac and Linux, thumbnail loader test no longer depends on timing
+- [ ] Step 51: control bar and icons as on Windows (3.AA): single row, collapsible volume with boost up to 130 %, clickable times, seek preview with chapter name, chapter OSD, YouTube keys, narrow tiers, audio window
+- [ ] Step 52: gear panel (Speed, Subtitles, Audio, Chapters) and keyboard focus over the bar
+- [ ] Step 53: subtitles (3.W): Appearance and Delay submenus, second subtitle, sync with audio
+- [ ] Step 54: series (3.V): skip button, next episode, sleep timer, settings, playlist labels
+- [ ] Step 55: series: "Mark the intro" and search in the other episodes
+- [ ] Step 56: addresses, passthrough, statistics panel (3.X)
+- [ ] Step 57: phone remote control (3.Y)
+- [ ] Step 58: small gaps: Insta360 full-resolution prompt, long notices on up to 3 lines, context menu from the keyboard
+- [ ] Step 59: final verification: universal release build, tests, on-screen walkthrough, spec and user checks
+
 ## Phase 5 — Release
 
 - [x] Check the licensing obligations for libmpv (LGPL) and FFmpeg
@@ -1272,6 +1289,19 @@
 - [x] Verification: release-workflow dry run on the branch, then `pages.yml` dry run with its bundles; commit and PR
   - Note: release dry run 50505074776, both Flatpak jobs green with signed commits and bundles (build-macos failed on `ShaderSourceTests` GLSL validation, unrelated). Pages dry run 50508405775: repository 64 MB, x86_64 and aarch64 verify with the key, a wrong key is rejected, `flatpak install --no-deps` from the repository succeeds. Not yet exercised: the real deploy and its `check` job, which run on the first published release with Linux bundles.
   - Note (2026-12-20): first real run with v0.8.0. The deploy was first rejected because the `github-pages` environment allowed only the `initial-development` branch, while `release: published` runs on the tag; added deployment rules for tags `v*` and for `main` (its push deploy on 2026-12-19 had been rejected the same way), rerun green (build, deploy, `check`), `https://lanternaplayer.com/flatpak/` serves the repository and the `.flatpakref`.
+
+### 6.G Fourth alignment with Windows (after 0.8.1)
+
+- Same request, rules and order as 4.G, for the Linux app; built and tested in the Fedora VM.
+- [ ] Step 51: control bar and icons as on Windows (3.AA)
+- [ ] Step 52: gear panel (Speed, Subtitles, Audio, Chapters)
+- [ ] Step 53: subtitles (3.W): Appearance and Delay submenus, second subtitle, sync with audio
+- [ ] Step 54: series (3.V): skip button, next episode, sleep timer, settings, playlist labels
+- [ ] Step 55: series: "Mark the intro" and search in the other episodes
+- [ ] Step 56: addresses, passthrough, statistics panel (3.X)
+- [ ] Step 57: phone remote control (3.Y)
+- [ ] Step 58: small gaps: Insta360 full-resolution prompt
+- [ ] Step 59: final verification: tests, Flatpak build, on-screen walkthrough in the VM, spec and user checks
 
 ### 6.E Waiting for the user
 
