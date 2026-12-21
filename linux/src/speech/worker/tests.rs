@@ -120,6 +120,7 @@ fn server_config(dir: &Path) -> Config {
         position: Arc::new(AtomicU64::new(0)),
         stop: Arc::new(AtomicBool::new(false)),
         slot: Arc::new(ServerSlot::default()),
+        save_next_to_video: true,
         feed: Arc::new(Feed::default()),
         feed_run: 1,
     }

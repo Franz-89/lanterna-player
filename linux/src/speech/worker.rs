@@ -49,6 +49,8 @@ pub struct Config {
     /// Tells the translations that follow the text when it grows; `run` is this run's number in it.
     pub feed: Arc<Feed>,
     pub feed_run: u64,
+    /// Copy the finished subtitles next to the video (the setting when the run started).
+    pub save_next_to_video: bool,
 }
 
 /// The pieces of a run that a window thread keeps to stop it.
@@ -351,6 +353,7 @@ fn generate(cfg: &Config, engine: &Engine, model: WhisperModel, gpu: Gpu) -> Out
         stop: &cfg.stop,
         feed: &cfg.feed,
         feed_run: cfg.feed_run,
+        save_next_to_video: cfg.save_next_to_video,
     };
     let mut runtime = Runtime {
         cfg,

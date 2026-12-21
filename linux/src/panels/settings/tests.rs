@@ -509,6 +509,26 @@ fn the_automatic_translation_switch_follows_the_speech_model_and_maps_both_value
     }
 }
 
+#[test]
+fn saving_subtitles_next_to_the_video_is_on_by_default_and_maps_both_values() {
+    i18n::set_language(i18n::Lang::En);
+    let mut settings = Settings::default();
+    let rows = rows_for(&settings, 0);
+    let i = at(&rows, RowId::SaveSubtitles);
+    assert_eq!(i, at(&rows, RowId::TranslateAuto) + 1);
+    assert_eq!(rows[i].control, Control::Switch { on: true });
+    assert_eq!(rows[i].label, "Save AI subtitles next to the video");
+    for on in [false, true] {
+        let change = Change {
+            row: RowId::SaveSubtitles,
+            index: usize::from(on),
+        };
+        assert!(apply_change(&mut settings, change));
+        assert_eq!(settings.save_subtitles_next_to_video, on);
+        assert!(!apply_change(&mut settings, change), "no change, no save");
+    }
+}
+
 // -------------------------------------------------------- hardware rows (graphics card, model)
 
 use crate::speech::gpu::{self, CpuInfo, GpuInfo};

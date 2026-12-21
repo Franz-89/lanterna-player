@@ -303,6 +303,16 @@ pub fn rows_with(s: &Settings, speech_bytes: u64, models_view: &ModelsView) -> V
             },
         },
         Row {
+            id: RowId::SaveSubtitles,
+            detail: None,
+            disabled: Vec::new(),
+            label: i18n::text(i18n::Key::SettingSaveSubtitles),
+            hint: Some(i18n::text(i18n::Key::SettingSaveSubtitlesHint)),
+            control: Control::Switch {
+                on: s.save_subtitles_next_to_video,
+            },
+        },
+        Row {
             id: RowId::SpeechSpace,
             detail: None,
             disabled: Vec::new(),

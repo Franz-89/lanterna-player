@@ -72,6 +72,8 @@ pub struct Config {
     pub slot: Arc<ServerSlot>,
     /// Says when the generated text grows and whether it still can.
     pub feed: Arc<Feed>,
+    /// Copy the finished subtitles next to the video (the setting when the run started).
+    pub save_next_to_video: bool,
 }
 
 #[cfg(test)]
@@ -475,6 +477,7 @@ fn translate(cfg: &Config, model: TranslationModel, backend: &mut Backend) -> TO
         position: &cfg.position,
         stop: &cfg.stop,
         feed: &cfg.feed,
+        save_next_to_video: cfg.save_next_to_video,
         stamp_model: Some(model.id()),
         covered_after_progress: true,
     };

@@ -52,6 +52,8 @@ pub enum RowId {
     ProcessorCheck,
     /// Translate the subtitles by itself when they are in another language.
     TranslateAuto,
+    /// Save complete generated and translated subtitles next to the video.
+    SaveSubtitles,
     /// The space the speech models use, with the button that deletes them.
     SpeechSpace,
     RememberRecent,
@@ -263,6 +265,7 @@ pub fn apply_change(s: &mut Settings, c: Change) -> bool {
                 .unwrap_or_default()
         }
         RowId::TranslateAuto => s.translate_auto = c.index == 1,
+        RowId::SaveSubtitles => s.save_subtitles_next_to_video = c.index == 1,
         // Buttons and information, not settings: the application handles their actions itself.
         RowId::SpeechSpace | RowId::GraphicsCard | RowId::ProcessorCheck => {}
         RowId::RememberRecent => s.remember_recent = c.index == 1,

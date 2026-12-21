@@ -170,6 +170,7 @@ impl Shared {
                     position: Arc::clone(&self.t_position),
                     stop: Arc::clone(&handle.stop),
                     slot: Arc::clone(&handle.slot),
+                    save_next_to_video: self.settings().save_subtitles_next_to_video,
                     feed: Arc::clone(&self.feed),
                 },
             )

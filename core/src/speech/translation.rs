@@ -19,6 +19,7 @@ use super::generation::StartFailure;
 use super::model_policy::{CALIBRATION_LINES, CalibrationOutcome, classify};
 use super::planner::{self, PlanRequest, done_ranges, gaps, merge_ranges};
 use super::process::IDLE_STOP_SECS;
+use super::sidecar;
 use super::source::{CANCELLED, TrackSource, load_cues_cancellable};
 use super::srt::Cue;
 use super::translate::{CONTEXT_LINES, ChatClient, TranslateFail, translate_failure};
@@ -67,6 +68,9 @@ pub struct TranslationConfig<'a> {
     /// Whether the covered ranges are sent after every progress report, even when the entry has no
     /// lines yet, instead of only together with a track.
     pub covered_after_progress: bool,
+    /// Copy the finished translation next to the video (`Settings::save_subtitles_next_to_video`; a change
+    /// applies to the next run).
+    pub save_next_to_video: bool,
 }
 
 /// The phases the loop itself reports.
@@ -317,8 +321,17 @@ pub fn run_translation(
                 return match claim.write(config.stop, || cache.mark_complete()) {
                     None => TranslationOutcome::Cancelled,
                     Some(result) => {
-                        if let Err(e) = result {
-                            log::warn!("translate: cannot mark the translation complete: {e}");
+                        match result {
+                            Err(e) => {
+                                log::warn!("translate: cannot mark the translation complete: {e}");
+                            }
+                            Ok(()) if !cache.cues().is_empty() => sidecar::save_complete(
+                                config.save_next_to_video,
+                                cache.srt_path(),
+                                config.media,
+                                Some(config.target),
+                            ),
+                            Ok(()) => {}
                         }
                         report(&mut emit, &cache, 100);
                         TranslationOutcome::Complete

@@ -5,9 +5,9 @@ description: macOS settings overlay panel in Swift, its rows and changes, the sh
 tags: [settings, macos, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:57:15+01:00
+timestamp: 2026-12-21T13:03:13+01:00
 covers: [macos/Sources/Lanterna/panels/settings/**, macos/Tests/LanternaTests/panels/settings/**]
-src_hash: d0fc6fc0d943
+src_hash: 6fb9c9c94b23
 ---
 PURPOSE: the settings overlay of the Mac app (⌘,), a Swift port of the Windows panel with the same rows, minus the update and processor-check rows. Changes apply at once and the file is written. It is an overlay on the video window, not a separate window.
 ENTRY: `SettingsController.toggle` / `open` / `close` in `macos/Sources/Lanterna/panels/settings/SettingsController.swift`; rows `SettingsRows.rows(for:hardware:speechBytes:)`; change `SettingsRows.apply(_:to:)`; save `PlayerController.updateSettings` (`macos/Sources/Lanterna/app/PlayerController.swift`) → `AppSettingsFile.save`.
@@ -23,6 +23,7 @@ RULES:
 - Interface language options come from `InterfaceLanguage.pickerOrder`; index 0 = automatic (`uiLanguage = nil`).
 - No automatic-update rows (no updater on Mac), no processor-check row: translation needs an Apple chip (`mac_translation_needs_apple_chip`).
 - Speech/translation rows show the effective choice for this Mac's hardware (`effectiveSpeechModel`, `effectiveTranslationChoice`), with a reason when a model is unavailable.
+- `saveSubtitles` is a switch right after `translateAuto` for `saveSubtitlesNextToVideo` (mirrored field); it needs no `settingChanged` side effect.
 - Rows with `disabled` options skip them when stepping (`enabledOption`).
 GOTCHAS:
 - Never save with a `Settings` built from defaults: the mirror lacks fields; go through `AppSettingsFile.save` (FFI overlays on the file).

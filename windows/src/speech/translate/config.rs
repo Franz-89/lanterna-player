@@ -50,6 +50,8 @@ pub struct Config {
     pub slot: Arc<ServerSlot>,
     /// Says when the generated text grows and whether it still can.
     pub feed: Arc<Feed>,
+    /// Copy the finished subtitles next to the video (the setting when the run started).
+    pub save_next_to_video: bool,
 }
 
 pub use lanterna_core::speech::cache::translation_cache_tag as cache_tag;

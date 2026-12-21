@@ -131,6 +131,8 @@ pub struct Settings {
     pub translate_auto: bool,
     /// The user asked not to be offered the automatic translation again.
     pub translate_never_ask: bool,
+    /// Save complete generated and translated subtitles next to the video.
+    pub save_subtitles_next_to_video: bool,
 }
 
 /// The model that recognizes the speech: automatic, accurate (large) or fast (small).
@@ -182,6 +184,7 @@ impl From<lc::Settings> for Settings {
             translation_choice: s.translation_choice.into(),
             translate_auto: s.translate_auto,
             translate_never_ask: s.translate_never_ask,
+            save_subtitles_next_to_video: s.save_subtitles_next_to_video,
         }
     }
 }
@@ -219,6 +222,7 @@ impl Settings {
             translation_choice: self.translation_choice.into(),
             translate_auto: self.translate_auto,
             translate_never_ask: self.translate_never_ask,
+            save_subtitles_next_to_video: self.save_subtitles_next_to_video,
             ..base
         }
     }

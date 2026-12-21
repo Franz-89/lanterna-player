@@ -156,6 +156,9 @@ enum SettingsRows {
                 id: .translateAuto, label: Strings.text(.settingTranslateAuto), hint: Strings.text(.settingTranslateAutoHint),
                 control: .toggle(on: s.translateAuto)),
             SettingsRow(
+                id: .saveSubtitles, label: Strings.text(.settingSaveSubtitles), hint: Strings.text(.settingSaveSubtitlesHint),
+                control: .toggle(on: s.saveSubtitlesNextToVideo)),
+            SettingsRow(
                 id: .speechSpace, label: Strings.text(.settingSpeechSpace), hint: nil,
                 control: .action(
                     value: Strings.format(.speechSpaceValue, ["size": "\((speechBytes + 500_000) / 1_000_000)"]),
@@ -192,6 +195,7 @@ enum SettingsRows {
         case .clearerDialogue: s.clearerDialogue = change.index == 1
         case .speechModel: s.speechModel = speechModels.indices.contains(change.index) ? speechModels[change.index].model : .auto
         case .translateAuto: s.translateAuto = change.index == 1
+        case .saveSubtitles: s.saveSubtitlesNextToVideo = change.index == 1
         case .translationModel:
             s.translationChoice = translationModels.indices.contains(change.index) ? translationModels[change.index].choice : .auto
         // The graphics card is only shown; the button of the space row deletes the models and changes no setting.

@@ -104,6 +104,29 @@ fn automatic_translation_switch_follows_speech_model_and_maps_both_values() {
 }
 
 #[test]
+fn saving_subtitles_next_to_the_video_is_on_by_default_and_maps_both_values() {
+    let mut settings = Settings::default();
+    let rows = rows_for(&settings, true);
+    let i = row_index(&rows, RowId::SaveSubtitles);
+    assert_eq!(i, row_index(&rows, RowId::TranslateAuto) + 1);
+    assert_eq!(rows[i].control, Control::Switch { on: true });
+    assert_eq!(rows[i].label, strings::text(Key::SettingSaveSubtitles));
+    assert_eq!(
+        rows[i].hint,
+        Some(strings::text(Key::SettingSaveSubtitlesHint))
+    );
+    for on in [false, true] {
+        let change = Change {
+            row: RowId::SaveSubtitles,
+            index: usize::from(on),
+        };
+        assert!(apply_change(&mut settings, change));
+        assert_eq!(settings.save_subtitles_next_to_video, on);
+        assert_eq!(rows_for(&settings, true)[i].control, Control::Switch { on });
+    }
+}
+
+#[test]
 fn update_check_row_follows_auto_update_and_shows_the_status() {
     let s = Settings::default();
     let rows = rows_for(&s, true);
@@ -1083,6 +1106,7 @@ fn row_order_in_the_subtitles_section() {
             RowId::GraphicsCard,
             RowId::TranslationModel,
             RowId::TranslateAuto,
+            RowId::SaveSubtitles,
             RowId::SpeechSpace
         ]
     );
@@ -1097,6 +1121,7 @@ fn row_order_in_the_subtitles_section() {
             RowId::TranslationModel,
             RowId::ProcessorCheck,
             RowId::TranslateAuto,
+            RowId::SaveSubtitles,
             RowId::SpeechSpace,
         ]
     );
@@ -1127,6 +1152,7 @@ fn removed_row_ids_are_not_reused() {
         RowId::TranslationModel,
         RowId::GraphicsCard,
         RowId::ProcessorCheck,
+        RowId::SaveSubtitles,
         RowId::SkipIntro,
         RowId::AutoNextEpisode,
     ];

@@ -246,6 +246,7 @@ impl Setup {
             feed: &self.feed,
             stamp_model: Some("llama-model"),
             covered_after_progress: false,
+            save_next_to_video: true,
         }
     }
 
@@ -323,6 +324,25 @@ fn a_track_is_translated_in_batches_in_order_and_the_entry_ends_complete() {
         "without the covered ranges after it"
     );
     assert!(runtime.running && runtime.stopped_servers == 0);
+}
+
+#[test]
+fn a_complete_translation_is_saved_next_to_the_video_under_the_target_language() {
+    let setup = Setup::new();
+    let track = setup.srt(25, 4.0);
+    let config = setup.config(TranslationSource::Track(&track), 100.0);
+    let service = FakeService::echo();
+    let mut runtime = FakeRuntime::new(&setup, &service);
+    let (outcome, _) = setup.run(&config, &mut runtime);
+    assert_eq!(outcome, TranslationOutcome::Complete);
+    let saved = setup.media.with_file_name(format!(
+        "{}.it.srt",
+        setup.media.file_stem().unwrap().to_string_lossy()
+    ));
+    assert_eq!(
+        std::fs::read(saved).unwrap(),
+        std::fs::read(setup.cache().srt_path()).unwrap()
+    );
 }
 
 #[test]

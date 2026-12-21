@@ -19,6 +19,7 @@ pub(super) fn translate(cfg: &Config, backend: &mut Backend) -> TOutcome {
         position: &cfg.position,
         stop: &cfg.stop,
         feed: &cfg.feed,
+        save_next_to_video: cfg.save_next_to_video,
         stamp_model: Some(catalog::TranslationModel::Light.id()),
         covered_after_progress: true,
     };

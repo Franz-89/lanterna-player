@@ -5,7 +5,7 @@ description: How audio and subtitle tracks are chosen automatically and by the u
 tags: [tracks, subtitles, audio, core]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T11:13:17+01:00
+timestamp: 2026-12-21T13:03:13+01:00
 covers: [core/src/media/tracks.rs, core/src/media/tracks/**, core/src/engine/player/subtitles.rs, windows/src/tracks.rs, windows/src/tracks/**, macos/Sources/Lanterna/tracks/**, macos/Tests/LanternaTests/tracks/**, linux/src/tracks.rs, linux/src/tracks/**, core/tests/integration/tracks_and_settings.rs]
 src_hash: a04e6feef7e8
 ---
@@ -16,7 +16,7 @@ FLOW:
 2. Choice rules: audio = the file's remembered track if still there, else first match of `audio_languages`, else the `default` track, else the first. Subtitle = remembered choice (Off beats even forced tracks; a remembered Track(id) if present), else by `SubtitleMode`: Off → none; Always → best by `subtitle_languages`; Auto → forced track in the audio language, else none when the audio already is in the preferred subtitle language, else the preferred-language track (non-forced first).
 3. User picks: `select_audio(id)` / `select_subtitle(Option<id>)` set `aid`/`sid` and save the choice in the file's prefs (`change_file_preferences`, only for the loaded file). `select_audio` is a no-op for merged Insta360 files (their graph takes the first file's audio).
 4. Cycling: `next_track_id(ids, current, allow_off)`: not selected or unknown → first; after the last → None (subtitles) or first (audio). Subtitles cycle off → 1 → … → last → off; audio never goes off. Result shown as an OSD with `track_label_parts`.
-5. External files: `add_subtitle_file` runs `sub-add <path> select`; mpv itself finds neighbours (`sub-auto=fuzzy`, `sub-file-paths=subs:Subs:sub:Subtitles`). Generated and translated subtitles use `replace_external_subtitle` (remove old tracks, add new, keep what was selected; features/speech-generation).
+5. External files: `add_subtitle_file` runs `sub-add <path> select`; mpv itself finds neighbours (`sub-auto=fuzzy`, `sub-file-paths=subs:Subs:sub:Subtitles`). Generated and translated subtitles use `replace_external_subtitle` (remove old tracks, add new, keep what was selected; features/speech-generation); a complete one is also saved next to the video, so mpv's `sub-auto` loads that copy on the next open, and `replace_external_subtitle` removes any external track whose file has the same bytes as the one it adds (`duplicate_subtitle_files`), keeping a single entry in the list.
 6. Settings change: `update_settings` re-runs only the subtitle choice (`rechoose_subtitle`, current audio kept) when subtitle mode or languages change. Audio passthrough updates `audio-spdif` live and keeps the dialogue filter out of the bitstream path.
 7. Bar clearance: `set_subtitle_bottom_inset(inset_px, window_height_px)` → `sub-pos` so text and ASS lines rise above the control bar; ASS lines with `\pos` stay.
 8. Secondary track: `select_secondary_subtitle` sets `secondary-sid`. `restore_subtitles` re-adds external files by path and picks the second track after FILE_LOADED. Independent delay, position and smaller scale use mpv's secondary options. The position follows the primary's overlay inset.

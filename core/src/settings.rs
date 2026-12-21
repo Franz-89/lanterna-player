@@ -175,6 +175,8 @@ pub struct Settings {
     pub translate_auto: bool,
     /// The user chose not to be asked about automatic subtitle translation again.
     pub translate_never_ask: bool,
+    /// Save complete generated and translated subtitles next to the video as `<name>.<language>.srt`.
+    pub save_subtitles_next_to_video: bool,
     /// Which local translation model to use (`auto`, `light`, `accurate`).
     #[serde(default)]
     pub translation_choice: TranslationChoice,
@@ -237,6 +239,7 @@ impl Settings {
             speech_turbo_rtf: None,
             translate_auto: false,
             translate_never_ask: false,
+            save_subtitles_next_to_video: true,
             translation_choice: TranslationChoice::default(),
             credentials_cleaned: false,
             cast_known_tvs: Vec::new(),

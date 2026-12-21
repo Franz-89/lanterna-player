@@ -249,6 +249,7 @@ impl App {
             position: Arc::clone(&self.speech.position),
             stop: Arc::clone(&handle.stop),
             slot: Arc::clone(&handle.slot),
+            save_next_to_video: self.settings.save_subtitles_next_to_video,
             feed: Arc::clone(&self.speech.feed),
             feed_run,
         };
