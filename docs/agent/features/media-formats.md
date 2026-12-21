@@ -5,7 +5,7 @@ description: Which files Lanterna treats as video, audio or subtitles by extensi
 tags: [core, media, formats]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T16:54:51+01:00
+timestamp: 2026-12-21T18:18:25+01:00
 covers: [core/src/media.rs, core/src/media/formats.rs, core/src/media/formats/**, core/src/media/commands.rs, core/src/common.rs, core/src/common/text.rs, macos/Sources/Lanterna/platform/MediaFiles.swift]
 src_hash: 8fcf137fb4c8
 ---
@@ -29,7 +29,7 @@ RULES:
 - Local file filtering is by extension. Direct HTTP(S) addresses are demuxed by mpv without an extension gate. Adding a format = adding the lowercase extension to the right list; every app and the installer pick it up from there.
 - Extensions are stored lowercase without the dot; comparison ignores ASCII case.
 - Audio files hide video-only commands: `video` capability = `has_media && !audio_file`; `flat_video` (fill screen, rotate, aspect) = video && !is_360 && !loading; `shuffle` needs >1 playlist entry; `playlist` is off in PiP.
-- Linux desktop file MimeType lists mime types, not extensions, and has no entry for insv/osv/lrv: those files do not offer Lanterna from the Linux file manager (macOS registers insv and osv document types in Info.plist; Windows associates every extension of both lists).
+- Linux desktop file MimeType lists mime types, not extensions (table in linux/src/platform/mime.rs, kept in step with the desktop file and metainfo by its tests). insv and osv have their own types `video/x-insta360-insv` and `video/x-dji-osv` from the shared-mime-info package file `linux/data/io.github.franz_89.lanterna-player.xml` (sub-class of video/mp4, 360 file icon); lrv maps to video/mp4. macOS registers insv and osv as a separate "360 video" document type in Info.plist (icon FileVideo360; video types use FileVideo, audio types FileAudio); Windows associates every extension of both lists.
 GOTCHAS:
 - A new extension must also be mapped on Linux (`.desktop` MimeType) and macOS (Info.plist `CFBundleDocumentTypes`) by hand; only Windows follows the core lists automatically.
 - A file mpv cannot play but whose extension is listed opens, then fails at load (`OpenRefused`/error event); a playable file with an unlisted extension is not selectable in pickers or playlists.

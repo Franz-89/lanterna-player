@@ -19,6 +19,14 @@ const CAPABILITIES: &str = r"Software\Lanterna\Capabilities";
 const REGISTERED: &str = r"Software\RegisteredApplications";
 const VIDEO: &str = "Lanterna.VideoFile";
 const AUDIO: &str = "Lanterna.AudioFile";
+const VIDEO_360: &str = "Lanterna.Video360File";
+/// Video extensions that belong to `VIDEO_360` instead of `VIDEO` (Insta360 and DJI 360 containers).
+const VIDEO_360_EXTENSIONS: &[&str] = &["insv", "osv"];
+/// Resource ids of the icons in lanterna.exe (windows/lanterna.rc). The registry refers to them by
+/// negative id, which does not depend on the order of the resources.
+const ICON_FILE_VIDEO: u32 = 2;
+const ICON_FILE_AUDIO: u32 = 3;
+const ICON_FILE_VIDEO_360: u32 = 4;
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Value {
@@ -41,9 +49,32 @@ pub enum Removal {
 }
 
 fn extensions() -> impl Iterator<Item = (String, &'static str)> {
-    [(VIDEO, VIDEO_EXTENSIONS), (AUDIO, AUDIO_EXTENSIONS)]
-        .into_iter()
-        .flat_map(|(id, list)| list.iter().map(move |ext| (format!(".{ext}"), id)))
+    let progid = |ext: &str| {
+        if VIDEO_360_EXTENSIONS.contains(&ext) {
+            VIDEO_360
+        } else if AUDIO_EXTENSIONS.contains(&ext) {
+            AUDIO
+        } else {
+            VIDEO
+        }
+    };
+    VIDEO_EXTENSIONS
+        .iter()
+        .chain(AUDIO_EXTENSIONS)
+        .map(move |ext| (format!(".{ext}"), progid(ext)))
+}
+
+/// Values an older install wrote that the current plan replaces: the 360 extensions used to list
+/// the video ProgID.
+pub fn stale_values() -> Vec<Removal> {
+    VIDEO_360_EXTENSIONS
+        .iter()
+        .map(|ext| Removal::Value(open_with(&format!(".{ext}")), VIDEO.into()))
+        .collect()
+}
+
+fn exe_icon(exe: &Path, id: u32) -> String {
+    format!(r#""{}",-{id}"#, exe.display())
 }
 
 fn open_with(ext: &str) -> String {
@@ -70,14 +101,27 @@ pub fn install_plan(
             value: Value::String(data.into()),
         })
     };
-    for (id, description) in [
-        (VIDEO, &options.file_type_video),
-        (AUDIO, &options.file_type_audio),
+    for (id, description, class_icon) in [
+        (
+            VIDEO,
+            &options.file_type_video,
+            exe_icon(&exe, ICON_FILE_VIDEO),
+        ),
+        (
+            AUDIO,
+            &options.file_type_audio,
+            exe_icon(&exe, ICON_FILE_AUDIO),
+        ),
+        (
+            VIDEO_360,
+            &options.file_type_video_360,
+            exe_icon(&exe, ICON_FILE_VIDEO_360),
+        ),
     ] {
         let key = format!(r"{CLASSES}\{id}");
         string(&key, "", description);
         string(&key, "FriendlyTypeName", description);
-        string(&format!(r"{key}\DefaultIcon"), "", &icon);
+        string(&format!(r"{key}\DefaultIcon"), "", &class_icon);
         string(&format!(r"{key}\shell\open"), "FriendlyAppName", "Lanterna");
         string(&format!(r"{key}\shell\open\command"), "", &command);
     }
@@ -137,6 +181,7 @@ pub fn uninstall_plan() -> Vec<Removal> {
     removals.extend([
         Removal::Tree(format!(r"{CLASSES}\{VIDEO}")),
         Removal::Tree(format!(r"{CLASSES}\{AUDIO}")),
+        Removal::Tree(format!(r"{CLASSES}\{VIDEO_360}")),
         Removal::Tree(APPLICATION.into()),
         Removal::Tree(CAPABILITIES.into()),
         Removal::Value(PRODUCT_KEY.into(), "AutoUpdate".into()),

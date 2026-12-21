@@ -10,6 +10,7 @@ pub struct InstallOptions {
     pub language: String,
     pub file_type_video: String,
     pub file_type_audio: String,
+    pub file_type_video_360: String,
     pub app_description: String,
     /// Replace a newer install with this older version. Off unless the user confirmed it
     /// (interactive) or passed `/ALLOW-DOWNGRADE` (silent).
@@ -25,6 +26,7 @@ impl InstallOptions {
             language: language.into(),
             file_type_video: text_in(texts, Key::FileTypeVideo).into(),
             file_type_audio: text_in(texts, Key::FileTypeAudio).into(),
+            file_type_video_360: text_in(texts, Key::FileTypeVideo360).into(),
             app_description: text_in(texts, Key::AppDescription).into(),
             allow_downgrade: false,
         }

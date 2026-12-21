@@ -100,6 +100,8 @@ final class ThemeSharedValuesTests: XCTestCase {
         XCTAssertEqual(Theme.lanternSize, 224)
         XCTAssertEqual(Theme.lanternTop, 49)
         XCTAssertEqual(Theme.lanternBase, 130)
+        XCTAssertEqual(Theme.lanternCompact, 0.58, accuracy: 0.0001)
+        XCTAssertEqual(Theme.lanternCompactGap, 10)
         XCTAssertEqual(Theme.emptyW, 448)
         XCTAssertEqual(Theme.emptyH, 320)
         XCTAssertEqual(Theme.emptyButtonW, 154)

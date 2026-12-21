@@ -45,7 +45,7 @@
             <key>LSHandlerRank</key>
             <string>Alternate</string>
             <key>CFBundleTypeIconFile</key>
-            <string>Lanterna</string>
+            <string>FileVideo</string>
             <key>LSItemContentTypes</key>
             <array>
                 <string>public.movie</string>
@@ -80,9 +80,7 @@
                 <string>io.github.franz-89.lanterna.evo</string>
                 <string>org.videolan.gxf</string>
                 <string>io.github.franz-89.lanterna.ivf</string>
-                <string>io.github.franz-89.lanterna.insv</string>
                 <string>io.github.franz-89.lanterna.lrv</string>
-                <string>io.github.franz-89.lanterna.osv</string>
                 <string>io.github.franz-89.lanterna.m1v</string>
                 <string>io.github.franz-89.lanterna.mj2</string>
                 <string>org.videolan.nsv</string>
@@ -97,13 +95,28 @@
         </dict>
         <dict>
             <key>CFBundleTypeName</key>
+            <string>360 video</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>CFBundleTypeIconFile</key>
+            <string>FileVideo360</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>io.github.franz-89.lanterna.insv</string>
+                <string>io.github.franz-89.lanterna.osv</string>
+            </array>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key>
             <string>Audio</string>
             <key>CFBundleTypeRole</key>
             <string>Viewer</string>
             <key>LSHandlerRank</key>
             <string>Alternate</string>
             <key>CFBundleTypeIconFile</key>
-            <string>Lanterna</string>
+            <string>FileAudio</string>
             <key>LSItemContentTypes</key>
             <array>
                 <string>public.audio</string>
@@ -402,6 +415,8 @@
         <dict>
             <key>UTTypeIdentifier</key>
             <string>io.github.franz-89.lanterna.insv</string>
+            <key>UTTypeIconFile</key>
+            <string>FileVideo360</string>
             <key>UTTypeDescription</key>
             <string>Insta360 video</string>
             <key>UTTypeConformsTo</key>
@@ -436,6 +451,8 @@
         <dict>
             <key>UTTypeIdentifier</key>
             <string>io.github.franz-89.lanterna.osv</string>
+            <key>UTTypeIconFile</key>
+            <string>FileVideo360</string>
             <key>UTTypeDescription</key>
             <string>DJI Osmo 360 video</string>
             <key>UTTypeConformsTo</key>

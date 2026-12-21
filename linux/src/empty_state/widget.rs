@@ -1,7 +1,7 @@
 //! The empty state: the amber lantern, the app name, a hint and the "open file" button, shown
 //! while no video is open (the same picture and proportions as windows/src/empty_state/empty.rs). With
-//! files to continue the lantern gives way to "Continue watching": up to five rows with a
-//! thumbnail, the name and the progress, as many as fit in the window.
+//! files to continue, a small lantern stays above "Continue watching": up to five rows with a
+//! thumbnail, the name and the progress, as many as fit under it.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -110,17 +110,12 @@ mod imp {
             p.fill_rrect(Rect::new(0.0, 0.0, w, h), 0.0, Color::black(1.0));
             let rows = self.shown_rows();
             if let Some(recent) = recent_layout(w, h, rows.len()) {
+                self.draw_lantern(&p, recent.lantern, recent.lantern_scale);
                 self.draw_recent(&p, &recent, &rows);
                 return;
             }
             let l = layout(w, h);
-            let g = theme::LANTERN_SIZE;
-            snapshot.save();
-            p.translate(l.lantern.0 + g / 2.0, l.lantern.1 + g / 2.0);
-            snapshot.scale(l.lantern_scale, l.lantern_scale);
-            p.translate(-g / 2.0, -g / 2.0);
-            p.lantern(Rect::new(0.0, 0.0, g, g));
-            snapshot.restore();
+            self.draw_lantern(&p, l.lantern, l.lantern_scale);
             p.text(
                 i18n::app_name(),
                 l.name,
@@ -151,6 +146,18 @@ mod imp {
             let entries = self.entries.borrow();
             let n = visible_rows((obj.width() as f32, obj.height() as f32), entries.len());
             entries[..n].to_vec()
+        }
+
+        /// The lantern picture at `at` (top left), scaled by `k` about its centre.
+        fn draw_lantern(&self, p: &Painter, at: (f32, f32), k: f32) {
+            let g = theme::LANTERN_SIZE;
+            let snapshot = p.snap;
+            snapshot.save();
+            p.translate(at.0 + g / 2.0, at.1 + g / 2.0);
+            snapshot.scale(k, k);
+            p.translate(-g / 2.0, -g / 2.0);
+            p.lantern(Rect::new(0.0, 0.0, g, g));
+            snapshot.restore();
         }
 
         fn draw_recent(&self, p: &Painter, l: &RecentLayout, rows: &[RecentEntry]) {

@@ -26,7 +26,9 @@ function ExtList($name) {
 }
 $videoExts = @(ExtList 'VIDEO_EXTENSIONS')
 $audioExts = @(ExtList 'AUDIO_EXTENSIONS')
-$exts = $videoExts + $audioExts
+$video360Exts = @('insv', 'osv')
+$videoExts = @($videoExts | Where-Object { $video360Exts -notcontains $_ })
+$exts = $videoExts + $video360Exts + $audioExts
 
 function Check($name, $ok) {
     $script:total++
@@ -159,7 +161,7 @@ try {
     Check 'RegisteredApplications entry' ((RegValue $sb 'Software\RegisteredApplications' 'Lanterna') -eq 'Software\Lanterna\Capabilities')
     Check 'automatic updates on by default (AutoUpdate = 1)' ((RegValue $sb 'Software\Lanterna' 'AutoUpdate') -eq 1)
     Check 'Language value written' (-not [string]::IsNullOrEmpty((RegValue $sb 'Software\Lanterna' 'Language')))
-    foreach ($group in @(@{ Exts = $videoExts; ProgID = 'Lanterna.VideoFile' }, @{ Exts = $audioExts; ProgID = 'Lanterna.AudioFile' })) {
+    foreach ($group in @(@{ Exts = $videoExts; ProgID = 'Lanterna.VideoFile' }, @{ Exts = $video360Exts; ProgID = 'Lanterna.Video360File' }, @{ Exts = $audioExts; ProgID = 'Lanterna.AudioFile' })) {
         $missing = $group.Exts | Where-Object { (RegNames $sb "Software\Classes\.$_\OpenWithProgids") -notcontains $group.ProgID }
         Check "OpenWithProgids for $($group.ProgID) ($($group.Exts.Count) extensions)" (-not $missing)
         $supported = RegNames $sb 'Software\Classes\Applications\lanterna.exe\SupportedTypes'
@@ -223,7 +225,7 @@ try {
     Check 'Applications key gone' (-not (RegExists $sb 'Software\Classes\Applications\lanterna.exe'))
     Check 'Capabilities key gone' (-not (RegExists $sb 'Software\Lanterna'))
     Check 'RegisteredApplications value gone' ((RegNames $sb 'Software\RegisteredApplications') -notcontains 'Lanterna')
-    foreach ($group in @(@{ Exts = $videoExts; ProgID = 'Lanterna.VideoFile' }, @{ Exts = $audioExts; ProgID = 'Lanterna.AudioFile' })) {
+    foreach ($group in @(@{ Exts = $videoExts; ProgID = 'Lanterna.VideoFile' }, @{ Exts = $video360Exts; ProgID = 'Lanterna.Video360File' }, @{ Exts = $audioExts; ProgID = 'Lanterna.AudioFile' })) {
         $left = $group.Exts | Where-Object { (RegNames $sb "Software\Classes\.$_\OpenWithProgids") -contains $group.ProgID }
         Check "OpenWithProgids values gone for $($group.ProgID)" (-not $left)
     }

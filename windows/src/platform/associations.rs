@@ -16,6 +16,8 @@ const VIDEO_CLASS: &str = "Software\\Classes\\Lanterna.VideoFile";
 
 const AUDIO_CLASS: &str = "Software\\Classes\\Lanterna.AudioFile";
 
+const VIDEO_360_CLASS: &str = "Software\\Classes\\Lanterna.Video360File";
+
 const CAPABILITIES_KEY: &str = "Software\\Lanterna\\Capabilities";
 
 struct RegistryKey(HKEY);
@@ -78,10 +80,15 @@ impl Drop for RegistryKey {
 fn association_values(lang: Lang) -> Vec<(&'static str, Vec<(&'static str, &'static str)>)> {
     let video = strings::text_in(lang, Key::FileTypeVideo);
     let audio = strings::text_in(lang, Key::FileTypeAudio);
+    let video_360 = strings::text_in(lang, Key::FileTypeVideo360);
     let description = strings::text_in(lang, Key::AppDescription);
     vec![
         (VIDEO_CLASS, vec![("", video), ("FriendlyTypeName", video)]),
         (AUDIO_CLASS, vec![("", audio), ("FriendlyTypeName", audio)]),
+        (
+            VIDEO_360_CLASS,
+            vec![("", video_360), ("FriendlyTypeName", video_360)],
+        ),
         (
             CAPABILITIES_KEY,
             vec![("ApplicationDescription", description)],

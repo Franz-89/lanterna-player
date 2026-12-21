@@ -2,6 +2,7 @@
 app_name = "Lanterna"
 file_type_video = "Lanterna-Videodatei"
 file_type_audio = "Lanterna-Audiodatei"
+file_type_video_360 = "Lanterna-360-Videodatei"
 app_description = "Schneller, schlanker Player für Videos und Musik."
 empty_hint = "Video hierher ziehen oder Ctrl+O drücken"
 open_file = "Datei öffnen"

@@ -2,6 +2,7 @@
 app_name = "Lanterna"
 file_type_video = "Lanterna 视频文件"
 file_type_audio = "Lanterna 音频文件"
+file_type_video_360 = "Lanterna 360 视频文件"
 app_description = "快速、轻量的视频和音乐播放器。"
 empty_hint = "将视频拖到此处或按 Ctrl+O"
 open_file = "打开文件"

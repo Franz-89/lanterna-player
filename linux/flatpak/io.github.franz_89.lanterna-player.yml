@@ -317,9 +317,14 @@ modules:
       - install -Dm755 linux/target/release/lanterna /app/bin/lanterna
       - install -Dm644 linux/data/io.github.franz_89.lanterna-player.desktop -t /app/share/applications
       - install -Dm644 linux/data/io.github.franz_89.lanterna-player.metainfo.xml -t /app/share/metainfo
+      # The MIME types of the Insta360 and DJI 360 files, with the icon they point to (exports must carry the app id).
+      - install -Dm644 linux/data/io.github.franz_89.lanterna-player.xml -t /app/share/mime/packages
       - |
         for d in linux/data/icons/hicolor/*/apps; do
           install -Dm644 "$d/io.github.franz_89.lanterna-player.png" "/app/share/icons/hicolor/${d#linux/data/icons/hicolor/}/io.github.franz_89.lanterna-player.png"
+        done
+        for f in linux/data/icons/hicolor/*/mimetypes/io.github.franz_89.lanterna-player.video-360.png; do
+          install -Dm644 "$f" "/app/share/icons/hicolor/${f#linux/data/icons/hicolor/}"
         done
       # What the About panel lists and opens (it looks in ../share/lanterna next to the executable).
       - install -Dm644 linux/flatpak/licenses-README.txt /app/share/lanterna/licenses/README.txt

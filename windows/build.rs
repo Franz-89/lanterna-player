@@ -8,6 +8,9 @@ fn main() {
     println!("cargo:rerun-if-changed=lanterna.rc");
     println!("cargo:rerun-if-changed=lanterna.manifest");
     println!("cargo:rerun-if-changed=assets/lanterna.ico");
+    println!("cargo:rerun-if-changed=assets/file-video.ico");
+    println!("cargo:rerun-if-changed=assets/file-audio.ico");
+    println!("cargo:rerun-if-changed=assets/file-video-360.ico");
     let rc = write_version_rc();
     embed_resource::compile(rc, embed_resource::NONE)
         .manifest_required()
@@ -168,6 +171,14 @@ fn write_version_rc() -> PathBuf {
         "\"assets/lanterna.ico\"",
         &format!("\"{dir}/assets/lanterna.ico\""),
     );
+    let base = ["file-video", "file-audio", "file-video-360"]
+        .iter()
+        .fold(base, |text, name| {
+            text.replace(
+                &format!("\"assets/{name}.ico\""),
+                &format!("\"{dir}/assets/{name}.ico\""),
+            )
+        });
     let text = format!(
         r#"{base}
 1 VERSIONINFO

@@ -5,7 +5,7 @@ description: What differs between the Windows, macOS and Linux apps today, which
 tags: [parity, platforms]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T16:25:16+01:00
+timestamp: 2026-12-21T18:18:25+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -37,6 +37,7 @@ GOTCHAS:
   - Casting an address: macOS and Linux disable the cast menu entry and button while an address plays (the TV cannot be given a stream the app does not serve, so it only fails); Windows still offers it.
   - Always on top: unavailable on Wayland, so Linux shows a hint (`pip_keep_on_top_hint`, linux/src/pip/ui.rs) and PiP is not pinned; the app cannot read or set its window position on Wayland, so Linux saves size and maximised state only, x/y stay 0 (linux/src/window/geometry.rs).
   - Window chrome: Windows uses the native caption and has no in-window top bar nor menu bar (context popup, taskbar thumbnail buttons); macOS has a custom top bar (TopBarView.swift), a full menu bar and a Dock menu; Linux has a libadwaita header bar (hidden in full screen and PiP) with a menu button and F10.
+  - File icons: Windows and macOS show Lanterna's own icons for video, audio and 360 (insv, osv) files (macOS `FileVideo`, `FileAudio`, `FileVideo360` in Info.plist; Windows per-extension associations). Linux can only do it for the 360 types, which are Lanterna's own MIME types (`linux/data/io.github.franz_89.lanterna-player.xml`, icon `video-360`); the icons of standard video and audio MIME types belong to the user's icon theme and an app cannot replace them.
   - Single instance: Windows tags the window and forwards files (windows/src/app/single.rs); Linux uses GApplication; macOS relies on LaunchServices.
   - Video surface: Windows embeds mpv in a native window (`wid`), macOS and Linux use the libmpv render API; Linux can switch to dmabuf offload with `LANTERNA_VIDEO=offload` (linux/src/video.rs).
   - Media sessions: SMTC (Windows), Now Playing (macOS), MPRIS (Linux): same feature, other OS API.
