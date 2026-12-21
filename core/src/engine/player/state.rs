@@ -6,6 +6,9 @@ use super::*;
 pub(super) struct FileCtx {
     pub(super) playlist: Option<FolderPlaylist>,
     pub(super) address: Option<String>,
+    /// The first file of an EDL timeline, and the optional start of the part explicitly opened.
+    pub(super) joined_path: Option<String>,
+    pub(super) joined_start: Option<f64>,
     pub(super) carry_speed: bool,
     pub(super) repeat: Repeat,
     pub(super) shuffle: bool,
@@ -16,7 +19,7 @@ pub(super) struct FileCtx {
     /// The load point published in `MediaInfo` for file-specific commands.
     pub(super) loaded_at: Option<Instant>,
     pub(super) kind: Option<MediaKind>,
-    /// Resume target just applied; saves are skipped until the position gets there.
+    /// Start target just applied; saves are skipped until playback reaches it.
     pub(super) guard: Option<(f64, Instant)>,
     pub(super) seek_flag: bool,
     /// The listener has been told about the end of this file (it hears of the first end only).
@@ -69,6 +72,13 @@ pub(super) struct FileCtx {
 }
 
 impl FileCtx {
+    pub(super) fn source_path(&self) -> Option<String> {
+        self.address
+            .clone()
+            .or_else(|| self.preview.as_ref().map(|p| p.identity.clone()))
+            .or_else(|| self.joined_path.clone())
+    }
+
     pub(super) fn is_loaded_at(&self, expected: Instant) -> bool {
         self.loaded && self.loaded_at == Some(expected)
     }

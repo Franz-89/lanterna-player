@@ -1,6 +1,36 @@
 //! Loading a file on the event thread: media, projection, resume, preferences and track choice.
 
 use super::*;
+use crate::media::split;
+
+#[derive(Default)]
+pub(super) struct LoadPlan {
+    pub(super) insta: Option<insta360_open::OpenPlan>,
+    joined: Option<Joined>,
+}
+
+struct Joined {
+    first: PathBuf,
+    edl: String,
+    start: Option<f64>,
+}
+
+impl LoadPlan {
+    pub(super) fn single(insta: insta360_open::OpenPlan) -> Self {
+        Self {
+            insta: Some(insta),
+            joined: None,
+        }
+    }
+
+    pub(super) fn identity<'a>(&'a self, path: &'a Path) -> &'a Path {
+        if let Some(joined) = &self.joined {
+            &joined.first
+        } else {
+            self.insta.as_ref().map_or(path, |p| p.main.as_path())
+        }
+    }
+}
 
 impl Shared {
     /// What the loaded file looks like to the casting table. While the LRV preview plays it is what
@@ -8,6 +38,9 @@ impl Shared {
     pub(super) fn cast_media(&self) -> Result<crate::cast::CastMedia> {
         let (cached, loaded) = {
             let f = lock(&self.file);
+            if f.joined_path.is_some() {
+                return Err(CoreError::Unsupported("casting a split recording".into()));
+            }
             (f.preview.as_ref().map(|p| p.cast.clone()), f.loaded)
         };
         match cached {
@@ -53,22 +86,64 @@ impl Shared {
     }
 
     pub(super) fn load_address(&self, address: &str) -> Result<()> {
-        let result = self.load_file(&mut lock(&self.file), Path::new(address), None, None, false);
+        let result = self.load_file(
+            &mut lock(&self.file),
+            Path::new(address),
+            None,
+            LoadPlan::default(),
+            false,
+        );
         self.flush_resume();
         result
     }
 
     pub(super) fn load(&self, path: &Path, playlist: Option<FolderPlaylist>) -> Result<()> {
-        let plan = self.insta_plan(path);
+        let plan = self.load_plan(path, split::for_file(path));
+        self.load_planned(path, playlist, plan)
+    }
+
+    pub(super) fn load_planned(
+        &self,
+        path: &Path,
+        playlist: Option<FolderPlaylist>,
+        plan: LoadPlan,
+    ) -> Result<()> {
         let result = self.load_file(&mut lock(&self.file), path, playlist, plan, false);
         self.flush_resume();
         result
     }
 
-    /// How to open `path` if it is an Insta360 file. Reads the files, so it runs before `file` is locked.
-    pub(super) fn insta_plan(&self, path: &Path) -> Option<insta360_open::OpenPlan> {
+    /// Reads the files before the playback state is locked.
+    pub(super) fn load_plan(
+        &self,
+        path: &Path,
+        split: Option<(split::Recording, f64)>,
+    ) -> LoadPlan {
         let hardware = lock(&self.settings).hardware_decoding;
-        insta360_open::plan(path, hardware)
+        if let Some((recording, start)) = split
+            && let Some((edl, twin)) = recording.edls()
+        {
+            let first = recording.first();
+            let insta = insta360_open::plan(first, hardware, true, twin.as_deref());
+            if !crate::video360::insta360::is_insta360_name(first)
+                || insta
+                    .as_ref()
+                    .is_some_and(|p| !p.missing_twin && !p.missing_lens)
+            {
+                return LoadPlan {
+                    insta,
+                    joined: Some(Joined {
+                        first: first.to_path_buf(),
+                        edl,
+                        start: (start > 0.0).then_some(start),
+                    }),
+                };
+            }
+        }
+        LoadPlan {
+            insta: insta360_open::plan(path, hardware, false, None),
+            joined: None,
+        }
     }
 
     /// `same_recording`: the file stands in for the one that plays (the LRV preview, or the original
@@ -78,19 +153,25 @@ impl Shared {
         f: &mut FileCtx,
         path: &Path,
         playlist: Option<FolderPlaylist>,
-        plan: Option<insta360_open::OpenPlan>,
+        plan: LoadPlan,
         same_recording: bool,
     ) -> Result<()> {
         if self.stop.load(Ordering::SeqCst) {
             return Err(CoreError::Shutdown);
         }
         // Insta360 loads can combine two lenses. Address loads restrict FFmpeg's I/O.
-        let target = plan.as_ref().map_or(path, |p| p.main.as_path());
+        let target = plan.identity(path);
         let source_address = address::from_path(target);
         let target_str = match source_address {
             Some(url) => address::mpv_address(url),
-            None => path_str(target)?.into(),
+            None => plan
+                .joined
+                .as_ref()
+                .map_or(path_str(target)?, |j| j.edl.as_str())
+                .into(),
         };
+        let joined = plan.joined.as_ref();
+        let plan = &plan.insta;
         self.record_resume(f);
         let previous = f.insta;
         let new = InstaFile::from_plan(plan.as_ref());
@@ -119,6 +200,8 @@ impl Shared {
         self.cancel_level_track();
         f.generation += 1;
         f.address = source_address.map(str::to_owned);
+        f.joined_path = joined.map(|_| target.to_string_lossy().into_owned());
+        f.joined_start = joined.and_then(|j| j.start);
         f.carry_speed = same_recording || (playlist.is_none() && source_address.is_none());
         if let Some(url) = source_address {
             log::debug!("opening address {}", address::log_label(url));
@@ -145,7 +228,7 @@ impl Shared {
         } else {
             None
         };
-        f.level_source = plan.as_ref().map(|_| target.to_path_buf());
+        f.level_source = (joined.is_none() && plan.is_some()).then(|| target.to_path_buf());
         f.level_request = None;
         f.seek_flag = false;
         f.eof_notified = false;
@@ -178,8 +261,7 @@ impl Shared {
         }
     }
 
-    /// Sets the per-file start position before playback can produce its first frame.
-    fn apply_resume(&self, key: Option<&str>, info: &MediaInfo) -> Option<f64> {
+    fn resume_start(&self, key: Option<&str>, info: &MediaInfo) -> Option<f64> {
         let rules = self.resume_rules(info.kind);
         if !lock(&self.settings).remember_position
             || info.duration < rules.min_duration
@@ -187,12 +269,16 @@ impl Shared {
         {
             return None;
         }
-        let start = lock(&self.resume).resume_position(key?, &rules)?;
+        lock(&self.resume).resume_position(key?, &rules)
+    }
+
+    /// Sets the start position before playback can produce its first frame.
+    fn set_start(&self, start: f64) -> Option<f64> {
         if let Err(e) = self
             .mpv
-            .set_property_string("file-local-options/start", &format!("{start:.3}"))
+            .set_property_string("file-local-options/start", &format!("{start:.9}"))
         {
-            log::warn!("cannot set the resume position: {e}");
+            log::warn!("cannot set the start position: {e}");
             return None;
         }
         Some(start)
@@ -392,8 +478,7 @@ impl Shared {
         let path = match &preview {
             Some((identity, ..)) => identity.clone(),
             None => f
-                .address
-                .clone()
+                .source_path()
                 .unwrap_or_else(|| self.mpv.get_property_string("path").unwrap_or_default()),
         };
         let key = source_key(Path::new(&path)).ok();
@@ -438,7 +523,14 @@ impl Shared {
             v.set_detected(detected);
         }
         let projection = self.apply_projection(keeps_view);
-        let mut info = read_media_info(&self.mpv, path, tracks, &list, projection);
+        let mut info = read_media_info(
+            &self.mpv,
+            path,
+            tracks,
+            &list,
+            projection,
+            f.joined_path.is_some(),
+        );
         info.insta360_missing_twin = insta.missing_twin || preview_missing_twin;
         info.insta360_missing_lens = insta.missing_lens || preview_missing_lens;
         info.insta360_preview = preview.is_some();
@@ -448,14 +540,19 @@ impl Shared {
         // The file's own rotation metadata plus the user's override, so portrait clips fit upright.
         info.video_rotation =
             combined_rotation(info.video_rotation, prefs.rotation.unwrap_or_default());
-        // The preview carries on from where the original was; the stored position is not applied.
-        info.resume_position = if preview.is_some() || f.position_carried {
+        // An explicitly opened part or a preview already has a start position.
+        let resume = if preview.is_some() || f.position_carried || f.joined_start.is_some() {
             None
         } else {
-            self.apply_resume(key.as_deref(), &info)
+            self.resume_start(key.as_deref(), &info)
         };
+        let start = f
+            .joined_start
+            .or(resume)
+            .and_then(|start| self.set_start(start));
+        info.resume_position = resume.and(start);
         f.key = key;
-        f.guard = info.resume_position.map(|s| (s, Instant::now()));
+        f.guard = start.map(|s| (s, Instant::now()));
         f.pending = Some(info);
         f.chosen = Some(choice);
     }

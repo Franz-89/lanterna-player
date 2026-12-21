@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Formats and 360° cameras Lanterna plays | Lanterna</title>
-<meta name="description" content="The 54 video and 48 audio file types, 8 subtitle formats and Insta360 and DJI 360° cameras Lanterna plays on Windows, macOS and Linux, and what it does not open.">
+<meta name="description" content="The 55 video and 48 audio file types, 8 subtitle formats and Insta360 and DJI 360° cameras Lanterna plays on Windows, macOS and Linux, and what it does not open.">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Formats and 360° cameras Lanterna plays">
-<meta property="og:description" content="The 54 video and 48 audio file types, 8 subtitle formats and Insta360 and DJI 360° cameras Lanterna plays on Windows, macOS and Linux, and what it does not open.">
+<meta property="og:description" content="The 55 video and 48 audio file types, 8 subtitle formats and Insta360 and DJI 360° cameras Lanterna plays on Windows, macOS and Linux, and what it does not open.">
 <meta property="og:url" content="https://lanternaplayer.com/formats.html">
 <meta property="og:image" content="https://lanternaplayer.com/share.jpg">
 <meta name="twitter:card" content="summary_large_image">
@@ -114,7 +114,7 @@
     <div class="wrap"><div class="hero-text grid hero__grid">
       <div class="hero__text span-5">
         <h1 id="hero-h">Video, music and 360° camera files Lanterna plays</h1>
-        <p class="hero__lead">54 video and 48 audio file types, 8 subtitle formats and raw 360° recordings from Insta360 and DJI cameras.</p>
+        <p class="hero__lead">55 video and 48 audio file types, 8 subtitle formats and raw 360° recordings from Insta360 and DJI cameras.</p>
         <div class="btn-row"><a class="btn btn--primary" href="index.html#download" data-download-btn>Download Lanterna</a><a class="btn btn--secondary" href="#cameras">See the camera table</a></div>
       </div>
       <div class="ly-collage span-6 start-7" role="img" aria-label="Lanterna playing a folder of MKV files, its audio and subtitle track menu, and its seek bar previews, beside lists of the video, audio, subtitle and 360° camera formats it opens">
@@ -179,8 +179,10 @@
         </table>
       </div>
       <ul class="fm-notes">
-        <li>A recording split into <code>_00_</code> and <code>_10_</code> files plays as one, and the playlist shows it once.</li>
-        <li>An Insta360 <code>.lrv</code> preview opens too. When the original plays too slowly, Lanterna switches to its preview at the same moment.</li>
+        <li>Lanterna joins matching, consecutive parts of GoPro, DJI and Insta360 recordings in the same folder. Opening a later part starts at its boundary, and you can seek across the entire recording. The folder playlist shows one entry under the first part's name.</li>
+        <li>Insta360 files with separate <code>_00_</code> and <code>_10_</code> lens files play together. Joined recordings use the first part's horizon correction where available.</li>
+        <li>An Insta360 <code>.lrv</code> preview opens too. For a single-part recording, Lanterna can switch to its preview at the same moment if the original plays too slowly.</li>
+        <li>GoPro MAX <code>.360</code> files support joining. Panoramic stitching for this format is unavailable.</li>
         <li>Horizon levelling can be turned off in the 360° menu.</li>
       </ul>
     </div>
@@ -235,14 +237,14 @@
         <p>Lanterna plays through libmpv and FFmpeg, so H.264, HEVC, VP9 and AV1 decode, on your graphics card where it can.</p>
       </div>
       <div class="grid fm-stats" data-moment="counter-rolls">
-        <div class="span-4"><p class="t-stat">54</p><p class="t-small muted">video file types</p></div>
+        <div class="span-4"><p class="t-stat">55</p><p class="t-small muted">video file types</p></div>
         <div class="span-4"><p class="t-stat">48</p><p class="t-small muted">audio file types</p></div>
         <div class="span-4"><p class="t-stat">8</p><p class="t-small muted">subtitle formats</p></div>
       </div>
       <div class="grid grid--top fm-lists">
         <div class="span-4">
           <h3>Video files</h3>
-          <p class="fm-ext"><span>mkv</span><span>mk3d</span><span>mp4</span><span>m4v</span><span>mov</span><span>qt</span><span>3gp</span><span>3g2</span><span>avi</span><span>divx</span><span>webm</span><span>wmv</span><span>asf</span><span>flv</span><span>f4v</span><span>ts</span><span>mts</span><span>m2ts</span><span>m2t</span><span>mpg</span><span>mpeg</span><span>m2v</span><span>vob</span><span>ogv</span><span>ogm</span><span>mxf</span><span>rm</span><span>rmvb</span><span>dv</span><span>3gpp</span><span>3gp2</span><span>m1v</span><span>mpe</span><span>m2p</span><span>tod</span><span>tp</span><span>trp</span><span>evo</span><span>wtv</span><span>dvr-ms</span><span>ivf</span><span>nut</span><span>y4m</span><span>amv</span><span>bik</span><span>mj2</span><span>dav</span><span>nsv</span><span>nuv</span><span>gxf</span><span>lrv</span><span>vro</span><span>insv</span><span>osv</span></p>
+          <p class="fm-ext"><span>mkv</span><span>mk3d</span><span>mp4</span><span>m4v</span><span>mov</span><span>qt</span><span>3gp</span><span>3g2</span><span>avi</span><span>divx</span><span>webm</span><span>wmv</span><span>asf</span><span>flv</span><span>f4v</span><span>ts</span><span>mts</span><span>m2ts</span><span>m2t</span><span>mpg</span><span>mpeg</span><span>m2v</span><span>vob</span><span>ogv</span><span>ogm</span><span>mxf</span><span>rm</span><span>rmvb</span><span>dv</span><span>3gpp</span><span>3gp2</span><span>m1v</span><span>mpe</span><span>m2p</span><span>tod</span><span>tp</span><span>trp</span><span>evo</span><span>wtv</span><span>dvr-ms</span><span>ivf</span><span>nut</span><span>y4m</span><span>amv</span><span>bik</span><span>mj2</span><span>dav</span><span>nsv</span><span>nuv</span><span>gxf</span><span>lrv</span><span>vro</span><span>insv</span><span>osv</span><span>360</span></p>
         </div>
         <div class="span-4">
           <h3>Audio files</h3>

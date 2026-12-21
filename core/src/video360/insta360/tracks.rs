@@ -12,21 +12,6 @@ pub(super) struct Mp4Tracks {
     pub(super) audio: bool,
 }
 
-/// The `moov` box of an MP4, found without touching `mdat`: top-level boxes are skipped by size.
-/// `None` when there is none or it does not fit in the file.
-pub(crate) fn find_moov<R: Read + Seek>(r: &mut R, len: u64, steps: &mut usize) -> Option<BoxHdr> {
-    let mut pos = 0u64;
-    while *steps < MAX_STEPS {
-        *steps += 1;
-        let h = box_header(r, pos, len, len)?;
-        if &h.kind == b"moov" {
-            return (h.end() <= len).then_some(h);
-        }
-        pos = h.end();
-    }
-    None
-}
-
 /// Reads the track list of an MP4 without touching `mdat`.
 pub(super) fn read_tracks<R: Read + Seek>(r: &mut R, len: u64) -> Option<Mp4Tracks> {
     let mut steps = 0usize;
@@ -150,14 +135,10 @@ pub fn inspect(path: &Path) -> Option<InsvInfo> {
 
     let (layout, trailer, has_audio) = match pair {
         Some((is_primary, _)) => {
-            let other = twin_of(path)?;
-            let other_exists = other.is_file();
-            let (primary, twin) = if is_primary {
-                (path.to_path_buf(), other_exists.then_some(other))
-            } else if other_exists {
-                (other, Some(path.to_path_buf()))
-            } else {
-                (path.to_path_buf(), None)
+            let other = super::naming::existing_file(twin_of(path)?);
+            let (primary, twin) = match (is_primary, other) {
+                (false, Some(other)) => (other, Some(path.to_path_buf())),
+                (_, other) => (path.to_path_buf(), other),
             };
             let trailer = if primary == path {
                 read_trailer_reader(&mut f, len)

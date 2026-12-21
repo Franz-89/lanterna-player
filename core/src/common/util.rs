@@ -35,6 +35,13 @@ pub(crate) fn canonical_media_path(path: &Path) -> std::io::Result<PathBuf> {
     std::fs::canonicalize(path).map(|p| normalize_media_separators(&p))
 }
 
+/// Directory containing a file, including a bare filename in the working directory.
+pub(crate) fn folder(path: &Path) -> &Path {
+    path.parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
+
 /// What reading one of the app's state files found.
 pub(crate) enum StateFile {
     Missing,

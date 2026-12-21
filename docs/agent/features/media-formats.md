@@ -5,15 +5,15 @@ description: Which files Lanterna treats as video, audio or subtitles by extensi
 tags: [core, media, formats]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T16:54:51+01:00
+timestamp: 2026-12-21T21:31:24+01:00
 covers: [core/src/media.rs, core/src/media/formats.rs, core/src/media/formats/**, core/src/media/commands.rs, core/src/common.rs, core/src/common/text.rs, macos/Sources/Lanterna/platform/MediaFiles.swift]
-src_hash: 8fcf137fb4c8
+src_hash: 1c914ad69f71
 ---
 PURPOSE: one list of media extensions for all apps (open dialogs, drag and drop, folder playlists, file associations), one `MediaKind` rule, and the platform-independent rules for what the playback menu offers. Keeps the three apps from drifting.
 ENTRY: core/src/media/formats.rs `kind_of_path`, `is_media_file`, `is_video_file`, `is_audio_file`, `VIDEO_EXTENSIONS`, `AUDIO_EXTENSIONS`, `SUBTITLE_EXTENSIONS`; core/src/media/commands.rs `capabilities`; macos/Sources/Lanterna/platform/MediaFiles.swift `MediaFiles`.
 FLOW:
 1. Callers ask `kind_of_path(path)`: extension lowercased (ASCII) → `MediaKind::Video` if in VIDEO_EXTENSIONS, `Audio` if in AUDIO_EXTENSIONS, else `None` (not media).
-2. Folder playlists (`core/src/library/playlist.rs`) keep files of the same kind as the opened one; `media_kind_from_tracks` (engine/player/media_info.rs) decides the kind of a loaded file from its tracks: any video track that is not cover art → Video, else Audio.
+2. GoPro MAX `.360` is a video extension and eligible for split playback. Folder playlists (`core/src/library/playlist.rs`) keep files of the same kind as the opened one; `media_kind_from_tracks` (engine/player/media_info.rs) decides the kind of a loaded file from its tracks: any video track that is not cover art → Video, else Audio.
 3. Menus: each app builds native menus, then calls `capabilities(CommandContext{has_media, audio_file, is_360, loading, pip, playlist_count})` to enable items.
 DATA:
 - `MediaKind` has two values only: Video, Audio. There is no image or playlist-file kind; images are never opened.

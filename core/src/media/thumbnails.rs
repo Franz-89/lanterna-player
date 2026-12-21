@@ -17,13 +17,13 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crate::common::util::{file_key, fnv1a64};
+use crate::common::util::{file_key, fnv1a64, folder};
 use crate::engine::mpv::{EndFileReason, Mpv, MpvEvent, MpvLib};
 use crate::engine::player::{media_kind_from_tracks, parse_tracks};
 use crate::error::{CoreError, Result};
-use crate::media::address;
 use crate::media::formats::MediaKind;
 use crate::media::tracks::TrackKind;
+use crate::media::{address, split};
 use crate::video360::dji;
 use crate::video360::insta360::open::mpv_quote;
 use crate::video360::insta360::{self, Layout, TrailerInfo};
@@ -38,12 +38,13 @@ static INSTANCE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy)]
 enum Request {
-    Thumbnail(u64),
+    Thumbnail(f64),
     CoverArt,
 }
 
 struct Job {
     path: PathBuf,
+    source: PathBuf,
     out: PathBuf,
     request: Request,
     tx: Sender<Result<Option<PathBuf>>>,
@@ -141,29 +142,46 @@ impl ThumbnailGenerator {
             return Err(CoreError::InvalidArgument(format!("invalid time: {secs}")));
         }
         let start = (secs as u64 / BUCKET_SECS) * BUCKET_SECS;
-        self.request(path, Request::Thumbnail(start))?
-            .ok_or_else(|| CoreError::Io(format!("no frame produced at {start}s")))
+        let no_frame = || CoreError::Io(format!("no frame produced at {start}s"));
+        let recording = if address::from_path(path).is_none() {
+            split::for_file(path)
+        } else {
+            None
+        };
+        let (source, local) = match &recording {
+            Some((run, _)) => run.part_at(start as f64).ok_or_else(no_frame)?,
+            None => (path, start as f64),
+        };
+        self.request(path, source, Request::Thumbnail(local))?
+            .ok_or_else(no_frame)
     }
 
     /// Returns a cached JPEG from an embedded cover or the path to a sibling cover image.
     /// Returns `None` for video files and for audio files without a cover. Shares the thumbnail
     /// worker and its cancellation rules.
     pub fn cover_art(&self, path: &Path) -> Result<Option<PathBuf>> {
-        self.request(path, Request::CoverArt)
+        self.request(path, path, Request::CoverArt)
     }
 
-    fn request(&self, path: &Path, request: Request) -> Result<Option<PathBuf>> {
-        let key = match address::from_path(path) {
+    fn request(&self, path: &Path, source: &Path, request: Request) -> Result<Option<PathBuf>> {
+        let key = match address::from_path(source) {
             Some(url) => {
                 if matches!(request, Request::CoverArt) {
                     return Ok(None);
                 }
                 format!("{:016x}", fnv1a64(url.as_bytes()))
             }
-            None => file_key(path)?,
+            None => file_key(source)?,
         };
         let name = match request {
-            Request::Thumbnail(start) => format!("{start:08}{}.jpg", thumbnail_version_tag(path)),
+            Request::Thumbnail(start) => {
+                let version = thumbnail_version_tag(source);
+                if start.fract() == 0.0 {
+                    format!("{start:08.0}{version}.jpg")
+                } else {
+                    format!("{start:.9}{version}.jpg")
+                }
+            }
             Request::CoverArt => "cover.jpg".to_string(),
         };
         let out = self.cache_dir.join(key).join(name);
@@ -187,6 +205,7 @@ impl ThumbnailGenerator {
             q.jobs = kept;
             q.jobs.push_back(Job {
                 path: path.to_path_buf(),
+                source: source.to_path_buf(),
                 out,
                 request,
                 tx,
@@ -271,10 +290,10 @@ fn produce(
     }
     clear_frames(work);
     let path = job
-        .path
+        .source
         .to_str()
         .ok_or_else(|| CoreError::InvalidArgument("path is not valid UTF-8".into()))?;
-    let remote = address::from_path(&job.path);
+    let remote = address::from_path(&job.source);
     let target = remote.map_or_else(|| path.into(), address::mpv_address);
     let options = match job.request {
         Request::Thumbnail(start) if remote.is_some() => {
@@ -285,7 +304,7 @@ fn produce(
                 address::load_options()
             )
         }
-        Request::Thumbnail(start) => match cached_filter(filters, &job.path) {
+        Request::Thumbnail(start) => match cached_filter(filters, &job.source) {
             Some(filter) => format!("start={start},{filter}"),
             None => format!("start={start}"),
         },
@@ -499,13 +518,9 @@ fn select_cover(mpv: &Mpv) -> Result<CoverSource> {
 }
 
 fn folder_cover(path: &Path) -> Option<PathBuf> {
-    let dir = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
     let stems = ["cover", "folder", "front", "albumart"];
     let extensions = ["jpg", "jpeg", "png"];
-    std::fs::read_dir(dir)
+    std::fs::read_dir(folder(path))
         .ok()?
         .filter_map(|entry| {
             let candidate = entry.ok()?.path();

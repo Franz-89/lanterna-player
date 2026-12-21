@@ -22,6 +22,7 @@ pub const MIME_BY_EXTENSION: &[(&str, &[&str])] = &[
     ("insv", &["video/mp4"]),
     // DJI Osmo 360 recordings: the same, MP4 files without a pattern of their own.
     ("osv", &["video/mp4"]),
+    ("360", &["video/mp4"]),
     ("mov", &["video/quicktime"]),
     ("qt", &["video/quicktime"]),
     ("3gp", &["video/3gpp"]),

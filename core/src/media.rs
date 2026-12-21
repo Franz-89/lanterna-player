@@ -8,5 +8,6 @@ pub mod intro;
 pub mod next_episode;
 pub mod skip;
 pub mod sleep;
+pub(crate) mod split;
 pub mod thumbnails;
 pub mod tracks;

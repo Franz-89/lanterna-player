@@ -45,8 +45,7 @@ use std::fs::File;
 use std::io::{Read, Seek};
 use std::path::Path;
 
-use crate::video360::insta360::find_moov;
-use crate::video360::projection::{BoxHdr, be32, box_header, children, read_at};
+use crate::video360::projection::{BoxHdr, be32, box_header, children, find_moov, read_at};
 
 /// Largest sample read (the first one is about 6.7 KB).
 const MAX_SAMPLE: u64 = 1024 * 1024;
