@@ -2,7 +2,7 @@ use super::*;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::sync::mpsc::{self, Receiver};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The tests share the process's one listener, which has room for one session at a time.
 fn serial() -> std::sync::MutexGuard<'static, ()> {
@@ -124,6 +124,22 @@ fn event(reader: &mut impl BufRead) -> serde_json::Value {
     panic!("no state event");
 }
 
+/// The port is closed after a stop. Another test that starts a program at this very moment holds a copy of the
+/// listening socket until the program runs, so a connection may still get through for an instant: nobody serves it.
+fn assert_port_closes(host: &str, target: &str) {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while let Ok(mut stream) = TcpStream::connect(host) {
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
+        let _ = write!(stream, "GET {target} HTTP/1.1\r\nHost: {host}\r\n\r\n");
+        let mut answer = [0; 1];
+        assert!(
+            !matches!(stream.read(&mut answer), Ok(n) if n > 0),
+            "a stopped session answers"
+        );
+        assert!(Instant::now() < deadline, "the port stays open");
+    }
+}
+
 #[test]
 fn a_session_serves_the_page_refuses_a_wrong_code_and_closes_on_stop() {
     let _serial = serial();
@@ -143,7 +159,7 @@ fn a_session_serves_the_page_refuses_a_wrong_code_and_closes_on_stop() {
     assert!(remote.start(page(), true).is_err(), "one session at a time");
     remote.stop();
     assert!(!remote.is_on());
-    assert!(TcpStream::connect(&host).is_err(), "the port still answers");
+    assert_port_closes(&host, &target);
     // A new session has a new code.
     let again = remote.start(page(), true).unwrap();
     assert_ne!(again.code, session.code);
