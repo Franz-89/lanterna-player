@@ -642,6 +642,14 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         true,
         Some("d"),
     ));
+    if s.audio_passthrough {
+        audio.push(plain(
+            Action::VolumePassthrough,
+            i18n::text(i18n::Key::VolumePassthrough),
+            false,
+            None,
+        ));
+    }
     let mut subtitles = subtitle_track_entries(s, video);
     subtitles.push(Entry::Separator);
     subtitles.push(plain(
@@ -761,6 +769,12 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         sleep_submenu(&s.sleep),
     ];
     let video_items = vec![
+        plain(
+            Action::ShowStatistics,
+            i18n::text(i18n::Key::StatisticsTitle),
+            s.has_media && !s.pip,
+            Some("<Control>i"),
+        ),
         Entry::Submenu {
             label: i18n::menu_aspect().into(),
             enabled: video,
@@ -835,12 +849,24 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             items: build_cast(&s.cast),
         },
         Entry::Separator,
-        plain(
-            Action::OpenFile,
-            i18n::menu_open_file(),
-            true,
-            Some("<Control>o"),
-        ),
+        Entry::Submenu {
+            label: i18n::text(i18n::Key::MenuOpen).into(),
+            enabled: true,
+            items: vec![
+                plain(
+                    Action::OpenFile,
+                    i18n::menu_open_file(),
+                    true,
+                    Some("<Control>o"),
+                ),
+                plain(
+                    Action::OpenAddress,
+                    i18n::text(i18n::Key::MenuAddress),
+                    true,
+                    Some("<Control>l"),
+                ),
+            ],
+        },
         recent_menu(s),
         plain(
             Action::OpenSettings,

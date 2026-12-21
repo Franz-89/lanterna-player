@@ -344,7 +344,7 @@ impl Player {
             *lock(&s.view_dirty) = true;
             s.view_cv.notify_one();
         }
-        let f = lock(&s.file);
+        let mut f = lock(&s.file);
         if old.audio_passthrough != new.audio_passthrough {
             log::debug!("audio passthrough setting: {}", new.audio_passthrough);
             // Give mpv an unfiltered chain before it negotiates bitstream output.
@@ -355,6 +355,12 @@ impl Player {
                 s.mpv
                     .set_property_string("audio-spdif", spdif_codecs(new.audio_passthrough)),
             );
+            // Switched off, or off and on again: a load that fell back tries the bitstream anew.
+            if new.audio_passthrough {
+                s.retry_bitstream(&mut f);
+            } else {
+                s.bitstream_declined.store(false, Ordering::SeqCst);
+            }
             if !new.audio_passthrough {
                 apply(s.update_dialogue_filter(false));
             }
@@ -366,6 +372,10 @@ impl Player {
                 "audio-device",
                 new.audio_device.as_deref().unwrap_or("auto"),
             ));
+            // Another device may take the bitstream the last one refused.
+            if new.audio_passthrough {
+                s.retry_bitstream(&mut f);
+            }
         } else if old.clearer_dialogue != new.clearer_dialogue {
             apply(s.update_dialogue_filter(f.loaded));
         }

@@ -89,9 +89,18 @@ impl Inner {
         self.cast.borrow().active.is_some()
     }
 
-    /// The cast button is shown: a TV is known and a file is loaded.
+    /// The cast button is shown: a TV is known and a local file is loaded. A network address is
+    /// not offered: the cast sender serves files from this PC and would only pause the playback
+    /// before failing.
     fn cast_available(&self) -> bool {
-        self.s.borrow().wanted && !self.cast.borrow().devices.is_empty()
+        self.s.borrow().wanted && !self.cast.borrow().devices.is_empty() && !self.playing_address()
+    }
+
+    /// What plays is an HTTP or HTTPS address.
+    pub(crate) fn playing_address(&self) -> bool {
+        self.controller
+            .media()
+            .is_some_and(|m| lanterna_core::media::address::parse(&m.path).is_ok())
     }
 
     /// Duration the bar shows: the TV's while casting.

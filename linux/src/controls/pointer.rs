@@ -140,11 +140,14 @@ impl Inner {
                 w.pressed = true;
             }
         });
+        // The receiver sets the volume: the press says so and starts no drag.
+        let locked = id == WidgetId::Volume && self.passthrough_volume_notice();
         {
             let mut s = self.s.borrow_mut();
             s.pressed = Some(id);
             s.drag = match id {
                 WidgetId::Seek => Drag::Seek,
+                WidgetId::Volume if locked => Drag::None,
                 WidgetId::Volume => Drag::Volume,
                 _ => Drag::None,
             };

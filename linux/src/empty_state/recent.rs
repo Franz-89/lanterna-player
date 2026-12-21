@@ -17,10 +17,7 @@ pub use lanterna_core::library::recent::progress;
 
 /// The name a recent file is listed under.
 pub fn recent_name(path: &Path) -> String {
-    path.file_name()
-        .unwrap_or(path.as_os_str())
-        .to_string_lossy()
-        .into_owned()
+    lanterna_core::media::address::display_name(path)
 }
 
 /// Where "Continue watching" resumes the entry; `None` when it starts from the beginning.
@@ -59,6 +56,15 @@ pub enum Request {
     Stop,
 }
 
+/// The path a recent entry is stored under: a file's absolute path, a network address as it is
+/// (made absolute it would turn into a path under the current folder).
+pub fn absolute_media_path(path: PathBuf) -> PathBuf {
+    if lanterna_core::media::address::from_path(&path).is_some() {
+        return path;
+    }
+    std::path::absolute(&path).unwrap_or(path)
+}
+
 /// The thread that owns `recent.json`. Every answer carries the generation of the request, so a
 /// list that was cleared meanwhile is not shown again.
 pub struct Worker {
@@ -84,7 +90,7 @@ impl Worker {
                             (generation, false)
                         }
                         Request::Touch(progress, generation) => {
-                            let path = std::path::absolute(&progress.path).unwrap_or(progress.path);
+                            let path = absolute_media_path(progress.path);
                             list.touch(&path, progress.position, progress.duration);
                             (generation, true)
                         }
