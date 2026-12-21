@@ -184,3 +184,20 @@ final class VolumeStepTests: XCTestCase {
         XCTAssertEqual(InputController.steppedVolume(from: 2, steps: -1, step: 5), 0)
     }
 }
+
+final class WheelTargetTests: XCTestCase {
+    func testA360VideoZoomsExceptOverTheVolumeControls() {
+        XCTAssertEqual(WheelTarget.of(is360: true, command: false, overVolumeControl: false), .zoom)
+        XCTAssertEqual(WheelTarget.of(is360: true, command: true, overVolumeControl: false), .zoom)
+        XCTAssertEqual(WheelTarget.of(is360: true, command: false, overVolumeControl: true), .volume)
+        XCTAssertEqual(WheelTarget.of(is360: true, command: true, overVolumeControl: true), .zoom)
+    }
+
+    func testFlatVideoKeepsTheVolume() {
+        for command in [false, true] {
+            for over in [false, true] {
+                XCTAssertEqual(WheelTarget.of(is360: false, command: command, overVolumeControl: over), .volume)
+            }
+        }
+    }
+}

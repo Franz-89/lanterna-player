@@ -407,3 +407,20 @@ fn empty_state_keeps_plain_up_and_down() {
     ));
     assert!(!commands::empty_state_owns_arrows(gdk::Key::Left, none));
 }
+
+#[test]
+fn the_wheel_zooms_a_360_video_except_over_the_volume_controls() {
+    assert_eq!(wheel_target(true, false, false), WheelTarget::Zoom);
+    assert_eq!(wheel_target(true, true, false), WheelTarget::Zoom);
+    assert_eq!(wheel_target(true, false, true), WheelTarget::Volume);
+    assert_eq!(wheel_target(true, true, true), WheelTarget::Zoom);
+}
+
+#[test]
+fn the_wheel_is_the_volume_on_flat_video() {
+    for ctrl in [false, true] {
+        for over in [false, true] {
+            assert_eq!(wheel_target(false, ctrl, over), WheelTarget::Volume);
+        }
+    }
+}

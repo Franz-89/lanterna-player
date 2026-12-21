@@ -222,31 +222,26 @@ final class InputController {
 
     // MARK: Scrolling
 
-    /// Wheel: one volume step per notch. Trackpad: vertical changes the volume, horizontal seeks in
+    /// Wheel: one volume step (zoom step on a 360 video) per notch. Trackpad: vertical changes the volume or zooms, horizontal seeks in
     /// proportion to the distance (keyframes while the fingers move, an exact seek when they lift).
     func scrollWheel(_ event: NSEvent) {
         guard controls.hasMedia else { return }
         let inverted = event.isDirectionInvertedFromDevice
         let up = inverted ? -event.scrollingDeltaY : event.scrollingDeltaY
         let forward = inverted ? event.scrollingDeltaX : -event.scrollingDeltaX
-        // ⌘ + scroll zooms 360 video (the plain wheel stays the volume).
-        if event.modifierFlags.contains(.command), controls.look.is360 {
-            if event.hasPreciseScrollingDeltas {
-                guard event.momentumPhase.isEmpty, up != 0 else { return }
-                controls.look.zoom(factor: Look360.zoomFactor(forScrollPoints: Double(up)))
-            } else if up != 0 {
-                controls.look.zoom(notches: up > 0 ? 1 : -1)
-            }
-            return
-        }
+        // On a 360 video the scroll zooms (⌘ also over the volume controls); otherwise it is the volume.
+        let target = WheelTarget.of(
+            is360: controls.look.is360,
+            command: event.modifierFlags.contains(.command),
+            overVolumeControl: isOverVolumeControl(event))
         guard event.hasPreciseScrollingDeltas else {
-            if up != 0 { stepVolume(by: up > 0 ? 1 : -1) }
+            if up != 0 { applyWheel(target, steps: up > 0 ? 1 : -1) }
             return
         }
         guard event.momentumPhase.isEmpty else { return }
         if event.phase.contains(.began) || event.phase.contains(.mayBegin) { finishScroll(); scroll.reset() }
         let steps = scroll.add(forward: forward, up: up)
-        if steps != 0 { stepVolume(by: steps) }
+        if steps != 0 { applyWheel(target, steps: steps) }
         if scroll.axis == .horizontal { seekWithScroll() }
         if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
             finishScroll()
@@ -257,6 +252,22 @@ final class InputController {
             scrollEnd = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
         }
+    }
+
+    /// `steps` notches (positive: up) of the wheel for the zoom or the volume.
+    private func applyWheel(_ target: WheelTarget, steps: Int) {
+        switch target {
+        case .zoom: controls.look.zoom(notches: Double(steps))
+        case .volume: stepVolume(by: steps)
+        }
+    }
+
+    /// True when the pointer of a scroll event is on the speaker button or the volume slider.
+    private func isOverVolumeControl(_ event: NSEvent) -> Bool {
+        let bar = controls.bar
+        guard !bar.isHidden, bar.alphaValue > 0 else { return false }
+        let point = bar.convert(event.locationInWindow, from: nil)
+        return bar.mute.frame.contains(point) || bar.volume.frame.contains(point)
     }
 
     private func seekWithScroll() {

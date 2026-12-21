@@ -166,7 +166,7 @@ fn view_setters_clamp_wrap_and_reach_mpv() {
         assert_eq!(f.player.view(), ViewState::default());
         f.player.set_view(190.0, 120.0, 10.0).unwrap();
         let v = f.player.view();
-        assert_eq!((v.yaw, v.pitch, v.fov), (-170.0, 90.0, 30.0));
+        assert_eq!((v.yaw, v.pitch, v.fov), (-170.0, 90.0, 25.0));
         f.player.set_view(10.0, -20.0, 200.0).unwrap();
         assert_eq!(
             (
@@ -184,7 +184,7 @@ fn view_setters_clamp_wrap_and_reach_mpv() {
         f.player.zoom_view(2.0).unwrap();
         assert_eq!(f.player.view().fov, 45.0);
         f.player.zoom_view(100.0).unwrap();
-        assert_eq!(f.player.view().fov, 30.0);
+        assert_eq!(f.player.view().fov, 25.0);
         f.player.zoom_view(0.01).unwrap();
         assert_eq!(f.player.view().fov, 120.0);
         assert!(matches!(

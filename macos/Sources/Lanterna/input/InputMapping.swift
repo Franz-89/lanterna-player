@@ -219,3 +219,14 @@ enum MonitorRouting {
         return handle(owner, event)
     }
 }
+
+/// What a turn of the wheel or a two-finger scroll does when no panel takes it.
+enum WheelTarget: Equatable {
+    case zoom, volume
+
+    /// Flat video, and the speaker button or volume slider, change the volume; elsewhere on a 360
+    /// video the scroll zooms, and ⌘+scroll zooms even over those controls.
+    static func of(is360: Bool, command: Bool, overVolumeControl: Bool) -> WheelTarget {
+        is360 && (command || !overVolumeControl) ? .zoom : .volume
+    }
+}

@@ -4,7 +4,7 @@ use crate::app::App;
 use crate::app::{Drag, TIMER_CLICK, VideoPress};
 use crate::draw::anim::Target;
 use crate::draw::widgets::WidgetId;
-use crate::input::Command;
+use crate::input::{Command, WheelTarget, wheel_target};
 use crate::theme;
 use crate::window;
 use windows::Win32::Foundation::POINT;
@@ -280,15 +280,18 @@ impl App {
             self.flush();
             return;
         }
-        if Self::mods().ctrl && self.is_360() {
-            // Ctrl+wheel zooms a 360 video; the plain wheel stays the volume.
-            self.zoom_view(f64::from(delta) / 120.0);
-            self.flush();
-            return;
-        }
+        let over_volume = matches!(
+            self.hit(at.0, at.1),
+            Some(WidgetId::Mute | WidgetId::Volume)
+        );
+        let target = wheel_target(self.is_360(), Self::mods().ctrl, over_volume);
         let steps = self.wheel_rest.push(delta);
         if steps != 0 {
-            self.execute(Command::VolumeStep(steps));
+            match target {
+                // Wheel up (positive) zooms in.
+                WheelTarget::Zoom => self.zoom_view(f64::from(steps)),
+                WheelTarget::Volume => self.execute(Command::VolumeStep(steps)),
+            }
         }
         self.flush();
     }

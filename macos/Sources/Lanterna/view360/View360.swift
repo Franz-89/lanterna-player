@@ -22,7 +22,7 @@ enum Look360 {
     /// Zoom factor of one wheel notch and of one ⌘+ / ⌘− press.
     static let zoomStep = 1.1
     /// Limits of the horizontal field of view (the core's `FOV_MIN` and `FOV_MAX`).
-    static let fovMin = 30.0, fovMax = 120.0
+    static let fovMin = 25.0, fovMax = 120.0
     /// Length of the animated return to the initial view.
     static let resetDuration: TimeInterval = 0.250
 
