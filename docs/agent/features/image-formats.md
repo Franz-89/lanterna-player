@@ -5,9 +5,9 @@ description: How core recognises still and animated images from their content, w
 tags: [core, image, formats, playback]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T23:38:23+01:00
+timestamp: 2026-12-21T23:47:01+01:00
 covers: [core/src/image.rs, core/src/image/**, core/src/engine/player/image_view.rs, core/tests/integration/image.rs]
-src_hash: 6dd6d1d05297
+src_hash: 93056ce25412
 ---
 PURPOSE: open photos and animations in the same window and mpv instance as videos, with rules of their own kept out of the video code.
 ENTRY: core/src/image/sniff.rs `sniff(path) → Option<Sniffed>`; format.rs `ImageFormat`, `format_of_path`; orientation.rs `rotation`; playback.rs `load_options`, `has_timeline`. Called by `Shared::load_plan` / `load_file` / `on_preloaded` (core/src/engine/player/load.rs).
@@ -27,7 +27,7 @@ RULES:
 - `panscan` and aspect chosen for videos are off for images (per-file options) and return with the next video.
 - Slideshow: a picture stays for the interval, at least one pass of its animation; zoom, pan, rotation restart the wait; a broken file counts as shown; a video plays to its end, then core steps and does NOT send `on_end_of_file(Eof)`, or apps would step twice. List end: wraps with `Repeat::Folder`, else stops. Opening something else stops it; next/previous keep it.
 - Content decides format; extension only for formats without signature (`ImageFormat::allows_extension_fallback`).
-- Still: `image-display-duration=inf`, `keep-open=no`. With `keep-open=yes` a broken image fails without any event.
+- Still: `image-display-duration=inf`, `keep-open=no`. With `keep-open=yes` a broken image fails without any event. A file that mpv takes for a picture from its name alone (empty, foreign content) gets the same options in `on_preloaded` (`STILL_OPTIONS`).
 - Animation shorter than `TIMELINE_MIN_SECS` (10 s) or of unknown length, GIF/APNG/WebP: demuxer loops (`ignore_loop=0`), never `loop-file=inf`, which restarts thousands of times per second on short APNG and WebP. AVIF: `loop-file`, its demuxer has no loop.
 - Longer animation: `loop-file` plus seekable cache, so time and duration stay those of one pass.
 - Without timeline `PlaybackState` position and duration stay 0: mpv's grow over the loops.

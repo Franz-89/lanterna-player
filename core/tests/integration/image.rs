@@ -715,3 +715,47 @@ fn slideshow_plays_video_to_end_without_cutting_and_steps_once() {
         f.player.shutdown();
     });
 }
+
+#[test]
+fn a_video_opened_after_a_finished_animation_plays_at_once() {
+    if !sample_or_skip("h264-1080p.mp4", true) {
+        return;
+    }
+    run_mpv(30, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        let gif = write_file(dir.path(), "once.gif", &make_gif(3, 10, None));
+        let f = start(&dll, |_| {});
+        open_path_and_wait(&f, &gif);
+        wait_for(5, "the animation rests on its last frame", || {
+            f.player.mpv_property("eof-reached").ok().as_deref() == Some("yes")
+        });
+        open_and_wait(&f, "h264-1080p.mp4");
+        wait_for(5, "the video plays", || {
+            let s = f.player.state();
+            !s.paused && s.position > 0.3
+        });
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn an_empty_or_foreign_file_named_as_an_image_reports_an_error() {
+    run_mpv(30, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        let f = start(&dll, |_| {});
+        for (name, bytes) in [
+            ("empty.jpg", &b""[..]),
+            ("empty.gif", &b""[..]),
+            ("zeros.png", &[0u8; 4096][..]),
+            ("text.webp", &b"this is not a picture\n"[..]),
+        ] {
+            let path = write_file(dir.path(), name, bytes);
+            let before = f.rec.errors.lock().unwrap().len();
+            let opened = f.player.open(&path);
+            if opened.is_ok() {
+                wait_for(5, name, || f.rec.errors.lock().unwrap().len() > before);
+            }
+        }
+        f.player.shutdown();
+    });
+}
