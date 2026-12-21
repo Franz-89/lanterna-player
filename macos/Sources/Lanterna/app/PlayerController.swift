@@ -72,6 +72,10 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
         AppSettingsFile.save(new)
     }
 
+    /// Called when a file starts by a way other than `open(_:refused:failed:)`: a step in the folder, a playlist item,
+    /// the next episode. A question about another file stops waiting then.
+    var onStartingFile: (() -> Void)?
+
     /// Opens a file before the window exists (start-up, on its own thread): nothing plays yet, so nothing
     /// has to be kept when it fails.
     func open(_ path: String) throws {
@@ -185,6 +189,7 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     /// `play` also starts playback: mpv pauses at the end of a file, and a step made by the player itself (repeat
     /// folder) must carry on.
     func stepFile(forward: Bool, play: Bool = false) {
+        onStartingFile?()
         cast?.leaveForNewFile()
         speech?.opening()
         subtitleSync?.tracksChanged()

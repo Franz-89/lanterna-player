@@ -10,6 +10,7 @@ enum Insta360FullResolution {
 
     /// A cheap test on the name alone, so an ordinary open pays nothing: only `LRV_…` recordings can be previews.
     static func mayBePreview(_ path: String) -> Bool {
+        guard !path.contains("://") else { return false }
         let url = URL(fileURLWithPath: path)
         return url.lastPathComponent.uppercased().hasPrefix("LRV_") && ["lrv", "insv"].contains(url.pathExtension.lowercased())
     }

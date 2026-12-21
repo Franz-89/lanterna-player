@@ -48,6 +48,7 @@ final class Insta360FullResolutionTests: XCTestCase {
         XCTAssertTrue(Insta360FullResolution.mayBePreview("/a/lrv_20220625_140410_11_008.INSV"))
         XCTAssertFalse(Insta360FullResolution.mayBePreview("/a/VID_20220625_140410_00_008.insv"))
         XCTAssertFalse(Insta360FullResolution.mayBePreview("/a/LRV_clip.mp4"))
+        XCTAssertFalse(Insta360FullResolution.mayBePreview("http://host/LRV_20220625_140410_11_008.lrv"), "an address never defers the preload")
         XCTAssertFalse(Insta360FullResolution.mayOffer(for: .single("http://host/LRV_20220625_140410_11_008.lrv")))
     }
 
@@ -163,6 +164,8 @@ final class Insta360FullResolutionTests: XCTestCase {
         let first = try XCTUnwrap(waitForSheet(app))
         app.delegate.open(.single(path("LRV_20220625_150000_11_001.lrv")))
         XCTAssertTrue(AppFixture.wait { app.delegate.fullResolutionAlert != nil && app.delegate.fullResolutionAlert !== first })
+        XCTAssertFalse(app.controls.hasMedia, "the second preview is asked about, not played at once")
+        XCTAssertNotNil(app.window.attachedSheet)
         app.delegate.fullResolutionAlert?.buttons[0].performClick(nil)
         XCTAssertTrue(waitForFile(app, path("VID_20220625_150000_00_001.insv")), "logged: \(app.logged)")
     }
@@ -180,5 +183,38 @@ final class Insta360FullResolutionTests: XCTestCase {
         let alert = try XCTUnwrap(waitForSheet(app))
         alert.buttons[0].performClick(nil)
         XCTAssertTrue(waitForFile(app, path(primary)), "logged: \(app.logged)")
+    }
+
+    func testAnotherRouteStartingAFileEndsAQuestionAndALookupThatWait() throws {
+        let app = try start()
+        try makeRecording(complete: true, playable: true)
+        app.delegate.open(.single(clips.first))
+        XCTAssertTrue(waitForFile(app, clips.first))
+        // The lookup has not come back yet when the folder step starts.
+        app.delegate.open(.single(path(preview)))
+        app.delegate.controller?.stepFile(forward: true)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+        XCTAssertNil(app.delegate.fullResolutionAlert)
+        XCTAssertNil(app.window.attachedSheet, "the dropped lookup asks nothing")
+        // A question already on screen goes when a playlist item starts.
+        app.delegate.open(.single(path(preview)))
+        _ = try XCTUnwrap(waitForSheet(app))
+        app.delegate.controller?.playPlaylistItem(index: 0, path: clips.first, resume: false, failed: {})
+        XCTAssertNil(app.delegate.fullResolutionAlert)
+        XCTAssertTrue(AppFixture.wait { app.window.attachedSheet == nil })
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertNotEqual(app.controls.info?.path, path(preview))
+        XCTAssertNotEqual(app.controls.info?.path, path(primary))
+    }
+
+    func testQuittingEndsTheQuestionAndNothingStartsAfterwards() throws {
+        let app = try start()
+        try makeRecording(complete: true, playable: true)
+        app.delegate.open(.single(path(preview)))
+        _ = try XCTUnwrap(waitForSheet(app))
+        app.delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+        XCTAssertNil(app.delegate.fullResolutionAlert)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertFalse(app.controls.hasMedia)
     }
 }

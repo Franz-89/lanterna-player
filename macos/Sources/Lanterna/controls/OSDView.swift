@@ -64,7 +64,8 @@ final class OSDView: NSView {
         pillWidth = width
         icon.severity = severity
         let room = severity.textWidth(pill: width)
-        let lines = NoticeLayout.lineCount(text, font: font, width: room)
+        // The text cell keeps a little room on each side: the text is wrapped at what is left.
+        let lines = NoticeLayout.lineCount(text, font: font, width: room - NoticeLayout.cellInset)
         let heightChanged = lines != self.lines
         self.lines = lines
         let pillH = NoticeLayout.pillHeight(lines: lines)

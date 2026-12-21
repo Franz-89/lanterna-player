@@ -166,6 +166,7 @@ extension PlayerController {
     /// Plays row `index` of the playlist, which must still hold `path`. A finished file left paused starts again
     /// with the new one. `failed` runs on the main thread when the file cannot be opened.
     func playPlaylistItem(index: Int, path: String, resume: Bool, failed: @escaping () -> Void) {
+        onStartingFile?()
         run("play playlist item") { player in
             do {
                 if try player.playPlaylistItem(index: UInt64(index), path: path), resume { try player.setPaused(paused: false) }

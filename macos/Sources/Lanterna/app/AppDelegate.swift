@@ -24,6 +24,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var openGeneration = 0
     /// The question "play at full resolution?", while its sheet is on screen.
     var fullResolutionAlert: NSAlert?
+    /// The sheet of a question that was just ended: it still counts as attached until its animation is over.
+    var closingQuestionSheet: NSWindow?
     /// Whether `NowPlaying` is created: Control Center, the media keys and the Dock menu. A test turns it off so it
     /// never touches the person's media keys. It does not affect the recent-documents list (that is `systemRecents`).
     var integratesWithSystem = true
@@ -131,6 +133,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationWillTerminate(_ notification: Notification) {
+        dropPendingOpen()
         sleepInhibitor.release()
         nowPlaying?.shutdown()
         shutdownPlayer()
@@ -242,6 +245,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         Timing.mark("playerReady")
         controller = ready.controller
+        ready.controller.onStartingFile = { [weak self] in self?.dropPendingOpen() }
         renderer = ready.renderer
         let nowPlaying = integratesWithSystem ? NowPlaying(controller: ready.controller) : nil
         self.nowPlaying = nowPlaying

@@ -243,6 +243,8 @@ final class InputController {
             let menu = contextMenu?()
         else { return false }
         controls.look.cancelMotion()
+        // As on Windows, the menu takes the place of the gear.
+        controls.closeGear()
         presentMenu(menu, Self.menuSpot(in: view, focus: controls.keyboardFocusView), view)
         return true
     }

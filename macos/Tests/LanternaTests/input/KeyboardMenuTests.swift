@@ -102,4 +102,16 @@ final class KeyboardMenuTests: XCTestCase {
         XCTAssertTrue(press(110))
         XCTAssertEqual(shown.count, 1)
     }
+
+    func testTheMenuTakesThePlaceOfTheGear() throws {
+        let clips = try NetworkClips.make()
+        app.delegate.open(.single(clips.first))
+        XCTAssertTrue(AppFixture.wait(timeout: 15) { app.controls.hasMedia })
+        app.controls.showControls()
+        app.controls.toggleGear()
+        XCTAssertTrue(app.controls.gearOpen)
+        XCTAssertTrue(press(110))
+        XCTAssertEqual(shown.count, 1)
+        XCTAssertTrue(AppFixture.wait { !app.controls.gearOpen })
+    }
 }

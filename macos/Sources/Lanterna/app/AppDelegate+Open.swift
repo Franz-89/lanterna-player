@@ -44,9 +44,26 @@ extension AppDelegate {
     }
 
     /// The sheet of the window: "Play at full resolution" is the default button, Esc keeps the preview. With no
-    /// window to hang it on, or another sheet already up, the preview plays as it was opened.
-    private func askFullResolution(_ request: MediaFiles.OpenRequest, full: MediaFiles.OpenRequest, generation: Int) {
-        guard window.isVisible || window.isMiniaturized, window.attachedSheet == nil else { return start(request) }
+    /// window to hang it on, or another sheet already up, the preview plays as it was opened. A sheet of an ended
+    /// question is waited for, so that a second preview is asked about too.
+    private func askFullResolution(_ request: MediaFiles.OpenRequest, full: MediaFiles.OpenRequest, generation: Int, retries: Int = 20) {
+        if let sheet = window.attachedSheet {
+            if sheet === closingQuestionSheet, retries > 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                    guard let self, generation == self.openGeneration else { return }
+                    self.askFullResolution(request, full: full, generation: generation, retries: retries - 1)
+                }
+            } else {
+                start(request)
+            }
+            return
+        }
+        closingQuestionSheet = nil
+        guard window.isVisible || window.isMiniaturized else { return start(request) }
+        // A full-screen video hides the pointer and the controls: the question must be seen and answerable.
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        NSCursor.setHiddenUntilMouseMoves(false)
+        controls?.activity()
         let alert = MainActor.assumeIsolated { ConfirmDialog.makeAlert(Insta360FullResolution.text, buttons: .fullResolution) }
         fullResolutionAlert = alert
         alert.beginSheetModal(for: window) { [weak self] response in
@@ -61,7 +78,15 @@ extension AppDelegate {
     func cancelFullResolutionQuestion() {
         guard let alert = fullResolutionAlert else { return }
         fullResolutionAlert = nil
+        closingQuestionSheet = alert.window
         window.endSheet(alert.window, returnCode: .abort)
+    }
+
+    /// Forgets the question and the lookup that wait for an answer: another file starts by another route (a playlist
+    /// step, the next episode, a media key, the phone) or the app is quitting. The request that asked is not played.
+    func dropPendingOpen() {
+        openGeneration += 1
+        cancelFullResolutionQuestion()
     }
 
     /// Adds the file to the recent list (File > Apri recenti, the Dock and Finder). Not before the first

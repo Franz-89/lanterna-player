@@ -50,6 +50,10 @@ enum NoticeLayout {
         return (pillHeight(lines: lines) - lineHeight * CGFloat(lines)) / 2
     }
 
+    /// What a text field takes from its width before drawing the text: 2 pt on each side (a line of exactly the
+    /// field's width is wrapped).
+    static let cellInset: CGFloat = 4
+
     /// The lines `text` takes in `width`, from 1 to `maxLines`. Words wrap; a word too long for the line breaks.
     static func lineCount(_ text: String, font: NSFont, width: CGFloat) -> Int {
         guard width > 0, ceil(NSAttributedString(string: text, attributes: [.font: font]).size().width) > width else { return 1 }

@@ -147,4 +147,17 @@ final class NoticeWrapTests: XCTestCase {
             }
         }
     }
+
+    func testTheTextIsWrappedAtTheWidthTheCellReallyHas() {
+        let font = Theme.osdFont
+        let textWidth = ceil(NSAttributedString(string: "Impossibile aprire", attributes: [.font: font]).size().width)
+        XCTAssertGreaterThan(NoticeLayout.cellInset, 0)
+        // A room between the text and the text plus the cell's insets: the cell cuts it, so it takes two lines.
+        let room = textWidth + NoticeLayout.cellInset / 2
+        let osd = OSDView()
+        osd.show("Impossibile aprire", maxWidth: room + 2 * Theme.osdPadX)
+        XCTAssertEqual(osd.lines, 2)
+        osd.show("Impossibile aprire", maxWidth: textWidth + NoticeLayout.cellInset + 2 * Theme.osdPadX)
+        XCTAssertEqual(osd.lines, 1)
+    }
 }
