@@ -780,3 +780,39 @@ fn the_keyboard_skips_the_graphics_card_row() {
     assert!(p.rows[tr].height() > theme::SETTINGS_ROW_H);
     let _ = gpu::GIB;
 }
+
+#[test]
+fn the_skip_and_next_episode_rows_save_their_choices() {
+    let mut s = Settings::default();
+    let rows = rows_for(&s, 0);
+    assert_eq!(rows[at(&rows, RowId::SkipIntro)].option_count(), 3);
+    assert_eq!(rows[at(&rows, RowId::SkipIntro)].selected(), 0);
+    assert_eq!(rows[at(&rows, RowId::AutoNextEpisode)].selected(), 1);
+    // They sit with the other playback rows.
+    assert!(at(&rows, RowId::SkipIntro) < at(&rows, RowId::AudioLanguage));
+    assert!(at(&rows, RowId::AutoNextEpisode) < at(&rows, RowId::AudioLanguage));
+    for (index, mode) in [
+        (1, lanterna_core::SkipMode::Auto),
+        (2, lanterna_core::SkipMode::Never),
+        (0, lanterna_core::SkipMode::Ask),
+    ] {
+        let row = RowId::SkipIntro;
+        assert!(apply_change(&mut s, Change { row, index }));
+        assert_eq!(s.skip_intro, mode);
+        let rows = rows_for(&s, 0);
+        assert_eq!(rows[at(&rows, row)].selected(), index);
+    }
+    let row = RowId::AutoNextEpisode;
+    assert!(apply_change(&mut s, Change { row, index: 0 }));
+    assert!(!s.auto_next_episode);
+    assert!(apply_change(&mut s, Change { row, index: 1 }));
+    assert!(s.auto_next_episode);
+    assert_eq!(
+        row_label(&rows_for(&s, 0), RowId::SkipIntro),
+        i18n::text(i18n::Key::SettingSkipIntro)
+    );
+}
+
+fn row_label(rows: &[Row], id: RowId) -> &'static str {
+    rows[at(rows, id)].label
+}

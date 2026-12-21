@@ -35,7 +35,8 @@ fn root_rows_and_values_reflect_state_and_hide_audio_when_at_most_one_track() {
     let s1 = sample_state(1, 2);
     let p1 = GearPanel::new(&s1, 500.0, None, false);
     assert_eq!(p1.view, GearView::Root);
-    assert_eq!(p1.items.len(), 2);
+    // Speed, subtitles and the sleep timer: no audio row.
+    assert_eq!(p1.items.len(), 3);
     assert_eq!(p1.items[0].label, i18n::menu_speed());
     assert_eq!(p1.items[0].value_text(), Some("Normale"));
     assert_eq!(p1.items[1].label, i18n::menu_subtitles());
@@ -46,11 +47,13 @@ fn root_rows_and_values_reflect_state_and_hide_audio_when_at_most_one_track() {
     s2.menu.audio_current = Some(2);
     s2.menu.subtitle_current = Some(12);
     let p2 = GearPanel::new(&s2, 500.0, None, false);
-    assert_eq!(p2.items.len(), 3);
+    assert_eq!(p2.items.len(), 4);
     assert_eq!(p2.items[0].value_text(), Some("1,25×"));
     assert_eq!(p2.items[1].value_text(), Some("Sub 2"));
     assert_eq!(p2.items[2].label, i18n::menu_audio());
     assert_eq!(p2.items[2].value_text(), Some("Audio 2"));
+    assert_eq!(p2.items[3].label, i18n::text(Key::MenuSleepTimer));
+    assert_eq!(p2.items[3].subpanel_target(), Some(GearView::Sleep));
 }
 
 #[test]
@@ -134,10 +137,12 @@ fn navigation_state_machine_and_focus_visibility() {
 
     // Up/Down/Tab cycle through root items
     p.key(GearKey::Up, &s);
-    assert_eq!(p.focus, Stop::Item(2));
+    assert_eq!(p.focus, Stop::Item(3));
     p.key(GearKey::Tab { backwards: false }, &s);
     assert_eq!(p.focus, Stop::Item(0));
     p.key(GearKey::Tab { backwards: true }, &s);
+    assert_eq!(p.focus, Stop::Item(3));
+    p.key(GearKey::Up, &s);
     assert_eq!(p.focus, Stop::Item(2));
 
     // Open the Audio sub-page: Tab cycles through Back and the two tracks.
@@ -350,4 +355,78 @@ fn the_panel_sits_above_the_bar_and_keeps_to_the_window() {
         gear_max_height(720.0, 200.0, 0.0),
         200.0 - theme::GEAR_GAP - theme::SETTINGS_INSET
     );
+}
+
+#[test]
+fn the_sleep_page_lists_the_choices_and_picks_one() {
+    i18n::set_language(Lang::En);
+    let mut s = sample_state(2, 1);
+    s.menu.sleep = crate::menus::SleepMenu {
+        setting: SleepSetting::Minutes(30),
+        minutes_left: Some(12),
+        can_suspend: true,
+        can_shutdown: false,
+        ..Default::default()
+    };
+    let mut p = GearPanel::new(&s, 500.0, None, true);
+    let row = p
+        .items
+        .iter()
+        .position(|it| it.subpanel_target() == Some(GearView::Sleep))
+        .expect("sleep row");
+    assert_eq!(p.items[row].value_text(), Some("12 minutes"));
+    p.open_subpanel(GearView::Sleep, &s);
+    assert_eq!(p.view, GearView::Sleep);
+    assert_eq!(p.title.as_deref(), Some(i18n::text(Key::MenuSleepTimer)));
+    let choices: Vec<&GearAction> = p
+        .items
+        .iter()
+        .filter_map(|it| match &it.kind {
+            ItemKind::Action { action, .. } => Some(action),
+            _ => None,
+        })
+        .collect();
+    // Seven times, then pause, close and suspend (the PC cannot shut down).
+    assert_eq!(choices.len(), 10);
+    assert!(!choices.contains(&&GearAction::SleepAction(SleepAction::Shutdown)));
+    let checked: Vec<&GearAction> = p
+        .items
+        .iter()
+        .filter_map(|it| match &it.kind {
+            ItemKind::Action {
+                action,
+                checked: true,
+                ..
+            } => Some(action),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        checked,
+        [
+            &GearAction::SleepSetting(SleepSetting::Minutes(30)),
+            &GearAction::SleepAction(SleepAction::Pause)
+        ]
+    );
+    let end_file = p
+        .items
+        .iter()
+        .position(|it| {
+            matches!(
+                it.kind,
+                ItemKind::Action {
+                    action: GearAction::SleepSetting(SleepSetting::EndOfFile),
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    p.focus_stop(Stop::Item(end_file));
+    assert_eq!(
+        p.key(GearKey::Activate, &s),
+        Outcome::Pick(GearAction::SleepSetting(SleepSetting::EndOfFile))
+    );
+    // Esc goes back to the root page.
+    assert_eq!(p.key(GearKey::Escape, &s), Outcome::Navigated);
+    assert_eq!(p.view, GearView::Root);
 }

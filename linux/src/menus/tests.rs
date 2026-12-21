@@ -650,7 +650,7 @@ fn the_video_submenu_holds_aspect_fill_rotation_360_and_the_screenshot() {
         }
     ));
     let playback = items(&e[2]);
-    assert_eq!(playback.len(), 5);
+    assert_eq!(playback.len(), 6);
     assert!(matches!(&playback[0], Entry::Submenu { label, .. } if label == i18n::menu_speed()));
     assert!(
         matches!(&playback[1], Entry::Submenu { label, .. } if label.starts_with(i18n::menu_repeat()))
@@ -1125,4 +1125,109 @@ fn sync_and_second_subtitle_are_off_without_a_picture() {
     assert!(!enabled(&entries, &Action::UndoSubtitleSync));
     s.subtitle_sync.undo = false;
     assert!(!enabled(&build(&s), &Action::SubtitleSync));
+}
+
+fn sleep_menu() -> SleepMenu {
+    SleepMenu {
+        can_suspend: true,
+        can_shutdown: true,
+        ..SleepMenu::default()
+    }
+}
+
+fn sleep_submenu(sleep: SleepMenu) -> Entry {
+    let e = build(&MenuState { sleep, ..state() });
+    items(&e[2])
+        .iter()
+        .find(|e| matches!(e, Entry::Submenu { label, .. } if label.starts_with(i18n::text(Key::MenuSleepTimer))))
+        .cloned()
+        .expect("sleep timer submenu")
+}
+
+#[test]
+fn the_sleep_timer_submenu_offers_the_times_the_end_of_file_and_playlist_then_the_actions() {
+    let sub = sleep_submenu(sleep_menu());
+    let actions: Vec<&Action> = items(&sub)
+        .iter()
+        .filter_map(|e| match e {
+            Entry::Item { action, .. } => Some(action),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        actions,
+        [
+            &Action::SleepSetting(SleepSetting::Off),
+            &Action::SleepSetting(SleepSetting::Minutes(15)),
+            &Action::SleepSetting(SleepSetting::Minutes(30)),
+            &Action::SleepSetting(SleepSetting::Minutes(60)),
+            &Action::SleepSetting(SleepSetting::Minutes(90)),
+            &Action::SleepSetting(SleepSetting::EndOfFile),
+            &Action::SleepSetting(SleepSetting::EndOfPlaylist),
+            &Action::SleepAction(SleepAction::Pause),
+            &Action::SleepAction(SleepAction::Close),
+            &Action::SleepAction(SleepAction::Suspend),
+            &Action::SleepAction(SleepAction::Shutdown),
+        ]
+    );
+    assert!(items(&sub).iter().any(|e| matches!(e, Entry::Separator)));
+}
+
+#[test]
+fn the_sleep_timer_marks_the_setting_and_the_action_and_names_the_time_left() {
+    let sub = sleep_submenu(SleepMenu {
+        setting: SleepSetting::Minutes(30),
+        minutes_left: Some(12),
+        action: SleepAction::Close,
+        ..sleep_menu()
+    });
+    let Entry::Submenu { label, .. } = &sub else {
+        unreachable!()
+    };
+    assert!(label.contains("12"), "{label}");
+    assert_eq!(
+        checked_labels(&sub),
+        [
+            i18n::text_with(Key::SleepMinutes, &[("minutes", "30")]),
+            i18n::text(Key::SleepThenClose).to_string()
+        ]
+    );
+}
+
+#[test]
+fn an_action_the_system_cannot_do_is_left_out_of_the_sleep_timer() {
+    let sub = sleep_submenu(SleepMenu {
+        can_suspend: false,
+        can_shutdown: false,
+        ..sleep_menu()
+    });
+    let labels: Vec<&str> = items(&sub)
+        .iter()
+        .filter_map(|e| match e {
+            Entry::Item { label, .. } => Some(label.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(labels.contains(&i18n::text(Key::SleepThenPause)));
+    assert!(labels.contains(&i18n::text(Key::SleepThenClose)));
+    assert!(!labels.contains(&i18n::text(Key::SleepThenSuspend)));
+    assert!(!labels.contains(&i18n::text(Key::SleepThenShutdown)));
+}
+
+#[test]
+fn the_sleep_choices_have_stable_keys() {
+    for setting in crate::series::sleep::LADDER {
+        assert_eq!(
+            sleep_setting_from_key(&sleep_setting_key(setting)),
+            Some(setting)
+        );
+    }
+    for action in SleepAction::ALL {
+        assert_eq!(
+            sleep_action_from_key(sleep_action_key(action)),
+            Some(action)
+        );
+    }
+    assert_eq!(sleep_setting_from_key("7"), None);
+    assert_eq!(sleep_action_from_key("hibernate"), None);
 }

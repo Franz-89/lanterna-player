@@ -194,6 +194,58 @@ pub(super) fn menu_keys(label: &str, commands: &[Command]) -> String {
     i18n::menu_keys(label, &keys.join(" / "))
 }
 
+/// The choices of the "Sleep timer" submenu: what to wait for, then what to do at the end. An
+/// action the system says it cannot do is not offered.
+pub(crate) fn sleep_entries(sleep: &SleepMenu) -> Vec<Entry> {
+    let mut items: Vec<Entry> = crate::series::sleep::LADDER
+        .iter()
+        .map(|setting| {
+            radio(
+                Action::SleepSetting(*setting),
+                crate::series::sleep::setting_label(*setting),
+                sleep.setting == *setting,
+            )
+        })
+        .collect();
+    items.push(Entry::Separator);
+    items.extend(
+        SleepAction::ALL
+            .into_iter()
+            .filter(|action| match action {
+                SleepAction::Suspend => sleep.can_suspend,
+                SleepAction::Shutdown => sleep.can_shutdown,
+                SleepAction::Pause | SleepAction::Close => true,
+            })
+            .map(|action| {
+                radio(
+                    Action::SleepAction(action),
+                    crate::series::sleep::action_label(action),
+                    sleep.action == action,
+                )
+            }),
+    );
+    items
+}
+
+/// The "Sleep timer" submenu; while the timer runs its label says how long is left.
+fn sleep_submenu(sleep: &SleepMenu) -> Entry {
+    let title = i18n::text(Key::MenuSleepTimer);
+    let label = if sleep.setting == SleepSetting::Off {
+        menu_keys(title, &[Command::CycleSleepTimer])
+    } else {
+        let state = crate::series::sleep::setting_text(sleep.setting, sleep.minutes_left);
+        menu_keys(
+            &i18n::text_with(Key::MenuSleepTimerOn, &[("value", &state)]),
+            &[Command::CycleSleepTimer],
+        )
+    };
+    Entry::Submenu {
+        label,
+        enabled: true,
+        items: sleep_entries(sleep),
+    }
+}
+
 /// The audio delay line and its reset.
 pub(super) fn audio_delay_items(delay: f64, enabled: bool) -> [Entry; 2] {
     let value = i18n::text_with(
@@ -668,6 +720,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             can.playlist,
             Some("<Control>p"),
         ),
+        sleep_submenu(&s.sleep),
     ];
     let video_items = vec![
         Entry::Submenu {

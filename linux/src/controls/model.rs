@@ -7,6 +7,7 @@ use super::layout::{
 use super::volume::{NORMAL_FRACTION, NORMAL_VOLUME};
 use crate::draw::icons::Icon;
 use crate::platform::util::fmt_bar_time;
+use crate::series::prompts::Prompt;
 use crate::{i18n, theme};
 use lanterna_core::VOLUME_MAX;
 
@@ -56,9 +57,17 @@ pub struct BarView {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
-    Icon { icon: Icon, size: f32 },
-    Label { text: String, right_aligned: bool },
+    Icon {
+        icon: Icon,
+        size: f32,
+    },
+    Label {
+        text: String,
+        right_aligned: bool,
+    },
     Slider(Slider),
+    /// The skip and next-episode buttons above the bar; `None` while they are not offered.
+    Prompt(Option<Prompt>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -213,6 +222,8 @@ impl Bar {
                 icon(Icon::FullscreenExit, PANEL_ICON_SIZE),
             ),
             Widget::new(WidgetId::Close, icon(Icon::Close, PANEL_ICON_SIZE)),
+            Widget::new(WidgetId::Skip, Kind::Prompt(None)),
+            Widget::new(WidgetId::NextPlay, Kind::Prompt(None)),
         ];
         let mut bar = Bar {
             widgets,
@@ -298,6 +309,9 @@ impl Bar {
             total_w: self.total_w,
         });
         for w in &mut self.widgets {
+            if matches!(w.kind, Kind::Prompt(_)) {
+                continue;
+            }
             match layout.iter().find(|(id, _)| *id == w.id) {
                 Some((_, r)) => {
                     w.rect = *r;
@@ -306,6 +320,84 @@ impl Bar {
                 None => w.visible = false,
             }
         }
+        self.place_prompts();
+    }
+
+    /// Shows, changes or removes one of the buttons above the bar (`Skip` or `NextPlay`). Returns
+    /// true when anything changed.
+    pub fn set_prompt(&mut self, id: WidgetId, prompt: Option<Prompt>) -> bool {
+        let Some(w) = self.widget_mut(id) else {
+            return false;
+        };
+        let Kind::Prompt(current) = &mut w.kind else {
+            return false;
+        };
+        if *current == prompt {
+            return false;
+        }
+        if prompt.is_none() {
+            // A button that goes away takes its pointer and keyboard state with it.
+            w.hover_t = 0.0;
+            w.pressed = false;
+            w.focused = false;
+        }
+        let Kind::Prompt(current) = &mut w.kind else {
+            return false;
+        };
+        *current = prompt;
+        self.place_prompts();
+        true
+    }
+
+    /// The button of `id` as it is offered now.
+    pub fn prompt(&self, id: WidgetId) -> Option<&Prompt> {
+        match &self.widget(id)?.kind {
+            Kind::Prompt(p) => p.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Whether the next-episode fill still moves (the layer then redraws every frame).
+    pub fn countdown_animating(&self, now: std::time::Instant) -> bool {
+        self.prompt(WidgetId::NextPlay)
+            .and_then(|p| p.countdown)
+            .is_some_and(|c| c.animating(now))
+    }
+
+    /// Puts the buttons above the bar: skip at the left or right end, next episode at the right.
+    /// The skip button gives way when it would touch the next-episode one.
+    fn place_prompts(&mut self) {
+        let width = self.width;
+        let fixed = |p: &Option<Prompt>| {
+            p.as_ref()
+                .filter(|p| p.fits(width))
+                .map(|p| (p.place(width), p.end))
+        };
+        let get = |bar: &Bar, id| match bar.widget(id).map(|w| &w.kind) {
+            Some(Kind::Prompt(p)) => p.clone(),
+            _ => None,
+        };
+        let next = fixed(&get(self, WidgetId::NextPlay));
+        let skip = fixed(&get(self, WidgetId::Skip))
+            .filter(|(r, end)| next.is_none_or(|(n, _)| !end && r.right() + 10.0 <= n.x));
+        for (id, placed) in [(WidgetId::NextPlay, next), (WidgetId::Skip, skip)] {
+            if let Some(w) = self.widget_mut(id) {
+                w.visible = placed.is_some();
+                if let Some((r, _)) = placed {
+                    w.rect = r;
+                }
+            }
+        }
+    }
+
+    /// The button under the point (bar coordinates), whether or not the bar itself is shown.
+    pub fn prompt_hit(&self, x: f32, y: f32) -> Option<WidgetId> {
+        self.widgets
+            .iter()
+            .find(|w| {
+                matches!(w.kind, Kind::Prompt(_)) && w.is_interactive() && w.rect.contains(x, y)
+            })
+            .map(|w| w.id)
     }
 
     /// Topmost enabled interactive widget under the point (bar-local). A control drawn under the
@@ -364,9 +456,18 @@ impl Bar {
 
     /// Ids of the widgets Tab can reach, in visual order.
     pub fn focus_order(&self) -> Vec<WidgetId> {
-        let mut items: Vec<&Widget> = self.widgets.iter().filter(|w| w.is_interactive()).collect();
+        let mut items: Vec<&Widget> = self
+            .widgets
+            .iter()
+            .filter(|w| w.is_interactive() && !matches!(w.kind, Kind::Prompt(_)))
+            .collect();
         items.sort_by(|a, b| a.rect.x.total_cmp(&b.rect.x));
-        items.into_iter().map(|w| w.id).collect()
+        // The buttons above the bar come after the bar itself: skip first, then next episode.
+        let prompts = self
+            .widgets
+            .iter()
+            .filter(|w| w.is_interactive() && matches!(w.kind, Kind::Prompt(_)));
+        items.into_iter().chain(prompts).map(|w| w.id).collect()
     }
 
     /// Whether Tab can reach `id` now: it is shown and enabled.

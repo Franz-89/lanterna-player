@@ -99,6 +99,38 @@ pub fn repeat_from_key(key: &str) -> Option<Repeat> {
         .find(|mode| repeat_key(*mode) == key)
 }
 
+/// Stable name of a sleep-timer setting, the target of the sleep-setting action.
+pub fn sleep_setting_key(setting: SleepSetting) -> String {
+    match setting {
+        SleepSetting::Off => "off".into(),
+        SleepSetting::Minutes(m) => m.to_string(),
+        SleepSetting::EndOfFile => "file".into(),
+        SleepSetting::EndOfPlaylist => "playlist".into(),
+    }
+}
+
+pub fn sleep_setting_from_key(key: &str) -> Option<SleepSetting> {
+    crate::series::sleep::LADDER
+        .into_iter()
+        .find(|setting| sleep_setting_key(*setting) == key)
+}
+
+/// Stable name of what the sleep timer does at its end, the target of the sleep-action action.
+pub fn sleep_action_key(action: SleepAction) -> &'static str {
+    match action {
+        SleepAction::Pause => "pause",
+        SleepAction::Close => "close",
+        SleepAction::Suspend => "suspend",
+        SleepAction::Shutdown => "shutdown",
+    }
+}
+
+pub fn sleep_action_from_key(key: &str) -> Option<SleepAction> {
+    SleepAction::ALL
+        .into_iter()
+        .find(|action| sleep_action_key(*action) == key)
+}
+
 /// Stable name of a subtitle size, the target of the size action.
 pub fn subtitle_size_key(size: SubtitleSize) -> &'static str {
     match size {
@@ -183,6 +215,10 @@ pub enum Action {
     /// Translates the selected subtitles into the target language, or stops the translation (or
     /// its download) that runs.
     TranslateToggle,
+    /// Sets the sleep timer.
+    SleepSetting(SleepSetting),
+    /// What the sleep timer does when it ends.
+    SleepAction(SleepAction),
 }
 
 /// An audio output device mpv lists.
@@ -296,6 +332,19 @@ pub struct SyncMenu {
     pub undo: bool,
 }
 
+/// The sleep timer, for its submenu and the gear panel.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SleepMenu {
+    pub setting: SleepSetting,
+    /// Whole minutes left of a timer set in minutes.
+    pub minutes_left: Option<u32>,
+    pub action: SleepAction,
+    /// The system lets this session suspend: otherwise that choice is not offered.
+    pub can_suspend: bool,
+    /// The system lets this session shut down: otherwise that choice is not offered.
+    pub can_shutdown: bool,
+}
+
 /// Everything the menu needs to know about the player.
 #[derive(Debug, Clone, Default)]
 pub struct MenuState {
@@ -348,4 +397,5 @@ pub struct MenuState {
     pub translate: TranslateMenu,
     /// Subtitles can be generated for the open file (a local file with sound of its own).
     pub can_generate: bool,
+    pub sleep: SleepMenu,
 }

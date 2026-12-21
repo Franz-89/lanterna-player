@@ -131,6 +131,10 @@ impl Inner {
                 return glib::Propagation::Stop;
             }
         }
+        // The countdown of the next episode takes Esc and Enter before anything else.
+        if wanted && self.next_prompt_key(k, mods_of(state), repeat) {
+            return glib::Propagation::Stop;
+        }
         let Some(cmd) = input::map_key(k, mods_of(state), focus_active) else {
             return glib::Propagation::Proceed;
         };
@@ -305,6 +309,8 @@ impl Inner {
                 }
             }
             Command::ToggleSubtitles => self.toggle_subtitles(),
+            Command::SkipIntro => self.skip_now(),
+            Command::CycleSleepTimer => self.cycle_sleep_timer(),
             Command::VolumeStep(d) => {
                 let v = input::stepped_volume(st.volume, d, settings.volume_step);
                 self.controller.set_volume(v);

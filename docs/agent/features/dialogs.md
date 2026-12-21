@@ -5,9 +5,9 @@ description: Open-file pickers and the dark two-button confirmation dialogs on e
 tags: [dialogs, open, confirm]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T11:13:17+01:00
+timestamp: 2026-12-21T16:02:00+01:00
 covers: [windows/src/dialogs/**, windows/src/dialogs.rs, macos/Sources/Lanterna/dialogs/**, linux/src/dialogs/**, linux/src/dialogs.rs]
-src_hash: dba8f57b98d0
+src_hash: bfe4d9e32820
 ---
 PURPOSE: let the user pick media (several files make one playlist) or a subtitle file, enter a direct HTTP(S) address on Windows, and answer a yes/no style question in the app's own dark look instead of a light system message box. Questions come from other features (speech download, model deletion, translation offer, cast firewall).
 ENTRY: Windows `dialogs::{pick_file, take_picked, ask, ask_with_check, ask_unless_stopped}` (`windows/src/dialogs.rs`, `dialogs/picker.rs`, `dialogs/confirm/show.rs`); Linux `Inner::{open_dialog, pick_file}` (`linux/src/dialogs/ui.rs`), `confirm::{ask, ask_linked, ask_with_check}`; macOS `AppDelegate.chooseFile` (`macos/Sources/Lanterna/app/AppDelegate+Open.swift`), `ConfirmDialog` (`macos/Sources/Lanterna/dialogs/ConfirmDialog.swift`).
@@ -31,6 +31,7 @@ RULES:
 - Linux has no firewall prompt; its questions are speech-component download, speech-model deletion and the translation notices (`ask_linked` adds a link to the text).
 - The Windows firewall/cast prompts and speech/translation questions are asked through `dialogs::ask*`; keep one wording across platforms.
 - File pickers accept local files. Windows Address submits HTTP(S) separately via `App::on_address_picked`. Typed and pasted addresses share the 8 KiB validation limit. Cancel and Esc keep playback untouched.
+- Linux `confirm::ask_power` is the 30 s sleep-countdown `adw::AlertDialog` (Cancel default, "Do it now"); the caller closes it at the deadline and reads the answer with `PowerChoice`.
 GOTCHAS:
 - `windows/src/dialogs/open_files.rs` holds `App::open_paths*` (resets recent resume, thumbnails, AB loop, shows controls) and is the common entry for drops, command line, other instances and the picker; `open_external_paths` joins a burst of paths from another process.
 - macOS `DebugAsk.swift` implements `--debug-ask`: shows every confirmation one after the other without the conditions that lead to them.

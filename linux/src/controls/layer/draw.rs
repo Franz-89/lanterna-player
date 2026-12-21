@@ -41,7 +41,9 @@ pub(super) fn draw(p: &Painter, m: &Model, w: f32, h: f32) {
         };
         p.glass(body, radius, theme::GLASS);
         for widget in m.bar.widgets.iter().filter(|w| w.visible) {
-            draw_widget(p, widget);
+            if !matches!(widget.kind, Kind::Prompt(_)) {
+                draw_widget(p, widget);
+            }
         }
         p.snap.restore();
         if let Some(tip) = &m.tooltip {
@@ -58,6 +60,9 @@ pub(super) fn draw(p: &Painter, m: &Model, w: f32, h: f32) {
         }
         p.snap.pop();
     }
+    if m.wanted {
+        draw_prompts(p, m, w, h);
+    }
     if m.glyph_progress < 1.0 {
         draw_glyph(p, m, cw, h);
     }
@@ -73,6 +78,22 @@ pub(super) fn draw(p: &Painter, m: &Model, w: f32, h: f32) {
     if let Some(panel) = m.panel.as_ref().filter(|_| m.panel_t > 0.0) {
         draw_panel(p, panel, m.panel_t, m.panel_rect(w, h));
     }
+}
+
+/// The skip and next-episode buttons above the bar. They stay when the bar is hidden and follow its
+/// slide when it comes and goes.
+pub(super) fn draw_prompts(p: &Painter, m: &Model, w: f32, h: f32) {
+    let r = m.bar_rect(w, h);
+    let slide = (1.0 - layout::settle(m.controls_t)) * theme::BAR_SLIDE;
+    let now = Instant::now();
+    p.snap.save();
+    p.translate(r.x, r.y + slide);
+    for widget in m.bar.widgets.iter().filter(|w| w.visible) {
+        if let Kind::Prompt(Some(prompt)) = &widget.kind {
+            crate::series::prompts::draw(p, widget, prompt, now);
+        }
+    }
+    p.snap.restore();
 }
 
 /// The cover of an audio file with its title and details: at the left of the bar in the compact
@@ -177,6 +198,8 @@ pub(super) fn draw_widget(p: &Painter, w: &Widget) {
                 },
             );
         }
+        // The prompts are drawn on their own, outside the fade of the bar.
+        Kind::Prompt(_) => return,
         Kind::Slider(s) => {
             let expanded = if w.pressed { 1.0 } else { w.hover_t };
             draw_slider(p, r, w.id, s, w.enabled, expanded);
