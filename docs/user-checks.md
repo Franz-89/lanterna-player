@@ -2,8 +2,21 @@
 
 Things Claude cannot do alone: listen, use physical devices, or test the screen reader's voice. Check them off here when done; successful tests should then be recorded in the plan.
 
+## Start here: macOS and Linux level with Windows
+
+The checks for the features macOS and Linux got last, and for the fixes made on all three apps with them. The boxes to tick are in the linked sections.
+
+1. **Windows**: next episode in picture-in-picture, and the sleep countdown cancelled by opening another file: [Series](#series-skip-next-episode-sleep-timer-3v).
+2. **Phone remote** with a real phone on the Wi-Fi: [Phone remote control](#phone-remote-control).
+3. **Real TV**: pause, stop, cast again: [Casting to TV](#casting-to-tv-3l).
+4. **Real receiver** with passthrough on: [all apps](#addresses-passthrough-statistics-and-speed), [macOS](#macos-addresses-passthrough-statistics-and-speed), [Linux](#linux-addresses-passthrough-and-statistics). The same sections hold web addresses and statistics.
+5. **Series** (skip, mark the intro on a real series, next episode, sleep timer): [macOS](#series-on-macos-skip-next-episode-sleep-timer), [Linux](#linux-series-next-episode-and-sleep-timer).
+6. **macOS**: keyboard context menu, long notices and the Insta360 question: [Addresses, passthrough, statistics and speed](#addresses-passthrough-statistics-and-speed).
+7. **Windows and Linux**: the Insta360 question: [Interface](#interface-3o).
+
 ## Casting to TV (3.L)
 
+- [ ] On Windows, macOS and Linux, cast a video to a real TV, press pause and right after it stop casting: the TV stops, it does not go on playing or stay on the paused picture. Cast to the same TV again at once: the new cast starts (it may wait a few seconds for the first one to close) and shows no error.
 - [ ] Convert with an NVIDIA graphics card (NVENC) and send in 4K when the video needs conversion: the test PC has an AMD card.
 - [ ] Google Cast (3.N): requires a Google device (Chromecast with Google TV or similar).
 
@@ -156,6 +169,7 @@ Use the network-enabled DLL set alongside the Windows executable. For a developm
 - [ ] At the credits the "Next episode" button fills over 10 s and starts the next file; Return plays it now, Esc cancels and the skip button comes back. Pausing, opening the gear or settings panel, or starting casting holds or clears it.
 - [ ] Playback ▸ Sleep timer and T: 15 minutes shows the minutes left, the volume fades over the last 10 s and is restored afterwards (quit and reopen: the saved volume is the normal one). End of file and end of playlist stop at the right file.
 - [ ] Sleep action "Sleep the Mac" and "Shut down the Mac": a sheet counts down 30 s with Cancel (default, also Esc) and "Do it now". Cancel keeps the Mac on. Letting it run out, or "Do it now", really sleeps or shuts down the Mac; macOS asks once to allow Lanterna to control System Events/the login window the first time. This was not exercised in the automated tests.
+- [ ] On macOS, with the 30 s sheet of the sleep timer open, open another file from Finder or the Dock: the sheet closes, "Sleep timer cancelled" shows, the file plays and the Mac stays on.
 - [ ] Mark the intro: open `samples/series-intro/Intro Show - S01E01.mkv` (the opening is 4–24 s). Playback ▸ Series intro: "Mark intro end here" and "Forget…" are greyed. At 0:04 choose "Mark intro start here" ("Intro starts at 0:04…"), at 0:24 "Mark intro end here (started at 0:04)": "Learning the intro...", "Intro marked. Looking for it in the other episodes...", then "Intro found in 2 of 2 other episodes". ⇧X does the same in two presses; the key also shows next to the start entry in the right-click menu.
 - [ ] Open E02 (opening 12–32 s) and E03 (22–42 s): "Skip intro" appears over each opening and skips to its end; Automatic skips after 3 s with Undo; Never shows nothing. With the Mac in VoiceOver the three entries and the messages are read. Quit and reopen Lanterna: the mark is still there.
 - [ ] "Forget the intro of this series" removes the button at once and in the other episodes; marking again in any episode replaces the mark. Start a mark in a long season and press Forget, change file to another folder, close the window or quit while "Looking for it…" is shown: the search stops (no `ffmpeg` left in Activity Monitor) and no message follows.
