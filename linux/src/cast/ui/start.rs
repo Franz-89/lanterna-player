@@ -41,6 +41,7 @@ impl Inner {
             events: Arc::clone(&self.cast_events),
             slot: Arc::clone(slot),
             cancel: Arc::clone(cancel),
+            lan: Arc::clone(&self.remote.borrow().lan),
         }
     }
 

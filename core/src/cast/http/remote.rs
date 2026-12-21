@@ -238,6 +238,8 @@ pub(super) struct Session {
     changed: Condvar,
     commands: Mutex<VecDeque<RemoteCommand>>,
     wake: Box<dyn Fn() + Send + Sync>,
+    /// Told when a phone connects or leaves, so the host need not look for it on a timer.
+    presence: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     clients: Mutex<BTreeMap<u64, IpAddr>>,
     wrong: Mutex<WrongCodes>,
     config: Vec<u8>,
@@ -245,6 +247,12 @@ pub(super) struct Session {
 }
 
 impl Session {
+    fn clients_changed(&self) {
+        if let Some(notify) = lock(&self.presence).as_ref() {
+            notify();
+        }
+    }
+
     pub(super) fn allows(&self, local: IpAddr, peer: IpAddr) -> bool {
         self.network.allows(local, peer)
     }
@@ -320,6 +328,7 @@ impl RemoteControl {
             changed: Condvar::new(),
             commands: Mutex::new(VecDeque::new()),
             wake: Box::new(wake),
+            presence: Mutex::new(None),
             clients: Mutex::new(BTreeMap::new()),
             wrong: Mutex::new(WrongCodes::default()),
             config: serde_json::to_vec(&serde_json::json!({
@@ -354,6 +363,12 @@ impl RemoteControl {
         peers.sort_unstable();
         peers.dedup();
         peers
+    }
+
+    /// Calls `notify` (from a server thread) whenever a phone connects or leaves. The host should
+    /// only hand the work over to its own thread and read [`RemoteControl::clients`] there.
+    pub fn on_clients_changed(&self, notify: impl Fn() + Send + Sync + 'static) {
+        *lock(&self.session.presence) = Some(Box::new(notify));
     }
 
     pub fn take_commands(&self) -> Vec<RemoteCommand> {

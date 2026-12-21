@@ -319,11 +319,13 @@ pub(super) fn bar_spec(m: &Model, w: &Widget, bar: Rect, panel_open: bool) -> Sp
 }
 
 pub(super) fn settings_specs(p: &SettingsPanel, at: Rect, out: &mut Vec<Spec>) {
-    let title = match p.kind {
-        PanelKind::Settings => i18n::settings_title(),
-        PanelKind::Statistics => i18n::text(i18n::Key::StatisticsTitle),
-    };
-    out.push(Spec::new(Key::Settings, None, Role::Group, title, at));
+    out.push(Spec::new(
+        Key::Settings,
+        None,
+        Role::Group,
+        p.kind.title(),
+        at,
+    ));
     let parent = Some(Key::Settings);
     out.push(Spec::button(
         Key::SettingsClose,
@@ -358,7 +360,12 @@ pub(super) fn settings_specs(p: &SettingsPanel, at: Rect, out: &mut Vec<Spec>) {
             Control::Action { value, .. } => {
                 // A button: its text is the label of the row, the value follows as its description.
                 s.role = Role::Button;
-                s.description = Some(value.clone());
+                // The phone remote's rows say their content (the link, the phones) under the button.
+                s.description = Some(if value.is_empty() {
+                    row.detail.clone().unwrap_or_default()
+                } else {
+                    value.clone()
+                });
                 s.focused = focused;
             }
             Control::Segmented { .. } => {}

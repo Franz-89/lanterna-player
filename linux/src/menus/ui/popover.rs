@@ -126,6 +126,7 @@ impl Inner {
             level_horizon: settings.level_horizon,
             can_level,
             pip: crate::pip::is_pip(),
+            remote_on: self.phone_remote_on(),
             audio_file: self.is_audio(),
             sub_delay: prefs.sub_delay.unwrap_or_default(),
             audio_delay: prefs.audio_delay.unwrap_or_default(),
@@ -200,6 +201,7 @@ impl Inner {
         set("repeat-ab", (ab_loop != AbLoop::Off).to_variant());
         set("shuffle", shuffled.to_variant());
         set("fill-screen", fill_screen.to_variant());
+        set("phone-remote", state.remote_on.to_variant());
         set("rotate", NONE_I64.to_variant());
         let mut available = Vec::new();
         check_availability(&entries, &mut available);

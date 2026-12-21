@@ -39,6 +39,8 @@ impl Inner {
     pub(crate) fn begin_loading(self: &Rc<Self>) {
         // The gear panel describes the file that is being replaced.
         self.close_gear();
+        // What a phone asked for was meant for the file that is going.
+        self.forget_phone_commands();
         let mut s = self.s.borrow_mut();
         s.loading = s.loading.saturating_add(1);
     }

@@ -37,6 +37,8 @@ pub struct Interface {
     /// A point-to-point link (a VPN): the TV is never at its far end.
     pub point_to_point: bool,
     pub address: Ipv4Addr,
+    /// Length of the network prefix (24 for 255.255.255.0); 0 when the system gave no netmask.
+    pub prefix: u8,
 }
 
 pub(super) fn is_virtual(name: &str) -> bool {
@@ -51,6 +53,21 @@ pub fn usable_addresses(interfaces: &[Interface]) -> Vec<Ipv4Addr> {
         .iter()
         .filter(|i| i.up && !i.loopback && !i.point_to_point && !is_virtual(&i.name));
     unique_private_ipv4(eligible.map(|i| i.address))
+}
+
+/// The private subnets of the usable interfaces as `(address, prefix length)`, in the order of
+/// [`usable_addresses`]. The phone remote offers its link on the first one a phone can reach.
+pub fn usable_subnets(interfaces: &[Interface]) -> Vec<(Ipv4Addr, u8)> {
+    let eligible = interfaces
+        .iter()
+        .filter(|i| i.up && !i.loopback && !i.point_to_point && !is_virtual(&i.name));
+    let mut seen = Vec::new();
+    for i in eligible {
+        if i.address.is_private() && !seen.iter().any(|(a, _)| *a == i.address) {
+            seen.push((i.address, i.prefix));
+        }
+    }
+    seen
 }
 
 /// The IPv4 addresses of this computer's interfaces, from `getifaddrs`.
@@ -84,12 +101,24 @@ pub fn local_interfaces() -> Vec<Interface> {
             .to_string_lossy()
             .into_owned();
         let flags = entry.ifa_flags as libc::c_int;
+        let prefix = if entry.ifa_netmask.is_null() {
+            0
+        } else {
+            // SAFETY: the netmask of an IPv4 address is a `sockaddr_in` too.
+            let mask = unsafe {
+                (*entry.ifa_netmask.cast::<libc::sockaddr_in>())
+                    .sin_addr
+                    .s_addr
+            };
+            u32::from_be(mask).count_ones() as u8
+        };
         out.push(Interface {
             name,
             up: flags & libc::IFF_UP != 0,
             loopback: flags & libc::IFF_LOOPBACK != 0,
             point_to_point: flags & libc::IFF_POINTOPOINT != 0,
             address: Ipv4Addr::from(u32::from_be(raw)),
+            prefix,
         });
     }
     // SAFETY: `head` came from `getifaddrs` and is not used after this.

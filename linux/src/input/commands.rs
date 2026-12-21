@@ -166,7 +166,7 @@ impl Inner {
     }
 
     /// Sets the volume from a key on the focused speaker or slider, like the keys and the wheel.
-    fn set_volume_by_key(self: &Rc<Self>, v: f64, unmute: bool, casting: bool) {
+    pub(crate) fn set_volume_by_key(self: &Rc<Self>, v: f64, unmute: bool, casting: bool) {
         if casting {
             self.cast_set_volume(v);
         } else if self.passthrough_volume_notice() {
@@ -404,7 +404,7 @@ impl Inner {
         self.osd(move || i18n::seek_offset(secs), theme::OSD_HOLD);
     }
 
-    fn set_speed(self: &Rc<Self>, speed: f64) {
+    pub(crate) fn set_speed(self: &Rc<Self>, speed: f64) {
         self.controller.set_speed(speed);
         self.osd(move || i18n::speed(speed), theme::OSD_HOLD);
     }

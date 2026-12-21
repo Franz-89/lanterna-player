@@ -114,6 +114,7 @@ struct Client<'a> {
 impl Drop for Client<'_> {
     fn drop(&mut self) {
         lock(&self.remote.clients).remove(&self.id);
+        self.remote.clients_changed();
     }
 }
 
@@ -129,6 +130,7 @@ fn events(stream: &mut TcpStream, remote: &Session, conn: &Connection) -> io::Re
         remote,
         id: conn.id,
     };
+    remote.clients_changed();
     stream.write_all(&head(200, "text/event-stream; charset=utf-8", None))?;
     let mut seen = 0;
     loop {

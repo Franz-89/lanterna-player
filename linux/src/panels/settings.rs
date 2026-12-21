@@ -28,6 +28,9 @@ pub(crate) use models_view::*;
 pub(crate) use panel::*;
 pub(crate) use rows::*;
 
+/// Height of the QR code's frame in the phone remote panel, dip.
+pub const QR_HEIGHT: f32 = 164.0;
+
 /// The settings the panel edits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RowId {
@@ -81,14 +84,39 @@ pub enum RowId {
     StatisticsOutputDropped,
     StatisticsAvSync,
     StatisticsAudioOutput,
+    /// The QR code of the phone remote's pairing link.
+    RemoteQr,
+    /// The pairing link, with the button that copies it.
+    RemoteAddress,
+    /// The session code, shown only.
+    RemoteCode,
+    /// The connected phones, with the button that turns the remote off.
+    RemoteStop,
 }
 
-/// What the panel in the settings slot shows: the settings, or the read-only statistics (same
-/// rows, scrolling, keyboard and accessibility, without the footnote).
+/// What the panel in the settings slot shows: the settings, the read-only statistics or the phone
+/// remote session (same rows, scrolling, keyboard and accessibility, without the footnote).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PanelKind {
     Settings,
     Statistics,
+    Remote,
+}
+
+impl PanelKind {
+    /// The title of the panel.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Settings => i18n::settings_title(),
+            Self::Statistics => i18n::text(i18n::Key::StatisticsTitle),
+            Self::Remote => i18n::text(i18n::Key::RemoteTitle),
+        }
+    }
+
+    /// Whether the rows are followed by the settings footnote.
+    pub fn has_footnote(self) -> bool {
+        self == Self::Settings
+    }
 }
 
 impl RowId {
@@ -194,6 +222,9 @@ impl Row {
     }
 
     pub fn height(&self) -> f32 {
+        if self.id == RowId::RemoteQr {
+            return theme::SETTINGS_ROW_H - theme::SETTINGS_CONTROL_H + QR_HEIGHT;
+        }
         let base = if matches!(self.control, Control::Switch { .. }) {
             theme::SETTINGS_SWITCH_ROW_H
         } else {
@@ -319,7 +350,11 @@ pub fn apply_change(s: &mut Settings, c: Change) -> bool {
         | RowId::StatisticsDecoderDropped
         | RowId::StatisticsOutputDropped
         | RowId::StatisticsAvSync
-        | RowId::StatisticsAudioOutput => {}
+        | RowId::StatisticsAudioOutput
+        | RowId::RemoteQr
+        | RowId::RemoteAddress
+        | RowId::RemoteCode
+        | RowId::RemoteStop => {}
         RowId::RememberRecent => s.remember_recent = c.index == 1,
         RowId::ClearerDialogue => s.clearer_dialogue = c.index == 1,
         RowId::AudioPassthrough => s.audio_passthrough = c.index == 1,
