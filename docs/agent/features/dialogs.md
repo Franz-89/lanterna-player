@@ -5,9 +5,9 @@ description: Open-file pickers and the dark two-button confirmation dialogs on e
 tags: [dialogs, open, confirm]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T17:06:51+01:00
+timestamp: 2026-12-21T17:16:03+01:00
 covers: [windows/src/dialogs/**, windows/src/dialogs.rs, macos/Sources/Lanterna/dialogs/**, linux/src/dialogs/**, linux/src/dialogs.rs]
-src_hash: 0e7c6fa9cc9f
+src_hash: c0b9cafd301b
 ---
 PURPOSE: let the user pick media (several files make one playlist) or a subtitle file, enter a direct HTTP(S) address on Windows and Linux, and answer a yes/no style question in the app's own dark look instead of a light system message box. Questions come from other features (speech download, model deletion, translation offer, cast firewall).
 ENTRY: Windows `dialogs::{pick_file, take_picked, ask, ask_with_check, ask_unless_stopped}` (`windows/src/dialogs.rs`, `dialogs/picker.rs`, `dialogs/confirm/show.rs`); Linux `Inner::{open_dialog, pick_file}` (`linux/src/dialogs/ui.rs`), `confirm::{ask, ask_linked, ask_with_check}`; macOS `AppDelegate.chooseFile` (`macos/Sources/Lanterna/app/AppDelegate+Open.swift`), `ConfirmDialog` (`macos/Sources/Lanterna/dialogs/ConfirmDialog.swift`).
@@ -18,11 +18,11 @@ FLOW:
 4. Confirm: caller passes text and `Buttons`; the dialog returns the answer (agree = first, default button).
 5. Windows `confirm::show*` builds a modal child-window dialog owned by the caller's window with its own message loop on the calling thread (real child controls, so focus, hit testing and screen readers work; composition layer paints it); `ask` blocks, so call it from a worker thread. On failure it falls back to the system task dialog `system_ask` with the same words.
 6. `ask_unless_stopped(…, stop)`: for a question belonging to a cancellable worker run; when the flag is set the dialog is not opened, or closes within a fraction of a second, answer no.
-7. Windows explicit Insta360 LRV open with a complete original → `ask_full_resolution` in `dialogs/open_files.rs` runs `ask_unless_stopped` on a dialog worker. Closing the dialog keeps the preview. Engine shutdown withdraws the question.
+7. Windows explicit Insta360 LRV open with a complete original → `ask_full_resolution` in `dialogs/open_files.rs` runs `ask_unless_stopped` on a dialog worker. Closing the dialog keeps the preview. Engine shutdown withdraws the question. Linux asks in `Inner::ask_full_resolution` (`dialogs/ui.rs`) with `confirm::ask_full_resolution`, an `adw::AlertDialog` with the same texts and default: `Controller::open_now` finds the entry that would play first (`preview_to_ask_about`) and raises `Update::FullResolution` instead of opening; the answer calls `open_resolved`. `dialog_open` is set while it is up; a newer open (`Update::Opening`) or load withdraws it, and an answer after the open serial moved or the window closed opens nothing; each dropped request pushes `NotOpened` so the loading count stays right.
 8. Windows Open Address uses the same modal dark frame, focus loop and button layout with a native edit child. The composition layer leaves the edit rectangle transparent for the caret, selection and IME. The worker catches an unwinding panic and posts an error result so `on_address_picked` always clears the open flag.
 DATA: none stored. `ask_with_check` returns the answer and the state of an initially unticked box (for "do not ask again" style options).
 CONTRACT: button sets: `OkCancel`, `YesNo`, `Download` ("Download"/"Cancel"), `Translate` ("Yes, translate"/"No"), `DeleteKeep` (Windows and Linux: "Delete the model"/"Keep it", the default is delete). macOS `ConfirmButtons` has `okCancel`, `yesNo`, `download`, `translate` and uses the Windows wording. Labels come from `i18n` keys, so a language switch applies at once.
-- Windows `FullResolution`: "Play at full resolution" (default) / "Keep the preview".
+- `FullResolution` (Windows and Linux): "Play at full resolution" (default) / "Keep the preview".
 - Windows `SleepCountdown`: "Cancel" (default) / "Do it now" for the sleep timer's suspend or shutdown countdown, read through `confirm::show_choice` (the pressed button, `None` for Esc or withdrawn); the caller closes it with the stop flag when the 30 s run out (features/series-playback).
 RULES:
 - Windows `open_paths_from` marks loading and dismisses the gear before requesting the new file.

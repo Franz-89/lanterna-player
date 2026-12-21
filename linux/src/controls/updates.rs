@@ -19,6 +19,7 @@ impl Inner {
     pub(crate) fn on_update(self: &Rc<Self>, update: &Update) {
         match update {
             Update::Loaded(info) => {
+                self.withdraw_full_question();
                 self.cancel_subtitle_sync(false);
                 self.s.borrow_mut().last_secondary_subtitle = None;
                 self.on_loaded(info);
@@ -84,7 +85,13 @@ impl Inner {
                 self.show_cursor();
                 self.show_controls();
             }
+            Update::FullResolution {
+                serial,
+                paths,
+                index,
+            } => self.ask_full_resolution(*serial, paths.clone(), *index),
             Update::Opening => {
+                self.withdraw_full_question();
                 // Whoever opens a file is awake: no suspend or shut down after it.
                 self.end_countdown_cancelled("another file was requested");
                 self.cancel_subtitle_sync(false);

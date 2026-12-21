@@ -5,7 +5,7 @@ description: Player facade over libmpv in core: load, transport, options, state 
 tags: [core, playback, mpv]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T17:09:59+01:00
+timestamp: 2026-12-21T17:16:03+01:00
 covers: [core/src/engine.rs, core/src/engine/player.rs, core/src/engine/player/bitstream.rs, core/src/engine/player/load.rs, core/src/engine/player/transport.rs, core/src/engine/player/options.rs, core/src/engine/player/types.rs, core/src/engine/player/media_info.rs, core/src/engine/player/speed_watch.rs, core/src/engine/player/level.rs, core/src/engine/player/dialogue.rs, core/src/engine/player/view.rs, core/src/engine/player/subtitle_style.rs, core/src/engine/player/tests.rs, core/src/common/time_format.rs, core/src/common/time_format/**, core/tests/integration/playback.rs]
 src_hash: ca8a50db206c
 ---
@@ -21,7 +21,7 @@ FLOW:
 3. mpv fires `on_preloaded` before any decoder exists → Shared::on_preloaded: waits ≤3 s for detection (DETECT_TIMEOUT, else plays flat), reads `track-list`, applies stored per-file prefs (sub/audio delay, rotation and speed for direct opens), runs `choose_tracks_with_file_prefs` and sets `aid`/`sid`, prepares the dialogue filter, sets the projection, builds `MediaInfo`, sets `file-local-options/start` from the resume store, stores everything in `FileCtx::pending`. Choosing here costs no decoder restart.
 4. FILE_LOADED (events.rs) consumes `pending` → listener `on_file_loaded(MediaInfo)`; later property changes → `on_state_changed(PlaybackState)`; end of file → `on_end_of_file(EndReason)`.
 5. Insta360 merged files: `speed_watch.rs` samples the clock every 250 ms (WATCH_INTERVAL) and, when the PC cannot keep real time, `on_too_slow` switches to the LRV preview next to the file (`switch_to_preview`) or calls `on_slow_playback`; a failed preview reloads the original (`recover_from_failed_preview`). One action per opened file.
-  Windows asks about full resolution before `Player::open` or `open_files` for eligible explicit LRV opens. The core fallback and playlist transport bypass that Windows confirmation.
+  Windows and Linux ask about full resolution before `Player::open` or `open_files` for eligible explicit LRV opens. The core fallback and playlist transport bypass that Windows confirmation.
 DATA:
 - `PlaybackState` snapshot (Player::state): path, position, duration, paused, volume, muted, speed, active audio passthrough, address seek/preview eligibility, audio/subtitle track ids, eof_reached, buffering, buffered.
 - `MediaInfo`: duration, kind (`MediaKind`), tags, video display size (`video_width` scaled by `demux-par`), `video_rotation` (file metadata + user override via `combined_rotation`), tracks, chapters, resume_position, projection, insta360_* flags (missing twin/lens, preview).

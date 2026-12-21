@@ -38,6 +38,10 @@ The Linux player: a native Rust app (`linux/`, crate `lanterna-linux`) built wit
 - **Passthrough.** A settings switch sends compressed audio to an HDMI or S/PDIF receiver. While the output is really negotiated as a bitstream (and not while casting) the volume slider, speaker button, volume keys, menu and MPRIS volume do nothing and say "Volume is controlled by the receiver". If the system or Flatpak libmpv has no S/PDIF muxer, mpv decodes the audio instead, no bitstream is negotiated and the volume keeps working, as on Windows. If no device takes the bitstream (a refusing output, a receiver that is unplugged), the file plays decoded after a few seconds, with the volume unlocked; the next file tries the receiver again. A mute that was on can always be turned off.
 - **Statistics.** Video ▸ Statistics (Ctrl+I) opens a glass panel with the Windows rows in the same order, refreshed once per second only while it is open, with a Copy button and Esc to close. It stays open when the file changes and shows dashes until the new read arrives.
 
+## Insta360 previews
+
+- **Full resolution offer.** Explicitly opening an Insta360 low-resolution preview (an `LRV_…` file) that has a complete original beside it (both lens files, or a two-track original) asks "Play the video at full resolution?" in an `adw::AlertDialog`: "Play at full resolution" is the default, "Keep the preview", Esc or closing the dialog keeps the preview. The same wording and rules as Windows. It is asked for every explicit open (file manager, command line, second instance, picker, drop, Recent files and Continue watching, MPRIS OpenUri); playlist steps, the slow-playback fallback and series advance never ask. Nothing is opened until the answer; the window behind takes no commands while the question is up, and a file opened meanwhile takes the question back. Closing the window with the question up opens nothing.
+
 ## Distribution (Flatpak)
 
 - One sandboxed build for every distribution, in `linux/flatpak/`; CI builds it for x86_64 next to the native build, clippy and tests. Build steps: the README and `docs/agent/system/build-linux.md`.

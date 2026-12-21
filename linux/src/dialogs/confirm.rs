@@ -30,6 +30,8 @@ pub enum Buttons {
     Translate,
     /// "Delete the model" and "Keep it".
     DeleteKeep,
+    /// "Play at full resolution" and "Keep the preview": the question of an Insta360 preview.
+    FullResolution,
 }
 
 impl Buttons {
@@ -41,6 +43,7 @@ impl Buttons {
             Buttons::Download => (Key::SpeechDownloadButton, Key::SetupCancel),
             Buttons::Translate => (Key::TranslateAskYes, Key::TranslateAskNo),
             Buttons::DeleteKeep => (Key::TranslationDeleteModel, Key::TranslationKeepModel),
+            Buttons::FullResolution => (Key::Insta360PlayFull, Key::Insta360KeepPreview),
         };
         (i18n::text(accept), i18n::text(refuse))
     }
@@ -60,6 +63,33 @@ pub fn ask(
         buttons,
         answer,
     );
+}
+
+/// Asks whether to play the original of the Insta360 preview the user opened, over `parent`'s
+/// window; `answer` gets true for "Play at full resolution" (the default) and false for "Keep the
+/// preview", Esc or a close. The returned dialog may be closed by the application (`force_close`)
+/// when something else is opened meanwhile.
+pub fn ask_full_resolution(
+    parent: &impl IsA<gtk::Widget>,
+    answer: impl FnOnce(bool) + 'static,
+) -> adw::AlertDialog {
+    let text = format!(
+        "{}\n\n{}",
+        i18n::text(Key::Insta360FullQuestion),
+        i18n::text(Key::Insta360FullDetail)
+    );
+    let dialog = adw::AlertDialog::new(None, Some(&text));
+    let (accept, refuse) = Buttons::FullResolution.labels();
+    dialog.add_responses(&[("refuse", refuse), ("accept", accept)]);
+    dialog.set_response_appearance("accept", adw::ResponseAppearance::Suggested);
+    dialog.set_default_response(Some("accept"));
+    dialog.set_close_response("refuse");
+    dialog
+        .clone()
+        .choose(Some(parent), gio::Cancellable::NONE, move |response| {
+            answer(response == "accept")
+        });
+    dialog
 }
 
 /// How the question before suspending or shutting down was answered.

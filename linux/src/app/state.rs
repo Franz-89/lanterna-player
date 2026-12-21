@@ -132,6 +132,8 @@ pub(crate) struct State {
     pub(crate) click_timer: Option<glib::SourceId>,
     /// The open dialog is on screen.
     pub(crate) dialog_open: bool,
+    /// The question about playing an Insta360 original instead of the preview that was opened.
+    pub(crate) full_question: Option<crate::dialogs::ui::FullQuestion>,
     /// The statistics panel's once-a-second refresh, while that panel is open.
     pub(crate) statistics_poll: Option<crate::panels::statistics::Poll>,
     /// The settings or the about panel is open (or sliding in).
@@ -343,6 +345,7 @@ impl Controls {
                 sub_hidden: false,
                 crop: None,
                 dialog_open: false,
+                full_question: None,
                 statistics_poll: None,
                 panel_open: false,
                 panel_pressed: None,
