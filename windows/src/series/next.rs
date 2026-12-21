@@ -233,15 +233,13 @@ impl App {
             is_last,
             self.win.is_pip() && self.next_autoplay_eligible(),
         );
-        if decision == FileEnd::Advanced && !next_finished_at_eof && self.win.is_pip() {
-            log::info!("next episode: file ended in picture-in-picture, playing next");
-        }
         if next_finished_at_eof {
-            log::info!("next episode: file ended, playing next");
             self.series.next_counting = false;
             self.show_next(None, self.series_now_ms());
-            self.step_file(true, true);
-        } else if decision == FileEnd::Advanced {
+        }
+        // A countdown that finished with the file starts nothing when the sleep timer says stop.
+        if decision == FileEnd::Advanced {
+            log::info!("next episode: file ended, playing next");
             self.step_file(true, true);
         }
         decision
@@ -372,6 +370,11 @@ mod tests {
         // The sleep timer fired in this file.
         assert_eq!(
             decide_file_end(true, false, false, false, false, false, true),
+            FileEnd::Stop
+        );
+        // Also when the countdown finished together with the file.
+        assert_eq!(
+            decide_file_end(true, false, true, false, false, false, false),
             FileEnd::Stop
         );
         // A panel open holds it, as in the normal window.
