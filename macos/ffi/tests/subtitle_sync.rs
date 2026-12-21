@@ -56,8 +56,8 @@ fn srt_time(seconds: f64) -> String {
 }
 
 /// How long the spoken sentence in `file` lasts, in seconds.
-fn speech_seconds(file: &Path) -> Option<f64> {
-    let out = Command::new("/opt/homebrew/bin/ffprobe")
+fn speech_seconds(ffprobe: &Path, file: &Path) -> Option<f64> {
+    let out = Command::new(ffprobe)
         .args([
             "-v",
             "error",
@@ -87,6 +87,8 @@ fn run(program: &str, args: &[&str]) -> bool {
 
 /// Builds `clip.mkv` (a black picture, the speech, the late subtitle). Returns its path.
 fn make_clip(dir: &Path, maker: &str) -> Option<PathBuf> {
+    // `ffprobe` sits beside the `ffmpeg` that builds the clip.
+    let ffprobe = Path::new(maker).with_file_name("ffprobe");
     let mut srt = String::new();
     let mut inputs: Vec<String> = Vec::new();
     for (i, text) in SENTENCES.iter().enumerate() {
@@ -100,7 +102,7 @@ fn make_clip(dir: &Path, maker: &str) -> Option<PathBuf> {
             "{}\n{} --> {}\n{text}\n\n",
             i + 1,
             srt_time(start),
-            srt_time(start + speech_seconds(&voice)?)
+            srt_time(start + speech_seconds(&ffprobe, &voice)?)
         );
     }
     let srt_path = dir.join("late.srt");
@@ -187,6 +189,7 @@ impl PlayerListener for Quiet {
 #[derive(Default)]
 struct Watch {
     progress: Mutex<Vec<u8>>,
+    ready: Mutex<Vec<Instant>>,
     outcome: Mutex<Option<SubtitleSyncOutcome>>,
     cv: Condvar,
 }
@@ -194,6 +197,9 @@ struct Watch {
 impl SubtitleSyncObserver for Watch {
     fn progress(&self, percent: u8) {
         self.progress.lock().unwrap().push(percent);
+    }
+    fn ready(&self) {
+        self.ready.lock().unwrap().push(Instant::now());
     }
     fn finished(&self, outcome: SubtitleSyncOutcome) {
         *self.outcome.lock().unwrap() = Some(outcome);
@@ -299,6 +305,11 @@ fn spoken_clip_with_late_subtitle_is_synchronized_and_undone() {
     assert!(!sync.is_running());
     let progress = watch.progress.lock().unwrap().clone();
     assert!(progress.windows(2).all(|w| w[0] < w[1]), "{progress:?}");
+    assert_eq!(
+        watch.ready.lock().unwrap().len(),
+        1,
+        "told once before the track changes"
+    );
     assert!(player.subtitle_preferences().can_undo_sync);
     assert_eq!(player.file_preferences().sub_delay, None);
     assert!(player.undo_subtitle_sync().unwrap());
@@ -311,6 +322,7 @@ fn spoken_clip_with_late_subtitle_is_synchronized_and_undone() {
 #[test]
 fn without_ffmpeg_the_run_is_refused_at_once() {
     let Some(mpv) = mpv_path() else {
+        eprintln!("skipping: libmpv not found");
         return;
     };
     let work = tempfile::tempdir().unwrap();
