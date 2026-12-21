@@ -213,6 +213,21 @@ impl SkipTracker {
         lock_unpoisoned(&self.inner).is_empty()
     }
 
+    /// Adds a stretch found by sound. False when it overlaps one the tracker has (the chapters win).
+    pub fn add_segment(&self, segment: SkipSegment) -> bool {
+        lock_unpoisoned(&self.inner).add_segment(segment.into())
+    }
+
+    /// The stretches offered, in order.
+    pub fn segments(&self) -> Vec<SkipSegment> {
+        lock_unpoisoned(&self.inner)
+            .segments()
+            .iter()
+            .copied()
+            .map(Into::into)
+            .collect()
+    }
+
     pub fn segment_at(&self, position: f64) -> Option<SkipSegment> {
         lock_unpoisoned(&self.inner)
             .segment_at(position)

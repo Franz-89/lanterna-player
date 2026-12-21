@@ -72,6 +72,10 @@ final class InputController {
             guard controls.hasMedia else { return false }
             controls.series.skipNow()
             return true
+        case .markIntro:
+            guard controls.hasMedia else { return false }
+            controls.series.markIntro()
+            return true
         default: break
         }
         guard controls.hasMedia, let player = player() else { return false }
@@ -123,7 +127,7 @@ final class InputController {
         case .toggleFillScreen: controls.toggleFillScreen()
         case .nextFile: controls.stepFile(forward: true)
         case .previousFile: controls.stepFile(forward: false)
-        case .toggleFullscreen, .leaveFullscreen, .togglePip, .skipChapter, .cycleSleepTimer, .look, .zoomView, .resetView: break
+        case .toggleFullscreen, .leaveFullscreen, .togglePip, .skipChapter, .markIntro, .cycleSleepTimer, .look, .zoomView, .resetView: break
         }
         return true
     }

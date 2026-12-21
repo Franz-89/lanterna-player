@@ -89,6 +89,7 @@ extension MainMenu {
         state.secondary = controls.secondaryMenuState
         state.subtitleSync = controls.syncMenuState
         state.sleep = controls.series.sleepMenuState
+        state.intro = controls.series.introMenuState
         state.subStyle = controls.cast.subStyleState(info: controls.info, subtitleTrack: controls.state.subtitleTrack)
         if withRecents { state.recents = RecentFiles.list(recents) }
         return state
@@ -116,6 +117,9 @@ extension MainMenu {
         } else if menu === recentMenu {
             recents.refresh()
             entries = MenuModel.recents(menuState(withRecents: true))
+        } else if menu === introMenu {
+            // The key lives in the keyboard table: a key equivalent here would only ever mark the start.
+            entries = MenuModel.intro(menuState()).map(\.withoutKey)
         } else if menu === sleepMenu {
             entries = MenuModel.sleep(menuState())
         } else if menu === castMenu {

@@ -204,7 +204,21 @@ enum MenuModel {
                    enabled: s.hasMedia && s.playlistCount > 1),
             choice(.openPlaylist, Strings.text(.playlistTitle), checked: false,
                    enabled: s.hasMedia && s.playlistCount > 0 && !s.pip, key: MenuKey.of(.playlist)),
+            .submenu(title: Strings.text(.menuIntro), enabled: true, items: intro(s)),
             .submenu(title: sleepTitle(s.sleep), enabled: true, items: sleep(s)),
+        ]
+    }
+
+    /// Series intro: mark where the opening starts and ends in this episode, or forget the mark of the series. The
+    /// same entries, order and enabled states as the Windows menu.
+    static func intro(_ s: MenuState) -> [MenuEntry] {
+        let intro = s.intro
+        let end = intro.startAt.map { Strings.format(.introMarkEndFrom, ["time": TimeFormat.clock($0)]) } ?? Strings.text(.introMarkEnd)
+        return [
+            choice(.markIntroStart, Strings.text(.introMarkStart), checked: false, enabled: intro.canMark, key: MenuKey.markIntro),
+            choice(.markIntroEnd, end, checked: false, enabled: intro.canMark && intro.startAt != nil),
+            .separator,
+            choice(.forgetIntro, Strings.text(.introForget), checked: false, enabled: intro.hasMark),
         ]
     }
 

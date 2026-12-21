@@ -45,6 +45,8 @@ enum KeyAction: Equatable {
     case resetView
     /// X : skips the intro, recap, credits or preview being played.
     case skipChapter
+    /// ⇧X : marks where the intro of the series starts, then where it ends.
+    case markIntro
     /// T : the sleep timer's next setting.
     case cycleSleepTimer
 
@@ -100,6 +102,7 @@ enum KeyMap {
             case ".": return .speedStep(direction: 1)
             case "g": return .audioDelay(step: -DelayFormat.audioStep)
             case "h": return .audioDelay(step: DelayFormat.audioStep)
+            case "x": return .markIntro
             default: return nil
             }
         }
