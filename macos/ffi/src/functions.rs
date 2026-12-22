@@ -169,6 +169,43 @@ pub fn media_kind_of_path(path: String) -> Option<MediaKind> {
     lc::media::formats::kind_of_path(Path::new(&path)).map(Into::into)
 }
 
+/// Every kind of media, in the order the open dialogs list them.
+#[uniffi::export]
+pub fn media_kinds() -> Vec<MediaKind> {
+    lc::MediaKind::ALL.into_iter().map(Into::into).collect()
+}
+
+/// The extensions of a kind, lowercase without the dot.
+#[uniffi::export]
+pub fn media_kind_extensions(kind: MediaKind) -> Vec<String> {
+    lc::MediaKind::from(kind)
+        .extensions()
+        .iter()
+        .map(|e| e.to_string())
+        .collect()
+}
+
+/// The file types the open dialogs offer, in dialog order (the "all media" entry is their union).
+#[uniffi::export]
+pub fn openable_formats() -> Vec<KindFormats> {
+    lc::media::formats::openable()
+        .into_iter()
+        .map(Into::into)
+        .collect()
+}
+
+/// Whether a file of kind `candidate` is queued with an opened file of kind `opened`.
+#[uniffi::export]
+pub fn media_kind_queues_with(opened: MediaKind, candidate: MediaKind) -> bool {
+    lc::MediaKind::from(opened).queues_with(candidate.into())
+}
+
+/// The kind a path is played as: unknown extensions are handed to mpv, which plays them as video.
+#[uniffi::export]
+pub fn playback_kind_of_path(path: String) -> MediaKind {
+    lc::media::formats::playback_kind_of_path(Path::new(&path)).into()
+}
+
 /// What the player offers for a file of `kind` with `duration` and optional `image` details.
 #[uniffi::export]
 pub fn media_profile(kind: MediaKind, duration: f64, image: Option<ImageDetails>) -> MediaProfile {

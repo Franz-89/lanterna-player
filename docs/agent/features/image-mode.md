@@ -5,7 +5,7 @@ description: What the window does while a photo or an animation is open - image 
 tags: [windows, macos, linux, image, ui, input]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T13:38:09+01:00
+timestamp: 2026-12-22T14:27:06+01:00
 covers: [macos/ffi/src/image_rules.rs, macos/ffi/src/image_rules/**, windows/src/image_mode.rs, windows/src/image_mode/**, macos/Sources/Lanterna/image_mode/**, macos/Tests/LanternaTests/image_mode/**, linux/src/image_mode.rs, linux/src/image_mode/**]
 src_hash: e2161d520a00
 ---
@@ -21,10 +21,10 @@ CONTRACT: bar (`compute_image_layout` in windows/src/controls/bottom_bar.rs, `Ba
 - Keys (`KeyScope::Image`; Ctrl is Command on macOS): Left/Right previous/next, Space slideshow, Z fit/actual size, +/- (also with Ctrl) zoom 1.25, Ctrl+0 fit, R / Shift+R rotate, I information panel (features/image-info), L motion clip. K, comma, period and Shift+arrows act on animations.
 - Wheel 1.2 per notch at pointer (`core/src/image/steps.rs`, covered by features/image-formats: `key_zoom_factor`, `wheel_zoom_factor`, `zoom_percent`, `rotation_after`, `actual_size_step` with the 0.005 tolerance; Swift gets them as `imageKeyZoomFactor` etc.). The menu's Actual size goes to 1:1 and stays there (`ActualSizeStep`) on all three apps. Drag moves an enlarged picture, else the window. Double click = fullscreen.
 RULES:
-- `KeyScope` (core/src/media/profile.rs): `Any`, `Timed` (video, audio, nothing open), `Image` (`zoom_pan`, flat or 360). One key may appear once per scope.
-- Gates read `MediaProfile` fields. `MediaKind::Image` is read only where image mode starts and ends.
+- `KeyScope` (core/src/media/profile.rs): `Any`, `Timed` (video, audio, nothing open), `Image` (`profile.keys` of a picture, flat or 360; `KeyScope::for_state` returns it while a file is open). One key may appear once per scope.
+- Gates read `MediaProfile` fields. No code outside formats.rs, profile.rs and the detector names `MediaKind::Image`: the engine asks `image_pipeline`, the apps `layout`, `bar` and `keys` (features/media-formats).
 - Window size follows the picture when it is opened from empty window, video or audio; from image to image, and on rotation, it stays. The one rule is `core::common::window_fit::should_fit_window` (Windows, `Sizing` on Linux, `AppDelegate` on macOS): after audio the window is always sized, even Custom shaped by the user; a Custom window the user shaped otherwise keeps its size.
-- `keep_awake` (core profile.rs): still photo lets display and PC sleep; slideshow, playing animation or motion clip holds the display as a video does.
+- `keep_awake` (core profile.rs, `display_awake` tells display or system hold): still photo lets display and PC sleep; slideshow, playing animation or motion clip holds the display as a video does.
 - A photo shown as 360 keeps its keys; wheel, drag and zoom act on the view (features/video-360). The bar's Zoom and Rotate are off there.
 - Photo with a gain map: the app tells core its screen (`sync_hdr_screen`, windows/src/image_mode/hdr.rs; `syncHdrScreen` on macOS), features/hdr-photos.
 GOTCHAS:

@@ -5,7 +5,7 @@ description: The compact player window an audio file gets: cover art, title and 
 tags: [audio, window, cover-art]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T00:43:29+01:00
+timestamp: 2026-12-22T14:27:06+01:00
 covers: [windows/src/audio_mode.rs, windows/src/audio_mode/**, macos/Sources/Lanterna/audio_mode/**, macos/Tests/LanternaTests/audio_mode/**, linux/src/audio_mode.rs, linux/src/audio_mode/**]
 src_hash: d19a3bad8692
 ---
