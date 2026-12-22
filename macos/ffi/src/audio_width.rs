@@ -19,14 +19,14 @@ pub fn save_audio_window_width(dir: String, width: u32) -> Res<()> {
     Ok(core::save_width(Path::new(&dir), width)?)
 }
 
-/// The width the audio window opens with: `remembered` or `default`, never wider than `max` (the
+/// The width the audio window opens with: `remembered` or `default_width`, never wider than `max` (the
 /// screen) and never under `min`.
 #[uniffi::export]
 pub fn fit_audio_window_width(
     remembered: Option<u32>,
-    default: u32,
+    default_width: u32,
     min: u32,
     max: Option<u32>,
 ) -> u32 {
-    core::fit_width(remembered, default, min, max)
+    core::fit_width(remembered, default_width, min, max)
 }

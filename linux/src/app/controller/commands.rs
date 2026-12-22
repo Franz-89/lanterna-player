@@ -3,7 +3,6 @@
 use lanterna_core::library::playlist::{
     OpenSelection, OpenSelectionPolicy, OpenTarget, prepare_open, split_addresses,
 };
-use lanterna_core::media::address;
 use lanterna_core::video360::insta360::full_resolution_offer;
 
 use super::*;

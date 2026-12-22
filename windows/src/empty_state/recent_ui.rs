@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use lanterna_core::library::recent_tracker::RecentTracker;
 use lanterna_core::library::recent_worker::{Request, Worker, now};
-use lanterna_core::{MediaInfo, PlaybackState, RecentEntry, RecentList};
+use lanterna_core::{MediaInfo, PlaybackState, RecentEntry};
 
 use crate::app::{App, WM_RECENT_THUMBS};
 use crate::controls::osd::Osd;

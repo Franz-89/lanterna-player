@@ -4,13 +4,9 @@ use super::*;
 use crate::MediaKind;
 use crate::library::recent_tracker::RecentTracker;
 
-fn worker(
-    dir: &std::path::Path,
-) -> (
-    Worker,
-    mpsc::Receiver<(u64, Vec<RecentEntry>)>,
-    mpsc::Receiver<()>,
-) {
+type Heard = mpsc::Receiver<(u64, Vec<RecentEntry>)>;
+
+fn worker(dir: &std::path::Path) -> (Worker, Heard, mpsc::Receiver<()>) {
     let (list_tx, list_rx) = mpsc::channel();
     let list_tx = Mutex::new(list_tx);
     let (stop_tx, stop_rx) = mpsc::channel();

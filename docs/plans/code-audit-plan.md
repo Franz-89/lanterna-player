@@ -58,7 +58,7 @@
 
 ### Step 12. Small shared jobs
 
-- [ ] Subtitle sync job, recent files worker, audio window width, thumbnail worker, open rules, interface enumeration (W1-3, L1-5, L1-7 to L1-10, M2-8, X2-13)
+- [x] Subtitle sync job, recent files worker, audio window width, thumbnail worker, open rules (W1-3, L1-5, L1-7 to L1-10); interface enumeration is in step 14 (M2-8)
 
 ### Step 13. Intro of a series
 

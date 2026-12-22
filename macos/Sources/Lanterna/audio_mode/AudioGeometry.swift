@@ -1,4 +1,5 @@
 import AppKit
+import LanternaCore
 
 /// Where everything sits in the audio window (`windows/src/audio_mode/layout.rs`, `windows/src/window.rs`). Pure
 /// geometry in points, shared by the view, the window and the tests. Coordinates have the origin at the top
@@ -71,7 +72,7 @@ enum AudioGeometry {
         CGFloat(
             fitAudioWindowWidth(
                 remembered: requested.map { UInt32(max($0, 0).rounded()) },
-                default: UInt32(Theme.audioWindowDefaultW), min: UInt32(Theme.audioWindowMinW),
+                defaultWidth: UInt32(Theme.audioWindowDefaultW), min: UInt32(Theme.audioWindowMinW),
                 max: UInt32(max(screenWidth, 0).rounded(.down))))
     }
 

@@ -4,8 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
-use lanterna_core::library::recent::{ContinuePolicy, continue_position};
 use lanterna_core::RecentEntry;
+use lanterna_core::library::recent::{ContinuePolicy, continue_position};
 
 pub use lanterna_core::library::recent::progress;
 

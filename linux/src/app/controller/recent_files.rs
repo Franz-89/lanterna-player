@@ -21,17 +21,16 @@ impl Controller {
         let mut state = self.recent.borrow_mut();
         if state.worker.is_none() {
             let bridge = self.bridge.clone();
-            state.worker =
-                recent::Worker::start(
-                    default_dirs().data_dir,
-                    move |generation, entries| {
-                        bridge.push(Raw::Recent {
-                            generation,
-                            entries,
-                        })
-                    },
-                    || {},
-                );
+            state.worker = recent::Worker::start(
+                default_dirs().data_dir,
+                move |generation, entries| {
+                    bridge.push(Raw::Recent {
+                        generation,
+                        entries,
+                    })
+                },
+                || {},
+            );
         }
         if let Some(worker) = &state.worker {
             worker.send(request);
