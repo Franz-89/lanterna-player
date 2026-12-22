@@ -298,7 +298,6 @@ pub fn look_up(subtitles: &Path, lookup: Lookup) -> SpeechEvent {
         lookup_generation_cache(subtitles, Path::new(&path), audio_index, spoken.as_deref());
     let (srt, language) = found.map(|found| (found.srt, found.language)).unzip();
     SpeechEvent::Cached {
-        path,
         srt,
         language: language.flatten(),
         file,

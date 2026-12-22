@@ -159,41 +159,6 @@ pub fn takes_over(file: FileState, waiting: bool, automatic: bool, stopped: bool
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum Answer {
-    Enable,
-    No {
-        decline_file: bool,
-        never_ask: bool,
-    },
-    /// The question was about another file or subtitle than the current one: only a ticked "never
-    /// ask again" survives; the choice itself is not applied to what is open now.
-    Stale {
-        never_ask: bool,
-    },
-    /// The question was taken back because it no longer applies: nothing is declined, enabled or remembered.
-    Withdrawn,
-}
-
-/// `current`: the question was asked for the file load and the subtitle that are selected now.
-/// `withdrawn`: the question was closed by the application, not answered by the user.
-pub fn answer(yes: bool, never: bool, current: bool, withdrawn: bool) -> Answer {
-    if withdrawn {
-        Answer::Withdrawn
-    } else if !current {
-        Answer::Stale {
-            never_ask: !yes && never,
-        }
-    } else if yes {
-        Answer::Enable
-    } else {
-        Answer::No {
-            decline_file: true,
-            never_ask: never,
-        }
-    }
-}
-
-#[derive(Debug, PartialEq, Eq)]
 pub enum EnableResult {
     /// The opt-in is undone: the option goes off again.
     Disable,
@@ -301,37 +266,8 @@ impl<K: PartialEq> CacheLookup<K> {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub enum FollowAction {
-    Drop,
-    Retry,
-    Start,
-}
-
-pub fn follow_action(option_on: bool, took_over: bool, ready: bool) -> FollowAction {
-    if !option_on || took_over {
-        FollowAction::Drop
-    } else if ready {
-        FollowAction::Start
-    } else {
-        FollowAction::Retry
-    }
-}
-
 pub fn select_cached(option_on: bool, file: FileState) -> bool {
     option_on && !file.took_over
-}
-
-/// Playback is of a local file on this computer, and it is the file the player holds. `is_local`
-/// says whether a path names a file on a disk (its spelling depends on the system).
-pub fn available(
-    has_media: bool,
-    casting: bool,
-    loaded: Option<&str>,
-    playing: Option<&str>,
-    is_local: impl Fn(&str) -> bool,
-) -> bool {
-    has_media && !casting && loaded == playing && loaded.is_some_and(is_local)
 }
 
 #[cfg(test)]

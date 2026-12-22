@@ -76,7 +76,6 @@ impl<P: Platform> Driver<P> {
             Work::LookUp(lookup) => {
                 let subtitles = self.dirs.subtitles.clone();
                 let missed = SpeechEvent::Cached {
-                    path: lookup.path.clone(),
                     srt: None,
                     language: None,
                     file: lookup.file,
@@ -92,14 +91,18 @@ impl<P: Platform> Driver<P> {
             }
             Work::ReadHardware => {
                 let platform = Arc::clone(&self.platform);
-                self.thread("hardware", move || {
+                let read = move || {
                     let reading =
                         read_until_definitive(READ_ATTEMPTS, READ_PAUSE, || platform.hardware());
                     platform.send(SpeechEvent::Translate(TranslateEvent::Hardware {
                         hardware: reading.hardware,
                         definitive: reading.definitive,
                     }));
-                });
+                };
+                // Only the settings show it, and nothing waits for it.
+                if let Err(e) = thread("hardware", read) {
+                    log::warn!("speech: cannot start the hardware thread: {e}");
+                }
             }
             Work::ProbeEngine {
                 request,
@@ -107,11 +110,17 @@ impl<P: Platform> Driver<P> {
                 verdicts,
             } => {
                 let models = self.dirs.models.clone();
-                let platform = Arc::clone(&self.platform);
-                self.thread("engine", move || {
-                    let local = local_engine(&*platform, &models, choice, &verdicts);
-                    let found = TranslateEvent::Local { request, local };
-                    platform.send(SpeechEvent::Translate(found));
+                let answer =
+                    move |local| SpeechEvent::Translate(TranslateEvent::Local { request, local });
+                // Not known: nothing starts by itself, and a run the user asks for finds out.
+                let unknown = Local {
+                    unavailable: false,
+                    ready: false,
+                    calibrates: false,
+                    definitive: false,
+                };
+                self.answer("engine", answer(unknown), move |platform| {
+                    answer(local_engine(platform, &models, choice, &verdicts))
                 });
             }
         }
@@ -123,12 +132,6 @@ impl<P: Platform> Driver<P> {
             platform: Arc::clone(&self.platform),
             subtitles: self.dirs.subtitles.clone(),
             work: Some(work),
-        }
-    }
-
-    fn thread(&self, name: &str, work: impl FnOnce() + Send + 'static) {
-        if let Err(e) = thread(name, work) {
-            log::warn!("speech: cannot start the {name} thread: {e}");
         }
     }
 
@@ -209,7 +212,7 @@ impl<P: Platform> Driver<P> {
     fn delete_models(&mut self) {
         let runs = [self.generation.take(), self.translation.take()];
         let root = self.dirs.models.clone();
-        let failed = SpeechEvent::ModelsDeleted(Some(false));
+        let failed = SpeechEvent::ModelsDeleted(false);
         self.answer("delete", failed, move |_| {
             for run in runs.into_iter().flatten() {
                 run.stop.store(true, Ordering::SeqCst);
@@ -219,7 +222,7 @@ impl<P: Platform> Driver<P> {
             if let Err(e) = &removed {
                 log::warn!("speech: cannot delete {}: {e}", root.display());
             }
-            SpeechEvent::ModelsDeleted(Some(removed.is_ok()))
+            SpeechEvent::ModelsDeleted(removed.is_ok())
         });
     }
 }
@@ -268,7 +271,6 @@ fn look_up_translation<P: Platform>(
         let complete = found.as_ref().is_some_and(|(_, complete)| *complete);
         SpeechEvent::Translate(TranslateEvent::Cached {
             request,
-            path: lookup.path,
             target: lookup.target,
             srt: found.map(|(srt, _)| srt),
             complete,
@@ -391,7 +393,6 @@ impl<P: Platform> PlayerJob<P> {
                     self.platform
                         .send(SpeechEvent::Translate(TranslateEvent::Cached {
                             request: lookup.request,
-                            path: lookup.path,
                             target: lookup.target,
                             srt: None,
                             complete: false,
@@ -430,11 +431,10 @@ impl<P: Platform> Drop for PlayerJob<P> {
 }
 
 fn added_event(title: &TrackTitle, file: u64, id: Option<i64>) -> SpeechEvent {
-    let path = String::new();
     match title {
-        TrackTitle::Generated(_) => SpeechEvent::TrackAdded { path, file, id },
+        TrackTitle::Generated(_) => SpeechEvent::TrackAdded { file, id },
         TrackTitle::Translated(_) => {
-            SpeechEvent::Translate(TranslateEvent::TrackAdded { path, file, id })
+            SpeechEvent::Translate(TranslateEvent::TrackAdded { file, id })
         }
     }
 }

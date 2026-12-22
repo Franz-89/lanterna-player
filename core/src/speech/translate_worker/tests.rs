@@ -776,9 +776,3 @@ fn a_run_deletes_the_old_model_after_its_download_and_keeps_it_when_that_fails()
         assert_eq!(changes(&fake), if kept { 0 } else { 2 });
     }
 }
-
-#[test]
-fn a_missing_model_is_something_to_download() {
-    let dir = tempfile::tempdir().unwrap();
-    assert!(parts_missing(dir.path(), TranslationModel::Light));
-}

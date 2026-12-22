@@ -123,7 +123,7 @@ fn a_deletion_waits_for_the_server_that_has_the_model_open() {
     assert!(driver.dirs().models.is_dir());
     driver.work(Work::DeleteModels);
     let deleted = wait(&fake, |e| matches!(e, SpeechEvent::ModelsDeleted(_)));
-    assert_eq!(deleted, SpeechEvent::ModelsDeleted(Some(true)));
+    assert_eq!(deleted, SpeechEvent::ModelsDeleted(true));
     assert!(!slot.is_running());
     assert_eq!(crate::speech::catalog::space_used(&driver.dirs().models), 0);
     wait(&fake, finished(1));
@@ -141,7 +141,6 @@ fn lookups_answer_also_when_nothing_is_saved() {
     }));
     let found = wait(&fake, |e| matches!(e, SpeechEvent::Cached { .. }));
     let nothing = SpeechEvent::Cached {
-        path: path.clone(),
         srt: None,
         language: None,
         file: 3,
@@ -153,7 +152,6 @@ fn lookups_answer_also_when_nothing_is_saved() {
     let found = wait(&fake, |e| matches!(e, SpeechEvent::Translate(_)));
     let nothing = TranslateEvent::Cached {
         request: 6,
-        path,
         target: "it".into(),
         srt: None,
         complete: false,
@@ -224,17 +222,13 @@ fn a_command_the_player_drops_is_answered() {
         lookup: lookup("/films/a.mkv"),
     }));
     drop(driver.job(PlayerWork::ShowSubtitles(true)));
-    let (path, file, id) = (String::new(), 9, None);
+    let (file, id) = (9, None);
     let translate = SpeechEvent::Translate;
     assert_eq!(
         fake.events(),
         [
-            SpeechEvent::TrackAdded {
-                path: path.clone(),
-                file,
-                id
-            },
-            translate(TranslateEvent::TrackAdded { path, file, id }),
+            SpeechEvent::TrackAdded { file, id },
+            translate(TranslateEvent::TrackAdded { file, id }),
             translate(TranslateEvent::Source {
                 session: 2,
                 file,

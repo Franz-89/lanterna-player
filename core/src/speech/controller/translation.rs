@@ -359,10 +359,8 @@ impl Controller {
             TranslateEvent::Answered { id, yes, never } => {
                 self.question_answered(id, yes, never, a);
             }
-            // Not of the controller: older applications, and the keyring.
-            TranslateEvent::Readiness { .. }
-            | TranslateEvent::AutoAnswer { .. }
-            | TranslateEvent::CredentialsCleaned => {}
+            // The keyring is the application's.
+            TranslateEvent::CredentialsCleaned => {}
         }
         Told::Change
     }

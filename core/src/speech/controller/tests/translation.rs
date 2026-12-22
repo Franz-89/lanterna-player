@@ -31,7 +31,6 @@ impl Bench {
         let request = self.c.auto.request();
         self.translate(TranslateEvent::Cached {
             request,
-            path: FILM.into(),
             target: "it".into(),
             srt: srt.map(|(srt, _)| srt.into()),
             complete: srt.is_some_and(|(_, complete)| complete),
@@ -49,11 +48,7 @@ impl Bench {
 
     pub fn t_added(&mut self, id: Option<i64>) -> Vec<String> {
         let file = self.file;
-        let mut words = self.translate(TranslateEvent::TrackAdded {
-            path: String::new(),
-            file,
-            id,
-        });
+        let mut words = self.translate(TranslateEvent::TrackAdded { file, id });
         let ids: Vec<i64> = id.into_iter().chain([7]).collect();
         words.extend(self.does(Input::Tracks(&with_added(&ids))));
         words
@@ -218,9 +213,24 @@ fn a_cast_ends_both_runs_and_neither_comes_back() {
     );
     b.casting = true;
     assert_eq!(b.plays(), [""; 0]);
+    // The processor can be measured meanwhile, and a panel that closes does not end that.
+    b.does(Input::CheckProcessor);
+    b.panel_open = true;
+    assert_eq!(b.plays(), [""; 0]);
+    b.does(Input::StopAll);
     assert_eq!(b.does(Input::ToggleTranslation), [""; 0]);
     b.casting = false;
     assert_eq!(b.plays(), [""; 0]);
+}
+
+#[test]
+fn a_translation_that_waited_for_text_when_a_cast_began_does_not_go_on_after_it() {
+    let mut b = Bench::generating();
+    b.does(Input::ToggleTranslation);
+    b.t_finished(2, TOutcome::UpTo);
+    b.does(Input::StopAll);
+    b.does(Input::ToggleGeneration);
+    assert_eq!(b.text(3, "/s/g0.srt").len(), 1, "the track only");
 }
 
 #[test]

@@ -358,6 +358,7 @@ impl Controller {
             || self.now.choosing
             || self.translation.is_some()
             || self.generated.adding()
+            || self.deleting != Deleting::No
         {
             return;
         }
@@ -455,11 +456,9 @@ impl Controller {
 
     /// A question about the models may be on screen, or about to be.
     fn may_be_asking(&self) -> bool {
-        self.deleting != Deleting::No
-            || self
-                .generation
-                .as_ref()
-                .is_some_and(|run| run.phase == Phase::Preparing)
+        self.generation
+            .as_ref()
+            .is_some_and(|run| run.phase == Phase::Preparing)
     }
 
     // ----- the saved translation

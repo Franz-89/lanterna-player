@@ -251,6 +251,20 @@ fn an_opt_in_without_anything_to_translate_only_sets_the_engine_up() {
 }
 
 #[test]
+fn a_stream_is_not_translated_but_an_opt_in_over_it_sets_the_engine_up() {
+    let mut b = Bench::playing();
+    b.c.media.as_mut().unwrap().local = false;
+    b.settings.translate_auto = true;
+    assert_eq!(b.selects(Some(1)), [""; 0]);
+    b.settings.translate_auto = false;
+    assert_eq!(
+        b.does(Input::AutomaticOption(true)).last().unwrap(),
+        "probe"
+    );
+    assert_eq!(b.engine(MISSING), ["translate 1 setup"]);
+}
+
+#[test]
 fn a_refusal_turns_the_option_off_again() {
     for outcome in [
         TOutcome::Declined,
@@ -356,7 +370,7 @@ fn another_model_or_a_deletion_makes_the_engine_be_looked_at_again() {
         local: READY,
     };
     assert_eq!(b.translate(late), [""; 0]);
-    b.event(SpeechEvent::ModelsDeleted(Some(true)));
+    b.event(SpeechEvent::ModelsDeleted(true));
     assert_eq!(
         b.engine(MISSING),
         [""; 0],
@@ -374,6 +388,19 @@ fn an_opt_in_waits_for_the_end_of_a_cast_and_a_closed_window_ends_it() {
     b.engine(MISSING);
     assert_eq!(b.does(Input::Shutdown), ["stop translation"]);
     assert!(b.settings.translate_auto, "closing is no refusal");
+}
+
+#[test]
+fn nothing_starts_by_itself_while_the_models_may_be_deleted() {
+    let mut b = Bench::wanted(true);
+    b.does(Input::DeleteModels);
+    assert_eq!(b.engine(READY), [""; 0]);
+    assert_eq!(b.selects(None), [""; 0]);
+    assert_eq!(b.selects(Some(1)), [""; 0], "and nothing is said about it");
+    assert_eq!(
+        b.event(SpeechEvent::DeleteAnswer(false)),
+        ["find source of 1 for 1"]
+    );
 }
 
 // ----- the saved translation
@@ -417,7 +444,6 @@ fn a_lookup_answers_for_the_subtitle_it_was_made_for() {
     assert_eq!(b.selects(Some(2)), ["find saved of 2"]);
     let late = TranslateEvent::Cached {
         request: first,
-        path: FILM.into(),
         target: "it".into(),
         srt: Some("/s/t.srt".into()),
         complete: true,

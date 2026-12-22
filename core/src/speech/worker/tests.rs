@@ -459,14 +459,13 @@ fn every_lookup_answers_and_only_a_filled_entry_is_found() {
         };
         match look_up(&subtitles, lookup) {
             SpeechEvent::Cached {
-                path,
                 srt,
                 language,
                 file: 7,
                 audio_index: index,
                 spoken: s,
             } => {
-                assert_eq!((path, index), (media.to_string_lossy().into(), audio_index));
+                assert_eq!(index, audio_index);
                 assert_eq!(s.as_deref(), spoken);
                 (srt.is_some(), language)
             }

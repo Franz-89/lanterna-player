@@ -3,12 +3,13 @@
 //! in short words (see [`word`]).
 
 use super::*;
-use crate::speech::TranslationModel;
 use crate::speech::auto_translate::Local;
 use crate::speech::events::ReplySender;
+use crate::speech::install::Part;
 use crate::speech::model_policy::{CpuInfo, GpuInfo};
-use crate::speech::run::{AskKind, TOutcome};
+use crate::speech::run::{AskKind, Fail, Question, TOutcome};
 use crate::speech::source::TrackSource;
+use crate::speech::{TranslationChoice, TranslationModel};
 
 mod automatic;
 mod translation;
@@ -234,7 +235,6 @@ impl Bench {
     /// The answer of a lookup for the audio stream `stream`.
     fn found(&mut self, stream: u32, srt: Option<&str>) -> Vec<String> {
         let event = SpeechEvent::Cached {
-            path: FILM.into(),
             srt: srt.map(PathBuf::from),
             language: Some("en".into()),
             file: self.file,
@@ -259,7 +259,6 @@ impl Bench {
     /// The player answered the swap of the generated track; the list of tracks follows.
     fn added(&mut self, id: Option<i64>) -> Vec<String> {
         let event = SpeechEvent::TrackAdded {
-            path: String::new(),
             file: self.file,
             id,
         };
@@ -342,6 +341,10 @@ fn the_playback_known_when_a_file_loads_is_still_the_one_of_the_file_before() {
     b.does(Input::ToggleGeneration);
     assert_eq!(b.loaded("/films/b.mkv"), ["stop generation"]);
     assert_eq!(b.plays_file("/films/b.mkv"), ["look up stream 0"]);
+    // A report that named the new file before it was loaded is enough: a paused file makes no other.
+    b.opening();
+    b.plays_file(FILM);
+    assert_eq!(b.loaded(FILM), ["look up stream 0"]);
 }
 
 // ----- the generation
@@ -457,7 +460,6 @@ fn a_run_ends_with_the_load_it_started_on() {
         // What was on its way for the file before finds nobody.
         assert_eq!(b.text(1, "/s/g0.srt"), [""; 0]);
         let late = SpeechEvent::TrackAdded {
-            path: String::new(),
             file: b.file - 1,
             id: Some(9),
         };
@@ -478,7 +480,6 @@ fn an_open_that_is_refused_changes_nothing_for_the_file_that_plays_on() {
     b.text(1, "/s/g0.srt");
     assert_eq!(b.opening(), [""; 0]);
     let late = SpeechEvent::TrackAdded {
-        path: String::new(),
         file: b.file - 1,
         id: Some(8),
     };
@@ -491,6 +492,15 @@ fn an_open_that_is_refused_changes_nothing_for_the_file_that_plays_on() {
         [r#"remove g0.srt, add g0.srt as Generated(Some("en"))"#]
     );
     assert_eq!(b.c.generation(), Some((Phase::Generating, 0)));
+
+    // Also when the run has nothing more to say: the swap on its way was dropped with the open.
+    let mut b = Bench::generating();
+    b.text(1, "/s/g0.srt");
+    b.opening();
+    assert_eq!(
+        b.does(Input::OpenRefused { loading: false }),
+        [r#"remove g0.srt, add g0.srt as Generated(Some("en"))"#]
+    );
 
     // A first text and a lookup that fell into the same moment are not lost.
     let mut b = Bench::new();
@@ -666,7 +676,6 @@ fn a_lookup_that_was_overtaken_is_made_again() {
     assert_eq!(words, ["look up stream 0"], "another spoken language");
     // One for another load is dropped.
     let late = SpeechEvent::Cached {
-        path: FILM.into(),
         srt: Some("/s/g0.srt".into()),
         language: None,
         file: b.file - 1,
@@ -723,7 +732,7 @@ fn the_models_are_deleted_only_after_a_yes_and_never_under_a_run_at_work() {
     assert_eq!(b.does(Input::ToggleGeneration), ["ModelsBusy"]);
     assert_eq!(b.event(SpeechEvent::DeleteAnswer(true)), [""; 0]);
     assert_eq!(
-        b.event(SpeechEvent::ModelsDeleted(Some(true))),
+        b.event(SpeechEvent::ModelsDeleted(true)),
         ["ModelsDeleted", "refresh settings"]
     );
     assert_eq!(b.does(Input::ToggleGeneration)[0], "generate 2 of stream 0");
