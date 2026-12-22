@@ -82,7 +82,7 @@ Use the network-enabled DLL set alongside the Windows executable. For a developm
 - [ ] Generate subtitles for two or three real movies (one in Italian, one in English, one with lots of music or noise): check that the sentences make sense, are in time, and that no invented sentences appear during music-only sections.
 - [ ] Translate a movie's English subtitles into Italian: check that the local translation is acceptable as a "traduzione approssimativa".
 - [ ] Start casting to the TV while subtitles are being generated: generation must stop.
-- [ ] Generate subtitles for a movie in a folder you can write to and let them finish: `<movie name>.<language>.srt` (for example `Film.it.srt`) appears next to the movie, and not before the generation is complete. Stop a second generation half way: no file appears. Do the same with a translation (the target language in the name). Reopen the movie: the track list shows the subtitles once, not twice. In Settings turn off "Save AI subtitles next to the video" (all three apps) and check that a new generation leaves no file. Put a different `Film.it.srt` there first and check that it is untouched and Lanterna writes `Film.it.ai.srt`. Make the folder read-only (or open a movie on a read-only share) and check that the generation still finishes with no error message. Let Jellyfin rescan the library and check that it lists the saved subtitles with the right language (needs you).
+- [ ] Generate subtitles for a movie in a folder you can write to and let them finish: `<movie name>.<language>.srt` (for example `Film.it.srt`) appears next to the movie, and not before the generation is complete. Stop a second generation half way: no file appears. Do the same with a translation (the target language in the name). Reopen the movie: the track list shows the subtitles once, not twice. In Settings turn off "Save AI subtitles next to the video" (all three apps) and check that a new generation leaves no file. Put a different `Film.it.srt` there first and check that it is untouched and Lanterna writes `Film.it.ai.srt`. Make the folder read-only (or open a movie on a read-only share) and check that the generation still finishes with no error message.
 - [ ] Cast an MKV with styled ASS subtitles (anime or colored signs) to the TV, turn on Subtitles ▸ Appearance ▸ "Mantieni lo stile dei sottotitoli" and check that the style appears on the TV.
 
 ## Dual subtitles and audio synchronization on Windows
@@ -210,6 +210,15 @@ Use the network-enabled DLL set alongside the Windows executable. For a developm
 - [ ] Keys: `C`, `0`–`9`, `,` and `.` (paused), `<` and `>`; the shortcuts panel lists them.
 - [ ] On Linux, with a file that has two subtitle tracks: the Subtitles menu shows Delay, Appearance, Second subtitle and Sync with audio in that order; picking a second track shows both lines (the second above the control bar's lift), its Delay and Position submenus move it, and the choice comes back when the file is reopened; for a translated subtitle, "Also show the original" shows the source language; the gear's Subtitles page has the same Second subtitle row.
 - [ ] On Linux, with a video whose subtitles are late: Sync with audio shows "Syncing subtitles (N%)" in the pill above the bar (or as a notice when the bar is hidden), Cancel stops it, a finished run says how far the subtitles moved and selects "Synchronized subtitles", Undo synchronization brings the original back, and the subtitle file on disk is unchanged. Changing file, track or closing the window stops the work.
+
+## Pictures, log colours and screenshots on macOS and Linux
+
+- [ ] On a real Linux PC, zoom a photo and an SVG above 100 % and rotate a photo: no thin black or white lines across the picture. The test container shows them because it has no graphics card.
+- [ ] On the same PC, save a screenshot (Ctrl+S) of a 360° video, of a video with Video ▸ Log colors on and of a rotated photo: the file shows what is on screen, upright and complete. Repeat with `LANTERNA_VIDEO=offload`.
+- [ ] On a Mac with an HDR screen, play an HDR 360° video and press ⇧⌘S several times: the video does not stutter, nothing flashes, and the saved colours look right on a normal screen.
+- [ ] On macOS and Linux, use Video ▸ Log colors on a real S-Log3, V-Log, D-Log or Apple Log recording: the colours look natural, and the choice is still there when the file is opened again.
+- [ ] On the Mac, in Video ▸ Log colors ▸ load a LUT file and in the panel that loads subtitles, choose "All files" in the Format menu: files with any extension can be selected.
+- [ ] On the Mac, zoom a photo with a two-finger pinch and with the wheel: the point under the pointer stays still.
 
 ## Items still open in the plan that depend on you
 
