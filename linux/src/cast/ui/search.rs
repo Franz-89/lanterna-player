@@ -23,16 +23,16 @@ impl Inner {
     }
 
     fn search_for_tvs(self: &Rc<Self>) {
-        if !self.controller.persists() || self.cast.borrow().closed {
+        if !self.controller.persists() || self.cast.borrow().mode.is_closed() {
             return;
         }
         let known = self.controller.settings().cast_known_tvs;
-        let started = {
-            let c = self.cast.borrow();
-            cast::spawn_search(&self.cast_events, &c.searching, known)
-        };
+        let started = self
+            .cast
+            .borrow_mut()
+            .mode
+            .search(known, false, cast::search_addresses);
         if started {
-            self.cast.borrow_mut().last_search = Some(Instant::now());
             self.refresh_cast_menu();
         }
     }
@@ -52,32 +52,23 @@ impl Inner {
         } else {
             MENU_SEARCH_AGE
         };
-        if self
-            .cast
-            .borrow()
-            .last_search
-            .is_none_or(|t| t.elapsed() >= age)
-        {
+        let old = self.cast.borrow().mode.tvs.search_is_older_than(age);
+        if old {
             self.search_for_tvs();
         }
     }
 
     pub(crate) fn cast_menu_state(&self) -> CastMenu {
         let c = self.cast.borrow();
-        let mut devices: Vec<CastDeviceItem> = c
-            .devices
-            .iter()
-            .map(|k| CastDeviceItem {
-                id: k.id,
-                name: k.device.name.clone(),
-                model: k.device.model.clone(),
-            })
-            .collect();
-        devices.sort_by_key(|d| d.name.to_lowercase());
+        let devices = c.mode.tvs.list().into_iter().map(|tv| CastDeviceItem {
+            id: tv.id,
+            name: tv.name,
+            model: tv.model,
+        });
         CastMenu {
-            devices,
-            casting: c.active.is_some(),
-            searching: c.is_searching(),
+            devices: devices.collect(),
+            casting: c.mode.is_casting(),
+            searching: c.mode.tvs.is_searching(),
         }
     }
 
@@ -93,11 +84,10 @@ impl Inner {
         });
         let c = self.cast.borrow();
         SubStyleMenu {
-            shown: ass && (c.active.is_some() || self.cast_available()),
+            shown: ass && (c.mode.is_casting() || self.cast_available()),
             on: c.keep_sub_style,
             // Known once the first cast has probed the encoders; before that the cast itself falls back.
-            no_encoder: c.encoders.get().is_some_and(|caps| !caps.h264)
-                || c.burn_filter.get() == Some(&false),
+            no_encoder: c.mode.cannot_burn_subtitles(),
         }
     }
 
@@ -140,16 +130,12 @@ impl Inner {
 
     /// The permanent line over the video: "Casting to <TV> · state".
     pub(crate) fn cast_status_text(&self) -> String {
-        match &self.cast.borrow().active {
-            Some(a) => {
-                let state = i18n::text(if a.leaving {
-                    Key::CastStateWaiting
-                } else {
-                    cast::phase_key(a.machine.phase())
-                });
-                i18n::cast_status(&a.device.name, state)
+        let c = self.cast.borrow();
+        match (c.mode.view(), c.mode.device()) {
+            (Some(view), Some(device)) => {
+                i18n::cast_status(&device.name, i18n::text(cast::phase_key(view.phase)))
             }
-            None => String::new(),
+            _ => String::new(),
         }
     }
 }

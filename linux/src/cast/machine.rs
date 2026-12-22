@@ -1,10 +1,9 @@
-//! The cast mode as a state machine lives in the core (`lanterna_core::cast::machine`); here its
-//! phases and notices get their texts.
+//! The texts for what the core says of a cast.
 
-pub(crate) use lanterna_core::cast::machine::{
-    Effect, Leave, Machine, Notice, Phase, Tv, plan_notice,
-};
+use lanterna_core::cast::machine::{Notice, Phase};
+use lanterna_core::cast::session::{Failure, Message};
 
+use crate::controls::notice::Severity;
 use crate::i18n::Key;
 
 /// The word shown after "Casting to <TV>".
@@ -18,12 +17,28 @@ pub(crate) fn phase_key(phase: Phase) -> Key {
     }
 }
 
-/// The message for a notice of the machine or of the plan.
-pub(crate) fn notice_key(notice: Notice) -> Key {
-    match notice {
-        Notice::AcceptHint => Key::CastHintAccept,
-        Notice::NoConnection => Key::CastHintNoConnection,
-        Notice::SubtitleUnavailable => Key::CastSubtitleUnavailable,
-        Notice::ColorsDiffer => Key::CastColorsDiffer,
+/// The text for a message of the cast mode, and how serious it is.
+pub(crate) fn message_text(message: Message) -> (Key, Severity) {
+    match message {
+        // Asking to accept is an instruction, the others say something does not work as it should.
+        Message::Notice(Notice::AcceptHint) => (Key::CastHintAccept, Severity::Info),
+        Message::Notice(Notice::NoConnection) => (Key::CastHintNoConnection, Severity::Warning),
+        Message::Notice(Notice::SubtitleUnavailable) => {
+            (Key::CastSubtitleUnavailable, Severity::Warning)
+        }
+        Message::Notice(Notice::ColorsDiffer) => (Key::CastColorsDiffer, Severity::Warning),
+        Message::CommandFailed => (Key::CastCommandFailed, Severity::Error),
+        Message::Ended => (Key::CastEnded, Severity::Info),
+        Message::StoppedOnTv => (Key::CastStoppedOnTv, Severity::Info),
+        Message::Lost => (Key::CastLost, Severity::Error),
+        Message::Failed(Failure::NoEncoder) => (Key::CastNoEncoder, Severity::Error),
+        Message::Failed(Failure::NoFfmpeg) => (Key::CastNoFfmpeg, Severity::Error),
+        // There is no firewall step on Linux.
+        Message::Failed(
+            Failure::Other
+            | Failure::NotStarted
+            | Failure::FirewallDeclined
+            | Failure::FirewallError,
+        ) => (Key::CastFailed, Severity::Error),
     }
 }
