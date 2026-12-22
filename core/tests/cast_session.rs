@@ -277,6 +277,18 @@ fn a_new_file_waits_for_the_tv_and_a_cast_of_it_to_the_same_tv_is_not_stopped() 
 }
 
 #[test]
+fn dropping_the_cast_lets_the_player_start_again() {
+    let tv = Fake::start_with_sink(SINK);
+    let mut app = App::new();
+    app.start(&tv);
+    app.until_playing();
+    let player = app.player.clone();
+    assert!(player.waiting.load(Ordering::SeqCst));
+    drop(app);
+    assert!(!player.waiting.load(Ordering::SeqCst));
+}
+
+#[test]
 fn closing_while_the_tv_loads_leaves_it_stopped() {
     let tv = Fake::start_with_sink(SINK);
     *tv.play_delay.lock().unwrap() = Duration::from_millis(400);

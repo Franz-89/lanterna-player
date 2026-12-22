@@ -77,6 +77,15 @@ pub struct Cast {
     sink: Sink,
 }
 
+impl Drop for Cast {
+    /// A player never stays held back for a TV that is no longer looked after.
+    fn drop(&mut self) {
+        if let Some(player) = self.waiting.take() {
+            player.set_waiting(false);
+        }
+    }
+}
+
 impl Cast {
     pub fn new(sink: Sink) -> Cast {
         Cast {
