@@ -1912,8 +1912,8 @@ Still to do, found during this work:
 
 ### 10.C Core: models as a media kind (after 7.J)
 
-- [ ] `MediaKind::Model`, `MODEL_EXTENSIONS`, profile row, sniffing at load
-- [ ] Loading without mpv (`renderer == Model`), loaded event, close, playlist group, recent list
+- [x] `MediaKind::Model`, `MODEL_EXTENSIONS`, profile row, sniffing at load
+- [x] Loading without mpv (`renderer == Model`), loaded event, close, playlist group, recent list
 - [ ] UniFFI: kind, profile, scene and camera for Swift
 
 ### 10.D Linux

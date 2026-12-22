@@ -5,32 +5,24 @@ description: Core module that loads STL, PLY, OBJ and glTF files into one GPU-re
 tags: [model3d, stl, ply, normals, textures, bench, resource, robustness]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T16:36:56+01:00
-covers: [core/src/model3d.rs, core/src/model3d/**, core/tests/model3d_bench.rs, core/tests/model3d_gl.rs, core/build.rs, core/shaders/model.wgsl, shared/build/model_shader.rs]
-src_hash: 65a205923e9e
+timestamp: 2026-12-22T16:59:29+01:00
+covers: [core/src/model3d.rs, core/src/model3d/color.rs, core/src/model3d/error.rs, core/src/model3d/format.rs, core/src/model3d/format/**, core/src/model3d/gltf.rs, core/src/model3d/gltf/**, core/src/model3d/mesh.rs, core/src/model3d/normals.rs, core/src/model3d/normals/**, core/src/model3d/obj.rs, core/src/model3d/obj/**, core/src/model3d/ply.rs, core/src/model3d/ply/**, core/src/model3d/resource.rs, core/src/model3d/resource/**, core/src/model3d/robustness.rs, core/src/model3d/scan.rs, core/src/model3d/scan/**, core/src/model3d/scene.rs, core/src/model3d/stl.rs, core/src/model3d/stl/**, core/src/model3d/testing.rs, core/src/model3d/tests.rs, core/src/model3d/texture.rs, core/src/model3d/texture/**, core/tests/model3d_bench.rs]
+src_hash: 4fe303f9941d
 ---
 PURPOSE: Open a 3D model as fast as a picture: read the file once, parse on all cores, hand the renderer one interleaved vertex buffer and one u32 index buffer it can upload as is. View only, no mpv.
-ENTRY: `model3d::OrbitCamera` → `core/src/model3d/camera.rs`; matrices and vectors → `core/src/model3d/math.rs`. `model3d::load(path)` and `model3d::load_bytes(bytes, format, base_dir)` → `core/src/model3d.rs`; `model3d::decode_texture` / `decode_all` → `core/src/model3d/texture.rs`; `lanterna_core::model3d` is not re-exported at the crate root.
+ENTRY: `model3d::load(path)` and `model3d::load_bytes(bytes, format, base_dir)` → `core/src/model3d.rs`; `model3d::decode_texture` / `decode_all` → `core/src/model3d/texture.rs`; `lanterna_core::model3d` is not re-exported at the crate root.
 FLOW:
 1. `load` → `std::fs::read` → `format::sniff(bytes, format_of_path)` → `load_bytes` → `stl::load` | `ply::load` | `obj::load` | `gltf::load`.
 2. STL and PLY fill `mesh::MeshBuild` (vertices, indices, `has_normals`) → `MeshBuild::finish`: index range check → `normals::generate` when the file had no normals → one default `Part` → bounds.
 3. `normals::generate`: weld equal positions → area-weighted face normals → corners of a welded position grouped → each corner averages the faces within the crease angle → corners with equal normal, uv and colour share an output vertex.
-4. Textures stay undecoded in `Scene::textures`; the app calls `decode_all` (parallel) after the first frame.
+4. Textures stay undecoded in `Scene::textures`; `TextureStream` (features/model3d-view) decodes them after the first frame.
 DATA:
 - `Scene`: `Vec<Vertex>` (`#[repr(C)]`, 36 bytes: position, normal, uv, RGBA8 colour that multiplies the base colour), `Vec<u32>` triangle indices, `Vec<Part>` (index range + `Option<material>`, `None` = default), `Vec<Material>`, `Vec<Texture>`, `Bounds`, `UpAxis`, `Vec<Warning>`.
 - `Material` mirrors glTF metallic-roughness; `TextureRef` carries an optional `KHR_texture_transform`; `TextureSource` is a file path or embedded bytes.
 - Colour: `Material::base_color` and `emissive` are linear `f32`; `Vertex::color` is sRGB-encoded `u8` like the textures, alpha linear. `color.rs` converts: OBJ `Kd` / `Ke` sRGB to linear, OBJ and PLY vertex colours stay as written, glTF `COLOR_0` linear to sRGB (4096-step table).
 - UV origin is the top left for every format (OBJ and PLY flip v, glTF is native).
 - Up axis: STL Z, PLY Y, OBJ Y, glTF Y.
-- Format detection: `format::EXTENSIONS` (obj, stl, ply, gltf, glb) is the single list core's model extension list is to be built from.
-- Camera: `OrbitCamera` is the pure-maths turntable camera all three apps drive: `new(bounds, up, aspect)` / `fit` / `refit(aspect)` frame the eight corners of the bounding box from the default view with an 8 % margin (yaw 30, pitch 20, also the reset target; the sphere still sets distance limits and near/far); `begin_drag`, `orbit_drag(_at)` (full width = 180 degrees, via `video360::look::drag_to_angles`), `release(now)` (`look::Inertia`, `look::Sample`), `pan_drag`, `zoom_at(steps, pointer, viewport)` (`look::ZOOM_STEP` per step, keeps the point under the pointer fixed), `key_orbit` (`look::KEY_STEP_DEG`), `reset_animated` + `tick(dt)` (250 ms, shortest yaw path) and `is_animating`. Output: `view_matrix`, `projection_matrix(aspect, DepthRange)`, `eye_position`, `near_far` (bracket the model sphere around the eye, near >= radius/1000). Y-up fronts face +Z, Z-up fronts face -Y; pitch is limited to 85 degrees. `math` is column-major `Mat4 = [f32; 16]` (`m[col*4+row]`, right-handed, camera looks down -Z, `DepthRange::MinusOneToOne` for OpenGL, `ZeroToOne` for D3D/Metal): `look_at`, `perspective`, `multiply`, `inverse`, `normal_matrix`, `transform_point`.
-RENDER:
-- One shader, `core/shaders/model.wgsl`; `core/build.rs` runs it through `shared/build/model_shader.rs` (naga, build dependency) into GLSL 1.50, GLSL ES 3.00 and HLSL SM 5.0, exposed by `model3d::shader` as `GLSL150_*`, `GLSL_ES300_*`, `HLSL` (+ `glsl_layout` names to bind) and the uniform structs `FrameUniforms` / `MaterialUniforms` (`new`, `as_bytes`; both renderers fill them with this code). A shader error fails the build with the line. `windows/build.rs` can `#[path]`-include `model_shader.rs` and compile `generate(..).hlsl` (`vs_main` / `fs_main`; b0 frame, b1 material, t0 texture, s0 sampler; vertex semantic `LOC0..3`).
-- `model3d::gl::GlRenderer` (glow, OpenGL 3.2 core or ES 3.0; all methods `unsafe`, context current): `new(get_proc)`, `set_scene`, `set_texture(index, &DecodedTexture)`, `draw(&ModelFrame, fbo, w, h)`, `draw_flipped` (top-row-first target), `delete`. Draws into its own 4x MSAA RGBA8 + depth renderbuffers (2x, then 1x, as a fallback) and blits to `fbo`; saves and restores all touched state (`gl/state.rs`).
-- Conventions: `draw` leaves the first row at the bottom (GtkGLArea and the macOS layer, mpv `flip_y = true`); projection in `DepthRange::MinusOneToOne` for GL, `ZeroToOne` for D3D; the shader writes the clip position as given. Shader input colours: vertex colour and textures sRGB (`SRGB8_ALPHA8`), output sRGB-encoded to a UNORM target. No culling: the shading side comes from the screen-space geometric normal, the vertex normal is flipped to it (inside-out STL/OBJ show lit). Lights: hemisphere ambient on the camera's up, key from `ModelFrame::light`, weak fill, restrained Blinn highlight; dark albedos are lifted, metals keep part of their diffuse (no environment map). Emissive textures are not read: a glTF material that has one gets `emissive` zero, a bare factor is drawn.
-- Draw order: opaque and masked runs grouped by material (`gl/plan.rs`), then blended parts far to near by part centre, no depth write. Wireframe: depth-only faces with polygon offset, then edges (`glPolygonMode` on desktop, a lazily built line index buffer on ES). Alpha-blended parts sort per part, not per triangle.
-- `TextureStream::start(&scene.textures, wake)` decodes on 2 worker threads with at most 256 MB of finished pixels waiting; the GPU thread calls `poll()` and `GlRenderer::set_texture`; dropping or `cancel()` stops it.
-- Test: `core/tests/model3d_gl.rs` (Windows, hidden WGL window, skips without GL): pixel and state tests; `render_samples` (ignored, `LANTERNA_RENDER_OUT`) writes PNGs and prints times.
+- Format detection: `format::EXTENSIONS` (obj, stl, ply, gltf, glb) is the single list; `formats::MODEL_EXTENSIONS` is it.
 CONTRACT:
 - `ModelError`: `Io`, `Unsupported(feature name)`, `Malformed(message with line or element)`, `Empty`. A PLY without faces is `Unsupported("point clouds")`.
 - Every loader returns bounds and at least one part, or `Empty`.
@@ -52,7 +44,7 @@ RULES:
 - A new triangle-mesh loader builds a `MeshBuild`; do not repeat bounds, part or normal code.
 - Number parsing lives in `scan.rs` (`Cursor`, `Tokens`, `parse_f32`, `parse_i64`); OBJ, MTL, PLY and ASCII STL use it, no loader parses numbers on its own.
 - Allocations are sized from bytes the file really has, never from a count it declares.
-- `Bounds::center` and `radius` compute in `f64`; `OrbitCamera` clamps radius to 1e-30..1e30, falls back to a unit sphere for a degenerate box and ignores non-finite input, so matrices are never NaN.
+- `Bounds::center` and `radius` compute in `f64`.
 GOTCHAS:
 - `model3d/gltf.rs` shares its name with the `gltf` crate: inside `model3d.rs` write `::gltf::` for the crate.
 - The crate `image` is written `::image::` inside this module (core also has its own `image` module).
@@ -62,5 +54,4 @@ GOTCHAS:
 - Peak memory of a glTF load: input vertices and indices (at most 2^24 x 36 B + 2^25 x 4 B = 0.74 GB), the file buffers are dropped before normals run, and `generate` adds about one `u32` per corner three times plus 16 B per output vertex while building (worst case, every corner a separate vertex: about 2.9 GB against a 1.3 GB scene, under 3x).
 - 1 M triangle binary STL measures about 70 ms on the Ryzen 5 3600 (`synthetic_stl_1m` in the bench); the passes of `normals::generate` are memory bound, so avoid new full-size arrays. `ply.rs` reserves from the bytes that remain (line ranges a quarter of them, face indices at most one per byte), never from a header count alone.
 CHANGE: new format → `model3d/<format>.rs` with `pub(super) fn load`, a `ModelFormat` variant, `format::sniff`, `load_bytes`, `EXTENSIONS`. New loader tests → `model3d/<format>/tests.rs`; shared fixtures → `model3d/testing.rs`. Verify with `cargo test -p lanterna-core model3d`; speed with `cargo test -p lanterna-core --release --test model3d_bench -- --ignored --nocapture` (walks `samples/models/`, or `LANTERNA_MODELS`; skips with `SKIPPED:` when missing).
-- The player opens a model as a kind of its own (`MediaKind::Model`, `Renderer::Model`): see features/playback-engine for the load path, `ModelView` and the view methods; `ModelDetails::of(&Scene, file_size)` fills `MediaInfo.model`. `ModelView` keeps the camera, wireframe and auto-rotate (20 degrees per second, stops on a user drag) behind one short lock; `frame()` refits the home distance when the viewport aspect changes and puts the light up and left of the viewer.
-SEE: features/playback-engine, features/media-formats, features/image-formats, system/repo-conventions
+SEE: features/model3d-view, features/playback-engine, features/media-formats, features/image-formats, system/repo-conventions
