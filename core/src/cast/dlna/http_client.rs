@@ -54,7 +54,13 @@ fn request(
     let url = parse_url(url)?;
     let mut all = vec![USER_AGENT];
     all.extend_from_slice(headers);
-    Ok(http::request(method, &url, &all, body, &Limits::new(timeout))?)
+    Ok(http::request(
+        method,
+        &url,
+        &all,
+        body,
+        &Limits::new(timeout),
+    )?)
 }
 
 #[cfg(test)]

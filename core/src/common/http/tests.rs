@@ -280,7 +280,14 @@ fn a_silent_or_slow_server_ends_at_the_deadline() {
     .unwrap();
     let started = Instant::now();
     assert_eq!(
-        request("GET", &url, &[], &[], &Limits::new(Duration::from_millis(300))).unwrap_err(),
+        request(
+            "GET",
+            &url,
+            &[],
+            &[],
+            &Limits::new(Duration::from_millis(300))
+        )
+        .unwrap_err(),
         HttpError::Timeout
     );
     assert!(started.elapsed() < Duration::from_secs(3));
@@ -299,7 +306,14 @@ fn a_silent_or_slow_server_ends_at_the_deadline() {
     });
     let started = Instant::now();
     assert_eq!(
-        request("GET", &url, &[], &[], &Limits::new(Duration::from_millis(400))).unwrap_err(),
+        request(
+            "GET",
+            &url,
+            &[],
+            &[],
+            &Limits::new(Duration::from_millis(400))
+        )
+        .unwrap_err(),
         HttpError::Timeout
     );
     assert!(started.elapsed() < Duration::from_secs(3));

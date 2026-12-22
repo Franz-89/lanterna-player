@@ -5,9 +5,9 @@ description: Shared Rust core plus three native apps (Windows, macOS, Linux): la
 tags: [architecture, core, windows, macos, linux]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T14:13:50+01:00
+timestamp: 2026-12-22T18:21:57+01:00
 covers: [core/src/lib.rs, core/src/error.rs, core/Cargo.toml, Cargo.toml, Cargo.lock]
-src_hash: 3e5bbf5c98ea
+src_hash: 5fe418dd3f59
 ---
 PURPOSE: Lanterna is a libmpv video player for Windows, macOS and Linux. Everything that is not drawing (libmpv control, playback state, track choice, resume, playlists, settings, thumbnails, casting, subtitle generation, 360 maths) lives once in `core/`; each app draws the interface and talks to the OS. Read this first to know where a change belongs.
 ENTRY: core/src/lib.rs (module list and public re-exports); windows/src/main.rs, linux/src/main.rs, macos/Sources/Lanterna/main.swift (app start-up, `--measure` prints a `LANTERNA_TIMING` line)
@@ -23,7 +23,7 @@ DATA:
 CONTRACT:
 - One error type `CoreError` (`core/src/error.rs`): plain data, `Clone + PartialEq`, mirrored 1:1 by `LanternaError` in macos/ffi.
 - Public core types are FFI-friendly: no lifetimes or generics, objects behind `Arc`, callbacks as `Send + Sync` traits (`PlayerListener`, `RenderHost`, `SessionListener`, `CastListener`).
-- Feature `https-download` (sha2, ureq, rustls with `ring`): verified HTTPS download of speech components; Linux and macOS enable it, Windows downloads through WinHTTP and never builds it.
+- Feature `pinned-download` (sha2): the verified download of one pinned file over a `Transport` (partial file, resume, size, SHA-256, cancel); every platform enables it. Feature `https-download` (adds ureq, rustls with `ring`): the `ureq` transport; Linux and macOS enable it, Windows brings its own transport over WinHTTP and never builds it.
 - Interface texts and theme values are shared: shared/i18n, shared/theme (see system/shared-generators).
 - Core `LanHttp` hosts TV and authenticated phone routes. The phone session uses `getrandom` for OS entropy and `subtle` for code comparison. The Windows app supplies consent, strings, palette and playback dispatch.
 - Same version number in core, windows, kit, setup, macos/ffi, linux Cargo.toml and macos/Info.plist (checked by the release workflow, see system/release-ci).

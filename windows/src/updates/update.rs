@@ -2,8 +2,7 @@
 //! via BCrypt, WinHTTP downloads, persistent update state, and silent install on exit.
 
 use std::ffi::c_void;
-use std::fs::File;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -20,7 +19,10 @@ use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 use windows::core::{PCWSTR, PWSTR, w};
 
 use crate::platform::util::wide;
-use crate::updates::download::{decode_hex_32, encode_hex, http_get, sha256_file};
+use crate::updates::download::{
+    FetchError, decode_hex_32, encode_hex, fetch_verified, http_get, remove_stale_parts,
+    sha256_file,
+};
 
 const DEFAULT_FEED_URL: &str =
     "https://api.github.com/repos/Franz-89/lanterna-player/releases/latest";
@@ -51,6 +53,8 @@ pub struct Release {
     pub version: (u32, u32, u32),
     pub url: String,
     pub sha256: [u8; 32],
+    /// Bytes of the installer, as the release lists them: the download must have exactly this size.
+    pub size: u64,
     pub name: String,
 }
 
@@ -129,10 +133,12 @@ pub fn parse_release(json: &str) -> Option<Release> {
         }
         let digest = a.get("digest").and_then(|v| v.as_str())?;
         let sha256 = parse_sha256_digest(digest)?;
+        let size = a.get("size").and_then(|v| v.as_u64())?;
         return Some(Release {
             version,
             url: url.to_string(),
             sha256,
+            size,
             name: name.to_string(),
         });
     }
@@ -502,14 +508,11 @@ fn fetch_and_stage(
     running_str: &str,
     already_pending: Option<&str>,
 ) -> Result<Option<(String, String)>, String> {
-    let mut body = Vec::new();
-    http_get(
+    let body = http_get(
         feed_url,
         running_str,
         Some("application/vnd.github+json"),
         MAX_FEED_BYTES,
-        &mut body,
-        &mut |_, _| true,
     )?;
     let json = std::str::from_utf8(&body).map_err(|e| format!("invalid UTF-8 in feed: {e}"))?;
     let Some(release) = parse_release(json) else {
@@ -539,44 +542,31 @@ fn fetch_and_stage(
     }
 
     std::fs::create_dir_all(updates).map_err(|e| format!("cannot create updates dir: {e}"))?;
-    let part_path = updates.join(format!("{}.part", release.name));
-    let download_res = (|| -> Result<(), String> {
-        let mut part =
-            File::create(&part_path).map_err(|e| format!("cannot create part file: {e}"))?;
-        http_get(
-            &release.url,
-            running_str,
-            None,
-            MAX_INSTALLER_BYTES,
-            &mut part,
-            &mut |_, _| true,
-        )?;
-        part.flush()
-            .map_err(|e| format!("cannot flush part file: {e}"))?;
-        drop(part);
-
-        let actual = sha256_file(&part_path)
-            .map_err(|e| format!("cannot hash downloaded installer: {e}"))?;
-        if actual != release.sha256 {
-            return Err(format!(
-                "SHA-256 mismatch for {}: expected {}, got {}",
-                release.name,
-                encode_hex(&release.sha256),
-                encode_hex(&actual)
-            ));
-        }
-        if exe_path.exists() {
-            let _ = std::fs::remove_file(&exe_path);
-        }
-        std::fs::rename(&part_path, &exe_path)
-            .map_err(|e| format!("cannot rename installer: {e}"))?;
-        Ok(())
-    })();
-
-    if let Err(e) = download_res {
-        let _ = std::fs::remove_file(&part_path);
-        return Err(e);
+    if release.size == 0 || release.size > MAX_INSTALLER_BYTES {
+        return Err(format!(
+            "unusable installer size for {}: {} bytes",
+            release.name, release.size
+        ));
     }
+    // The partial file of an earlier try is continued when it is the same installer (the file is
+    // named after the digest), checked against the size and digest the release lists.
+    fetch_verified(
+        &release.url,
+        running_str,
+        &exe_path,
+        release.size,
+        &encode_hex(&release.sha256),
+        &mut |_| true,
+    )
+    .map_err(|e| match e {
+        FetchError::Corrupt => format!(
+            "SHA-256 or size mismatch for {} (expected {})",
+            release.name,
+            encode_hex(&release.sha256)
+        ),
+        FetchError::Cancelled => "cancelled".to_string(),
+        FetchError::Network(m) | FetchError::Disk(m) => m,
+    })?;
 
     cleanup_other_installers(updates, Some(&release.name));
     log::info!(
@@ -587,6 +577,11 @@ fn fetch_and_stage(
     Ok(Some((ver_str, encode_hex(&release.sha256))))
 }
 
+/// How long the partial file of an installer waits for the next try before it is removed.
+const PART_KEPT: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
+
+/// Removes the installers except `keep_name`, and the partial files that no try has touched for a
+/// week (all of them when nothing is kept: the updates are off).
 fn cleanup_other_installers(updates: &Path, keep_name: Option<&str>) {
     let Ok(entries) = std::fs::read_dir(updates) else {
         return;
@@ -602,9 +597,12 @@ fn cleanup_other_installers(updates: &Path, keep_name: Option<&str>) {
         if keep_name == Some(name) {
             continue;
         }
-        if name.ends_with(".exe") || name.ends_with(".part") {
+        if name.ends_with(".exe") || (keep_name.is_none() && name.ends_with(".part")) {
             let _ = std::fs::remove_file(&path);
         }
+    }
+    if keep_name.is_some() {
+        remove_stale_parts(updates, PART_KEPT);
     }
 }
 

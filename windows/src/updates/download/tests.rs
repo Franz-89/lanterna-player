@@ -1,42 +1,10 @@
 use super::*;
+use std::path::PathBuf;
 
-#[test]
-fn sha256_matches_known_vectors() {
-    let dir = std::env::temp_dir().join(format!("lanterna-sha-test-{}", std::process::id()));
-    let _ = std::fs::create_dir_all(&dir);
-    let abc = dir.join("abc.bin");
-    std::fs::write(&abc, b"abc").unwrap();
-    let digest = sha256_file(&abc).unwrap();
-    assert_eq!(
-        encode_hex(&digest),
-        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-    );
-    let _ = std::fs::remove_dir_all(&dir);
+/// The partial file of the "hello world" download.
+fn part_path(dest: &Path) -> PathBuf {
+    lanterna_core::common::resume::part_path(dest, &decode_hex_32(HELLO_SHA).unwrap())
 }
-
-#[test]
-fn parses_urls_for_winhttp() {
-    assert_eq!(
-        parse_url("https://api.github.com/repos/Franz-89/lanterna-player/releases/latest"),
-        Some(ParsedUrl {
-            https: true,
-            host: "api.github.com".into(),
-            port: 443,
-            path_and_query: "/repos/Franz-89/lanterna-player/releases/latest".into(),
-        })
-    );
-    assert_eq!(
-        parse_url("http://127.0.0.1:8080/feed.json?x=1"),
-        Some(ParsedUrl {
-            https: false,
-            host: "127.0.0.1".into(),
-            port: 8080,
-            path_and_query: "/feed.json?x=1".into(),
-        })
-    );
-    assert_eq!(parse_url("ftp://example.com/a"), None);
-}
-
 /// Serves `body` once on a local port, in the shape WinHTTP expects.
 fn serve(body: Vec<u8>) -> (String, std::thread::JoinHandle<()>) {
     use std::io::Write;
@@ -116,29 +84,6 @@ fn fetch_verified_rejects_wrong_content_and_leaves_nothing() {
 }
 
 #[test]
-fn fetch_verified_does_not_publish_a_file_cancelled_while_it_was_hashed() {
-    let dir = tempfile::tempdir().unwrap();
-    let dest = dir.path().join("hello.bin");
-    let (url, server) = serve(b"hello world".to_vec());
-    // The last chunk is accepted; the question asked once the hash matched is answered "stop".
-    let mut at_full_size = 0;
-    let result = fetch_verified(&url, "test", &dest, 11, HELLO_SHA, &mut |done| {
-        if done == 11 {
-            at_full_size += 1;
-        }
-        at_full_size < 2
-    });
-    server.join().unwrap();
-    assert_eq!(result, Err(FetchError::Cancelled));
-    assert_eq!(at_full_size, 2);
-    assert!(!dest.exists(), "the file is not published");
-    assert!(
-        part_path(&dest).exists(),
-        "the complete part is kept for the next try"
-    );
-}
-
-#[test]
 fn fetch_verified_can_be_cancelled_and_reports_a_dead_server() {
     let dir = tempfile::tempdir().unwrap();
     let dest = dir.path().join("hello.bin");
@@ -165,41 +110,6 @@ fn fetch_verified_can_be_cancelled_and_reports_a_dead_server() {
     );
     assert!(matches!(result, Err(FetchError::Network(_))), "{result:?}");
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
-}
-
-#[test]
-fn a_stale_part_file_is_removed_and_a_fresh_one_or_a_model_is_not() {
-    let dir = tempfile::tempdir().unwrap();
-    let sub = dir.path().join("whisper");
-    std::fs::create_dir_all(&sub).unwrap();
-    let old = sub.join("a.bin.1-0.part");
-    let fresh = sub.join("b.bin.1-1.part");
-    let model = sub.join("c.bin");
-    for f in [&old, &fresh, &model] {
-        std::fs::write(f, b"x").unwrap();
-    }
-    let two_days_ago = SystemTime::now() - Duration::from_secs(2 * 86_400);
-    File::options()
-        .write(true)
-        .open(&old)
-        .unwrap()
-        .set_modified(two_days_ago)
-        .unwrap();
-    File::options()
-        .write(true)
-        .open(&model)
-        .unwrap()
-        .set_modified(two_days_ago)
-        .unwrap();
-    assert_eq!(
-        remove_stale_parts(dir.path(), Duration::from_secs(86_400)),
-        1
-    );
-    assert!(!old.exists() && fresh.exists() && model.exists());
-    assert_eq!(
-        remove_stale_parts(&dir.path().join("missing"), Duration::from_secs(1)),
-        0
-    );
 }
 
 #[test]
@@ -333,28 +243,4 @@ fn content_lengths_above_four_gigabytes_are_parsed() {
     assert_eq!(parse_content_length("5145531232"), Some(5_145_531_232));
     assert_eq!(parse_content_length(" 11 "), Some(11));
     assert_eq!(parse_content_length("abc"), None);
-}
-
-#[test]
-fn a_file_shorter_than_its_size_is_a_network_error_and_a_longer_one_is_corrupt() {
-    assert_eq!(check_length(11, 11), Ok(()));
-    assert!(matches!(check_length(5, 11), Err(FetchError::Network(_))));
-    assert_eq!(check_length(12, 11), Err(FetchError::Corrupt));
-}
-
-#[test]
-fn failures_of_the_transfer_are_told_apart() {
-    assert_eq!(classify_http_error(CANCELLED), FetchError::Cancelled);
-    assert!(matches!(
-        classify_http_error("write failed: disk full"),
-        FetchError::Disk(_)
-    ));
-    assert_eq!(
-        classify_http_error("response too large (9 bytes > 8)"),
-        FetchError::Corrupt
-    );
-    assert!(matches!(
-        classify_http_error("HTTP status 500"),
-        FetchError::Network(_)
-    ));
 }

@@ -190,7 +190,10 @@ fn a_status_that_is_not_the_file_is_a_network_error() {
             ..ok(b"hello world")
         }]);
         let got = fetch(&fake, &dest, 11, HELLO_SHA, &mut |_| true);
-        assert!(matches!(got, Err(FetchError::Network(_))), "{status}: {got:?}");
+        assert!(
+            matches!(got, Err(FetchError::Network(_))),
+            "{status}: {got:?}"
+        );
     }
     assert!(!dest.exists());
 }
@@ -316,7 +319,11 @@ fn a_cancel_is_seen_within_a_fraction_of_a_second_even_when_no_data_comes() {
         ticks < 3
     });
     assert_eq!(got, Err(FetchError::Cancelled));
-    assert!(began.elapsed() < Duration::from_secs(1), "{:?}", began.elapsed());
+    assert!(
+        began.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        began.elapsed()
+    );
     assert!(!dest.exists());
 }
 
@@ -348,4 +355,13 @@ fn a_second_download_of_the_same_target_does_not_touch_the_partial_file() {
     let got = fetch(&fake, &dest, 11, HELLO_SHA, &mut |_| true);
     assert!(matches!(got, Err(FetchError::Disk(_))), "{got:?}");
     assert_eq!(std::fs::read(part(&dest, HELLO_SHA)).unwrap(), b"hello");
+}
+
+#[test]
+fn the_digest_of_a_file_matches_the_known_vector() {
+    let dir = tempfile::tempdir().unwrap();
+    let abc = dir.path().join("abc.bin");
+    std::fs::write(&abc, b"abc").unwrap();
+    let expected = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    assert_eq!(sha256_file(&abc).unwrap(), decode_hex_32(expected).unwrap());
 }

@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::{FetchError, Sink, STALL, Transport, fetch_verified_with};
+use super::{FetchError, STALL, Sink, Transport, fetch_verified_with};
 
 /// Redirects followed before giving up.
 const MAX_REDIRECTS: usize = 5;

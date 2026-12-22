@@ -54,7 +54,7 @@
 
 ### Step 11. Downloads and HTTP
 
-- [ ] One pinned download with a transport per platform, one HTTP client and address parser in core (C1-1, C4-1, W2-1)
+- [x] One pinned download with a transport per platform, one HTTP client and address parser in core (C1-1, C4-1, W2-1)
 
 ### Step 12. Small shared jobs
 

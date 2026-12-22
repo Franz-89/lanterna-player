@@ -302,8 +302,8 @@ fn redirect_target(current: &Url, location: &str) -> Result<Url, HttpError> {
         ));
         return next.ok_or_else(|| HttpError::Protocol("bad redirect location".into()));
     }
-    let next = parse_url(location)
-        .ok_or_else(|| HttpError::Protocol("bad redirect location".into()))?;
+    let next =
+        parse_url(location).ok_or_else(|| HttpError::Protocol("bad redirect location".into()))?;
     if next.https || !next.host.eq_ignore_ascii_case(&current.host) || next.port != current.port {
         return Err(HttpError::Protocol(
             "redirect to another host or to https".into(),
@@ -464,7 +464,10 @@ fn read_response<R: BufRead>(
             .ok_or_else(|| HttpError::Protocol(format!("bad content-length: {first}")))?;
         read_exact_capped(reader, &mut body, len, max)?;
     } else {
-        reader.by_ref().take(max as u64 + 1).read_to_end(&mut body)?;
+        reader
+            .by_ref()
+            .take(max as u64 + 1)
+            .read_to_end(&mut body)?;
         if body.len() > max {
             return Err(HttpError::Protocol("body too large".into()));
         }

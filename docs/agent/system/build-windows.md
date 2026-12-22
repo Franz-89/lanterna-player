@@ -5,9 +5,9 @@ description: How the Windows app builds and is checked: workspace crates, build.
 tags: [windows, build, cargo, tools]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T17:12:52+01:00
+timestamp: 2026-12-22T18:21:57+01:00
 covers: [windows/Cargo.toml, windows/build.rs, windows/lanterna.manifest, windows/lanterna.rc, windows/assets/**, windows/tools/**, windows/kit/Cargo.toml, windows/kit/build.rs, windows/kit/src/lib.rs, windows/kit/src/window.rs, windows/src/tests.rs, windows/.gitignore]
-src_hash: f60f28b4df03
+src_hash: 0652d0ffebfd
 ---
 PURPOSE: Build the Windows player (`lanterna.exe`) from the root cargo workspace and run it against a local libmpv; check the UI with real-input scripts that a headless CI runner cannot run.
 ENTRY: `cargo build --release -p lanterna` → `target/release/lanterna.exe`; `windows/build.rs` (resources + staging); `windows/kit/build.rs` (generated tables); `windows/tools/*.ps1` (checks)
@@ -24,7 +24,7 @@ DATA:
 - Scripts: `Harness.ps1` (compiles C# harnesses in `tools/harness/` with the .NET Framework `csc`), `Input.ps1` (SendInput, window lookup, live UIA bar bounds for `Bar-Geom`, DPI-aware capture), `Uia.ps1`, `Smtc.ps1` (system media sessions); `bench.ps1` (startup median of `first_frame_ms` over `--measure` runs); `check-*.ps1` (DPI, drop, HDR, resize, subtitles, taskbar lookup by live window title / `Appid: Lanterna.Player`, about); `verify-*.ps1` (UI, UIA, 360, live settings, states); `smoke.ps1`; `make-icon.ps1` (regenerates the placeholder icon).
 CONTRACT:
 - Version: `windows/Cargo.toml` `version` is the app version; core, kit, setup, macos/ffi, linux and `macos/Info.plist` must equal it (release workflow check).
-- Core dependency: path `../core` without `https-download` (Windows downloads through WinHTTP, `windows/src/updates/download.rs`).
+- Core dependency: path `../core` with `pinned-download` and without `https-download` (Windows plugs WinHTTP into core's download, `windows/src/updates/download.rs`).
 - `windows/tools/build-libmpv.sh` is a one-line forwarder to `libmpv/build-libmpv.sh`.
 RULES:
 - The Windows core dependency enables `subtitle-sync`; `webrtc-vad` builds its bundled C code through cc.

@@ -235,21 +235,12 @@ fn a_redirect_goes_only_to_https() {
         redirect_target(from, "/other/path").unwrap(),
         "https://github.com/other/path"
     );
-    assert!(matches!(
-        redirect_target(from, "http://evil.example/a"),
-        Err(_)
-    ));
+    assert!(redirect_target(from, "http://evil.example/a").is_err());
     assert!(
-        matches!(
-            redirect_target("http://127.0.0.1:9/a", "/b"),
-            Err(_)
-        ),
+        redirect_target("http://127.0.0.1:9/a", "/b").is_err(),
         "a relative one keeps the scheme"
     );
-    assert!(matches!(
-        redirect_target(from, "ftp://x/a"),
-        Err(_)
-    ));
+    assert!(redirect_target(from, "ftp://x/a").is_err());
 }
 
 #[test]
