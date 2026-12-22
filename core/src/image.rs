@@ -1,9 +1,11 @@
 //! Image format classification, content sniffing, EXIF orientation, metadata, info rows, conversion and mpv load options.
 
 pub(crate) mod convert;
+pub mod edit;
 pub mod format;
 pub mod hdr;
 pub mod info;
+pub(crate) mod matrix;
 pub mod meta;
 pub mod motion;
 pub mod orientation;

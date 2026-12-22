@@ -1704,18 +1704,25 @@ Still to do, found during this work:
 
 #### 7.M.2 Prototype and measures
 
-- [ ] Preview shader on Windows with all adjustments at once, and as an app pass on macOS and Linux; times of opening and of one adjustment on a 12 and a 48 megapixel photo
-- [ ] Choice of the curve and histogram method from those measures
+- [x] Preview shader on Windows with all adjustments at once; times of opening and of one adjustment on a 12 and a 48 megapixel photo
+- [ ] The same as an app pass on macOS and Linux
+- [x] Choice of the curve and histogram method from those measures
+- Measured on Windows (Radeon RX 6700 XT, Ryzen 5 3600, window 1280x720, synthetic photos, PC busy with other work):
+  - Opening 23 to 43 ms with the shader cached, 83 to 133 ms the first time on a PC.
+  - One adjustment: about 2 ms of graphics card at 12 megapixels, about 7 ms at 48. On screen after about 30 ms, the limit of the probe: one frame is not proven.
+  - Saving: 12 megapixels 0.9 to 1.2 s, 48 megapixels 4 to 5 s; three quarters is the JPEG encoder of the `image` crate, which uses one core. A faster one is a new dependency, to be decided.
+- Chosen: mpv OUTPUT hook (cost of the screen pixels only), levels computed exactly, curves as a texture of 1024 samples, histogram from about one million pixels, adjustments in the colour space of the file with `gamut-mapping-mode=clip` while the editor is open.
 
 #### 7.M.3 Core
 
-- [ ] `core/src/image/edit/`: the list of adjustments, undo and redo, reset, comparison with the original; tests
-- [ ] Geometry: quarter turns, mirror, straighten, crop free or with fixed shapes (original, 1:1, 4:3, 3:2, 16:9)
-- [ ] White: automatic, picker on a gray point, temperature, tint
-- [ ] Light and colour: exposure, contrast, highlights, shadows, saturation, automatic "Enhance"
-- [ ] Levels and curves: histogram, black, gray and white points, one curve or one for red, green and blue
-- [ ] Effects with an intensity: black and white, sepia, warm, cool, vintage, vignette
-- [ ] Full-resolution calculation on all cores, compared by tests with the preview
+- [x] `core/src/image/edit/`: the list of adjustments, undo and redo, reset; tests
+- [ ] Comparison with the original
+- [x] Geometry: quarter turns, mirror, straighten, crop free or with fixed shapes (original, 1:1, 4:3, 3:2, 16:9)
+- [x] White: automatic, picker on a gray point, temperature, tint
+- [x] Light and colour: exposure, contrast, highlights, shadows, saturation, automatic "Enhance"
+- [x] Levels and curves: histogram, black, gray and white points, one curve or one for red, green and blue
+- [x] Effects with an intensity: black and white, sepia, warm, cool, vintage, vignette
+- [x] Full-resolution calculation on all cores, compared by tests with the preview
 - [ ] Saving with the rules above, shooting data and colour profile kept, safe write
 
 #### 7.M.4 Apps
