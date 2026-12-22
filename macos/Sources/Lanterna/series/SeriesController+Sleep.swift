@@ -173,7 +173,6 @@ struct SleepMenuState: Equatable {
 final class SheetCountdown: CountdownDialog {
     let alert = NSAlert()
     private weak var window: NSWindow?
-    private var closedByApp = false
 
     init(window: NSWindow?, text: String, answer: @escaping (Int?) -> Void) {
         self.window = window
