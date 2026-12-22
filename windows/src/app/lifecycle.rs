@@ -464,15 +464,8 @@ pub fn thumbnails_dir(
 
 /// `%LOCALAPPDATA%` (the non-roaming data folder), when the shell knows it.
 pub fn local_app_data() -> Option<std::path::PathBuf> {
-    use windows::Win32::System::Com::CoTaskMemFree;
-    use windows::Win32::UI::Shell::{FOLDERID_LocalAppData, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
-    // SAFETY: the returned string is copied and freed with CoTaskMemFree.
-    unsafe {
-        let p = SHGetKnownFolderPath(&FOLDERID_LocalAppData, KF_FLAG_DEFAULT, None).ok()?;
-        let s = p.to_string().ok();
-        CoTaskMemFree(Some(p.0 as *const _));
-        s.map(std::path::PathBuf::from)
-    }
+    use windows::Win32::UI::Shell::{FOLDERID_LocalAppData, KF_FLAG_DEFAULT};
+    lanterna_kit::util::known_folder(&FOLDERID_LocalAppData, KF_FLAG_DEFAULT).ok()
 }
 
 /// Delay before the next try after `attempts` failed rebuilds in a row: 0.5 s, doubling up to 8 s.

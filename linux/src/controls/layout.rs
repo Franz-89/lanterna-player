@@ -538,11 +538,7 @@ pub fn osd_width(text_w: f32, client_w: f32) -> f32 {
         .max(1.0)
 }
 
-/// Ease-out with a short, damped return, for movement (never for opacity).
-pub fn settle(progress: f32) -> f32 {
-    let p = progress.clamp(0.0, 1.0);
-    p + 1.55 * p.powi(3) * (1.0 - p)
-}
+pub use lanterna_core::common::motion::settle;
 
 #[cfg(test)]
 mod tests;

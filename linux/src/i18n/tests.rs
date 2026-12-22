@@ -242,3 +242,12 @@ fn every_language_formats_every_function_without_leftover_braces() {
     }
     set_language(original);
 }
+
+/// The lookup by name relies on the order the generator writes.
+#[test]
+fn every_text_is_found_by_its_name() {
+    for (index, name) in KEY_NAMES.iter().enumerate() {
+        assert_eq!(text_named(name), Some(TEXT[language() as usize][index]));
+    }
+    assert_eq!(text_named("no_such_text"), None);
+}

@@ -152,7 +152,8 @@ pub fn text_in(lang: Lang, key: Key) -> &'static str {
 /// The text of the key called `name` in the catalogs (`video_files`), in the active language: for a
 /// name that comes from the core, which does not know this app's `Key`.
 pub fn text_named(name: &str) -> Option<&'static str> {
-    let index = KEY_NAMES.iter().position(|key| *key == name)?;
+    // The generator writes the names in alphabetical order.
+    let index = KEY_NAMES.binary_search(&name).ok()?;
     Some(TEXT[language() as usize][index])
 }
 

@@ -115,7 +115,8 @@ pub fn text_in(lang: Lang, key: Key) -> &'static str {
 /// The text of the catalog entry called `id` (the `snake_case` name in `shared/i18n`), for the labels core
 /// names by id, such as the file types of the open dialog.
 pub fn text_by_id(id: &str) -> Option<&'static str> {
-    let index = KEY_IDS.iter().position(|known| *known == id)?;
+    // The generator writes the names in alphabetical order.
+    let index = KEY_IDS.binary_search(&id).ok()?;
     Some(TEXT[language() as usize][index])
 }
 

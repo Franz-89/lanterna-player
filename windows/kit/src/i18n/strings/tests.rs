@@ -188,3 +188,12 @@ fn track_labels() {
     assert_eq!(track_label(None, Some("xyz"), 3), "XYZ");
     assert_eq!(track_label(None, None, 4), "Traccia 4");
 }
+
+/// The lookup by name relies on the order the generator writes.
+#[test]
+fn every_text_is_found_by_its_name() {
+    for (index, id) in KEY_IDS.iter().enumerate() {
+        assert_eq!(text_by_id(id), Some(TEXT[language() as usize][index]));
+    }
+    assert_eq!(text_by_id("no_such_text"), None);
+}

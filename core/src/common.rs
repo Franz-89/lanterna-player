@@ -6,6 +6,8 @@ pub(crate) mod file_cache;
 pub mod http;
 /// Interface texts assembled from values (times, speeds, sizes, labels).
 pub mod messages;
+/// The curves of the interface's animations.
+pub mod motion;
 /// The rule of a resumed download, shared by every downloader.
 pub mod resume;
 pub mod text;

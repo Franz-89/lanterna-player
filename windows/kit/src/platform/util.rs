@@ -52,5 +52,22 @@ impl Rect {
     }
 }
 
+/// The place of a known folder of the user (`FOLDERID_Pictures`...).
+pub fn known_folder(
+    id: &windows::core::GUID,
+    flags: windows::Win32::UI::Shell::KNOWN_FOLDER_FLAG,
+) -> windows::core::Result<std::path::PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::SHGetKnownFolderPath;
+    // SAFETY: the returned string is ours: it is copied, then freed with CoTaskMemFree.
+    unsafe {
+        let path = SHGetKnownFolderPath(id, flags, None)?;
+        let folder = std::ffi::OsString::from_wide(path.as_wide());
+        CoTaskMemFree(Some(path.0.cast()));
+        Ok(folder.into())
+    }
+}
+
 #[cfg(test)]
 mod tests;
