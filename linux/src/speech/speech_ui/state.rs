@@ -61,24 +61,22 @@ impl Inner {
             if path != info.path {
                 return;
             }
-            let (events, dirs) = {
+            let (events, subtitles) = {
                 let speech = self.speech.borrow();
-                (Arc::clone(&speech.events), speech.dirs.clone())
+                (Arc::clone(&speech.events), speech.dirs.subtitles.clone())
             };
             let language = self.controller.settings().speech_language;
             let file = speech::file_session();
             let spawned = std::thread::Builder::new()
                 .name("lanterna-speech-cache".into())
                 .spawn(move || {
-                    worker::check_cache(
-                        &events,
-                        &dirs,
-                        Path::new(&path),
-                        &path,
+                    let lookup = worker::Lookup {
+                        path,
                         file,
-                        index,
-                        language.as_deref(),
-                    );
+                        audio_index: index,
+                        spoken: language,
+                    };
+                    events.push(worker::look_up(&subtitles, lookup));
                 });
             if let Err(e) = spawned {
                 log::warn!("speech: cannot look for generated subtitles: {e}");

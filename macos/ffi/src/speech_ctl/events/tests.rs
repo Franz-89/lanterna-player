@@ -1,5 +1,6 @@
 //! The event thread against a real controller (and a real player: the test skips when libmpv is missing).
 
+use std::path::Path;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -141,4 +142,47 @@ fn events_after_the_shutdown_change_nothing() {
         lock(&shared.inner).t_run.as_ref().map(|r| r.phase),
         Some(TPhase::Translating)
     );
+}
+
+#[test]
+fn an_engine_that_went_away_is_looked_at_again_once_and_then_the_opt_in_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(controller) = controller(dir.path()) else {
+        return;
+    };
+    let shared = Arc::clone(&controller.shared);
+    // The last look said that everything is there; the run finds a part gone. `loading` keeps the flow
+    // from starting anything by itself while the test looks.
+    {
+        let mut inner = lock(&shared.inner);
+        inner.auto.loading = true;
+        inner.auto.enabling = true;
+    }
+    let ends = |session: u64| {
+        let before = {
+            let mut inner = lock(&shared.inner);
+            inner.auto.session = Some(session);
+            inner.auto.missing = Some(false);
+            inner.auto.probe
+        };
+        shared.on_translate_event(TranslateEvent::Finished {
+            session,
+            outcome: TOutcome::NotReady,
+        });
+        let inner = lock(&shared.inner);
+        (inner.auto.probe - before, inner.auto.enabling)
+    };
+    let run = |session| TRun {
+        session,
+        path: "a.mkv".into(),
+        phase: TPhase::Preparing,
+        percent: 0,
+        handle: Handle::new(),
+        generated: None,
+    };
+    lock(&shared.inner).t_run = Some(run(1));
+    assert_eq!(ends(1), (1, true), "looked at again, the opt-in goes on");
+    lock(&shared.inner).t_run = Some(run(2));
+    assert_eq!(ends(2), (1, false), "the second time it gives up");
+    controller.shutdown();
 }

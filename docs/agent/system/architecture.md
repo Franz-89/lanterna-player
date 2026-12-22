@@ -5,7 +5,7 @@ description: Shared Rust core plus three native apps (Windows, macOS, Linux): la
 tags: [architecture, core, windows, macos, linux]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T19:46:44+01:00
+timestamp: 2026-12-22T20:01:51+01:00
 covers: [core/src/lib.rs, core/src/error.rs, core/Cargo.toml, Cargo.toml, Cargo.lock]
 src_hash: 8fa67762d889
 ---
@@ -29,7 +29,7 @@ CONTRACT:
 - Same version number in core, windows, kit, setup, macos/ffi, linux Cargo.toml and macos/Info.plist (checked by the release workflow, see system/release-ci).
 RULES:
 - The Windows adapter and the macOS FFI crate enable core feature `subtitle-sync` for ALASS and WebRTC VAD (the universal macOS build compiles the VAD C code for both architectures). Core owns the second subtitle and its per-file preferences.
-- `#![deny(unsafe_code)]` in core; `unsafe` is allowed only in `core/src/engine/mpv.rs` and its submodules (libmpv FFI) and in `core/src/cast/interfaces.rs` (`getifaddrs`, Linux and macOS).
+- `#![deny(unsafe_code)]` in core; `unsafe` is allowed only in the files that say so with `#![allow(unsafe_code)]`: `core/src/engine/mpv.rs` and its submodules (libmpv FFI), `core/src/cast/interfaces.rs` (`getifaddrs`, Linux and macOS), `core/src/speech/hardware/vulkan.rs` (the Vulkan loader), `core/src/image/convert/wic.rs` (Windows imaging).
 - No panic on bad input files or missing tracks; core wraps mpv callbacks and worker bodies in `catch_unwind`, so release builds keep `panic = unwind` (never `abort`).
 - Core never draws and never touches an OS UI API; platform code never re-implements core logic (track choice, resume rules, cast decisions, settings defaults, extension lists): add it to core and expose it.
 - A new feature gets the same folder name in core, `windows/src`, `linux/src` and `macos/Sources/Lanterna` where the platform needs one (see system/repo-conventions).

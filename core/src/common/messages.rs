@@ -90,6 +90,10 @@ words! {
     TranslationConfirmDownload => "translation_confirm_download",
     TranslationConfirmDeleteOld => "translation_confirm_delete_old",
     SpeechDownloadItem => "speech_download_item",
+    SpeechComponentEngine => "speech_component_engine",
+    SpeechComponentModelAccurate => "speech_component_model_accurate",
+    SpeechComponentModelFast => "speech_component_model_fast",
+    SpeechConfirmDownload => "speech_confirm_download",
 }
 
 /// Gives the text of a [`Word`] in the interface language. An app builds it from its own tables.

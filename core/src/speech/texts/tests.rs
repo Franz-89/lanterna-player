@@ -126,3 +126,26 @@ fn an_old_model_on_disk_adds_the_deletion_note() {
         "{message}"
     );
 }
+
+#[test]
+fn the_question_before_the_recognition_lists_the_parts_the_total_and_the_folder() {
+    for code in CODES {
+        let words = self::catalog(code);
+        let text = |word: Word| words[word.id()].as_str();
+        let folder = Path::new("/models/Lanterna");
+        let ask = |components: &[&Component]| confirm_recognition(&text, components, folder);
+        let accurate = ask(&[&catalog::WHISPER_RUNTIME, &catalog::WHISPER_TURBO]);
+        for part in ["20", "574", "594", "/models/Lanterna"] {
+            assert!(accurate.contains(part), "{code}: {accurate}");
+        }
+        for word in ["speech_component_engine", "speech_component_model_accurate"] {
+            assert!(accurate.contains(&words[word]), "{code}: {accurate}");
+        }
+        assert!(!accurate.contains(['{', '}']), "{code}: {accurate}");
+        let fast = ask(&[&catalog::WHISPER_SMALL]);
+        assert!(
+            fast.contains(&words["speech_component_model_fast"]) && fast.contains("190"),
+            "{code}: {fast}"
+        );
+    }
+}

@@ -1,5 +1,4 @@
 use super::*;
-use lanterna_core::speech::ModelChoice;
 use lanterna_core::speech::model_policy::{ACCURATE_MIN_VRAM, GIB};
 
 /// What a saved choice acts as on `cap`: an explicit choice that does not fit falls back to `Auto`.
@@ -126,23 +125,4 @@ fn a_saved_choice_that_does_not_fit_acts_as_auto() {
         TranslationChoice::Auto
     );
     assert_eq!(choose(TranslationChoice::Auto, &tiny), None);
-}
-
-#[test]
-fn the_speech_accurate_model_needs_a_gpu_with_2_gib() {
-    assert!(speech_accurate_fits(Gpu::Discrete, 5 * GIB));
-    assert!(!speech_accurate_fits(Gpu::Discrete, GIB));
-    assert!(!speech_accurate_fits(Gpu::None, 16 * GIB));
-    assert_eq!(
-        effective_speech_choice(ModelChoice::Accurate, Gpu::None, 0),
-        ModelChoice::Auto
-    );
-    assert_eq!(
-        effective_speech_choice(ModelChoice::Accurate, Gpu::Discrete, 5 * GIB),
-        ModelChoice::Accurate
-    );
-    assert_eq!(
-        effective_speech_choice(ModelChoice::Fast, Gpu::None, 0),
-        ModelChoice::Fast
-    );
 }

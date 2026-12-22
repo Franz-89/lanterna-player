@@ -3,9 +3,9 @@
 //! translate it, retry the lines the model could not give back, commit to the cache, report progress,
 //! and wait for more text or let the server go when idle.
 //!
-//! What depends on the app comes in through [`TranslationRuntime`]: how the local server is started
-//! and found again (engine, placement, ports), when a failed request is final, and the wording of the
-//! log for it. The loop reports through the `emit` closure.
+//! How the local server is started and found again (engine, placement, ports) comes in through
+//! [`TranslationRuntime`] (see [`super::translate_worker`]). The loop reports through the `emit`
+//! closure.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -22,7 +22,9 @@ use super::process::IDLE_STOP_SECS;
 use super::sidecar;
 use super::source::{CANCELLED, TrackSource, load_cues_cancellable};
 use super::srt::Cue;
-use super::translate::{CONTEXT_LINES, ChatClient, TranslateFail, translate_failure};
+use super::translate::{
+    CONTEXT_LINES, ChatClient, TranslateFail, describe_failure, is_final, translate_failure,
+};
 
 /// A line that could not be translated is tried this many times in one run, then left for a later one.
 pub const MAX_LINE_TRIES: u32 = 2;
@@ -117,7 +119,7 @@ pub enum TranslationOutcome {
     Failed(TranslationFailure),
 }
 
-/// What the loop needs from the app.
+/// What the loop needs from the run around it.
 pub trait TranslationRuntime {
     /// A client for the running server, starting the server first when there is none (or it died). The
     /// flag says that a server was started now.
@@ -131,12 +133,6 @@ pub trait TranslationRuntime {
 
     /// A request failed: forget the server when its process is gone, so that the next request starts it.
     fn request_failed(&mut self);
-
-    /// A failure that retrying cannot fix.
-    fn is_final(&self, fail: TranslateFail) -> bool;
-
-    /// What to say in the log about a failed request.
-    fn describe_failure(&self, e: &SpeechError) -> String;
 
     /// The clock the loop measures idle time and speed with.
     fn now(&mut self) -> Instant {
@@ -426,9 +422,9 @@ pub fn run_translation(
                     // The text of the error, never the answer of the service: it may repeat what was sent.
                     log::warn!(
                         "translate: request failed ({failures}): {}",
-                        runtime.describe_failure(&e)
+                        describe_failure(&e)
                     );
-                    if runtime.is_final(fail) || failures >= MAX_FAILURES {
+                    if is_final(fail) || failures >= MAX_FAILURES {
                         return TranslationOutcome::Failed(TranslationFailure::Service(fail));
                     }
                     runtime.request_failed();

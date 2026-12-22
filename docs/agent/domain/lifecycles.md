@@ -5,7 +5,7 @@ description: How a file moves through the player, how the cast mode state machin
 tags: [lifecycle, state-machine, player, cast, speech]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T19:03:16+01:00
+timestamp: 2026-12-22T19:37:00+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -13,7 +13,7 @@ PURPOSE: the three flows whose order and states every app depends on. The code l
 ENTRY:
 - player: core/src/engine/player.rs (`Player`) with load.rs, events.rs, state.rs, types.rs in core/src/engine/player/.
 - cast: core/src/cast/machine.rs (`Machine`), driven by core/src/cast/session.rs (`Cast`, `State`), which each app feeds and whose `Here` actions it carries out.
-- speech: core/src/speech/generation.rs (`run_generation`), helpers coord.rs (`Claim`, `Feed`), planner.rs, process.rs.
+- speech: core/src/speech/worker.rs (the whole run), generation.rs (`run_generation`), helpers coord.rs (`Claim`, `Feed`), planner.rs, process.rs.
 FLOW:
 - Player (one file at a time, two threads: API caller and the event thread):
 1. `Player::load` → `Shared::load_file`: Insta360 plan if any, mpv `loadfile … replace`, `FileCtx.generation += 1` (work of a superseded load is discarded), projection detection thread started.
@@ -29,8 +29,8 @@ FLOW:
 4. `Stopped`/`NoMedia`: ignored while `reloading` or before the first play; within `END_MARGIN_SECS` (5 s) of the end → `Leave::Ended`; otherwise a timer starts and after `STOP_DEBOUNCE` (2 s) of stopped state → `Leave::StoppedOnTv` (seeks may pass through a stop).
 5. Poll errors: `POLL_ERRORS_TO_LOSE` (2) in a row → `Leave::Lost`; a load error → `Leave::LoadFailed`; play/pause/seek errors → `Effect::CommandFailed`; `NoConnection` → notice (and Phase::Error if it never played); subtitle unavailable → notice.
 6. `reload(now)` (another audio/subtitle track) resets to Waiting with `reloading = true`. After any `Leave` the machine is done and ignores events. `plan_notice(reasons)` adds `Notice::ColorsDiffer` for lossy HDR-to-SDR plans.
-- Speech generation run (one per file and spoken language, thread owned by the app):
-1. The app decides model, language, audio track and starts the run; before it the app checks components and asks for downloads (features/speech-generation, speech-ui-*). `Feed::started` gives the run number.
+- Speech generation run (one per file and spoken language, thread `lanterna-speech` of core `worker.rs`):
+1. The app decides language and audio track, takes the run number from `Feed::started` and calls `worker::spawn`; the run picks the model, checks components and asks for the download (features/speech-generation). However it ends, a panic included: server killed, `Feed::ended`, `Finished` as the last event.
 2. `run_generation`: cache key from file + audio index + spoken tag → `Claim::new(key)` (the run becomes the only writer of that entry) → `Feed::entry` → open `SubtitleCache`; emits `Phase(Generating)`, `Progress(%)`, and `Track` if cached lines exist.
 3. Loop: `planner::next_chunk` (ahead of the position first, then the rest) → `extract` WAV (120 s timeout, one retry) → `start_server` on demand (180 s to load the model) → `transcribe` (300 s) → write chunk through `Claim::write` (skipped when stopped or replaced) → `Feed::grew` → `Progress`, `Track`.
 4. Nothing left ahead: `Phase(Waiting)`; the server stops after `IDLE_STOP_SECS` (60 s) idle; position moving makes a new chunk appear (poll every 250 ms). All covered: `mark_complete`, progress 100, `Complete`.
