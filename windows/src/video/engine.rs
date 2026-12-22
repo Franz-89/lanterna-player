@@ -135,7 +135,7 @@ pub enum CoreEvent {
     /// The worker finished shutting the player down.
     ShutdownDone,
     /// Something happened with TV casting (a search finished, the TV reported, ...).
-    Cast(crate::cast::CastEvent),
+    Cast(lanterna_core::cast::session::CastEvent),
     RemoteReady(
         Arc<AtomicBool>,
         Result<lanterna_core::cast::http::remote::RemoteNetwork, crate::cast::Failure>,
@@ -206,7 +206,7 @@ impl Events {
             // Only the newest playback state matters; so does the newest position of the TV.
             if let (CoreEvent::State(_), Some(last @ CoreEvent::State(_))) = (&ev, q.last_mut()) {
                 *last = ev;
-            } else if matches!((&ev, q.last()), (CoreEvent::Cast(new), Some(CoreEvent::Cast(old))) if crate::cast::replaces_position(new, old))
+            } else if matches!((&ev, q.last()), (CoreEvent::Cast(new), Some(CoreEvent::Cast(old))) if new.replaces(old))
                 && let Some(last) = q.last_mut()
             {
                 *last = ev;
