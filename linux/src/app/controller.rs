@@ -480,7 +480,7 @@ impl Controller {
                 Raw::UnsupportedCamera(maker) => self.notify(&Update::UnsupportedRaw(maker)),
                 Raw::Screenshot(saved) => self.notify(&Update::Screenshot(saved)),
                 Raw::SubtitlesLoaded(ok) => self.notify(&Update::SubtitlesLoaded(ok)),
-                Raw::Projection(p) => self.notify(&Update::Projection(p)),
+                Raw::Projection(p) => self.notify(&Update::Projection(*p)),
                 Raw::Delay { path, audio, ms } => {
                     {
                         let mut cached = self.file_prefs.borrow_mut();

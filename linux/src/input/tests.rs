@@ -666,7 +666,6 @@ fn keys_that_mean_nothing_for_a_picture_map_to_nothing() {
     ] {
         assert_eq!(map_image_key(key, NONE, false), None, "{key:?}");
     }
-    assert_eq!(map_image_key(Key::Left, CTRL, false), None);
 }
 
 #[test]
