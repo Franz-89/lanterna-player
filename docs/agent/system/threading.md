@@ -5,9 +5,9 @@ description: Which threads exist in core and in each app, which callbacks arrive
 tags: [threading, libmpv, callbacks]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T09:16:58+01:00
+timestamp: 2026-12-22T10:42:14+01:00
 covers: [core/src/engine/player/events.rs, core/src/engine/player/state.rs, core/src/common/util.rs, core/src/common/util/**]
-src_hash: dd1b2dddfe3a
+src_hash: ea75980f6f0c
 ---
 PURPOSE: Map of threads and callback directions so a change does not block the UI thread, call libmpv from a wakeup callback, or free the render context from the wrong place.
 ENTRY: core/src/engine/player.rs (`Player::new` spawns the workers, `Player::shutdown` stops them); core/src/engine/player/events.rs (`Shared::run`, event loop); core/src/engine/player/level.rs (`Shared::run_view`)
@@ -36,6 +36,7 @@ RULES:
 - `RenderHost::on_frame_ready` and `get_proc_address` arrive on arbitrary threads: only schedule a redraw (see integrations/libmpv-render).
 - Windows statistics snapshots read mpv on the engine worker after releasing the file lock. The UI cancels queued reads on overlay close and ignores results with an inactive token.
 - Core workers hold no UI object; hosts own marshalling.
+- An mpv option that mpv applies on its video thread (`target-*`, `panscan`, `keepaspect`) must not be set on the GL thread of a render API host: the video thread may wait for that thread. `Player::render_still` shows the way (features/screenshots); `Shared::still_options` is a leaf lock over the options a screenshot changes.
 GOTCHAS:
 - A listener that calls `Player::shutdown` from the event thread skips the join (thread id check).
 - Linux GL drawing and macOS `CAOpenGLLayer` drawing run on the main thread; only the update callback comes from mpv's threads.

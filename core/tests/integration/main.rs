@@ -17,5 +17,7 @@ mod render;
 mod resume;
 mod spatial;
 mod split;
+#[cfg(target_os = "macos")]
+mod still;
 mod support;
 mod tracks_and_settings;

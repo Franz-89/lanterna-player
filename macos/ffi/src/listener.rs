@@ -35,6 +35,10 @@ pub trait RenderHost: Send + Sync {
     fn get_proc_address(&self, name: String) -> u64;
     /// A new frame is ready: schedule a redraw. Returns quickly, from an arbitrary thread.
     fn on_frame_ready(&self);
+    /// Draws `still` and writes it to `path` as a PNG; whether a complete file is there. Called on the
+    /// thread that called `Player::screenshot`, never on the OpenGL thread: wait for that one, and stop
+    /// waiting when the renderer is detached.
+    fn save_still(&self, still: Still, path: String) -> bool;
 }
 
 pub(crate) struct ListenerAdapter(pub(crate) Arc<dyn PlayerListener>);
@@ -81,5 +85,8 @@ impl lc::RenderHost for HostAdapter {
     }
     fn on_frame_ready(&self) {
         self.0.on_frame_ready();
+    }
+    fn save_still(&self, still: lc::Still, path: String) -> bool {
+        self.0.save_still(still.into(), path)
     }
 }

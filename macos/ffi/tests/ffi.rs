@@ -230,6 +230,9 @@ fn render_api_requires_a_player_with_render_api() {
             0
         }
         fn on_frame_ready(&self) {}
+        fn save_still(&self, _: Still, _: String) -> bool {
+            false
+        }
     }
     let dir = tempfile::tempdir().unwrap();
     let rec = Arc::new(Recorder::default());

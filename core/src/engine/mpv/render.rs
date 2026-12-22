@@ -47,6 +47,10 @@ const RENDER_PARAM_OPENGL_INIT_PARAMS: c_int = 2;
 const RENDER_PARAM_OPENGL_FBO: c_int = 3;
 
 const RENDER_PARAM_FLIP_Y: c_int = 4;
+/// `MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME`
+const RENDER_PARAM_BLOCK_FOR_TARGET_TIME: c_int = 12;
+/// `MPV_RENDER_PARAM_SKIP_RENDERING`
+const RENDER_PARAM_SKIP_RENDERING: c_int = 13;
 
 const RENDER_UPDATE_FRAME: u64 = 1;
 
@@ -251,6 +255,29 @@ impl GlRenderContext {
         ];
         // SAFETY: `self.ctx` is live; `params` is INVALID-terminated and its pointees outlive the
         // call.
+        let code = unsafe { (self.fns().render)(self.ctx, params.as_mut_ptr()) };
+        self.lib.check(code)
+    }
+
+    /// Takes the frame mpv waits to have drawn, without drawing it and without waiting for its time: it is
+    /// what the next [`render`](Self::render) draws.
+    pub fn take_frame(&self) -> Result<()> {
+        let (mut block, mut skip): (c_int, c_int) = (0, 1);
+        let mut params = [
+            RawRenderParam {
+                kind: RENDER_PARAM_BLOCK_FOR_TARGET_TIME,
+                data: (&raw mut block).cast(),
+            },
+            RawRenderParam {
+                kind: RENDER_PARAM_SKIP_RENDERING,
+                data: (&raw mut skip).cast(),
+            },
+            RawRenderParam {
+                kind: RENDER_PARAM_INVALID,
+                data: std::ptr::null_mut(),
+            },
+        ];
+        // SAFETY: as in `render`; without a draw no target is needed.
         let code = unsafe { (self.fns().render)(self.ctx, params.as_mut_ptr()) };
         self.lib.check(code)
     }

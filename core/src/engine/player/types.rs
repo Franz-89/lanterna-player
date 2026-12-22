@@ -167,6 +167,13 @@ pub trait RenderHost: Send + Sync {
     /// calls [`Player::render_frame`]. Called by libmpv or the player from an arbitrary thread; it
     /// must return quickly and must not render, call into the player, or block on the GL thread.
     fn on_frame_ready(&self);
+    /// Draws `still` and writes it to `path` as a PNG; whether a complete file is there. Called by
+    /// [`Player::screenshot`] on its caller's thread, never the GL thread: the host draws on the GL
+    /// thread with [`Player::render_still`] and waits for it, encodes on the calling thread, and stops
+    /// waiting when the renderer is detached. The picture on screen must not change.
+    fn save_still(&self, _still: Still, _path: String) -> bool {
+        false
+    }
 }
 
 /// Receives player events. Methods run on the player's event thread: keep them short and

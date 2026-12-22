@@ -5,9 +5,9 @@ description: How core recognises still and animated images from their content, w
 tags: [core, image, formats, playback]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T09:56:32+01:00
+timestamp: 2026-12-22T10:42:14+01:00
 covers: [core/src/image.rs, core/src/image/**, core/src/engine/player/image_view.rs, core/src/engine/player/refine.rs, core/tests/integration/image.rs, core/tests/fixtures/image/**]
-src_hash: 2a8e0f896755
+src_hash: 8220c51cad19
 ---
 PURPOSE: open photos and animations in the same window and mpv instance as videos, with rules of their own kept out of the video code.
 ENTRY: core/src/image/sniff.rs `sniff(path) → Option<Sniffed>`; format.rs `ImageFormat`, `format_of_path`; orientation.rs `rotation`; playback.rs `load_options`, `has_timeline`. Called by `Shared::load_plan` / `load_file` / `on_preloaded` (core/src/engine/player/load.rs).

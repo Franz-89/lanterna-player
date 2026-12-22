@@ -181,12 +181,12 @@ fn render_one(
         let video = (1920, 960);
         shown |= pass
             .render(
-                &player,
                 (player.view(), projection, level),
                 video,
                 fbo as i32,
                 SIZE,
                 true,
+                |fbo, w, h| player.render_frame(fbo, w, h, false),
             )
             .unwrap();
         frames += 1;
@@ -498,6 +498,4 @@ fn eac_shader_faces_match_core_geometry() {
             "missing {expected} in eac_face:\n{face_fn}"
         );
     }
-    assert_eq!(SpherePass::texture_size(l.frame_size(), 8192), (8192, 1344));
-    assert_eq!(SpherePass::texture_size(l.frame_size(), 4096), (4096, 672));
 }

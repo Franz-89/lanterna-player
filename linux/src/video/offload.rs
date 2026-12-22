@@ -18,9 +18,10 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use gtk::gdk;
 use gtk::glib::{self, SendWeakRef};
 use gtk::prelude::*;
-use lanterna_core::{Player, RenderHost};
+use lanterna_core::{Player, RenderHost, Still};
 
 use super::dmabuf::{FOURCC_XRGB8888, Memory, Targets};
+use super::still::{self, Picture, Stills};
 use super::{Hooks, VideoFrame};
 use crate::video::gl::GlLoader;
 use crate::view360::sphere;
@@ -54,6 +55,8 @@ struct Inner {
     targets: RefCell<Option<Targets>>,
     player: RefCell<Option<Arc<Player>>>,
     attached: Cell<bool>,
+    /// Set when the renderer goes away, for a thread that waits for a still.
+    closed: RefCell<Arc<AtomicBool>>,
     /// A redraw is scheduled and not done yet: mpv's further frame signals need not schedule another.
     redraw_pending: Arc<AtomicBool>,
     /// The last redraw found every buffer in use; the next release asks for it again.
@@ -108,6 +111,7 @@ impl OffloadView {
             targets: RefCell::new(None),
             player: RefCell::new(None),
             attached: Cell::new(false),
+            closed: RefCell::default(),
             redraw_pending: Arc::new(AtomicBool::new(false)),
             starved: Arc::new(AtomicBool::new(false)),
             rendering: Cell::new(false),
@@ -176,6 +180,12 @@ impl Inner {
                 }
             })),
         );
+        let weak = Rc::downgrade(self);
+        frame.set_still_handler(Some(Rc::new(move |still| {
+            weak.upgrade()
+                .ok_or_else(|| "the video path is gone".to_owned())
+                .and_then(|inner| inner.draw_still(still))
+        })));
     }
 
     fn realized(self: &Rc<Self>) {
@@ -254,8 +264,11 @@ impl Inner {
         if let Some(context) = self.context.borrow().as_ref() {
             context.make_current();
         }
+        let closed = Arc::new(AtomicBool::new(false));
+        *self.closed.borrow_mut() = closed.clone();
         let host = Arc::new(Host {
             loader,
+            stills: Stills::new(self.frame.clone().into(), closed),
             frame: self.frame.clone().into(),
             redraw_pending: self.redraw_pending.clone(),
         });
@@ -297,6 +310,28 @@ impl Inner {
             .map_or(1.0, |s| s.scale());
         let px = |logical: i32| (f64::from(logical.max(0)) * scale).ceil() as u32;
         (px(self.picture.width()), px(self.picture.height()))
+    }
+
+    /// Draws a still for a screenshot into a framebuffer of its own, then the window's picture again.
+    fn draw_still(self: &Rc<Self>, still: Still) -> Result<Picture, String> {
+        let context = self.context.borrow();
+        let loader = self.loader.borrow();
+        let player = self.player.borrow();
+        let (Some(context), Some(loader), Some(player), true) = (
+            context.as_ref(),
+            loader.as_ref(),
+            player.as_ref(),
+            self.attached.get() && !self.failed.get(),
+        ) else {
+            return Err("the video is not drawn".into());
+        };
+        context.make_current();
+        let (width, height) = self.target_size();
+        let mut pass = self.sphere.borrow_mut();
+        let (surface, video) = ((width as i32, height as i32), self.hooks.video_size.get());
+        let picture = still::draw(loader, player, pass.as_mut(), still, surface, video);
+        self.schedule_render();
+        picture
     }
 
     fn render(self: &Rc<Self>) {
@@ -370,9 +405,11 @@ impl Inner {
         let projected = match (active, sphere.as_mut()) {
             (Some(view), Some(pass)) if !pass.is_broken() => {
                 let video = self.hooks.video_size.get();
-                pass.render(&player, view, video, fbo, size, true)
-                    .map_err(|e| eprintln!("lanterna: 360 view: {e}"))
-                    .ok()
+                pass.render(view, video, fbo, size, true, |fbo, w, h| {
+                    player.render_frame(fbo, w, h, false)
+                })
+                .map_err(|e| eprintln!("lanterna: 360 view: {e}"))
+                .ok()
             }
             _ => None,
         };
@@ -426,6 +463,7 @@ impl Inner {
         // The idle draw that would have cleared it may never run now (its handler is gone): a
         // flag left set would make every later `schedule_render` return at once.
         self.redraw_pending.store(false, Ordering::Release);
+        self.closed.borrow().store(true, Ordering::Release);
         self.picture.set_paintable(None::<&gdk::Paintable>);
         let context = self.context.borrow_mut().take();
         let Some(context) = context else { return };
@@ -521,6 +559,7 @@ fn redraw_later(frame: SendWeakRef<VideoFrame>) {
 /// What mpv needs from GTK: GL function addresses, and a way to ask for a redraw.
 struct Host {
     loader: Arc<GlLoader>,
+    stills: Stills,
     frame: SendWeakRef<VideoFrame>,
     redraw_pending: Arc<AtomicBool>,
 }
@@ -528,6 +567,10 @@ struct Host {
 impl RenderHost for Host {
     fn get_proc_address(&self, name: String) -> u64 {
         self.loader.address(&name) as u64
+    }
+
+    fn save_still(&self, still: Still, path: String) -> bool {
+        self.stills.save(still, &path)
     }
 
     fn on_frame_ready(&self) {
