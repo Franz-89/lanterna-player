@@ -11,6 +11,8 @@ enum AppLanguagePreference {
     /// leave a preferences file behind for every test).
     protocol Store {
         func languages() -> [String]?
+        /// Whether anything is stored under the key, of whatever type.
+        func hasValue() -> Bool
         func setLanguages(_ codes: [String])
         func removeLanguages()
     }
@@ -20,7 +22,7 @@ enum AppLanguagePreference {
     /// removes the key, so macOS uses the system list again.
     static func apply(setting: String?, store: some Store = UserDefaults.standard) {
         guard let code = setting.flatMap(InterfaceLanguage.match)?.code else {
-            if store.languages() != nil { store.removeLanguages() }
+            if store.hasValue() { store.removeLanguages() }
             return
         }
         if store.languages() != [code] { store.setLanguages([code]) }
@@ -36,6 +38,7 @@ enum AppLanguagePreference {
 
 extension UserDefaults: AppLanguagePreference.Store {
     func languages() -> [String]? { stringArray(forKey: AppLanguagePreference.key) }
+    func hasValue() -> Bool { object(forKey: AppLanguagePreference.key) != nil }
     func setLanguages(_ codes: [String]) { set(codes, forKey: AppLanguagePreference.key) }
     func removeLanguages() { removeObject(forKey: AppLanguagePreference.key) }
 }

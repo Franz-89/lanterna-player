@@ -4,13 +4,19 @@ import XCTest
 /// A store in memory: nothing is written to the user's preferences.
 private final class MemoryStore: AppLanguagePreference.Store {
     var codes: [String]?
+    /// A value of another type under the key: not a list of languages, but there.
+    var wrongType = false
     var writes = 0
     func languages() -> [String]? { codes }
+    func hasValue() -> Bool { codes != nil || wrongType }
     func setLanguages(_ codes: [String]) {
         self.codes = codes
         writes += 1
     }
-    func removeLanguages() { codes = nil }
+    func removeLanguages() {
+        codes = nil
+        wrongType = false
+    }
 }
 
 final class AppLanguagePreferenceTests: XCTestCase {
@@ -45,6 +51,12 @@ final class AppLanguagePreferenceTests: XCTestCase {
         store.codes = ["ja"]
         AppLanguagePreference.apply(setting: nil, store: store)
         XCTAssertNil(store.codes)
+    }
+
+    func testAStoredValueOfTheWrongTypeIsRemovedOnAutomatic() {
+        store.wrongType = true
+        AppLanguagePreference.apply(setting: nil, store: store)
+        XCTAssertFalse(store.hasValue())
     }
 
     func testAValueThatMatchesNothingRemovesTheKey() {
