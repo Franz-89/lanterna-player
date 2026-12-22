@@ -5,9 +5,9 @@ description: Exposes the custom-drawn player controls to screen readers (UI Auto
 tags: [accessibility, uia, voiceover, at-spi, screen-reader]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T17:17:08+01:00
+timestamp: 2026-12-22T21:03:26+01:00
 covers: [windows/src/a11y.rs, windows/src/a11y/**, windows/kit/src/a11y.rs, windows/kit/src/a11y/**, macos/Sources/Lanterna/a11y/**, macos/Tests/LanternaTests/a11y/**, linux/src/a11y.rs, linux/src/a11y/**]
-src_hash: 84c6bcdcf220
+src_hash: 2f0217e3a60c
 ---
 PURPOSE: controls are painted by the app (Windows GDI/D2D layer, Linux GTK layer, macOS custom views), so the OS knows nothing about them. This feature builds the accessibility tree by hand so NVDA/Narrator, VoiceOver and Orca read bar buttons, sliders, panels and on-screen messages. Names, roles and values are the same on the three apps (Italian labels come from shared i18n).
 ENTRY:
@@ -37,7 +37,7 @@ RULES:
 - Linux gear panel (`gear_specs`): group `Gear` named like the settings, `GearBack` button (description = page title) on sub-pages, `GearItem(i)` per row: a button with the current choice as description, or a radio with checked state for choices. Windows names rows "label, value" with menu roles; Linux follows its other panels.
 - Linux bar elements follow `Bar::a11y_widgets`: the collapsed `Volume` slider is still exposed right after `Mute`; `Elapsed`/`Total` are buttons; `Subtitles` is named "unavailable" without subtitle tracks; `Replay` replaces play at the end; `Settings` and `Pip` are buttons.
 - No announcement for an empty message; Linux also none while a slider is dragged with the pointer (screen reader reads the value itself); macOS announces only the final volume value of a drag.
-- Controls stay in the tree while hidden (fade/auto-hide only change opacity). macOS auto-hide keeps controls shown while VoiceOver runs (`AutoHide.Situation.assistiveTechnology`), assistive focus shows them.
+- Controls stay in the tree while hidden (fade/auto-hide only change opacity). Auto-hide keeps them shown while the system reports a screen reader, on the three apps (`ControlsState.screen_reader`, features/controls-bottom-bar); on macOS assistive focus shows them.
 - Linux: setting a slider value above 0 unmutes, as keys do. While Orca sits on the seek bar of a playing video the value is held and re-sent on a jump, otherwise Orca reads the time every second.
   Per platform (why):
 - Windows: providers are thin (id + ask `App`), not agile (`Agile = false`) and created with COM threading so UIA calls run on the UI thread between messages; `query` fails the call when the app is busy/gone. Offscreen flag marks hidden bar controls.

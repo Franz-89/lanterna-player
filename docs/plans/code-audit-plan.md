@@ -79,7 +79,7 @@
 ### Step 17. Commands, keys and menus
 
 - [x] Command list with its gates and the key table in core, live position for the actions that record a time (X2-2, W1-1, L1-3, volume keys of M1-4)
-- [ ] Menu state, entries, enabled rules and gear summaries in core (X2-3, W2-3), auto-hide with a screen reader (X2-10), small Windows findings (W1-12, W1-13)
+- [x] Menu state, entries, enabled rules and gear summaries in core (X2-3, W2-3), auto-hide with a screen reader (X2-10), small Windows findings (W1-12, W1-13)
 
 ### Step 18. Bottom bar
 

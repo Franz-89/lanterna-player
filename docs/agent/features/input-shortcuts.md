@@ -5,13 +5,13 @@ description: Turns keyboard, mouse, wheel, touchpad gestures and file drops into
 tags: [input, keyboard, shortcuts, mouse]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T19:58:15+01:00
+timestamp: 2026-12-22T21:03:26+01:00
 covers: [core/src/input.rs, core/src/input/**, macos/ffi/src/input.rs, macos/ffi/src/input/**, windows/src/input.rs, windows/src/input/**, macos/Sources/Lanterna/input/**, macos/Tests/LanternaTests/input/**, linux/src/input.rs, linux/src/input/**]
-src_hash: 0a7cbd9314d2
+src_hash: 1fa95c598062
 ---
 PURPOSE: one player, one set of keys. Core holds what can be asked (`Command`), the rule that says what a command does now, and one keyboard table for the three platforms; the shortcuts panel, the menu key hints and the tooltips read the same rows, so they cannot name a key that does not work. An app only translates the key events of its toolkit and runs the commands.
 ENTRY:
-- Core `lanterna_core::input` (core/src/input.rs): `Command` with `repeats`, `works_without_media` and `resolve(&Situation)` (command.rs); `Key`, `Mods`, `Chord` and how each platform writes them (keys.rs); `ROWS` (table.rs); `command_for_key`, `menu_hint`, `tooltip_key`, `menu_bar_chord`, `chord_of`, `shortcut_groups`, `text_ids` (lookup.rs); `volume_key`, `step_speed`, `percent_target`, `wheel_target` (steps.rs).
+- Core `lanterna_core::input` (core/src/input.rs): `Command` with `repeats`, `works_without_media` and `resolve(&Situation)` (command.rs); `Key`, `Mods`, `Chord` and how each platform writes them (keys.rs); `ROWS` (table.rs); `command_for_key`, `tooltip_key`, `menu_bar_chord`, `chord_of`, `shortcut_groups`, `text_ids` (lookup.rs); `volume_key`, `step_speed`, `percent_target`, `wheel_target` (steps.rs).
 - Windows: `App::on_key_down` / `App::on_char` (windows/src/input/keyboard.rs) → `input::map_key` / `map_char` (map.rs: `key_of` turns a virtual key into a `Key`) → `App::execute` (commands.rs). Mouse: `App::on_mouse_move`, `on_button_down/up`, `on_wheel` (pointer.rs). Drop: `WM_DROPFILES` in windows/src/window/wndproc.rs → `App::open_paths`.
 - macOS: `InputController::keyDown` → `KeyMap.command` (InputMapping.swift: `NSEvent` → `ShortcutKey` + `KeyMods`) → `InputController.perform`; the bridge is macos/ffi/src/input.rs (`commandForKey`, `resolveCommand`, `menuBarChord`, `shortcutGroups`...). `scrollWheel`, `magnify`; clicks via the window. Drop: macos/Sources/Lanterna/window/DropView.swift.
 - Linux: `Inner::on_key` → `to_key` → `input::map_key` → `Inner::execute` (linux/src/input/commands.rs); `on_wheel`. Gesture/scroll/drop controllers are attached in linux/src/controls/connect.rs (`GestureClick`, `GestureDrag`, `EventControllerScroll`, `GestureZoom`, `DropTarget`).
