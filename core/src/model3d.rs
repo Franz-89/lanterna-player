@@ -10,6 +10,7 @@ pub mod math;
 mod color;
 mod error;
 mod format;
+mod frame;
 mod gltf;
 mod mesh;
 mod normals;
@@ -26,6 +27,7 @@ use std::path::Path;
 pub use camera::OrbitCamera;
 pub use error::ModelError;
 pub use format::{EXTENSIONS, ModelFormat, format_of_path, sniff};
+pub use frame::{BACKGROUND, ModelFrame};
 pub use math::{DepthRange, Mat3, Mat4};
 pub use scene::{
     AlphaMode, Bounds, Material, Part, Scene, Texture, TextureRef, TextureSource, TextureTransform,
