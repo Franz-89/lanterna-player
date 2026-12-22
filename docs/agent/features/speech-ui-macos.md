@@ -5,9 +5,9 @@ description: The macOS side of generated and translated subtitles - the Rust Spe
 tags: [speech, macos, swift, uniffi, metal]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T20:01:51+01:00
+timestamp: 2026-12-22T21:12:41+01:00
 covers: [macos/Sources/Lanterna/speech/**, macos/Tests/LanternaTests/speech/**, macos/ffi/src/speech/**, macos/ffi/src/speech_ctl/**, macos/ffi/src/speech_ctl.rs]
-src_hash: 027d4a6c3f3f
+src_hash: 9ee95ca76442
 ---
 PURPOSE: run the shared speech engine on a Mac. `SpeechController` (an exported UniFFI object) drives the shared controller of core; Swift only reports playback, draws questions with the native dialog and shows messages.
 ENTRY: `macos/ffi/src/speech_ctl.rs` (`SpeechController`, `SpeechHost` trait implemented by Swift), `macos/Sources/Lanterna/speech/SpeechUI.swift` (the host), `SettingsController+Speech.swift`
@@ -15,7 +15,7 @@ ENTRY: `macos/ffi/src/speech_ctl.rs` (`SpeechController`, `SpeechHost` trait imp
 - Rust → Swift (`SpeechHost`): `message`, `ask`, `confirm_delete`, `settings_changed`, `auto_ask`, `auto_withdraw`, `working_changed`, `settings`, `update_settings`, `interface_language`, `cast_active`
 - what the shared runs get from the Mac: `macos/ffi/src/speech/platform.rs` (`MacPlatform`: the core trait `Platform`), with `gpu.rs`, `procs.rs`, `models.rs`, `translate.rs` (words); `keychain.rs`; bridge files `speech_ctl/{messages,hardware,types}.rs`
 FLOW:
-1. `SpeechUI.connect(player:settings:)` creates the controller with the player, the host, a map of ~18 i18n texts (`SpeechUI.coreTexts`, names shared with the Windows files) and `FfmpegLocator.find()`. What to do is decided by features/speech-controller. Any thread may call: `Shared::tell` updates the controller under its lock and queues the actions in the order they were decided; one thread at a time carries them out (`Todo`, `Turn`) with nothing locked, so the host may call back. Only the plain copies of the host (`settings`, `interface_language`, `cast_active`) are read under the lock. Events of the worker threads come in on `lanterna-speech-events`, commands for the player run in order on `lanterna-speech-player`; a panic in one step is caught and logged. A playback tick asks for the settings only when more than the position changed.
+1. `SpeechUI.connect(player:settings:)` creates the controller with the player, the host, a map of ~18 i18n texts (`SpeechUI.coreTexts`, names shared with the Windows files) and `FfmpegLocator.find()`. What to do is decided by features/speech-controller. Any thread may call: `Shared::tell` updates the controller under its lock and queues the actions in the order they were decided; one thread at a time carries them out (`Shared::done_with`) with nothing locked, so the host may call back. Only the plain copies of the host (`settings`, `interface_language`, `cast_active`) are read under the lock. Events of the worker threads come in on `lanterna-speech-events`, commands for the player run in order on `lanterna-speech-player`; a panic in one step is caught and logged. A playback tick asks for the settings only when more than the position changed.
 2. Swift says when an open came to nothing (`PlayerController.endOpening`, a step without a next file → `openRefused`) and when nothing is loaded any more (`mediaFailed` → `closed`).
 3. Downloads after the user confirms (HTTPS transport + `tar`), SHA-256 checked, into Application Support (`LANTERNA_MODELS_DIR` overrides); the engine only exists for Apple Silicon.
 4. `SpeechUI.settings()` answers from a copy kept under a lock; `applying(speech:onto:)` merges the speech fields of `Settings` back into the app's current settings so a stale copy cannot overwrite other fields (`SpeechSettingsMergeTests`).

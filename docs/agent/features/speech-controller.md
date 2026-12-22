@@ -5,9 +5,9 @@ description: The pure state machine every app drives for the speech features - i
 tags: [speech, state-machine, translation, controller]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T22:00:00+01:00
+timestamp: 2026-12-22T21:12:09+01:00
 covers: [core/src/speech/controller.rs, core/src/speech/controller/**, core/src/speech/driver.rs, core/src/speech/driver/**]
-src_hash: 000000000000
+src_hash: 4604335a9c7a
 ---
 PURPOSE: decide once, for Windows, Linux and macOS, what happens when a file loads, the audio changes, a thread answers or the user presses a button. `Controller::on(Input) -> Vec<Action>` has no lock, no thread and no callback, so a test replays any order of events; the apps translate their events into inputs, carry out the actions and own words, dialogs and drawing.
 ENTRY: core/src/speech/controller.rs (`Controller::on`, file loads, deletion of the models, read-only answers for menus and settings), controller/types.rs (`Input`, `Action`, `Work`, `PlayerWork`, `Notice`, `Change`, `Media`, `Playback`, `Surroundings`, `Abilities`)
@@ -31,7 +31,7 @@ RULES:
 - Automatic: `check` asks for the saved translation first, then the engine (`Work::ProbeEngine`, once until something changes), then decides. No probe when only an offer is left and none may be made. With the option off it offers once per file; with it on it starts when the engine is ready. An opt-in (`opt_in` number) is decided only by a run started under it: refusal, failed download or too slow turn the option off; `NotReady` looks again once; a card not known for sure is read again and never turns the option off. A run with a processor to measure is not silent.
 - A cast ends both runs when it begins and nothing comes back by itself. Nothing starts while the models may be deleted; a deletion is refused while a run uses the models, also when it began under the open question.
 - `Input::Shutdown` ends everything; later inputs give no action.
-- A command whose file is no longer the current one does nothing; one the player drops is still answered (`Drop for PlayerJob`).
+- A command made for another file load than the current one does nothing; one the player drops is still answered (`Drop for PlayerJob`).
 GOTCHAS:
 - `events::file_session` is one number for the whole process: tests with a real player run one at a time.
 - `Verdicts` holds the saved and the session-only processor check; the debug overrides are applied by the driver.
