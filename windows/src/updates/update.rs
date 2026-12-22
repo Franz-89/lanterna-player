@@ -429,7 +429,7 @@ pub fn check_startup_version(data_dir: &Path) -> Option<String> {
     {
         state.pending = None;
         state.pending_sha256 = None;
-        cleanup_other_installers(&updates, None);
+        cleanup_other_installers(&updates, None, true);
         changed = true;
     }
     if state.last_version.as_deref() != Some(&running_str) {
@@ -457,13 +457,13 @@ pub fn check_and_download(data_dir: &Path, force: bool) -> CheckOutcome {
         let state = State::load(&updates);
         (state.last_check, state.pending.clone())
     };
-    // Remove leftovers (already launched installers, interrupted `.part` files) except the one
-    // that is still pending.
+    // Remove leftovers (already launched installers) except the one that is still pending; an
+    // interrupted download is kept to be continued.
     let keep = already_pending
         .as_deref()
         .and_then(parse_version)
         .map(installer_name);
-    cleanup_other_installers(&updates, keep.as_deref());
+    cleanup_other_installers(&updates, keep.as_deref(), false);
     if !force && !check_due(now, last_check) {
         log::info!("update check skipped: last check was recent");
         return CheckOutcome::Skipped;
@@ -568,7 +568,7 @@ fn fetch_and_stage(
         FetchError::Network(m) | FetchError::Disk(m) => m,
     })?;
 
-    cleanup_other_installers(updates, Some(&release.name));
+    cleanup_other_installers(updates, Some(&release.name), false);
     log::info!(
         "downloaded and verified update {} ({})",
         ver_str,
@@ -581,8 +581,9 @@ fn fetch_and_stage(
 const PART_KEPT: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
 
 /// Removes the installers except `keep_name`, and the partial files that no try has touched for a
-/// week (all of them when nothing is kept: the updates are off).
-fn cleanup_other_installers(updates: &Path, keep_name: Option<&str>) {
+/// week. `wipe_parts` removes every partial file too (the updates are off, or the pending one is
+/// void): otherwise an interrupted download is continued by a later check.
+fn cleanup_other_installers(updates: &Path, keep_name: Option<&str>, wipe_parts: bool) {
     let Ok(entries) = std::fs::read_dir(updates) else {
         return;
     };
@@ -597,11 +598,11 @@ fn cleanup_other_installers(updates: &Path, keep_name: Option<&str>) {
         if keep_name == Some(name) {
             continue;
         }
-        if name.ends_with(".exe") || (keep_name.is_none() && name.ends_with(".part")) {
+        if name.ends_with(".exe") || (wipe_parts && name.ends_with(".part")) {
             let _ = std::fs::remove_file(&path);
         }
     }
-    if keep_name.is_some() {
+    if !wipe_parts {
         remove_stale_parts(updates, PART_KEPT);
     }
 }
@@ -619,7 +620,7 @@ pub fn install_on_exit(data_dir: &Path, enabled: bool) {
 
     if !enabled {
         log::info!("auto-update disabled; deleting update installers");
-        cleanup_other_installers(&updates, None);
+        cleanup_other_installers(&updates, None, true);
         if pending.is_some() {
             clear_pending(&updates);
         }
@@ -628,13 +629,13 @@ pub fn install_on_exit(data_dir: &Path, enabled: bool) {
     let Some(ver_str) = pending else { return };
     let Some(ver) = parse_version(&ver_str) else {
         log::warn!("invalid pending version {ver_str:?}");
-        cleanup_other_installers(&updates, None);
+        cleanup_other_installers(&updates, None, true);
         clear_pending(&updates);
         return;
     };
     if ver <= running_version() {
         log::info!("pending update {ver_str} is no longer newer than running version");
-        cleanup_other_installers(&updates, None);
+        cleanup_other_installers(&updates, None, true);
         clear_pending(&updates);
         return;
     }

@@ -5,7 +5,7 @@ description: Local-only subtitle translation - Hy-MT3 model policy, the translat
 tags: [speech, translation, llama, hardware, security]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T18:21:57+01:00
+timestamp: 2026-12-22T18:32:55+01:00
 covers: [core/src/speech/translate.rs, core/src/speech/translate/**, core/src/speech/translation.rs, core/src/speech/translation/**, core/src/speech/auto_translate.rs, core/src/speech/auto_translate/**, core/src/speech/http.rs, core/src/speech/http/**, core/src/speech/install.rs, core/src/speech/install/**, core/src/speech/model_policy.rs, core/src/speech/model_policy/**]
 src_hash: f40d3009f631
 ---

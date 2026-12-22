@@ -365,3 +365,86 @@ fn the_digest_of_a_file_matches_the_known_vector() {
     let expected = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
     assert_eq!(sha256_file(&abc).unwrap(), decode_hex_32(expected).unwrap());
 }
+
+#[test]
+fn only_https_addresses_are_downloaded_and_every_redirect_obeys_the_same_rule() {
+    assert!(check_url("https://github.com/a").is_ok());
+    for bad in [
+        "http://github.com/a",
+        "http://127.0.0.1.evil.example/a",
+        "ftp://x/a",
+        "https://u:p@host/a",
+        "https://host/a b",
+        "",
+    ] {
+        assert!(check_url(bad).is_err(), "{bad}");
+    }
+    // The first address is judged before any request.
+    let dir = tempfile::tempdir().unwrap();
+    let fake = Fake::new(vec![ok(b"hello world")]);
+    let transport: Arc<dyn Transport> = Arc::new(Handle(Arc::clone(&fake)));
+    let got = fetch_verified_with(
+        &transport,
+        "http://github.com/f",
+        &dir.path().join("a.bin"),
+        11,
+        HELLO_SHA,
+        &mut |_| true,
+    );
+    assert!(matches!(got, Err(FetchError::Network(_))), "{got:?}");
+    assert!(fake.asked().is_empty());
+
+    let from = "https://github.com/x/releases/download/a.tar.gz";
+    assert_eq!(
+        redirect_target(from, "https://objects.example.com/a?x=1").unwrap(),
+        "https://objects.example.com/a?x=1"
+    );
+    assert_eq!(
+        redirect_target(from, "/other/path").unwrap(),
+        "https://github.com/other/path"
+    );
+    assert_eq!(
+        redirect_target("https://a.example/x", "//cdn.example/y").unwrap(),
+        "https://cdn.example/y"
+    );
+    for bad in [
+        "http://evil.example/a",
+        "ftp://x/a",
+        "https://u@evil.example/a",
+        "https://h/\r\nX: y",
+        "next",
+    ] {
+        assert!(redirect_target(from, bad).is_err(), "{bad}");
+    }
+    assert!(
+        redirect_target("http://127.0.0.1:9/a", "/b").is_err(),
+        "a relative one keeps the scheme"
+    );
+}
+
+#[test]
+fn an_answer_of_the_wrong_length_to_a_resume_keeps_the_valid_partial_file() {
+    // A captive portal answers the ranged request with its own page.
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("hello.bin");
+    std::fs::write(part(&dest, HELLO_SHA), b"hello").unwrap();
+    let fake = Fake::new(vec![Reply {
+        status: 200,
+        content_length: Some(300),
+        blocks: vec![vec![b'x'; 300]],
+        ..Reply::default()
+    }]);
+    let got = fetch(&fake, &dest, 11, HELLO_SHA, &mut |_| true);
+    assert!(matches!(got, Err(FetchError::Network(_))), "{got:?}");
+    assert_eq!(std::fs::read(part(&dest, HELLO_SHA)).unwrap(), b"hello");
+}
+
+#[test]
+fn a_network_error_leaves_no_empty_partial_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("hello.bin");
+    let fake = Fake::new(vec![]);
+    let got = fetch(&fake, &dest, 11, HELLO_SHA, &mut |_| true);
+    assert!(matches!(got, Err(FetchError::Network(_))), "{got:?}");
+    assert_eq!(files_in(dir.path()), 0);
+}

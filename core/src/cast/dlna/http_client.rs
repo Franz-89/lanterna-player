@@ -54,13 +54,10 @@ fn request(
     let url = parse_url(url)?;
     let mut all = vec![USER_AGENT];
     all.extend_from_slice(headers);
-    Ok(http::request(
-        method,
-        &url,
-        &all,
-        body,
-        &Limits::new(timeout),
-    )?)
+    // Devices on the LAN answer sloppily: a short body or a broken length is put up with.
+    let mut limits = Limits::new(timeout);
+    limits.lenient = true;
+    Ok(http::request(method, &url, &all, body, &limits)?)
 }
 
 #[cfg(test)]

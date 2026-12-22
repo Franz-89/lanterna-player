@@ -387,3 +387,105 @@ fn redirects_are_followed_only_when_asked_and_only_on_the_same_host() {
         Err(HttpError::Protocol(_))
     ));
 }
+
+#[test]
+fn a_lenient_caller_puts_up_with_a_sloppy_device() {
+    let mut limits = Limits::new(T);
+    limits.lenient = true;
+    // Shorter than announced: what came is the body.
+    let r = read(
+        b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\nshort",
+        &limits,
+    )
+    .unwrap();
+    assert_eq!(r.body, b"short");
+    // Not a number: until the connection closes.
+    let r = read(
+        b"HTTP/1.1 200 OK\r\nContent-Length: abc\r\n\r\nrest",
+        &limits,
+    )
+    .unwrap();
+    assert_eq!(r.body, b"rest");
+    // The limits still hold.
+    limits.max_body = 3;
+    assert!(
+        read(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\nshort",
+            &limits
+        )
+        .is_err()
+    );
+    assert!(
+        read(
+            b"HTTP/1.1 200 OK\r\nContent-Length: x\r\n\r\nlonger",
+            &limits
+        )
+        .is_err()
+    );
+    // A truncated chunked body is still an error.
+    limits.max_body = 100;
+    assert!(
+        read(
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhel",
+            &limits
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn folded_header_lines_are_joined() {
+    let r = read(
+        b"HTTP/1.1 200 OK\r\nX-Long: one\r\n two\r\n\tthree\r\nContent-Length: 0\r\n\r\n",
+        &Limits::new(T),
+    )
+    .unwrap();
+    assert_eq!(r.header("x-long"), Some("one two three"));
+    // A fold with nothing before it is dropped.
+    let r = read(
+        b"HTTP/1.1 200 OK\r\n stray\r\nContent-Length: 0\r\n\r\n",
+        &Limits::new(T),
+    )
+    .unwrap();
+    assert!(r.headers.iter().all(|(k, _)| k != "stray"));
+}
+
+#[test]
+fn line_breaks_in_the_request_are_refused() {
+    let url = parse_url("http://127.0.0.1:9/x").unwrap();
+    let limits = Limits::new(T);
+    for headers in [
+        &[("X-A", "a\r\nX-B: b")][..],
+        &[("X-A", "a\nb")],
+        &[("X-A", "a\0")],
+        &[("X-A\r\nX-B", "b")],
+        &[("X A", "b")],
+        &[("", "b")],
+    ] {
+        assert!(
+            matches!(
+                request("GET", &url, headers, &[], &limits),
+                Err(HttpError::Protocol(_))
+            ),
+            "{headers:?}"
+        );
+    }
+    assert!(matches!(
+        request("GET\r\nX: y", &url, &[], &[], &limits),
+        Err(HttpError::Protocol(_))
+    ));
+    // A target built by hand, not by `parse_url`.
+    for path in ["/a\r\nHost: evil", "/a b", "a", "/\0"] {
+        let bad = Url {
+            path: path.into(),
+            ..url.clone()
+        };
+        assert!(
+            matches!(
+                request("GET", &bad, &[], &[], &limits),
+                Err(HttpError::InvalidUrl(_))
+            ),
+            "{path:?}"
+        );
+    }
+}

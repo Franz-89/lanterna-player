@@ -6,10 +6,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::{FetchError, STALL, Sink, Transport, fetch_verified_with};
-
-/// Redirects followed before giving up.
-const MAX_REDIRECTS: usize = 5;
+use super::{
+    FetchError, MAX_REDIRECTS, STALL, Sink, Transport, fetch_verified_with, redirect_target,
+};
 
 /// Fetches an address with `ureq`.
 pub struct UreqTransport {
@@ -25,28 +24,6 @@ impl UreqTransport {
             version: version.to_string(),
             stall: STALL,
         }
-    }
-}
-
-/// The address a redirect from `current` to `location` leads to; only `https` is allowed, whatever
-/// the first address was.
-pub(super) fn redirect_target(current: &str, location: &str) -> Result<String, String> {
-    let absolute = if let Some(rest) = location.strip_prefix("//") {
-        // Protocol-relative: another host, same scheme (only https passes below).
-        format!("https://{rest}")
-    } else if location.starts_with('/') {
-        let scheme_end = current.find("://").map_or(0, |i| i + 3);
-        let host_end = current[scheme_end..]
-            .find('/')
-            .map_or(current.len(), |i| scheme_end + i);
-        format!("{}{location}", &current[..host_end])
-    } else {
-        location.to_string()
-    };
-    if absolute.starts_with("https://") {
-        Ok(absolute)
-    } else {
-        Err("redirect to an address that is not https".into())
     }
 }
 

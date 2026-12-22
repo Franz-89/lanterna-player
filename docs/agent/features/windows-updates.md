@@ -5,9 +5,9 @@ description: In-app update of the Windows player from the GitHub releases feed: 
 tags: [windows, updates, release]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T18:21:57+01:00
+timestamp: 2026-12-22T18:33:04+01:00
 covers: [windows/src/updates/**, windows/src/updates.rs, core/src/common/download.rs, core/src/common/download/**, core/src/common/resume.rs]
-src_hash: 2a86bc62c7b9
+src_hash: a364da5faed4
 ---
 PURPOSE: keep the installed Windows player current without a pop-up: download a newer installer in the background, install it silently when the player closes. Windows only; macOS (dmg) and Linux (the Flatpak updates from Lanterna's signed Flatpak repository through `flatpak update` or the software center) have no updater in the app by design.
 ENTRY: windows/src/app/lifecycle.rs sets TIMER_UPDATE 10 s after start (only when no file is opened at launch) → App::on_update_timer → App::trigger_update_tasks → thread `lanterna-update` → update::check_startup_version, update::check_and_download(data_dir, false)
@@ -17,7 +17,7 @@ FLOW:
 1. check_and_download takes CHECK_LOCK (auto and manual checks never download together), removes leftovers (`cleanup_other_installers`), skips when `check_due` is false (24 h since `last_check`; a stored future time counts as due) unless forced.
 2. fetch_and_stage: `http_get` of the feed (`releases/latest` of Franz-89/lanterna-player, ≤ 1 MiB) → `parse_release`: not draft, not pre-release, tag `vX.Y.Z`, asset named exactly `Lanterna-Setup-X.Y.Z-x64.exe`, with a `digest` of the form `sha256:<hex>`.
 3. Ignores the release unless version > running version (`CARGO_PKG_VERSION`) and the asset URL starts with `https://github.com/Franz-89/lanterna-player/releases/download/`.
-4. Downloads with `fetch_verified` (core's pinned download over WinHTTP) to `<data dir>/updates/<name>`, through a partial file named after the digest (≤ 200 MiB; the size is the asset's `size`, which must match exactly). The hash is computed while the bytes arrive, compared with the feed digest, then the file is renamed to `.exe`. A mismatch deletes the partial file and the check fails; a network failure keeps it, and the next check (an hour later) continues it with a `Range` request when the server answers for exactly those bytes. A partial file of another installer has another name and is never continued; those untouched for 7 days are removed.
+4. Downloads with `fetch_verified` (core's pinned download over WinHTTP) to `<data dir>/updates/<name>`, through a partial file named after the digest (≤ 200 MiB; the size is the asset's `size`, which must match exactly). The hash is computed while the bytes arrive, compared with the feed digest, then the file is renamed to `.exe`. A mismatch deletes the partial file and the check fails; a network failure keeps it, and the next check (an hour later) continues it (cleanup at the start of a check leaves partial files alone; only updates turned off or a void pending version wipe them) with a `Range` request when the server answers for exactly those bytes. A partial file of another installer has another name and is never continued; those untouched for 7 days are removed.
 5. state.toml gets `pending` = version and `pending_sha256`; outcome `CheckOutcome::Ready(version)`. `last_check` is stored as now on success; after a failure it is stored 23 h earlier, so the next try is about an hour later.
 6. install_on_exit (after engine shutdown, only when `exit_update_info` says enabled and not `--measure`): re-hashes the pending installer against `pending_sha256`, launches it detached and hidden (`launch_installer_detached`: `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-`, working folder = the updates folder, not the install folder, because the installer renames the install folder). Does not wait.
 7. Next start: `check_startup_version` clears `pending` once running version ≥ pending, deletes installers, and returns the new version when it is higher than `last_version` → CoreEvent::UpdateNotice → OSD "Updated to X" (`Osd::UpdatedTo`).
@@ -34,7 +34,7 @@ RULES:
 - A missing installer, bad pending version or missing/mismatching hash clears `pending` (and deletes a mismatching file); a hash read error keeps it for the next exit.
 - Feed and download URLs are `https`; the plain `http://127.0.0.1:` feed override (`LANTERNA_UPDATE_FEED`) and `LANTERNA_UPDATE_VERSION` exist in debug builds only.
 GOTCHAS:
-- `windows/src/updates/download.rs` holds only the WinHTTP transport (system proxy and certificate store; redirects by WinHTTP's own policy, never from `https` to `http`) and the feed GET. The partial file, resume, size and SHA-256 rules are core's `fetch_verified_with`, shared with the Windows speech component installer (windows/src/speech/install.rs) and with Linux and macOS: a change there affects model downloads too. `parse_release` needs the asset's `size`; a release without it is ignored.
+- `windows/src/updates/download.rs` holds only the WinHTTP transport (system proxy and certificate store; only `https` addresses, in debug builds also plain `http` to this PC; WinHTTP's redirect policy is off and every redirect is followed by hand through core's `redirect_target`, `https` only) and the feed GET. The partial file, resume, size and SHA-256 rules are core's `fetch_verified_with`, shared with the Windows speech component installer (windows/src/speech/install.rs) and with Linux and macOS: a change there affects model downloads too. `parse_release` needs the asset's `size`; a release without it is ignored.
 - `parse_version` rejects tags with `-`: a tag `v0.7.0-rc1` is not a version.
 - State and installers live under the user data dir; with `--profile-dir` the data dir moves, which is another reason sandbox runs never update.
 - Tests: windows/src/updates/update/tests.rs, windows/src/updates/download/tests.rs.

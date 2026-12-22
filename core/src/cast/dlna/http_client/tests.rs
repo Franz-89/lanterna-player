@@ -71,10 +71,22 @@ fn read_timeout_and_refused() {
 }
 
 #[test]
-fn a_malformed_answer_is_a_parse_error() {
-    let url = serve_once(b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nabc".to_vec());
+fn a_sloppy_device_is_put_up_with_but_garbage_is_a_parse_error() {
+    let t = Duration::from_secs(5);
+    let r = get(
+        &serve_once(b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nabc".to_vec()),
+        t,
+    )
+    .unwrap();
+    assert_eq!(r.text(), "abc");
+    let r = get(
+        &serve_once(b"HTTP/1.1 200 OK\r\nContent-Length: ?\r\n\r\nabc".to_vec()),
+        t,
+    )
+    .unwrap();
+    assert_eq!(r.text(), "abc");
     assert!(matches!(
-        get(&url, Duration::from_secs(5)),
+        get(&serve_once(b"garbage\r\n\r\n".to_vec()), t),
         Err(DlnaError::Parse(_))
     ));
 }

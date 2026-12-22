@@ -10,16 +10,20 @@ use std::sync::Arc;
 pub use lanterna_core::common::download::{
     FetchError, decode_hex_32, remove_stale_parts, sha256_file,
 };
-use lanterna_core::common::download::{Sink, Transport, fetch_verified_with};
+use lanterna_core::common::download::{
+    MAX_REDIRECTS, Sink, Transport, check_url, fetch_verified_with, redirect_target,
+};
 use lanterna_core::common::http::parse_url;
 
 use windows::Win32::Networking::WinHttp::{
     WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_ADDREQ_FLAG_ADD, WINHTTP_ADDREQ_FLAG_REPLACE,
-    WINHTTP_FLAG_SECURE, WINHTTP_OPEN_REQUEST_FLAGS, WINHTTP_QUERY_CONTENT_LENGTH,
-    WINHTTP_QUERY_CONTENT_RANGE, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
-    WinHttpAddRequestHeaders, WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest,
-    WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse,
-    WinHttpSendRequest, WinHttpSetTimeouts,
+    WINHTTP_FLAG_SECURE, WINHTTP_OPEN_REQUEST_FLAGS, WINHTTP_OPTION_REDIRECT_POLICY,
+    WINHTTP_OPTION_REDIRECT_POLICY_NEVER, WINHTTP_QUERY_CONTENT_LENGTH,
+    WINHTTP_QUERY_CONTENT_RANGE, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_LOCATION,
+    WINHTTP_QUERY_STATUS_CODE, WinHttpAddRequestHeaders, WinHttpCloseHandle, WinHttpConnect,
+    WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable, WinHttpQueryHeaders,
+    WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption,
+    WinHttpSetTimeouts,
 };
 use windows::core::{PCWSTR, w};
 
@@ -83,9 +87,11 @@ type Verdict = Result<bool, String>;
 /// What [`winhttp_get`] tells about the answer: status, `Content-Range`, `Content-Length`.
 type OnResponse<'a> = dyn FnMut(u16, Option<&str>, Option<u64>) -> Verdict + 'a;
 
-/// GETs `url` through WinHTTP (the redirects of WinHTTP's own policy: never from `https` to plain
-/// `http`), with `Range: bytes=<range_from>-` when asked. `on_response(status, content-range,
-/// content-length)` runs before the first byte of the body and `on_data(block)` for each block.
+/// GETs `url` through WinHTTP, with `Range: bytes=<range_from>-` when asked. Only `https` addresses
+/// are fetched (plain `http` to this PC in debug builds), and every redirect is followed by hand
+/// through the rule of core's download (`https` only), because WinHTTP's own policy would leave the
+/// choice to the system. `on_response(status, content-range, content-length)` runs before the first
+/// byte of the body and `on_data(block)` for each block.
 fn winhttp_get(
     url: &str,
     version: &str,
@@ -94,6 +100,26 @@ fn winhttp_get(
     on_response: &mut OnResponse,
     on_data: &mut dyn FnMut(&[u8]) -> Verdict,
 ) -> Result<(), String> {
+    check_url(url)?;
+    let mut current = url.to_string();
+    for _ in 0..=MAX_REDIRECTS {
+        match winhttp_once(&current, version, accept, range_from, on_response, on_data)? {
+            None => return Ok(()),
+            Some(location) => current = redirect_target(&current, &location)?,
+        }
+    }
+    Err("too many redirects".into())
+}
+
+/// One request. `Some(location)` is a redirect to follow; nothing was reported to the callbacks.
+fn winhttp_once(
+    url: &str,
+    version: &str,
+    accept: Option<&str>,
+    range_from: Option<u64>,
+    on_response: &mut OnResponse,
+    on_data: &mut dyn FnMut(&[u8]) -> Verdict,
+) -> Result<Option<String>, String> {
     let parsed = parse_url(url).ok_or_else(|| format!("invalid URL: {url}"))?;
     let user_agent = wide(&format!("Lanterna/{version}"));
     // SAFETY: WinHTTP calls with NUL-terminated UTF-16 strings and handles guarded by RAII Drop.
@@ -120,6 +146,13 @@ fn winhttp_get(
             HTTP_TIMEOUT_MS,
         )
         .map_err(|e| format!("WinHttpSetTimeouts failed: {e}"))?;
+        // Redirects are followed by `winhttp_get`, under the rule of the download.
+        WinHttpSetOption(
+            Some(session.0),
+            WINHTTP_OPTION_REDIRECT_POLICY,
+            Some(&WINHTTP_OPTION_REDIRECT_POLICY_NEVER.to_ne_bytes()),
+        )
+        .map_err(|e| format!("WinHttpSetOption failed: {e}"))?;
 
         let host_w = wide(&parsed.host);
         let connect = WinHttpConnect(session.0, PCWSTR(host_w.as_ptr()), parsed.port, 0);
@@ -185,13 +218,19 @@ fn winhttp_get(
         )
         .map_err(|e| format!("WinHttpQueryHeaders(status) failed: {e}"))?;
 
+        if matches!(status, 301 | 302 | 303 | 307 | 308) {
+            return query_header_text(req.0, WINHTTP_QUERY_LOCATION)
+                .map(|l| Some(l.trim().to_string()))
+                .ok_or_else(|| format!("status {status} without a location"));
+        }
+
         // As text: the number form is 32 bits wide and a model file is larger than that.
         let content_len = query_header_text(req.0, WINHTTP_QUERY_CONTENT_LENGTH)
             .and_then(|v| parse_content_length(&v));
         let announced = content_len.filter(|&len| len != 0);
         let content_range = query_header_text(req.0, WINHTTP_QUERY_CONTENT_RANGE);
         if !on_response(status as u16, content_range.as_deref(), content_len)? {
-            return Ok(());
+            return Ok(None);
         }
 
         let mut total = 0u64;
@@ -220,7 +259,7 @@ fn winhttp_get(
                 let n = read as usize;
                 total = total.saturating_add(n as u64);
                 if !on_data(&buf[..n])? {
-                    return Ok(());
+                    return Ok(None);
                 }
                 remaining -= n;
             }
@@ -232,7 +271,7 @@ fn winhttp_get(
             return Err(format!("{TRUNCATED}: {total} of {announced} bytes"));
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 /// GETs `url` into memory: the update feed. A status outside 2xx and an answer longer than

@@ -52,6 +52,10 @@ pub struct Limits {
     /// Redirects followed (GET only, to the same host and port over plain HTTP). With 0 a redirect
     /// is returned as the answer it is.
     pub max_redirects: usize,
+    /// Put up with devices that answer sloppily: a body that ends before its `Content-Length` is
+    /// returned as it came, and a `Content-Length` that is not a number means "until the connection
+    /// closes". The limits still apply. Off for servers that must be exact.
+    pub lenient: bool,
 }
 
 impl Limits {
@@ -63,6 +67,7 @@ impl Limits {
             max_head: 64 * 1024,
             max_body: 16 * 1024 * 1024,
             max_redirects: 0,
+            lenient: false,
         }
     }
 }
@@ -323,6 +328,28 @@ impl Url {
     }
 }
 
+/// Nothing that goes into the request head may carry a line break or another control character:
+/// it would end the line and add headers or a second request.
+fn check_request_text(method: &str, url: &Url, headers: &[(&str, &str)]) -> Result<(), HttpError> {
+    let clean = |t: &str| !t.bytes().any(|b| b < b' ' && b != b'\t' || b == 0x7f);
+    if method.is_empty() || !method.bytes().all(|b| b.is_ascii_uppercase()) {
+        return Err(HttpError::Protocol(format!("bad method: {method}")));
+    }
+    if !url.path.starts_with('/')
+        || url.path.bytes().any(|b| b <= b' ' || b == 0x7f)
+        || url.host.bytes().any(|b| b <= b' ' || b == 0x7f)
+    {
+        return Err(HttpError::InvalidUrl(url.host.clone()));
+    }
+    for (k, v) in headers {
+        let name_ok = !k.is_empty() && k.bytes().all(|b| b.is_ascii_graphic() && b != b':');
+        if !name_ok || !clean(v) {
+            return Err(HttpError::Protocol(format!("bad header: {k}")));
+        }
+    }
+    Ok(())
+}
+
 fn exchange(
     method: &str,
     url: &Url,
@@ -337,6 +364,7 @@ fn exchange(
             url.host
         )));
     }
+    check_request_text(method, url, headers)?;
     let stream = connect(url, limits, deadline)?;
     let _ = stream.set_nodelay(true);
     let mut head = format!(
@@ -426,14 +454,20 @@ fn read_response<R: BufRead>(
             )));
         }
     };
-    let mut headers = Vec::new();
+    let mut headers: Vec<(String, String)> = Vec::new();
     loop {
         let line = read_line_limited(reader, &mut budget)?;
         if line.is_empty() {
             break;
         }
         let line = String::from_utf8_lossy(&line).into_owned();
-        if let Some((k, v)) = line.split_once(':') {
+        if line.starts_with([' ', '\t']) {
+            // A folded line goes on with the value of the header before it.
+            if let Some((_, value)) = headers.last_mut() {
+                value.push(' ');
+                value.push_str(line.trim());
+            }
+        } else if let Some((k, v)) = line.split_once(':') {
             headers.push((k.trim().to_ascii_lowercase(), v.trim().to_string()));
         }
     }
@@ -456,13 +490,21 @@ fn read_response<R: BufRead>(
         .map(|(_, v)| v.as_str())
         .collect();
     let mut body = Vec::new();
+    let length = lengths.first().map(|first| {
+        digits(first, 10)
+            .filter(|_| lengths.iter().all(|l| l == first))
+            .ok_or_else(|| HttpError::Protocol(format!("bad content-length: {first}")))
+    });
     if chunked {
         read_chunked(reader, &mut body, max)?;
-    } else if let Some(first) = lengths.first() {
-        let len = digits(first, 10)
-            .filter(|_| lengths.iter().all(|l| l == first))
-            .ok_or_else(|| HttpError::Protocol(format!("bad content-length: {first}")))?;
-        read_exact_capped(reader, &mut body, len, max)?;
+    } else if let Some(Ok(len)) = &length {
+        match read_exact_capped(reader, &mut body, *len, max) {
+            // A short body is what the device sent when it is lenient.
+            Err(HttpError::Protocol(m)) if limits.lenient && m == "connection closed early" => {}
+            other => other?,
+        }
+    } else if let Some(Err(e)) = length.filter(|_| !limits.lenient) {
+        return Err(e);
     } else {
         reader
             .by_ref()

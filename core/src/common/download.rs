@@ -112,7 +112,13 @@ impl Sink for ChannelSink<'_> {
                 0
             };
             if content_length.is_some_and(|len| len != self.size.saturating_sub(kept)) {
-                return self.fail(FetchError::Corrupt);
+                // On a resumed request the answer may come from a captive portal or a changed
+                // file: the kept bytes are not at fault, so they stay for the next try.
+                return self.fail(if self.range.is_some() {
+                    FetchError::Network("the answer has the wrong length".into())
+                } else {
+                    FetchError::Corrupt
+                });
             }
         }
         self.tx.send(Piece::Mode(mode)).is_ok() && mode != Resume::Refetch
@@ -125,8 +131,15 @@ impl Sink for ChannelSink<'_> {
 
 /// The SHA-256 of a file, read in pieces.
 pub fn sha256_file(path: &Path) -> std::io::Result<[u8; 32]> {
+    sha256_reader(&mut std::fs::File::open(path)?)
+}
+
+/// The SHA-256 of what `file` holds from its start. On Windows the partial file is locked while
+/// it is written and a second handle could not read it, so it is hashed through the one that holds
+/// the lock.
+fn sha256_reader(file: &mut std::fs::File) -> std::io::Result<[u8; 32]> {
     use std::io::Read;
-    let mut file = std::fs::File::open(path)?;
+    file.seek(SeekFrom::Start(0))?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; 1 << 20];
     loop {
@@ -137,6 +150,47 @@ pub fn sha256_file(path: &Path) -> std::io::Result<[u8; 32]> {
         hasher.update(&buffer[..n]);
     }
 }
+
+/// Whether `url` may be fetched: `https` only. Plain `http` to this PC is accepted in debug builds
+/// and tests, for the local test servers and the debug update feed; a release build never speaks
+/// plain `http` for a download.
+pub fn check_url(url: &str) -> Result<(), String> {
+    let parsed = crate::common::http::parse_url(url).ok_or("not a usable address")?;
+    if parsed.https {
+        return Ok(());
+    }
+    let loopback = matches!(parsed.host.as_str(), "127.0.0.1" | "localhost" | "::1");
+    if loopback && cfg!(any(test, debug_assertions)) {
+        Ok(())
+    } else {
+        Err("only https addresses are downloaded".into())
+    }
+}
+
+/// The address a redirect from `current` to `location` leads to; only `https` is allowed, whatever
+/// the first address was. Every transport follows redirects through this rule, by hand.
+pub fn redirect_target(current: &str, location: &str) -> Result<String, String> {
+    let absolute = if let Some(rest) = location.strip_prefix("//") {
+        // Protocol-relative: another host, same scheme (only https passes below).
+        format!("https://{rest}")
+    } else if location.starts_with('/') {
+        let scheme_end = current.find("://").map_or(0, |i| i + 3);
+        let host_end = current[scheme_end..]
+            .find('/')
+            .map_or(current.len(), |i| scheme_end + i);
+        format!("{}{location}", &current[..host_end])
+    } else {
+        location.to_string()
+    };
+    if absolute.starts_with("https://") && crate::common::http::parse_url(&absolute).is_some() {
+        Ok(absolute)
+    } else {
+        Err("redirect to an address that is not https".into())
+    }
+}
+
+/// Redirects a transport follows before giving up.
+pub const MAX_REDIRECTS: usize = 5;
 
 /// What the length of the finished file says: a file shorter than the pinned size was cut off (a
 /// network failure, the bytes are kept for the next try), a longer one is wrong.
@@ -198,6 +252,7 @@ pub fn fetch_verified_with(
     progress: &mut dyn FnMut(u64) -> bool,
 ) -> Result<(), FetchError> {
     let expected = decode_hex_32(sha256).ok_or(FetchError::Corrupt)?;
+    check_url(url).map_err(FetchError::Network)?;
     if let Some(dir) = dest.parent() {
         std::fs::create_dir_all(dir).map_err(|e| FetchError::Disk(e.to_string()))?;
     }
@@ -205,6 +260,7 @@ pub fn fetch_verified_with(
     let result = (|| {
         let mut file = OpenOptions::new()
             .create(true)
+            .read(true)
             .write(true)
             .truncate(false)
             .open(&part)
@@ -329,7 +385,7 @@ pub fn fetch_verified_with(
         check_length(done, size)?;
         let hash = if resumed {
             // The kept bytes were not seen by this run: hash the whole file.
-            sha256_file(&part).map_err(|e| FetchError::Disk(e.to_string()))?
+            sha256_reader(&mut file).map_err(|e| FetchError::Disk(e.to_string()))?
         } else {
             hasher.finalize().into()
         };
@@ -343,9 +399,12 @@ pub fn fetch_verified_with(
         drop(file);
         std::fs::rename(&part, dest).map_err(|e| FetchError::Disk(e.to_string()))
     })();
-    // An interrupted transfer keeps its bytes for the next try; a busy file is another download's.
+    // An interrupted transfer keeps its bytes for the next try, unless there are none; a busy file
+    // is another download's.
     if matches!(&result, Err(FetchError::Corrupt))
         || matches!(&result, Err(FetchError::Disk(m)) if m != BUSY)
+        || (matches!(&result, Err(FetchError::Network(_)))
+            && std::fs::metadata(&part).is_ok_and(|m| m.len() == 0))
     {
         let _ = std::fs::remove_file(&part);
     }
