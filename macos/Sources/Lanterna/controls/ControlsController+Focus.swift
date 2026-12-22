@@ -66,14 +66,16 @@ extension ControlsController {
 
     /// The volume steps of the arrows while the keyboard is on the speaker or the volume slider: Left and Down
     /// lower, Right and Up raise, by the volume step; Home, End and the page keys also work on the slider.
+    /// Home and End jump once: a held key (`repeating`) does nothing more, so End does not go from 100 to the boost.
     /// Returns the new volume and whether it unmutes, or `nil` when the key is not a volume key here.
     static func volumeFocusKey(
-        on control: NSView?, bar: BottomBarView, keyCode: UInt16, shift: Bool, current: Double, maximum: Double, step: Double
+        on control: NSView?, bar: BottomBarView, keyCode: UInt16, repeating: Bool = false, shift: Bool, current: Double, maximum: Double, step: Double
     ) -> (volume: Double, unmute: Bool)? {
         guard !shift, control === bar.mute || control === bar.volume else { return nil }
         let clamp = { (value: Double) in min(max(value, 0), maximum) }
         if control === bar.volume {
             switch keyCode {
+            case 115 where repeating, 119 where repeating: return nil
             case 115: return (0, false)
             case 119: let target = clamp(current < 100 ? 100 : maximum); return (target, target > 0)
             case 116: return (clamp(current + 10), true)
