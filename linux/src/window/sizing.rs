@@ -89,6 +89,13 @@ pub struct Sizing {
     pub(crate) keep_window: Cell<bool>,
     /// The open file came after an audio file: the window is sized whatever the user shaped.
     pub(crate) from_audio: Cell<bool>,
+    /// The fit that is waiting for the normal window was forced (the file came after audio).
+    pub(crate) forced_pending: Cell<bool>,
+}
+
+/// Whether a fit is forced: it was asked so now, or it waited for the normal window with that ask.
+pub(super) fn forced_fit(forced_now: bool, pending: bool) -> bool {
+    forced_now || pending
 }
 
 impl Sizing {
@@ -175,25 +182,32 @@ impl Sizing {
     /// [`Self::apply`]; `forced` sizes a Custom window even though the user has shaped it (the
     /// file came after audio).
     fn apply_forced(&self, window: &adw::ApplicationWindow, forced: bool) {
+        // A fit that waited for the normal window keeps the force it was asked with.
+        let forced = forced_fit(forced, self.forced_pending.get());
         let Some(video) = self.video.get() else {
             self.deferred.set(false);
+            self.forced_pending.set(false);
             return;
         };
         if is_pip() {
             // The new shape is used when the normal window is back.
             self.deferred.set(true);
+            self.forced_pending.set(forced);
             return;
         }
         if is_audio() {
             self.deferred.set(false);
+            self.forced_pending.set(false);
             return;
         }
         if window.is_maximized() || window.is_fullscreen() {
             self.deferred.set(true);
+            self.forced_pending.set(forced);
             log_size(format_args!("deferred until the window is normal"));
             return;
         }
         self.deferred.set(false);
+        self.forced_pending.set(false);
         let min = (theme::MIN_CLIENT_W, theme::MIN_CLIENT_H);
         let device_scale = sane_scale(window.surface().map_or(1.0, |s| s.scale()));
         let target = match size_scale(self.mode.get(), device_scale) {

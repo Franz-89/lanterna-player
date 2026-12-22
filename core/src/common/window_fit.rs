@@ -1,5 +1,5 @@
-//! When a newly loaded file sizes the window, and from which picture size. Every app asks here so
-//! a picture, a video, an audio file and a 360 view open alike.
+//! When a newly loaded file sizes the window (every app asks here), and from which picture size
+//! (Linux, which reads the size mpv reports; Windows and macOS size from core's merged video size).
 
 use crate::settings::WindowSize;
 

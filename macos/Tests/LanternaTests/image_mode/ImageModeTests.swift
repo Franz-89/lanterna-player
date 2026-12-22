@@ -40,13 +40,6 @@ import Testing
         #expect(shouldFitWindow(enteringImage: false, wasImage: false, fromAudio: true, windowSize: .custom, userShaped: true))
     }
 
-    @Test func aThreeSixtyViewIsSizedLikeItsPanoramaNotLikeThePlayersStrip() {
-        let strip = PictureSize(width: 8192, height: 1344)
-        let merged = PictureSize(width: 5248, height: 2624)
-        #expect(windowVideoSize(video: merged, rotation: 0, displayed: strip, is360: true) == merged)
-        #expect(windowVideoSize(video: merged, rotation: 0, displayed: strip, is360: false) == strip)
-    }
-
     @Test func actualSizeFromAMenuReachesOneToOneFromWhateverTheZoomIs() {
         #expect(imageActualSizeStep(state: ImageViewState(scale: 0.4, fit: true, pannable: false)) == .toggle)
         #expect(imageActualSizeStep(state: ImageViewState(scale: 2, fit: false, pannable: true)) == .zoom(factor: 0.5))

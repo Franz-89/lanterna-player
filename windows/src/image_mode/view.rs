@@ -37,11 +37,7 @@ impl App {
     }
 
     fn show_image_zoom_osd(&mut self, state: ImageViewState) {
-        if state.fit {
-            self.osd(Osd::ImageZoom(None));
-        } else {
-            self.osd(Osd::ImageZoom(image::zoom_percent(false, state.scale)));
-        }
+        self.osd(Osd::ImageZoom(image::zoom_percent(state.fit, state.scale)));
     }
 
     /// Zooms the image by `factor` around `cursor` (container-relative physical pixels, or centre).
