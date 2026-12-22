@@ -275,3 +275,24 @@ fn real_camera_files_open_and_develop_with_the_colours_of_their_embedded_picture
         );
     }
 }
+
+#[test]
+fn the_bars_around_a_preview_of_another_shape_are_cut() {
+    // 3:2 inside 4:3 and 16:9 inside 4:3 have bars above and below, 4:3 inside 3:2 at the sides.
+    assert_eq!(
+        inside_bars((640, 480), (3880, 2600)),
+        Some((0, 25, 640, 429))
+    );
+    assert_eq!(
+        inside_bars((640, 480), (6000, 3375)),
+        Some((0, 60, 640, 360))
+    );
+    assert_eq!(
+        inside_bars((1620, 1080), (4000, 3000)),
+        Some((90, 0, 1440, 1080))
+    );
+    // The same shape but for rounding, and a preview already turned upright, stay as they are.
+    assert_eq!(inside_bars((1536, 1024), (3504, 2336)), None);
+    assert_eq!(inside_bars((640, 424), (6000, 4000)), None);
+    assert_eq!(inside_bars((480, 640), (6000, 4000)), None);
+}

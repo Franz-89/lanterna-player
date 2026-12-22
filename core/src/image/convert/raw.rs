@@ -24,6 +24,12 @@ const MAX_RAW_PIXELS: u64 = 150_000_000;
 const MIN_PICTURE_SIDE: u32 = 512;
 /// An embedded picture is the picture itself from this many hundredths of the sensor's long side.
 const WHOLE_PERCENT: u64 = 60;
+/// Share of a small preview that is left when its bars are cut: with less it was not bars, with
+/// more there is nothing worth cutting.
+const MIN_KEPT: f64 = 0.7;
+const MAX_KEPT: f64 = 0.98;
+/// JPEG quality of a preview written again.
+const PREVIEW_QUALITY: u8 = 95;
 
 /// What the first picture of a camera file is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,14 +124,14 @@ pub(super) fn first(source: &Path, out: &Path) -> Result<Made> {
     let camera = open(&bytes, source);
     match (shown, camera) {
         (Some(found), Ok(camera)) => {
-            write_jpeg(&bytes, found, Some(camera.orientation), out)?;
             if is_whole(found.long_side(), camera.sensor.0.max(camera.sensor.1)) {
-                Ok(Made::Picture)
-            } else {
-                Ok(Made::Preview {
-                    sensor: camera.sensor,
-                })
+                write_jpeg(&bytes, found, Some(camera.orientation), out)?;
+                return Ok(Made::Picture);
             }
+            write_preview(&bytes, found, &camera, out)?;
+            Ok(Made::Preview {
+                sensor: camera.sensor,
+            })
         }
         (Some(found), Err(e)) => {
             log::debug!("camera file read without rawler: {e}");
@@ -180,6 +186,57 @@ fn develop_into(
     )?;
     writer.write_frame(&rendered.rgb, None)?;
     writer.finish()
+}
+
+/// The part of a `width` x `height` preview that has the shape of `sensor`, as `(x, y, width,
+/// height)`: cameras put black bars around a preview of another shape, and the picture would seem
+/// to grow when its development replaces it. `None` when the shape fits as it is, or is so
+/// different that it is not a matter of bars.
+fn inside_bars((width, height): (u32, u32), sensor: (u32, u32)) -> Option<(u32, u32, u32, u32)> {
+    let (w, h) = (f64::from(width), f64::from(height));
+    let aspect = f64::from(sensor.0) / f64::from(sensor.1);
+    let (kept_w, kept_h) = if w / h > aspect {
+        (h * aspect, h)
+    } else {
+        (w, w / aspect)
+    };
+    let kept = kept_w * kept_h / (w * h);
+    if !(MIN_KEPT..MAX_KEPT).contains(&kept) {
+        return None;
+    }
+    let (kept_w, kept_h) = (
+        (kept_w.round() as u32).clamp(1, width),
+        (kept_h.round() as u32).clamp(1, height),
+    );
+    Some(((width - kept_w) / 2, (height - kept_h) / 2, kept_w, kept_h))
+}
+
+/// Writes the small embedded picture `found` into `out`, without the bars around it.
+fn write_preview(
+    bytes: &[u8],
+    found: &embedded::Embedded,
+    camera: &Camera,
+    out: &Path,
+) -> Result<()> {
+    let Some((x, y, width, height)) = inside_bars((found.width, found.height), camera.sensor)
+    else {
+        return write_jpeg(bytes, found, Some(camera.orientation), out);
+    };
+    let decoded =
+        image::load_from_memory_with_format(&bytes[found.range.clone()], image::ImageFormat::Jpeg)
+            .map_err(rawler_error)?;
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, PREVIEW_QUALITY)
+        .encode_image(&decoded.crop_imm(x, y, width, height).into_rgb8())
+        .map_err(rawler_error)?;
+    let cut = embedded::Embedded {
+        range: 0..jpeg.len(),
+        width,
+        height,
+        orientation: None,
+    };
+    let orientation = found.orientation.unwrap_or(camera.orientation);
+    write_jpeg(&jpeg, &cut, Some(orientation), out)
 }
 
 /// Writes the embedded picture `found` into `out`; with an orientation block of `camera_orientation`
