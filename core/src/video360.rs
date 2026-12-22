@@ -9,6 +9,7 @@ pub mod look;
 pub mod offscreen;
 pub mod orient;
 pub mod projection;
+pub mod shader;
 pub mod view360;
 
 #[cfg(test)]

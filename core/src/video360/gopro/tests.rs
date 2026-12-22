@@ -532,28 +532,24 @@ fn a_sample_entry_too_short_for_its_fields_is_not_read_past() {
 }
 
 #[test]
-fn equirect_shader_literals_match_gopro_geometry() {
-    let shader = crate::video360::view360::SHADER_SOURCE;
+fn shared_shader_literals_match_gopro_geometry() {
+    let shader = crate::video360::shader::MPV;
     let l = layout();
-    let double_margin = format!("{:.1}", f64::from(l.margin * 2));
-    let overlap = format!("{:.1}", f64::from(l.overlap));
     let block = shader
         .split("EacFace eac_face(")
         .nth(1)
-        .and_then(|s| s.split("vec4 hook()").next())
-        .expect("eac section in equirect.glsl");
-    assert!(block.contains(&format!("HOOKED_size.y - {double_margin}")));
-    assert!(block.contains(&format!("core + {overlap}")));
-    assert!(block.contains(&format!("core + {double_margin}")));
-    // Specifically check the smoothstep half-overlap (32.0) and right-half shift (64.0).
-    let half_overlap = format!("{:.1}", f64::from(l.overlap / 2));
-    assert!(block.contains(&format!(
-        "smoothstep(core * 0.5 - {half_overlap}, core * 0.5 + {half_overlap}, u)"
-    )));
-    assert!(block.contains(&format!("f.x0 + u + {overlap}")));
+        .and_then(|s| s.split("vec4 sphere_pixel(").next())
+        .expect("eac section in the shared shader");
+    // The layout's own sums, from the margin and the overlap the target hands in.
+    assert!(block.contains("outer = core + overlap"));
+    assert!(block.contains("centre = core + 2.0 * margin"));
+    assert!(block.contains("float half_ov = overlap * 0.5;"));
+    assert!(block.contains("smoothstep(core * 0.5 - half_ov, core * 0.5 + half_ov, u)"));
+    assert!(block.contains("f.x0 + u + overlap"));
+    assert_eq!(l.overlap, 64, "the mpv target hands in 64");
 
     let face_fn = block.split("vec4 eac_tap(").next().expect("eac_face body");
-    let vec_lit = |v: [f64; 3]| format!("vec3({}, {}, {})", v[0] as i32, v[1] as i32, v[2] as i32);
+    let vec_lit = |v: [f64; 3]| format!("vec3({:.1}, {:.1}, {:.1})", v[0], v[1], v[2]);
     for face in Face::ALL {
         let (a, r, u) = face.frame();
         let (x0, w, seam) = face.slot(&l);
