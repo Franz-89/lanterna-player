@@ -5,7 +5,7 @@ description: How Lanterna shows 360 and dual-fisheye video: projection detection
 tags: [360, projection, view, shader]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T17:12:52+01:00
+timestamp: 2026-12-22T19:03:12+01:00
 covers: [core/src/video360.rs, core/src/video360/projection.rs, core/src/video360/projection/detection.rs, core/src/video360/projection/matroska.rs, core/src/video360/projection/mp4.rs, core/src/video360/projection/types.rs, core/src/video360/projection/tests.rs, core/src/video360/projection/xmp.rs, core/src/video360/projection/picture.rs, core/src/video360/projection/picture_tests.rs, core/tests/integration/panorama.rs, core/src/video360/view360.rs, core/src/video360/view360/**, core/src/video360/look.rs, core/src/video360/look/**, core/src/video360/offscreen.rs, core/shaders/**, core/tests/integration/projection.rs, windows/src/view360.rs, windows/src/view360/**, macos/Sources/Lanterna/view360/**, macos/Tests/LanternaTests/view360/**, macos/ffi/src/view360.rs, linux/src/view360.rs, linux/src/view360/**]
 src_hash: c21199c9baf6
 ---

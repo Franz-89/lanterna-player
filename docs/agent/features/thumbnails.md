@@ -5,7 +5,7 @@ description: Seek-bar preview thumbnails and audio cover art made by a second he
 tags: [thumbnails, cache, controls]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T17:12:52+01:00
+timestamp: 2026-12-22T19:03:12+01:00
 covers: [core/src/common/file_cache.rs, core/src/common/file_cache/**, core/src/media/thumbnails.rs, core/src/media/thumbnails/**, macos/ffi/src/thumbnail.rs, windows/src/controls/thumb.rs, linux/src/controls/thumb/**, linux/src/controls/thumb.rs]
 src_hash: f962e462c754
 ---

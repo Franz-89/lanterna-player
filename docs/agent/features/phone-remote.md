@@ -5,7 +5,7 @@ description: Pairing a phone to Lanterna's shared LAN listener, browser playback
 tags: [remote, playback, windows, macos, linux, http, sse]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T17:20:11+01:00
+timestamp: 2026-12-22T19:03:12+01:00
 covers: [core/src/cast/http/remote.rs, core/src/cast/http/remote/**, windows/src/phone_remote.rs, windows/src/phone_remote/**, core/tests/integration/phone_remote.rs, macos/ffi/src/phone_remote.rs, macos/ffi/src/phone_remote/**, macos/Sources/Lanterna/remote/**, macos/Tests/LanternaTests/remote/**, linux/src/remote.rs, linux/src/remote/**]
 src_hash: 942f0c46ad78
 ---

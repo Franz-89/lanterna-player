@@ -5,7 +5,7 @@ description: The GTK4 side of casting to a TV - interface filter, ffmpeg lookup,
 tags: [cast, linux, gtk, flatpak]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T17:30:54+01:00
+timestamp: 2026-12-22T19:03:12+01:00
 covers: [linux/src/cast/**, linux/src/cast.rs]
 src_hash: 2d1461968273
 ---
