@@ -4,6 +4,8 @@ target/
 linux/target/
 bin/
 obj/
+# The OBJ reader of the core, not a build folder.
+!core/src/model3d/obj/
 *.user
 .vs/
 .DS_Store
