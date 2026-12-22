@@ -10,6 +10,8 @@ pub mod http;
 pub mod latest;
 /// The rule of a resumed download, shared by every downloader.
 pub mod resume;
+/// The layout of the start screen with the recent files.
+pub mod start_screen;
 pub mod text;
 pub mod time_format;
 pub(crate) mod util;
