@@ -128,6 +128,15 @@ fn a_thank_you_between_other_speech_is_kept_and_a_lone_one_is_dropped() {
         said(&[line(0, "Here you are."), line(2, "Thank you.")].join(",")),
         2
     );
+    // Invented lines alone are not speech around each other.
+    assert_eq!(
+        said(&[line(0, "Thank you."), line(2, "Thank you.")].join(",")),
+        0
+    );
+    assert_eq!(
+        said(&[line(0, "Thank you."), line(2, "[Musica]")].join(",")),
+        0
+    );
     // The same words in a film of another language are the invention.
     let italian = format!(
         r#"{{"language":"it","segments":[{},{}]}}"#,

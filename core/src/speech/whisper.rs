@@ -109,7 +109,9 @@ pub fn parse_transcript(body: &[u8]) -> Result<Transcript, SpeechError> {
         .and_then(Value::as_f64)
         .filter(|p| p.is_finite());
     let mut segments: Vec<Cue> = list.iter().filter_map(segment_cue).collect();
-    let english_dialogue = segments.len() > 1 && language.as_deref().is_some_and(|l| l == "en");
+    // Other speech: a segment that is not itself one of the invented lines.
+    let other_speech = segments.iter().any(|c| !is_hallucination(&c.text));
+    let english_dialogue = other_speech && language.as_deref().is_some_and(|l| l == "en");
     segments
         .retain(|c| !is_hallucination(&c.text) || (english_dialogue && is_plain_speech(&c.text)));
     Ok(Transcript {
