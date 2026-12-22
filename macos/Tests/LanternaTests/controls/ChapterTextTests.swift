@@ -41,6 +41,13 @@ final class ChapterTextTests: XCTestCase {
         XCTAssertEqual(ChapterText.osdText(index: 0, title: "Intro", isGeneric: isGeneric), "Kapitel 1: Intro")
     }
 
+    func testTheCurrentChapterFollowsTheWindowsAndLinuxRule() {
+        XCTAssertNil(ChapterText.playing(at: 3, starts: []))
+        XCTAssertEqual(ChapterText.playing(at: 1, starts: [5, 30]), 0, "before the first chapter starts counts as the first")
+        XCTAssertEqual(ChapterText.playing(at: 29.96, starts: [5, 30]), 1, "a hair early is already inside")
+        XCTAssertEqual(ChapterText.playing(at: 29.9, starts: [5, 30]), 0)
+    }
+
     func testJumpTargets() {
         let starts = [0.0, 30, 60]
         XCTAssertNil(ChapterText.jumpTarget(starts: [], position: 10, forward: true))

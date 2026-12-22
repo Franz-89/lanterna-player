@@ -75,15 +75,10 @@ impl Osd {
             Self::SeekOffset(seconds) => strings::seek_offset(*seconds),
             Self::Speed(speed) => strings::speed(*speed),
             Self::FieldOfView(degrees) => strings::field_of_view(*degrees),
-            Self::Chapter(index, title) => {
-                let trimmed = title.trim();
-                let effective = if lanterna_core::media::chapters::is_generic_title(trimmed) {
-                    ""
-                } else {
-                    trimmed
-                };
-                strings::chapter(*index, effective)
-            }
+            Self::Chapter(index, title) => strings::chapter(
+                *index,
+                lanterna_core::media::chapters::shown_title(title).unwrap_or(""),
+            ),
             Self::Aspect(aspect) => strings::aspect_ratio(aspect.label()),
             Self::AudioTrack(track) => strings::audio_track(&track_label(track)),
             Self::SubtitleTrack(track) => strings::subtitle_track(&track_label(track)),

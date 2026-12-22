@@ -44,15 +44,8 @@ impl App {
 
     pub(crate) fn current_chapter_index(&self, pos: f64) -> Option<usize> {
         let chapters = &self.info.as_ref()?.chapters;
-        if chapters.is_empty() {
-            return None;
-        }
-        Some(
-            chapters
-                .iter()
-                .rposition(|c| c.start <= pos + 0.05)
-                .unwrap_or(0),
-        )
+        let starts: Vec<f64> = chapters.iter().map(|c| c.start).collect();
+        lanterna_core::media::chapters::playing_at(&starts, pos)
     }
 
     fn bar_view(&self) -> BarView {

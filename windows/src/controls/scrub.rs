@@ -114,19 +114,11 @@ pub(crate) fn seek_tooltip_parts(
     chapters: &[lanterna_core::Chapter],
 ) -> (String, Option<String>) {
     let time = fmt_bar_time(secs);
-    let chapter = chapters
-        .iter()
-        .enumerate()
-        .rev()
-        .find(|(_, c)| c.start <= secs + 0.001)
-        .map(|(i, c)| {
-            let trimmed = c.title.trim();
-            if lanterna_core::media::chapters::is_generic_title(trimmed) {
-                strings::chapter(i, "")
-            } else {
-                trimmed.to_string()
-            }
-        });
+    let starts: Vec<f64> = chapters.iter().map(|c| c.start).collect();
+    let chapter = lanterna_core::media::chapters::index_at(&starts, secs).map(|i| {
+        lanterna_core::media::chapters::shown_title(&chapters[i].title)
+            .map_or_else(|| strings::chapter(i, ""), str::to_string)
+    });
     (time, chapter)
 }
 
