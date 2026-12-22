@@ -42,7 +42,7 @@
 
 ### Step 8. Phone remote
 
-- [ ] Remote state, command gate, subnet choice (X1-7, C1-3, L1-6)
+- [x] Remote state, command gate, subnet choice (X1-7, C1-3, L1-6)
 
 ### Step 9. Texts, setting values, theme leftovers
 
