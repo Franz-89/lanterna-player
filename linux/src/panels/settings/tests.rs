@@ -266,7 +266,10 @@ fn language_choice_goes_first_and_keeps_fallbacks() {
     assert_eq!(language_choice(&list, 1), vec!["en", "it"]);
     assert_eq!(language_choice(&list, 0), vec!["it", "en"]);
     assert_eq!(
-        language_choice(&list, LANGUAGES.len()),
+        language_choice(
+            &list,
+            lanterna_core::media::tracks::PREFERRED_LANGUAGES.len()
+        ),
         Vec::<String>::new(),
         "Nessuna clears the list"
     );

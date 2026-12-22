@@ -73,8 +73,6 @@ fn the_keypad_types_the_digits_of_the_table() {
 #[test]
 fn hints_are_in_the_language_of_the_interface() {
     i18n::set_language(i18n::Lang::En);
-    let hint = menu_hint(&[Command::CycleRepeat], KeyScope::Timed);
-    assert_eq!(hint.as_deref(), Some("Ctrl+R"));
     let slideshow = tooltip_key(Command::ToggleSlideshow, KeyScope::Image);
     assert_eq!(slideshow.as_deref(), Some("Space"));
 }

@@ -16,15 +16,6 @@ pub use lanterna_core::library::playlist::AbLoop;
 
 mod view;
 
-/// The label of the A-B menu entry: what the next press does.
-pub fn ab_menu_key(ab: AbLoop) -> crate::i18n::Key {
-    match ab {
-        AbLoop::Off => crate::i18n::Key::MenuRepeatAb,
-        AbLoop::Point(_) => crate::i18n::Key::MenuSetPointB,
-        AbLoop::Range(_, _) => crate::i18n::Key::MenuClearAb,
-    }
-}
-
 /// What the bar shows; built by the controls from the playback state.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct BarView {

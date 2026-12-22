@@ -379,14 +379,6 @@ fn pip_bar_shows_only_restore_play_and_close() {
 }
 
 #[test]
-fn ab_menu_label_follows_the_next_press() {
-    use crate::i18n::Key;
-    assert_eq!(ab_menu_key(AbLoop::Off), Key::MenuRepeatAb);
-    assert_eq!(ab_menu_key(AbLoop::Point(1.0)), Key::MenuSetPointB);
-    assert_eq!(ab_menu_key(AbLoop::Range(1.0, 2.0)), Key::MenuClearAb);
-}
-
-#[test]
 fn seek_track_shows_the_pending_marker_and_the_completed_range() {
     let mut bar = Bar::new();
     let mut view = BarView {

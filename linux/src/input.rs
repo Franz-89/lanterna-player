@@ -21,11 +21,6 @@ pub fn text_of(id: &'static str) -> &'static str {
     i18n::text_named(id).unwrap_or(id)
 }
 
-/// The keys a menu names beside an entry that does what `commands` do.
-pub fn menu_hint(commands: &[Command], scope: KeyScope) -> Option<String> {
-    core::menu_hint(Platform::Linux, commands, scope, &text_of)
-}
-
 /// The key in the tooltip of a bar button.
 pub fn tooltip_key(cmd: Command, scope: KeyScope) -> Option<String> {
     core::tooltip_key(Platform::Linux, cmd, scope, &text_of)

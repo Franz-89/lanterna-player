@@ -5,23 +5,20 @@
 
 use std::ops::Range;
 
-use lanterna_core::ProjectionOverride;
-use lanterna_core::media::commands::{CommandCapabilities, CommandContext, capabilities};
-use lanterna_core::media::sleep::{SleepAction, SleepSetting};
+use lanterna_core::input::Platform;
+pub use lanterna_core::menu::{GearPage, GearRow, GearRowKind};
+use lanterna_core::menu::{gear_page, gear_page_applies};
 
 use super::about::Scroll;
 use crate::controls::layout::Rect;
 use crate::draw::icons::Icon;
-use crate::i18n::{self, Key};
-use crate::menus::{self, Action, Entry, MenuState};
+use crate::input::text_of;
+use crate::menus::{Action, MenuState};
 use crate::theme;
 
 mod draw;
 mod layout;
 pub(crate) mod ui;
-mod view;
-
-use view::*;
 
 /// Pixels scrolled per wheel notch or line key.
 const WHEEL_STEP: f32 = 48.0;
@@ -30,191 +27,31 @@ const HEADER_GAP: f32 = 4.0;
 const DIVIDER_H: f32 = 9.0;
 const ROW_RADIUS: f32 = 10.0;
 
-/// The page the panel shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GearView {
-    Root,
-    Speed,
-    Subtitles,
-    SecondarySubtitles,
-    Audio,
-    Chapters,
-    /// The sleep timer: what to wait for and what to do at the end.
-    Sleep,
-    /// The turn of a picture.
-    Rotate,
-    /// The 360 mode of a picture.
-    View360,
-    /// How long a picture stays during the slideshow.
-    SlideshowInterval,
-}
-
-impl GearView {
-    pub fn parent(self) -> Option<Self> {
-        match self {
-            Self::Root => None,
-            Self::Speed
-            | Self::Subtitles
-            | Self::Audio
-            | Self::Chapters
-            | Self::Sleep
-            | Self::Rotate
-            | Self::View360
-            | Self::SlideshowInterval => Some(Self::Root),
-            Self::SecondarySubtitles => Some(Self::Subtitles),
-        }
+fn row_height(row: &GearRow) -> f32 {
+    if row.is_divider() {
+        DIVIDER_H
+    } else {
+        theme::GEAR_ROW_H
     }
 }
 
-/// What choosing a row does.
-#[derive(Debug, Clone, PartialEq)]
-pub enum GearAction {
-    Speed(f64),
-    Audio(i64),
-    /// `None` turns subtitles off.
-    Subtitle(Option<i64>),
-    LoadSubtitles,
-    /// The second subtitle: `None` turns it off.
-    SecondarySubtitle(Option<i64>),
-    /// Shows or hides the original of the translation as the second subtitle.
-    ShowOriginal(i64),
-    /// Seeks to chapter `index` of the file that was open when the panel was built.
-    Chapter {
-        load: u64,
-        index: usize,
-    },
-    /// Sets the sleep timer.
-    SleepSetting(SleepSetting),
-    /// What the sleep timer does when it ends.
-    SleepAction(SleepAction),
-    /// Turns the picture to this many degrees clockwise.
-    Rotate(u32),
-    /// The 360 mode of the open file: `None` follows the file.
-    Projection(Option<ProjectionOverride>),
-    /// Back to the initial 360 view.
-    ResetView,
-    /// The seconds a picture stays during the slideshow.
-    SlideshowInterval(u32),
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum ItemKind {
-    Subpanel {
-        target: GearView,
-        /// A page without an icon (the second subtitle) lines its label up with the others.
-        icon: Option<Icon>,
-        value: String,
-    },
-    Action {
-        action: GearAction,
-        radio: bool,
-        checked: bool,
-    },
-    Divider,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct GearItem {
-    pub label: String,
-    pub enabled: bool,
-    pub kind: ItemKind,
-}
-
-impl GearItem {
-    pub fn is_interactive(&self) -> bool {
-        self.enabled && !matches!(self.kind, ItemKind::Divider)
-    }
-
-    pub fn is_divider(&self) -> bool {
-        matches!(self.kind, ItemKind::Divider)
-    }
-
-    fn height(&self) -> f32 {
-        if self.is_divider() {
-            DIVIDER_H
-        } else {
-            theme::GEAR_ROW_H
-        }
-    }
-
-    pub fn subpanel_target(&self) -> Option<GearView> {
-        match self.kind {
-            ItemKind::Subpanel { target, .. } => Some(target),
-            _ => None,
-        }
-    }
-
-    pub fn value_text(&self) -> Option<&str> {
-        match &self.kind {
-            ItemKind::Subpanel { value, .. } if !value.is_empty() => Some(value.as_str()),
-            _ => None,
-        }
-    }
-
-    pub fn checked_state(&self) -> Option<bool> {
-        match self.kind {
-            ItemKind::Action {
-                radio: true,
-                checked,
-                ..
-            } => Some(checked),
-            ItemKind::Action {
-                action: GearAction::ShowOriginal(_),
-                checked,
-                ..
-            } => Some(checked),
-            _ => None,
-        }
+/// The icon of the row that opens `page`; a page without one lines its label up with the others.
+fn page_icon(page: GearPage) -> Option<Icon> {
+    match page {
+        GearPage::Speed => Some(Icon::Speed),
+        GearPage::Subtitles => Some(Icon::ClosedCaption),
+        GearPage::Audio => Some(Icon::GraphicEq),
+        GearPage::Chapters => Some(Icon::FormatListBulleted),
+        GearPage::Sleep => Some(Icon::Bedtime),
+        GearPage::Rotate => Some(Icon::RotateRight),
+        GearPage::View360 => Some(Icon::View360),
+        GearPage::SlideshowInterval => Some(Icon::Timer),
+        GearPage::Root | GearPage::SecondarySubtitles => None,
     }
 }
 
-/// Item identity: it leaves out the presentation and the checked state, so a row that stays the
-/// same row keeps the keyboard focus when the list is rebuilt.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ItemKey {
-    Subpanel(GearView),
-    Speed(u64),
-    Audio(i64),
-    Subtitle(Option<i64>),
-    SecondarySubtitle(Option<i64>),
-    ShowOriginal(i64),
-    LoadSubtitles,
-    Chapter(usize),
-    SleepSetting(SleepSetting),
-    SleepAction(SleepAction),
-    Rotate(u32),
-    Projection(u8),
-    ResetView,
-    SlideshowInterval(u32),
-}
-
-impl GearItem {
-    fn key(&self) -> Option<ItemKey> {
-        Some(match &self.kind {
-            ItemKind::Subpanel { target, .. } => ItemKey::Subpanel(*target),
-            ItemKind::Action { action, .. } => match action {
-                GearAction::Speed(speed) => ItemKey::Speed(speed.to_bits()),
-                GearAction::Audio(id) => ItemKey::Audio(*id),
-                GearAction::Subtitle(id) => ItemKey::Subtitle(*id),
-                GearAction::SecondarySubtitle(id) => ItemKey::SecondarySubtitle(*id),
-                GearAction::ShowOriginal(id) => ItemKey::ShowOriginal(*id),
-                GearAction::LoadSubtitles => ItemKey::LoadSubtitles,
-                GearAction::Chapter { index, .. } => ItemKey::Chapter(*index),
-                GearAction::SleepSetting(setting) => ItemKey::SleepSetting(*setting),
-                GearAction::SleepAction(action) => ItemKey::SleepAction(*action),
-                GearAction::Rotate(degrees) => ItemKey::Rotate(*degrees),
-                GearAction::Projection(choice) => ItemKey::Projection(match choice {
-                    None => 0,
-                    Some(ProjectionOverride::Equirectangular { .. }) => 1,
-                    Some(ProjectionOverride::Equirectangular180 { .. }) => 2,
-                    Some(ProjectionOverride::Flat) => 3,
-                }),
-                GearAction::ResetView => ItemKey::ResetView,
-                GearAction::SlideshowInterval(secs) => ItemKey::SlideshowInterval(*secs),
-            },
-            ItemKind::Divider => return None,
-        })
-    }
+fn build_view(page: GearPage, s: &MenuState) -> (Option<String>, Vec<GearRow>) {
+    gear_page(page, s, Platform::Linux, &text_of)
 }
 
 /// A clickable part of the panel.
@@ -251,7 +88,7 @@ pub enum Outcome {
     Close,
     /// The page changed: the screen reader is told.
     Navigated,
-    Pick(GearAction),
+    Pick(Action),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -261,24 +98,10 @@ pub enum RefreshResult {
     StructureChanged,
 }
 
-/// What the panel needs to know about the player.
-#[derive(Debug, Clone, Default)]
-pub struct GearState {
-    /// The speed, the tracks and what decides whether there is a picture.
-    pub menu: MenuState,
-    /// Index, title and start (seconds) of each chapter.
-    pub chapters: Vec<(usize, String, f64)>,
-    pub chapter_current: Option<usize>,
-    /// Which loaded file this is (it changes with every file that loads).
-    pub load: Option<u64>,
-    /// A TV plays: the player's chapters mean nothing to it.
-    pub casting: bool,
-}
-
 pub struct GearPanel {
-    pub view: GearView,
+    pub view: GearPage,
     pub title: Option<String>,
-    pub items: Vec<GearItem>,
+    pub items: Vec<GearRow>,
     /// The file the panel was built for.
     pub loaded_at: Option<u64>,
     offsets: Vec<f32>,
@@ -292,14 +115,14 @@ pub struct GearPanel {
 
 impl GearPanel {
     pub fn new(
-        state: &GearState,
+        state: &MenuState,
         max_height: f32,
         loaded_at: Option<u64>,
         focus_visible: bool,
     ) -> Self {
-        let (title, items) = build_view(GearView::Root, state);
+        let (title, items) = build_view(GearPage::Root, state);
         let mut panel = Self {
-            view: GearView::Root,
+            view: GearPage::Root,
             title,
             items: Vec::new(),
             loaded_at,
@@ -333,32 +156,11 @@ impl GearPanel {
 
     /// Rebuilds the rows from the player's state, keeping the focus on the same row when it is
     /// still there.
-    pub fn refresh(&mut self, state: &GearState) -> RefreshResult {
-        if self.view == GearView::Audio && state.menu.audio.len() <= 1 {
-            self.switch_view(GearView::Root, state, Some(GearView::Audio));
-            return RefreshResult::StructureChanged;
-        }
-        if self.view == GearView::Chapters && (state.chapters.is_empty() || state.load.is_none()) {
-            self.switch_view(GearView::Root, state, None);
-            return RefreshResult::StructureChanged;
-        }
-        if self.view == GearView::SecondarySubtitles
-            && !menus::has_secondary_subtitles(&state.menu, can_subtitles(&state.menu))
+    pub fn refresh(&mut self, state: &MenuState) -> RefreshResult {
+        if !gear_page_applies(self.view, state, Platform::Linux)
+            && let Some(parent) = self.view.parent()
         {
-            self.switch_view(
-                GearView::Subtitles,
-                state,
-                Some(GearView::SecondarySubtitles),
-            );
-            return RefreshResult::StructureChanged;
-        }
-        let can = gear_capabilities(&state.menu);
-        if self.view == GearView::Rotate && !can.rotate {
-            self.switch_view(GearView::Root, state, Some(GearView::Rotate));
-            return RefreshResult::StructureChanged;
-        }
-        if self.view == GearView::View360 && !can.view360 {
-            self.switch_view(GearView::Root, state, Some(GearView::View360));
+            self.switch_view(parent, state, Some(self.view));
             return RefreshResult::StructureChanged;
         }
         let (title, items) = build_view(self.view, state);
@@ -373,7 +175,7 @@ impl GearPanel {
                 .any(|(a, b)| a.key() != b.key());
         let previous_focus = self.focus;
         let focused_key = match self.focus {
-            Stop::Item(i) => self.items.get(i).and_then(GearItem::key),
+            Stop::Item(i) => self.items.get(i).and_then(GearRow::key),
             Stop::Back => None,
         };
         let same_target = |part| match part {
@@ -409,12 +211,12 @@ impl GearPanel {
         }
     }
 
-    fn set_items(&mut self, items: Vec<GearItem>) {
+    fn set_items(&mut self, items: Vec<GearRow>) {
         self.offsets.clear();
         self.offsets.push(0.0);
         let mut height = 0.0;
         for item in &items {
-            height += item.height();
+            height += row_height(item);
             self.offsets.push(height);
         }
         self.items = items;
@@ -422,38 +224,38 @@ impl GearPanel {
 
     fn stop_valid(&self, stop: Stop) -> bool {
         match stop {
-            Stop::Back => self.view != GearView::Root,
-            Stop::Item(i) => self.items.get(i).is_some_and(GearItem::is_interactive),
+            Stop::Back => self.view != GearPage::Root,
+            Stop::Item(i) => self.items.get(i).is_some_and(GearRow::is_interactive),
         }
     }
 
-    fn default_focus(&self, target_child: Option<GearView>) -> Stop {
+    fn default_focus(&self, target_child: Option<GearPage>) -> Stop {
         if let Some(child) = target_child
             && let Some(i) = self
                 .items
                 .iter()
-                .position(|it| it.is_interactive() && it.subpanel_target() == Some(child))
+                .position(|it| it.is_interactive() && it.page() == Some(child))
         {
             return Stop::Item(i);
         }
-        if self.view != GearView::Root
+        if self.view != GearPage::Root
             && let Some(i) = self
                 .items
                 .iter()
-                .position(|it| it.is_interactive() && it.checked_state() == Some(true))
+                .position(|it| it.is_interactive() && it.checked() == Some(true))
         {
             return Stop::Item(i);
         }
-        if let Some(i) = self.items.iter().position(GearItem::is_interactive) {
+        if let Some(i) = self.items.iter().position(GearRow::is_interactive) {
             Stop::Item(i)
-        } else if self.view != GearView::Root {
+        } else if self.view != GearPage::Root {
             Stop::Back
         } else {
             Stop::Item(0)
         }
     }
 
-    fn switch_view(&mut self, view: GearView, state: &GearState, focus_child: Option<GearView>) {
+    fn switch_view(&mut self, view: GearPage, state: &MenuState, focus_child: Option<GearPage>) {
         let (title, items) = build_view(view, state);
         self.view = view;
         self.title = title;
@@ -465,11 +267,11 @@ impl GearPanel {
         self.scroll_to_focus();
     }
 
-    pub fn open_subpanel(&mut self, target: GearView, state: &GearState) {
+    pub fn open_subpanel(&mut self, target: GearPage, state: &MenuState) {
         self.switch_view(target, state, None);
     }
 
-    pub fn go_back(&mut self, state: &GearState) -> bool {
+    pub fn go_back(&mut self, state: &MenuState) -> bool {
         let Some(parent) = self.view.parent() else {
             return false;
         };
@@ -478,7 +280,7 @@ impl GearPanel {
         true
     }
 
-    fn activate_stop(&mut self, stop: Stop, state: &GearState) -> Outcome {
+    fn activate_stop(&mut self, stop: Stop, state: &MenuState) -> Outcome {
         match stop {
             Stop::Back => {
                 if self.go_back(state) {
@@ -492,23 +294,23 @@ impl GearPanel {
                     return Outcome::None;
                 };
                 match item.kind {
-                    ItemKind::Subpanel { target, .. } => {
+                    GearRowKind::Page { target, .. } => {
                         self.open_subpanel(target, state);
                         Outcome::Navigated
                     }
-                    ItemKind::Action { action, .. } => Outcome::Pick(action),
-                    ItemKind::Divider => Outcome::None,
+                    GearRowKind::Action { action, .. } => Outcome::Pick(action),
+                    GearRowKind::Divider => Outcome::None,
                 }
             }
         }
     }
 
-    pub fn click(&mut self, part: Part, state: &GearState) -> Outcome {
+    pub fn click(&mut self, part: Part, state: &MenuState) -> Outcome {
         self.focus_visible = false;
         match part {
             Part::Back => self.activate_stop(Stop::Back, state),
             Part::Item(i) => {
-                if self.items.get(i).is_some_and(GearItem::is_interactive) {
+                if self.items.get(i).is_some_and(GearRow::is_interactive) {
                     self.focus = Stop::Item(i);
                     self.activate_stop(Stop::Item(i), state)
                 } else {
@@ -518,7 +320,7 @@ impl GearPanel {
         }
     }
 
-    pub fn key(&mut self, key: GearKey, state: &GearState) -> Outcome {
+    pub fn key(&mut self, key: GearKey, state: &MenuState) -> Outcome {
         self.focus_visible = true;
         match key {
             GearKey::Scroll(s) => {

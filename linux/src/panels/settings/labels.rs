@@ -7,9 +7,6 @@ use std::sync::LazyLock;
 
 // ---------------------------------------------------------------------------- value tables
 
-/// Languages offered for the audio and subtitle preferences (ISO 639-1 codes); their names come
-/// from the interface language.
-pub use lanterna_core::media::tracks::PREFERRED_LANGUAGES as LANGUAGES;
 /// The text key of a speech model choice. A new variant does not compile until it has one.
 fn speech_model_key(model: ModelChoice) -> i18n::Key {
     match model {

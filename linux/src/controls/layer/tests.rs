@@ -276,32 +276,40 @@ pub(crate) fn render_png(dir: &str) {
 
     // The gear panel above the bar: the root with the audio and chapter rows, a long page that
     // scrolls, and a page with the keyboard ring.
-    use crate::menus::{MenuState, TrackItem};
-    use crate::panels::gear::{GearPanel, GearState, GearView};
+    use crate::menus::{MenuFacts, MenuState, TrackItem};
+    use crate::panels::gear::{GearPage, GearPanel};
     let track = |id: i64, label: &str| TrackItem {
         id,
         label: label.into(),
     };
-    let state = GearState {
-        menu: MenuState {
+    let state = MenuState {
+        facts: MenuFacts {
             has_media: true,
-            audio: vec![track(1, "English"), track(2, "Italiano (Dolby Digital)")],
-            audio_current: Some(2),
-            subtitles: (1..=14)
-                .map(|i| track(10 + i, &format!("Subtitle {i}")))
-                .collect(),
-            subtitle_current: Some(12),
-            speed: 1.25,
-            ..crate::menus::MenuState::default()
+            ..MenuFacts::default()
         },
+        audio: vec![track(1, "English"), track(2, "Italiano (Dolby Digital)")],
+        audio_current: Some(2),
+        subtitles: (1..=14)
+            .map(|i| track(10 + i, &format!("Subtitle {i}")))
+            .collect(),
+        subtitle_current: Some(12),
+        speed: 1.25,
         chapters: vec![
-            (0, "Chapter 01".into(), 0.0),
-            (1, "Opening titles".into(), 200.0),
-            (2, "Finale".into(), 400.0),
+            crate::menus::ChapterItem {
+                title: "Chapter 01".into(),
+                start: 0.0,
+            },
+            crate::menus::ChapterItem {
+                title: "Opening titles".into(),
+                start: 200.0,
+            },
+            crate::menus::ChapterItem {
+                title: "Finale".into(),
+                start: 400.0,
+            },
         ],
         chapter_current: Some(1),
-        load: Some(1),
-        casting: false,
+        ..MenuState::default()
     };
     let mut m = model(AbLoop::Off);
     m.bar.apply_view(&full_view(&|v| v.gear_open = true));
@@ -313,7 +321,7 @@ pub(crate) fn render_png(dir: &str) {
     m.sync_geometry(w, h);
     frame("gear-root", &m);
     let mut panel = GearPanel::new(&state, 0.0, Some(1), true);
-    panel.open_subpanel(GearView::Subtitles, &state);
+    panel.open_subpanel(GearPage::Subtitles, &state);
     m.panel = Some(Panel::Gear(panel));
     m.sync_geometry(w, h);
     if let Some(Panel::Gear(g)) = m.panel.as_mut() {

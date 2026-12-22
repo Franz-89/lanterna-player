@@ -10,14 +10,17 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use lanterna_core::TrackKind;
+use lanterna_core::input::{Chord, Platform};
 use lanterna_core::media::formats::SUBTITLE_EXTENSIONS;
+use lanterna_core::menu::ItemKind;
 
 use crate::app::state::{Inner, alive};
-use crate::controls::model::AbLoop;
 use crate::dialogs::open;
-use crate::input::Command;
+use crate::input::{Command, Key, text_of};
 use crate::menus;
-use crate::menus::{Action, Aspect, AudioDevice, Entry, MenuState, TrackItem};
+use crate::menus::{
+    Action, AudioDevice, ChapterItem, Entry, MenuFacts, MenuState, RecentItem, TrackItem,
+};
 use crate::{i18n, theme};
 
 mod actions;
@@ -44,11 +47,64 @@ pub(crate) struct Menus {
     actions: gio::SimpleActionGroup,
 }
 
-fn menu_item(label: &str, action: &Action, enabled: bool, accel: Option<&str>) -> gio::MenuItem {
-    let item = gio::MenuItem::new(Some(label), None);
+/// `chord` in the accelerator syntax of GTK, `None` for a key a menu does not name.
+fn accel(chord: &Chord) -> Option<String> {
+    let mods = chord.mods;
+    let key = match chord.key {
+        Key::Space => "space".to_owned(),
+        Key::Left => "Left".to_owned(),
+        Key::Right => "Right".to_owned(),
+        Key::F(n) => format!("F{n}"),
+        Key::Char(',') => "comma".to_owned(),
+        Key::Char('+') => "plus".to_owned(),
+        Key::Char('-') => "minus".to_owned(),
+        Key::Char(c) if c.is_ascii_alphanumeric() => c.to_string(),
+        _ => return None,
+    };
+    let held = [
+        (mods.primary, "<Control>"),
+        (mods.shift, "<Shift>"),
+        (mods.alt, "<Alt>"),
+    ];
+    let held = held.iter().filter(|(on, _)| *on).map(|(_, name)| *name);
+    Some(held.chain([key.as_str()]).collect())
+}
+
+/// The label of an entry with what is said after it: a detail, or the keys when GTK cannot show them beside the
+/// label (a submenu, or two keys for one entry).
+fn full_label(label: &str, detail: Option<&str>, keys: &[Chord]) -> String {
+    let keys: Vec<String> = keys
+        .iter()
+        .map(|chord| chord.label(Platform::Linux, &text_of))
+        .collect();
+    match detail {
+        Some(detail) => i18n::menu_keys(label, detail),
+        None if keys.is_empty() => label.to_owned(),
+        None => i18n::menu_keys(label, &keys.join(" / ")),
+    }
+}
+
+fn menu_item(
+    action: &Action,
+    label: &str,
+    detail: Option<&str>,
+    keys: &[Chord],
+    kind: ItemKind,
+    enabled: bool,
+) -> gio::MenuItem {
+    let accel = match keys {
+        [chord] if detail.is_none() => accel(chord),
+        _ => None,
+    };
+    let label = if accel.is_some() {
+        label.to_owned()
+    } else {
+        full_label(label, detail, keys)
+    };
+    let item = gio::MenuItem::new(Some(&label), None);
     // An action that is never enabled greys the item out (a placeholder or a choice that needs a file).
     // A check item keeps its own action, disabled in `refresh`, so GTK still shows its check.
-    let (name, target) = if enabled || is_check(action) {
+    let (name, target) = if enabled || kind == ItemKind::Check {
         route(action)
     } else {
         ("player.disabled", None)
@@ -74,55 +130,56 @@ fn fill(entries: &[Entry]) -> gio::Menu {
             Entry::Item {
                 action,
                 label,
+                detail,
+                keys,
+                kind,
                 enabled,
-                accel,
                 ..
-            } => section.append_item(&menu_item(label, action, *enabled, *accel)),
+            } => section.append_item(&menu_item(
+                action,
+                label,
+                detail.as_deref(),
+                keys,
+                *kind,
+                *enabled,
+            )),
             Entry::Submenu {
                 label,
+                keys,
                 enabled: true,
                 items,
-            } => section.append_item(&gio::MenuItem::new_submenu(Some(label), &fill(items))),
+            } => section.append_item(&gio::MenuItem::new_submenu(
+                Some(&full_label(label, None, keys)),
+                &fill(items),
+            )),
             // A disabled submenu is a greyed-out item.
-            Entry::Submenu {
-                label,
-                enabled: false,
-                ..
-            } => section.append_item(&menu_item(label, &Action::OpenAbout, false, None)),
+            Entry::Submenu { label, keys, .. } => {
+                let item = gio::MenuItem::new(Some(&full_label(label, None, keys)), None);
+                item.set_action_and_target_value(Some("player.disabled"), None);
+                section.append_item(&item);
+            }
         }
     }
     menu.append_section(None, &section);
     menu
 }
 
-/// The items that are on or off by themselves: stateful actions of GTK.
-fn is_check(action: &Action) -> bool {
-    matches!(
-        action,
-        Action::ToggleSubtitleBackground
-            | Action::ShowOriginalSubtitle(_)
-            | Action::ToggleKeepSubStyle
-            | Action::ToggleClearerDialogue
-            | Action::ToggleLevelHorizon
-            | Action::RepeatAb
-            | Action::ToggleShuffle
-            | Action::ToggleFillScreen
-            | Action::ToggleSlideshow
-            | Action::PhoneRemote
-            | Action::LoadLut
-    )
-}
-
-/// Whether each check item is available, as (name of its action, enabled).
-fn check_availability(entries: &[Entry], out: &mut Vec<(&'static str, bool)>) {
+/// The check items, as (name of the action, checked, enabled).
+fn checks(entries: &[Entry], out: &mut Vec<(&'static str, bool, bool)>) {
     for entry in entries {
         match entry {
             Entry::Item {
-                action, enabled, ..
-            } if is_check(action) => {
-                out.push((route(action).0.trim_start_matches("player."), *enabled))
-            }
-            Entry::Submenu { items, .. } => check_availability(items, out),
+                action,
+                kind: ItemKind::Check,
+                checked,
+                enabled,
+                ..
+            } => out.push((
+                route(action).0.trim_start_matches("player."),
+                *checked,
+                *enabled,
+            )),
+            Entry::Submenu { items, .. } => checks(items, out),
             _ => {}
         }
     }
@@ -134,7 +191,7 @@ fn checked_targets(entries: &[Entry], out: &mut Vec<Action>) {
             Entry::Item {
                 action,
                 checked: true,
-                radio: true,
+                kind: ItemKind::Radio,
                 ..
             } => out.push(action.clone()),
             Entry::Submenu { items, .. } => checked_targets(items, out),
@@ -215,13 +272,16 @@ impl Inner {
             glib::VariantTy::STRING,
             String::new().to_variant(),
             Box::new(|i, p| {
-                let Some(a) = p.get::<String>().and_then(|k| Aspect::from_key(&k)) else {
+                let Some(a) = p.get::<String>().and_then(|k| menus::aspect_from_key(&k)) else {
                     return false;
                 };
                 i.s.borrow_mut().aspect = a;
                 i.controller.set_aspect_override(a.ratio());
                 i.refit_pip();
-                i.osd(move || i18n::aspect_ratio(a.label()), theme::OSD_HOLD);
+                i.osd(
+                    move || i18n::aspect_ratio(menus::aspect_label(a)),
+                    theme::OSD_HOLD,
+                );
                 true
             }),
         );
@@ -381,6 +441,7 @@ impl Inner {
             ("slideshow", |i| i.toggle_slideshow()),
             ("phone-remote", |i| i.open_phone_remote()),
             ("load-lut", |i| i.load_lut_dialog()),
+            ("pip", |i| i.toggle_pip()),
         ] {
             let action = gio::SimpleAction::new_stateful(name, None, &false.to_variant());
             let weak = weak.clone();
@@ -438,7 +499,6 @@ impl Inner {
         plain("load-subtitles", true, |i| i.load_subtitles_dialog());
         plain("settings", true, |i| i.open_settings());
         plain("about", true, |i| i.open_about());
-        plain("pip", true, |i| i.toggle_pip());
         plain("playlist", true, |i| i.toggle_playlist());
         plain("screenshot", true, |i| i.execute(Command::Screenshot));
         plain("subtitle-sync", true, |i| i.toggle_subtitle_sync());
@@ -573,3 +633,6 @@ impl Inner {
         self.overlay.add_controller(click);
     }
 }
+
+#[cfg(test)]
+mod tests;

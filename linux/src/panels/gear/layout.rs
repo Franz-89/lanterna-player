@@ -4,7 +4,7 @@ use super::*;
 
 impl GearPanel {
     pub(super) fn view_top(&self) -> f32 {
-        if self.view == GearView::Root {
+        if self.view == GearPage::Root {
             theme::GEAR_PAD
         } else {
             HEADER_TOP + theme::GEAR_ROW_H + 1.0 + HEADER_GAP
@@ -43,7 +43,7 @@ impl GearPanel {
     }
 
     pub fn back_rect(&self) -> Option<Rect> {
-        (self.view != GearView::Root).then(|| {
+        (self.view != GearPage::Root).then(|| {
             Rect::new(
                 theme::GEAR_PAD,
                 HEADER_TOP,
@@ -55,7 +55,7 @@ impl GearPanel {
 
     pub fn item_rect(&self, index: usize) -> Rect {
         let y_off = self.offsets[index];
-        let h = self.items.get(index).map_or(0.0, GearItem::height);
+        let h = self.items.get(index).map_or(0.0, row_height);
         Rect::new(
             theme::GEAR_PAD,
             self.view_top() + y_off - self.scroll,
@@ -112,7 +112,7 @@ impl GearPanel {
 
     pub fn stops(&self) -> Vec<Stop> {
         let mut out = Vec::new();
-        if self.view != GearView::Root {
+        if self.view != GearPage::Root {
             out.push(Stop::Back);
         }
         for (i, item) in self.items.iter().enumerate() {
@@ -127,8 +127,8 @@ impl GearPanel {
         if let Stop::Item(i) = self.focus
             && i < self.items.len()
         {
-            let y_off: f32 = self.items[..i].iter().map(GearItem::height).sum();
-            let h = self.items[i].height();
+            let y_off: f32 = self.items[..i].iter().map(row_height).sum();
+            let h = row_height(&self.items[i]);
             let top = self.view_top() + y_off;
             let view_top = self.view_top();
             let view_bottom = self.height() - theme::GEAR_PAD;

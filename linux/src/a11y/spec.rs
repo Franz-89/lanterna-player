@@ -594,12 +594,12 @@ pub(super) fn gear_specs(g: &GearPanel, at: Rect, out: &mut Vec<Spec>) {
         s.enabled = item.enabled;
         s.focusable = item.enabled;
         s.focused = item.enabled && g.focus_visible && g.focus == GearStop::Item(i);
-        match item.checked_state() {
+        match item.checked() {
             Some(checked) => {
                 s.role = Role::Radio;
                 s.checked = Some(checked);
             }
-            None => s.description = item.value_text().map(str::to_string),
+            None => s.description = item.value().map(str::to_string),
         }
         out.push(s);
     }

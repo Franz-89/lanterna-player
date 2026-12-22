@@ -91,17 +91,14 @@ impl Inner {
     }
 
     /// Index, title and start of each chapter of the open file.
-    pub(crate) fn menu_chapters(&self) -> Vec<(usize, String, f64)> {
+    pub(crate) fn menu_chapters(&self) -> Vec<ChapterItem> {
         let s = self.s.borrow();
         s.chapters
             .iter()
             .enumerate()
-            .map(|(i, start)| {
-                (
-                    i,
-                    s.chapter_titles.get(i).cloned().unwrap_or_default(),
-                    *start,
-                )
+            .map(|(i, start)| ChapterItem {
+                title: s.chapter_titles.get(i).cloned().unwrap_or_default(),
+                start: *start,
             })
             .collect()
     }

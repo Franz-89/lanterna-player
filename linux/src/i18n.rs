@@ -199,7 +199,6 @@ text_functions! {
     acc_windowed => AccWindowed,
     all_files => AllFiles,
     app_name => AppName,
-    aspect_auto => AspectAuto,
     compass_north => CompassNorth,
     empty_hint => EmptyHint,
     error_engine => ErrorEngine,
@@ -208,32 +207,15 @@ text_functions! {
     frame_back => FrameBack,
     frame_forward => FrameForward,
     last_file => LastFile,
-    load_subtitles => LoadSubtitles,
     load_subtitles_title => LoadSubtitlesTitle,
     media_files => MediaFiles,
-    menu_360 => Menu360,
     menu_about => MenuAbout,
-    menu_aspect => MenuAspect,
-    menu_audio => MenuAudio,
     menu_button => MenuButton,
-    menu_no_tracks => MenuNoTracks,
-    menu_playback => MenuPlayback,
-    menu_open_file => MenuOpenFile,
-    menu_settings => MenuSettings,
-    menu_speed => MenuSpeed,
-    menu_subtitles => MenuSubtitles,
-    menu_video => MenuVideo,
-    clear_recent => ClearRecent,
     clearer_dialogue => ClearerDialogue,
     continue_watching => ContinueWatching,
-    menu_open_recent => MenuOpenRecent,
-    menu_output_device => MenuOutputDevice,
-    menu_repeat => MenuRepeat,
-    output_device_default => OutputDeviceDefault,
     output_device_missing => OutputDeviceMissing,
     remember_recent => RememberRecent,
     remember_recent_hint => RememberRecentHint,
-    reset_delay => ResetDelay,
     subtitle_background => SubtitleBackground,
     subtitle_size => SubtitleSize,
     mode_always => ModeAlways,
@@ -252,10 +234,6 @@ text_functions! {
     pip_close => PipClose,
     pip_keep_on_top_hint => PipKeepOnTopHint,
     pip_restore => PipRestore,
-    projection_auto => ProjectionAuto,
-    projection_off => ProjectionOff,
-    projection_on => ProjectionOn,
-    projection_on_180 => ProjectionOn180,
     reset_view => ResetView,
     screenshot_failed => ScreenshotFailed,
     screenshot_saved => ScreenshotSaved,
@@ -287,7 +265,6 @@ text_functions! {
     window_size_double => WindowSizeDouble,
     window_size_half => WindowSizeHalf,
     window_size_original => WindowSizeOriginal,
-    subtitles_none => SubtitlesNone,
     subtitles_off => SubtitlesOff,
     unmuted => Unmuted,
 }
@@ -379,11 +356,6 @@ pub fn seek_offset(secs: f64) -> String {
 
 pub fn speed(factor: f64) -> String {
     messages::speed(&word, factor)
-}
-
-/// Label of a speed in the menu: "Normal" at 1, otherwise "0,75×" with the language's separator.
-pub fn speed_label(factor: f64) -> String {
-    messages::speed_label(&word, factor)
 }
 
 /// Accessible name of a time label: "Elapsed time: 01:23".

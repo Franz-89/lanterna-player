@@ -570,27 +570,27 @@ fn playlist_panel_lists_the_close_button_the_list_and_its_rows() {
 
 #[test]
 fn gear_panel_names_its_rows_and_marks_the_chosen_one() {
-    use crate::menus::{MenuState, TrackItem};
-    use crate::panels::gear::{GearPanel, GearState, GearView};
+    use crate::menus::{MenuFacts, MenuState, TrackItem};
+    use crate::panels::gear::{GearPage, GearPanel};
     i18n::set_language(i18n::Lang::En);
-    let state = GearState {
-        menu: MenuState {
+    let state = MenuState {
+        facts: MenuFacts {
             has_media: true,
-            audio: vec![
-                TrackItem {
-                    id: 1,
-                    label: "English".into(),
-                },
-                TrackItem {
-                    id: 2,
-                    label: "Italian".into(),
-                },
-            ],
-            audio_current: Some(2),
-            speed: 1.5,
-            ..MenuState::default()
+            ..MenuFacts::default()
         },
-        ..GearState::default()
+        audio: vec![
+            TrackItem {
+                id: 1,
+                label: "English".into(),
+            },
+            TrackItem {
+                id: 2,
+                label: "Italian".into(),
+            },
+        ],
+        audio_current: Some(2),
+        speed: 1.5,
+        ..MenuState::default()
     };
     let mut m = playing();
     m.panel_open = true;
@@ -615,7 +615,7 @@ fn gear_panel_names_its_rows_and_marks_the_chosen_one() {
 
     // A sub-page has a Back button that names the page, and its choices are radio buttons.
     let mut panel = GearPanel::new(&state, 500.0, Some(1), true);
-    panel.open_subpanel(GearView::Audio, &state);
+    panel.open_subpanel(GearPage::Audio, &state);
     m.panel = Some(Panel::Gear(panel));
     let specs = describe(&m, 1280.0, 720.0);
     let back = find(&specs, Key::GearBack);

@@ -282,7 +282,7 @@ impl Inner {
             && self.speech.borrow().local
     }
 
-    pub(crate) fn speech_menu_state(&self) -> (SpeechMenu, bool) {
+    pub(crate) fn speech_menu_state(&self) -> SpeechMenu {
         let run = match self.speech.borrow().run.as_ref() {
             None => SpeechRun::Idle,
             Some(r) => match r.phase {
@@ -292,13 +292,11 @@ impl Inner {
                 }
             },
         };
-        (
-            SpeechMenu {
-                run,
-                language: self.controller.settings().speech_language,
-            },
-            self.can_generate_subtitles(),
-        )
+        SpeechMenu {
+            run,
+            language: self.controller.settings().speech_language,
+            can_generate: self.can_generate_subtitles(),
+        }
     }
 
     /// Whether the finished subtitles of `media` are saved next to it: the setting `wanted`, unless
