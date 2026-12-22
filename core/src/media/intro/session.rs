@@ -232,6 +232,10 @@ struct State {
     scan: Option<Run>,
     /// Looking for the intro in the open file.
     lookup: Option<Run>,
+    /// The run of the last scan / lookup that was started and not cancelled since, also after it
+    /// ended: tells a report that waited in the app's queue from one of a cancelled run.
+    scan_live: u64,
+    lookup_live: u64,
     next_run: u64,
 }
 
@@ -245,6 +249,7 @@ impl State {
     }
 
     fn stop_lookup(&mut self) {
+        self.lookup_live = 0;
         if let Some(run) = self.lookup.take() {
             run.stop.store(true, Ordering::SeqCst);
         }
@@ -252,6 +257,7 @@ impl State {
 
     fn stop_all(&mut self) {
         self.stop_lookup();
+        self.scan_live = 0;
         if let Some(run) = self.scan.take() {
             run.stop.store(true, Ordering::SeqCst);
         }
@@ -524,6 +530,13 @@ impl IntroSession {
         lock(&self.shared.state).identities.remove(path);
     }
 
+    /// `run` was started and not cancelled or replaced since (it may have ended). An app drops a report
+    /// that waited in its queue while this turned false.
+    pub fn is_live(&self, run: u64) -> bool {
+        let st = lock(&self.shared.state);
+        run != 0 && (st.scan_live == run || st.lookup_live == run)
+    }
+
     /// The marking run (which then searches the folder) is going.
     pub fn is_scanning(&self) -> bool {
         lock(&self.shared.state).scan.is_some()
@@ -586,6 +599,7 @@ impl IntroSession {
             st.stop_all();
             let run = st.new_run();
             st.scan = Some(run.clone());
+            st.scan_live = run.id;
             st.pending = None;
             st.mark = None;
             st.results.clear();
@@ -625,6 +639,7 @@ impl IntroSession {
             st.stop_lookup();
             let run = st.new_run();
             st.lookup = Some(run.clone());
+            st.lookup_live = run.id;
             run
         };
         let id = run.id;

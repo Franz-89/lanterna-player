@@ -704,3 +704,24 @@ fn every_thread_the_session_starts_runs_the_scanner_hook_first() {
         fake.threads.load(Ordering::SeqCst) >= 2
     });
 }
+
+#[test]
+fn a_report_that_waited_is_live_only_until_its_run_is_cancelled() {
+    let fake = Fake::new();
+    let (session, rx) = setup(&fake);
+    session.set_folder(Some("/show".into()));
+    let run = session.mark_range(&ep(), 30.0, 60.0, info()).unwrap();
+    assert!(matches!(next(&rx).0, IntroReport::Marked { .. }));
+    assert!(matches!(next(&rx).0, IntroReport::ScanDone { .. }));
+    // Ended, but not cancelled: its reports are still the current ones.
+    assert!(session.is_live(run));
+    assert!(!session.is_live(0));
+    session.stop_all();
+    assert!(!session.is_live(run));
+    let LookupStart::Started(look) = session.lookup(Path::new("/show/e2.mkv"), true) else {
+        panic!("not started")
+    };
+    assert!(session.is_live(look));
+    session.stop_lookup();
+    assert!(!session.is_live(look));
+}
