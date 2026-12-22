@@ -813,6 +813,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             enabled: can.view360,
             items: spherical,
         },
+        log_colors_submenu(s, can.log_colors),
         Entry::Separator,
         plain(
             Action::Screenshot,
@@ -821,8 +822,12 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             Some("<Control>s"),
         ),
     ];
-    let has_video_menu =
-        can.aspect || can.fill_screen || can.rotate || can.view360 || can.screenshot;
+    let has_video_menu = can.aspect
+        || can.fill_screen
+        || can.rotate
+        || can.view360
+        || can.log_colors
+        || can.screenshot;
     vec![
         Entry::Submenu {
             label: i18n::menu_audio().into(),
@@ -884,4 +889,35 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         ),
         plain(Action::OpenAbout, i18n::menu_about(), !s.pip, None),
     ]
+}
+
+/// The log recording conversions: off, one per camera format, and the user's own `.cube` file.
+fn log_colors_submenu(s: &MenuState, enabled: bool) -> Entry {
+    use lanterna_core::media::log_video::{LogColors, LogProfile};
+    let mut items = vec![radio_when(
+        Action::LogColors(LogColors::Off),
+        i18n::text(i18n::Key::LogColorsOff),
+        s.log_colors.is_off(),
+        enabled,
+    )];
+    items.extend(LogProfile::ALL.into_iter().map(|profile| {
+        radio_when(
+            Action::LogColors(LogColors::Profile(profile)),
+            profile.label(),
+            s.log_colors == LogColors::Profile(profile),
+            enabled,
+        )
+    }));
+    items.push(Entry::Separator);
+    items.push(plain(
+        Action::LoadLut,
+        i18n::text(i18n::Key::MenuLogColorsLut),
+        enabled,
+        None,
+    ));
+    Entry::Submenu {
+        label: i18n::text(i18n::Key::MenuLogColors).into(),
+        enabled,
+        items,
+    }
 }

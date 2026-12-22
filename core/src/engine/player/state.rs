@@ -46,6 +46,9 @@ pub(super) struct FileCtx {
     /// `hardware_decoding` changed while a merged file played, whose `hwdec` is a per-file option
     /// mpv puts back at the end of the file: the next ordinary file sets the new value again.
     pub(super) hwdec_resync: bool,
+    /// The loaded file opened with software decoding whatever the setting says (multilayer HEVC, which
+    /// the hardware decoders get wrong). A per-file option: the next file is not affected.
+    pub(super) software_decode: bool,
     /// Watches a merged Insta360 file while it plays, for a PC that cannot play it in real time.
     pub(super) watch: Option<SpeedWatch>,
     /// The `_00_` (or single) file of the merged Insta360 file that is loaded.
@@ -73,6 +76,9 @@ pub(super) struct FileCtx {
     pub(super) level_request: Option<(u64, PathBuf)>,
     /// Whether a device takes the audio bitstream of this load (see `bitstream.rs`).
     pub(super) bitstream: super::bitstream::BitstreamWatch,
+    /// A remembered colour table that could not be used at load (file name, reason), told to the
+    /// listener once the file is loaded.
+    pub(super) log_notice: Option<(String, String)>,
 }
 
 impl FileCtx {
@@ -243,6 +249,12 @@ pub(super) struct Shared {
     pub(super) slideshow: Mutex<crate::image::Slideshow>,
     /// Set when an API call mutated `PlaybackState` and the event thread must notify the listener.
     pub(super) state_dirty: AtomicBool,
+    /// The profile data folder (where the generated hooks are kept).
+    pub(super) data_dir: PathBuf,
+    /// The log-colour conversion that is in mpv now.
+    pub(super) log: Mutex<LogApplied>,
+    /// Held while mpv's `glsl-shaders` list is read and written back: the log hook and the 360 shader share it.
+    pub(super) shader_list: Mutex<()>,
 }
 
 impl FileCtx {

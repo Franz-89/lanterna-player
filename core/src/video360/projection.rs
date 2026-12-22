@@ -25,7 +25,7 @@ use crate::video360::{dji, gopro, horizon, insta360};
 
 mod detection;
 mod fisheye;
-mod matroska;
+pub(crate) mod matroska;
 mod motion;
 mod mp4;
 mod types;

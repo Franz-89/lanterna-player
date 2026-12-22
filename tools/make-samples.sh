@@ -173,9 +173,12 @@ cp split/gopro/gx021234.mp4 split/gopro-tagged/gx021234.mp4
 for part in 001 002; do
   cp insta360/two-tracks.mp4 "split/dji/CAM_20990101000000_0001_D_${part}.OSV"
 done
-inject --file-group-type 0 --file-group-index 0 --file-group-identify "SYNTH-SPLIT" \
+# Real split recordings: the identify field is the camera path of the first part, the index grows
+# by 2 per part and the file number by 1; the names carry different times.
+split_first=/DCIM/Camera01/VID_20990101_000000_00_001.insv
+inject --file-group-type 12 --file-group-index 0 --file-group-identify "$split_first" \
   insta360/lens-a.mp4 split/insta360/VID_20990101_000000_00_001.insv
-inject --file-group-type 0 --file-group-index 1 --file-group-identify "SYNTH-SPLIT" \
+inject --file-group-type 12 --file-group-index 2 --file-group-identify "$split_first" \
   insta360/lens-a.mp4 split/insta360/VID_20990101_000003_00_002.insv
 cp insta360/lens-b.mp4 split/insta360/VID_20990101_000000_10_001.insv
 cp insta360/lens-b.mp4 split/insta360/vid_20990101_000003_10_002.INSV

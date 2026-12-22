@@ -52,10 +52,19 @@ impl Controller {
         self.file_prefs.borrow().1
     }
 
+    /// The log conversion of the open file.
+    pub fn log_colors(&self) -> lanterna_core::media::log_video::LogColors {
+        self.log_colors.borrow().1.clone()
+    }
+
     /// Reads the preferences the core holds for `path` on the worker thread.
     pub(crate) fn read_file_preferences(&self, path: String) {
         let bridge = self.bridge.clone();
         self.run("read file preferences", None, move |p| {
+            bridge.push(Raw::LogColors {
+                path: path.clone(),
+                choice: p.log_colors(),
+            });
             bridge.push(Raw::FilePrefs {
                 path,
                 prefs: p.file_preferences(),

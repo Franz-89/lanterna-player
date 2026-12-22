@@ -5,9 +5,9 @@ description: The static lanternaplayer.com site in site/ (published with GitHub 
 tags: [website, video, pages, release]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T01:04:53+01:00
+timestamp: 2026-12-22T04:01:06+01:00
 covers: [site/**, video/**, .github/workflows/pages.yml]
-src_hash: 930c1cbff1ce
+src_hash: 1326eb046f49
 ---
 PURPOSE: public face of Lanterna: a landing page with the tour video, a section per strength (360° camera files, subtitles from speech, casting, startup speed, playback features, Lanterna and VLC) and download cards for Windows, macOS and Linux, plus two detail pages (formats and cameras; Lanterna and VLC). The same deploy serves Lanterna's signed Flatpak repository under `/flatpak`. The video project renders the hero tour that the page plays. Not part of the player.
 ENTRY:
@@ -37,5 +37,6 @@ GOTCHAS:
 - Per platform: one download card each. Until a release carries a DMG or Flatpak, the macOS and Linux cards show the "next release" state; that is expected, not a bug.
 - formats.html counts (55 video, 48 audio, 8 subtitle types) and its extension lists copy core/src/media/formats.rs; the camera table and split playback notes follow features/camera-formats. Change them with those lists.
 - The header, footer and phone bar of formats.html and compare.html are copies of index.html's with links to `index.html#...`: change all three pages together.
+- `site/formats.html` also mentions log colour conversion and flat spatial video playback.
 CHANGE: page text → site/index.html, site/formats.html, site/compare.html; look → site/lanterna.css; home behaviour → site/lanterna.js; downloads → site/downloads.js. New tour scene → video/src/scenes + sequence in video/src/Tour.tsx + `TOUR_DURATION_FRAMES`, then `npm run render` in video/ and commit the files in site/media. Check with a local static server on site/ in a real browser.
 SEE: features/windows-updates, features/windows-installer, features/camera-formats, features/media-formats, system/release-ci, domain/parity-matrix, domain/glossary

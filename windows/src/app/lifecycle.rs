@@ -107,6 +107,8 @@ impl App {
                 ..PlaybackState::default()
             },
             file_prefs: lanterna_core::FilePrefs::default(),
+            log_colors: Default::default(),
+            lut_target: None,
             info: None,
             last_subtitle_track: None,
             last_secondary_subtitle_track: None,

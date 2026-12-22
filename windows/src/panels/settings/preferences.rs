@@ -123,6 +123,47 @@ impl App {
         self.osd(crate::controls::osd::Osd::Rotation(degrees));
     }
 
+    /// Convert the log recording to Rec.709 with `choice` (or switch the conversion off) for the file
+    /// that is open now.
+    pub(crate) fn set_log_colors(&self, choice: lanterna_core::media::log_video::LogColors) {
+        if let Some(info) = &self.info {
+            self.set_log_colors_for(info.loaded_at, choice);
+        }
+    }
+
+    /// The same for the load that reported `loaded_at`: a choice that outlived its file (a dialog that
+    /// returned after the next episode began) is dropped by the core.
+    pub(crate) fn set_log_colors_for(
+        &self,
+        loaded_at: std::time::Instant,
+        choice: lanterna_core::media::log_video::LogColors,
+    ) {
+        if !self.has_media || self.loading || !self.profile.log_colors {
+            return;
+        }
+        let Some(info) = &self.info else { return };
+        let path = info.path.clone();
+        let events = Arc::clone(&self.events);
+        self.engine.run("log colors", move |p| {
+            let file = choice
+                .lut_path()
+                .and_then(|lut| lut.file_name())
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            match p.set_log_colors_for_load(loaded_at, choice) {
+                Ok(()) => events.push(CoreEvent::LogColors {
+                    path,
+                    choice: p.log_colors(),
+                }),
+                Err(error) => events.push(CoreEvent::LogColorsFailed {
+                    file,
+                    reason: lanterna_core::media::log_video::reason_of(&error),
+                }),
+            }
+            Ok(())
+        });
+    }
+
     pub(crate) fn toggle_shuffle(&mut self) {
         if !self.has_media || self.loading || self.folder.is_none_or(|(_, count)| count < 2) {
             return;
@@ -145,6 +186,10 @@ impl App {
     pub(crate) fn read_file_preferences(&self, path: String) {
         let events = Arc::clone(&self.events);
         self.engine.run("read file preferences", move |p| {
+            events.push(CoreEvent::LogColors {
+                path: path.clone(),
+                choice: p.log_colors(),
+            });
             events.push(CoreEvent::FilePreferences {
                 path,
                 prefs: p.file_preferences(),

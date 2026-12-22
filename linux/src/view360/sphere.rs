@@ -8,7 +8,7 @@
 //! 360; flat video keeps its single pass. Every method needs the GL context of the target current.
 
 use lanterna_core::video360::projection::{IDENTITY, Rotation};
-use lanterna_core::{DualFisheye, Player, Projection, ProjectionKind, ViewState};
+use lanterna_core::{DualFisheye, EacLayout, Player, Projection, ProjectionKind, ViewState};
 
 use crate::video::gl::GlLoader;
 
@@ -98,10 +98,10 @@ gl_functions! {
     draw_arrays = "glDrawArrays": fn(u32, i32, i32);
 }
 
-const UNIFORMS: [&std::ffi::CStr; 23] = [
+const UNIFORMS: [&std::ffi::CStr; 24] = [
     c"uTex", c"uSize", c"uTarget", c"uYaw", c"uPitch", c"uRoll", c"uFov", c"uCovH", c"uCovV",
     c"uStereo", c"uFlip", c"uMode", c"uL1Geo", c"uL1Rot", c"uL2Geo", c"uL2Rot", c"uLv0", c"uLv1",
-    c"uLv2", c"uL1Ka", c"uL1K5", c"uL2Ka", c"uL2K5",
+    c"uLv2", c"uL1Ka", c"uL1K5", c"uL2Ka", c"uL2K5", c"uEac",
 ];
 
 /// The view, the projection and the rotation that levels the picture (the identity when it is not
@@ -232,11 +232,13 @@ impl SpherePass {
         // SAFETY: the context is current; `limit` is a valid out-parameter.
         unsafe { (self.f.get_integerv)(MAX_TEXTURE_SIZE, &mut limit) };
         let limit = limit.min(MAX_SIDE);
-        let video = if video.0 == 0 || video.1 == 0 {
-            (width as u32, height as u32)
-        } else {
-            video
-        };
+        let video = projection.eac.map(|e| e.frame_size()).unwrap_or_else(|| {
+            if video.0 == 0 || video.1 == 0 {
+                (width as u32, height as u32)
+            } else {
+                video
+            }
+        });
         let wanted = Self::texture_size(video, limit);
         if wanted != self.size || self.texture == 0 {
             self.resize(wanted)?;
@@ -270,6 +272,12 @@ impl SpherePass {
             .lenses
             .filter(|_| dual)
             .unwrap_or_else(|| DualFisheye::nominal(200.0));
+        let mode = match projection.kind {
+            ProjectionKind::DualFisheye => 1,
+            ProjectionKind::Eac => 2,
+            _ => 0,
+        };
+        let eac = projection.eac.unwrap_or_else(EacLayout::max_5k);
         // SAFETY: the context is current; every object is ours and every pointer valid.
         unsafe {
             (f.bind_framebuffer)(FRAMEBUFFER, target as u32);
@@ -291,7 +299,7 @@ impl SpherePass {
             (f.uniform1f)(u(8), projection.coverage_v as f32);
             (f.uniform1i)(u(9), stereo);
             (f.uniform1i)(u(10), i32::from(flip));
-            (f.uniform1i)(u(11), i32::from(dual));
+            (f.uniform1i)(u(11), mode);
             for (i, l) in lenses.lenses.iter().enumerate() {
                 let (geo, rot) = (u(12 + 2 * i), u(13 + 2 * i));
                 (f.uniform4f)(
@@ -308,6 +316,13 @@ impl SpherePass {
                 (f.uniform4f)(ka, k[0], k[1], k[2], k[3]);
                 (f.uniform1f)(k5, k[4]);
             }
+            (f.uniform4f)(
+                u(23),
+                eac.core as f32,
+                eac.margin as f32,
+                eac.overlap as f32,
+                eac.height as f32,
+            );
             // The levelling rotation, row by row (the identity when it is off), as the core gives
             // its shader.
             for (i, row) in level.iter().enumerate() {

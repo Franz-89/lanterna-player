@@ -186,6 +186,10 @@ pub enum Action {
     ToggleFillScreen,
     /// Turns the picture to this many degrees clockwise on top of the file's own rotation.
     Rotate(u32),
+    /// Converts a log recording to Rec.709 (or stops).
+    LogColors(lanterna_core::media::log_video::LogColors),
+    /// Asks for a `.cube` file for the log conversion.
+    LoadLut,
     /// `None` follows the system default output.
     OutputDevice(Option<String>),
     ToggleClearerDialogue,
@@ -414,6 +418,8 @@ pub struct MenuState {
     pub fill_screen: bool,
     /// The user's rotation of the open file, in degrees (0 when none).
     pub rotation: u32,
+    /// The log conversion of the open file.
+    pub log_colors: lanterna_core::media::log_video::LogColors,
     pub audio_devices: Vec<AudioDevice>,
     /// The remembered output device (`None`: the system default).
     pub audio_device: Option<String>,

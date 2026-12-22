@@ -56,6 +56,7 @@ mod events;
 mod image_view;
 mod level;
 mod load;
+mod log_colors;
 mod media_info;
 mod options;
 mod render;
@@ -70,6 +71,7 @@ mod view;
 
 use dialogue::*;
 use level::*;
+use log_colors::LogApplied;
 pub(crate) use media_info::*;
 use speed_watch::*;
 use state::*;
@@ -276,6 +278,10 @@ impl Player {
             ("audio-out-params/format", MpvFormat::String),
             ("osd-dimensions", MpvFormat::Node),
             ("video-params", MpvFormat::Node),
+            // The range and depth of the picture, for the log colour conversion.
+            ("video-params/colorlevels", MpvFormat::String),
+            ("video-params/pixelformat", MpvFormat::String),
+            ("video-params/hw-pixelformat", MpvFormat::String),
         ];
         for (i, (name, fmt)) in observed.iter().enumerate() {
             mpv.observe(name, *fmt, i as u64 + 1)?;
@@ -331,6 +337,9 @@ impl Player {
             image_view: Mutex::new(image_view::ImageViewCtrl::default()),
             slideshow: Mutex::new(crate::image::Slideshow::new(slideshow_interval)),
             state_dirty: AtomicBool::new(false),
+            data_dir: config.data_dir.clone(),
+            log: Mutex::new(LogApplied::default()),
+            shader_list: Mutex::new(()),
         });
 
         // The callback holds only the wake flag and its condition variable, never the player

@@ -10,7 +10,7 @@ pub(super) struct InstaFile {
     /// Audio track to use when no preference picks one.
     pub(super) default_audio: Option<i64>,
     /// A GoPro MAX cubemap: the projection is known from the plan.
-    pub(super) eac: bool,
+    pub(super) eac: Option<crate::video360::gopro::EacLayout>,
     pub(super) missing_twin: bool,
     pub(super) missing_lens: bool,
     /// Size of the merged picture.
@@ -304,8 +304,11 @@ impl Shared {
             .mpv
             .set_property_string("glsl-shader-opts", opts)
             .and_then(|()| {
-                self.mpv
-                    .command(&["change-list", "glsl-shaders", "append", &self.shader_path])
+                self.edit_shader_list(|list| {
+                    list.retain(|entry| *entry != self.shader_path);
+                    // Last: the log conversion, when there is one, runs first.
+                    list.push(self.shader_path.clone());
+                })
             });
         match result {
             Ok(()) => {
@@ -322,8 +325,7 @@ impl Shared {
 
     fn deactivate_360(&self) {
         if let Err(e) =
-            self.mpv
-                .command(&["change-list", "glsl-shaders", "remove", &self.shader_path])
+            self.edit_shader_list(|list| list.retain(|entry| *entry != self.shader_path))
         {
             log::warn!("cannot remove the 360 shader: {e}");
         }

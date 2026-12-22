@@ -38,7 +38,7 @@ pub fn detect(path: &Path) -> Option<Projection> {
         return detect_insta360(path);
     }
     if gopro::is_max_name(path) {
-        return gopro::inspect(path).map(|_| Projection::eac());
+        return gopro::inspect(path).map(|info| Projection::eac(info.layout));
     }
     container_for_extension(path)?;
     let mut f = File::open(path).ok()?;
@@ -172,5 +172,6 @@ pub(super) fn finish(
         coverage_v: cov(coverage.1, 180.0),
         source: ProjectionSource::Metadata,
         lenses: None,
+        eac: None,
     })
 }

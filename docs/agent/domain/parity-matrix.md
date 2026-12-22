@@ -5,7 +5,7 @@ description: What differs between the Windows, macOS and Linux apps today, which
 tags: [parity, platforms]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T00:47:40+01:00
+timestamp: 2026-12-22T04:01:06+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -28,6 +28,8 @@ GOTCHAS:
   - Passthrough: macOS and Linux both have the setting row and receiver-volume feedback. macOS has no volume media keys; Linux also locks the MPRIS volume while the output is negotiated.
   - Playlist steps carry the active speed. Reopening a file on its own restores its remembered speed. A new file opened from outside the playlist starts at 1×. Core shares these rules. Linux was checked live; macOS live UI verification is open.
   - All three open local file selections and build sibling playlists. Dropped folders are skipped. 360 look by pointer position and Google Cast are outside the current feature set.
+  - Log colors (Video ▸ Log colors, features/log-video): all three apps have the menu and the shared core path. The hook shader path of the render API renderer (macOS, Linux) was only tried through `vo=gpu` on Windows; the Swift and GTK code was not compiled or run where it was written. Check it on a Mac and on Linux with a real log file. Screenshots on macOS and Linux save the unconverted picture; on Windows they include the conversion.
+  - GoPro MAX `.360`: core (`render_api`), Linux (`SpherePass` + `shaders.rs`) and macOS (`SpherePass` + `View360.swift` + `GLVideoLayer.swift`) now implement the EAC cubemap view (the 3K mode and GPMF levelling are not implemented on any platform). The host GLSL shaders (macOS GLSL 150 and Linux GLSL 150 / GLES 3.00) were compiled and rendered offscreen on Windows against `core/shaders/equirect.glsl`; the Linux crate and Swift package were not compiled or run on real macOS/Linux machines here (check in CI and on-device).
 - Differences by design:
   - Updates: Windows only (windows/src/updates, features/windows-updates); macOS ships a dmg; the Linux Flatpak updates from Lanterna's signed Flatpak repository through Flatpak itself (system/build-linux); the auto-update setting and rows exist only on Windows.
   - Cast firewall and public-network prompts: Windows only (windows/src/cast/firewall.rs, Defender Firewall); macOS and Linux need none.
@@ -43,4 +45,3 @@ GOTCHAS:
   - OSD and notice pills are 760 wide at most on all three (`OSD_W`).
 CHANGE: new user-visible feature → core first, then one app each; if one app lags, add its row here under open gaps, with the file to touch. Check parity by comparing the menus, key tables (windows/src/input/table.rs, macos KeyBindings.swift, linux/src/input/bindings.rs) and i18n key usage across the three apps. Manual checks that need a person and devices are in docs/user-checks.md.
 SEE: domain/glossary, domain/lifecycles, features/input-shortcuts, features/shortcuts-panel, features/menus, features/window-management, features/windows-updates, features/cast-ui-windows, features/video-render-windows, features/video-render-macos, features/video-render-linux
-- GoPro MAX `.360`: Windows only shows the 360 view (cubemap lookup in `core/shaders/equirect.glsl`, `eq_mode` 2). macOS and Linux host render passes have no cubemap lookup yet, so the core leaves the file as a plain first-track video there. The 3K mode and GPMF levelling are not implemented on any platform.
