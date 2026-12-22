@@ -47,7 +47,7 @@ extension ControlsController {
     private var tooltipContext: BarTooltips.Context {
         BarTooltips.Context(
             paused: state.paused, ended: state.eofReached && !cast.isActive, muted: state.muted,
-            hasSubtitles: info?.tracks.contains { $0.kind == .subtitle } ?? false,
+            hasSubtitles: hasSubtitleTracks,
             fullscreen: window.styleMask.contains(.fullScreen), showRemaining: showRemaining,
             zoomed: imageZoomed, slideshowOn: state.slideshow, motionOn: state.motion)
     }

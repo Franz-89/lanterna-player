@@ -50,7 +50,7 @@
 
 ### Step 10. Geometry on macOS
 
-- [ ] Window sizing, PiP and 360 look from core instead of the Swift copies (M1-1, M1-2, X2-7)
+- [x] Window sizing, PiP and 360 look from core instead of the Swift copies (M1-1, M1-2, X2-7)
 
 ### Step 11. Downloads and HTTP
 

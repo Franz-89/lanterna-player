@@ -181,20 +181,44 @@ fn an_lrv_preview_offers_its_complete_original_only() {
     let preview = dir.join("LRV_20220625_140410_11_008.lrv");
     let primary = dir.join("VID_20220625_140410_00_008.insv");
     let twin = dir.join("VID_20220625_140410_10_008.insv");
-    let preview_text = preview.to_string_lossy().into_owned();
-    assert_eq!(full_resolution_for_lrv(preview_text.clone()), None);
+    let text = |p: &std::path::Path| p.to_string_lossy().into_owned();
+    std::fs::write(&preview, []).unwrap();
+    // The name alone makes the preview a candidate; the disk decides whether there is an offer.
+    assert_eq!(insta360_preview_entry(vec![text(&preview)]), Some(0));
+    assert_eq!(insta360_full_resolution_offer(vec![text(&preview)]), None);
     std::fs::write(&primary, []).unwrap();
-    assert_eq!(full_resolution_for_lrv(preview_text.clone()), None);
+    assert_eq!(insta360_full_resolution_offer(vec![text(&preview)]), None);
     std::fs::write(&twin, []).unwrap();
     assert_eq!(
-        full_resolution_for_lrv(preview_text),
-        Some(primary.to_string_lossy().into_owned())
+        insta360_full_resolution_offer(vec![text(&preview)]),
+        Some(FullResolutionOffer {
+            index: 0,
+            path: text(&primary)
+        })
     );
-    assert_eq!(
-        full_resolution_for_lrv(primary.to_string_lossy().into_owned()),
-        None
-    );
+    assert_eq!(insta360_preview_entry(vec![text(&primary)]), None);
     std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn an_open_is_checked_by_the_core_rules() {
+    let dir = scratch("check-open");
+    let file = dir.join("a.mkv");
+    std::fs::write(&file, []).unwrap();
+    assert!(check_open(file.to_string_lossy().into_owned()).is_ok());
+    assert!(matches!(
+        check_open(dir.to_string_lossy().into_owned()),
+        Err(LanternaError::OpenRefused { .. })
+    ));
+    assert!(check_open_files(vec![file.to_string_lossy().into_owned()]).is_ok());
+    assert!(check_open_files(vec![]).is_err());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn the_menu_choices_are_the_cores() {
+    assert_eq!(menu_speeds(), lc::media::commands::SPEEDS.to_vec());
+    assert_eq!(menu_rotations(), vec![0, 90, 180, 270]);
 }
 
 #[test]

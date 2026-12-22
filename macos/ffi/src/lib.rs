@@ -35,6 +35,7 @@ mod functions;
 mod image_rules;
 mod intro;
 mod listener;
+mod look;
 mod media;
 mod mirror;
 mod phone_remote;
@@ -50,6 +51,7 @@ mod thumbnail;
 mod ui_language;
 mod view360;
 mod window_fit;
+mod window_frames;
 mod window_rules;
 
 pub mod cast;
