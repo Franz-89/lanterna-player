@@ -215,7 +215,7 @@ import Testing
     }
 
     /// The kinds whose every extension Info.plist names, and the ones it only offers to open through a general type
-    /// or as an alternative (pictures: `public.image`; 3D models: each format; never the default app). A new kind is in neither list until someone decides about
+    /// or as an alternative (pictures: `public.image`; 3D models: `public.3d-content`; never the default app). A new kind is in neither list until someone decides about
     /// its document type, so this fails and says so.
     private let associatedKinds: Set<MediaKind> = [.video, .audio]
     private let offeredKinds: Set<MediaKind> = [.image, .model]
@@ -279,15 +279,15 @@ import Testing
         #expect(docTypes.allSatisfy { $0["LSHandlerRank"] as? String == "Alternate" })
     }
 
-    /// 3D models are only offered, and only the formats the app reads: the general `public.3d-content` would
-    /// offer it for scenes it cannot open.
-    @Test func modelDocumentTypeOffersOnlyTheFormatsTheAppReads() throws {
+    /// 3D models are only offered. OBJ, STL and PLY are reached through the general `public.3d-content`: Preview
+    /// names only that one up to macOS 15, so naming their exact types would take the default from it. It names
+    /// the glTF types itself where it reads them.
+    @Test func modelDocumentTypeLeavesTheDefaultToPreview() throws {
         let (_, docTypes) = try infoPlistDocumentTypes()
         let model = try #require(docTypes.first { $0["CFBundleTypeName"] as? String == "3D model" })
         #expect(model["CFBundleTypeRole"] as? String == "Viewer")
         #expect(model["LSHandlerRank"] as? String == "Alternate")
         let types = model["LSItemContentTypes"] as? [String] ?? []
-        #expect(types.count == extensions(of: .model).count)
-        #expect(!types.contains("public.3d-content"))
+        #expect(Set(types) == [UTType.threeDContent.identifier, "org.khronos.gltf", "org.khronos.glb"])
     }
 }

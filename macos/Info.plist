@@ -213,9 +213,7 @@
             <string>Lanterna</string>
             <key>LSItemContentTypes</key>
             <array>
-                <string>public.geometry-definition-format</string>
-                <string>public.standard-tesselated-geometry-format</string>
-                <string>public.polygon-file-format</string>
+                <string>public.3d-content</string>
                 <string>org.khronos.gltf</string>
                 <string>org.khronos.glb</string>
             </array>

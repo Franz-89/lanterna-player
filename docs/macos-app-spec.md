@@ -46,7 +46,7 @@ The picture rules are shared (`docs/core-spec.md`). On the Mac:
 The 3D model rules are shared (`docs/core-spec.md`). On the Mac:
 
 - Drawn with OpenGL, in the layer that shows the video.
-- `Info.plist` lists a `3D model` document type (viewer, rank `Alternate`) with the UTI of each format; the glTF ones are declared here because the system lacks them. Lanterna is offered in Open With and never becomes the default.
+- `Info.plist` lists a `3D model` document type (viewer, rank `Alternate`) with the general 3D type and the two glTF types. The exact OBJ, STL and PLY types are not named, because on macOS 15 and older that would take the default from Preview. Lanterna is offered in Open With and never becomes the default; it is also listed for USDZ and Alembic files, which it cannot open.
 
 ## Rejected approaches
 
