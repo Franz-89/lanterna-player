@@ -150,8 +150,6 @@ enum Strings {
     /// The open panel's file type menu.
     static var openFilterLabel: String { text(.macOpenFilterLabel) }
     static var mediaFiles: String { text(.mediaFiles) }
-    static var videoFiles: String { text(.videoFiles) }
-    static var audioFiles: String { text(.audioFiles) }
     static var allFiles: String { text(.allFiles) }
     static var cannotOpen: String { text(.errorOpen) }
     static func unsupportedRaw(_ maker: String) -> String { format(.errorUnsupportedRaw, ["maker": maker]) }

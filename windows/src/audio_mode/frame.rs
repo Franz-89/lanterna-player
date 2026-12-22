@@ -2,6 +2,7 @@
 
 use crate::theme;
 use crate::window::{MAIN_STYLE, WindowState, normal, work_area};
+use lanterna_core::media::profile::WindowLayout;
 use lanterna_kit::window::dpi_of;
 use lanterna_kit::window::outer_size_for_client;
 use std::path::Path;
@@ -45,8 +46,9 @@ pub fn audio_outer_size(dpi: u32, width: u32) -> (i32, i32) {
     outer_size_for_client(client, MAIN_STYLE, WINDOW_EX_STYLE(0), dpi).unwrap_or(client)
 }
 
-pub fn set_audio_mode(hwnd: HWND, state: &mut WindowState, on: bool) {
-    state.audio = on;
+pub fn set_layout(hwnd: HWND, state: &mut WindowState, layout: WindowLayout) {
+    let on = layout == WindowLayout::Compact;
+    state.layout = layout;
     state.audio_size_pending = on;
     AUDIO_FRAMED.store(on && !state.fullscreen, Ordering::Relaxed);
     if !on && state.fullscreen {

@@ -234,18 +234,16 @@ impl App {
                 let _ = KillTimer(Some(self.hwnd), TIMER_VOLUME_COLLAPSE);
             }
         }
-        if self.win.audio {
-            self.sync_audio_layout();
+        if self.win.is_compact() {
+            self.sync_layout();
             self.sync_audio_labels();
             if let Some(ui) = &mut self.ui {
                 ui.set_audio_cover(self.cover.clone());
             }
         } else if self.win.is_pip() {
             self.with_ui(|ui| ui.set_pip(true));
-        } else if self.win.image
-            && let Some(ui) = &mut self.ui
-        {
-            ui.set_image_mode(true);
+        } else {
+            self.sync_layout();
         }
         if self.empty_visible() {
             self.sync_recent_view();
@@ -436,7 +434,7 @@ impl App {
             .unwrap_or(self.st.volume)
             .round()
             .clamp(0.0, lanterna_core::VOLUME_MAX) as u32;
-        if !self.win.audio
+        if !self.win.is_compact()
             && self.video_fit_pending.is_none()
             && let Some(g) = window::capture_geometry(self.hwnd, &self.win)
         {

@@ -290,7 +290,7 @@ impl App {
         if self.has_media
             && let Some(ui) = self.ui.as_ref()
         {
-            if self.win.audio {
+            if self.win.is_compact() {
                 for (details, id) in [(false, ElemId::AudioTitle), (true, ElemId::AudioDetails)] {
                     if let Some((text, _)) = ui.audio_label(details) {
                         out.push(Snapshot {

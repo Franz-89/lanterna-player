@@ -73,7 +73,7 @@ impl App {
                 if self.has_media
                     && let Some(ui) = self.ui.as_ref()
                 {
-                    if self.win.audio {
+                    if self.win.is_compact() {
                         out.extend(ui.audio_label(false).map(|_| ElemId::AudioTitle));
                         out.extend(ui.audio_label(true).map(|_| ElemId::AudioDetails));
                     }
@@ -363,7 +363,7 @@ impl App {
         if self.orient_hit(p.x, p.y) {
             return Some(ElemId::Orient);
         }
-        if self.win.audio
+        if self.win.is_compact()
             && let Some(ui) = &self.ui
         {
             for (details, id) in [(false, ElemId::AudioTitle), (true, ElemId::AudioDetails)] {

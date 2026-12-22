@@ -233,7 +233,8 @@ impl Shared {
             return Ok(Capture::Host(Still::View));
         }
         let from_decoder = rotate == 0 && lock(&self.log).choice.is_off();
-        let audio = lock(&self.file).kind == Some(MediaKind::Audio);
+        // A file that cannot be saved as a picture (audio) is captured by mpv, which gives its cover.
+        let audio = lock(&self.file).profile().is_some_and(|p| !p.screenshot);
         if !self.render_api || audio || from_decoder {
             return Ok(Capture::Mpv("video"));
         }

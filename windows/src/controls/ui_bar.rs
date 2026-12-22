@@ -141,7 +141,7 @@ impl Ui {
     }
 
     pub(crate) fn working_area(&self) -> Option<Rect> {
-        if self.empty_visible || self.audio.is_some() || self.bar.mode != BarMode::Full {
+        if self.empty_visible || self.audio.is_some() || self.bar.mode != BarMode::Timeline {
             return None;
         }
         let width = self.content_width_dip() - 2.0 * theme::SUBTITLE_BAR_GAP;

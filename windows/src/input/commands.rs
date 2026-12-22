@@ -8,6 +8,7 @@ use crate::input::{self, Command};
 use crate::platform::util::fmt_time;
 use crate::strings::{self, Key};
 use lanterna_core::SeekPrecision;
+use lanterna_core::media::profile::KeyScope;
 
 /// What a command of the Image scope does to a picture shown as a 360 view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -184,7 +185,7 @@ impl App {
                 }
             }
             Command::CycleSleepTimer => {
-                if !self.profile.slideshow {
+                if self.profile.sleep_timer {
                     self.cycle_sleep_timer();
                 }
             }
@@ -267,7 +268,7 @@ impl App {
     /// A picture shown as a 360 view keeps the keys of a picture, and the commands that would zoom
     /// or fit the flat picture act on the view instead ([`view_instead`]). True when `cmd` was one.
     fn on_view_instead(&mut self, cmd: Command) -> bool {
-        if !self.is_360() || !self.profile.zoom_pan {
+        if !self.is_360() || self.profile.keys != KeyScope::Image {
             return false;
         }
         match view_instead(cmd) {

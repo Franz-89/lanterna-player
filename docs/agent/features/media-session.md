@@ -5,9 +5,9 @@ description: Publishes playback to the OS media controls (SMTC, MPRIS, Now Playi
 tags: [media-keys, smtc, mpris, now-playing]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T15:50:42+01:00
+timestamp: 2026-12-22T17:08:44+01:00
 covers: [windows/src/media_session.rs, windows/src/media_session/**, linux/src/media_session.rs, linux/src/media_session/**, macos/Sources/Lanterna/media_session/NowPlaying.swift, macos/Sources/Lanterna/media_session/NowPlayingModel.swift, macos/Tests/LanternaTests/media_session/NowPlayingTests.swift]
-src_hash: d160b91d9642
+src_hash: 4f81b6e3aa0d
 ---
 PURPOSE: keyboard media keys, lock screen, Control Center / GNOME / Windows flyout show title, cover, position and drive the player (play, pause, next, previous, seek). Same behaviour on three OS APIs; no core code, each app feeds its own state.
 ENTRY:
@@ -21,7 +21,7 @@ FLOW:
 DATA:
 - Linux MPRIS: an address is shown as `address::log_label` (no credentials or query) with no art requests; a `Volume` write is ignored while passthrough is negotiated.
 - Status: stopped without file; paused when paused or at end of file; playing otherwise (`Status::of` in linux model.rs).
-- Metadata: audio → music type with title, artist, album, cover; video → title only; image → image type with title on Windows (Windows `MediaKind`; macOS `MediaSnapshot.isAudio`; MPRIS always sends `xesam:artist` list, empty when none, else GNOME shows "Unknown artist").
+- Metadata: audio → music type with title, artist, album, cover; video → title only; image → image type with title on Windows (Windows `profile.session` through `Smtc::set_metadata`; macOS `profile.session` through `NowPlayingModel.mediaType(of:)`; MPRIS always sends `xesam:artist` list, empty when none, else GNOME shows "Unknown artist").
 - Neighbours (previous/next) come from the folder playlist (`can_step` / `canStepInFolder` in core library::playlist), repeat off.
 - Timeline: position + duration; OS extrapolates between sends.
 CONTRACT:

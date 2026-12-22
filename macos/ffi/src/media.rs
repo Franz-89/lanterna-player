@@ -75,6 +75,84 @@ pub enum MediaKind {
 
 mirror_enum!(lc::MediaKind, MediaKind; Video, Audio, Image);
 
+/// How much of the screen the window takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum WindowLayout {
+    /// The normal player window, sized to the picture.
+    Full,
+    /// The small music window.
+    Compact,
+}
+
+mirror_enum!(lc::media::profile::WindowLayout, WindowLayout; Full, Compact);
+
+/// Which set of controls the bottom bar shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum BarSet {
+    /// The full transport bar.
+    Timeline,
+    /// The compact transport bar of the music window.
+    Compact,
+    /// The picture bar.
+    Picture,
+}
+
+mirror_enum!(lc::media::profile::BarSet, BarSet; Timeline, Compact, Picture);
+
+/// The picture that stands for a file in recents, the media session, the remote and the cast.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Artwork {
+    /// A frame of the file itself.
+    Frame,
+    /// The cover art of the file or its folder.
+    Cover,
+}
+
+mirror_enum!(lc::media::profile::Artwork, Artwork; Frame, Cover);
+
+/// How the OS media controls present a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SessionKind {
+    Video,
+    Music,
+    Picture,
+}
+
+mirror_enum!(lc::media::profile::SessionKind, SessionKind; Video, Music, Picture);
+
+/// How a remembered position applies to a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ResumePolicy {
+    /// The configured rules.
+    Rules,
+    /// The configured rules, for a file longer than the audio minimum.
+    LongOnly,
+    /// Never remembered.
+    Never,
+}
+
+mirror_enum!(lc::media::profile::ResumePolicy, ResumePolicy; Rules, LongOnly, Never);
+
+/// What an open dialog offers for one kind of file.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct KindFormats {
+    pub kind: MediaKind,
+    /// The key of the label in the shared translation catalogs.
+    pub label_key: String,
+    /// Lowercase, without the dot.
+    pub extensions: Vec<String>,
+}
+
+impl From<lc::media::formats::KindFormats> for KindFormats {
+    fn from(f: lc::media::formats::KindFormats) -> Self {
+        KindFormats {
+            kind: f.kind.into(),
+            label_key: f.label_key.to_owned(),
+            extensions: f.extensions.iter().map(|e| (*e).to_owned()).collect(),
+        }
+    }
+}
+
 /// Which media mode a keyboard shortcut applies to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum KeyScope {
@@ -281,6 +359,20 @@ pub struct MediaProfile {
     pub cast: bool,
     pub zoom_pan: bool,
     pub slideshow: bool,
+    pub sleep_timer: bool,
+    pub intro_menu: bool,
+    pub picture: bool,
+    pub image_pipeline: bool,
+    pub layout: WindowLayout,
+    pub bar: BarSet,
+    pub keys: KeyScope,
+    pub artwork: Artwork,
+    pub session: SessionKind,
+    pub resume: ResumePolicy,
+    pub history: bool,
+    pub full_screen: bool,
+    pub gear: bool,
+    pub display_awake: bool,
 }
 
 impl From<lc::MediaProfile> for MediaProfile {
@@ -308,6 +400,20 @@ impl From<lc::MediaProfile> for MediaProfile {
             cast: p.cast,
             zoom_pan: p.zoom_pan,
             slideshow: p.slideshow,
+            sleep_timer: p.sleep_timer,
+            intro_menu: p.intro_menu,
+            picture: p.picture,
+            image_pipeline: p.image_pipeline,
+            layout: p.layout.into(),
+            bar: p.bar.into(),
+            keys: p.keys.into(),
+            artwork: p.artwork.into(),
+            session: p.session.into(),
+            resume: p.resume.into(),
+            history: p.history,
+            full_screen: p.full_screen,
+            gear: p.gear,
+            display_awake: p.display_awake,
         }
     }
 }
@@ -337,6 +443,20 @@ impl From<MediaProfile> for lc::MediaProfile {
             cast: p.cast,
             zoom_pan: p.zoom_pan,
             slideshow: p.slideshow,
+            sleep_timer: p.sleep_timer,
+            intro_menu: p.intro_menu,
+            picture: p.picture,
+            image_pipeline: p.image_pipeline,
+            layout: p.layout.into(),
+            bar: p.bar.into(),
+            keys: p.keys.into(),
+            artwork: p.artwork.into(),
+            session: p.session.into(),
+            resume: p.resume.into(),
+            history: p.history,
+            full_screen: p.full_screen,
+            gear: p.gear,
+            display_awake: p.display_awake,
         }
     }
 }

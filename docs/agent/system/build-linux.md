@@ -5,15 +5,15 @@ description: How the Linux app builds, installs and ships: Cargo and GTK4 depend
 tags: [linux, build, flatpak, gtk4]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T15:50:42+01:00
+timestamp: 2026-12-22T16:05:18+01:00
 covers: [linux/Cargo.toml, linux/Cargo.lock, linux/build.rs, linux/flatpak/**, linux/data/**, linux/tools/**, linux/src/tests.rs]
-src_hash: f1047416ee6e
+src_hash: 80f72be587cc
 ---
 PURPOSE: Build `lanterna` (GTK 4 + libadwaita, Rust) on Linux, install it for one user or as a Flatpak, publish the Flatpak through Lanterna's own GPG-signed repository, and develop it from a Mac in a Fedora VM. Targets Fedora GNOME on Wayland first.
 ENTRY: `cd linux && cargo build --release` → `linux/target/release/lanterna`; `linux/tools/install-local.sh`; `flatpak-builder ... linux/flatpak/io.github.franz_89.lanterna-player.yml`; `linux/flatpak/build-repo.sh`; `linux/tools/vm/vm.sh`
 FLOW:
 1. Build dependencies (Fedora): `gcc git rsync ffmpeg rustup gtk4-devel libadwaita-devel libepoxy-devel libsecret-devel 'pkgconfig(mpv)' mpv-libs` (ffmpeg from RPM Fusion). GTK >= 4.20 and libadwaita >= 1.8 (crate features `v4_20`, `v1_8`).
-2. `linux/build.rs`: loads `shared/i18n` and `linux/i18n`, requires the same language set, validates each against its own Italian file, merges (a Linux key may not repeat a shared key), writes `i18n.rs`; generates `theme.rs` from `shared/theme/theme.toml` (see system/shared-generators). Helpers come from `shared/build/*.rs` through `#[path]`.
+2. `linux/build.rs`: loads `shared/i18n` and `linux/i18n`, requires the same language set, validates each against its own Italian file, merges (a Linux key may not repeat a shared key), writes `i18n.rs` (with `KEY_NAMES`, the key names in `Key` order, for `i18n::text_named`); generates `theme.rs` from `shared/theme/theme.toml` (see system/shared-generators). Helpers come from `shared/build/*.rs` through `#[path]`.
 3. `tools/install-local.sh [--binary path | --uninstall]`: builds release, installs binary to `~/.local/bin`, the desktop file, metainfo and icons (16 to 512 px) under `$XDG_DATA_HOME`, refreshes caches; `--uninstall` removes exactly those files.
 4. Flatpak (`linux/flatpak/io.github.franz_89.lanterna-player.yml`): runtime `org.gnome.Platform` 51, rust-stable SDK extension. Modules in order: libass, uchardet, FFmpeg (LGPL, small encoder/muxer set: png, mjpeg, aac, ac3, srt, VA-API h264/hevc, pcm for subtitle audio, the `spdif` muxer for audio passthrough; network input limited to http, https, httpproxy, tcp, tls and crypto, TLS by the runtime's GnuTLS, DASH by the runtime's libxml2, no new permission), libplacebo, libdisplay-info (+ hwdata), libmpv (`-Dgpl=false`, no cplayer, GL/EGL, Wayland, VA-API), shaderc, spirv-headers, whisper-cpp (`whisper-server` only, Vulkan), then `lanterna` built offline with `cargo --offline build --release --locked` using `cargo-sources.json`.
 5. `tools/build-speech-runtime.sh <whisper|llama> <out-dir>`: builds `whisper-server` or `llama-server` with Vulkan from pinned sources into `<name>-runtime-linux-<arch>.tar.gz` (+ `.sha256`); run by the whisper-runtime workflow for x86_64 and aarch64 (see system/release-ci). Env `SPEECH_VULKAN` (1/auto/0), `SPEECH_JOBS`.

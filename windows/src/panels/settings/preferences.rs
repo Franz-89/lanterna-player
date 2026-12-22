@@ -120,7 +120,7 @@ impl App {
         info.video_rotation = effective;
         let size = crate::app::video_dimensions(info);
         self.file_prefs.rotation = (degrees != 0).then_some(degrees);
-        if !self.profile.zoom_pan {
+        if !self.profile.image_pipeline {
             self.refit_current_video();
         }
         self.with_ui(|ui| {

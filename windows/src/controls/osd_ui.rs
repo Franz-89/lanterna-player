@@ -47,7 +47,7 @@ impl App {
     }
 
     pub(crate) fn pop_glyph(&mut self, playing: bool) {
-        if self.win.audio {
+        if !self.profile.picture {
             return;
         }
         self.with_ui(|ui| ui.draw_glyph(playing));

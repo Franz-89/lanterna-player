@@ -5,9 +5,9 @@ description: Remembered playback positions and per-file preferences (resume.json
 tags: [resume, recent, library]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T08:19:15+01:00
+timestamp: 2026-12-22T14:27:06+01:00
 covers: [core/src/library.rs, core/src/library/resume.rs, core/src/library/resume/**, core/src/library/recent.rs, core/src/library/recent/**, core/src/library/recent_tracker.rs, core/src/library/recent_tracker/**, macos/ffi/src/recent.rs, macos/ffi/src/recent_tracking.rs, core/tests/integration/resume.rs, macos/Tests/LanternaTests/recent/**]
-src_hash: 37ca781befcb
+src_hash: 7d88a0bf92f6
 ---
 PURPOSE: playback continues where the user left off, per-file choices (delays, tracks, subtitle position and synchronization, rotation, speed) come back, and the start screen and File menu list recent files with "Continue watching" rows. Two JSON files in the data folder, shared by the three apps.
 ENTRY: core `ResumeStore` (`core/src/library/resume.rs`, owned by the `Player`), `RecentList` / `RecentTracker` (`recent.rs`, `recent_tracker.rs`); macOS FFI objects `RecentHistory` (`macos/ffi/src/recent.rs`, the stored list) and `RecentTracking` (`macos/ffi/src/recent_tracking.rs`, the core tracker); app side in `windows/src/empty_state/recent_ui.rs`, `linux/src/empty_state/recent.rs`, `macos/Sources/Lanterna/empty_state/RecentTracker.swift`.
@@ -21,7 +21,7 @@ DATA: `<data dir>/resume.json` `{ entries: { key: ResumeEntry } }` (`position`, 
 CONTRACT: `ResumeRules` defaults: resume only when position > 15 s (`min_position`), ≥ 30 s remain (`end_margin`), below 95 % (`max_fraction`); audio files only when ≥ `AUDIO_MIN_RESUME_DURATION` = 1200 s. `ContinuePolicy { end_margin, wide_progress }`: Rust apps use `f32` progress, macOS `wide_progress = true` (`CGFloat` is `f64`) because the Swift side evaluates it; FFI `recent_is_finished`, `recent_continue_position`, `recent_continue_entries` (`macos/ffi/src/functions.rs`) take the end margin. `FilePrefs` normalised on load and set: non-finite or zero delays and rotations other than 90/180/270 count as unset. Speeds outside 0.25–4× and the default 1× also count as unset.
 RULES:
 - `log_colors` (text id of the log colour conversion, see features/log-video) is a preference of its own: it keeps an entry alive at `duration` 0, unknown ids load as text, forgetting it drops the entry when nothing else is stored (`ResumeStore::log_colors`, `set_log_colors`).
-- Images are never resumed nor listed: `RecentTracker::loaded` closes the previous file and tracks nothing.
+- Images are never resumed nor listed (`ResumePolicy::Never`, `history` false): `RecentTracker::loaded` closes the previous file and tracks nothing.
 - Damaged file: an unreadable entry is skipped and the whole file is copied to `<name>.bad` first (`set_aside_bad`); other entries survive.
 - File exists but cannot be read (locked, drive away): the store is `unreadable`, nothing is saved over it, `save` returns an error.
 - Unreachable drive: `RecentList::entries` keeps every entry; `existing_entries` filters only for display, so a file on a disconnected drive keeps its place and progress.
