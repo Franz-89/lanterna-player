@@ -200,18 +200,16 @@ impl Shared {
                 },
             )
         };
-        {
+        let replaced = {
             let mut inner = lock(&self.inner);
-            // Two starts at once (the user's and the automatic one) leave one run, not an orphan.
-            if inner.t_run.is_some() {
-                return None;
-            }
             if !setup_only {
                 inner.t_target = Some(target);
                 inner.t_original = Some(source.clone());
                 inner.follow = None;
             }
-            inner.t_run = Some(TRun {
+            // The latest start wins. A run still registered (or ended, its last event not handled yet) is
+            // stopped, so two starts at once leave one live run and no start is lost.
+            inner.t_run.replace(TRun {
                 session,
                 path,
                 phase: TPhase::Preparing,
@@ -221,7 +219,10 @@ impl Shared {
                     SubtitleSource::Generated(key) => Some(key.clone()),
                     _ => None,
                 },
-            });
+            })
+        };
+        if let Some(old) = replaced {
+            old.handle.cancel();
         }
         if announce {
             self.message(SpeechMessage::TranslateStarting);
@@ -337,9 +338,8 @@ impl Shared {
         };
         let mut remove: Vec<String> = Vec::new();
         // The host is asked before the state is locked.
-        let title = self
-            .host
-            .track_title(true, lock(&self.inner).t_target.clone());
+        let target = lock(&self.inner).t_target.clone();
+        let title = self.host.track_title(true, target);
         let select = {
             let mut inner = lock(&self.inner);
             let select = select
