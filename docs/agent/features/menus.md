@@ -5,9 +5,9 @@ description: Context menu and application menus built from one plain-data model 
 tags: [menus, context-menu, menu-bar]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T21:05:16+01:00
+timestamp: 2026-12-22T21:36:56+01:00
 covers: [core/src/menu.rs, core/src/menu/**, macos/ffi/src/menu.rs, macos/ffi/src/menu/**, windows/src/menus.rs, windows/src/menus/**, macos/Sources/Lanterna/menus/**, macos/Tests/LanternaTests/menus/**, linux/src/menus.rs, linux/src/menus/**]
-src_hash: 5275f507e09f
+src_hash: ba5ef2365c5b
 ---
 PURPOSE: every player action reachable from a menu: tracks, subtitles, speed and repeat, picture, 360, cast, speech, recent files, settings. Core decides what the menus list, in which order, what is on, checked or greyed and which keys stand beside an entry, and it builds the pages of the gear panel from the same lists; the apps draw them with native menus and run the action that is picked.
 ENTRY:
@@ -23,12 +23,12 @@ FLOW:
 DATA: fixed choices live in core: `SPEEDS`, `ROTATIONS` (core/src/media/commands.rs), `Aspect::ALL`, `SUBTITLE_SIZES`, `REPEAT_MODES`, `PROJECTIONS` (menu/model.rs), `LADDER` (sleep), `RECENT_MENU_LIMIT`, `slideshow_choices`. The aspect goes back to Automatic per file on Linux and is kept across files on macOS.
 CONTRACT:
 - `Action` says what, never how: an id is valid only for the file the menu was built for. Windows runs a modal loop in which the file can change, so it keeps the load the menu or the gear was built for (`subtitle_sync.menu_file`) and drops chapters and subtitle choices of another one; macOS and Linux check the gear's load the same way.
-- An entry names a key only when the key does that for the open kind of file (I is Picture-in-Picture for a video and the information for a picture). On macOS it names only the keys of the menu bar and ⇧X, so a letter never works in one menu and not in the other.
+- An entry names a key only when the key does that for the open kind of file (I is Picture-in-Picture for a video and the information for a picture). On macOS it names one key at most, only those of the menu bar and ⇧X, so a letter never works in one menu and not in the other.
 RULES:
 - `Availability` is the one table of what can be used: the context menu, the menu bar (`MenuRules.isEnabled`, which adds only the bare-key rule) and the gear panel read it. Everything that needs a settled file (Fill screen, Rotate, Shuffle, Log colors, Playlist) is off while one loads.
 - A file offers what its `MediaProfile` allows. A picture has its own start of the Playback menu and no Audio or Subtitles menu, sleep timer or intro; music keeps Video for the statistics. Without a file the Audio, Subtitles and Playback menus stay on: they hold preferences, the sleep timer and the phone remote.
-- While a TV plays, speed and chapters are off (it has neither). An address cannot be cast on macOS and Linux (domain/parity-matrix).
-- The compact window turns off the settings, About, the playlist, the statistics, the picture information and the phone remote: they have no room or do nothing there.
+- While a TV plays, speed, chapters and the A-B repeat are off, as entries and as keys: they act on the player here, which waits. Volume and mute also work with nothing open. Pictures cannot be cast. An address cannot be cast on macOS and Linux (domain/parity-matrix).
+- The compact window turns off the settings, About (not the keyboard shortcuts of the Mac menu bar), the playlist, the statistics, the picture information and the phone remote: they have no room or do nothing there.
 - A label that says what the entry does now (stop generating at 40 %, pause the motion) carries no check. `Action::DelayValue` and `VolumePassthrough` are lines that only show something.
 - Playback order: (picture: previous, next, slideshow, motion), Speed, Repeat, A-B, Shuffle, Playlist, Series intro, Sleep timer, Phone remote, Chapters. Video order: Statistics, (picture: Zoom, Information), Aspect, Fill screen, Rotate, 360, Log colors, Screenshot. Subtitles order: tracks, Load, Delay (±100 ms), Appearance, Second subtitle (Delay ±50 ms, Position), Sync, Generate, Spoken language, Translate.
 - Chapters show when they start as `detail` in the menus, not in the gear panel, where there is no room.
@@ -37,7 +37,7 @@ RULES:
 - Per platform:
   - Windows: context menu only; the popup writes the detail or the keys at the right edge (`entry_text`); dark theme via `uxtheme` ordinals (`enable_dark_menus`, build-dependent).
   - macOS: menu bar (App, File, Playback, Audio, Video, Window, Help) with its own layout, whose submenus fill when they open (`menuNeedsUpdate`, `MenuPart`); titles and checks of its fixed items are set in `validateMenuItem`. Items with a bare key are active only while the player window is key. `NSMenuItem`s with a submenu show no key; the menu bar copy of "Mark intro start here" drops its key, which there could only mark the start. Clock times have no leading zero, as elsewhere on the Mac.
-  - Linux: a fresh `GMenu` per opening, shared by the context menu and the title-bar button. No "Always on top" (nothing on Wayland lets an app ask for it). One key goes beside the label as `accel` (only a hint: the key handler of the window runs it); two keys, the keys of a submenu and details follow the label in brackets. Check entries are stateful `GAction`s, set from the entries at each build (`checks`), radio ones by their target (`checked_targets`).
+  - Linux: a fresh `GMenu` per opening, shared by the context menu and the title-bar button. No "Always on top" (nothing on Wayland lets an app ask for it). One key goes beside the label as `accel` (only a hint: the key handler of the window runs it); two keys, the keys of a submenu and details follow the label in brackets. Underscores are doubled (`literal`), or GTK would take one for a mnemonic. Check entries are stateful `GAction`s, set from the entries at each build (`checks`), radio ones by their target (`checked_targets`).
 GOTCHAS:
 - `text_ids` must list every text the builders use: `the_list_of_texts_is_complete` checks it, and the apps' tests check that each is in the catalog.
 - `text_by_id` (Windows) and `text_named` (Linux) search by bisection: the generated names are in alphabetical order.

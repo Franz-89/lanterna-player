@@ -308,7 +308,7 @@ fn shift_arrow_is_a_frame_while_paused_and_a_minute_otherwise() {
 }
 
 #[test]
-fn the_tv_has_no_speed_chapters_or_frames() {
+fn the_tv_has_no_speed_loop_chapters_or_frames() {
     let on_tv = Situation {
         casting: true,
         paused: true,
@@ -319,6 +319,7 @@ fn the_tv_has_no_speed_chapters_or_frames() {
         Command::SpeedReset,
         Command::NextChapter,
         Command::PreviousChapter,
+        Command::RepeatAb,
         Command::FrameStep(1),
     ] {
         assert_eq!(command.resolve(&on_tv), None, "{command:?}");

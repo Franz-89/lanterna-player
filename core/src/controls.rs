@@ -32,7 +32,8 @@ pub struct ControlsState {
 pub enum AutoHide {
     /// They stay, whatever the time: something else must change first.
     Stay,
-    /// They stay as long as they are in use.
+    /// They stay as long as they are in use, or a screen reader runs. Nothing may tell when that ends: look again
+    /// now and then.
     InUse,
     /// They stay for now: ask again after this long.
     After(Duration),
@@ -47,11 +48,10 @@ impl ControlsState {
             || !self.profile.auto_hide
             || (self.profile.play_pause && self.paused)
             || self.ended
-            || self.something_open
-            || self.screen_reader;
+            || self.something_open;
         if holds {
             AutoHide::Stay
-        } else if self.in_use {
+        } else if self.in_use || self.screen_reader {
             AutoHide::InUse
         } else if self.idle < hide_after {
             AutoHide::After((hide_after - self.idle).max(MINIMUM_WAIT))
@@ -100,14 +100,13 @@ mod tests {
     #[test]
     fn they_stay_while_something_holds_them() {
         type Change = fn(&mut ControlsState);
-        let holds: [Change; 7] = [
+        let holds: [Change; 6] = [
             |s| s.visible = false,
             |s| s.has_media = false,
             |s| s.profile = MediaProfile::for_kind(MediaKind::Audio),
             |s| s.paused = true,
             |s| s.ended = true,
             |s| s.something_open = true,
-            |s| s.screen_reader = true,
         ];
         for (i, change) in holds.into_iter().enumerate() {
             let mut s = playing();
@@ -116,6 +115,12 @@ mod tests {
             s.in_use = true;
             assert_eq!(s.auto_hide(AFTER), AutoHide::Stay, "{i} in use");
         }
+        // A screen reader that stops lets them go without a new movement, so the app has to look again.
+        let mut read_aloud = playing();
+        read_aloud.screen_reader = true;
+        assert_eq!(read_aloud.auto_hide(AFTER), AutoHide::InUse);
+        read_aloud.screen_reader = false;
+        assert_eq!(read_aloud.auto_hide(AFTER), AutoHide::Hide);
         // A still picture is never paused.
         let picture = ControlsState {
             profile: MediaProfile::for_kind(MediaKind::Image),

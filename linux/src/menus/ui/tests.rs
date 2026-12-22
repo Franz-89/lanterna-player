@@ -72,3 +72,32 @@ fn a_label_says_what_gtk_cannot_show_beside_it() {
     assert_eq!(full_label("Sala", Some("LG"), &[]), "Sala  (LG)");
     assert_eq!(full_label("About", None, &[]), "About");
 }
+
+/// GTK takes one underscore for the mark of a mnemonic and hides it.
+#[test]
+fn an_underscore_in_a_name_is_shown() {
+    let track = Entry::Item {
+        action: Action::Audio(1),
+        label: "my_track".into(),
+        detail: None,
+        keys: Vec::new(),
+        kind: ItemKind::Radio,
+        checked: true,
+        enabled: true,
+    };
+    let list = Entry::Submenu {
+        label: "a_b".into(),
+        keys: Vec::new(),
+        enabled: true,
+        items: vec![track],
+    };
+    let label = |menu: &gio::MenuModel| {
+        menu.item_attribute_value(0, "label", None)
+            .and_then(|label| label.get::<String>())
+    };
+    let section = fill(&[list]).item_link(0, "section").unwrap();
+    assert_eq!(label(&section).as_deref(), Some("a__b"));
+    let inner = section.item_link(0, "submenu").unwrap();
+    let inner = inner.item_link(0, "section").unwrap();
+    assert_eq!(label(&inner).as_deref(), Some("my__track"));
+}

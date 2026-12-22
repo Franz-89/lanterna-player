@@ -37,7 +37,7 @@ enum AutoHide {
             somethingOpen: s.settingsOpen || s.menuOpen, screenReader: s.assistiveTechnology, inUse: s.pointerOnControls || s.dragging,
             idle: s.idle)
         switch controlsAutoHide(state: state, hideAfter: Theme.hideAfter) {
-        // In use: the caller asks again when that ends.
+        // In use, or VoiceOver runs: the caller asks again at the next activity.
         case .stay, .inUse: return .stay
         case .after(let seconds): return .check(after: seconds)
         case .hide: return .hide

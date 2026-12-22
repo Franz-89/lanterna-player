@@ -4,6 +4,7 @@ use crate::media::formats::MediaKind;
 use crate::media::log_video::{LogColors, LogProfile};
 use crate::media::profile::MediaProfile;
 use crate::media::sleep::{SleepAction, SleepSetting};
+use crate::media::tracks::PREFERRED_LANGUAGES;
 use crate::speech::source::TranslateAvail;
 use crate::{AbLoop, ImageViewState};
 
@@ -346,13 +347,16 @@ fn the_compact_window_has_no_room_for_the_panels() {
 }
 
 #[test]
-fn a_tv_has_no_speed_or_chapters_and_takes_no_address() {
+fn a_tv_has_no_speed_loop_or_chapters_and_takes_no_address() {
     let on_tv = can(MenuFacts {
         casting: true,
         chapter_count: 2,
+        can_repeat_ab: true,
         ..facts(MediaKind::Video)
     });
-    assert!(!on_tv.speed && on_tv.chapters && !on_tv.chapter_jump && on_tv.cast);
+    assert!(
+        !on_tv.repeat_ab && !on_tv.speed && on_tv.chapters && !on_tv.chapter_jump && on_tv.cast
+    );
     let address = MenuFacts {
         address: true,
         ..facts(MediaKind::Video)
@@ -435,6 +439,36 @@ fn an_entry_names_only_keys_that_act_on_the_open_file() {
     assert_eq!(rotate(&s), 0, "R resets the view of a sphere");
 }
 
+/// The Mac shows one key equivalent beside an entry and drops the others.
+#[test]
+fn no_entry_of_the_mac_has_two_keys() {
+    fn check(entries: &[Entry]) {
+        for entry in entries {
+            match entry {
+                Entry::Item { label, keys, .. } => assert!(keys.len() < 2, "{label}: {keys:?}"),
+                // An entry that opens a menu shows none.
+                Entry::Submenu { items, .. } => check(items),
+                Entry::Separator => {}
+            }
+        }
+    }
+    check(&context_menu(
+        &MenuState::default(),
+        Platform::MacOs,
+        &names,
+    ));
+    for kind in MediaKind::ALL {
+        let s = state(kind);
+        check(&context_menu(&s, Platform::MacOs, &names));
+        check(&menu_part(
+            MenuPart::AudioOptions,
+            &s,
+            Platform::MacOs,
+            &names,
+        ));
+    }
+}
+
 #[test]
 fn on_the_mac_a_menu_names_only_the_keys_of_the_menu_bar() {
     let keys = |kind, wanted: &Action| {
@@ -510,6 +544,154 @@ fn the_second_subtitle_needs_another_track() {
     assert!(!item(second, &Action::SecondaryPosition(87)).unwrap().1);
 }
 
+/// The `(label, checked)` of the entries, and that all of them can be used.
+fn choices(entries: &[Entry]) -> Vec<(&str, bool)> {
+    entries
+        .iter()
+        .map(|e| match e {
+            Entry::Item {
+                label,
+                checked,
+                enabled: true,
+                ..
+            } => (label.as_str(), *checked),
+            other => panic!("not a choice: {other:?}"),
+        })
+        .collect()
+}
+
+#[test]
+fn the_sound_goes_to_the_default_device_or_to_the_chosen_one() {
+    let device = |name: &str, description: &str| AudioDevice {
+        name: name.into(),
+        description: description.into(),
+    };
+    let mut s = state(MediaKind::Video);
+    s.audio_devices = vec![
+        device("auto", "Autoselect"),
+        device("hdmi", "TV"),
+        device("usb", "Headphones"),
+    ];
+    let m = menu(&s);
+    assert_eq!(
+        choices(submenu(&m, "menu_output_device")),
+        [
+            ("windows_default", true),
+            ("TV", false),
+            ("Headphones", false)
+        ]
+    );
+    s.audio_device = Some("usb".into());
+    let m = context_menu(&s, Platform::Linux, &names);
+    let list = submenu(&m, "menu_output_device");
+    assert_eq!(
+        choices(list),
+        [
+            ("output_device_default", false),
+            ("TV", false),
+            ("Headphones", true)
+        ]
+    );
+    assert!(
+        item(list, &Action::OutputDevice(Some("usb".into())))
+            .unwrap()
+            .0
+    );
+}
+
+#[test]
+fn the_spoken_language_is_found_out_or_chosen() {
+    let mut s = state(MediaKind::Video);
+    let checked = |s: &MenuState| -> Vec<String> {
+        let m = menu(s);
+        let list = choices(submenu(&m, "menu_speech_language"));
+        assert_eq!(list.len(), 1 + PREFERRED_LANGUAGES.len());
+        assert_eq!(list[0].0, "speech_language_auto");
+        let on = list.into_iter().filter(|(_, on)| *on);
+        on.map(|(label, _)| label.to_string()).collect()
+    };
+    assert_eq!(checked(&s), ["speech_language_auto"]);
+    let code = PREFERRED_LANGUAGES[1];
+    s.speech.language = Some(code.into());
+    assert_eq!(checked(&s).len(), 1);
+    assert!(
+        item(&menu(&s), &Action::SpokenLanguage(Some(code.into())))
+            .unwrap()
+            .0
+    );
+}
+
+#[test]
+fn the_appearance_shows_size_background_and_the_kept_style() {
+    let mut s = state(MediaKind::Video);
+    let style = |s: &MenuState| item(&menu(s), &Action::ToggleKeepSubStyle);
+    let checked = |s: &MenuState, a: &Action| item(&menu(s), a).unwrap().0;
+    assert_eq!(style(&s), None, "only for subtitles that carry a style");
+    assert!(!checked(&s, &Action::ToggleSubtitleBackground));
+    for (size, _) in SUBTITLE_SIZES {
+        s.subtitle_size = size;
+        for (other, _) in SUBTITLE_SIZES {
+            assert_eq!(checked(&s, &Action::SubtitleSize(other)), other == size);
+        }
+    }
+    s.subtitle_background = true;
+    assert!(checked(&s, &Action::ToggleSubtitleBackground));
+    s.sub_style.shown = true;
+    assert_eq!(style(&s).map(|i| (i.0, i.1)), Some((false, true)));
+    s.sub_style.on = true;
+    assert_eq!(style(&s).map(|i| (i.0, i.1)), Some((true, true)));
+    s.sub_style.no_encoder = true;
+    assert_eq!(style(&s).map(|i| (i.0, i.1)), Some((false, false)));
+    let m = menu(&s);
+    assert!(labels(submenu(&m, "subtitle_appearance")).contains(&"menu_keep_sub_style_no_encoder"));
+}
+
+#[test]
+fn the_360_menu_checks_the_mode_and_the_horizon() {
+    let mut s = state(MediaKind::Video);
+    for (chosen, _) in PROJECTIONS {
+        s.projection = chosen;
+        let list = part(MenuPart::Projection, &s);
+        for (mode, _) in PROJECTIONS {
+            let entry = item(&list, &Action::Projection(mode)).unwrap();
+            assert_eq!((entry.0, entry.1), (mode == chosen, true));
+        }
+    }
+    s.level_horizon = true;
+    let level = |s: &MenuState| {
+        let i = item(&menu(s), &Action::ToggleLevelHorizon).unwrap();
+        (i.0, i.1)
+    };
+    assert_eq!(level(&s), (true, false), "a flat picture has no horizon");
+    s.facts.is_360 = true;
+    assert_eq!(level(&s), (true, false), "nor one without motion data");
+    s.facts.can_level = true;
+    assert_eq!(level(&s), (true, true));
+    s.level_horizon = false;
+    assert_eq!(level(&s), (false, true));
+}
+
+#[test]
+fn the_phone_remote_and_the_clearer_dialogue_show_whether_they_are_on() {
+    let mut s = state(MediaKind::Video);
+    let entry = |s: &MenuState, a: &Action| item(&menu(s), a).map(|i| (i.0, i.1));
+    for on in [false, true] {
+        s.remote_on = on;
+        s.clearer_dialogue = on;
+        assert_eq!(entry(&s, &Action::PhoneRemote), Some((on, true)));
+        assert_eq!(entry(&s, &Action::ToggleClearerDialogue), Some((on, true)));
+    }
+    s.facts.pip = true;
+    assert_eq!(entry(&s, &Action::PhoneRemote), Some((true, false)));
+    // Both are there with nothing open: they are kept for the next file.
+    let empty = MenuState::default();
+    assert_eq!(entry(&empty, &Action::PhoneRemote), Some((false, true)));
+    assert_eq!(
+        entry(&empty, &Action::ToggleClearerDialogue),
+        Some((false, true))
+    );
+}
+
 #[test]
 fn a_delay_can_be_reset_only_when_there_is_one() {
     let mut s = state(MediaKind::Video);
@@ -520,6 +702,39 @@ fn a_delay_can_be_reset_only_when_there_is_one() {
     s.subtitle_delay = 0.1;
     assert!(is_enabled(&s, &Action::ResetAudioDelay));
     assert!(is_enabled(&s, &Action::ResetSubtitleDelay));
+    let m = menu(&s);
+    assert_eq!(labels(submenu(&m, "delay +100 ms"))[2], "reset_delay");
+    assert!(labels(submenu(&m, "menu_audio")).contains(&"delay \u{2212}50 ms"));
+    for step in [-100, 100] {
+        assert!(is_enabled(&s, &Action::SubtitleDelay(step)));
+    }
+    s.facts.has_media = false;
+    assert!(!is_enabled(&s, &Action::ResetAudioDelay));
+}
+
+#[test]
+fn the_alignment_can_start_be_cancelled_and_be_undone() {
+    let mut s = state(MediaKind::Video);
+    let line = |s: &MenuState, a: &Action| {
+        let list = part(MenuPart::Subtitles, s);
+        let on = item(&list, a)?.1;
+        let label = list.iter().find_map(|e| match e {
+            Entry::Item { action, label, .. } if action == a => Some(label.clone()),
+            _ => None,
+        });
+        label.map(|label| (label, on))
+    };
+    let start = Action::SubtitleSync;
+    let is = |label: &str, on| Some((label.to_string(), on));
+    assert_eq!(line(&s, &start), is("subtitle_sync_audio", false));
+    s.subtitle_sync.enabled = true;
+    assert_eq!(line(&s, &start), is("subtitle_sync_audio", true));
+    s.subtitle_sync.progress = Some(12);
+    assert_eq!(line(&s, &start), is("stop 12", true));
+    s.subtitle_sync.undo = true;
+    assert_eq!(line(&s, &start), None);
+    let undo = Action::UndoSubtitleSync;
+    assert_eq!(line(&s, &undo), is("subtitle_sync_undo", true));
 }
 
 #[test]

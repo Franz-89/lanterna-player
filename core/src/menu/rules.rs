@@ -111,10 +111,10 @@ impl MenuFacts {
             mute: sound && (!self.passthrough || self.muted),
             play_pause: open && p.play_pause,
             seek: open && p.timeline,
-            // A TV has no speed.
+            // A TV has no speed, no stretch that loops and no chapters.
             speed: open && p.speed && !self.casting,
             repeat: open,
-            repeat_ab: open && self.can_repeat_ab,
+            repeat_ab: open && self.can_repeat_ab && !self.casting,
             shuffle: settled && self.playlist_count > 1,
             playlist: settled && self.playlist_count > 0 && !self.pip,
             previous_file: open && self.has_previous,

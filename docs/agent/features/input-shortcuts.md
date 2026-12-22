@@ -5,9 +5,9 @@ description: Turns keyboard, mouse, wheel, touchpad gestures and file drops into
 tags: [input, keyboard, shortcuts, mouse]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T21:11:42+01:00
+timestamp: 2026-12-22T21:36:56+01:00
 covers: [core/src/input.rs, core/src/input/**, macos/ffi/src/input.rs, macos/ffi/src/input/**, windows/src/input.rs, windows/src/input/**, macos/Sources/Lanterna/input/**, macos/Tests/LanternaTests/input/**, linux/src/input.rs, linux/src/input/**]
-src_hash: 395e95c23020
+src_hash: c404ff46db08
 ---
 PURPOSE: one player, one set of keys. Core holds what can be asked (`Command`), the rule that says what a command does now, and one keyboard table for the three platforms; the shortcuts panel, the menu key hints and the tooltips read the same rows, so they cannot name a key that does not work. An app only translates the key events of its toolkit and runs the commands.
 ENTRY:
@@ -30,7 +30,7 @@ CONTRACT:
 RULES:
 - `ROWS` is the only place a key gets a meaning. A core test forbids one chord with two commands in one mode and platform; each app tests that its translation reaches every row.
 - Same keys everywhere unless the platform forbids them; a row for some platforms only says so with `on(...)`, and the reason is in domain/parity-matrix.
-- Actions that record or compare a time (A-B marks, intro marks, chapter steps) read the player's present position (`App::position_now`, `ControlsController.positionNow`, the controller's `state()` on Linux), not the last reported copy. An A-B mark set while a seek settles uses the committed target of the seek, never the pointer of a drag.
+- Actions that record or compare a time (A-B marks, chapter steps, intro marks) read the player's present position (`App::position_now`, `ControlsController.positionNow`, the controller's `state()` on Linux), not the last reported copy. An A-B mark set while a seek settles uses the committed target of the seek, never the pointer of a drag. Intro marks also work while a TV plays and then take the TV's position (`watched_position` on Windows and Linux; `state` holds it on macOS); one that has not started yet counts as being where the player here was. A-B marks and chapter steps are off on a TV.
 - Space and Enter activate the focused bar control after reconciling focus with visible controls (`reconcile_focus` / `is_widget_activatable`), otherwise pause/fullscreen. On a focused `Mute`/`Volume` the arrows step the volume shown (the TV's while casting); the slider also takes Home (0 %), End (100 %, then 130 %, once per press) and Page Up/Down (±10 %) (`volume_key`).
 - macOS `InputController.perform(_:)` also runs the playback items of the menu bar and the phone remote's commands, so both have the keyboard's rules. `set_volume_by_key` and `set_speed` are `pub(crate)` on Linux for the same reason.
 - Gear restores logical bar focus to Settings on dismissal. Keyboard input controls the ring separately. Within gear, Right activates a focused category or choice.

@@ -385,9 +385,9 @@ impl Inner {
         }
     }
 
-    /// Where the file is at this moment, for the commands that record a time: on the TV while one plays it,
-    /// since the local player waits, hidden.
-    pub(crate) fn position_now(&self) -> f64 {
+    /// Where the user is in the file: on the TV while one plays it, since the player here waits, hidden. A TV that
+    /// has not started yet counts as being where the player here was.
+    pub(crate) fn watched_position(&self) -> f64 {
         self.cast_bar_overrides()
             .map_or_else(|| self.controller.state().position, |tv| tv.position)
     }

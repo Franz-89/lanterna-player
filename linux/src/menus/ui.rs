@@ -84,6 +84,11 @@ fn full_label(label: &str, detail: Option<&str>, keys: &[Chord]) -> String {
     }
 }
 
+/// GTK reads one underscore as the mark of a mnemonic: in the name of a file or a track it is a letter.
+fn literal(label: &str) -> String {
+    label.replace('_', "__")
+}
+
 fn menu_item(
     action: &Action,
     label: &str,
@@ -101,7 +106,7 @@ fn menu_item(
     } else {
         full_label(label, detail, keys)
     };
-    let item = gio::MenuItem::new(Some(&label), None);
+    let item = gio::MenuItem::new(Some(&literal(&label)), None);
     // An action that is never enabled greys the item out (a placeholder or a choice that needs a file).
     // A check item keeps its own action, disabled in `refresh`, so GTK still shows its check.
     let (name, target) = if enabled || kind == ItemKind::Check {
@@ -149,12 +154,12 @@ fn fill(entries: &[Entry]) -> gio::Menu {
                 enabled: true,
                 items,
             } => section.append_item(&gio::MenuItem::new_submenu(
-                Some(&full_label(label, None, keys)),
+                Some(&literal(&full_label(label, None, keys))),
                 &fill(items),
             )),
             // A disabled submenu is a greyed-out item.
             Entry::Submenu { label, keys, .. } => {
-                let item = gio::MenuItem::new(Some(&full_label(label, None, keys)), None);
+                let item = gio::MenuItem::new(Some(&literal(&full_label(label, None, keys))), None);
                 item.set_action_and_target_value(Some("player.disabled"), None);
                 section.append_item(&item);
             }

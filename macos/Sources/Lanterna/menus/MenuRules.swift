@@ -64,8 +64,8 @@ enum MenuRules {
         if command.usesBareKey && !playerWindowIsKey { return false }
         let can = menuAvailability(facts: facts)
         switch command {
-        case .open, .openAddress, .close, .fullscreen, .recentMenu: return true
-        case .about, .settings, .shortcuts: return can.panels
+        case .open, .openAddress, .close, .fullscreen, .recentMenu, .shortcuts: return true
+        case .about, .settings: return can.panels
         case .alwaysOnTop: return can.alwaysOnTop
         case .phoneRemote: return can.phoneRemote
         case .statistics: return can.statistics

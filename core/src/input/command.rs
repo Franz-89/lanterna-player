@@ -197,7 +197,7 @@ impl Situation {
             | Command::SeekStep(_)
             | Command::SeekPercent(_)
             | Command::FrameOrMinute(_) => p.timeline,
-            // Chapters, speed and frame steps do not exist on the TV.
+            // Chapters, speed, frame steps and a stretch that loops do not exist on the TV.
             Command::NextChapter | Command::PreviousChapter => p.timeline && !self.casting,
             Command::SpeedStep(_) | Command::SpeedReset => p.speed && !self.casting,
             Command::FrameStep(_) => p.frame_step && self.paused && !self.casting,
@@ -211,7 +211,7 @@ impl Situation {
             }
             Command::SkipIntro | Command::MarkIntro => p.series,
             Command::CycleSleepTimer => p.sleep_timer,
-            Command::RepeatAb => p.ab_loop,
+            Command::RepeatAb => p.ab_loop && !self.casting,
             Command::ToggleFillScreen => p.fill_screen,
             Command::TogglePip => p.pip,
             Command::Screenshot => p.screenshot,

@@ -149,6 +149,7 @@ import Testing
     @Test func thePanelsAreOffInTheCompactWindow() {
         #expect(enabled(.settings, MenuFacts(hasMedia: true)))
         #expect(enabled(.settings, MenuFacts()))
+        #expect(enabled(.shortcuts, MenuFacts(hasMedia: true, pip: true)))
         #expect(!enabled(.settings, MenuFacts(hasMedia: true, pip: true)) && !enabled(.about, MenuFacts(hasMedia: true, pip: true)))
     }
 

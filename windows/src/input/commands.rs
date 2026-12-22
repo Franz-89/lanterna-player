@@ -137,20 +137,24 @@ impl App {
         }
     }
 
-    /// Where the player is at this moment, for the commands that record or compare a time: `st` holds the
-    /// position last reported, which can be a tenth of a second old. That one stays when the player has gone on
-    /// to another file. While a TV plays the file it is the TV's position: the local player waits, hidden.
+    /// Where the player here is at this moment, for the commands that compare or record a time: `st` holds the
+    /// position last reported, which can be a tenth of a second old. That one stays when the player has gone on to
+    /// another file.
     pub(crate) fn position_now(&self) -> f64 {
-        if self.cast_active()
-            && let Some(view) = self.cast.mode.view()
-        {
-            return view.position;
-        }
         self.engine
             .player()
             .map(|player| player.state())
             .filter(|now| now.path == self.st.path)
             .map_or(self.st.position, |now| now.position)
+    }
+
+    /// Where the user is in the file: on the TV while one plays it, since the player here waits, hidden. A TV that
+    /// has not started yet counts as being where the player here was.
+    pub(crate) fn watched_position(&self) -> f64 {
+        self.cast
+            .mode
+            .view()
+            .map_or_else(|| self.position_now(), |tv| tv.position)
     }
 
     /// What the player is doing, for the rules of the core.
