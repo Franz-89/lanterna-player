@@ -5,7 +5,7 @@ description: The shared engine of the Generate subtitles feature - whisper-serve
 tags: [speech, whisper, subtitles, cache]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T18:35:20+01:00
+timestamp: 2026-12-22T19:03:12+01:00
 covers: [core/src/speech/whisper.rs, core/src/speech/whisper/**, core/src/speech/process.rs, core/src/speech/process/**, core/src/speech/runtime.rs, core/src/speech/runtime/**, core/src/speech/generation.rs, core/src/speech/generation/**, core/src/speech/planner.rs, core/src/speech/planner/**, core/src/speech/srt.rs, core/src/speech/srt/**, core/src/speech/cache.rs, core/src/speech/cache/**, core/src/speech/sidecar.rs, core/src/speech/sidecar/**, core/src/speech/coord.rs, core/src/speech/coord/**, core/src/speech/events.rs, core/src/speech/events/**, core/src/speech/source.rs, core/src/speech/source/**, core/src/speech/lang.rs, core/src/speech/lang/**, core/src/speech/mod.rs]
 src_hash: 85b4a5a967f0
 ---
@@ -27,7 +27,7 @@ CONTRACT: whisper.cpp `whisper-server` endpoints `/inference` (multipart: file, 
 RULES:
 - Shared subtitle extraction can report cue timestamps from ffmpeg's stdout during conversion. Audio sync maps these timestamps to its extraction stage.
 - Engine resolution on Linux and macOS (`runtime::resolve`, first match wins): `LANTERNA_WHISPER_SERVER`; `whisper-server` beside the executable (the Flatpak ships one, built with Vulkan); the engine downloaded into the models folder (never inside the Flatpak); `whisper-server` on `PATH` (absolute entries only, so the current folder never supplies the engine); else download the pinned component, except in the Flatpak (`in_flatpak`). Windows has one pinned engine in the models folder.
-- Local servers are loopback only: `server_args` passes `--host 127.0.0.1 --port <p>`; the client (`core/src/speech/http.rs`) connects to `127.0.0.1:<port>` only. whisper-server has no API key option, so the protection is the loopback bind plus the port check.
+- Local servers are loopback only: `server_args` passes `--host 127.0.0.1 --port <p>`; the client (`core/src/speech/http.rs`, limits 16 KiB head and 64 MiB body over the shared client in `core/src/common/http.rs`) connects to `127.0.0.1:<port>` only. whisper-server has no API key option, so the protection is the loopback bind plus the port check.
 - Port check: the port is chosen before the child binds it (`free_port`), so `start_with_fresh_port` retries up to `PORT_ATTEMPTS` 3 times; after the health check `confirm_port_is_ours` accepts the port only if the child is still alive after a settle time (300 ms) and something holds the port (a child that lost the bind race quits, and an impostor answering the health check would otherwise be trusted).
 - Children die with Lanterna (`ManagedChild`, per platform): Windows job object, Linux `PR_SET_PDEATHSIG`, macOS a watchdog shell. Thread count `thread_count(logical)` = logical / 2 clamped 2..8; processor path adds `-ng`.
 - Hallucinations whisper invents on silence or music (`HALLUCINATIONS`, such as "Thank you.") are dropped from every transcript, except that "Thank you." and "Thanks for watching!" stay when the language is English and the chunk has speech that is not one of the invented lines.

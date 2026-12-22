@@ -16,7 +16,7 @@ serde_json = "1.0.157"
 thiserror = "2.0.21"
 subtle = "2.6.1"
 toml = "1.2.3"
-# Only with the `https-download` feature (Linux and macOS): the verified HTTPS download of the speech components.
+# Only with the `pinned-download` feature: the verified download of one pinned file (speech components, Windows updater).
 sha2 = { version = "0.11", optional = true }
 # TLS with `ring` and the bundled web roots: ureq's own `rustls` feature would pull aws-lc (a C++/CMake build).
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"], optional = true }
@@ -42,14 +42,16 @@ version = "0.101"
 features = ["Win32_Foundation", "Win32_Graphics_Imaging", "Win32_System_Com", "Win32_System_Com_StructuredStorage"]
 
 [features]
-https-download = ["dep:sha2", "dep:ureq", "dep:rustls"]
+pinned-download = ["dep:sha2"]
+# The `ureq` transport of that download (Linux and macOS); Windows brings its own, over WinHTTP.
+https-download = ["pinned-download", "dep:ureq", "dep:rustls"]
 subtitle-sync = ["dep:alass-core", "dep:webrtc-vad"]
 
 [dev-dependencies]
 tempfile = "3.27.0"
 
-# The tests of the optional HTTPS download run with the plain `cargo test -p lanterna-core` on Linux
-# and macOS; Windows never builds that feature.
+# The tests of the optional download run with the plain `cargo test -p lanterna-core`: the `ureq` ones on
+# Linux and macOS, the ones with a fake transport everywhere.
 [target.'cfg(unix)'.dev-dependencies.lanterna-core]
 path = "."
 features = ["https-download"]
@@ -60,4 +62,4 @@ features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"]
 
 [target.'cfg(windows)'.dev-dependencies.lanterna-core]
 path = "."
-features = ["subtitle-sync"]
+features = ["subtitle-sync", "pinned-download"]
