@@ -13,7 +13,7 @@ A file is reached when it is one of the three pages, or when a reached file name
 attribute of a page (src, href, poster, srcset, content), `url(...)` and `@import` in CSS, or a
 quoted path (or `new URL('x', base)`) in a script, taken relative to the file and to the site
 root. The kit also loads parts by name (`data-ui="files"` loads assets/ui/files/*, `data-fx`,
-`data-moment` likewise); those folders are taken whole (without their demo.html), and so is assets/icons, whose files are
+`data-moment` likewise); those folders are taken whole (without their demo.html), and so are fonts/ (with its licence) and assets/icons, whose files are
 picked by name from diagram text (its demo page is left out). A new kit module loaded by a computed name needs a line in
 DYNAMIC below.
 """
@@ -28,7 +28,7 @@ PAGES = ["index.html", "compare.html", "formats.html"]
 ORIGIN = "https://lanternaplayer.com/"
 # Folders taken whole: (attribute on a page, folder holding one sub-folder per value).
 DYNAMIC = [("data-ui", "assets/ui"), ("data-fx", "assets/effects"), ("data-moment", "assets/moments")]
-WHOLE_DIRS = ["assets/icons"]
+WHOLE_DIRS = ["assets/icons", "fonts"]
 TEXT_SUFFIXES = {".html", ".css", ".js", ".mjs"}
 # Files a page may name that the site does not carry itself (served by the deploy workflow).
 EXTERNAL_PREFIXES = ("flatpak/",)

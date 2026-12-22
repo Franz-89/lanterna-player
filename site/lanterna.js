@@ -201,9 +201,19 @@ function renderPlayer() {
   if (pipEl) pipEl.hidden = !state.pip;
 }
 
+// The tour MP4 is attached once: when the player is first on screen, or at once when any input
+// asks to play it (Save-Data connections wait for that).
+let tourLoaded = false;
+function loadTour() {
+  if (tourLoaded || !videoEl) return;
+  tourLoaded = true;
+  videoEl.src = window.innerWidth < 900 ? 'media/tour-720.mp4' : 'media/tour-1080.mp4';
+}
+
 function togglePlay(fromUser = true) {
   if (!videoEl) return;
   if (videoEl.paused || videoEl.ended) {
+    loadTour();
     const p = videoEl.play();
     if (p && typeof p.catch === 'function') p.catch(() => renderPlayer());
     if (fromUser) {
@@ -313,32 +323,26 @@ if (videoEl) {
   videoEl.muted = true;
   videoEl.volume = state.volume / 100;
   // Paint the poster first. The MP4 is fetched only once the player is on screen, never on
-  // Save-Data connections (a click on the player still loads it), and it pauses while off screen.
+  // Save-Data connections until something asks to play it, and it pauses while off screen.
   const saveData = Boolean(navigator.connection && navigator.connection.saveData);
-  let loaded = false;
   let autoPaused = false;
-  function loadTour() {
-    if (loaded) return;
-    loaded = true;
-    videoEl.autoplay = !motionPreference.matches;
-    videoEl.src = window.innerWidth < 900 ? 'media/tour-720.mp4' : 'media/tour-1080.mp4';
-    if (videoEl.autoplay) videoEl.play().catch(renderPlayer);
+  function autoplayTour() {
+    loadTour();
+    if (!motionPreference.matches) videoEl.play().catch(renderPlayer);
   }
   if ('IntersectionObserver' in window) {
     new IntersectionObserver(entries => {
       const visible = entries[entries.length - 1].isIntersecting;
-      if (visible && !loaded) { if (!saveData) loadTour(); }
+      if (visible && !tourLoaded) { if (!saveData) autoplayTour(); }
       else if (visible && autoPaused && !motionPreference.matches) videoEl.play().catch(renderPlayer);
-      else if (!visible && loaded && !videoEl.paused) { autoPaused = true; videoEl.pause(); }
+      else if (!visible && tourLoaded && !videoEl.paused) { autoPaused = true; videoEl.pause(); }
     }).observe(winEl);
   } else if (!saveData) {
-    requestAnimationFrame(() => requestAnimationFrame(loadTour));
+    requestAnimationFrame(() => requestAnimationFrame(autoplayTour));
   }
   videoEl.addEventListener('play', () => { autoPaused = false; });
-  winEl.addEventListener('pointerdown', loadTour, { once: true });
   motionPreference.addEventListener('change', () => {
     if (motionPreference.matches) {
-      videoEl.autoplay = false;
       videoEl.pause();
     }
   });
@@ -479,7 +483,21 @@ let pointerInPlayer = false;
 function inPlayerArea(node) {
   return Boolean(node && node.nodeType === 1 && ((winEl && winEl.contains(node)) || (controlsSection && controlsSection.contains(node))));
 }
+// A press inside the player arms the shortcuts; moving focus out, scrolling the page with the
+// wheel or touch, or the player leaving the screen disarms them, so PageDown and the arrows
+// scroll again.
 document.addEventListener('pointerdown', e => { pointerInPlayer = inPlayerArea(e.target); }, true);
+document.addEventListener('focusin', e => { if (!inPlayerArea(e.target)) pointerInPlayer = false; });
+document.addEventListener('wheel', () => { pointerInPlayer = false; }, { passive: true });
+document.addEventListener('touchmove', () => { pointerInPlayer = false; }, { passive: true });
+if ('IntersectionObserver' in window) {
+  const onScreen = new Set();
+  const areaObserver = new IntersectionObserver(entries => {
+    entries.forEach(en => (en.isIntersecting ? onScreen.add(en.target) : onScreen.delete(en.target)));
+    if (!onScreen.size) pointerInPlayer = false;
+  });
+  [winEl, controlsSection].forEach(el => el && areaObserver.observe(el));
+}
 
 function isPlayerContextActive() {
   return isFullscreenActive() || inPlayerArea(document.activeElement) || pointerInPlayer;
