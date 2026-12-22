@@ -160,7 +160,8 @@ pub fn debug_show() {
             let _ = PostThreadMessageW(thread, WM_QUIT, WPARAM(0), LPARAM(0));
         });
         let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+        // -1 is an error, not a message: stop instead of spinning.
+        while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }

@@ -5,9 +5,9 @@ description: The short clip of a photo (Google, Samsung, HEIF, iPhone) - how it 
 tags: [core, windows, macos, linux, image, playback, playlist]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T17:50:01+01:00
+timestamp: 2026-12-22T19:06:32+01:00
 covers: [core/src/image/motion.rs, core/src/image/motion/**, core/src/common/xmp.rs, core/src/engine/player/motion.rs, core/src/engine/player/clip_steps.rs, core/tests/integration/motion.rs]
-src_hash: 03fc4ac6dc6f
+src_hash: 8003ef769cba
 ---
 PURPOSE: play the clip that a phone stores with a photo, once and with sound, then show the photo again as it was.
 ENTRY: `find_motion(path, &ImageMeta)` (core/src/image/motion.rs); `Player::toggle_motion`, `play_motion`, `stop_motion`, `motion_available` (engine/player/motion.rs); `Shared::step_playlist` (engine/player/clip_steps.rs).
@@ -15,7 +15,7 @@ ENTRY: `find_motion(path, &ImageMeta)` (core/src/image/motion.rs); `Player::togg
 FLOW:
 1. Load of a JPEG, HEIF or AVIF: the detection worker (`detect_file`, engine/player.rs) reads the metadata once for the panorama (features/video-360) and for the clip. `on_loaded` stores `FileCtx.motion` and says `ImageDetails.motion`.
 2. Toggle → `start_motion`: file-local `keep-open=yes`, `video-add <url> select` adds all the tracks of the clip to the loaded file, `aid` = its audio. Url: `slice://start-end@path`, or the `.mov`. A second play selects the same tracks from 0.
-3. `eof-reached` (`motion_event`), toggle, another file or a 360 view → `stop_motion_locked`: picture track, `aid`, pause, clock at 0, then `keep-open` as it was.
+3. `eof-reached` (`motion_event`), toggle, another file or a 360 view → `stop_motion_locked`: picture track, `aid`, pause, clock at 0, then `keep-open` as it was, once the clock is back at the start. Events of the clip that reach the event thread after it stopped (stopped soon after the start, or started again at once) are dropped when their value is not mpv's current one.
 DATA: `MotionSource::Embedded { offset, len } | Sidecar(PathBuf)`; `PlaybackState.motion` (playing now); `FileCtx.motion_play`, `motion_tracks`, `rendering_waiting`.
 - Google: XMP `Container:Directory` lengths, or `MicroVideoOffset`, both counted from the end of the file. HEIF/AVIF: top-level `mpvd` box. Samsung JPEG: `MotionPhoto_Data` in the `SEFH` trailer. iPhone: MakerNote tag 0x0011 (image/meta/apple.rs) equal to `com.apple.quicktime.content.identifier` of the `.mov` with the same name.
 RULES:

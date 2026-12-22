@@ -109,12 +109,14 @@ pub(super) fn render(
             .collect::<Vec<u8>>()
     });
     let eight = |channel: usize, v: u16| to_8_bit[channel][usize::from(v)];
-    let rgb = pixels
-        .as_chunks::<3>()
-        .0
-        .iter()
-        .flat_map(|px| [eight(0, px[0]), eight(1, px[1]), eight(2, px[2])])
-        .collect();
+    let mut rgb = Vec::with_capacity(pixels.len());
+    rgb.extend(
+        pixels
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|px| [eight(0, px[0]), eight(1, px[1]), eight(2, px[2])]),
+    );
     Ok(Rendered {
         width: width as u32,
         height: height as u32,

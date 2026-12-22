@@ -14,3 +14,7 @@ translation_local_unavailable = "La traduzione su questo computer non è disponi
 # Reasons shown by the session while it keeps the computer awake
 inhibit_playing = "Riproduzione di un video"
 inhibit_casting = "Trasmissione alla TV"
+
+# Subtitles saved next to the video (the Flatpak cannot write there)
+setting_save_subtitles_sandboxed = "Non disponibile qui: Flatpak non può scrivere accanto ai video."
+osd_subtitles_not_saved = "Impossibile salvare i sottotitoli accanto al video: la cartella è di sola lettura."

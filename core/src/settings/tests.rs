@@ -249,6 +249,21 @@ fn values_an_older_version_did_not_understand_survive_a_save() {
 }
 
 #[test]
+fn a_key_only_a_newer_version_knows_survives_a_save_when_everything_else_parses() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = "volume = 80\nfuture_key = \"keep\"\n\n[future_table]\nx = 1\n";
+    std::fs::write(dir.path().join(SETTINGS_FILE), text).unwrap();
+    let mut s = Settings::load(dir.path()).unwrap();
+    s.volume = 90;
+    s.save(dir.path()).unwrap();
+    let saved: toml::Table =
+        toml::from_str(&std::fs::read_to_string(dir.path().join(SETTINGS_FILE)).unwrap()).unwrap();
+    assert_eq!(saved["future_key"].as_str(), Some("keep"));
+    assert_eq!(saved["future_table"]["x"].as_integer(), Some(1));
+    assert_eq!(saved["volume"].as_integer(), Some(90));
+}
+
+#[test]
 fn a_setting_changed_in_this_session_wins_over_the_preserved_value() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(

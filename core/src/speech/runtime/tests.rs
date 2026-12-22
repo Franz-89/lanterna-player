@@ -185,3 +185,25 @@ fn an_empty_or_relative_path_entry_never_names_the_engine() {
         Resolution::Found(_)
     ));
 }
+
+#[test]
+fn an_engine_of_the_models_folder_without_a_record_is_adopted_but_a_found_one_is_not() {
+    let models = tempfile::tempdir().unwrap();
+    let empty = OsString::new();
+    let dir = COMPONENT.install_dir(models.path());
+    std::fs::create_dir_all(&dir).unwrap();
+    program(&dir, COMPONENT.marker.unwrap());
+    let src = sources(models.path(), &empty);
+    assert!(matches!(resolve(&src), Resolution::Found(_)));
+    assert!(dir.join(Component::STAMP_FILE).is_file());
+    // A program on the path leaves the models folder alone.
+    let other = tempfile::tempdir().unwrap();
+    let path_dir = tempfile::tempdir().unwrap();
+    program(path_dir.path(), WHISPER);
+    let path_var = std::env::join_paths([path_dir.path()]).unwrap();
+    assert!(matches!(
+        resolve(&sources(other.path(), &path_var)),
+        Resolution::Download(_) | Resolution::Found(_)
+    ));
+    assert!(!COMPONENT.install_dir(other.path()).exists());
+}

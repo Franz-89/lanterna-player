@@ -263,32 +263,42 @@ fn current_choices_are_checked() {
 }
 
 #[test]
-fn an_audio_file_has_no_aspect_360_or_picture_in_picture() {
-    let disabled = |e: &Entry| match e {
-        Entry::Submenu { enabled, .. } | Entry::Item { enabled, .. } => !enabled,
+fn an_audio_file_has_no_picture_in_picture_and_only_statistics_in_video() {
+    let enabled = |e: &Entry| match e {
+        Entry::Submenu { enabled, .. } | Entry::Item { enabled, .. } => *enabled,
         Entry::Separator => false,
     };
     let mut s = state();
-    let video = build(&s);
     s.profile = MediaProfile::for_kind(MediaKind::Audio);
-    let audio = build(&s);
-    let titles = [i18n::menu_video(), i18n::picture_in_picture()];
-    let named = |entries: &[Entry]| -> Vec<bool> {
-        entries
-            .iter()
-            .filter(|e| match e {
-                Entry::Submenu { label, .. } => titles.contains(&label.as_str()),
+    let entries = build(&s);
+    let pip = entries
+        .iter()
+        .find(|e| {
+            matches!(
+                e,
                 Entry::Item {
                     action: Action::TogglePip,
                     ..
-                } => true,
-                _ => false,
-            })
-            .map(disabled)
-            .collect()
-    };
-    assert_eq!(named(&video), vec![false; 2]);
-    assert_eq!(named(&audio), vec![true; 2]);
+                }
+            )
+        })
+        .expect("picture in picture entry");
+    assert!(!enabled(pip));
+    let video = entries
+        .iter()
+        .find(|e| matches!(e, Entry::Submenu { label, .. } if label == i18n::menu_video()))
+        .expect("video submenu");
+    // Statistics must stay reachable; everything that has no meaning for sound stays off.
+    assert!(enabled(video));
+    let on: Vec<&Entry> = items(video).iter().filter(|e| enabled(e)).collect();
+    assert_eq!(on.len(), 1);
+    assert!(matches!(
+        on[0],
+        Entry::Item {
+            action: Action::ShowStatistics,
+            ..
+        }
+    ));
 }
 
 #[test]

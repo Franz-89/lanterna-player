@@ -67,7 +67,7 @@ extension ControlsController {
             let maximum = cast.isActive ? VolumeTrack.normalVolume : VolumeTrack.maxVolume
             let step = Double(player?.settings?.volumeStep ?? 5)
             guard let change = Self.volumeFocusKey(
-                on: bar.focused, bar: bar, keyCode: event.keyCode, shift: shift, current: state.volume, maximum: maximum, step: step)
+                on: bar.focused, bar: bar, keyCode: event.keyCode, repeating: event.isARepeat, shift: shift, current: state.volume, maximum: maximum, step: step)
             else { return false }
             activity()
             setVolume(change.volume / volumeRange)
@@ -79,6 +79,9 @@ extension ControlsController {
     func activity() {
         lastActivity = Date()
         showControls()
+        // A check already armed looks at `lastActivity` when it fires and waits again for what is left, so the pointer
+        // moving 60 times a second does not need a new timer and a new look at the system state each time.
+        if view.isShown, idleTimer?.isValid == true { return }
         reschedule()
     }
 

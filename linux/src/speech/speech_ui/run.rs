@@ -25,6 +25,11 @@ impl Inner {
             return;
         };
         let settings = self.controller.settings();
+        let save_next_to_video = self.save_next_to_video(
+            Path::new(&info.path),
+            settings.save_subtitles_next_to_video,
+            true,
+        );
         let handle = Handle::new();
         let (session, config) = {
             let mut speech = self.speech.borrow_mut();
@@ -48,7 +53,7 @@ impl Inner {
                 position: Arc::clone(&speech.position),
                 stop: Arc::clone(&handle.stop),
                 slot: Arc::clone(&handle.slot),
-                save_next_to_video: settings.save_subtitles_next_to_video,
+                save_next_to_video,
                 feed: Arc::clone(&speech.feed),
                 feed_run,
             };
@@ -72,7 +77,6 @@ impl Inner {
             || i18n::text(Key::OsdSpeechStarting).to_string(),
             theme::OSD_HOLD,
         );
-        self.speech_menu_changed();
     }
 
     /// Ends the run. `notice` shows that it was stopped.
@@ -89,7 +93,6 @@ impl Inner {
             };
             self.osd(move || i18n::text(key).to_string(), theme::OSD_HOLD);
         }
-        self.speech_menu_changed();
     }
 
     /// A file was loaded: a run belongs to the file it started on; and generated subtitles from

@@ -54,6 +54,15 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     private var pendingState: PlaybackState?
     private var deliveryScheduled = false
     private var missedFileInfo: MediaInfo?
+    /// The files asked for that have not loaded or failed yet (see `OpenGate`). Guarded by `lock`.
+    private var gate = OpenGate()
+
+    /// A file the user asked for is being opened and has not loaded or failed yet. While it is true the menus grey the
+    /// entries that need a settled file, like the other apps do.
+    var loading: Bool { lock.withLock { gate.isLoading } }
+
+    private func beginOpening() { lock.withLock { gate.began() } }
+    private func endOpening() { lock.withLock { gate.settled() } }
 
     /// Creates the player in render-API mode. Throws when libmpv or the data folder cannot be used.
     init() throws {
@@ -96,8 +105,19 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
 
     /// Opens a file before the window exists (start-up, on its own thread): nothing plays yet, so nothing
     /// has to be kept when it fails.
-    func open(_ path: String) throws {
-        try player?.open(path: path)
+    func open(_ request: MediaFiles.OpenRequest) throws {
+        beginOpening()
+        do { try openNow(request) } catch {
+            endOpening()
+            throw error
+        }
+    }
+
+    private func openNow(_ request: MediaFiles.OpenRequest) throws {
+        switch request {
+        case .single(let path): try player?.open(path: path)
+        case .playlist(let paths): try player?.openFiles(paths: paths)
+        }
     }
 
     /// Opens a request from the window. The checks that can refuse it (a folder, a vanished path) and the
@@ -110,9 +130,13 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
         unsupportedRaw: (@Sendable (String) -> Void)? = nil,
         failed: @escaping @Sendable (String) -> Void
     ) {
+        beginOpening()
         commands.async { [self] in
             if let reason = MediaFiles.refusal(for: request) {
-                DispatchQueue.main.async { refused(reason) }
+                DispatchQueue.main.async { [self] in
+                    endOpening()
+                    refused(reason)
+                }
                 return
             }
             DispatchQueue.main.async { [self] in
@@ -121,20 +145,27 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
                 speech?.opening()
                 subtitleSync?.tracksChanged()
                 commands.async { [self] in
-                    guard let player else { return }
+                    guard let player else { return DispatchQueue.main.async { [self] in endOpening() } }
                     do {
                         switch request {
                         case .single(let path): try player.open(path: path)
                         case .playlist(let paths): try player.openFiles(paths: paths)
                         }
                     } catch LanternaError.UnsupportedRaw(let maker) {
-                        DispatchQueue.main.async {
+                        DispatchQueue.main.async { [self] in
+                            endOpening()
                             if let unsupportedRaw { unsupportedRaw(maker) } else { refused(Strings.unsupportedRaw(maker)) }
                         }
                     } catch LanternaError.OpenRefused(let message) {
-                        DispatchQueue.main.async { refused(message) }
+                        DispatchQueue.main.async { [self] in
+                            endOpening()
+                            refused(message)
+                        }
                     } catch {
-                        DispatchQueue.main.async { failed("\(error)") }
+                        DispatchQueue.main.async { [self] in
+                            endOpening()
+                            failed("\(error)")
+                        }
                     }
                 }
             }
@@ -264,6 +295,7 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
         Timing.markLoaded()
         Timing.mark("fileLoaded")
         DispatchQueue.main.async { [self] in
+            lock.withLock { gate.loaded() }
             if let handler = onFileLoaded {
                 handler(info)
             } else {
@@ -277,11 +309,17 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     }
 
     func onError(message: String) {
-        DispatchQueue.main.async { [self] in onError?(message) }
+        DispatchQueue.main.async { [self] in
+            endOpening()
+            onError?(message)
+        }
     }
 
     func onAddressError(message: String) {
-        DispatchQueue.main.async { [self] in onAddressError?(message) }
+        DispatchQueue.main.async { [self] in
+            endOpening()
+            onAddressError?(message)
+        }
     }
 
     func onPlaybackRestarted() {}

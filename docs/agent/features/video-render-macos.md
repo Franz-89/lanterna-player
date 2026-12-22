@@ -5,16 +5,16 @@ description: macOS video output: libmpv render API into a CAOpenGLLayer, EDR/HDR
 tags: [macos, video, hdr, opengl]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T15:37:26+01:00
+timestamp: 2026-12-22T19:06:32+01:00
 covers: [macos/Sources/Lanterna/video/**, macos/Tests/LanternaTests/video/**]
-src_hash: 6a0ba7b30a91
+src_hash: aa6ba412bfa9
 ---
 PURPOSE: draw mpv frames on macOS with the render API (no mpv window), keep HDR videos in extended dynamic range (EDR) on capable screens, and supply cover art for audio files and artwork for Now Playing.
 ENTRY: macos/Sources/Lanterna/video/VideoRenderer.swift `makeVideoRenderer` (called in app/Startup.swift off the main thread); GLRenderer (`LanternaGLRenderer`), GLVideoLayer, VideoView (created in app/AppDelegate.swift), CoverArtLoader (AppDelegate `covers`), ArtworkGenerator.shared, LibMpv.path.
 FLOW:
 1. Startup: `makeVideoRenderer()` finds `LanternaGLRenderer` by name (so only GLRenderer.swift carries the OpenGL deprecation). `attach(player:)` makes the CGL context (GL 3.2 core, 8-bit) and calls `player.attachGlRenderer(host:)`; must run before `Player.open`.
 2. `VideoView.show(renderer:)` adds `GLVideoLayer` (a `CAOpenGLLayer`, not asynchronous) as sublayer; `onFrameReady` (RenderHost callback from mpv threads) marks `frameReady` and `setNeedsDisplay` on main.
-3. `GLVideoLayer.draw` → `player.renderFrame(fbo, w, h, flipY: true)` into the layer's framebuffer. For 360 (`shownProjection().isSphere`) mpv renders the flat picture into `SpherePass`'s offscreen texture (`SpherePass.sourceSize`, using `Projection.eac` for GoPro MAX) only when a new frame arrived, then the pass draws the perspective view (features/video-360).
+3. `GLVideoLayer.draw` → `player.renderFrame(fbo, w, h, flipY: true)` into the layer's framebuffer. For 360 (`shownSphere()`: the projection only for a sphere, nothing for a flat frame) mpv renders the flat picture into `SpherePass`'s offscreen texture (`SpherePass.sourceSize`, using `Projection.eac` for GoPro MAX) only when a new frame arrived, then the pass draws the perspective view (features/video-360).
 4. HDR: `fileLoaded(hasVideo, headroom)` marks colours unknown; the first frame triggers `checkColour` on `colourQueue` (reads `video-out-params/gamma`, the picture after the video filters; `logColorsChanged()` repeats the check when the log colour conversion has changed in mpv's output) → `decide` → `HDRPolicy.output(gamma, headroom)`. EDR → set mpv `target-trc=pq`, `target-prim=display-p3`, `target-peak=<headroom*100 nits, 101..10000>`, `dither-depth=no`; SDR → all `auto`. Pixel format changes (8-bit ↔ 16-bit float) → `onLayerChange` → `VideoView.replaceLayer` swaps the layer in one transaction.
 5. `VideoView` observes screen changes (`didChangeScreen`, `didChangeScreenParameters`) → `screenChanged(headroom:)`; headroom is the screen's `maximumPotentialExtendedDynamicRangeColorComponentValue`.
 6. Screenshots the app draws (`GLRenderer+Still.swift`, features/screenshots): on main, into an 8-bit framebuffer.

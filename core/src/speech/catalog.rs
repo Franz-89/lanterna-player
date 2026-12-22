@@ -320,12 +320,34 @@ impl Component {
             .join(self.marker.unwrap_or(self.file_name))
     }
 
+    /// File inside an unpacked engine folder that names the pinned archive it came from.
+    pub const STAMP_FILE: &'static str = ".component";
+
+    /// An unpacked engine that has no record of its archive (installed before records existed)
+    /// is taken for the one pinned now, which has not changed since the first release: the record
+    /// is written so that the next change of the pin replaces it. Best effort: errors are ignored.
+    pub fn adopt_unrecorded(&self, root: &Path) {
+        let dir = self.install_dir(root);
+        if self.marker.is_some()
+            && self.main_file(root).is_file()
+            && !dir.join(Self::STAMP_FILE).exists()
+        {
+            let _ = std::fs::write(dir.join(Self::STAMP_FILE), self.sha256);
+        }
+    }
+
     /// A model file is there with the pinned size, or a zip's marker file is there. The full hash is
-    /// checked when downloading.
+    /// checked when downloading. An unpacked engine that records another pinned archive than this
+    /// one is out of date and counts as not installed, so it is downloaded again; one with no record
+    /// (installed before the record existed) keeps working.
     pub fn installed(&self, root: &Path) -> bool {
         let file = self.main_file(root);
         match self.marker {
-            Some(_) => file.is_file(),
+            Some(_) => {
+                file.is_file()
+                    && std::fs::read_to_string(self.install_dir(root).join(Self::STAMP_FILE))
+                        .map_or(true, |recorded| recorded.trim() == self.sha256)
+            }
             None => {
                 self.is_pinned()
                     && std::fs::metadata(&file).is_ok_and(|m| m.is_file() && m.len() == self.size)
@@ -510,6 +532,11 @@ pub fn missing_components(
     engine: Option<&'static Component>,
     model: &'static Component,
 ) -> Vec<&'static Component> {
+    // Every platform passes here with the engine of its own models folder: an engine installed
+    // before records existed is adopted (see `Component::adopt_unrecorded`).
+    if let Some(engine) = engine {
+        engine.adopt_unrecorded(root);
+    }
     engine
         .into_iter()
         .chain([model])

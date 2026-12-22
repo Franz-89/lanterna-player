@@ -30,21 +30,24 @@ const ILLUMINANTS: [Illuminant; 9] = [
 /// (linear, `0..=1`).
 pub(super) fn to_srgb(raw: &RawImage, developed: &Intermediate) -> Result<Vec<u16>> {
     match developed {
-        Intermediate::Monochrome(p) => Ok(p
-            .data
-            .par_iter()
-            .flat_map_iter(|&v| [display(v); 3])
-            .collect()),
+        Intermediate::Monochrome(p) => {
+            let mut out = vec![0u16; p.data.len() * 3];
+            out.par_chunks_exact_mut(3)
+                .zip(p.data.par_iter())
+                .for_each(|(px, &v)| px.fill(display(v)));
+            Ok(out)
+        }
         Intermediate::ThreeColor(p) => Ok(converted(&p.data, &Balance::<3>::of(raw)?)),
         Intermediate::FourColor(p) => Ok(converted(&p.data, &Balance::<4>::of(raw)?)),
     }
 }
 
 fn converted<const N: usize>(pixels: &[[f32; N]], balance: &Balance<N>) -> Vec<u16> {
-    pixels
-        .par_iter()
-        .flat_map_iter(|px| balance.srgb(px).map(display))
-        .collect()
+    let mut out = vec![0u16; pixels.len() * 3];
+    out.par_chunks_exact_mut(3)
+        .zip(pixels.par_iter())
+        .for_each(|(dst, px)| dst.copy_from_slice(&balance.srgb(px).map(display)));
+    out
 }
 
 /// The 16 bit sRGB value of the linear `v`.

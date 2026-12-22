@@ -64,7 +64,10 @@ fn only_the_button_or_an_unanswered_deadline_goes_ahead() {
 fn only_suspend_and_shutdown_call_the_system() {
     let power = RecordingPower::default();
     for action in SleepAction::ALL {
-        run_power(&power, action).unwrap();
+        let result = std::rc::Rc::new(std::cell::Cell::new(false));
+        let seen = std::rc::Rc::clone(&result);
+        run_power(&power, action, Box::new(move |r| seen.set(r.is_ok())));
+        assert!(result.get());
     }
     assert_eq!(*power.calls.borrow(), ["suspend", "shutdown"]);
 }
