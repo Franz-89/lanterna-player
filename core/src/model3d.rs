@@ -4,23 +4,29 @@
 //! format, `normals` (missing normals), `mesh` (what the loaders of plain triangle meshes share),
 //! `texture` (decoding images after the scene is shown).
 
-pub mod error;
-pub mod format;
-pub(crate) mod mesh;
-pub(crate) mod normals;
-pub(crate) mod scan;
-pub mod scene;
-pub mod texture;
+pub mod camera;
+pub mod math;
 
+mod color;
+mod error;
+mod format;
 mod gltf;
+mod mesh;
+mod normals;
 mod obj;
 mod ply;
+mod resource;
+mod scan;
+mod scene;
 mod stl;
+mod texture;
 
 use std::path::Path;
 
+pub use camera::OrbitCamera;
 pub use error::ModelError;
 pub use format::{EXTENSIONS, ModelFormat, format_of_path, sniff};
+pub use math::{DepthRange, Mat3, Mat4};
 pub use scene::{
     AlphaMode, Bounds, Material, Part, Scene, Texture, TextureRef, TextureSource, TextureTransform,
     UpAxis, Vertex, Warning, Wrap,
@@ -55,3 +61,6 @@ pub fn load_bytes(
 pub(crate) mod testing;
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod robustness;

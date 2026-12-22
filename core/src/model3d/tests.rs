@@ -49,6 +49,28 @@ fn load_bytes_dispatches_on_the_given_format() {
     assert_eq!(scene.up, UpAxis::Z);
     assert!(matches!(
         load_bytes(b"", ModelFormat::Obj, None),
-        Err(ModelError::Unsupported(_))
+        Err(ModelError::Empty)
     ));
+}
+
+#[test]
+fn bounds_survive_coordinates_at_the_edge_of_f32() {
+    let b = Bounds {
+        min: [-f32::MAX; 3],
+        max: [f32::MAX; 3],
+    };
+    assert_eq!(b.center(), [0.0; 3]);
+    assert_eq!(b.radius(), f32::MAX);
+    let b = Bounds {
+        min: [f32::MAX / 2.0; 3],
+        max: [f32::MAX; 3],
+    };
+    assert!(b.center().iter().all(|c| c.is_finite() && *c > 0.0));
+    assert!(b.radius().is_finite());
+    let b = Bounds {
+        min: [1.0, 2.0, 3.0],
+        max: [3.0, 6.0, 9.0],
+    };
+    assert_eq!(b.center(), [2.0, 4.0, 6.0]);
+    assert!((b.radius() - 0.5 * 56.0f32.sqrt()).abs() < 1e-6);
 }

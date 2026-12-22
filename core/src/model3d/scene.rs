@@ -13,8 +13,11 @@ use super::format::ModelFormat;
 pub struct Vertex {
     pub position: [f32; 3],
     pub normal: [f32; 3],
+    /// Texture coordinates with the origin at the top left of the image (v grows downwards), as
+    /// the decoded textures are stored; every loader converts to it.
     pub uv: [f32; 2],
-    /// RGBA, multiplies the material's base colour; white when the file has no vertex colours.
+    /// RGBA bytes that multiply the material's base colour (white when the file has no vertex
+    /// colours). The colour is sRGB-encoded like the textures; alpha is linear.
     pub color: [u8; 4],
 }
 
@@ -49,7 +52,8 @@ pub enum AlphaMode {
     Blend,
 }
 
-/// A material, with the values of glTF's metallic-roughness model.
+/// A material, with the values of glTF's metallic-roughness model. `base_color` and `emissive`
+/// are linear (the textures and [`Vertex::color`] are sRGB, the renderer decodes them).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Material {
     pub name: String,
@@ -178,14 +182,22 @@ impl Bounds {
         }
     }
 
+    /// The middle of the box. Computed in `f64`, so a box that spans the whole `f32` range still
+    /// has a finite centre.
     pub fn center(&self) -> [f32; 3] {
-        std::array::from_fn(|k| 0.5 * (self.min[k] + self.max[k]))
+        std::array::from_fn(|k| (0.5 * (f64::from(self.min[k]) + f64::from(self.max[k]))) as f32)
     }
 
-    /// Half the diagonal: the radius of the sphere around the box.
-    pub fn radius(&self) -> f32 {
-        let d: [f32; 3] = std::array::from_fn(|k| self.max[k] - self.min[k]);
+    /// Half the diagonal: the radius of the sphere around the box, in `f64`.
+    pub(crate) fn radius_f64(&self) -> f64 {
+        let d: [f64; 3] = std::array::from_fn(|k| f64::from(self.max[k]) - f64::from(self.min[k]));
         0.5 * (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+    }
+
+    /// Half the diagonal: the radius of the sphere around the box. A box wider than `f32` can
+    /// hold gives `f32::MAX`.
+    pub fn radius(&self) -> f32 {
+        self.radius_f64().min(f64::from(f32::MAX)) as f32
     }
 }
 

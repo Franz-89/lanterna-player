@@ -128,7 +128,8 @@ fn quad_in_every_encoding_with_unknown_elements_around_the_vertices() {
             .find(|v| v.position == [1., 0., 0.])
             .unwrap();
         assert_eq!(green.color, [0, 255, 0, 255]);
-        assert_eq!(green.uv, [1., 0.]);
+        // The file has t = 0 at the bottom; the scene has the origin at the top.
+        assert_eq!(green.uv, [1., 1.]);
         assert!(scene.vertices.iter().all(|v| v.normal == [0., 0., 1.]));
         let first: Vec<_> = scene.indices[..3]
             .iter()
@@ -285,4 +286,119 @@ fn a_large_ascii_file_parses_in_parallel_in_order() {
         last.iter()
             .all(|&i| scene.vertices[i as usize].position[0] >= (quads - 1) as f32)
     );
+}
+
+#[test]
+fn header_counts_that_the_file_cannot_hold_are_errors_not_allocations() {
+    let huge = usize::MAX / 2;
+    for enc in ["ascii", "binary_little_endian"] {
+        for body in [
+            // The vertex element promises more vertices than there are bytes.
+            format!(
+                "element vertex {huge}\nproperty float x\nproperty float y\nproperty float z\n"
+            ),
+            // The same for faces (the `count * 3` of the reserve would overflow).
+            format!(
+                "element vertex 1\nproperty float x\nproperty float y\nproperty float z\n\
+                 element face {huge}\nproperty list uchar int vertex_indices\n"
+            ),
+            // An unused element with a count, with and without lists.
+            format!(
+                "element vertex 1\nproperty float x\nproperty float y\nproperty float z\n\
+                 element junk {huge}\nproperty list uchar int items\n\
+                 element face 1\nproperty list uchar int vertex_indices\n"
+            ),
+            format!(
+                "element vertex 1\nproperty float x\nproperty float y\nproperty float z\n\
+                 element junk {huge}\nproperty int a\nproperty float b\n"
+            ),
+            // A vertex with list properties reads one by one: the count must still be bounded.
+            format!(
+                "element vertex {huge}\nproperty float x\nproperty float y\nproperty float z\n\
+                 property list uchar int more\n"
+            ),
+        ] {
+            let text = format!("ply\nformat {enc} 1.0\n{body}end_header\n0 0 0\n");
+            assert!(
+                matches!(load(text.as_bytes()), Err(ModelError::Malformed(_))),
+                "{enc}: {body}"
+            );
+        }
+    }
+    // An element without properties takes no bytes, whatever its count.
+    let text = format!(
+        "ply\nformat binary_little_endian 1.0\nelement nothing {}\nend_header\n",
+        usize::MAX
+    );
+    assert!(matches!(
+        load(text.as_bytes()),
+        Err(ModelError::Malformed(_))
+    ));
+}
+
+#[test]
+fn a_hostile_header_is_refused_quickly() {
+    // Hundreds of thousands of lines: bounded by the header size, and no line is counted twice.
+    let mut text = String::from("ply\nformat ascii 1.0\n");
+    let started = std::time::Instant::now();
+    for _ in 0..200_000 {
+        text.push_str("comment filler filler filler\n");
+    }
+    text.push_str("end_header\n");
+    assert!(matches!(
+        load(text.as_bytes()),
+        Err(ModelError::Malformed(m)) if m.contains("header")
+    ));
+    let mut text = String::from("ply\nformat ascii 1.0\n");
+    for i in 0..100 {
+        text.push_str(&format!("element e{i} 1\nproperty float a\n"));
+    }
+    text.push_str("end_header\n");
+    assert!(matches!(
+        load(text.as_bytes()),
+        Err(ModelError::Malformed(_))
+    ));
+    let mut text = String::from("ply\nformat ascii 1.0\nelement vertex 1\n");
+    for i in 0..300 {
+        text.push_str(&format!("property float p{i}\n"));
+    }
+    text.push_str("end_header\n");
+    assert!(matches!(
+        load(text.as_bytes()),
+        Err(ModelError::Malformed(_))
+    ));
+    assert!(started.elapsed().as_secs() < 5);
+}
+
+#[test]
+fn texture_v_is_flipped_to_the_top_left_origin() {
+    use V::*;
+    let header = "element vertex 3\nproperty float x\nproperty float y\nproperty float z\n\
+        property float u\nproperty float v\nelement face 1\nproperty list uchar int vertex_indices\n";
+    let rows: [&[V]; 4] = [
+        &[F32(0.), F32(0.), F32(0.), F32(0.25), F32(0.)],
+        &[F32(1.), F32(0.), F32(0.), F32(0.5), F32(1.)],
+        &[F32(0.), F32(1.), F32(0.), F32(0.75), F32(0.25)],
+        &[U8(3), I32(0), I32(1), I32(2)],
+    ];
+    let scene = load(&ply(Encoding::Ascii, header, &rows)).unwrap();
+    let mut uvs: Vec<[f32; 2]> = scene.vertices.iter().map(|v| v.uv).collect();
+    uvs.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    assert_eq!(uvs, [[0.25, 1.0], [0.5, 0.0], [0.75, 0.75]]);
+}
+
+#[test]
+fn unused_ascii_elements_are_skipped_without_collecting_their_lines() {
+    // A million lines of an element nobody reads, then the mesh.
+    let junk = 1_000_000usize;
+    let mut text = format!(
+        "ply\nformat ascii 1.0\nelement junk {junk}\nproperty int a\n\
+         element vertex 3\nproperty float x\nproperty float y\nproperty float z\n\
+         element face 1\nproperty list uchar int vertex_indices\nend_header\n"
+    );
+    for _ in 0..junk {
+        text.push_str("7\n");
+    }
+    text.push_str("0 0 0\n1 0 0\n0 1 0\n3 0 1 2\n");
+    assert_eq!(load(text.as_bytes()).unwrap().triangle_count(), 1);
 }

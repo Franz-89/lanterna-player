@@ -9,6 +9,10 @@ use super::scene::{Scene, UpAxis, Vertex, Warning};
 
 /// Elements per task when an element is decoded in parallel.
 const CHUNK: usize = 16_384;
+/// The header of a real file is a few hundred bytes; this is far more than any needs.
+const MAX_HEADER_BYTES: usize = 1 << 20;
+const MAX_ELEMENTS: usize = 64;
+const MAX_PROPERTIES: usize = 256;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Ty {
@@ -100,12 +104,17 @@ fn parse_header(bytes: &[u8]) -> Result<Header, ModelError> {
         if pos >= bytes.len() {
             return Err(malformed("the header has no end_header line"));
         }
+        if pos > MAX_HEADER_BYTES {
+            return Err(malformed("the header is far too long"));
+        }
         let end = bytes[pos..]
             .iter()
             .position(|&b| b == b'\n')
             .map_or(bytes.len(), |i| pos + i);
         let line = String::from_utf8_lossy(&bytes[pos..end]);
-        let line_number = line_of(bytes, pos);
+        // Only an error needs the number, and finding it reads the file up to the line.
+        let line_start = pos;
+        let line_number = || line_of(bytes, line_start);
         pos = (end + 1).min(bytes.len());
         let mut words = line.split_whitespace();
         let Some(keyword) = words.next() else {
@@ -130,18 +139,26 @@ fn parse_header(bytes: &[u8]) -> Result<Header, ModelError> {
                     other => return Err(malformed(format!("unknown format {other}"))),
                 });
             }
-            ("element", [name, count]) => elements.push(Element {
-                name: (*name).to_string(),
-                count: count
-                    .parse()
-                    .map_err(|_| malformed(format!("bad element count on line {line_number}")))?,
-                props: Vec::new(),
-            }),
+            ("element", [name, count]) => {
+                if elements.len() >= MAX_ELEMENTS {
+                    return Err(malformed("the header has too many elements"));
+                }
+                elements.push(Element {
+                    name: (*name).to_string(),
+                    count: count.parse().map_err(|_| {
+                        malformed(format!("bad element count on line {}", line_number()))
+                    })?,
+                    props: Vec::new(),
+                });
+            }
             ("property", words) => {
                 let element = elements.last_mut().ok_or_else(|| {
-                    malformed(format!("property before any element on line {line_number}"))
+                    malformed(format!(
+                        "property before any element on line {}",
+                        line_number()
+                    ))
                 })?;
-                let bad = || malformed(format!("bad property on line {line_number}"));
+                let bad = || malformed(format!("bad property on line {}", line_number()));
                 let prop = match words {
                     ["list", count, item, name] => Prop {
                         name: (*name).to_string(),
@@ -155,9 +172,12 @@ fn parse_header(bytes: &[u8]) -> Result<Header, ModelError> {
                     },
                     _ => return Err(bad()),
                 };
+                if element.props.len() >= MAX_PROPERTIES {
+                    return Err(malformed("an element has too many properties"));
+                }
                 element.props.push(prop);
             }
-            _ => return Err(malformed(format!("unknown header line {line_number}"))),
+            _ => return Err(malformed(format!("unknown header line {}", line_number()))),
         }
     }
     Ok(Header {
@@ -243,11 +263,14 @@ enum Slot {
 struct VertexPlan {
     slots: Vec<Slot>,
     has_normals: bool,
+    /// The vertex has a `t` / `v` coordinate. PLY puts the texture origin at the bottom left, the
+    /// scene at the top left, so it is flipped (as OBJ's is).
+    has_v: bool,
 }
 
 fn vertex_plan(element: &Element) -> Result<VertexPlan, ModelError> {
     let mut seen = [false; 3 + 3];
-    let slots = element
+    let slots: Vec<Slot> = element
         .props
         .iter()
         .map(|p| {
@@ -280,9 +303,11 @@ fn vertex_plan(element: &Element) -> Result<VertexPlan, ModelError> {
     if !seen[..3].iter().all(|&s| s) {
         return Err(malformed("the vertex element has no x, y and z"));
     }
+    let has_v = slots.iter().any(|s| matches!(s, Slot::Uv(1)));
     Ok(VertexPlan {
         slots,
         has_normals: seen[3..].iter().all(|&s| s),
+        has_v,
     })
 }
 
@@ -312,6 +337,9 @@ fn read_vertex<S: Source>(s: &mut S, element: &Element, plan: &VertexPlan) -> Op
             Slot::Color(i) => v.color[i] = color_byte(p.ty, value),
             Slot::Uv(i) => v.uv[i] = value as f32,
         }
+    }
+    if plan.has_v {
+        v.uv[1] = 1.0 - v.uv[1];
     }
     Some(v)
 }
@@ -370,27 +398,69 @@ fn read_face<S: Source>(
     Some(())
 }
 
-/// Byte range of each of the next `count` non-blank lines from `pos`, and where the next element starts.
+/// The end of the line that starts at `pos` and where the next one starts.
+fn line_end(data: &[u8], pos: usize) -> (usize, usize) {
+    let end = data[pos..]
+        .iter()
+        .position(|&b| b == b'\n')
+        .map_or(data.len(), |i| pos + i);
+    (end, (end + 1).min(data.len()))
+}
+
+fn is_blank(line: &[u8]) -> bool {
+    line.iter().all(|b| b.is_ascii_whitespace())
+}
+
+/// Byte range of each of the next `count` non-blank lines from `pos`, and where the next element
+/// starts. `count` must not be more than the bytes that remain (see [`fits`]).
 fn lines(data: &[u8], mut pos: usize, count: usize) -> Option<(Vec<(usize, usize)>, usize)> {
-    let mut out = Vec::with_capacity(count);
+    let mut out = Vec::with_capacity(count.min(data.len().saturating_sub(pos)));
     while out.len() < count {
         if pos >= data.len() {
             return None;
         }
-        let end = data[pos..]
-            .iter()
-            .position(|&b| b == b'\n')
-            .map_or(data.len(), |i| pos + i);
-        if !data[pos..end].iter().all(|b| b.is_ascii_whitespace()) {
+        let (end, next) = line_end(data, pos);
+        if !is_blank(&data[pos..end]) {
             out.push((pos, end));
         }
-        pos = (end + 1).min(data.len());
+        pos = next;
     }
     Some((out, pos))
 }
 
-fn skip_lines(data: &[u8], pos: usize, count: usize) -> Option<usize> {
-    lines(data, pos, count).map(|(_, next)| next)
+/// Where the element that follows `count` non-blank lines starts; nothing is collected.
+fn skip_lines(data: &[u8], mut pos: usize, count: usize) -> Option<usize> {
+    let mut seen = 0;
+    while seen < count {
+        if pos >= data.len() {
+            return None;
+        }
+        let (end, next) = line_end(data, pos);
+        seen += usize::from(!is_blank(&data[pos..end]));
+        pos = next;
+    }
+    Some(pos)
+}
+
+/// The fewest bytes one instance of the element can take in the body.
+fn min_instance_bytes(element: &Element, ascii: bool) -> usize {
+    if ascii {
+        // One token per property, a separator between them; a line is never empty.
+        (2 * element.props.len()).saturating_sub(1).max(1)
+    } else {
+        element
+            .props
+            .iter()
+            .map(|p| p.list.map_or(p.ty.size(), Ty::size))
+            .sum()
+    }
+}
+
+/// True when `count` instances can be in `remaining` bytes. Counts in the header are not trusted:
+/// nothing is allocated from one before this holds.
+fn fits(element: &Element, ascii: bool, remaining: usize) -> bool {
+    let min = min_instance_bytes(element, ascii);
+    min == 0 || element.count <= remaining / min
 }
 
 pub(super) fn load(bytes: &[u8]) -> Result<Scene, ModelError> {
@@ -414,6 +484,12 @@ pub(super) fn load(bytes: &[u8]) -> Result<Scene, ModelError> {
             .then(|| face_list(element))
             .flatten();
         let parallel = element.count > PARALLEL_MIN_TRIANGLES / 4;
+        let remaining = bytes
+            .len()
+            .saturating_sub(if ascii { ascii_pos } else { bin.pos });
+        if !fits(element, ascii, remaining) {
+            return Err(truncated());
+        }
 
         if !is_vertex && face_list.is_none() {
             // Not used: step over it.
@@ -494,7 +570,7 @@ pub(super) fn load(bytes: &[u8]) -> Result<Scene, ModelError> {
             vertices = Some((all, plan.has_normals));
         } else if let Some(list) = face_list {
             has_faces = has_faces || element.count > 0;
-            faces.indices.reserve(element.count * 3);
+            faces.indices.reserve(element.count.saturating_mul(3));
             let mut scratch = Vec::new();
             if ascii {
                 let (ranges, next) =

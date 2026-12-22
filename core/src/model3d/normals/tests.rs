@@ -137,3 +137,208 @@ fn a_large_mesh_is_welded_in_parallel_with_the_same_result_each_time() {
     assert!(v1.iter().all(|v| v.normal == [0.0, 0.0, 1.0]));
     assert_eq!((v1, i1), (v2, i2));
 }
+
+/// A small deterministic generator (xorshift), so the random meshes are the same on every run.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self, below: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 11) % below
+    }
+}
+
+/// Random vertices on a coarse grid (so many share a position, some with a different uv or colour)
+/// and random triangles over them, degenerate ones included.
+fn random_mesh(seed: u64, vertices: usize, triangles: usize, grid: u64) -> (Vec<Vertex>, Vec<u32>) {
+    let mut rng = Rng(seed * 2 + 0x9E37_79B9_7F4A_7C15);
+    let vertices = (0..vertices)
+        .map(|_| Vertex {
+            position: [
+                rng.next(grid) as f32 - 0.5 * grid as f32,
+                rng.next(grid) as f32 * 0.5,
+                rng.next(grid) as f32 * 0.25,
+            ],
+            uv: [rng.next(2) as f32, 0.0],
+            color: [255, 255, 255, 255 - 100 * rng.next(2) as u8],
+            ..Vertex::default()
+        })
+        .collect::<Vec<_>>();
+    let indices = (0..triangles * 3)
+        .map(|_| rng.next(vertices.len() as u64) as u32)
+        .collect();
+    (vertices, indices)
+}
+
+/// The obviously correct version: serial, one loop per rule. For every corner, the normal it must
+/// get, and the number of distinct output vertices.
+fn reference(vertices: &[Vertex], indices: &[u32], crease_deg: f32) -> (Vec<[f32; 3]>, usize) {
+    let face = |t: usize| {
+        let p = |k: usize| vertices[indices[3 * t + k] as usize].position;
+        cross(sub(p(1), p(0)), sub(p(2), p(0)))
+    };
+    let threshold = crease_deg.to_radians().cos() - 1e-5;
+    let key = |c: usize| position_key(vertices[indices[c] as usize].position);
+    let mut normals = Vec::new();
+    let mut distinct = std::collections::HashSet::new();
+    for c in 0..indices.len() {
+        let own = normalized(face(c / 3)).unwrap_or([0.0; 3]);
+        let mut sum = [0.0f32; 3];
+        let group: Vec<usize> = (0..indices.len()).filter(|&d| key(d) == key(c)).collect();
+        for d in group.iter().copied() {
+            let unit = normalized(face(d / 3)).unwrap_or([0.0; 3]);
+            if group.len() > MAX_CREASE_GROUP || own == [0.0; 3] || dot(own, unit) >= threshold {
+                for (s, f) in sum.iter_mut().zip(face(d / 3)) {
+                    *s += f;
+                }
+            }
+        }
+        let normal = normalized(sum).unwrap_or([0.0, 0.0, 1.0]);
+        normals.push(normal);
+        distinct.insert((key(c), Key::of(&vertices[indices[c] as usize], normal)));
+    }
+    (normals, distinct.len())
+}
+
+fn assert_matches_reference(vertices: &[Vertex], indices: &[u32], unique: bool) {
+    let (expected, count) = reference(vertices, indices, DEFAULT_CREASE_DEG);
+    let (mut v, mut i) = (vertices.to_vec(), indices.to_vec());
+    if unique {
+        generate_unique(&mut v, &mut i, DEFAULT_CREASE_DEG);
+    } else {
+        generate(&mut v, &mut i, DEFAULT_CREASE_DEG);
+    }
+    assert_eq!(v.len(), count, "output vertex count");
+    assert_eq!(i.len(), indices.len());
+    for (c, &old) in indices.iter().enumerate() {
+        let (got, was) = (&v[i[c] as usize], &vertices[old as usize]);
+        assert_eq!(got.position, was.position);
+        assert_eq!((got.uv, got.color), (was.uv, was.color), "corner {c}");
+        for k in 0..3 {
+            assert!(
+                (got.normal[k] - expected[c][k]).abs() < 1e-5,
+                "corner {c}: {:?} against {:?}",
+                got.normal,
+                expected[c]
+            );
+        }
+    }
+}
+
+#[test]
+fn random_meshes_match_the_serial_reference() {
+    for seed in 1..=12 {
+        let (vertices, indices) = random_mesh(seed, 40 + 7 * seed as usize, 150, 4);
+        assert_matches_reference(&vertices, &indices, false);
+    }
+    // Few positions and many faces: groups bigger than the linear search.
+    let (vertices, indices) = random_mesh(99, 30, 400, 2);
+    assert_matches_reference(&vertices, &indices, false);
+}
+
+#[test]
+fn a_large_random_mesh_matches_the_reference_in_parallel() {
+    let (vertices, indices) = random_mesh(7, 30_000, PARALLEL_MIN_TRIANGLES + 500, 40);
+    assert!(indices.len() / 3 > PARALLEL_MIN_TRIANGLES);
+    let (expected, count) = reference_fast(&vertices, &indices);
+    let (mut v, mut i) = (vertices.clone(), indices.clone());
+    generate(&mut v, &mut i, DEFAULT_CREASE_DEG);
+    assert_eq!(v.len(), count);
+    for (c, normal) in expected.iter().enumerate() {
+        let got = v[i[c] as usize].normal;
+        assert!(
+            (0..3).all(|k| (got[k] - normal[k]).abs() < 1e-5),
+            "corner {c}"
+        );
+    }
+}
+
+/// [`reference`] with the corners of a position found through a map, so it is fast enough for a
+/// big mesh. Same rules.
+fn reference_fast(vertices: &[Vertex], indices: &[u32]) -> (Vec<[f32; 3]>, usize) {
+    let mut groups: HashMap<[u32; 3], Vec<usize>> = HashMap::new();
+    for (c, &i) in indices.iter().enumerate() {
+        groups
+            .entry(position_key(vertices[i as usize].position))
+            .or_default()
+            .push(c);
+    }
+    let face = |t: usize| {
+        let p = |k: usize| vertices[indices[3 * t + k] as usize].position;
+        cross(sub(p(1), p(0)), sub(p(2), p(0)))
+    };
+    let threshold = DEFAULT_CREASE_DEG.to_radians().cos() - 1e-5;
+    let mut normals = vec![[0.0; 3]; indices.len()];
+    let mut distinct = std::collections::HashSet::new();
+    for (key, group) in &groups {
+        for &c in group {
+            let own = normalized(face(c / 3)).unwrap_or([0.0; 3]);
+            let mut sum = [0.0f32; 3];
+            for &d in group {
+                let unit = normalized(face(d / 3)).unwrap_or([0.0; 3]);
+                if group.len() > MAX_CREASE_GROUP || own == [0.0; 3] || dot(own, unit) >= threshold
+                {
+                    for (s, f) in sum.iter_mut().zip(face(d / 3)) {
+                        *s += f;
+                    }
+                }
+            }
+            normals[c] = normalized(sum).unwrap_or([0.0, 0.0, 1.0]);
+            distinct.insert((*key, Key::of(&vertices[indices[c] as usize], normals[c])));
+        }
+    }
+    (normals, distinct.len())
+}
+
+#[test]
+fn welding_a_soup_gives_one_vertex_per_position_in_order_of_appearance() {
+    for (seed, corners) in [(3u64, 900usize), (4, 3 * (PARALLEL_MIN_TRIANGLES + 300))] {
+        let mut rng = Rng(seed);
+        let soup: Vec<[f32; 3]> = (0..corners)
+            .map(|_| {
+                [
+                    rng.next(40) as f32 - 20.0,
+                    if rng.next(50) == 0 {
+                        -0.0
+                    } else {
+                        rng.next(30) as f32 * 0.1
+                    },
+                    rng.next(50) as f32,
+                ]
+            })
+            .collect();
+        let (vertices, indices) = weld_soup(corners, |i| soup[i]);
+        let mut seen: HashMap<[u32; 3], u32> = HashMap::new();
+        let mut order = Vec::new();
+        let expected: Vec<u32> = soup
+            .iter()
+            .map(|&p| {
+                *seen.entry(position_key(p)).or_insert_with(|| {
+                    order.push(p);
+                    order.len() as u32 - 1
+                })
+            })
+            .collect();
+        assert_eq!(indices, expected);
+        assert_eq!(vertices.len(), order.len());
+        for (v, p) in vertices.iter().zip(&order) {
+            assert_eq!(position_key(v.position), position_key(*p));
+        }
+    }
+    assert!(weld_soup(0, |_| [0.0; 3]).1.is_empty());
+}
+
+#[test]
+fn generating_from_welded_vertices_matches_the_full_weld() {
+    let (positions, shared) = sphere(20, 30);
+    let vertices: Vec<Vertex> = positions
+        .iter()
+        .map(|&position| Vertex {
+            position,
+            ..Vertex::default()
+        })
+        .collect();
+    assert_matches_reference(&vertices, &shared, true);
+}

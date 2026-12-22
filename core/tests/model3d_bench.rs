@@ -93,3 +93,52 @@ fn load_times() {
         }
     }
 }
+
+/// A closed torus of about one million triangles as a binary STL, built in memory.
+fn synthetic_stl(rings: usize, sides: usize) -> Vec<u8> {
+    let point = |i: usize, j: usize| {
+        let (u, v) = (
+            (i % rings) as f32 / rings as f32 * std::f32::consts::TAU,
+            (j % sides) as f32 / sides as f32 * std::f32::consts::TAU,
+        );
+        let r = 10.0 + 3.0 * v.cos();
+        [r * u.cos(), r * u.sin(), 3.0 * v.sin()]
+    };
+    let mut out = vec![0u8; 80];
+    out.extend_from_slice(&((rings * sides * 2) as u32).to_le_bytes());
+    for i in 0..rings {
+        for j in 0..sides {
+            let (a, b, c, d) = (
+                point(i, j),
+                point(i + 1, j),
+                point(i + 1, j + 1),
+                point(i, j + 1),
+            );
+            for tri in [[a, b, c], [a, c, d]] {
+                out.extend_from_slice(&[0u8; 12]);
+                for p in tri {
+                    for f in p {
+                        out.extend_from_slice(&f.to_le_bytes());
+                    }
+                }
+                out.extend_from_slice(&[0u8; 2]);
+            }
+        }
+    }
+    out
+}
+
+#[test]
+#[ignore = "benchmark: synthetic binary STL of 1 M triangles"]
+fn synthetic_stl_1m() {
+    let bytes = synthetic_stl(1000, 500);
+    let mut best = f64::MAX;
+    let mut tris = 0;
+    for _ in 0..20 {
+        let start = Instant::now();
+        let scene = model3d::load_bytes(&bytes, model3d::ModelFormat::Stl, None).unwrap();
+        best = best.min(start.elapsed().as_secs_f64() * 1e3);
+        tris = scene.triangle_count();
+    }
+    println!("synthetic binary STL: {tris} triangles, best {best:.1} ms");
+}

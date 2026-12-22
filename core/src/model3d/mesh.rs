@@ -38,25 +38,6 @@ where
     }
 }
 
-/// Runs `f(index, item)` for every item, on all cores when `parallel`.
-pub(crate) fn for_each_mut<T, F>(items: &mut [T], parallel: bool, f: F)
-where
-    T: Send,
-    F: Fn(usize, &mut T) + Sync + Send,
-{
-    if parallel {
-        items
-            .par_iter_mut()
-            .enumerate()
-            .for_each(|(i, item)| f(i, item));
-    } else {
-        items
-            .iter_mut()
-            .enumerate()
-            .for_each(|(i, item)| f(i, item));
-    }
-}
-
 /// Running sums in place: `data[i]` becomes the sum of `data[..=i]`.
 pub(crate) fn inclusive_scan(data: &mut [u32], parallel: bool) {
     const CHUNK: usize = 1 << 16;
@@ -102,6 +83,9 @@ pub(crate) struct MeshBuild {
     pub warnings: Vec<Warning>,
     /// The vertices carry normals from the file; when false they are generated.
     pub has_normals: bool,
+    /// No two vertices share a position (the loader welded them), so generating normals can skip
+    /// the weld.
+    pub unique_positions: bool,
 }
 
 impl MeshBuild {
@@ -116,6 +100,7 @@ impl MeshBuild {
             textures: Vec::new(),
             warnings: Vec::new(),
             has_normals: false,
+            unique_positions: false,
         }
     }
 
@@ -131,7 +116,12 @@ impl MeshBuild {
             ));
         }
         if !self.has_normals {
-            normals::generate(
+            let generate = if self.unique_positions {
+                normals::generate_unique
+            } else {
+                normals::generate
+            };
+            generate(
                 &mut self.vertices,
                 &mut self.indices,
                 normals::DEFAULT_CREASE_DEG,

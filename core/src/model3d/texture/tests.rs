@@ -106,3 +106,64 @@ fn decode_all_keeps_the_order() {
         assert_eq!(d.as_ref().unwrap().rgba[0], i as u8);
     }
 }
+
+#[test]
+fn jpeg_pixels_are_spread_in_place_exactly_like_the_image_crate_does() {
+    let encode = |image: &::image::DynamicImage| {
+        let mut bytes = Vec::new();
+        image
+            .write_with_encoder(::image::codecs::jpeg::JpegEncoder::new_with_quality(
+                &mut bytes, 90,
+            ))
+            .unwrap();
+        bytes
+    };
+    let rgb = ::image::RgbImage::from_fn(37, 21, |x, y| {
+        ::image::Rgb([(x * 7) as u8, (y * 11) as u8, (x * y) as u8])
+    });
+    let grey = ::image::GrayImage::from_fn(19, 13, |x, y| ::image::Luma([(x * 13 + y) as u8]));
+    for image in [
+        ::image::DynamicImage::ImageRgb8(rgb),
+        ::image::DynamicImage::ImageLuma8(grey),
+    ] {
+        let bytes = encode(&image);
+        let want = ::image::load_from_memory_with_format(&bytes, ::image::ImageFormat::Jpeg)
+            .unwrap()
+            .into_rgba8();
+        let got = decode_texture(&embedded(bytes, None)).unwrap();
+        assert_eq!((got.width, got.height), (want.width(), want.height()));
+        assert_eq!(got.rgba, want.into_raw());
+    }
+}
+
+#[test]
+fn images_above_8192_by_8192_pixels_are_refused_before_decoding() {
+    // 8193 x 8192 one-bit pixels: a few KiB of PNG that promise 67 million pixels.
+    let (width, height) = (8193u32, 8192u32);
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, width, height);
+    encoder.set_color(png::ColorType::Grayscale);
+    encoder.set_depth(png::BitDepth::One);
+    encoder.set_compression(png::Compression::Fast);
+    let row = vec![0u8; width.div_ceil(8) as usize];
+    let mut writer = encoder.write_header().unwrap();
+    let mut stream = writer.stream_writer().unwrap();
+    for _ in 0..height {
+        std::io::Write::write_all(&mut stream, &row).unwrap();
+    }
+    stream.finish().unwrap();
+    drop(writer);
+    match decode_texture(&embedded(out, None)) {
+        Err(ModelError::Malformed(m)) => assert!(m.contains("8192"), "{m}"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_texture_file_that_is_not_a_regular_file_is_an_io_error() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(matches!(
+        decode_texture(&TextureSource::File(dir.path().to_path_buf())),
+        Err(ModelError::Io(_))
+    ));
+}

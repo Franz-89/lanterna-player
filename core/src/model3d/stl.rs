@@ -3,7 +3,8 @@
 
 use super::error::ModelError;
 use super::format::ModelFormat;
-use super::mesh::{MeshBuild, PARALLEL_MIN_TRIANGLES, par_map};
+use super::mesh::MeshBuild;
+use super::normals;
 use super::scan::{Tokens, line_of, parse_f32};
 use super::scene::{Scene, UpAxis, Vertex};
 
@@ -28,14 +29,16 @@ fn is_binary(bytes: &[u8]) -> bool {
 }
 
 pub(super) fn load(bytes: &[u8]) -> Result<Scene, ModelError> {
-    let vertices = if is_binary(bytes) {
-        binary_vertices(bytes)?
+    let (vertices, indices) = if is_binary(bytes) {
+        binary_mesh(bytes)?
     } else {
-        ascii_vertices(bytes)?
+        let corners = ascii_vertices(bytes)?;
+        normals::weld_soup(corners.len(), |i| corners[i].position)
     };
     let mut build = MeshBuild::new(ModelFormat::Stl, UpAxis::Z);
-    build.indices = (0..vertices.len() as u32).collect();
     build.vertices = vertices;
+    build.indices = indices;
+    build.unique_positions = true;
     build.finish()
 }
 
@@ -43,8 +46,9 @@ fn f32_at(b: &[u8], at: usize) -> f32 {
     f32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
 }
 
-/// Three vertices per triangle; the skipped normal (12 bytes) leads each 50-byte record.
-fn binary_vertices(bytes: &[u8]) -> Result<Vec<Vertex>, ModelError> {
+/// The triangles of the file with equal positions welded; the skipped normal (12 bytes) leads
+/// each 50-byte record.
+fn binary_mesh(bytes: &[u8]) -> Result<(Vec<Vertex>, Vec<u32>), ModelError> {
     let count = binary_triangle_count(bytes).unwrap_or(0) as usize;
     let end = count
         .checked_mul(TRIANGLE_BYTES)
@@ -57,20 +61,15 @@ fn binary_vertices(bytes: &[u8]) -> Result<Vec<Vertex>, ModelError> {
             ))
         })?;
     let records = &bytes[COUNT_END..end];
-    let corner = |i: usize| {
+    Ok(normals::weld_soup(count * 3, |i| {
         let record = &records[i / 3 * TRIANGLE_BYTES..];
         let at = 12 + 12 * (i % 3);
-        Vertex {
-            position: [
-                f32_at(record, at),
-                f32_at(record, at + 4),
-                f32_at(record, at + 8),
-            ],
-            ..Vertex::default()
-        }
-    };
-    let vertices = par_map(count * 3, count > PARALLEL_MIN_TRIANGLES / 4, corner);
-    Ok(vertices)
+        [
+            f32_at(record, at),
+            f32_at(record, at + 4),
+            f32_at(record, at + 8),
+        ]
+    }))
 }
 
 /// Every `vertex x y z` in the file, whatever else is around it; several solids are joined.
