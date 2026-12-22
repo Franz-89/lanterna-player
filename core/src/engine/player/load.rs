@@ -24,10 +24,7 @@ pub(super) struct LoadPlan {
 /// and its content says it is one.
 pub(super) fn sniff_image(path: &Path) -> Option<crate::image::Sniffed> {
     if address::from_path(path).is_some()
-        || matches!(
-            crate::media::formats::kind_of_path(path),
-            Some(MediaKind::Video | MediaKind::Audio)
-        )
+        || crate::media::formats::extension_rules_out_picture(path)
     {
         return None;
     }
@@ -389,14 +386,14 @@ impl Shared {
         Ok(())
     }
 
-    pub(super) fn resume_rules(&self, kind: MediaKind) -> ResumeRules {
-        match kind {
-            MediaKind::Audio => ResumeRules {
+    pub(super) fn resume_rules(&self, profile: MediaProfile) -> ResumeRules {
+        match profile.resume {
+            ResumePolicy::LongOnly => ResumeRules {
                 min_duration: AUDIO_MIN_RESUME_DURATION,
                 ..self.rules
             },
-            MediaKind::Video => self.rules,
-            MediaKind::Image => ResumeRules {
+            ResumePolicy::Rules => self.rules,
+            ResumePolicy::Never => ResumeRules {
                 min_duration: f64::INFINITY,
                 ..self.rules
             },
@@ -404,7 +401,7 @@ impl Shared {
     }
 
     fn resume_start(&self, key: Option<&str>, info: &MediaInfo) -> Option<f64> {
-        let rules = self.resume_rules(info.kind);
+        let rules = self.resume_rules(MediaProfile::for_kind(info.kind));
         if !lock(&self.settings).remember_position
             || info.duration < rules.min_duration
             || (address::parse(&info.path).is_ok() && !address::seekable(&self.mpv, info.duration))
@@ -638,7 +635,7 @@ impl Shared {
                 .is_some_and(|s| !s.animated && s.format == crate::image::ImageFormat::Jpeg)
         });
         let kind = media_kind_from_tracks(&tracks, sniffed.as_ref());
-        let is_image = kind == MediaKind::Image;
+        let is_image = MediaProfile::for_kind(kind).image_pipeline;
         f.kind = Some(kind);
         if is_image && sniffed.is_none() {
             // mpv took it for a picture from its name alone: only the rules of a still report that
@@ -693,7 +690,7 @@ impl Shared {
             }
             (key, prefs, choice)
         };
-        f.log_notice = self.restore_log_colors(kind, key.as_deref());
+        f.log_notice = self.restore_log_colors(MediaProfile::for_kind(kind), key.as_deref());
         // The preview (or the original loaded again after its preview failed) looks the way the
         // file before it does now, from its first frame: the view and the projection choice are the
         // live ones, with any turn or choice made while it loaded.

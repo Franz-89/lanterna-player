@@ -5,9 +5,9 @@ description: Which threads exist in core and in each app, which callbacks arrive
 tags: [threading, libmpv, callbacks]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T15:37:26+01:00
+timestamp: 2026-12-22T17:24:17+01:00
 covers: [core/src/engine/player/events.rs, core/src/engine/player/state.rs, core/src/common/util.rs, core/src/common/util/**]
-src_hash: 86ea2b42fc30
+src_hash: 58961eddf7c1
 ---
 PURPOSE: Map of threads and callback directions so a change does not block the UI thread, call libmpv from a wakeup callback, or free the render context from the wrong place.
 ENTRY: core/src/engine/player.rs (`Player::new` spawns the workers, `Player::shutdown` stops them); core/src/engine/player/events.rs (`Shared::run`, event loop); core/src/engine/player/level.rs (`Shared::run_view`)

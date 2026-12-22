@@ -44,6 +44,13 @@ jobs:
           # A source file no card owns is a coverage error too.
           ! grep -E '^WARN UNCOVERED' cards.txt
 
+      # The apps ask `MediaProfile` what a file can do and never compare media kinds, so a new kind
+      # cannot fall into the branch of another one.
+      - name: Check media kinds
+        run: |
+          python3 tools/test_check_media_kinds.py
+          python3 tools/check_media_kinds.py
+
   windows:
     name: Core + Windows (build, clippy, test)
     runs-on: windows-2025

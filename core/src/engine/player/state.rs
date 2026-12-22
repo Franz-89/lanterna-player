@@ -111,10 +111,15 @@ impl FileCtx {
     }
 
     pub(super) fn is_image(&self) -> bool {
-        match self.kind {
-            Some(kind) => kind == MediaKind::Image,
+        match self.profile() {
+            Some(profile) => profile.image_pipeline,
             None => self.image.is_some(),
         }
+    }
+
+    /// What the loaded file's kind offers, `None` before the kind is known.
+    pub(super) fn profile(&self) -> Option<MediaProfile> {
+        self.kind.map(MediaProfile::for_kind)
     }
 
     pub(super) fn image_has_timeline(&self) -> bool {

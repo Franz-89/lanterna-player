@@ -75,7 +75,7 @@ final class InputController {
             return true
         // The sleep timer works without a file too.
         case .cycleSleepTimer:
-            guard !controls.profile.slideshow else { return false }
+            guard controls.profile.sleepTimer else { return false }
             controls.series.cycleSleepTimer()
             return true
         case .pasteAddress:

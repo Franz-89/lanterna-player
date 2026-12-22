@@ -41,7 +41,7 @@ impl Inner {
     }
 
     fn open_gear(self: &Rc<Self>) {
-        if crate::pip::is_pip() || self.is_audio() {
+        if crate::pip::is_pip() || !self.profile().gear {
             return;
         }
         let Some(load) = self.current_gear_load() else {

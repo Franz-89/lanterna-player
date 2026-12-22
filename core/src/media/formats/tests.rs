@@ -199,3 +199,100 @@ fn two_screenshots_in_one_second_get_two_names() {
     let third = screenshot_path(dir.path(), "Other", "L", stamp);
     assert_eq!(third, dir.path().join("Other 2026-01-02 03-04-05 (2).png"));
 }
+
+#[test]
+fn every_kind_has_extensions_and_no_extension_belongs_to_two_kinds() {
+    let mut owner = std::collections::HashMap::new();
+    for kind in MediaKind::ALL {
+        assert!(!kind.extensions().is_empty(), "{kind:?} has no extensions");
+        for &extension in kind.extensions() {
+            assert_eq!(
+                owner.insert(extension, kind),
+                None,
+                "{extension} in two kinds"
+            );
+            assert_eq!(
+                kind_of_path(Path::new(&format!("a.{extension}"))),
+                Some(kind)
+            );
+        }
+    }
+    assert_eq!(MediaKind::ALL.len(), 3);
+}
+
+#[test]
+fn openable_lists_every_kind_once_in_dialog_order_with_a_catalog_label() {
+    let catalog = include_str!("../../../../shared/i18n/en.toml");
+    let openable = openable();
+    let kinds: Vec<MediaKind> = openable.iter().map(|f| f.kind).collect();
+    assert_eq!(
+        kinds,
+        [MediaKind::Video, MediaKind::Audio, MediaKind::Image]
+    );
+    assert_eq!(kinds, MediaKind::ALL);
+    for formats in openable {
+        assert_eq!(formats.extensions, formats.kind.extensions());
+        assert!(
+            catalog.contains(&format!("\n{} = ", formats.label_key)),
+            "{} is not a catalog key",
+            formats.label_key
+        );
+    }
+}
+
+#[test]
+fn the_folder_playlist_groups_kinds_by_the_opened_one() {
+    use MediaKind::{Audio, Image, Video};
+    // (opened, candidate, queued)
+    let matrix = [
+        (Video, Video, true),
+        (Video, Audio, false),
+        (Video, Image, false),
+        (Audio, Video, false),
+        (Audio, Audio, true),
+        (Audio, Image, false),
+        (Image, Video, true),
+        (Image, Audio, false),
+        (Image, Image, true),
+    ];
+    assert_eq!(matrix.len(), MediaKind::ALL.len().pow(2));
+    for (opened, candidate, queued) in matrix {
+        assert_eq!(
+            opened.queues_with(candidate),
+            queued,
+            "{opened:?} {candidate:?}"
+        );
+    }
+}
+
+#[test]
+fn a_picture_beside_audio_is_an_album_cover() {
+    use MediaKind::{Audio, Image};
+    for kind in MediaKind::ALL {
+        for other in MediaKind::ALL {
+            assert_eq!(
+                kind.is_cover_beside(other),
+                kind == Image && other == Audio,
+                "{kind:?} {other:?}"
+            );
+        }
+    }
+    let selection: Vec<PathBuf> = ["a.mp3", "cover.jpg", "b.mp4"].map(PathBuf::from).into();
+    let is_cover = album_cover_filter(&selection);
+    assert!(is_cover(Path::new("cover.jpg")));
+    assert!(!is_cover(Path::new("a.mp3")) && !is_cover(Path::new("b.mp4")));
+    let without_audio: Vec<PathBuf> = ["cover.jpg", "b.mp4"].map(PathBuf::from).into();
+    assert!(!album_cover_filter(&without_audio)(Path::new("cover.jpg")));
+}
+
+#[test]
+fn unknown_extensions_play_as_video_and_may_be_pictures() {
+    assert_eq!(playback_kind_of_path(Path::new("a.xyz")), MediaKind::Video);
+    assert_eq!(playback_kind_of_path(Path::new("noext")), MediaKind::Video);
+    assert_eq!(playback_kind_of_path(Path::new("a.mp3")), MediaKind::Audio);
+    assert_eq!(playback_kind_of_path(Path::new("a.png")), MediaKind::Image);
+    assert!(extension_rules_out_picture(Path::new("a.mp4")));
+    assert!(extension_rules_out_picture(Path::new("a.mp3")));
+    assert!(!extension_rules_out_picture(Path::new("a.png")));
+    assert!(!extension_rules_out_picture(Path::new("a.xyz")));
+}

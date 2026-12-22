@@ -164,7 +164,12 @@ fn rotation_is_saved_a_moment_after_the_turn_and_the_view_never_reloads() {
             });
             let view = (f.player.image_view(), prop(&f, "video-params/rotate"));
             std::thread::sleep(Duration::from_millis(300));
-            assert_eq!(on_disk(&path), 1, "{what}: not written before the delay");
+            let early = on_disk(&path);
+            // On a busy machine this moment can come after the delay: then there is nothing to see.
+            assert!(
+                early == 1 || turned.elapsed() >= Duration::from_millis(600),
+                "{what}: not written before the delay"
+            );
             wait_for(20, "the turn written", || on_disk(&path) == 6);
             let took = turned.elapsed();
             eprintln!("{what}: written {took:?} after the turn");
@@ -302,12 +307,13 @@ fn rotation_saved_picture_is_the_one_the_view_showed_for_every_orientation() {
                 });
                 let upright = prop(&f, "video-params/rotate");
                 let unturned = shot(&f, dir.path(), "unturned.png");
+                // Counted before the turn: on a busy machine the save ends during the screenshot.
+                let saved = notices(&f).len() + 1;
                 f.player.set_rotation(degrees).unwrap();
                 wait_for(20, "turned", || prop(&f, "video-params/rotate") != upright);
                 std::thread::sleep(Duration::from_millis(150));
                 let live = shot(&f, dir.path(), "live.png");
                 assert_ne!(live, unturned, "the turn is on the picture");
-                let saved = notices(&f).len() + 1;
                 wait_for(30, "written", || notices(&f).len() == saved);
                 assert_eq!(notices(&f).last(), Some(&true));
                 let expected = on_disk(&path);

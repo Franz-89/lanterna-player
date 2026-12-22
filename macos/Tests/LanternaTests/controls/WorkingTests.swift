@@ -4,8 +4,8 @@ import Testing
 @testable import Lanterna
 
 @Suite struct WorkingTests {
-    private func area(width: CGFloat = 900, height: CGFloat = 600, shown: Bool = false, pip: Bool = false, audio: Bool = false, media: Bool = true) -> CGRect? {
-        WorkingGeometry.area(contentWidth: width, height: height, controlsShown: shown, pip: pip, audio: audio, hasMedia: media)
+    private func area(width: CGFloat = 900, height: CGFloat = 600, shown: Bool = false, pip: Bool = false, compact: Bool = false, media: Bool = true) -> CGRect? {
+        WorkingGeometry.area(contentWidth: width, height: height, controlsShown: shown, pip: pip, compact: compact, hasMedia: media)
     }
 
     @Test func theStripSitsAboveTheSubtitlesAndAboveTheBarWhileItIsShown() {
@@ -18,10 +18,10 @@ import Testing
         #expect(shown.maxY < hidden.maxY)
     }
 
-    @Test func itDoesNotShowWithoutMediaInTheCompactWindowOrTheAudioLayout() {
+    @Test func itDoesNotShowWithoutMediaInThePictureInPictureWindowOrTheCompactLayout() {
         #expect(area(media: false) == nil)
         #expect(area(pip: true) == nil)
-        #expect(area(audio: true) == nil)
+        #expect(area(compact: true) == nil)
     }
 
     @Test func itNeedsAStripWideEnoughAndClearOfTheMessageLine() {

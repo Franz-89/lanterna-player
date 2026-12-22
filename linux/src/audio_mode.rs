@@ -5,6 +5,7 @@ use crate::theme;
 use crate::window::Initial;
 use crate::window::{monitor_size, normal_size};
 use adw::prelude::*;
+use lanterna_core::media::profile::WindowLayout;
 
 // ---------------------------------------------------------------------------------- audio window
 
@@ -12,9 +13,10 @@ use adw::prelude::*;
 /// Like Picture-in-Picture it is the same window with another size; the video window it replaced
 /// is kept to be given back. Wayland gives an app no say over where its window is, so it stays
 /// where the compositor has it.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct AudioState {
-    active: bool,
+    /// `Compact` from `enter_audio` to `leave_audio`.
+    layout: WindowLayout,
     /// The video window to give back when a video is opened (and what is saved at close).
     pub(crate) video: Option<PipSaved>,
     /// Width of the compact window, remembered apart from the video window's size.
@@ -28,6 +30,20 @@ pub(crate) struct AudioState {
     stored: Option<u32>,
 }
 
+impl Default for AudioState {
+    fn default() -> Self {
+        AudioState {
+            layout: WindowLayout::Full,
+            video: None,
+            width: None,
+            fitted: false,
+            top: 0,
+            dir: None,
+            stored: None,
+        }
+    }
+}
+
 thread_local! {
     pub(crate) static AUDIO: std::cell::RefCell<AudioState> = std::cell::RefCell::new(AudioState::default());
 }
@@ -37,8 +53,8 @@ pub const HEADER_MIN_H: i32 = 47;
 const AUDIO_WIDTH_FILE: &str = "audio-width";
 
 /// The window is the compact audio one (not necessarily at its compact size: it may be full screen).
-pub fn is_audio() -> bool {
-    AUDIO.with(|a| a.borrow().active)
+pub fn is_compact() -> bool {
+    AUDIO.with(|a| a.borrow().layout == WindowLayout::Compact)
 }
 
 /// Width the compact window opens with: the remembered one (never below the minimum, never wider
@@ -140,7 +156,7 @@ pub fn header_height(header: &adw::HeaderBar) -> i32 {
 /// is maximized or full screen, the same window as it is (the big cover is drawn then) until it
 /// is a normal window again. The video window it replaces is kept for [`leave_audio`].
 pub fn enter_audio(window: &adw::ApplicationWindow, header: &adw::HeaderBar) {
-    if AUDIO.with(|a| a.borrow().active) {
+    if is_compact() {
         return;
     }
     let (size, maximized) = if window.is_maximized() || window.is_fullscreen() {
@@ -150,7 +166,7 @@ pub fn enter_audio(window: &adw::ApplicationWindow, header: &adw::HeaderBar) {
     };
     AUDIO.with(|a| {
         let mut a = a.borrow_mut();
-        a.active = true;
+        a.layout = WindowLayout::Compact;
         a.fitted = false;
         // A window primed at start, or Picture-in-Picture, already holds the video geometry to give back.
         a.video.get_or_insert(PipSaved { size, maximized });
@@ -174,7 +190,7 @@ pub fn pip_into_audio(window: &adw::ApplicationWindow, header: &adw::HeaderBar) 
 pub fn audio_primed() -> bool {
     AUDIO.with(|a| {
         let a = a.borrow();
-        !a.active && a.video.is_some()
+        a.layout == WindowLayout::Full && a.video.is_some()
     })
 }
 
@@ -183,7 +199,7 @@ pub fn audio_primed() -> bool {
 /// (the title bar's double click and the window manager offer it; Windows removes the box and caps
 /// the size). A window that was already maximized when audio opened stays so, with the big cover.
 pub fn settle_audio(window: &adw::ApplicationWindow, header: &adw::HeaderBar) {
-    if !is_audio() || window.is_fullscreen() {
+    if !is_compact() || window.is_fullscreen() {
         return;
     }
     let fitted = AUDIO.with(|a| a.borrow().fitted);
@@ -210,7 +226,7 @@ pub fn settle_audio(window: &adw::ApplicationWindow, header: &adw::HeaderBar) {
 
 /// The window is the compact audio one right now: not full screen, not maximized.
 pub fn audio_compact(window: &adw::ApplicationWindow) -> bool {
-    is_audio()
+    is_compact()
         && !window.is_fullscreen()
         && !window.is_maximized()
         && AUDIO.with(|a| a.borrow().fitted)
@@ -222,7 +238,7 @@ pub fn audio_compact(window: &adw::ApplicationWindow) -> bool {
 pub fn leave_audio(window: &adw::ApplicationWindow, header: &adw::HeaderBar) {
     let Some(saved) = AUDIO.with(|a| {
         let mut a = a.borrow_mut();
-        a.active = false;
+        a.layout = WindowLayout::Full;
         a.fitted = false;
         a.video.take()
     }) else {

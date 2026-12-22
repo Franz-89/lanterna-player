@@ -105,7 +105,7 @@ impl App {
             return;
         }
         let restore_gear_focus =
-            self.gear_open && self.has_media && !self.win.is_pip() && !self.win.audio;
+            self.gear_open && self.has_media && !self.win.is_pip() && self.profile.gear;
         let focus_visible = self.gear_ref().is_some_and(|g| g.focus_visible);
         self.release_gear_capture();
         self.stop_statistics_poll();

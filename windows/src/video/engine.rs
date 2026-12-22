@@ -17,11 +17,12 @@ use std::time::{Duration, Instant};
 use lanterna_core::library::playlist::{
     OpenSelection, OpenSelectionPolicy, natural_cmp, prepare_open,
 };
-use lanterna_core::media::formats::{MediaKind, is_media_file};
+use lanterna_core::media::formats::is_media_file;
+use lanterna_core::media::profile::WindowLayout;
 use lanterna_core::video360::insta360::full_resolution_for_lrv;
 use lanterna_core::{
-    CoreError, EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener,
-    Projection, Result as CoreResult, Settings, Track,
+    CoreError, EndReason, MediaInfo, MediaProfile, PlaybackState, Player, PlayerConfig,
+    PlayerListener, Projection, Result as CoreResult, Settings, Track,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
@@ -240,7 +241,7 @@ impl PlayerListener for UiListener {
     }
     fn on_file_loaded(&self, info: MediaInfo) {
         timing::mark_loaded_at(info.loaded_at);
-        let audio_width = if info.kind == MediaKind::Audio {
+        let audio_width = if MediaProfile::for_info(&info).layout == WindowLayout::Compact {
             *self
                 .audio_width
                 .get_or_init(|| crate::audio_mode::frame::load_audio_width(&self.config_dir))
