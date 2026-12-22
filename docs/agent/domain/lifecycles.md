@@ -22,6 +22,11 @@ FLOW:
 4. Playing: property changes fold into `PlaybackState` → `on_state_changed` (snapshots; buffered time only above 0.5 s change). Position is saved to the resume store every 15 s and on stop; a just-applied resume seek protects the stored value for 3 s (`guard`).
 5. End: `EndFile` reason Eof → `on_eof`: parks on last frame (`keep-open`), `at_end` stops position saving, resume position cleared, listener hears `EndReason::Eof` once (`eof_notified`); a seek back clears `at_end`. Reason Error → try to fall back from a failed LRV preview, else `on_error` + `EndReason::Error`. Reason Quit → `EndReason::Quit`. Stop (our own replace) reports nothing.
 6. `shutdown` (also on drop): `stop_and_save` once, render context freed before the mpv handle.
+- Picture (the same `Player::load`, with these differences):
+1. `load_plan`: an extension that is not video or audio is sniffed by content before the playback lock; a picture that mpv cannot read is converted into the cache and mpv gets the cached file.
+2. `on_preloaded` sets the still or animation options, makes `MediaKind::Image` from the tracks and the sniffed result, and skips resume, recent and track choice. `on_file_loaded` publishes the picture's details (animation, HDR, motion, converted).
+3. After load a worker looks for a motion clip, a gain map and panorama data; a better rendering (sharper SVG, developed RAW, HDR) replaces the shown track without a new load or event.
+4. A finite animation rests on its last frame and sends no end of file; a slideshow steps by itself in core, a video in it plays to its end first. Closing, a 360 view or another file ends a motion clip and drops a pending rendering.
 - Cast (pure machine `Machine`, fed by `on_tv(Tv, now)` and `tick(now)` about once a second):
 1. Phases `Connecting → Waiting → Playing ⇄ Paused`, `Error`. `new(position, duration)` starts in Connecting with `reloading = true`; `started(now)` after the first load → Waiting.
 2. TV transport `Playing`/`Paused` → that phase, `saw_playing = true`; `Transitioning` → Waiting (unless Error); `Tv::Loaded` → Playing.

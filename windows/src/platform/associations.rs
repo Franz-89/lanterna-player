@@ -16,6 +16,8 @@ const VIDEO_CLASS: &str = "Software\\Classes\\Lanterna.VideoFile";
 
 const AUDIO_CLASS: &str = "Software\\Classes\\Lanterna.AudioFile";
 
+const IMAGE_CLASS: &str = "Software\\Classes\\Lanterna.ImageFile";
+
 const CAPABILITIES_KEY: &str = "Software\\Lanterna\\Capabilities";
 
 struct RegistryKey(HKEY);
@@ -78,10 +80,12 @@ impl Drop for RegistryKey {
 fn association_values(lang: Lang) -> Vec<(&'static str, Vec<(&'static str, &'static str)>)> {
     let video = strings::text_in(lang, Key::FileTypeVideo);
     let audio = strings::text_in(lang, Key::FileTypeAudio);
+    let image = strings::text_in(lang, Key::FileTypeImage);
     let description = strings::text_in(lang, Key::AppDescription);
     vec![
         (VIDEO_CLASS, vec![("", video), ("FriendlyTypeName", video)]),
         (AUDIO_CLASS, vec![("", audio), ("FriendlyTypeName", audio)]),
+        (IMAGE_CLASS, vec![("", image), ("FriendlyTypeName", image)]),
         (
             CAPABILITIES_KEY,
             vec![("ApplicationDescription", description)],
@@ -106,6 +110,8 @@ pub(crate) fn update_associations(lang: Lang) {
                     key.set(path, name, value);
                 }
             }
+            // A class added by a later version is absent from an older install.
+            Err(ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND) => {}
             Err(e) => log::warn!("cannot open HKCU\\{path} for language update: {e:?}"),
         }
     }
