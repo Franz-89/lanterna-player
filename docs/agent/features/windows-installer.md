@@ -5,7 +5,7 @@ description: Per-user Rust installer and uninstaller of the Windows player: payl
 tags: [windows, installer, release]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T15:59:51+01:00
+timestamp: 2026-12-22T16:09:09+01:00
 covers: [windows/setup/**, windows/installer/**, windows/src/platform/associations.rs, windows/src/platform/associations/**]
 src_hash: a61ae4f64fec
 ---
@@ -23,7 +23,7 @@ FLOW:
 5. Release signing (sign-release.ps1 `-Version <v> [-CertThumbprint <sha1>] [-Repo] [-SkipUpload|-NoPublish|-Republish]`, on the PC with SimplySign Desktop connected): checks the release is a draft (unless `-Republish`) → exports tag `v<v>` into `target\sign-release\v<v>\src` (its `target` kept between runs) → downloads the pinned libmpv and checks its SHA-256 → runs the tag's own build.ps1 with the certificate (signs `lanterna.exe`, `lanterna-uninstall.exe`, the setup) → verifies the three Authenticode signatures and the RFC 3161 timestamp → backs up the draft's unsigned asset to `...\previous` → replaces the asset, checks its digest → publishes the release as latest and checks that `releases/latest` serves the signed file. `-SkipUpload` changes nothing on GitHub; `-NoPublish` leaves the draft.
 DATA: install folder `%LOCALAPPDATA%\Programs\Lanterna` (`/DIR=` overrides); registry under HKCU: `Software\Lanterna` (`Language`, `AutoUpdate` DWORD, `Capabilities`), uninstall key `Software\Microsoft\Windows\CurrentVersion\Uninstall\Lanterna` (`DisplayVersion`, `InstallLocation`, `UninstallString`, `QuietUninstallString`), ProgIDs `Lanterna.VideoFile` and `Lanterna.AudioFile`, `OpenWithProgids` and `Applications\lanterna.exe\SupportedTypes` for every extension in core/src/media/formats.rs (`VIDEO_EXTENSIONS`, `AUDIO_EXTENSIONS`), `RegisteredApplications`. Start menu link (and optional desktop link) carry AppUserModelID `Lanterna.Player`; the app sets the same ID at startup (windows/src/main.rs).
 CONTRACT:
-- `/DIR=` must name a folder with a parent and a text name (`check_install_dir`); a drive or share root is refused with an error before anything is touched. The downgrade confirmation lays the page out again after it closes, because paint, size and DPI messages are skipped while it is open.
+- `/DIR=` must name a folder with a parent and a text name (`check_install_dir`, a second check next to the engine's own refusal of a root). The downgrade confirmation lays the page out again after it closes, because paint, size and DPI messages are skipped while it is open.
 - Silent switches (Inno-compatible, so the updater and old scripts keep working): `/SILENT`, `/VERYSILENT`, `/DIR=`, `/LOG=`, `/LANG=` (also `italian`/`english`), `/ALLOW-DOWNGRADE`; `/SUPPRESSMSGBOXES`, `/NORESTART`, `/SP-` are accepted and ignored. The updater calls `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-` (features/windows-updates).
 - Exit code 3 (`EXIT_DOWNGRADE_REFUSED`): a silent setup refused to install an older version over a newer one; nothing changed.
 - Hidden `--test-root <dir>`: everything (install folder, Start menu, desktop, user data, registry `HKCU\Software\LanternaSetupTest\<id>`) happens inside the sandbox; `/LOG` outside it is ignored. Only for tests.

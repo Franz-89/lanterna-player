@@ -16,7 +16,7 @@ pub use lanterna_core::speech::process::{
     llama_args_with_key, server_args, server_env, thread_count,
 };
 pub use lanterna_core::speech::source::{
-    TranslateAvail, audio_stream_index, follows_audio, generated_source, is_image_codec,
+    TranslateAvail, audio_stream_index, follows_audio, generated_source, has_audio, is_image_codec,
     translate_avail, translation_target,
 };
 pub use lanterna_core::speech::translate::{TranslateFail, translate_failure};
@@ -73,6 +73,13 @@ pub fn models_busy(generating: Option<super::Phase>, translating: Option<super::
         translating,
         Some(TPhase::Preparing | TPhase::Downloading | TPhase::Starting | TPhase::Translating)
     )
+}
+
+/// A saved generated subtitle may be looked up for a file that just loaded: it is local and has an
+/// audio stream of its own. The audio track selected is not known yet at that point (the state still
+/// belongs to the file before); `speech_state` waits for it before the lookup starts.
+pub fn cache_lookup_possible(tracks: &[lanterna_core::media::tracks::Track], local: bool) -> bool {
+    local && has_audio(tracks)
 }
 
 #[cfg(test)]

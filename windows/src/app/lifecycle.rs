@@ -205,7 +205,7 @@ impl App {
     }
 
     pub(crate) fn rebuild_ui(&mut self) {
-        log::warn!("graphics device lost, rebuilding the UI layer");
+        log::warn!("rebuilding the UI layer");
         self.rebuild_pending = false;
         self.release_gear_capture();
         self.ui = None;
@@ -371,8 +371,15 @@ impl App {
             self.hide_and_stop_timers();
             self.thumbs = None;
             self.integrations = integrations::Integrations::default();
-            // Jobs that start child processes are told to stop; the cast is left to the job
-            // object, as waiting for the TV would use up the time Windows gives this handler.
+            // Jobs that start child processes are told to stop. The TV is told to stop in the
+            // background and waited for below, inside the time of the loop that waits for the engine.
+            if let Some(active) = self.cast.active.take() {
+                active
+                    .cancel
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                let controller = crate::cast::release_controller(&active.slot);
+                crate::cast::stop_in_background(controller, &self.events, active.id, false);
+            }
             self.speech_shutdown();
             self.cancel_subtitle_sync(false);
             self.translation_shutdown();
@@ -395,6 +402,8 @@ impl App {
                 std::thread::sleep(Duration::from_millis(10));
             }
         }
+        // What is left of the time goes to the stop on its way to the TV.
+        crate::cast::wait_for_stops(deadline.saturating_duration_since(std::time::Instant::now()));
         if action == EndSessionAction::SaveAndClose || already {
             self.destroy_window();
         }

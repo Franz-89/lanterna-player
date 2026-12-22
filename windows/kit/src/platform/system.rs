@@ -8,9 +8,18 @@ use std::path::{Path, PathBuf};
 /// removes. Kept as one value so the two cannot drift.
 pub const FIREWALL_RULE_NAME: &str = "Lanterna (trasmissione alla TV)";
 
-/// The `System32` folder of the Windows installation (`C:\Windows\System32` when `SystemRoot` is
-/// not set).
+/// The `System32` folder of the Windows installation, as Windows reports it. The environment is
+/// not trusted for this: programs from here are started elevated. Only when the call fails does it
+/// fall back to `SystemRoot` and then to `C:\Windows\System32`.
 pub fn system32() -> PathBuf {
+    let mut buffer = [0u16; 260];
+    // SAFETY: the buffer is valid for the length passed.
+    let length = unsafe {
+        windows::Win32::System::SystemInformation::GetSystemDirectoryW(Some(&mut buffer))
+    } as usize;
+    if length > 0 && length < buffer.len() {
+        return PathBuf::from(String::from_utf16_lossy(&buffer[..length]));
+    }
     system32_in(std::env::var_os("SystemRoot").as_deref())
 }
 

@@ -234,6 +234,10 @@ impl App {
         intro.stop_lookup();
         intro.applied = None;
         intro.looked_up = None;
+        // A file opened again may have been replaced: a worker reads its identity anew.
+        if let Some(path) = self.intro_source().map(Path::to_path_buf) {
+            self.series.intro.identities.remove(&path);
+        }
         self.intro_lookup();
     }
 

@@ -320,8 +320,7 @@ impl App {
         let lookup = self.speech.run.is_none()
             && !self.opts.measure
             && lanterna_core::MediaProfile::for_info(info).speech
-            && logic::audio_stream_index(&info.tracks, self.st.audio_track).is_some()
-            && self.speech.local;
+            && logic::cache_lookup_possible(&info.tracks, self.speech.local);
         self.speech.check_for = lookup.then(|| info.path.clone());
     }
 
