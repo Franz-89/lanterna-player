@@ -540,6 +540,7 @@ fn playing(path: &str, position: f64, duration: f64) -> PlaybackState {
         buffering: false,
         buffered: 0.0,
         slideshow: false,
+        motion: false,
     }
 }
 

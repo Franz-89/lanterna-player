@@ -176,6 +176,9 @@ pub struct ImageDetails {
     pub loop_count: Option<u32>,
     #[uniffi(default = false)]
     pub converted: bool,
+    /// The picture has a clip `Player::play_motion` can show (a motion photo or a Live Photo).
+    #[uniffi(default = false)]
+    pub motion: bool,
 }
 
 /// Point in viewport physical pixels (origin at the viewport's top-left).
@@ -211,6 +214,7 @@ impl From<lc::ImageDetails> for ImageDetails {
             frame_count: d.frame_count,
             loop_count: d.loop_count,
             converted: d.converted,
+            motion: d.motion,
         }
     }
 }
@@ -223,6 +227,7 @@ impl From<ImageDetails> for lc::ImageDetails {
             frame_count: d.frame_count,
             loop_count: d.loop_count,
             converted: d.converted,
+            motion: d.motion,
         }
     }
 }
@@ -449,6 +454,10 @@ pub struct PlaybackState {
     /// Whether an image slideshow is running.
     #[uniffi(default = false)]
     pub slideshow: bool,
+    /// The clip of a motion photo plays in place of the picture. Pass `slideshow || motion` to
+    /// `keepAwake`.
+    #[uniffi(default = false)]
+    pub motion: bool,
 }
 
 impl From<lc::PlaybackState> for PlaybackState {
@@ -471,6 +480,7 @@ impl From<lc::PlaybackState> for PlaybackState {
             buffering: s.buffering,
             buffered: s.buffered,
             slideshow: s.slideshow,
+            motion: s.motion,
         }
     }
 }

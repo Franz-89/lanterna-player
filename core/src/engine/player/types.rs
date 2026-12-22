@@ -74,6 +74,17 @@ pub struct PlaybackState {
     pub buffered: f64,
     /// Whether an image slideshow is currently running.
     pub slideshow: bool,
+    /// The clip of a motion photo is playing in place of the picture. Nothing else of the state
+    /// (position, pause, end, tracks) tells of it.
+    pub motion: bool,
+}
+
+impl PlaybackState {
+    /// A slideshow runs or the clip of a motion photo plays: what the host's sleep guard takes as
+    /// `slideshow` for a picture, which keeps the display on as a video does.
+    pub fn picture_in_motion(&self) -> bool {
+        self.slideshow || self.motion
+    }
 }
 
 /// A chapter of the current file.
@@ -92,6 +103,8 @@ pub struct ImageDetails {
     pub loop_count: Option<u32>,
     /// True when core converted the source file into a cached PNG or ICO before handing it to mpv.
     pub converted: bool,
+    /// The picture has a clip that [`Player::play_motion`] can show (a motion photo or a Live Photo).
+    pub motion: bool,
 }
 
 /// Facts about the file that was just loaded.

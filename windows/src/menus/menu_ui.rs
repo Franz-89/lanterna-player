@@ -174,6 +174,8 @@ impl App {
             has_previous: self.can_step_file(false),
             has_next: self.can_step_file(true),
             slideshow: self.st.slideshow,
+            can_motion: self.motion_offered(),
+            motion: self.st.motion,
             slideshow_interval_secs: self.settings.slideshow_interval_secs,
             image_view: self.image_view_state(),
             loaded_at: self.info.as_ref().map(|info| info.loaded_at),
@@ -356,6 +358,7 @@ impl App {
             Action::PreviousFile => self.execute(Command::PreviousFile),
             Action::NextFile => self.execute(Command::NextFile),
             Action::ToggleSlideshow => self.execute(Command::ToggleSlideshow),
+            Action::ToggleMotion => self.execute(Command::ToggleMotion),
             Action::SlideshowInterval(secs) => {
                 if self.settings.slideshow_interval_secs != secs {
                     self.settings.slideshow_interval_secs = secs;

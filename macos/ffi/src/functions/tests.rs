@@ -211,6 +211,7 @@ fn media_profiles_and_command_capabilities_follow_core() {
             frame_count: Some(10),
             loop_count: Some(0),
             converted: false,
+            motion: false,
         }),
     );
     assert_eq!(default_media_profile(), video);
@@ -304,4 +305,24 @@ fn key_scope_and_keep_awake_follow_core() {
         keep_awake(true, audio, false, false, false),
         Some(KeepAwake::System)
     );
+}
+
+#[test]
+fn motion_crosses_the_bridge_in_the_image_details_and_the_playback_state() {
+    let details = ImageDetails {
+        format: None,
+        animated: false,
+        frame_count: None,
+        loop_count: None,
+        converted: false,
+        motion: true,
+    };
+    let core: lc::ImageDetails = details.clone().into();
+    assert!(core.motion);
+    assert_eq!(ImageDetails::from(core), details);
+    let state = lc::PlaybackState {
+        motion: true,
+        ..lc::PlaybackState::default()
+    };
+    assert!(PlaybackState::from(state).motion);
 }

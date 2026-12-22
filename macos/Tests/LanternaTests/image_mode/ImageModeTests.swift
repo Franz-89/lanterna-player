@@ -95,6 +95,22 @@ import Testing
         #expect(row?.chord == KeyChord.char("i"))
     }
 
+    @Test func lPlaysTheMotionOfAPictureAndKeepsItsSeekInVideo() {
+        #expect(action(255, "l", [], .image) == .toggleMotion)
+        #expect(action(255, "l", [], .timed) == .seekSeconds(10))
+        // ⌘L is the address, a menu key that the key map leaves alone; ⇧L is nothing.
+        for scope in [KeyScope.image, .timed] {
+            #expect(action(255, "l", .command, scope) == nil)
+            #expect(action(255, "l", .shift, scope) == nil)
+        }
+        #expect(KeyAction.toggleMotion.scope == .image)
+        #expect(!KeyAction.toggleMotion.repeats)
+        #expect(KeyAction.toggleMotion.viewInstead == nil)
+        let row = KeyBindings.all.first { $0.text == .shortcutMotion }
+        #expect(row?.topic == .images && row?.scope == .image)
+        #expect(row?.chord == KeyChord.char("l"))
+    }
+
     @Test func keysThatMeanNothingOnAPictureDoNothing() {
         for (code, chars) in [(UInt16(125), nil), (126, nil), (255, "m"), (255, "j"), (255, "s"), (255, "a"), (255, "b"), (255, "5"), (255, ">")]
             as [(UInt16, String?)]
@@ -123,7 +139,7 @@ import Testing
 
     @Test func noKeyIsBoundTwiceInOneModeAndEveryImageRowIsInTheImagesTopic() {
         let images = KeyBindings.all.filter { $0.topic == .images }
-        #expect(images.count == 12)
+        #expect(images.count == 13)
         #expect(images.allSatisfy { $0.scope == .image })
         #expect(KeyBindings.all.contains { $0.text == .shortcutSlideshow })
         #expect(KeyTopic.images.title == Strings.text(.imageFiles))
@@ -162,21 +178,22 @@ import Testing
         for (chars, mods) in [("z", NSEvent.ModifierFlags()), ("0", .command), ("r", []), ("r", .shift)] {
             #expect(action(255, chars, mods, .image)?.viewInstead == .reset, "\(chars)")
         }
-        // Left, Right, Space and I work as on any picture, and so do the animation keys.
-        for key in [KeyAction.previousFile, .nextFile, .toggleSlideshow, .showImageInfo, .togglePause, .frameStep(forward: true), .togglePip] {
+        // Left, Right, Space, I and L work as on any picture, and so do the animation keys.
+        for key in [KeyAction.previousFile, .nextFile, .toggleSlideshow, .showImageInfo, .toggleMotion, .togglePause, .frameStep(forward: true), .togglePip] {
             #expect(key.viewInstead == nil, "\(key)")
         }
     }
 }
 
 @Suite struct ImageBarTests {
-    private func params(_ width: CGFloat, playPause: Bool = false, timeline: Bool = false) -> BarLayoutParams {
-        BarLayoutParams(width: width, mode: .image, pipAllowed: false, cast: false, playPause: playPause, timeline: timeline)
+    private func params(_ width: CGFloat, playPause: Bool = false, timeline: Bool = false, motion: Bool = false) -> BarLayoutParams {
+        BarLayoutParams(width: width, mode: .image, pipAllowed: false, cast: false, playPause: playPause, timeline: timeline, motion: motion)
     }
 
-    private func contentWidth(playPause: Bool) -> CGFloat {
+    private func contentWidth(playPause: Bool, motion: Bool = false) -> CGFloat {
         let lw = 2 * Theme.buttonSize + Theme.barButtonGap + (playPause ? Theme.barButtonGap + Theme.playSize : 0)
-        let rw = 6 * Theme.buttonSize + 5 * Theme.barButtonGap
+        let count: CGFloat = motion ? 7 : 6
+        let rw = count * Theme.buttonSize + (count - 1) * Theme.barButtonGap
         return Theme.barPad + lw + Theme.barGroupGap + rw + Theme.barPad
     }
 
@@ -225,6 +242,28 @@ import Testing
         for item in [BarItem.rotate, .zoom, .previous, .next, .slideshow, .settings, .fullscreen] {
             #expect(narrower.frames[item] != nil, "\(item)")
         }
+    }
+
+    @Test func theMotionButtonIsOnlyThereForAPictureWithAClipAndSitsBeforeTheSlideshow() {
+        #expect(BarLayout.imageLayout(params(960, playPause: true)).frames[.motion] == nil)
+        let layout = BarLayout.imageLayout(params(960, playPause: true, motion: true))
+        let order = layout.frames.sorted { $0.value.minX < $1.value.minX }.map(\.key)
+        #expect(order == [.previous, .next, .playPause, .zoom, .rotate, .motion, .slideshow, .info, .settings, .fullscreen])
+        // Without a timeline the bar is as wide as its controls, so it grows by the button.
+        #expect(abs(layout.width - contentWidth(playPause: true, motion: true)) < 0.01)
+        #expect(layout.width > BarLayout.imageLayout(params(960, playPause: true)).width)
+        #expect(BarLayout.frames(BarLayoutParams(width: 960, mode: .full, motion: true))[.motion] == nil)
+    }
+
+    @Test func aNarrowPictureBarWithAMotionButtonHidesTotalElapsedInfoMotionRotateZoomThenPreviousAndNext() {
+        let watched: [BarItem] = [.total, .elapsed, .info, .motion, .rotate, .zoom, .previous]
+        var dropped: [BarItem] = []
+        for w in stride(from: Int(Theme.barMaxW), through: 200, by: -1) {
+            let layout = BarLayout.imageLayout(params(CGFloat(w), playPause: true, timeline: true, motion: true))
+            for item in watched where layout.frames[item] == nil && !dropped.contains(item) { dropped.append(item) }
+            for item in [BarItem.slideshow, .settings, .fullscreen] { #expect(layout.frames[item] != nil, "\(item) at \(w)") }
+        }
+        #expect(dropped == watched)
     }
 
     @Test func theInformationButtonIsOnlyOnThePictureBar() {
@@ -303,6 +342,42 @@ import Testing
         #expect(entry(picture())?.enabled == true)
         #expect(entry(picture { $0.canSlideshow = false })?.enabled == false)
         #expect(entry(picture { $0.slideshow = true })?.checked == true)
+    }
+
+    @Test func theMotionEntryFollowsTheSlideshowOnlyForAPictureWithAClip() {
+        func playback(_ s: MenuState) -> [MenuEntry] { submenu(MenuModel.contextMenu(s), Strings.playbackMenu)?.items ?? [] }
+        #expect(!actions(playback(picture())).contains(.toggleMotion))
+        #expect(!actions(playback(picture { $0.motion = true })).contains(.toggleMotion))
+        let items = playback(picture { $0.canMotion = true })
+        let order = actions(items)
+        #expect(order.firstIndex(of: .toggleMotion) == order.firstIndex(of: .toggleSlideshow).map { $0 + 1 })
+        guard case .item(_, let title, let checked, let enabled, let key)? = items.first(where: {
+            if case .item(.toggleMotion, _, _, _, _) = $0 { true } else { false }
+        }) else {
+            Issue.record("no motion entry")
+            return
+        }
+        #expect(title == Strings.text(.motionPlay) && !checked && enabled && key == nil)
+        for case .item(.toggleMotion, let playing, let on, _, _) in playback(picture { $0.canMotion = true; $0.motion = true }) {
+            #expect(playing == Strings.text(.motionStop) && !on)
+        }
+        // No picture open: nothing to offer.
+        var empty = picture { $0.canMotion = true }
+        empty.hasMedia = false
+        #expect(!actions(playback(empty)).contains(.toggleMotion))
+    }
+
+    @Test func theMotionCommandOfTheMenuBarNeedsAPictureWithAClipAndHasNoKey() {
+        var c = MenuContext()
+        c.profile = mediaProfile(kind: .image, duration: 0, image: nil)
+        c.canMotion = true
+        #expect(!MenuRules.isEnabled(.motion, c))
+        c.hasMedia = true
+        #expect(MenuRules.isEnabled(.motion, c))
+        c.canMotion = false
+        #expect(!MenuRules.isEnabled(.motion, c))
+        #expect(MenuKey.of(.motion) == nil)
+        #expect(!MenuCommand.motion.usesBareKey)
     }
 
     @Test func theInformationEntryFollowsZoomIsNeverCheckedAndShowsNoKey() {

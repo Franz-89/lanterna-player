@@ -11,12 +11,14 @@ struct Shown {
     zoom: bool,
     rotate: bool,
     info: bool,
+    motion: bool,
 }
 
 /// The bar of a picture, left to right: previous, next, play / pause (animations), the elapsed
-/// time, the seek bar and the total time (animations with a length), then zoom, rotate, slideshow,
-/// information, settings and full screen. When the bar narrows the optional controls go in a
-/// fixed order: total time, elapsed time, information, rotate, zoom, previous and next together.
+/// time, the seek bar and the total time (animations with a length), then zoom, rotate, motion
+/// (photos with a clip), slideshow, information, settings and full screen. When the bar narrows
+/// the optional controls go in a fixed order: total time, elapsed time, information, motion,
+/// rotate, zoom, previous and next together.
 pub(super) fn compute_image_layout(p: &LayoutParams) -> (f32, Vec<(WidgetId, Rect)>) {
     use theme::*;
     let cy = p.mode.height() / 2.0;
@@ -36,6 +38,7 @@ pub(super) fn compute_image_layout(p: &LayoutParams) -> (f32, Vec<(WidgetId, Rec
         zoom: true,
         rotate: true,
         info: true,
+        motion: p.motion,
     };
 
     let left_width = |skip: bool| -> f32 {
@@ -52,7 +55,11 @@ pub(super) fn compute_image_layout(p: &LayoutParams) -> (f32, Vec<(WidgetId, Rec
         w
     };
     let right_width = |s: Shown| -> f32 {
-        let count = 3 + usize::from(s.zoom) + usize::from(s.rotate) + usize::from(s.info);
+        let count = 3
+            + usize::from(s.zoom)
+            + usize::from(s.rotate)
+            + usize::from(s.info)
+            + usize::from(s.motion);
         count as f32 * btn_s + (count - 1) as f32 * btn_gap
     };
     let required = |s: Shown| -> f32 {
@@ -92,6 +99,9 @@ pub(super) fn compute_image_layout(p: &LayoutParams) -> (f32, Vec<(WidgetId, Rec
     if shown.info && !fits(shown) {
         shown.info = false;
     }
+    if shown.motion && !fits(shown) {
+        shown.motion = false;
+    }
     if shown.rotate && !fits(shown) {
         shown.rotate = false;
     }
@@ -114,6 +124,7 @@ pub(super) fn compute_image_layout(p: &LayoutParams) -> (f32, Vec<(WidgetId, Rec
         let ids = [
             (shown.zoom, WidgetId::Zoom),
             (shown.rotate, WidgetId::Rotate),
+            (shown.motion, WidgetId::Motion),
             (true, WidgetId::Slideshow),
             (shown.info, WidgetId::Info),
             (true, WidgetId::Settings),

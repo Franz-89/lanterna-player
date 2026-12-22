@@ -237,6 +237,8 @@ pub enum Action {
     NextFile,
     /// Starts the slideshow, or stops the one that runs.
     ToggleSlideshow,
+    /// Plays the clip of the motion photo, or brings the picture back.
+    ToggleMotion,
     /// Opens the information panel of the picture, or closes it.
     ShowImageInfo,
     /// How long a picture stays on screen during the slideshow, in seconds.
@@ -440,6 +442,10 @@ pub struct MenuState {
     pub has_next: bool,
     /// The slideshow runs.
     pub slideshow: bool,
+    /// The picture has a clip to play (and is not shown as a sphere).
+    pub can_motion: bool,
+    /// The clip plays.
+    pub motion: bool,
     /// How long a picture stays during the slideshow, in seconds.
     pub slideshow_interval_secs: u32,
     /// The zoom of the open flat picture (`None` for anything else).

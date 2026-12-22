@@ -143,6 +143,8 @@ impl Inner {
             has_previous: self.can_step_file(false),
             has_next: self.can_step_file(true),
             slideshow: st.slideshow,
+            can_motion: self.motion_offered(),
+            motion: st.motion,
             slideshow_interval_secs: settings.slideshow_interval_secs,
             image_view: self.image_view_state(),
             log_colors: self.controller.log_colors(),

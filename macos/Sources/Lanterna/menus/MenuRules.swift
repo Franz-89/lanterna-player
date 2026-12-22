@@ -41,6 +41,8 @@ enum MenuCommand: CaseIterable {
     case slideshow, zoomMenu, zoomFit, zoomActual, zoomIn, zoomOut
     /// Video > "Information": the information panel of the picture.
     case imageInfo
+    /// Playback > "Play motion": the clip of a motion photo.
+    case motion
 
     /// Commands whose menu key is a bare key (arrows, Space, brackets...). They would swallow typing in
     /// another window's field, so they only work while the player window is the key window.
@@ -82,6 +84,8 @@ struct MenuContext: Equatable {
     var address = false
     /// The slideshow runs, or the folder has more than one file to show.
     var canSlideshow = false
+    /// The flat picture has a clip to play.
+    var canMotion = false
 }
 
 enum MenuRules {
@@ -103,6 +107,7 @@ enum MenuRules {
         // A picture has no sleep timer or series to mark.
         case .sleepMenu, .introMenu: return !(c.hasMedia && c.profile.slideshow)
         case .slideshow: return c.hasMedia && c.canSlideshow
+        case .motion: return c.hasMedia && c.canMotion
         case .zoomMenu, .zoomFit, .zoomActual, .zoomIn, .zoomOut: return c.hasMedia && c.profile.zoomPan && !c.is360
         case .imageInfo: return ImageInfoPanel.offered(hasMedia: c.hasMedia, profile: c.profile) && !c.pip
         case .playPause: return c.hasMedia && c.profile.playPause

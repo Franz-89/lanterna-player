@@ -78,6 +78,7 @@ extension MainMenu {
         case .previousFile: controls.stepFile(forward: false)
         case .nextFile: controls.stepFile(forward: true)
         case .toggleSlideshow: controls.toggleSlideshow()
+        case .toggleMotion: controls.toggleMotion()
         case .slideshowInterval(let secs): controls.changeSettings { $0.slideshowIntervalSecs = secs }
         case .imageFit: controls.resetImageView()
         case .imageActualSize: controls.setImageActualSize()
@@ -105,6 +106,7 @@ extension MainMenu {
     @objc func nextFile(_ sender: Any?) { player()?.stepFile(forward: true) }
     @objc func previousFile(_ sender: Any?) { player()?.stepFile(forward: false) }
     @objc func toggleSlideshow(_ sender: Any?) { controls.toggleSlideshow() }
+    @objc func toggleMotion(_ sender: Any?) { controls.toggleMotion() }
     @objc func imageFit(_ sender: Any?) { controls.resetImageView() }
     @objc func imageActualSize(_ sender: Any?) { controls.setImageActualSize() }
     @objc func imageZoomIn(_ sender: Any?) { controls.zoomImage(steps: 1) }

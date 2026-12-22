@@ -33,6 +33,7 @@ fn every_expected_icon_exists_and_stays_within_the_24x24_box() {
         Icon::RotateRight,
         Icon::Slideshow,
         Icon::Info,
+        Icon::MotionPhotosOn,
         Icon::Timer,
         Icon::View360,
     ];

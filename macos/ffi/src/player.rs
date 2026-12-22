@@ -371,6 +371,17 @@ impl Player {
         Ok(self.inner.set_slideshow(on)?)
     }
 
+    /// Plays the clip of a motion photo once in place of the picture, or stops it when it plays.
+    /// Returns whether it plays now; false when the picture has no clip to play.
+    pub fn toggle_motion(&self) -> Res<bool> {
+        Ok(self.inner.toggle_motion()?)
+    }
+
+    /// Whether the loaded picture has a clip `toggle_motion` can show now (not in a 360 view).
+    pub fn motion_available(&self) -> bool {
+        self.inner.motion_available()
+    }
+
     /// What the Statistics panel shows about the loaded file, `None` while nothing is loaded or the file
     /// changed during the reading. Reads libmpv properties, which can wait: call it off the main thread.
     pub fn statistics(&self) -> Res<Option<PlaybackStatistics>> {

@@ -227,6 +227,39 @@ fn i_opens_the_picture_information_only_in_the_picture_scope() {
 }
 
 #[test]
+fn l_plays_the_motion_of_a_picture_and_keeps_its_other_meanings() {
+    assert_eq!(
+        map_image_key(c('l'), NONE, false),
+        Some(Command::ToggleMotion)
+    );
+    // Shift does not change it: Plain rows ignore Shift.
+    assert_eq!(
+        map_image_key(c('l'), SHIFT, false),
+        Some(Command::ToggleMotion)
+    );
+    assert_eq!(map_key(c('l'), NONE, false), Some(Command::SeekSecs(10.0)));
+    assert_eq!(
+        map_image_key(c('l'), CTRL, false),
+        Some(Command::OpenAddress)
+    );
+    // It needs a file, and a picture with a clip.
+    assert!(!works_without_media(Command::ToggleMotion));
+    assert!(!repeats(Command::ToggleMotion));
+}
+
+#[test]
+fn the_shortcuts_list_the_motion_of_a_photo_under_images() {
+    i18n::set_language(i18n::Lang::En);
+    let row = BINDINGS
+        .iter()
+        .find(|b| b.command == Command::ToggleMotion)
+        .expect("a binding");
+    assert_eq!(row.topic, Topic::Images);
+    assert_eq!(row.scope, KeyScope::Image);
+    assert_eq!(i18n::text(row.text), "Play / stop the motion of a photo");
+}
+
+#[test]
 fn the_shortcuts_list_the_picture_information_under_images() {
     i18n::set_language(i18n::Lang::En);
     let row = BINDINGS
@@ -617,7 +650,6 @@ fn picture_keys_map_in_the_picture_scope() {
 fn keys_that_mean_nothing_for_a_picture_map_to_nothing() {
     for key in [
         c('j'),
-        c('l'),
         c('m'),
         c('a'),
         c('c'),
@@ -736,6 +768,11 @@ fn tooltips_name_the_key_of_the_scope() {
         tooltip_key(Command::ShowImageInfo, KeyScope::Image).as_deref(),
         Some("i")
     );
+    assert_eq!(
+        tooltip_key(Command::ToggleMotion, KeyScope::Image).as_deref(),
+        Some("l")
+    );
     // A picture-only command has no key in the video scope.
     assert_eq!(tooltip_key(Command::ToggleSlideshow, KeyScope::Timed), None);
+    assert_eq!(tooltip_key(Command::ToggleMotion, KeyScope::Timed), None);
 }

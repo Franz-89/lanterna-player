@@ -803,3 +803,35 @@ fn the_information_button_is_a_switch_named_after_its_panel_and_on_while_it_is_o
     let specs = describe(&m, 1280.0, 720.0);
     assert_eq!(find(&specs, Key::Bar(WidgetId::Info)).checked, Some(true));
 }
+
+#[test]
+fn the_motion_button_is_a_switch_named_after_what_it_does_and_on_while_the_clip_plays() {
+    i18n::set_language(i18n::Lang::En);
+    let mut m = playing();
+    m.bar.set_image(true);
+    let mut view = BarView {
+        has_media: true,
+        profile: lanterna_core::MediaProfile::for_kind(lanterna_core::MediaKind::Image),
+        ..BarView::default()
+    };
+    m.bar.apply_view(&view);
+    let specs = describe(&m, 1280.0, 720.0);
+    assert!(
+        specs.iter().all(|s| s.key != Key::Bar(WidgetId::Motion)),
+        "a picture without a clip has no motion button"
+    );
+    view.can_motion = true;
+    m.bar.apply_view(&view);
+    let specs = describe(&m, 1280.0, 720.0);
+    let motion = find(&specs, Key::Bar(WidgetId::Motion));
+    assert_eq!(motion.role, Role::Switch);
+    assert_eq!(motion.name, i18n::text(i18n::Key::MotionPlay));
+    assert_eq!(motion.checked, Some(false));
+    assert!(motion.enabled && motion.focusable);
+    view.motion = true;
+    m.bar.apply_view(&view);
+    let specs = describe(&m, 1280.0, 720.0);
+    let motion = find(&specs, Key::Bar(WidgetId::Motion));
+    assert_eq!(motion.name, i18n::text(i18n::Key::MotionStop));
+    assert_eq!(motion.checked, Some(true));
+}

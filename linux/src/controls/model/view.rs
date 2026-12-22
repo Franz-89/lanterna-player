@@ -22,6 +22,7 @@ impl Bar {
             "0:00".to_string()
         }) + theme::BAR_TIME_PAD;
         if self.cast != v.cast_available
+            || self.motion != v.can_motion
             || self.pip_allowed != v.profile.pip
             || self.play_pause != v.profile.play_pause
             || self.timeline != v.profile.timeline
@@ -29,6 +30,7 @@ impl Bar {
             || (self.total_w - next_total_w).abs() > 0.5
         {
             self.cast = v.cast_available;
+            self.motion = v.can_motion;
             self.pip_allowed = v.profile.pip;
             self.play_pause = v.profile.play_pause;
             self.timeline = v.profile.timeline;
@@ -178,6 +180,14 @@ impl Bar {
             w.enabled = v.has_media && v.profile.rotate && !v.is_360 && !v.loading;
             w.kind = Kind::Icon {
                 icon: Icon::RotateRight,
+                size: icon_s,
+            };
+        });
+        set(self, WidgetId::Motion, &|w| {
+            w.enabled = v.has_media && v.can_motion;
+            w.active = v.motion;
+            w.kind = Kind::Icon {
+                icon: Icon::MotionPhotosOn,
                 size: icon_s,
             };
         });

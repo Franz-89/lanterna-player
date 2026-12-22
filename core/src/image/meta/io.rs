@@ -11,14 +11,14 @@ pub(super) const MAX_ITEMS: usize = 4096;
 
 /// What one read of a file may still cost: bytes read, items walked, and the length of the file
 /// (a length field larger than the file is a lie, so nothing is allocated for it).
-pub(super) struct Budget {
+pub(crate) struct Budget {
     bytes_left: u64,
     items_left: usize,
     len: u64,
 }
 
 impl Budget {
-    pub(super) fn new(len: u64) -> Self {
+    pub(crate) fn new(len: u64) -> Self {
         Self {
             bytes_left: MAX_TOTAL,
             items_left: MAX_ITEMS,
@@ -26,12 +26,12 @@ impl Budget {
         }
     }
 
-    pub(super) fn len(&self) -> u64 {
+    pub(crate) fn len(&self) -> u64 {
         self.len
     }
 
     /// Counts one box, chunk or marker; false once there were too many.
-    pub(super) fn item(&mut self) -> bool {
+    pub(crate) fn item(&mut self) -> bool {
         if self.items_left == 0 {
             return false;
         }
@@ -40,7 +40,7 @@ impl Budget {
     }
 
     /// Reads `n` bytes at `pos`, or `None` when they would pass the end of the file or a limit.
-    pub(super) fn read_at<R: Read + Seek>(
+    pub(crate) fn read_at<R: Read + Seek>(
         &mut self,
         r: &mut R,
         pos: u64,

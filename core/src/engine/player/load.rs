@@ -236,6 +236,9 @@ impl Shared {
         if self.stop.load(Ordering::SeqCst) {
             return Err(CoreError::Shutdown);
         }
+        // A clip on screen goes before the file does, and the picture is back if the load is refused.
+        f.rendering_waiting = None;
+        self.stop_motion_locked(f);
         // Insta360 loads can combine two lenses. Address loads restrict FFmpeg's I/O.
         // Converted images hand the cached file to mpv while keeping `target` as the source path.
         let target = plan.identity(path);
@@ -318,6 +321,8 @@ impl Shared {
         f.loaded = false;
         f.kind = None;
         f.image = image;
+        f.motion = None;
+        f.motion_tracks = None;
         f.converted_from = converted.then(|| target.to_string_lossy().into_owned());
         f.sensor = sensor;
         f.develop_pending = sensor.is_some();
@@ -574,7 +579,7 @@ impl Shared {
             }
             (f.generation, f.detect.take())
         };
-        let detected = detect
+        let detection = detect
             .and_then(|rx| {
                 let r = rx.recv_timeout(DETECT_TIMEOUT);
                 if matches!(r, Err(std::sync::mpsc::RecvTimeoutError::Timeout)) {
@@ -584,7 +589,8 @@ impl Shared {
                 }
                 r.ok()
             })
-            .flatten();
+            .unwrap_or_default();
+        let detected = detection.projection;
         let mut f = lock(&self.file);
         if f.generation != generation {
             return;
@@ -603,6 +609,9 @@ impl Shared {
         }
         let tracks = visible_tracks(parse_tracks(&list), insta, f.image.is_some());
         let sniffed = f.image;
+        f.motion = detection
+            .motion
+            .filter(|_| f.image.is_some_and(|s| !s.animated));
         let kind = media_kind_from_tracks(&tracks, sniffed.as_ref());
         let is_image = kind == MediaKind::Image;
         f.kind = Some(kind);
@@ -719,6 +728,7 @@ impl Shared {
                 joined: f.joined_path.is_some(),
                 sniffed: sniffed.as_ref(),
                 converted: f.converted_from.is_some(),
+                motion: f.motion.is_some(),
                 selected_vid,
             },
         );

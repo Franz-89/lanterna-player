@@ -141,6 +141,8 @@ pub enum Command {
     RotateStep(i32),
     /// I (pictures): the information panel of the picture (toggles).
     ShowImageInfo,
+    /// L (pictures with a clip): plays the motion of a photo, or brings the picture back.
+    ToggleMotion,
 }
 
 impl Command {
@@ -176,7 +178,8 @@ impl Command {
             | Command::ImageZoom(_)
             | Command::ImageResetView
             | Command::RotateStep(_)
-            | Command::ShowImageInfo => KeyScope::Image,
+            | Command::ShowImageInfo
+            | Command::ToggleMotion => KeyScope::Image,
             _ => KeyScope::Any,
         }
     }

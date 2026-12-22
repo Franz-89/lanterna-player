@@ -22,6 +22,13 @@ import Testing
         #expect(BarTooltips.text(.info, c) == "\(Strings.text(.imageInfo)) (i)")
     }
 
+    @Test func theMotionButtonOffersToPlayThenToStopWithItsKey() {
+        var c = BarTooltips.Context()
+        #expect(BarTooltips.text(.motion, c) == "\(Strings.text(.motionPlay)) (l)")
+        c.motionOn = true
+        #expect(BarTooltips.text(.motion, c) == "\(Strings.text(.motionStop)) (l)")
+    }
+
     @Test func buttonsWithoutAKeyShowOnlyTheName() {
         let c = BarTooltips.Context()
         #expect(BarTooltips.text(.settings, c) == Strings.settingsTitle)
