@@ -300,37 +300,71 @@ impl Settings {
     /// Like [`Settings::load`]; when the file is missing or invalid, the created defaults use
     /// `language` (see [`Settings::for_language`]). An existing valid file is never changed.
     pub fn load_with_language(dir: &Path, language: Option<&str>) -> Result<Settings> {
-        let path = dir.join(SETTINGS_FILE);
         // Temporary files of a save that was cut short by a crash or a power loss.
         crate::common::util::sweep_stale_tmp(dir, STALE_TMP_AGE);
-        match std::fs::read_to_string(&path) {
-            Ok(text) => match Settings::parse_lenient(&text, language) {
-                Ok((s, dropped)) => {
-                    if !dropped.is_empty() {
-                        // The file is left as it is: a save writes those values back (see
-                        // `Preserved`), so another version still finds them.
-                        log::warn!(
-                            "settings file {}: using defaults for {}",
-                            path.display(),
-                            dropped.join(", ")
-                        );
-                    }
-                    Ok(s)
+        match std::fs::read_to_string(dir.join(SETTINGS_FILE)) {
+            Ok(text) => {
+                let (settings, invalid) = Settings::from_text(dir, &text, language);
+                if invalid {
+                    Settings::set_aside_invalid(dir);
+                    settings.save(dir)?;
                 }
-                Err(e) => {
-                    log::warn!("invalid settings file {}: {e}", path.display());
-                    let _ = std::fs::rename(&path, dir.join(format!("{SETTINGS_FILE}.bad")));
-                    let s = Settings::for_language(language);
-                    s.save(dir)?;
-                    Ok(s)
-                }
-            },
+                Ok(settings)
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let s = Settings::for_language(language);
                 s.save(dir)?;
                 Ok(s)
             }
             Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Reads `<dir>/settings.toml` without touching the disk, for runs that must not create or
+    /// rewrite it (`--measure`, a launch that only forwards its file). A missing or unreadable
+    /// file gives the defaults for `language`; the flag says the file is there but is not valid
+    /// TOML, so the first real save can set it aside with [`Settings::set_aside_invalid`].
+    pub fn load_without_writing(dir: &Path, language: Option<&str>) -> (Settings, bool) {
+        match std::fs::read_to_string(dir.join(SETTINGS_FILE)) {
+            Ok(text) => Settings::from_text(dir, &text, language),
+            Err(e) => {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    log::warn!("cannot read the settings file in {}: {e}", dir.display());
+                }
+                (Settings::for_language(language), false)
+            }
+        }
+    }
+
+    /// Moves an invalid settings file to `settings.toml.bad`, so the next save does not overwrite
+    /// what the person may want to repair.
+    pub fn set_aside_invalid(dir: &Path) {
+        let _ = std::fs::rename(
+            dir.join(SETTINGS_FILE),
+            dir.join(format!("{SETTINGS_FILE}.bad")),
+        );
+    }
+
+    /// The settings in the text of the file, and whether it was not valid TOML (defaults then).
+    fn from_text(dir: &Path, text: &str, language: Option<&str>) -> (Settings, bool) {
+        let path = dir.join(SETTINGS_FILE);
+        match Settings::parse_lenient(text, language) {
+            Ok((s, dropped)) => {
+                if !dropped.is_empty() {
+                    // The file is left as it is: a save writes those values back (see
+                    // `Preserved`), so another version still finds them.
+                    log::warn!(
+                        "settings file {}: using defaults for {}",
+                        path.display(),
+                        dropped.join(", ")
+                    );
+                }
+                (s, false)
+            }
+            Err(e) => {
+                log::warn!("invalid settings file {}: {e}", path.display());
+                (Settings::for_language(language), true)
+            }
         }
     }
 
@@ -427,7 +461,7 @@ impl Settings {
 
 /// Two-letter OS language from `LC_ALL` / `LANG`, `en` when unknown.
 pub fn os_language() -> String {
-    ["LC_ALL", "LANG"]
+    ["LC_ALL", "LC_MESSAGES", "LANG"]
         .iter()
         .filter_map(|k| std::env::var(k).ok())
         .find_map(|v| parse_locale(&v))

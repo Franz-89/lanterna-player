@@ -157,10 +157,7 @@ impl Controller {
             return;
         }
         if self.invalid_file.replace(false) {
-            let _ = std::fs::rename(
-                self.config_dir.join("settings.toml"),
-                self.config_dir.join("settings.toml.bad"),
-            );
+            Settings::set_aside_invalid(&self.config_dir);
         }
         if let Err(e) = self.settings.borrow().save(&self.config_dir) {
             eprintln!("lanterna: cannot save settings: {e}");
