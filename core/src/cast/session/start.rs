@@ -3,7 +3,6 @@
 
 use super::Stops;
 use super::events::{CastEvent, Failure, Report, Sink};
-use super::stops::STOP_WAIT;
 use super::tools::CastTools;
 use crate::cast::discovery::CastDevice;
 use crate::cast::http::LanHttp;
@@ -27,6 +26,8 @@ pub trait LocalPlayer: Send + Sync {
     fn set_position_elsewhere(&self, loaded_at: Instant, secs: f64);
     /// See [`Player::move_from_elsewhere`](crate::Player::move_from_elsewhere).
     fn move_from_elsewhere(&self, loaded_at: Instant, secs: f64);
+    /// See [`Player::set_waiting`](crate::Player::set_waiting).
+    fn set_waiting(&self, waiting: bool);
     /// See [`Player::save_resume_now`](crate::Player::save_resume_now).
     fn save_resume_now(&self);
 }
@@ -43,6 +44,9 @@ impl LocalPlayer for crate::Player {
     }
     fn move_from_elsewhere(&self, loaded_at: Instant, secs: f64) {
         crate::Player::move_from_elsewhere(self, loaded_at, secs);
+    }
+    fn set_waiting(&self, waiting: bool) {
+        crate::Player::set_waiting(self, waiting);
     }
     fn save_resume_now(&self) {
         crate::Player::save_resume_now(self);
@@ -167,8 +171,9 @@ fn run_start(job: &CastJob, recasts: &Recasts<CastJob>, preflight: Option<Prefli
         return;
     }
     let abilities = job.tools.abilities(job.ffmpeg.as_deref());
-    // The last cast can leave the window before its worker has stopped the TV and given the listener back.
-    job.stops.wait_unless(STOP_WAIT, &job.cancel);
+    // An earlier cast can still be on its way out of this TV, longest when it was stopped while a slow TV was
+    // loading. Another TV has nothing to do with that.
+    job.stops.wait_for_tv(&job.device.key, &job.cancel);
     if job.is_cancelled() {
         return;
     }

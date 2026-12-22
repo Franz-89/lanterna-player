@@ -173,7 +173,8 @@ impl Player {
     /// Pauses or resumes. Resuming on the last frame of a finished file plays it again from the start.
     pub fn toggle_pause(&self) -> Result<()> {
         let s = self.alive()?;
-        if s.mpv.get_property_bool("pause").unwrap_or(false) && self.restart_if_finished()? {
+        let paused = s.mpv.get_property_bool("pause").unwrap_or(false);
+        if paused && (s.waiting.load(Ordering::SeqCst) || self.restart_if_finished()?) {
             return Ok(());
         }
         s.mpv.command(&["cycle", "pause"])
@@ -181,10 +182,11 @@ impl Player {
 
     /// Pauses or resumes. Resuming on the last frame of a finished file plays it again from the start.
     pub fn set_paused(&self, paused: bool) -> Result<()> {
-        if !paused && self.restart_if_finished()? {
+        let s = self.alive()?;
+        if !paused && (s.waiting.load(Ordering::SeqCst) || self.restart_if_finished()?) {
             return Ok(());
         }
-        self.alive()?.mpv.set_property_bool("pause", paused)
+        s.mpv.set_property_bool("pause", paused)
     }
 
     /// With `keep-open` the player stays paused on the last frame at the end of a file, and plain
@@ -192,6 +194,10 @@ impl Player {
     /// after the end is not missed. Returns whether playback restarted.
     fn restart_if_finished(&self) -> Result<bool> {
         let s = self.alive()?;
+        // On its way to where a TV was: mpv may not have left the end yet.
+        if lock(&s.file).elsewhere.is_some() {
+            return Ok(false);
+        }
         if !s.mpv.get_property_bool("eof-reached").unwrap_or(false) {
             return Ok(false);
         }
@@ -396,6 +402,12 @@ impl Player {
                 Ok(false)
             }
         }
+    }
+
+    /// While `true` a TV plays in place of this player, which does not start: not when it is told to, and not
+    /// for a file opened at the end of another one. Pausing works.
+    pub fn set_waiting(&self, waiting: bool) {
+        self.shared.waiting.store(waiting, Ordering::SeqCst);
     }
 
     /// The load of the open file, as reported in `MediaInfo::loaded_at`. `None` while nothing is loaded.

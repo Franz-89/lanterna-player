@@ -1,49 +1,63 @@
-//! The stops on their way to a TV, counted so that closing the app and the next start can wait for them.
+//! The stops on their way to a TV, so that closing the app and the next cast can wait for them.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use crate::common::util::lock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// How long closing the app, or a new start, waits for the TV to be stopped (it has 3 s to answer).
+/// How long closing the app waits for the TV to be stopped (it has 3 s to answer).
 pub const STOP_WAIT: Duration = Duration::from_millis(3200);
 
-/// Clones share the count.
-#[derive(Debug, Clone, Default)]
-pub struct Stops(Arc<AtomicUsize>);
+const POLL: Duration = Duration::from_millis(10);
 
-/// One stop in flight, until dropped.
-pub(super) struct StopTicket(Stops);
+/// The TVs (by [`CastDevice::key`](crate::cast::discovery::CastDevice::key)) with a stop under way, once for
+/// each stop. Clones share the list.
+#[derive(Debug, Clone, Default)]
+pub struct Stops(Arc<Mutex<Vec<String>>>);
+
+/// One stop under way, until dropped: from the request to when nothing sent before it can make the TV play.
+pub(super) struct StopTicket {
+    stops: Stops,
+    tv: String,
+}
 
 impl Stops {
-    pub(super) fn ticket(&self) -> StopTicket {
-        self.0.fetch_add(1, Ordering::SeqCst);
-        StopTicket(self.clone())
+    pub(super) fn ticket(&self, tv: &str) -> StopTicket {
+        lock(&self.0).push(tv.to_owned());
+        StopTicket {
+            stops: self.clone(),
+            tv: tv.to_owned(),
+        }
     }
 
     /// Waits at most `limit` for the stops under way. Call it after [`Cast::quit`](super::Cast::quit) when the
     /// app closes. True when none is left.
     pub fn wait(&self, limit: Duration) -> bool {
-        self.wait_unless(limit, &AtomicBool::new(false))
-    }
-
-    /// [`Stops::wait`] that ends as soon as `cancel` is set.
-    pub(super) fn wait_unless(&self, limit: Duration, cancel: &AtomicBool) -> bool {
         let end = Instant::now() + limit;
-        loop {
-            if self.0.load(Ordering::SeqCst) == 0 {
-                return true;
-            }
-            if Instant::now() >= end || cancel.load(Ordering::SeqCst) {
+        while !lock(&self.0).is_empty() {
+            if Instant::now() >= end {
                 return false;
             }
-            std::thread::sleep(Duration::from_millis(10));
+            std::thread::sleep(POLL);
+        }
+        true
+    }
+
+    /// Waits until no stop is under way to `tv`, or `cancel` is set: a cast that began earlier would be hit by
+    /// it. It ends by itself, since every request to a TV has its time limit.
+    pub(super) fn wait_for_tv(&self, tv: &str, cancel: &AtomicBool) {
+        while !cancel.load(Ordering::SeqCst) && lock(&self.0).iter().any(|t| t == tv) {
+            std::thread::sleep(POLL);
         }
     }
 }
 
 impl Drop for StopTicket {
     fn drop(&mut self) {
-        self.0.0.fetch_sub(1, Ordering::SeqCst);
+        let mut stops = lock(&self.stops.0);
+        if let Some(i) = stops.iter().position(|t| *t == self.tv) {
+            stops.swap_remove(i);
+        }
     }
 }
 
@@ -52,17 +66,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn waits_for_the_stops_under_way_within_the_limit() {
+    fn closing_waits_for_every_stop_and_a_cast_for_those_of_its_tv() {
         let stops = Stops::default();
+        let go_on = AtomicBool::new(false);
         assert!(stops.wait(Duration::ZERO));
-        let ticket = stops.ticket();
-        assert!(!stops.wait(Duration::from_millis(30)));
-        assert!(!stops.wait_unless(Duration::from_secs(30), &AtomicBool::new(true)));
+        let first = stops.ticket("a");
+        let second = stops.ticket("a");
+        drop(first);
+        assert!(!stops.wait(Duration::from_millis(30)), "one is left");
+        stops.wait_for_tv("b", &go_on);
+        stops.wait_for_tv("a", &AtomicBool::new(true));
+        let began = Instant::now();
         let worker = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(50));
-            drop(ticket);
+            std::thread::sleep(Duration::from_millis(100));
+            drop(second);
         });
-        assert!(stops.wait(Duration::from_secs(10)));
+        stops.wait_for_tv("a", &go_on);
+        assert!(began.elapsed() >= Duration::from_millis(100));
+        assert!(stops.wait(Duration::ZERO));
         worker.join().unwrap();
     }
 }

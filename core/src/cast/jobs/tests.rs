@@ -2,7 +2,7 @@ use super::*;
 use crate::cast::{AudioAction, CastMode, Container, SubAction, VideoAction};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::channel;
+use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
 /// A controller that records what it is told and answers as configured.
@@ -14,8 +14,10 @@ struct Fake {
     fail_cast: bool,
     volume: Option<u8>,
     position: Option<f64>,
-    /// `disconnect` blocks until this channel is released or closed.
-    disconnect_gate: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    /// `close` panics.
+    panics: bool,
+    /// `settle` blocks until this channel is released or closed.
+    settle_gate: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
 }
 
 impl Fake {
@@ -74,16 +76,20 @@ impl CastTarget for Fake {
         self.calls.lock().unwrap().push("volume");
         self.volume
     }
-    fn disconnect(&self) -> Closed {
-        let gate = self.disconnect_gate.lock().unwrap().take();
-        if let Some(gate) = gate {
-            let _ = gate.recv();
-        }
-        self.calls.lock().unwrap().push("disconnect");
+    fn close(&self) -> Closed {
+        self.calls.lock().unwrap().push("close");
+        assert!(!self.panics, "the close fails");
         Closed {
             position: self.position,
             silent: true,
         }
+    }
+    fn settle(&self) {
+        let gate = self.settle_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            let _ = gate.recv();
+        }
+        self.calls.lock().unwrap().push("settle");
     }
 }
 
@@ -167,22 +173,40 @@ fn failure_is_reported_unless_cancelled() {
 }
 
 #[test]
-fn stop_in_background_reports_only_when_the_tv_has_answered() {
+fn stop_in_background_reports_the_answer_without_waiting_for_the_rest() {
     let (release, gate) = channel();
     let fake = Arc::new(Fake {
         position: Some(12.5),
-        disconnect_gate: Mutex::new(Some(gate)),
+        settle_gate: Mutex::new(Some(gate)),
         ..Fake::default()
     });
     let (tx, rx) = channel();
-    assert!(stop_in_background(Some(Arc::clone(&fake)), (), move |c| tx
-        .send(c.position)
-        .unwrap()));
-    // The TV has not answered: playing on here would be heard over it.
-    assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
-    release.send(()).unwrap();
+    let (ticket, ticket_dropped) = channel::<()>();
+    assert!(stop_in_background(
+        Some(Arc::clone(&fake)),
+        ticket,
+        move |c| tx.send(c.position).unwrap()
+    ));
     assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), Some(12.5));
-    assert_eq!(fake.calls(), ["disconnect"]);
+    // A load the TV has not answered yet: the next cast to it still has to wait.
+    let waiting = ticket_dropped.recv_timeout(Duration::from_millis(50));
+    assert_eq!(waiting, Err(RecvTimeoutError::Timeout));
+    release.send(()).unwrap();
+    let over = ticket_dropped.recv_timeout(Duration::from_secs(5));
+    assert_eq!(over, Err(RecvTimeoutError::Disconnected));
+    assert_eq!(fake.calls(), ["close", "settle"]);
+}
+
+#[test]
+fn stop_in_background_reports_also_when_closing_panics() {
+    let fake = Arc::new(Fake {
+        panics: true,
+        ..Fake::default()
+    });
+    let (tx, rx) = channel();
+    stop_in_background(Some(fake), (), move |c| tx.send(c).unwrap());
+    let closed = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(!closed.silent, "nobody knows what the TV does");
 }
 
 #[test]
@@ -329,7 +353,7 @@ fn cancelled_start_closes_and_unpublishes_the_controller() {
     recasts.run_connected(&start, Arc::clone(&fake));
     assert!(log.lock().unwrap().is_empty());
     assert!(controller_of(&slot).is_none());
-    assert_eq!(fake.calls(), ["disconnect"]);
+    assert_eq!(fake.calls(), ["close", "settle"]);
 }
 
 #[test]
@@ -397,7 +421,7 @@ fn controller_removed_before_the_queued_cast_ends_the_drain() {
 }
 
 #[test]
-fn stop_in_background_keeps_the_sink_alive_until_after_the_disconnect() {
+fn stop_in_background_keeps_the_sink_alive_until_the_end() {
     struct Spy(Arc<Fake>);
     impl Drop for Spy {
         fn drop(&mut self) {
@@ -410,10 +434,10 @@ fn stop_in_background_keeps_the_sink_alive_until_after_the_disconnect() {
         let _ = &spy;
     });
     let end = Instant::now() + Duration::from_secs(5);
-    while fake.calls().len() < 2 && Instant::now() < end {
+    while fake.calls().len() < 3 && Instant::now() < end {
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert_eq!(fake.calls(), ["disconnect", "sink dropped"]);
+    assert_eq!(fake.calls(), ["close", "settle", "sink dropped"]);
 }
 
 #[test]

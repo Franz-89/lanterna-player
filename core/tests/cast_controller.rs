@@ -858,8 +858,9 @@ fn a_stop_queued_behind_a_slow_command_still_reaches_the_tv_when_the_cast_is_clo
     });
     c.stop();
     c.disconnect();
-    assert_eq!(count("Stop"), stops + 1, "{:?}", fake.actions());
+    assert!(count("Stop") > stops, "{:?}", fake.actions());
     assert_eq!(fake.actions().last().map(String::as_str), Some("Stop"));
+    assert_eq!(fake.state.lock().unwrap().transport, "STOPPED");
 }
 
 #[test]

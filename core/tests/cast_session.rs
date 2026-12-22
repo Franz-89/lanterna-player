@@ -2,6 +2,7 @@
 //! order, when the user is quick.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -30,6 +31,7 @@ struct Waiting {
     moved: Mutex<Option<(Instant, f64)>>,
     /// The position when it was written to disk.
     saved: Mutex<Option<f64>>,
+    waiting: AtomicBool,
 }
 
 impl Waiting {
@@ -68,6 +70,9 @@ impl LocalPlayer for Waiting {
     fn move_from_elsewhere(&self, loaded_at: Instant, secs: f64) {
         *self.moved.lock().unwrap() = Some((loaded_at, secs));
     }
+    fn set_waiting(&self, waiting: bool) {
+        self.waiting.store(waiting, Ordering::SeqCst);
+    }
     fn save_resume_now(&self) {
         *self.saved.lock().unwrap() = self.elsewhere();
     }
@@ -101,6 +106,7 @@ impl App {
                 elsewhere: Mutex::new(None),
                 moved: Mutex::new(None),
                 saved: Mutex::new(None),
+                waiting: AtomicBool::new(false),
             }),
             lan: Arc::new(LanHttp::default()),
             file,
@@ -173,7 +179,12 @@ impl App {
 }
 
 fn device(tv: &Fake) -> CastDevice {
-    describe_device(renderer(tv).info().clone(), "127.0.0.1".parse().unwrap())
+    let device = describe_device(renderer(tv).info().clone(), "127.0.0.1".parse().unwrap());
+    // Every fake has the same identity in its description.
+    CastDevice {
+        key: tv.location(),
+        ..device
+    }
 }
 
 fn transport(tv: &Fake) -> String {
@@ -360,23 +371,112 @@ fn a_tv_that_refuses_the_stop_is_not_played_over() {
     assert_eq!(left.message, Some(Message::MayStillPlay));
 }
 
-#[test]
-fn a_load_the_tv_answers_late_does_not_stop_the_next_cast() {
+/// How long the slow TV of the tests below takes to answer that it plays.
+const SLOW: Duration = Duration::from_millis(5000);
+
+/// An app casting to a TV that is slow to start: it has been told to play and has not answered.
+fn starting_slowly() -> (Fake, App, Instant) {
     let tv = Fake::start_with_sink(SINK);
-    *tv.play_delay.lock().unwrap() = Duration::from_millis(2500);
+    *tv.play_delay.lock().unwrap() = SLOW;
     let mut app = App::new();
     app.start(&tv);
     app.until("the load", |_| tv.actions().iter().any(|a| a == "Play"));
+    let asked = Instant::now();
+    *tv.play_delay.lock().unwrap() = Duration::ZERO;
+    (tv, app, asked)
+}
+
+/// Waits until the TV has answered the slow load and whatever follows has gone out.
+fn after_the_slow_load(app: &mut App, asked: Instant) {
+    app.until("the slow answer", |_| {
+        asked.elapsed() > SLOW + Duration::from_millis(700)
+    });
+}
+
+#[test]
+fn a_stop_while_a_slow_tv_loads_gives_the_player_back_at_once() {
+    let (tv, mut app, asked) = starting_slowly();
     app.cast.input(Input::Stop);
     app.until("the end", |app| app.left().is_some());
-    *tv.play_delay.lock().unwrap() = Duration::ZERO;
+    assert!(asked.elapsed() < Duration::from_secs(2), "{asked:?}");
+    assert_eq!(
+        app.left().unwrap().resume,
+        Resume::AsBefore { paused: false }
+    );
+    // The TV starts later all the same, and is stopped again.
+    after_the_slow_load(&mut app, asked);
+    assert_eq!(transport(&tv), "STOPPED", "{:?}", tv.actions());
+    assert!(app.cast.stops().wait(STOP_WAIT));
+}
+
+#[test]
+fn a_new_file_while_a_slow_tv_loads_plays_at_once() {
+    let (tv, mut app, asked) = starting_slowly();
+    let other = app.file.with_extension("mkv");
+    let outcome = app.cast.file_loaded(&other);
+    app.take(outcome);
+    assert!(app.player.waiting.load(Ordering::SeqCst));
+    app.until("the new file", |app| app.here.contains(&Here::PlayNewFile));
+    assert!(asked.elapsed() < Duration::from_secs(2));
+    assert!(!app.player.waiting.load(Ordering::SeqCst));
+    after_the_slow_load(&mut app, asked);
+    assert_eq!(transport(&tv), "STOPPED", "{:?}", tv.actions());
+}
+
+#[test]
+fn the_same_tv_again_waits_for_the_slow_load_and_is_not_stopped_by_it() {
+    let (tv, mut app, asked) = starting_slowly();
+    app.cast.input(Input::Stop);
+    app.until("the end", |app| app.left().is_some());
+    // Cancelling works while it waits.
+    app.here.clear();
+    app.start(&tv);
+    app.until("a moment", |_| {
+        asked.elapsed() > Duration::from_millis(1500)
+    });
+    assert_eq!(app.cast.view().unwrap().phase, Phase::Connecting);
+    app.cast.input(Input::Stop);
+    app.until("the end of the second", |app| app.left().is_some());
+    assert!(asked.elapsed() < Duration::from_secs(3));
+    // The next one gets there.
     app.here.clear();
     app.start(&tv);
     app.until_playing();
-    std::thread::sleep(Duration::from_millis(3000));
+    assert!(asked.elapsed() >= SLOW);
+    std::thread::sleep(Duration::from_millis(700));
     assert_eq!(transport(&tv), "PLAYING", "{:?}", tv.actions());
+    assert_eq!(app.left(), None);
     app.cast.quit();
     assert!(app.cast.stops().wait(STOP_WAIT));
+}
+
+#[test]
+fn another_tv_does_not_wait_for_the_slow_load() {
+    let (slow, mut app, asked) = starting_slowly();
+    app.cast.input(Input::Stop);
+    app.until("the end", |app| app.left().is_some());
+    app.here.clear();
+    let other = Fake::start_with_sink(SINK);
+    app.start(&other);
+    app.until_playing();
+    assert!(asked.elapsed() < Duration::from_secs(3));
+    after_the_slow_load(&mut app, asked);
+    assert_eq!(
+        (transport(&slow).as_str(), transport(&other).as_str()),
+        ("STOPPED", "PLAYING")
+    );
+    app.cast.quit();
+    assert!(app.cast.stops().wait(STOP_WAIT));
+}
+
+#[test]
+fn closing_while_a_slow_tv_loads_takes_no_longer_than_ever() {
+    let (tv, mut app, _) = starting_slowly();
+    let began = Instant::now();
+    app.cast.quit();
+    app.cast.stops().wait(STOP_WAIT);
+    assert!(began.elapsed() < STOP_WAIT + Duration::from_millis(300));
+    assert_eq!(tv.actions().last().map(String::as_str), Some("Stop"));
 }
 
 #[test]

@@ -357,6 +357,7 @@ impl Player {
             wake: Arc::new(Mutex::new(false)),
             wake_cv: Arc::new(Condvar::new()),
             stop: AtomicBool::new(false),
+            waiting: AtomicBool::new(false),
             v360: Mutex::new(V360 {
                 override_: None,
                 detected: None,

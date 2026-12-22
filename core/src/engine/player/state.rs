@@ -260,6 +260,8 @@ pub(super) struct Shared {
     pub(super) wake: Arc<Mutex<bool>>,
     pub(super) wake_cv: Arc<Condvar>,
     pub(super) stop: AtomicBool,
+    /// A TV plays in place of this player: nothing starts here (see `Player::set_waiting`).
+    pub(super) waiting: AtomicBool,
     pub(super) v360: Mutex<V360>,
     /// Serialises changes of the 360 mode in mpv (hook thread and `set_projection`).
     pub(super) v360_apply: Mutex<()>,

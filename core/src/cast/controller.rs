@@ -417,9 +417,10 @@ impl CastController {
         }
     }
 
-    /// Stops the TV, then closes the session and the server. Returns once the TV has answered the stop (or
-    /// has not within 3 s) and no load is under way any more. Also done on drop.
-    pub fn disconnect(&self) -> Closed {
+    /// Stops the TV and lets the listener go. Returns as soon as the TV has answered the stop, or has not
+    /// within 3 s. A TV that was being started may still answer that later: [`CastController::settle`] sees it
+    /// through.
+    pub fn close(&self) -> Closed {
         if self.down.swap(true, Ordering::SeqCst) {
             return Closed::default();
         }
@@ -432,23 +433,30 @@ impl CastController {
         };
         // Nothing else goes out from here on: a load under way does not go on to play.
         self.session.send(super::dlna::Command::Shutdown);
-        let mut silent = true;
-        if was_casting {
-            // Shutting the session down drops queued commands, so the stop goes out directly.
-            silent = self.stop_tv_now();
-        }
-        // A `stop` just before may have been queued behind a command the TV is slow to answer, and a load
-        // under way may have made the TV play after the stop above.
-        if self.session.shutdown() {
-            silent = self.stop_tv_now();
-            // A TV slow to answer the load may start playing even now; the worker stops it then. The listener
-            // stays taken until that is over, or that stop would hit the next cast.
-            self.session.wait_for_load();
-        }
+        // The stop goes out past the queue, which may be held up by a command the TV is slow to answer.
+        let dropped = self.session.take_dropped_stop();
+        let silent = !(was_casting || dropped) || self.stop_tv_now();
         if lock(&self.lan_lease).take().is_none() {
             self.server.stop();
         }
         Closed { position, silent }
+    }
+
+    /// After [`CastController::close`]: waits for the threads and, when the TV was being started, until it has
+    /// answered that and has been stopped again. Until then a new cast to the same TV would be stopped with it.
+    /// As long as two requests can take (16 s).
+    pub fn settle(&self) {
+        if self.session.shutdown() {
+            self.stop_tv_now();
+            self.session.wait_for_start();
+        }
+    }
+
+    /// [`CastController::close`] and [`CastController::settle`]. Also done on drop.
+    pub fn disconnect(&self) -> Closed {
+        let closed = self.close();
+        self.settle();
+        closed
     }
 
     fn prepare_subtitle(

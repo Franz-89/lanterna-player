@@ -15,8 +15,6 @@ const POLL_IDLE: Duration = Duration::from_secs(2);
 /// Consecutive failed polls behind each error event: one after 3, another after 6, and so on.
 const POLL_FAILURES: u32 = 3;
 /// How long `shutdown` waits for a thread that is inside a slow call before leaving it to finish alone.
-/// The longest a load under way can take to end: a `Play` and a `Stop` the TV does not answer.
-const LOAD_END_WAIT: Duration = Duration::from_secs(17);
 const JOIN_GRACE: Duration = Duration::from_secs(1);
 
 /// What was being done when an error happened.
@@ -69,11 +67,12 @@ struct St {
     poke: bool,
     force_state: bool,
     shutdown: bool,
-    /// The worker is running a `Load`.
-    loading: bool,
-    /// The TV may play after the shutdown: it threw away a `Stop` that had not gone out yet, or a load was
-    /// under way.
-    stop_needed: bool,
+    /// The worker is running a `Load` or a `Play`: the TV may start playing when it answers.
+    starting: bool,
+    /// The shutdown threw away a `Stop` that had not gone out yet.
+    stop_dropped: bool,
+    /// The shutdown came while the TV was being started.
+    start_cut: bool,
     /// Counts the loads queued: a load that fails while a newer one exists is not an error.
     load_seq: u64,
 }
@@ -133,8 +132,9 @@ impl CastSession {
                 poke: false,
                 force_state: false,
                 shutdown: false,
-                loading: false,
-                stop_needed: false,
+                starting: false,
+                stop_dropped: false,
+                start_cut: false,
                 load_seq: 0,
             }),
             worker_cv: Condvar::new(),
@@ -169,7 +169,8 @@ impl CastSession {
         match cmd {
             Command::Shutdown => {
                 g.shutdown = true;
-                g.stop_needed = g.loading || g.queue.iter().any(|c| matches!(c, Command::Stop));
+                g.stop_dropped = g.queue.iter().any(|c| matches!(c, Command::Stop));
+                g.start_cut = g.starting;
                 g.queue.clear();
                 self.shared.down.store(true, Ordering::SeqCst);
             }
@@ -227,7 +228,7 @@ impl CastSession {
     /// alone after a short grace period (it sends no more events).
     ///
     /// Queued commands are dropped. True when the caller has to stop the TV: one of them was a `Stop`, or
-    /// a load was under way and may have made the TV play after a stop sent past the queue.
+    /// the TV was being started and may play after a stop sent past the queue.
     pub fn shutdown(&self) -> bool {
         self.send(Command::Shutdown);
         let handles = std::mem::take(&mut *lock(&self.threads));
@@ -240,16 +241,23 @@ impl CastSession {
                 let _ = h.join();
             }
         }
-        std::mem::take(&mut lock(&self.shared.st).stop_needed)
+        let mut g = lock(&self.shared.st);
+        std::mem::take(&mut g.stop_dropped) | std::mem::take(&mut g.start_cut)
     }
 }
 
 impl CastSession {
-    /// After [`CastSession::shutdown`]: waits until the TV has answered the requests of a load that was under
-    /// way, the stop that ends it included.
-    pub fn wait_for_load(&self) {
-        let deadline = Instant::now() + LOAD_END_WAIT;
-        while lock(&self.shared.st).loading && Instant::now() < deadline {
+    /// After a [`Command::Shutdown`]: true, once, when it threw away a `Stop`, so the TV still has to be told.
+    pub fn take_dropped_stop(&self) -> bool {
+        std::mem::take(&mut lock(&self.shared.st).stop_dropped)
+    }
+
+    /// After the shutdown: waits until nothing this session sent can make the TV play any more. A load ends
+    /// at the request it is at, and one that had got to `Play` sends a last `Stop`: two requests at most.
+    pub fn wait_for_start(&self) {
+        let deadline =
+            Instant::now() + self.shared.renderer.request_timeout * 2 + Duration::from_secs(1);
+        while lock(&self.shared.st).starting && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(10));
         }
     }
@@ -270,14 +278,14 @@ fn worker(sh: Arc<Shared>) {
                     return;
                 }
                 if let Some(c) = g.queue.pop_front() {
-                    g.loading = matches!(c, Command::Load { .. });
+                    g.starting = matches!(c, Command::Load { .. } | Command::Play);
                     break (c, g.load_seq);
                 }
                 g = sh.worker_cv.wait(g).unwrap_or_else(|e| e.into_inner());
             }
         };
         run(&sh, cmd, seq);
-        lock(&sh.st).loading = false;
+        lock(&sh.st).starting = false;
         sh.poke();
     }
 }
@@ -339,7 +347,12 @@ fn run(sh: &Shared, cmd: Command, seq: u64) {
                 fail(CommandKind::Seek, r.seek(t));
             }
         }
-        Command::Play => fail(CommandKind::Play, r.play()),
+        Command::Play => {
+            fail(CommandKind::Play, r.play());
+            if sh.quiet() {
+                let _ = r.stop();
+            }
+        }
         Command::Pause => fail(CommandKind::Pause, r.pause()),
         Command::Seek(t) => fail(CommandKind::Seek, r.seek(t)),
         Command::Stop => {

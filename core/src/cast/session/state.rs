@@ -222,6 +222,11 @@ impl State {
         self.closed
     }
 
+    /// Nothing may play here: a TV is being cast to, or a file waits for one to be silent.
+    pub fn keeps_player_waiting(&self) -> bool {
+        self.session.is_some() || self.plays_when_silent
+    }
+
     pub fn view(&self) -> Option<View> {
         self.session.as_ref().map(|s| View {
             phase: if s.leaving {

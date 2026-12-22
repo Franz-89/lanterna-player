@@ -8,6 +8,7 @@ use super::{
     dlna::{CommandKind, DlnaError},
     machine::Tv,
 };
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Controller of the running session, filled by the worker once connected.
@@ -36,8 +37,10 @@ pub trait CastTarget: Send + Sync + 'static {
     fn stop(&self) -> Option<f64>;
     /// The TV's volume, when it says.
     fn volume(&self) -> Option<u8>;
-    /// Closes the controller: the TV is stopped, and has answered (or taken too long) when this returns.
-    fn disconnect(&self) -> Closed;
+    /// Stops the TV and closes the controller; back once the TV has answered, or has taken too long.
+    fn close(&self) -> Closed;
+    /// After `close`: waits until nothing sent before can make the TV play any more.
+    fn settle(&self);
 }
 
 impl CastTarget for CastController {
@@ -55,8 +58,11 @@ impl CastTarget for CastController {
     fn volume(&self) -> Option<u8> {
         self.session().renderer().volume().ok()
     }
-    fn disconnect(&self) -> Closed {
-        CastController::disconnect(self)
+    fn close(&self) -> Closed {
+        CastController::close(self)
+    }
+    fn settle(&self) {
+        CastController::settle(self)
     }
 }
 
@@ -270,7 +276,8 @@ impl<J: RecastJob> Recasts<J> {
                 inner.pending = None;
                 inner.running = false;
             }
-            controller.disconnect();
+            controller.close();
+            controller.settle();
             return;
         }
         match self.begin() {
@@ -282,9 +289,10 @@ impl<J: RecastJob> Recasts<J> {
 }
 
 /// Stops the TV and closes the controller on a worker thread. `on_stopped` is told how the TV was
-/// left once it has answered the stop, so whoever plays on here does not play over it; it is called
-/// by reference and stays alive (with whatever event sink it holds) until the worker ends, after `ticket` is
-/// released. `ticket` is dropped when the worker is done (it counts the stops in flight).
+/// left as soon as it has answered the stop (or has not in time), so whoever plays on here does not play over
+/// it; it is always told, also when closing panics. It is called by reference and stays alive (with whatever
+/// event sink it holds) until the worker ends. `ticket` is dropped when nothing sent to the TV can make it play
+/// any more, which can be later (see [`CastTarget::settle`]).
 ///
 /// False when the worker could not start: nothing is stopped and `on_stopped` is never called.
 pub fn stop_in_background<C: CastTarget>(
@@ -300,7 +308,18 @@ pub fn stop_in_background<C: CastTarget>(
         .name("lanterna-cast-stop".into())
         .spawn(move || {
             let _ticket = ticket;
-            on_stopped(controller.map_or_else(Closed::default, |c| c.disconnect()));
+            let Some(controller) = controller else {
+                return on_stopped(Closed::default());
+            };
+            let closed = catch_unwind(AssertUnwindSafe(|| controller.close()));
+            on_stopped(closed.unwrap_or_else(|_| {
+                log::error!("cast: closing the connection to the TV failed");
+                Closed {
+                    position: None,
+                    silent: false,
+                }
+            }));
+            controller.settle();
         });
     if let Err(e) = spawned {
         log::warn!("cast: cannot start the stop thread: {e}");

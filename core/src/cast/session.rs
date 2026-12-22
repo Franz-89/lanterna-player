@@ -70,6 +70,8 @@ pub struct Cast {
     pub tvs: Tvs,
     state: State,
     link: Option<Link>,
+    /// The player that waits for the TV, also after the cast until the TV is silent.
+    waiting: Option<Arc<dyn LocalPlayer>>,
     tools: Arc<CastTools>,
     stops: Stops,
     sink: Sink,
@@ -81,6 +83,7 @@ impl Cast {
             tvs: Tvs::default(),
             state: State::default(),
             link: None,
+            waiting: None,
             tools: Arc::default(),
             stops: Stops::default(),
             sink,
@@ -178,6 +181,7 @@ impl Cast {
             job: job.clone(),
             recasts: Arc::clone(&recasts),
         });
+        self.keep_player_waiting();
         let mut here: Vec<Here> = actions.into_iter().filter_map(here_of).collect();
         if !start::spawn_start(job, recasts, request.preflight) {
             let failed = Report::Failed(Failure::Other);
@@ -271,6 +275,7 @@ impl Cast {
                 self.move_here(left.resume);
             }
         }
+        self.keep_player_waiting();
         if self.is_casting() {
             self.save_position();
         } else {
@@ -279,6 +284,20 @@ impl Cast {
         Outcome {
             here,
             changed: before != (self.view(), self.takes_commands()),
+        }
+    }
+
+    /// While a TV plays, or may, the player here does not start: not for a file opened at the end of another
+    /// one, nor in any other way. Done before the app hears that it may play.
+    fn keep_player_waiting(&mut self) {
+        if self.state.keeps_player_waiting() {
+            let player = self.link.as_ref().and_then(|l| l.job.player.clone());
+            if let Some(player) = player {
+                player.set_waiting(true);
+                self.waiting = Some(player);
+            }
+        } else if let Some(player) = self.waiting.take() {
+            player.set_waiting(false);
         }
     }
 
@@ -325,7 +344,7 @@ impl Cast {
                 let sink = Arc::clone(&self.sink);
                 let stopping = jobs::stop_in_background(
                     take_controller(&link.job.slot),
-                    self.stops.ticket(),
+                    self.stops.ticket(&link.job.device.key),
                     move |closed| {
                         if report {
                             let position = closed.position;
