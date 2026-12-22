@@ -24,7 +24,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 cd "$here"
 
-flags=(--target aarch64-apple-darwin)
+flags=(--locked --target aarch64-apple-darwin)
 [ "$profile" = release ] && flags+=(--release)
 cargo build "${flags[@]}"
 cargo build "${flags[@]}" --features bindgen --bin uniffi-bindgen
@@ -43,7 +43,7 @@ echo "Generated Swift bindings in: $ffi_out and $core_out"
 mkdir -p "$here/target/lanterna"
 if [ "$universal" = yes ]; then
   # Same sources, so the bindings generated above match the x86_64 library too.
-  x86_flags=(--target x86_64-apple-darwin)
+  x86_flags=(--locked --target x86_64-apple-darwin)
   [ "$profile" = release ] && x86_flags+=(--release)
   cargo build "${x86_flags[@]}"
   lipo -create "$target/liblanterna_ffi.a" "$here/target/x86_64-apple-darwin/$profile/liblanterna_ffi.a" \
