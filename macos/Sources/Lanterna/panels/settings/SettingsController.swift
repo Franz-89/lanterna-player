@@ -20,7 +20,7 @@ final class SettingsController: NSObject {
     private var link: CADisplayLink?
     private var animation: (from: Double, to: Double, start: CFTimeInterval)?
 
-    enum Content { case settings, about, shortcuts, playlist, statistics, remote }
+    enum Content { case settings, about, shortcuts, playlist, statistics, remote, imageInfo }
 
     var isOpen = false
     /// What the open (or closing) panel shows.
@@ -43,6 +43,10 @@ final class SettingsController: NSObject {
     var onStatisticsLeft: (() -> Void)?
     /// The interface language changed while the statistics are shown: they are worded again.
     var onStatisticsLanguageChanged: (() -> Void)?
+    /// The picture information stopped being shown (closed, or another panel took its place): nothing is read for it.
+    var onImageInfoLeft: (() -> Void)?
+    /// The interface language changed while the picture information is shown: its rows are worded again.
+    var onImageInfoLanguageChanged: (() -> Void)?
     /// The interface language changed while the phone remote panel is shown: its rows are worded again.
     var onRemoteLanguageChanged: (() -> Void)?
     /// A row of the playlist panel was chosen: its index and the file it held when it was shown.
@@ -65,7 +69,7 @@ final class SettingsController: NSObject {
     /// The panel the user sees now.
     private var activeView: NSView? {
         switch content {
-        case .settings, .statistics, .remote: panel
+        case .settings, .statistics, .remote, .imageInfo: panel
         case .about: aboutPanel
         case .shortcuts: shortcutsPanel
         case .playlist: playlistPanel
@@ -77,6 +81,9 @@ final class SettingsController: NSObject {
 
     /// Whether the statistics are what the open panel shows.
     var statisticsOpen: Bool { isOpen && content == .statistics }
+
+    /// Whether the picture information is what the open panel shows.
+    var imageInfoOpen: Bool { isOpen && content == .imageInfo }
 
     /// Whether the phone remote control is what the open panel shows.
     var remoteOpen: Bool { isOpen && content == .remote }
@@ -98,7 +105,11 @@ final class SettingsController: NSObject {
     ) {
         let existing = self[keyPath: slot]
         let leavesStatistics = isOpen && content == .statistics && kind != .statistics
-        defer { if leavesStatistics { onStatisticsLeft?() } }
+        let leavesImageInfo = isOpen && content == .imageInfo && kind != .imageInfo
+        defer {
+            if leavesStatistics { onStatisticsLeft?() }
+            if leavesImageInfo { onImageInfoLeft?() }
+        }
         for other in [panel, aboutPanel, shortcutsPanel, playlistPanel] as [NSView?] where other !== existing { other?.isHidden = true }
         let wasOpen = isOpen
         content = kind
@@ -141,8 +152,10 @@ final class SettingsController: NSObject {
     func close() {
         guard isOpen else { return }
         let wasStatistics = content == .statistics
+        let wasImageInfo = content == .imageInfo
         isOpen = false
         if wasStatistics { onStatisticsLeft?() }
+        if wasImageInfo { onImageInfoLeft?() }
         onOpenChanged?(false)
         animate(to: 0)
     }
@@ -151,6 +164,8 @@ final class SettingsController: NSObject {
     func languageChanged() {
         if content == .statistics {
             onStatisticsLanguageChanged?()
+        } else if content == .imageInfo {
+            onImageInfoLanguageChanged?()
         } else if content == .remote {
             onRemoteLanguageChanged?()
         } else if let panel, let settings = player()?.settings {
@@ -195,6 +210,8 @@ final class SettingsController: NSObject {
         if content == .playlist { return handlePlaylistKey(event) }
         guard let panel else { return false }
         switch event.keyCode {
+        // No row of the picture information takes the arrows: they step to another picture.
+        case 123 where content == .imageInfo, 124 where content == .imageInfo: return false
         case 53: close()
         case 48: panel.handle(key: .tab(backwards: event.modifierFlags.contains(.shift)))
         case 123: panel.handle(key: .left)

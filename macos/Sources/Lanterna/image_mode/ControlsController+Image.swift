@@ -1,20 +1,24 @@
 import AppKit
 import LanternaCore
 
-/// Image mode: the commands behind the bar's zoom, rotate and slideshow buttons, the image keys, the wheel and
+/// Image mode: the commands behind the bar's zoom, rotate, motion and slideshow buttons, the image keys, the wheel and
 /// the menus. Every one of them acts on a flat picture only; the core holds the zoom, pan and slideshow.
 extension ControlsController {
     /// The mode the keyboard shortcuts act in for what is open now.
-    var keyScope: KeyScope { keyScopeForState(hasMedia: hasMedia, profile: profile, is360: look.is360) }
+    var keyScope: KeyScope { keyScopeForState(hasMedia: hasMedia, profile: profile) }
 
-    /// A flat picture is open: zoom, pan, the image keys and the slideshow apply.
+    /// A picture is open, flat or shown as a 360 view: the image keys and the slideshow apply. In the 360 view
+    /// the zoom and fit keys act on the view instead (`KeyAction.viewInstead`).
     var isImageScope: Bool { keyScope == .image }
+
+    /// A picture is open and flat: zoom and pan act on the picture itself.
+    var isFlatPicture: Bool { isImageScope && !look.is360 }
 
     /// The bar is the picture bar (a 360 picture keeps it, with the zoom and rotation off).
     var hasImageBar: Bool { hasMedia && profile.zoomPan }
 
     /// The zoom and pan of the picture now.
-    var imageViewState: ImageViewState? { isImageScope ? player?.currentImageView() : nil }
+    var imageViewState: ImageViewState? { isFlatPicture ? player?.currentImageView() : nil }
 
     /// Whether the picture is zoomed past Fit.
     var imageZoomed: Bool { imageViewState.map { !$0.fit } ?? false }
@@ -23,7 +27,10 @@ extension ControlsController {
     var canSlideshow: Bool { hasMedia && profile.slideshow && (state.slideshow || (folder?.count ?? 0) > 1) }
 
     /// The zoom button and keys: a flat picture.
-    var canZoomImage: Bool { isImageScope }
+    var canZoomImage: Bool { isFlatPicture }
+
+    /// The motion button, key and menu entry: a flat picture that has a clip to play.
+    var motionOffered: Bool { isFlatPicture && info?.image?.motion == true }
 
     // MARK: Zoom
 
@@ -82,6 +89,13 @@ extension ControlsController {
     func toggleSlideshow() {
         guard canSlideshow else { return }
         player?.setSlideshowRunning(!state.slideshow)
+    }
+
+    /// L, the bar's motion button and the menus: plays the clip of the photo in place of the picture, or brings the
+    /// picture back. The state report says which happened.
+    func toggleMotion() {
+        guard motionOffered else { return }
+        player?.toggleMotion()
     }
 
     /// The report that the slideshow started or stopped, as a message.

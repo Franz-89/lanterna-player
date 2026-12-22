@@ -17,8 +17,22 @@ enum SettingsRowID: CaseIterable {
     /// The rows of the phone remote panel: the QR code, the pairing link, the code and the turn-off button.
     case remoteQr, remoteAddress, remoteCode, remoteStop
 
-    /// The rows of the settings, which the Statistics and phone remote panels do not show.
-    static var settingsRows: [SettingsRowID] { allCases.filter { !$0.isStatistics && !$0.isRemote } }
+    /// The rows of the picture information panel, read only: one for each `InfoField`.
+    case imageInfoName, imageInfoFormat, imageInfoSize, imageInfoFileSize, imageInfoFrames, imageInfoTaken
+    case imageInfoCamera, imageInfoLens, imageInfoExposure, imageInfoFocal, imageInfoLocation
+
+    /// The rows of the settings, which the Statistics, phone remote and picture information panels do not show.
+    static var settingsRows: [SettingsRowID] { allCases.filter { !$0.isStatistics && !$0.isRemote && !$0.isImageInfo } }
+
+    var isImageInfo: Bool {
+        switch self {
+        case .imageInfoName, .imageInfoFormat, .imageInfoSize, .imageInfoFileSize, .imageInfoFrames, .imageInfoTaken,
+             .imageInfoCamera, .imageInfoLens, .imageInfoExposure, .imageInfoFocal, .imageInfoLocation:
+            true
+        default:
+            false
+        }
+    }
 
     var isRemote: Bool {
         switch self {

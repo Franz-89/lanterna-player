@@ -112,6 +112,10 @@ pub enum Command {
     ImageZoom(i32),
     /// Ctrl+0 (flat image): reset zoom and pan to Fit.
     ImageResetView,
+    /// L (picture with a clip): play or stop the motion of a photo.
+    ToggleMotion,
+    /// I (picture): open or close the information panel of the picture.
+    ShowImageInfo,
     /// R / Shift+R (flat image): rotate 90 degrees clockwise (+1) or counterclockwise (-1).
     RotateStep(i32),
 }

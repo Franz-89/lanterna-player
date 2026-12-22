@@ -798,6 +798,8 @@ fn image_bar_layout_follows_profile_for_still_short_and_long_animations() {
             frame_count: Some(5),
             loop_count: Some(0),
             converted: false,
+            motion: false,
+            hdr: false,
         }),
     );
     let long_anim = MediaProfile::for_parts(
@@ -809,6 +811,8 @@ fn image_bar_layout_follows_profile_for_still_short_and_long_animations() {
             frame_count: Some(150),
             loop_count: Some(0),
             converted: false,
+            motion: false,
+            hdr: false,
         }),
     );
 
@@ -844,6 +848,7 @@ fn image_bar_layout_follows_profile_for_still_short_and_long_animations() {
             WidgetId::Zoom,
             WidgetId::Rotate,
             WidgetId::Slideshow,
+            WidgetId::Info,
             WidgetId::Settings,
             WidgetId::Fullscreen,
         ]
@@ -872,6 +877,7 @@ fn image_bar_layout_follows_profile_for_still_short_and_long_animations() {
             WidgetId::Zoom,
             WidgetId::Rotate,
             WidgetId::Slideshow,
+            WidgetId::Info,
             WidgetId::Settings,
             WidgetId::Fullscreen,
         ]
@@ -900,6 +906,7 @@ fn image_bar_layout_follows_profile_for_still_short_and_long_animations() {
             WidgetId::Zoom,
             WidgetId::Rotate,
             WidgetId::Slideshow,
+            WidgetId::Info,
             WidgetId::Settings,
             WidgetId::Fullscreen,
         ]
@@ -934,11 +941,12 @@ fn image_bar_layout_follows_profile_for_still_short_and_long_animations() {
 
 #[test]
 fn narrow_image_bar_hides_in_exact_order_and_keeps_core_controls() {
-    // Hiding order: Total, Elapsed, Rotate, Zoom, Previous+Next (together);
+    // Hiding order: Total, Elapsed, Info, Rotate, Zoom, Previous+Next (together);
     // never Slideshow, Settings, Fullscreen, PlayPause, Seek.
     let watched = [
         WidgetId::Total,
         WidgetId::Elapsed,
+        WidgetId::Info,
         WidgetId::Rotate,
         WidgetId::Zoom,
         WidgetId::Previous,
@@ -982,9 +990,14 @@ fn narrow_image_bar_hides_in_exact_order_and_keeps_core_controls() {
     }
     assert_eq!(dropped_order, watched);
 
-    // Without timeline: drops Rotate, Zoom, Previous+Next in order and shrinks pill width to fit.
+    // Without timeline: drops Info, Rotate, Zoom, Previous+Next in order and shrinks pill width to fit.
     let mut still_dropped: Vec<WidgetId> = Vec::new();
-    let still_watched = [WidgetId::Rotate, WidgetId::Zoom, WidgetId::Previous];
+    let still_watched = [
+        WidgetId::Info,
+        WidgetId::Rotate,
+        WidgetId::Zoom,
+        WidgetId::Previous,
+    ];
     for w in (140..=360).rev() {
         let width = w as f32;
         let (bar_w, l) = compute_layout_with_width(&LayoutParams {
@@ -1013,4 +1026,111 @@ fn narrow_image_bar_hides_in_exact_order_and_keeps_core_controls() {
         }
     }
     assert_eq!(still_dropped, still_watched);
+}
+
+#[test]
+fn info_button_sits_between_slideshow_and_settings_and_is_lit_while_its_panel_is_open() {
+    use lanterna_core::MediaKind;
+
+    let mut bar = BottomBar::new();
+    bar.set_mode(BarMode::Image);
+    bar.set_width(960.0);
+    let mut view = BarView {
+        has_media: true,
+        profile: MediaProfile::for_kind(MediaKind::Image),
+        ..BarView::default()
+    };
+    bar.apply_view(&view);
+    let info = bar.widget(WidgetId::Info).unwrap();
+    assert!(info.visible && info.enabled && !info.active);
+    assert!(matches!(
+        info.kind,
+        Kind::IconButton {
+            icon: Icon::Info,
+            ..
+        }
+    ));
+    let x = |id| bar.widget(id).unwrap().rect.x;
+    assert!(x(WidgetId::Slideshow) < x(WidgetId::Info));
+    assert!(x(WidgetId::Info) < x(WidgetId::Settings));
+
+    view.image_info_open = true;
+    bar.apply_view(&view);
+    assert!(bar.widget(WidgetId::Info).unwrap().active);
+
+    // A video has no information button, and it would be disabled there anyway.
+    bar.set_mode(BarMode::Full);
+    view.profile = MediaProfile::for_kind(MediaKind::Video);
+    bar.apply_view(&view);
+    let info = bar.widget(WidgetId::Info).unwrap();
+    assert!(!info.visible && !info.enabled);
+}
+
+#[test]
+fn motion_button_shows_only_with_a_clip_before_slideshow_and_is_lit_while_it_plays() {
+    use lanterna_core::MediaKind;
+
+    let mut bar = BottomBar::new();
+    bar.set_mode(BarMode::Image);
+    bar.set_width(960.0);
+    let mut view = BarView {
+        has_media: true,
+        profile: MediaProfile::for_kind(MediaKind::Image),
+        ..BarView::default()
+    };
+    bar.apply_view(&view);
+    assert!(!bar.widget(WidgetId::Motion).unwrap().visible);
+    let without = bar.width;
+
+    view.can_motion = true;
+    bar.apply_view(&view);
+    let motion = bar.widget(WidgetId::Motion).unwrap();
+    assert!(motion.visible && motion.enabled && !motion.active);
+    assert!(matches!(
+        motion.kind,
+        Kind::IconButton {
+            icon: Icon::MotionPhotosOn,
+            ..
+        }
+    ));
+    let x = |id| bar.widget(id).unwrap().rect.x;
+    assert!(x(WidgetId::Motion) < x(WidgetId::Slideshow));
+    assert!(x(WidgetId::Rotate) < x(WidgetId::Motion));
+    // A still picture has no timeline, so the bar is as wide as its content.
+    assert!(bar.width > without);
+
+    view.motion = true;
+    bar.apply_view(&view);
+    assert!(bar.widget(WidgetId::Motion).unwrap().active);
+}
+
+#[test]
+fn narrow_image_bar_drops_the_motion_button_after_info_and_before_rotate() {
+    let watched = [
+        WidgetId::Total,
+        WidgetId::Elapsed,
+        WidgetId::Info,
+        WidgetId::Motion,
+        WidgetId::Rotate,
+        WidgetId::Zoom,
+        WidgetId::Previous,
+    ];
+    let mut dropped: Vec<WidgetId> = Vec::new();
+    for w in (320..=960).rev() {
+        let width = w as f32;
+        let (_, l) = compute_layout_with_width(&LayoutParams {
+            width,
+            mode: BarMode::Image,
+            motion: true,
+            ..LayoutParams::default()
+        });
+        assert_row_fits(width, l.iter());
+        assert!(rect_of(&l, WidgetId::Slideshow).is_some());
+        for &id in &watched {
+            if rect_of(&l, id).is_none() && !dropped.contains(&id) {
+                dropped.push(id);
+            }
+        }
+    }
+    assert_eq!(dropped, watched);
 }

@@ -21,6 +21,16 @@ pub(super) struct FileCtx {
     pub(super) kind: Option<MediaKind>,
     /// Image facts sniffed before loading (`None` for video, audio and addresses).
     pub(super) image: Option<crate::image::Sniffed>,
+    /// Where the clip of the loaded picture is, when it is a motion photo.
+    pub(super) motion: Option<MotionSource>,
+    /// The clip of the picture is on screen in place of it (see `motion.rs`).
+    pub(super) motion_play: Option<super::motion::Playing>,
+    /// The tracks the clip was added as, kept so that it can play again.
+    pub(super) motion_tracks: Option<super::motion::ClipTracks>,
+    /// The gain map of the loaded photo, when it has one the host's screen could use.
+    pub(super) gain_map: Option<crate::image::hdr::GainMapSource>,
+    /// A better rendering that came while the clip played: shown when the picture is back.
+    pub(super) rendering_waiting: Option<PathBuf>,
     /// Original file path when mpv was given a converted copy instead of the source file.
     pub(super) converted_from: Option<String>,
     /// Size of the picture a camera file is developed to while a small preview of it is shown.
@@ -46,7 +56,7 @@ pub(super) struct FileCtx {
     /// Latest `track-list` seen from mpv for the current file (`None` until the first update).
     pub(super) observed_tracks: Option<Vec<Track>>,
     /// Result of the projection detection started by `load` (taken by the `on_preloaded` hook).
-    pub(super) detect: Option<Receiver<Option<Projection>>>,
+    pub(super) detect: Option<Receiver<super::Detection>>,
     /// What `load_file` decided for an Insta360 file (all false/None for any other file).
     pub(super) insta: InstaFile,
     /// `hardware_decoding` changed while a merged file played, whose `hwdec` is a per-file option
@@ -266,6 +276,8 @@ pub(super) struct Shared {
     pub(super) sharper: Mutex<super::refine::Sharper>,
     /// The conversion of the next slideshow picture ahead of its turn (see `refine.rs`). A leaf lock.
     pub(super) prefetch: Mutex<super::refine::Prefetch>,
+    /// The HDR screen and the HDR rendering of the photo on screen (see `hdr.rs`). A leaf lock.
+    pub(super) hdr: Mutex<super::hdr::HdrCtl>,
     /// Set when an API call mutated `PlaybackState` and the event thread must notify the listener.
     pub(super) state_dirty: AtomicBool,
     /// The profile data folder (where the generated hooks are kept).

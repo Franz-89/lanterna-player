@@ -512,6 +512,7 @@ fn a_still_picture_bar_is_as_wide_as_its_controls_and_holds_no_time_or_play_butt
         WidgetId::Zoom,
         WidgetId::Rotate,
         WidgetId::Slideshow,
+        WidgetId::Info,
         WidgetId::Settings,
         WidgetId::Fullscreen,
     ] {
@@ -550,12 +551,13 @@ fn an_animation_bar_fills_the_width_with_the_timeline_and_the_play_button() {
 }
 
 #[test]
-fn a_narrow_picture_bar_drops_total_elapsed_rotate_zoom_then_previous_and_next() {
+fn a_narrow_picture_bar_drops_total_elapsed_information_rotate_zoom_then_previous_and_next() {
     let mut order: Vec<Vec<WidgetId>> = Vec::new();
     let mut last: Option<Vec<WidgetId>> = None;
     let optional = [
         WidgetId::Total,
         WidgetId::Elapsed,
+        WidgetId::Info,
         WidgetId::Rotate,
         WidgetId::Zoom,
         WidgetId::Previous,
@@ -596,4 +598,74 @@ fn the_picture_bar_keeps_settings_slideshow_and_full_screen_at_any_width() {
             }
         }
     }
+}
+
+#[test]
+fn the_information_button_sits_between_slideshow_and_settings() {
+    for (play, timeline) in [(false, false), (true, true)] {
+        let (_, l) = compute_layout_with_width(&image_params(theme::BAR_MAX_W, play, timeline));
+        let x = |id| rect_of(&l, id).unwrap().x;
+        assert!(x(WidgetId::Slideshow) < x(WidgetId::Info), "{timeline}");
+        assert!(x(WidgetId::Info) < x(WidgetId::Settings), "{timeline}");
+    }
+    // Only the picture bar has it.
+    let (_, full) = compute_layout_with_width(&params(960.0, false, 0.0));
+    assert!(!has(&full, WidgetId::Info));
+}
+
+#[test]
+fn the_motion_button_sits_between_rotate_and_slideshow_and_widens_a_still_picture_bar() {
+    let still = image_params(theme::BAR_MAX_W, false, false);
+    let (without_w, without) = compute_layout_with_width(&still);
+    assert!(!has(&without, WidgetId::Motion));
+    let (with_w, with) = compute_layout_with_width(&LayoutParams {
+        motion: true,
+        ..still
+    });
+    let x = |id| rect_of(&with, id).unwrap().x;
+    assert!(x(WidgetId::Rotate) < x(WidgetId::Motion));
+    assert!(x(WidgetId::Motion) < x(WidgetId::Slideshow));
+    assert_row_fits(with_w, with.iter());
+    // The bar is as wide as its controls: one button and its gap more.
+    assert!((with_w - without_w - (theme::BUTTON_SIZE + theme::BAR_BUTTON_GAP)).abs() < 0.01);
+    // Only the picture bar has it, whatever the flag says.
+    let (_, full) = compute_layout_with_width(&LayoutParams {
+        motion: true,
+        ..params(960.0, false, 0.0)
+    });
+    assert!(!has(&full, WidgetId::Motion));
+}
+
+#[test]
+fn a_narrow_picture_bar_drops_the_motion_button_after_information_and_before_rotate() {
+    let optional = [
+        WidgetId::Total,
+        WidgetId::Elapsed,
+        WidgetId::Info,
+        WidgetId::Motion,
+        WidgetId::Rotate,
+        WidgetId::Zoom,
+        WidgetId::Previous,
+    ];
+    let mut order: Vec<Vec<WidgetId>> = Vec::new();
+    let mut width = theme::BAR_MAX_W;
+    while width >= 340.0 {
+        let (bar_w, l) = compute_layout_with_width(&LayoutParams {
+            motion: true,
+            ..image_params(width, true, true)
+        });
+        assert_row_fits(bar_w, l.iter());
+        assert!(has(&l, WidgetId::Slideshow), "slideshow at {width}");
+        let kept: Vec<WidgetId> = optional.iter().copied().filter(|id| has(&l, *id)).collect();
+        if order.last() != Some(&kept) {
+            order.push(kept);
+        }
+        width -= 1.0;
+    }
+    // Each step removes the next control of the order and never brings one back.
+    assert_eq!(order[0], optional);
+    for (i, step) in order.iter().enumerate().skip(1) {
+        assert_eq!(step.as_slice(), &optional[i..], "step {i}");
+    }
+    assert!(order.len() > 5, "{order:?}");
 }

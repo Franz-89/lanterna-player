@@ -11,6 +11,7 @@ extension MainMenu {
     @objc func showAbout(_ sender: Any?) { controls.showAbout() }
     @objc func openAddress(_ sender: Any?) { openAddressSheet() }
     @objc func showStatistics(_ sender: Any?) { controls.toggleStatistics() }
+    @objc func showImageInfo(_ sender: Any?) { controls.toggleImageInfo() }
     @objc func showPhoneRemote(_ sender: Any?) { controls.showPhoneRemote() }
     /// The submenu's own item: it only needs an action so that it can be enabled and disabled.
     @objc func openSubmenu(_ sender: Any?) {}
@@ -54,6 +55,7 @@ extension MainMenu {
         case .openAddress: openAddress(nil)
         case .phoneRemote: showPhoneRemote(nil)
         case .showStatistics: showStatistics(nil)
+        case .showImageInfo: showImageInfo(nil)
         case .openSettings: showSettings(nil)
         case .openAbout: showAbout(nil)
         case .openRecent(let path): openPath(path)
@@ -76,6 +78,7 @@ extension MainMenu {
         case .previousFile: controls.stepFile(forward: false)
         case .nextFile: controls.stepFile(forward: true)
         case .toggleSlideshow: controls.toggleSlideshow()
+        case .toggleMotion: controls.toggleMotion()
         case .slideshowInterval(let secs): controls.changeSettings { $0.slideshowIntervalSecs = secs }
         case .imageFit: controls.resetImageView()
         case .imageActualSize: controls.setImageActualSize()
@@ -103,6 +106,7 @@ extension MainMenu {
     @objc func nextFile(_ sender: Any?) { player()?.stepFile(forward: true) }
     @objc func previousFile(_ sender: Any?) { player()?.stepFile(forward: false) }
     @objc func toggleSlideshow(_ sender: Any?) { controls.toggleSlideshow() }
+    @objc func toggleMotion(_ sender: Any?) { controls.toggleMotion() }
     @objc func imageFit(_ sender: Any?) { controls.resetImageView() }
     @objc func imageActualSize(_ sender: Any?) { controls.setImageActualSize() }
     @objc func imageZoomIn(_ sender: Any?) { controls.zoomImage(steps: 1) }

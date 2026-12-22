@@ -22,6 +22,7 @@ extension SpherePass {
         uniform vec2 uSize;
         uniform vec2 uTarget;
         uniform float uYaw, uPitch, uRoll, uFov, uCovH, uCovV;
+        uniform float uOffH, uOffV;     // where the middle of the picture lies on the sphere, degrees (right, up)
         uniform int uStereo;
         uniform int uMode;
         uniform vec4 uL1, uL2;          // lens centre u, v; radius (fraction of the frame height); half field of view
@@ -49,9 +50,12 @@ extension SpherePass {
             return normalize(d);
         }
 
+        // The middle of the picture lies at (uOffH, uOffV): the longitude is measured from it and wrapped to
+        // (-pi, pi], so a crop reaches round the back of the sphere.
         vec3 to_uv(vec3 d) {
-            float lon = atan(d.x, d.z);
-            float lat = asin(clamp(d.y, -1.0, 1.0));
+            float lon = atan(d.x, d.z) - radians(uOffH);
+            lon -= 2.0 * PI * ceil((lon - PI) / (2.0 * PI));
+            float lat = asin(clamp(d.y, -1.0, 1.0)) - radians(uOffV);
             vec2 uv = vec2(0.5 + lon / radians(uCovH), 0.5 - lat / radians(uCovV));
             float inside = (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) ? 1.0 : -1.0;
             return vec3(uv, inside);
@@ -277,9 +281,11 @@ extension SpherePass {
             if (uMode == 1) { fragColor = vec4(hook_dual(pos, px, aspect).rgb, 1.0); return; }
             if (uMode == 2) { fragColor = vec4(hook_eac(pos, px, aspect).rgb, 1.0); return; }
 
-            vec3 d0 = ray(pos, aspect);
-            float ang = max(acos(clamp(dot(d0, ray(pos + vec2(px.x, 0.0), aspect)), -1.0, 1.0)),
-                            acos(clamp(dot(d0, ray(pos + vec2(0.0, px.y), aspect)), -1.0, 1.0)));
+            // The footprint angle comes from the unrotated rays; the pose turns them into the picture's frame.
+            vec3 r0 = ray(pos, aspect);
+            vec3 d0 = level(r0);
+            float ang = max(acos(clamp(dot(r0, ray(pos + vec2(px.x, 0.0), aspect)), -1.0, 1.0)),
+                            acos(clamp(dot(r0, ray(pos + vec2(0.0, px.y), aspect)), -1.0, 1.0)));
             vec2 es = eye_scale();
             vec2 texels = uSize * es;
             float su = ang * (texels.x / radians(uCovH)) / max(sqrt(1.0 - d0.y * d0.y), 0.05);
@@ -298,7 +304,7 @@ extension SpherePass {
             for (int j = 0; j < n; j++) {
                 for (int i = 0; i < n; i++) {
                     vec2 o = (vec2(float(i), float(j)) + 0.5) / float(n) - 0.5;
-                    vec3 uv = to_uv(ray(pos + o * px, aspect));
+                    vec3 uv = to_uv(level(ray(pos + o * px, aspect)));
                     if (uv.z > 0.0) sum += fetch(uv.xy);
                     cnt += 1.0;
                 }

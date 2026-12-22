@@ -79,6 +79,14 @@ pub(crate) fn tooltip_for_widget(
         WidgetId::Rotate => {
             label_with_key(i18n::text(Key::RotateClockwise), Command::RotateStep(1))
         }
+        WidgetId::Motion => label_with_key(
+            i18n::text(if view.motion {
+                Key::MotionStop
+            } else {
+                Key::MotionPlay
+            }),
+            Command::ToggleMotion,
+        ),
         WidgetId::Slideshow => label_with_key(
             i18n::text(if view.slideshow {
                 Key::SlideshowStop
@@ -87,6 +95,7 @@ pub(crate) fn tooltip_for_widget(
             }),
             Command::ToggleSlideshow,
         ),
+        WidgetId::Info => label_with_key(i18n::text(Key::ImageInfo), Command::ShowImageInfo),
         WidgetId::Restore => i18n::pip_restore().to_string(),
         WidgetId::Close => i18n::pip_close().to_string(),
         _ => return None,
@@ -106,6 +115,8 @@ pub(crate) struct ButtonState {
     pub image_zoomed: bool,
     /// The slideshow runs.
     pub slideshow: bool,
+    /// The clip of a motion photo plays.
+    pub motion: bool,
 }
 
 impl Inner {
@@ -131,9 +142,9 @@ impl Inner {
             show_remaining: self.s.borrow().show_remaining,
             image_zoomed: self.image_view_state().is_some_and(|v| !v.fit),
             slideshow: st.slideshow,
+            motion: st.motion,
         };
-        let scope =
-            input::KeyScope::for_state(self.s.borrow().wanted, self.profile(), self.is_360());
+        let scope = input::KeyScope::for_state(self.s.borrow().wanted, self.profile());
         tooltip_for_widget(id, &view, &|cmd| input::tooltip_key(cmd, scope))
     }
 

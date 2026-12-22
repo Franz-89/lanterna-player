@@ -236,6 +236,8 @@ enum KeyBindings {
         row(.char("0", .command), .keyMap(.imageResetView), .images, .shortcutZoomFit),
         row(.char("r"), .keyMap(.rotateStep(1)), .images, .rotateClockwise),
         row(KeyChord(modifiers: .shift, key: .char("r")), .keyMap(.rotateStep(-1)), .images, .rotateCounterclockwise),
+        row(.char("i"), .keyMap(.showImageInfo), .images, .shortcutImageInfo),
+        row(.char("l"), .keyMap(.toggleMotion), .images, .shortcutMotion),
         // General
         row(.char("o", .command), .menu(.open), .general, .openFile),
         row(.char("l", .command), .menu(.openAddress), .general, .menuAddress),

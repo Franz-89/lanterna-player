@@ -37,6 +37,7 @@ impl Inner {
             .layer
             .read(|m| matches!(m.panel, Some(panel::Panel::Playlist(_))))
             || self.statistics_showing()
+            || self.image_info_showing()
         {
             self.close_panel();
         }

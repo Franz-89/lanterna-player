@@ -19,6 +19,14 @@ import Testing
         #expect(BarTooltips.text(.fullscreen, c) == "\(Strings.fullscreen) (f)")
         c.fullscreen = true
         #expect(BarTooltips.text(.fullscreen, c) == "\(Strings.windowed) (f)")
+        #expect(BarTooltips.text(.info, c) == "\(Strings.text(.imageInfo)) (i)")
+    }
+
+    @Test func theMotionButtonOffersToPlayThenToStopWithItsKey() {
+        var c = BarTooltips.Context()
+        #expect(BarTooltips.text(.motion, c) == "\(Strings.text(.motionPlay)) (l)")
+        c.motionOn = true
+        #expect(BarTooltips.text(.motion, c) == "\(Strings.text(.motionStop)) (l)")
     }
 
     @Test func buttonsWithoutAKeyShowOnlyTheName() {

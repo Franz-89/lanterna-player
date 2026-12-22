@@ -677,6 +677,7 @@
   - Hardware decoders (d3d11va, d3d11va-copy, d3d12va-copy) give a mostly green, torn picture for `pico-mv-hevc.mp4` (the same size of ordinary HEVC decodes correctly in hardware; `multiview.mov` is fine in every mode). Files whose sample entry has an `lhvC` box therefore open with `hwdec=no` for that file only: measured cost about 0.25 of a core at 1080p30 and about one core at 2048x1536 at 60 fps, with no dropped frames. The rendering test compares pixels with software decoding.
 - Blackmagic `.braw` playback is excluded by choice.
 - [x] Clear notice for unsupported RAW formats (`.r3d`, `.ari`, `.crm`) instead of a generic error
+- [ ] Check with real files not found so far: a complete AVCHD card, complete split sets from DJI and Insta360, V-Log, D-Log and Apple Log clips, an iPhone spatial video, a GoPro MAX 3K recording
 
 ### 3.U Automatic subtitle translation
 
@@ -981,7 +982,8 @@
 
 - [x] Core: write a complete generated or translated subtitle next to the video (naming, no overwrite, atomic write, unwritable folder), no duplicate track when the sidecar is also loaded
 - [x] Setting in the three apps, text in the ten languages
-- [ ] Verification: tests; live on Windows with a local folder and a read-only folder; Jellyfin picks the file up (user)
+- [x] Verification: tests; live on Windows with a local folder and a read-only folder
+  - Done on 2026-12-21 with generated subtitles: file written only when complete, no duplicate track, existing file untouched, unwritable folder without a dialog, setting off. A translated subtitle was not tried live (it is in `docs/user-checks.md`). No check with Jellyfin: not needed (user, 2026-12-22).
 
 ## Phase 4 — macOS interface (`macos/`)
 
@@ -1159,6 +1161,33 @@
 - [x] Step 58: small gaps: Insta360 full-resolution prompt, long notices on up to 3 lines, context menu from the keyboard
 - [x] Step 59: final verification: universal release build, tests, on-screen walkthrough, spec and user checks
 
+### 4.H Fifth alignment: macOS and Linux with the features added after 0.8.1
+
+- Request from 2026-12-22: bring macOS and Linux level with the new Windows features only, without a general clean-up: no duplicated logic, main functions in core, files of about 600 lines, everything tested. Covers Linux too.
+- [x] Core library tests build and run on macOS, also in CI (#264)
+- [x] Picture rules (zoom, rotation, window size) once in core; 2:1 window for GoPro MAX on Linux (#266)
+- [x] Chapters in the menus, check mark on the loaded LUT, gear panel as on Windows; chapter rules in core (#267)
+- [x] macOS: pictures no longer enter the recent files, through the tracker of the core (#268)
+- [x] Linux: bar, model, commands and key table split by topic (#269)
+- [x] Screenshots save what is shown: 360° view, log colours, rotation (#271)
+- [x] Tried in the running apps: macOS on the Mac, Linux in a container (software graphics)
+
+Still to do, found during this work:
+
+- [ ] macOS and Linux: check camera RAW pictures and the new icons in the running apps, once those changes are merged
+- [ ] Linux: the open dialog takes one file only; Windows and macOS take several and make a playlist (`linux/src/dialogs/ui.rs` `pick_file` → `open_multiple`)
+- [ ] macOS: `Lanterna a.mkv b.mkv` on the command line plays only the first file; Windows and Linux make a playlist (`macos/Sources/Lanterna/app/CommandArguments.swift`)
+- [ ] Sleep timer fade: on Linux a volume the user changes during the fade becomes the new base (`fade_step`). Check whether Windows (`apply_fade`) and macOS (`fadeBase`) overwrite it, and put one rule in core
+- [ ] Shortcuts panel: same order of the rows on the three apps (Windows is the reference)
+- [ ] To confirm in the apps, seen only by reading the code: Linux translation-model hint empty while the hardware is read (Windows shows a fixed text); macOS asks Yes/No before deleting the translation model where the others ask Delete/Keep; number-pad keys on Linux
+- [ ] Bar layout in core: the same computation is written in Windows (`controls/bottom_bar.rs`), Linux (`controls/layout.rs` and `layout/image.rs`) and macOS (`BarLayout.swift`), photo bar included. A change of its own, it touches Windows a lot
+- [ ] Other logic written in more than one app, to move to core one piece at a time: volume track and its opening, skip and next-episode decisions, sleep timer steps, intro scan worker, statistics rows, seek tooltip and audio window geometry, values offered in the settings, words and colours of the phone remote page, movement of the 360° view. Larger: gear panel, menu entries, key table, speech worker
+- [ ] Source files still over about 600 lines, tests excluded. Core: `cast/hls/mp4.rs`, `engine/player/load.rs`, `image/sniff.rs`, `cast/plan.rs`, `engine/mpv.rs`, `engine/player/image_view.rs`, `media/intro.rs`, `engine/player/events.rs`, `library/playlist.rs`, `media/thumbnails.rs`. Linux: `series/intro.rs`, `app/controller.rs`, `media_session/dbus.rs`. macOS bridge: `speech_ctl/auto_flow.rs`. Windows files were not looked at in this round
+- [ ] Decide what a screenshot of a transparent picture saves: macOS and Linux keep the transparency, Windows saves the checkerboard. The same on all three, or a difference by design in the parity matrix
+- [ ] macOS: applying log colours on the last frame of an HDR file can show a half-converted picture for up to about half a second
+- [ ] Tests that can fail by timing: `load_notification_is_prompt_and_ordered` (50 ms limit) and `a_zoomed_drawing_is_drawn_again_in_place_without_a_new_load` (failed once in an interrupted Linux run, passed in the next)
+- The checks that need real hardware (Linux graphics card, HDR screen) are in `docs/user-checks.md`. Lanterna as an app for pictures ("Open with") is in 7.L.
+
 ## Phase 5 — Release
 
 - [x] Check the licensing obligations for libmpv (LGPL) and FFmpeg
@@ -1170,6 +1199,17 @@
 - Windows (done): LGPL libmpv built from source with `windows/tools/build-libmpv.sh` (MSYS2 UCRT64, versions pinned and verified with SHA-256; mpv 0.42 `-Dgpl=false`, FFmpeg 9.1 LGPL, libplacebo d3d11 + libdovi, libass DirectWrite, uchardet). 51.6 MB DLL instead of 123, faster startup (1080p 191 versus 205 ms, 4K HDR 194 versus 229) and less memory; 17.8 MB installer instead of 34.7, with license texts and `THIRD-PARTY-NOTICES.txt`. "Informazioni su Lanterna" panel (context menu) with version, components and licenses read from `licenses/README.txt`, buttons to open licenses and notices. Still missing, as on Mac: sources or a written offer with the binaries and a public project URL in the notices.
 - [ ] First public Windows release
 - [ ] First public macOS release
+
+### 5.A Release 0.9.0
+
+- The website is published at every merge into `initial-development` or `main`, so it already describes features that the downloadable 0.8.1 does not have (split recordings, AVCHD, GoPro MAX, log colors, wheel zoom).
+- [ ] Decide (user): publish 0.9.0 soon, or bring the website back to the 0.8.1 features until then
+- [ ] Decide which open pull requests go in, then complete `docs/release-notes/v0.9.0.md`
+- [ ] Try the release build on Windows with the user's own videos (user)
+- [ ] Retake the website tour video and stills with the new control bar (`tour-1080.mp4`, `tour-720.mp4`, `tour-poster.jpg`, `tour-thumbs.jpg`, `frame-seek.jpg`)
+- [ ] Merge the website update (#262, draft) together with the release, not before
+- [ ] Publish 0.9.0 (user's decision)
+- [ ] Delete the test screenshots of 2026-12-22 in `Pictures\Lanterna` on the Windows PC, after the user's OK
 
 ## Phase 6 — Linux interface (`linux/`)
 
@@ -1577,12 +1617,14 @@
 - [x] `image_mode/` and `BarMode.image` with the same layout, pointer, keys, slideshow, open panel types from `image_extensions`, accessibility
 - [x] `swift test`, CI green, merged
 - [ ] On the Mac, the same checks as 7.D
+  - Checked on the Mac: large, small, portrait and EXIF-rotated JPEG, HEIC, long GIF, JPEG XL, SVG, SVGZ and CUR; zoom, pan, rotation, slideshow, audio → photo. Missing: the other formats, broken files, CPU use on a still, pinch and wheel by hand.
 
 ### 7.F Linux image mode
 
 - [x] `image_mode/` and `BarMode::Image` with the same layout, pointer, keys, slideshow, open filter, accessibility; both render paths (GtkGLArea and dmabuf)
 - [x] Tests of the Linux app, CI green, merged
 - [ ] The same checks as 7.D in the VM; real PC by the user
+  - Checked in a container with software graphics: zoom at the pointer, pan, rotation, EXIF, slideshow, GIF, broken PNG, JPEG XL, SVG and CUR, image → video → audio → image. Missing: Wayland, a real graphics card, the other formats. Thin line grids on zoomed pictures appear there with plain mpv too.
 
 ### 7.G Formats outside libmpv
 
@@ -1593,33 +1635,42 @@
 - [x] Slideshow: the next picture is converted on a worker thread before its turn, not on the event thread
 - [x] RAW with rawler (`convert/raw/`): the largest embedded JPEG is shown when its long side is at least 60% of the sensor's; else it is shown first and the developed picture, with its tones matched to it, takes its place; tests on the brand samples
   - 11 files: first picture in at most 0.1 s, developed in at most 1.3 s (release build), tones like the camera's. The colour step is ours: rawler's makes bright saturated colours pale
-- [ ] `ExternalDecoder`: Windows WIC for JPEG XR (`windows/src/image_mode/wic.rs`), macOS ImageIO where 7.0 chose it (`macos/Sources/Lanterna/image_mode/ImageIODecoder.swift` through a UniFFI foreign trait); Linux none unless 7.0 says so (reason in `domain/parity-matrix`)
+- [x] JPEG XR through WIC, in core (`convert/wic.rs`), HDR screenshots included; Windows only (reason in `domain/parity-matrix`). No `ExternalDecoder` trait: no other platform decoder is needed, so it would have one user
 - [x] Extensions of JPEG XL, SVG, CUR and RAW in `IMAGE_EXTENSIONS`
-- [ ] Extensions of JPEG XR; verification on the three platforms; commit
+- [x] Extensions of JPEG XR
+- [ ] Verification on the three platforms
 
 ### 7.H Metadata and information panel
 
-- [ ] `image/meta/`: EXIF (orientation, camera, lens, date, GPS present), XMP, MPF, SEFT readers over a byte reader, no extra crate unless 7.0 says so; tests with real samples and with broken segments
-- [ ] `image/info.rs`: `image_info_rows(&MediaInfo, file_size) -> Vec<InfoRow>`, labels from `shared/i18n`; tests
-- [ ] Panel `panels/image_info/` on Windows, macOS, Linux on top of the glass overlay (`features/panels-scaffold`); menu entry and key; accessibility; commit
+- [x] `image/meta/`: EXIF (camera, lens, date, exposure, GPS present) and XMP readers with bounded reads, no extra crate; tests with real samples and with broken files. MPF and SEFT come with 7.J and 7.K, which need them
+- [x] `image/info.rs`: `info_rows(&InfoFacts) -> Vec<InfoRow>`, `Player::image_info`, UniFFI; the apps add the labels; tests
+- [x] Panel `panels/image_info/` on Windows, macOS, Linux on top of the glass overlay (`features/panels-scaffold`); key I, bar button, menu entry; accessibility
 
 ### 7.I 360° photos
 
-- [ ] `video360/projection/xmp.rs`: GPano full and partial, `.insp`, DJI, GoPro, Gear 360; `detect` and `applies_to` accept image extensions; tests
-- [ ] Partial panoramas placed in the sphere (`CroppedArea*`, `FullPano*`, pose): extend `Projection` and the shader once for photos and videos
-- [ ] Manual 360° activation for 2:1 images; profile turns `zoom_pan` off and `view360` on
-- [ ] Verification with real photos on the three platforms; card `features/video-360`; commit
+- [x] `video360/projection/xmp.rs` and `picture.rs`: GPano full and partial (what DJI, GoPro, Gear 360 and Theta write), `.insp`; `detect` and `applies_to` accept image extensions; tests
+- [x] Partial panoramas placed in the sphere (`CroppedArea*`, `FullPano*`, pose): `Projection` and the three shaders extended for photos and videos
+  - Panoramas narrower than the whole circle open flat; the 360 menu places them in the sphere
+- [x] Manual 360° activation for any image from the menu; in the 360 view the picture keeps its keys and zoom acts on the view
+- [x] Checked in the Windows app with drawn panoramas: whole, band, tilted camera, zoom, drag, reset, back to a flat photo
+- [ ] Verification with real photos on the three platforms
 
 ### 7.J Motion photos and Live Photos
 
-- [ ] `image/motion/`: `MotionSource { Embedded { offset, len }, Sidecar(PathBuf) }`, `find_motion(path, &ImageMeta)` for Google, Samsung and the brands found in 7.0; Live Photo pairing by content identifier; tests
-- [ ] Playlist hides the `.MOV` of a Live Photo behind its photo (setting)
-- [ ] Motion badge, button and key on the three platforms; playback through the player and back to the photo; commit
+- [x] `image/motion/`: `MotionSource { Embedded { offset, len }, Sidecar(PathBuf) }`, `find_motion(path, &ImageMeta)` for Google, Samsung and the brands found in 7.0; Live Photo pairing by content identifier; tests
+- [x] Next, previous and slideshow skip the `.MOV` of a Live Photo; the playlist panel still lists it, so no setting is needed
+- [x] Button (its presence is the badge), key L and menu entry on the three platforms; the clip plays once with sound, then the photo comes back
+- [x] Checked in the Windows app with a photo in Google's format: play, end, stop, zoom, rotation, step to another file
+- [ ] Verification with real motion photos (Google, Samsung) and a real Live Photo, sound included
 
 ### 7.K HDR photos
 
-- [ ] `image/hdr/`: detection of Ultra HDR, ISO 21496-1 and Apple gain maps; `HdrKind` in `ImageDetails`; tests
-- [ ] Gain map applied on HDR screens with the method chosen in 7.0, SDR image otherwise, tone mapping never twice; verification on an HDR screen per platform; commit
+- Method: the gain map is applied by core on the processor, for the white and peak of the screen in use, and the result replaces the SDR picture that is shown first. Neither libplacebo nor our FFmpeg applies gain maps, and libultrahdr would be one more library.
+- [x] `image/hdr/`: JPEG with Ultra HDR, ISO 21496-1 and Apple gain maps; `ImageDetails.hdr`; tests, and one real Apple file
+- [x] Applied on HDR screens on Windows, SDR picture otherwise; screenshots stay SDR. 12 megapixels 0.9 s, 48 megapixels 2.9 s, both in the background
+- [ ] The same on macOS (CI green). Linux has no HDR output yet, so it shows the SDR picture
+- [ ] HEIC gain maps (iPhone): core has no HEVC decoder; choose how to read them when a real sample is there
+- [ ] Verification on an HDR screen on Windows and macOS, with real Ultra HDR and iPhone photos
 
 ### 7.L Integration, documents and release
 
@@ -1628,6 +1679,46 @@
 - [ ] Text in the ten languages (Codex), `docs/core-spec.md`, the three app specs, `docs/user-checks.md`, `domain/parity-matrix`, `domain/glossary`, `domain/lifecycles`
 - [ ] Final check: tests and clippy on the three platforms, 3.O usability test, times and memory recorded here
 - [ ] Release, website (format counts, FAQ) and release notes
+
+### 7.M Basic photo editing
+
+- Requested and confirmed on 2026-12-22. It starts after 7.L, so the viewer can be released without waiting for the editor.
+- What it does: basic corrections only. Out of scope: layers, brushes, text, retouching, editing several photos at once.
+- Performance rules: nothing runs, no memory and no thread is taken until the user presses Edit. The preview runs on the graphics card from the picture already on screen; the full-resolution calculation runs only when saving, in the background.
+- Targets to measure: editor open within 100 ms, each adjustment within one frame (16 ms), a 12-megapixel photo saved within 1 s, at most 500 KB more in the app.
+- All rules, formulas and defaults live in core; the preview and the saved file must give the same picture on the three apps. mpv's renderer on macOS and Linux does not take the parameters of our shaders, so there the preview is a pass of the app, as for the 360 view.
+- Not offered for animations and in the 360 view.
+- Saving: "Save a copy" is the main choice, "Overwrite" asks first. JPEG for JPEG, HEIC and camera files, PNG for the others; the shooting data stay. Camera files are never overwritten. HDR photos and motion photos can only be saved as a copy, because the HDR part and the clip would be lost.
+
+#### 7.M.1 Rotation saved in the file, from the viewer
+
+- [ ] Core: rotating a JPEG in the viewer (key, button, menu) writes the EXIF orientation in the file: no new compression, nothing else in the file changes, safe write (a failure leaves the original as it was). Several quarter turns in a row are written once
+- [ ] Other formats, read-only files and files the system does not let us write: the rotation stays on the view only, as today; decide with a test which other formats can hold it without a new compression
+- [ ] Files with a gain map, a motion clip or a Live Photo identifier keep them after the write; tests on each
+- [ ] The three apps, playlist thumbnails refreshed, cards, checks in the real app
+
+#### 7.M.2 Prototype and measures
+
+- [ ] Preview shader on Windows with all adjustments at once, and as an app pass on macOS and Linux; times of opening and of one adjustment on a 12 and a 48 megapixel photo
+- [ ] Choice of the curve and histogram method from those measures
+
+#### 7.M.3 Core
+
+- [ ] `core/src/image/edit/`: the list of adjustments, undo and redo, reset, comparison with the original; tests
+- [ ] Geometry: quarter turns, mirror, straighten, crop free or with fixed shapes (original, 1:1, 4:3, 3:2, 16:9)
+- [ ] White: automatic, picker on a gray point, temperature, tint
+- [ ] Light and colour: exposure, contrast, highlights, shadows, saturation, automatic "Enhance"
+- [ ] Levels and curves: histogram, black, gray and white points, one curve or one for red, green and blue
+- [ ] Effects with an intensity: black and white, sepia, warm, cool, vintage, vignette
+- [ ] Full-resolution calculation on all cores, compared by tests with the preview
+- [ ] Saving with the rules above, shooting data and colour profile kept, safe write
+
+#### 7.M.4 Apps
+
+- [ ] Windows: Edit button in the picture bar, menu entry, key (E if free on the three apps), panel, crop frame, curve editor, accessibility
+- [ ] macOS and Linux: the same
+- [ ] Text in the ten languages (Codex), specs, cards, `docs/user-checks.md`
+- [ ] Targets measured again on the three platforms and recorded here; start-up time and memory of the viewer unchanged; checks with real photos
 
 ## Phase 8 — Android app (`android/`)
 

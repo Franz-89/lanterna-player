@@ -39,4 +39,10 @@ struct BarModel: Equatable {
     var canRotate = false
     var canSlideshow = false
     var slideshowOn = false
+    /// Picture bar: a picture is open, so its information can be shown, and the panel that shows it is open.
+    var canInfo = false
+    var infoOpen = false
+    /// Picture bar: the picture has a clip to play (a motion photo), and the clip plays.
+    var canMotion = false
+    var motionOn = false
 }

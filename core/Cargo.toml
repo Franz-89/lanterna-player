@@ -36,6 +36,11 @@ gltf = { version = "1.4", default-features = false, features = ["names", "KHR_te
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", default-features = false, features = ["std", "fs", "process"] }
 
+# JPEG XR is read through the Windows imaging component (WIC).
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.101"
+features = ["Win32_Foundation", "Win32_Graphics_Imaging", "Win32_System_Com", "Win32_System_Com_StructuredStorage"]
+
 [features]
 https-download = ["dep:sha2", "dep:ureq", "dep:rustls"]
 subtitle-sync = ["dep:alass-core", "dep:webrtc-vad"]

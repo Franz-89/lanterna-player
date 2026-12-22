@@ -5,9 +5,9 @@ description: What the window does while a photo or an animation is open - image 
 tags: [windows, macos, linux, image, ui, input]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T08:52:12+01:00
+timestamp: 2026-12-22T13:38:09+01:00
 covers: [macos/ffi/src/image_rules.rs, macos/ffi/src/image_rules/**, windows/src/image_mode.rs, windows/src/image_mode/**, macos/Sources/Lanterna/image_mode/**, macos/Tests/LanternaTests/image_mode/**, linux/src/image_mode.rs, linux/src/image_mode/**]
-src_hash: 0a669b0aaadf
+src_hash: e2161d520a00
 ---
 PURPOSE: give photos their own controls in the same window, with the code beside the video code and every zoom, timing and stepping rule left in core (features/image-formats).
 ENTRY: Windows `App::set_image_mode` (windows/src/image_mode/mode.rs), called on load and close; gestures and commands in image_mode/view.rs; bar switch `Ui::set_image_mode` in image_mode/ui_image.rs.
@@ -17,18 +17,19 @@ FLOW:
 1. `on_loaded` → `set_audio_mode` → `set_image_mode(kind == Image)`: leaves PiP, `WindowState::image`, bar to `BarMode::Image` or `Full`.
 2. Wheel, drag, key, bar button or menu → `App::zoom_image*`, `image_pan_move`, `toggle_image_actual_size`, `rotate_image_step`, `toggle_slideshow` → `Player` → OSD from `image_view()` → `sync_bar`.
 3. `PlaybackState::slideshow` changes → OSD started/stopped, button state, sleep guard.
-CONTRACT: bar (`compute_image_layout` in windows/src/controls/bottom_bar.rs, `BarLayout.imageLayout` on macOS, `compute_image_layout` in linux/src/controls/layout/image.rs): Previous, Next, PlayPause (animations), Elapsed + Seek + Total (timeline only), Zoom, Rotate, Slideshow, Settings, Fullscreen. Without timeline bar is as wide as its content. Hiding order when narrow: Total, Elapsed, Rotate, Zoom, Previous with Next.
-- Keys (`KeyScope::Image`; Ctrl is Command on macOS): Left/Right previous/next, Space slideshow, Z fit/actual size, +/- (also with Ctrl) zoom 1.25, Ctrl+0 fit, R / Shift+R rotate. K, comma, period and Shift+arrows act on animations.
+CONTRACT: bar (`compute_image_layout` in windows/src/controls/bottom_bar.rs, `BarLayout.imageLayout` on macOS, `compute_image_layout` in linux/src/controls/layout/image.rs): Previous, Next, PlayPause (animations), Elapsed + Seek + Total (timeline only), Zoom, Rotate, Motion (only with a clip, features/motion-photos), Slideshow, Info, Settings, Fullscreen. Without timeline bar is as wide as its content. Hiding order when narrow: Total, Elapsed, Info, Motion, Rotate, Zoom, Previous with Next.
+- Keys (`KeyScope::Image`; Ctrl is Command on macOS): Left/Right previous/next, Space slideshow, Z fit/actual size, +/- (also with Ctrl) zoom 1.25, Ctrl+0 fit, R / Shift+R rotate, I information panel (features/image-info), L motion clip. K, comma, period and Shift+arrows act on animations.
 - Wheel 1.2 per notch at pointer (`core/src/image/steps.rs`, covered by features/image-formats: `key_zoom_factor`, `wheel_zoom_factor`, `zoom_percent`, `rotation_after`, `actual_size_step` with the 0.005 tolerance; Swift gets them as `imageKeyZoomFactor` etc.). The menu's Actual size goes to 1:1 and stays there (`ActualSizeStep`) on all three apps. Drag moves an enlarged picture, else the window. Double click = fullscreen.
 RULES:
-- `KeyScope` (core/src/media/profile.rs): `Any`, `Timed` (video, audio, 360 view, nothing open), `Image` (`zoom_pan` and no 360 view). One key may appear once per scope.
+- `KeyScope` (core/src/media/profile.rs): `Any`, `Timed` (video, audio, nothing open), `Image` (`zoom_pan`, flat or 360). One key may appear once per scope.
 - Gates read `MediaProfile` fields. `MediaKind::Image` is read only where image mode starts and ends.
 - Window size follows the picture when it is opened from empty window, video or audio; from image to image, and on rotation, it stays. The one rule is `core::common::window_fit::should_fit_window` (Windows, `Sizing` on Linux, `AppDelegate` on macOS): after audio the window is always sized, even Custom shaped by the user; a Custom window the user shaped otherwise keeps its size.
-- `keep_awake` (core profile.rs): still photo lets display and PC sleep; slideshow or playing animation holds the display as a video does.
-- A photo shown as 360 behaves as a 360 video.
+- `keep_awake` (core profile.rs): still photo lets display and PC sleep; slideshow, playing animation or motion clip holds the display as a video does.
+- A photo shown as 360 keeps its keys; wheel, drag and zoom act on the view (features/video-360). The bar's Zoom and Rotate are off there.
+- Photo with a gain map: the app tells core its screen (`sync_hdr_screen`, windows/src/image_mode/hdr.rs; `syncHdrScreen` on macOS), features/hdr-photos.
 GOTCHAS:
 - Cursor and pan units are physical pixels of the video container from its top left, not DIP or points. macOS window coordinates have y upwards: flip points and moves.
 - Core keeps no preferences for a picture, so `file_preferences().rotation` is always empty there: apps compare a new rotation with the one they hold, else turning back to 0 is refused.
 - High-resolution wheels and touchpads send parts of a notch: factor is `1.2^notches` (Windows `delta/120`, macOS 24 points), not a step count. Pinch zooms at the pointer on macOS and Linux.
 CHANGE: new image command → `Command`, row in `BINDINGS` with scope, `execute`, menu, shortcuts panel; keep rule in core. Do it in all three apps. Verify `cargo test -p lanterna`; CI builds and tests macOS and Linux.
-SEE: features/image-formats, features/controls-bottom-bar, features/input-shortcuts, features/window-management, features/audio-mode
+SEE: features/image-formats, features/controls-bottom-bar, features/input-shortcuts, features/window-management, features/audio-mode, features/hdr-photos

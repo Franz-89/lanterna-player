@@ -556,3 +556,78 @@ fn a_focused_control_that_becomes_disabled_cannot_be_focused() {
     bar.apply_view(&v);
     assert!(!bar.can_focus(WidgetId::Next));
 }
+
+#[test]
+fn the_information_button_is_for_pictures_and_lit_while_its_panel_is_open() {
+    let mut bar = Bar::new();
+    bar.set_width(900.0);
+    bar.set_image(true);
+    let mut v = BarView {
+        has_media: true,
+        profile: MediaProfile::for_kind(MediaKind::Image),
+        ..BarView::default()
+    };
+    bar.apply_view(&v);
+    let info = bar.widget(WidgetId::Info).unwrap();
+    assert!(info.visible && info.enabled && !info.active);
+    assert!(matches!(
+        info.kind,
+        Kind::Icon {
+            icon: Icon::Info,
+            ..
+        }
+    ));
+    v.image_info_open = true;
+    bar.apply_view(&v);
+    assert!(bar.widget(WidgetId::Info).unwrap().active);
+    // A video has no information button, and it would be off there anyway.
+    bar.set_image(false);
+    v.profile = MediaProfile::for_kind(MediaKind::Video);
+    bar.apply_view(&v);
+    let info = bar.widget(WidgetId::Info).unwrap();
+    assert!(!info.visible && !info.enabled);
+}
+
+#[test]
+fn the_motion_button_shows_only_with_a_clip_before_the_slideshow_and_is_lit_while_it_plays() {
+    let mut bar = Bar::new();
+    bar.set_width(900.0);
+    bar.set_image(true);
+    let mut v = BarView {
+        has_media: true,
+        profile: MediaProfile::for_kind(MediaKind::Image),
+        ..BarView::default()
+    };
+    bar.apply_view(&v);
+    assert!(!bar.widget(WidgetId::Motion).unwrap().visible);
+    let without = bar.width;
+
+    v.can_motion = true;
+    bar.apply_view(&v);
+    let motion = bar.widget(WidgetId::Motion).unwrap();
+    assert!(motion.visible && motion.enabled && !motion.active);
+    assert!(matches!(
+        motion.kind,
+        Kind::Icon {
+            icon: Icon::MotionPhotosOn,
+            ..
+        }
+    ));
+    let x = |id| bar.widget(id).unwrap().rect.x;
+    assert!(x(WidgetId::Rotate) < x(WidgetId::Motion));
+    assert!(x(WidgetId::Motion) < x(WidgetId::Slideshow));
+    // A still picture has no timeline, so the bar is as wide as its content.
+    assert!(bar.width > without);
+
+    v.motion = true;
+    bar.apply_view(&v);
+    assert!(bar.widget(WidgetId::Motion).unwrap().active);
+
+    // Offered no more (another picture, a sphere): the button and its room go.
+    v.can_motion = false;
+    v.motion = false;
+    bar.apply_view(&v);
+    assert!(!bar.widget(WidgetId::Motion).unwrap().visible);
+    assert_eq!(bar.width, without);
+    assert!(!bar.can_focus(WidgetId::Motion));
+}

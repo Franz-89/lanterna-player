@@ -195,6 +195,29 @@ impl Controller {
         });
     }
 
+    /// Reads the information of the loaded picture on the player's queue (it reads the file) and
+    /// reports it as [`Update::ImageInfo`]. Skipped when `token` is cleared before the read
+    /// starts; a newer request replaces one that has not started.
+    pub fn request_image_info(&self, token: Arc<AtomicBool>) {
+        let bridge = self.bridge.clone();
+        self.run("image information", Some("image-info"), move |p| {
+            if !token.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            // Before the read, as for the statistics: the load these rows belong to.
+            let loaded_at = bridge.loaded_at();
+            let rows = p.image_info()?;
+            // A load that began during the read leaves rows that are not the open picture's.
+            let rows = rows.filter(|_| bridge.loaded_at() == loaded_at);
+            bridge.push(Raw::ImageInfo {
+                token,
+                loaded_at,
+                rows,
+            });
+            Ok(())
+        });
+    }
+
     /// Opens a row of "Continue watching": from `resume` when the file has progress to continue.
     pub fn open_recent(&self, path: PathBuf, resume: Option<f64>) {
         self.open(path.clone());
@@ -376,6 +399,12 @@ impl Controller {
     /// playback state. It stays off when there is no other picture to go to.
     pub fn set_slideshow(&self, on: bool) {
         self.run("slideshow", None, move |p| p.set_slideshow(on).map(|_| ()));
+    }
+
+    /// Plays the clip of the open motion photo, or brings the picture back; the state comes back
+    /// with the playback state.
+    pub fn toggle_motion(&self) {
+        self.run("motion", None, |p| p.toggle_motion().map(|_| ()));
     }
 
     /// Turns the open file to `degrees` (0, 90, 180 or 270) on top of its own rotation and

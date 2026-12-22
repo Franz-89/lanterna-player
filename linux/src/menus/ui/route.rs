@@ -69,6 +69,8 @@ pub(super) fn route(action: &Action) -> (&'static str, Option<glib::Variant>) {
         Action::PreviousFile => ("player.previous-file", None),
         Action::NextFile => ("player.next-file", None),
         Action::ToggleSlideshow => ("player.slideshow", None),
+        Action::ToggleMotion => ("player.motion", None),
+        Action::ShowImageInfo => ("player.image-info", None),
         Action::SlideshowInterval(secs) => (
             "player.slideshow-interval",
             Some(i64::from(*secs).to_variant()),

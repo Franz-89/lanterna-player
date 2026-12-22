@@ -103,6 +103,8 @@ impl Shared {
             self.check_sharper();
             self.check_prefetch();
             self.check_development();
+            self.check_hdr();
+            self.check_hdr_notice();
             self.start_level_track();
             let notice = lock(&self.projection_notice).take();
             if let Some((generation, p)) = notice
@@ -160,6 +162,7 @@ impl Shared {
                 st.subtitle_track = None;
                 st.secondary_subtitle_track = None;
                 st.buffered = 0.0;
+                st.motion = false;
                 *dirty = true;
             }
             MpvEvent::Hook { name, id } => {
@@ -181,7 +184,9 @@ impl Shared {
             MpvEvent::PlaybackRestart => {
                 // Tell the listener first: it marks the first frame, and the property read below
                 // is a round trip to mpv's busy playloop.
-                self.call_listener("on_playback_restarted", |l| l.on_playback_restarted());
+                if !self.motion_plays() {
+                    self.call_listener("on_playback_restarted", |l| l.on_playback_restarted());
+                }
                 // The speed window starts again after every seek and start. A restart before the file
                 // loaded belongs to the previous file.
                 {
@@ -292,6 +297,9 @@ impl Shared {
     }
 
     fn on_property(&self, name: &str, value: &MpvNode) -> bool {
+        if self.motion_event(name, value) {
+            return false;
+        }
         // Read file-scoped facts before locking state (lock order: file, then state).
         let (identity, is_image, image_timeline) = match name {
             "path" | "time-pos" | "duration" => {

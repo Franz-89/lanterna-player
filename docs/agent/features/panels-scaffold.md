@@ -5,9 +5,9 @@ description: Shared glass overlay for in-window panels, including opening, repla
 tags: [panels, overlay, scroll, windows, macos, linux]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T17:12:08+01:00
+timestamp: 2026-12-22T10:55:02+01:00
 covers: [windows/src/panels.rs, windows/src/panels/overlay.rs, windows/src/panels/overlay_draw.rs, windows/src/panels/overlay_input.rs, windows/src/panels/scroll.rs, macos/Sources/Lanterna/panels/GlassPanelView.swift, macos/Sources/Lanterna/panels/PaintedPanelContentView.swift, macos/Sources/Lanterna/panels/PanelScroll.swift, macos/Tests/LanternaTests/panels/PanelTestSupport.swift, linux/src/panels.rs, linux/src/panels/panel.rs, linux/src/panels/ui.rs, linux/src/panels/ui/**]
-src_hash: fed6e3765d86
+src_hash: fe867fc44669
 ---
 PURPOSE: one glass panel slot for settings, About, shortcuts, playlist, Windows statistics and phone remote. Shared fade, video inset, header, scrolling, pointer capture and keyboard routing. Each panel owns content and actions.
 ENTRY: Windows `App::show_overlay(OverlayKind, open)`, `Ui::replace_overlay` (windows/src/panels/overlay.rs). macOS `ControlsController.overlay()` builds the `SettingsController` (macos/Sources/Lanterna/panels/settings/SettingsController.swift) that hosts all four panels. Linux `Inner::show_panel` / `close_panel` / `toggle_panel` (linux/src/panels/ui.rs) with the `Panel` enum (panel.rs).
@@ -20,7 +20,7 @@ FLOW:
 5. Draw: header with title, round close button and divider; thin proportional scroll bar (`thumb` is absent when everything fits, minimum length honoured); content clipped to the viewport (`draw_clipped` always balances the clip).
 6. Close: reverse fade, `notify_overlay_closed` moves screen-reader focus to the bar control or the window; controls idle countdown restarts.
 DATA: no persistence here; panel state (scroll offset, hot, pressed, focus) lives in each panel model.
-CONTRACT: Windows overlay kinds `OverlayKind::{Settings, About, Shortcuts, Playlist, Gear, Statistics, PhoneRemote}` in one `SettingsUi` slot. Linux `Panel::{Settings, About, Shortcuts, Playlist, Gear}`, `PanelPart` for hit results. macOS panels subclass `GlassPanelView` around a `PaintedPanelContentView<Model>`. Panel size constants: shared/theme/theme.toml.
+CONTRACT: Windows overlay kinds `OverlayKind::{Settings, About, Shortcuts, Playlist, Gear, Statistics, ImageInfo, PhoneRemote}` in one `SettingsUi` slot. Linux `Panel::{Settings, About, Shortcuts, Playlist, Gear}`, `PanelPart` for hit results. macOS panels subclass `GlassPanelView` around a `PaintedPanelContentView<Model>`. Panel size constants: shared/theme/theme.toml.
 RULES:
 - Windows releases gear capture before dismissal or replacement. Gear navigation or a row change that invalidates a press releases capture too.
 - One panel open at a time; opening settings over About swaps them.
@@ -30,6 +30,7 @@ RULES:
 - Panels never write settings themselves: outcomes go back through the controller (Linux `ui/outcomes.rs`, macOS `onSettingChanged`).
 GOTCHAS:
 - Linux `ui.rs` also owns the subtitle lift sender (`sync_subtitle_inset`) and the keyboard/pointer/outcome routing for every panel; bar rule in features/controls-bottom-bar. `show_panel` builds the panel before it borrows the layer: the layer model sits in a `RefCell`, so a closure given to `layer.with` must never call `layer.read` or `layer.with` again (opening the gear panel reads the layer to size itself).
+- The picture information panel (features/image-info) uses the same row model and slot as Statistics on all three apps, without a timer; closing or replacing the slot ends its token.
 - Linux Statistics is a `Panel::Settings` of kind `Statistics`; `show_panel` and `close_panel` stop its timer.
 - Windows Statistics reuses the scrollable settings row model and stops its timer when the slot closes or is replaced.
 - Windows phone remote uses the settings row model in the same slot. Closing or replacing the panel leaves the separately owned remote session active.

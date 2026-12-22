@@ -154,7 +154,11 @@ pub(super) fn draw_widget(p: &Painter, w: &Widget) {
             }
             let color = if !w.enabled {
                 theme::ICON_DISABLED
-            } else if matches!(w.id, WidgetId::Cast | WidgetId::Slideshow) && w.active {
+            } else if matches!(
+                w.id,
+                WidgetId::Cast | WidgetId::Slideshow | WidgetId::Info | WidgetId::Motion
+            ) && w.active
+            {
                 theme::WARM
             } else {
                 theme::ICON
@@ -167,8 +171,14 @@ pub(super) fn draw_widget(p: &Painter, w: &Widget) {
             };
             let (cx, cy) = r.center();
             p.icon_rotated(*icon, cx, cy, *size, color, angle);
-            // A line under the CC while the subtitles are on, and under the slideshow icon while it runs.
-            if matches!(w.id, WidgetId::Subtitles | WidgetId::Slideshow) && w.active {
+            // A line under the CC while the subtitles are on, under the slideshow icon while it runs,
+            // under the information icon while its panel is open and under the motion icon while
+            // the clip plays.
+            if matches!(
+                w.id,
+                WidgetId::Subtitles | WidgetId::Slideshow | WidgetId::Info | WidgetId::Motion
+            ) && w.active
+            {
                 p.fill_rrect(
                     Rect::new(
                         cx - theme::CC_UNDERLINE_W / 2.0,

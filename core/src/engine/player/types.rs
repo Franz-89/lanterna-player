@@ -74,6 +74,17 @@ pub struct PlaybackState {
     pub buffered: f64,
     /// Whether an image slideshow is currently running.
     pub slideshow: bool,
+    /// The clip of a motion photo is playing in place of the picture. Nothing else of the state
+    /// (position, pause, end, tracks) tells of it.
+    pub motion: bool,
+}
+
+impl PlaybackState {
+    /// A slideshow runs or the clip of a motion photo plays: what the host's sleep guard takes as
+    /// `slideshow` for a picture, which keeps the display on as a video does.
+    pub fn picture_in_motion(&self) -> bool {
+        self.slideshow || self.motion
+    }
 }
 
 /// A chapter of the current file.
@@ -92,6 +103,11 @@ pub struct ImageDetails {
     pub loop_count: Option<u32>,
     /// True when core converted the source file into a cached PNG or ICO before handing it to mpv.
     pub converted: bool,
+    /// The picture has a clip that [`Player::play_motion`] can show (a motion photo or a Live Photo).
+    pub motion: bool,
+    /// The photo has a gain map: on a screen that shows HDR (`Player::set_hdr_screen`) it is shown
+    /// in HDR, in place of the picture that was on screen first.
+    pub hdr: bool,
 }
 
 /// Facts about the file that was just loaded.
@@ -202,4 +218,9 @@ pub trait PlayerListener: Send + Sync {
     /// valid table), so the file plays without log colours: the file's name and the reason, in
     /// English. The choice stays remembered. Optional.
     fn on_log_colors_unavailable(&self, _file: String, _reason: String) {}
+    /// The picture on screen was swapped for its HDR rendering (`true`: it is BT.2020 PQ now) or
+    /// for the photo's own picture again (`false`: the screen is not HDR any more), without a new
+    /// file loading. A host that picks its own HDR output reads the colours of the picture then.
+    /// Loading another file is no such change: it starts as the photo's own picture. Optional.
+    fn on_hdr_picture_changed(&self, _shown: bool) {}
 }

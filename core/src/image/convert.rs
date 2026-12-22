@@ -1,4 +1,4 @@
-//! Image conversion for formats libmpv cannot open directly (JPEG XL, SVG, CUR, camera RAW).
+//! Image conversion for formats libmpv cannot open directly (JPEG XL, JPEG XR, SVG, CUR, camera RAW).
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
@@ -9,14 +9,16 @@ use super::format::ImageFormat;
 
 mod cur;
 mod jxl;
-mod png_out;
+pub(in crate::image) mod png_out;
 mod raw;
 mod svg;
+#[cfg(windows)]
+mod wic;
 
 pub(crate) use raw::Made;
 
 /// Maximum input file size for JPEG XL and CUR conversions (512 MiB).
-pub(super) const MAX_SOURCE_BYTES: u64 = 512 * 1024 * 1024;
+pub(in crate::image) const MAX_SOURCE_BYTES: u64 = 512 * 1024 * 1024;
 /// Maximum input file size for SVG, both raw and decompressed (64 MiB).
 pub(super) const MAX_SVG_BYTES: u64 = 64 * 1024 * 1024;
 /// Maximum picture width or height in pixels.
@@ -36,6 +38,12 @@ pub(crate) fn convert(
     guarded(|| match format {
         ImageFormat::JpegXl => jxl::convert(source, out),
         ImageFormat::Svg => svg::convert(source, out, long_side),
+        #[cfg(windows)]
+        ImageFormat::JpegXr => wic::convert(source, out),
+        #[cfg(not(windows))]
+        ImageFormat::JpegXr => Err(CoreError::Unsupported(
+            "JPEG XR pictures can only be opened on Windows".into(),
+        )),
         ImageFormat::Cur => cur::convert(source, out),
         ImageFormat::Raw => Err(CoreError::Unsupported(
             "a camera file is made by `raw_first` and `raw_full`".into(),
@@ -67,7 +75,7 @@ fn guarded<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
 }
 
 /// Checks picture dimensions before allocating pixel memory.
-pub(super) fn check_dimensions(width: u32, height: u32) -> Result<()> {
+pub(in crate::image) fn check_dimensions(width: u32, height: u32) -> Result<()> {
     if width == 0 || height == 0 {
         return Err(CoreError::Io("image has zero size".into()));
     }
@@ -82,7 +90,7 @@ pub(super) fn check_dimensions(width: u32, height: u32) -> Result<()> {
 }
 
 /// Verifies `source` is not larger than `limit` bytes before reading it.
-pub(super) fn check_file_size(source: &Path, limit: u64) -> Result<u64> {
+pub(in crate::image) fn check_file_size(source: &Path, limit: u64) -> Result<u64> {
     let len = std::fs::metadata(source)?.len();
     if len > limit {
         return Err(CoreError::Io("image file exceeds size limit".into()));

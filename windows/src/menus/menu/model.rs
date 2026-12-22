@@ -84,6 +84,7 @@ pub enum Action {
     PreviousFile,
     NextFile,
     ToggleSlideshow,
+    ToggleMotion,
     SlideshowInterval(u32),
     ImageFit,
     ImageActualSize,
@@ -111,6 +112,7 @@ pub enum Action {
     OpenFile,
     OpenAddress,
     ShowStatistics,
+    ShowImageInfo,
     PhoneRemote,
     VolumePassthrough,
     OpenRecent(PathBuf),
@@ -296,6 +298,10 @@ pub struct MenuState {
     pub has_next: bool,
     pub slideshow: bool,
     pub slideshow_interval_secs: u32,
+    /// The picture has a clip to play.
+    pub can_motion: bool,
+    /// The clip is playing.
+    pub motion: bool,
     pub image_view: Option<ImageViewState>,
     pub loaded_at: Option<Instant>,
     pub chapters: Vec<(usize, String, f64)>,

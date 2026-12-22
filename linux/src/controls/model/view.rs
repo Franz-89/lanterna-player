@@ -22,6 +22,7 @@ impl Bar {
             "0:00".to_string()
         }) + theme::BAR_TIME_PAD;
         if self.cast != v.cast_available
+            || self.motion != v.can_motion
             || self.pip_allowed != v.profile.pip
             || self.play_pause != v.profile.play_pause
             || self.timeline != v.profile.timeline
@@ -29,6 +30,7 @@ impl Bar {
             || (self.total_w - next_total_w).abs() > 0.5
         {
             self.cast = v.cast_available;
+            self.motion = v.can_motion;
             self.pip_allowed = v.profile.pip;
             self.play_pause = v.profile.play_pause;
             self.timeline = v.profile.timeline;
@@ -181,11 +183,27 @@ impl Bar {
                 size: icon_s,
             };
         });
+        set(self, WidgetId::Motion, &|w| {
+            w.enabled = v.has_media && v.can_motion;
+            w.active = v.motion;
+            w.kind = Kind::Icon {
+                icon: Icon::MotionPhotosOn,
+                size: icon_s,
+            };
+        });
         set(self, WidgetId::Slideshow, &|w| {
             w.enabled = v.has_media && v.profile.slideshow && (v.slideshow || v.can_slideshow);
             w.active = v.slideshow;
             w.kind = Kind::Icon {
                 icon: Icon::Slideshow,
+                size: icon_s,
+            };
+        });
+        set(self, WidgetId::Info, &|w| {
+            w.enabled = v.has_media && v.profile.zoom_pan;
+            w.active = v.image_info_open;
+            w.kind = Kind::Icon {
+                icon: Icon::Info,
                 size: icon_s,
             };
         });

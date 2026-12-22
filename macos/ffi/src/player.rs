@@ -371,10 +371,39 @@ impl Player {
         Ok(self.inner.set_slideshow(on)?)
     }
 
+    /// Plays the clip of a motion photo once in place of the picture, or stops it when it plays.
+    /// Returns whether it plays now; false when the picture has no clip to play.
+    pub fn toggle_motion(&self) -> Res<bool> {
+        Ok(self.inner.toggle_motion()?)
+    }
+
+    /// Whether the loaded picture has a clip `toggle_motion` can show now (not in a 360 view).
+    pub fn motion_available(&self) -> bool {
+        self.inner.motion_available()
+    }
+
+    /// Tells the player whether the screen the picture is shown on shows HDR (`None` when it does not).
+    /// A photo with a gain map (`ImageDetails.hdr`) is then shown in HDR once its own picture is on
+    /// screen, and `PlayerListener.on_hdr_picture_changed` tells when it takes the picture's place or
+    /// leaves it. Ask the system when such a photo loads and when the screen changes.
+    pub fn set_hdr_screen(&self, screen: Option<HdrScreen>) -> Res<()> {
+        Ok(self.inner.set_hdr_screen(screen.map(Into::into))?)
+    }
+
     /// What the Statistics panel shows about the loaded file, `None` while nothing is loaded or the file
     /// changed during the reading. Reads libmpv properties, which can wait: call it off the main thread.
     pub fn statistics(&self) -> Res<Option<PlaybackStatistics>> {
         Ok(self.inner.statistics()?.map(Into::into))
+    }
+
+    /// The rows of the information panel for the loaded picture (name, format, size, date, camera...),
+    /// `None` while no picture is loaded or the file changed during the reading. Reads the original file
+    /// from disk: call it off the main thread.
+    pub fn image_info(&self) -> Res<Option<Vec<InfoRow>>> {
+        Ok(self
+            .inner
+            .image_info()?
+            .map(|rows| rows.into_iter().map(Into::into).collect()))
     }
 
     /// Reads an mpv property as text (for example `video-params/gamma`); an error when it is unavailable.

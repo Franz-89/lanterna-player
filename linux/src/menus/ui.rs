@@ -433,6 +433,8 @@ impl Inner {
         plain("open", true, |i| i.open_dialog());
         plain("open-address", true, |i| i.address_dialog());
         plain("statistics", true, |i| i.toggle_statistics());
+        plain("image-info", true, |i| i.execute(Command::ShowImageInfo));
+        plain("motion", true, |i| i.execute(Command::ToggleMotion));
         plain("load-subtitles", true, |i| i.load_subtitles_dialog());
         plain("settings", true, |i| i.open_settings());
         plain("about", true, |i| i.open_about());

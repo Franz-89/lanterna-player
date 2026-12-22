@@ -110,7 +110,7 @@ impl App {
     }
 
     pub(crate) fn key_scope(&self) -> input::KeyScope {
-        input::KeyScope::for_state(self.has_media, self.profile, self.is_360())
+        input::KeyScope::for_state(self.has_media, self.profile)
     }
 
     pub fn on_key_down(&mut self, vk: u16, repeat: bool) {

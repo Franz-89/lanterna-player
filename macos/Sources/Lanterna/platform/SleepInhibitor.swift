@@ -16,7 +16,7 @@ final class SleepInhibitor {
     }
 
     /// What the core says the playback needs (`keepAwake`): paused, ended, closed and a still picture hold nothing; a
-    /// running slideshow or a playing video holds both; audio holds the system.
+    /// running slideshow, a playing clip of a motion photo or a playing video holds both; audio holds the system.
     static func hold(for snapshot: MediaSnapshot) -> Hold {
         switch keepAwake(
             hasMedia: snapshot.hasMedia, profile: snapshot.profile, paused: snapshot.paused, eofReached: snapshot.ended,

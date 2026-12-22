@@ -82,6 +82,7 @@ impl PlayerListener for Recorder {
     fn on_playback_restarted(&self) {}
     fn on_slow_playback(&self) {}
     fn on_log_colors_unavailable(&self, _: String, _: String) {}
+    fn on_hdr_picture_changed(&self, _: bool) {}
     fn on_tracks_changed(&self, _tracks: Vec<Track>) {}
     fn on_projection_changed(&self, projection: Projection) {
         self.ev.lock().unwrap().projections.push(projection);
@@ -403,11 +404,14 @@ fn initial_view_comes_from_the_projection() {
         yaw: 0.0,
         pitch: 0.0,
         roll: 0.0,
+        center_h: 0.0,
+        center_v: 0.0,
         coverage_h: 360.0,
         coverage_v: 180.0,
         source: ProjectionSource::None,
         lenses: None,
         eac: None,
+        level: None,
     };
     assert_eq!(
         initial_view(flat.clone()),
@@ -537,6 +541,7 @@ fn playing(path: &str, position: f64, duration: f64) -> PlaybackState {
         buffering: false,
         buffered: 0.0,
         slideshow: false,
+        motion: false,
     }
 }
 

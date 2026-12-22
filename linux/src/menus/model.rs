@@ -237,6 +237,10 @@ pub enum Action {
     NextFile,
     /// Starts the slideshow, or stops the one that runs.
     ToggleSlideshow,
+    /// Plays the clip of the motion photo, or brings the picture back.
+    ToggleMotion,
+    /// Opens the information panel of the picture, or closes it.
+    ShowImageInfo,
     /// How long a picture stays on screen during the slideshow, in seconds.
     SlideshowInterval(u32),
     /// The picture fills the window again.
@@ -408,7 +412,8 @@ pub struct MenuState {
     pub is_360: bool,
     /// The setting that levels the horizon of Insta360 videos.
     pub level_horizon: bool,
-    /// The current video carries the motion data that levels it.
+    /// The current picture carries what levels it: the motion data of a dual-fisheye video or the
+    /// pose of an equirectangular picture (`Projection::can_level`).
     pub can_level: bool,
     /// The compact Picture-in-Picture window is on: no panels there.
     pub pip: bool,
@@ -437,6 +442,10 @@ pub struct MenuState {
     pub has_next: bool,
     /// The slideshow runs.
     pub slideshow: bool,
+    /// The picture has a clip to play (and is not shown as a sphere).
+    pub can_motion: bool,
+    /// The clip plays.
+    pub motion: bool,
     /// How long a picture stays during the slideshow, in seconds.
     pub slideshow_interval_secs: u32,
     /// The zoom of the open flat picture (`None` for anything else).

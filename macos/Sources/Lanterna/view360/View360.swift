@@ -167,8 +167,29 @@ extension Projection {
     /// Drawn as a sphere by the host: equirectangular, dual fisheye or GoPro MAX cubemap.
     var isSphere: Bool { kind == .equirectangular || kind == .dualFisheye || kind == .eac }
 
-    /// A dual-fisheye picture that the camera's motion data can level.
-    var canLevel: Bool { kind == .dualFisheye && lenses?.level != nil }
+    /// The rotation that levels the picture while "Level horizon" is on (`level_rotation` in the core): the
+    /// camera's motion data of a dual fisheye, the pose of an equirectangular picture, else `nil`. Nine
+    /// numbers, row-major.
+    var levelMatrix: [Double]? {
+        let m: [Double]?
+        switch kind {
+        case .dualFisheye: m = lenses?.level
+        case .equirectangular: m = level
+        default: m = nil
+        }
+        return m?.count == 9 ? m : nil
+    }
+
+    /// The picture carries a levelling the "Level horizon" setting can apply (`Projection::can_level` in the core).
+    var canLevel: Bool { levelMatrix != nil }
+
+    /// Where the middle of the picture lies on the sphere, degrees right and up: only an equirectangular
+    /// picture is placed (a dual fisheye or a cubemap covers it by itself); 0 otherwise.
+    var centre: (h: Double, v: Double) {
+        guard kind == .equirectangular else { return (0, 0) }
+        func within(_ c: Double, _ limit: Double) -> Double { c.isFinite ? min(max(c, -limit), limit) : 0 }
+        return (within(centerH, 180), within(centerV, 90))
+    }
 }
 
 extension Notification.Name {

@@ -3,14 +3,15 @@
 use super::*;
 
 /// With both lenses merged the audio is the first file's; the other file's audio (an external
-/// track) is not offered. A picture has no external video track of its own: those are the
-/// renderings added by the player to show the same picture sharper.
+/// track) is not offered. A picture has no external video or audio track of its own: those
+/// are the renderings added by the player to show the same picture sharper, and the clip of a
+/// motion photo.
 pub(super) fn visible_tracks(mut tracks: Vec<Track>, insta: InstaFile, image: bool) -> Vec<Track> {
     if insta.merged {
         tracks.retain(|t| !(t.external && t.kind == TrackKind::Audio));
     }
     if image {
-        tracks.retain(|t| !(t.external && t.kind == TrackKind::Video));
+        tracks.retain(|t| !(t.external && matches!(t.kind, TrackKind::Video | TrackKind::Audio)));
     }
     tracks
 }
@@ -28,6 +29,10 @@ pub(super) struct InfoHints<'a> {
     pub(super) joined: bool,
     pub(super) sniffed: Option<&'a crate::image::Sniffed>,
     pub(super) converted: bool,
+    /// The picture has a clip (set from the detection of the file).
+    pub(super) motion: bool,
+    /// The picture has a gain map (set from the detection of the file).
+    pub(super) hdr: bool,
     pub(super) selected_vid: Option<i64>,
 }
 
@@ -43,6 +48,8 @@ pub(super) fn read_media_info(
         joined,
         sniffed,
         converted,
+        motion,
+        hdr,
         selected_vid,
     } = hints;
     let chapters = mpv
@@ -92,6 +99,8 @@ pub(super) fn read_media_info(
                 frame_count: s.frame_count,
                 loop_count: s.loop_count,
                 converted,
+                motion,
+                hdr,
             },
             None => ImageDetails {
                 format: None,
@@ -99,6 +108,8 @@ pub(super) fn read_media_info(
                 frame_count: None,
                 loop_count: None,
                 converted: false,
+                motion: false,
+                hdr: false,
             },
         };
         (duration, video_rotation, Some(details))

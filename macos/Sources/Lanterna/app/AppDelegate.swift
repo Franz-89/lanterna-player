@@ -285,6 +285,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             openFailed(message, notice: Strings.text(.addressFailed))
         }
         controls.connect(player: ready.controller)
+        // A photo with a gain map is shown in HDR when the screen can: the player is told the screen when such a
+        // photo loads and whenever the screen changes; the renderer follows the picture it swaps in.
+        ready.controller.onHdrPicture = { [weak self] shown in self?.renderer?.hdrPictureChanged(shown: shown) }
+        videoView.onScreenChange = { [weak self] in self?.syncHdrScreen(for: self?.controls.info) }
         // The controls own `onState`; Now Playing listens after them.
         let controlsHandler = ready.controller.onState
         ready.controller.onState = { [weak self, weak nowPlaying] state in
@@ -309,6 +313,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let audio = info.kind == .audio
             let previousKind = controls.hasMedia ? controls.info?.kind : nil
             renderer?.fileLoaded(hasVideo: !audio && info.videoWidth > 0, headroom: videoView.edrHeadroom)
+            syncHdrScreen(for: info)
             // The low-resolution preview takes over from the original: only the picture changes.
             if controls.continuesSession(with: info) {
                 controls.fileLoaded(info)
@@ -350,6 +355,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         if let file = pendingFile { open(file) }
         if !measure { recent.refresh() }
+    }
+
+    /// Tells the player the screen when the open picture has a gain map. Nothing otherwise: the player keeps the
+    /// last screen it was told and only uses it for such a photo, so the next one tells it again.
+    private func syncHdrScreen(for info: MediaInfo?) {
+        guard info?.image?.hdr == true else { return }
+        controller?.setHdrScreen(HDRPolicy.hdrScreen(headroom: videoView.edrHeadroom, floatFormat: renderer?.canShowEDR ?? false))
     }
 
     /// Errors go to stderr; the ones the user must see also appear in the on-screen pill (no modal alerts).

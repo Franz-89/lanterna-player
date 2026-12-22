@@ -10,6 +10,7 @@ use crate::error::{CoreError, Result};
 
 use super::convert;
 use super::format::ImageFormat;
+use super::hdr::{self, GainMapSource, HdrScreen};
 use super::sniff::{Sniffed, sniff};
 
 /// Bumped whenever the converter output format changes so older cached files are rebuilt.
@@ -95,6 +96,40 @@ pub(crate) fn prepare_developed(source: &Path, sniffed: Sniffed, cache: &Path) -
         )?;
     }
     finished(target, None, sniffed)
+}
+
+/// Makes the HDR rendering of the photo whose gain map is `gain_map` for `screen`, into
+/// `picture-<CONVERTER_VERSION>-hdr-<white>-<peak>.png` in the folder of the photo; found again when
+/// it is already there. `sniffed` is the photo's: the rendering keeps its orientation.
+pub(crate) fn prepare_hdr(
+    gain_map: &GainMapSource,
+    sniffed: Sniffed,
+    cache: &Path,
+    screen: HdrScreen,
+) -> Result<Prepared> {
+    let key = file_key(&gain_map.path)?;
+    let name = hdr_name(screen);
+    let target = cache.join(&key).join(&name);
+    if target.is_file() {
+        touch_mtime(&target);
+    } else {
+        make_into(
+            cache,
+            &key,
+            MAX_CACHE_BYTES,
+            MAX_FOLDER_AGE,
+            |tmp| hdr::render(gain_map, screen, sniffed.orientation, tmp),
+            |()| name.clone(),
+        )?;
+    }
+    finished(target, None, sniffed)
+}
+
+fn hdr_name(screen: HdrScreen) -> String {
+    format!(
+        "picture-{CONVERTER_VERSION}-hdr-{}-{}.png",
+        screen.white_nits as u32, screen.peak_nits as u32
+    )
 }
 
 fn prepare_with_limits(

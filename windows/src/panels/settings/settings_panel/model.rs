@@ -48,6 +48,17 @@ pub enum RowId {
     StatisticsOutputDropped,
     StatisticsAvSync,
     StatisticsAudioOutput,
+    ImageInfoName = 41,
+    ImageInfoFormat,
+    ImageInfoSize,
+    ImageInfoFileSize,
+    ImageInfoFrames,
+    ImageInfoTaken,
+    ImageInfoCamera,
+    ImageInfoLens,
+    ImageInfoExposure,
+    ImageInfoFocal,
+    ImageInfoLocation,
     SkipIntro = 100,
     AutoNextEpisode = 101,
     RemoteQr = 102,
@@ -126,6 +137,17 @@ pub struct Row {
 }
 
 impl Row {
+    /// A read-only row: a label with its value under it.
+    pub fn info(id: RowId, label: &'static str, value: String) -> Row {
+        Row {
+            id,
+            label,
+            hint: None,
+            detail: None,
+            control: Control::Info { value },
+        }
+    }
+
     /// Dynamic detail when present, otherwise the static hint.
     pub fn hint_text(&self) -> Option<&str> {
         self.detail.as_deref().or(self.hint)

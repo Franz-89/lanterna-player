@@ -263,6 +263,7 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 if crate::audio_mode::frame::audio_framed() {
                     call(app::App::on_exit_size_move);
                 }
+                call(app::App::sync_hdr_screen);
                 LRESULT(0)
             }
             WM_CORE => {

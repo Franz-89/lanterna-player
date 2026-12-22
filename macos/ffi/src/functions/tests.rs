@@ -211,6 +211,8 @@ fn media_profiles_and_command_capabilities_follow_core() {
             frame_count: Some(10),
             loop_count: Some(0),
             converted: false,
+            motion: false,
+            hdr: false,
         }),
     );
     assert_eq!(default_media_profile(), video);
@@ -276,10 +278,10 @@ fn media_profiles_and_command_capabilities_follow_core() {
 fn key_scope_and_keep_awake_follow_core() {
     let video = media_profile(MediaKind::Video, 0.0, None);
     let still = media_profile(MediaKind::Image, 0.0, None);
-    assert_eq!(key_scope_for_state(true, still, false), KeyScope::Image);
-    assert_eq!(key_scope_for_state(true, still, true), KeyScope::Timed);
-    assert_eq!(key_scope_for_state(false, still, false), KeyScope::Timed);
-    assert_eq!(key_scope_for_state(true, video, false), KeyScope::Timed);
+    // A picture is in the Image scope whether or not it is shown as a 360 view: the view is not an input.
+    assert_eq!(key_scope_for_state(true, still), KeyScope::Image);
+    assert_eq!(key_scope_for_state(false, still), KeyScope::Timed);
+    assert_eq!(key_scope_for_state(true, video), KeyScope::Timed);
 
     assert!(key_scope_matches(KeyScope::Any, KeyScope::Image));
     assert!(key_scope_matches(KeyScope::Image, KeyScope::Image));
@@ -304,4 +306,35 @@ fn key_scope_and_keep_awake_follow_core() {
         keep_awake(true, audio, false, false, false),
         Some(KeepAwake::System)
     );
+}
+
+#[test]
+fn motion_crosses_the_bridge_in_the_image_details_and_the_playback_state() {
+    let details = ImageDetails {
+        format: None,
+        animated: false,
+        frame_count: None,
+        loop_count: None,
+        converted: false,
+        motion: true,
+        hdr: true,
+    };
+    let core: lc::ImageDetails = details.clone().into();
+    assert!(core.motion && core.hdr);
+    assert_eq!(ImageDetails::from(core), details);
+    let state = lc::PlaybackState {
+        motion: true,
+        ..lc::PlaybackState::default()
+    };
+    assert!(PlaybackState::from(state).motion);
+}
+
+#[test]
+fn the_hdr_screen_crosses_the_bridge_unrounded() {
+    let screen = HdrScreen {
+        white_nits: 203.0,
+        peak_nits: 1049.0,
+    };
+    let core: lc::HdrScreen = screen.into();
+    assert_eq!((core.white_nits, core.peak_nits), (203.0, 1049.0));
 }

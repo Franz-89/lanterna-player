@@ -26,7 +26,7 @@ use gtk::glib;
 use lanterna_core::engine::player::PlaybackStatistics;
 use lanterna_core::library::resume::SubtitlePrefs;
 use lanterna_core::{
-    EndReason, FilePrefs, MediaInfo, PlaybackState, Player, PlayerListener, Projection,
+    EndReason, FilePrefs, InfoRow, MediaInfo, PlaybackState, Player, PlayerListener, Projection,
     ProjectionOverride, RecentEntry, Repeat, Result as CoreResult, SeekPrecision, Settings, Track,
     VOLUME_MAX, WindowGeometry, default_dirs,
 };
@@ -151,6 +151,13 @@ pub enum Update {
         token: Arc<AtomicBool>,
         loaded_at: Option<Instant>,
         snapshot: Option<Box<PlaybackStatistics>>,
+    },
+    /// The rows for the open picture information panel's `token`: the load they were read for and
+    /// the rows (none when no picture was loaded, or another file loaded during the read).
+    ImageInfo {
+        token: Arc<AtomicBool>,
+        loaded_at: Option<Instant>,
+        rows: Option<Vec<InfoRow>>,
     },
 }
 
@@ -333,6 +340,16 @@ impl Controller {
         self.media.borrow().clone()
     }
 
+    /// The open picture has a clip that can play (a motion photo). Read at every redraw of the
+    /// bar, so it does not copy the file's information.
+    pub fn has_motion(&self) -> bool {
+        self.media
+            .borrow()
+            .as_ref()
+            .and_then(|m| m.image.as_ref())
+            .is_some_and(|image| image.motion)
+    }
+
     /// The folder of the settings, where small state files of the app (the audio window's width)
     /// live too.
     pub fn config_dir(&self) -> &Path {
@@ -463,7 +480,7 @@ impl Controller {
                 Raw::UnsupportedCamera(maker) => self.notify(&Update::UnsupportedRaw(maker)),
                 Raw::Screenshot(saved) => self.notify(&Update::Screenshot(saved)),
                 Raw::SubtitlesLoaded(ok) => self.notify(&Update::SubtitlesLoaded(ok)),
-                Raw::Projection(p) => self.notify(&Update::Projection(p)),
+                Raw::Projection(p) => self.notify(&Update::Projection(*p)),
                 Raw::Delay { path, audio, ms } => {
                     {
                         let mut cached = self.file_prefs.borrow_mut();
@@ -572,6 +589,16 @@ impl Controller {
                     snapshot,
                 }),
                 Raw::Statistics { .. } => {}
+                Raw::ImageInfo {
+                    token,
+                    loaded_at,
+                    rows,
+                } if !self.closing.get() => self.notify(&Update::ImageInfo {
+                    token,
+                    loaded_at,
+                    rows,
+                }),
+                Raw::ImageInfo { .. } => {}
                 Raw::Recent {
                     generation,
                     entries,

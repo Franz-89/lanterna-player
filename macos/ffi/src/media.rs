@@ -127,6 +127,7 @@ pub enum ImageFormat {
     Dpx,
     Xwd,
     JpegXl,
+    JpegXr,
     Svg,
     Cur,
     Raw,
@@ -160,6 +161,7 @@ mirror_enum!(
     Dpx,
     Xwd,
     JpegXl,
+    JpegXr,
     Svg,
     Cur,
     Raw,
@@ -174,6 +176,31 @@ pub struct ImageDetails {
     pub loop_count: Option<u32>,
     #[uniffi(default = false)]
     pub converted: bool,
+    /// The picture has a clip `Player::play_motion` can show (a motion photo or a Live Photo).
+    #[uniffi(default = false)]
+    pub motion: bool,
+    /// The photo has a gain map: on a screen that shows HDR (`Player::set_hdr_screen`) it is shown in
+    /// HDR once its own picture is on screen.
+    #[uniffi(default = false)]
+    pub hdr: bool,
+}
+
+/// The screen the picture is shown on, when it shows HDR (see `Player::set_hdr_screen`).
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct HdrScreen {
+    /// The luminance of SDR white on the screen, in nits.
+    pub white_nits: f64,
+    /// The luminance the screen reaches for a small bright area, in nits.
+    pub peak_nits: f64,
+}
+
+impl From<HdrScreen> for lc::HdrScreen {
+    fn from(s: HdrScreen) -> Self {
+        lc::HdrScreen {
+            white_nits: s.white_nits,
+            peak_nits: s.peak_nits,
+        }
+    }
 }
 
 /// Point in viewport physical pixels (origin at the viewport's top-left).
@@ -209,6 +236,8 @@ impl From<lc::ImageDetails> for ImageDetails {
             frame_count: d.frame_count,
             loop_count: d.loop_count,
             converted: d.converted,
+            motion: d.motion,
+            hdr: d.hdr,
         }
     }
 }
@@ -221,6 +250,8 @@ impl From<ImageDetails> for lc::ImageDetails {
             frame_count: d.frame_count,
             loop_count: d.loop_count,
             converted: d.converted,
+            motion: d.motion,
+            hdr: d.hdr,
         }
     }
 }
@@ -447,6 +478,10 @@ pub struct PlaybackState {
     /// Whether an image slideshow is running.
     #[uniffi(default = false)]
     pub slideshow: bool,
+    /// The clip of a motion photo plays in place of the picture. Pass `slideshow || motion` to
+    /// `keepAwake`.
+    #[uniffi(default = false)]
+    pub motion: bool,
 }
 
 impl From<lc::PlaybackState> for PlaybackState {
@@ -469,6 +504,7 @@ impl From<lc::PlaybackState> for PlaybackState {
             buffering: s.buffering,
             buffered: s.buffered,
             slideshow: s.slideshow,
+            motion: s.motion,
         }
     }
 }

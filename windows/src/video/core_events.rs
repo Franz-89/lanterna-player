@@ -55,6 +55,7 @@ impl App {
                 CoreEvent::AddressError(msg) => self.on_error(&msg, Key::AddressFailed),
                 CoreEvent::AddressPicked(picked) => self.on_address_picked(picked),
                 CoreEvent::Statistics(poll, stats) => self.on_statistics(&poll, stats.as_deref()),
+                CoreEvent::ImageInfo(token, path, rows) => self.on_image_info(&token, &path, rows),
                 CoreEvent::OpenRefused(msg) => self.on_open_refused(&msg),
                 CoreEvent::UnsupportedRaw(maker) => self.on_unsupported_raw(&maker),
                 CoreEvent::FirstFrame => {
@@ -322,6 +323,8 @@ impl App {
         let insta360_notice = insta360_notice(&info);
         self.profile = MediaProfile::for_info(&info);
         self.info = Some(info);
+        self.sync_hdr_screen();
+        self.image_info_loaded();
         self.subtitle_sync.prefs = Default::default();
         self.read_subtitle_preferences();
         self.series_loaded();
@@ -447,7 +450,7 @@ impl App {
         self.last_subtitle_track = None;
         self.last_secondary_subtitle_track = None;
         self.ab_loop = AbLoop::Off;
-        if self.playlist_open || self.statistics_poll.is_some() || self.gear_open {
+        if self.playlist_open || self.info_panel_open() || self.gear_open {
             self.close_settings();
         }
         self.file_prefs = lanterna_core::FilePrefs::default();

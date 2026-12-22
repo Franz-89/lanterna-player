@@ -28,6 +28,21 @@ final class HDRTests: XCTestCase {
         XCTAssertEqual(HDRPolicy.output(gamma: "pq", headroom: 500), .edr(peakNits: 10_000))
     }
 
+    func testTheScreenToTellThePlayerFollowsTheEDROutput() throws {
+        let screen = try XCTUnwrap(HDRPolicy.hdrScreen(headroom: 16, floatFormat: true))
+        XCTAssertEqual(screen.whiteNits, 100)
+        XCTAssertEqual(screen.peakNits, 1600)
+        // The peak is the one `output` gives mpv for the same screen.
+        XCTAssertEqual(HDRPolicy.output(gamma: "pq", headroom: 16), .edr(peakNits: Int(screen.peakNits)))
+        XCTAssertEqual(try XCTUnwrap(HDRPolicy.hdrScreen(headroom: 500, floatFormat: true)).peakNits, 10_000)
+        XCTAssertEqual(try XCTUnwrap(HDRPolicy.hdrScreen(headroom: 1.001, floatFormat: true)).peakNits, 101)
+        // No headroom, or no float layer: no HDR screen.
+        XCTAssertNil(HDRPolicy.hdrScreen(headroom: 1, floatFormat: true))
+        XCTAssertNil(HDRPolicy.hdrScreen(headroom: 0, floatFormat: true))
+        XCTAssertNil(HDRPolicy.hdrScreen(headroom: .nan, floatFormat: true))
+        XCTAssertNil(HDRPolicy.hdrScreen(headroom: 16, floatFormat: false))
+    }
+
     func testMpvOptions() {
         let edr = Dictionary(uniqueKeysWithValues: HDRPolicy.mpvOptions(.edr(peakNits: 1600)).map { ($0.key, $0.value) })
         XCTAssertEqual(edr, ["target-trc": "pq", "target-prim": "display-p3", "target-peak": "1600", "dither-depth": "no"])

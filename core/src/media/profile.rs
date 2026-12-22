@@ -171,17 +171,19 @@ impl Default for MediaProfile {
 pub enum KeyScope {
     /// Active in every mode (video, audio, image and empty window).
     Any,
-    /// Active for video, audio, 360 views and when no file is open.
+    /// Active for video, audio and when no file is open.
     Timed,
-    /// Active for flat images (`profile.zoom_pan` with no 360 view).
+    /// Active for pictures (`profile.zoom_pan`), flat or shown as a 360 view: the commands of this
+    /// scope act on the view when there is one.
     Image,
 }
 
 impl KeyScope {
-    /// The active scope for the current player state: `Image` when an open file allows zoom/pan
-    /// and no 360 view is active, `Timed` otherwise (including when no file is open).
-    pub const fn for_state(has_media: bool, profile: MediaProfile, is_360: bool) -> Self {
-        if has_media && profile.zoom_pan && !is_360 {
+    /// The active scope for the current player state: `Image` when an open file is a picture
+    /// (`zoom_pan`), whether or not it is shown as a 360 view, `Timed` otherwise (including when no
+    /// file is open).
+    pub const fn for_state(has_media: bool, profile: MediaProfile) -> Self {
+        if has_media && profile.zoom_pan {
             Self::Image
         } else {
             Self::Timed
@@ -277,6 +279,8 @@ mod tests {
                 frame_count: animated.then_some(10),
                 loop_count: animated.then_some(0),
                 converted: false,
+                motion: false,
+                hdr: false,
             }),
             loaded_at: Instant::now(),
         }
@@ -355,7 +359,7 @@ mod tests {
     }
 
     #[test]
-    fn key_scope_follows_profile_and_360_state() {
+    fn key_scope_follows_the_profile_only() {
         let video = MediaProfile::for_kind(MediaKind::Video);
         let audio = MediaProfile::for_kind(MediaKind::Audio);
         let still = MediaProfile::for_kind(MediaKind::Image);
@@ -368,17 +372,18 @@ mod tests {
                 frame_count: Some(10),
                 loop_count: Some(0),
                 converted: false,
+                motion: false,
+                hdr: false,
             }),
         );
 
-        assert_eq!(KeyScope::for_state(false, still, false), KeyScope::Timed);
-        assert_eq!(KeyScope::for_state(true, video, false), KeyScope::Timed);
-        assert_eq!(KeyScope::for_state(true, audio, false), KeyScope::Timed);
-        assert_eq!(KeyScope::for_state(true, still, false), KeyScope::Image);
-        assert_eq!(KeyScope::for_state(true, anim, false), KeyScope::Image);
-        // 360 view on an image behaves like a 360 video.
-        assert_eq!(KeyScope::for_state(true, still, true), KeyScope::Timed);
-        assert_eq!(KeyScope::for_state(true, anim, true), KeyScope::Timed);
+        assert_eq!(KeyScope::for_state(false, still), KeyScope::Timed);
+        assert_eq!(KeyScope::for_state(true, video), KeyScope::Timed);
+        assert_eq!(KeyScope::for_state(true, audio), KeyScope::Timed);
+        // A picture is a picture also when it is shown as a 360 view: the state of the view does
+        // not enter the rule.
+        assert_eq!(KeyScope::for_state(true, still), KeyScope::Image);
+        assert_eq!(KeyScope::for_state(true, anim), KeyScope::Image);
 
         assert!(KeyScope::Any.matches(KeyScope::Timed));
         assert!(KeyScope::Any.matches(KeyScope::Image));
@@ -409,6 +414,8 @@ mod tests {
                 frame_count: Some(4),
                 loop_count: Some(0),
                 converted: false,
+                motion: false,
+                hdr: false,
             }),
         );
 

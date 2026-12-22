@@ -9,6 +9,27 @@ use crate::platform::util::fmt_time;
 use crate::strings::{self, Key};
 use lanterna_core::SeekPrecision;
 
+/// What a command of the Image scope does to a picture shown as a 360 view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ViewInstead {
+    /// Zoom the view by this many steps (the step of the 360 keys).
+    Zoom(i32),
+    /// Back to the first view: Fit, Actual size and the turns.
+    Reset,
+}
+
+/// The effect `cmd` has on the view of a picture shown as a sphere, `None` for the commands that
+/// work as on any picture.
+pub(crate) fn view_instead(cmd: Command) -> Option<ViewInstead> {
+    match cmd {
+        Command::ImageZoom(steps) => Some(ViewInstead::Zoom(steps)),
+        Command::ImageToggleActualSize | Command::ImageResetView | Command::RotateStep(_) => {
+            Some(ViewInstead::Reset)
+        }
+        _ => None,
+    }
+}
+
 impl App {
     pub fn execute(&mut self, cmd: Command) {
         let works_without_media = matches!(
@@ -30,6 +51,9 @@ impl App {
                 | Command::ActivateFocused
         );
         if !works_without_media && !self.has_media {
+            return;
+        }
+        if self.on_view_instead(cmd) {
             return;
         }
         // While casting the transport commands go to the TV.
@@ -207,6 +231,7 @@ impl App {
             Command::OpenAddress => self.prompt_address(),
             Command::PasteAddress => self.paste_address(),
             Command::ShowStatistics => self.toggle_statistics(),
+            Command::ShowImageInfo => self.toggle_image_info(),
             Command::OpenFile => dialogs::pick_file(self.hwnd, WM_FILE_PICKED, PickKind::Media),
             Command::Screenshot => self.screenshot(),
             Command::Quit => self.request_close(),
@@ -222,6 +247,7 @@ impl App {
             }
             Command::ResetView => self.reset_view(),
             Command::ToggleSlideshow => self.toggle_slideshow(),
+            Command::ToggleMotion => self.toggle_motion(),
             Command::ImageToggleActualSize => self.toggle_image_actual_size(None),
             Command::ImageZoom(steps) => self.zoom_image_by_key(steps),
             Command::ImageResetView => self.reset_image_view(),
@@ -236,6 +262,20 @@ impl App {
                 }
             }
         }
+    }
+
+    /// A picture shown as a 360 view keeps the keys of a picture, and the commands that would zoom
+    /// or fit the flat picture act on the view instead ([`view_instead`]). True when `cmd` was one.
+    fn on_view_instead(&mut self, cmd: Command) -> bool {
+        if !self.is_360() || !self.profile.zoom_pan {
+            return false;
+        }
+        match view_instead(cmd) {
+            Some(ViewInstead::Zoom(steps)) => self.zoom_view(f64::from(steps)),
+            Some(ViewInstead::Reset) => self.reset_view(),
+            None => return false,
+        }
+        true
     }
 
     fn seek_relative(&mut self, secs: f64) {

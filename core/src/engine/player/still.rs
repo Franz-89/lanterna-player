@@ -243,6 +243,8 @@ impl Shared {
 
     fn save_picture(&self, path: &str) -> Result<()> {
         let generation = lock(&self.file).generation;
+        // A photo shown in HDR is captured as the SDR picture it is.
+        let _original = self.show_original_for_capture();
         self.wait_for_log_colors();
         match self.capture()? {
             Capture::Mpv(mode) => {

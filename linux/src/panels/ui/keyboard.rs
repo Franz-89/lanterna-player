@@ -71,6 +71,10 @@ impl Inner {
             gdk::Key::space | gdk::Key::Return | gdk::Key::KP_Enter => PanelKey::Activate,
             _ => return false,
         };
+        // No row of the picture information takes them: they step to another picture.
+        if matches!(key, PanelKey::Left | PanelKey::Right) && self.image_info_showing() {
+            return false;
+        }
         enum Reported {
             Settings(settings::Outcome),
             About(about::Outcome),

@@ -499,3 +499,82 @@ fn eac_shader_faces_match_core_geometry() {
         );
     }
 }
+
+/// The text of the shader function `name` up to the next top-level function, comments included.
+fn shader_body<'a>(source: &'a str, name: &str) -> &'a str {
+    let start = source
+        .find(name)
+        .unwrap_or_else(|| panic!("{name} is missing"));
+    let rest = &source[start..];
+    rest.find("\n}\n").map_or(rest, |end| &rest[..end])
+}
+
+/// The picture lookup places the middle of the picture and applies its pose as the core shader
+/// does: the same expressions, under the port's uniform names.
+#[test]
+fn sphere_shader_places_the_picture_and_applies_its_pose_like_core() {
+    use super::shaders::FRAGMENT_SOURCE;
+    let core = std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../core/shaders/equirect.glsl"),
+    )
+    .unwrap()
+    .replace("\r\n", "\n");
+    let port = FRAGMENT_SOURCE
+        .replace("uOffH", "eq_off_h")
+        .replace("uOffV", "eq_off_v")
+        .replace("uCovH", "eq_cov_h")
+        .replace("uCovV", "eq_cov_v");
+    // The longitude is taken from the middle of the picture and wrapped to (-pi, pi], the latitude
+    // too is measured from it.
+    for line in [
+        "float lon = atan(d.x, d.z) - radians(eq_off_h);",
+        "lon -= 2.0 * PI * ceil((lon - PI) / (2.0 * PI));",
+        "float lat = asin(clamp(d.y, -1.0, 1.0)) - radians(eq_off_v);",
+    ] {
+        assert!(
+            shader_body(&core, "vec3 to_uv(").contains(line),
+            "core: {line}"
+        );
+        assert!(
+            shader_body(&port, "vec3 to_uv(").contains(line),
+            "port: {line}"
+        );
+    }
+    // Every ray lookup goes through the pose, the footprint angle stays on the unrotated rays.
+    let after = |source: &str, marker: &str| source[source.rfind(marker).unwrap()..].to_owned();
+    let (core_main, port_main) = (after(&core, "vec4 hook()"), after(&port, "void main()"));
+    for line in [
+        "vec3 d0 = level(r0);",
+        "dot(r0, ray(pos + vec2(px.x, 0.0), aspect))",
+        "dot(r0, ray(pos + vec2(0.0, px.y), aspect))",
+        "to_uv(level(ray(pos + o * px, aspect)))",
+    ] {
+        assert!(core_main.contains(line), "core: {line}");
+        assert!(port_main.contains(line), "port: {line}");
+    }
+    assert!(!port_main.contains("to_uv(ray("), "a lookup skips the pose");
+    assert!(port_main.contains("to_uv(d0)"));
+}
+
+#[test]
+fn the_picture_is_placed_on_the_sphere_only_when_it_is_equirectangular() {
+    let mut p = Projection::flat();
+    p.kind = ProjectionKind::Equirectangular;
+    assert_eq!(picture_offset(&p), (0.0, 0.0), "no offset without a crop");
+    p.center_h = -35.5;
+    p.center_v = 12.0;
+    assert_eq!(picture_offset(&p), (-35.5, 12.0));
+    p.center_h = 200.0;
+    p.center_v = f64::NAN;
+    assert_eq!(picture_offset(&p), (180.0, 0.0), "clamped, or dropped");
+    for kind in [
+        ProjectionKind::DualFisheye,
+        ProjectionKind::Eac,
+        ProjectionKind::Flat,
+    ] {
+        p.kind = kind;
+        p.center_h = 40.0;
+        p.center_v = 10.0;
+        assert_eq!(picture_offset(&p), (0.0, 0.0), "{kind:?}");
+    }
+}

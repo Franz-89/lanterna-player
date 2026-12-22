@@ -577,11 +577,13 @@ pub static BINDINGS: &[Binding] = &[
         T::Window,
         Text::PictureInPicture,
     ),
-    // 360 video
+    // 360 video, and pictures shown as a sphere: the look keys are free in every scope. The zoom
+    // and reset keys are the ones of the scope: in the Image scope their commands act on the view
+    // while the picture is a sphere (`App::on_view_instead`).
     row(
         VK_LEFT,
         Ctrl,
-        Timed,
+        Any,
         C::LookStep { yaw: -1, pitch: 0 },
         T::View360,
         Text::ShortcutLook,
@@ -589,7 +591,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         VK_RIGHT,
         Ctrl,
-        Timed,
+        Any,
         C::LookStep { yaw: 1, pitch: 0 },
         T::View360,
         Text::ShortcutLook,
@@ -597,7 +599,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         VK_UP,
         Ctrl,
-        Timed,
+        Any,
         C::LookStep { yaw: 0, pitch: 1 },
         T::View360,
         Text::ShortcutLook,
@@ -605,7 +607,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         VK_DOWN,
         Ctrl,
-        Timed,
+        Any,
         C::LookStep { yaw: 0, pitch: -1 },
         T::View360,
         Text::ShortcutLook,
@@ -682,6 +684,22 @@ pub static BINDINGS: &[Binding] = &[
         C::ImageToggleActualSize,
         T::Images,
         Text::ShortcutZoomToggle,
+    ),
+    row(
+        letter('I'),
+        Plain,
+        Image,
+        C::ShowImageInfo,
+        T::Images,
+        Text::ShortcutImageInfo,
+    ),
+    row(
+        letter('L'),
+        Plain,
+        Image,
+        C::ToggleMotion,
+        T::Images,
+        Text::ShortcutMotion,
     ),
     row(
         VK_OEM_PLUS,

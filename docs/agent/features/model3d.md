@@ -5,7 +5,7 @@ description: Core module that loads STL, PLY, OBJ and glTF files into one GPU-re
 tags: [model3d, stl, ply, normals, textures, bench, resource, robustness]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T14:10:37+01:00
+timestamp: 2026-12-22T14:13:50+01:00
 covers: [core/src/model3d.rs, core/src/model3d/**, core/tests/model3d_bench.rs]
 src_hash: 11c33932d2ff
 ---

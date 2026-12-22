@@ -4,7 +4,7 @@ import CoreGraphics
 enum BarItem: CaseIterable {
     case previous, playPause, next, mute, volume, elapsed, seek, total, subtitles, settings, pip, cast, fullscreen
     /// The controls only the picture bar has.
-    case zoom, rotate, slideshow
+    case zoom, rotate, slideshow, info, motion
 }
 
 /// The controls of the compact bar of Picture-in-Picture, left to right.
@@ -50,6 +50,8 @@ struct BarLayoutParams {
     /// Picture bar: the file can be paused (an animation), and it has a timeline to show.
     var playPause = false
     var timeline = false
+    /// Picture bar: the picture has a clip, so the motion button takes part.
+    var motion = false
     var totalW: CGFloat = 56
 }
 
@@ -329,9 +331,10 @@ enum VolumeIcon {
 
 extension BarLayout {
     /// The bar of a picture: previous, next and play/pause (an animation) on the left; with a timeline the elapsed
-    /// time, the seek bar and the total time; zoom, rotate, slideshow, settings and fullscreen on the right.
-    /// Without a timeline the bar is only as wide as its controls (the caller centres it). The controls go as the
-    /// bar narrows: total time, elapsed time, rotate, zoom, previous and next together.
+    /// time, the seek bar and the total time; zoom, rotate, the motion of a photo (when it has one), slideshow,
+    /// information, settings and fullscreen on the right. Without a timeline the bar is only as wide as its controls
+    /// (the caller centres it). The controls go as the bar narrows: total time, elapsed time, information, motion,
+    /// rotate, zoom, previous and next together.
     static func imageLayout(_ p: BarLayoutParams) -> (width: CGFloat, frames: [BarItem: CGRect]) {
         let cy = p.mode.height / 2
         let pad = Theme.barPad, btn = Theme.buttonSize, play = Theme.playSize
@@ -340,7 +343,7 @@ extension BarLayout {
         let elapsedW = max(p.elapsedW, 36), totalW = max(p.totalW, 40)
 
         var showTotal = p.timeline, showElapsed = p.timeline
-        var showRotate = true, showZoom = true, showSkip = true
+        var showRotate = true, showZoom = true, showSkip = true, showInfo = true, showMotion = p.motion
 
         func leftWidth(skip: Bool) -> CGFloat {
             var w: CGFloat = 0
@@ -355,12 +358,12 @@ extension BarLayout {
             }
             return w
         }
-        func rightWidth(zoom: Bool, rotate: Bool) -> CGFloat {
-            let count = CGFloat(3 + (zoom ? 1 : 0) + (rotate ? 1 : 0))
+        func rightWidth(zoom: Bool, rotate: Bool, info: Bool, motion: Bool) -> CGFloat {
+            let count = CGFloat(3 + (zoom ? 1 : 0) + (rotate ? 1 : 0) + (info ? 1 : 0) + (motion ? 1 : 0))
             return count * btn + (count - 1) * btnGap
         }
-        func required(skip: Bool, elapsed: Bool, total: Bool, zoom: Bool, rotate: Bool) -> CGFloat {
-            let lw = leftWidth(skip: skip), rw = rightWidth(zoom: zoom, rotate: rotate)
+        func required(skip: Bool, elapsed: Bool, total: Bool, zoom: Bool, rotate: Bool, info: Bool, motion: Bool) -> CGFloat {
+            let lw = leftWidth(skip: skip), rw = rightWidth(zoom: zoom, rotate: rotate, info: info, motion: motion)
             if p.timeline {
                 let beforeSeek = lw + (elapsed ? (lw > 0 ? groupGap : 0) + elapsedW : 0)
                 let afterSeek = total ? seekGap + totalW + groupGap + rw + pad : seekGap + rw + pad
@@ -368,20 +371,35 @@ extension BarLayout {
             }
             return pad + lw + (lw > 0 ? groupGap : 0) + rw + pad
         }
-        func fits() -> Bool {
-            required(skip: showSkip, elapsed: showElapsed, total: showTotal, zoom: showZoom, rotate: showRotate) <= p.width + 0.01
+        func requiredNow() -> CGFloat {
+            required(skip: showSkip, elapsed: showElapsed, total: showTotal, zoom: showZoom, rotate: showRotate, info: showInfo,
+                     motion: showMotion)
         }
+        func fits() -> Bool { requiredNow() <= p.width + 0.01 }
         if showTotal && !fits() { showTotal = false }
         if showElapsed && !fits() { showElapsed = false }
+        if showInfo && !fits() { showInfo = false }
+        if showMotion && !fits() { showMotion = false }
         if showRotate && !fits() { showRotate = false }
         if showZoom && !fits() { showZoom = false }
         if showSkip && !fits() { showSkip = false }
 
-        let barW = p.timeline
-            ? p.width
-            : min(required(skip: showSkip, elapsed: showElapsed, total: showTotal, zoom: showZoom, rotate: showRotate), p.width)
+        let barW = p.timeline ? p.width : min(requiredNow(), p.width)
 
         func box(_ x: CGFloat, _ side: CGFloat) -> CGRect { CGRect(x: x, y: cy - side / 2, width: side, height: side) }
+        // The controls on the right, left to right, from `start`.
+        func rightControls(from start: CGFloat) -> [(BarItem, CGRect)] {
+            let items: [(shown: Bool, item: BarItem)] = [
+                (showZoom, .zoom), (showRotate, .rotate), (showMotion, .motion), (true, .slideshow), (showInfo, .info), (true, .settings), (true, .fullscreen),
+            ]
+            var at = start
+            var placed: [(BarItem, CGRect)] = []
+            for entry in items where entry.shown {
+                placed.append((entry.item, box(at, btn)))
+                at += btn + btnGap
+            }
+            return placed
+        }
         var out: [BarItem: CGRect] = [:]
         var x = pad
         var leftAny = false
@@ -407,22 +425,9 @@ extension BarLayout {
                 leftAny = true
             }
             let seekX = x + (leftAny ? seekGap : Theme.barKnobHoverR)
-            let rw = rightWidth(zoom: showZoom, rotate: showRotate)
+            let rw = rightWidth(zoom: showZoom, rotate: showRotate, info: showInfo, motion: showMotion)
             var rx = barW - pad
-            var start = rx - rw
-            if showZoom {
-                out[.zoom] = box(start, btn)
-                start += btn + btnGap
-            }
-            if showRotate {
-                out[.rotate] = box(start, btn)
-                start += btn + btnGap
-            }
-            out[.slideshow] = box(start, btn)
-            start += btn + btnGap
-            out[.settings] = box(start, btn)
-            start += btn + btnGap
-            out[.fullscreen] = box(start, btn)
+            for (item, frame) in rightControls(from: rx - rw) { out[item] = frame }
             rx -= rw + (showTotal ? groupGap : seekGap)
             if showTotal {
                 rx -= totalW
@@ -432,19 +437,7 @@ extension BarLayout {
             out[.seek] = CGRect(x: seekX, y: cy - Theme.seekTrackH / 2, width: max(rx - seekX, 0), height: Theme.seekTrackH)
         } else {
             if leftAny { x += groupGap }
-            if showZoom {
-                out[.zoom] = box(x, btn)
-                x += btn + btnGap
-            }
-            if showRotate {
-                out[.rotate] = box(x, btn)
-                x += btn + btnGap
-            }
-            out[.slideshow] = box(x, btn)
-            x += btn + btnGap
-            out[.settings] = box(x, btn)
-            x += btn + btnGap
-            out[.fullscreen] = box(x, btn)
+            for (item, frame) in rightControls(from: x) { out[item] = frame }
         }
         return (barW, out)
     }

@@ -264,6 +264,53 @@ fn a_picture_menu_leads_the_playback_submenu_with_the_folder_and_the_slideshow()
 }
 
 #[test]
+fn the_motion_entry_follows_the_slideshow_only_for_a_picture_with_a_clip() {
+    i18n::set_language(i18n::Lang::En);
+    let mut s = picture_state();
+    assert!(entry_for(&build(&s), &Action::ToggleMotion).is_none());
+    s.can_motion = true;
+    let e = build(&s);
+    let playback = items(&e[2]);
+    let actions: Vec<&Action> = playback
+        .iter()
+        .filter_map(|e| match e {
+            Entry::Item { action, .. } => Some(action),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        actions[..4],
+        [
+            &Action::PreviousFile,
+            &Action::NextFile,
+            &Action::ToggleSlideshow,
+            &Action::ToggleMotion
+        ]
+    );
+    assert!(matches!(&playback[4], Entry::Separator));
+    // It says what it does now, with the key of the picture scope, and carries no check.
+    assert!(matches!(
+        &playback[3],
+        Entry::Item { label, enabled: true, checked: false, radio: false, .. }
+            if label.starts_with(i18n::text(Key::MotionPlay)) && label.contains("(L)")
+    ));
+    s.motion = true;
+    assert!(matches!(
+        entry_for(&build(&s), &Action::ToggleMotion),
+        Some(Entry::Item { label, checked: false, .. })
+            if label.starts_with(i18n::text(Key::MotionStop)) && label.contains("(L)")
+    ));
+    // Not offered (a sphere, no file): not listed. A video never has it.
+    s.can_motion = false;
+    assert!(entry_for(&build(&s), &Action::ToggleMotion).is_none());
+    let video = MenuState {
+        can_motion: true,
+        ..state()
+    };
+    assert!(entry_for(&build(&video), &Action::ToggleMotion).is_none());
+}
+
+#[test]
 fn the_slideshow_needs_a_folder_and_shows_when_it_runs() {
     i18n::set_language(i18n::Lang::En);
     let mut s = picture_state();
@@ -340,6 +387,14 @@ fn the_zoom_submenu_checks_fit_or_actual_size_and_the_rotation_shows_its_key() {
         .find(|e| matches!(e, Entry::Submenu { label, .. } if label == i18n::text(Key::MenuZoom)))
         .unwrap();
     assert!(matches!(zoom, Entry::Submenu { enabled: false, .. }));
+    // R resets the view there, so Rotate is off and shows no key.
+    let rotate = items(&e[3])
+        .iter()
+        .find(|e| matches!(e, Entry::Submenu { label, .. } if label.starts_with(i18n::text(Key::MenuRotate))))
+        .unwrap();
+    assert!(
+        matches!(rotate, Entry::Submenu { label, enabled: false, .. } if label == i18n::text(Key::MenuRotate))
+    );
 }
 
 #[test]
@@ -363,4 +418,34 @@ fn the_interval_choices_check_the_current_one_and_keep_an_unlisted_one() {
     let unlisted = values(15);
     assert_eq!(unlisted.len(), 8);
     assert_eq!(unlisted[4], (Action::SlideshowInterval(15), true));
+}
+
+#[test]
+fn the_picture_information_entry_follows_zoom_is_never_checked_and_is_absent_for_a_video() {
+    i18n::set_language(i18n::Lang::En);
+    let mut s = picture_state();
+    let e = build(&s);
+    let video = items(&e[3]);
+    let zoom = video
+        .iter()
+        .position(
+            |e| matches!(e, Entry::Submenu { label, .. } if label == i18n::text(Key::MenuZoom)),
+        )
+        .unwrap();
+    assert!(matches!(
+        &video[zoom + 1],
+        Entry::Item { action: Action::ShowImageInfo, label, enabled: true, checked: false, radio: false, .. }
+            if label.starts_with(i18n::text(Key::ImageInfo)) && label.contains("(I)")
+    ));
+    // Picture-in-Picture has no room for a panel.
+    s.pip = true;
+    assert!(!enabled(&build(&s), &Action::ShowImageInfo));
+    // A picture shown as 360 keeps the keys of a picture.
+    s.pip = false;
+    s.is_360 = true;
+    assert!(matches!(
+        entry_for(&build(&s), &Action::ShowImageInfo),
+        Some(Entry::Item { label, enabled: true, .. }) if label.contains("(I)")
+    ));
+    assert!(entry_for(&build(&state()), &Action::ShowImageInfo).is_none());
 }

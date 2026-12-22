@@ -214,6 +214,63 @@ fn i_toggles_picture_in_picture() {
 }
 
 #[test]
+fn i_opens_the_picture_information_only_in_the_picture_scope() {
+    assert_eq!(
+        map_image_key(c('i'), NONE, false),
+        Some(Command::ShowImageInfo)
+    );
+    // The other scopes keep I for picture-in-picture; Ctrl+I stays the statistics in both.
+    assert_eq!(map_key(c('i'), NONE, false), Some(Command::TogglePip));
+    for map in [map_key, map_image_key] {
+        assert_eq!(map(c('i'), CTRL, false), Some(Command::ShowStatistics));
+    }
+}
+
+#[test]
+fn l_plays_the_motion_of_a_picture_and_keeps_its_other_meanings() {
+    assert_eq!(
+        map_image_key(c('l'), NONE, false),
+        Some(Command::ToggleMotion)
+    );
+    // Shift does not change it: Plain rows ignore Shift.
+    assert_eq!(
+        map_image_key(c('l'), SHIFT, false),
+        Some(Command::ToggleMotion)
+    );
+    assert_eq!(map_key(c('l'), NONE, false), Some(Command::SeekSecs(10.0)));
+    assert_eq!(
+        map_image_key(c('l'), CTRL, false),
+        Some(Command::OpenAddress)
+    );
+    // It needs a file, and a picture with a clip.
+    assert!(!works_without_media(Command::ToggleMotion));
+    assert!(!repeats(Command::ToggleMotion));
+}
+
+#[test]
+fn the_shortcuts_list_the_motion_of_a_photo_under_images() {
+    i18n::set_language(i18n::Lang::En);
+    let row = BINDINGS
+        .iter()
+        .find(|b| b.command == Command::ToggleMotion)
+        .expect("a binding");
+    assert_eq!(row.topic, Topic::Images);
+    assert_eq!(row.scope, KeyScope::Image);
+    assert_eq!(i18n::text(row.text), "Play / stop the motion of a photo");
+}
+
+#[test]
+fn the_shortcuts_list_the_picture_information_under_images() {
+    i18n::set_language(i18n::Lang::En);
+    let row = BINDINGS
+        .iter()
+        .find(|b| b.command == Command::ShowImageInfo)
+        .expect("a binding");
+    assert_eq!(row.topic, Topic::Images);
+    assert_eq!(i18n::text(row.text), "Image information");
+}
+
+#[test]
 fn only_seeking_and_volume_repeat() {
     for cmd in [
         Command::SeekStep(1),
@@ -593,7 +650,6 @@ fn picture_keys_map_in_the_picture_scope() {
 fn keys_that_mean_nothing_for_a_picture_map_to_nothing() {
     for key in [
         c('j'),
-        c('l'),
         c('m'),
         c('a'),
         c('c'),
@@ -601,7 +657,6 @@ fn keys_that_mean_nothing_for_a_picture_map_to_nothing() {
         c('b'),
         c('x'),
         c('t'),
-        c('i'),
         c('['),
         c('1'),
         Key::Up,
@@ -611,7 +666,6 @@ fn keys_that_mean_nothing_for_a_picture_map_to_nothing() {
     ] {
         assert_eq!(map_image_key(key, NONE, false), None, "{key:?}");
     }
-    assert_eq!(map_image_key(Key::Left, CTRL, false), None);
 }
 
 #[test]
@@ -634,10 +688,61 @@ fn the_scope_follows_the_open_file() {
     use lanterna_core::{MediaKind, MediaProfile};
     let image = MediaProfile::for_kind(MediaKind::Image);
     let video = MediaProfile::for_kind(MediaKind::Video);
-    assert_eq!(KeyScope::for_state(true, image, false), KeyScope::Image);
-    assert_eq!(KeyScope::for_state(true, image, true), KeyScope::Timed);
-    assert_eq!(KeyScope::for_state(true, video, false), KeyScope::Timed);
-    assert_eq!(KeyScope::for_state(false, image, false), KeyScope::Timed);
+    assert_eq!(KeyScope::for_state(true, image), KeyScope::Image);
+    assert_eq!(KeyScope::for_state(true, video), KeyScope::Timed);
+    assert_eq!(KeyScope::for_state(false, image), KeyScope::Timed);
+}
+
+#[test]
+fn a_picture_shown_as_a_sphere_keeps_its_keys_and_turns_the_view() {
+    // The look keys work in the scope of a picture as in that of a video.
+    for scope in [KeyScope::Timed, KeyScope::Image] {
+        assert_eq!(
+            super::map_key(Key::Left, CTRL, false, scope),
+            Some(Command::LookStep { yaw: -1, pitch: 0 })
+        );
+        assert_eq!(
+            super::map_key(Key::Up, CTRL, false, scope),
+            Some(Command::LookStep { yaw: 0, pitch: 1 })
+        );
+    }
+    // Ctrl +/- are the zoom of the scope; a picture's one zooms the view when it is a sphere.
+    assert_eq!(
+        map_image_key(c('+'), CTRL, false),
+        Some(Command::ImageZoom(1))
+    );
+    assert_eq!(
+        view_instead(Command::ImageZoom(-1)),
+        Some(ViewInstead::Zoom(-1))
+    );
+    // Fit, Actual size and the turns go back to the first view.
+    assert_eq!(
+        map_image_key(c('z'), NONE, false),
+        Some(Command::ImageToggleActualSize)
+    );
+    for cmd in [
+        Command::ImageToggleActualSize,
+        Command::ImageResetView,
+        Command::RotateStep(1),
+        Command::RotateStep(-1),
+    ] {
+        assert_eq!(view_instead(cmd), Some(ViewInstead::Reset), "{cmd:?}");
+    }
+    // The keys that are not about the view stay what they are, and so does every video key.
+    for cmd in [
+        Command::PreviousFile,
+        Command::NextFile,
+        Command::ToggleSlideshow,
+        Command::ShowImageInfo,
+        Command::ResetView,
+        Command::ZoomView(1),
+    ] {
+        assert_eq!(view_instead(cmd), None, "{cmd:?}");
+    }
+    assert_eq!(
+        map_image_key(c('i'), NONE, false),
+        Some(Command::ShowImageInfo)
+    );
 }
 
 #[test]
@@ -659,6 +764,15 @@ fn tooltips_name_the_key_of_the_scope() {
         tooltip_key(Command::RotateStep(1), KeyScope::Image).as_deref(),
         Some("r")
     );
+    assert_eq!(
+        tooltip_key(Command::ShowImageInfo, KeyScope::Image).as_deref(),
+        Some("i")
+    );
+    assert_eq!(
+        tooltip_key(Command::ToggleMotion, KeyScope::Image).as_deref(),
+        Some("l")
+    );
     // A picture-only command has no key in the video scope.
     assert_eq!(tooltip_key(Command::ToggleSlideshow, KeyScope::Timed), None);
+    assert_eq!(tooltip_key(Command::ToggleMotion, KeyScope::Timed), None);
 }
