@@ -87,17 +87,8 @@ impl Inner {
     }
 
     /// The chapter at `position`, when the file has any.
-    fn gear_chapter(&self, position: f64) -> Option<usize> {
-        let s = self.s.borrow();
-        if s.chapters.is_empty() {
-            return None;
-        }
-        Some(
-            s.chapters
-                .iter()
-                .rposition(|&start| start <= position + 0.05)
-                .unwrap_or(0),
-        )
+    pub(crate) fn gear_chapter(&self, position: f64) -> Option<usize> {
+        lanterna_core::media::chapters::playing_at(&self.s.borrow().chapters, position)
     }
 
     /// The player's state as the panel needs it.
@@ -118,19 +109,8 @@ impl Inner {
             .cast_bar_overrides()
             .map_or(st.position, |tv| tv.position);
         let chapter_current = self.gear_chapter(position);
+        let chapters = self.menu_chapters();
         let s = self.s.borrow();
-        let chapters = s
-            .chapters
-            .iter()
-            .enumerate()
-            .map(|(i, start)| {
-                (
-                    i,
-                    s.chapter_titles.get(i).cloned().unwrap_or_default(),
-                    *start,
-                )
-            })
-            .collect();
         GearState {
             menu: MenuState {
                 has_media: s.wanted,
@@ -294,7 +274,7 @@ impl Inner {
     }
 
     /// Jumps to the start of chapter `index` and says which one it is.
-    fn seek_to_chapter(self: &Rc<Self>, index: usize) {
+    pub(crate) fn seek_to_chapter(self: &Rc<Self>, index: usize) {
         if self.cast_active() {
             return;
         }

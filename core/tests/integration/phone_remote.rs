@@ -134,7 +134,13 @@ fn starts_with_a_new_code_and_refuses_other_local_destinations() {
     let (address, path) = host_port(&second.address());
     let wrong_address = address.replace("127.0.0.1", "127.0.0.2");
     // The alternate loopback destination reaches the wildcard socket but is outside the route scope.
-    assert!(read(get(&wrong_address, &path, &wrong_address)).starts_with("HTTP/1.1 403"));
+    // macOS has no 127.0.0.2, so there the same refusal is checked through the Host header only.
+    let connect_to = if cfg!(target_os = "macos") {
+        &address
+    } else {
+        &wrong_address
+    };
+    assert!(read(get(connect_to, &path, &wrong_address)).starts_with("HTTP/1.1 403"));
     assert!(read(get(&address, &format!("/r/{old}/"), &address)).starts_with("HTTP/1.1 404"));
 }
 
