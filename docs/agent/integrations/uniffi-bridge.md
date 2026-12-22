@@ -5,9 +5,9 @@ description: The Rust crate lanterna-ffi that exposes core to the Swift app thro
 tags: [uniffi, ffi, swift, macos]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T23:14:56+01:00
+timestamp: 2026-12-23T00:21:05+01:00
 covers: [macos/ffi/src/subtitles.rs, macos/ffi/tests/series_intro.rs, macos/ffi/src/lib.rs, macos/ffi/src/error.rs, macos/ffi/src/listener.rs, macos/ffi/src/mirror.rs, macos/ffi/src/sync.rs, macos/ffi/src/player.rs, macos/ffi/src/playback.rs, macos/ffi/src/media.rs, macos/ffi/src/functions.rs, macos/ffi/src/functions/**, macos/ffi/src/strings.rs, macos/ffi/src/strings/**, macos/ffi/src/messages.rs, macos/ffi/src/messages/**, macos/ffi/src/cast.rs, macos/ffi/src/cast/**, macos/ffi/tests/**, macos/ffi/tools/**, macos/ffi/src/chapters.rs]
-src_hash: cff850ebb749
+src_hash: e73b8a945f98
 ---
 PURPOSE: Only macOS reaches core through a language bridge (Windows and Linux are Rust and call core directly). `lanterna-ffi` wraps core with UniFFI proc macros (no UDL) so Swift sees plain records, enums, objects and callback protocols, while core stays free of UniFFI. Everything Swift can call is listed here.
 ENTRY: `macos/ffi/src/lib.rs` (module list, `uniffi::setup_scaffolding!()`, re-exports); Swift side: generated `lanterna_ffi.swift` imported as module `LanternaCore` (never committed, see system/build-macos)
@@ -27,7 +27,7 @@ DATA:
 - Cast (`cast/`): `CastCoordinator` keeps core's `cast::session::Cast` behind one lock (`state.rs`), numbers snapshots and leaves under it, and tells the observer through `outbox.rs`, in order and with the lock released; `machine.rs` maps phases, messages and the end of a cast to the Swift types; `devices.rs` picks the networks to search and to offer the phone remote on (`enN` names)
 - `strings.rs`: Rust-side texts (the worker threads' questions listed in `Key`/`KEY_NAMES`, and the words of core `common::messages`, `Word::ALL`) come from Swift via `set_texts`; Swift hands over every text of the active language by key name (`Strings.allTexts`, `setInterfaceTexts`) at launch and on each language change. A missing text shows its key. A text equal to the one already held is reused, so repeated calls do not leak.
 - `input.rs`: the keyboard table and the command rules (features/input-shortcuts). Its `Command` is the core's own type declared again with `#[uniffi::remote(Enum)]`, so no conversion is written; every other type is a mirror.
-- `messages.rs`: the sentences built from values (`speed_text`, `speed_label_text`, `volume_text`, `seek_offset_text`, `chapter_text`, `track_label_text`, `delay_text`, `resume_text`, `remaining_time_text`, `audio_details_text`, `needs_memory_text`, `clock_text`...) call core `common::messages` with those texts; `Strings.swift` keeps thin wrappers. The settings value tables (`offered_seek_steps`, `offered_volume_steps`, `offered_slideshow_intervals`, `offered_recent_menu_limit`, the delay steps) and `volume_limit(casting)` are in `functions.rs`.
+- `messages.rs`: the sentences built from values (`speed_text`, `speed_label_text`, `volume_text`, `seek_offset_text`, `chapter_text`, `track_label_text`, `delay_text`, `resume_text`, `remaining_time_text`, `audio_details_text`, `clock_text`...) call core `common::messages` with those texts; `Strings.swift` keeps thin wrappers. `panel_rows.rs` gives the rows of the panels (features/panel-models). `offered_recent_menu_limit`, the delay steps and `volume_limit(casting)` are in `functions.rs`.
 CONTRACT:
 - `uniffi = "=0.33.0"` exact; bindgen and library must match; the Swift package links the one static library copy the bindings were generated from (checksums are verified at launch).
 - Names: Rust snake_case becomes Swift camelCase; `u64` indices, `Option<T>` as optionals, `Vec` as arrays, `HashMap<String,String>` as dictionaries.

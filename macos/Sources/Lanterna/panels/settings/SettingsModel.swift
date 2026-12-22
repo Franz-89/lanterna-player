@@ -2,7 +2,7 @@ import CoreGraphics
 import LanternaCore
 
 // The settings panel without any drawing: which rows it has, what a click or a key does, where every control
-// sits, and how a change is written into the settings. Port of `windows/src/panels/settings/settings_panel.rs`; the view
+// sits, and how a change is written into the settings. Port of `core/src/panels/settings.rs`; the view
 // (`SettingsPanelView`) only paints this model and forwards events to it. Coordinates are panel-local points,
 // origin top left.
 

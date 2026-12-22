@@ -5,19 +5,19 @@ description: The keyboard shortcuts help panel (F1) generated from the shortcut 
 tags: [panel, shortcuts, help]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T19:58:15+01:00
+timestamp: 2026-12-23T00:22:03+01:00
 covers: [windows/src/panels/shortcuts.rs, windows/src/panels/shortcuts/**, macos/Sources/Lanterna/panels/shortcuts/**, macos/Tests/LanternaTests/panels/shortcuts/**, linux/src/panels/shortcuts.rs, linux/src/panels/shortcuts/**]
-src_hash: f7e807f54bde
+src_hash: b7cdf634a2bd
 ---
 PURPOSE: show the user every keyboard shortcut, grouped by topic, in a wide overlay panel (F1 toggles it). The list is core's `input::shortcut_groups` over the keyboard table, so the panel never lists a key that does not work.
 ENTRY:
-- Windows: `App::toggle_shortcuts` (windows/src/panels/shortcuts/shortcuts_ui.rs); panel model `ShortcutsPanel` in shortcuts_panel.rs; compositor side `open_shortcuts` (ui_shortcuts.rs).
+- Windows: `App::toggle_shortcuts` (windows/src/panels/shortcuts/shortcuts_ui.rs); drawing in shortcuts_panel.rs; compositor side `open_shortcuts` (ui_shortcuts.rs).
 - macOS: `SettingsController.openShortcuts` (SettingsController+Shortcuts.swift) → `ShortcutGroups.current()` → `ShortcutsPanelModel` + `ShortcutsPanelView`.
-- Linux: `ShortcutsPanel::new` in linux/src/panels/shortcuts.rs; geometry in shortcuts/layout.rs; opened by `Command::ShowShortcuts` → `toggle_shortcuts`.
+- Linux: `shortcuts_panel` and the drawing in linux/src/panels/shortcuts.rs; opened by `Command::ShowShortcuts` → `toggle_shortcuts`.
 FLOW:
 1. Core groups the listed rows of the platform by `Topic` in display order; rows of one topic with the same description text share one line ("Space / K"); identical chords are listed once.
 2. Each chord becomes key caps (core `Chord::caps`): modifiers first, then the key; a "spoken" form (words for arrows) feeds accessibility.
-3. A pure model lays out the topics into as many columns as fit (column min 290 px, panel max width 1000, 12 px inset from the window edges), balanced by height; the rest scrolls (wheel, arrows, Page Up/Down, Home/End).
+3. A pure model (core `panels::shortcuts::ShortcutsPanel` for Windows and Linux, `ShortcutsPanelModel` on macOS) lays out the topics into as many columns as fit (column min 290 px, panel max width 1000, 12 px inset from the window edges), balanced by height; the rest scrolls (wheel, arrows, Page Up/Down, Home/End).
 4. Each line: description left, rounded 22 px key caps right with `/` between alternatives; when both do not fit the caps go below, right-aligned. Widths are measured with the platform's text measurer passed in as `Measure`.
 5. The panel takes the same overlay slot as settings and About: opening one closes the others. It is built on first request, never at startup.
 RULES:
@@ -28,10 +28,10 @@ RULES:
 - Per platform (differences and why):
   - Windows: draws through the shared overlay machinery (windows/src/panels/overlay_input.rs handles pointer and nav keys); UIA tree in windows/src/a11y/bridge/shortcuts.rs. Includes the Focus topic and the address, paste and statistics chords.
   - macOS: native AppKit view (`ShortcutsPanelView` over `PaintedPanelContentView`), glass layer with a second tint coat; also opened from Help > "Scorciatoie da tastiera". Accessibility children are built per entry from `ShortcutEntry.spoken`.
-  - Linux: port of the Windows model with the same layout numbers, drawn with GTK snapshot widgets in the side slot; also opened by Ctrl+? (the GNOME key).
+  - Linux: the model Windows uses, drawn with GTK snapshot widgets in the side slot; also opened by Ctrl+? (the GNOME key).
 GOTCHAS:
 - Panel tests assert one group per `Topic` and that chord count equals table length minus merged rows; adding a duplicate-looking row changes the counts.
-- Layout numbers are duplicated across the three ports (cap height 22, entry height 30, gaps); change them in all three.
-CHANGE: new shortcut → add the table row (see input card), a description text key in shared i18n, nothing in the panel; new layout rule → edit all three models and their tests (windows `shortcuts_panel/tests.rs`, linux `shortcuts/tests.rs`, macos ShortcutsPanelTests.swift).
-SEE: features/input-shortcuts, features/panels-scaffold, features/accessibility, features/i18n
+- The Mac model repeats the layout numbers of core (cap height 22, entry height 30, gaps); change them in both.
+CHANGE: new shortcut → add the table row (see input card), a description text key in shared i18n, nothing in the panel; new layout rule → core model and the Swift one, with their tests (`core/src/panels/shortcuts/tests.rs`, ShortcutsPanelTests.swift).
+SEE: features/panel-models, features/input-shortcuts, features/panels-scaffold, features/accessibility, features/i18n
 - macOS: the panel has the Focus group ("Keyboard focus": Tab, Shift+Tab, Space, Return) shown last, as on Windows `Topic::Focus`.
