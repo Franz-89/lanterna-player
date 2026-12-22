@@ -5,9 +5,9 @@ description: The screen shown while no file is open: lantern, open prompt and th
 tags: [empty-state, recent, ui]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T19:38:58+01:00
+timestamp: 2026-12-22T17:12:34+01:00
 covers: [core/src/common/start_screen.rs, core/src/common/start_screen/**, macos/ffi/src/start_screen.rs, windows/src/empty_state/**, windows/src/empty_state.rs, macos/Sources/Lanterna/empty_state/**, linux/src/empty_state/**, linux/src/empty_state.rs]
-src_hash: 45462014da5c
+src_hash: 20854671faec
 ---
 PURPOSE: what the window shows before a file plays: the lantern, the app name, a hint and an "open file" button; once files were watched, up to five "Continue watching" rows (thumbnail, name, progress) that reopen a file where it was left. Also holds, per app, the progress tracking of the open file; the thread that keeps `recent.json` current is the core's (resume-recent).
 ENTRY: Windows `empty::layout_recent`, `recent_ui::History` + `App::{refresh_recent, open_recent, clear_recent, track_recent_progress}` (`windows/src/empty_state/`); Linux `widget.rs` widget + `recent.rs` (re-exports the core worker) + `ui.rs` (`set_empty`, `sync_recent_view`); macOS `EmptyStateView`, `RecentTracker`, `RecentRowsView`, `RecentThumbnails`, `RecentFiles` (`macos/Sources/Lanterna/empty_state/`).

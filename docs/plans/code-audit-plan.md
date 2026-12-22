@@ -46,7 +46,7 @@
 
 ### Step 9. Texts, setting values, theme leftovers
 
-- [ ] Shared formatters, value tables, volume limit, subtitle inset, leftover constants (X2-4, X2-5, X2-8, X2-11, X2-12, L2-5, L9-6)
+- [x] Shared formatters, value tables, volume limit, subtitle inset, leftover constants (X2-4, X2-5, X2-8, X2-11, X2-12, L2-5, L9-6)
 
 ### Step 10. Geometry on macOS
 

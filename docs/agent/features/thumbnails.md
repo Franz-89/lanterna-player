@@ -5,9 +5,9 @@ description: Seek-bar preview thumbnails and audio cover art made by a second he
 tags: [thumbnails, cache, controls]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T19:38:58+01:00
+timestamp: 2026-12-22T17:17:44+01:00
 covers: [core/src/common/latest.rs, core/src/common/latest/**, core/src/common/file_cache.rs, core/src/common/file_cache/**, core/src/media/thumbnails.rs, core/src/media/thumbnails/**, macos/ffi/src/thumbnail.rs, windows/src/controls/thumb.rs, linux/src/controls/thumb/**, linux/src/controls/thumb.rs]
-src_hash: 421ab88a3994
+src_hash: f962e462c754
 ---
 PURPOSE: hovering the seek bar shows the frame at that time; the start screen's "Continue watching" rows, the audio window and OS now-playing artwork show a picture of the file. One generator in core serves every app, so frames are cached on disk and reused across sessions.
 ENTRY: `ThumbnailGenerator::{new, thumbnail_at, cover_art, shutdown}` (`core/src/media/thumbnails.rs`); macOS FFI object of the same name (`macos/ffi/src/thumbnail.rs`); app workers `ThumbWorker` in `windows/src/controls/thumb.rs` and `linux/src/controls/thumb.rs`; Mac callers `macos/Sources/Lanterna/controls/SeekPreview.swift` (+ `ThumbnailLoader.swift`), `empty_state/RecentThumbnails.swift`, `video/ArtworkGenerator.swift`.

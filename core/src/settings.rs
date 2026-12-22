@@ -502,6 +502,7 @@ pub fn default_dirs() -> Dirs {
     }
 }
 
+pub mod choices;
 pub mod ui_language;
 
 #[cfg(test)]

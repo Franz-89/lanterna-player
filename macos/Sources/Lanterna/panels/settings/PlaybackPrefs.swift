@@ -8,20 +8,17 @@ import LanternaCore
 /// Subtitle and audio delays: millisecond steps, the signed text shown in the menus and the pill.
 enum DelayFormat {
     /// Step of the G / H keys.
-    static let subtitleStep = 100
+    static let subtitleStep = Int(subtitleDelayStep())
     /// Step of the ⇧G / ⇧H keys (headphones and Bluetooth speakers).
-    static let audioStep = 50
+    static let audioStep = Int(audioDelayStep())
 
     static func millis(_ seconds: Double) -> Int { Int((seconds * 1000).rounded()) }
 
-    /// "+300", "−50" (with the real minus sign) or "0".
-    static func signed(_ ms: Int) -> String {
-        if ms < 0 { return "\u{2212}\(-ms)" }
-        return ms == 0 ? "0" : "+\(ms)"
-    }
-
     /// "+300 ms", with the unit of the interface language.
-    static func text(_ ms: Int) -> String { Strings.format(.delayMs, ["value": signed(ms)]) }
+    static func text(_ ms: Int) -> String {
+        Strings.handOverTexts()
+        return delayText(ms: Int64(ms))
+    }
 
     /// "Ritardo: +300 ms", the line of the Audio and Subtitles menus.
     static func menuLabel(_ seconds: Double) -> String { Strings.format(.menuDelay, ["value": text(millis(seconds))]) }
@@ -105,5 +102,5 @@ enum RecentRules {
 
 /// The rotations the Rotate submenu offers (the core's list), in degrees clockwise on top of the file's own.
 enum VideoRotations {
-    static let all = menuRotations().map { Int($0) }
+    static let all = offeredRotations().map { Int($0) }
 }

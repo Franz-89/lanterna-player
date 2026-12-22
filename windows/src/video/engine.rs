@@ -15,7 +15,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use lanterna_core::library::playlist::{
-    OpenNotice, OpenSelection, OpenSelectionPolicy, OpenTarget, natural_cmp, prepare_open, split_addresses,
+    OpenNotice, OpenSelection, OpenSelectionPolicy, OpenTarget, natural_cmp, prepare_open,
+    split_addresses,
 };
 use lanterna_core::media::profile::WindowLayout;
 use lanterna_core::video360::insta360::full_resolution_offer;

@@ -138,7 +138,12 @@ impl App {
                 if !self.profile.volume {
                     return;
                 }
-                let v = input::stepped_volume(self.st.volume, d, self.settings.volume_step);
+                let v = lanterna_core::step_volume(
+                    self.st.volume,
+                    d,
+                    self.settings.volume_step,
+                    lanterna_core::volume_limit(self.cast_active()),
+                );
                 self.set_volume(v, d > 0);
             }
             Command::ToggleMute => {

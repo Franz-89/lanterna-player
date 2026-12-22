@@ -20,7 +20,7 @@ enum NoticeSeverity: Equatable {
 
     /// Width of the notice pill for a text `textWidth` wide, never wider than `Theme.osdW` or `maxWidth`.
     func pillWidth(text textWidth: CGFloat, maxWidth: CGFloat = Theme.osdW) -> CGFloat {
-        max(min(textWidth + 2 * Theme.osdPadX + 12 + iconExtent, Theme.osdW, maxWidth), 1)
+        max(min(textWidth + 2 * Theme.osdPadX + Theme.osdPillSlack + iconExtent, Theme.osdW, maxWidth), 1)
     }
 
     /// Room left for the text inside a pill `width` wide.

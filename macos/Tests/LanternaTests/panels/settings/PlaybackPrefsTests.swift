@@ -8,9 +8,6 @@ import Testing
     @Test func delaysAreSignedWholeMilliseconds() {
         #expect(DelayFormat.millis(0.30000000000000004) == 300)
         #expect(DelayFormat.millis(-0.05) == -50)
-        #expect(DelayFormat.signed(300) == "+300")
-        #expect(DelayFormat.signed(-50) == "\u{2212}50")
-        #expect(DelayFormat.signed(0) == "0")
         #expect(DelayFormat.text(300) == "+300 ms")
         #expect(DelayFormat.menuLabel(-0.05) == "Ritardo: \u{2212}50 ms")
         #expect(DelayFormat.message(audio: false, ms: 300) == "Sottotitoli +300 ms")

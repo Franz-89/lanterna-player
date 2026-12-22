@@ -4,8 +4,8 @@ import LanternaCore
 /// The orientation sphere's place in the window. The sphere's maths (the view, the rings, the axes) is the core's:
 /// `orientScene`.
 enum OrientGeometry {
-    static let size: CGFloat = 64
-    static let margin: CGFloat = 16
+    static let size = Theme.orientSize
+    static let margin = Theme.orientMargin
 
     /// Top-left of the widget in a window `width` wide.
     static func origin(containerWidth width: CGFloat) -> CGPoint {

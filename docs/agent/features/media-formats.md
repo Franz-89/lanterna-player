@@ -5,9 +5,9 @@ description: Which files Lanterna treats as video, audio or subtitles by extensi
 tags: [core, media, formats]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T19:38:58+01:00
+timestamp: 2026-12-22T19:29:12+01:00
 covers: [core/src/media.rs, core/src/media/formats.rs, core/src/media/formats/**, core/src/media/commands.rs, core/src/media/profile.rs, core/src/common.rs, core/src/common/text.rs, macos/Sources/Lanterna/platform/MediaFiles.swift, tools/check_media_kinds.py, tools/test_check_media_kinds.py]
-src_hash: d14e5a970a02
+src_hash: d7c00896453c
 ---
 PURPOSE: one list of media extensions for all apps (open dialogs, drag and drop, folder playlists, file associations), one `MediaKind` rule, and the platform-independent rules for what the playback menu offers. Keeps the three apps from drifting.
 ENTRY: core/src/media/formats.rs `MediaKind` (`ALL`, `extensions`, `queues_with`, `is_cover_beside`), `openable`, `KindFormats`, `playback_kind_of_path`, `kind_of_path`, `is_media_file`, `is_video_file`, `is_audio_file`, `is_image_file`, `VIDEO_EXTENSIONS`, `AUDIO_EXTENSIONS`, `IMAGE_EXTENSIONS`, `SUBTITLE_EXTENSIONS`; core/src/media/commands.rs `capabilities`; core/src/media/profile.rs `MediaProfile`, `BarSet::shown`; macos/Sources/Lanterna/platform/MediaFiles.swift `MediaFiles` and `MediaInfo.profile`; tools/check_media_kinds.py (the guard).
@@ -30,7 +30,7 @@ CONTRACT:
 - Consumers of the lists: windows/src/dialogs/picker.rs (open dialog: "all media files" plus one filter per `openable()` entry, labelled through `strings::text_by_id(label_key)`), windows/setup/src/registry.rs (file associations written at install; windows/installer/test-install.ps1 reads the same constants), linux/src/dialogs/open.rs and linux/src/menus/ui.rs (filters), macOS through UniFFI `openable_formats`, `media_kinds`, `subtitle_extensions`, `media_kind_of_path`, `bar_set_shown` (macos/ffi/src/functions.rs) → `MediaFiles.filters()` loops over `openableFormats()` for the open panel's `UTType` filters (title from the `label_key`, base type from `MediaFiles.baseType(of:)`) and `MediaFiles.request` (single file = folder playlist, several = explicit playlist via `prepareOpenFiles`).
 - `capabilities` consumers: windows/src/menus/menu/build.rs, linux/src/menus/build.rs. macOS calls it through UniFFI `command_capabilities` from macos/Sources/Lanterna/menus/MenuRules.swift.
 - Screenshot naming helpers `screenshot_base`, `screenshot_name`, `screenshot_path` live in formats.rs; features/screenshots uses them.
-- `common::text::format_template(template, values, TemplateMode)` fills `{name}` placeholders of interface texts: `SinglePass` (Windows kit, Linux) copies values verbatim and never rescans them; `Sequential` (macOS FFI `strings.rs`) replaces per value in order.
+- `common::text::format_template(template, values, TemplateMode)` fills `{name}` placeholders of interface texts: `SinglePass` (Windows kit, Linux) copies values verbatim and never rescans them; `Sequential` (macOS FFI `strings.rs` `text_with`) replaces per value in order. The sentences built from values (`common::messages`, `speech::texts`) always use `SinglePass`.
 RULES:
 - Local file filtering is by extension. Direct HTTP(S) addresses are demuxed by mpv without an extension gate. Adding a format = adding the lowercase extension to the right list; every app and the installer pick it up from there.
 - Only formats.rs, profile.rs and the detector `media_kind_from_tracks` (engine/player/media_info.rs) name a `MediaKind` variant; everything else asks the profile. `kind_of_path(..).unwrap_or(Video)` is `playback_kind_of_path`: unknown extensions are handed to mpv, which plays them as video. `python3 tools/check_media_kinds.py` fails on a variant in Rust or a kind comparison or switch in Swift (core, windows, linux, macos/ffi, macos/Sources, tests aside; allowlist with reasons inside the tool; `--count` prints the violations per app; self-test `python3 tools/test_check_media_kinds.py`).

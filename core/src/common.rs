@@ -8,6 +8,8 @@ pub(crate) mod file_cache;
 pub mod http;
 /// The slot of a worker that only wants the newest request.
 pub mod latest;
+/// Interface texts assembled from values (times, speeds, sizes, labels).
+pub mod messages;
 /// The rule of a resumed download, shared by every downloader.
 pub mod resume;
 /// The layout of the start screen with the recent files.

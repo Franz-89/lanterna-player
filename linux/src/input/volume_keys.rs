@@ -1,7 +1,7 @@
 //! The keys of the speaker button and the volume slider while one of them has the keyboard focus:
 //! the arrows step the volume by 5, and on the slider Home, End and Page Up / Down jump.
 
-use super::{Key, Mods, stepped_volume};
+use super::{Key, Mods};
 use crate::controls::layout::WidgetId;
 
 /// The `(volume, unmute)` a key sets while `id` has the focus, or `None` when the key is not for
@@ -29,14 +29,16 @@ pub fn volume_focus_key(
                 let target = if current < 100.0 { 100.0 } else { max }.min(max);
                 return Some((target, target > 0.0));
             }
-            Key::PageUp => return Some((stepped_volume(current, 1, 10).min(max), true)),
-            Key::PageDown => return Some((stepped_volume(current, -1, 10).min(max), false)),
+            Key::PageUp => return Some((lanterna_core::step_volume(current, 1, 10, max), true)),
+            Key::PageDown => {
+                return Some((lanterna_core::step_volume(current, -1, 10, max), false));
+            }
             _ => {}
         }
     }
     match key {
-        Key::Left | Key::Down => Some((stepped_volume(current, -1, 5).min(max), false)),
-        Key::Right | Key::Up => Some((stepped_volume(current, 1, 5).min(max), true)),
+        Key::Left | Key::Down => Some((lanterna_core::step_volume(current, -1, 5, max), false)),
+        Key::Right | Key::Up => Some((lanterna_core::step_volume(current, 1, 5, max), true)),
         _ => None,
     }
 }

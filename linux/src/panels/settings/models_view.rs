@@ -1,6 +1,8 @@
 //! What the Subtitles group shows about the computer: the graphics card, the processor check and what the translation models can do.
 
 use super::*;
+use lanterna_core::common::messages;
+use lanterna_core::speech::texts;
 
 /// What the Subtitles group shows about the computer: the graphics card, the processor check and
 /// what the translation models can do on them.
@@ -71,40 +73,12 @@ impl ModelsView {
     }
 }
 
-pub(super) fn format_gib_localized(gib: f32) -> String {
-    let raw = if (gib - gib.round()).abs() < 0.05 {
-        format!("{}", gib.round() as u32)
-    } else {
-        format!("{gib:.1}")
-    };
-    raw.replace('.', i18n::text(i18n::Key::DecimalSeparator))
-}
-
 pub(super) fn format_secs_localized(secs: f64) -> String {
-    let rounded = (secs * 10.0).round() / 10.0;
-    let raw = if (rounded - rounded.round()).abs() < 0.05 {
-        format!("{}", rounded.round() as u64)
-    } else {
-        format!("{rounded:.1}")
-    };
-    raw.replace('.', i18n::text(i18n::Key::DecimalSeparator))
+    messages::format_secs(&i18n::word, secs)
 }
 
 pub(super) fn why_reason_text(why: Why) -> String {
-    use i18n::Key;
-    match why {
-        Why::NeedsGpu { gib_needed } => i18n::text_with(
-            Key::TranslationNeedsGpu,
-            &[("size", &format_gib_localized(gib_needed))],
-        ),
-        Why::Cpu(CpuReason::NoAvx2) => i18n::text(Key::TranslationCpuNoAvx2).to_string(),
-        Why::Cpu(CpuReason::FewProcessors) => {
-            i18n::text(Key::TranslationCpuFewProcessors).to_string()
-        }
-        Why::Cpu(CpuReason::LittleRam) => i18n::text(Key::TranslationCpuLittleRam).to_string(),
-        Why::Cpu(CpuReason::LowFreeRam) => i18n::text(Key::TranslationCpuLowFreeRam).to_string(),
-        Why::TooSlow => i18n::text(Key::TranslationTooSlowReason).to_string(),
-    }
+    texts::why_reason(&i18n::word, why)
 }
 
 /// The lines under the translation model row: what each model does here, or why it cannot.

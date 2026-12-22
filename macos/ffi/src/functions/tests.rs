@@ -216,9 +216,9 @@ fn an_open_is_checked_by_the_core_rules() {
 }
 
 #[test]
-fn the_menu_choices_are_the_cores() {
-    assert_eq!(menu_speeds(), lc::media::commands::SPEEDS.to_vec());
-    assert_eq!(menu_rotations(), vec![0, 90, 180, 270]);
+fn the_offered_choices_are_the_cores() {
+    assert_eq!(offered_speeds(), lc::media::commands::SPEEDS.to_vec());
+    assert_eq!(offered_rotations(), vec![0, 90, 180, 270]);
 }
 
 #[test]

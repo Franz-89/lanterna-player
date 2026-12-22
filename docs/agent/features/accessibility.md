@@ -5,9 +5,9 @@ description: Exposes the custom-drawn player controls to screen readers (UI Auto
 tags: [accessibility, uia, voiceover, at-spi, screen-reader]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T19:38:58+01:00
+timestamp: 2026-12-22T17:17:08+01:00
 covers: [windows/src/a11y.rs, windows/src/a11y/**, windows/kit/src/a11y.rs, windows/kit/src/a11y/**, macos/Sources/Lanterna/a11y/**, macos/Tests/LanternaTests/a11y/**, linux/src/a11y.rs, linux/src/a11y/**]
-src_hash: 1628d950ed3b
+src_hash: 84c6bcdcf220
 ---
 PURPOSE: controls are painted by the app (Windows GDI/D2D layer, Linux GTK layer, macOS custom views), so the OS knows nothing about them. This feature builds the accessibility tree by hand so NVDA/Narrator, VoiceOver and Orca read bar buttons, sliders, panels and on-screen messages. Names, roles and values are the same on the three apps (Italian labels come from shared i18n).
 ENTRY:
@@ -47,7 +47,7 @@ RULES:
 - Linux: the Skip and NextPlay bar specs are named by the prompt label ("Skip intro", "Next episode") with the prompt help as description; the sleep and skip messages are announced through `layer.announce`.
 GOTCHAS:
 - Series buttons are `ElemId::Bar(WidgetId::Skip | NextPlay)` below the root while visible. Names match the action; HelpText gives the skip message or following episode. Tab and Invoke use the same visible buttons. When a focused prompt disappears, focus moves to a surviving prompt or bar control, or UIA is notified that focus returned to `ElemId::Root`.
-- Linux `a11y::volume_max` uses `lanterna_core::VOLUME_MAX` for local playback and 100 while casting.
+- The volume range of the bar's accessible slider is core `volume_limit(casting)` on every app: `VOLUME_MAX` for local playback, `VOLUME_NORMAL` (100) while casting.
 - Windows `Bar` elements come from `WidgetId`; adding a bar widget needs bridge/bar.rs naming or it is silent.
 - Linux Orca stays on a control after the bar hides; `Tree` keeps the last focused control until another takes focus or the window deactivates.
 - Tests: windows a11y/*/tests.rs (pure), linux a11y/tests.rs (`describe`, `announcement`), macOS AccessibilityTests.swift (sink `Announcer.sink`). Real screen reader sessions are not covered.
