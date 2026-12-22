@@ -156,7 +156,8 @@ impl Shared {
         if self.deleting_notice() {
             return None;
         }
-        let choice = self.settings().translation_choice;
+        let settings = self.settings();
+        let choice = settings.translation_choice;
         let setup_only = source == SubtitleSource::Setup;
         let (path, duration) = match lock(&self.inner).media.as_ref() {
             Some(media) => (media.path.clone(), media.duration),
@@ -167,6 +168,7 @@ impl Shared {
         let target_name = lang::english_name(&target)?;
         let handle = Handle::new();
         let st = self.player.state();
+        let save_next_to_video = settings.save_subtitles_next_to_video;
         let (session, config) = {
             let mut inner = lock(&self.inner);
             let session = inner.t_next;
@@ -193,19 +195,21 @@ impl Shared {
                     position: Arc::clone(&self.t_position),
                     stop: Arc::clone(&handle.stop),
                     slot: Arc::clone(&handle.slot),
-                    save_next_to_video: self.settings().save_subtitles_next_to_video,
+                    save_next_to_video,
                     feed: Arc::clone(&self.feed),
                 },
             )
         };
-        {
+        let replaced = {
             let mut inner = lock(&self.inner);
             if !setup_only {
                 inner.t_target = Some(target);
                 inner.t_original = Some(source.clone());
                 inner.follow = None;
             }
-            inner.t_run = Some(TRun {
+            // The latest start wins. A run still registered (or ended, its last event not handled yet) is
+            // stopped, so two starts at once leave one live run and no start is lost.
+            inner.t_run.replace(TRun {
                 session,
                 path,
                 phase: TPhase::Preparing,
@@ -215,7 +219,10 @@ impl Shared {
                     SubtitleSource::Generated(key) => Some(key.clone()),
                     _ => None,
                 },
-            });
+            })
+        };
+        if let Some(old) = replaced {
+            old.handle.cancel();
         }
         if announce {
             self.message(SpeechMessage::TranslateStarting);
@@ -243,7 +250,7 @@ impl Shared {
         let path = config.media.to_string_lossy().into_owned();
         let file_session = speech::file_session();
         lock(&self.inner).t_pending = Some(config);
-        let Some(me) = lock(&self.me).clone().and_then(|w| w.upgrade()) else {
+        let Some(me) = self.me.upgrade() else {
             return;
         };
         let spawned = std::thread::Builder::new()
@@ -330,7 +337,10 @@ impl Shared {
             return;
         };
         let mut remove: Vec<String> = Vec::new();
-        let (title, select) = {
+        // The host is asked before the state is locked.
+        let target = lock(&self.inner).t_target.clone();
+        let title = self.host.track_title(true, target);
+        let select = {
             let mut inner = lock(&self.inner);
             let select = select
                 && !inner
@@ -360,7 +370,7 @@ impl Shared {
                     ..TrackState::default()
                 });
             }
-            (self.host.track_title(true, inner.t_target.clone()), select)
+            select
         };
         let takeover = {
             let inner = lock(&self.inner);

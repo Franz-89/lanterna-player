@@ -206,6 +206,11 @@ impl Shared {
     }
 
     pub(super) fn on_translate_event(&self, event: TranslateEvent) {
+        // Late translation events (a cached track, the readiness of the engine) are not tied to a session:
+        // after the window closed they would still start work on the player.
+        if lock(&self.inner).auto.shutting_down {
+            return;
+        }
         match event {
             TranslateEvent::Source {
                 session,
@@ -237,16 +242,21 @@ impl Shared {
                 }
             }
             TranslateEvent::Phase { session, phase } if self.t_run_is(session) => {
-                if let Some(run) = lock(&self.inner).t_run.as_mut() {
-                    if phase == TPhase::Preparing || phase == TPhase::Downloading {
-                        run.percent = 0;
-                    }
-                    let downloaded =
-                        run.phase == TPhase::Downloading && phase != TPhase::Downloading;
-                    run.phase = phase;
-                    if downloaded {
-                        self.auto_downloaded();
-                    }
+                // The state is released before `auto_downloaded`, which locks it again.
+                let downloaded = {
+                    let mut inner = lock(&self.inner);
+                    inner.t_run.as_mut().is_some_and(|run| {
+                        if phase == TPhase::Preparing || phase == TPhase::Downloading {
+                            run.percent = 0;
+                        }
+                        let downloaded =
+                            run.phase == TPhase::Downloading && phase != TPhase::Downloading;
+                        run.phase = phase;
+                        downloaded
+                    })
+                };
+                if downloaded {
+                    self.auto_downloaded();
                 }
                 self.auto_phase(session, phase);
                 self.menu_changed();
@@ -326,3 +336,6 @@ impl Shared {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

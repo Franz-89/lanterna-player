@@ -95,13 +95,22 @@ impl Shared {
             }
         }
         let Some(aid) = st.audio_track else { return };
+        // Called for every change of the playback state (several a second): the track list is copied
+        // only when the audio track changed or a cache lookup waits for it.
+        let (new_audio, waiting) = {
+            let inner = lock(&self.inner);
+            (inner.audio_id != Some(aid), inner.check_for.is_some())
+        };
+        if !new_audio && !waiting {
+            return;
+        }
         let tracks = {
             let inner = lock(&self.inner);
             inner.media.as_ref().map(lc_tracks).unwrap_or_default()
         };
-        // Called for every change of the playback state: the stream is looked up only when the audio
-        // track changes, and again while the track list does not know the track yet.
-        if lock(&self.inner).audio_id != Some(aid)
+        // The stream is looked up only when the audio track changes, and again while the track list
+        // does not know the track yet.
+        if new_audio
             && tracks
                 .iter()
                 .any(|t| t.id == aid && t.kind == lc::TrackKind::Audio)
