@@ -54,6 +54,17 @@ struct Gl {
     clear: Clear,
 }
 
+/// mpv options for a CPU rasterizer (llvmpipe), applied only there; a real graphics card keeps mpv's
+/// defaults. The 16-bit float intermediate buffer sometimes comes out black for good (about one
+/// start in 25), and 8 bits per channel is all such a renderer is used for. The default downscaler
+/// draws dark grid lines on pictures of about 2400x1600 or more, and the default chroma scaler
+/// sometimes leaves a 360 photo green with a per-pixel hatch, so both use plain bilinear filtering.
+const SOFTWARE_RENDERER_OPTIONS: [(&str, &str); 3] = [
+    ("fbo-format", "rgba8"),
+    ("dscale", "bilinear"),
+    ("cscale", "bilinear"),
+];
+
 impl GlAreaView {
     /// Creates the area for `frame`; `hooks` says when frames are drawn and whether the renderer
     /// attached.
@@ -165,14 +176,14 @@ impl Inner {
             return;
         };
         self.area.make_current();
-        // On a CPU rasterizer mpv's 16-bit float intermediate buffer sometimes comes out black for
-        // good (about one start in 25 under llvmpipe), whatever is redrawn afterwards. 8 bits per
-        // channel is all such a renderer is used for, and the option must be set before the
-        // renderer is attached.
-        if gl::renderer_name(&loader).is_some_and(|name| gl::is_software_renderer(&name))
-            && let Err(e) = player.set_mpv_property("fbo-format", "rgba8")
-        {
-            eprintln!("lanterna: cannot choose the video buffer format: {e}");
+        // On a CPU rasterizer (llvmpipe) mpv's default shaders misrender, so mpv is given simpler
+        // options before the renderer is attached; a real graphics card keeps mpv's defaults.
+        if gl::renderer_name(&loader).is_some_and(|name| gl::is_software_renderer(&name)) {
+            for (name, value) in SOFTWARE_RENDERER_OPTIONS {
+                if let Err(e) = player.set_mpv_property(name, value) {
+                    eprintln!("lanterna: cannot set the mpv option {name}: {e}");
+                }
+            }
         }
         let closed = Arc::new(AtomicBool::new(false));
         *self.closed.borrow_mut() = closed.clone();
