@@ -22,7 +22,7 @@ impl Inner {
         let lookup = move |tag: Option<String>| {
             std::thread::spawn(move || {
                 let hit = tag.and_then(|tag| {
-                    translate::check_cache(&dirs, Path::new(&path), &target, &tag, duration)
+                    lookup_translation(&dirs.subtitles, Path::new(&path), &target, &tag, duration)
                 });
                 let complete = hit.as_ref().is_some_and(|(_, complete)| *complete);
                 let srt = hit.map(|(srt, _)| srt);

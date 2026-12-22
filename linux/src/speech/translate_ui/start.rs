@@ -131,7 +131,7 @@ impl Inner {
         let announce = how.announce;
         let setup_only = source == SubtitleSource::Setup;
         // The card decides the model: until it has been read the start waits for it.
-        let Some(hardware) = models::effective_hardware() else {
+        let Some(hardware) = gpu::known() else {
             self.translate.borrow_mut().after_hardware = Some(LaunchRequest {
                 target,
                 source,
@@ -165,22 +165,18 @@ impl Inner {
                 .store(self.controller.state().position.to_bits(), Ordering::SeqCst);
             let speech = self.speech.borrow();
             let settings = self.controller.settings();
-            let config = Config {
+            let config = TranslationConfig {
                 session,
-                events: Arc::clone(&speech.events),
                 media: PathBuf::from(&path),
                 duration,
                 ffmpeg,
                 dirs: speech.dirs.clone(),
-                #[cfg(test)]
-                test_server: None,
                 source: Source::Generated { key: String::new() },
                 source_tag: String::new(),
                 target: target.clone(),
                 target_name: target_name.to_string(),
                 position: Arc::clone(&translate.position),
-                stop: Arc::clone(&handle.stop),
-                slot: Arc::clone(&handle.slot),
+                handle: handle.clone(),
                 save_next_to_video,
                 feed: Arc::clone(&speech.feed),
                 setup_only,
@@ -220,7 +216,7 @@ impl Inner {
             );
         }
         match source {
-            SubtitleSource::Generated(key) => self.translate_spawn(Config {
+            SubtitleSource::Generated(key) => self.translate_spawn(TranslationConfig {
                 source: Source::Generated { key: key.clone() },
                 source_tag: key,
                 ..config
@@ -233,7 +229,7 @@ impl Inner {
     /// An external or embedded track: ask the player which stream it is, then start. The question
     /// runs on the player's command queue, behind any file load already queued, and the answer is
     /// only used if the same file is still loaded.
-    fn translate_resolve_source(self: &Rc<Self>, config: Config, id: i64) {
+    fn translate_resolve_source(self: &Rc<Self>, config: TranslationConfig, id: i64) {
         let session = config.session;
         let path = config.media.to_string_lossy().into_owned();
         let file_session = speech::file_session();
@@ -257,8 +253,9 @@ impl Inner {
             });
     }
 
-    pub(crate) fn translate_spawn(self: &Rc<Self>, config: Config) {
-        if let Err(e) = translate::spawn(config) {
+    pub(crate) fn translate_spawn(self: &Rc<Self>, config: TranslationConfig) {
+        let events = Arc::clone(&self.speech.borrow().events);
+        if let Err(e) = translate_worker::spawn(LinuxPlatform::new(events), config) {
             log::warn!("translate: cannot start the thread: {e}");
             let session = self.translate.borrow_mut().run.take().map(|r| r.session);
             if let Some(session) = session {
