@@ -185,12 +185,10 @@ impl App {
                     if change.row == RowId::WindowSize {
                         self.refit_current_video();
                     }
-                    self.commit_settings(change.row != RowId::UiLanguage);
                     if change.row == RowId::TranslateAuto {
-                        self.speech_tell(crate::speech::Input::AutomaticOption(
-                            self.settings.translate_auto,
-                        ));
+                        self.speech_automatic_option(self.settings.translate_auto);
                     }
+                    self.commit_settings(change.row != RowId::UiLanguage);
                     match change.row {
                         RowId::UiLanguage => {
                             self.change_ui_language();

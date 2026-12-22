@@ -211,7 +211,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 systemRecents.clear()
             }
         case .clearerDialogue: controls.clearerDialogueNotice()
-        case .translateAuto: controls.speech.translateAutoChanged(controller?.settings?.translateAuto == true)
         default: break
         }
     }

@@ -284,6 +284,7 @@ impl App {
             Action::Audio(id) => {
                 self.cancel_subtitle_sync(false);
                 self.st.audio_track = Some(id);
+                self.speech_state();
                 self.run_track_choice("audio track", move |p| p.select_audio(id));
                 self.cast_tracks_changed();
                 self.osd(Osd::AudioTrack(self.track_for_notice(TrackKind::Audio, id)));

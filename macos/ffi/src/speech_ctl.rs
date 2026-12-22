@@ -445,7 +445,8 @@ impl SpeechController {
         self.shared.tell(Input::UserChoseSubtitle);
     }
 
-    /// The "translate automatically" switch of the settings was turned on or off.
+    /// The "translate automatically" switch of the settings was turned on or off. Call it before the
+    /// host gives the changed settings.
     pub fn translate_auto_changed(&self, on: bool) {
         self.shared.tell(Input::AutomaticOption(on));
     }

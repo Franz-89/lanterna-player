@@ -5,9 +5,9 @@ description: The pure state machine every app drives for the speech features - i
 tags: [speech, state-machine, translation, controller]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T21:12:09+01:00
+timestamp: 2026-12-22T21:37:55+01:00
 covers: [core/src/speech/controller.rs, core/src/speech/controller/**, core/src/speech/driver.rs, core/src/speech/driver/**]
-src_hash: 4604335a9c7a
+src_hash: 0d1c8577cbe5
 ---
 PURPOSE: decide once, for Windows, Linux and macOS, what happens when a file loads, the audio changes, a thread answers or the user presses a button. `Controller::on(Input) -> Vec<Action>` has no lock, no thread and no callback, so a test replays any order of events; the apps translate their events into inputs, carry out the actions and own words, dialogs and drawing.
 ENTRY: core/src/speech/controller.rs (`Controller::on`, file loads, deletion of the models, read-only answers for menus and settings), controller/types.rs (`Input`, `Action`, `Work`, `PlayerWork`, `Notice`, `Change`, `Media`, `Playback`, `Surroundings`, `Abilities`)
@@ -23,15 +23,16 @@ FLOW:
 3. Actions are carried out in order, after the app let go of its own state. `Action::Work` goes to `Driver::work`, `Action::Player` to the player's queue as a `PlayerJob`, the rest is the app's (`Notice` kinds are worded and coloured there, `Save(Change)` keeps a setting, `AskAutomatic`, `WithdrawQuestion`, `ConfirmDelete` are dialogs).
 4. Answers come back as `Input::Event(SpeechEvent)`. A run is in the state before its start action is returned, so no event can come too early; the driver reports a run that could not start as `Finished`.
 RULES:
-- File loads: `Input::Opening`, `Loaded` and `Closed` carry the new number of `events::file_changed`. A run ends with the load it started on, a reload of the same path included. An open that is refused (`OpenRefused`) changes nothing for the file that plays: its runs go on, and swaps and lookups that fell into the moment are made again.
+- File loads: `Input::Opening`, `Loaded` and `Closed` carry the new number of `events::file_changed`. A run ends with the load it started on, a reload of the same path included. An open that is refused (`OpenRefused`) changes nothing for the file that plays: its runs go on, and what fell into the moment is asked again: a swap (it still selects if it was to select, and removes what an unheard swap may have added: `Swap::interrupt`), a lookup, the source of a translation (`find_source`). A translation that had hidden the original is still selected with its first text.
 - The playback known at a load counts only when it already names the new file and the file before had another path (`Now::fresh`); after `UserChoseSubtitle` nothing is decided until the next playback report (`Now::choosing`).
 - Audio switch: generated subtitles that are shown and say what the audio said follow it (`source::follows_audio`, `generated_source`: a run that already moved counts, whatever is on screen); what is saved for the new audio shows while the run gets ready (`shows_cached`). An external audio file is no switch. Any other subtitles stay, and so does the run.
 - Track: one swap at a time; the text that grew meanwhile makes one more. Language, stream and key are those of the entry the player shows, taken over only when it answered with a track id. Only the first add selects, never against a choice of the user (`UserChose` is read when the command runs).
 - Translation: the latest start wins. A run that ends `UpTo` waits in `Follow` for its generated entry to grow; a run by hand keeps it over a reload of the file, an automatic one does not.
-- Automatic: `check` asks for the saved translation first, then the engine (`Work::ProbeEngine`, once until something changes), then decides. No probe when only an offer is left and none may be made. With the option off it offers once per file; with it on it starts when the engine is ready. An opt-in (`opt_in` number) is decided only by a run started under it: refusal, failed download or too slow turn the option off; `NotReady` looks again once; a card not known for sure is read again and never turns the option off. A run with a processor to measure is not silent.
+- Automatic: `check` asks for the saved translation first, then the engine (`Work::ProbeEngine`, once until something changes), then decides. No probe when only an offer is left and none may be made. With the option off it offers once per file; with it on it starts when the engine is ready. An opt-in (`opt_in` number) is decided only by a run started under it: refusal, failed download or too slow turn the option off; `NotReady` looks again once; a card not known for sure is read again and never turns the option off. A run with a processor to measure is not silent. When only little free memory stands in the way (`Local::passing`, or a silent start that ends `NotReady`), the engine is looked at again after every 5 s of playback.
+- `Input::AutomaticOption` is reported before the surroundings with the changed setting; a run that starts first is not one of the opt-in, and stopping it would leave the option on.
 - A cast ends both runs when it begins and nothing comes back by itself. Nothing starts while the models may be deleted; a deletion is refused while a run uses the models, also when it began under the open question.
 - `Input::Shutdown` ends everything; later inputs give no action.
-- A command made for another file load than the current one does nothing; one the player drops is still answered (`Drop for PlayerJob`).
+- A command made for another file load than the current one does nothing, nor does a question about a track when the player went to another file by itself (`Player::plays`); one the player drops is still answered (`Drop for PlayerJob`).
 GOTCHAS:
 - `events::file_session` is one number for the whole process: tests with a real player run one at a time.
 - `Verdicts` holds the saved and the session-only processor check; the debug overrides are applied by the driver.

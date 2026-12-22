@@ -5,16 +5,16 @@ description: Local-only subtitle translation - Hy-MT3 model policy, the translat
 tags: [speech, translation, llama, hardware, security]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T21:12:09+01:00
+timestamp: 2026-12-22T21:37:55+01:00
 covers: [core/src/speech/translate.rs, core/src/speech/translate/**, core/src/speech/translation.rs, core/src/speech/translation/**, core/src/speech/auto_translate.rs, core/src/speech/auto_translate/**, core/src/speech/http.rs, core/src/speech/http/**, core/src/speech/install.rs, core/src/speech/install/**, core/src/speech/model_policy.rs, core/src/speech/model_policy/**, core/src/speech/translate_worker.rs, core/src/speech/translate_worker/**, core/src/speech/hardware.rs, core/src/speech/hardware/**]
-src_hash: ad6032102fa0
+src_hash: ce0de2cdd2db
 ---
 PURPOSE: show subtitles in the user's language by translating them on the PC with a local model, while watching: generated subtitles are followed as they grow, embedded and external text tracks are read once. Subtitle text never leaves the machine: the only server contacted is a `llama-server` child on loopback. The user can also let Lanterna start it automatically.
 ENTRY: core/src/speech/mod.rs (re-exports `ChatClient`, `LocalHttp`, `Translated`); catalog data is core/src/speech/catalog.rs (integrations/external-services)
 - run: `translate_worker::spawn(Arc<P>, translate_worker::Config<P>)` (thread `lanterna-translate`) over the app's `Platform` (features/speech-generation) → `TranslateEvent`s → `Finished`
 - loop: `translation::run_translation(config, runtime, emit)`, driven by `translate_worker.rs` through `TranslationRuntime`
 - readiness: `driver.rs` `local_engine` → `auto_translate::Local`; `platform::EnginePlan::of`
-- hardware: `hardware::{read, read_until_definitive}` (Windows, Linux; the app gives the processor facts)
+- hardware: `hardware::{read, read_patiently}` (Windows, Linux; the app gives the processor facts)
 - model policy: `model_policy::choose_translation(choice, &Capacity, TranslationPolicy)`, `availability`, `effective_choice`, `cpu_requirements`, `cpu_state`, `classify`, `to_save`
 - auto decisions: `auto_translate::{needs_translation, decide, takes_over, select_cached, ...}`
 - install: `install::install_components(request, backend, report, published)`
@@ -23,7 +23,7 @@ FLOW:
 1. Source: `TranslationSource::Generated { key }` (cache entry of a generation run, re-read when `Feed` says it grew) or `Track(&TrackSource)` (`source::load_cues`; ffmpeg converts non-SRT; picture tracks are refused).
 2. Target: `source::translation_target(preferred languages, interface language)`; skipped when `lang::is_same_language(spoken, target)`.
 3. Cache first: a complete translation (`lookup_translation`, entry `tr-<target>-<source_tag>`) is served before any hardware, model or calibration check (and copied next to the video when the setting asks and no copy is there), and does not depend on the model that made it.
-4. `translate_worker`: engine (`Platform::engine`; none → says so, `Declined`) → `choose_translation` on `Platform::hardware` (no plan → says why; `Declined`, or `NotReady` when the reason may pass) → missing components: a silent run ends `NotReady`, else one question (sizes, folder; also states that an old Gemma model file will be removed) → `install_components` (verified SHA-256, staged unpack, progress; `ModelsChanged` after each component) → old model removed → for the processor path a calibration run (`run_cpu_calibration`; too slow → offers to delete the model, `TooSlow`) → `setup_only` ends here. `llama-server` starts when the first request needs it (log `<data>/llama-server.log`, 240 s to load) and again when it died.
+4. `translate_worker`: engine (`Platform::engine`; none → says so, `Declined`) → `choose_translation` on `Platform::hardware`, waited for while the card cannot be listed (`read_patiently`: 6 readings, 1.5 s apart) (no plan → says why; `Declined`, or `NotReady` when the reason may pass) → missing components: a silent run ends `NotReady`, else one question (sizes, folder; also states that an old Gemma model file will be removed) → `install_components` (verified SHA-256, staged unpack, progress; `ModelsChanged` after each component) → old model removed → for the processor path a calibration run (`run_cpu_calibration`; too slow → offers to delete the model, `TooSlow`) → `setup_only` ends here. `llama-server` starts when the first request needs it (log `<data>/llama-server.log`, 240 s to load) and again when it died.
 5. Loop: plans the next stretch around the playback position, `ChatClient::translate_cues_detailed` in batches of `BATCH_LINES` 10 with `CONTEXT_LINES` 2 earlier lines; a batch that does not map back (`SpeechError::BadBatch`) is redone line by line, an unmappable line keeps its original text and `done = false` so a later run retries it (`MAX_LINE_TRIES` 2); lines are committed to the cache entry and the app adds or refreshes the track (`TranslateEvent::{Phase, Progress, Covered, Track}`).
 6. When the translation completes and has lines (or is found complete), `sidecar::save_complete` copies its SRT next to the video under the target language (naming and rules: features/speech-generation); `UpTo` and partial entries never write one.
 7. End (`TOutcome`): `Complete`, `UpTo` (everything translatable is done), `Cancelled`, `Declined`, `NotReady`, `TooSlow`, `Failed(TFail)`, a panic being `Failed(Unknown)`. 3 failures (`MAX_FAILURES`) or a final one stop the run; `is_final`: HTTP 401, 403, 404 and an answer that cannot be understood.

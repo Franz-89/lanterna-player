@@ -77,6 +77,13 @@ impl App {
         self.speech_do(actions);
     }
 
+    /// The user turned the option of the automatic translation on or off. The controller hears of the
+    /// setting from this, not before it: a run it starts belongs to the opt-in.
+    pub(crate) fn speech_automatic_option(&mut self, on: bool) {
+        let actions = self.speech.controller.on(Input::AutomaticOption(on));
+        self.speech_do(actions);
+    }
+
     /// Another file was asked for.
     pub(crate) fn speech_opening(&mut self) {
         let file = speech::file_changed();

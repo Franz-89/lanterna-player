@@ -289,3 +289,35 @@ fn an_open_that_comes_to_nothing_leaves_the_file_that_plays_as_it_is() {
     bench.controller.closed();
     assert!(!bench.controller.menu_state().can_generate);
 }
+
+#[test]
+fn a_subtitle_is_not_looked_for_in_the_file_the_player_went_to_by_itself() {
+    let Some(bench) = bench() else { return };
+    let media = bench.dir.path().join("a.wav");
+    write_sound(&media);
+    bench.open(&media);
+    let events = Events::new();
+    let platform = MacPlatform::new(Arc::clone(&events), None);
+    let dirs = lock(&bench.controller.shared.state).driver.dirs().clone();
+    let driver = Driver::new(platform, dirs);
+    let find = |session, path: &Path| {
+        let work = PlayerWork::FindSource {
+            file: lanterna_core::speech::events::file_session(),
+            session,
+            path: path.to_string_lossy().into_owned(),
+            track: 1,
+        };
+        driver.job(work).run(&bench.player.inner, "");
+    };
+    find(1, &bench.dir.path().join("b.wav"));
+    find(2, &media);
+    let answered: Vec<u64> = events
+        .take()
+        .into_iter()
+        .filter_map(|e| match e {
+            SpeechEvent::Translate(TranslateEvent::Source { session, .. }) => Some(session),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(answered, [2]);
+}

@@ -261,8 +261,10 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
         speech?.opening()
         subtitleSync?.tracksChanged()
         run("change file") { player in
-            let changed = forward ? try player.nextInFolder() : try player.previousInFolder()
-            if !changed { DispatchQueue.main.async { [self] in speech?.openRefused(loading: loading) } }
+            var changed = false
+            // Without another file the one that plays goes on, also when the step fails.
+            defer { if !changed { DispatchQueue.main.async { [self] in speech?.openRefused(loading: loading) } } }
+            changed = forward ? try player.nextInFolder() : try player.previousInFolder()
             if changed, play { try player.setPaused(paused: false) }
         }
     }
