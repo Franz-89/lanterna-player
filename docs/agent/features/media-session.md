@@ -5,7 +5,7 @@ description: Publishes playback to the OS media controls (SMTC, MPRIS, Now Playi
 tags: [media-keys, smtc, mpris, now-playing]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T17:12:52+01:00
+timestamp: 2026-12-22T17:12:25+01:00
 covers: [windows/src/media_session.rs, windows/src/media_session/**, linux/src/media_session.rs, linux/src/media_session/**, macos/Sources/Lanterna/media_session/NowPlaying.swift, macos/Sources/Lanterna/media_session/NowPlayingModel.swift, macos/Tests/LanternaTests/media_session/NowPlayingTests.swift]
 src_hash: c55277ce7bcc
 ---
