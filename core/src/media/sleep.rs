@@ -13,7 +13,7 @@ pub const FADE_MS: u64 = 10_000;
 pub const POWER_COUNTDOWN_SECS: u32 = 30;
 
 /// What the timer does when it ends.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SleepAction {
     /// Pause playback.
@@ -37,7 +37,7 @@ impl SleepAction {
 }
 
 /// What the timer waits for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub enum SleepSetting {
     #[default]
     Off,

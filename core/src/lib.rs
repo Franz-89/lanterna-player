@@ -12,6 +12,7 @@ pub mod image;
 pub mod input;
 pub mod library;
 pub mod media;
+pub mod menu;
 pub mod model3d;
 pub mod settings;
 pub mod speech;
@@ -31,7 +32,7 @@ pub use engine::player::{
 };
 pub use error::{CoreError, Result};
 pub use image::{HdrScreen, ImageFormat, ImageViewState, InfoField, InfoRow, InfoValue};
-pub use library::playlist::{FolderPlaylist, Repeat};
+pub use library::playlist::{AbLoop, FolderPlaylist, Repeat};
 pub use library::recent::{RecentEntry, RecentList, same_recent_file};
 pub use library::resume::{FilePrefs, ResumeRules, ResumeStore, SubtitleTrackChoice};
 pub use media::formats::MediaKind;
