@@ -23,6 +23,12 @@ final class GearController: NSObject {
     private(set) var isOpen = false
     /// What the panel showed last, to rebuild it only when something it lists changed.
     private var status: Status?
+    /// When the state was last read for `status`. The state is a long list to build (the labelled tracks, the chapters,
+    /// the cast, sleep and intro states) and the player reports many times a second, so a plain refresh reads it at most
+    /// every `minInterval`; the timer of the series refreshes the panel every quarter second, so a change shows at once
+    /// enough.
+    private var lastRead: CFTimeInterval = 0
+    private static let minInterval: CFTimeInterval = 0.2
 
     /// Called when the panel opens (`true`) or starts to close (`false`); on closing, whether the keyboard
     /// ring was showing.
@@ -36,7 +42,8 @@ final class GearController: NSObject {
         var original: Int64?
         var chapter: Int?
         var casting: Bool
-        var tracks: Int
+        /// The ids of the audio and subtitle tracks: a track replaced by another keeps the count.
+        var tracks: [Int64]
         var rotation: Int
         var projection: ProjectionOverride?
         var slideshowInterval: UInt32
@@ -63,6 +70,7 @@ final class GearController: NSObject {
         let state = source.state()
         let model = GearPanelModel(state: state, maxHeight: maxHeight(in: host), focusVisible: byKeyboard)
         status = makeStatus(state)
+        lastRead = CACurrentMediaTime()
         if let panel {
             panel.reset(model: model)
         } else {
@@ -96,7 +104,7 @@ final class GearController: NSObject {
         Status(
             speed: s.speed, audio: s.audioCurrent, subtitle: s.subtitleCurrent, secondary: s.secondary.current,
             original: s.secondary.original, chapter: s.chapterCurrent, casting: s.cast.casting,
-            tracks: s.audio.count + s.subtitles.count, rotation: s.rotation, projection: s.projection,
+            tracks: s.audio.map(\.id) + s.subtitles.map(\.id), rotation: s.rotation, projection: s.projection,
             slideshowInterval: s.slideshowIntervalSecs)
     }
 
@@ -105,6 +113,9 @@ final class GearController: NSObject {
     func refresh(force: Bool = false) {
         guard isOpen, let panel, let source = source() else { return }
         if panel.model.isStale(current: loadID()) { return close() }
+        let clock = CACurrentMediaTime()
+        guard force || clock - lastRead >= Self.minInterval else { return }
+        lastRead = clock
         let state = source.state()
         let now = makeStatus(state)
         guard force || now != status else { return }

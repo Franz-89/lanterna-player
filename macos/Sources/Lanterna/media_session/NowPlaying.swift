@@ -45,6 +45,13 @@ final class NowPlaying: NSObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.start() }
     }
 
+    /// Whether the file before and after the current one can be played, as the bar has it (repeat mode included).
+    func stepsChanged(hasPrevious: Bool, hasNext: Bool) {
+        guard snapshot.hasMedia, snapshot.hasPrevious != hasPrevious || snapshot.hasNext != hasNext else { return }
+        snapshot.hasPrevious = hasPrevious
+        snapshot.hasNext = hasNext
+    }
+
     func stateChanged(_ state: PlaybackState) {
         guard snapshot.hasMedia else { return }
         snapshot.position = state.position
