@@ -11,17 +11,14 @@ use crate::app::App;
 use crate::draw::Ui;
 use crate::draw::anim::Target;
 use crate::draw::widgets::WidgetId;
-use crate::input::Mods;
+use crate::input::{Mods, text_of};
 use crate::panels::overlay::OverlayKind;
 use crate::panels::overlay_input::{OverlayModel, nav_key, scroll_key};
 use crate::panels::settings::settings_panel::{
-    self, Outcome, PanelKey, Part, RowId, SettingsPanel,
+    self, Outcome, PanelKey, Part, RowId, SettingsFacts, SettingsPanel, Updates,
 };
 use crate::theme;
 use crate::video::engine::CoreEvent;
-
-/// Dip scrolled per wheel notch.
-pub(crate) const WHEEL_STEP: f32 = 48.0;
 
 /// Remembers the size of the speech models folder so that rebuilding the rows (after every
 /// change and on every progress event) does not walk the folder on the window thread each time.
@@ -141,13 +138,18 @@ impl App {
 
     /// The rows of the panel for the current settings and the space the speech models use.
     pub(crate) fn settings_rows(&self) -> Vec<settings_panel::Row> {
-        settings_panel::rows_with(
-            &self.settings,
-            self.auto_update_enabled(),
-            SPACE.with(|c| c.borrow_mut().get(Instant::now(), || self.speech_space())),
-            &self.update_check,
-            &self.models_view(),
-        )
+        let facts = SettingsFacts {
+            speech_bytes: SPACE
+                .with(|c| c.borrow_mut().get(Instant::now(), || self.speech_space())),
+            models: &self.models_view().facts(&text_of),
+            updates: Some(Updates {
+                automatic: self.auto_update_enabled(),
+                check: &self.update_check,
+                version: env!("CARGO_PKG_VERSION"),
+            }),
+            saves_beside_videos: true,
+        };
+        settings_panel::settings_rows(&self.settings, &facts, &text_of)
     }
 
     pub(crate) fn settings_model(&mut self) -> Option<&mut settings_panel::SettingsPanel> {

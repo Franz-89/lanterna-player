@@ -11,8 +11,11 @@ fn language_refresh_keeps_the_open_panel_and_replaces_the_button_label() {
         audio_languages: vec!["fr".into()],
         ..Settings::default()
     };
-    ui.open_settings(settings_panel::rows_for(&settings, true))
-        .unwrap();
+    ui.open_settings(settings_panel::rows_with(
+        &settings,
+        &settings_panel::ModelsView::unknown(),
+    ))
+    .unwrap();
     ui.set_settings_t(1.0).unwrap();
     let model = &mut ui.settings.as_mut().unwrap().model;
     model.focus = settings_panel::Stop::Row(2);
@@ -21,19 +24,22 @@ fn language_refresh_keeps_the_open_panel_and_replaces_the_button_label() {
     ui.empty_widgets[0].hover_t = 0.5;
 
     strings::set_language(Lang::De);
-    ui.refresh_language(settings_panel::rows_for(&settings, true))
-        .unwrap();
+    ui.refresh_language(settings_panel::rows_with(
+        &settings,
+        &settings_panel::ModelsView::unknown(),
+    ))
+    .unwrap();
 
     assert_eq!(ui.settings_t(), 1.0);
     let model = &ui.settings.as_ref().unwrap().model;
     assert_eq!(model.scroll, scroll);
     assert_eq!(model.focus, settings_panel::Stop::Row(2));
     let audio = model
-        .rows
+        .rows()
         .iter()
         .find(|row| row.id == settings_panel::RowId::AudioLanguage)
         .unwrap();
-    assert_eq!(audio.selected_label(), "Französisch");
+    assert_eq!(audio.selected_label(&crate::input::text_of), "Französisch");
     assert_eq!(
         ui.empty_widgets[0].kind,
         Kind::TextButton {
@@ -91,15 +97,18 @@ fn client_bounds_and_hit_testing_agree_at_fractional_dpi() {
             Some(WidgetId::OpenFile)
         );
 
-        ui.open_settings(settings_panel::rows_for(&Settings::default(), true))
-            .unwrap();
+        ui.open_settings(settings_panel::rows_with(
+            &Settings::default(),
+            &settings_panel::ModelsView::unknown(),
+        ))
+        .unwrap();
         for part in [Part::Close, Part::Toggle(0), Part::Toggle(1)] {
             let (x, y) = ui.settings_part_rect_px(part).unwrap().center();
             assert_eq!(ui.settings_hit(x as i32, y as i32), Some(Some(part)));
         }
         let model = &mut ui.settings.as_mut().unwrap().model;
         let last_segmented_row = model
-            .rows
+            .rows()
             .iter()
             .position(|row| row.id == settings_panel::RowId::CastQuality)
             .unwrap();
@@ -184,8 +193,11 @@ fn any_modal_overlay_hides_series_prompts_until_closed() {
     )));
     assert_eq!(ui.prompts.visible().count(), 2);
 
-    ui.open_settings(settings_panel::rows_for(&Settings::default(), true))
-        .unwrap();
+    ui.open_settings(settings_panel::rows_with(
+        &Settings::default(),
+        &settings_panel::ModelsView::unknown(),
+    ))
+    .unwrap();
     assert_eq!(ui.prompts.visible().count(), 0);
     ui.close_settings().unwrap();
     assert_eq!(ui.prompts.visible().count(), 2);

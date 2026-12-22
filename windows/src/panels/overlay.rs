@@ -4,8 +4,7 @@ use crate::app::App;
 use crate::draw::anim::Target;
 use crate::draw::gfx::Result;
 use crate::draw::{SettingsUi, Ui};
-use crate::panels::settings::settings_panel::{Row, SettingsPanel};
-use crate::strings::Key;
+use crate::panels::settings::settings_panel::{PanelKind, Row, SettingsPanel, rows_panel};
 use crate::theme;
 
 /// The panel the overlay shows.
@@ -107,13 +106,12 @@ impl App {
 }
 
 impl App {
-    /// Puts a panel of `rows` titled `title` in the overlay slot. Runs inside the `open` step of
+    /// Puts a panel of `rows` in the overlay slot. Runs inside the `open` step of
     /// `show_overlay`, for the panels that only list rows.
-    pub(crate) fn install_rows_panel(&mut self, rows: Vec<Row>, title: Key) {
+    pub(crate) fn install_rows_panel(&mut self, kind: PanelKind, rows: Vec<Row>) {
         self.with_ui(|ui| {
             let height = ui.settings_rect_px().h / ui.scale;
-            let mut panel = SettingsPanel::new(rows, height);
-            panel.title = title;
+            let panel = rows_panel(kind, rows, height);
             ui.replace_overlay(|_, t| SettingsUi::bare(panel, t))
         });
     }

@@ -11,6 +11,7 @@ use lanterna_core::speech::controller::{
     Abilities, Action, Controller, Input, Media, Playback, PlayerWork, Surroundings,
 };
 use lanterna_core::speech::driver::Driver;
+use lanterna_core::speech::model_policy;
 use lanterna_core::{MediaInfo, MediaProfile, Track};
 use windows::Win32::Foundation::HWND;
 
@@ -19,7 +20,7 @@ use crate::dialogs::{self, Buttons};
 use crate::menus::menu::{SpeechMenu, SpeechRun, TranslateMenu, TranslateRun};
 use crate::panels::settings::settings_panel::ModelsView;
 use crate::speech::platform::WindowsPlatform;
-use crate::speech::{self, Dirs, Phase, SpeechEvent, TPhase, TranslateEvent, gpu, logic, models};
+use crate::speech::{self, Dirs, Phase, SpeechEvent, TPhase, TranslateEvent, gpu, logic};
 use crate::strings::{self, Key};
 use crate::video::engine::{CoreEvent, Events};
 
@@ -228,7 +229,7 @@ impl App {
     }
 
     fn speech_confirm_delete(&mut self) {
-        let size = logic::megabytes(self.speech_space()).to_string();
+        let size = catalog::megabytes(self.speech_space()).to_string();
         let text = strings::text_with(Key::SpeechDeleteConfirm, &[("size", &size)]);
         self.speech_dialog(
             move |owner| SpeechEvent::DeleteAnswer(dialogs::ask(owner, &text, Buttons::YesNo)),
@@ -300,8 +301,8 @@ impl App {
     /// What the settings show about the graphics card and the processor.
     pub(crate) fn models_view(&self) -> ModelsView {
         let speech = &self.speech.controller;
-        let check = models::effective_cpu_check(
-            &models::DebugOverrides::from_env(),
+        let check = model_policy::effective_cpu_check(
+            &model_policy::DebugOverrides::from_env(),
             self.settings.translation_cpu_check.as_ref(),
             speech.session_check(),
         );

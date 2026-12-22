@@ -12,8 +12,8 @@ mod popup;
 
 pub use core::{
     Action, Aspect, AudioDevice, CastDeviceItem, CastMenu, ChapterItem, Entry, IntroMenu,
-    MenuFacts, MenuState, RecentItem, SUBTITLE_SIZES, SecondaryMenu, SleepMenu, SpeechMenu,
-    SpeechRun, SubStyleMenu, SyncMenu, TrackItem, TranslateMenu, TranslateRun,
+    MenuFacts, MenuState, RecentItem, SecondaryMenu, SleepMenu, SpeechMenu, SpeechRun,
+    SubStyleMenu, SyncMenu, TrackItem, TranslateMenu, TranslateRun,
 };
 pub use popup::*;
 

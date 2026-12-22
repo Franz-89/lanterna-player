@@ -28,6 +28,23 @@ pub fn scroll_key_offset(scroll: f32, key: Scroll, viewport: f32, max: f32, line
     }
 }
 
+/// Top and height of the scroll-bar thumb of a track starting at `top` and `viewport` tall, or `None` when
+/// everything fits. `min_thumb` is the shortest thumb allowed (never more than the track).
+pub fn scroll_thumb(
+    top: f32,
+    viewport: f32,
+    scroll: f32,
+    max_scroll: f32,
+    min_thumb: f32,
+) -> Option<(f32, f32)> {
+    if max_scroll <= 0.0 {
+        return None;
+    }
+    let h =
+        (viewport * viewport / (viewport + max_scroll)).clamp(min_thumb.min(viewport), viewport);
+    Some((top + (viewport - h) * scroll / max_scroll, h))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -91,5 +108,30 @@ mod tests {
             scroll_key_offset(10.0, Scroll::Line(-1), 300.0, 1000.0, 48.0),
             0.0
         );
+    }
+
+    #[test]
+    fn thumb_is_absent_when_everything_fits() {
+        assert_eq!(scroll_thumb(60.0, 300.0, 0.0, 0.0, 0.0), None);
+    }
+
+    #[test]
+    fn thumb_is_proportional_and_follows_the_scroll() {
+        // viewport 300, content 400: the thumb is 300 * 300 / 400 = 225 tall.
+        let (y, h) = scroll_thumb(60.0, 300.0, 0.0, 100.0, 0.0).unwrap();
+        assert_eq!((y, h), (60.0, 225.0));
+        let (y, _) = scroll_thumb(60.0, 300.0, 100.0, 100.0, 0.0).unwrap();
+        assert_eq!(y, 60.0 + 75.0);
+        let (y, _) = scroll_thumb(60.0, 300.0, 50.0, 100.0, 0.0).unwrap();
+        assert_eq!(y, 60.0 + 37.5);
+    }
+
+    #[test]
+    fn thumb_honours_the_minimum_length() {
+        let (_, h) = scroll_thumb(0.0, 100.0, 0.0, 10_000.0, 12.0).unwrap();
+        assert_eq!(h, 12.0);
+        // The minimum never exceeds the track.
+        let (_, h) = scroll_thumb(0.0, 8.0, 0.0, 10_000.0, 12.0).unwrap();
+        assert_eq!(h, 8.0);
     }
 }

@@ -21,7 +21,7 @@ pub mod shortcuts;
 pub mod statistics;
 mod text;
 
-pub use scroll::{Scroll, WHEEL_STEP, clamp_scroll, scroll_key_offset};
+pub use scroll::{Scroll, WHEEL_STEP, clamp_scroll, scroll_key_offset, scroll_thumb};
 pub use text::{SANDBOXED_ID, text_ids};
 
 /// Gives the text of a catalog entry by its name, in the interface language of the moment.

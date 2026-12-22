@@ -115,6 +115,10 @@ impl AboutPanel {
         }
     }
 
+    pub fn item_count(&self) -> usize {
+        self.components.len().max(1)
+    }
+
     fn item_h(&self) -> f32 {
         if self.components.is_empty() {
             30.0
@@ -124,7 +128,7 @@ impl AboutPanel {
     }
 
     pub fn content_height(&self) -> f32 {
-        self.layout().list_y + self.components.len().max(1) as f32 * self.item_h() + 16.0
+        self.layout().list_y + self.item_count() as f32 * self.item_h() + 16.0
     }
 
     pub fn max_scroll(&self) -> f32 {

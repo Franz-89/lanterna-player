@@ -5,6 +5,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_TAB, VK_UP,
 };
 
+use lanterna_core::panels::playlist::Outcome;
+
 use crate::app::App;
 use crate::draw::Ui;
 use crate::input::Mods;
@@ -242,8 +244,12 @@ impl App {
         if repeat && matches!(key, PanelKey::Activate | PanelKey::Tab { .. }) {
             return true;
         }
-        if let Some(part) = self.playlist_model().and_then(|panel| panel.key(key)) {
-            self.playlist_activate(part);
+        match self.playlist_model().map(|panel| panel.key(key)) {
+            Some(Outcome::Play(index)) => {
+                self.playlist_activate(Part::File(index));
+            }
+            Some(Outcome::Close) => self.close_settings(),
+            _ => {}
         }
         self.dirty_settings = true;
         self.notify_focus_changed();

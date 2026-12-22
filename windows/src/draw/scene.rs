@@ -11,6 +11,11 @@ use super::{ThumbBitmap, Ui};
 use crate::controls::bottom_bar::{self, BarMode};
 use crate::controls::thumb::CoverArt;
 use crate::empty_state::empty;
+use crate::panels::about::about_panel;
+use crate::panels::gear::gear_panel;
+use crate::panels::playlist::playlist_panel;
+use crate::panels::settings::settings_panel;
+use crate::panels::shortcuts::shortcuts_panel;
 use crate::platform::util::Rect;
 use crate::strings::{self, Lang};
 use crate::theme::{self, Color, SHADOW_PAD};
@@ -853,11 +858,11 @@ impl Scene {
                 &settings.playlist,
                 &settings.gear,
             ) {
-                (Some(about), _, _, _) => about.draw(c),
-                (_, Some(shortcuts), _, _) => shortcuts.draw(c),
-                (_, _, Some(playlist), _) => playlist.draw(c),
-                (_, _, _, Some(gear)) => gear.draw(c),
-                _ => settings.model.draw(c),
+                (Some(about), _, _, _) => about_panel::draw(about, c),
+                (_, Some(shortcuts), _, _) => shortcuts_panel::draw(shortcuts, c),
+                (_, _, Some(playlist), _) => playlist_panel::draw(playlist, c),
+                (_, _, _, Some(gear)) => gear_panel::draw(gear, c),
+                _ => settings_panel::draw(&settings.model, c),
             },
         )?;
         ui.settings_dirty.set(false);

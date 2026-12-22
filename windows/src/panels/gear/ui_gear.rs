@@ -7,7 +7,7 @@ use crate::draw::Ui;
 use crate::draw::gfx::Result;
 use crate::menus::menu::MenuState;
 use crate::panels::gear::gear_panel::{GearPanel, Part};
-use crate::panels::settings::settings_panel::SettingsPanel;
+use crate::panels::settings::settings_panel::{PanelKind, rows_panel};
 use crate::platform::util::Rect;
 use crate::theme;
 
@@ -22,7 +22,7 @@ impl Ui {
         let panel = GearPanel::new(state, max_h, loaded_at, focus_visible);
         self.replace_overlay(|_, t| SettingsUi {
             gear: Some(panel),
-            ..SettingsUi::bare(SettingsPanel::new(Vec::new(), max_h), t)
+            ..SettingsUi::bare(rows_panel(PanelKind::Settings, Vec::new(), max_h), t)
         })
     }
 
@@ -44,7 +44,7 @@ impl Ui {
     pub fn gear_rect_px(&self) -> Rect {
         let s = self.scale;
         let w = theme::GEAR_W;
-        let h = self.gear_ref().map_or(0.0, GearPanel::height);
+        let h = self.gear_ref().map_or(0.0, |g| g.height());
         let bar = self.bar_rect_px();
         let bar_right = bar.right() / s;
         let bar_top = bar.y / s;

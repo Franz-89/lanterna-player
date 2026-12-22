@@ -4,13 +4,11 @@ use super::settings::settings_elem_children;
 use super::settings::settings_elem_info;
 use super::settings::settings_elem_parent;
 use crate::panels::settings::settings_panel::RowId;
-use crate::panels::settings::settings_panel::SettingsPanel;
 use lanterna_core::Settings;
 
 use super::*;
-use crate::panels::settings::settings_panel::{ModelsView, UpdateCheckStatus, rows_with};
-use crate::speech::gpu::{CpuInfo, GIB, GpuInfo, Hardware};
-use crate::speech::logic::Gpu;
+use crate::panels::settings::settings_panel::{ModelsView, PanelKind, rows_panel, rows_with};
+use lanterna_core::speech::model_policy::{CpuInfo, GIB, Gpu, GpuInfo, Hardware};
 
 fn make_hw(gpu: Gpu, vram: u64) -> Arc<Hardware> {
     Arc::new(Hardware {
@@ -39,10 +37,7 @@ fn uia_providers_survive_a_row_rebuild() {
     let gpu_view = ModelsView::from_hardware(Some(make_hw(Gpu::Discrete, 12 * GIB)), 8 * GIB, None);
     let cpu_view = ModelsView::from_hardware(Some(make_hw(Gpu::None, 0)), 8 * GIB, None);
 
-    let mut panel = SettingsPanel::new(
-        rows_with(&s, true, 0, &UpdateCheckStatus::Idle, &gpu_view),
-        700.0,
-    );
+    let mut panel = rows_panel(PanelKind::Settings, rows_with(&s, &gpu_view), 700.0);
     let translate_auto = ElemId::SettingRow(RowId::TranslateAuto);
     let tr_light = ElemId::SettingSegment(RowId::TranslationModel, 1);
     let proc_check = ElemId::SettingRow(RowId::ProcessorCheck);
@@ -61,7 +56,7 @@ fn uia_providers_survive_a_row_rebuild() {
     assert_eq!(settings_elem_parent(&panel, proc_check), None);
 
     // Rebuild with ProcessorCheck inserted directly before TranslateAuto.
-    panel.set_rows(rows_with(&s, true, 0, &UpdateCheckStatus::Idle, &cpu_view));
+    panel.set_rows(rows_with(&s, &cpu_view));
     assert_eq!(translate_auto.code(), before_code);
     let (after_info, _) =
         settings_elem_info(&panel, translate_auto).expect("TranslateAuto still resolves to itself");
@@ -80,7 +75,7 @@ fn uia_providers_survive_a_row_rebuild() {
     assert!(settings_elem_children(&panel, ElemId::SettingsPane).contains(&proc_check));
 
     // Rebuild back without ProcessorCheck: its provider becomes unavailable, never aliasing TranslateAuto.
-    panel.set_rows(rows_with(&s, true, 0, &UpdateCheckStatus::Idle, &gpu_view));
+    panel.set_rows(rows_with(&s, &gpu_view));
     assert!(
         settings_elem_info(&panel, proc_check).is_none(),
         "vanished row must be unavailable"
@@ -101,10 +96,7 @@ fn a_disabled_segment_is_reported_not_enabled_nor_focusable() {
     let s = Settings::default();
     // 6 GiB discrete GPU: TranslationModel Accurate (choice 2) is disabled; Auto (0) and Light (1) enabled.
     let view_6gb = ModelsView::from_hardware(Some(make_hw(Gpu::Discrete, 6 * GIB)), 8 * GIB, None);
-    let panel_6gb = SettingsPanel::new(
-        rows_with(&s, true, 0, &UpdateCheckStatus::Idle, &view_6gb),
-        700.0,
-    );
+    let panel_6gb = rows_panel(PanelKind::Settings, rows_with(&s, &view_6gb), 700.0);
 
     let (disabled_seg, disabled_rect) = settings_elem_info(
         &panel_6gb,
@@ -135,10 +127,7 @@ fn a_disabled_segment_is_reported_not_enabled_nor_focusable() {
 
     // No GPU: SpeechModel Accurate (choice 1) is disabled and not focusable.
     let view_no_gpu = ModelsView::from_hardware(Some(make_hw(Gpu::None, 0)), 8 * GIB, None);
-    let panel_no_gpu = SettingsPanel::new(
-        rows_with(&s, true, 0, &UpdateCheckStatus::Idle, &view_no_gpu),
-        700.0,
-    );
+    let panel_no_gpu = rows_panel(PanelKind::Settings, rows_with(&s, &view_no_gpu), 700.0);
     let (speech_acc, _) =
         settings_elem_info(&panel_no_gpu, ElemId::SettingSegment(RowId::SpeechModel, 1)).unwrap();
     assert!(!speech_acc.enabled);

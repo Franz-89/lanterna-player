@@ -21,7 +21,7 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
 use super::procs::{Job, start_in_job};
-use super::{gpu, models, translate};
+use super::{gpu, translate};
 use crate::dialogs::{self, Buttons};
 use crate::strings::{self, Key};
 use crate::updates::download::fetch_verified;
@@ -85,7 +85,8 @@ fn tar() -> Command {
 
 impl Platform for WindowsPlatform {
     type Server = TiedChild<Job>;
-    const TRANSLATION_POLICY: TranslationPolicy = models::POLICY;
+    /// The translation runs on the processor when the graphics card cannot hold the light model.
+    const TRANSLATION_POLICY: TranslationPolicy = TranslationPolicy::CpuFallback;
 
     fn send(&self, event: SpeechEvent) {
         self.events.push(CoreEvent::Speech(event));

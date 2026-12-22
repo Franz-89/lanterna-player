@@ -260,6 +260,15 @@ impl<Load: Copy + PartialEq> GearPanel<Load> {
         true
     }
 
+    /// Goes back from `page` to the one that opens it, whatever page shows.
+    pub fn close_page(&mut self, page: GearPage, state: &MenuState) -> Outcome {
+        let Some(parent) = page.parent() else {
+            return Outcome::None;
+        };
+        self.switch_view(parent, state, Some(page));
+        Outcome::Navigated
+    }
+
     fn activate_stop(&mut self, stop: Stop, state: &MenuState) -> Outcome {
         match stop {
             Stop::Back => {

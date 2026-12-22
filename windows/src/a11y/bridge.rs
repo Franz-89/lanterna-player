@@ -102,7 +102,7 @@ impl App {
                 let mut out = vec![ElemId::AboutClose, ElemId::AboutVersion];
                 out.extend(a.has_licences.then_some(ElemId::AboutLicences));
                 out.extend(a.has_notices.then_some(ElemId::AboutNotices));
-                out.extend((0..a.item_texts().len()).map(ElemId::AboutItem));
+                out.extend((0..a.item_count()).map(ElemId::AboutItem));
                 out
             }
             ElemId::ShortcutsPane => {
@@ -341,7 +341,7 @@ impl App {
                     .ui
                     .as_ref()
                     .and_then(|u| u.settings.as_ref())
-                    .and_then(|s| s.model.rows.get(i))
+                    .and_then(|s| s.model.rows().get(i))
                     .and_then(|r| {
                         u8::try_from(j)
                             .ok()
@@ -352,7 +352,7 @@ impl App {
                     .ui
                     .as_ref()
                     .and_then(|u| u.settings.as_ref())
-                    .and_then(|s| s.model.rows.get(i))
+                    .and_then(|s| s.model.rows().get(i))
                     .map_or(ElemId::SettingsPane, |r| ElemId::SettingRow(r.id)),
                 None => ElemId::SettingsPane,
             });
@@ -410,7 +410,7 @@ impl App {
                 .and_then(|u| u.settings.as_ref())
                 .and_then(|s| match s.model.focus {
                     Stop::Close => Some(ElemId::SettingsClose),
-                    Stop::Row(i) => s.model.rows.get(i).map(|r| ElemId::SettingRow(r.id)),
+                    Stop::Row(i) => s.model.rows().get(i).map(|r| ElemId::SettingRow(r.id)),
                 });
         }
         self.focus.map(ElemId::Bar)
@@ -446,7 +446,7 @@ impl App {
                 };
                 let invokable = self
                     .settings_model()
-                    .and_then(|m| m.rows.get(i))
+                    .and_then(|m| m.rows().get(i))
                     .is_some_and(|r| {
                         matches!(r.control, Control::Stepper { .. } | Control::Action { .. })
                     });
@@ -507,7 +507,7 @@ impl App {
                 };
                 let toggleable = self
                     .settings_model()
-                    .and_then(|m| m.rows.get(i))
+                    .and_then(|m| m.rows().get(i))
                     .is_some_and(|r| matches!(r.control, Control::Switch { .. }));
                 toggleable && self.settings_click(Part::Toggle(i))
             }
