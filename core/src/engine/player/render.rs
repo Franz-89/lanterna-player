@@ -40,9 +40,11 @@ impl Player {
     /// (black before any file is loaded). Returns whether mpv reported a new frame since the last
     /// call; swap buffers and call [`Player::report_swap`] only then.
     pub fn render_frame(&self, fbo: i32, width: i32, height: i32, flip_y: bool) -> Result<bool> {
-        let new_frame = self.draw_frame(fbo, width, height, flip_y)?;
-        *lock(&self.shared.surface) = Some((width, height));
-        Ok(new_frame)
+        // Before the draw: mpv reports the size during it, and the event thread then reads this one.
+        if width > 0 && height > 0 {
+            *lock(&self.shared.surface) = Some((width, height));
+        }
+        self.draw_frame(fbo, width, height, flip_y)
     }
 
     /// [`Player::render_frame`] for a target that is not the host's surface.

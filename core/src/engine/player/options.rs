@@ -51,7 +51,7 @@ impl Player {
     /// Hides the original subtitles while their translation is on its way, or shows them again.
     pub fn set_subtitle_visibility(&self, visible: bool) -> Result<()> {
         let s = self.alive()?;
-        let _options = lock(&s.still_options);
+        let _options = s.lock_to_set("sub-visibility");
         s.mpv
             .set_property_string("sub-visibility", if visible { "yes" } else { "no" })
     }
@@ -402,7 +402,7 @@ impl Player {
     /// player behaviour belongs in the typed methods above.
     pub fn set_mpv_property(&self, name: &str, value: &str) -> Result<()> {
         let s = self.alive()?;
-        let _options = still::is_still_option(name).then(|| lock(&s.still_options));
+        let _options = still::is_still_option(name).then(|| s.lock_to_set(name));
         s.mpv.set_property_string(name, value)
     }
 

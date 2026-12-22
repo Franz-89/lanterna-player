@@ -58,6 +58,15 @@ pub(super) fn is_still_option(name: &str) -> bool {
         .any(|list| list.iter().any(|(option, _)| *option == name))
 }
 
+/// How often each of [`NO_SUBTITLES`] was set by someone else than a screenshot.
+pub(super) type SubtitleWrites = [u64; NO_SUBTITLES.len()];
+
+/// Subtitles hidden for a capture that does not keep the lock.
+struct Hidden<'a> {
+    held: Held<'a>,
+    writes: SubtitleWrites,
+}
+
 /// mpv options with other values for as long as this lives. Dropping it puts the previous values back,
 /// also when what it was made for fails.
 struct Held<'a> {
@@ -144,6 +153,36 @@ fn upright_size(dw: i64, dh: i64, rotate: i64) -> Option<(u32, u32)> {
 }
 
 impl Shared {
+    /// The lock over the options of [`is_still_option`], to set `name`.
+    pub(super) fn lock_to_set(&self, name: &str) -> MutexGuard<'_, SubtitleWrites> {
+        let mut writes = lock(&self.still_options);
+        if let Some(i) = NO_SUBTITLES.iter().position(|(option, _)| *option == name) {
+            writes[i] += 1;
+        }
+        writes
+    }
+
+    fn hide_subtitles(&self) -> Hidden<'_> {
+        let writes = lock(&self.still_options);
+        Hidden {
+            held: Held::new(&self.mpv, &NO_SUBTITLES),
+            writes: *writes,
+        }
+    }
+
+    /// Puts back what [`Shared::hide_subtitles`] changed, except what was set since: that is wanted now.
+    fn show_subtitles(&self, mut hidden: Hidden) {
+        let writes = lock(&self.still_options);
+        hidden.held.before.retain(|(name, _)| {
+            NO_SUBTITLES
+                .iter()
+                .position(|(option, _)| option == name)
+                .is_none_or(|i| writes[i] == hidden.writes[i])
+        });
+        // Within the lock.
+        drop(hidden);
+    }
+
     /// Waits until mpv shows the picture with the log colours that are set. The hook works at once, the
     /// filter that retags the picture only with the next frame it passes; between the two the colours are
     /// neither the old nor the new ones. Never on the GL thread, nor with the file lock held.
@@ -207,9 +246,14 @@ impl Shared {
         self.wait_for_log_colors();
         match self.capture()? {
             Capture::Mpv(mode) => {
-                let _options = lock(&self.still_options);
-                let _held = (mode == "window").then(|| Held::new(&self.mpv, &NO_SUBTITLES));
-                self.mpv.command(&["screenshot-to-file", path, mode])
+                // The command returns when the PNG is written, which takes seconds for a large picture:
+                // nobody waits for it, so the lock is not kept.
+                let hidden = (mode == "window").then(|| self.hide_subtitles());
+                let result = self.mpv.command(&["screenshot-to-file", path, mode]);
+                if let Some(hidden) = hidden {
+                    self.show_subtitles(hidden);
+                }
+                result
             }
             Capture::Host(still) => {
                 // The lock is not kept: the host's GL thread takes it to draw.

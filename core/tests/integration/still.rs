@@ -722,6 +722,70 @@ fn the_values_of_a_still_do_not_reach_the_next_picture() {
     });
 }
 
+/// A large PNG takes a second or more to write: the picture is zoomed and the next file opens meanwhile.
+#[test]
+fn nobody_waits_for_a_large_capture_to_be_written() {
+    run_mpv(120, |dll| {
+        let Some(_gl) = Context::new() else { return };
+        let stage = Stage::new(&dll);
+        let (large, next) = (
+            stage.f.data.path().join("large.bmp"),
+            stage.f.data.path().join("next.bmp"),
+        );
+        let mut noise = quarters(6000, 4000);
+        let mut seed = 1u32;
+        for byte in &mut noise[54..] {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            *byte = seed as u8;
+        }
+        std::fs::write(&large, noise).unwrap();
+        std::fs::write(&next, quarters(400, 200)).unwrap();
+        stage.player().open(&large).unwrap();
+        stage.run(Duration::from_millis(2000));
+        let zoom = || -> f64 {
+            let text = stage.player().mpv_property("video-zoom").unwrap();
+            text.parse().unwrap()
+        };
+        assert_eq!(zoom(), 0.0);
+
+        let (player, path) = (
+            stage.player().clone(),
+            stage.f.data.path().join("large.png"),
+        );
+        let shot = std::thread::spawn(move || player.screenshot(&path));
+        stage.run(Duration::from_millis(100));
+        assert!(!shot.is_finished(), "the capture is too fast for this test");
+        let began = Instant::now();
+        stage.player().zoom_image(4.0, None).unwrap();
+        while zoom() == 0.0 {
+            assert!(!shot.is_finished(), "the zoom waited for the capture");
+            stage.run(Duration::from_millis(5));
+        }
+        let zoomed = began.elapsed();
+        let before = stage.f.rec.loaded.lock().unwrap().len();
+        stage.player().open(&next).unwrap();
+        while stage.f.rec.loaded.lock().unwrap().len() == before {
+            assert!(!shot.is_finished(), "the next file waited for the capture");
+            stage.run(Duration::from_millis(5));
+        }
+        eprintln!(
+            "zoomed after {zoomed:?}, next file after {:?}",
+            began.elapsed()
+        );
+        while !shot.is_finished() {
+            stage.run(Duration::from_millis(20));
+        }
+        eprintln!(
+            "written after {:?}: {:?}",
+            began.elapsed(),
+            shot.join().unwrap()
+        );
+        stage.close();
+    });
+}
+
 #[test]
 fn a_sphere_without_a_picture_is_not_saved() {
     if !sample_or_skip("360-equirect-mono-audio.mp4", true) {

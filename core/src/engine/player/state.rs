@@ -241,7 +241,7 @@ pub(super) struct Shared {
     pub(super) v360_apply: Mutex<()>,
     /// Held while one of the options a screenshot changes for a moment (`still::is_still_option`) is read
     /// to be put back, or set. Nothing else is locked under it.
-    pub(super) still_options: Mutex<()>,
+    pub(super) still_options: Mutex<still::SubtitleWrites>,
     /// A still was drawn since the last file started.
     pub(super) still_drawn: AtomicBool,
     /// Path of the installed shader, in the form mpv takes.

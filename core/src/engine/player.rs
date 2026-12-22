@@ -5,7 +5,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::mpsc::{Receiver, channel};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{JoinHandle, ThreadId};
 use std::time::{Duration, Instant};
 
@@ -333,7 +333,7 @@ impl Player {
                 dynamic: None,
             }),
             v360_apply: Mutex::new(()),
-            still_options: Mutex::new(()),
+            still_options: Mutex::default(),
             still_drawn: AtomicBool::new(false),
             shader_path,
             view_dirty: Mutex::new(false),

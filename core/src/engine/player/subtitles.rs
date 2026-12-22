@@ -225,7 +225,7 @@ impl Shared {
             other => other?,
         }
         {
-            let _options = lock(&self.still_options);
+            let _options = self.lock_to_set("secondary-sub-visibility");
             self.mpv
                 .set_property_bool("file-local-options/secondary-sub-visibility", true)?;
         }
