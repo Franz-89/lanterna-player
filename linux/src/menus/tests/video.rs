@@ -264,6 +264,53 @@ fn a_picture_menu_leads_the_playback_submenu_with_the_folder_and_the_slideshow()
 }
 
 #[test]
+fn the_motion_entry_follows_the_slideshow_only_for_a_picture_with_a_clip() {
+    i18n::set_language(i18n::Lang::En);
+    let mut s = picture_state();
+    assert!(entry_for(&build(&s), &Action::ToggleMotion).is_none());
+    s.can_motion = true;
+    let e = build(&s);
+    let playback = items(&e[2]);
+    let actions: Vec<&Action> = playback
+        .iter()
+        .filter_map(|e| match e {
+            Entry::Item { action, .. } => Some(action),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        actions[..4],
+        [
+            &Action::PreviousFile,
+            &Action::NextFile,
+            &Action::ToggleSlideshow,
+            &Action::ToggleMotion
+        ]
+    );
+    assert!(matches!(&playback[4], Entry::Separator));
+    // It says what it does now, with the key of the picture scope, and carries no check.
+    assert!(matches!(
+        &playback[3],
+        Entry::Item { label, enabled: true, checked: false, radio: false, .. }
+            if label.starts_with(i18n::text(Key::MotionPlay)) && label.contains("(L)")
+    ));
+    s.motion = true;
+    assert!(matches!(
+        entry_for(&build(&s), &Action::ToggleMotion),
+        Some(Entry::Item { label, checked: false, .. })
+            if label.starts_with(i18n::text(Key::MotionStop)) && label.contains("(L)")
+    ));
+    // Not offered (a sphere, no file): not listed. A video never has it.
+    s.can_motion = false;
+    assert!(entry_for(&build(&s), &Action::ToggleMotion).is_none());
+    let video = MenuState {
+        can_motion: true,
+        ..state()
+    };
+    assert!(entry_for(&build(&video), &Action::ToggleMotion).is_none());
+}
+
+#[test]
 fn the_slideshow_needs_a_folder_and_shows_when_it_runs() {
     i18n::set_language(i18n::Lang::En);
     let mut s = picture_state();

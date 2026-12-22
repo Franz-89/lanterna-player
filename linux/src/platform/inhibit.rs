@@ -2,10 +2,11 @@
 //!
 //! GTK's `Application::inhibit` talks to the session (GNOME's session manager, or the desktop
 //! portal in a sandbox), so the same code works on Wayland and X11. What to hold is the core's
-//! decision (`keep_awake`): playing a video, a playing animation or a running slideshow holds both
-//! the idle (screen blanking, screensaver) and the suspend inhibitor; an audio-only file holds only
-//! the suspend one, so the screen may still blank while music plays (what mpv does as well: its
-//! `stop-screensaver` only applies while there is a video track); a still picture holds nothing.
+//! decision (`keep_awake`): playing a video, a playing animation, a running slideshow or the clip
+//! of a motion photo holds both the idle (screen blanking, screensaver) and the suspend
+//! inhibitor; an audio-only file holds only the suspend one, so the screen may still blank while
+//! music plays (what mpv does as well: its `stop-screensaver` only applies while there is a video
+//! track); a still picture holds nothing.
 //! Pausing, the end of the file, closing the window and the empty state release it.
 
 use std::cell::Cell;
@@ -111,7 +112,7 @@ impl Inner {
             self.profile.get(),
             st.paused,
             st.eof_reached,
-            st.slideshow,
+            st.picture_in_motion(),
         ));
         if want == self.held.get() || (want.is_some() && want == self.refused.get()) {
             return;

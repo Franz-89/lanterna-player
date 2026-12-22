@@ -43,6 +43,16 @@ final class AccessibilityTests: XCTestCase {
         XCTAssertEqual(bar.volume.accessibilityValueDescription(), "0 per cento")
     }
 
+    func testTheMotionButtonSaysWhatItDoesAndWhetherTheClipPlays() {
+        bar.apply(BarModel(hasMedia: true, canMotion: true), force: true)
+        XCTAssertEqual(bar.motion.accessibilityLabel(), Strings.text(.motionPlay))
+        XCTAssertTrue(bar.motion.isEnabled)
+        XCTAssertFalse(bar.motion.isActive)
+        bar.apply(BarModel(hasMedia: true, canMotion: true, motionOn: true))
+        XCTAssertEqual(bar.motion.accessibilityLabel(), Strings.text(.motionStop))
+        XCTAssertTrue(bar.motion.isActive)
+    }
+
     func testTimesAreValuesOfTheirLabels() {
         XCTAssertEqual(bar.elapsed.accessibilityValue() as? String, "1:23")
         XCTAssertEqual(bar.total.accessibilityValue() as? String, "4:56")

@@ -130,7 +130,7 @@ impl App {
             self.profile,
             self.st.paused,
             self.st.eof_reached,
-            self.st.slideshow,
+            self.st.picture_in_motion(),
         );
         if self.integrations.sleep.as_ref().map(SleepGuard::hold) != want {
             self.integrations.sleep = want.map(SleepGuard::new);

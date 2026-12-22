@@ -74,6 +74,8 @@ impl App {
             loading: self.loading,
             image_zoomed: self.image_view_state().is_some_and(|s| !s.fit),
             slideshow: self.st.slideshow,
+            can_motion: self.motion_offered(),
+            motion: self.st.motion,
             can_slideshow: self.folder.is_some_and(|(_, count)| count > 1),
             gear_open: self.gear_open,
             image_info_open: self.image_info_poll.is_some(),

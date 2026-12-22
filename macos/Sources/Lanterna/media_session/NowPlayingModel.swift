@@ -21,7 +21,7 @@ struct MediaSnapshot: Equatable {
     var hasNext = false
     /// What the open file offers: a picture has no play/pause and, unless it is an animation, no time.
     var profile = defaultMediaProfile()
-    /// The slideshow of pictures runs.
+    /// The picture is in motion: the slideshow of pictures runs, or the clip of a motion photo plays.
     var slideshow = false
 
     var playing: Bool { hasMedia && profile.playPause && !paused && !ended }

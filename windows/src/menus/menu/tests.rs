@@ -1426,3 +1426,31 @@ fn picture_information_entry_is_offered_for_a_picture_and_not_for_a_video() {
         }
     )));
 }
+
+#[test]
+fn the_motion_entry_follows_slideshow_only_for_a_picture_with_a_clip() {
+    let image = |can_motion: bool, motion: bool| MenuState {
+        has_media: true,
+        profile: MediaProfile::for_kind(MediaKind::Image),
+        can_motion,
+        motion,
+        ..MenuState::default()
+    };
+    let items = |s: &MenuState| -> Vec<Action> {
+        build(s)
+            .into_iter()
+            .flat_map(|e| match e {
+                Entry::Submenu { items, .. } => items,
+                other => vec![other],
+            })
+            .filter_map(|e| match e {
+                Entry::Item { action, .. } => Some(action),
+                _ => None,
+            })
+            .collect()
+    };
+    assert!(!items(&image(false, false)).contains(&Action::ToggleMotion));
+    let with = items(&image(true, false));
+    let at = |a: Action| with.iter().position(|x| *x == a).unwrap();
+    assert_eq!(at(Action::ToggleMotion), at(Action::ToggleSlideshow) + 1);
+}

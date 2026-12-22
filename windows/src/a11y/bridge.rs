@@ -487,6 +487,13 @@ impl App {
                 }
                 usable
             }
+            ElemId::Bar(WidgetId::Motion) => {
+                let usable = self.bar_info(WidgetId::Motion).is_some_and(|i| i.enabled);
+                if usable {
+                    self.execute(Command::ToggleMotion);
+                }
+                usable
+            }
             ElemId::Bar(WidgetId::Info) => {
                 let usable = self.bar_info(WidgetId::Info).is_some_and(|i| i.enabled);
                 if usable {

@@ -69,6 +69,8 @@ pub enum WidgetId {
     Zoom,
     /// Image mode: turns the picture a quarter turn clockwise.
     Rotate,
+    /// Image mode: plays the clip of a motion photo, or brings the picture back.
+    Motion,
     /// Image mode: starts or stops the slideshow.
     Slideshow,
     /// Image mode: opens or closes the information panel of the picture.
@@ -114,6 +116,8 @@ pub struct LayoutParams {
     /// The Picture-in-Picture button may be shown (not for audio).
     pub pip_allowed: bool,
     pub cast: bool,
+    /// Image bar: the motion button takes part in the layout.
+    pub motion: bool,
     /// The file can be played and paused (an animation; not a still picture).
     pub play_pause: bool,
     /// The file has a timeline: the times and the seek bar are shown.
@@ -132,6 +136,7 @@ impl Default for LayoutParams {
             mode: BarMode::Full,
             pip_allowed: true,
             cast: false,
+            motion: false,
             play_pause: true,
             timeline: true,
             volume_expand_t: 0.0,

@@ -1,7 +1,8 @@
-//! XMP packets: the value lookup both spherical formats share, and the panorama properties of
-//! Google's photo format (`GPano`) that tell a picture is a sphere, how much of it and how it was held.
+//! The panorama properties of Google's photo format (`GPano`) that tell a picture is a sphere, how
+//! much of it and how it was held.
 
 use super::*;
+use crate::common::xmp::value;
 
 /// The namespace the `GPano` properties belong to; the prefix bound to it is read from the packet.
 const GPANO_NS: &str = "http://ns.google.com/photos/1.0/panorama/";
@@ -9,23 +10,6 @@ const GPANO_NS: &str = "http://ns.google.com/photos/1.0/panorama/";
 /// Longest side-to-side difference from 2:1, as a fraction of 2, that still counts as an
 /// equirectangular shape.
 const SHAPE_SLACK: f64 = 0.02;
-
-/// Value of an XMP property written either as `<name>value</name>` or `name="value"` (single
-/// quotes and spaces around the `=` are fine).
-pub(super) fn value<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
-    let open = format!("<{name}>");
-    if let Some(i) = xml.find(&open) {
-        let rest = &xml[i + open.len()..];
-        return Some(rest[..rest.find('<')?].trim());
-    }
-    xml.match_indices(name).find_map(|(i, _)| {
-        let rest = xml[i + name.len()..].trim_start().strip_prefix('=')?;
-        let rest = rest.trim_start();
-        let quote = rest.chars().next().filter(|q| matches!(q, '"' | '\''))?;
-        let rest = &rest[1..];
-        Some(rest[..rest.find(quote)?].trim())
-    })
-}
 
 /// A finite number out of a property.
 fn number(xml: &str, name: &str) -> Option<f64> {

@@ -21,6 +21,7 @@ impl Inner {
         let gear_open = self.gear_showing();
         let image_info_open = self.image_info_showing();
         let image_zoomed = self.image_view_state().is_some_and(|v| !v.fit);
+        let can_motion = self.motion_offered();
         let s = self.s.borrow();
         BarView {
             has_media: s.wanted,
@@ -41,6 +42,8 @@ impl Inner {
             image_zoomed,
             slideshow: st.slideshow,
             can_slideshow: s.folder.is_some_and(|(_, count)| count > 1),
+            can_motion,
+            motion: st.motion,
             gear_open,
             image_info_open,
             cast_available,

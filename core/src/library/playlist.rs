@@ -1,6 +1,7 @@
 //! Playlists from a folder's media files or an explicit selection.
 
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -271,6 +272,9 @@ pub struct FolderPlaylist {
     index: usize,
     repeat: Repeat,
     shuffle: Option<Shuffle>,
+    /// Whether an entry is the clip of the photo beside it, for the entries that were looked at.
+    /// It lives with the playlist: a new folder or selection reads the files again.
+    clips: HashMap<PathBuf, bool>,
 }
 
 // Directory aliases can name the same recording. The part names still belong to that directory
@@ -289,6 +293,7 @@ impl FolderPlaylist {
             index,
             repeat: Repeat::Off,
             shuffle: None,
+            clips: HashMap::new(),
         }
     }
 
@@ -560,6 +565,17 @@ impl FolderPlaylist {
 
     pub fn items(&self) -> &[PathBuf] {
         &self.items
+    }
+
+    /// Whether `entry` was found to be the clip of a Live Photo (`Some(true)`) or not (`Some(false)`);
+    /// `None` before it was looked at.
+    pub fn remembered_clip(&self, entry: &Path) -> Option<bool> {
+        self.clips.get(entry).copied()
+    }
+
+    /// Remembers what was found for `entry` for as long as this playlist lives.
+    pub fn remember_clip(&mut self, entry: PathBuf, is_clip: bool) {
+        self.clips.insert(entry, is_clip);
     }
 
     pub fn index(&self) -> usize {

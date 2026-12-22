@@ -148,9 +148,10 @@ pub(super) fn zoom_submenu(s: &MenuState, scope: KeyScope) -> Entry {
     }
 }
 
-/// What the Playback submenu starts with for a picture: the folder and the slideshow.
+/// What the Playback submenu starts with for a picture: the folder, the slideshow and the motion
+/// of a photo.
 pub(super) fn picture_playback(s: &MenuState, scope: KeyScope) -> Vec<Entry> {
-    vec![
+    let mut entries = vec![
         plain(
             Action::PreviousFile,
             menu_keys_in(i18n::acc_previous(), &[Command::PreviousFile], scope),
@@ -174,6 +175,24 @@ pub(super) fn picture_playback(s: &MenuState, scope: KeyScope) -> Vec<Entry> {
             s.has_media && (s.slideshow || s.playlist_count > 1),
             None,
         ),
-        Entry::Separator,
-    ]
+    ];
+    // The label says what the entry does now, so it carries no check.
+    if s.has_media && s.can_motion {
+        entries.push(plain(
+            Action::ToggleMotion,
+            menu_keys_in(
+                i18n::text(if s.motion {
+                    Key::MotionStop
+                } else {
+                    Key::MotionPlay
+                }),
+                &[Command::ToggleMotion],
+                scope,
+            ),
+            true,
+            None,
+        ));
+    }
+    entries.push(Entry::Separator);
+    entries
 }

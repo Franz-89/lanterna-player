@@ -28,6 +28,7 @@ pub(crate) struct TooltipState {
     pub show_remaining: bool,
     pub image_zoomed: bool,
     pub slideshow: bool,
+    pub motion: bool,
     pub scope: Option<input::KeyScope>,
 }
 
@@ -84,6 +85,14 @@ pub(crate) fn tooltip_for_widget(id: WidgetId, state: TooltipState) -> Option<St
                 Key::SlideshowStart
             }),
             Command::ToggleSlideshow,
+        ),
+        WidgetId::Motion => with_key(
+            strings::text(if state.motion {
+                Key::MotionStop
+            } else {
+                Key::MotionPlay
+            }),
+            Command::ToggleMotion,
         ),
         WidgetId::Info => with_key(strings::text(Key::ImageInfo), Command::ShowImageInfo),
         WidgetId::Settings => strings::settings_title().to_string(),
@@ -458,6 +467,7 @@ impl App {
                 show_remaining: self.show_remaining,
                 image_zoomed: self.image_view_state().is_some_and(|s| !s.fit),
                 slideshow: self.st.slideshow,
+                motion: self.st.motion,
                 scope: Some(self.key_scope()),
             },
         )

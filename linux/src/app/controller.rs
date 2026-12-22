@@ -340,6 +340,16 @@ impl Controller {
         self.media.borrow().clone()
     }
 
+    /// The open picture has a clip that can play (a motion photo). Read at every redraw of the
+    /// bar, so it does not copy the file's information.
+    pub fn has_motion(&self) -> bool {
+        self.media
+            .borrow()
+            .as_ref()
+            .and_then(|m| m.image.as_ref())
+            .is_some_and(|image| image.motion)
+    }
+
     /// The folder of the settings, where small state files of the app (the audio window's width)
     /// live too.
     pub fn config_dir(&self) -> &Path {
