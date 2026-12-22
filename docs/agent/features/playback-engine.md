@@ -5,9 +5,9 @@ description: Player facade over libmpv in core: load, transport, options, state 
 tags: [core, playback, mpv]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T04:25:54+01:00
+timestamp: 2026-12-22T04:47:00+01:00
 covers: [core/src/engine.rs, core/src/engine/player.rs, core/src/engine/player/bitstream.rs, core/src/engine/player/load.rs, core/src/engine/player/transport.rs, core/src/engine/player/options.rs, core/src/engine/player/types.rs, core/src/engine/player/media_info.rs, core/src/engine/player/speed_watch.rs, core/src/engine/player/level.rs, core/src/engine/player/dialogue.rs, core/src/engine/player/view.rs, core/src/engine/player/subtitle_style.rs, core/src/engine/player/tests.rs, core/src/common/time_format.rs, core/src/common/time_format/**, core/tests/integration/playback.rs, core/tests/integration/passthrough.rs, core/tests/integration/spatial.rs]
-src_hash: 226b3ff19e16
+src_hash: 0c7ca33feb33
 ---
 PURPOSE: one UI-agnostic `Player` that all three apps drive. It owns one libmpv handle, one event thread, playback state, per-file track/option choice, resume, network source identity, the folder playlist and the 360 view. Apps only draw and marshal callbacks; they never talk to libmpv directly.
 ENTRY: `core/src/engine/player.rs` Player::new(PlayerConfig, Arc<dyn PlayerListener>) → Arc<Player>; Player::shutdown (also on Drop)
@@ -20,7 +20,7 @@ FLOW:
   HTTP(S) Player::open_address → validate → Shared::load_address → load_file with per-file protocol restrictions, clear local playlist and skip disk projection detection.
 3. mpv fires `on_preloaded` before any decoder exists → Shared::on_preloaded: waits ≤3 s for detection (DETECT_TIMEOUT, else plays flat), reads `track-list`, applies stored per-file prefs (sub/audio delay, rotation and speed for direct opens), runs `choose_tracks_with_file_prefs` and sets `aid`/`sid`, prepares the dialogue filter, sets the projection, builds `MediaInfo`, sets `file-local-options/start` from the explicitly opened part or the resume store, stores everything in `FileCtx::pending`. Choosing here costs no decoder restart.
 4. FILE_LOADED (events.rs) consumes `pending` → listener `on_file_loaded(MediaInfo)`; later property changes → `on_state_changed(PlaybackState)`; end of file → `on_end_of_file(EndReason)`.
-5. `Shared::open_plan` = Insta360 plan, else GoPro MAX plan (`gopro::open`, skipped with `render_api`; `Eac` comes only from the plan, never from the detection worker). Merged graphs are video only, so audio selection is ordinary; `default_audio` is the fallback audio track in `apply_choice`. Insta360 merged files: `speed_watch.rs` samples the clock every 250 ms (WATCH_INTERVAL) and, when the PC cannot keep real time, `on_too_slow` switches to the LRV preview next to the file (`switch_to_preview`) or calls `on_slow_playback`; a failed preview reloads the original (`recover_from_failed_preview`). One action per opened file.
+5. `Shared::open_plan` = Insta360 plan, else GoPro MAX plan (`gopro::open`; `Eac` and its `EacLayout` come only from the plan, never from the detection worker). Merged graphs are video only, so audio selection is ordinary; `default_audio` is the fallback audio track in `apply_choice`. Insta360 merged files: `speed_watch.rs` samples the clock every 250 ms (WATCH_INTERVAL) and, when the PC cannot keep real time, `on_too_slow` switches to the LRV preview next to the file (`switch_to_preview`) or calls `on_slow_playback`; a failed preview reloads the original (`recover_from_failed_preview`). One action per opened file.
   Windows and Linux ask about full resolution before `Player::open` or `open_files` for eligible explicit LRV opens. The core fallback and playlist transport bypass that Windows confirmation.
 DATA:
 - `PlaybackState` snapshot (Player::state): path, position, duration, paused, volume, muted, speed, active audio passthrough, address seek/preview eligibility, audio/subtitle track ids, eof_reached, buffering, buffered.

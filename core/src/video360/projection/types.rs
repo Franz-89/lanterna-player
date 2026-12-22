@@ -1,5 +1,7 @@
 //! The projection types: kinds, stereo layouts, the detected `Projection`, lens geometry and the user's override.
 
+use crate::video360::gopro::EacLayout;
+
 /// How the picture maps onto the world.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProjectionKind {
@@ -59,6 +61,8 @@ pub struct Projection {
     pub source: ProjectionSource,
     /// Lens geometry of a [`ProjectionKind::DualFisheye`] picture, `None` for every other kind.
     pub lenses: Option<DualFisheye>,
+    /// Strip geometry of a [`ProjectionKind::Eac`] picture, `None` for every other kind.
+    pub eac: Option<EacLayout>,
 }
 
 /// One fisheye lens of a dual-fisheye frame. Positions are normalised over the whole side-by-side
@@ -118,6 +122,7 @@ impl Projection {
             coverage_v: 180.0,
             source: ProjectionSource::None,
             lenses: None,
+            eac: None,
         }
     }
 
@@ -132,11 +137,13 @@ impl Projection {
         }
     }
 
-    /// An equi-angular cubemap picture (GoPro MAX), the initial view looking at the front face.
-    pub fn eac() -> Projection {
+    /// An equi-angular cubemap picture (GoPro MAX) with strip layout `layout`, the initial view
+    /// looking at the front face.
+    pub fn eac(layout: EacLayout) -> Projection {
         Projection {
             kind: ProjectionKind::Eac,
             source: ProjectionSource::Metadata,
+            eac: Some(layout),
             ..Projection::flat()
         }
     }

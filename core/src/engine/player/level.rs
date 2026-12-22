@@ -10,7 +10,7 @@ pub(super) struct InstaFile {
     /// Audio track to use when no preference picks one.
     pub(super) default_audio: Option<i64>,
     /// A GoPro MAX cubemap: the projection is known from the plan.
-    pub(super) eac: bool,
+    pub(super) eac: Option<crate::video360::gopro::EacLayout>,
     pub(super) missing_twin: bool,
     pub(super) missing_lens: bool,
     /// Size of the merged picture.
