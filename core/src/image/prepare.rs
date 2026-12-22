@@ -1,7 +1,6 @@
 //! On-disk cache for images converted to a format libmpv can open.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
 use crate::common::file_cache;
@@ -206,7 +205,7 @@ fn make_into<T>(
     std::fs::create_dir_all(&dir)?;
     sweep_stale_tmp(&dir, STALE_TMP_AGE);
 
-    let tmp = temp_path(&dir.join("picture"));
+    let tmp = crate::common::util::temp_path(&dir.join("picture"));
     let made = match make(&tmp) {
         Ok(made) => made,
         Err(e) => {
@@ -271,17 +270,6 @@ fn cached_camera_picture(dir: &Path) -> Option<(PathBuf, Option<(u32, u32)>)> {
             .is_file()
             .then_some((entry.path(), Some(sensor)))
     })
-}
-
-fn temp_path(target: &Path) -> PathBuf {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let mut tmp = target.as_os_str().to_owned();
-    tmp.push(format!(
-        ".{}-{}.tmp",
-        std::process::id(),
-        COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
-    PathBuf::from(tmp)
 }
 
 fn touch_mtime(path: &Path) {

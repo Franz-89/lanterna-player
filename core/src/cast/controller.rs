@@ -50,7 +50,7 @@ impl std::fmt::Debug for FfmpegObserver {
 /// Settings of a controller.
 #[derive(Debug, Clone)]
 pub struct ControllerConfig {
-    /// Path of `ffmpeg.exe` (subtitle conversion and extraction, later the live streams).
+    /// Path of `ffmpeg` (subtitle conversion and extraction, later the live streams).
     pub ffmpeg: PathBuf,
     /// There is an `ffmpeg`. Without one only a file the TV plays as it is can be cast: any other fails with
     /// [`CastError::NoFfmpeg`] before the TV is told anything. Default true.

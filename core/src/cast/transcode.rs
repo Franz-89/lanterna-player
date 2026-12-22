@@ -1,4 +1,4 @@
-//! Remux and Convert: a live MPEG-TS stream made by `ffmpeg.exe`.
+//! Remux and Convert: a live MPEG-TS stream made by `ffmpeg`.
 //!
 //! * [`EncoderCaps::probe`] tests every hardware encoder once with a tiny encode.
 //! * [`FfmpegArgs::build`] turns a [`CastPlan`] into an `ffmpeg` command line (pure, unit tested).

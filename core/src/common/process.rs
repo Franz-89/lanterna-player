@@ -10,6 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 pub mod children;
+pub(crate) mod pcm;
 mod pdeathsig;
 
 pub(crate) const STDERR_LIMIT: u64 = 64 * 1024;

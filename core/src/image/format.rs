@@ -100,61 +100,76 @@ impl ImageFormat {
     }
 }
 
+/// The image extensions and the format each one names, the one list both [`format_of_path`] and
+/// [`IMAGE_EXTENSIONS`] come from. `windows_only` ones name a format every system knows, but only
+/// Windows has a decoder for it, so the file pickers list them there alone.
+macro_rules! image_extensions {
+    (
+        $($ext:literal => $format:ident,)*
+        windows_only { $($win_ext:literal => $win_format:ident,)* }
+    ) => {
+        /// Extensions treated as images (still and animated), lowercase without the dot.
+        pub const IMAGE_EXTENSIONS: &[&str] = &[
+            $($ext,)*
+            $(#[cfg(windows)] $win_ext,)*
+        ];
+
+        fn format_of_extension(ext: &str) -> Option<ImageFormat> {
+            Some(match ext {
+                $($ext => ImageFormat::$format,)*
+                $($win_ext => ImageFormat::$win_format,)*
+                _ => return None,
+            })
+        }
+    };
+}
+
+#[rustfmt::skip]
+image_extensions! {
+    "jpg" => Jpeg, "jpeg" => Jpeg, "jpe" => Jpeg, "jfif" => Jpeg, "mpo" => Jpeg, "jps" => Jpeg,
+    "insp" => Jpeg,
+    "png" => Png, "apng" => Png,
+    "gif" => Gif,
+    "webp" => Webp,
+    "avif" => Avif,
+    "heic" => Heif, "heif" => Heif, "hif" => Heif,
+    "bmp" => Bmp, "dib" => Bmp,
+    "tif" => Tiff, "tiff" => Tiff,
+    "ico" => Ico,
+    "tga" => Tga,
+    "qoi" => Qoi,
+    "pbm" => Pnm, "pgm" => Pnm, "ppm" => Pnm, "pnm" => Pnm, "pam" => Pnm, "pfm" => Pnm,
+    "exr" => Exr,
+    "hdr" => Hdr,
+    "dds" => Dds,
+    "psd" => Psd,
+    "jp2" => Jpeg2000, "j2k" => Jpeg2000,
+    "pcx" => Pcx,
+    "sgi" => Sgi, "rgb" => Sgi,
+    "ras" => SunRaster,
+    "xbm" => Xbm,
+    "jls" => JpegLs,
+    "dpx" => Dpx,
+    "xwd" => Xwd,
+    "jxl" => JpegXl,
+    "svg" => Svg, "svgz" => Svg,
+    "cur" => Cur,
+    "cr2" => Raw, "cr3" => Raw, "crw" => Raw, "nef" => Raw, "nrw" => Raw, "arw" => Raw,
+    "srf" => Raw, "sr2" => Raw, "raf" => Raw, "rw2" => Raw, "rwl" => Raw, "orf" => Raw,
+    "dng" => Raw, "pef" => Raw, "srw" => Raw, "erf" => Raw, "kdc" => Raw, "dcr" => Raw,
+    "dcs" => Raw, "mrw" => Raw, "mef" => Raw, "mos" => Raw, "iiq" => Raw, "3fr" => Raw,
+    "fff" => Raw, "x3f" => Raw,
+    windows_only { "jxr" => JpegXr, "hdp" => JpegXr, "wdp" => JpegXr, }
+}
+
 /// Classifies an image format by its file extension, ignoring ASCII case.
 pub fn format_of_path(path: &Path) -> Option<ImageFormat> {
-    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-    let format = match ext.as_str() {
-        "jpg" | "jpeg" | "jpe" | "jfif" | "mpo" | "jps" | "insp" => ImageFormat::Jpeg,
-        "png" | "apng" => ImageFormat::Png,
-        "gif" => ImageFormat::Gif,
-        "webp" => ImageFormat::Webp,
-        "avif" => ImageFormat::Avif,
-        "heic" | "heif" | "hif" => ImageFormat::Heif,
-        "bmp" | "dib" => ImageFormat::Bmp,
-        "tif" | "tiff" => ImageFormat::Tiff,
-        "ico" => ImageFormat::Ico,
-        "tga" => ImageFormat::Tga,
-        "qoi" => ImageFormat::Qoi,
-        "pbm" | "pgm" | "ppm" | "pnm" | "pam" | "pfm" => ImageFormat::Pnm,
-        "exr" => ImageFormat::Exr,
-        "hdr" => ImageFormat::Hdr,
-        "dds" => ImageFormat::Dds,
-        "psd" => ImageFormat::Psd,
-        "jp2" | "j2k" => ImageFormat::Jpeg2000,
-        "pcx" => ImageFormat::Pcx,
-        "sgi" | "rgb" => ImageFormat::Sgi,
-        "ras" => ImageFormat::SunRaster,
-        "xbm" => ImageFormat::Xbm,
-        "jls" => ImageFormat::JpegLs,
-        "dpx" => ImageFormat::Dpx,
-        "xwd" => ImageFormat::Xwd,
-        "jxl" => ImageFormat::JpegXl,
-        "jxr" | "hdp" | "wdp" => ImageFormat::JpegXr,
-        "svg" | "svgz" => ImageFormat::Svg,
-        "cur" => ImageFormat::Cur,
-        "cr2" | "cr3" | "crw" | "nef" | "nrw" | "arw" | "srf" | "sr2" | "raf" | "rw2" | "rwl"
-        | "orf" | "dng" | "pef" | "srw" | "erf" | "kdc" | "dcr" | "dcs" | "mrw" | "mef" | "mos"
-        | "iiq" | "3fr" | "fff" | "x3f" => ImageFormat::Raw,
-        _ => return None,
-    };
-    Some(format)
+    format_of_extension(&path.extension()?.to_str()?.to_ascii_lowercase())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::media::formats::IMAGE_EXTENSIONS;
-
-    #[test]
-    fn every_image_extension_maps_to_a_format() {
-        for ext in IMAGE_EXTENSIONS {
-            let path = format!("sample.{ext}");
-            assert!(
-                format_of_path(Path::new(&path)).is_some(),
-                "unmapped image extension: {ext}"
-            );
-        }
-    }
 
     #[test]
     fn format_of_path_ignores_ascii_case() {

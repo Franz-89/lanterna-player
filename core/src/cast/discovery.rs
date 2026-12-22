@@ -76,9 +76,7 @@ fn fetch_device(location: &str, server: &str, ip: IpAddr, timeout: Duration) -> 
 
 /// Host of an `http://host:port/...` URL when it is an IPv4 literal (None for a name or anything else).
 pub fn host_ip(location: &str) -> Option<Ipv4Addr> {
-    let rest = location.split_once("://").map_or(location, |(_, r)| r);
-    let host = rest.split(['/', ':']).next().unwrap_or("");
-    host.parse().ok()
+    description::url_host(location)?.parse().ok()
 }
 
 /// Asks a remembered TV for its description: it counts as found when it answers with the same UDN.

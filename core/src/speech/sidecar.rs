@@ -5,7 +5,6 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::media::tracks::canonical_language;
 
@@ -120,14 +119,7 @@ pub fn write_next_to(srt: &Path, media: &Path, language: &str) -> std::io::Resul
 /// Writes `bytes` to a temporary file next to `target`, then makes it appear as `target` without
 /// replacing anything: a hard link, or a rename after a last look where the file system has no links.
 fn place(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let mut tmp = target.as_os_str().to_owned();
-    tmp.push(format!(
-        ".{}-{}.tmp",
-        std::process::id(),
-        COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
-    let tmp = PathBuf::from(tmp);
+    let tmp = crate::common::util::temp_path(target);
     let result = (|| {
         use std::io::Write;
         let mut file = std::fs::OpenOptions::new()
