@@ -293,6 +293,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let controlsHandler = ready.controller.onState
         ready.controller.onState = { [weak self, weak nowPlaying] state in
             controlsHandler?(state)
+            // Next and previous follow what the bar offers: the repeat mode and the shuffle change them mid-file.
+            if let self {
+                nowPlaying?.stepsChanged(hasPrevious: self.controls.canStep(forward: false), hasNext: self.controls.canStep(forward: true))
+            }
             nowPlaying?.stateChanged(state)
             self?.updateSleepInhibitor()
             self?.recent.stateChanged(state)
@@ -310,6 +314,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         ready.controller.onFileLoaded = { [weak self] info in
             guard let self else { return }
             addressFailed = false
+            // The start screen's rows stop first, so the artwork of this file does not wait behind them.
+            empty.stopThumbnails()
             let profile = info.profile
             let previous = controls.hasMedia ? controls.profile : nil
             renderer?.fileLoaded(hasVideo: profile.picture && info.videoWidth > 0, headroom: videoView.edrHeadroom)
@@ -350,7 +356,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             showEmptyState(false, pictureless: !profile.picture)
             controls.fileLoaded(info)
             loadCover(info)
-            empty.stopThumbnails()
             if !measure { recent.fileLoaded(info) }
             noteRecent(info.path, history: profile.history)
         }
@@ -391,6 +396,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         controls?.speech.shutdown()
         remember()
         if !measure { recent.finish(with: controller?.currentState()) }
+        ThumbnailService.shared.shutdown()
         renderer?.detach()
         controller?.shutdown()
     }

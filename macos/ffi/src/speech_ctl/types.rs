@@ -120,8 +120,6 @@ pub trait SpeechHost: Send + Sync {
     fn ask(&self, id: u64, answers: SpeechAnswers, text: String, link: Option<String>);
     /// The user asked to delete the models (`megabytes` of them): ask, then call `answer_delete`.
     fn confirm_delete(&self, megabytes: u64);
-    /// The menu entries changed (a run started, progressed or ended; a track was added).
-    fn menu_changed(&self);
     /// The rows of the settings (space used) changed.
     fn settings_changed(&self);
     /// The title of the subtitle track this controller adds: `Generated (Italian)` when `translated`

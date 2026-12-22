@@ -39,6 +39,12 @@ impl Budget {
         true
     }
 
+    /// Takes back the count of the last item: a run of equal chunks (the picture data of a PNG)
+    /// is one item, and the bytes of its headers are still charged.
+    pub(crate) fn uncount_item(&mut self) {
+        self.items_left = (self.items_left + 1).min(MAX_ITEMS);
+    }
+
     /// Reads `n` bytes at `pos`, or `None` when they would pass the end of the file or a limit.
     pub(crate) fn read_at<R: Read + Seek>(
         &mut self,

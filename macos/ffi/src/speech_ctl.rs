@@ -296,7 +296,6 @@ impl SpeechController {
         }
         self.shared.state_changed();
         self.shared.auto_check();
-        self.shared.host.menu_changed();
     }
 
     /// The playback state changed (position, audio track, subtitle track).

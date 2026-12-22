@@ -2,10 +2,8 @@
 
 use crate::app::integrations;
 use crate::app::{
-    App, AppInit, Drag, EndSessionAction, TIMER_ANIM, TIMER_BAR_TOOLTIP, TIMER_CAST_RECAST,
-    TIMER_CAST_SEARCH, TIMER_CAST_TICK, TIMER_CLICK, TIMER_IDLE, TIMER_INTEGRATE, TIMER_MEASURE,
-    TIMER_MEASURE_LIMIT, TIMER_OSD, TIMER_REBUILD, TIMER_THUMB, TIMER_UPDATE,
-    TIMER_VOLUME_COLLAPSE, TIMER_WORKING, end_session_action,
+    ALL_TIMERS, App, AppInit, Drag, EndSessionAction, TIMER_REBUILD, TIMER_UPDATE,
+    TIMER_VOLUME_COLLAPSE, end_session_action,
 };
 use crate::draw::Ui;
 use crate::draw::anim::Animator;
@@ -171,11 +169,21 @@ impl App {
         match Ui::new(self.hwnd, self.scale, client) {
             Ok(ui) => self.ui = Some(ui),
             Err(e) => {
-                log::error!("cannot create the UI layer: {e}");
-                return;
+                // The GPU may be resetting (typical at logon): the rebuild path retries on a
+                // timer, so the window does not stay black until the next start.
+                let delay = rebuild_retry_delay_ms(self.rebuild_attempts);
+                log::error!("cannot create the UI layer ({e}); retrying in {delay} ms");
+                self.rebuild_pending = true;
+                self.rebuild_attempts = self.rebuild_attempts.saturating_add(1);
+                // SAFETY: plain timer call on our own window.
+                unsafe {
+                    SetTimer(Some(self.hwnd), TIMER_REBUILD, delay, None);
+                }
             }
         }
-        self.after_geometry_change();
+        if self.ui.is_some() {
+            self.after_geometry_change();
+        }
         if self.loading {
             self.show_controls();
         } else if !self.opts.measure {
@@ -197,7 +205,7 @@ impl App {
     }
 
     pub(crate) fn rebuild_ui(&mut self) {
-        log::warn!("graphics device lost, rebuilding the UI layer");
+        log::warn!("rebuilding the UI layer");
         self.rebuild_pending = false;
         self.release_gear_capture();
         self.ui = None;
@@ -299,6 +307,18 @@ impl App {
         }
     }
 
+    /// Hides the window and stops every timer of the app: nothing may tick and repaint while the
+    /// engine and the jobs shut down, however the session ends.
+    fn hide_and_stop_timers(&self) {
+        // SAFETY: plain window calls on our own window.
+        unsafe {
+            for id in ALL_TIMERS {
+                let _ = KillTimer(Some(self.hwnd), id);
+            }
+            let _ = ShowWindow(self.hwnd, SW_HIDE);
+        }
+    }
+
     pub fn close_requested(&mut self) {
         if self.shutting_down {
             return;
@@ -309,30 +329,7 @@ impl App {
         self.stop_statistics_poll();
         self.stop_image_info();
         self.save_settings();
-        // SAFETY: plain window calls on our own window.
-        unsafe {
-            for id in [
-                TIMER_ANIM,
-                TIMER_IDLE,
-                TIMER_CLICK,
-                TIMER_OSD,
-                TIMER_THUMB,
-                TIMER_MEASURE,
-                TIMER_MEASURE_LIMIT,
-                TIMER_INTEGRATE,
-                TIMER_UPDATE,
-                TIMER_CAST_SEARCH,
-                TIMER_CAST_TICK,
-                TIMER_CAST_RECAST,
-                TIMER_WORKING,
-                TIMER_REBUILD,
-                TIMER_VOLUME_COLLAPSE,
-                TIMER_BAR_TOOLTIP,
-            ] {
-                let _ = KillTimer(Some(self.hwnd), id);
-            }
-            let _ = ShowWindow(self.hwnd, SW_HIDE);
-        }
+        self.hide_and_stop_timers();
         self.thumbs = None;
         self.integrations = integrations::Integrations::default();
         self.cast_shutdown();
@@ -369,29 +366,21 @@ impl App {
             self.stop_image_info();
             self.auto.question_withdrawn(false);
             self.save_settings();
-            // SAFETY: plain window calls on our own window.
-            unsafe {
-                for id in [
-                    TIMER_ANIM,
-                    TIMER_IDLE,
-                    TIMER_CLICK,
-                    TIMER_OSD,
-                    TIMER_THUMB,
-                    TIMER_MEASURE,
-                    TIMER_MEASURE_LIMIT,
-                    TIMER_INTEGRATE,
-                    TIMER_UPDATE,
-                    TIMER_WORKING,
-                    TIMER_REBUILD,
-                    TIMER_VOLUME_COLLAPSE,
-                    TIMER_BAR_TOOLTIP,
-                ] {
-                    let _ = KillTimer(Some(self.hwnd), id);
-                }
-                let _ = ShowWindow(self.hwnd, SW_HIDE);
-            }
+            self.hide_and_stop_timers();
             self.thumbs = None;
             self.integrations = integrations::Integrations::default();
+            // Jobs that start child processes are told to stop. The TV is told to stop in the
+            // background and waited for below, inside the time of the loop that waits for the engine.
+            if let Some(active) = self.cast.active.take() {
+                active
+                    .cancel
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                let controller = crate::cast::release_controller(&active.slot);
+                crate::cast::stop_in_background(controller, &self.events, active.id, false);
+            }
+            self.speech_shutdown();
+            self.cancel_subtitle_sync(false);
+            self.translation_shutdown();
             self.closing_recent = self.stop_recent();
             self.closing_engine = self.engine_ready || self.has_media || self.engine.has_player();
             // The worker saves the resume position first, then stops mpv.
@@ -411,6 +400,8 @@ impl App {
                 std::thread::sleep(Duration::from_millis(10));
             }
         }
+        // What is left of the time goes to the stop on its way to the TV.
+        crate::cast::wait_for_stops(deadline.saturating_duration_since(std::time::Instant::now()));
         if action == EndSessionAction::SaveAndClose || already {
             self.destroy_window();
         }

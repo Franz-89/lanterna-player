@@ -1,6 +1,7 @@
 //! Starting a translation: following the source track, resolving it and spawning the run.
 
 use super::*;
+use std::path::Path;
 
 impl Inner {
     pub(crate) fn translate_start(self: &Rc<Self>) {
@@ -149,6 +150,11 @@ impl Inner {
         let Some(target_name) = lang::english_name(&target) else {
             return;
         };
+        let save_next_to_video = self.save_next_to_video(
+            Path::new(&path),
+            self.controller.settings().save_subtitles_next_to_video && !setup_only,
+            !how.silent,
+        );
         let handle = Handle::new();
         let (session, config) = {
             let mut translate = self.translate.borrow_mut();
@@ -175,7 +181,7 @@ impl Inner {
                 position: Arc::clone(&translate.position),
                 stop: Arc::clone(&handle.stop),
                 slot: Arc::clone(&handle.slot),
-                save_next_to_video: settings.save_subtitles_next_to_video,
+                save_next_to_video,
                 feed: Arc::clone(&speech.feed),
                 setup_only,
                 silent: how.silent,
@@ -213,7 +219,6 @@ impl Inner {
                 theme::OSD_HOLD,
             );
         }
-        self.refresh_menu_if_closed();
         match source {
             SubtitleSource::Generated(key) => self.translate_spawn(Config {
                 source: Source::Generated { key: key.clone() },
@@ -260,7 +265,6 @@ impl Inner {
                 self.auto_finished(session, TOutcome::Failed(TFail::Unknown), false);
             }
             self.osd_error(|| i18n::text(Key::TranslationErrorUnknown).to_string());
-            self.refresh_menu_if_closed();
         }
     }
 }

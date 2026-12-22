@@ -41,7 +41,6 @@ impl SpeechHost for Host {
     fn message(&self, _: SpeechMessage, _: SpeechSeverity) {}
     fn ask(&self, _: u64, _: SpeechAnswers, _: String, _: Option<String>) {}
     fn confirm_delete(&self, _: u64) {}
-    fn menu_changed(&self) {}
     fn settings_changed(&self) {}
     fn track_title(&self, _: bool, _: Option<String>) -> String {
         String::new()

@@ -14,7 +14,7 @@
 #![allow(dead_code)]
 
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -112,8 +112,6 @@ pub enum Update {
         degrees: u32,
         effective: u32,
     },
-    /// The log conversion of the open file changed: [`Controller::log_colors`].
-    LogColors,
     /// The conversion asked for could not be applied (file name, reason).
     LogColorsFailed {
         file: String,
@@ -162,6 +160,8 @@ pub enum Update {
 }
 
 type Subscriber = Rc<dyn Fn(&Controller, &Update)>;
+/// Waits for the values of [`Controller::read_properties`].
+type PropertyReader = Box<dyn FnOnce(Vec<Option<String>>)>;
 
 pub struct Controller {
     me: Weak<Controller>,
@@ -206,6 +206,11 @@ pub struct Controller {
     sub_prefs: RefCell<(String, SubtitlePrefs)>,
     /// The remembered output device is missing and playback runs on the default one.
     device_fallback: Cell<bool>,
+    /// The output devices of the last read, for the menus.
+    audio_devices: RefCell<Vec<(String, String)>>,
+    /// What waits for the mpv properties asked with [`Controller::read_properties`], by token.
+    property_reads: RefCell<HashMap<u64, PropertyReader>>,
+    next_property_read: Cell<u64>,
     recent: RefCell<RecentState>,
 }
 
@@ -313,6 +318,9 @@ impl Controller {
             log_colors: RefCell::new((String::new(), Default::default())),
             sub_prefs: RefCell::new((String::new(), SubtitlePrefs::default())),
             device_fallback: Cell::new(false),
+            audio_devices: RefCell::new(Vec::new()),
+            property_reads: RefCell::new(HashMap::new()),
+            next_property_read: Cell::new(1),
             recent: RefCell::new(RecentState::default()),
         });
         CONTROLLER.with(|c| *c.borrow_mut() = Rc::downgrade(&controller));
@@ -384,10 +392,13 @@ impl Controller {
 
     /// The start-up thread made the player.
     pub fn set_player(&self, player: Arc<Player>) {
+        // Reads queued for a player that is replaced are never answered: they end empty now.
+        self.end_property_reads();
         *self.worker.borrow_mut() = Worker::start(player.clone());
         *self.player.borrow_mut() = Some(player);
         self.notify(&Update::Ready);
         self.check_audio_device();
+        self.refresh_audio_devices();
         self.refresh_recent();
     }
 
@@ -498,16 +509,10 @@ impl Controller {
                     }
                 }
                 Raw::LogColors { path, choice } => {
-                    let current = {
-                        let mut cached = self.log_colors.borrow_mut();
-                        let current = cached.0 == path;
-                        if current {
-                            cached.1 = choice;
-                        }
-                        current
-                    };
-                    if current {
-                        self.notify(&Update::LogColors);
+                    // The menu reads the choice when it opens.
+                    let mut cached = self.log_colors.borrow_mut();
+                    if cached.0 == path {
+                        cached.1 = choice;
                     }
                 }
                 Raw::LogColorsFailed { file, reason } => {
@@ -537,7 +542,13 @@ impl Controller {
                 }
                 Raw::SubtitleSync(event) => self.notify(&Update::SubtitleSync(event)),
                 Raw::Intro(event) => self.notify(&Update::Intro(event)),
-                Raw::AudioDevice { name, present } => self.on_audio_device(&name, present),
+                Raw::AudioDevices(list) => self.on_audio_devices(list),
+                Raw::Properties { token, values } => {
+                    let done = self.property_reads.borrow_mut().remove(&token);
+                    if let (Some(done), false) = (done, self.closing.get()) {
+                        done(values);
+                    }
+                }
                 Raw::NotOpened => self.notify(&Update::NotOpened),
                 Raw::FullResolution {
                     serial,

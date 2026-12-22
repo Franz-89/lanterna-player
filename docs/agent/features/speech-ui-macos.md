@@ -5,14 +5,14 @@ description: The macOS side of generated and translated subtitles - the Rust Spe
 tags: [speech, macos, swift, uniffi, metal]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T17:06:35+01:00
+timestamp: 2026-12-22T17:17:44+01:00
 covers: [macos/Sources/Lanterna/speech/**, macos/Tests/LanternaTests/speech/**, macos/ffi/src/speech/**, macos/ffi/src/speech_ctl/**, macos/ffi/src/speech_ctl.rs]
-src_hash: cf153a33acf0
+src_hash: 10dacd3c49bf
 ---
 PURPOSE: run the shared speech engine on a Mac. The window logic that Windows and Linux keep in UI code lives here in Rust (`SpeechController`, an exported UniFFI object); Swift only reports playback, draws questions with the native dialog and shows messages.
 ENTRY: `macos/ffi/src/speech_ctl.rs` (`SpeechController`, `SpeechHost` trait implemented by Swift), `macos/Sources/Lanterna/speech/SpeechUI.swift` (the host), `SettingsController+Speech.swift`
 - Swift → Rust: `opening`, `loaded(SpeechMedia)`, `tracks_changed`, `state_changed`, `user_chose_subtitle`, `subtitle_mode_changed`, `translate_auto_changed`, `translation_choice_changed`, `settings_open_changed`, `toggle_generation`, `set_spoken_language`, `toggle_translation`, `answer`, `answer_auto`, `answer_delete`, `delete_models`, `menu_state`, `translation_original` (the track the shown translation was made from, for the second subtitle's "show the original"), `space_used`, `shutdown`
-- Rust → Swift (`SpeechHost`): `message`, `ask`, `confirm_delete`, `menu_changed`, `settings_changed`, `auto_ask`, `auto_withdraw`, `working_changed`, `settings`, `update_settings`, `interface_language`, `cast_active`
+- Rust → Swift (`SpeechHost`): `message`, `ask`, `confirm_delete`, `settings_changed`, `auto_ask`, `auto_withdraw`, `working_changed`, `settings`, `update_settings`, `interface_language`, `cast_active`
 - engine modules (twins of the Linux ones, GTK-free): `macos/ffi/src/speech/{worker,translate,gpu,install,procs,models,logic,auto,keychain}.rs`; controller pieces `speech_ctl/{generation,translation,auto_flow,events,playback,hardware,types}.rs`
 FLOW:
 1. `SpeechUI.connect(player:settings:)` creates the controller with the player, the host, a map of ~18 i18n texts (`SpeechUI.coreTexts`, names shared with the Windows files) and `FfmpegLocator.find()`. Events of worker threads go into an ordered queue handled on the `lanterna-speech-events` thread; the host is called from any thread and hops to the main thread itself; no lock is held while the host is called. The state lock is also released before any call that locks it again (`auto_downloaded` after a translation leaves its download); a regression test drives that event through a real controller. A panic in one event is caught and logged, and translation events after `shutdown` are ignored. Runs are registered before their thread starts, and a translation start replaces and cancels a run still registered, so the latest start wins and none is lost. A playback tick reads the track list or the app's settings only when a decision needs them.

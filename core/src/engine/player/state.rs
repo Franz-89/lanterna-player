@@ -285,6 +285,8 @@ pub(super) struct Shared {
     pub(super) hdr: Mutex<super::hdr::HdrCtl>,
     /// Set when an API call mutated `PlaybackState` and the event thread must notify the listener.
     pub(super) state_dirty: AtomicBool,
+    /// Paces the listener calls caused by the playback position alone (a leaf lock).
+    pub(super) position_pace: Mutex<PositionPace>,
     /// The profile data folder (where the generated hooks are kept).
     pub(super) data_dir: PathBuf,
     /// Cache folder (converted images live in `cache_dir/images`).
@@ -330,5 +332,88 @@ mod tests {
         f.playing_again();
         assert!(!f.blocks_resume(), "a replay must save its position");
         assert!(f.eof_notified, "the listener still hears of one end only");
+    }
+}
+
+/// Position-only changes reach the listener at most `POSITION_INTERVAL` apart. The state itself is
+/// always current; only the call is held back, and the last position of a burst is delivered when
+/// the interval ends. Every other notification resets the pace, as it carries the position too.
+#[derive(Default)]
+pub(super) struct PositionPace {
+    last: Option<Instant>,
+    pending: bool,
+}
+
+pub(super) const POSITION_INTERVAL: Duration = Duration::from_millis(100);
+
+impl PositionPace {
+    /// A position changed: true when the listener should hear of it now.
+    pub(super) fn position_changed(&mut self, now: Instant) -> bool {
+        if self.due(now) {
+            self.last = Some(now);
+            self.pending = false;
+            true
+        } else {
+            self.pending = true;
+            false
+        }
+    }
+
+    fn due(&self, now: Instant) -> bool {
+        self.last
+            .is_none_or(|t| now.saturating_duration_since(t) >= POSITION_INTERVAL)
+    }
+
+    /// A notification went out: it carried the current position.
+    pub(super) fn notified(&mut self, now: Instant) {
+        self.last = Some(now);
+        self.pending = false;
+    }
+
+    /// True when a held-back position can be delivered now.
+    pub(super) fn flush_due(&self, now: Instant) -> bool {
+        self.pending && self.due(now)
+    }
+
+    /// How long until a held-back position is due, if one is waiting.
+    pub(super) fn wait(&self, now: Instant) -> Option<Duration> {
+        if !self.pending {
+            return None;
+        }
+        let last = self.last?;
+        Some(POSITION_INTERVAL.saturating_sub(now.saturating_duration_since(last)))
+    }
+}
+
+#[cfg(test)]
+mod pace_tests {
+    use super::*;
+
+    #[test]
+    fn a_burst_is_cut_to_the_interval_and_its_last_position_is_flushed() {
+        let t0 = Instant::now();
+        let mut p = PositionPace::default();
+        assert!(p.position_changed(t0));
+        assert!(!p.position_changed(t0 + Duration::from_millis(20)));
+        assert!(!p.position_changed(t0 + Duration::from_millis(60)));
+        assert!(!p.flush_due(t0 + Duration::from_millis(60)));
+        assert_eq!(
+            p.wait(t0 + Duration::from_millis(60)),
+            Some(Duration::from_millis(40))
+        );
+        assert!(p.flush_due(t0 + Duration::from_millis(100)));
+        p.notified(t0 + Duration::from_millis(100));
+        assert!(!p.flush_due(t0 + Duration::from_millis(500)));
+        assert_eq!(p.wait(t0 + Duration::from_millis(500)), None);
+    }
+
+    #[test]
+    fn another_notification_restarts_the_interval() {
+        let t0 = Instant::now();
+        let mut p = PositionPace::default();
+        p.notified(t0);
+        assert!(!p.position_changed(t0 + Duration::from_millis(50)));
+        p.notified(t0 + Duration::from_millis(60));
+        assert!(!p.flush_due(t0 + Duration::from_millis(200)));
     }
 }

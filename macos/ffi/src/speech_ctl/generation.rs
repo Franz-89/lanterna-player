@@ -140,7 +140,6 @@ impl Shared {
             return;
         }
         self.message(SpeechMessage::Starting);
-        self.menu_changed();
     }
 
     /// Ends the run. `notice` shows that it was stopped.
@@ -157,7 +156,6 @@ impl Shared {
             };
             self.message(message);
         }
-        self.menu_changed();
     }
 
     pub(super) fn run_is(&self, session: u64) -> bool {

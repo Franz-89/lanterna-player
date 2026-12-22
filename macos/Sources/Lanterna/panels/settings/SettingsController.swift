@@ -277,7 +277,9 @@ final class SettingsController: NSObject {
 
     func animate(to target: Double) {
         animation = (progress, target, CACurrentMediaTime())
-        guard link == nil, let created = host?.displayLink(target: self, selector: #selector(tick(_:))) else {
+        // A fade that runs only changes direction; the next frame follows the new target from where it is.
+        if link != nil { return }
+        guard let created = host?.displayLink(target: self, selector: #selector(tick(_:))) else {
             finish(target)
             return
         }
