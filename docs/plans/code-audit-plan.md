@@ -38,7 +38,7 @@
 
 ### Step 7. Series rules
 
-- [ ] End of file ladder, skip and next prompts, sleep ladder, power answers, fade of the volume (X1-8, X1-9, W2-4, M1-3, L2-1)
+- [x] End of file ladder, skip and next prompts, sleep ladder, power answers, fade of the volume (X1-8, X1-9, W2-4, M1-3, L2-1)
 
 ### Step 8. Phone remote
 

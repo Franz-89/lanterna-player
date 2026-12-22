@@ -5,9 +5,9 @@ description: Per-user Rust installer and uninstaller of the Windows player: payl
 tags: [windows, installer, release]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T16:09:09+01:00
+timestamp: 2026-12-22T16:48:08+01:00
 covers: [windows/setup/**, windows/installer/**, windows/src/platform/associations.rs, windows/src/platform/associations/**]
-src_hash: a61ae4f64fec
+src_hash: be7f94c46186
 ---
 PURPOSE: ship the Windows player as one self-contained per-user setup (no administrator rights, no third-party installer tool) that installs, upgrades, migrates from the old Inno Setup 0.2.0 layout and uninstalls cleanly, and registers Lanterna for the media file types. Windows only.
 ENTRY: crate windows/setup (`lanterna-setup`) with three binaries

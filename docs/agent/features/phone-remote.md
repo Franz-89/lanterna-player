@@ -5,9 +5,9 @@ description: Pairing a phone to Lanterna's shared LAN listener, browser playback
 tags: [remote, playback, windows, macos, linux, http, sse]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T16:09:09+01:00
+timestamp: 2026-12-22T16:48:08+01:00
 covers: [core/src/cast/http/remote.rs, core/src/cast/http/remote/**, windows/src/phone_remote.rs, windows/src/phone_remote/**, core/tests/integration/phone_remote.rs, macos/ffi/src/phone_remote.rs, macos/ffi/src/phone_remote/**, macos/Sources/Lanterna/remote/**, macos/Tests/LanternaTests/remote/**, linux/src/remote.rs, linux/src/remote/**]
-src_hash: 3be18806d15a
+src_hash: cddee1013e29
 ---
 PURPOSE: control playback on the PC from a phone browser on the local network.
 ENTRY: Windows Playback ▸ Phone remote control… → `App::open_phone_remote` → `RemoteControl::start` on `LanHttp`. macOS the same menu item → `ControlsController.showPhoneRemote` → `PhoneRemoteController.open` → bridge `PhoneRemote.start` (macos/ffi/src/phone_remote.rs) on the process's one `LanHttp`, which TV casting shares (`CastController::connect_on`). Linux: the same menu entry (a check item) → `Inner::open_phone_remote` in `linux/src/remote.rs`.
