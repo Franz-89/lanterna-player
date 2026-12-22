@@ -167,8 +167,11 @@ if (-not $SkipUpload) {
         $ok = $false
         for ($try = 1; $try -le 6 -and -not $ok; $try++) {
             if ($try -gt 1) { Start-Sleep -Seconds 5 }
-            $latest = (& gh api "repos/$Repo/releases/latest") -join "`n" | ConvertFrom-Json
-            if ($LASTEXITCODE -ne 0) { continue }
+            # The exit code is read before the answer is parsed: an empty answer of a failed call
+            # would make the parse throw and end the retries.
+            $answer = (& gh api "repos/$Repo/releases/latest") -join "`n"
+            if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($answer)) { continue }
+            $latest = $answer | ConvertFrom-Json
             $latestAsset = @($latest.assets | Where-Object { $_.name -eq $installerName }) | Select-Object -First 1
             $ok = ($latest.tag_name -eq $tag -and $latestAsset -and $latestAsset.digest -eq "sha256:$hash")
         }

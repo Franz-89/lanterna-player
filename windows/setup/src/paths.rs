@@ -118,6 +118,7 @@ impl Environment {
     pub fn with_install_dir(mut self, dir: Option<PathBuf>) -> io::Result<Self> {
         if let Some(dir) = dir {
             let dir = normalize(&dir)?;
+            check_install_dir(&dir)?;
             if let Some(root) = &self.test_root
                 && !is_inside(&dir, root)?
             {
@@ -128,5 +129,35 @@ impl Environment {
             self.paths.install_dir = dir;
         }
         Ok(self)
+    }
+}
+
+/// An install folder must be a folder inside another one with a name that can be written as text:
+/// a drive or share root, or a name that is not valid Unicode, cannot be installed into.
+fn check_install_dir(dir: &Path) -> io::Result<()> {
+    let named = dir.parent().is_some() && dir.file_name().is_some_and(|n| n.to_str().is_some());
+    if named {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "The install folder must be a named folder: {}",
+                dir.display()
+            ),
+        ))
+    }
+}
+
+#[cfg(test)]
+mod install_dir_tests {
+    use super::*;
+
+    #[test]
+    fn a_root_or_a_nameless_path_is_not_an_install_folder() {
+        for root in ["C:\\", "\\\\server\\share\\"] {
+            assert!(check_install_dir(Path::new(root)).is_err(), "{root}");
+        }
+        assert!(check_install_dir(Path::new("C:\\Apps\\Lanterna")).is_ok());
     }
 }

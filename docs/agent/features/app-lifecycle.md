@@ -5,9 +5,9 @@ description: How each app starts (player thread, first window, first file), rece
 tags: [startup, lifecycle, single-instance, session-end, controller]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T16:14:38+01:00
+timestamp: 2026-12-22T16:09:09+01:00
 covers: [windows/src/app/**, windows/src/app.rs, macos/Sources/Lanterna/app/**, macos/Tests/LanternaTests/app/**, linux/src/app/**, linux/src/app.rs, windows/src/main.rs, macos/Sources/Lanterna/main.swift, linux/src/main.rs, macos/Tests/LanternaTests/platform/CommandLineRequestTests.swift]
-src_hash: fddfe1cc1d83
+src_hash: 219641cec8bf
 ---
 PURPOSE: get the first frame on screen fast, then wire the player, open the file the user asked for, route later "open" requests to the one running instance, and persist settings, window frame and resume position however the app ends. Each platform's app object also holds the central state/controller that other features talk to.
 ENTRY: Windows windows/src/main.rs (main, run) → windows/src/app.rs (App, with_app, defer) + windows/src/app/lifecycle.rs (App::new, init_ui, close_requested, end_session, save_settings), windows/src/app/single.rs (claim, send, decode), windows/src/app/integrations.rs; macOS macos/Sources/Lanterna/main.swift → app/Startup.swift, app/AppDelegate.swift (prepare, playerReady, shutdownPlayer, remember), app/AppDelegate+Open.swift (open), app/SessionEnd.swift; Linux linux/src/main.rs (main, show) → linux/src/app/startup.rs (Startup), app/session_end.rs, app/controller.rs (Controller), app/state.rs (Controls).
@@ -23,10 +23,11 @@ CONTRACT: Windows single instance: named mutex `Local\Lanterna.Instance.<profile
 RULES:
 - macOS quit (`shutdownPlayer`, also from the session-end signals) first stops the phone remote when it exists (links stop working, phones are disconnected, the listener closes unless a TV is cast to), then the cast.
 - Shutdown cancels any active subtitle synchronization before releasing the player. Windows close and session end cancel intro workers before engine shutdown.
+- A failed first creation of the UI layer in `init_ui` arms the same retry timer as a lost graphics device, so the window does not stay empty until the next start.
 - Startup registers the shared ffmpeg child hook after logging is initialized.
 - macOS: `shutdownPlayer` also calls `series.introStop()` (the intro search stops; its process is killed).
 - Start-up must not wait for integrations: Windows SMTC/taskbar (`App::schedule_integrations`), macOS recent list (`noteRecent`, 1 s later, never for pictures), Linux media controls + sleep inhibit (`start_desktop`) all start after the first frame.
-- Windows close and session end withdraw phone pairing prompts and release the phone listener lease before saving settings. Then kill timers (including bar volume-collapse and button-tooltip timers), hide window, stop auxiliary jobs and the recent tracker, shut down the engine and destroy the window. `close_requested` has a 5 s watchdog (`ExitProcess`); Linux `session_end::arm_deadline` uses a 3 s `_exit`.
+- Windows close and session end withdraw phone pairing prompts and release the phone listener lease before saving settings. Then kill every timer (`ALL_TIMERS`, one list for both paths), hide the window, stop auxiliary jobs (session end also cancels generation, translation and subtitle sync and tells the TV to stop in the background, waiting for it with what is left of the 3 s that wait for the engine) and the recent tracker, shut down the engine and destroy the window. `close_requested` has a 5 s watchdog (`ExitProcess`); Linux `session_end::arm_deadline` uses a 3 s `_exit`.
 - Session end: Windows `WM_ENDSESSION` → `App::end_session` saves synchronously and waits ≤ 3 s for the worker (`ShutdownDone`, `RecentStopped`); `ENDSESSION_CLOSEAPP` (Restart Manager) also closes the window. `WM_QUERYENDSESSION` always allows. macOS `SessionEnd` saves on `willPowerOffNotification` and SIGTERM/SIGHUP/SIGINT (then `exit(128+signal)`), ⌘Q goes through `applicationWillTerminate`; `shutdownPlayer` is idempotent. Linux `session_end::install`: `query-end` only checkpoints (the user may cancel), the three signals run `end` once (`Guard`), close request saves normally; `query-end`, `end` and the close request all write the compact audio window's width (`audio_mode::persist_audio_width`).
 - Only the primary instance persists anything; a forwarding Linux process does not install session-end handling.
 - Opening a file that is refused (folder, vanished path) leaves what plays untouched and shows the error pill (macOS `openRefused`).
