@@ -181,7 +181,6 @@
                 <string>com.ilm.openexr-image</string>
                 <string>com.microsoft.dds</string>
                 <string>public.xbitmap-image</string>
-                <string>com.adobe.raw-image</string>
                 <string>io.github.franz-89.lanterna.jpeg-variant</string>
                 <string>io.github.franz-89.lanterna.apng</string>
                 <string>io.github.franz-89.lanterna.hif</string>
@@ -1098,6 +1097,7 @@
                     <string>jps</string>
                     <string>mpo</string>
                     <string>insp</string>
+                    <string>jfif</string>
                 </array>
             </dict>
         </dict>

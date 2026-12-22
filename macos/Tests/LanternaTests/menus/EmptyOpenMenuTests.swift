@@ -201,6 +201,19 @@ import Testing
         }
     }
 
+    /// macOS prefers the app that names a file's exact type over one that names a general type, whatever the rank.
+    /// Preview only names `public.camera-raw-image`, so naming a system RAW type here would make Lanterna the default.
+    @Test func infoPlistNamesNoSystemRawType() throws {
+        let (_, docTypes) = try infoPlistDocumentTypes()
+        let listed = docTypes.flatMap { $0["LSItemContentTypes"] as? [String] ?? [] }
+        #expect(listed.contains(UTType.rawImage.identifier))
+        let systemRaw = listed.filter { identifier in
+            guard let type = UTType(identifier), type != .rawImage else { return false }
+            return type.conforms(to: .rawImage) && !identifier.hasPrefix("io.github.franz-89.lanterna.")
+        }
+        #expect(systemRaw.isEmpty, "the general RAW type already covers \(systemRaw)")
+    }
+
     /// The kinds whose every extension Info.plist names, and the ones it only offers to open through a general type
     /// or as an alternative (pictures: `public.image`; 3D models: each format; never the default app). A new kind is in neither list until someone decides about
     /// its document type, so this fails and says so.
