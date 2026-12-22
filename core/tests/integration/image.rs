@@ -922,7 +922,10 @@ fn a_zoomed_drawing_is_drawn_again_in_place_without_a_new_load() {
             Some(svg.as_path())
         );
         assert_eq!(f.rec.loaded.lock().unwrap()[0].tracks, info.tracks);
-        assert_eq!(mpv_f64(&f, "track-list/count"), 2.0);
+        // The rendering replaced is removed right after the new one is selected.
+        wait_for(5, "mpv holds the picture and one rendering", || {
+            mpv_f64(&f, "track-list/count") == 2.0
+        });
         assert!(f.player.statistics().unwrap().is_some());
         assert!(
             cached_pictures(&f)
@@ -937,7 +940,10 @@ fn a_zoomed_drawing_is_drawn_again_in_place_without_a_new_load() {
             shown_width(&f) == 16384.0
         });
         assert_eq!(f.player.image_view(), Some(view));
-        assert_eq!(mpv_f64(&f, "track-list/count"), 2.0);
+        // The rendering replaced is removed right after the new one is selected.
+        wait_for(5, "mpv holds the picture and one rendering", || {
+            mpv_f64(&f, "track-list/count") == 2.0
+        });
         assert_eq!(f.rec.loaded.lock().unwrap().len(), 1);
         assert_eq!(f.rec.tracks_changed.lock().unwrap().len(), tracks);
 
@@ -1066,7 +1072,10 @@ fn a_camera_file_shown_through_its_preview_is_developed_in_place_without_a_new_l
             Some(source.as_path())
         );
         assert_eq!(f.rec.loaded.lock().unwrap()[0].tracks, info.tracks);
-        assert_eq!(mpv_f64(&f, "track-list/count"), 2.0);
+        // The rendering replaced is removed right after the new one is selected.
+        wait_for(5, "mpv holds the picture and one rendering", || {
+            mpv_f64(&f, "track-list/count") == 2.0
+        });
         let cached = cached_pictures(&f);
         assert!(
             cached.iter().any(|p| p.ends_with("-full.png")),
