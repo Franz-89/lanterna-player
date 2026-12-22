@@ -5,9 +5,9 @@ description: The GTK4 side of generated and translated subtitles - worker thread
 tags: [speech, linux, gtk, flatpak, whisper, llama]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T15:50:42+01:00
+timestamp: 2026-12-22T16:08:13+01:00
 covers: [linux/src/speech/**]
-src_hash: b7056b2b5c88
+src_hash: 94ab184c03b0
 ---
 PURPOSE: run the shared speech engine (features/speech-generation, features/speech-translation) in the GTK app, native or Flatpak: threads, processes, downloads, questions, the track in mpv and the menu/settings states. Same flow as the Windows app; the differences are the engine search, the hardware reading and the Flatpak rules.
 ENTRY: `linux/src/speech/mod.rs` (events, `Dirs`, phases, failures); `speech_ui.rs` + `speech_ui/{run,state,models}.rs`, `translate_ui.rs` + `translate_ui/{start,state}.rs`, `auto_translate_ui.rs` + `auto_translate_ui/{check,lookup,indicator,options}.rs` (all `impl Inner`, quick main-loop code)
@@ -33,7 +33,7 @@ GOTCHAS:
 - `e2e.rs` and `translate_e2e.rs` are ignored tests against a real or mock server: run with `cargo test e2e -- --ignored`; they need `LANTERNA_WHISPER_SERVER`/`LANTERNA_LLAMA_SERVER`, `LANTERNA_MODELS_DIR` and a sample file.
 - Dialogs asked from workers wait on a reply channel (`await_reply`) that a stop or a file change cancels; never block the main loop on it.
 - The GPU is used only when the engine in use can (the Flatpak's own and a PATH `whisper-server` may).
-- Saving the finished subtitles next to the video: `Inner::save_next_to_video` turns the setting off for a run whose video folder cannot be written (`platform::sandbox::folder_is_writable`) and tells the user once per session (`OsdSubtitlesNotSaved`); the Flatpak has `host:ro`, so it does so unless the user grants write access. Runs of the generation and translation threads end with a failure event if the thread panics.
+- Saving the finished subtitles next to the video: `Inner::save_next_to_video` turns the setting off for a run whose existing video folder cannot be written (`platform::sandbox::folder_is_writable`; addresses and paths without a folder are not judged) and tells the user once per session (`OsdSubtitlesNotSaved`); the Flatpak has `host:ro`, so it does so unless the user grants write access (the settings row counts any writable grant of the host, home, a path or an `xdg-*` user folder, `platform::sandbox::reaches_files`). Runs of the generation and translation threads end with a failure event if the thread panics.
 - A start that found the computer "not ready" (`TOutcome::NotReady`) refreshes the engine check and probes again; the second one in the same opt-in gives the opt-in up (`AutoUi::not_ready_again`).
 CHANGE: engine or Flatpak rules → core `runtime.rs` + `worker.rs`/`translate/session.rs`; hardware → `gpu.rs`; UI states → `speech_ui/*`, `translate_ui/*`, `auto_translate_ui/*`; mirror behaviour changes in the Windows and macOS twins. Verify: `cargo test -p lanterna-linux speech`.
 SEE: features/speech-generation, features/speech-translation, features/speech-ui-windows, features/speech-ui-macos, integrations/external-services, features/settings-panel-linux, features/cast-ui-linux, system/build-linux (Flatpak modules)

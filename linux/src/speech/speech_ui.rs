@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use gtk::glib;
+use lanterna_core::media::address;
 use lanterna_core::speech::catalog;
 use lanterna_core::{MediaInfo, SubtitleMode, TrackKind};
 
@@ -312,9 +313,14 @@ impl Inner {
         if !wanted {
             return false;
         }
-        let writable = media
+        // An address has no folder, and a path whose folder is not there is not judged either.
+        let Some(folder) = media
             .parent()
-            .is_some_and(crate::platform::sandbox::folder_is_writable);
+            .filter(|d| address::from_path(media).is_none() && d.is_dir())
+        else {
+            return true;
+        };
+        let writable = crate::platform::sandbox::folder_is_writable(folder);
         if !writable
             && tell
             && !std::mem::replace(&mut self.speech.borrow_mut().save_refusal_told, true)

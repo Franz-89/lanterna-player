@@ -26,10 +26,29 @@ fn grants_write_to_files(info: &str) -> bool {
         .filter(|grant| !grant.is_empty())
         .any(|grant| {
             let (name, mode) = grant.rsplit_once(':').unwrap_or((grant, "rw"));
-            let reaches_files =
-                matches!(name, "host" | "home") || name.starts_with('/') || name.starts_with("~/");
-            reaches_files && mode != "ro"
+            reaches_files(name) && mode != "ro"
         })
+}
+
+/// Whether a grant of the sandbox can reach the user's own files: the whole host or home, a path,
+/// or one of the folders of the user's files (`xdg-videos` and the like). The folders the app
+/// asks for itself (its subfolder of Pictures for screenshots, `xdg-run`, config, data, cache) do
+/// not count.
+fn reaches_files(name: &str) -> bool {
+    if matches!(name, "host" | "home") || name.starts_with('/') || name.starts_with("~/") {
+        return true;
+    }
+    let folder = name.split('/').next().unwrap_or(name);
+    matches!(
+        folder,
+        "xdg-videos"
+            | "xdg-music"
+            | "xdg-download"
+            | "xdg-documents"
+            | "xdg-desktop"
+            | "xdg-public-share"
+            | "xdg-pictures"
+    ) && name != "xdg-pictures/Lanterna"
 }
 
 /// Whether files can be created in `dir` by this process (`access` with `W_OK`: it also says no on

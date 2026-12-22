@@ -392,6 +392,8 @@ impl Controller {
 
     /// The start-up thread made the player.
     pub fn set_player(&self, player: Arc<Player>) {
+        // Reads queued for a player that is replaced are never answered: they end empty now.
+        self.end_property_reads();
         *self.worker.borrow_mut() = Worker::start(player.clone());
         *self.player.borrow_mut() = Some(player);
         self.notify(&Update::Ready);

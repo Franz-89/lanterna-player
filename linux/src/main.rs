@@ -25,7 +25,7 @@ mod video;
 mod view360;
 mod window;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -353,6 +353,8 @@ fn show(
 
     let controller = session.controller.clone();
     let size_controller = controller.clone();
+    // Counts the sizings of the window: an answer of mpv that comes after a newer one is stale.
+    let size_serial = Rc::new(Cell::new(0u64));
     controller.subscribe({
         let (window, quit_app) = (window.clone(), app.clone());
         move |_, update| match update {
@@ -361,6 +363,8 @@ fn show(
                 let video = (info.video_width, info.video_height);
                 let is_360 = info.projection.is_360();
                 let coded = window_video_size(video, info.video_rotation, None, is_360);
+                let serial = size_serial.get() + 1;
+                size_serial.set(serial);
                 sizing.begin_file(info.kind == MediaKind::Image, info.kind == MediaKind::Audio);
                 sizing.load(&window, coded, size_controller.settings().window_size);
                 if !is_360 {
@@ -369,6 +373,7 @@ fn show(
                     // loop, and the window is sized again when it differs from the coded size.
                     let (window, sizing, controller) =
                         (window.clone(), sizing.clone(), size_controller.clone());
+                    let current = size_serial.clone();
                     let rotation = info.video_rotation;
                     let tries = if coded.0 > 0 && coded.1 > 0 {
                         DISPLAYED_POLLS
@@ -381,7 +386,7 @@ fn show(
                         tries,
                         Rc::new(move |size| {
                             let shown = window_video_size(video, rotation, Some(size), false);
-                            if shown != coded {
+                            if current.get() == serial && shown != coded {
                                 sizing.load(&window, shown, controller.settings().window_size);
                             }
                         }),
@@ -418,18 +423,21 @@ fn show(
                     *effective,
                     info.projection.is_360(),
                 );
+                let serial = size_serial.get() + 1;
+                size_serial.set(serial);
                 let coded = window_video_size(video, effective, None, is_360);
                 sizing.rotated(&window, coded, size_controller.settings().window_size);
                 if !is_360 {
                     let (window, sizing, controller) =
                         (window.clone(), sizing.clone(), size_controller.clone());
+                    let current = size_serial.clone();
                     displayed_size_soon(
                         &size_controller,
                         info.path.clone(),
                         1,
                         Rc::new(move |size| {
                             let shown = window_video_size(video, effective, Some(size), false);
-                            if shown != coded {
+                            if current.get() == serial && shown != coded {
                                 sizing.rotated(&window, shown, controller.settings().window_size);
                             }
                         }),

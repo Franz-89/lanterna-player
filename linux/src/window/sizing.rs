@@ -69,6 +69,9 @@ pub struct Sizing {
     pub(crate) restored: bool,
     /// The size last asked by the sizing itself.
     pub(crate) last_asked: Cell<Option<(i32, i32)>>,
+    /// The size the window had when the sizing last asked for another one: until GTK applies the
+    /// request that is still the window's size, and it is not the user's doing.
+    pub(crate) asked_from: Cell<Option<(i32, i32)>>,
     /// The user has given the window a shape of their own: Custom leaves it.
     pub(crate) user_shaped: Cell<bool>,
     /// What the open file shows, as the displayed picture (aspect and rotation applied).
@@ -241,7 +244,11 @@ impl Sizing {
             return true;
         }
         let current = (window.width(), window.height());
-        let ours = [self.at_first_paint.get(), self.last_asked.get()];
+        let ours = [
+            self.at_first_paint.get(),
+            self.last_asked.get(),
+            self.asked_from.get(),
+        ];
         // Before the first paint nothing is known: the window is as it was built.
         let known = ours.iter().flatten().any(|size| *size == current);
         if self.at_first_paint.get().is_some() && !known {
@@ -267,6 +274,7 @@ impl Sizing {
         if target == current {
             return;
         }
+        self.asked_from.set(Some(current));
         PENDING.set(Some((current, target)));
         let hold = self.hold.get().wrapping_add(1);
         self.hold.set(hold);

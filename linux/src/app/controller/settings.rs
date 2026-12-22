@@ -150,6 +150,15 @@ impl Controller {
         });
     }
 
+    /// Answers every read still waiting with no values (the queue that held it is gone), so what
+    /// waits for an answer is not stuck for good.
+    pub(crate) fn end_property_reads(&self) {
+        let waiting: Vec<_> = self.property_reads.borrow_mut().drain().collect();
+        for (_, done) in waiting {
+            done(Vec::new());
+        }
+    }
+
     /// The output devices mpv listed the last time they were read, as `(name, description)`.
     /// The list is read on the player queue ([`Controller::refresh_audio_devices`]): asking mpv
     /// for it can wait for its play loop, so the main thread never does.
