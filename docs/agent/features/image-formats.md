@@ -19,7 +19,7 @@ FLOW:
 4. `MediaInfo.image` = `ImageDetails`; `duration` = one pass when `has_timeline`, else 0; `video_rotation` from EXIF orientation.
 DATA: `Sniffed { format, animated, frame_count, loop_count (0 = forever, n = passes), duration of one pass, orientation 1..=8 }`. Nothing is stored: `FileCtx::key` is None for images, so no resume, recent entry, rotation or speed is remembered.
 CONTRACT:
-- `ImageFormat`, `ImageDetails`, `MediaKind::Image`, `image_extensions` mirrored in macos/ffi. `MediaProfile::for_info` (features/media-formats) says what an image offers.
+- `ImageFormat`, `ImageDetails`, `MediaKind::Image`, `IMAGE_EXTENSIONS`. `MediaProfile::for_info` (features/media-formats) says what an image offers.
 - Zoom and pan: apps send `Player::zoom_image(factor, cursor)`, `pan_image`, `toggle_image_actual_size`, `reset_image_view` and read `image_view() → ImageViewState { scale, fit, pannable }` (None for other files and in a 360 view). Units are physical pixels, cursor from viewport top left. Maths in core/src/image/view.rs (no mpv); core/src/engine/player/image_view.rs turns it into file-local `video-zoom`, `video-pan-x/y`. Viewport comes from mpv `osd-dimensions`, image size from `video-params`: apps report nothing.
 - App steps on top of the view (`core/src/image/steps.rs`): key zoom 1.25, wheel zoom 1.2 per notch, zoom message percentage, quarter-turn rotation, and `actual_size_step` (Toggle from Fit, Zoom by 1/scale, Keep within 0.005 of 1:1). The apps call these; none keeps its own copy.
 - Slideshow: `Player::set_slideshow(on) → running`, `PlaybackState::slideshow`, setting `slideshow_interval_secs` (1..=3600, default 5). Clock in core/src/image/slideshow.rs, checked by the event thread, which steps by itself: apps only show the state.

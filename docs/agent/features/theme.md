@@ -5,9 +5,9 @@ description: The single dark theme: shared theme.toml values generated into Rust
 tags: [theme, colors, build]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T22:23:47+01:00
+timestamp: 2026-12-22T23:14:56+01:00
 covers: [shared/theme/**, shared/build/theme_values.rs, shared/build/theme_pins.rs, windows/kit/src/theme.rs, windows/kit/src/theme/**, linux/src/theme.rs, macos/Sources/Lanterna/theme/**, macos/Tests/LanternaTests/theme/**, macos/tools/gen-theme.py, macos/tools/test_gen_theme.py]
-src_hash: 6c494c8b3677
+src_hash: a251b293c817
 ---
 PURPOSE: one look on three platforms: every colour, size and duration of the interface in one place. Values that are identical on Windows, Linux and macOS live once in `shared/theme/theme.toml`; the rest stays in each app's theme file. The app has one dark theme and no theme setting.
 ENTRY: `shared/theme/theme.toml`; Rust generator `theme_values::generate` (`shared/build/theme_values.rs`); Swift generator `macos/tools/gen-theme.py`; per-app theme: `windows/kit/src/theme.rs`, `linux/src/theme.rs`, `macos/Sources/Lanterna/theme/Theme.swift` and `Motion.swift`.
