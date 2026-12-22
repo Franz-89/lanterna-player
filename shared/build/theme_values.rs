@@ -28,6 +28,31 @@ pub fn generate(path: &Path, sections: &[&str]) -> String {
     generate_from(&input, &path.display().to_string(), sections)
 }
 
+/// Stops the build unless `section` of the file at `path` has every key of `keys`: the code that includes the
+/// generated constants names them, and a missing one would otherwise show up as an unknown name in Rust code.
+pub fn require(path: &Path, section: &str, keys: &[&str]) {
+    let input =
+        fs::read_to_string(path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
+    require_from(&input, &path.display().to_string(), section, keys);
+}
+
+/// Same as `require`, for a text already read; `source` names it in error messages.
+pub fn require_from(input: &str, source: &str, section: &str, keys: &[&str]) {
+    let table: toml::Table =
+        toml::from_str(input).unwrap_or_else(|e| panic!("{source}: invalid TOML: {e}"));
+    let entries = table
+        .get(section)
+        .unwrap_or_else(|| panic!("{source}: missing section [{section}]"))
+        .as_table()
+        .unwrap_or_else(|| panic!("{source}: [{section}] must be a table"));
+    for key in keys {
+        assert!(
+            entries.contains_key(*key),
+            "{source}: [{section}] is missing the key `{key}`"
+        );
+    }
+}
+
 /// Same as `generate`, for a text already read; `source` names it in error messages.
 pub fn generate_from(input: &str, source: &str, sections: &[&str]) -> String {
     let table: toml::Table =
@@ -43,7 +68,7 @@ pub fn generate_from(input: &str, source: &str, sections: &[&str]) -> String {
     );
     for &section in sections {
         let Some(entries) = table.get(section) else {
-            continue;
+            panic!("{source}: missing section [{section}]");
         };
         let entries = entries
             .as_table()
