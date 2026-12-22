@@ -175,8 +175,6 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
         }
     }
 
-    func menuChanged() {}
-
     func settingsChanged() {
         DispatchQueue.main.async { [self] in onRowsChanged?() }
     }
