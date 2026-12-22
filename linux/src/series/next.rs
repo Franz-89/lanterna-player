@@ -133,7 +133,7 @@ impl Inner {
             Key::Enter => Some(NextKey::Enter),
             _ => None,
         };
-        let modified = mods.ctrl || mods.alt || mods.shift;
+        let modified = mods.primary || mods.alt || mods.shift;
         match next_prompt_key(key, modified, repeat, has_focus, active) {
             Some(PromptKeyAction::Cancel) => {
                 self.next_cancel();

@@ -1,4 +1,4 @@
-//! The keyboard shortcuts panel (F1, Ctrl+?): the bindings of `input::BINDINGS` listed by topic, with
+//! The keyboard shortcuts panel (F1, Ctrl+?): the core's keyboard table listed by topic, with
 //! the keys drawn as small key caps. It is the port of windows/src/panels/shortcuts/shortcuts_panel.rs, with the
 //! same layout, sizes and scrolling. It takes the side slot of the settings and the about panel, but
 //! is wider: the topics flow into as many columns as fit, and the rest scrolls. Like the other
@@ -12,8 +12,11 @@ use super::settings::PanelKey;
 use crate::controls::layout::Rect;
 use crate::draw::paint::{Align, Font, Painter};
 use crate::i18n;
-use crate::input::{self, Binding, Topic};
+use crate::input::text_of;
 use crate::theme;
+use lanterna_core::input::{
+    Platform, ShortcutEntry as Entry, ShortcutGroup as Group, shortcut_groups,
+};
 
 pub use super::about::Scroll;
 
@@ -28,76 +31,9 @@ pub enum Outcome {
     Close,
 }
 
-/// A shortcut line: the key caps of every binding that does the same thing, and what they do.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Entry {
-    /// Each alternative is one chord: `["Ctrl", "O"]`.
-    pub alternatives: Vec<Vec<String>>,
-    pub description: String,
-    /// "Ctrl+O: Open file", for assistive technology.
-    pub spoken: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Group {
-    pub title: String,
-    pub entries: Vec<Entry>,
-}
-
-/// Groups the table by topic, in display order. Bindings of a topic that do the same thing (same
-/// description) share one entry: "Space / K". Topics without bindings are left out.
-pub fn groups_from(bindings: &[Binding]) -> Vec<Group> {
-    struct Building {
-        text: i18n::Key,
-        shown: Vec<Vec<String>>,
-        spoken: Vec<String>,
-    }
-    let mut out = Vec::new();
-    for topic in Topic::ALL {
-        let mut building: Vec<Building> = Vec::new();
-        for b in bindings.iter().filter(|b| b.topic == topic) {
-            let at = building
-                .iter()
-                .position(|e| e.text == b.text)
-                .unwrap_or_else(|| {
-                    building.push(Building {
-                        text: b.text,
-                        shown: Vec::new(),
-                        spoken: Vec::new(),
-                    });
-                    building.len() - 1
-                });
-            let (shown, spoken) = (input::caps(b, false), input::caps(b, true).join("+"));
-            let entry = &mut building[at];
-            // The numpad twins of Ctrl+Plus and Ctrl+Minus look the same: list them once.
-            if !entry.shown.contains(&shown) {
-                entry.shown.push(shown);
-            }
-            if !entry.spoken.contains(&spoken) {
-                entry.spoken.push(spoken);
-            }
-        }
-        if building.is_empty() {
-            continue;
-        }
-        let entries = building
-            .into_iter()
-            .map(|e| {
-                let description = i18n::text(e.text).to_string();
-                let keys = e.spoken.join(i18n::shortcuts_spoken_or());
-                Entry {
-                    alternatives: e.shown,
-                    spoken: i18n::shortcut_spoken(&keys, &description),
-                    description,
-                }
-            })
-            .collect();
-        out.push(Group {
-            title: topic.title().to_string(),
-            entries,
-        });
-    }
-    out
+/// The shortcuts of the core's keyboard table by topic, in the language of the interface.
+fn groups() -> Vec<Group> {
+    shortcut_groups(Platform::Linux, &text_of)
 }
 
 /// What assistive technology sees: a heading or a shortcut, with its place on screen.
@@ -129,7 +65,7 @@ impl ShortcutsPanel {
     }
 
     pub fn new(width: f32, height: f32, measure: Measure) -> ShortcutsPanel {
-        Self::with_groups(groups_from(input::BINDINGS), width, height, measure)
+        Self::with_groups(groups(), width, height, measure)
     }
 
     pub fn with_groups(

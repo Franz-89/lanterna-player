@@ -159,7 +159,6 @@ fn every_language_formats_every_function_without_leftover_braces() {
             about_version_label("0.2.0"),
             about_component_detail("1.0", "MIT"),
             about_component_spoken("name", "1.0", "MIT"),
-            shortcut_spoken("Ctrl+O", "Open file"),
             subtitle_track("Track"),
             aspect_ratio("16:9"),
             audio_track("Track"),

@@ -3,7 +3,7 @@
 
 use super::keys::CAP_TEXTS;
 use super::{Chord, Command, Key, Mods, Platform, ROWS, Row, Texts, Topic};
-use crate::common::text::{TemplateMode, format_template};
+use crate::common::messages::shortcut_spoken;
 use crate::media::profile::KeyScope;
 
 /// The modifiers a row must have for `held`, best first. Shift is optional: with it, the rows of Shift win
@@ -166,13 +166,10 @@ fn entries_of(topic: Topic, platform: Platform, text: Texts) -> Vec<ShortcutEntr
             let spoken: Vec<String> = caps(true).map(|caps| caps.join("+")).collect();
             ShortcutEntry {
                 alternatives: caps(false).collect(),
-                spoken: format_template(
-                    text("shortcuts_spoken"),
-                    &[
-                        ("keys", &spoken.join(text("shortcuts_spoken_or"))),
-                        ("description", &description),
-                    ],
-                    TemplateMode::SinglePass,
+                spoken: shortcut_spoken(
+                    &|word| text(word.id()),
+                    &spoken.join(text("shortcuts_spoken_or")),
+                    &description,
                 ),
                 description,
             }

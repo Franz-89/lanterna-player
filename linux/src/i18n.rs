@@ -279,7 +279,6 @@ text_functions! {
     settings_title => SettingsTitle,
     subtitles_unavailable => SubtitlesUnavailable,
     shortcuts_close => ShortcutsClose,
-    shortcuts_spoken_or => ShortcutsSpokenOr,
     shortcuts_title => ShortcutsTitle,
     subtitle_files => SubtitleFiles,
     subtitles_failed => SubtitlesFailed,
@@ -291,11 +290,6 @@ text_functions! {
     subtitles_none => SubtitlesNone,
     subtitles_off => SubtitlesOff,
     unmuted => Unmuted,
-}
-
-/// Spoken name of a shortcut line: the keys, then what they do.
-pub fn shortcut_spoken(keys: &str, description: &str) -> String {
-    messages::shortcut_spoken(&word, keys, description)
 }
 
 /// OSD text for the zoom of a picture: the percentage, or "Fit" while it fills the window.

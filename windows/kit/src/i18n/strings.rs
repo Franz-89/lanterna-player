@@ -232,7 +232,6 @@ text_functions! {
     acc_windowed => AccWindowed,
     shortcuts_title => ShortcutsTitle,
     shortcuts_close => ShortcutsClose,
-    shortcuts_spoken_or => ShortcutsSpokenOr,
 }
 
 /// The title and application name, or just the application name without a title.
@@ -362,11 +361,6 @@ pub fn about_component_spoken(name: &str, version: &str, licence: &str) -> Strin
             ],
         )
     }
-}
-
-/// Spoken name of a shortcut line: the keys, then what they do.
-pub fn shortcut_spoken(keys: &str, description: &str) -> String {
-    messages::shortcut_spoken(&word, keys, description)
 }
 
 pub fn subtitle_track(label: &str) -> String {

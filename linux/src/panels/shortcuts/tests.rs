@@ -1,4 +1,5 @@
 use super::*;
+use lanterna_core::input::Topic;
 
 /// A stand-in for DirectWrite: proportional to the number of characters.
 fn fake(t: &str, f: Face) -> f32 {
@@ -35,7 +36,7 @@ fn entry<'a>(groups: &'a [Group], description: &str) -> &'a Entry {
 #[test]
 fn the_table_becomes_groups_and_lines() {
     i18n::set_language(i18n::Lang::En);
-    let groups = groups_from(input::BINDINGS);
+    let groups = groups();
     assert_eq!(groups.len(), Topic::ALL.len());
     assert_eq!(groups[0].title, "Playback");
     let play = entry(&groups, "Play / pause");
@@ -66,25 +67,6 @@ fn the_table_becomes_groups_and_lines() {
             vec!["F1".to_string()],
             vec!["Ctrl".to_string(), "?".to_string()]
         ]
-    );
-}
-
-#[test]
-fn every_binding_shows_up_exactly_once() {
-    i18n::set_language(i18n::Lang::En);
-    let groups = groups_from(input::BINDINGS);
-    let chords: usize = groups
-        .iter()
-        .flat_map(|g| &g.entries)
-        .map(|e| e.alternatives.len())
-        .sum();
-    // Only keys on the same physical key are folded: + and =, - and _ (with and without Ctrl, in
-    // both the 360 and the picture topics), ? and /.
-    assert_eq!(chords, input::BINDINGS.len() - 7);
-    assert!(
-        groups
-            .iter()
-            .all(|g| !g.title.is_empty() && g.entries.iter().all(|e| !e.description.is_empty()))
     );
 }
 
@@ -228,7 +210,7 @@ fn items_follow_the_scroll_and_read_in_order() {
 #[test]
 fn keys_sit_right_of_the_description_and_long_lists_drop_below() {
     i18n::set_language(i18n::Lang::En);
-    let groups = groups_from(input::BINDINGS);
+    let groups = groups();
     let col = 293.0;
     let play = layout_entry(entry(&groups, "Play / pause"), col, &fake);
     assert_eq!(play.height, ENTRY_H);
@@ -301,27 +283,10 @@ fn partitioning_balances_columns() {
 }
 
 #[test]
-fn every_key_of_the_table_appears_in_the_panel() {
+fn the_panel_draws_every_line_of_the_groups() {
     i18n::set_language(i18n::Lang::En);
     let panel = small();
-    for b in input::BINDINGS {
-        let group = panel
-            .groups
-            .iter()
-            .find(|g| g.title == b.topic.title())
-            .unwrap_or_else(|| panic!("no group for {b:?}"));
-        let entry = group
-            .entries
-            .iter()
-            .find(|e| e.description == i18n::text(b.text))
-            .unwrap_or_else(|| panic!("no entry for {b:?}"));
-        assert!(
-            entry.alternatives.contains(&input::caps(b, false)),
-            "{b:?} is missing from {entry:?}"
-        );
-        assert!(entry.spoken.contains(&input::caps(b, true).join("+")));
-    }
-    // And the panel draws exactly what the groups hold: one placed line per title and entry.
+    // One placed line per title and entry.
     let lines: usize = panel.groups.iter().map(|g| 1 + g.entries.len()).sum();
     assert_eq!(panel.items().len(), lines);
 }

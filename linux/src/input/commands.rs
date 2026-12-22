@@ -8,6 +8,9 @@ use std::time::Instant;
 use adw::prelude::*;
 use gtk::{gdk, glib};
 use lanterna_core::TrackKind;
+use lanterna_core::input::{
+    Situation, VolumeControl, WheelTarget, percent_target, step_speed, volume_key, wheel_target,
+};
 use lanterna_core::media::formats::screenshot_path;
 use lanterna_core::media::tracks::next_track_id;
 
@@ -21,7 +24,7 @@ mod focus;
 mod screenshot;
 mod tracks;
 
-/// A GDK key as the toolkit-independent one of the input map; None for keys it does not know.
+/// A GDK key as the one of the core's keyboard table; None for keys it does not know.
 pub(crate) fn to_key(key: gdk::Key, keycode: u32) -> Option<Key> {
     Some(match key {
         gdk::Key::space => Key::Space,
@@ -37,15 +40,15 @@ pub(crate) fn to_key(key: gdk::Key, keycode: u32) -> Option<Key> {
         gdk::Key::Tab | gdk::Key::ISO_Left_Tab => Key::Tab,
         gdk::Key::Home | gdk::Key::KP_Home => Key::Home,
         gdk::Key::End | gdk::Key::KP_End => Key::End,
-        gdk::Key::F1 | gdk::Key::KP_F1 => Key::F1,
-        gdk::Key::F10 => Key::F10,
-        gdk::Key::F11 => Key::F11,
+        gdk::Key::F1 | gdk::Key::KP_F1 => Key::F(1),
+        gdk::Key::F10 => Key::F(10),
+        gdk::Key::F11 => Key::F(11),
         gdk::Key::Menu => Key::Menu,
         gdk::Key::Print => Key::Print,
         other => {
             let c = other.to_unicode().filter(|c| !c.is_control())?;
             let c = if c.is_ascii() { c } else { latin_for(keycode)? };
-            Key::Char(c.to_lowercase().next()?)
+            Key::typed(c)
         }
     })
 }
@@ -59,7 +62,8 @@ fn latin_for(keycode: u32) -> Option<char> {
 
 fn mods_of(state: gdk::ModifierType) -> Mods {
     Mods {
-        ctrl: state.contains(gdk::ModifierType::CONTROL_MASK),
+        primary: state.contains(gdk::ModifierType::CONTROL_MASK),
+        control: false,
         shift: state.contains(gdk::ModifierType::SHIFT_MASK),
         alt: state.contains(gdk::ModifierType::ALT_MASK),
     }
@@ -72,6 +76,15 @@ pub(crate) fn empty_state_owns_arrows(key: gdk::Key, state: gdk::ModifierType) -
             key,
             gdk::Key::Up | gdk::Key::Down | gdk::Key::KP_Up | gdk::Key::KP_Down
         )
+}
+
+/// The volume control `id` is, for the keys that move it while it has the keyboard focus.
+fn volume_control(id: WidgetId) -> Option<VolumeControl> {
+    match id {
+        WidgetId::Mute => Some(VolumeControl::Mute),
+        WidgetId::Volume => Some(VolumeControl::Slider),
+        _ => None,
+    }
 }
 
 impl Inner {
@@ -126,14 +139,16 @@ impl Inner {
         };
         // On the speaker or the volume slider the arrows (and, on the slider, Home, End and the
         // page keys) set the volume.
-        if wanted && let Some(id) = self.s.borrow().focus {
+        let control = self.s.borrow().focus.and_then(volume_control);
+        if wanted && let Some(control) = control {
             let casting = self.cast_active();
             let current = self
                 .cast_bar_overrides()
                 .map_or_else(|| self.controller.state().volume, |t| t.volume);
             let max = lanterna_core::volume_limit(casting);
+            let step = self.controller.settings().volume_step;
             if let Some((v, unmute)) =
-                input::volume_focus_key(id, k, mods_of(state), repeat, current, max)
+                volume_key(control, k, mods_of(state), repeat, current, step, max)
             {
                 self.set_volume_by_key(v, unmute, casting);
                 return glib::Propagation::Stop;
@@ -163,7 +178,7 @@ impl Inner {
                 _ => {}
             }
         }
-        if repeat && !input::repeats(cmd) {
+        if repeat && !cmd.repeats() {
             return glib::Propagation::Stop;
         }
         // The view keys belong to 360 video: on a flat one they are not ours.
@@ -221,10 +236,9 @@ impl Inner {
         let over_volume = mouse.is_some_and(|(x, y)| {
             matches!(self.hit(x, y), Some(WidgetId::Mute | WidgetId::Volume))
         });
-        let target =
-            input::wheel_target(self.is_360(), self.can_image_zoom_pan(), ctrl, over_volume);
+        let target = wheel_target(self.is_360(), self.can_image_zoom_pan(), ctrl, over_volume);
         // A picture zooms in proportion to the scroll, in fractions of a notch too.
-        if target == input::WheelTarget::ImageZoom {
+        if target == WheelTarget::ImageZoom {
             self.zoom_image_by_wheel(-delta);
             return;
         }
@@ -232,9 +246,9 @@ impl Inner {
         if steps != 0 {
             match target {
                 // Scrolling up (negative) zooms in.
-                input::WheelTarget::Zoom => self.zoom_steps(f64::from(-steps)),
-                input::WheelTarget::Volume => self.execute(Command::VolumeStep(-steps)),
-                input::WheelTarget::ImageZoom => {}
+                WheelTarget::Zoom => self.zoom_steps(f64::from(-steps)),
+                WheelTarget::Volume => self.execute(Command::VolumeStep(-steps)),
+                WheelTarget::ImageZoom => {}
             }
         }
     }
@@ -243,18 +257,11 @@ impl Inner {
         self.s.borrow_mut().wheel.reset();
     }
 
+    /// Runs `cmd`, or what it means now ([`Command::resolve`]).
     pub(crate) fn execute(self: &Rc<Self>, cmd: Command) {
-        let wanted = self.s.borrow().wanted;
-        if !wanted && !input::works_without_media(cmd) {
+        let Some(cmd) = cmd.resolve(&self.situation()) else {
             return;
-        }
-        // What the open file does not offer does nothing and shows nothing.
-        if wanted && !self.profile_allows(cmd) {
-            return;
-        }
-        if self.on_view_instead(cmd) {
-            return;
-        }
+        };
         // While casting the transport commands go to the TV.
         if self.cast_command(cmd) {
             return;
@@ -266,7 +273,6 @@ impl Inner {
             // In the compact window full screen is not offered: the key takes the window back.
             Command::ToggleFullscreen if crate::pip::is_pip() => self.leave_pip(),
             Command::ToggleFullscreen => self.toggle_fullscreen(),
-            Command::TogglePip if !self.profile().pip => {}
             Command::TogglePip => self.toggle_pip(),
             Command::LeaveFullscreen => {
                 if crate::pip::is_pip() {
@@ -279,28 +285,13 @@ impl Inner {
             }
             Command::SeekSecs(secs) => self.seek_by(secs),
             Command::SeekStep(d) => self.seek_by(f64::from(d) * f64::from(settings.seek_step_secs)),
-            Command::FrameOrMinute(d) => {
-                if st.paused && self.profile().frame_step {
-                    self.controller.frame_step(d > 0);
-                    self.osd(
-                        move || {
-                            if d > 0 {
-                                i18n::frame_forward().to_owned()
-                            } else {
-                                i18n::frame_back().to_owned()
-                            }
-                        },
-                        theme::OSD_HOLD,
-                    );
-                } else {
-                    self.seek_by(f64::from(d) * 60.0);
-                }
-            }
+            // Resolved into a frame or a minute.
+            Command::FrameOrMinute(_) => {}
             Command::SeekPercent(n) => {
                 let duration = self.view_duration();
                 if duration > 0.0 {
                     let n = n.min(9);
-                    let target = duration * f64::from(n) / 10.0;
+                    let target = percent_target(n, duration);
                     if self.cast_active() {
                         self.cast_seek_to(target);
                     } else {
@@ -317,19 +308,17 @@ impl Inner {
                 }
             }
             Command::FrameStep(d) => {
-                if st.paused && self.profile().frame_step {
-                    self.controller.frame_step(d > 0);
-                    self.osd(
-                        move || {
-                            if d > 0 {
-                                i18n::frame_forward().to_owned()
-                            } else {
-                                i18n::frame_back().to_owned()
-                            }
-                        },
-                        theme::OSD_HOLD,
-                    );
-                }
+                self.controller.frame_step(d > 0);
+                self.osd(
+                    move || {
+                        if d > 0 {
+                            i18n::frame_forward().to_owned()
+                        } else {
+                            i18n::frame_back().to_owned()
+                        }
+                    },
+                    theme::OSD_HOLD,
+                );
             }
             Command::ToggleSubtitles => self.toggle_subtitles(),
             Command::SkipIntro => self.skip_now(),
@@ -352,7 +341,7 @@ impl Inner {
                 self.sync_bar();
             }
             Command::ToggleMute => self.toggle_mute_with_osd(),
-            Command::SpeedStep(d) => self.set_speed(input::stepped_speed(st.speed, d)),
+            Command::SpeedStep(d) => self.set_speed(step_speed(st.speed, d)),
             Command::SpeedReset => self.set_speed(1.0),
             Command::NextChapter => self.step_chapter(1, st.position),
             Command::PreviousChapter => self.step_chapter(-1, st.position),
@@ -371,22 +360,13 @@ impl Inner {
             Command::OpenAddress => self.address_dialog(),
             Command::PasteAddress => self.paste_address(),
             Command::ShowStatistics => self.toggle_statistics(),
-            Command::Screenshot if !self.profile().screenshot => {}
             Command::Screenshot => self.screenshot(),
-            Command::Quit => self.window.close(),
+            Command::Quit | Command::CloseWindow => self.window.close(),
             Command::OpenSettings => self.toggle_settings(),
             Command::ShowMenu => self.popup_context_menu_from_keyboard(),
             Command::ShowShortcuts => self.toggle_shortcuts(),
-            Command::LookStep { yaw, pitch } => {
-                if self.is_360() {
-                    self.look_step(yaw, pitch);
-                }
-            }
-            Command::ZoomView(d) => {
-                if self.is_360() {
-                    self.zoom_steps(f64::from(d));
-                }
-            }
+            Command::LookStep { yaw, pitch } => self.look_step(yaw, pitch),
+            Command::ZoomView(d) => self.zoom_steps(f64::from(d)),
             Command::ResetView => self.reset_view(),
             Command::ToggleSlideshow => self.toggle_slideshow(),
             Command::ImageToggleActualSize => self.toggle_image_actual_size(),
@@ -405,19 +385,15 @@ impl Inner {
         }
     }
 
-    /// A picture shown as a 360 view keeps the keys of a picture, and the commands that would zoom
-    /// or fit the flat picture act on the view instead ([`input::view_instead`]). True when `cmd`
-    /// was one. A video's view has no such commands: it is in the Timed scope.
-    fn on_view_instead(self: &Rc<Self>, cmd: Command) -> bool {
-        if !self.is_360() || self.profile().keys != KeyScope::Image {
-            return false;
+    /// What the player is doing, for the rules of the core.
+    fn situation(&self) -> Situation {
+        Situation {
+            has_media: self.s.borrow().wanted,
+            profile: self.profile(),
+            is_360: self.is_360(),
+            paused: self.controller.state().paused,
+            casting: self.cast_active(),
         }
-        match input::view_instead(cmd) {
-            Some(input::ViewInstead::Zoom(steps)) => self.zoom_steps(f64::from(steps)),
-            Some(input::ViewInstead::Reset) => self.reset_view(),
-            None => return false,
-        }
-        true
     }
 
     /// Mutes or unmutes and says which of the two happened.
@@ -454,45 +430,7 @@ impl Inner {
         }
     }
 
-    /// Whether the kind of the open file has what `cmd` works on.
-    fn profile_allows(&self, cmd: Command) -> bool {
-        let p = self.profile();
-        match cmd {
-            Command::TogglePause => p.play_pause,
-            Command::SeekSecs(_)
-            | Command::SeekStep(_)
-            | Command::SeekPercent(_)
-            | Command::NextChapter
-            | Command::PreviousChapter => p.timeline,
-            Command::VolumeStep(_)
-            | Command::ToggleMute
-            | Command::CycleAudio
-            | Command::AudioDelay(_)
-            | Command::ToggleClearerDialogue => p.volume,
-            Command::SpeedStep(_) | Command::SpeedReset => p.speed,
-            Command::SkipIntro | Command::MarkIntro => p.series,
-            Command::CycleSleepTimer => p.sleep_timer,
-            Command::ToggleSubtitles | Command::CycleSubtitles | Command::SubtitleDelay(_) => {
-                p.subtitles
-            }
-            Command::RepeatAb => p.ab_loop,
-            Command::FrameStep(_) => p.frame_step,
-            Command::ToggleSlideshow => p.slideshow,
-            Command::ImageToggleActualSize | Command::ImageZoom(_) | Command::ImageResetView => {
-                p.zoom_pan
-            }
-            Command::RotateStep(_) => p.rotate,
-            Command::ShowImageInfo => p.image_pipeline,
-            // Whether this picture has a clip is checked where the clip is started.
-            Command::ToggleMotion => p.image_pipeline,
-            _ => true,
-        }
-    }
-
     fn seek_by(self: &Rc<Self>, secs: f64) {
-        if !self.profile().timeline {
-            return;
-        }
         self.controller.seek_relative(secs);
         self.osd(move || i18n::seek_offset(secs), theme::OSD_HOLD);
     }

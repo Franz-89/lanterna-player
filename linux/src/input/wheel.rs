@@ -1,10 +1,4 @@
-//! Steps of the speed and the volume, and the mouse wheel and touchpad scrolling that drives them.
-
-/// Next speed for a step of `steps` quarter units, clamped to 0.25..=4.
-pub fn stepped_speed(current: f64, steps: i32) -> f64 {
-    let quarters = (current * 4.0).round() + f64::from(steps);
-    (quarters / 4.0).clamp(0.25, 4.0)
-}
+//! The steps of the mouse wheel and of touchpad scrolling.
 
 /// Pixels of a smooth (touchpad) scroll that make one wheel step.
 pub const SMOOTH_PIXELS_PER_STEP: f64 = 40.0;
@@ -35,34 +29,5 @@ impl WheelSteps {
     /// The scroll ended: nothing carries over to the next one.
     pub fn reset(&mut self) {
         self.rest = 0.0;
-    }
-}
-
-/// What a turn of the wheel does when no panel takes it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WheelTarget {
-    /// Zooms the 360 view.
-    Zoom,
-    /// Zooms a flat picture at the pointer.
-    ImageZoom,
-    /// Steps the volume.
-    Volume,
-}
-
-/// Where a wheel turn goes: on a flat picture (`image_zoom`) it zooms at the pointer, with or
-/// without Ctrl; flat video, and the speaker button or volume slider, change the volume; elsewhere
-/// on a 360 video the wheel zooms, and Ctrl+wheel zooms even over those controls.
-pub fn wheel_target(
-    is_360: bool,
-    image_zoom: bool,
-    ctrl: bool,
-    over_volume_control: bool,
-) -> WheelTarget {
-    if is_360 && (ctrl || !over_volume_control) {
-        WheelTarget::Zoom
-    } else if image_zoom {
-        WheelTarget::ImageZoom
-    } else {
-        WheelTarget::Volume
     }
 }

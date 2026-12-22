@@ -88,12 +88,10 @@ pub(super) fn menu_keys(label: &str, commands: &[Command]) -> String {
 /// A label followed by the keys of `commands` in `scope`: the binding made for that scope first,
 /// then one that acts in it.
 pub(super) fn menu_keys_in(label: &str, commands: &[Command], scope: KeyScope) -> String {
-    let keys: Vec<String> = commands
-        .iter()
-        .filter_map(|cmd| input::binding_for(*cmd, scope))
-        .map(|b| input::caps(b, false).join("+"))
-        .collect();
-    i18n::menu_keys(label, &keys.join(" / "))
+    match input::menu_hint(commands, scope) {
+        Some(keys) => i18n::menu_keys(label, &keys),
+        None => label.to_owned(),
+    }
 }
 
 pub(super) fn output_devices(s: &MenuState) -> Vec<Entry> {
