@@ -37,11 +37,12 @@ extension SpherePass {
         var tex: GLint = -1, size: GLint = -1, target: GLint = -1
         var yaw: GLint = -1, pitch: GLint = -1, roll: GLint = -1, fov: GLint = -1
         var covH: GLint = -1, covV: GLint = -1, offH: GLint = -1, offV: GLint = -1
-        var stereo: GLint = -1, mode: GLint = -1, level: GLint = -1, eac: GLint = -1
+        var stereo: GLint = -1, mode: GLint = -1, eac: GLint = -1
+        var level: [GLint] = [-1, -1, -1]
         var lenses: [Lens] = [Lens(), Lens()]
 
         struct Lens {
-            var lens: GLint = -1, turn: GLint = -1, k: GLint = -1, k5: GLint = -1
+            var geo: GLint = -1, rot: GLint = -1, k: GLint = -1, k5: GLint = -1
         }
 
         init() {}
@@ -51,8 +52,9 @@ extension SpherePass {
             tex = at("uTex"); size = at("uSize"); target = at("uTarget")
             yaw = at("uYaw"); pitch = at("uPitch"); roll = at("uRoll"); fov = at("uFov")
             covH = at("uCovH"); covV = at("uCovV"); offH = at("uOffH"); offV = at("uOffV")
-            stereo = at("uStereo"); mode = at("uMode"); level = at("uLevel"); eac = at("uEac")
-            lenses = ["uL1", "uL2"].map { Lens(lens: at($0), turn: at($0 + "Turn"), k: at($0 + "K"), k5: at($0 + "K5")) }
+            stereo = at("uStereo"); mode = at("uMode"); eac = at("uEac")
+            level = (0..<3).map { at("uLv\($0)") }
+            lenses = ["uL1", "uL2"].map { Lens(geo: at($0 + "Geo"), rot: at($0 + "Rot"), k: at($0 + "Ka"), k5: at($0 + "K5")) }
         }
     }
 
