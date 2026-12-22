@@ -98,14 +98,30 @@ fn only_insta360_thumbnails_get_a_versioned_cache_name() {
 
 #[test]
 fn the_filter_is_computed_once_per_file() {
-    let mut cache = Some((PathBuf::from("a.insv"), Some("kept".to_string())));
+    // Paths that are not on disk have the empty identity.
+    let mut cache = Some((
+        PathBuf::from("a.insv"),
+        String::new(),
+        Some("kept".to_string()),
+    ));
     assert_eq!(
         cached_filter(&mut cache, Path::new("a.insv")).as_deref(),
         Some("kept")
     );
     // Another file replaces the remembered one.
     assert_eq!(cached_filter(&mut cache, Path::new("b.mp4")), None);
-    assert_eq!(cache, Some((PathBuf::from("b.mp4"), None)));
+    assert_eq!(cache, Some((PathBuf::from("b.mp4"), String::new(), None)));
+}
+
+#[test]
+fn a_file_replaced_in_place_gets_its_filter_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.mp4");
+    std::fs::write(&path, b"one").unwrap();
+    let key = file_key(&path).unwrap();
+    let mut cache = Some((path.clone(), key, Some("stale".to_string())));
+    std::fs::write(&path, b"another, longer file").unwrap();
+    assert_eq!(cached_filter(&mut cache, &path), None);
 }
 
 #[test]

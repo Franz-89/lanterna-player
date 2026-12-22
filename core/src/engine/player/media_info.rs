@@ -2,8 +2,8 @@
 
 use super::*;
 
-/// With both lenses merged by a filter graph the audio comes from the first file; the audio of the
-/// other file (an external track) is not in the graph, so it is not offered.
+/// With both lenses merged the audio is the first file's; the other file's audio (an external
+/// track) is not offered.
 pub(super) fn visible_tracks(mut tracks: Vec<Track>, insta: InstaFile) -> Vec<Track> {
     if insta.merged {
         tracks.retain(|t| !(t.external && t.kind == TrackKind::Audio));

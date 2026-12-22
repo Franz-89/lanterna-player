@@ -117,6 +117,7 @@ struct Recorder {
     loaded: Mutex<Vec<MediaInfo>>,
     errors: Mutex<Vec<String>>,
     restarts: AtomicUsize,
+    slow: AtomicUsize,
 }
 
 impl PlayerListener for Recorder {
@@ -130,6 +131,9 @@ impl PlayerListener for Recorder {
     }
     fn on_playback_restarted(&self) {
         self.restarts.fetch_add(1, Ordering::SeqCst);
+    }
+    fn on_slow_playback(&self) {
+        self.slow.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -154,6 +158,16 @@ fn start(dll: &Path) -> Rig {
         ("screenshot-png-compression".to_string(), "0".to_string()),
         ("screenshot-png-filter".to_string(), "0".to_string()),
     ];
+    // `LANTERNA_MAX_LOG` names a file for mpv's verbose log (which decoder opened each stream).
+    if let Some(log) = std::env::var_os("LANTERNA_MAX_LOG") {
+        cfg.mpv_options
+            .push(("log-file".into(), log.to_string_lossy().into_owned()));
+        cfg.mpv_options.push(("msg-level".into(), "all=v".into()));
+    }
+    if std::env::var_os("LANTERNA_DEFAULT_PNG").is_some() {
+        cfg.mpv_options
+            .retain(|(k, _)| !k.starts_with("screenshot-png"));
+    }
     let rec = Arc::new(Recorder::default());
     let player = Player::new(cfg, rec.clone()).expect("player");
     Rig {
@@ -622,6 +636,227 @@ fn cube_faces_of(name: &'static str) {
         wait_for(10, "screenshot file", || {
             std::fs::metadata(&still).is_ok_and(|m| m.len() > 1000)
         });
+        rig.finish();
+    });
+}
+
+/// A GoPro MAX file (the synthetic one: the test cube converted into the two cubemap tracks, N =
+/// the front face) seen through the cubemap shader: every direction shows the matching face, also
+/// across the stitch lines (yaw +-90, pitch +-60 over the faces that hold two halves).
+#[test]
+fn gopro_max_shows_the_matching_cube_faces() {
+    let name = "gopro-max/GS010001.360";
+    if !sample_or_skip(name, true) {
+        return;
+    }
+    run_mpv(120, move |dll| {
+        let rig = start(&dll);
+        let info = rig.open(name);
+        assert_eq!(info.projection.kind, ProjectionKind::Eac);
+        wait_for(15, "shader options", || {
+            rig.prop("glsl-shader-opts").contains("eq_mode=2")
+        });
+        assert!(
+            !rig.prop("glsl-shaders").is_empty(),
+            "the projection shader is not active"
+        );
+        wait_for(30, "playback started", || {
+            rig.rec.restarts.load(Ordering::SeqCst) > 0
+        });
+        rig.player.set_paused(true).unwrap();
+        wait_for(10, "paused", || rig.prop("pause") == "yes");
+        let shot = rig.data.path().join("window.png");
+        type Face = (f64, f64, &'static str, fn([f64; 3]) -> bool);
+        let faces: [Face; 6] = [
+            (0.0, 0.0, "yaw 0: north (front)", is_red),
+            (90.0, 0.0, "yaw 90: east (right, stitch line)", is_green),
+            (180.0, 0.0, "yaw 180: south (back)", is_blue),
+            (-90.0, 0.0, "yaw -90: west (left, stitch line)", is_yellow),
+            (0.0, 60.0, "pitch 60: up", is_purple),
+            (0.0, -60.0, "pitch -60: down", is_grey),
+        ];
+        for (yaw, pitch, what, ok) in faces {
+            rig.player.set_view(yaw, pitch, 90.0).unwrap();
+            wait_for_centre(&rig, &shot, what, ok);
+        }
+        rig.finish();
+    });
+}
+
+/// Saves screenshots of a real GoPro MAX file and measures its playback: only when
+/// `LANTERNA_MAX_SHOTS` names a folder for the pictures and `LANTERNA_MAX_FILE` the file.
+#[test]
+fn gopro_max_real_file_shots_and_playback_figures() {
+    let (Some(dir), Some(file)) = (
+        std::env::var_os("LANTERNA_MAX_SHOTS"),
+        std::env::var_os("LANTERNA_MAX_FILE"),
+    ) else {
+        eprintln!("SKIPPED: LANTERNA_MAX_SHOTS / LANTERNA_MAX_FILE not set");
+        return;
+    };
+    let (dir, file) = (PathBuf::from(dir), PathBuf::from(file));
+    std::fs::create_dir_all(&dir).unwrap();
+    run_mpv(240, move |dll| {
+        let rig = start(&dll);
+        let before = rig.rec.loaded.lock().unwrap().len();
+        rig.player.open(&file).unwrap();
+        wait_for(30, "file loaded", || {
+            rig.rec.loaded.lock().unwrap().len() > before
+        });
+        let info = rig.rec.loaded.lock().unwrap().last().unwrap().clone();
+        assert_eq!(info.projection.kind, ProjectionKind::Eac);
+        wait_for(30, "vo-configured", || rig.prop("vo-configured") == "yes");
+        wait_for(30, "playback started", || {
+            rig.rec.restarts.load(Ordering::SeqCst) > 0
+        });
+        // Real-time figures: 20 s of playback from the start.
+        let t0 = Instant::now();
+        let p0 = rig.num("time-pos");
+        // A counter mpv does not offer (no decoder statistics while a filter graph runs) shows as
+        // "unavailable", never folded into a sum.
+        let counter = |name: &str| {
+            let v = rig.prop(name);
+            if v.parse::<f64>().is_ok() {
+                v
+            } else {
+                "unavailable".to_string()
+            }
+        };
+        let mut report = String::new();
+        for _ in 0..4 {
+            settle(5000);
+            report.push_str(&format!(
+                "t={:.1}s pos={:.2} fps={:.1} vo-drops={} decoder-drops={} delayed={} avsync={} hwdec-current={:?}\n",
+                t0.elapsed().as_secs_f64(),
+                rig.num("time-pos"),
+                rig.num("estimated-vf-fps"),
+                counter("frame-drop-count"),
+                counter("decoder-frame-drop-count"),
+                counter("vo-delayed-frame-count"),
+                rig.prop("avsync"),
+                rig.prop("hwdec-current"),
+            ));
+        }
+        let wall = t0.elapsed().as_secs_f64();
+        let played = rig.num("time-pos") - p0;
+        report.push_str(&format!(
+            "wall={wall:.2}s played={played:.2}s speed={:.3} slow-notices={}\n",
+            played / wall,
+            rig.rec.slow.load(Ordering::SeqCst)
+        ));
+        std::fs::write(dir.join("playback.txt"), &report).unwrap();
+        eprintln!("{report}");
+
+        // The screenshot command while playing, as the apps run it.
+        let played_shot = dir.join("player-screenshot.png");
+        let _ = std::fs::remove_file(&played_shot);
+        let began = Instant::now();
+        let result = rig.player.screenshot(&played_shot);
+        eprintln!("screenshot took {:?}", began.elapsed());
+        let size = std::fs::metadata(&played_shot)
+            .map(|m| m.len())
+            .unwrap_or(0);
+        eprintln!("player screenshot while playing: {result:?} {size} bytes");
+        assert!(result.is_ok() && size > 1000, "{result:?} {size}");
+
+        // Pictures from a fixed moment.
+        rig.player.set_paused(true).unwrap();
+        wait_for(10, "paused", || rig.prop("pause") == "yes");
+        rig.player
+            .seek_absolute_with(60.0, SeekPrecision::Exact)
+            .unwrap();
+        settle(1500);
+        let views: [(&str, f64, f64); 14] = [
+            ("front", 0.0, 0.0),
+            ("right", 90.0, 0.0),
+            ("back", 180.0, 0.0),
+            ("left", -90.0, 0.0),
+            ("up", 0.0, 90.0),
+            ("down", 0.0, -90.0),
+            ("seam-left-front", -45.0, 0.0),
+            ("seam-front-right", 45.0, 0.0),
+            ("seam-right-back", 135.0, 0.0),
+            ("seam-back-left", -135.0, 0.0),
+            ("seam-front-up", 0.0, 45.0),
+            ("seam-front-down", 0.0, -45.0),
+            ("corner-front-right-up", 45.0, 35.0),
+            ("corner-back-left-down", -135.0, -35.0),
+        ];
+        for (name, yaw, pitch) in views {
+            rig.player.set_view(yaw, pitch, 90.0).unwrap();
+            settle(700);
+            let out = dir.join(format!("{name}.png"));
+            let _ = std::fs::remove_file(&out);
+            rig.player
+                .mpv_command(&["screenshot-to-file", out.to_str().unwrap(), "window"])
+                .unwrap();
+            wait_for(10, "screenshot file", || {
+                std::fs::metadata(&out).is_ok_and(|m| m.len() > 1000)
+            });
+        }
+        rig.finish();
+    });
+}
+
+/// The screenshot command of the apps (`Player::screenshot`): a flat video is saved at its own
+/// size; while the 360 view is drawn the picture on screen is saved, at the window size (looking
+/// at the red front face). Never an empty file.
+#[test]
+fn screenshots_are_the_view_for_360_files_and_the_frame_for_flat_ones() {
+    let names = [
+        "h264-1080p.mp4",
+        "360-equirect-mono.mp4",
+        "insta360/VID_20990101_000001_00_002.insv",
+        "insta360/CAM_20990101000000_0001_D.OSV",
+        "gopro-max/GS010001.360",
+    ];
+    if !names.iter().all(|n| sample_or_skip(n, true)) {
+        return;
+    }
+    run_mpv(180, move |dll| {
+        let rig = start(&dll);
+        for name in names {
+            let before = rig.rec.restarts.load(Ordering::SeqCst);
+            rig.open(name);
+            wait_for(30, "playback started", || {
+                rig.rec.restarts.load(Ordering::SeqCst) > before
+            });
+            rig.player.set_paused(true).unwrap();
+            let _ = rig.player.set_view(0.0, 0.0, 90.0);
+            settle(1500);
+            let out = rig
+                .data
+                .path()
+                .join(format!("{}.png", name.replace('/', "_")));
+            let began = Instant::now();
+            let result = rig.player.screenshot(&out);
+            eprintln!("{name}: {result:?} in {:?}", began.elapsed());
+            assert!(result.is_ok(), "{name}: {result:?}");
+            if let Some(keep) = std::env::var_os("LANTERNA_KEEP_SHOTS") {
+                let _ = std::fs::copy(
+                    &out,
+                    std::path::Path::new(&keep).join(out.file_name().unwrap()),
+                );
+            }
+            let (w, h, px) = read_png(&out);
+            if name == "h264-1080p.mp4" {
+                assert_eq!((w, h), (1920, 1080), "{name}");
+            } else {
+                assert_eq!((w, h), (WIN_W as usize, WIN_H as usize), "{name}");
+                // The camera samples are the test cube: the front face is red (grid lines and its
+                // letter are paler), so the median colour of the picture is red.
+                let median = |c: usize| {
+                    let mut v: Vec<u8> = px.iter().map(|p| p[c]).collect();
+                    v.sort_unstable();
+                    f64::from(v[v.len() / 2])
+                };
+                let red = is_red([median(0), median(1), median(2)]);
+                assert!(
+                    !(name.starts_with("insta360/") || name.starts_with("gopro-max/")) || red,
+                    "{name}: the front face is not on screen"
+                );
+            }
+        }
         rig.finish();
     });
 }

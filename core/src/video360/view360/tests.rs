@@ -78,6 +78,30 @@ fn shader_opts_lists_every_parameter_of_the_shader() {
 }
 
 #[test]
+fn shader_opts_of_a_cubemap_select_mode_2_and_keep_the_view_forward() {
+    let p = crate::video360::projection::Projection::eac();
+    assert!(p.is_360() && !p.is_unsupported() && !p.can_level());
+    let v = ViewState::initial(&p);
+    assert_eq!(
+        (v.yaw, v.pitch, v.roll, v.fov),
+        (0.0, 0.0, 0.0, FOV_DEFAULT)
+    );
+    let o = shader_opts(&v, &p, true);
+    assert!(o.contains("eq_mode=2"), "{o}");
+    // The levelling stays the identity: the camera's motion data is not used.
+    assert!(
+        o.contains("eq_lv_00=1.000000") && o.contains("eq_lv_01=0.000000"),
+        "{o}"
+    );
+    for line in SHADER_SOURCE
+        .lines()
+        .filter_map(|l| l.strip_prefix("//!PARAM "))
+    {
+        assert!(o.contains(&format!("{}=", line.trim())), "missing {line}");
+    }
+}
+
+#[test]
 fn shader_opts_of_a_dual_fisheye_lists_every_parameter_and_the_lenses() {
     let mut lenses = DualFisheye::nominal(190.0);
     lenses.lenses[1].roll = -12.5;

@@ -14,6 +14,10 @@ pub enum ProjectionKind {
     /// Two fisheye circles side by side (Insta360 cameras): lens 1 in the left half of the frame,
     /// lens 2 in the right half, geometry in [`Projection::lenses`].
     DualFisheye,
+    /// Two strips of three cube faces each, side by side (GoPro MAX): the left half of the frame
+    /// holds the left, front and right faces, the right half the down, back and up faces, in an
+    /// equi-angular mapping (see [`crate::video360::gopro`]).
+    Eac,
 }
 
 /// Where the two eyes of a stereoscopic video are in the picture.
@@ -128,11 +132,21 @@ impl Projection {
         }
     }
 
-    /// True when the player renders this video as a sphere (equirectangular or dual fisheye).
+    /// An equi-angular cubemap picture (GoPro MAX), the initial view looking at the front face.
+    pub fn eac() -> Projection {
+        Projection {
+            kind: ProjectionKind::Eac,
+            source: ProjectionSource::Metadata,
+            ..Projection::flat()
+        }
+    }
+
+    /// True when the player renders this video as a sphere (equirectangular, dual fisheye or
+    /// equi-angular cubemap).
     pub fn is_360(&self) -> bool {
         matches!(
             self.kind,
-            ProjectionKind::Equirectangular | ProjectionKind::DualFisheye
+            ProjectionKind::Equirectangular | ProjectionKind::DualFisheye | ProjectionKind::Eac
         )
     }
 

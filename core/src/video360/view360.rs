@@ -108,7 +108,12 @@ pub(crate) fn shader_opts(v: &ViewState, p: &Projection, level: bool) -> String 
         .lenses
         .filter(|_| dual)
         .unwrap_or_else(|| DualFisheye::nominal(200.0));
-    opts.push_str(&format!(",eq_mode={}", u8::from(dual)));
+    let mode = match p.kind {
+        ProjectionKind::DualFisheye => 1,
+        ProjectionKind::Eac => 2,
+        _ => 0,
+    };
+    opts.push_str(&format!(",eq_mode={mode}"));
     for (i, l) in lenses.lenses.iter().enumerate() {
         let n = i + 1;
         opts.push_str(&format!(

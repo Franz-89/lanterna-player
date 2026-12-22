@@ -356,12 +356,38 @@ impl Player {
         s.seek_command(&["add", "chapter", &delta.to_string()])
     }
 
-    /// Saves the current video frame (without subtitles) to `path`.
+    /// Saves the current video frame (without subtitles) to `path`. Either a complete picture is in
+    /// the file when this returns `Ok`, or an error comes back and no file is left (never an empty
+    /// one).
     pub fn screenshot(&self, path: &Path) -> Result<()> {
         let p = path_str(path)?;
-        self.alive()?
-            .mpv
-            .command(&["screenshot-to-file", p, "video"])
+        let s = self.alive()?;
+        // While the 360 shader draws the view, `video` would render the view at the size of the
+        // merged source (8192x1344 for a GoPro MAX: 10 s or more to encode, and a strip cut out of
+        // the sphere). The picture on screen is what the user wants: the `window` capture, at the
+        // window size, with subtitles hidden for the moment as in a `video` capture. The host
+        // render passes (`render_api`) draw the sphere themselves: their capture stays `video`.
+        let viewing = !s.render_api && lock(&s.v360).active;
+        let result = if viewing {
+            let visible = s.mpv.get_property_string("sub-visibility").ok();
+            let _ = s.mpv.set_property_string("sub-visibility", "no");
+            let result = s.mpv.command(&["screenshot-to-file", p, "window"]);
+            if let Some(v) = visible {
+                let _ = s.mpv.set_property_string("sub-visibility", &v);
+            }
+            result
+        } else {
+            s.mpv.command(&["screenshot-to-file", p, "video"])
+        };
+        let written = std::fs::metadata(path).map_or(0, |m| m.len());
+        if result.is_ok() && written > 0 {
+            return Ok(());
+        }
+        let _ = std::fs::remove_file(path);
+        log::warn!("screenshot not saved: {result:?}, {written} bytes written");
+        result.and(Err(CoreError::Io(
+            "the screenshot file was not written".into(),
+        )))
     }
 
     /// Plays the next file in the playlist. `Ok(false)` when there is no next file.

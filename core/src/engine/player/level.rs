@@ -7,6 +7,10 @@ use super::*;
 pub(super) struct InstaFile {
     /// Both lenses go through a filter graph: the audio track is fixed and the other file's tracks are hidden.
     pub(super) merged: bool,
+    /// Audio track to use when no preference picks one.
+    pub(super) default_audio: Option<i64>,
+    /// A GoPro MAX cubemap: the projection is known from the plan.
+    pub(super) eac: bool,
     pub(super) missing_twin: bool,
     pub(super) missing_lens: bool,
     /// Size of the merged picture.
@@ -22,6 +26,8 @@ impl InstaFile {
     pub(super) fn from_plan(plan: Option<&insta360_open::OpenPlan>) -> InstaFile {
         plan.map_or_else(InstaFile::default, |p| InstaFile {
             merged: p.merged,
+            default_audio: p.default_audio,
+            eac: p.eac,
             missing_twin: p.missing_twin,
             missing_lens: p.missing_lens,
             size: p.merged_size,
@@ -101,10 +107,20 @@ impl V360 {
     }
 
     /// What is in effect: the override, else the metadata, else flat.
+    ///
+    /// A camera file whose picture is not an equirectangular one (dual fisheye, GoPro MAX cubemap)
+    /// keeps its detected projection when the user chooses "On" or "On (180)": reading those pictures
+    /// as equirectangular only garbles them. "Off" still shows them flat.
     pub(super) fn effective(&self) -> Projection {
-        match self.override_ {
-            Some(o) => o.to_projection(),
-            None => self.detected.unwrap_or_else(Projection::flat),
+        match (self.override_, self.detected) {
+            (Some(ProjectionOverride::Flat), _) => ProjectionOverride::Flat.to_projection(),
+            (Some(_), Some(d))
+                if matches!(d.kind, ProjectionKind::DualFisheye | ProjectionKind::Eac) =>
+            {
+                d
+            }
+            (Some(o), _) => o.to_projection(),
+            (None, d) => d.unwrap_or_else(Projection::flat),
         }
     }
 

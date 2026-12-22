@@ -155,6 +155,14 @@ inject --file-group-type 6 --file-group-index 1 --file-group-identify "SYNTHGRP0
 cp insta360/VID_20990101_000000_00_001.insv insta360/VID_20990101_000002_00_003.insv
 cp insta360/two-tracks.mp4 insta360/CAM_20990101000000_0001_D.OSV
 
+# --- Synthetic GoPro MAX .360 samples -------------------------------------------------------------
+# The equirectangular test cube above converted into the two 4096x1344 cubemap tracks of a MAX
+# (tools/make-max-sample.py: layout in core/src/video360/gopro.rs): N (red) is the front face. Two
+# chapters of one recording, 6 s and 4 s at 2 fps, each with an AAC stereo and a four-channel PCM track.
+mkdir -p gopro-max
+"$py" "$root/tools/make-max-sample.py" 360-equirect-nometa.mp4 gopro-max/GS010001.360 --start 0 --seconds 6 --fps 2
+"$py" "$root/tools/make-max-sample.py" 360-equirect-nometa.mp4 gopro-max/GS020001.360 --start 6 --seconds 4 --fps 2
+
 # --- Split camera recordings ------------------------------------------------------------------
 # Different GoPro part durations make the boundary and the total independently testable.
 mkdir -p split/{gopro,gopro-tagged,dji,insta360}
