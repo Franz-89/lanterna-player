@@ -1,7 +1,7 @@
 //! The "skip intro" behaviour for one file: when to offer the skip, when to do it by itself, and
 //! how to undo it. Pure state; the app owns the clock and carries out the seeks.
 
-use super::chapters::SkipSegment;
+use super::chapters::{ChapterKind, SkipSegment};
 use crate::settings::SkipMode;
 
 /// How long a range must have been playing before `Auto` mode skips it.
@@ -178,6 +178,29 @@ impl SkipTracker {
         }
         Some(undo.to)
     }
+}
+
+/// Whether the next-episode button owns this chapter instead of the skip button. It does for
+/// credits and preview at the end of the video whenever it is shown or the countdown may run
+/// (`autoplay_eligible`), including in the lead before it shows and across several credits chapters.
+pub fn end_skip_yields_to_next(
+    segment: SkipSegment,
+    duration: f64,
+    next_shown: bool,
+    autoplay_eligible: bool,
+) -> bool {
+    if !segment.kind.is_end() {
+        return false;
+    }
+    if next_shown {
+        return true;
+    }
+    autoplay_eligible && duration.is_finite() && duration > 0.0 && segment.start >= duration / 2.0
+}
+
+/// The undo of an automatic skip of an end chapter gives way to the next-episode button.
+pub fn undo_yields_to_next(kind: ChapterKind, next_shown: bool) -> bool {
+    kind.is_end() && next_shown
 }
 
 #[cfg(test)]
