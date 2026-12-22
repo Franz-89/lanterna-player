@@ -291,7 +291,11 @@ fn make_archive(dir: &Path, files: &[(&str, &[u8])]) -> PathBuf {
     }
     let archive = dir.join("pack.tar.gz");
     let mut cmd = Command::new("tar");
-    cmd.arg("-czf").arg(&archive).arg("-C").arg(&source);
+    cmd.stdin(std::process::Stdio::null())
+        .arg("-czf")
+        .arg(&archive)
+        .arg("-C")
+        .arg(&source);
     cmd.args(files.iter().map(|(name, _)| name));
     assert!(cmd.status().unwrap().success());
     archive
@@ -300,6 +304,7 @@ fn make_archive(dir: &Path, files: &[(&str, &[u8])]) -> PathBuf {
 #[cfg(unix)]
 fn tar(archive: &Path, staging: &Path) -> Result<(), String> {
     let status = Command::new("tar")
+        .stdin(std::process::Stdio::null())
         .arg("-xzf")
         .arg(archive)
         .arg("-C")
@@ -362,6 +367,7 @@ fn an_archive_with_one_wrapping_folder_is_unwrapped_only_when_asked() {
     let archive = dir.path().join("pack.tar.gz");
     assert!(
         Command::new("tar")
+            .stdin(std::process::Stdio::null())
             .arg("-czf")
             .arg(&archive)
             .arg("-C")

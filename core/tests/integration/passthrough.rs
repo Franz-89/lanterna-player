@@ -20,6 +20,7 @@ fn ac3_sample(dir: &Path) -> Option<std::path::PathBuf> {
         .args(["-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=d=12"])
         .args(["-c:a", "ac3"])
         .arg(&path)
+        .stdin(std::process::Stdio::null())
         .status()
         .is_ok_and(|s| s.success());
     if !made {
