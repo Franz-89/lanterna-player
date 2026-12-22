@@ -18,6 +18,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let covers = CoverArtLoader()
     private let startup: Startup
     var pendingFile: MediaFiles.OpenRequest?
+    /// What was left out of the command-line request, said on screen once the window is up.
+    var startupNotice: String?
     /// The width of the audio window the user chose last time, kept next to the settings.
     let audioWidth = RememberedAudioWidth(directory: URL(fileURLWithPath: defaultDirs().configDir, isDirectory: true))
     /// The address sheet is on screen.
@@ -371,6 +373,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
         if let file = pendingFile { open(file) }
+        if let notice = startupNotice {
+            startupNotice = nil
+            controls.osd(notice, severity: .warning)
+        }
         if !measure { recent.refresh() }
     }
 

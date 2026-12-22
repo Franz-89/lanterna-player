@@ -15,7 +15,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use lanterna_core::library::playlist::{
-    OpenSelection, OpenSelectionPolicy, natural_cmp, prepare_open,
+    OpenNotice, OpenSelection, OpenSelectionPolicy, OpenTarget, natural_cmp, prepare_open,
+    split_addresses,
 };
 use lanterna_core::media::profile::WindowLayout;
 use lanterna_core::video360::insta360::full_resolution_offer;
@@ -127,6 +128,9 @@ pub enum CoreEvent {
         entries: Vec<lanterna_core::RecentEntry>,
     },
     RecentStopped,
+    /// Part of an open request was left out (an address among files, several addresses): said on
+    /// the screen, playback untouched.
+    OpenNotice(String),
     /// Version to announce on the on-screen display after an update.
     UpdateNotice(String),
     /// A check for updates the user asked for finished.
@@ -134,7 +138,7 @@ pub enum CoreEvent {
     /// The worker finished shutting the player down.
     ShutdownDone,
     /// Something happened with TV casting (a search finished, the TV reported, ...).
-    Cast(crate::cast::CastEvent),
+    Cast(lanterna_core::cast::session::CastEvent),
     RemoteReady(
         Arc<AtomicBool>,
         Result<lanterna_core::cast::http::remote::RemoteNetwork, crate::cast::Failure>,
@@ -204,7 +208,7 @@ impl Events {
             // Only the newest playback state matters; so does the newest position of the TV.
             if let (CoreEvent::State(_), Some(last @ CoreEvent::State(_))) = (&ev, q.last_mut()) {
                 *last = ev;
-            } else if matches!((&ev, q.last()), (CoreEvent::Cast(new), Some(CoreEvent::Cast(old))) if crate::cast::replaces_position(new, old))
+            } else if matches!((&ev, q.last()), (CoreEvent::Cast(new), Some(CoreEvent::Cast(old))) if new.replaces(old))
                 && let Some(last) = q.last_mut()
             {
                 *last = ev;
@@ -648,6 +652,11 @@ fn open_failure(e: &lanterna_core::CoreError) -> CoreEvent {
     }
 }
 
+/// The event for a left-out part of an open request: it only informs, unlike a failed open.
+fn open_notice_event(notice: OpenNotice) -> CoreEvent {
+    CoreEvent::OpenNotice(notice.to_string())
+}
+
 /// A selection plays its first playable file: missing files and unsupported ones are skipped.
 /// A request that joins a burst (see [`plan_open`]) only extends the playlist.
 fn open_selection(
@@ -660,12 +669,18 @@ fn open_selection(
     if lock(&shared.queue).closed {
         return Err(CoreError::Shutdown);
     }
-    if let [path] = paths.as_slice()
-        && let Some(address) = lanterna_core::media::address::from_path(path)
-    {
-        *lock(&shared.burst) = OpenBurst::default();
-        return player.open_address(address).map(|()| false);
+    let (target, notice) = split_addresses(paths);
+    if let Some(notice) = notice {
+        events.push(open_notice_event(notice));
     }
+    let paths = match target {
+        OpenTarget::Nothing => return Ok(false),
+        OpenTarget::Address(address) => {
+            *lock(&shared.burst) = OpenBurst::default();
+            return player.open(&address).map(|()| false);
+        }
+        OpenTarget::Files(paths) => paths,
+    };
     let usable = prepare_open(
         paths,
         OpenSelectionPolicy {

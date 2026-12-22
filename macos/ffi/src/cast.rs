@@ -2,41 +2,33 @@
 //! controller) on worker threads, and the decisions about what a stream of TV reports means for the
 //! window (the "cast mode" state machine).
 //!
-//! This is the Mac counterpart of `windows/src/cast.rs` and `windows/src/cast/cast_ui.rs`, with the
-//! Windows-only parts left out (the firewall flow, the adapter list from `GetAdaptersAddresses`) and
-//! the Mac ones put in (`getifaddrs`). The Windows app keeps its state in the UI thread and gets
-//! events through a queue; here every event is applied under one lock and the result is handed to the
-//! Swift observer ([`CastObserver`]), which hops to the main thread. Swift never holds cast state of
-//! its own beyond the last [`CastSnapshot`].
+//! The cast mode itself is the core's (`lanterna_core::cast::session`). Here it sits behind one lock, since its
+//! workers report from their own threads, and what comes out goes to the Swift observer ([`CastObserver`]),
+//! which hops to the main thread. Swift never holds cast state of its own beyond the last [`CastSnapshot`].
 
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::time::Duration;
 
 use lanterna_core as lc;
-use lc::cast::jobs;
-use lc::cast::{
-    CastController, CastError, CastPrefs, CastSource, ControllerConfig, EncoderCaps,
-    FfmpegObserver, Quality, Reason, Renderer,
-};
+use lc::cast::session::Input;
+use lc::cast::{CastPrefs, Quality};
 use lc::settings::KnownTv as CoreKnownTv;
 
 use crate::Player;
+use crate::sync::lock_unpoisoned;
 
-mod commands;
 pub(crate) mod devices;
 mod machine;
+mod outbox;
 mod state;
 mod types;
-mod workers;
 
-pub use devices::*;
-pub use machine::*;
+use outbox::Outbox;
 pub(crate) use state::*;
 pub use types::*;
-use workers::*;
 
 // ---------------------------------------------------------------------------------------------
 // The object Swift holds
@@ -56,12 +48,9 @@ impl CastCoordinator {
         ffmpeg_path: Option<String>,
         adapters: Vec<Ipv4Addr>,
     ) -> Arc<CastCoordinator> {
-        let ffmpeg = ffmpeg_path.map_or_else(
-            || PathBuf::from("/nonexistent/lanterna-ffmpeg"),
-            PathBuf::from,
-        );
+        let adapters = Arc::new(move || adapters.clone());
         Arc::new(CastCoordinator {
-            shared: Shared::new(observer, ffmpeg, Box::new(move || adapters.clone())),
+            shared: Shared::new(observer, ffmpeg_path.map(PathBuf::from), adapters),
         })
     }
 }
@@ -75,14 +64,9 @@ impl CastCoordinator {
         observer: Arc<dyn CastObserver>,
         ffmpeg_path: Option<String>,
     ) -> Arc<CastCoordinator> {
-        let ffmpeg = ffmpeg_path.map_or_else(
-            || PathBuf::from("/nonexistent/lanterna-ffmpeg"),
-            PathBuf::from,
-        );
-        let adapters: Box<dyn Fn() -> Vec<Ipv4Addr> + Send + Sync> =
-            Box::new(|| usable_addresses(&local_adapters()));
+        let adapters = Arc::new(devices::search_addresses);
         Arc::new(CastCoordinator {
-            shared: Shared::new(observer, ffmpeg, adapters),
+            shared: Shared::new(observer, ffmpeg_path.map(PathBuf::from), adapters),
         })
     }
 
@@ -90,7 +74,7 @@ impl CastCoordinator {
     /// through the observer. True when a search started.
     pub fn search(&self, known: Vec<KnownTv>) -> bool {
         self.shared
-            .spawn_search(known.into_iter().map(Into::into).collect())
+            .search(known.into_iter().map(Into::into).collect())
     }
 
     pub fn snapshot(&self) -> CastSnapshot {
@@ -100,7 +84,7 @@ impl CastCoordinator {
     /// Whether the conversion of files is possible: an `ffmpeg` that runs and has a video encoder.
     /// Known once the first cast has probed the encoders.
     pub fn encoders_known_missing(&self) -> bool {
-        self.shared.encoders.get().is_some_and(|caps| !caps.h264)
+        self.shared.cannot_burn_subtitles()
     }
 
     /// Casts the open file. False when a cast is running or the TV is gone from the list.
@@ -114,36 +98,41 @@ impl CastCoordinator {
     }
 
     pub fn stop(&self) {
-        self.shared.stop();
+        self.shared.input(Input::Stop);
     }
 
-    /// Another file is being opened: stops the TV and ends the cast mode (resuming as it was).
-    pub fn leave(&self) {
-        self.shared.leave();
+    /// Tells whether another file is being opened: a cast that ends meanwhile does not pause that file.
+    pub fn set_opening(&self, opening: bool) {
+        self.shared.set_opening(opening);
+    }
+
+    /// A file finished loading: when it is not the one being cast, the TV stops and the cast mode ends.
+    pub fn file_loaded(&self, path: String) {
+        self.shared.file_loaded(&path);
     }
 
     pub fn play(&self) {
-        self.shared.play();
+        self.shared.input(Input::Play);
     }
 
     pub fn pause(&self) {
-        self.shared.pause();
+        self.shared.input(Input::Pause);
     }
 
     pub fn toggle_pause(&self) {
-        self.shared.toggle_pause();
+        self.shared.input(Input::TogglePause);
     }
 
     pub fn seek(&self, secs: f64) {
-        self.shared.seek(secs);
+        self.shared.input(Input::SeekTo(secs));
     }
 
     pub fn set_volume(&self, volume: f64) {
-        self.shared.set_volume(volume);
+        self.shared.input(Input::SetVolume(volume));
     }
 
     pub fn toggle_mute(&self) {
-        self.shared.toggle_mute();
+        self.shared.input(Input::ToggleMute);
     }
 
     /// Stops the TV and closes everything, waiting a few seconds at most. Call before the process exits.

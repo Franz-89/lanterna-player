@@ -212,8 +212,6 @@ pub(crate) struct Inner {
     pub(crate) s: RefCell<State>,
     /// The TVs found and the cast mode.
     pub(crate) cast: RefCell<crate::cast::CastState>,
-    /// What the cast worker threads report, for the main loop.
-    pub(crate) cast_events: std::sync::Arc<crate::cast::Events>,
     /// The generated and translated subtitles: what the controller of the core knows, its worker
     /// threads, and what is on screen of them.
     pub(crate) speech: RefCell<crate::speech::speech_ui::SpeechUi>,
@@ -287,7 +285,6 @@ impl Controls {
             controller: controller.clone(),
             menus: std::cell::OnceCell::new(),
             cast: RefCell::new(crate::cast::CastState::new()),
-            cast_events: crate::cast::Events::new(),
             speech: RefCell::new(crate::speech::speech_ui::SpeechUi::new(
                 crate::speech::Dirs::resolve(),
                 !controller.persists(),

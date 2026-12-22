@@ -9,7 +9,6 @@
 //! The observer is told when commands are waiting and when a phone connected or left, so the app needs
 //! no timer while nobody is connected. Observer calls come from the server's threads with no lock held.
 
-use std::net::Ipv4Addr;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -21,7 +20,7 @@ use lc::cast::http::remote::{
 };
 use lc::media::skip::SkipShown;
 
-use crate::cast::devices::is_ethernet_name;
+use crate::cast::devices::local_networks;
 use crate::sync::lock_unpoisoned;
 use crate::*;
 
@@ -272,7 +271,7 @@ impl PhoneRemote {
         let network = RemoteNetwork::pick(if this_mac_only {
             Vec::new()
         } else {
-            local_subnets()
+            local_networks()
         });
         let this_mac_only = network.is_this_computer_only();
         let words = page
@@ -392,58 +391,6 @@ impl PhoneRemote {
             .unwrap_or_else(|e| e.into_inner())
             .clone()
     }
-}
-
-/// `(address, prefix length)` of every private IPv4 address of an up Ethernet or Wi-Fi interface (the
-/// same interfaces TV casting searches from), in the order the system lists them.
-pub(crate) fn local_subnets() -> Vec<(Ipv4Addr, u8)> {
-    let mut head: *mut libc::ifaddrs = std::ptr::null_mut();
-    // SAFETY: `head` is a valid out-pointer; the list it receives is freed below.
-    if unsafe { libc::getifaddrs(&mut head) } != 0 {
-        log::warn!("phone remote: cannot list the network interfaces");
-        return Vec::new();
-    }
-    let mut out = Vec::new();
-    let mut at = head;
-    while !at.is_null() {
-        // SAFETY: `at` is a node of the list `getifaddrs` returned, valid until `freeifaddrs`.
-        let entry = unsafe { &*at };
-        at = entry.ifa_next;
-        if entry.ifa_addr.is_null() || entry.ifa_netmask.is_null() {
-            continue;
-        }
-        let flags = entry.ifa_flags as libc::c_int;
-        if flags & libc::IFF_UP == 0 || flags & (libc::IFF_LOOPBACK | libc::IFF_POINTOPOINT) != 0 {
-            continue;
-        }
-        // SAFETY: `ifa_name` is a NUL-terminated string of the node.
-        let name = unsafe { std::ffi::CStr::from_ptr(entry.ifa_name) }.to_string_lossy();
-        if !is_ethernet_name(&name) {
-            continue;
-        }
-        // SAFETY: both pointers are not null; the family tells how to read the addresses.
-        let (address, mask) = unsafe {
-            if i32::from((*entry.ifa_addr).sa_family) != libc::AF_INET {
-                continue;
-            }
-            (
-                (*entry.ifa_addr.cast::<libc::sockaddr_in>())
-                    .sin_addr
-                    .s_addr,
-                (*entry.ifa_netmask.cast::<libc::sockaddr_in>())
-                    .sin_addr
-                    .s_addr,
-            )
-        };
-        let ip = Ipv4Addr::from(address.to_ne_bytes());
-        let prefix = u32::from_be(mask).leading_ones() as u8;
-        if ip.is_private() && !out.contains(&(ip, prefix)) {
-            out.push((ip, prefix));
-        }
-    }
-    // SAFETY: `head` came from `getifaddrs` and is not used after this.
-    unsafe { libc::freeifaddrs(head) };
-    out
 }
 
 #[cfg(test)]

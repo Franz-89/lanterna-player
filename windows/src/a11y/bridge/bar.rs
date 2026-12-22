@@ -92,6 +92,7 @@ impl App {
             }
             .to_string(),
             WidgetId::Volume => strings::acc_volume().to_string(),
+            WidgetId::Subtitles if !w.enabled => strings::subtitles_unavailable().to_string(),
             WidgetId::Subtitles => strings::acc_subtitles().to_string(),
             WidgetId::Zoom => strings::text(if w.active {
                 strings::Key::ZoomFit

@@ -289,12 +289,17 @@ impl Shared {
             (iv.loaded, iv.is_image, iv.dirty) = prev_iv;
             return Err(CoreError::OpenRefused(e.to_string()));
         }
-        if paused_by_end && let Err(e) = self.mpv.set_property_bool("pause", false) {
+        // A player that waits for a TV opens every file paused.
+        if paused_by_end
+            && !self.waiting.load(Ordering::SeqCst)
+            && let Err(e) = self.mpv.set_property_bool("pause", false)
+        {
             log::warn!("cannot play the file opened after the end of another: {e}");
         }
         // Only a file that did load supersedes the playing one's level track; a failed load keeps it.
         self.cancel_level_track();
         f.generation += 1;
+        f.elsewhere = None;
         f.address = source_address.map(str::to_owned);
         f.joined_path = joined.map(|_| target.to_string_lossy().into_owned());
         f.joined_start = joined.and_then(|j| j.start);

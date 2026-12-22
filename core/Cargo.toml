@@ -35,6 +35,8 @@ gltf = { version = "1.4", default-features = false, features = ["names", "KHR_te
 # The free space of a volume (`statvfs`) and whether a process runs (`kill` with signal 0), through a safe wrapper.
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", default-features = false, features = ["std", "fs", "process"] }
+# The network interfaces (`getifaddrs`), which rustix does not have.
+libc = "0.2"
 
 # JPEG XR is read through the Windows imaging component (WIC).
 [target.'cfg(windows)'.dependencies.windows]

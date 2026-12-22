@@ -5,9 +5,9 @@ description: macOS settings overlay panel in Swift, its rows and changes, the sh
 tags: [settings, macos, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T19:16:31+01:00
+timestamp: 2026-12-22T19:49:02+01:00
 covers: [macos/Sources/Lanterna/panels/settings/**, macos/Tests/LanternaTests/panels/settings/**]
-src_hash: 38d8fd29534d
+src_hash: 619b3bc4dc3d
 ---
 PURPOSE: the settings overlay of the Mac app (⌘,), a Swift port of the Windows panel with the same rows, minus the update and processor-check rows. Changes apply at once and the file is written. It is an overlay on the video window, not a separate window.
 ENTRY: `SettingsController.toggle` / `open` / `close` in `macos/Sources/Lanterna/panels/settings/SettingsController.swift`; rows `SettingsRows.rows(for:hardware:speechBytes:)`; change `SettingsRows.apply(_:to:)`; save `PlayerController.updateSettings` (`macos/Sources/Lanterna/app/PlayerController.swift`) → `AppSettingsFile.save`.
@@ -18,7 +18,7 @@ FLOW:
 4. 260 ms fade and slide (`animate(to:)`, display link; a request while it runs only changes the target, so the panel reverses from where it is); `SettingsLayout` reserves `settingsW + settingsInset` of width from the video area, dims bar and empty state while open.
 5. Interface language: `languageChanged()` rebuilds rows and the About, Playlist and Shortcuts panels in the new language.
 DATA: `Settings` is the UniFFI mirror (see settings-core). File: `settings.toml` via `AppSettingsFile.load` (first-run defaults from `SystemLanguage.current`). `SettingsRowID` order = row order; headings: Playback (`rememberPosition`), Audio, Subtitles, Window (`uiLanguage`).
-CONTRACT: `SettingsController` shares one overlay slot with About, Shortcuts and Playlist (`content: Content`, including `.statistics`, `.imageInfo` (features/image-info) and `.remote`, the phone remote panel: `openRemote(rows:)`, rows from `PhoneRemoteRows`, plain-text note rows and the QR row via `SettingsRow.isNote` / `qr` / `detail`): opening one while another shows swaps content in place, no new animation; Esc, keys and outside click work for all. `PlaybackPrefs.swift` holds `DelayFormat` (ms steps from core `settings::choices`, signed text from core `delay_ms`), `SubtitleSizes`, `RepeatModes` (next via FFI `repeatNext`), `RecentRules` (limits and start-screen layout constants; finished/continue logic delegates to FFI `recent_is_finished`, `recent_continue_position`, `recent_continue_entries`).
+CONTRACT: `SettingsController` shares one overlay slot with About, Shortcuts and Playlist (`content: Content`, including `.statistics`, `.imageInfo` (features/image-info) and `.remote`, the phone remote panel: `openRemote(rows:)`, rows from `PhoneRemoteRows`, plain-text note rows and the QR row via `SettingsRow.isNote` / `qr` / `detail`): opening one while another shows swaps content in place, no new animation; Esc, keys and outside click work for all. `PlaybackPrefs.swift` holds `DelayFormat` (ms steps from core `settings::choices`, signed text from core `delay_ms`), `SubtitleSizes`, `RepeatModes` (next via FFI `repeatNext`), `RecentRules` (limits and start-screen layout, read from the core through FFI `start_screen_metrics`, `start_screen_visible_rows`, `start_screen_block_height`; finished/continue logic delegates to FFI `recent_is_finished`, `recent_continue_position`, `recent_continue_entries`).
 RULES:
 - Interface language options come from `InterfaceLanguage.pickerOrder`; index 0 = automatic (`uiLanguage = nil`).
 - No automatic-update rows (no updater on Mac), no processor-check row: translation needs an Apple chip (`mac_translation_needs_apple_chip`).

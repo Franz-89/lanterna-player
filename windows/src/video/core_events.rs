@@ -56,6 +56,7 @@ impl App {
                 CoreEvent::AddressPicked(picked) => self.on_address_picked(picked),
                 CoreEvent::Statistics(poll, stats) => self.on_statistics(&poll, stats.as_deref()),
                 CoreEvent::ImageInfo(token, path, rows) => self.on_image_info(&token, &path, rows),
+                CoreEvent::OpenNotice(text) => self.osd(Osd::warning(Osd::Message(text))),
                 CoreEvent::OpenRefused(msg) => self.on_open_refused(&msg),
                 CoreEvent::UnsupportedRaw(maker) => self.on_unsupported_raw(&maker),
                 CoreEvent::FirstFrame => {
@@ -265,6 +266,7 @@ impl App {
         self.cancel_subtitle_sync(false);
         // The same recording now plays as its low-resolution preview: nothing of the session changes.
         if info.insta360_preview && self.info.as_ref().is_some_and(|i| i.path == info.path) {
+            self.cast_file_loaded(&info.path);
             self.projection = info.projection;
             self.info = Some(info);
             self.intro_closed();

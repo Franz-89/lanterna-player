@@ -59,13 +59,17 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     /// entries that need a settled file, like the other apps do.
     var loading: Bool { lock.withLock { gate.isLoading } }
 
-    private func beginOpening() { lock.withLock { gate.began() } }
-    private func endOpening() {
+    private func beginOpening() { changeGate { $0.began() } }
+    private func endOpening() { speech?.openRefused(loading: changeGate { $0.settled() }) }
+    /// Whether a file is still being opened after the change.
+    @discardableResult
+    private func changeGate(_ change: (inout OpenGate) -> Void) -> Bool {
         let loading = lock.withLock {
-            gate.settled()
+            change(&gate)
             return gate.isLoading
         }
-        speech?.openRefused(loading: loading)
+        cast?.openingChanged(loading)
+        return loading
     }
 
     /// Creates the player in render-API mode. Throws when libmpv or the data folder cannot be used.
@@ -144,8 +148,8 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
                 return
             }
             DispatchQueue.main.async { [self] in
-                // Another file: the TV stops and the new file plays here.
-                cast?.leaveForNewFile()
+                // A TV keeps playing until the new file has loaded (`ControlsController.fileLoaded`), so a refused
+                // open does not end the cast.
                 speech?.opening()
                 subtitleSync?.tracksChanged()
                 commands.async { [self] in
@@ -254,7 +258,6 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     /// folder) must carry on.
     func stepFile(forward: Bool, play: Bool = false) {
         onStartingFile?()
-        cast?.leaveForNewFile()
         speech?.opening()
         subtitleSync?.tracksChanged()
         run("change file") { player in
@@ -300,7 +303,7 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
         Timing.markLoaded()
         Timing.mark("fileLoaded")
         DispatchQueue.main.async { [self] in
-            lock.withLock { gate.loaded() }
+            changeGate { $0.loaded() }
             if let handler = onFileLoaded {
                 handler(info)
             } else {
