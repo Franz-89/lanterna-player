@@ -268,10 +268,11 @@ pub fn is_media_file(path: String) -> bool {
     lc::media::formats::is_media_file(Path::new(&path))
 }
 
-/// Whether `path` is or contains an AVCHD structure (`BDMV/STREAM/*.MTS`, not Blu-ray).
+/// Whether the picture carries a levelling the "Level horizon" setting can apply (the camera's motion data of a
+/// dual-fisheye picture, the pose of an equirectangular one): the one rule every app's menu asks.
 #[uniffi::export]
-pub fn is_avchd_folder(path: String) -> bool {
-    lc::media::avchd::is_folder(Path::new(&path))
+pub fn projection_can_level(projection: Projection) -> bool {
+    lc::Projection::from(projection).can_level()
 }
 
 /// The entry of an open request (its paths in the order given) that the Insta360 full-resolution question

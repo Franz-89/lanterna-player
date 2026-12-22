@@ -35,8 +35,8 @@ extension Projection {
         return m?.count == 9 ? m : nil
     }
 
-    /// The picture carries a levelling the "Level horizon" setting can apply (`Projection::can_level` in the core).
-    var canLevel: Bool { levelMatrix != nil }
+    /// The picture carries a levelling the "Level horizon" setting can apply (the core's rule).
+    var canLevel: Bool { projectionCanLevel(projection: self) }
 
     /// Where the middle of the picture lies on the sphere, degrees right and up: only an equirectangular
     /// picture is placed (a dual fisheye or a cubemap covers it by itself); 0 otherwise.

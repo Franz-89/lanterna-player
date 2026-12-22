@@ -5,16 +5,16 @@ description: macOS settings overlay panel in Swift, its rows and changes, the sh
 tags: [settings, macos, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T15:53:07+01:00
+timestamp: 2026-12-22T18:40:55+01:00
 covers: [macos/Sources/Lanterna/panels/settings/**, macos/Tests/LanternaTests/panels/settings/**]
-src_hash: 01bbccb1f2cf
+src_hash: 0b7613ef7ab5
 ---
 PURPOSE: the settings overlay of the Mac app (⌘,), a Swift port of the Windows panel with the same rows, minus the update and processor-check rows. Changes apply at once and the file is written. It is an overlay on the video window, not a separate window.
 ENTRY: `SettingsController.toggle` / `open` / `close` in `macos/Sources/Lanterna/panels/settings/SettingsController.swift`; rows `SettingsRows.rows(for:hardware:speechBytes:)`; change `SettingsRows.apply(_:to:)`; save `PlayerController.updateSettings` (`macos/Sources/Lanterna/app/PlayerController.swift`) → `AppSettingsFile.save`.
 FLOW:
 1. `open` builds `SettingsPanelView` on first use (never at launch) from `SettingsRows.rows(for: settings)`; `SettingsPanelModel` (`SettingsModel.swift`) holds layout, hit testing and focus; `SettingsPanelView`/`SettingsContentView` only paint (glass layer shared via `panels/GlassPanelView.swift`).
 2. Pointer/keys → model → `SettingsOutcome` → `SettingsContentView.apply` → controller → `SettingsRows.apply(change, to: &settings)`; when it returns true, `PlayerController.updateSettings(new)`.
-3. `updateSettings`: stores settings, tells speech (`settingsChanged`), posts `.lanternaSphereChanged` when `levelHorizon` changed, `player.updateSettings` on the player queue, then `AppSettingsFile.save(new)` (log on failure, app keeps running).
+3. `updateSettings`: stores settings, tells speech (`settingsChanged`), posts `.lanternaSphereChanged` when `levelHorizon` changed, `player.updateSettings` on the player queue, then `AppSettingsFile.save(new)`, which hands the settings to a `LatestWriter` (background queue, newest value only; log on failure, app keeps running). `AppSettingsFile.flush()` runs at quit, on log out and on a signal, so the last change is on disk.
 4. 260 ms fade and slide (`animate(to:)`, display link; a request while it runs only changes the target, so the panel reverses from where it is); `SettingsLayout` reserves `settingsW + settingsInset` of width from the video area, dims bar and empty state while open.
 5. Interface language: `languageChanged()` rebuilds rows and the About, Playlist and Shortcuts panels in the new language.
 DATA: `Settings` is the UniFFI mirror (see settings-core). File: `settings.toml` via `AppSettingsFile.load` (first-run defaults from `SystemLanguage.current`). `SettingsRowID` order = row order; headings: Playback (`rememberPosition`), Audio, Subtitles, Window (`uiLanguage`).
@@ -26,7 +26,7 @@ RULES:
 - `saveSubtitles` is a switch right after `translateAuto` for `saveSubtitlesNextToVideo` (mirrored field); it needs no `settingChanged` side effect.
 - Rows with `disabled` options skip them when stepping (`enabledOption`).
 GOTCHAS:
-- Never save with a `Settings` built from defaults: the mirror lacks fields; go through `AppSettingsFile.save` (FFI overlays on the file).
+- Never save with a `Settings` built from defaults: the mirror lacks fields; go through `AppSettingsFile.save` (FFI overlays on the file); the write is asynchronous, so a reader that needs the file right after waits with `AppSettingsFile.flush()`.
 - `SettingsController` is also the owner of the other three panels (`aboutPanel`, `shortcutsPanel`, `playlistPanel`); their `SettingsController+*.swift` extensions live in their own folders.
 - `Theme.settingsW`/`settingsInset` change width of everything laid out beside the panel.
 - The rows `skipIntro` (segmented) and `autoNextEpisode` (toggle) follow `seekStep`; changing them calls `SeriesController.settingsChanged`. The gear panel has a Sleep timer row and page.
