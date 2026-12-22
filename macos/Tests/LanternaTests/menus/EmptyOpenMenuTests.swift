@@ -24,10 +24,11 @@ import Testing
         #expect(MediaFiles.pick(from: []) == nil)
     }
 
-    @Test func panelFiltersAreTheFiveOfWindows() {
+    @Test func panelFiltersAreThoseOfWindows() {
         let filters = MediaFiles.filters()
-        #expect(filters.map(\.title) == ["Tutti i file multimediali", "Video", "Audio", "Immagini", "Tutti i file"])
-        let (media, video, audio, image, all) = (filters[0], filters[1], filters[2], filters[3], filters[4])
+        #expect(filters.map(\.title) == ["Tutti i file multimediali", "Video", "Audio", "Immagini", "Modelli 3D", "Tutti i file"])
+        let (media, video, audio, image, model, all) = (
+            filters[0], filters[1], filters[2], filters[3], filters[4], filters[5])
         #expect(all.contentTypes.isEmpty)
         #expect(video.contentTypes.contains(.movie))
         #expect(!video.contentTypes.contains(.audio))
@@ -35,6 +36,8 @@ import Testing
         #expect(media.contentTypes.contains(.movie) && media.contentTypes.contains(.audio))
         #expect(media.contentTypes.contains(.image) && image.contentTypes.contains(.image))
         #expect(!image.contentTypes.contains(.movie))
+        #expect(media.contentTypes.contains(.threeDContent) && model.contentTypes.contains(.threeDContent))
+        #expect(!model.contentTypes.contains(.image))
     }
 
     /// The menu is made by looping over the core's `openableFormats()`: one entry per kind in its order, named by the
