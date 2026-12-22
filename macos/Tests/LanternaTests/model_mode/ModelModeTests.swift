@@ -245,7 +245,7 @@ private let modelProfile = mediaProfile(kind: .model, duration: 0, image: nil)
         #expect(actions(submenu(menu, Strings.playbackMenu)?.items ?? []) == [.previousFile, .nextFile, .openPlaylist])
         #expect(actions(submenu(menu, Strings.text(.modelFiles))?.items ?? []) == [.modelResetView, .modelAutoRotate, .modelWireframe, .showImageInfo])
         for title in [Strings.audioTracks, Strings.subtitlesMenu, Strings.videoMenu] {
-            #expect(submenu(menu, title) == nil, title)
+            #expect(submenu(menu, title) == nil, "\(title)")
         }
         let top = actions(menu)
         #expect(top.contains(.openSettings) && top.contains(.openAbout) && top.contains(.toggleTopmost))

@@ -83,6 +83,7 @@ pub(crate) fn is_inert(cmd: Command) -> bool {
             | Command::RepeatAb
             | Command::ToggleFillScreen
             | Command::Screenshot
+            | Command::ShowStatistics
             | Command::TogglePip
             | Command::ZoomView(_)
             | Command::ResetView

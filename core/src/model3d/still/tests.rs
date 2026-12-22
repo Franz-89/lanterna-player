@@ -410,3 +410,16 @@ fn the_jpeg_of_a_picture_decodes_to_its_size() {
     use ::image::ImageDecoder;
     assert_eq!(decoder.dimensions(), (48, 27));
 }
+
+#[test]
+fn many_textures_keep_the_same_memory_as_a_few() {
+    let kept =
+        |count: usize| count * texels::side_for(count) as usize * texels::side_for(count) as usize;
+    assert_eq!(texels::side_for(1), texels::MAX_SIDE);
+    assert_eq!(texels::side_for(64), texels::MAX_SIDE);
+    for count in [65, 100, 256] {
+        assert!(kept(count) <= 64 * 512 * 512, "{count}");
+        assert!(texels::side_for(count) >= 8);
+    }
+    assert_eq!(texels::side_for(0), texels::MAX_SIDE);
+}

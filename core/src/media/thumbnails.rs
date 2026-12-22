@@ -13,9 +13,9 @@
 
 mod cache;
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
@@ -53,6 +53,14 @@ const JPEG_QUALITY: u8 = 80;
 /// Name of the cached picture of a model. The tag changes whenever the renderer's look does (the
 /// pictures of an older look are then not served).
 const MODEL_FILE: &str = "model-m3dv1.jpg";
+/// Name of the picture of a model whose own files (a material library, a texture, a buffer) were
+/// missing when it was drawn. The cache key follows the model file alone, so a picture of such a
+/// model would stay flat for ever: this one is served for [`PARTIAL_TTL`] only, then drawn again.
+const MODEL_PARTIAL_FILE: &str = "model-m3dv1-partial.jpg";
+const PARTIAL_TTL: Duration = Duration::from_secs(600);
+/// Models whose load failed are remembered (by cache name) so a start screen full of them does not
+/// parse each again on every visit.
+const MAX_REFUSED_MODELS: usize = 256;
 
 #[derive(Clone, Copy)]
 enum Request {
@@ -70,14 +78,30 @@ struct Job {
     tx: Sender<Result<Option<PathBuf>>>,
 }
 
+#[derive(Default)]
 struct Queue {
     jobs: VecDeque<Job>,
     stop: bool,
 }
 
+impl Queue {
+    /// Adds a job; the older ones waiting for the same file are answered `Cancelled`.
+    fn push(&mut self, job: Job) {
+        self.jobs.retain(|old| {
+            if old.path == job.path {
+                let _ = old.tx.send(Err(CoreError::Cancelled));
+            }
+            old.path != job.path
+        });
+        self.jobs.push_back(job);
+    }
+}
+
 struct Inner {
     queue: Mutex<Queue>,
     cv: Condvar,
+    /// The headless mpv cannot start (and will not): previews and covers cannot be made.
+    mpv_failed: AtomicBool,
 }
 
 use crate::common::util::lock;
@@ -119,11 +143,9 @@ impl ThumbnailGenerator {
         std::fs::create_dir_all(cache_dir)?;
         let mut engine = engine;
         let inner = Arc::new(Inner {
-            queue: Mutex::new(Queue {
-                jobs: VecDeque::new(),
-                stop: false,
-            }),
+            queue: Mutex::default(),
             cv: Condvar::new(),
+            mpv_failed: AtomicBool::new(false),
         });
         let worker = Arc::clone(&inner);
         let cache_root = cache_dir.to_path_buf();
@@ -151,8 +173,12 @@ impl ThumbnailGenerator {
         if !secs.is_finite() || secs < 0.0 {
             return Err(CoreError::InvalidArgument(format!("invalid time: {secs}")));
         }
-        if formats::is_model_file(path) && address::from_path(path).is_none() {
-            // A model has no timeline: one picture, whatever the time.
+        if formats::is_model_file(path) {
+            // A model has no timeline: one picture, whatever the time. One at an address is not
+            // opened by the player either, and mpv cannot draw it.
+            if address::from_path(path).is_some() {
+                return Err(CoreError::Unsupported("a 3D model at an address".into()));
+            }
             return self
                 .request(path, path, Request::Model)?
                 .ok_or_else(|| CoreError::Io("no picture produced for the model".into()));
@@ -234,22 +260,22 @@ impl ThumbnailGenerator {
         if out.is_file() {
             return Ok(Some(out));
         }
+        if matches!(request, Request::Model) {
+            let partial = out.with_file_name(MODEL_PARTIAL_FILE);
+            let fresh = std::fs::metadata(&partial)
+                .and_then(|m| m.modified())
+                .is_ok_and(|at| at.elapsed().is_ok_and(|age| age < PARTIAL_TTL));
+            if fresh {
+                return Ok(Some(partial));
+            }
+        }
         let (tx, rx) = channel();
         {
             let mut q = lock(&self.inner.queue);
             if q.stop {
                 return Err(CoreError::Shutdown);
             }
-            let mut kept = VecDeque::new();
-            for job in q.jobs.drain(..) {
-                if job.path == path {
-                    let _ = job.tx.send(Err(CoreError::Cancelled));
-                } else {
-                    kept.push_back(job);
-                }
-            }
-            q.jobs = kept;
-            q.jobs.push_back(Job {
+            q.push(Job {
                 path: path.to_path_buf(),
                 source: source.to_path_buf(),
                 out,
@@ -262,6 +288,13 @@ impl ThumbnailGenerator {
             Ok(r) => r,
             Err(_) => Err(CoreError::Io("thumbnail request timed out".into())),
         }
+    }
+
+    /// True once the headless mpv failed to start for good (a libmpv build without the image output):
+    /// seek previews and covers cannot be made, so a caller can stop offering them. Pictures of 3D
+    /// models do not need mpv and are not affected. False until a job has needed mpv.
+    pub fn unavailable(&self) -> bool {
+        self.inner.mpv_failed.load(Ordering::SeqCst)
     }
 
     /// Stops the worker; queued requests fail with `Cancelled`. Safe to call repeatedly.
@@ -343,12 +376,16 @@ impl Engine {
         }
     }
 
+    /// The mpv, started now if no job needed it before. A failure other than the file system's is
+    /// remembered: it would fail again, and every job gets it without a new try.
     fn mpv(&mut self) -> Result<&Mpv> {
         if matches!(self.state, EngineState::Idle) {
-            self.state = match self.start() {
-                Ok(mpv) => EngineState::Ready(mpv),
-                Err(e) => EngineState::Failed(e),
-            };
+            match self.start() {
+                Ok(mpv) => self.state = EngineState::Ready(mpv),
+                // A file system hiccup (the cache folder, a full disk) is tried again by the next job.
+                Err(e @ CoreError::Io(_)) => return Err(e),
+                Err(e) => self.state = EngineState::Failed(e),
+            }
         }
         match &self.state {
             EngineState::Ready(mpv) => Ok(mpv),
@@ -395,12 +432,51 @@ impl Engine {
         Ok(mpv)
     }
 
+    /// True once the mpv failed to start for good.
+    fn failed(&self) -> bool {
+        matches!(self.state, EngineState::Failed(_))
+    }
+
     /// Closes the mpv before its folder goes.
     fn finish(self) {
-        let started = !matches!(self.state, EngineState::Idle);
         drop(self.state);
-        if started {
-            let _ = std::fs::remove_dir_all(&self.work);
+        let _ = std::fs::remove_dir_all(&self.work);
+    }
+}
+
+/// What the worker keeps between the jobs that make the picture of a 3D model.
+struct ModelWork {
+    /// The threads the loaders and the renderer use: a few, not every core, so a picture made while a
+    /// video plays leaves the player its share. `None` until the first model (and if the pool cannot
+    /// be made: the global rayon pool then).
+    pool: Option<rayon::ThreadPool>,
+    /// Cache names of the models that could not be loaded; the same file fails the same way.
+    refused: HashSet<PathBuf>,
+}
+
+impl ModelWork {
+    fn new() -> Self {
+        Self {
+            pool: None,
+            refused: HashSet::new(),
+        }
+    }
+
+    /// Runs `work` on the model threads.
+    fn run<T: Send>(&mut self, work: impl FnOnce() -> T + Send) -> T {
+        if self.pool.is_none() {
+            let threads = std::thread::available_parallelism()
+                .map_or(2, |n| n.get() / 2)
+                .clamp(1, 4);
+            self.pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .thread_name(|i| format!("lanterna-still-{i}"))
+                .build()
+                .ok();
+        }
+        match &self.pool {
+            Some(pool) => pool.install(work),
+            None => work(),
         }
     }
 }
@@ -408,6 +484,7 @@ impl Engine {
 fn worker_loop(inner: &Inner, engine: &mut Engine) {
     // The Insta360 filter of the file of the last request, so scrubbing one file reads its trailer once.
     let mut filters: FilterMemo = None;
+    let mut models = ModelWork::new();
     loop {
         let job = {
             let mut q = lock(&inner.queue);
@@ -424,22 +501,32 @@ fn worker_loop(inner: &Inner, engine: &mut Engine) {
         let result = if job.out.is_file() {
             Ok(Some(job.out.clone()))
         } else if matches!(job.request, Request::Model) {
-            produce_model(inner, &job)
+            produce_model(inner, &mut models, &job)
+        } else if lock(&inner.queue).stop {
+            // Not worth starting an mpv for.
+            Err(CoreError::Cancelled)
         } else {
             let work = engine.work.clone();
-            match engine.mpv() {
+            let result = match engine.mpv() {
                 Ok(mpv) => produce(inner, mpv, &work, &job, &mut filters),
                 Err(e) => Err(e),
+            };
+            if engine.failed() {
+                inner.mpv_failed.store(true, Ordering::SeqCst);
             }
+            result
         };
         let _ = job.tx.send(result);
     }
 }
 
 /// The picture of a 3D model: load it, draw the default view on the CPU, encode a JPEG. The worker
-/// does it alone, so only one model is in memory at a time. A bigger file is refused. The time of
-/// the request does not matter.
-fn produce_model(inner: &Inner, job: &Job) -> Result<Option<PathBuf>> {
+/// does it alone, so only one model is in memory at a time, and on a few threads. A bigger file is
+/// refused. The time of the request does not matter.
+fn produce_model(inner: &Inner, models: &mut ModelWork, job: &Job) -> Result<Option<PathBuf>> {
+    if models.refused.contains(&job.out) {
+        return Err(CoreError::InvalidModel("the model cannot be drawn".into()));
+    }
     let stopped = || lock(&inner.queue).stop;
     let size = std::fs::metadata(&job.source)?.len();
     if size > MAX_MODEL_BYTES {
@@ -452,22 +539,44 @@ fn produce_model(inner: &Inner, job: &Job) -> Result<Option<PathBuf>> {
         return Err(CoreError::Cancelled);
     }
     // A bug in the renderer or a loader must not take the worker (and every later picture) down.
-    let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<Vec<u8>> {
-        let scene = model3d::load(&job.source)?;
-        if stopped() {
-            return Err(CoreError::Cancelled);
-        }
-        let image = model3d::render_still(&scene, MODEL_WIDTH, MODEL_HEIGHT);
-        drop(scene);
-        image
-            .encode_jpeg(JPEG_QUALITY)
-            .map_err(|e| CoreError::Io(format!("cannot encode the picture: {e}")))
+    let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        models.run(|| -> Result<(Vec<u8>, bool)> {
+            let scene = model3d::load(&job.source)?;
+            if stopped() {
+                return Err(CoreError::Cancelled);
+            }
+            let partial = scene
+                .warnings
+                .iter()
+                .any(|w| matches!(w, model3d::Warning::MissingFile(_)));
+            let image = model3d::render_still(&scene, MODEL_WIDTH, MODEL_HEIGHT);
+            drop(scene);
+            let jpeg = image
+                .encode_jpeg(JPEG_QUALITY)
+                .map_err(|e| CoreError::Io(format!("cannot encode the picture: {e}")))?;
+            Ok((jpeg, partial))
+        })
     }))
     .unwrap_or_else(|_| {
         Err(CoreError::InvalidModel(
             "the picture could not be drawn".into(),
         ))
-    })?;
+    });
+    let (jpeg, partial) = match made {
+        Ok(made) => made,
+        Err(e) => {
+            if matches!(
+                e,
+                CoreError::InvalidModel(_) | CoreError::UnsupportedModel { .. }
+            ) {
+                if models.refused.len() >= MAX_REFUSED_MODELS {
+                    models.refused.clear();
+                }
+                models.refused.insert(job.out.clone());
+            }
+            return Err(e);
+        }
+    };
     if stopped() {
         return Err(CoreError::Cancelled);
     }
@@ -476,18 +585,22 @@ fn produce_model(inner: &Inner, job: &Job) -> Result<Option<PathBuf>> {
         .parent()
         .ok_or_else(|| CoreError::Io("no cache folder".into()))?;
     std::fs::create_dir_all(dir)?;
+    let out = if partial {
+        job.out.with_file_name(MODEL_PARTIAL_FILE)
+    } else {
+        job.out.clone()
+    };
     // Written beside its name and renamed, so a reader never sees half a file.
     let temp = dir.join(format!(
         ".model-{}-{}.tmp",
         std::process::id(),
         INSTANCE.fetch_add(1, Ordering::SeqCst)
     ));
-    std::fs::write(&temp, &made)?;
-    if let Err(e) = std::fs::rename(&temp, &job.out) {
+    if let Err(e) = std::fs::write(&temp, &jpeg).and_then(|()| std::fs::rename(&temp, &out)) {
         let _ = std::fs::remove_file(&temp);
         return Err(e.into());
     }
-    Ok(Some(job.out.clone()))
+    Ok(Some(out))
 }
 
 fn produce(

@@ -12,6 +12,19 @@ use super::super::{DecodedTexture, Scene, Wrap};
 /// be minified again.
 pub(super) const MAX_SIDE: u32 = 512;
 
+/// Textures a still decodes. A scene with more (a city of materials) draws the rest in their base
+/// colour: every decode costs time, and a thumbnail must end soon.
+const MAX_TEXTURES: usize = 256;
+/// Texels kept by all the reduced textures together (4 bytes each): a scene with many textures gets
+/// smaller ones, so the memory is the same whatever the count.
+const MAX_KEPT_TEXELS: usize = 64 * MAX_SIDE as usize * MAX_SIDE as usize;
+
+/// The longest side the textures keep when `count` of them are kept.
+pub(super) fn side_for(count: usize) -> u32 {
+    let share = MAX_KEPT_TEXELS / count.max(1);
+    (share.isqrt() as u32).clamp(8, MAX_SIDE)
+}
+
 /// A reduced texture: RGBA bytes (sRGB colour, linear alpha), rows top to bottom.
 pub(super) struct Texels {
     width: u32,
@@ -33,9 +46,13 @@ pub(super) fn load<'a>(scene: &Scene, runs: impl Iterator<Item = &'a Run>) -> Ve
             *flag = true;
         }
     }
-    let indices: Vec<usize> = (0..wanted.len()).filter(|&i| wanted[i]).collect();
+    let indices: Vec<usize> = (0..wanted.len())
+        .filter(|&i| wanted[i])
+        .take(MAX_TEXTURES)
+        .collect();
     let sources: Vec<_> = indices.iter().map(|&i| &scene.textures[i].source).collect();
-    let decoded = decode_reduced(&sources, reduce);
+    let side = side_for(indices.len());
+    let decoded = decode_reduced(&sources, |texture| reduce(texture, side));
     let mut out: Vec<Option<Texels>> = (0..wanted.len()).map(|_| None).collect();
     for (i, result) in indices.into_iter().zip(decoded) {
         out[i] = result.ok().flatten();
@@ -43,14 +60,14 @@ pub(super) fn load<'a>(scene: &Scene, runs: impl Iterator<Item = &'a Run>) -> Ve
     out
 }
 
-/// The texture box-averaged down to at most [`MAX_SIDE`] a side (blocks of whole texels; an edge
+/// The texture box-averaged down to at most `max_side` a side (blocks of whole texels; an edge
 /// block averages what it has). `None` for pixels that do not match the size.
-fn reduce(texture: DecodedTexture) -> Option<Texels> {
+fn reduce(texture: DecodedTexture, max_side: u32) -> Option<Texels> {
     let (w, h) = (texture.width as usize, texture.height as usize);
     if w == 0 || h == 0 || texture.rgba.len() != w * h * 4 {
         return None;
     }
-    let factor = w.max(h).div_ceil(MAX_SIDE as usize).max(1);
+    let factor = w.max(h).div_ceil(max_side as usize).max(1);
     if factor == 1 {
         return Some(Texels {
             width: texture.width,

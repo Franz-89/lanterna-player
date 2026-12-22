@@ -47,6 +47,6 @@ RULES:
 GOTCHAS:
 - Tests: windows smtc/tests.rs, linux media_session/tests.rs (pure model functions), macOS NowPlayingTests.swift. SleepInhibitorTests.swift sits in the same test folder but belongs to features/platform-services.
 - Linux session never starts under `--measure`.
-- A 3D model publishes as `SessionKind::Picture` with `Artwork::Frame`: its art is the still picture the generator draws (time 0, no mpv). MPRIS asks for it with `Renderer::Model` (duration and video size are 0), Now Playing the same; Windows SMTC shows covers only, so a model has none there.
+- A 3D model publishes as `SessionKind::Picture` with `Artwork::Frame`: its art is the still picture the generator draws (time 0, no mpv). MPRIS asks for it with `Renderer::Model` (duration and video size are 0; every other file keeps the duration and video-size test), Now Playing the same; Windows SMTC shows covers only, so a model has none there.
 CHANGE: new command → add to Windows `MediaKey`+`on_media_key`, Linux `call` match + XML, macOS `start()` + `publish` enabled list; new metadata field → Windows `set_metadata`, Linux `TrackMeta`/`metadata`, macOS `NowPlayingModel.info`.
 SEE: features/platform-services, features/cast-session, features/audio-mode

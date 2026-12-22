@@ -293,25 +293,81 @@ fn a_huge_or_broken_model_is_refused_without_a_picture() {
 }
 
 #[test]
-fn a_newer_request_for_a_model_cancels_the_queued_older_one() {
-    let dir = tempfile::tempdir().unwrap();
-    let generator = Arc::new(generator_without_mpv(&dir.path().join("cache")));
-    let slow = dir.path().join("a.stl");
-    write_model(&slow, 1.0);
-    // The queue rule is the generator's, whatever the kind of job: the older request of a path
-    // is answered `Cancelled` when a newer one for the same path comes in while it waits.
-    let (tx, rx) = channel();
-    {
-        let mut q = lock(&generator.inner.queue);
-        q.jobs.push_back(Job {
-            path: slow.clone(),
-            source: slow.clone(),
-            out: dir.path().join("never.jpg"),
-            request: Request::Model,
+fn a_newer_request_cancels_the_waiting_ones_of_its_file_only() {
+    let mut queue = Queue::default();
+    let mut push = |file: &str, request| {
+        let (tx, rx) = channel();
+        queue.push(Job {
+            path: file.into(),
+            source: file.into(),
+            out: "out.jpg".into(),
+            request,
             tx,
         });
-    }
-    // The worker sleeps (nothing woke it): the newer request takes the older one out of the queue.
-    assert!(generator.thumbnail_at(&slow, 0.0).is_ok());
-    assert_eq!(rx.recv().unwrap(), Err(CoreError::Cancelled));
+        rx
+    };
+    let old = push("a.stl", Request::Model);
+    let other = push("b.mp4", Request::Thumbnail(5.0));
+    let new = push("a.stl", Request::Model);
+    assert_eq!(old.try_recv().unwrap(), Err(CoreError::Cancelled));
+    assert!(other.try_recv().is_err() && new.try_recv().is_err());
+    let waiting: Vec<_> = queue.jobs.iter().map(|j| j.path.clone()).collect();
+    assert_eq!(waiting, [PathBuf::from("b.mp4"), PathBuf::from("a.stl")]);
+}
+
+#[test]
+fn a_model_at_an_address_has_no_picture_and_never_reaches_mpv() {
+    let dir = tempfile::tempdir().unwrap();
+    let generator = generator_without_mpv(&dir.path().join("cache"));
+    let result = generator.thumbnail_at(Path::new("https://example.com/part.glb"), 0.0);
+    assert!(
+        matches!(&result, Err(CoreError::Unsupported(m)) if m.contains("address")),
+        "{result:?}"
+    );
+    assert!(!generator.unavailable());
+}
+
+#[test]
+fn the_generator_says_when_its_mpv_cannot_start_and_only_then() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = dir.path().join("part.stl");
+    write_model(&model, 1.0);
+    let generator = generator_without_mpv(&dir.path().join("cache"));
+    // Models need no mpv: a generator that only serves them is not unavailable.
+    generator.thumbnail_at(&model, 0.0).unwrap();
+    assert!(!generator.unavailable());
+    let video = dir.path().join("clip.mp4");
+    std::fs::write(&video, b"not a video").unwrap();
+    assert!(generator.thumbnail_at(&video, 1.0).is_err());
+    assert!(generator.unavailable());
+}
+
+#[test]
+fn a_model_with_a_missing_file_gets_a_picture_that_is_drawn_again_later() {
+    let dir = tempfile::tempdir().unwrap();
+    let obj = dir.path().join("part.obj");
+    std::fs::write(
+        &obj,
+        "mtllib part.mtl\nusemtl red\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n",
+    )
+    .unwrap();
+    let generator = generator_without_mpv(&dir.path().join("cache"));
+    let first = generator.thumbnail_at(&obj, 0.0).unwrap();
+    assert_eq!(first.file_name().unwrap(), MODEL_PARTIAL_FILE);
+    // Served as it is while it is fresh.
+    assert_eq!(generator.thumbnail_at(&obj, 0.0).unwrap(), first);
+    let made = std::fs::metadata(&first).unwrap().modified().unwrap();
+    // Once the library exists and the partial picture is old, the real one is made.
+    std::fs::write(dir.path().join("part.mtl"), "newmtl red\nKd 1 0 0\n").unwrap();
+    let old = made - PARTIAL_TTL - Duration::from_secs(1);
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&first)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    let second = generator.thumbnail_at(&obj, 0.0).unwrap();
+    assert_eq!(second.file_name().unwrap(), MODEL_FILE);
+    // The final picture takes over at once, whatever the age of the partial one.
+    assert_eq!(generator.thumbnail_at(&obj, 0.0).unwrap(), second);
 }

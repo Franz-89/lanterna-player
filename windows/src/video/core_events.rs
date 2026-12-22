@@ -475,6 +475,12 @@ impl App {
         if self.playlist_open || self.info_panel_open() || self.gear_open {
             self.close_settings();
         }
+        // The shortcuts of a 3D model do not fit the empty window.
+        if self.shortcuts_open
+            && self.profile.keys == lanterna_core::media::profile::KeyScope::Model
+        {
+            self.close_settings();
+        }
         self.file_prefs = lanterna_core::FilePrefs::default();
         self.log_colors = Default::default();
         self.profile = MediaProfile::default();

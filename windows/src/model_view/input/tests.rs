@@ -30,6 +30,7 @@ fn what_means_nothing_for_a_model_is_inert() {
         Command::FrameStep(1),
         Command::FrameOrMinute(1),
         Command::Screenshot,
+        Command::ShowStatistics,
         Command::CycleRepeat,
         Command::SeekStep(1),
         Command::ToggleSubtitles,

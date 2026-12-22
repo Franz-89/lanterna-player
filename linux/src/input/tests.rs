@@ -825,6 +825,10 @@ fn model_keys_map_in_the_model_scope() {
         map_model_key(c('w'), NONE, false),
         Some(Command::ModelToggleWireframe)
     );
+    assert_eq!(
+        map_model_key(c('i'), NONE, false),
+        Some(Command::ShowImageInfo)
+    );
     for ch in ['+', '='] {
         for m in [NONE, CTRL] {
             assert_eq!(map_model_key(c(ch), m, false), Some(Command::ModelZoom(1)));
@@ -865,7 +869,6 @@ fn keys_that_mean_nothing_for_a_model_map_to_nothing() {
         c('b'),
         c('x'),
         c('t'),
-        c('i'),
         c('l'),
         c('r'),
         c('z'),

@@ -5,9 +5,9 @@ description: macOS video output: libmpv render API into a CAOpenGLLayer, EDR/HDR
 tags: [macos, video, hdr, opengl]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T19:06:53+01:00
+timestamp: 2026-12-22T20:12:53+01:00
 covers: [macos/Sources/Lanterna/video/**, macos/Tests/LanternaTests/video/**]
-src_hash: d47502947dbe
+src_hash: 88b15158517a
 ---
 PURPOSE: draw mpv frames on macOS with the render API (no mpv window), keep HDR videos in extended dynamic range (EDR) on capable screens, and supply cover art for audio files and artwork for Now Playing.
 ENTRY: macos/Sources/Lanterna/video/VideoRenderer.swift `makeVideoRenderer` (called in app/Startup.swift off the main thread); GLRenderer (`LanternaGLRenderer`), GLVideoLayer, VideoView (created in app/AppDelegate.swift), CoverArtLoader (AppDelegate `covers`), ArtworkGenerator.shared, LibMpv.path.

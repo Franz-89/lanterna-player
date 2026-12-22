@@ -38,7 +38,8 @@ fn entry<'a>(groups: &'a [Group], description: &str) -> &'a Entry {
 fn the_table_becomes_groups_and_lines() {
     i18n::set_language(i18n::Lang::En);
     let groups = groups_from(input::BINDINGS, false);
-    assert_eq!(groups.len(), Topic::ALL.len());
+    // A video lists no 3D models topic.
+    assert_eq!(groups.len(), Topic::ALL.len() - 1);
     assert_eq!(groups[0].title, "Playback");
     let play = entry(&groups, "Play / pause");
     assert_eq!(
@@ -271,7 +272,7 @@ fn items_follow_the_scroll_and_read_in_order() {
     assert_eq!(p.items()[1].rect.y, before - 100.0);
     assert_eq!(
         items.iter().filter(|i| i.is_title).count(),
-        Topic::ALL.len()
+        Topic::ALL.len() - 1
     );
     assert!(
         items
@@ -360,9 +361,15 @@ fn partitioning_balances_columns() {
 fn every_key_of_the_table_appears_in_the_panel() {
     i18n::set_language(i18n::Lang::En);
     let panel = small();
+    // The rows of the model scope are listed while a model is open, all the others for a video.
+    let model_groups = groups_from(input::BINDINGS, true);
     for b in input::BINDINGS {
-        let group = panel
-            .groups
+        let groups = if b.scope == input::KeyScope::Model {
+            &model_groups
+        } else {
+            &panel.groups
+        };
+        let group = groups
             .iter()
             .find(|g| g.title == b.topic.title())
             .unwrap_or_else(|| panic!("no group for {b:?}"));

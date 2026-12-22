@@ -349,6 +349,10 @@ impl Drop for ThumbWorker {
 fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path) {
     let mut generator: Option<Arc<ThumbnailGenerator>> = None;
     loop {
+        // The generator starts its mpv with the first job that needs it: a failure shows after a job.
+        if generator.as_ref().is_some_and(|g| g.unavailable()) {
+            shared.failed.store(true, Ordering::SeqCst);
+        }
         let job = {
             let mut s = lock(&shared.slot);
             loop {
