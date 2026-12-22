@@ -160,6 +160,7 @@ impl IntroScanner for Fake {
     ) -> Result<(IntroMark, EpisodeIdentity, Found), IntroError> {
         let make = self.make.lock().unwrap().clone();
         make(stop)?;
+        *self.saved.lock().unwrap() = Some(mark("m1"));
         let found = Found {
             start,
             end,
@@ -176,8 +177,14 @@ impl IntroScanner for Fake {
         stop: &Arc<AtomicBool>,
     ) -> Result<(EpisodeIdentity, Option<Found>), IntroError> {
         let search = self.search.lock().unwrap().clone();
+        // The identity is read before the search, as the real one is.
+        let episode = self.identity(media);
         let found = search(media, stop)?;
-        Ok((self.identity(media), found))
+        Ok((episode, found))
+    }
+
+    fn identity(&self, path: &Path) -> Result<EpisodeIdentity, IntroError> {
+        Ok(Fake::identity(self, path))
     }
 
     fn others(&self, _path: &Path) -> Vec<PathBuf> {
@@ -204,12 +211,22 @@ type Seen = (IntroReport, bool);
 /// A session whose callback calls back into it (so a lock held while reporting would hang) and
 /// records whether a scan was still going at that moment.
 fn setup(fake: &Arc<Fake>) -> (IntroSession, Receiver<Seen>) {
+    setup_with(fake, false)
+}
+
+/// `panic_on_marked`: the callback panics on the first `Marked` it gets.
+fn setup_with(fake: &Arc<Fake>, panic_on_marked: bool) -> (IntroSession, Receiver<Seen>) {
+    let panic_once = AtomicBool::new(panic_on_marked);
     let (tx, rx) = channel();
     let tx = Mutex::new(tx);
     let cell: Arc<OnceLock<IntroSession>> = Arc::new(OnceLock::new());
     let seen = Arc::clone(&cell);
     let report: IntroReporter = Arc::new(move |report| {
         let session = seen.get().unwrap();
+        if matches!(report, IntroReport::Marked { .. }) && panic_once.swap(false, Ordering::SeqCst)
+        {
+            panic!("the app's callback broke down");
+        }
         let scanning = session.is_scanning();
         let _ = session.known_result(Path::new("/show/x.mkv"));
         tx.lock().unwrap().send((report, scanning)).unwrap();
@@ -724,4 +741,159 @@ fn a_report_that_waited_is_live_only_until_its_run_is_cancelled() {
     assert!(session.is_live(look));
     session.stop_lookup();
     assert!(!session.is_live(look));
+}
+
+#[test]
+fn a_file_replaced_between_its_search_and_the_report_gets_no_answer() {
+    let fake = Fake::new();
+    *fake.saved.lock().unwrap() = Some(mark("kept"));
+    let changer = Arc::clone(&fake);
+    fake.set_search(move |p, _| {
+        // The file is replaced right after it was read for the search.
+        let identity = changer.identity(p);
+        let found = Some(found(4.0));
+        changer
+            .sizes
+            .lock()
+            .unwrap()
+            .insert(p.to_path_buf(), identity.1 + 1);
+        Ok(found)
+    });
+    let (session, rx) = setup(&fake);
+    let file = Path::new("/show/e4.mkv");
+    session.lookup(file, true);
+    assert!(matches!(next(&rx).0, IntroReport::NoMark { .. }));
+    assert_eq!(session.known_result(file), None);
+    // The failed answer does not drop the mark.
+    assert!(session.mark().is_some());
+}
+
+#[test]
+fn a_replaced_file_in_the_scan_is_skipped_without_a_report() {
+    let fake = Fake::new();
+    fake.set_others(&["/show/e2.mkv", "/show/e3.mkv"]);
+    let changer = Arc::clone(&fake);
+    fake.set_search(move |p, _| {
+        if p == Path::new("/show/e2.mkv") {
+            let size = changer.identity(p).1;
+            changer
+                .sizes
+                .lock()
+                .unwrap()
+                .insert(p.to_path_buf(), size + 1);
+        }
+        Ok(Some(found(1.0)))
+    });
+    let (session, rx) = setup(&fake);
+    session.mark_range(&ep(), 30.0, 60.0, info()).unwrap();
+    assert!(matches!(next(&rx).0, IntroReport::Marked { .. }));
+    let (report, _) = next(&rx);
+    assert!(
+        matches!(report, IntroReport::Searched { ref path, .. } if path == Path::new("/show/e3.mkv"))
+    );
+    assert!(matches!(
+        next(&rx).0,
+        IntroReport::ScanDone { total: 2, .. }
+    ));
+    assert_eq!(session.known_result(Path::new("/show/e2.mkv")), None);
+}
+
+#[test]
+fn a_mark_replaced_in_another_window_is_seen_and_old_answers_are_not_served() {
+    let fake = Fake::new();
+    *fake.saved.lock().unwrap() = Some(mark("a"));
+    fake.set_search(|_, _| Ok(Some(found(3.0))));
+    let (session, rx) = setup(&fake);
+    let file = Path::new("/show/e4.mkv");
+    session.lookup(file, false);
+    next(&rx);
+    assert_eq!(session.known_result(file), Some(Some(found(3.0))));
+    *fake.saved.lock().unwrap() = Some(mark("b"));
+    fake.set_search(|_, _| Ok(None));
+    session.lookup(file, false);
+    assert!(matches!(
+        next(&rx).0,
+        IntroReport::Searched { found: None, .. }
+    ));
+    assert_eq!(session.mark().map(|m| m.id.clone()).as_deref(), Some("b"));
+    assert_eq!(session.known_result(file), Some(None));
+}
+
+#[test]
+fn a_mark_forgotten_in_another_window_is_seen_but_a_failed_search_keeps_the_mark() {
+    let fake = Fake::new();
+    *fake.saved.lock().unwrap() = Some(mark("a"));
+    let (session, rx) = setup(&fake);
+    let file = Path::new("/show/e4.mkv");
+    session.lookup(file, false);
+    next(&rx);
+    assert!(session.has_mark());
+    // A search that fails reports NoMark but the series keeps its mark.
+    fake.set_search(|_, _| Err(IntroError::Audio("bad".into())));
+    session.lookup(file, false);
+    assert!(matches!(next(&rx).0, IntroReport::NoMark { .. }));
+    assert_eq!(session.mark().map(|m| m.id.clone()).as_deref(), Some("a"));
+    // Forgotten elsewhere: the next lookup finds nothing kept.
+    *fake.saved.lock().unwrap() = None;
+    session.lookup(file, false);
+    assert!(matches!(next(&rx).0, IntroReport::NoMark { .. }));
+    assert!(!session.has_mark());
+    assert_eq!(session.known_result(file), None);
+}
+
+#[test]
+fn an_answer_for_another_mark_id_is_not_recorded() {
+    let mut st = State {
+        mark: Some(Arc::new(mark("b"))),
+        ..State::default()
+    };
+    let episode = EpisodeIdentity(PathBuf::from("/show/e1.mkv"), 1, 0);
+    let path = Path::new("/show/e1.mkv");
+    assert!(!st.record(path, &episode, "a", Some(found(1.0))));
+    assert!(st.known_result(path).is_none());
+    assert!(st.record(path, &episode, "b", Some(found(2.0))));
+    assert_eq!(st.known_result(path), Some(Some(found(2.0))));
+    st.mark = None;
+    assert!(!st.record(path, &episode, "b", None));
+}
+
+#[test]
+fn run_numbers_are_unique_across_sessions() {
+    let fake = Fake::new();
+    let (one, rx_one) = setup(&fake);
+    let (two, rx_two) = setup(&fake);
+    let a = one.mark_range(&ep(), 30.0, 60.0, info()).unwrap();
+    let b = two.mark_range(&ep(), 30.0, 60.0, info()).unwrap();
+    assert_ne!(a, b);
+    next(&rx_one);
+    next(&rx_two);
+    // A late report of a closed session is not live in the other one.
+    assert!(one.is_live(a) && !two.is_live(a));
+}
+
+#[test]
+fn a_panic_in_the_start_callback_frees_the_slot_and_ends_the_run_with_a_failure() {
+    let fake = Fake::new();
+    let (session, rx) = setup_with(&fake, true);
+    session.mark_range(&ep(), 30.0, 60.0, info()).unwrap();
+    let (report, scanning) = next(&rx);
+    assert!(
+        matches!(report, IntroReport::MarkFailed { .. }),
+        "{report:?}"
+    );
+    assert!(!scanning);
+    assert!(!session.is_scanning());
+    session.mark_range(&ep(), 30.0, 60.0, info()).unwrap();
+    assert!(matches!(next(&rx).0, IntroReport::Marked { .. }));
+}
+
+#[test]
+fn ffmpeg_installed_while_the_app_runs_is_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let wanted = dir.path().join("ffmpeg");
+    let path = wanted.clone();
+    let scanner = DiskScanner::new(dir.path().join("intro"), move || Some(path.clone()));
+    assert!(!scanner.ready());
+    std::fs::write(&wanted, b"").unwrap();
+    assert!(scanner.ready());
 }

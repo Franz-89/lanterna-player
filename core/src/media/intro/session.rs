@@ -16,7 +16,7 @@
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::{
@@ -48,6 +48,8 @@ pub trait IntroScanner: Send + Sync + 'static {
         mark: &IntroMark,
         stop: &Arc<AtomicBool>,
     ) -> Result<(EpisodeIdentity, Option<Found>), IntroError>;
+    /// The identity `path` has now.
+    fn identity(&self, path: &Path) -> Result<EpisodeIdentity, IntroError>;
     /// The files to search after `path` was marked, in the order to search them.
     fn others(&self, path: &Path) -> Vec<PathBuf>;
     /// Forgets the mark kept for `folder`.
@@ -59,15 +61,16 @@ pub trait IntroScanner: Send + Sync + 'static {
 /// The scanner of the apps: marks and answers kept in `dir`, audio read by `ffmpeg`.
 pub struct DiskScanner {
     dir: PathBuf,
-    ffmpeg: Option<PathBuf>,
+    finder: Box<dyn Fn() -> Option<PathBuf> + Send + Sync>,
     thread_hook: Option<fn()>,
 }
 
 impl DiskScanner {
-    pub fn new(dir: PathBuf, ffmpeg: Option<PathBuf>) -> Self {
+    /// `finder` is asked for ffmpeg every time it is needed, so one installed while the app runs is found.
+    pub fn new(dir: PathBuf, finder: impl Fn() -> Option<PathBuf> + Send + Sync + 'static) -> Self {
         Self {
             dir,
-            ffmpeg: ffmpeg.filter(|p| p.is_file()),
+            finder: Box::new(finder),
             thread_hook: None,
         }
     }
@@ -78,16 +81,16 @@ impl DiskScanner {
         self
     }
 
-    fn ffmpeg(&self) -> Result<&Path, IntroError> {
-        self.ffmpeg
-            .as_deref()
+    fn ffmpeg(&self) -> Result<PathBuf, IntroError> {
+        (self.finder)()
+            .filter(|p| p.is_file())
             .ok_or_else(|| IntroError::Audio("ffmpeg is missing".into()))
     }
 }
 
 impl IntroScanner for DiskScanner {
     fn ready(&self) -> bool {
-        self.ffmpeg.is_some()
+        self.ffmpeg().is_ok()
     }
 
     fn thread_start(&self) {
@@ -108,7 +111,7 @@ impl IntroScanner for DiskScanner {
         stop: &Arc<AtomicBool>,
     ) -> Result<(IntroMark, EpisodeIdentity, Found), IntroError> {
         let episode = EpisodeIdentity::read(path)?;
-        let mark = super::mark_file(self.ffmpeg()?, path, start, end, info, stop)?;
+        let mark = super::mark_file(&self.ffmpeg()?, path, start, end, info, stop)?;
         let found = Found {
             start,
             end,
@@ -125,7 +128,11 @@ impl IntroScanner for DiskScanner {
         mark: &IntroMark,
         stop: &Arc<AtomicBool>,
     ) -> Result<(EpisodeIdentity, Option<Found>), IntroError> {
-        super::search_cached(&self.dir, self.ffmpeg()?, media, mark, stop)
+        super::search_cached(&self.dir, &self.ffmpeg()?, media, mark, stop)
+    }
+
+    fn identity(&self, path: &Path) -> Result<EpisodeIdentity, IntroError> {
+        EpisodeIdentity::read(path)
     }
 
     fn others(&self, path: &Path) -> Vec<PathBuf> {
@@ -236,14 +243,16 @@ struct State {
     /// ended: tells a report that waited in the app's queue from one of a cancelled run.
     scan_live: u64,
     lookup_live: u64,
-    next_run: u64,
 }
+
+/// Run numbers are unique in the process, so a report that outlives its session is never live in
+/// another one.
+static NEXT_RUN: AtomicU64 = AtomicU64::new(1);
 
 impl State {
     fn new_run(&mut self) -> Run {
-        self.next_run += 1;
         Run {
-            id: self.next_run,
+            id: NEXT_RUN.fetch_add(1, Ordering::SeqCst),
             stop: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -268,7 +277,6 @@ impl State {
         self.stop_all();
         *self = State {
             folder,
-            next_run: self.next_run,
             ..State::default()
         };
     }
@@ -293,13 +301,22 @@ impl State {
         self.results.get(&(episode, mark.id.clone())).copied()
     }
 
-    /// Keeps what a search found, if it is for the mark the session has.
-    fn record(&mut self, path: &Path, episode: &EpisodeIdentity, found: Option<Found>) {
-        if let Some(mark) = &self.mark {
-            self.results
-                .insert((episode.clone(), mark.id.clone()), found);
-            self.identities.insert(path.to_path_buf(), episode.clone());
+    /// Keeps what a search found, if it is for the mark the session has now (a mark changed
+    /// meanwhile, here or in another window, makes it an answer for nobody). False: not kept.
+    fn record(
+        &mut self,
+        path: &Path,
+        episode: &EpisodeIdentity,
+        mark_id: &str,
+        found: Option<Found>,
+    ) -> bool {
+        if self.mark.as_ref().is_none_or(|m| m.id != mark_id) {
+            return false;
         }
+        self.results
+            .insert((episode.clone(), mark_id.to_owned()), found);
+        self.identities.insert(path.to_path_buf(), episode.clone());
+        true
     }
 }
 
@@ -374,7 +391,7 @@ impl Shared {
             }
             st.results.clear();
             st.mark = Some(Arc::clone(&mark));
-            st.record(path, &episode, Some(found));
+            st.record(path, &episode, &mark.id, Some(found));
         }
         self.tell(IntroReport::Marked {
             run: run.id,
@@ -388,15 +405,14 @@ impl Shared {
             if run.stop.load(Ordering::SeqCst) {
                 return;
             }
-            match self.scanner.search(&other, &mark, &run.stop) {
+            match self.search_now(&other, &mark, &run.stop) {
                 Ok((episode, found)) => {
                     found_count += usize::from(found.is_some());
                     {
                         let mut st = lock(&self.state);
-                        if !st.scan_is(run.id) {
+                        if !st.scan_is(run.id) || !st.record(&other, &episode, &mark.id, found) {
                             return;
                         }
-                        st.record(&other, &episode, found);
                     }
                     self.tell(IntroReport::Searched {
                         run: run.id,
@@ -419,14 +435,31 @@ impl Shared {
         );
     }
 
+    /// Searches `media` and checks that the file is still the one that was searched: a file replaced
+    /// meanwhile gets no answer from the old content.
+    fn search_now(
+        &self,
+        media: &Path,
+        mark: &IntroMark,
+        stop: &Arc<AtomicBool>,
+    ) -> Result<(EpisodeIdentity, Option<Found>), IntroError> {
+        let (episode, found) = self.scanner.search(media, mark, stop)?;
+        if self.scanner.identity(media).as_ref() == Ok(&episode) {
+            Ok((episode, found))
+        } else {
+            Err(IntroError::EpisodeChanged)
+        }
+    }
+
     fn lookup_worker(self: &Arc<Self>, run: Run, path: PathBuf) {
         let outcome = catch_unwind(AssertUnwindSafe(|| self.lookup(&run, &path)));
-        let report = match outcome {
-            Ok(Some(report)) => report,
+        let no_mark = |path| IntroReport::NoMark { run: run.id, path };
+        let (mark_id, report) = match outcome {
+            Ok(Some(done)) => done,
             Ok(None) => return,
             Err(_) => {
                 log::warn!("intro: the lookup panicked");
-                IntroReport::NoMark { run: run.id, path }
+                (None, no_mark(path))
             }
         };
         {
@@ -435,50 +468,71 @@ impl Shared {
                 return;
             }
             st.lookup = None;
-            if let IntroReport::Searched {
-                path,
-                episode,
-                found,
-                ..
-            } = &report
+            if let (
+                Some(mark_id),
+                IntroReport::Searched {
+                    path,
+                    episode,
+                    found,
+                    ..
+                },
+            ) = (&mark_id, &report)
+                && !st.record(path, episode, mark_id, *found)
             {
-                st.record(path, episode, *found);
+                // The mark changed while this searched: the answer is for nobody.
+                return;
             }
         }
         self.tell(report);
     }
 
-    /// The report for the file, `None` when the search was cancelled. The mark is the session's,
-    /// or the one kept for the folder; a mark that is new to the session joins it when the answer
-    /// is recorded.
-    fn lookup(&self, run: &Run, path: &Path) -> Option<IntroReport> {
+    /// The mark id searched with and the report for the file; `None` when the search was
+    /// cancelled. The mark is the one kept for the folder: a mark forgotten or replaced elsewhere
+    /// (another window) is seen here. A failed search leaves the session's mark as it is.
+    fn lookup(&self, run: &Run, path: &Path) -> Option<(Option<String>, IntroReport)> {
         let no_mark = || {
-            Some(IntroReport::NoMark {
-                run: run.id,
-                path: path.to_path_buf(),
-            })
+            Some((
+                None,
+                IntroReport::NoMark {
+                    run: run.id,
+                    path: path.to_path_buf(),
+                },
+            ))
         };
-        let known = lock(&self.state).mark.clone();
-        let Some(mark) = known.or_else(|| {
-            self.scanner
-                .load_mark(path.parent()?)
-                .map(Arc::new)
-                .inspect(|mark| {
-                    let mut st = lock(&self.state);
-                    if st.lookup_is(run.id) {
-                        st.mark = Some(Arc::clone(mark));
-                    }
-                })
-        }) else {
+        let kept = path
+            .parent()
+            .and_then(|f| self.scanner.load_mark(f))
+            .map(Arc::new);
+        {
+            let mut st = lock(&self.state);
+            if !st.lookup_is(run.id) {
+                return None;
+            }
+            match &kept {
+                Some(kept) if st.mark.as_ref().is_none_or(|m| m.id != kept.id) => {
+                    st.mark = Some(Arc::clone(kept));
+                    st.results.clear();
+                }
+                None if st.mark.is_some() => {
+                    st.mark = None;
+                    st.results.clear();
+                }
+                _ => {}
+            }
+        }
+        let Some(mark) = kept else {
             return no_mark();
         };
-        match self.scanner.search(path, &mark, &run.stop) {
-            Ok((episode, found)) => Some(IntroReport::Searched {
-                run: run.id,
-                path: path.to_path_buf(),
-                episode,
-                found,
-            }),
+        match self.search_now(path, &mark, &run.stop) {
+            Ok((episode, found)) => Some((
+                Some(mark.id.clone()),
+                IntroReport::Searched {
+                    run: run.id,
+                    path: path.to_path_buf(),
+                    episode,
+                    found,
+                },
+            )),
             Err(IntroError::Cancelled) => None,
             Err(e) => {
                 log::warn!("intro: search of {} failed: {e}", path.display());
