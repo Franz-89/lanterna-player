@@ -517,32 +517,6 @@ fn loadfile_options_leaves_ordinary_video_and_audio_unchanged() {
 }
 
 #[test]
-fn largest_video_track_picks_widest_ico_entry() {
-    let list = MpvNode::Array(vec![
-        map(vec![
-            ("type", MpvNode::String("video".into())),
-            ("id", MpvNode::Int(1)),
-            ("demux-w", MpvNode::Int(16)),
-            ("demux-h", MpvNode::Int(16)),
-        ]),
-        map(vec![
-            ("type", MpvNode::String("video".into())),
-            ("id", MpvNode::Int(2)),
-            ("demux-w", MpvNode::Int(64)),
-            ("demux-h", MpvNode::Int(64)),
-        ]),
-        map(vec![
-            ("type", MpvNode::String("video".into())),
-            ("id", MpvNode::Int(3)),
-            ("demux-w", MpvNode::Int(32)),
-            ("demux-h", MpvNode::Int(32)),
-        ]),
-    ]);
-    assert_eq!(largest_video_track(&list), Some(2));
-    assert_eq!(video_size_for_track(&list, Some(2)), (64, 64));
-}
-
-#[test]
 fn metadata_prefers_artist_then_album_artist_and_ignores_empty_tags() {
     let tags = [
         ("ALBUM_ARTIST", "Various"),

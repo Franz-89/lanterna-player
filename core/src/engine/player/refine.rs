@@ -254,6 +254,18 @@ impl Shared {
         self.swap_in(&mut f, generation, file)
     }
 
+    /// Lets mpv probe the next file it opens by itself: a still is opened with the demuxer named
+    /// (`image::load_options`), and file-local options reach what `video-add` opens as well, which
+    /// is not that kind of file. The demuxer of the picture is open already and stays.
+    pub(super) fn free_demuxer_choice(&self) {
+        if let Err(e) = self
+            .mpv
+            .set_property_string("file-local-options/demuxer-lavf-format", "")
+        {
+            log::debug!("cannot free the demuxer choice: {e}");
+        }
+    }
+
     /// [`Self::swap_rendering`] with the file lock held. A clip on screen keeps the screen: the
     /// rendering waits for the picture to come back.
     pub(super) fn swap_in(&self, f: &mut FileCtx, generation: u64, file: &Path) -> Result<()> {
@@ -275,6 +287,7 @@ impl Shared {
                 return Ok(());
             }
         }
+        self.free_demuxer_choice();
         let before = self
             .mpv
             .get_property_string("vid")

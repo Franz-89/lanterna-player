@@ -1697,7 +1697,10 @@ Still to do, found during this work:
 - [ ] Choose whether TIFF (same tag, two bytes) and HEIC (`irot` box, shared by several items) get the same; PNG and WebP need a chunk with checksum or header changes
 - [x] Files with a gain map, a motion clip or a Live Photo identifier keep them after the write; tests on each
 - [x] The three apps show the notice; cards. No playlist shows picture thumbnails, so there is none to refresh
-- [ ] Checks in the real app on the three platforms, with real photos
+- [x] A turn left a black window on JPEG files with an index of pictures (iPhone, Ultra HDR) and on icons: fixed, with a test on every still format
+- [x] Checks in the real Windows app: an iPhone photo turned, saved and opened again; a read-only file (notice, file unchanged); four turns on JPEG, PNG, BMP, TIFF, WebP still and animated, AVIF, JPEG 2000, JPEG XL, EXR, HDR, QOI, TGA, PPM, ICO and CUR
+- [ ] The same on macOS and Linux, and a HEIC on all three
+- [ ] `docs/core-spec.md` says that a turned JPEG is saved in the file
 
 #### 7.M.2 Prototype and measures
 

@@ -98,6 +98,7 @@ impl Shared {
             .filter(|t| t.kind == TrackKind::Audio)
             .map(|t| t.id)
             .collect();
+        self.free_demuxer_choice();
         mpv.command(&["video-add", &source.url(Path::new(&path)), "select"])?;
         let video = mpv
             .get_property_string("vid")?

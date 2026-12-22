@@ -661,24 +661,7 @@ impl Shared {
                 .source_path()
                 .unwrap_or_else(|| self.mpv.get_property_string("path").unwrap_or_default()),
         };
-        let mut selected_vid = None;
         let (key, prefs, choice) = if is_image {
-            if sniffed.is_some_and(|s| {
-                matches!(
-                    s.format,
-                    crate::image::ImageFormat::Ico | crate::image::ImageFormat::Cur
-                )
-            }) && let Some(vid) = largest_video_track(&list)
-            {
-                if let Err(e) = self
-                    .mpv
-                    .set_property_string("file-local-options/vid", &vid.to_string())
-                {
-                    log::warn!("cannot select largest icon track {vid}: {e}");
-                } else {
-                    selected_vid = Some(vid);
-                }
-            }
             (
                 None,
                 FilePrefs::default(),
@@ -755,7 +738,6 @@ impl Shared {
                 converted: f.converted_from.is_some(),
                 motion: f.motion.is_some(),
                 hdr: f.gain_map.is_some(),
-                selected_vid,
             },
         );
         info.insta360_missing_twin = insta.missing_twin || preview_missing_twin;

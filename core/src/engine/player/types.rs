@@ -101,7 +101,7 @@ pub struct ImageDetails {
     pub animated: bool,
     pub frame_count: Option<u32>,
     pub loop_count: Option<u32>,
-    /// True when core converted the source file into a cached PNG or ICO before handing it to mpv.
+    /// True when core converted the source file into a cached PNG or JPEG before handing it to mpv.
     pub converted: bool,
     /// The picture has a clip that [`Player::play_motion`] can show (a motion photo or a Live Photo).
     pub motion: bool,

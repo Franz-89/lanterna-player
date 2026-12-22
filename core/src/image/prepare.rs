@@ -173,13 +173,9 @@ fn prepare_with_limits(
         };
         return finished(file, sensor, sniffed);
     }
-    let ext = match sniffed.format {
-        ImageFormat::Cur => "ico",
-        _ => "png",
-    };
     let name = match long_side {
-        Some(side) => format!("picture-{CONVERTER_VERSION}-{side}.{ext}"),
-        None => format!("picture-{CONVERTER_VERSION}.{ext}"),
+        Some(side) => format!("picture-{CONVERTER_VERSION}-{side}.png"),
+        None => format!("picture-{CONVERTER_VERSION}.png"),
     };
     let target = dir.join(&name);
 

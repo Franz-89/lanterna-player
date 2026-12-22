@@ -55,12 +55,12 @@ impl ImageFormat {
         )
     }
 
-    /// Formats libmpv cannot open directly and that core converts to a cached PNG, JPEG or ICO before
-    /// loading.
+    /// Formats libmpv cannot open directly (or cannot turn on its screen) and that core converts to a
+    /// cached PNG or JPEG before loading.
     pub const fn needs_conversion(self) -> bool {
         matches!(
             self,
-            Self::JpegXl | Self::JpegXr | Self::Svg | Self::Cur | Self::Raw
+            Self::JpegXl | Self::JpegXr | Self::Svg | Self::Ico | Self::Cur | Self::Raw
         )
     }
 
@@ -189,6 +189,7 @@ mod tests {
             ImageFormat::JpegXl,
             ImageFormat::JpegXr,
             ImageFormat::Svg,
+            ImageFormat::Ico,
             ImageFormat::Cur,
             ImageFormat::Raw,
         ] {
@@ -196,6 +197,5 @@ mod tests {
             assert!(!fmt.allows_extension_fallback());
         }
         assert!(!ImageFormat::Png.needs_conversion());
-        assert!(!ImageFormat::Ico.needs_conversion());
     }
 }

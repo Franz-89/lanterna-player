@@ -51,7 +51,7 @@ fn png_chunk(ctype: &[u8; 4], data: &[u8]) -> Vec<u8> {
 }
 
 /// Builds a valid uncompressed (zlib-stored) RGB24 PNG of size `w`x`h`.
-fn make_png(w: u32, h: u32, rgb: [u8; 3]) -> Vec<u8> {
+pub(crate) fn make_png(w: u32, h: u32, rgb: [u8; 3]) -> Vec<u8> {
     let mut row = Vec::with_capacity(1 + 3 * (w as usize));
     row.push(0); // filter: None
     for _ in 0..w {
@@ -84,7 +84,7 @@ fn make_png(w: u32, h: u32, rgb: [u8; 3]) -> Vec<u8> {
 }
 
 /// Builds a valid 24-bit uncompressed BMP of size `w`x`h`.
-fn make_bmp(w: u32, h: u32, bgr: [u8; 3]) -> Vec<u8> {
+pub(crate) fn make_bmp(w: u32, h: u32, bgr: [u8; 3]) -> Vec<u8> {
     let row_bytes = (w * 3).div_ceil(4) * 4;
     let img_size = row_bytes * h;
     let file_size = 54 + img_size;
@@ -114,7 +114,7 @@ fn make_bmp(w: u32, h: u32, bgr: [u8; 3]) -> Vec<u8> {
 }
 
 /// Builds an ICO containing two PNG entries: `(w1, h1)` first, `(w2, h2)` second.
-fn make_ico_two_sizes(w1: u8, h1: u8, w2: u8, h2: u8) -> Vec<u8> {
+pub(crate) fn make_ico_two_sizes(w1: u8, h1: u8, w2: u8, h2: u8) -> Vec<u8> {
     let png1 = make_png(u32::from(w1), u32::from(h1), [0x10, 0x20, 0x30]);
     let png2 = make_png(u32::from(w2), u32::from(h2), [0xC0, 0x40, 0x20]);
     let off1 = 6u32 + 32;
@@ -137,7 +137,7 @@ fn make_ico_two_sizes(w1: u8, h1: u8, w2: u8, h2: u8) -> Vec<u8> {
 
 /// Builds a valid 2x1 animated GIF89a with `frames` frames, `delay_cs` hundredths per frame, and
 /// optional NETSCAPE2.0 raw loop count (`Some(0)` = forever, `None` = 1 pass, `Some(n)` = n+1 passes).
-fn make_gif(frames: usize, delay_cs: u16, netscape_loop: Option<u16>) -> Vec<u8> {
+pub(crate) fn make_gif(frames: usize, delay_cs: u16, netscape_loop: Option<u16>) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(b"GIF89a");
     // Logical Screen Descriptor: 2x1, GCT flag + 2-color table (size=0 -> 2 entries)
@@ -346,7 +346,9 @@ fn ico_selects_the_largest_size() {
         let info = open_path_and_wait(&f, &ico);
 
         assert_eq!(info.kind, MediaKind::Image);
-        assert_eq!(info.image.as_ref().unwrap().format, Some(ImageFormat::Ico));
+        let details = info.image.as_ref().unwrap();
+        assert_eq!(details.format, Some(ImageFormat::Ico));
+        assert!(details.converted);
         assert_eq!((info.video_width, info.video_height), (64, 64));
         f.player.shutdown();
     });
@@ -781,6 +783,7 @@ fn converted_svg_jxl_and_cur_open_with_original_identity_and_details() {
         std::fs::copy(image_fixture("still.jxl"), &still_jxl).unwrap();
         std::fs::copy(image_fixture("animated.jxl"), &anim_jxl).unwrap();
         std::fs::copy(image_fixture("pointer.cur"), &cur).unwrap();
+        let ico = write_file(dir.path(), "app.ico", &make_ico_two_sizes(16, 16, 64, 64));
 
         let f = start(&dll, |_| {});
         let cases = [
@@ -788,6 +791,7 @@ fn converted_svg_jxl_and_cur_open_with_original_identity_and_details() {
             (&still_jxl, ImageFormat::JpegXl, false, "still.jxl"),
             (&anim_jxl, ImageFormat::JpegXl, true, "animated.jxl"),
             (&cur, ImageFormat::Cur, false, "pointer.cur"),
+            (&ico, ImageFormat::Ico, false, "app.ico"),
         ];
         for (path, expected_format, expected_animated, expected_name) in cases {
             let info = open_path_and_wait(&f, path);
@@ -1184,6 +1188,22 @@ fn image_info_reads_the_original_file_and_uses_the_shown_orientation() {
         // The pixels are those of our rendering: a drawing has none.
         assert_eq!(info_text(&rows, InfoField::Size), None);
         assert_eq!(info_text(&rows, InfoField::Camera), None);
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn a_broken_icon_reports_an_error_like_any_converted_format_and_the_player_stays_usable() {
+    run_mpv(60, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        let good = make_ico_two_sizes(16, 16, 32, 32);
+        let broken = write_file(dir.path(), "broken.ico", &good[..40]);
+        let fine = write_file(dir.path(), "fine.bmp", &make_bmp(20, 20, [1, 2, 3]));
+        let f = start(&dll, |_| {});
+        f.player.open(&broken).unwrap();
+        wait_for(20, "the error", || !f.rec.errors.lock().unwrap().is_empty());
+        let info = open_path_and_wait(&f, &fine);
+        assert_eq!(info.kind, MediaKind::Image);
         f.player.shutdown();
     });
 }

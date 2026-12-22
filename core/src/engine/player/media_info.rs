@@ -33,7 +33,6 @@ pub(super) struct InfoHints<'a> {
     pub(super) motion: bool,
     /// The picture has a gain map (set from the detection of the file).
     pub(super) hdr: bool,
-    pub(super) selected_vid: Option<i64>,
 }
 
 pub(super) fn read_media_info(
@@ -50,7 +49,6 @@ pub(super) fn read_media_info(
         converted,
         motion,
         hdr,
-        selected_vid,
     } = hints;
     let chapters = mpv
         .get_property_node("chapter-list")
@@ -65,7 +63,7 @@ pub(super) fn read_media_info(
         _ => Vec::new(),
     };
     let (artist, album) = artist_and_album(&tags);
-    let (w, h) = video_size_for_track(list, selected_vid);
+    let (w, h) = video_size_from_tracks(list);
     let title = if converted {
         std::path::Path::new(&path)
             .file_name()
@@ -182,39 +180,8 @@ fn find_tag<'a>(tags: &[(&str, &'a str)], name: &str) -> Option<&'a str> {
         .map(|(_, value)| *value)
 }
 
-/// Picks the non-cover video track with the largest `demux-w` (breaking ties by `demux-h`).
-pub(super) fn largest_video_track(list: &MpvNode) -> Option<i64> {
-    list.as_array()
-        .unwrap_or(&[])
-        .iter()
-        .filter(|t| {
-            t.get("type").and_then(MpvNode::as_str) == Some("video")
-                && t.get("albumart").and_then(MpvNode::as_bool) != Some(true)
-        })
-        .filter_map(|t| {
-            let id = t.get("id")?.as_i64()?;
-            let w = t
-                .get("demux-w")
-                .and_then(MpvNode::as_i64)
-                .unwrap_or(0)
-                .max(0);
-            let h = t
-                .get("demux-h")
-                .and_then(MpvNode::as_i64)
-                .unwrap_or(0)
-                .max(0);
-            Some((id, w, h))
-        })
-        .max_by_key(|&(_, w, h)| (w, h))
-        .map(|(id, _, _)| id)
-}
-
-#[cfg(test)]
+/// The size of the first video track that is not a cover, as shown.
 pub(super) fn video_size_from_tracks(list: &MpvNode) -> (u32, u32) {
-    video_size_for_track(list, None)
-}
-
-pub(super) fn video_size_for_track(list: &MpvNode, selected_vid: Option<i64>) -> (u32, u32) {
     let size_of = |t: &MpvNode| -> Option<(u32, u32)> {
         if t.get("type").and_then(MpvNode::as_str) != Some("video")
             || t.get("albumart").and_then(MpvNode::as_bool) == Some(true)
@@ -238,16 +205,11 @@ pub(super) fn video_size_for_track(list: &MpvNode, selected_vid: Option<i64>) ->
             None
         }
     };
-    let tracks = list.as_array().unwrap_or(&[]);
-    if let Some(vid) = selected_vid
-        && let Some(size) = tracks
-            .iter()
-            .find(|t| t.get("id").and_then(MpvNode::as_i64) == Some(vid))
-            .and_then(size_of)
-    {
-        return size;
-    }
-    tracks.iter().find_map(size_of).unwrap_or((0, 0))
+    list.as_array()
+        .unwrap_or(&[])
+        .iter()
+        .find_map(size_of)
+        .unwrap_or((0, 0))
 }
 
 /// The size the picture is shown at before rotation: the height is kept and the width is scaled by
