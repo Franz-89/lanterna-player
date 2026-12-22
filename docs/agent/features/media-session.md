@@ -5,9 +5,9 @@ description: Publishes playback to the OS media controls (SMTC, MPRIS, Now Playi
 tags: [media-keys, smtc, mpris, now-playing]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T12:37:03+01:00
+timestamp: 2026-12-22T15:50:42+01:00
 covers: [windows/src/media_session.rs, windows/src/media_session/**, linux/src/media_session.rs, linux/src/media_session/**, macos/Sources/Lanterna/media_session/NowPlaying.swift, macos/Sources/Lanterna/media_session/NowPlayingModel.swift, macos/Tests/LanternaTests/media_session/NowPlayingTests.swift]
-src_hash: cd678aa4cbb6
+src_hash: d160b91d9642
 ---
 PURPOSE: keyboard media keys, lock screen, Control Center / GNOME / Windows flyout show title, cover, position and drive the player (play, pause, next, previous, seek). Same behaviour on three OS APIs; no core code, each app feeds its own state.
 ENTRY:
@@ -33,11 +33,12 @@ RULES:
 - Stop = pause, file stays open (Windows and Linux; macOS registers no stop command). Windows disables the Stop button.
 - Windows: system callbacks arrive on a thread-pool thread: they only `PostMessageW`, never touch app state. `Smtc::new` must run on the UI thread.
 - Cover picture is taken at 10 % of duration (`ART_FRACTION`, `artworkFraction`) by a short-lived core thumbnail generator off the main thread; music uses the embedded/folder cover instead.
-- A late cover must not win over a newer file: Windows per-request result slot, Linux `art_gen` generation + `claim` rename, macOS `artworkGeneration`.
+- A late cover must not win over a newer file: Windows per-request result slot, Linux `art_gen` generation (the `ArtGate` also stops a superseded request before it starts a generator), macOS `artworkGeneration`.
+- Linux pictures: a request waits `DEBOUNCE` (0.8 s), then one job at a time runs on the glib pool, only for the latest file; `claim` renames the generator's file to `art-<key>.jpg` (key from path, size, time of change and kind) and the gate remembers the last `KEPT` (16) pictures, so a file seen again does not start mpv; the oldest go out of the cache folder.
 - Timeline re-sent only when due: first time, play/pause or speed change, seek (Windows `SEEK_TOLERANCE`, macOS 1.5 s, Linux `SEEK_JUMP_SECS` 1 s), and a heartbeat while playing (macOS 5 s, Windows `TIMELINE_HEARTBEAT`). Not on every position tick.
 - Linux property changes are coalesced (`FLUSH_AFTER` 80 ms) into one `PropertiesChanged`; only changed names are sent (`changed`); `Seeked` emitted when position leaves expected line (`is_seek`).
 - Linux `SetPosition` ignored for a stale track id or a position outside 0..length (length 0 = unknown, no upper bound). `OpenUri` accepts `file` URIs only.
-- Linux art cleanup only removes plain files inside the cache (symlinks and `..` resolved); a cover image next to the music is never deleted.
+- Linux art cleanup (and the pruning of the oldest pictures) only removes plain files inside the cache (symlinks and `..` resolved); a cover image next to the music is never deleted.
 - macOS: system side starts lazily 1.5 s after load at latest (audio files draw no frame to wait for); commands enabled only while a file is open.
   Per platform (why):
 - Windows: SMTC via window interop (`ISystemMediaTransportControlsInterop`), WinRT thumbnail needs async file open → second message.

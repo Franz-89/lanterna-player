@@ -5,9 +5,9 @@ description: Small per-OS services the apps need around playback: sleep inhibiti
 tags: [platform, sleep-inhibit, taskbar, logging, timing, portal, mime]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T13:38:09+01:00
+timestamp: 2026-12-22T15:50:42+01:00
 covers: [windows/src/platform.rs, windows/src/platform/clipboard.rs, windows/src/platform/logging.rs, windows/src/platform/power.rs, windows/src/platform/sleep_guard.rs, windows/src/platform/timing.rs, windows/src/platform/taskbar.rs, windows/src/platform/taskbar/**, windows/src/platform/util.rs, windows/src/platform/util/**, windows/kit/src/platform.rs, windows/kit/src/platform/**, macos/Sources/Lanterna/platform/Log.swift, macos/Sources/Lanterna/platform/SleepInhibitor.swift, macos/Sources/Lanterna/platform/Timing.swift, macos/Tests/LanternaTests/media_session/SleepInhibitorTests.swift, linux/src/platform.rs, linux/src/platform/**]
-src_hash: c96482fad7a2
+src_hash: e8f6f1f9d38f
 ---
 PURPOSE: OS-facing helpers that are not UI and not core: suspend or shut down the PC for the sleep timer (`platform::power::Power`, Windows only; `SetSuspendState` and `shutdown.exe /s /t 0`; tests use a recording fake), keep the machine awake while playing, show progress and prev/play/next on the Windows taskbar, write logs, measure startup (`--measure`), resolve Flatpak document-portal paths, keep the desktop MIME list in step with the core's formats, plus small Win32 string/geometry helpers. Each platform has its own implementation; no shared core code.
 ENTRY:
@@ -16,7 +16,7 @@ ENTRY:
 - Taskbar (Windows only): `Taskbar::new` + `Taskbar::update(ThumbState)` from `sync_integrations`; button clicks → `App::on_thumb_button`.
 - Logging: Windows `logging::init(data_dir, verbose)`, Linux `logging::init()`, macOS `Log.error` (stderr).
 - Timing: `timing::init` first in main; marks `mark_window`, loaded, first frame; `emit` prints the report. macOS `Timing.initOrigin` in main.swift.
-- Portal: Linux `portal::host_path(PathBuf)` on every path from file chooser, drop, open-with.
+- Portal: Linux `portal::host_paths(Vec<PathBuf>)` on every path list from file chooser, drop, open-with (one `GetHostPaths` call for all documents).
 FLOW:
 1. Playback tick → app computes playing / has_video → hold decision → guard created or dropped.
 2. Playback tick → `progress_for` → `ProgressGate::next` → taskbar button progress.
@@ -36,14 +36,14 @@ RULES:
 - macOS: libmpv's render API leaves sleep to the embedder → app holds `ProcessInfo.beginActivity`: playing video = `.idleDisplaySleepDisabled` + `.idleSystemSleepDisabled`, playing audio-only = `.idleSystemSleepDisabled` (display may sleep), paused/ended/closed nothing (`SleepInhibitor.hold(for:)`, tested).
 - Taskbar: state change sent at once; value-only change at most every 500 ms (`PROGRESS_INTERVAL`); `ProgressGate::reset` when the shell recreates the button (`register_messages`, `is_button_created`); button `HICON`s render from the shared `Icon` vector paths (`SkipPrevious`, `PlayArrow`/`Pause`, `SkipNext`) via Direct2D `ID2D1DCRenderTarget` + `GdiFlush`, keeping premultiplied BGRA pixels in a 32-bpp DIB and an alpha-derived WORD-aligned 1-bpp mask.
 - Linux logger never writes HTTP/TLS crate lines (`is_wire_log`): at debug level they include headers with the translation API key.
-- Linux portal: only paths under the document portal mount (`/run/flatpak/doc`, `/run/user/<uid>/doc`) touch the bus, with a short timeout, main thread; any failure keeps the original path. Why: in the sandbox an exported file sits alone in its folder, so folder playlist and neighbouring subtitles would be lost.
+- Linux portal: only paths under the document portal mount (`/run/flatpak/doc`, `/run/user/<uid>/doc`) touch the bus, in one call with a short timeout, main thread; any failure keeps the original path. Why: in the sandbox an exported file sits alone in its folder, so folder playlist and neighbouring subtitles would be lost.
 - Linux mime.rs (test-only): `MIME_BY_EXTENSION` must cover every extension of `lanterna_core::media::formats` or list it in `NO_MIME_TYPE`; tests also check the .desktop file and AppStream metainfo list exactly the table's types. Camera video extensions `insv`, `osv` and `360` use the shared MP4 MIME entry. The running app reads the .desktop itself (see features/media-session).
   Per platform (why):
 - `set_iconic_preview` uses DWM iconic representation and disables Peek for unpreviewable network sources. Progress hides while that representation is active.
 - Taskbar thumbnail toolbar exists only on Windows (shell feature). macOS has the Dock menu (in features/media-session); Linux has no equivalent.
 - Linux `util.rs` holds the non-Win32 part of the Windows util (`fmt_time` = core `format_clock`, `rotated_size`); macOS has none (Swift formats in views).
 - Logging differs: Windows writes a file (GUI app has no console), Linux stderr (Flatpak/journal collect it), macOS stderr; macOS never shows modal alerts, user-visible errors go to the OSD.
-- Linux `platform/power.rs`: `Power` trait (`can_suspend`, `can_shutdown`, `suspend`, `shutdown`) over logind `org.freedesktop.login1.Manager` through gio, `Can*` asked once and asynchronously (`Power::query`, unknown counts as not available until the answer arrives and the open panel is refreshed); the Flatpak needs `--system-talk-name=org.freedesktop.login1`.
+- Linux `platform/power.rs`: `Power` trait (`can_suspend`, `can_shutdown`, `suspend`, `shutdown`; the actions take a `done` callback and never block the main loop, with a 120 s timeout because logind may wait for the user to confirm) over logind `org.freedesktop.login1.Manager` through gio, `Can*` asked once and asynchronously (`Power::query`, unknown counts as not available until the answer arrives and the open panel is refreshed); the Flatpak needs `--system-talk-name=org.freedesktop.login1`.
 GOTCHAS:
 - macOS `SleepInhibitorTests.swift` lives in `Tests/LanternaTests/media_session/` next to Now Playing tests.
 - windows/src/platform.rs also declares `associations` (file associations), owned by features/windows-installer.
