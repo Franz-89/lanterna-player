@@ -338,3 +338,47 @@ fn the_hdr_screen_crosses_the_bridge_unrounded() {
     let core: lc::HdrScreen = screen.into();
     assert_eq!((core.white_nits, core.peak_nits), (203.0, 1049.0));
 }
+
+#[test]
+fn media_profile_kind_fields_round_trip_through_the_mirror() {
+    for kind in media_kinds() {
+        let profile = media_profile(kind, 0.0, None);
+        let core = lc::MediaProfile::for_kind(kind.into());
+        assert_eq!(lc::MediaProfile::from(profile), core);
+        assert_eq!(MediaProfile::from(core), profile);
+    }
+    let audio = media_profile(MediaKind::Audio, 0.0, None);
+    assert_eq!(audio.layout, WindowLayout::Compact);
+    assert_eq!(audio.bar, BarSet::Compact);
+    assert_eq!(audio.artwork, Artwork::Cover);
+    assert_eq!(audio.session, SessionKind::Music);
+    assert_eq!(audio.resume, ResumePolicy::LongOnly);
+    assert!(!audio.gear && !audio.full_screen && !audio.display_awake);
+    let still = media_profile(MediaKind::Image, 0.0, None);
+    assert_eq!(still.keys, KeyScope::Image);
+    assert_eq!(still.resume, ResumePolicy::Never);
+    assert!(!still.history && still.image_pipeline && still.picture);
+    assert!(audio.sleep_timer && audio.intro_menu && !still.sleep_timer && !still.intro_menu);
+}
+
+#[test]
+fn bar_set_shown_follows_core() {
+    assert_eq!(bar_set_shown(BarSet::Compact, true), BarSet::Compact);
+    assert_eq!(bar_set_shown(BarSet::Compact, false), BarSet::Timeline);
+    assert_eq!(bar_set_shown(BarSet::Picture, false), BarSet::Picture);
+}
+
+#[test]
+fn open_dialog_formats_and_grouping_follow_core() {
+    assert_eq!(
+        media_kinds(),
+        [MediaKind::Video, MediaKind::Audio, MediaKind::Image]
+    );
+    let formats = openable_formats();
+    assert_eq!(formats.len(), media_kinds().len());
+    for (kind, f) in media_kinds().into_iter().zip(&formats) {
+        assert_eq!(f.kind, kind);
+        assert_eq!(f.extensions, lc::MediaKind::from(kind).extensions());
+        assert!(!f.extensions.is_empty() && f.label_key.ends_with("_files"));
+    }
+}

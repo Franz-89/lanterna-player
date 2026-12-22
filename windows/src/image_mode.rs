@@ -2,5 +2,4 @@
 
 pub mod hdr;
 pub mod mode;
-pub mod ui_image;
 pub mod view;

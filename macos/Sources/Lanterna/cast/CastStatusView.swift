@@ -63,10 +63,10 @@ final class CastStatusView: NSView {
     }
 
     /// Where the capsule's top edge sits in a video area `height` tall: centred, but below the message line where
-    /// that is taken (the audio window, a small window), and below the compact window's own message line.
-    static func top(areaHeight: CGFloat, pip: Bool, audio: Bool) -> CGFloat {
+    /// that is taken (the compact layout, a small window), and below the compact window's own message line.
+    static func top(areaHeight: CGFloat, pip: Bool, compact: Bool) -> CGFloat {
         if pip { return Theme.pipOsdTop + Theme.osdPillH + 8 }
-        if audio { return Theme.osdTop + Theme.osdPillH + 8 }
+        if compact { return Theme.osdTop + Theme.osdPillH + 8 }
         return max((areaHeight - Theme.osdPillH) / 2, Theme.osdTop + Theme.osdPillH + 8)
     }
 }

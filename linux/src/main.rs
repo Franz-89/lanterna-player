@@ -39,7 +39,8 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 use lanterna_core::common::window_fit::window_video_size;
 use lanterna_core::media::address;
-use lanterna_core::{MediaKind, media::formats};
+use lanterna_core::media::profile::WindowLayout;
+use lanterna_core::{MediaProfile, media::formats};
 
 /// Longest a `--measure` run with a file may take before it reports and quits.
 const MEASURE_WATCHDOG: Duration = Duration::from_secs(30);
@@ -298,10 +299,9 @@ fn show(
     // A music file opens the small player window at once, so the window does not open as a big
     // video window and shrink. A video opened later gets the size the window would have had.
     let remembered_width = audio_mode::set_audio_dir(session.controller.config_dir());
-    let initial = if file
-        .and_then(|f| f.path())
-        .is_some_and(|p| formats::kind_of_path(&p) == Some(MediaKind::Audio))
-    {
+    let initial = if file.and_then(|f| f.path()).is_some_and(|p| {
+        MediaProfile::for_kind(formats::playback_kind_of_path(&p)).layout == WindowLayout::Compact
+    }) {
         audio_mode::prime_audio(&initial, remembered_width);
         audio_mode::audio_initial(remembered_width, window::first_monitor_size())
     } else {
@@ -362,7 +362,8 @@ fn show(
                 let is_360 = info.projection.is_360();
                 let coded = window_video_size(video, info.video_rotation, None, is_360);
                 let displayed = displayed_size(&size_controller);
-                sizing.begin_file(info.kind == MediaKind::Image, info.kind == MediaKind::Audio);
+                let profile = MediaProfile::for_info(info);
+                sizing.begin_file(profile);
                 sizing.load(
                     &window,
                     window_video_size(video, info.video_rotation, displayed, is_360),
@@ -373,13 +374,8 @@ fn show(
                     // after the file loads: size the window again then, before the first frame.
                     watch_displayed_size(&size_controller, &window, &sizing, info.path.clone());
                 }
-                let title = window::media_title(info);
-                window.set_title(Some(&if info.kind == MediaKind::Audio {
-                    i18n::audio_window_title(&title, info.artist.as_deref())
-                } else {
-                    title
-                }));
-                if measure && info.kind == MediaKind::Audio {
+                window.set_title(Some(&window::window_title(info, profile)));
+                if measure && !profile.picture {
                     // No video frame ever comes: the compact window being drawn ends the run.
                     let quit_app = quit_app.clone();
                     glib::timeout_add_local_once(MEASURE_AUDIO_SETTLE, move || {

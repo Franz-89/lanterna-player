@@ -9,7 +9,7 @@ use crate::strings::{self, Key};
 use crate::theme;
 use crate::video::engine::CoreEvent;
 use crate::window;
-use lanterna_core::media::formats::MediaKind;
+use lanterna_core::media::profile::{Artwork, WindowLayout};
 use lanterna_core::{EndReason, MediaInfo, MediaProfile, PlaybackState, Projection, Repeat};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -296,12 +296,14 @@ impl App {
         self.scrub = None;
         self.thumb_wanted = None;
         self.thumb_shown_for = None;
-        let audio = info.kind == MediaKind::Audio;
-        let image = info.kind == MediaKind::Image;
-        let was_audio = self.win.audio;
-        let was_image = self.win.image;
-        let center_on_monitor = !audio && std::mem::take(&mut self.center_first_video);
-        if was_audio || audio {
+        let profile = MediaProfile::for_info(&info);
+        let compact = profile.layout == WindowLayout::Compact;
+        let covers = profile.artwork == Artwork::Cover;
+        let own_picture = profile.image_pipeline;
+        let was_compact = self.win.is_compact();
+        let was_own_picture = self.profile.image_pipeline;
+        let center_on_monitor = !compact && std::mem::take(&mut self.center_first_video);
+        if self.profile.artwork == Artwork::Cover || covers {
             self.clear_cover();
             self.invalidate_audio_metadata();
         } else if let Some(w) = &self.thumbs {
@@ -318,10 +320,10 @@ impl App {
         self.end_look(false);
         self.end_image_pan();
         self.cancel_view_motion();
-        let cover_path = (audio && lanterna_core::media::address::parse(&info.path).is_err())
+        let cover_path = (covers && lanterna_core::media::address::parse(&info.path).is_err())
             .then(|| PathBuf::from(&info.path));
         let insta360_notice = insta360_notice(&info);
-        self.profile = MediaProfile::for_info(&info);
+        self.profile = profile;
         self.info = Some(info);
         self.sync_hdr_screen();
         self.image_info_loaded();
@@ -330,8 +332,8 @@ impl App {
         self.series_loaded();
         self.auto_loaded();
         self.auto_check();
-        self.set_audio_mode(audio, audio_width);
-        self.set_image_mode(image);
+        self.set_layout(profile.layout, audio_width);
+        self.sync_bar_set();
         self.sync_orient();
         if self.aspect != Aspect::Auto {
             // mpv would keep the forced ratio for the next file; the menu starts from "Automatico" again.
@@ -344,7 +346,7 @@ impl App {
             ui.set_thumb_aspect(vw, vh);
             ui.set_thumb(None)
         });
-        if audio {
+        if compact {
             self.sync_audio_labels();
             if let Some(path) = cover_path {
                 self.request_cover(path);
@@ -360,17 +362,17 @@ impl App {
                 size: (vw, vh),
                 center_on_monitor,
             };
-            let from_audio = self.video_fit_pending.take().is_some() || was_audio;
+            let from_compact = self.video_fit_pending.take().is_some() || was_compact;
             let should_fit = lanterna_core::common::window_fit::should_fit_window(
-                image,
-                was_image,
-                from_audio,
+                own_picture,
+                was_own_picture,
+                from_compact,
                 self.settings.window_size,
                 self.win.user_shaped,
             );
             if self.can_fit_video() && should_fit {
                 self.apply_video_fit(fit);
-            } else if from_audio {
+            } else if from_compact {
                 self.video_fit_pending = Some(fit);
             }
         }
@@ -456,10 +458,9 @@ impl App {
         self.file_prefs = lanterna_core::FilePrefs::default();
         self.log_colors = Default::default();
         self.profile = MediaProfile::default();
-        self.set_image_mode(false);
-        if self.win.audio {
+        if self.win.is_compact() {
             self.clear_cover();
-            self.set_audio_mode(false, None);
+            self.set_layout(WindowLayout::Full, None);
             if !self.win.fullscreen
                 && window::normal(self.hwnd)
                 && let Some(g) = &self.settings.window
@@ -478,6 +479,7 @@ impl App {
                 }
             }
         }
+        self.sync_bar_set();
         self.projection = Projection::flat();
         self.end_look(false);
         self.cancel_view_motion();

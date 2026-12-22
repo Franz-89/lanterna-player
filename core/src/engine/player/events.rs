@@ -24,7 +24,9 @@ impl Shared {
             (st.position, st.duration, st.address_seekable)
         };
         if (f.address.is_none() || address_seekable)
-            && self.resume_rules(kind).accepts_duration(duration)
+            && self
+                .resume_rules(MediaProfile::for_kind(kind))
+                .accepts_duration(duration)
             && position.is_finite()
             && position >= 0.0
         {
@@ -479,7 +481,7 @@ impl Shared {
             {
                 info.tracks = t.clone();
             }
-            if info.video_width == 0 && matches!(info.kind, MediaKind::Video | MediaKind::Image) {
+            if info.video_width == 0 && MediaProfile::for_kind(info.kind).picture {
                 // Rare: the demuxer gave no size. Only this case asks mpv synchronously.
                 info.video_width = self.mpv.get_property_i64("width").unwrap_or(0).max(0) as u32;
                 info.video_height = self.mpv.get_property_i64("height").unwrap_or(0).max(0) as u32;
@@ -535,7 +537,7 @@ impl Shared {
             st.audio_passthrough = passthrough;
             if info.path.is_empty() {
                 info.path = st.path.clone().unwrap_or_default();
-                if info.kind != MediaKind::Image {
+                if MediaProfile::for_kind(info.kind).resume != ResumePolicy::Never {
                     f.key = source_key(Path::new(&info.path)).ok();
                 }
             }

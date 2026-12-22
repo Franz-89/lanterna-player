@@ -404,7 +404,7 @@ impl Inner {
     /// or fit the flat picture act on the view instead ([`input::view_instead`]). True when `cmd`
     /// was one. A video's view has no such commands: it is in the Timed scope.
     fn on_view_instead(self: &Rc<Self>, cmd: Command) -> bool {
-        if !self.is_360() || !self.profile().zoom_pan {
+        if !self.is_360() || self.profile().keys != KeyScope::Image {
             return false;
         }
         match input::view_instead(cmd) {
@@ -466,7 +466,7 @@ impl Inner {
             | Command::ToggleClearerDialogue => p.volume,
             Command::SpeedStep(_) | Command::SpeedReset => p.speed,
             Command::SkipIntro | Command::MarkIntro => p.series,
-            Command::CycleSleepTimer => !p.slideshow,
+            Command::CycleSleepTimer => p.sleep_timer,
             Command::ToggleSubtitles | Command::CycleSubtitles | Command::SubtitleDelay(_) => {
                 p.subtitles
             }
@@ -477,9 +477,9 @@ impl Inner {
                 p.zoom_pan
             }
             Command::RotateStep(_) => p.rotate,
-            Command::ShowImageInfo => p.zoom_pan,
+            Command::ShowImageInfo => p.image_pipeline,
             // Whether this picture has a clip is checked where the clip is started.
-            Command::ToggleMotion => p.zoom_pan,
+            Command::ToggleMotion => p.image_pipeline,
             _ => true,
         }
     }

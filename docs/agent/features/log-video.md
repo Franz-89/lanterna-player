@@ -5,9 +5,9 @@ description: Conversion of log-recorded camera video (S-Log3, V-Log, D-Log, Appl
 tags: [video, color, log, lut]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T09:39:37+01:00
+timestamp: 2026-12-22T14:27:28+01:00
 covers: [core/src/media/log_video.rs, core/src/media/log_video/**, core/src/engine/player/log_colors.rs]
-src_hash: 4e138192c9b9
+src_hash: 5a2b2ea2f6c8
 ---
 PURPOSE: footage shot in a camera log curve looks flat and grey; the user picks the camera format (or a .cube file) in Video > Log colors and the picture is shown in Rec.709. One choice at a time, remembered per file, never automatic. Video files only (`MediaProfile::log_colors`).
 ENTRY: `Player::set_log_colors` / `Player::log_colors` (`core/src/engine/player/log_colors.rs`); `LogColors` (Off, Profile(`LogProfile`), Lut(path)) in `core/src/media/log_video.rs`; menus (Load LUT is checked while a table is active, on all three apps) in `windows/src/menus/menu/build.rs`, `linux/src/menus/build.rs`, `macos/Sources/Lanterna/menus/MenuModel.swift`.

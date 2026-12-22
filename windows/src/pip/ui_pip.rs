@@ -6,7 +6,7 @@ use crate::draw::gfx::Result;
 
 impl Ui {
     pub fn set_pip(&mut self, on: bool) -> Result<()> {
-        let mode = if on { BarMode::Pip } else { BarMode::Full };
+        let mode = if on { BarMode::Pip } else { BarMode::Timeline };
         if self.bar.mode != mode {
             self.bar.set_mode(mode);
             self.layout();

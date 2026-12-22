@@ -167,7 +167,7 @@ impl App {
                 }
                 _ => {}
             }
-        } else if !self.win.audio
+        } else if !self.win.is_compact()
             && self
                 .ui
                 .as_ref()

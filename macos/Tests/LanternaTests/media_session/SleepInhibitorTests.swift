@@ -17,7 +17,6 @@ final class SleepInhibitorTests: XCTestCase {
 
     func testPlayingAudioHoldsOnlyTheSystem() {
         var s = video()
-        s.isAudio = true
         s.profile = mediaProfile(kind: .audio, duration: 100, image: nil)
         XCTAssertEqual(SleepInhibitor.hold(for: s), .system)
         let options = SleepInhibitor.options(for: .system)
@@ -51,7 +50,6 @@ final class SleepInhibitorTests: XCTestCase {
         inhibitor.update(MediaSnapshot())
         XCTAssertFalse(inhibitor.isHolding)
         var audio = video()
-        audio.isAudio = true
         audio.profile = mediaProfile(kind: .audio, duration: 100, image: nil)
         inhibitor.update(audio)
         XCTAssertEqual(inhibitor.current, .system)
