@@ -185,6 +185,7 @@ impl SeriesIntro {
                 episode_seconds,
             },
             run: run.clone(),
+            owner: Arc::clone(&self),
         };
         let me = Arc::clone(&self);
         let spawned = std::thread::Builder::new()
@@ -193,6 +194,7 @@ impl SeriesIntro {
                 if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job.run())).is_err() {
                     log::warn!("intro: the marking run panicked");
                     if !run.stop.load(Ordering::SeqCst) {
+                        me.release(&me.scan, &run);
                         me.observer.mark_failed(id, IntroFailure::Unreadable);
                     }
                 }
@@ -335,9 +337,16 @@ struct Scan {
     range: (f64, f64),
     info: MarkInfo,
     run: Run,
+    owner: Arc<SeriesIntro>,
 }
 
 impl Scan {
+    /// Frees the run's slot before the observer hears the end: it may ask for a lookup at once, and a lookup
+    /// is refused while a marking run still holds the slot.
+    fn release_slot(&self) {
+        self.owner.release(&self.owner.scan, &self.run);
+    }
+
     fn live(&self) -> bool {
         !self.run.stop.load(Ordering::SeqCst)
     }
@@ -369,6 +378,7 @@ impl Scan {
                         IntroError::TooQuiet => IntroFailure::TooQuiet,
                         _ => IntroFailure::Unreadable,
                     };
+                    self.release_slot();
                     self.observer.mark_failed(self.run.id, failure);
                 }
                 return;
@@ -408,6 +418,7 @@ impl Scan {
             }
         }
         if self.live() {
+            self.release_slot();
             self.observer.scan_done(self.run.id, found_count, total);
         }
     }
