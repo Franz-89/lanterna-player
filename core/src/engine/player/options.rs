@@ -29,13 +29,8 @@ impl Player {
         }
     }
 
-    /// Does nothing for an Insta360 file with both lenses merged: its filter graph takes the audio
-    /// of the first file whatever track is selected.
     pub fn select_audio(&self, id: i64) -> Result<()> {
         let s = self.alive()?;
-        if lock(&s.file).insta.merged {
-            return Ok(());
-        }
         s.change_file_preferences(
             |mpv| mpv.set_property_i64("aid", id),
             |prefs| prefs.audio_track = Some(id),

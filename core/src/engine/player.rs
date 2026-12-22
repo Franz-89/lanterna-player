@@ -26,6 +26,7 @@ use crate::media::formats::MediaKind;
 pub use crate::media::tracks::{Track, TrackKind};
 use crate::media::tracks::{TrackChoice, TrackPrefs, choose_tracks_with_file_prefs};
 use crate::settings::Settings;
+use crate::video360::gopro::open as gopro_open;
 use crate::video360::horizon::UpTrack;
 use crate::video360::insta360::open as insta360_open;
 use crate::video360::insta360::speed::{Sample, Verdict, Window};

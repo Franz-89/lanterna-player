@@ -182,7 +182,7 @@
         <li>Lanterna joins matching, consecutive parts of GoPro, DJI and Insta360 recordings in the same folder. Opening a later part starts at its boundary, and you can seek across the entire recording. The folder playlist shows one entry under the first part's name.</li>
         <li>Insta360 files with separate <code>_00_</code> and <code>_10_</code> lens files play together. Joined recordings use the first part's horizon correction where available.</li>
         <li>An Insta360 <code>.lrv</code> preview opens too. For a single-part recording, Lanterna can switch to its preview at the same moment if the original plays too slowly.</li>
-        <li>GoPro MAX <code>.360</code> files support joining. Panoramic stitching for this format is unavailable.</li>
+        <li>GoPro MAX <code>.360</code> files (5.6K mode) play as a 360° view on Windows, with both lens tracks blended and the stereo audio selected, and chapters join. On macOS and Linux they open as a flat video for now. The 3K mode and the camera horizon data are not used.</li>
         <li>AVCHD folders (<code>BDMV</code>, <code>AVCHD</code>, <code>PRIVATE/AVCHD</code>) and <code>.MTS</code> clips open in recording order, joining split recordings from <code>PLAYLIST/*.MPL</code>. Camcorder MPEG-2 <code>.mod</code> files are identified by content so tracker audio <code>.mod</code> files are ignored.</li>
         <li>Horizon levelling can be turned off in the 360° menu.</li>
       </ul>

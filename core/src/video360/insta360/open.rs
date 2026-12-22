@@ -30,13 +30,13 @@ use crate::video360::insta360::{self, InsvInfo, Layout, VideoTrack};
 /// hwdec value for a file whose frames go through a filter graph and the user wants hardware decoding:
 /// D3D12 copy-back first (see the module notes), then mpv's own choice. mpv skips names it does not
 /// know or cannot open and tries the next one.
-const HWDEC_COPY: &str = "d3d12va-copy,auto-copy-safe";
+pub(crate) const HWDEC_COPY: &str = "d3d12va-copy,auto-copy-safe";
 
-/// The two lens images side by side: the audio of the first file is the only audio.
+/// The two lens images side by side. The graphs hold only the video: the audio plays and is chosen
+/// like any file's (the twin file's audio tracks are hidden).
 const GRAPH_TWO_VIDEOS: &str = "[vid1][vid2]hstack[vo]";
 /// One lens image on the left, black on the right.
 const GRAPH_ONE_VIDEO: &str = "[vid1]pad=iw*2:ih[vo]";
-const GRAPH_AUDIO: &str = ";[aid1]anull[ao]";
 
 /// What to load for an Insta360 file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,13 +52,18 @@ pub(crate) struct OpenPlan {
     /// A file with two video tracks whose second track cannot be used: only the first lens is
     /// shown, with a black half. False for everything else (a missing twin file is `missing_twin`).
     pub missing_lens: bool,
-    /// Size of the picture mpv plays after the graph, when the graph changes it.
+    /// Size of the picture as the shell sees it (window shape), when the graph changes it.
     pub merged_size: Option<(u32, u32)>,
     /// The picture comes out of a filter graph (the audio track list of the twin is hidden).
     pub merged: bool,
     /// The LRV preview that sits next to a merged file and is fit to stand in for it, found when the
     /// plan is made (so the speed check does not read the disk). `None` for any other file.
     pub preview: Option<PathBuf>,
+    /// The audio track to use when neither a remembered choice nor a language preference picks one.
+    pub default_audio: Option<i64>,
+    /// The picture is the two strips of a GoPro MAX cubemap: the projection comes from this same
+    /// probe, not from a second read of the file.
+    pub eac: bool,
 }
 
 /// Quotes a value for mpv's option parser (`%N%value`, N = length in bytes), so commas, `;`,
@@ -113,30 +118,22 @@ fn build(
     // One lens image and a black half: also the picture for a pair whose other file cannot be
     // used, so the lens geometry of the 360 view still matches the frame.
     // `lens` is the size of the lens image of the file that plays.
-    let one_lens = |main: &Path,
-                    lens: &VideoTrack,
-                    has_audio: bool,
-                    missing_twin: bool,
-                    missing_lens: bool| {
-        let audio = if has_audio { GRAPH_AUDIO } else { "" };
-        OpenPlan {
+    let one_lens =
+        |main: &Path, lens: &VideoTrack, missing_twin: bool, missing_lens: bool| OpenPlan {
             main: main.to_path_buf(),
-            options: format!(
-                "lavfi-complex={},hwdec={hwdec}",
-                mpv_quote(&format!("{GRAPH_ONE_VIDEO}{audio}"))
-            ),
+            options: format!("lavfi-complex={},hwdec={hwdec}", mpv_quote(GRAPH_ONE_VIDEO)),
             missing_twin,
             missing_lens,
             merged_size: Some((lens.width * 2, lens.height)),
             merged: true,
             preview: None,
-        }
-    };
-    let two_lenses = |main: &Path, external: Option<&Path>, has_audio: bool| {
-        let audio = if has_audio { GRAPH_AUDIO } else { "" };
+            default_audio: None,
+            eac: false,
+        };
+    let two_lenses = |main: &Path, external: Option<&Path>| {
         let graph = format!(
             "lavfi-complex={},hwdec={hwdec}",
-            mpv_quote(&format!("{GRAPH_TWO_VIDEOS}{audio}"))
+            mpv_quote(GRAPH_TWO_VIDEOS)
         );
         let options = match external {
             Some(e) => format!(
@@ -155,6 +152,8 @@ fn build(
             merged_size: Some((first.width * 2, first.height)),
             merged: true,
             preview: None,
+            default_audio: None,
+            eac: false,
         }
     };
     match &info.layout {
@@ -166,52 +165,48 @@ fn build(
             merged_size: None,
             merged: false,
             preview: None,
+            default_audio: None,
+            eac: false,
         }),
         Layout::TwoTracks => match info.video_tracks.get(1) {
             Some(second) if (first.width, first.height) == (second.width, second.height) => {
-                Some(two_lenses(opened, None, info.has_audio))
+                Some(two_lenses(opened, None))
             }
             // The second track is in the same file: there is no other file to name.
-            _ => Some(one_lens(opened, first, info.has_audio, false, true)),
+            _ => Some(one_lens(opened, first, false, true)),
         },
         Layout::PairOfFiles {
             primary,
             twin: Some(twin),
         } => {
-            // The graph reads the audio of the `_00_` file (the main one), which is not the opened file
-            // when the user opened the `_10_` file.
+            // The `_00_` file (the main one, with the audio) plays, even when the user opened the `_10_` file.
             let opened_is_main = primary == opened;
             let other_path = if opened_is_main { twin } else { primary };
             let other = inspect_other(other_path);
-            let main_audio = if opened_is_main {
-                info.has_audio
-            } else {
-                other.as_ref().is_some_and(|o| o.has_audio)
-            };
             let same_size = other
                 .as_ref()
                 .and_then(|o| o.video_tracks.first())
                 .is_some_and(|b| (b.width, b.height) == (first.width, first.height));
             if same_size {
-                Some(two_lenses(primary, Some(twin), main_audio))
+                Some(two_lenses(primary, Some(twin)))
             } else {
                 // Unreadable twin or lens images of different sizes: show one lens. The `_00_` file is the
-                // identity of the pair, so it is the one played when it can be read; its audio decides the graph.
+                // identity of the pair, so it is the one played when it can be read;
                 let primary_lens = if opened_is_main {
                     Some(first)
                 } else {
                     other.as_ref().and_then(|o| o.video_tracks.first())
                 };
                 match primary_lens {
-                    Some(lens) => Some(one_lens(primary, lens, main_audio, true, false)),
-                    None => Some(one_lens(opened, first, info.has_audio, true, false)),
+                    Some(lens) => Some(one_lens(primary, lens, true, false)),
+                    None => Some(one_lens(opened, first, true, false)),
                 }
             }
         }
         Layout::PairOfFiles {
             primary,
             twin: None,
-        } => Some(one_lens(primary, first, info.has_audio, true, false)),
+        } => Some(one_lens(primary, first, true, false)),
     }
 }
 
