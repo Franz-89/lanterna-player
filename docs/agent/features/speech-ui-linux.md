@@ -5,9 +5,9 @@ description: The GTK4 side of generated and translated subtitles - worker thread
 tags: [speech, linux, gtk, flatpak, whisper, llama]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T23:20:55+01:00
+timestamp: 2026-12-22T16:43:58+01:00
 covers: [linux/src/speech/**]
-src_hash: 8db9976914cc
+src_hash: 519f9bf7caed
 ---
 PURPOSE: run the shared speech engine (features/speech-generation, features/speech-translation) in the GTK app, native or Flatpak: threads, processes, downloads, questions, the track in mpv and the menu/settings states. Same flow as the Windows app; the differences are the engine search, the hardware reading and the Flatpak rules.
 ENTRY: `linux/src/speech/mod.rs` (events, `Dirs`, phases, failures); `speech_ui.rs` + `speech_ui/{run,state,models}.rs`, `translate_ui.rs` + `translate_ui/{start,state}.rs`, `auto_translate_ui.rs` + `auto_translate_ui/{check,lookup,indicator,options}.rs` (all `impl Inner`, quick main-loop code)

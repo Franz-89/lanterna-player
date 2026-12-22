@@ -79,7 +79,8 @@ const RECORDING_TTL: Duration = Duration::from_secs(10);
 struct ResolvedRecording {
     path: PathBuf,
     at: Instant,
-    found: Arc<(split::Recording, f64)>,
+    /// `None`: the file is named like a part but belongs to no recording.
+    found: Option<Arc<(split::Recording, f64)>>,
 }
 
 impl ThumbnailGenerator {
@@ -183,17 +184,17 @@ impl ThumbnailGenerator {
             && r.path == path
             && r.at.elapsed() < RECORDING_TTL
         {
-            return Some(Arc::clone(&r.found));
+            return r.found.clone();
         }
-        // A file that is not part of a recording is not remembered: finding that out is cheap
-        // for plain names, and a recording may appear next to the file.
-        let found = Arc::new(split::for_file(path)?);
+        // A file that is named like a part but belongs to no recording is remembered too, so the
+        // folder is not listed again on every hover.
+        let found = split::for_file(path).map(Arc::new);
         *memo = Some(ResolvedRecording {
             path: path.to_path_buf(),
             at: Instant::now(),
-            found: Arc::clone(&found),
+            found: found.clone(),
         });
-        Some(found)
+        found
     }
 
     /// Returns a cached JPEG from an embedded cover or the path to a sibling cover image.

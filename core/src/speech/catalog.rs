@@ -532,6 +532,11 @@ pub fn missing_components(
     engine: Option<&'static Component>,
     model: &'static Component,
 ) -> Vec<&'static Component> {
+    // Every platform passes here with the engine of its own models folder: an engine installed
+    // before records existed is adopted (see `Component::adopt_unrecorded`).
+    if let Some(engine) = engine {
+        engine.adopt_unrecorded(root);
+    }
     engine
         .into_iter()
         .chain([model])

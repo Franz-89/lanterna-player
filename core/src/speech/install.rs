@@ -63,8 +63,15 @@ pub trait InstallBackend {
         crate::common::util::free_space(root)
     }
 
-    /// Unpacks the archive `archive` into `target`, which holds `marker` once it is complete.
-    fn unpack(&mut self, archive: &Path, target: &Path, marker: &str) -> Result<(), String>;
+    /// Unpacks the archive `archive` into `target`, which holds `marker` once it is complete, and
+    /// hands `stamp` (the pinned hash of the archive) on to [`unpack_into`].
+    fn unpack(
+        &mut self,
+        archive: &Path,
+        target: &Path,
+        marker: &str,
+        stamp: Option<&str>,
+    ) -> Result<(), String>;
 
     /// An archive of `component` was unpacked into `target`.
     fn unpacked(&mut self, _component: &Component, _target: &Path) {}
@@ -169,11 +176,8 @@ pub fn install_components(
         before += c.size;
         if c.zip {
             let target = root.join(c.subdir);
-            // `unpack_into`, run by the backend on this thread, records the archive in the
-            // staging folder so the record and the engine appear together.
-            STAMP.with(|s| *s.borrow_mut() = Some(c.sha256));
-            let unpacked = backend.unpack(&dest, &target, c.marker.unwrap_or_default());
-            STAMP.with(|s| *s.borrow_mut() = None);
+            let unpacked =
+                backend.unpack(&dest, &target, c.marker.unwrap_or_default(), Some(c.sha256));
             let _ = std::fs::remove_file(&dest);
             if unpacked.is_ok() {
                 backend.unpacked(c, &target);
@@ -188,19 +192,16 @@ pub fn install_components(
     Ok(())
 }
 
-thread_local! {
-    /// The pinned hash of the archive being installed on this thread, written next to the engine.
-    static STAMP: std::cell::RefCell<Option<&'static str>> = const { std::cell::RefCell::new(None) };
-}
-
 /// Unpacks the archive `archive` into a fresh folder next to `target` and renames it to `target`
 /// once `marker` is there, so a folder with a marker is always complete. `extract(archive,
 /// staging)` runs the platform's archive tool. With `single_folder` an archive that keeps everything
-/// in one folder (llama.cpp's) has that folder taken for the engine.
+/// in one folder (llama.cpp's) has that folder taken for the engine. A `stamp` is written in the
+/// staging folder as the record of the archive, so the record and the engine appear together.
 pub fn unpack_into(
     archive: &Path,
     target: &Path,
     marker: &str,
+    stamp: Option<&str>,
     single_folder: bool,
     extract: impl FnOnce(&Path, &Path) -> Result<(), String>,
 ) -> Result<(), String> {
@@ -219,7 +220,7 @@ pub fn unpack_into(
         if !marker.is_empty() && !root.join(marker).is_file() {
             return Err(format!("{marker} is not in the archive"));
         }
-        if let Some(sha) = STAMP.with(|s| *s.borrow())
+        if let Some(sha) = stamp
             && let Err(e) = std::fs::write(root.join(Component::STAMP_FILE), sha)
         {
             log::warn!("speech: cannot record the version of the engine: {e}");

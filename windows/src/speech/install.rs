@@ -72,8 +72,14 @@ impl InstallBackend for Backend {
         free_space(root)
     }
 
-    fn unpack(&mut self, archive: &Path, target: &Path, marker: &str) -> Result<(), String> {
-        unpack(archive, target, marker)
+    fn unpack(
+        &mut self,
+        archive: &Path,
+        target: &Path,
+        marker: &str,
+        stamp: Option<&str>,
+    ) -> Result<(), String> {
+        unpack(archive, target, marker, stamp)
     }
 
     fn unpacked(&mut self, c: &Component, target: &Path) {
@@ -142,8 +148,13 @@ fn tar_exe() -> std::path::PathBuf {
 
 /// Unpacks `zip` into a fresh folder next to `target` and renames it to `target` once `marker` is
 /// there, so a folder with a marker is always complete.
-fn unpack(zip: &Path, target: &Path, marker: &str) -> Result<(), String> {
-    unpack_into(zip, target, marker, false, |zip, staging| {
+fn unpack(
+    zip: &Path,
+    target: &Path,
+    marker: &str,
+    stamp: Option<&str>,
+) -> Result<(), String> {
+    unpack_into(zip, target, marker, stamp, false, |zip, staging| {
         let status = Command::new(tar_exe())
             .arg("-xf")
             .arg(zip)

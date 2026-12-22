@@ -389,3 +389,14 @@ fn the_old_gemma_model_is_removed_only_when_the_new_one_is_verified() {
     assert!(!old.exists() && legacy_translation_files(dir.path()).is_empty());
     assert_eq!(cleanup_legacy(dir.path(), true), 0);
 }
+
+#[test]
+fn an_engine_checked_for_a_run_is_adopted_on_every_platform() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = LLAMA_SERVER.install_dir(root.path());
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(LLAMA_SERVER.main_file(root.path()), b"x").unwrap();
+    let missing = missing_components(root.path(), Some(&LLAMA_SERVER), &WHISPER_SMALL);
+    assert!(!missing.iter().any(|c| c.id == LLAMA_SERVER.id));
+    assert!(dir.join(Component::STAMP_FILE).is_file());
+}
