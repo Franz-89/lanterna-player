@@ -1301,3 +1301,44 @@ fn real_insta360_files_give_the_up_direction_of_their_motion_data() {
         );
     }
 }
+
+#[test]
+fn the_full_resolution_question_is_about_the_entry_that_starts_playing() {
+    let dir = tempfile::tempdir().unwrap();
+    let preview = dir.path().join("LRV_20220625_140410_11_008.lrv");
+    let primary = dir.path().join("VID_20220625_140410_00_008.insv");
+    let twin = dir.path().join("VID_20220625_140410_10_008.insv");
+    let note = dir.path().join("notes.txt");
+    std::fs::write(&preview, []).unwrap();
+    std::fs::write(&note, []).unwrap();
+    let other = dir.path().join("other.mp4");
+
+    // Names only: an LRV that starts the open qualifies, whatever the disk holds.
+    assert_eq!(preview_entry(std::slice::from_ref(&preview)), Some(0));
+    assert_eq!(
+        preview_entry(&[note.clone(), preview.clone(), other.clone()]),
+        Some(1)
+    );
+    // A preview after another media file is not the one that starts playing.
+    assert_eq!(preview_entry(&[other.clone(), preview.clone()]), None);
+    assert_eq!(preview_entry(std::slice::from_ref(&primary)), None);
+    assert_eq!(preview_entry(&[dir.path().join("LRV_clip.mp4")]), None);
+    assert_eq!(
+        preview_entry(&[PathBuf::from("http://host/LRV_20220625_140410_11_008.lrv")]),
+        None
+    );
+    assert_eq!(preview_entry(&[]), None);
+
+    // With the disk: the original has to be there and complete.
+    assert_eq!(full_resolution_offer(std::slice::from_ref(&preview)), None);
+    std::fs::write(&twin, []).unwrap();
+    std::fs::write(&primary, mp4(&[trak(b"vide", b"hvc1", 2880, 2880)])).unwrap();
+    assert_eq!(
+        full_resolution_offer(std::slice::from_ref(&preview)),
+        Some((0, primary.clone()))
+    );
+    assert_eq!(
+        full_resolution_offer(&[note, preview, other]),
+        Some((1, primary))
+    );
+}

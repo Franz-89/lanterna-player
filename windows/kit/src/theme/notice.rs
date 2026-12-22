@@ -41,7 +41,7 @@ impl Severity {
 
 /// Width of the notice pill for a text `text_w` wide, never wider than `OSD_W` or the window (`client_w`).
 pub fn pill_width(text_w: f32, severity: Severity, client_w: f32) -> f32 {
-    (text_w.ceil() + 2.0 * theme::OSD_PAD_X + 4.0 + severity.icon_extent())
+    (text_w.ceil() + 2.0 * theme::OSD_PAD_X + theme::OSD_PILL_SLACK + severity.icon_extent())
         .min(theme::OSD_W)
         .min(client_w - 16.0)
         .max(1.0)

@@ -5,10 +5,12 @@
 use lanterna_core::speech::model_policy::{self, TranslationPolicy};
 use lanterna_core::speech::{TranslationChoice, TranslationModel};
 
+#[cfg(test)]
+pub use lanterna_core::speech::model_policy::CpuReason;
 pub use lanterna_core::speech::model_policy::{
-    AUTO_ACCURATE_VRAM, Capacity, CpuFacts, CpuReason, CpuState, DebugOverrides, LIGHT_MIN_VRAM,
-    Placement, Plan, Why, capacity, cpu_requirements, cpu_state, effective_cpu_check,
-    effective_speech_choice, speech_accurate_fits,
+    AUTO_ACCURATE_VRAM, Capacity, CpuFacts, CpuState, DebugOverrides, LIGHT_MIN_VRAM, Placement,
+    Plan, Why, capacity, cpu_requirements, cpu_state, effective_cpu_check, effective_speech_choice,
+    speech_accurate_fits,
 };
 
 #[cfg(test)]

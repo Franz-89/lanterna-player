@@ -5,9 +5,9 @@ description: The macOS side of generated and translated subtitles - the Rust Spe
 tags: [speech, macos, swift, uniffi, metal]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T19:37:00+01:00
+timestamp: 2026-12-22T20:01:51+01:00
 covers: [macos/Sources/Lanterna/speech/**, macos/Tests/LanternaTests/speech/**, macos/ffi/src/speech/**, macos/ffi/src/speech_ctl/**, macos/ffi/src/speech_ctl.rs]
-src_hash: 8c96ca50601a
+src_hash: 027d4a6c3f3f
 ---
 PURPOSE: run the shared speech engine on a Mac. The window logic that Windows and Linux keep in UI code lives here in Rust (`SpeechController`, an exported UniFFI object); Swift only reports playback, draws questions with the native dialog and shows messages.
 ENTRY: `macos/ffi/src/speech_ctl.rs` (`SpeechController`, `SpeechHost` trait implemented by Swift), `macos/Sources/Lanterna/speech/SpeechUI.swift` (the host), `SettingsController+Speech.swift`
@@ -29,6 +29,7 @@ RULES:
 - `speech/keychain.rs` deletes leftover Keychain items (generic passwords, account `Lanterna`, service `Lanterna/translation*`) once; the run is called from `macos/ffi/src/functions.rs` and flagged by `credentials_cleaned`; a failed run is retried at the next start; `LANTERNA_DEBUG_KEYCHAIN_PREFIX` must live under `Lanterna/test`.
 - Engines: `whisper-server` (+ `whisper-cli`) is built with Metal by `macos/tools/build-speech-runtime.sh` (whisper.cpp ships no macOS binaries); `llama-server` is the upstream llama.cpp macOS arm64 archive; both are pinned in the catalog (integrations/external-services), and a component that is not pinned is refused before any download.
 GOTCHAS:
+- A start that found the engine "not ready" (`TOutcome::NotReady`: a file went away after the last look) looks again; the second one in the same opt-in gives the opt-in up (`AutoState::not_ready_again`), as on Windows and Linux.
 - `SpeechHost` methods can arrive on any thread: UI code must hop to main; `castActive` is mirrored from the cast controller.
 - ffmpeg for audio chunks comes from `FfmpegLocator` (the bundled `Contents/Frameworks/ffmpeg` in release builds).
 - Anything cached for the translation (key, stamp) is the shared core cache; macOS adds nothing of its own.

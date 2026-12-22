@@ -1,5 +1,7 @@
 use super::*;
 use crate::i18n::Lang;
+use crate::speech::models::CpuReason;
+use lanterna_core::speech::catalog;
 
 #[test]
 fn the_confirmation_names_the_parts_the_size_and_the_folder() {
@@ -45,8 +47,8 @@ fn every_reason_has_words_of_its_own() {
     let texts: Vec<String> = [
         Why::TooSlow,
         Why::NeedsGpu { gib_needed: 7.5 },
-        Why::Cpu(models::CpuReason::NoAvx2),
-        Why::Cpu(models::CpuReason::LowFreeRam),
+        Why::Cpu(CpuReason::NoAvx2),
+        Why::Cpu(CpuReason::LowFreeRam),
     ]
     .map(unavailable_reason_text)
     .into();

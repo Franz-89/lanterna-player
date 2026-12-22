@@ -26,6 +26,7 @@ mod server;
 pub mod sidecar;
 pub mod source;
 pub mod srt;
+pub mod texts;
 pub mod translate;
 #[cfg(feature = "pinned-download")]
 pub mod translate_worker;

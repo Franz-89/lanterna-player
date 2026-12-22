@@ -78,7 +78,7 @@ import Testing
     }
 
     @Test func theStatusCapsuleIsCenteredAndKeepsClearOfTheMessageLine() {
-        #expect(CastStatusView.pillWidth(textWidth: 100, maxWidth: 520) == 100 + 2 * Theme.osdPadX + 4)
+        #expect(CastStatusView.pillWidth(textWidth: 100, maxWidth: 520) == 100 + 2 * Theme.osdPadX + Theme.osdPillSlack)
         #expect(CastStatusView.pillWidth(textWidth: 900, maxWidth: 520) == 520)
         #expect(CastStatusView.pillWidth(textWidth: 2000, maxWidth: 2000) == Theme.osdW)
         #expect(Theme.osdW == 760)

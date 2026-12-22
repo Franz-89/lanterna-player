@@ -354,6 +354,8 @@ fn a_second_download_of_the_same_target_does_not_touch_the_partial_file() {
     let fake = Fake::new(vec![]);
     let got = fetch(&fake, &dest, 11, HELLO_SHA, &mut |_| true);
     assert!(matches!(got, Err(FetchError::Disk(_))), "{got:?}");
+    // On Windows nobody else can read a locked file, this test included.
+    drop(held);
     assert_eq!(std::fs::read(part(&dest, HELLO_SHA)).unwrap(), b"hello");
 }
 

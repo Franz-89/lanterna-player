@@ -7,12 +7,12 @@ use std::process::{Child, Command};
 use std::sync::Arc;
 
 use lanterna_core::common::download::{FetchError, fetch_verified};
-use lanterna_core::speech::catalog::{self, Component, ComponentKind};
+use lanterna_core::speech::catalog::Component;
 use lanterna_core::speech::model_policy::{Hardware, TranslationPolicy};
 use lanterna_core::speech::platform::{Platform, Sentence};
 use lanterna_core::speech::process::{ServerLaunch, TiedChild};
 use lanterna_core::speech::run::{self, SpeechEvent};
-use lanterna_core::speech::{translate_worker, worker};
+use lanterna_core::speech::{texts, translate_worker, worker};
 
 use super::models::{self, Capacity, Why};
 use super::{Events, gpu, procs, translate};
@@ -33,36 +33,6 @@ pub type Handle = run::Handle<TiedChild>;
 pub type GenerationConfig = worker::Config<MacPlatform>;
 pub type TranslationConfig = translate_worker::Config<MacPlatform>;
 
-/// What the question before the download of the recognition says: the parts, the total and the folder.
-fn confirm_text(components: &[&Component], folder: &Path) -> String {
-    let items: Vec<String> = components
-        .iter()
-        .map(|c| {
-            let name = match (c.kind, c.id == catalog::WHISPER_TURBO.id) {
-                (ComponentKind::Engine, _) => Key::SpeechComponentEngine,
-                (_, true) => Key::SpeechComponentModelAccurate,
-                _ => Key::SpeechComponentModelFast,
-            };
-            strings::text_with(
-                Key::SpeechDownloadItem,
-                &[
-                    ("name", strings::text(name)),
-                    ("size", &catalog::megabytes(c.size).to_string()),
-                ],
-            )
-        })
-        .collect();
-    let total = catalog::megabytes(catalog::total_bytes(components)).to_string();
-    strings::text_with(
-        Key::SpeechConfirmDownload,
-        &[
-            ("items", &items.join("\n")),
-            ("total", &total),
-            ("folder", &folder.to_string_lossy()),
-        ],
-    )
-}
-
 /// The words of a run's sentence. The Mac has reasons of its own: no Apple chip, or too little memory
 /// (the shared ones speak of graphics cards and processors).
 fn text(sentence: Sentence) -> String {
@@ -71,7 +41,9 @@ fn text(sentence: Sentence) -> String {
         models::availability(light, capacity).err()
     };
     match sentence {
-        Sentence::ConfirmRecognition { components, folder } => confirm_text(components, folder),
+        Sentence::ConfirmRecognition { components, folder } => {
+            texts::confirm_recognition(&strings::word, components, folder)
+        }
         Sentence::ConfirmTranslation { components, folder } => {
             translate::confirm_text(components, folder)
         }

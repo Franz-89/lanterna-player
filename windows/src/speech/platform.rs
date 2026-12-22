@@ -10,12 +10,12 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use lanterna_core::common::download::FetchError;
-use lanterna_core::speech::catalog::{self, Component, ComponentKind};
+use lanterna_core::speech::catalog::{Component, ComponentKind};
 use lanterna_core::speech::model_policy::{Hardware, TranslationPolicy};
 use lanterna_core::speech::platform::{Ask, Platform, Sentence, run_tar};
 use lanterna_core::speech::process::{ServerLaunch, TiedChild};
 use lanterna_core::speech::run::{self, AskKind, SpeechEvent};
-use lanterna_core::speech::{translate_worker, worker};
+use lanterna_core::speech::{texts, translate_worker, worker};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
@@ -46,36 +46,6 @@ impl WindowsPlatform {
 pub type Handle = run::Handle<TiedChild<Job>>;
 pub type GenerationConfig = worker::Config<WindowsPlatform>;
 pub type TranslationConfig = translate_worker::Config<WindowsPlatform>;
-
-/// What the question before the download of the recognition says: the parts, the total and the folder.
-fn confirm_text(components: &[&Component], folder: &Path) -> String {
-    let items: Vec<String> = components
-        .iter()
-        .map(|c| {
-            let name = match (c.kind, c.id == catalog::WHISPER_TURBO.id) {
-                (ComponentKind::Engine, _) => Key::SpeechComponentEngine,
-                (_, true) => Key::SpeechComponentModelAccurate,
-                _ => Key::SpeechComponentModelFast,
-            };
-            strings::text_with(
-                Key::SpeechDownloadItem,
-                &[
-                    ("name", strings::text(name)),
-                    ("size", &catalog::megabytes(c.size).to_string()),
-                ],
-            )
-        })
-        .collect();
-    let total = catalog::megabytes(catalog::total_bytes(components)).to_string();
-    strings::text_with(
-        Key::SpeechConfirmDownload,
-        &[
-            ("items", &items.join("\n")),
-            ("total", &total),
-            ("folder", &folder.to_string_lossy()),
-        ],
-    )
-}
 
 /// The MIT licence of llama.cpp (its release archives do not include it).
 const LLAMA_CPP_LICENCE: &str = include_str!("llama-cpp-LICENSE.txt");
@@ -126,7 +96,9 @@ impl Platform for WindowsPlatform {
 
     fn text(&self, sentence: Sentence) -> String {
         match sentence {
-            Sentence::ConfirmRecognition { components, folder } => confirm_text(components, folder),
+            Sentence::ConfirmRecognition { components, folder } => {
+                texts::confirm_recognition(&strings::word, components, folder)
+            }
             Sentence::ConfirmTranslation { components, folder } => {
                 translate::confirm_text(components, folder)
             }

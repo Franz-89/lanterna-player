@@ -8,12 +8,6 @@ use crate::media::chapters::ChapterKind;
 use crate::media::profile::MediaProfile;
 use crate::media::skip::SkipShown;
 
-/// The largest volume a phone may set: the player's limit while playing here, 100 while the window
-/// controls a TV.
-pub fn volume_limit(casting: bool) -> f64 {
-    if casting { 100.0 } else { crate::VOLUME_MAX }
-}
-
 /// What a TV reports while the window casts to it. These values replace the local player's.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct TvView {
@@ -129,7 +123,7 @@ impl RemoteInput {
         state.volume = t.volume;
         state.muted = t.muted;
         state.volume_enabled = profile.volume && !self.passthrough;
-        state.volume_max = volume_limit(self.casting);
+        state.volume_max = crate::volume_limit(self.casting);
         state.speed_enabled = profile.speed && !self.casting;
         state.fullscreen = self.fullscreen;
         state.can_fullscreen = shown && profile.full_screen;
@@ -177,7 +171,11 @@ impl RemoteInput {
                 })
             }
             RemoteCommand::Volume(percent) => profile.volume.then(|| {
-                RemoteCommand::Volume(percent.clamp(0.0, volume_limit(self.casting)).round())
+                RemoteCommand::Volume(
+                    percent
+                        .clamp(0.0, crate::volume_limit(self.casting))
+                        .round(),
+                )
             }),
             RemoteCommand::Audio(id) => (profile.volume && has(&self.audio, id)).then_some(command),
             RemoteCommand::Subtitle(id) => (profile.subtitles

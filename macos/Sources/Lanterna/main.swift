@@ -7,10 +7,10 @@ Timing.detailed = arguments.measure
 Timing.mark("main")
 Prewarm.start()
 let startup = Startup()
-// A file that may be an Insta360 preview waits for the window: the question about its original is a sheet.
-// Only a preview whose original is really there waits; an address or any other file keeps the preload.
+// A file named like an Insta360 preview waits for the window: the question about its original is a sheet, and
+// the disk is read for it after the window is up. An address or any other file keeps the preload.
 let request = MediaFiles.request(fromArguments: arguments.files)
-let askFirst = request.map { Insta360FullResolution.fullResolution(for: $0) != nil } ?? false
+let askFirst = request.map { Insta360FullResolution.mayOffer(for: $0) } ?? false
 startup.begin(request: askFirst ? nil : request)
 
 let app = NSApplication.shared

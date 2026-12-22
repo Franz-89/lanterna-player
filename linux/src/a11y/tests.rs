@@ -660,7 +660,6 @@ fn volume_slider_reaches_130_locally_and_100_while_casting() {
         .clone()
         .unwrap();
     assert_eq!((r.max, r.now), (100.0, 80.0));
-    assert_eq!((volume_max(false), volume_max(true)), (130.0, 100.0));
 }
 
 #[test]

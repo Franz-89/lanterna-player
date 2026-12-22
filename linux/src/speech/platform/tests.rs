@@ -1,27 +1,8 @@
 use super::*;
-use crate::i18n::Lang;
 use lanterna_core::speech::process::ChunkRequest;
 use lanterna_core::speech::process::ExtractError;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
-
-#[test]
-fn the_confirmation_lists_the_parts_the_total_and_the_folder() {
-    i18n::set_language(Lang::En);
-    let folder = Path::new("/home/x/.local/share/Lanterna/models");
-    let text = confirm_text(
-        &[&catalog::WHISPER_RUNTIME, &catalog::WHISPER_TURBO],
-        folder,
-    );
-    assert!(text.contains("20 MB") && text.contains("574 MB"), "{text}");
-    assert!(text.contains("594 MB"), "the sum of the sizes: {text}");
-    assert!(text.contains("/home/x/.local/share/Lanterna"), "{text}");
-    assert_ne!(
-        confirm_text(&[&catalog::WHISPER_TURBO], Path::new("m")),
-        confirm_text(&[&catalog::WHISPER_SMALL], Path::new("m")),
-        "the model is named by its kind"
-    );
-}
 
 /// A long-running program stands in for the server.
 #[test]

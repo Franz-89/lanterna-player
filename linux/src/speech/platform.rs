@@ -8,12 +8,12 @@ use std::process::{Child, Command};
 use std::sync::Arc;
 
 use lanterna_core::common::download::{FetchError, fetch_verified};
-use lanterna_core::speech::catalog::{self, Component, ComponentKind};
+use lanterna_core::speech::catalog::Component;
 use lanterna_core::speech::model_policy::{Hardware, TranslationPolicy};
 use lanterna_core::speech::platform::{Platform, Sentence};
 use lanterna_core::speech::process::{ServerLaunch, TiedChild};
 use lanterna_core::speech::run::{self, SpeechEvent};
-use lanterna_core::speech::{translate_worker, worker};
+use lanterna_core::speech::{texts, translate_worker, worker};
 
 use super::{Events, gpu, models, translate};
 use crate::i18n::{self, Key};
@@ -62,36 +62,6 @@ fn die_with_parent(cmd: &mut Command) {
     }
 }
 
-/// What the question before the download of the recognition says: the parts, the total and the folder.
-fn confirm_text(components: &[&Component], folder: &Path) -> String {
-    let items: Vec<String> = components
-        .iter()
-        .map(|c| {
-            let name = match (c.kind, c.id == catalog::WHISPER_TURBO.id) {
-                (ComponentKind::Engine, _) => Key::SpeechComponentEngine,
-                (_, true) => Key::SpeechComponentModelAccurate,
-                _ => Key::SpeechComponentModelFast,
-            };
-            i18n::text_with(
-                Key::SpeechDownloadItem,
-                &[
-                    ("name", i18n::text(name)),
-                    ("size", &catalog::megabytes(c.size).to_string()),
-                ],
-            )
-        })
-        .collect();
-    let total = catalog::megabytes(catalog::total_bytes(components)).to_string();
-    i18n::text_with(
-        Key::SpeechConfirmDownload,
-        &[
-            ("items", &items.join("\n")),
-            ("total", &total),
-            ("folder", &folder.to_string_lossy()),
-        ],
-    )
-}
-
 impl Platform for LinuxPlatform {
     type Server = TiedChild;
     const TRANSLATION_POLICY: TranslationPolicy = models::POLICY;
@@ -102,7 +72,9 @@ impl Platform for LinuxPlatform {
 
     fn text(&self, sentence: Sentence) -> String {
         match sentence {
-            Sentence::ConfirmRecognition { components, folder } => confirm_text(components, folder),
+            Sentence::ConfirmRecognition { components, folder } => {
+                texts::confirm_recognition(&i18n::word, components, folder)
+            }
             Sentence::ConfirmTranslation { components, folder } => {
                 translate::confirm_text(components, folder)
             }

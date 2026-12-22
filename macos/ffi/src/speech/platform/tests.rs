@@ -4,24 +4,6 @@ use lanterna_core::speech::model_policy::{self, Gpu};
 use std::sync::atomic::AtomicBool;
 
 #[test]
-fn the_confirmation_lists_the_parts_the_total_and_the_folder() {
-    strings::set_language(Lang::En);
-    let folder = Path::new("/Users/x/Library/Application Support/Lanterna/models");
-    let text = confirm_text(
-        &[&catalog::WHISPER_RUNTIME, &catalog::WHISPER_TURBO],
-        folder,
-    );
-    assert!(text.contains("20 MB") && text.contains("574 MB"), "{text}");
-    assert!(text.contains("594 MB"), "the sum of the sizes: {text}");
-    assert!(text.contains("/Users/x/Library"), "{text}");
-    assert_ne!(
-        confirm_text(&[&catalog::WHISPER_TURBO], Path::new("m")),
-        confirm_text(&[&catalog::WHISPER_SMALL], Path::new("m")),
-        "the model is named by its kind"
-    );
-}
-
-#[test]
 fn a_mac_that_cannot_translate_is_told_about_its_chip_or_its_memory() {
     strings::set_language(Lang::En);
     let said = |gpu, vram| {

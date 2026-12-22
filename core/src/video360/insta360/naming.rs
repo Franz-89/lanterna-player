@@ -91,6 +91,31 @@ pub fn full_resolution_for_lrv(path: &Path) -> Option<PathBuf> {
     .then_some(original)
 }
 
+/// The entry of an open request (its paths in the order given) that the full-resolution question is
+/// about: only the entry the request starts playing, which is the only one of a single file and else
+/// the first media file, and only when its name is that of an LRV preview. The names decide; the disk is
+/// not read, so an ordinary open pays nothing. A network address never qualifies.
+pub fn preview_entry(paths: &[PathBuf]) -> Option<usize> {
+    let single = paths.len() == 1;
+    let index = paths
+        .iter()
+        .position(|p| single || crate::media::formats::is_media_file(p))?;
+    let preview = &paths[index];
+    if crate::media::address::from_path(preview).is_some() {
+        return None;
+    }
+    lrv_original_of(preview).map(|_| index)
+}
+
+/// The entry of an open request that is an LRV preview whose complete original sits beside it
+/// ([`full_resolution_for_lrv`]), with that original's path. Reads the disk: not for a UI thread.
+pub fn full_resolution_offer(paths: &[PathBuf]) -> Option<(usize, PathBuf)> {
+    let index = preview_entry(paths)?;
+    let preview = &paths[index];
+    preview.is_file().then_some(())?;
+    Some((index, full_resolution_for_lrv(preview)?))
+}
+
 /// The file of `path`'s folder whose name equals its name ignoring letter case, as it is on disk (an
 /// exact match wins). The recording an LRV points to is named `….insv`, which on a case-sensitive
 /// file system misses a `….INSV` one, and a case-insensitive one would echo back the wrong case.

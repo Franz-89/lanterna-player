@@ -2,12 +2,10 @@
 
 use std::path::Path;
 
-use lanterna_core::speech::catalog::{self, Component};
+use lanterna_core::speech::catalog::Component;
 
-use super::logic;
-use super::models::{self, Why};
+use super::models::Why;
 use crate::i18n;
-use crate::i18n::Key;
 
 mod texts;
 

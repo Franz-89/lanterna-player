@@ -19,30 +19,8 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
         self.controls = controls
     }
 
-    /// The shared texts the worker threads put into questions (name in the translation files, text).
-    static var coreTexts: [String: String] {
-        let keys: [(String, Key)] = [
-            ("speech_component_engine", .speechComponentEngine),
-            ("speech_component_model_accurate", .speechComponentModelAccurate),
-            ("speech_component_model_fast", .speechComponentModelFast),
-            ("speech_confirm_download", .speechConfirmDownload),
-            ("speech_download_item", .speechDownloadItem),
-            ("translation_component_engine", .translationComponentEngine),
-            ("translation_component_model_light", .translationComponentModelLight),
-            ("translation_confirm_download", .translationConfirmDownload),
-            ("translation_component_model_accurate", .translationComponentModelAccurate),
-            ("translation_confirm_delete_old", .translationConfirmDeleteOld),
-            ("mac_translation_needs_apple_chip", .macTranslationNeedsAppleChip),
-            ("translation_needs_gpu", .translationNeedsGpu),
-            ("translation_unavailable", .translationUnavailable),
-            ("translation_reason_network", .translationReasonNetwork),
-            ("translation_reason_other", .translationReasonOther),
-            ("translation_reason_server", .translationReasonServer),
-            ("translation_reason_timeout", .translationReasonTimeout),
-            ("speech_error_unavailable", .speechErrorUnavailable),
-        ]
-        return Dictionary(uniqueKeysWithValues: keys.map { ($0.0, Strings.text($0.1)) })
-    }
+    /// The texts the worker threads put into questions: every text of the active language by its key name.
+    static var coreTexts: [String: String] { Strings.allTexts }
 
     // MARK: Connecting
 

@@ -5,14 +5,15 @@ description: The Win32 side of generated and translated subtitles - the platform
 tags: [speech, windows, whisper, llama, translation]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T19:37:00+01:00
+timestamp: 2026-12-22T20:01:51+01:00
 covers: [windows/src/speech/**]
-src_hash: 51e375338c60
+src_hash: 370091cdc70e
 ---
 PURPOSE: give the shared speech runs (features/speech-generation, features/speech-translation) what they need from Windows and show them: the track in mpv and the menu, settings and OSD states. On Windows (and Linux) translation may run on the processor after a calibration; macOS has no processor path.
 ENTRY: `windows/src/speech/mod.rs` (module root, `resolve_dirs`); `platform.rs` (`WindowsPlatform`: the core trait `Platform`); `speech_ui.rs`, `translate_ui.rs`, `auto_translate_ui/*` (`impl App`, quick UI-thread code)
 - generate: `App::speech_toggle` / `speech_set_language` → core `worker::spawn` → `SpeechEvent`s → `on_speech_event`
 - translate: `App::translate_toggle` / `translate_begin` → core `translate_worker::spawn` → `SpeechEvent::Translate` → `on_translate_event`
+- texts: `platform.rs` and `translate/text.rs` call core `speech::texts` with `strings::word`
 - automatic: `auto_loaded`, `auto_check`, `auto_start`, `auto_ask`/`auto_answer`, `auto_finished`; pure decisions in `auto.rs` (`engine_ready`, `calibrates_first`, wrappers of `lanterna_core::speech::auto_translate`)
 - hardware: `gpu::read()`; processes: `procs::start_in_job`; both event kinds arrive as `CoreEvent::Speech`
 FLOW:

@@ -1,9 +1,7 @@
 //! The shared decisions of `lanterna_core::speech` the window code uses, under one name, and the ones
 //! Windows decides in its own way.
 
-pub use lanterna_core::speech::catalog::{
-    legacy_translation_bytes, legacy_translation_files, megabytes, total_bytes,
-};
+pub use lanterna_core::speech::catalog::megabytes;
 pub use lanterna_core::speech::model_policy::Gpu;
 pub use lanterna_core::speech::run::models_busy;
 pub use lanterna_core::speech::source::{

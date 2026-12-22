@@ -1,28 +1,10 @@
 use super::*;
-use crate::strings::Lang;
+use lanterna_core::speech::catalog;
 use lanterna_core::speech::process::{ChunkRequest, ExtractError};
 use std::time::Duration;
 
 fn platform() -> Arc<WindowsPlatform> {
     WindowsPlatform::new(Events::new(), HWND::default())
-}
-
-#[test]
-fn the_confirmation_lists_the_parts_the_total_and_the_folder() {
-    strings::set_language(Lang::En);
-    let folder = Path::new("C:/Users/x/AppData/Local/Lanterna/models");
-    let text = confirm_text(
-        &[&catalog::WHISPER_RUNTIME, &catalog::WHISPER_TURBO],
-        folder,
-    );
-    assert!(text.contains("20 MB") && text.contains("574 MB"), "{text}");
-    assert!(text.contains("594 MB"), "the sum of the sizes: {text}");
-    assert!(text.contains("C:/Users/x/AppData/Local"), "{text}");
-    assert_ne!(
-        confirm_text(&[&catalog::WHISPER_TURBO], Path::new("m")),
-        confirm_text(&[&catalog::WHISPER_SMALL], Path::new("m")),
-        "the model is named by its kind"
-    );
 }
 
 #[test]

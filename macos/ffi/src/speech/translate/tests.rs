@@ -1,5 +1,6 @@
 use super::*;
 use crate::strings::Lang;
+use lanterna_core::speech::catalog;
 
 #[test]
 fn the_confirmation_names_the_parts_the_size_and_the_folder() {
