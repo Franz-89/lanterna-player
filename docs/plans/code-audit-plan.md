@@ -24,7 +24,7 @@
 
 ### Step 4. Linux app
 
-- [ ] Subtitles next to the video in the Flatpak, Video menu for audio files, one picture job for the media panel, no menu rebuild while closed, no blocking calls on the main loop, retry after a not-ready translation (L1, L2, L9 findings that are not duplicates, X1-4, X1-5 for Linux)
+- [x] Subtitles next to the video in the Flatpak, Video menu for audio files, one picture job for the media panel, no menu rebuild while closed, no blocking calls on the main loop, retry after a not-ready translation (L1, L2, L9 findings that are not duplicates, X1-4, X1-5 for Linux)
 
 ### Step 5. macOS app
 

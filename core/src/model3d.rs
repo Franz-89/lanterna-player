@@ -1,0 +1,66 @@
+//! 3D models: loading OBJ, STL, PLY and glTF files into a [`Scene`] that a renderer uploads as it is.
+//!
+//! One file per concern: `scene` (the data), `format` (extensions and sniffing), one loader per
+//! format, `normals` (missing normals), `mesh` (what the loaders of plain triangle meshes share),
+//! `texture` (decoding images after the scene is shown).
+
+pub mod camera;
+pub mod math;
+
+mod color;
+mod error;
+mod format;
+mod gltf;
+mod mesh;
+mod normals;
+mod obj;
+mod ply;
+mod resource;
+mod scan;
+mod scene;
+mod stl;
+mod texture;
+
+use std::path::Path;
+
+pub use camera::OrbitCamera;
+pub use error::ModelError;
+pub use format::{EXTENSIONS, ModelFormat, format_of_path, sniff};
+pub use math::{DepthRange, Mat3, Mat4};
+pub use scene::{
+    AlphaMode, Bounds, Material, Part, Scene, Texture, TextureRef, TextureSource, TextureTransform,
+    UpAxis, Vertex, Warning, Wrap,
+};
+pub use texture::{DecodedTexture, decode_all, decode_texture};
+
+/// Reads and parses a model file. The format comes from the content, with the extension as the
+/// tie-breaker for the text formats; relative files (textures, a `.bin`) resolve against the
+/// file's folder.
+pub fn load(path: &Path) -> Result<Scene, ModelError> {
+    let bytes = std::fs::read(path)?;
+    let format = sniff(&bytes, format_of_path(path))
+        .ok_or_else(|| ModelError::Unsupported("this 3D file format".into()))?;
+    load_bytes(&bytes, format, path.parent())
+}
+
+/// Parses a model held in memory. `base_dir` resolves the files the model refers to.
+pub fn load_bytes(
+    bytes: &[u8],
+    format: ModelFormat,
+    base_dir: Option<&Path>,
+) -> Result<Scene, ModelError> {
+    match format {
+        ModelFormat::Obj => obj::load(bytes, base_dir),
+        ModelFormat::Stl => stl::load(bytes),
+        ModelFormat::Ply => ply::load(bytes),
+        ModelFormat::Gltf | ModelFormat::Glb => gltf::load(bytes, base_dir),
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod testing;
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+mod robustness;
