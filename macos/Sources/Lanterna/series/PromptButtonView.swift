@@ -40,7 +40,7 @@ final class PromptButtonView: NSView {
     deinit { link?.invalidate() }
 
     /// The button itself, inside the room left for the focus ring.
-    var buttonRect: CGRect { bounds.insetBy(dx: PromptLayout.ringReach, dy: PromptLayout.ringReach) }
+    var buttonRect: CGRect { bounds.insetBy(dx: FocusRingView.reach, dy: FocusRingView.reach) }
 
     /// Sets what the button says. The countdown starts or stops the redraw at the display's rate.
     func show(label: String, message: String? = nil, help: String? = nil, countdown: CountdownClock? = nil) {
@@ -85,7 +85,7 @@ final class PromptButtonView: NSView {
         Draw.wash(g, face, radius, [Theme.cream, Theme.warm, Theme.warm, Theme.honey])
         if isHot, !isPressed { Draw.fill(face, radius, NSColor.white.withAlphaComponent(0.12)) }
         let labelFont = NSFont.systemFont(ofSize: Theme.fontBody, weight: .semibold)
-        let text = r.insetBy(dx: PromptLayout.padX, dy: 0)
+        let text = r.insetBy(dx: Theme.promptPadX, dy: 0)
         if let countdown {
             let progress = min(max(countdown.progress(at: ProcessInfo.processInfo.systemUptime), 0), 1)
             let fill = CGRect(x: face.minX, y: face.minY, width: face.width * progress, height: face.height)
