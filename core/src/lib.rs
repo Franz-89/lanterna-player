@@ -11,6 +11,7 @@ pub mod error;
 pub mod image;
 pub mod library;
 pub mod media;
+pub mod model3d;
 pub mod settings;
 pub mod speech;
 pub mod video360;
