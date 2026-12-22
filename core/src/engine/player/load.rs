@@ -617,6 +617,18 @@ impl Shared {
         Ok(())
     }
 
+    /// The speed and the kind of audio output the file starts with. Read in the hook, where mpv waits for us
+    /// and answers at once; later changes arrive as events.
+    fn publish_output_state(&self) {
+        let speed = self.mpv.get_property_f64("speed").unwrap_or(1.0);
+        let output = self.mpv.get_property_string("audio-out-params/format").ok();
+        let passthrough =
+            super::options::bitstream_output(output.as_deref()) && !self.output_is_null();
+        let mut st = lock(&self.state);
+        st.speed = speed;
+        st.audio_passthrough = passthrough;
+    }
+
     /// `on_preloaded` hook: pick the tracks and collect what the listener will be told.
     pub(super) fn on_preloaded(&self) {
         let (generation, detect) = {
@@ -846,6 +858,7 @@ impl Shared {
             .or(resume)
             .and_then(|start| self.set_start(start));
         info.resume_position = resume.and(start);
+        self.publish_output_state();
         f.key = key;
         f.guard = start.map(|s| (s, Instant::now()));
         f.pending = Some(info);
