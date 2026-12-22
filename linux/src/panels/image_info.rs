@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
+use adw::prelude::*;
 use lanterna_core::{InfoRow, MediaProfile};
 
 use crate::app::state::Inner;
