@@ -129,7 +129,7 @@ fn a_screen_with_hdr_swaps_the_picture_in_place_and_none_swaps_it_back() {
         wait_for(5, "the view to settle", || {
             std::thread::sleep(Duration::from_millis(100));
             let now = view(&f);
-            std::mem::replace(&mut last, now.clone()) == now
+            std::mem::replace(&mut last, now) == now
         });
         let original_vid = prop(&f, "vid");
         let before = view(&f);
