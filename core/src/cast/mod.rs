@@ -9,6 +9,8 @@ pub mod device;
 pub mod discovery;
 pub mod hls;
 pub mod http;
+#[cfg(unix)]
+pub mod interfaces;
 pub mod jobs;
 pub mod machine;
 pub mod media;
