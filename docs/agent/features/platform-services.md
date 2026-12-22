@@ -5,7 +5,7 @@ description: Small per-OS services the apps need around playback: sleep inhibiti
 tags: [platform, sleep-inhibit, taskbar, logging, timing, portal, mime]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T17:12:52+01:00
+timestamp: 2026-12-22T19:01:43+01:00
 covers: [windows/src/platform.rs, windows/src/platform/clipboard.rs, windows/src/platform/logging.rs, windows/src/platform/power.rs, windows/src/platform/sleep_guard.rs, windows/src/platform/timing.rs, windows/src/platform/taskbar.rs, windows/src/platform/taskbar/**, windows/src/platform/util.rs, windows/src/platform/util/**, windows/kit/src/platform.rs, windows/kit/src/platform/**, macos/Sources/Lanterna/platform/Log.swift, macos/Sources/Lanterna/platform/SleepInhibitor.swift, macos/Sources/Lanterna/platform/Timing.swift, macos/Tests/LanternaTests/media_session/SleepInhibitorTests.swift, linux/src/platform.rs, linux/src/platform/**]
 src_hash: b985200b8ebd
 ---
