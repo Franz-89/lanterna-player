@@ -15,6 +15,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use lanterna_core as lc;
+use lanterna_core::speech::cache::lookup_translation;
+use lanterna_core::speech::translate_worker;
 
 use super::{Inner, Shared, SpeechMessage, lc_track, lock, resolve_track_source, subtitle_source};
 use crate::speech::auto::{
@@ -450,9 +452,11 @@ impl Shared {
             .name("lanterna-translate-probe".into())
             .spawn(move || {
                 // A Mac that cannot translate locally has nothing to look for: it is never ready.
-                let missing = model.is_none_or(|model| translate::local_missing(&root, model));
+                let missing =
+                    model.is_none_or(|model| translate_worker::parts_missing(&root, model));
                 events.push(SpeechEvent::Translate(TranslateEvent::Readiness {
                     request,
+                    model,
                     missing,
                 }));
             });
@@ -704,7 +708,7 @@ impl Shared {
                     SubtitleSource::Setup => None,
                 };
                 let hit = tag.and_then(|tag| {
-                    translate::check_cache(&dirs, Path::new(&path), &target, &tag, duration)
+                    lookup_translation(&dirs.subtitles, Path::new(&path), &target, &tag, duration)
                 });
                 let complete = hit.as_ref().is_some_and(|(_, complete)| *complete);
                 let srt = hit.map(|(srt, _)| srt);

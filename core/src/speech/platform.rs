@@ -236,6 +236,11 @@ pub struct EnginePlan {
 }
 
 impl EnginePlan {
+    /// The plan for the engine `kind` of this computer. Reads the disk.
+    pub fn find(kind: RuntimeKind, models: &Path) -> Option<EnginePlan> {
+        EnginePlan::of(runtime::resolve_runtime_here(models, kind), models)
+    }
+
     /// The plan of what the search found; `None` when there is no engine and none that can be
     /// downloaded (inside the Flatpak, or a release that is not published yet).
     pub fn of(resolution: Resolution, models: &Path) -> Option<EnginePlan> {

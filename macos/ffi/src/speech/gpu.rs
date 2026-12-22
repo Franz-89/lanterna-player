@@ -8,23 +8,12 @@
 //! calibration run; the Mac has no engine that runs without Metal, so none of that is read here.
 
 use std::ffi::CString;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
+
+use lanterna_core::speech::model_policy::{CpuInfo, DebugOverrides, GpuInfo, apply};
+pub use lanterna_core::speech::model_policy::{GIB, Hardware};
 
 use super::logic::Gpu;
-
-pub const GIB: u64 = 1 << 30;
-
-/// The graphics side of this Mac.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Hardware {
-    pub gpu: Gpu,
-    /// The chip's marketing name (`Apple M2 Pro`); empty when unknown.
-    pub name: String,
-    /// What the GPU may use, in bytes: 0 without a GPU.
-    pub vram: u64,
-    /// All the RAM of the Mac, in bytes.
-    pub ram_total: u64,
-}
 
 /// The part of the RAM Metal lets the GPU keep resident. Metal reports `recommendedMaxWorkingSetSize`:
 /// two thirds of the RAM on the smaller Macs and up to three quarters on the biggest ones. Two thirds
@@ -33,22 +22,27 @@ pub fn gpu_budget(ram_total: u64) -> u64 {
     ram_total / 3 * 2
 }
 
-/// The facts of an Apple Silicon (`apple`) or Intel Mac with `ram_total` bytes of RAM.
+/// The facts of an Apple Silicon (`apple`) or Intel Mac with `ram_total` bytes of RAM. The processor
+/// is only named: the translation engine of the Mac has no path on it.
 pub fn hardware_from(apple_silicon: bool, name: String, ram_total: u64) -> Hardware {
-    if apple_silicon {
-        Hardware {
-            gpu: Gpu::Discrete,
-            name,
+    let gpu = if apple_silicon {
+        GpuInfo {
+            kind: Gpu::Discrete,
+            name: name.clone(),
             vram: gpu_budget(ram_total),
-            ram_total,
+            index: 0,
         }
     } else {
-        Hardware {
-            gpu: Gpu::None,
-            name: String::new(),
-            vram: 0,
+        GpuInfo::none()
+    };
+    Hardware {
+        gpu,
+        cpu: CpuInfo {
+            name,
+            logical: 0,
+            avx2: false,
             ram_total,
-        }
+        },
     }
 }
 
@@ -113,57 +107,12 @@ fn probe() -> Hardware {
     hardware_from(cfg!(target_arch = "aarch64"), name, ram_total)
 }
 
-/// Debug-only overrides, to look at the settings of a smaller Mac or an Intel one without having it:
-/// `LANTERNA_DEBUG_NO_GPU=1` and `LANTERNA_DEBUG_VRAM_GIB=<n>`. Never read in a release build.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct DebugOverrides {
-    pub no_gpu: bool,
-    pub vram_gib: Option<f64>,
-}
-
-impl DebugOverrides {
-    pub fn parse(enabled: bool, mut get: impl FnMut(&str) -> Option<String>) -> Self {
-        if !enabled {
-            return Self::default();
-        }
-        let no_gpu = get("LANTERNA_DEBUG_NO_GPU").is_some_and(|v| {
-            matches!(
-                v.trim().to_ascii_lowercase().as_str(),
-                "1" | "true" | "yes" | "on"
-            )
-        });
-        let vram_gib = get("LANTERNA_DEBUG_VRAM_GIB")
-            .and_then(|v| v.trim().parse::<f64>().ok())
-            .filter(|v| v.is_finite() && *v >= 0.0);
-        Self { no_gpu, vram_gib }
-    }
-
-    pub fn apply(&self, hw: &Hardware) -> Hardware {
-        let mut out = hw.clone();
-        if self.no_gpu {
-            out.gpu = Gpu::None;
-            out.name = String::new();
-            out.vram = 0;
-        } else if let Some(gib) = self.vram_gib {
-            out.vram = (gib * GIB as f64).round() as u64;
-        }
-        out
-    }
-}
-
-/// This Mac, read once for the session.
-pub fn hardware() -> &'static Hardware {
-    static HARDWARE: OnceLock<Hardware> = OnceLock::new();
-    HARDWARE.get_or_init(|| {
-        let overrides =
-            DebugOverrides::parse(cfg!(debug_assertions), |key| std::env::var(key).ok());
-        overrides.apply(&probe())
-    })
-}
-
-/// The GPU class of this Mac, for choosing the model and for offering the local translation.
-pub fn detect() -> Gpu {
-    hardware().gpu
+/// This Mac, read once for the session. A debug build applies the overrides, to look at the settings
+/// of a smaller Mac or an Intel one without having it: `LANTERNA_DEBUG_NO_GPU=1` and
+/// `LANTERNA_DEBUG_VRAM_GIB=<n>`.
+pub fn hardware() -> Arc<Hardware> {
+    static HARDWARE: OnceLock<Arc<Hardware>> = OnceLock::new();
+    Arc::clone(HARDWARE.get_or_init(|| Arc::new(apply(&DebugOverrides::from_env(), &probe()))))
 }
 
 #[cfg(test)]

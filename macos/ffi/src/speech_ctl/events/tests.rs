@@ -1,5 +1,6 @@
 //! The event thread against a real controller (and a real player: the test skips when libmpv is missing).
 
+use std::path::Path;
 use std::sync::mpsc;
 use std::time::Duration;
 

@@ -86,6 +86,13 @@ pub struct Config<P: Platform> {
     pub save_next_to_video: bool,
 }
 
+/// Whether a translation with `model` has something to download first (or no engine at all): the
+/// answer a run that must not ask needs before it starts. Reads the disk.
+pub fn parts_missing(models: &Path, model: TranslationModel) -> bool {
+    EnginePlan::find(RuntimeKind::Llama, models)
+        .is_none_or(|e| !missing_components(models, e.download, model.component()).is_empty())
+}
+
 /// Starts the thread of a translation. It always ends with [`TranslateEvent::Finished`], with its
 /// server stopped, whatever happened in between. When the thread cannot start there is no event: the
 /// caller gets the error.
