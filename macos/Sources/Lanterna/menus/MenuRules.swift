@@ -86,6 +86,8 @@ struct MenuContext: Equatable {
     var canSlideshow = false
     /// The flat picture has a clip to play.
     var canMotion = false
+    /// A file is being opened: the entries that need a settled file are off until it loads.
+    var loading = false
 }
 
 enum MenuRules {
@@ -93,7 +95,7 @@ enum MenuRules {
         if command.usesBareKey && !c.playerWindowIsKey { return false }
         let caps = commandCapabilities(context: CommandContext(
             hasMedia: c.hasMedia, profile: c.profile, is360: c.is360,
-            loading: false, pip: c.pip, playlistCount: UInt32(clamping: c.playlistCount)))
+            loading: c.loading, pip: c.pip, playlistCount: UInt32(clamping: c.playlistCount)))
         switch command {
         case .alwaysOnTop, .phoneRemote: return !c.pip
         case .statistics: return c.hasMedia && !c.pip
@@ -105,7 +107,8 @@ enum MenuRules {
         case .castMenu: return c.hasMedia && !c.address
         case .about, .open, .openAddress, .close, .fullscreen, .recentMenu, .settings, .shortcuts: return true
         // A picture has no sleep timer or series to mark.
-        case .sleepMenu, .introMenu: return !(c.hasMedia && c.profile.slideshow)
+        case .sleepMenu: return !c.hasMedia || c.profile.sleepTimer
+        case .introMenu: return !c.hasMedia || c.profile.introMenu
         case .slideshow: return c.hasMedia && c.canSlideshow
         case .motion: return c.hasMedia && c.canMotion
         case .zoomMenu, .zoomFit, .zoomActual, .zoomIn, .zoomOut: return c.hasMedia && c.profile.zoomPan && !c.is360

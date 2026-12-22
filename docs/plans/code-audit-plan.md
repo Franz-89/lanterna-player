@@ -16,7 +16,7 @@
 
 ### Step 2. Build, CI and website delivery
 
-- [ ] Release profile for the macOS crate, `--locked` everywhere, one Linux job instead of two copies, version check before the merge, only used files deployed, keyboard and autoplay behaviour of the site (R1-1 to R1-7 and the low R1 findings that are safe)
+- [x] Release profile for the macOS crate, `--locked` everywhere, one Linux job instead of two copies, version check before the merge, only used files deployed, keyboard and autoplay behaviour of the site (R1-1 to R1-7 and the low R1 findings that are safe)
 
 ### Step 3. Core engine and media
 
@@ -24,11 +24,11 @@
 
 ### Step 4. Linux app
 
-- [ ] Subtitles next to the video in the Flatpak, Video menu for audio files, one picture job for the media panel, no menu rebuild while closed, no blocking calls on the main loop, retry after a not-ready translation (L1, L2, L9 findings that are not duplicates, X1-4, X1-5 for Linux)
+- [x] Subtitles next to the video in the Flatpak, Video menu for audio files, one picture job for the media panel, no menu rebuild while closed, no blocking calls on the main loop, retry after a not-ready translation (L1, L2, L9 findings that are not duplicates, X1-4, X1-5 for Linux)
 
 ### Step 5. macOS app
 
-- [ ] Speed label in the interface language, menu rules while loading, held End key, volume step, gear and bar work per tick, thumbnail generators, stale media-panel buttons (M1-5 to M1-11, X2-3, X2-4 for macOS, X2-9, M9-3 to M9-6, M9-8, M9-12)
+- [x] Speed label in the interface language, menu rules while loading, held End key, volume step, gear and bar work per tick, thumbnail generators, stale media-panel buttons (M1-5 to M1-11, X2-3, X2-4 for macOS, X2-9, M9-3 to M9-6, M9-8, M9-12)
 
 ### Step 6. Windows app
 

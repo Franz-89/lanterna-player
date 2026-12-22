@@ -70,7 +70,8 @@ fn the_video_submenu_holds_aspect_fill_rotation_360_and_the_screenshot() {
         profile: MediaProfile::for_kind(MediaKind::Audio),
         ..state()
     });
-    assert!(matches!(&audio[3], Entry::Submenu { enabled: false, .. }));
+    // Sound has no picture, but Statistics lives in this submenu and stays reachable.
+    assert!(matches!(&audio[3], Entry::Submenu { enabled: true, .. }));
     assert!(matches!(&audio[2], Entry::Submenu { enabled: true, .. }));
 }
 

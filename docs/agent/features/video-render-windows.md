@@ -5,9 +5,9 @@ description: How the Windows app shows video: mpv draws into a child window, and
 tags: [windows, video, mpv]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T15:59:51+01:00
+timestamp: 2026-12-22T17:17:08+01:00
 covers: [windows/src/video.rs, windows/src/video/engine.rs, windows/src/video/core_events.rs, windows/src/video/engine/**, windows/src/video/core_events/**]
-src_hash: 6f1f9b243a6c
+src_hash: 0267c279054a
 ---
 PURPOSE: Windows shows video through mpv's own window (`wid`), and keeps the UI thread free of libmpv: all player calls run on one worker thread, all core callbacks come back as queued events handled on the UI thread.
 ENTRY: windows/src/video/engine.rs `start` (worker spawn), `Engine::run`, `Engine::run_keyed`, `Engine::run_notify`, `Engine::open`; `Events::push`/`drain`; windows/src/video/core_events.rs `App::on_core_events`; window setup in windows/src/window.rs `create_windows`; boot in windows/src/main.rs `run`.

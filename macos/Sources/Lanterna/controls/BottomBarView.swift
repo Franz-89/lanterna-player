@@ -62,7 +62,8 @@ final class BottomBarView: NSView {
     lazy var restore = IconButton(icon: .fullscreenExit, size: Theme.panelIconSize, label: Strings.pipRestore)
     lazy var close = IconButton(icon: .close, size: Theme.panelIconSize, label: Strings.pipClose)
 
-    /// The full bar, the compact one of Picture-in-Picture (restore, play/pause, close), or the audio one.
+    /// The full bar, the one of Picture-in-Picture (restore, play/pause, close), the compact one beside the cover, or the
+    /// one of a picture.
     private(set) var mode = BarMode.full
 
     /// The capsule behind the controls: tint, wash, rim and shadow, painted once per size.
@@ -206,7 +207,7 @@ final class BottomBarView: NSView {
 
     private var layoutParams: BarLayoutParams {
         BarLayoutParams(
-            width: bounds.width, mode: mode, pipAllowed: mode != .audio, cast: model.castAvailable,
+            width: bounds.width, mode: mode, pipAllowed: model.canPip, cast: model.castAvailable,
             volumeExpandT: volumeExpandT, elapsedW: elapsedW, playPause: model.hasPlayPause, timeline: model.hasTimeline,
             motion: model.canMotion, totalW: totalW)
     }
@@ -241,7 +242,7 @@ final class BottomBarView: NSView {
     /// The width the picture bar takes in `available`: without a timeline only what its controls need.
     func imageBarWidth(available: CGFloat) -> CGFloat {
         var params = layoutParams
-        params.mode = .image
+        params.mode = .picture
         params.width = available
         return BarLayout.imageLayout(params).width
     }
@@ -252,11 +253,12 @@ final class BottomBarView: NSView {
         laidOutWidth = bounds.width
     }
 
-    /// Switches between the full bar, the compact one and the audio one. The owner then gives the bar its new frame.
+    /// Switches between the full bar, the one of Picture-in-Picture, the compact one beside the cover and the one of a
+    /// picture. The owner then gives the bar its new frame.
     func setMode(_ new: BarMode) {
         guard new != mode else { return }
         mode = new
-        glass.radius = new == .audio ? Theme.audioBarRadius : nil
+        glass.radius = new == .compact ? Theme.audioBarRadius : nil
         if new == .pip, restore.superview == nil {
             addSubview(restore)
             addSubview(close)
@@ -275,10 +277,10 @@ final class BottomBarView: NSView {
         relayout()
     }
 
-    /// Audio windows draw the icons a little smaller, like Windows.
+    /// The compact bar draws the icons a little smaller, like Windows.
     private func applyIconSizes() {
-        let small = mode == .audio ? Theme.audioIconSize : Theme.panelIconSize
-        let big = mode == .audio ? Theme.audioPlayIconSize : Theme.barIconSize
+        let small = mode == .compact ? Theme.audioIconSize : Theme.panelIconSize
+        let big = mode == .compact ? Theme.audioPlayIconSize : Theme.barIconSize
         for button in [previous, next, mute, cast, subtitles, settings, pip, fullscreen, zoom, rotate, motion, slideshow, info] {
             button.setIcon(button.icon, size: small)
         }
@@ -457,6 +459,16 @@ final class BottomBarView: NSView {
         apply(model, force: true)
     }
 
+    private var widthsCache: (duration: Double, widths: (elapsed: CGFloat, total: CGFloat))?
+
+    /// `timeWidths(duration:)`, measured again only when the duration changes.
+    private func timeWidths(forDuration duration: Double) -> (elapsed: CGFloat, total: CGFloat) {
+        if let widthsCache, widthsCache.duration == duration { return widthsCache.widths }
+        let widths = Self.timeWidths(duration: duration)
+        widthsCache = (duration, widths)
+        return widths
+    }
+
     /// The widest the time labels get for a file of this length: its digits all zero, plus padding. The total
     /// is measured with the minus of the remaining form so toggling it never moves the seek bar.
     static func timeWidths(duration: Double) -> (elapsed: CGFloat, total: CGFloat) {
@@ -465,15 +477,50 @@ final class BottomBarView: NSView {
         return (width(zeros) + Theme.barTimePad, width("\u{2212}" + zeros) + Theme.barTimePad)
     }
 
+    /// The common report during playback changes nothing but the position and the buffered time. It then updates the
+    /// time labels once per displayed second and the seek bar only when the knob moves by half a point, not the dozens of
+    /// labels, strings and the track drawing the full pass redoes. Returns whether it took the report.
+    private func applyProgress(_ new: BarModel) -> Bool {
+        var rest = new
+        rest.position = model.position
+        rest.buffered = model.buffered
+        guard rest == model else { return false }
+        let duration = max(new.duration, 0)
+        model = new
+        let fraction = { (t: Double) in duration > 0 ? min(max(t / duration, 0), 1) : 0 }
+        // The texts decide, not the integer second: they are what the user sees, and a position that is not a number
+        // or a duration that is not whole must not leave a label one second off.
+        var textChanged = false
+        let elapsedText = TimeFormat.clock(new.position)
+        if elapsed.text != elapsedText {
+            elapsed.text = elapsedText
+            textChanged = true
+        }
+        if new.showRemaining {
+            let remainingText = TimeFormat.remaining(duration: duration, position: new.position)
+            if total.text != remainingText {
+                total.text = remainingText
+                textChanged = true
+            }
+        }
+        if textChanged { seek.accessibilityValueText = Strings.seekValue(position: new.position, duration: duration) }
+        let value = fraction(new.position)
+        let moved = abs(value - seek.value) * seek.bounds.width
+        if moved >= 0.5 || value == 0 || value == 1 { seek.value = value }
+        seek.buffered = max(fraction(new.buffered), seek.value)
+        return true
+    }
+
     /// Copies the playback view into the controls. Only what changed is touched.
     func apply(_ new: BarModel, force: Bool = false) {
         guard force || new != model else { return }
         let duration = max(new.duration, 0)
-        let widths = Self.timeWidths(duration: duration)
+        if !force, applyProgress(new) { return }
+        let widths = timeWidths(forDuration: duration)
         // The cast button comes and goes with the list of TVs, the motion button with the picture, and the time labels grow
         // with the duration.
         let relayoutNeeded = new.castAvailable != model.castAvailable || abs(widths.elapsed - elapsedW) > 0.5
-            || new.hasPlayPause != model.hasPlayPause || new.hasTimeline != model.hasTimeline || new.canMotion != model.canMotion
+            || new.hasPlayPause != model.hasPlayPause || new.hasTimeline != model.hasTimeline || new.canMotion != model.canMotion || new.canPip != model.canPip
             || abs(widths.total - totalW) > 0.5
         model = new
         elapsedW = widths.elapsed
@@ -530,7 +577,7 @@ final class BottomBarView: NSView {
         subtitles.setAccessibilityValue(new.subtitlesOn ? Strings.subtitlesActive : Strings.subtitlesInactive)
         settings.isEnabled = new.hasMedia
         settings.isActive = new.gearOpen
-        pip.isEnabled = new.hasMedia && mode != .audio
+        pip.isEnabled = new.hasMedia && new.canPip
         cast.isActive = new.casting
         cast.setIcon(new.casting ? .castConnected : .cast)
         fullscreen.setIcon(new.fullscreen ? .fullscreenExit : .fullscreen)

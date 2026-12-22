@@ -1,6 +1,7 @@
 //! What each page of the panel lists: the summaries of the root rows and the entries of every subpage.
 
 use super::*;
+use lanterna_core::media::profile::BarSet;
 
 /// What the open file allows.
 pub(super) fn gear_capabilities(s: &MenuState) -> CommandCapabilities {
@@ -175,93 +176,95 @@ pub(super) fn build_view(view: GearView, g: &GearState) -> (Option<String>, Vec<
     let s = &g.menu;
     let subtitles = can_subtitles(s);
     match view {
-        GearView::Root if s.profile.slideshow => {
-            let can = gear_capabilities(s);
-            let mut items = vec![GearItem {
-                label: i18n::text(Key::MenuRotate).to_string(),
-                enabled: can.rotate,
-                kind: ItemKind::Subpanel {
-                    target: GearView::Rotate,
-                    icon: Some(Icon::RotateRight),
-                    value: format!("{}\u{b0}", s.rotation),
-                },
-            }];
-            if s.profile.view360 {
+        GearView::Root => match s.profile.bar {
+            BarSet::Picture => {
+                let can = gear_capabilities(s);
+                let mut items = vec![GearItem {
+                    label: i18n::text(Key::MenuRotate).to_string(),
+                    enabled: can.rotate,
+                    kind: ItemKind::Subpanel {
+                        target: GearView::Rotate,
+                        icon: Some(Icon::RotateRight),
+                        value: format!("{}\u{b0}", s.rotation),
+                    },
+                }];
+                if s.profile.view360 {
+                    items.push(GearItem {
+                        label: i18n::menu_360().to_string(),
+                        enabled: can.view360,
+                        kind: ItemKind::Subpanel {
+                            target: GearView::View360,
+                            icon: Some(Icon::View360),
+                            value: projection_summary(s),
+                        },
+                    });
+                }
                 items.push(GearItem {
-                    label: i18n::menu_360().to_string(),
-                    enabled: can.view360,
-                    kind: ItemKind::Subpanel {
-                        target: GearView::View360,
-                        icon: Some(Icon::View360),
-                        value: projection_summary(s),
-                    },
-                });
-            }
-            items.push(GearItem {
-                label: i18n::text(Key::SettingSlideshowInterval).to_string(),
-                enabled: true,
-                kind: ItemKind::Subpanel {
-                    target: GearView::SlideshowInterval,
-                    icon: Some(Icon::Timer),
-                    value: i18n::seek_step(s.slideshow_interval_secs),
-                },
-            });
-            (None, items)
-        }
-        GearView::Root => {
-            let mut items = vec![
-                GearItem {
-                    label: i18n::menu_speed().to_string(),
-                    enabled: s.has_media && s.profile.speed,
-                    kind: ItemKind::Subpanel {
-                        target: GearView::Speed,
-                        icon: Some(Icon::Speed),
-                        value: i18n::speed_label(s.speed),
-                    },
-                },
-                GearItem {
-                    label: i18n::menu_subtitles().to_string(),
-                    enabled: subtitles,
-                    kind: ItemKind::Subpanel {
-                        target: GearView::Subtitles,
-                        icon: Some(Icon::ClosedCaption),
-                        value: subtitle_summary(s),
-                    },
-                },
-            ];
-            if s.audio.len() > 1 {
-                items.push(GearItem {
-                    label: i18n::menu_audio().to_string(),
+                    label: i18n::text(Key::SettingSlideshowInterval).to_string(),
                     enabled: true,
                     kind: ItemKind::Subpanel {
-                        target: GearView::Audio,
-                        icon: Some(Icon::GraphicEq),
-                        value: audio_summary(s),
+                        target: GearView::SlideshowInterval,
+                        icon: Some(Icon::Timer),
+                        value: i18n::seek_step(s.slideshow_interval_secs),
                     },
                 });
+                (None, items)
             }
-            if !g.chapters.is_empty() && g.load.is_some() {
+            BarSet::Timeline | BarSet::Compact => {
+                let mut items = vec![
+                    GearItem {
+                        label: i18n::menu_speed().to_string(),
+                        enabled: s.has_media && s.profile.speed,
+                        kind: ItemKind::Subpanel {
+                            target: GearView::Speed,
+                            icon: Some(Icon::Speed),
+                            value: i18n::speed_label(s.speed),
+                        },
+                    },
+                    GearItem {
+                        label: i18n::menu_subtitles().to_string(),
+                        enabled: subtitles,
+                        kind: ItemKind::Subpanel {
+                            target: GearView::Subtitles,
+                            icon: Some(Icon::ClosedCaption),
+                            value: subtitle_summary(s),
+                        },
+                    },
+                ];
+                if s.audio.len() > 1 {
+                    items.push(GearItem {
+                        label: i18n::menu_audio().to_string(),
+                        enabled: true,
+                        kind: ItemKind::Subpanel {
+                            target: GearView::Audio,
+                            icon: Some(Icon::GraphicEq),
+                            value: audio_summary(s),
+                        },
+                    });
+                }
+                if !g.chapters.is_empty() && g.load.is_some() {
+                    items.push(GearItem {
+                        label: i18n::text(Key::AccChapters).to_string(),
+                        enabled: !g.casting,
+                        kind: ItemKind::Subpanel {
+                            target: GearView::Chapters,
+                            icon: Some(Icon::FormatListBulleted),
+                            value: chapter_summary(g),
+                        },
+                    });
+                }
                 items.push(GearItem {
-                    label: i18n::text(Key::AccChapters).to_string(),
-                    enabled: !g.casting,
+                    label: i18n::text(Key::MenuSleepTimer).to_string(),
+                    enabled: true,
                     kind: ItemKind::Subpanel {
-                        target: GearView::Chapters,
-                        icon: Some(Icon::FormatListBulleted),
-                        value: chapter_summary(g),
+                        target: GearView::Sleep,
+                        icon: Some(Icon::Bedtime),
+                        value: sleep_summary(&s.sleep),
                     },
                 });
+                (None, items)
             }
-            items.push(GearItem {
-                label: i18n::text(Key::MenuSleepTimer).to_string(),
-                enabled: true,
-                kind: ItemKind::Subpanel {
-                    target: GearView::Sleep,
-                    icon: Some(Icon::Bedtime),
-                    value: sleep_summary(&s.sleep),
-                },
-            });
-            (None, items)
-        }
+        },
         GearView::Rotate => (
             Some(i18n::text(Key::MenuRotate).to_string()),
             items_from_entries(menus::rotation_entries(s, gear_capabilities(s).rotate)),

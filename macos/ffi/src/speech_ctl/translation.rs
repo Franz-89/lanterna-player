@@ -227,7 +227,6 @@ impl Shared {
         if announce {
             self.message(SpeechMessage::TranslateStarting);
         }
-        self.menu_changed();
         match source {
             SubtitleSource::Generated(key) => self.translate_spawn(translate::Config {
                 source: Source::Generated { key: key.clone() },
@@ -282,7 +281,6 @@ impl Shared {
             lock(&self.inner).t_run = None;
             self.auto_finished(session, TOutcome::Failed(TFail::Unknown), false);
             self.error(SpeechMessage::TranslateUnknown);
-            self.menu_changed();
         }
     }
 
@@ -313,7 +311,6 @@ impl Shared {
             };
             self.message(message);
         }
-        self.menu_changed();
         self.sync_working();
     }
 

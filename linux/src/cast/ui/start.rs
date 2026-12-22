@@ -16,10 +16,7 @@ impl Inner {
     ) -> CastJob {
         let st = self.controller.state();
         let title = match self.controller.media() {
-            Some(info) if self.is_audio() => {
-                i18n::audio_window_title(&window::media_title(&info), info.artist.as_deref())
-            }
-            Some(info) => window::media_title(&info),
+            Some(info) => window::window_title(&info, self.profile()),
             None => lanterna_core::media::address::display_name(&path),
         };
         CastJob {

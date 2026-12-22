@@ -2,11 +2,11 @@ import AppKit
 import LanternaCore
 
 extension AppDelegate {
-    /// An audio file's cover comes after the file: the window and the system's Now Playing both show it. A video
-    /// (or a file without a cover) leaves them as they are.
+    /// A cover comes after the file when its profile says the cover stands for it (`artwork`): the window and the
+    /// system's Now Playing both show it. A video (or a file without a cover) leaves them as they are.
     func loadCover(_ info: MediaInfo) {
         covers.cancel()
-        guard info.kind == .audio, !SourceName.isAddress(info.path) else { return }
+        guard info.profile.artwork == .cover, !SourceName.isAddress(info.path) else { return }
         let path = info.path
         covers.load(path: path) { [weak self] image in
             self?.controls.setCover(image)
@@ -46,6 +46,8 @@ extension AppDelegate {
                 self?.openRefused("unsupported RAW format (\(maker))", notice: Strings.unsupportedRaw(maker))
             },
             failed: { [weak self] message in self?.openFailed("\(Strings.cannotOpen): \(message)") })
+        // The open is pending now: a gear panel that is up greys what needs a settled file.
+        controls.refreshGear()
     }
 
     /// The sheet of the window: "Play at full resolution" is the default button, Esc keeps the preview. With no
@@ -96,11 +98,12 @@ extension AppDelegate {
 
     /// Adds the file to the recent list (File > Apri recenti, the Dock and Finder). Not before the first
     /// frame: start-up does not wait for it. A `--measure` run leaves the list alone, and so does a picture: it leaves
-    /// no trace in the app's list, so none in the system's either. The decision is the media kind, not the extension.
-    func noteRecent(_ path: String, kind: MediaKind) {
+    /// no trace in the app's list, so none in the system's either. The decision is the profile's `history`, not the
+    /// extension.
+    func noteRecent(_ path: String, history: Bool) {
         // The system's list is shared with Finder and keeps the whole item: an address (with its user name, password
         // and query) stays in the app's own list only.
-        guard !measure, kind != .image, !SourceName.isAddress(path), controller?.settings?.rememberRecent ?? true else { return }
+        guard !measure, history, !SourceName.isAddress(path), controller?.settings?.rememberRecent ?? true else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.systemRecents.note(URL(fileURLWithPath: path)) }
     }
 
@@ -126,17 +129,17 @@ extension AppDelegate {
         nowPlaying?.mediaCleared()
         updateSleepInhibitor()
         covers.cancel()
-        window.setAudio(false)
+        window.setLayout(.full)
         controls.mediaFailed()
         showEmptyState(true)
         controls.showError(notice)
     }
 
     /// The empty state replaces the video while nothing plays.
-    func showEmptyState(_ visible: Bool, audio: Bool = false) {
+    func showEmptyState(_ visible: Bool, pictureless: Bool = false) {
         empty.isHidden = !visible
-        // No picture for audio: mpv draws nothing, and the controls view shows the cover.
-        videoView.isHidden = visible || audio
+        // A file without a picture of its own (a cover only): mpv draws nothing, and the controls view shows the cover.
+        videoView.isHidden = visible || pictureless
     }
 
     func openDropped(_ urls: [URL]) {

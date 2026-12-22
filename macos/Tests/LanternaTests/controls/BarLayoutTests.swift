@@ -1,3 +1,5 @@
+import AppKit
+import LanternaCore
 import XCTest
 @testable import Lanterna
 
@@ -108,10 +110,10 @@ final class BarLayoutTests: XCTestCase {
     }
 
     func testAudioBarIsOneRowWithoutTheVideoButtons() {
-        let minBar = BarLayout.barWidth(clientWidth: Theme.audioWindowMinW, mode: .audio)
-        let defaultBar = BarLayout.barWidth(clientWidth: Theme.audioWindowDefaultW, mode: .audio)
+        let minBar = BarLayout.barWidth(clientWidth: Theme.audioWindowMinW, mode: .compact)
+        let defaultBar = BarLayout.barWidth(clientWidth: Theme.audioWindowDefaultW, mode: .compact)
         for width in [minBar, defaultBar, 460] {
-            let l = BarLayout.frames(params(width, mode: .audio, pip: false, expand: 1))
+            let l = BarLayout.frames(params(width, mode: .compact, pip: false, expand: 1))
             XCTAssertEqual(l[.volume]?.width, Theme.audioVolumeW)
             for omitted in [BarItem.subtitles, .settings, .pip, .fullscreen] {
                 XCTAssertNil(l[omitted], "\(omitted) in the audio bar")
@@ -122,7 +124,7 @@ final class BarLayoutTests: XCTestCase {
             assertRowFits(width, l)
             for r in l.values { XCTAssertTrue(r.minY >= 0 && r.maxY <= Theme.audioBarH + 0.01) }
         }
-        let wide = BarLayout.frames(params(defaultBar, mode: .audio, pip: false, expand: 1))
+        let wide = BarLayout.frames(params(defaultBar, mode: .compact, pip: false, expand: 1))
         XCTAssertEqual(wide.sorted { $0.value.minX < $1.value.minX }.map(\.key),
                        [.previous, .playPause, .next, .mute, .volume, .elapsed, .seek, .total, .cast])
         XCTAssertEqual(wide[.previous]?.size, CGSize(width: Theme.audioButtonSize, height: Theme.audioButtonSize))
@@ -131,8 +133,8 @@ final class BarLayoutTests: XCTestCase {
     }
 
     func testSeekKnobClearsItsNeighboursAtBothExtremes() {
-        let audioMin = BarLayout.barWidth(clientWidth: Theme.audioWindowMinW, mode: .audio)
-        for (mode, minWidth, pad) in [(BarMode.full, Theme.barFullMinW, Theme.barPad), (.audio, audioMin, Theme.audioBarPad)] {
+        let audioMin = BarLayout.barWidth(clientWidth: Theme.audioWindowMinW, mode: .compact)
+        for (mode, minWidth, pad) in [(BarMode.full, Theme.barFullMinW, Theme.barPad), (.compact, audioMin, Theme.audioBarPad)] {
             for width in stride(from: Int(minWidth), through: Int(Theme.barMaxW), by: 1) {
                 for expand in [0, 0.1, 0.5, 1] as [CGFloat] {
                     let l = BarLayout.frames(params(CGFloat(width), mode: mode, expand: expand))
@@ -330,5 +332,72 @@ final class PipBarLayoutTests: XCTestCase {
         XCTAssertEqual(BarMode.pip.margin, 8)
         XCTAssertEqual(BarMode.pip.maxWidth, 240)
         XCTAssertEqual(BarMode.full.height, Theme.barH)
+    }
+
+    /// The bar mode is the file's `bar` set, with Picture-in-Picture over it; the compact set needs the small window.
+    func testTheBarModeFollowsTheBarSetOfTheProfile() {
+        for fullScreen in [false, true] {
+            XCTAssertEqual(BarMode.make(bar: .timeline, pip: false, fullScreen: fullScreen), .full)
+            XCTAssertEqual(BarMode.make(bar: .picture, pip: false, fullScreen: fullScreen), .picture)
+            for bar in [BarSet.timeline, .compact, .picture] {
+                XCTAssertEqual(BarMode.make(bar: bar, pip: true, fullScreen: fullScreen), .pip)
+            }
+        }
+        XCTAssertEqual(BarMode.make(bar: .compact, pip: false, fullScreen: false), .compact)
+        XCTAssertEqual(BarMode.make(bar: .compact, pip: false, fullScreen: true), .full)
+    }
+
+    func testEveryKindGetsTheBarOfItsProfile() {
+        let expected: [MediaKind: BarMode] = [.video: .full, .audio: .compact, .image: .picture]
+        XCTAssertEqual(Set(expected.keys), Set(mediaKinds()), "a new kind needs its bar mode here")
+        for kind in mediaKinds() {
+            let profile = mediaProfile(kind: kind, duration: 0, image: nil)
+            XCTAssertEqual(BarMode.make(bar: profile.bar, pip: false, fullScreen: false), expected[kind], "\(kind)")
+        }
+    }
+
+    /// `MediaInfo.profile` is the profile of its kind, duration and image details.
+    func testALoadedFilesProfileIsReadFromItsInfo() {
+        let info = MediaInfo(
+            path: "/a/b.mp3", duration: 120, title: nil, kind: .audio, artist: nil, album: nil, videoWidth: 0, videoHeight: 0,
+            tracks: [], chapters: [], resumePosition: nil, projection: Look360Defaults.flat, insta360MissingTwin: false,
+            insta360MissingLens: false, insta360Preview: false, videoRotation: 0, image: nil)
+        XCTAssertEqual(info.profile, mediaProfile(kind: .audio, duration: 120, image: nil))
+        XCTAssertEqual(info.profile.layout, .compact)
+    }
+}
+
+/// The controls view takes the layout and the bar set of the open file from its profile.
+@MainActor
+final class ControlsLayoutTests: XCTestCase {
+    private func view() -> ControlsView {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 500), styleMask: [.titled], backing: .buffered, defer: true)
+        let controls = ControlsView()
+        controls.frame = NSRect(x: 0, y: 0, width: 800, height: 500)
+        window.contentView?.addSubview(controls)
+        return controls
+    }
+
+    func testTheBarFollowsTheProfileAndFullScreenKeepsTheNormalBar() {
+        let controls = view()
+        XCTAssertEqual(controls.barMode, .full)
+        let audio = mediaProfile(kind: .audio, duration: 0, image: nil)
+        controls.setLayout(audio.layout, bar: audio.bar, fullScreen: false, topInset: 28)
+        XCTAssertEqual(controls.barMode, .compact)
+        XCTAssertEqual(controls.bottomBar.mode, .compact)
+        XCTAssertFalse(controls.audio.isHidden)
+        controls.setLayout(audio.layout, bar: audio.bar, fullScreen: true, topInset: 0)
+        XCTAssertEqual(controls.barMode, .full)
+        XCTAssertFalse(controls.audio.isHidden, "the large cover stays in full screen")
+        let picture = mediaProfile(kind: .image, duration: 0, image: nil)
+        controls.setLayout(picture.layout, bar: picture.bar, fullScreen: false, topInset: 28)
+        XCTAssertEqual(controls.barMode, .picture)
+        XCTAssertTrue(controls.audio.isHidden)
+        let video = mediaProfile(kind: .video, duration: 0, image: nil)
+        controls.setLayout(video.layout, bar: video.bar, fullScreen: false, topInset: 28)
+        XCTAssertEqual(controls.barMode, .full)
+        XCTAssertEqual(controls.windowLayout, .full)
+        controls.setPip(true)
+        XCTAssertEqual(controls.barMode, .pip)
     }
 }

@@ -351,15 +351,24 @@ pub fn rows_with(s: &Settings, speech_bytes: u64, models_view: &ModelsView) -> V
                 on: s.translate_auto,
             },
         },
-        Row {
-            id: RowId::SaveSubtitles,
-            detail: None,
-            disabled: Vec::new(),
-            label: i18n::text(i18n::Key::SettingSaveSubtitles),
-            hint: Some(i18n::text(i18n::Key::SettingSaveSubtitlesHint)),
-            control: Control::Switch {
-                on: s.save_subtitles_next_to_video,
-            },
+        // A sandbox that cannot write next to the videos would only promise a file that never comes.
+        if crate::platform::sandbox::can_write_beside_videos() {
+            Row {
+                id: RowId::SaveSubtitles,
+                detail: None,
+                disabled: Vec::new(),
+                label: i18n::text(i18n::Key::SettingSaveSubtitles),
+                hint: Some(i18n::text(i18n::Key::SettingSaveSubtitlesHint)),
+                control: Control::Switch {
+                    on: s.save_subtitles_next_to_video,
+                },
+            }
+        } else {
+            Row::info(
+                RowId::SaveSubtitles,
+                i18n::text(i18n::Key::SettingSaveSubtitles),
+                i18n::text(i18n::Key::SettingSaveSubtitlesSandboxed).to_owned(),
+            )
         },
         Row {
             id: RowId::SpeechSpace,

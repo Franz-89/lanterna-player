@@ -8,15 +8,17 @@
 //! duration made by the core's generator off the main thread.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
 use gtk::{gio, glib};
 use lanterna_core::media::address;
-use lanterna_core::{MediaInfo, MediaKind, MediaProfile, ThumbnailGenerator, engine::mpv::MpvLib};
+use lanterna_core::media::profile::Artwork;
+use lanterna_core::{MediaInfo, MediaProfile, ThumbnailGenerator, engine::mpv::MpvLib};
 
 use crate::app::controller::{Controller, Update};
 use crate::app::startup;
