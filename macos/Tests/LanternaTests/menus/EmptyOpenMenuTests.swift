@@ -243,7 +243,16 @@ import Testing
         #expect(!(try list("VIDEO_EXTENSIONS")).isEmpty)
         #expect(extensions(of: .video) == (try list("VIDEO_EXTENSIONS")))
         #expect(extensions(of: .audio) == (try list("AUDIO_EXTENSIONS")))
-        #expect(extensions(of: .image) == (try list("IMAGE_EXTENSIONS")))
+        // The picture list is one table of `"ext" => Format` pairs in `core/src/image/format.rs`; the ones after
+        // `windows_only` are not in the Mac list.
+        let imageURL = coreURL.deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("image/format.rs")
+        let imageSource = try String(contentsOf: imageURL, encoding: .utf8)
+        let table = try #require(imageSource.range(of: "image_extensions! {\n"))
+        let rest = imageSource[table.upperBound...]
+        let end = try #require(rest.range(of: "windows_only"))
+        let images = rest[..<end.lowerBound].split(separator: "\"").enumerated().filter { $0.offset % 2 == 1 }.map { String($0.element) }
+        #expect(extensions(of: .image) == images)
     }
 
     /// The audio document type exists, is a viewer like the video one, and every audio extension reaches it.
