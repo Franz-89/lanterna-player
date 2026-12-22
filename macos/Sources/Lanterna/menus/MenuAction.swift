@@ -113,6 +113,8 @@ enum MenuAction: Equatable {
     /// The seconds each picture shows in a slideshow.
     case slideshowInterval(UInt32)
     case imageFit, imageActualSize, imageZoomIn, imageZoomOut
+    /// Shows or hides the information panel of the picture.
+    case showImageInfo
 }
 
 /// The intro marking, for its submenu.

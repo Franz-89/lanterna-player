@@ -97,6 +97,14 @@ final class ControlsController: NSObject {
         createdStatistics = created
         return created
     }
+    /// The information panel of a picture: made the first time it opens.
+    private(set) var createdImageInfo: ImageInfoPanel?
+    var imageInfoPanel: ImageInfoPanel {
+        if let createdImageInfo { return createdImageInfo }
+        let created = ImageInfoPanel(controls: self)
+        createdImageInfo = created
+        return created
+    }
     /// The phone remote control: made the first time the user opens it; nothing listens before.
     private(set) var createdPhoneRemote: PhoneRemoteController?
     var phoneRemote: PhoneRemoteController {
@@ -256,6 +264,7 @@ final class ControlsController: NSObject {
         reloadSubtitlePreferences()
         preview.fileChanged(loaded)
         createdStatistics?.fileChanged()
+        createdImageInfo?.fileChanged()
         createdPhoneRemote?.fileChanged()
         look.fileLoaded(loaded)
         if look.is360 { fillScreen = false }
@@ -306,7 +315,9 @@ final class ControlsController: NSObject {
         abLoop = .off
         rotation = 0
         shuffled = false
-        if settingsPanel?.playlistOpen == true || settingsPanel?.statisticsOpen == true { settingsPanel?.close() }
+        if settingsPanel?.playlistOpen == true || settingsPanel?.statisticsOpen == true || settingsPanel?.imageInfoOpen == true {
+            settingsPanel?.close()
+        }
         subtitleDelay = 0
         audioDelay = 0
         scrub = nil

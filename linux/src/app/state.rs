@@ -140,6 +140,8 @@ pub(crate) struct State {
     pub(crate) full_question: Option<crate::dialogs::ui::FullQuestion>,
     /// The statistics panel's once-a-second refresh, while that panel is open.
     pub(crate) statistics_poll: Option<crate::panels::statistics::Poll>,
+    /// The picture information panel is open: cleared when it closes, so a late read is dropped.
+    pub(crate) image_info_poll: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// The settings or the about panel is open (or sliding in).
     pub(crate) panel_open: bool,
     /// The part of the panel the button went down on.
@@ -369,6 +371,7 @@ impl Controls {
                 closing: false,
                 full_question: None,
                 statistics_poll: None,
+                image_info_poll: None,
                 panel_open: false,
                 panel_pressed: None,
                 licences: None,

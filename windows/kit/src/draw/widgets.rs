@@ -22,6 +22,8 @@ pub enum WidgetId {
     Rotate,
     /// Image mode: starts or stops the slideshow.
     Slideshow,
+    /// Image mode: opens or closes the information panel of the picture.
+    Info,
     Settings,
     Pip,
     /// Opens the list of TVs (shown only when one is known).

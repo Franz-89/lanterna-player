@@ -95,6 +95,7 @@ impl App {
             topmost: false,
             settings_open: false,
             statistics_poll: None,
+            image_info_poll: None,
             address_dialog_open: false,
             about_open: false,
             shortcuts_open: false,
@@ -307,6 +308,7 @@ impl App {
         self.stop_phone_remote();
         self.intro_closed();
         self.stop_statistics_poll();
+        self.stop_image_info();
         self.save_settings();
         // SAFETY: plain window calls on our own window.
         unsafe {
@@ -365,6 +367,7 @@ impl App {
             self.stop_phone_remote();
             self.intro_closed();
             self.stop_statistics_poll();
+            self.stop_image_info();
             self.auto.question_withdrawn(false);
             self.save_settings();
             // SAFETY: plain window calls on our own window.

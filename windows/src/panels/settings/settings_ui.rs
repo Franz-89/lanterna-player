@@ -14,7 +14,9 @@ use crate::draw::widgets::WidgetId;
 use crate::input::Mods;
 use crate::panels::overlay::OverlayKind;
 use crate::panels::overlay_input::{OverlayModel, nav_key, scroll_key};
-use crate::panels::settings::settings_panel::{self, Outcome, Part, RowId, SettingsPanel};
+use crate::panels::settings::settings_panel::{
+    self, Outcome, PanelKey, Part, RowId, SettingsPanel,
+};
 use crate::theme;
 use crate::video::engine::CoreEvent;
 
@@ -107,6 +109,7 @@ impl App {
         let focus_visible = self.gear_ref().is_some_and(|g| g.focus_visible);
         self.release_gear_capture();
         self.stop_statistics_poll();
+        self.stop_image_info();
         self.remote.panel_open = false;
         self.settings_open = false;
         self.about_open = false;
@@ -275,6 +278,7 @@ impl App {
             && !self.playlist_open
             && !self.gear_open
             && self.statistics_poll.is_none()
+            && self.image_info_poll.is_none()
             && !self.remote.panel_open
     }
 
@@ -417,7 +421,7 @@ impl App {
                 self.close_settings();
                 return true;
             }
-            v if v == VK_OEM_COMMA.0 && mods.ctrl && self.statistics_poll.is_none() => {
+            v if v == VK_OEM_COMMA.0 && mods.ctrl && !self.info_panel_open() => {
                 self.close_settings();
                 return true;
             }
@@ -433,6 +437,10 @@ impl App {
                     return true;
                 }
                 match nav_key(vk, mods) {
+                    // No row of the picture information takes them: they step to another picture.
+                    Some(PanelKey::Left | PanelKey::Right) if self.image_info_poll.is_some() => {
+                        return false;
+                    }
                     Some(key) => key,
                     None => return false,
                 }

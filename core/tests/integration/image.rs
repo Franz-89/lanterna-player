@@ -1093,3 +1093,97 @@ fn a_camera_file_shown_through_its_preview_is_developed_in_place_without_a_new_l
         f.player.shutdown();
     });
 }
+
+/// A TIFF payload with Make, Model, orientation 6 and ISO 200.
+fn exif_with_orientation_6() -> Vec<u8> {
+    fn entry(out: &mut Vec<u8>, tag: u16, kind: u16, count: u32, value: [u8; 4]) {
+        out.extend_from_slice(&tag.to_le_bytes());
+        out.extend_from_slice(&kind.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&value);
+    }
+    let mut t = b"II\x2A\0\x08\0\0\0".to_vec();
+    // IFD0 at 8: four entries end at 62, the EXIF IFD (one entry) at 62 ends at 80.
+    t.extend_from_slice(&4u16.to_le_bytes());
+    entry(&mut t, 0x010F, 2, 6, 80u32.to_le_bytes());
+    entry(&mut t, 0x0110, 2, 13, 86u32.to_le_bytes());
+    entry(&mut t, 0x0112, 3, 1, [6, 0, 0, 0]);
+    entry(&mut t, 0x8769, 4, 1, 62u32.to_le_bytes());
+    t.extend_from_slice(&0u32.to_le_bytes());
+    t.extend_from_slice(&1u16.to_le_bytes());
+    entry(&mut t, 0x8827, 3, 1, [200, 0, 0, 0]);
+    t.extend_from_slice(&0u32.to_le_bytes());
+    t.extend_from_slice(b"Canon\0Canon EOS R5\0");
+    t
+}
+
+fn info_text(rows: &[lanterna_core::InfoRow], field: lanterna_core::InfoField) -> Option<&str> {
+    rows.iter()
+        .find(|r| r.field == field)
+        .and_then(|r| match &r.value {
+            lanterna_core::InfoValue::Text(text) => Some(text.as_str()),
+            lanterna_core::InfoValue::Present => None,
+        })
+}
+
+#[test]
+fn image_info_reads_the_original_file_and_uses_the_shown_orientation() {
+    use lanterna_core::InfoField;
+    run_mpv(60, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        // A 24 x 16 JPEG whose EXIF turns it upright to 16 x 24.
+        let mut plain = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new(&mut plain)
+            .encode(
+                &[120u8; 24 * 16 * 3],
+                24,
+                16,
+                image::ExtendedColorType::Rgb8,
+            )
+            .unwrap();
+        let exif = exif_with_orientation_6();
+        let mut jpeg = plain[..2].to_vec();
+        jpeg.extend_from_slice(&[0xFF, 0xE1]);
+        jpeg.extend_from_slice(&((exif.len() + 8) as u16).to_be_bytes());
+        jpeg.extend_from_slice(b"Exif\0\0");
+        jpeg.extend_from_slice(&exif);
+        jpeg.extend_from_slice(&plain[2..]);
+        let photo = write_file(dir.path(), "photo.jpg", &jpeg);
+        let svg = write_file(
+            dir.path(),
+            "icon.svg",
+            br#"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="16"><rect width="32" height="16" fill="red"/></svg>"#,
+        );
+
+        let f = start(&dll, |_| {});
+        assert_eq!(f.player.image_info().unwrap(), None);
+
+        open_path_and_wait(&f, &photo);
+        let rows = f
+            .player
+            .image_info()
+            .unwrap()
+            .expect("rows for a loaded picture");
+        assert_eq!(info_text(&rows, InfoField::FileName), Some("photo.jpg"));
+        assert_eq!(info_text(&rows, InfoField::Format), Some("JPEG"));
+        assert_eq!(info_text(&rows, InfoField::Size), Some("16 \u{d7} 24"));
+        assert!(info_text(&rows, InfoField::FileSize).is_some_and(|t| t.ends_with(" B")));
+        assert_eq!(info_text(&rows, InfoField::Camera), Some("Canon EOS R5"));
+        assert_eq!(info_text(&rows, InfoField::Exposure), Some("ISO 200"));
+        assert_eq!(info_text(&rows, InfoField::Taken), None);
+
+        // A converted picture: the rows are those of the SVG, not of the PNG mpv shows.
+        open_path_and_wait(&f, &svg);
+        let rows = f
+            .player
+            .image_info()
+            .unwrap()
+            .expect("rows for a converted picture");
+        assert_eq!(info_text(&rows, InfoField::FileName), Some("icon.svg"));
+        assert_eq!(info_text(&rows, InfoField::Format), Some("SVG"));
+        // The pixels are those of our rendering: a drawing has none.
+        assert_eq!(info_text(&rows, InfoField::Size), None);
+        assert_eq!(info_text(&rows, InfoField::Camera), None);
+        f.player.shutdown();
+    });
+}

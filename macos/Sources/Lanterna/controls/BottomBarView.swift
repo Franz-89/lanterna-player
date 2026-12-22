@@ -19,6 +19,7 @@ final class BottomBarView: NSView {
     var onZoom: (() -> Void)?
     var onRotate: (() -> Void)?
     var onSlideshow: (() -> Void)?
+    var onInfo: (() -> Void)?
     /// The cast button, with itself as the anchor of the list that opens.
     var onCast: ((NSView) -> Void)?
     /// The compact bar's own buttons.
@@ -48,10 +49,11 @@ final class BottomBarView: NSView {
     let settings = IconButton(icon: .settings, size: Theme.panelIconSize, label: Strings.settingsTitle)
     let pip = IconButton(icon: .pictureInPictureAlt, size: Theme.panelIconSize, label: Strings.pictureInPicture)
     let fullscreen = IconButton(icon: .fullscreen, size: Theme.panelIconSize, label: Strings.fullscreen)
-    /// The picture bar: fit or actual size, a quarter turn, and the slideshow.
+    /// The picture bar: fit or actual size, a quarter turn, the slideshow, and the information of the picture.
     let zoom = IconButton(icon: .zoomIn, size: Theme.panelIconSize, label: Strings.text(.zoomActual))
     let rotate = IconButton(icon: .rotateRight, size: Theme.panelIconSize, label: Strings.text(.rotateClockwise))
     let slideshow = IconButton(icon: .slideshow, size: Theme.panelIconSize, label: Strings.text(.slideshow))
+    let info = IconButton(icon: .info, size: Theme.panelIconSize, label: Strings.text(.imageInfo))
 
     /// Only built when Picture-in-Picture first opens.
     lazy var restore = IconButton(icon: .fullscreenExit, size: Theme.panelIconSize, label: Strings.pipRestore)
@@ -105,6 +107,7 @@ final class BottomBarView: NSView {
         subtitles.activeStyle = .underline
         settings.activeStyle = .turned
         slideshow.activeStyle = .tintAndUnderline
+        info.activeStyle = .tintAndUnderline
         zoom.activeStyle = .tint
         previous.onClick = { [weak self] in self?.onPrevious?() }
         playPause.onClick = { [weak self] in self?.onPlayPause?() }
@@ -123,6 +126,7 @@ final class BottomBarView: NSView {
         zoom.onClick = { [weak self] in self?.onZoom?() }
         rotate.onClick = { [weak self] in self?.onRotate?() }
         slideshow.onClick = { [weak self] in self?.onSlideshow?() }
+        info.onClick = { [weak self] in self?.onInfo?() }
         volume.onDraggingChanged = { [weak self] _ in self?.syncVolumeExpand() }
         hookAccessibilityFocus()
         apply(model, force: true)
@@ -270,7 +274,7 @@ final class BottomBarView: NSView {
     private func applyIconSizes() {
         let small = mode == .audio ? Theme.audioIconSize : Theme.panelIconSize
         let big = mode == .audio ? Theme.audioPlayIconSize : Theme.barIconSize
-        for button in [previous, next, mute, cast, subtitles, settings, pip, fullscreen, zoom, rotate, slideshow] {
+        for button in [previous, next, mute, cast, subtitles, settings, pip, fullscreen, zoom, rotate, slideshow, info] {
             button.setIcon(button.icon, size: small)
         }
         playPause.setIcon(playPause.icon, size: big)
@@ -279,7 +283,7 @@ final class BottomBarView: NSView {
     private var controls: [(BarItem, NSView)] {
         [(.previous, previous), (.playPause, playPause), (.next, next), (.mute, mute), (.volume, volume), (.elapsed, elapsed),
          (.seek, seek), (.total, total), (.subtitles, subtitles), (.settings, settings), (.pip, pip), (.cast, cast),
-         (.fullscreen, fullscreen), (.zoom, zoom), (.rotate, rotate), (.slideshow, slideshow)]
+         (.fullscreen, fullscreen), (.zoom, zoom), (.rotate, rotate), (.slideshow, slideshow), (.info, info)]
     }
 
     // MARK: Keyboard focus
@@ -439,6 +443,7 @@ final class BottomBarView: NSView {
         settings.setAccessibilityLabel(Strings.settingsTitle)
         rotate.setAccessibilityLabel(Strings.text(.rotateClockwise))
         slideshow.setAccessibilityLabel(Strings.text(.slideshow))
+        info.setAccessibilityLabel(Strings.text(.imageInfo))
         pip.setAccessibilityLabel(Strings.pictureInPicture)
         cast.setAccessibilityLabel(Strings.text(.accCast))
         restore.setAccessibilityLabel(Strings.pipRestore)
@@ -531,6 +536,8 @@ final class BottomBarView: NSView {
         slideshow.isEnabled = new.canSlideshow
         slideshow.isActive = new.slideshowOn
         slideshow.setAccessibilityLabel(Strings.text(new.slideshowOn ? .slideshowStop : .slideshowStart))
+        info.isEnabled = new.canInfo
+        info.isActive = new.infoOpen
         syncVolumeExpand()
     }
 }

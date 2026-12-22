@@ -852,7 +852,7 @@ pub(crate) fn chapter_entries(s: &MenuState, timestamps: bool) -> Vec<Entry> {
 
 /// The entries of the menu for `s`, in display order.
 pub fn build(s: &MenuState) -> Vec<Entry> {
-    let scope = KeyScope::for_state(s.has_media, s.profile, s.is_360);
+    let scope = KeyScope::for_state(s.has_media, s.profile);
     let can = lanterna_core::media::commands::capabilities(
         &lanterna_core::media::commands::CommandContext {
             has_media: s.has_media,
@@ -968,8 +968,19 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
     )];
     if s.profile.zoom_pan {
         video_items.push(zoom_submenu(s, scope));
+        video_items.push(plain(
+            Action::ShowImageInfo,
+            menu_keys(
+                strings::text(Key::ImageInfo),
+                &[Command::ShowImageInfo],
+                scope,
+            ),
+            false,
+            s.has_media && !s.pip,
+        ));
     }
-    let rotate_label = if scope == KeyScope::Image {
+    // R turns the picture, and in the 360 view (where Rotate is off) it resets the view instead.
+    let rotate_label = if scope == KeyScope::Image && !s.is_360 {
         menu_keys(
             strings::text(Key::MenuRotate),
             &[Command::RotateStep(1)],

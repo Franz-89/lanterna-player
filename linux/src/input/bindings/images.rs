@@ -109,4 +109,11 @@ pub(super) static ROWS: &[Binding] = &[
         T::Images,
         Text::RotateCounterclockwise,
     ),
+    row(
+        Ch('i'),
+        Plain,
+        C::ShowImageInfo,
+        T::Images,
+        Text::ShortcutImageInfo,
+    ),
 ];

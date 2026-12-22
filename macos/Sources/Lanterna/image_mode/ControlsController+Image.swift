@@ -5,16 +5,20 @@ import LanternaCore
 /// the menus. Every one of them acts on a flat picture only; the core holds the zoom, pan and slideshow.
 extension ControlsController {
     /// The mode the keyboard shortcuts act in for what is open now.
-    var keyScope: KeyScope { keyScopeForState(hasMedia: hasMedia, profile: profile, is360: look.is360) }
+    var keyScope: KeyScope { keyScopeForState(hasMedia: hasMedia, profile: profile) }
 
-    /// A flat picture is open: zoom, pan, the image keys and the slideshow apply.
+    /// A picture is open, flat or shown as a 360 view: the image keys and the slideshow apply. In the 360 view
+    /// the zoom and fit keys act on the view instead (`KeyAction.viewInstead`).
     var isImageScope: Bool { keyScope == .image }
+
+    /// A picture is open and flat: zoom and pan act on the picture itself.
+    var isFlatPicture: Bool { isImageScope && !look.is360 }
 
     /// The bar is the picture bar (a 360 picture keeps it, with the zoom and rotation off).
     var hasImageBar: Bool { hasMedia && profile.zoomPan }
 
     /// The zoom and pan of the picture now.
-    var imageViewState: ImageViewState? { isImageScope ? player?.currentImageView() : nil }
+    var imageViewState: ImageViewState? { isFlatPicture ? player?.currentImageView() : nil }
 
     /// Whether the picture is zoomed past Fit.
     var imageZoomed: Bool { imageViewState.map { !$0.fit } ?? false }
@@ -23,7 +27,7 @@ extension ControlsController {
     var canSlideshow: Bool { hasMedia && profile.slideshow && (state.slideshow || (folder?.count ?? 0) > 1) }
 
     /// The zoom button and keys: a flat picture.
-    var canZoomImage: Bool { isImageScope }
+    var canZoomImage: Bool { isFlatPicture }
 
     // MARK: Zoom
 

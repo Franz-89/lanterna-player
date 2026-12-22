@@ -19,6 +19,12 @@ final class SpherePass {
         var lenses: DualFisheye?
         /// Strip geometry of a GoPro MAX cubemap (`Eac`), `nil` for other projections.
         var eac: EacLayout? = nil
+        /// The rotation the picture carries (`Projection.levelMatrix`): the camera's levelling of a dual fisheye or
+        /// the pose of an equirectangular picture; `nil` without one.
+        var pose: [Double]? = nil
+        /// Where the middle of the picture lies on the sphere, degrees right and up (`Projection.centre`).
+        var centerH = 0.0
+        var centerV = 0.0
         /// Whether the horizon is levelled with the camera's motion data (the "Level horizon" setting).
         var level = true
     }
@@ -32,16 +38,16 @@ final class SpherePass {
         return fallback
     }
 
-    /// The rotation the shader applies before it looks the lenses up: the camera's own when the file has
-    /// motion data and levelling is on, else the identity (`DualFisheye::level` in the core).
     /// The five distortion coefficients of a lens (k1 ... k5), zero-filled when the core sent fewer
     /// (a plain equidistant lens sends none).
     static func distortion(_ lens: FisheyeLens) -> [Double] {
         Array((lens.k + [Double](repeating: 0, count: 5)).prefix(5))
     }
 
+    /// The rotation the shader applies before it looks the picture up: the one the file carries (camera
+    /// motion data or the pose of a panorama) when levelling is on, else the identity.
     static func levelRotation(_ p: Parameters) -> [Double] {
-        guard p.level, let m = p.lenses?.level, m.count == 9 else { return [1, 0, 0, 0, 1, 0, 0, 0, 1] }
+        guard p.level, let m = p.pose, m.count == 9 else { return [1, 0, 0, 0, 1, 0, 0, 0, 1] }
         return m.map { min(max($0, -1), 1) }
     }
 
@@ -92,6 +98,11 @@ final class SpherePass {
         set1("uFov", p.view.fov)
         set1("uCovH", p.coverageH)
         set1("uCovV", p.coverageV)
+        set1("uOffH", p.centerH)
+        set1("uOffV", p.centerV)
+        // Row-major rows, so the shader's `uLevel * d` is the core's `level * d`. Always set: the
+        // equirectangular path turns its rays by it too (the identity without a pose).
+        glUniformMatrix3fv(uniforms["uLevel"] ?? -1, 1, GLboolean(GL_TRUE), Self.levelRotation(p).map { GLfloat($0) })
         let stereo: GLint = p.stereo == .topBottom ? 1 : p.stereo == .leftRight ? 2 : 0
         glUniform1i(uniforms["uStereo"] ?? -1, stereo)
         let mode: GLint = p.eac != nil ? 2 : p.lenses != nil ? 1 : 0
@@ -107,8 +118,6 @@ final class SpherePass {
                 glUniform4f(uniforms[name + "K"] ?? -1, GLfloat(k[0]), GLfloat(k[1]), GLfloat(k[2]), GLfloat(k[3]))
                 glUniform1f(uniforms[name + "K5"] ?? -1, GLfloat(k[4]))
             }
-            // Row-major rows, so the shader's `uLevel * d` is the core's `level * d`.
-            glUniformMatrix3fv(uniforms["uLevel"] ?? -1, 1, GLboolean(GL_TRUE), Self.levelRotation(p).map { GLfloat($0) })
         }
         glBindVertexArray(vao)
         glDrawArrays(GLenum(GL_TRIANGLES), 0, 3)
@@ -137,8 +146,14 @@ final class SpherePass {
 extension SpherePass.Parameters {
     /// Where the player looks now, on `projection` (its `shownProjection()`).
     init(player: Player, projection: Projection, level: Bool) {
+        self.init(view: player.view(), projection: projection, level: level)
+    }
+
+    /// The view `view` on `projection`.
+    init(view: ViewState, projection: Projection, level: Bool) {
         self.init(
-            view: player.view(), stereo: projection.stereo, coverageH: projection.coverageH, coverageV: projection.coverageV,
-            lenses: projection.lenses, eac: projection.eac, level: level)
+            view: view, stereo: projection.stereo, coverageH: projection.coverageH, coverageV: projection.coverageV,
+            lenses: projection.lenses, eac: projection.eac, pose: projection.levelMatrix,
+            centerH: projection.centre.h, centerV: projection.centre.v, level: level)
     }
 }

@@ -326,7 +326,7 @@ impl Shared {
         f.guard = None;
         f.pending = None;
         f.chosen = None;
-        f.detect = if source_address.is_none() && image.is_none() {
+        f.detect = if source_address.is_none() {
             spawn_detection(target)
         } else {
             None
@@ -357,6 +357,7 @@ impl Shared {
             v.override_ = None;
         }
         v.detected = None;
+        v.picture = image.is_some();
         v.track = None;
         v.dynamic = None;
         Ok(())

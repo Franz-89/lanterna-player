@@ -28,7 +28,9 @@ mod fisheye;
 pub(crate) mod matroska;
 mod motion;
 mod mp4;
+mod picture;
 mod types;
+mod xmp;
 
 pub use detection::*;
 use matroska::*;
@@ -36,5 +38,7 @@ pub use motion::*;
 pub(crate) use mp4::*;
 pub use types::*;
 
+#[cfg(test)]
+mod picture_tests;
 #[cfg(test)]
 mod tests;

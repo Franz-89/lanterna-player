@@ -19,6 +19,7 @@ import Testing
         #expect(BarTooltips.text(.fullscreen, c) == "\(Strings.fullscreen) (f)")
         c.fullscreen = true
         #expect(BarTooltips.text(.fullscreen, c) == "\(Strings.windowed) (f)")
+        #expect(BarTooltips.text(.info, c) == "\(Strings.text(.imageInfo)) (i)")
     }
 
     @Test func buttonsWithoutAKeyShowOnlyTheName() {

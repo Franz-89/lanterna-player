@@ -1,7 +1,9 @@
-//! Image format classification, content sniffing, EXIF orientation, conversion and mpv load options.
+//! Image format classification, content sniffing, EXIF orientation, metadata, info rows, conversion and mpv load options.
 
 pub(crate) mod convert;
 pub mod format;
+pub mod info;
+pub mod meta;
 pub mod orientation;
 pub mod playback;
 pub(crate) mod prepare;
@@ -12,6 +14,8 @@ pub mod steps;
 pub mod view;
 
 pub use format::{ImageFormat, format_of_path};
+pub use info::{InfoFacts, InfoField, InfoRow, InfoValue, info_rows};
+pub use meta::{Exif, ImageMeta, Taken};
 pub use orientation::rotation;
 pub use playback::{TIMELINE_MIN_SECS, has_timeline, load_options};
 pub use slideshow::Slideshow;

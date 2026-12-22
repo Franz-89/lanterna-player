@@ -105,6 +105,7 @@ impl App {
             .to_string(),
             WidgetId::Rotate => strings::text(strings::Key::RotateClockwise).to_string(),
             WidgetId::Slideshow => strings::text(strings::Key::Slideshow).to_string(),
+            WidgetId::Info => strings::text(strings::Key::ImageInfo).to_string(),
             WidgetId::Settings => strings::settings_title().to_string(),
             WidgetId::Pip => strings::picture_in_picture().to_string(),
             WidgetId::Cast => strings::text(strings::Key::AccCast).to_string(),
@@ -172,7 +173,10 @@ impl App {
         if id.is_prompt() {
             info.help = ui.prompts.description(id).map(str::to_owned);
         }
-        if matches!(id, WidgetId::Subtitles | WidgetId::Slideshow) {
+        if matches!(
+            id,
+            WidgetId::Subtitles | WidgetId::Slideshow | WidgetId::Info
+        ) {
             info.toggle = Some(w.active);
         }
         if matches!(id, WidgetId::Volume | WidgetId::Mute) && self.passthrough_active() {
@@ -230,7 +234,11 @@ impl App {
         };
         let offscreen =
             (!id.is_empty_state() && !id.is_prompt() && !self.controls_visible) || collapsed_volume;
-        let toggle = matches!(id, WidgetId::Subtitles | WidgetId::Slideshow).then_some(w.active);
+        let toggle = matches!(
+            id,
+            WidgetId::Subtitles | WidgetId::Slideshow | WidgetId::Info
+        )
+        .then_some(w.active);
         let value = match id {
             WidgetId::Seek => Some(
                 ctx.playback

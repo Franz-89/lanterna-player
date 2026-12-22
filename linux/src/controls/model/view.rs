@@ -189,6 +189,14 @@ impl Bar {
                 size: icon_s,
             };
         });
+        set(self, WidgetId::Info, &|w| {
+            w.enabled = v.has_media && v.profile.zoom_pan;
+            w.active = v.image_info_open;
+            w.kind = Kind::Icon {
+                icon: Icon::Info,
+                size: icon_s,
+            };
+        });
         set(self, WidgetId::Settings, &|w| {
             w.enabled = v.has_media;
             w.active = v.gear_open;

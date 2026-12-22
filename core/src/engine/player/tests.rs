@@ -20,6 +20,8 @@ fn levelled_view(track: Option<(u64, Arc<UpTrack>)>) -> V360 {
     V360 {
         override_: None,
         detected: Some(projection),
+        picture: false,
+        redraw_slope: 0,
         projection,
         view: ViewState::initial(&projection),
         active: true,
@@ -695,4 +697,106 @@ fn an_equirectangular_choice_keeps_the_projection_of_a_camera_picture() {
     v.detected = Some(Projection::flat());
     v.override_ = Some(ProjectionOverride::Equirectangular { stereo: mono });
     assert_eq!(v.effective().kind, ProjectionKind::Equirectangular);
+}
+
+/// A panorama picture of `coverage_h` degrees across, off the middle of the sphere, with a pose.
+fn panorama(coverage_h: f64) -> Projection {
+    use crate::video360::projection::{ProjectionKind, ProjectionSource};
+    Projection {
+        kind: ProjectionKind::Equirectangular,
+        source: ProjectionSource::Metadata,
+        coverage_h,
+        coverage_v: 90.0,
+        center_h: 40.0,
+        center_v: 10.0,
+        yaw: 40.0,
+        pitch: 10.0,
+        level: Some([[1.0, 0.0, 0.0], [0.0, 0.9, -0.4], [0.0, 0.4, 0.9]]),
+        ..Projection::flat()
+    }
+}
+
+fn file_view(picture: bool, detected: Option<Projection>) -> V360 {
+    let mut v = unlevelled_view(None);
+    v.picture = picture;
+    v.detected = detected;
+    v
+}
+
+#[test]
+fn a_picture_opens_as_a_sphere_only_when_it_covers_one() {
+    use crate::video360::projection::ProjectionKind;
+    let whole = panorama(360.0);
+    let half = panorama(180.0);
+    // A picture that covers the sphere opens in it; a narrower one opens flat.
+    assert_eq!(file_view(true, Some(whole)).effective(), whole);
+    assert_eq!(
+        file_view(true, Some(panorama(358.9))).effective(),
+        Projection::flat()
+    );
+    assert_eq!(file_view(true, Some(half)).effective(), Projection::flat());
+    assert_eq!(file_view(true, None).effective(), Projection::flat());
+    // A video takes what its metadata says, as before.
+    assert_eq!(file_view(false, Some(half)).effective(), half);
+    // The camera's two circles are a whole sphere.
+    let dual = unlevelled_view(None).detected.unwrap();
+    assert_eq!(
+        file_view(true, Some(dual)).effective().kind,
+        ProjectionKind::DualFisheye
+    );
+}
+
+#[test]
+fn on_uses_the_coverage_the_place_and_the_pose_of_the_picture() {
+    use crate::video360::projection::{
+        ProjectionKind, ProjectionOverride, ProjectionSource, StereoLayout,
+    };
+    let half = panorama(180.0);
+    let mut v = file_view(true, Some(half));
+    v.override_ = Some(ProjectionOverride::Equirectangular {
+        stereo: StereoLayout::Mono,
+    });
+    let on = v.effective();
+    assert_eq!(on.kind, ProjectionKind::Equirectangular);
+    assert_eq!(
+        (
+            on.coverage_h,
+            on.coverage_v,
+            on.center_h,
+            on.center_v,
+            on.level
+        ),
+        (180.0, 90.0, 40.0, 10.0, half.level)
+    );
+    // The first view is the middle of the picture; the choice is the user's.
+    assert_eq!((on.yaw, on.pitch), (40.0, 10.0));
+    assert_eq!(on.source, ProjectionSource::Override);
+    // The stereo layout is the one chosen.
+    v.override_ = Some(ProjectionOverride::Equirectangular {
+        stereo: StereoLayout::TopBottom,
+    });
+    assert_eq!(v.effective().stereo, StereoLayout::TopBottom);
+    // "On (180)" is the plain half sphere, and "Off" flat.
+    v.override_ = Some(ProjectionOverride::Equirectangular180 {
+        stereo: StereoLayout::Mono,
+    });
+    let plain = v.effective();
+    assert_eq!(
+        (plain.coverage_h, plain.center_h, plain.level),
+        (180.0, 0.0, None)
+    );
+    v.override_ = Some(ProjectionOverride::Flat);
+    assert_eq!(v.effective().kind, ProjectionKind::Flat);
+    // Without metadata "On" is the whole sphere, for a picture as for a video.
+    for picture in [true, false] {
+        let mut v = file_view(picture, None);
+        v.override_ = Some(ProjectionOverride::Equirectangular {
+            stereo: StereoLayout::Mono,
+        });
+        let on = v.effective();
+        assert_eq!(
+            (on.kind, on.coverage_h, on.coverage_v, on.center_h, on.level),
+            (ProjectionKind::Equirectangular, 360.0, 180.0, 0.0, None)
+        );
+    }
 }

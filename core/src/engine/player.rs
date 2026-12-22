@@ -54,6 +54,7 @@ const RESUME_GUARD: Duration = Duration::from_secs(3);
 mod bitstream;
 mod dialogue;
 mod events;
+mod image_info;
 mod image_view;
 mod level;
 mod load;
@@ -324,6 +325,8 @@ impl Player {
             v360: Mutex::new(V360 {
                 override_: None,
                 detected: None,
+                picture: false,
+                redraw_slope: 0,
                 projection: Projection::flat(),
                 view: ViewState::default(),
                 active: false,

@@ -1,0 +1,80 @@
+//! What an image file says about itself: its EXIF and its XMP packets, read without decoding it.
+
+use std::fs::File;
+use std::io::Cursor;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
+
+use blocks::{Data, read_blocks};
+use io::Budget;
+
+mod blocks;
+mod exif;
+mod io;
+#[cfg(test)]
+mod tests;
+
+pub use exif::{Exif, Taken};
+
+/// The metadata of one image file.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ImageMeta {
+    pub exif: Exif,
+    /// Every XMP packet of the file as text, in file order (a file with extended XMP has two).
+    pub xmp: Vec<String>,
+    /// The size of the picture in pixels, when the file's header gives it cheaply (JPEG and PNG).
+    pub size: Option<(u32, u32)>,
+}
+
+/// Reads the metadata of `path`. Never fails and never panics: a file that cannot be read, has
+/// none, or is damaged gives what was read before the damage. Every read is bounded (16 MiB a
+/// block, 64 MiB and 4096 boxes, chunks or markers in all).
+pub fn read(path: &Path) -> ImageMeta {
+    catch_unwind(AssertUnwindSafe(|| read_file(path))).unwrap_or_default()
+}
+
+fn read_file(path: &Path) -> ImageMeta {
+    let mut meta = ImageMeta::default();
+    let Ok(mut file) = File::open(path) else {
+        return meta;
+    };
+    let Ok(len) = file.metadata().map(|m| m.len()) else {
+        return meta;
+    };
+    let mut budget = Budget::new(len);
+    let found = read_blocks(&mut file, &mut budget);
+    meta.size = found.size;
+    let mut packets = found.xmp;
+    for block in found.exif {
+        let parsed = match block.data {
+            Data::File { start, len } => {
+                exif::parse(&mut file, &mut budget, start, len, block.root)
+            }
+            // Already counted when it was read: a budget of its own bounds the parse.
+            Data::Bytes(bytes) => {
+                let size = bytes.len() as u64;
+                exif::parse(
+                    &mut Cursor::new(bytes),
+                    &mut Budget::new(size),
+                    0,
+                    size,
+                    block.root,
+                )
+            }
+        };
+        if let Some(parsed) = parsed {
+            meta.exif.fill_from(parsed.exif);
+            packets.extend(parsed.xmp);
+        }
+    }
+    meta.xmp = packets
+        .iter()
+        .map(|p| {
+            String::from_utf8_lossy(p)
+                .trim_matches(|c: char| c.is_whitespace() || c == '\0')
+                .to_owned()
+        })
+        .filter(|text| !text.is_empty())
+        .collect();
+    meta
+}

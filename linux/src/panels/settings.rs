@@ -86,6 +86,18 @@ pub enum RowId {
     StatisticsOutputDropped,
     StatisticsAvSync,
     StatisticsAudioOutput,
+    /// The rows of the information panel of a picture, one per fact core reports.
+    ImageInfoName,
+    ImageInfoFormat,
+    ImageInfoSize,
+    ImageInfoFileSize,
+    ImageInfoFrames,
+    ImageInfoTaken,
+    ImageInfoCamera,
+    ImageInfoLens,
+    ImageInfoExposure,
+    ImageInfoFocal,
+    ImageInfoLocation,
     /// The QR code of the phone remote's pairing link.
     RemoteQr,
     /// The pairing link, with the button that copies it.
@@ -96,12 +108,14 @@ pub enum RowId {
     RemoteStop,
 }
 
-/// What the panel in the settings slot shows: the settings, the read-only statistics or the phone
-/// remote session (same rows, scrolling, keyboard and accessibility, without the footnote).
+/// What the panel in the settings slot shows: the settings, the read-only statistics, the
+/// information of a picture or the phone remote session (same rows, scrolling, keyboard and
+/// accessibility, without the footnote).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PanelKind {
     Settings,
     Statistics,
+    ImageInfo,
     Remote,
 }
 
@@ -111,6 +125,7 @@ impl PanelKind {
         match self {
             Self::Settings => i18n::settings_title(),
             Self::Statistics => i18n::text(i18n::Key::StatisticsTitle),
+            Self::ImageInfo => i18n::text(i18n::Key::ImageInfo),
             Self::Remote => i18n::text(i18n::Key::RemoteTitle),
         }
     }
@@ -182,6 +197,18 @@ pub struct Row {
 }
 
 impl Row {
+    /// A read-only row: a label with its value.
+    pub fn info(id: RowId, label: &'static str, value: String) -> Row {
+        Row {
+            id,
+            label,
+            hint: None,
+            detail: None,
+            disabled: Vec::new(),
+            control: Control::Info { value },
+        }
+    }
+
     pub fn option_count(&self) -> usize {
         match &self.control {
             Control::Stepper { options, .. } | Control::Segmented { options, .. } => options.len(),
@@ -359,6 +386,17 @@ pub fn apply_change(s: &mut Settings, c: Change) -> bool {
         | RowId::StatisticsOutputDropped
         | RowId::StatisticsAvSync
         | RowId::StatisticsAudioOutput
+        | RowId::ImageInfoName
+        | RowId::ImageInfoFormat
+        | RowId::ImageInfoSize
+        | RowId::ImageInfoFileSize
+        | RowId::ImageInfoFrames
+        | RowId::ImageInfoTaken
+        | RowId::ImageInfoCamera
+        | RowId::ImageInfoLens
+        | RowId::ImageInfoExposure
+        | RowId::ImageInfoFocal
+        | RowId::ImageInfoLocation
         | RowId::RemoteQr
         | RowId::RemoteAddress
         | RowId::RemoteCode

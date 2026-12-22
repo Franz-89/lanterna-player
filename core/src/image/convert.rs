@@ -1,4 +1,4 @@
-//! Image conversion for formats libmpv cannot open directly (JPEG XL, SVG, CUR, camera RAW).
+//! Image conversion for formats libmpv cannot open directly (JPEG XL, JPEG XR, SVG, CUR, camera RAW).
 
 use std::path::Path;
 
@@ -11,6 +11,8 @@ mod jxl;
 mod png_out;
 mod raw;
 mod svg;
+#[cfg(windows)]
+mod wic;
 
 pub(crate) use raw::Made;
 
@@ -37,6 +39,12 @@ pub(crate) fn convert(
     guarded(|| match format {
         ImageFormat::JpegXl => jxl::convert(source, out),
         ImageFormat::Svg => svg::convert(source, out, long_side),
+        #[cfg(windows)]
+        ImageFormat::JpegXr => wic::convert(source, out),
+        #[cfg(not(windows))]
+        ImageFormat::JpegXr => Err(CoreError::Unsupported(
+            "JPEG XR pictures can only be opened on Windows".into(),
+        )),
         ImageFormat::Cur => cur::convert(source, out),
         ImageFormat::Raw => Err(CoreError::Unsupported(
             "a camera file is made by `raw_first` and `raw_full`".into(),
