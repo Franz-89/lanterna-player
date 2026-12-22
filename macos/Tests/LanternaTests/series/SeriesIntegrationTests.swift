@@ -390,7 +390,7 @@ final class SeriesIntegrationTests: XCTestCase {
             play(at: position)
             XCTAssertTrue(controls.view.nextPrompt.isHidden)
         }
-        XCTAssertEqual(series.fileEnded(), .carryOn)
+        XCTAssertEqual(series.fileEnded(), .continue)
         XCTAssertEqual(steps, 0)
     }
 
@@ -407,7 +407,7 @@ final class SeriesIntegrationTests: XCTestCase {
         series.playlistChanged()
         play(at: 31)
         XCTAssertTrue(controls.view.nextPrompt.isHidden)
-        XCTAssertEqual(series.fileEnded(), .carryOn)
+        XCTAssertEqual(series.fileEnded(), .continue)
     }
 
     func testTheEndOfFileAdvancesWhenTheCountdownWasWaiting() {
@@ -474,7 +474,7 @@ final class SeriesIntegrationTests: XCTestCase {
         series.playlistChanged()
         try enterPip()
         play(at: 39.9)
-        XCTAssertEqual(series.fileEnded(), .carryOn)
+        XCTAssertEqual(series.fileEnded(), .continue)
         XCTAssertEqual(steps, 0)
     }
 
@@ -492,7 +492,7 @@ final class SeriesIntegrationTests: XCTestCase {
         settings.autoNextEpisode = false
         series.settingsChanged()
         play(at: 39.9)
-        XCTAssertEqual(series.fileEnded(), .carryOn)
+        XCTAssertEqual(series.fileEnded(), .continue)
         settings.autoNextEpisode = true
         series.settingsChanged()
         series.setSleepTimer(.endOfFile)
@@ -603,12 +603,13 @@ final class SeriesIntegrationTests: XCTestCase {
         XCTAssertEqual(volumes.last ?? 0, 40, accuracy: 1)
         XCTAssertEqual(series.rememberedVolume(40), 80)
         // The user's own change while it fades is the level to give back.
+        controls.localState.volume = 60
         series.userSetVolume(60)
         advance(6_000)
         play(at: 13)
         XCTAssertEqual(pauses, 1)
         XCTAssertEqual(volumes.last, 60)
-        XCTAssertNil(series.fadeBase)
+        XCTAssertNil(series.fade.base())
         XCTAssertEqual(announced.last, Strings.text(.osdSleepPaused))
     }
 
@@ -617,12 +618,12 @@ final class SeriesIntegrationTests: XCTestCase {
         series.setSleepTimer(.minutes(minutes: 15))
         advance(15 * 60_000 - 4_000)
         play(at: 12)
-        XCTAssertNotNil(series.fadeBase)
+        XCTAssertNotNil(series.fade.base())
         let faded = volumes.count
         controls.localState.audioPassthrough = true
         advance(1_000)
         play(at: 13)
-        XCTAssertNil(series.fadeBase, "the receiver has the volume now")
+        XCTAssertNil(series.fade.base(), "the receiver has the volume now")
         XCTAssertEqual(volumes.last, 70)
         XCTAssertGreaterThan(volumes.count, faded)
         advance(1_000)
@@ -635,10 +636,10 @@ final class SeriesIntegrationTests: XCTestCase {
         series.setSleepTimer(.minutes(minutes: 15))
         advance(15 * 60_000 - 2_000)
         play(at: 12)
-        XCTAssertNotNil(series.fadeBase)
+        XCTAssertNotNil(series.fade.base())
         series.setSleepTimer(.off)
         XCTAssertEqual(volumes.last, 70)
-        XCTAssertNil(series.fadeBase)
+        XCTAssertNil(series.fade.base())
     }
 
     func testEndOfFileStopsAtTheEndAndStopsAutomaticAdvance() {
@@ -746,9 +747,9 @@ final class SeriesIntegrationTests: XCTestCase {
         series.setSleepTimer(.minutes(minutes: 15))
         advance(15 * 60_000 - 5_000)
         play(at: 12)
-        XCTAssertNotNil(series.fadeBase)
+        XCTAssertNotNil(series.fade.base())
         controls.mediaFailed()
-        XCTAssertNil(series.fadeBase)
+        XCTAssertNil(series.fade.base())
         XCTAssertEqual(volumes.last, 80)
         // The player has not reported the restored volume yet: the one to remember is the user's.
         XCTAssertEqual(series.rememberedVolume(40), 80)

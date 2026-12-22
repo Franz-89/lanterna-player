@@ -11,7 +11,7 @@ extension SeriesController {
         let before = skip.segmentAt(position: position)
         // The countdown owns the end of the video, including when automatic skipping is on.
         if let before,
-            SeriesRules.endSkipYieldsToNext(
+            endSkipYieldsToNext(
                 segment: before, duration: duration, nextShown: nextShown, autoplayEligible: autoplayEligible)
         {
             skip.hold(nowMs: now)
@@ -28,7 +28,7 @@ extension SeriesController {
         if let offer = view.offer {
             shown = .offer(offer.kind)
             message = view.autoInMs.map { Strings.format(.skipIn, ["seconds": "\(($0 + 999) / 1000)"]) }
-        } else if view.undoTo != nil, let kind = autoKind, !SeriesRules.undoYieldsToNext(kind: kind, nextShown: nextShown) {
+        } else if view.undoTo != nil, let kind = autoKind, !undoYieldsToNext(kind: kind, nextShown: nextShown) {
             shown = .undo(kind)
             message = SeriesRules.skippedText(kind)
         } else {
@@ -50,10 +50,10 @@ extension SeriesController {
             controls.view.clearSkipPrompt()
         case .offer(let kind):
             label = SeriesRules.skipLabel(kind)
-            controls.view.setSkipPrompt(label: label!, message: message, end: SeriesRules.isEnd(kind))
+            controls.view.setSkipPrompt(label: label!, message: message, end: chapterIsEnd(kind: kind))
         case .undo(let kind):
             label = Strings.text(.skipUndo)
-            controls.view.setSkipPrompt(label: label!, message: message, end: SeriesRules.isEnd(kind))
+            controls.view.setSkipPrompt(label: label!, message: message, end: chapterIsEnd(kind: kind))
         }
         controls.promptFocusLost()
         if appeared, let label, !controls.view.skipPrompt.isHidden { announce(label) }
@@ -77,7 +77,7 @@ extension SeriesController {
         let position = controls.state.position
         let duration = controls.info?.duration ?? 0
         if let segment = skip.segmentAt(position: position),
-            SeriesRules.endSkipYieldsToNext(
+            endSkipYieldsToNext(
                 segment: segment, duration: duration, nextShown: nextShown, autoplayEligible: autoplayEligible)
         {
             controls.osd(Strings.text(.skipNothing))

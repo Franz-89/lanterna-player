@@ -63,7 +63,7 @@ final class SeriesController {
     var nextShown = false
     var nextCounting = false
     /// The volume the sleep timer is fading: the user's own, given back at the end.
-    var fadeBase: Double?
+    let fade = VolumeFade()
     var countdown: PowerCountdown?
     /// The sleep timer ran out: playback is being paused, which takes a moment, and nothing else may start a file.
     var sleepStopped = false
@@ -183,7 +183,7 @@ final class SeriesController {
         let nextArmed = autoNextEnabled && next.hasTrigger() && next.isCandidate() && !next.isCancelled()
         let shown = skipShown != .hidden || nextShown
         return (controls.hasMedia && (skipping || nextArmed || shown)) || sleepTimer.isActive() || countdown != nil
-            || fadeBase != nil
+            || fade.isFading()
     }
 
     /// Starts the clock when something needs it: a skippable chapter, an armed next-episode button, a visible
@@ -199,14 +199,12 @@ final class SeriesController {
     func tick() {
         let now = hooks.now()
         tickSleep(now)
-        if sleepStopped {
-            // The timer just ran out: the pause is on its way, so the countdown must not start the next file.
-            next.hold(nowMs: now)
-            if promptsAllowed { tickSkip(now) } else { hidePrompts() }
-        } else if promptsAllowed {
+        switch tickPlan(sleepHolding: sleepStopped, promptsAllowed: promptsAllowed) {
+        case .prompts:
             if !tickNext(now) { tickSkip(now) }
-        } else {
-            // Hidden buttons do not use up the automatic skip or the countdown.
+        case .hold:
+            // The timer just ran out and its pause is on its way, or the buttons may not show: neither the countdown
+            // nor the automatic skip may count or act, and hidden buttons do not use them up.
             skip.hold(nowMs: now)
             next.hold(nowMs: now)
             hidePrompts()
@@ -245,8 +243,10 @@ final class SeriesController {
     var overlayOpen: Bool { controls.settingsOpen || controls.gearOpen }
 
     var promptsAllowed: Bool {
-        controls.hasMedia && controls.profile.series && !controls.window.isPip && !controls.cast.isActive
-            && !controls.state.eofReached && !overlayOpen
+        LanternaCore.promptsAllowed(
+            facts: PromptFacts(
+                hasMedia: controls.hasMedia, loading: false, seriesProfile: controls.profile.series, pip: controls.window.isPip,
+                casting: controls.cast.isActive, eofReached: controls.state.eofReached, overlayOpen: overlayOpen))
     }
 
     /// Removes both buttons.

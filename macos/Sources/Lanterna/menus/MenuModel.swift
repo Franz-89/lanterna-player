@@ -287,7 +287,7 @@ enum MenuModel {
 
     /// What the sleep timer waits for, then what it does at the end: shared by the menus and the gear panel.
     static func sleep(_ s: MenuState) -> [MenuEntry] {
-        var entries = SeriesRules.sleepLadder.map {
+        var entries = sleepLadder().map {
             choice(.sleepSetting($0), SeriesRules.sleepChoiceText($0), checked: s.sleep.setting == $0)
         }
         entries.append(.separator)

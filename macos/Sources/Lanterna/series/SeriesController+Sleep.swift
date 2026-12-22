@@ -20,7 +20,7 @@ extension SeriesController {
     }
 
     /// The T key: off, the minutes, the end of the file, the end of the playlist, off again.
-    func cycleSleepTimer() { setSleepTimer(SeriesRules.nextSleepSetting(after: sleepTimer.setting())) }
+    func cycleSleepTimer() { setSleepTimer(nextSleepSetting(current: sleepTimer.setting())) }
 
     func setSleepAction(_ action: SleepAction) {
         guard var settings = hooks.settings(), settings.sleepAction != action else { return }
@@ -31,8 +31,6 @@ extension SeriesController {
     func tickSleep(_ now: UInt64) {
         if sleepTimer.tick(nowMs: now) { sleepFire() }
         tickPowerCountdown(now)
-        // A TV plays now: the local player is silent and gets its volume back.
-        if controls.cast.isActive { restoreVolume() }
         // The end of the file is known only with a real duration: without one nothing fades.
         var endGain = 1.0
         if let duration = controls.info?.duration, duration.isFinite, duration > 0 {
@@ -41,39 +39,30 @@ extension SeriesController {
         applyFade(min(sleepTimer.minutesGain(nowMs: now), endGain))
     }
 
-    /// Sets the volume to `gain` times the user's own; 1 gives the user's volume back.
+    /// Sets the volume to `gain` times the user's own; 1 gives the user's volume back. A fade that may not run any more
+    /// (a TV plays, the audio goes out as a bitstream and the volume belongs to the receiver, nothing is open) gives
+    /// the level it took back too.
     private func applyFade(_ gain: Double) {
-        if gain >= 1 {
-            restoreVolume()
-            return
-        }
-        // The volume belongs to the receiver while the audio goes out as a bitstream. When that begins in the middle
-        // of a fade, the level the fade took is given back.
-        if controls.passthroughActive {
-            restoreVolume()
-            return
-        }
-        guard !controls.cast.isActive, controls.hasMedia else { return }
-        let base = fadeBase ?? controls.state.volume
-        fadeBase = base
-        hooks.setVolume(base * gain)
+        let allowed = fadeAllowed(casting: controls.cast.isActive, passthrough: controls.passthroughActive, open: controls.hasMedia)
+        let wasFading = fade.isFading()
+        guard let volume = fade.drive(gain: gain, allowed: allowed, current: controls.state.volume) else { return }
+        if wasFading, !fade.isFading() { returnedVolume = volume }
+        hooks.setVolume(volume)
     }
 
     func restoreVolume() {
-        guard let base = fadeBase else { return }
-        fadeBase = nil
+        guard let base = fade.restore(current: controls.state.volume) else { return }
         returnedVolume = base
         hooks.setVolume(base)
     }
 
-    /// The user moved the volume while it fades: that is the level to give back.
+    /// The user moved the volume: a fade in progress notices it by itself and gives that level back.
     func userSetVolume(_ volume: Double) {
         returnedVolume = nil
-        if fadeBase != nil { fadeBase = volume }
     }
 
     /// The volume to remember for the next launch: the user's own, not the faded one.
-    func rememberedVolume(_ current: Double?) -> Double? { fadeBase ?? returnedVolume ?? current }
+    func rememberedVolume(_ current: Double?) -> Double? { fade.base() ?? returnedVolume ?? current }
 
     /// The timer ran out.
     func sleepFire() {
@@ -131,13 +120,22 @@ extension SeriesController {
         controls.osd(Strings.format(key, ["seconds": "\(secs)"]), hold: 1.5)
     }
 
+    /// The button pressed (0 Cancel, 1 Do it now), or `nil` for a dialog closed without one.
+    private static func powerChoice(_ chosen: Int?) -> PowerChoice {
+        switch chosen {
+        case 1: .now
+        case .some: .cancel
+        case nil: .closed
+        }
+    }
+
     /// The dialog closed (a button, Esc, or the app at the deadline).
     private func dialogAnswered(_ chosen: Int?) {
         guard let current = countdown else { return }
         countdown = nil
-        let answer = SeriesRules.powerAnswer(chosen: chosen, withdrawn: current.expired)
+        let answer = readPowerAnswer(choice: Self.powerChoice(chosen), withdrawn: current.expired)
         let deadlinePassed = hooks.now() >= current.deadlineMs
-        guard SeriesRules.powerGoesAhead(answer, deadlinePassed: deadlinePassed) else {
+        guard powerGoesAhead(answer: answer, deadlinePassed: deadlinePassed) else {
             controls.osd(Strings.text(.osdSleepCancelled))
             return
         }
