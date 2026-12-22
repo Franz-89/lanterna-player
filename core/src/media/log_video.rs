@@ -63,6 +63,15 @@ impl LogColors {
     }
 }
 
+/// The reason a failed log colour request is shown with: the text of the problem with the table, empty for
+/// a file that is not there (the apps then use their own translated words).
+pub fn reason_of(error: &crate::error::CoreError) -> String {
+    match error {
+        crate::error::CoreError::InvalidArgument(reason) => reason.clone(),
+        other => other.to_string(),
+    }
+}
+
 /// The Rec.709 signal a built-in conversion gives for a recorded signal (code value divided by 1023, each
 /// channel). This is what the GLSL hook computes, in double precision.
 pub fn convert(profile: LogProfile, signal: [f64; 3]) -> [f64; 3] {

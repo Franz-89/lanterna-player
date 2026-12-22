@@ -84,7 +84,7 @@ extension ControlsController {
         player?.setLogColors(id, generation: generation) { [weak self] reason, now in
             guard let self, self.loadID == load else { return }
             if let reason {
-                self.osd(Strings.format(.logColorsLutError, ["file": name, "reason": reason]), severity: .error)
+                self.osd(Strings.format(.logColorsLutError, ["file": name, "reason": reason.isEmpty ? Strings.text(.logColorsLutNotFound) : reason]), severity: .error)
             } else {
                 self.logColors = now
                 self.onLogColorsChanged?()

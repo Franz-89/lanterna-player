@@ -181,7 +181,7 @@ final class ControlsController: NSObject {
         look.notice = { [weak self] text, severity in self?.osd(text, severity: severity) }
         player.onSlow = { [weak self] in self?.osd(Strings.insta360Slow, severity: .warning) }
         player.onLogColorsGone = { [weak self] file, reason in
-            self?.osd(Strings.format(.logColorsLutMissing, ["file": file, "reason": reason]), severity: .warning)
+            self?.osd(Strings.format(.logColorsLutMissing, ["file": file, "reason": reason.isEmpty ? Strings.text(.logColorsLutNotFound) : reason]), severity: .warning)
         }
         player.cast = cast
         player.speech = speech

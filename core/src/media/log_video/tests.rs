@@ -471,16 +471,15 @@ fn reading_a_file_checks_the_size_and_kind() {
     let ok = dir.path().join("look.cube");
     std::fs::write(&ok, identity_3d(2)).unwrap();
     assert!(cube::read_file(&ok).is_ok());
-    assert!(
-        cube::read_file(&dir.path().join("missing.cube"))
-            .unwrap_err()
-            .0
-            .contains("cannot open")
-    );
+    assert!(cube::read_file(&dir.path().join("missing.cube")).is_err());
     assert!(
         cube::read_file(dir.path()).is_err(),
         "a folder is not a table"
     );
+    // A missing file has no text of the system's: the apps say it in the user's language.
+    let gone = cube::read_file(&dir.path().join("gone.cube")).unwrap_err();
+    assert_eq!(gone.0, cube::MISSING);
+    assert!(gone.0.is_empty());
     let big = dir.path().join("big.cube");
     std::fs::write(&big, vec![b' '; (cube::MAX_FILE_BYTES + 1) as usize]).unwrap();
     assert!(cube::read_file(&big).unwrap_err().0.contains("larger"));

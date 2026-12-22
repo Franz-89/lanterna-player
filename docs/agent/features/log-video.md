@@ -5,9 +5,9 @@ description: Conversion of log-recorded camera video (S-Log3, V-Log, D-Log, Appl
 tags: [video, color, log, lut]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T02:28:36+01:00
+timestamp: 2026-12-22T03:05:16+01:00
 covers: [core/src/media/log_video.rs, core/src/media/log_video/**, core/src/engine/player/log_colors.rs]
-src_hash: 6c8f3cdef5ba
+src_hash: 03396ad690b4
 ---
 PURPOSE: footage shot in a camera log curve looks flat and grey; the user picks the camera format (or a .cube file) in Video > Log colors and the picture is shown in Rec.709. One choice at a time, remembered per file, never automatic. Video files only (`MediaProfile::log_colors`).
 ENTRY: `Player::set_log_colors` / `Player::log_colors` (`core/src/engine/player/log_colors.rs`); `LogColors` (Off, Profile(`LogProfile`), Lut(path)) in `core/src/media/log_video.rs`; menus in `windows/src/menus/menu/build.rs`, `linux/src/menus/build.rs`, `macos/Sources/Lanterna/menus/MenuModel.swift`.
@@ -20,7 +20,7 @@ FLOW:
 6. `sync_log_range` runs on every change of `video-params/colorlevels`, `pixelformat` and `hw-pixelformat`: an unknown range (`auto`) is left alone; a built-in hook written for another range or depth is replaced. The variant starts at limited, 10 bit for each load (not inherited from the previous file).
 7. `set_log_colors_for_load(loaded_at, ..)` / `set_log_colors_for_generation(..)` drop a choice made for a file that was replaced (menu actions and file dialogs capture the load first). `Player::log_colors()` is the choice on the picture now; the remembered one stays in the resume store (a missing table reads Off, picking it again loads it).
 DATA: `ResumeEntry.log_colors` (`LogColors::id()`: `off` is not stored, profile id `slog3`, `slog3cine`, `vlog`, `dlog`, `applelog`, or `lut:<path>`); unknown ids load as text and read as Off. State in `Shared.log` (`LogApplied`).
-CONTRACT: `LogProfile::ALL` order = menu order; `LogProfile::label()` names are the makers' own, not translated. `convert(profile, signal)` is the CPU reference of the shader. UniFFI: `Player.log_colors()`, `Player.set_log_colors(id) -> Option<String>` (reason), `log_color_formats()`, listener `on_log_colors_unavailable`. i18n keys `menu_log_colors`, `log_colors_off`, `menu_log_colors_lut`, `lut_files`, `load_lut_title`, `osd_log_colors`, `log_colors_lut_error`, `log_colors_lut_missing`.
+CONTRACT: `LogProfile::ALL` order = menu order; `LogProfile::label()` names are the makers' own, not translated. `convert(profile, signal)` is the CPU reference of the shader. UniFFI: `Player.log_colors()`, `Player.set_log_colors(id) -> Option<String>` (reason), `log_color_formats()`, listener `on_log_colors_unavailable`. i18n keys `menu_log_colors`, `log_colors_off`, `menu_log_colors_lut`, `lut_files`, `load_lut_title`, `osd_log_colors`, `log_colors_lut_error`, `log_colors_lut_missing`, `log_colors_lut_not_found` (the apps' words for an empty reason: `reason_of` returns "" when the .cube file is not there, so no system error text is shown).
 RULES:
 - Built-ins are analytic GLSL generated from the constants in `curves.rs` and `gamut.rs`, one path for all platforms: curve decode per channel → 3x3 gamut matrix to Rec.709 (from published primaries) → negatives compressed toward luma → tone curve (`rec709::tone`: rational shoulder reaching 1 only at the cameras' clip point, slight toe; 18 % grey → signal 0.43, 90 % white → 0.80; 65 % of it follows the brightest channel to keep hue, saturation drops up to 50 % only between scene light 4 and 30) → Rec.709 OETF → clamp. No maker LUT is included or copied.
 - `image-lut` works only in `vo=gpu-next`; the render API renderer (macOS, Linux) ignores `lut` and `image-lut` but runs user hook shaders, so a hook is the one mechanism. The user .cube goes in as a texture (`rgba16`, 3D `SIZE n n n`, 1D as `n 1`) inside a hook.

@@ -157,6 +157,14 @@ fn start(dll: &Path) -> Rig {
 }
 
 fn start_in(dll: &Path, data: tempfile::TempDir) -> Rig {
+    start_with(dll, data, |_| {})
+}
+
+fn start_with(
+    dll: &Path,
+    data: tempfile::TempDir,
+    configure: impl FnOnce(&mut PlayerConfig),
+) -> Rig {
     let win = TestWindow::new();
     let mut cfg = PlayerConfig::new(dll.to_path_buf(), data.path().to_path_buf());
     cfg.wid = Some(win.wid());
@@ -176,6 +184,7 @@ fn start_in(dll: &Path, data: tempfile::TempDir) -> Rig {
         cfg.mpv_options
             .retain(|(k, _)| !k.starts_with("screenshot-png"));
     }
+    configure(&mut cfg);
     let rec = Arc::new(Recorder::default());
     let player = Player::new(cfg, rec.clone()).expect("player");
     Rig {
@@ -1217,6 +1226,7 @@ fn a_remembered_cube_file_that_is_gone_plays_without_it_and_says_so() {
         let notices = rig.rec.log_notices.lock().unwrap().clone();
         assert_eq!(notices.len(), 1, "{notices:?}");
         assert_eq!(notices[0].0, "look.cube");
+        assert_eq!(notices[0].1, "", "the apps word a missing file themselves");
         // The picture has no conversion now (the menu shows that), while the file still remembers the table:
         // the file coming back makes the conversion work again.
         assert_eq!(rig.player.log_colors(), LogColors::Off);
@@ -1468,5 +1478,69 @@ fn a_choice_for_a_file_that_has_been_replaced_is_dropped() {
             LogColors::Profile(LogProfile::SLog3)
         );
         rig.finish();
+    });
+}
+
+/// The first picture of `name`, paused at the same time, as a PNG's pixels.
+fn still_of(rig: &Rig, path: &Path, name: &str) -> (usize, usize, Vec<[u8; 3]>) {
+    rig.open_path(path);
+    rig.player.set_mpv_property("pause", "yes").unwrap();
+    rig.player
+        .mpv_command(&["seek", "0.2", "absolute+exact"])
+        .unwrap();
+    settle(700);
+    let file = rig.data.path().join(format!("{name}.png"));
+    let _ = std::fs::remove_file(&file);
+    rig.player.screenshot(&file).unwrap();
+    read_png(&file)
+}
+
+#[test]
+fn spatial_video_shows_the_same_picture_as_software_decoding() {
+    let files = ["multiview.mov", "pico-mv-hevc.mp4"];
+    if files.iter().any(|name| !sample_or_skip(name, true)) {
+        return;
+    }
+    run_mpv(240, move |dll| {
+        // The app's own settings: hardware decoding on. The reference has it off.
+        let app = start(&dll);
+        let reference = start_with(&dll, tempfile::tempdir().unwrap(), |cfg| {
+            cfg.settings.hardware_decoding = false;
+        });
+        for name in files {
+            let path = sample(name, true);
+            let (w, h, got) = still_of(&app, &path, "app");
+            assert_eq!(
+                app.prop("hwdec-current"),
+                "no",
+                "{name}: multilayer HEVC is decoded in software"
+            );
+            let (rw, rh, want) = still_of(&reference, &path, "reference");
+            assert_eq!((w, h), (rw, rh), "{name}");
+            let mut sum = 0u64;
+            let mut count = 0u64;
+            for (a, b) in got.iter().zip(&want).step_by(5) {
+                for c in 0..3 {
+                    sum += u64::from(a[c].abs_diff(b[c]));
+                    count += 1;
+                }
+            }
+            let mean = sum as f64 / count as f64;
+            assert!(
+                mean < 1.0,
+                "{name}: mean difference {mean:.2} from software decoding"
+            );
+        }
+        // An ordinary file afterwards decodes in hardware again: the choice is per file.
+        if sample_or_skip("h264-1080p.mp4", false) {
+            app.open_path(&sample("h264-1080p.mp4", false));
+            assert_ne!(
+                app.prop("hwdec-current"),
+                "no",
+                "the next file uses the setting"
+            );
+        }
+        reference.finish();
+        app.finish();
     });
 }

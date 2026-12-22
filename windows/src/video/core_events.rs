@@ -10,6 +10,15 @@ use crate::theme;
 use crate::video::engine::CoreEvent;
 use crate::window;
 use lanterna_core::media::formats::MediaKind;
+
+/// The words for why a `.cube` file cannot be used: the core's text, or ours when the file is not there.
+fn lut_reason(reason: String) -> String {
+    if reason.is_empty() {
+        strings::text(Key::LogColorsLutNotFound).into()
+    } else {
+        reason
+    }
+}
 use lanterna_core::settings::WindowSize;
 use lanterna_core::{EndReason, MediaInfo, MediaProfile, PlaybackState, Projection, Repeat};
 use std::path::{Path, PathBuf};
@@ -109,12 +118,14 @@ impl App {
                     }
                 }
                 CoreEvent::LogColorsFailed { file, reason } => {
+                    let reason = lut_reason(reason);
                     self.osd(Osd::error(Osd::Message(strings::text_with(
                         Key::LogColorsLutError,
                         &[("file", &file), ("reason", &reason)],
                     ))))
                 }
                 CoreEvent::LogColorsGone { file, reason } => {
+                    let reason = lut_reason(reason);
                     self.osd(Osd::warning(Osd::Message(strings::text_with(
                         Key::LogColorsLutMissing,
                         &[("file", &file), ("reason", &reason)],

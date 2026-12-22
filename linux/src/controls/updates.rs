@@ -10,6 +10,15 @@ use crate::platform::util;
 use crate::view360::insta360::insta360_notice;
 use crate::{i18n, theme};
 use gtk::glib;
+
+/// The words for why a `.cube` file cannot be used: the core's text, or ours when the file is not there.
+fn lut_reason(reason: &str) -> String {
+    if reason.is_empty() {
+        i18n::text(Key::LogColorsLutNotFound).to_owned()
+    } else {
+        reason.to_owned()
+    }
+}
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -177,6 +186,7 @@ impl Inner {
             Update::Rotated { degrees, effective } => self.on_rotated(*degrees, *effective),
             Update::LogColors => self.refresh_menu_if_closed(),
             Update::LogColorsFailed { file, reason } => {
+                let reason = lut_reason(reason);
                 let text = i18n::text_with(
                     Key::LogColorsLutError,
                     &[("file", file.as_str()), ("reason", reason.as_str())],
@@ -184,6 +194,7 @@ impl Inner {
                 self.osd_error(move || text.clone());
             }
             Update::LogColorsGone { file, reason } => {
+                let reason = lut_reason(reason);
                 let text = i18n::text_with(
                     Key::LogColorsLutMissing,
                     &[("file", file.as_str()), ("reason", reason.as_str())],

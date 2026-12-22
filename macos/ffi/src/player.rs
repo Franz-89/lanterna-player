@@ -221,7 +221,7 @@ impl Player {
         self.inner
             .set_log_colors_for_generation(generation, choice)
             .err()
-            .map(|e| e.to_string())
+            .map(|e| lc::media::log_video::reason_of(&e))
     }
 
     /// The rotation in the file's own metadata, before the user's.

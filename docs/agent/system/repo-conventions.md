@@ -36,6 +36,6 @@ GOTCHAS:
 - `agent_docs.py` normalizes CRLF to LF when hashing UTF-8 text. Binary assets are hashed byte for byte.
 - Cast tests use real loopback sockets; run them single-threaded.
 - `core/tests/rendering.rs` opens a visible window on Windows and is not run in CI.
-- `core/tests/integration/spatial.rs` needs `LANTERNA_SAMPLES` to hold two-view HEVC samples (`multiview.mov`, `pico-mv-hevc.mp4`) and skips without them; `core/tests/rendering.rs` log tests accept `LANTERNA_LOG_SAMPLE` (a real log recording) for the dropped-frame measurement.
+- `core/tests/integration/spatial.rs` and the spatial test of `core/tests/rendering.rs` need `LANTERNA_SAMPLES` to hold two-view HEVC samples (`multiview.mov`, `pico-mv-hevc.mp4`) and skip without them; `core/tests/rendering.rs` log tests accept `LANTERNA_LOG_SAMPLE` (a real log recording) for the dropped-frame measurement.
 CHANGE: new core feature → folder + `tests.rs`; new media case → `tools/make-samples.sh` plus a test that uses `sample_or_skip`; new helper used by several targets → `core/tests/common/`. Verify with `bash tools/make-samples.sh && cargo test -p lanterna-core -- --test-threads=1`.
 SEE: features/camera-formats, system/architecture, system/release-ci, integrations/libmpv-api, integrations/libmpv-render, integrations/dlna-upnp, features/cast-session, features/video360

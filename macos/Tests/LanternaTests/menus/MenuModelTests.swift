@@ -29,7 +29,7 @@ import Testing
             "Audio", "Sottotitoli", Strings.playbackMenu, Strings.videoMenu, "-",
             "Sempre in primo piano", "Picture-in-Picture", Strings.text(.menuCast), "-", Strings.text(.menuOpen), "Apri recenti", "Impostazioni…", "Informazioni su Lanterna",
         ])
-        // Playback holds the speed and the repeat modes; Video holds the aspect ratio, the 360 view, a separator and the screenshot.
+        // Playback holds the speed and the repeat modes; Video holds the aspect ratio, the Log colors, the 360 view, a separator and the screenshot.
         #expect(submenu(menu, Strings.playbackMenu)?.items.map { $0.title ?? "-" } == [
             Strings.speedMenu, Strings.text(.menuRepeat), Strings.text(.menuRepeatAb), Strings.text(.menuShuffle), Strings.text(.playlistTitle),
             Strings.text(.menuIntro), Strings.text(.menuSleepTimer), Strings.text(.remoteMenu),
@@ -37,7 +37,7 @@ import Testing
         // Open holds the file and the address, as on Windows.
         #expect(submenu(menu, Strings.text(.menuOpen))?.items.map { $0.title ?? "-" } == [Strings.text(.menuOpenFile), Strings.text(.menuAddress)])
         #expect(submenu(menu, Strings.videoMenu)?.items.map { $0.title ?? "-" } == [
-            Strings.text(.statisticsTitle), Strings.aspectMenu, Strings.text(.menuFillScreen), Strings.text(.menuRotate), Strings.menu360, "-", Strings.screenshot,
+            Strings.text(.statisticsTitle), Strings.aspectMenu, Strings.text(.menuFillScreen), Strings.text(.menuRotate), Strings.text(.menuLogColors), Strings.menu360, "-", Strings.screenshot,
         ])
     }
 

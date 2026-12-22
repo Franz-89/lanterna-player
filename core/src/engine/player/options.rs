@@ -314,7 +314,7 @@ impl Player {
         };
         if old.hardware_decoding != new.hardware_decoding {
             let mut f = lock(&s.file);
-            if f.insta.merged {
+            if f.insta.merged || f.software_decode {
                 // The merged file keeps its copy variant (or software decoding) until it ends.
                 f.hwdec_resync = true;
             } else {

@@ -8,6 +8,8 @@ pub(super) struct LoadPlan {
     pub(super) insta: Option<insta360_open::OpenPlan>,
     joined: Option<Joined>,
     pub(super) image: Option<crate::image::Sniffed>,
+    /// Decode in software: the file is multilayer HEVC.
+    software: bool,
 }
 
 struct Joined {
@@ -22,6 +24,7 @@ impl LoadPlan {
             insta: Some(insta),
             joined: None,
             image: None,
+            software: false,
         }
     }
 
@@ -149,6 +152,7 @@ impl Shared {
                 insta: None,
                 joined: None,
                 image: Some(sniffed),
+                software: false,
             };
         }
         let hardware = lock(&self.settings).hardware_decoding;
@@ -170,13 +174,21 @@ impl Shared {
                         start: (start > 0.0).then_some(start),
                     }),
                     image: None,
+                    software: false,
                 };
             }
         }
+        let insta = self.open_plan(path, hardware, false, None);
+        // Multilayer HEVC (iPhone spatial video) comes out of the hardware decoders as garbage, though
+        // the base view decodes cleanly in software: those files open with `hwdec=no`.
+        let software = insta.is_none()
+            && address::from_path(path).is_none()
+            && projection::has_multilayer_hevc(path);
         LoadPlan {
-            insta: self.open_plan(path, hardware, false, None),
+            insta,
             joined: None,
             image: None,
+            software,
         }
     }
 
@@ -206,6 +218,7 @@ impl Shared {
         };
         let joined = plan.joined.as_ref();
         let image = plan.image;
+        let software = plan.software;
         let plan = &plan.insta;
         self.record_resume(f);
         // `keep-open` pauses mpv at the end of a file and the pause would outlive it.
@@ -214,7 +227,7 @@ impl Shared {
         let previous = f.insta;
         let new = InstaFile::from_plan(plan.as_ref());
         f.insta = new;
-        let options = loadfile_options(source_address, image.as_ref(), plan.as_ref());
+        let options = loadfile_options(source_address, image.as_ref(), plan.as_ref(), software);
         let loaded = match options.as_deref() {
             Some(options) => {
                 self.mpv
@@ -243,6 +256,7 @@ impl Shared {
             log::debug!("opening address {}", address::log_label(url));
             f.playlist = None;
         }
+        f.software_decode = software;
         f.merged_main = plan.as_ref().filter(|p| p.merged).map(|p| p.main.clone());
         f.merged_plan = plan.as_ref().filter(|p| p.merged).cloned();
         f.watch = f
@@ -520,7 +534,7 @@ impl Shared {
             .get_property_node("track-list")
             .unwrap_or(MpvNode::None);
         let insta = f.insta;
-        if f.hwdec_resync && !insta.merged {
+        if f.hwdec_resync && !insta.merged && !f.software_decode {
             f.hwdec_resync = false;
             let value = hwdec_value(lock(&self.settings).hardware_decoding);
             if let Err(e) = self.mpv.set_property_string("hwdec", value) {
@@ -669,11 +683,12 @@ impl Shared {
     }
 }
 
-/// Per-file `loadfile` options for addresses, images and Insta360 plans (`None` for ordinary video/audio).
+/// Per-file `loadfile` options for addresses, images, Insta360 plans and software-decoded files (`None` for ordinary video/audio).
 pub(super) fn loadfile_options<'a>(
     source_address: Option<&str>,
     image: Option<&crate::image::Sniffed>,
     insta: Option<&'a insta360_open::OpenPlan>,
+    software: bool,
 ) -> Option<std::borrow::Cow<'a, str>> {
     if source_address.is_some() {
         return Some(std::borrow::Cow::Owned(address::load_options()));
@@ -682,6 +697,9 @@ pub(super) fn loadfile_options<'a>(
         return Some(std::borrow::Cow::Owned(
             crate::image::playback::load_options(sniffed),
         ));
+    }
+    if software {
+        return Some(std::borrow::Cow::Borrowed("hwdec=no"));
     }
     insta
         .map(|p| p.options.as_str())

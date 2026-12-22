@@ -44,6 +44,9 @@ pub(super) struct FileCtx {
     /// `hardware_decoding` changed while a merged file played, whose `hwdec` is a per-file option
     /// mpv puts back at the end of the file: the next ordinary file sets the new value again.
     pub(super) hwdec_resync: bool,
+    /// The loaded file opened with software decoding whatever the setting says (multilayer HEVC, which
+    /// the hardware decoders get wrong). A per-file option: the next file is not affected.
+    pub(super) software_decode: bool,
     /// Watches a merged Insta360 file while it plays, for a PC that cannot play it in real time.
     pub(super) watch: Option<SpeedWatch>,
     /// The `_00_` (or single) file of the merged Insta360 file that is loaded.

@@ -494,7 +494,12 @@ fn image_kind_follows_sniffed_and_track_image_flag() {
 #[test]
 fn loadfile_options_leaves_ordinary_video_and_audio_unchanged() {
     use super::load::loadfile_options;
-    assert_eq!(loadfile_options(None, None, None), None);
+    assert_eq!(loadfile_options(None, None, None, false), None);
+    // Multilayer HEVC opens with software decoding, for that file only.
+    assert_eq!(
+        loadfile_options(None, None, None, true).as_deref(),
+        Some("hwdec=no")
+    );
     let sniffed = crate::image::Sniffed {
         format: crate::image::ImageFormat::Png,
         animated: false,
@@ -504,7 +509,7 @@ fn loadfile_options_leaves_ordinary_video_and_audio_unchanged() {
         orientation: 1,
     };
     assert_eq!(
-        loadfile_options(None, Some(&sniffed), None).as_deref(),
+        loadfile_options(None, Some(&sniffed), None, false).as_deref(),
         Some(crate::image::playback::load_options(&sniffed).as_str())
     );
 }

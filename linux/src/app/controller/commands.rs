@@ -422,7 +422,7 @@ impl Controller {
                 }),
                 Err(error) => bridge.push(Raw::LogColorsFailed {
                     file,
-                    reason: error.to_string(),
+                    reason: lanterna_core::media::log_video::reason_of(&error),
                 }),
             }
             Ok(())

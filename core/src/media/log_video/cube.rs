@@ -24,6 +24,10 @@ pub const MAX_DOMAIN_SPAN: f64 = 1e6;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CubeError(pub String);
 
+/// The text of a [`CubeError`] for a file that is not there: empty, so that the apps show their own
+/// translated words for it instead of the system's error.
+pub const MISSING: &str = "";
+
 impl fmt::Display for CubeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
@@ -31,6 +35,14 @@ impl fmt::Display for CubeError {
 }
 
 impl std::error::Error for CubeError {}
+
+fn open_error(e: std::io::Error) -> CubeError {
+    if e.kind() == std::io::ErrorKind::NotFound {
+        CubeError(MISSING.to_owned())
+    } else {
+        CubeError(format!("cannot open the file: {e}"))
+    }
+}
 
 fn fail<T>(message: impl Into<String>) -> Result<T, CubeError> {
     Err(CubeError(message.into()))
@@ -63,8 +75,7 @@ pub struct Cube {
 /// end. The path is checked first (that cannot block), the file is opened without waiting, and the
 /// opened handle is checked again.
 pub fn read_file(path: &Path) -> Result<Cube, CubeError> {
-    let before =
-        std::fs::metadata(path).map_err(|e| CubeError(format!("cannot open the file: {e}")))?;
+    let before = std::fs::metadata(path).map_err(open_error)?;
     if !before.is_file() {
         return fail("not a file");
     }
@@ -75,9 +86,7 @@ pub fn read_file(path: &Path) -> Result<Cube, CubeError> {
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32);
     }
-    let file = options
-        .open(path)
-        .map_err(|e| CubeError(format!("cannot open the file: {e}")))?;
+    let file = options.open(path).map_err(open_error)?;
     let meta = file
         .metadata()
         .map_err(|e| CubeError(format!("cannot read the file: {e}")))?;
