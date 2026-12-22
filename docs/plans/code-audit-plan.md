@@ -74,7 +74,7 @@
 
 ### Step 16. Speech controller
 
-- [ ] Automatic flow, audio switch and cached subtitles as one controller in core, without locks of its own (M2-2, X1 auto flow and session candidates)
+- [x] Automatic flow, audio switch and cached subtitles as one controller in core, without locks of its own (M2-2, X1 auto flow and session candidates)
 
 ### Step 17. Commands, keys and menus
 

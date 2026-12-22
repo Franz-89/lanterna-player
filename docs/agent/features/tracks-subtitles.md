@@ -37,7 +37,7 @@ RULES:
 - Manual choice always beats automatic; Off is remembered and beats forced.
 - Synchronization maps the selected audio by FFmpeg stream index when available, guesses standard frame-rate ratios using overlap scoring, then aligns with split penalty 7. It compares speech overlap at the fit with nearby displaced timings, clips isolated boundary cues and tries a single shift if the split fit fails validation. The SRT copy loses ASS and VTT styling and positioning. Cache hits survive undo.
 - Selecting a different primary while a synchronized copy exists updates the per-file selection, including generated and translated paths. Promoting a secondary track to primary clears its remembered secondary slot.
-- Any user subtitle choice calls `auto_user_chose_subtitle` (Windows, Linux) so automatic translation does not override it (features/speech-translation).
+- Any user subtitle choice is told before it is made (`Input::UserChoseSubtitle`; Swift `userChoseSubtitle`) so automatic translation does not override it (features/speech-controller).
 - Cover art is a video track with `albumart`; it never counts as video (features/audio-mode).
 - Per platform:
   - Windows: windows/src/tracks/cycle.rs holds `toggle_subtitles` (C key / CC button: off clears both primary and secondary subtitle tracks and remembers them; on restores the last valid primary and, if it was active, distinct secondary track, keeping a valid remembered secondary and picking the primary fallback among the other tracks when the old primary vanished, or falls back to the first track), load, cycle subtitles (S) and cycle audio (A); picking from the menu is in features/menus; the subtitle lift is computed in windows/src/window/geometry.rs.
