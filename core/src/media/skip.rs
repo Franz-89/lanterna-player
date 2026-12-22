@@ -14,6 +14,17 @@ pub const UNDO_WINDOW_MS: u64 = 8_000;
 /// the exact chapter boundary still counts.
 const EDGE: f64 = 0.5;
 
+/// What the skip prompt of the window shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SkipShown {
+    #[default]
+    Hidden,
+    /// The button for a chapter of this kind.
+    Offer(ChapterKind),
+    /// The message and the undo button after an automatic skip.
+    Undo(ChapterKind),
+}
+
 /// What the interface shows right now.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct SkipView {
