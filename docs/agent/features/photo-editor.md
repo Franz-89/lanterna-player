@@ -5,7 +5,7 @@ description: The colour chain, geometry, history and analysis of the photo edito
 tags: [image, editor, colour, icc, glsl]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T21:56:04+01:00
+timestamp: 2026-12-22T23:42:09+01:00
 covers: [core/src/image/edit.rs, core/src/image/edit/**, core/src/image/matrix.rs]
 src_hash: c31ae72905ee
 ---
@@ -24,4 +24,4 @@ GOTCHAS:
 - The preview of a wide-gamut photo matches the file only with `gamut-mapping-mode=clip`: mpv's default mapping also moves colours that the screen can show.
 - A uniform must not have the name of a GLSL function.
 CHANGE: new adjustment → field with range in `Adjustments::clamped`, stage in chain.rs and glsl.rs, uniform, a case in the test that skipping neutral stages changes nothing. Verify `cargo test -p lanterna-core --lib image::edit`; `edit/tests/gpu.rs` (ignored) writes the data to compare the shader on a graphics card, `edit/tests/perf.rs` (ignored, release) prints times.
-SEE: features/image-formats, features/hdr-photos, features/photo-rotation
+SEE: features/photo-save, features/image-formats, features/hdr-photos, features/photo-rotation

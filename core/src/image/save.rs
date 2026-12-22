@@ -1,0 +1,330 @@
+//! Saving an edited picture: the picture at full resolution through the colour chain, written as a
+//! new file beside the original or in its place.
+//!
+//! - JPEG in, JPEG out; HEIC and camera files give a JPEG; every other format gives a PNG.
+//! - The shooting data stay: the EXIF block (orientation 1, new size, no thumbnail; for camera files,
+//!   TIFF, JPEG XL, JPEG 2000 and JPEG XR a block built from the camera, moment, exposure and GPS
+//!   tags of the file), the ICC profile, the XMP packet (orientation and sizes new, develop settings
+//!   out), the IPTC data and comments of a JPEG, the texts and physical size of a PNG. What would
+//!   be false in the new file goes: gain map, picture index, motion and Live Photo markers, and any
+//!   XMP that speaks of them. GPS stays, the photo is the user's own. What is not kept is in
+//!   [`Saved::dropped`].
+//! - A copy is `<stem>-edited.<ext>` beside the original, then `-edited-2`...; an existing file is
+//!   never replaced. Overwriting is the checked copy of the rotation code, and only where
+//!   [`can_overwrite`] says so.
+//! - On a cancel or an error no partial or temporary file stays.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use crate::engine::mpv::MpvLib;
+use crate::image::edit::{Adjustments, Chain, PixelBuf};
+use crate::image::hdr::find_gain_map;
+use crate::image::meta::Exif;
+use crate::image::motion::{MotionSource, find_motion};
+use png::text_metadata::ITXtChunk;
+
+mod error;
+mod exif;
+mod extras;
+mod integrity;
+mod jpeg_in;
+mod jpeg_out;
+mod orient;
+mod photoshop;
+mod png_in;
+mod png_out;
+mod policy;
+mod profile;
+mod source;
+mod target;
+mod xmp;
+
+#[cfg(test)]
+mod tests;
+
+pub use error::EditError;
+pub use policy::{OutputFormat, Refusal, can_edit, can_overwrite};
+
+pub use crate::image::rotate_file::FileIdentity;
+
+use extras::Extras;
+use jpeg_out::{MAX_XMP, Metadata, QUALITY, encode_jpeg};
+use policy::Facts;
+use profile::Profile;
+use source::{Env, Source};
+use target::{Temporary, publish_copy, publish_over};
+
+/// Where the edited picture goes.
+#[derive(Clone, Copy, Debug)]
+pub enum Mode {
+    /// A new file beside the original.
+    Copy,
+    /// The place of the original, which must still be the file `expected` describes.
+    Overwrite { expected: FileIdentity },
+}
+
+/// What to save.
+pub struct SaveRequest<'a> {
+    /// The picture to edit.
+    pub source: &'a Path,
+    pub adjustments: &'a Adjustments,
+    pub mode: Mode,
+    /// A folder for what converted formats and libmpv need while the picture is read.
+    pub cache_dir: &'a Path,
+    /// The libmpv that decodes the formats core cannot (WebP, AVIF, HEIC, TIFF, BMP...); without
+    /// one those pictures cannot be edited.
+    pub mpv: Option<&'a Arc<MpvLib>>,
+}
+
+/// Something of the original that the saved file does not have.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dropped {
+    /// The EXIF block is damaged.
+    ExifDamaged,
+    /// The EXIF block does not fit the segment of a JPEG.
+    ExifTooLarge,
+    /// The XMP packet (keywords, ratings, captions): it could not be carried over with certainty,
+    /// or it speaks of parts the new file does not have.
+    Xmp,
+    /// The shooting data (camera, date, exposure, GPS) of a camera file or other format whose
+    /// EXIF could not be copied.
+    Exif,
+    /// IPTC data (captions, keywords) or other Photoshop resources of a JPEG.
+    Iptc,
+    /// Comments of a JPEG or text chunks of a PNG.
+    Comments,
+    /// The gain map of an HDR photo.
+    GainMap,
+    /// The clip inside a motion photo.
+    MotionClip,
+    /// The tie to the clip of a Live Photo, which stays with the original.
+    LivePhoto,
+}
+
+/// A saved picture.
+#[derive(Clone, Debug)]
+pub struct Saved {
+    /// The file written.
+    pub path: PathBuf,
+    pub format: OutputFormat,
+    /// Width and height of the picture.
+    pub size: (u32, u32),
+    /// Bytes in the file.
+    pub bytes: u64,
+    pub dropped: Vec<Dropped>,
+    /// The file as it is now.
+    pub identity: FileIdentity,
+}
+
+/// What is known about the file at `path`, for the tests that time the steps.
+#[cfg(test)]
+fn policy_facts(path: &Path) -> policy::Facts {
+    Facts::read(path).expect("a picture")
+}
+
+/// What of the original does not come along, from what the file holds.
+fn lost(path: &Path, facts: &Facts) -> Vec<Dropped> {
+    let mut lost = Vec::new();
+    if find_gain_map(path, &facts.meta).is_some() {
+        lost.push(Dropped::GainMap);
+    }
+    match find_motion(path, &facts.meta) {
+        Some(MotionSource::Embedded { .. }) => lost.push(Dropped::MotionClip),
+        Some(MotionSource::Sidecar(_)) => lost.push(Dropped::LivePhoto),
+        None => {}
+    }
+    lost
+}
+
+/// Saves the picture of `request`. Stops with [`EditError::Cancelled`] soon after `cancel` is set.
+pub fn save(request: &SaveRequest, cancel: &AtomicBool) -> Result<Saved, EditError> {
+    let path = request.source;
+    let running = || {
+        if cancel.load(Ordering::Relaxed) {
+            Err(EditError::Cancelled)
+        } else {
+            Ok(())
+        }
+    };
+    running()?;
+    let facts = Facts::read(path).ok_or(EditError::NotEditable(Refusal::NotAPicture))?;
+    facts.editable(path).map_err(EditError::NotEditable)?;
+    let (real, temporary) = match request.mode {
+        Mode::Copy => (None, Temporary::create(path)?),
+        Mode::Overwrite { expected } => {
+            facts
+                .overwritable(path)
+                .map_err(EditError::NotOverwritable)?;
+            let real = std::fs::canonicalize(path)?;
+            let meta = std::fs::metadata(&real)?;
+            if FileIdentity::from(&meta) != expected {
+                return Err(EditError::Changed);
+            }
+            if meta.permissions().readonly() {
+                return Err(EditError::NotWritable);
+            }
+            let temporary = Temporary::create(&real)?;
+            (Some((real, expected)), temporary)
+        }
+    };
+    let env = Env {
+        cache_dir: request.cache_dir,
+        mpv: request.mpv,
+        cancel,
+    };
+    let Source {
+        pixels,
+        space,
+        profile,
+        exif,
+        extras,
+    } = source::read(path, &facts, &env)?;
+    running()?;
+    let chain = Chain::new(
+        request.adjustments,
+        &space,
+        (pixels.width(), pixels.height()),
+    );
+    let edited = chain.render(&pixels, cancel)?;
+    drop(pixels);
+    running()?;
+    let format = OutputFormat::of(facts.sniffed.format);
+    let size = (edited.width(), edited.height());
+    let mut dropped = lost(path, &facts);
+    extras.lost.iter().for_each(|d| note(&mut dropped, *d));
+    let exif = exif.and_then(|block| match exif::for_new_picture(&block, size) {
+        Ok(block) => Some(block),
+        Err(_) => {
+            note(&mut dropped, Dropped::ExifDamaged);
+            None
+        }
+    });
+    if exif.is_none()
+        && !dropped.contains(&Dropped::ExifDamaged)
+        && facts.meta.exif != Exif::default()
+    {
+        note(&mut dropped, Dropped::Exif);
+    }
+    let xmp = match facts.meta.xmp.as_slice() {
+        [] => None,
+        [packet] => xmp::for_new_picture(packet, size).ok(),
+        _ => None,
+    };
+    if xmp.is_none() && !facts.meta.xmp.is_empty() {
+        note(&mut dropped, Dropped::Xmp);
+    }
+    let parts = Parts {
+        profile: &profile,
+        exif,
+        xmp,
+        extras,
+    };
+    write(&edited, format, parts, temporary.path(), &mut dropped)?;
+    running()?;
+    let (path, identity) = match real {
+        None => {
+            let named = publish_copy(temporary, path, &policy::copy_extension(path, format))?;
+            let identity = FileIdentity::of(&named)?;
+            (named, identity)
+        }
+        Some((real, expected)) => {
+            let identity = publish_over(temporary, &real, expected)?;
+            (real, identity)
+        }
+    };
+    Ok(Saved {
+        bytes: std::fs::metadata(&path)?.len(),
+        path,
+        format,
+        size,
+        dropped,
+        identity,
+    })
+}
+
+/// Notes that `what` is not in the new file, once.
+fn note(dropped: &mut Vec<Dropped>, what: Dropped) {
+    if !dropped.contains(&what) {
+        dropped.push(what);
+    }
+}
+
+/// What goes into the new file besides the picture.
+struct Parts<'a> {
+    profile: &'a Profile,
+    exif: Option<Vec<u8>>,
+    xmp: Option<String>,
+    extras: Extras,
+}
+
+/// Encodes `pixels` into the file `to`.
+fn write(
+    pixels: &PixelBuf,
+    format: OutputFormat,
+    parts: Parts,
+    to: &Path,
+    dropped: &mut Vec<Dropped>,
+) -> Result<(), EditError> {
+    let Parts {
+        profile,
+        exif,
+        mut xmp,
+        extras,
+    } = parts;
+    match format {
+        OutputFormat::Png => {
+            let mut chunks = extras.png;
+            if let Some(packet) = xmp {
+                chunks
+                    .international
+                    .push(ITXtChunk::new("XML:com.adobe.xmp", packet));
+            }
+            png_out::encode_png(pixels, profile, exif.as_deref(), chunks, to)?;
+            // The file is on the disk before it takes the place of anything.
+            Ok(std::fs::OpenOptions::new()
+                .write(true)
+                .open(to)?
+                .sync_all()?)
+        }
+        OutputFormat::Jpeg => {
+            let exif = exif.filter(|block| {
+                let fits = block.len() <= exif::MAX_JPEG_EXIF;
+                if !fits {
+                    note(dropped, Dropped::ExifTooLarge);
+                }
+                fits
+            });
+            if xmp.as_ref().is_some_and(|p| p.len() > MAX_XMP) {
+                xmp = None;
+                note(dropped, Dropped::Xmp);
+            }
+            let icc = profile::for_jpeg(profile);
+            let bytes = encode_jpeg(
+                pixels,
+                QUALITY,
+                Metadata {
+                    exif: exif.as_deref(),
+                    icc: icc.as_deref(),
+                    xmp: xmp.as_deref().map(str::as_bytes),
+                    iptc: extras.iptc.as_deref(),
+                    comments: &extras.comments,
+                },
+            )?;
+            write_file(to, &bytes)
+        }
+    }
+}
+
+/// `bytes` as the whole content of the file `to`, which exists and is ours.
+fn write_file(to: &Path, bytes: &[u8]) -> Result<(), EditError> {
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .truncate(true)
+        .open(to)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    Ok(())
+}

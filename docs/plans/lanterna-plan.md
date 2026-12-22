@@ -1723,7 +1723,8 @@ Still to do, found during this work:
 - [x] Levels and curves: histogram, black, gray and white points, one curve or one for red, green and blue
 - [x] Effects with an intensity: black and white, sepia, warm, cool, vintage, vignette
 - [x] Full-resolution calculation on all cores, compared by tests with the preview
-- [ ] Saving with the rules above, shooting data and colour profile kept, safe write
+- [x] Saving with the rules above, shooting data and colour profile kept, safe write (12 megapixel JPEG: about 0.6 s on Windows)
+- [ ] Saving checked with real HEIC, JPEG XR and JPEG 2000 photos
 
 #### 7.M.4 Apps
 

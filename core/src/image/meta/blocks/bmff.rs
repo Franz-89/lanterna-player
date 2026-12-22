@@ -119,6 +119,31 @@ pub(in crate::image::meta) fn read_jxl<R: Read + Seek>(
     }
 }
 
+/// The `uuid` box of a JPEG 2000 file that holds an EXIF block.
+const JP2_EXIF_UUID: &[u8] = b"JpgTiffExif->JP2";
+
+/// The EXIF block and the XMP packet that the `uuid` boxes of a JPEG 2000 file hold.
+pub(in crate::image::meta) fn read_jp2<R: Read + Seek>(
+    r: &mut R,
+    budget: &mut Budget,
+    out: &mut Blocks,
+) {
+    let end = budget.len();
+    for b in file_boxes(r, budget, 0, end) {
+        if &b.kind != b"uuid" || b.end - b.data < 16 {
+            continue;
+        }
+        let Some(data) = payload(r, budget, &b) else {
+            continue;
+        };
+        if let Some(tiff) = data.strip_prefix(JP2_EXIF_UUID) {
+            out.set_exif(tiff.to_vec());
+        } else if let Some(xmp) = data.strip_prefix(XMP_UUID) {
+            out.xmp.push(xmp.to_vec());
+        }
+    }
+}
+
 pub(in crate::image::meta) fn read_cr3<R: Read + Seek>(
     r: &mut R,
     budget: &mut Budget,

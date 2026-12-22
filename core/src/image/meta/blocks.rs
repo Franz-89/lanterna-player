@@ -60,6 +60,7 @@ impl Blocks {
 
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 const JXL_SIGNATURE: &[u8] = b"\0\0\0\x0cJXL \r\n\x87\n";
+const JP2_SIGNATURE: &[u8] = b"\0\0\0\x0cjP  \r\n\x87\n";
 const RAF_SIGNATURE: &[u8] = b"FUJIFILMCCD-RAW";
 /// Where a Fujifilm RAW file says where its JPEG is and how long.
 const RAF_JPEG: usize = 84;
@@ -86,6 +87,8 @@ pub(super) fn read_blocks<R: Read + Seek>(r: &mut R, budget: &mut Budget) -> Blo
         }
     } else if head.starts_with(JXL_SIGNATURE) {
         bmff::read_jxl(r, budget, &mut out);
+    } else if head.starts_with(JP2_SIGNATURE) {
+        bmff::read_jp2(r, budget, &mut out);
     } else if is_tiff_start(&head) {
         out.exif.push(ExifBlock {
             root: Root::Tiff,
@@ -115,6 +118,8 @@ fn is_tiff_start(h: &[u8]) -> bool {
         || h.starts_with(b"IIRS")
         || h.starts_with(b"MMOR")
         || h.starts_with(b"IIU\x00")
+        // A JPEG XR file: TIFF-like, with its own number after the byte order.
+        || h.starts_with(b"II\xBC\x01")
 }
 
 /// A Fujifilm RAW file keeps a JPEG whose offset and length are in its header.

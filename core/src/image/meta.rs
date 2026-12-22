@@ -15,7 +15,38 @@ mod io;
 #[cfg(test)]
 mod tests;
 
+use exif::Root;
 pub use exif::{Exif, Taken};
+
+/// The TIFF payload of the first EXIF block of `path` that is a block of its own: a JPEG, PNG, WebP
+/// or HEIF file's, not a TIFF or camera file, whose EXIF is the file itself. Bounded like [`read`];
+/// `None` when there is none or the file cannot be read.
+pub(crate) fn read_exif_tiff(path: &Path) -> Option<Vec<u8>> {
+    catch_unwind(AssertUnwindSafe(|| {
+        let mut file = File::open(path).ok()?;
+        let mut budget = Budget::new(file.metadata().ok()?.len());
+        let found = read_blocks(&mut file, &mut budget);
+        found.exif.into_iter().find_map(|block| match block.data {
+            Data::Bytes(bytes) if block.root == Root::Tiff => Some(bytes),
+            _ => None,
+        })
+    }))
+    .unwrap_or_default()
+}
+
+/// The shooting data of the picture of `path` as a TIFF block of its own, for a file whose EXIF is
+/// the file itself or lies in a box: a TIFF or camera file, JPEG XL, JPEG XR, JPEG 2000. Camera,
+/// moment, exposure and place are copied from an allow-list, with no maker note and no thumbnail;
+/// orientation says 1. Bounded like [`read`]; `None` when there is nothing or the file cannot be read.
+pub(crate) fn read_shooting_tiff(path: &Path) -> Option<Vec<u8>> {
+    catch_unwind(AssertUnwindSafe(|| {
+        let mut file = File::open(path).ok()?;
+        let mut budget = Budget::new(file.metadata().ok()?.len());
+        let found = read_blocks(&mut file, &mut budget);
+        exif::shooting_block(&mut file, &mut budget, &found.exif)
+    }))
+    .unwrap_or_default()
+}
 
 /// The metadata of one image file.
 #[derive(Debug, Clone, Default, PartialEq)]

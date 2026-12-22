@@ -13,6 +13,7 @@ pub mod playback;
 pub(crate) mod pq;
 pub(crate) mod prepare;
 pub(crate) mod rotate_file;
+pub mod save;
 pub(crate) mod sharper;
 pub mod slideshow;
 pub mod sniff;
