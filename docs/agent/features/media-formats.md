@@ -5,14 +5,14 @@ description: Which files Lanterna treats as video, audio or subtitles by extensi
 tags: [core, media, formats]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T21:05:16+01:00
+timestamp: 2026-12-22T22:33:49+01:00
 covers: [core/src/media.rs, core/src/media/formats.rs, core/src/media/formats/**, core/src/media/commands.rs, core/src/media/profile.rs, core/src/common.rs, core/src/common/text.rs, core/src/common/motion.rs, macos/Sources/Lanterna/platform/MediaFiles.swift, tools/check_media_kinds.py, tools/test_check_media_kinds.py]
-src_hash: 71620f9cf13b
+src_hash: 210c5bc9a378
 ---
 PURPOSE: one list of media extensions for all apps (open dialogs, drag and drop, folder playlists, file associations), one `MediaKind` rule, and the platform-independent rules for what the playback menu offers. Keeps the three apps from drifting.
 ENTRY: core/src/media/formats.rs `MediaKind` (`ALL`, `extensions`, `queues_with`, `is_cover_beside`), `openable`, `KindFormats`, `playback_kind_of_path`, `kind_of_path`, `is_media_file`, `is_video_file`, `is_audio_file`, `is_image_file`, `VIDEO_EXTENSIONS`, `AUDIO_EXTENSIONS`, `IMAGE_EXTENSIONS`, `SUBTITLE_EXTENSIONS`; core/src/media/profile.rs `MediaProfile`, `BarSet::shown`; macos/Sources/Lanterna/platform/MediaFiles.swift `MediaFiles` and `MediaInfo.profile`; tools/check_media_kinds.py (the guard).
 FLOW:
-1. Callers ask `kind_of_path(path)`: extension lowercased (ASCII) → `MediaKind::Video` if in VIDEO_EXTENSIONS, `Audio` if in AUDIO_EXTENSIONS, `Image` if in IMAGE_EXTENSIONS, else `None` (not media).
+1. Callers ask `kind_of_path(path)`: extension lowercased (ASCII) → `MediaKind::Video` if in VIDEO_EXTENSIONS, `Audio` if in AUDIO_EXTENSIONS, `Image` if in IMAGE_EXTENSIONS (one table in core/src/image/format.rs that also gives `format_of_path`, re-exported by formats.rs), else `None` (not media).
 2. GoPro MAX `.360` is a video extension and eligible for split playback. Folder playlists (`core/src/library/playlist.rs`) follow `MediaKind::queues_with` (features/playlist); `media_kind_from_tracks` (engine/player/media_info.rs) decides the kind of a loaded file from its tracks: image recognised before loading, or only `image` tracks without audio → Image; any video track that is not cover art → Video; else Audio.
 3. Menus: each app builds native menus, then takes what is on from core's `menu::Availability`, which reads the profile (features/menus).
 4. `.mod` is a video extension shared with tracker music: `is_accepted_media_file` and `Player::open` accept it only when the file starts with an MPEG program stream pack header (`is_mpeg_ps_mod`), so folder playlists, multi-file selections and drops skip tracker files and a direct open is refused (`OpenRefused`). The `.moi` aspect companion is not read: 16:9 flags in `.mod` are not corrected.

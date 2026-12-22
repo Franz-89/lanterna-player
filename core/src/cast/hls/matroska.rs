@@ -2,13 +2,14 @@ use std::collections::HashSet;
 use std::io::{Read, Seek};
 use std::time::Duration;
 
-use crate::video360::projection::matroska::{
+use crate::common::binary::bmff::MAX_STEPS;
+use crate::common::binary::ebml::{
     ID_CLUSTER, ID_CODEC_ID, ID_CODEC_PRIVATE, ID_CUE_POINT, ID_CUE_TIME, ID_CUE_TRACK,
     ID_CUE_TRACK_POSITIONS, ID_CUES, ID_DURATION, ID_FLAG_ENABLED, ID_INFO, ID_SEEKHEAD,
     ID_TIMESTAMP_SCALE, ID_TRACK_ENTRY, ID_TRACK_NUMBER, ID_TRACK_TYPE, ID_TRACKS, ebml_at,
     ebml_iter, find_segment, float, seek_head_entries, uint,
 };
-use crate::video360::projection::{MAX_STEPS, read_at};
+use crate::common::binary::read_at;
 
 use super::codecs::{aac_codec_string_from_asc, avcc_codec_string, hvcc_codec_string};
 use super::keyframes::{

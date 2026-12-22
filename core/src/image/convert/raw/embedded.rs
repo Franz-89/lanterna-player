@@ -3,6 +3,8 @@
 use std::io::{self, Write};
 use std::ops::Range;
 
+use crate::common::binary::bytes::be16;
+use crate::common::binary::jpeg::{self, Marker};
 use crate::image::orientation::{exif_tiff, find_tiff_orientation};
 
 /// Marker segments (and scan headers) one picture may have before it is taken for damaged.
@@ -81,26 +83,26 @@ fn picture_at(bytes: &[u8], start: usize, budget: &mut usize) -> Option<Embedded
         if *bytes.get(at)? != 0xFF {
             return None;
         }
-        while *bytes.get(at)? == 0xFF {
+        // Fill bytes come before the marker.
+        while *bytes.get(at + 1)? == 0xFF {
             at += 1;
         }
-        let code = *bytes.get(at)?;
-        at += 1;
-        match code {
-            0xD9 => {
+        let (code, length) = match jpeg::marker(bytes.get(at..)?) {
+            Marker::Terminal(0xD9) => {
                 let (width, height) = size?;
                 return Some(Embedded {
-                    range: start..at,
+                    range: start..at + 2,
                     width,
                     height,
                     orientation,
                 });
             }
-            0x00 | 0x01 | 0xD0..=0xD8 => return None,
-            _ => {}
-        }
-        let length = usize::from(u16::from_be_bytes([*bytes.get(at)?, *bytes.get(at + 1)?]));
-        let payload = bytes.get(at + 2..at.checked_add(length)?)?;
+            // The start of the scan has a header like a segment, and the entropy data follows it.
+            Marker::Terminal(0xDA) => (0xDA, usize::from(be16(bytes, at + 2)?)),
+            Marker::Segment { code, payload } => (code, payload as usize + 2),
+            _ => return None,
+        };
+        let payload = bytes.get(at + 4..at.checked_add(2 + length)?)?;
         match code {
             0xC0..=0xC2 => {
                 if size.is_some() {
@@ -117,7 +119,7 @@ fn picture_at(bytes: &[u8], start: usize, budget: &mut usize) -> Option<Embedded
             }
             _ => {}
         }
-        at += length;
+        at += 2 + length;
         if code == 0xDA {
             size?;
             at = end_of_scan(bytes, at)?;

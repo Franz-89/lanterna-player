@@ -3,7 +3,7 @@
 use std::io::{Read, Seek};
 
 use super::Budget;
-use crate::video360::projection::box_header;
+use crate::common::binary::bmff::box_header;
 
 /// `(offset, len)` of the content of the first `mpvd` box.
 pub(super) fn find<R: Read + Seek>(r: &mut R, budget: &mut Budget) -> Option<(u64, u64)> {

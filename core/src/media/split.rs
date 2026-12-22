@@ -5,9 +5,9 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use super::avchd;
+use crate::common::binary::bmff::movie_duration;
 use crate::common::util::{canonical_media_path, folder};
 use crate::video360::insta360::{self, Layout, VideoTrack, open::mpv_quote};
-use crate::video360::projection::movie_duration;
 
 #[derive(Debug, PartialEq, Eq, Hash)]
 enum Group {

@@ -89,7 +89,7 @@
 
 ### Step 19. One set of binary readers and process helpers
 
-- [ ] Box walker, endian and TIFF readers, JPEG segments, MP4 tracks, process runner, temporary names (C1-4, C1-11, C3-1, C3-2, C3-8, C3-9, C4-5, C4-6)
+- [x] Box walker, endian and TIFF readers, JPEG segments, MP4 tracks, process runner, temporary names (C1-4, C1-11, C3-1, C3-2, C3-8, C3-9, C4-5, C4-6)
 
 ### Step 20. One projection shader
 

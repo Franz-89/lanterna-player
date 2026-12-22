@@ -50,7 +50,7 @@ pub(super) struct FileCtx {
     /// playback goes on here.
     pub(super) elsewhere: Option<f64>,
     /// Media info gathered inside the `on_preloaded` hook, consumed at FILE_LOADED.
-    pub(super) pending: Option<MediaInfo>,
+    pub(super) pending: Option<PendingLoad>,
     /// Tracks selected in the hook. mpv emits no `aid`/`sid` change when the value equals the
     /// previous file's, so the state is set from this at FILE_LOADED.
     pub(super) chosen: Option<TrackChoice>,
@@ -98,6 +98,13 @@ pub(super) struct FileCtx {
     /// A remembered colour table that could not be used at load (file name, reason), told to the
     /// listener once the file is loaded.
     pub(super) log_notice: Option<(String, String)>,
+}
+
+/// What the `on_preloaded` hook read for the listener, while mpv waits and answers at once.
+pub(super) struct PendingLoad {
+    pub(super) info: MediaInfo,
+    pub(super) address_seekable: bool,
+    pub(super) address_preview: bool,
 }
 
 impl FileCtx {
@@ -251,6 +258,9 @@ pub(super) struct Shared {
     /// No device took the audio bitstream of this load: its audio plays decoded (`bitstream.rs`).
     /// Atomic so the dialogue filter can read it while the file lock is held.
     pub(super) bitstream_declined: AtomicBool,
+    /// The open audio output takes a bitstream, as mpv last reported it. It outlives a file,
+    /// because mpv reports nothing when the next one plays through the same output.
+    pub(super) output_is_bitstream: AtomicBool,
     pub(super) file: Mutex<FileCtx>,
     pub(super) resume: Mutex<ResumeStore>,
     pub(super) dialogue_filter: Mutex<Option<&'static str>>,

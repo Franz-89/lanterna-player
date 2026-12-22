@@ -5,9 +5,9 @@ description: Remembered playback positions and per-file preferences (resume.json
 tags: [resume, recent, library]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T20:00:04+01:00
+timestamp: 2026-12-22T21:22:53+01:00
 covers: [core/src/library.rs, core/src/library/resume.rs, core/src/library/resume/**, core/src/library/recent.rs, core/src/library/recent/**, core/src/library/recent_tracker.rs, core/src/library/recent_tracker/**, macos/ffi/src/recent.rs, macos/ffi/src/recent_tracking.rs, core/tests/integration/resume.rs, macos/Tests/LanternaTests/recent/**, core/src/library/recent_worker.rs, core/src/library/recent_worker/**]
-src_hash: 990d25c3ca52
+src_hash: 24ff96ead0f6
 ---
 PURPOSE: playback continues where the user left off, per-file choices (delays, tracks, subtitle position and synchronization, rotation, speed) come back, and the start screen and File menu list recent files with "Continue watching" rows. Two JSON files in the data folder, shared by the three apps.
 ENTRY: core `ResumeStore` (`core/src/library/resume.rs`, owned by the `Player`), `RecentList` / `RecentTracker` (`recent.rs`, `recent_tracker.rs`) and the worker thread that owns the list (`recent_worker.rs`: `Worker`, `Request`, `now`, `absolute_media_path`); macOS FFI objects `RecentHistory` (`macos/ffi/src/recent.rs`, the stored list) and `RecentTracking` (`macos/ffi/src/recent_tracking.rs`, the core tracker); app side in `windows/src/empty_state/recent_ui.rs`, `linux/src/empty_state/recent.rs`, `macos/Sources/Lanterna/empty_state/RecentTracker.swift`.

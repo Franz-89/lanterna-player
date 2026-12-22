@@ -1,7 +1,9 @@
 use std::io::{Read, Seek};
 use std::time::Duration;
 
-use crate::video360::projection::{BoxHdr, MAX_STEPS, be32, box_header, children, read_at};
+use crate::common::binary::bmff::{BoxHdr, MAX_STEPS, box_header, children};
+use crate::common::binary::bytes::be32;
+use crate::common::binary::read_at;
 
 use super::codecs::{avcc_codec_string, esds_codec_string, hvcc_codec_string};
 use super::keyframes::{

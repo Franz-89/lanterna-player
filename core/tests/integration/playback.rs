@@ -843,7 +843,9 @@ fn load_notification_is_prompt_and_ordered() {
             loaded_at <= restart_at,
             "loaded must come before the first restart: {log:?}"
         );
-        // The listener is called right after the core received FILE_LOADED: no mpv call in between.
+        // The listener is called right after the core received FILE_LOADED: mpv's playback thread is
+        // then opening the decoders and the audio output, and any call to it waits for them. The
+        // time shows it only when that thread is slower than the core, the calls always do.
         let lag = loaded_at.saturating_duration_since(info.loaded_at);
         assert!(
             lag < Duration::from_millis(50),
@@ -854,6 +856,13 @@ fn load_notification_is_prompt_and_ordered() {
         assert!(
             log.first().map(|(_, e)| *e) != Some(Ev::TracksChanged),
             "{log:?}"
+        );
+        // A file with a subtitle selected in the hook, opened after another.
+        open_and_wait(&f, "multi-audio-subs.mkv");
+        assert_eq!(
+            *f.rec.loaded_after_calls.lock().unwrap(),
+            [0, 0],
+            "calls to mpv between FILE_LOADED and the listener"
         );
         f.player.shutdown();
     });

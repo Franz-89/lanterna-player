@@ -5,8 +5,9 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use super::{ImageFormat, ImageMeta, format_of_path, starts_a_movie};
+use crate::common::binary::bmff::{BoxHdr, box_header, children, find_moov};
+use crate::common::binary::read_at;
 use crate::image::meta::{self, Budget};
-use crate::video360::projection::{BoxHdr, box_header, children, find_moov, read_at};
 
 const IDENTIFIER_KEY: &[u8] = b"com.apple.quicktime.content.identifier";
 /// The extensions tried before the folder is read for a clip whose extension has another case.
