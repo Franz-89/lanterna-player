@@ -49,7 +49,7 @@ extension ControlsController {
             paused: state.paused, ended: state.eofReached && !cast.isActive, muted: state.muted,
             hasSubtitles: info?.tracks.contains { $0.kind == .subtitle } ?? false,
             fullscreen: window.styleMask.contains(.fullScreen), showRemaining: showRemaining,
-            zoomed: imageZoomed, slideshowOn: state.slideshow)
+            zoomed: imageZoomed, slideshowOn: state.slideshow, motionOn: state.motion)
     }
 
     private func tooltipKind(of control: NSView) -> BarTooltips.Kind? {
@@ -69,6 +69,7 @@ extension ControlsController {
         case bar.zoom: .zoom
         case bar.rotate: .rotate
         case bar.slideshow: .slideshow
+        case bar.motion: .motion
         case bar.info: .info
         default: nil
         }

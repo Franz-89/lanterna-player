@@ -893,8 +893,25 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
                 s.slideshow,
                 s.has_media && (s.slideshow || s.playlist_count > 1),
             ),
-            Entry::Separator,
         ]);
+        // The label says what the entry does now, so it carries no check.
+        if s.has_media && s.can_motion {
+            playback.push(plain(
+                Action::ToggleMotion,
+                menu_keys(
+                    strings::text(if s.motion {
+                        Key::MotionStop
+                    } else {
+                        Key::MotionPlay
+                    }),
+                    &[Command::ToggleMotion],
+                    scope,
+                ),
+                false,
+                true,
+            ));
+        }
+        playback.push(Entry::Separator);
     }
     playback.extend([
         speed_submenu(s),

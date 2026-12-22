@@ -1,7 +1,7 @@
 import Foundation
 import LanternaCore
 
-/// Zoom, pan and slideshow of a picture. The calls only store or read a value under a lock in the core, so they are
+/// Zoom, pan, slideshow and motion of a picture. The calls only store or read a value under a lock in the core, so they are
 /// cheap enough to make from the main thread while the pointer moves, as the 360 view calls are.
 extension PlayerController {
     /// The zoom and pan the core has now; `nil` for anything but a flat picture.
@@ -26,5 +26,10 @@ extension PlayerController {
     /// Starts or stops the slideshow; the state report says which happened.
     func setSlideshowRunning(_ on: Bool) {
         run("slideshow") { _ = try $0.setSlideshow(on: on) }
+    }
+
+    /// Plays the clip of a motion photo, or stops it; the state report says which happened.
+    func toggleMotion() {
+        run("motion") { _ = try $0.toggleMotion() }
     }
 }

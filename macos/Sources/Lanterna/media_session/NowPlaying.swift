@@ -52,7 +52,8 @@ final class NowPlaying: NSObject {
         snapshot.paused = state.paused
         snapshot.ended = state.eofReached
         snapshot.speed = state.speed
-        snapshot.slideshow = state.slideshow
+        // The clip of a motion photo keeps the Mac awake as a slideshow does.
+        snapshot.slideshow = state.slideshow || state.motion
         // A network video is read a second time only when the core says it can be (a finite, seekable file).
         previewAllowed = state.path == currentPath && state.addressPreview
         if previewAllowed, started, let info = pendingArtwork { requestArtwork(info) }

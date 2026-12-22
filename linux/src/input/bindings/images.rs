@@ -116,4 +116,11 @@ pub(super) static ROWS: &[Binding] = &[
         T::Images,
         Text::ShortcutImageInfo,
     ),
+    row(
+        Ch('l'),
+        Plain,
+        C::ToggleMotion,
+        T::Images,
+        Text::ShortcutMotion,
+    ),
 ];

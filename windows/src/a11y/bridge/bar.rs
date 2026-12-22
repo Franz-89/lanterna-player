@@ -104,6 +104,12 @@ impl App {
             })
             .to_string(),
             WidgetId::Rotate => strings::text(strings::Key::RotateClockwise).to_string(),
+            WidgetId::Motion => strings::text(if w.active {
+                strings::Key::MotionStop
+            } else {
+                strings::Key::MotionPlay
+            })
+            .to_string(),
             WidgetId::Slideshow => strings::text(strings::Key::Slideshow).to_string(),
             WidgetId::Info => strings::text(strings::Key::ImageInfo).to_string(),
             WidgetId::Settings => strings::settings_title().to_string(),
@@ -175,7 +181,7 @@ impl App {
         }
         if matches!(
             id,
-            WidgetId::Subtitles | WidgetId::Slideshow | WidgetId::Info
+            WidgetId::Subtitles | WidgetId::Slideshow | WidgetId::Info | WidgetId::Motion
         ) {
             info.toggle = Some(w.active);
         }
@@ -236,7 +242,7 @@ impl App {
             (!id.is_empty_state() && !id.is_prompt() && !self.controls_visible) || collapsed_volume;
         let toggle = matches!(
             id,
-            WidgetId::Subtitles | WidgetId::Slideshow | WidgetId::Info
+            WidgetId::Subtitles | WidgetId::Slideshow | WidgetId::Info | WidgetId::Motion
         )
         .then_some(w.active);
         let value = match id {

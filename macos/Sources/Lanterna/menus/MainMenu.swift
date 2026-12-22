@@ -111,6 +111,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             add(menu, Strings.nextFile, #selector(nextFile(_:)), command: .nextFile)
             add(menu, Strings.previousFile, #selector(previousFile(_:)), command: .previousFile)
             add(menu, Strings.text(.slideshow), #selector(toggleSlideshow(_:)), command: .slideshow)
+            add(menu, Strings.text(.motionPlay), #selector(toggleMotion(_:)), command: .motion)
             menu.addItem(.separator())
             add(menu, Strings.nextChapter, #selector(nextChapter(_:)), command: .nextChapter)
             add(menu, Strings.previousChapter, #selector(previousChapter(_:)), command: .previousChapter)

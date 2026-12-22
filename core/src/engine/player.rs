@@ -16,6 +16,8 @@ use crate::engine::mpv::{
 };
 use crate::error::{CoreError, Result};
 pub use crate::image::ImageViewState;
+use crate::image::meta;
+use crate::image::motion::{MotionSource, find_motion};
 use crate::library::playlist::{FolderPlaylist, Repeat};
 use crate::library::resume::{
     AUDIO_MIN_RESUME_DURATION, FilePrefs, ResumeRules, ResumeStore, SubtitleTrackChoice,
@@ -52,6 +54,7 @@ const SAVE_INTERVAL: Duration = Duration::from_secs(15);
 const RESUME_GUARD: Duration = Duration::from_secs(3);
 
 mod bitstream;
+mod clip_steps;
 mod dialogue;
 mod events;
 mod image_info;
@@ -60,6 +63,7 @@ mod level;
 mod load;
 mod log_colors;
 mod media_info;
+mod motion;
 mod options;
 mod refine;
 mod render;
@@ -147,8 +151,30 @@ fn monotonic_seconds() -> f64 {
     START.get_or_init(Instant::now).elapsed().as_secs_f64()
 }
 
-fn spawn_detection(path: &Path) -> Option<Receiver<Option<Projection>>> {
-    if !projection::applies_to(path) {
+/// What a worker reads from a file while it loads: its spherical metadata and, for a picture, the
+/// clip of a motion photo. One read of the picture's metadata serves both.
+#[derive(Default)]
+pub(super) struct Detection {
+    pub(super) projection: Option<Projection>,
+    pub(super) motion: Option<MotionSource>,
+}
+
+fn detect_file(path: &Path) -> Detection {
+    if !crate::image::motion::applies_to(path) {
+        return Detection {
+            projection: projection::detect(path),
+            motion: None,
+        };
+    }
+    let meta = meta::read(path);
+    Detection {
+        projection: projection::detect_with_meta(path, &meta),
+        motion: find_motion(path, &meta),
+    }
+}
+
+fn spawn_detection(path: &Path) -> Option<Receiver<Detection>> {
+    if !projection::applies_to(path) && !crate::image::motion::applies_to(path) {
         return None;
     }
     let (tx, rx) = channel();
@@ -156,7 +182,7 @@ fn spawn_detection(path: &Path) -> Option<Receiver<Option<Projection>>> {
     std::thread::Builder::new()
         .name("lanterna-detect".into())
         .spawn(move || {
-            let _ = tx.send(catch_unwind(|| projection::detect(&p)).unwrap_or(None));
+            let _ = tx.send(catch_unwind(|| detect_file(&p)).unwrap_or_default());
         })
         .ok()?;
     Some(rx)

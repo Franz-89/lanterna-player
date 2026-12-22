@@ -93,6 +93,10 @@ pub struct BarView {
     pub slideshow: bool,
     /// True when the playlist has more than one entry and can start a slideshow.
     pub can_slideshow: bool,
+    /// The picture has a motion clip to play: the motion button is shown.
+    pub can_motion: bool,
+    /// The clip is playing.
+    pub motion: bool,
     pub gear_open: bool,
     /// The information panel of the picture is open.
     pub image_info_open: bool,
@@ -146,6 +150,8 @@ pub struct LayoutParams {
     pub mode: BarMode,
     pub pip_allowed: bool,
     pub cast: bool,
+    /// Image bar: the motion button takes part in the layout.
+    pub motion: bool,
     pub play_pause: bool,
     pub timeline: bool,
     pub volume_expand_t: f32,
@@ -160,6 +166,7 @@ impl Default for LayoutParams {
             mode: BarMode::Full,
             pip_allowed: true,
             cast: false,
+            motion: false,
             play_pause: true,
             timeline: true,
             volume_expand_t: 0.0,
@@ -395,6 +402,7 @@ struct ImageShown {
     zoom: bool,
     rotate: bool,
     info: bool,
+    motion: bool,
 }
 
 fn compute_image_layout(p: &LayoutParams) -> (f32, Vec<(WidgetId, Rect)>) {
@@ -417,6 +425,7 @@ fn compute_image_layout(p: &LayoutParams) -> (f32, Vec<(WidgetId, Rect)>) {
         zoom: true,
         rotate: true,
         info: true,
+        motion: p.motion,
     };
 
     let left_width = |skip: bool| -> f32 {
@@ -436,7 +445,11 @@ fn compute_image_layout(p: &LayoutParams) -> (f32, Vec<(WidgetId, Rect)>) {
     };
 
     let right_width = |s: ImageShown| -> f32 {
-        let count = 3 + usize::from(s.zoom) + usize::from(s.rotate) + usize::from(s.info);
+        let count = 3
+            + usize::from(s.zoom)
+            + usize::from(s.rotate)
+            + usize::from(s.info)
+            + usize::from(s.motion);
         count as f32 * btn_s + (count - 1) as f32 * btn_gap
     };
 
@@ -471,7 +484,7 @@ fn compute_image_layout(p: &LayoutParams) -> (f32, Vec<(WidgetId, Rect)>) {
 
     let fits = |s: ImageShown| -> bool { required(s) <= p.width + 0.01 };
 
-    // Narrow hiding order: Total, Elapsed, Info, Rotate, Zoom, Previous/Next (together).
+    // Narrow hiding order: Total, Elapsed, Info, Motion, Rotate, Zoom, Previous/Next (together).
     if shown.total && !fits(shown) {
         shown.total = false;
     }
@@ -480,6 +493,9 @@ fn compute_image_layout(p: &LayoutParams) -> (f32, Vec<(WidgetId, Rect)>) {
     }
     if shown.info && !fits(shown) {
         shown.info = false;
+    }
+    if shown.motion && !fits(shown) {
+        shown.motion = false;
     }
     if shown.rotate && !fits(shown) {
         shown.rotate = false;
@@ -522,6 +538,7 @@ fn compute_image_layout(p: &LayoutParams) -> (f32, Vec<(WidgetId, Rect)>) {
         let ids = [
             (shown.zoom, WidgetId::Zoom),
             (shown.rotate, WidgetId::Rotate),
+            (shown.motion, WidgetId::Motion),
             (true, WidgetId::Slideshow),
             (shown.info, WidgetId::Info),
             (true, WidgetId::Settings),
@@ -585,6 +602,8 @@ pub struct BottomBar {
     pip_allowed: bool,
     /// The cast button takes part in the layout.
     cast: bool,
+    /// The motion button takes part in the image bar layout.
+    motion: bool,
     play_pause: bool,
     timeline: bool,
     volume_expand_t: f32,
@@ -653,6 +672,10 @@ impl BottomBar {
                 icon(Icon::RotateRight, theme::PANEL_ICON_SIZE),
             ),
             Widget::new(
+                WidgetId::Motion,
+                icon(Icon::MotionPhotosOn, theme::PANEL_ICON_SIZE),
+            ),
+            Widget::new(
                 WidgetId::Slideshow,
                 icon(Icon::Slideshow, theme::PANEL_ICON_SIZE),
             ),
@@ -683,6 +706,7 @@ impl BottomBar {
             mode: BarMode::Full,
             pip_allowed: true,
             cast: false,
+            motion: false,
             play_pause: true,
             timeline: true,
             volume_expand_t: 0.0,
@@ -732,6 +756,7 @@ impl BottomBar {
             mode: self.mode,
             pip_allowed: self.pip_allowed,
             cast: self.cast,
+            motion: self.motion,
             play_pause: self.play_pause,
             timeline: self.timeline,
             volume_expand_t: self.volume_expand_t,
@@ -888,6 +913,7 @@ impl BottomBar {
         let play_pause = v.profile.play_pause;
         let timeline = v.profile.timeline;
         if self.cast != v.cast_available
+            || self.motion != v.can_motion
             || self.pip_allowed != pip_allowed
             || self.play_pause != play_pause
             || self.timeline != timeline
@@ -895,6 +921,7 @@ impl BottomBar {
             || (self.total_w - next_total_w).abs() > 0.5
         {
             self.cast = v.cast_available;
+            self.motion = v.can_motion;
             self.pip_allowed = pip_allowed;
             self.play_pause = play_pause;
             self.timeline = timeline;
@@ -1058,6 +1085,14 @@ impl BottomBar {
                 size: icon_s,
             };
         });
+        set(self, WidgetId::Motion, &|w| {
+            w.enabled = v.has_media && v.can_motion;
+            w.active = v.motion;
+            w.kind = Kind::IconButton {
+                icon: Icon::MotionPhotosOn,
+                size: icon_s,
+            };
+        });
         set(self, WidgetId::Slideshow, &|w| {
             w.enabled = v.has_media && v.profile.slideshow && (v.slideshow || v.can_slideshow);
             w.active = v.slideshow;
@@ -1145,8 +1180,10 @@ pub fn draw_widget(c: &Canvas, w: &Widget) -> Result<()> {
             }
             let color = if !w.enabled {
                 theme::ICON_DISABLED
-            } else if matches!(w.id, WidgetId::Cast | WidgetId::Slideshow | WidgetId::Info)
-                && w.active
+            } else if matches!(
+                w.id,
+                WidgetId::Cast | WidgetId::Slideshow | WidgetId::Info | WidgetId::Motion
+            ) && w.active
             {
                 theme::WARM
             } else {
@@ -1160,7 +1197,7 @@ pub fn draw_widget(c: &Canvas, w: &Widget) -> Result<()> {
             c.icon_rotated(*icon, r, *size, color, angle)?;
             if matches!(
                 w.id,
-                WidgetId::Subtitles | WidgetId::Slideshow | WidgetId::Info
+                WidgetId::Subtitles | WidgetId::Slideshow | WidgetId::Info | WidgetId::Motion
             ) && w.active
             {
                 let (cx, cy) = r.center();

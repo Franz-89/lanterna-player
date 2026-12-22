@@ -160,6 +160,28 @@ impl App {
         });
     }
 
+    /// The picture has a clip to play and nothing (the 360 view) keeps it from playing.
+    pub(crate) fn motion_offered(&self) -> bool {
+        self.has_media
+            && self.win.image
+            && !self.is_360()
+            && self
+                .info
+                .as_ref()
+                .is_some_and(|i| i.image.as_ref().is_some_and(|d| d.motion))
+    }
+
+    /// Plays the motion of the photo, or brings the picture back, through the engine worker.
+    pub(crate) fn toggle_motion(&mut self) {
+        if !self.motion_offered() {
+            return;
+        }
+        self.engine.run("motion", |p| {
+            let _ = p.toggle_motion()?;
+            Ok(())
+        });
+    }
+
     // ------------------------------------------------------------------ pan drag
 
     pub(crate) fn begin_image_pan(&mut self, from: (i32, i32)) {

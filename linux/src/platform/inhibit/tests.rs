@@ -56,3 +56,24 @@ fn a_running_slideshow_holds_idle_and_suspend() {
         Some(Flags::IDLE | Flags::SUSPEND)
     );
 }
+
+#[test]
+fn the_clip_of_a_motion_photo_holds_idle_and_suspend_like_a_slideshow() {
+    // The core reports the clip only as `motion`: a still is paused and not at an end, and what
+    // the sleep guard is given is `picture_in_motion`.
+    let st = lanterna_core::PlaybackState {
+        motion: true,
+        ..Default::default()
+    };
+    assert!(st.picture_in_motion());
+    assert_eq!(
+        flags(MediaKind::Image, true, false, st.picture_in_motion()),
+        Some(Flags::IDLE | Flags::SUSPEND)
+    );
+    let still = lanterna_core::PlaybackState::default();
+    assert!(!still.picture_in_motion());
+    assert_eq!(
+        flags(MediaKind::Image, true, false, still.picture_in_motion()),
+        None
+    );
+}

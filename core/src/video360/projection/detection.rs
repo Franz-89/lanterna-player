@@ -50,6 +50,15 @@ pub fn detect(path: &Path) -> Option<Projection> {
     detect_reader(&mut f, len)
 }
 
+/// [`detect`] for a picture (one [`applies_to`] says it looks at) whose metadata was read already.
+pub fn detect_with_meta(path: &Path, meta: &crate::image::ImageMeta) -> Option<Projection> {
+    if picture::applies_to_picture(path) {
+        picture::detect_in(path, meta)
+    } else {
+        detect(path)
+    }
+}
+
 /// [`detect`] on any seekable source of `len` bytes (the container is recognised by its magic).
 pub fn detect_reader<R: Read + Seek>(r: &mut R, len: u64) -> Option<Projection> {
     let head = read_at(r, 0, 12, len)?;

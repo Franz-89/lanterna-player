@@ -33,6 +33,9 @@ const TAG_OFFSET_DIGITIZED: u16 = 0x9012;
 const TAG_FOCAL: u16 = 0x920A;
 const TAG_FOCAL_35: u16 = 0xA405;
 const TAG_LENS: u16 = 0xA434;
+const TAG_MAKER_NOTE: u16 = 0x927C;
+/// Longest MakerNote read to look for an iPhone's identifier.
+const MAX_MAKER_NOTE: u64 = 64 * 1024;
 const TAG_GPS_LATITUDE: u16 = 2;
 const TAG_GPS_LONGITUDE: u16 = 4;
 
@@ -99,6 +102,8 @@ pub(super) struct Parsed {
     pub(super) exif: Exif,
     /// The XMP packet of tag 700.
     pub(super) xmp: Option<Vec<u8>>,
+    /// The content identifier of an iPhone's MakerNote.
+    pub(super) content_id: Option<String>,
 }
 
 struct Entry {
@@ -116,6 +121,8 @@ struct Stamps {
     offset_original: Option<String>,
     offset_digitized: Option<String>,
     offset: Option<String>,
+    /// Read from the EXIF IFD with the stamps, though it is no stamp.
+    content_id: Option<String>,
 }
 
 struct Tiff<'a, R> {
@@ -192,6 +199,7 @@ pub(super) fn parse<R: Read + Seek>(
         Root::Gps => tiff.gps_ifd(first, &mut out.exif),
     }
     out.exif.taken = stamps.taken();
+    out.content_id = stamps.content_id.take();
     Some(out)
 }
 
@@ -305,6 +313,7 @@ impl<R: Read + Seek> Tiff<'_, R> {
                 TAG_FOCAL => out.focal_mm = self.positive(e),
                 TAG_FOCAL_35 => out.focal_35mm = self.uint(e).filter(|v| *v > 0),
                 TAG_LENS => out.lens = self.text(e),
+                TAG_MAKER_NOTE => stamps.content_id = self.content_identifier(e),
                 TAG_ISO => out.iso = self.uint(e).filter(|v| *v > 0 && *v < 65_535),
                 // The ISO tag holds 65535 when the real value is too large for it.
                 TAG_ISO_SPEED | TAG_EXPOSURE_INDEX => {
@@ -314,6 +323,12 @@ impl<R: Read + Seek> Tiff<'_, R> {
             }
         }
         out.iso = out.iso.or(iso_fallback);
+    }
+
+    /// The identifier in the MakerNote of an iPhone; other makers' notes are not read further.
+    fn content_identifier(&mut self, e: &Entry) -> Option<String> {
+        let note = self.value(e, MAX_MAKER_NOTE)?;
+        super::apple::content_identifier(&note)
     }
 
     fn positive(&mut self, e: &Entry) -> Option<f64> {

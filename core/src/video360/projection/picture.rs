@@ -44,7 +44,11 @@ fn is_two_to_one((w, h): (u32, u32)) -> bool {
 /// unreadable. Reads the metadata blocks of the file, never the pixels. A stitched panorama named
 /// `.insp` is described by its own XMP; without it the file is the camera's two circles.
 pub(super) fn detect_picture(path: &Path) -> Option<Projection> {
-    let meta = meta::read(path);
+    detect_in(path, &meta::read(path))
+}
+
+/// [`detect_picture`] for a file whose metadata `meta` was read already.
+pub(super) fn detect_in(path: &Path, meta: &meta::ImageMeta) -> Option<Projection> {
     let stitched = meta
         .xmp
         .iter()

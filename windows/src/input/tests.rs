@@ -683,3 +683,19 @@ fn the_shortcuts_panel_lists_the_picture_information_under_images() {
     assert_eq!(row.topic, Topic::Images);
     assert_eq!(strings::text(row.text), "Image information");
 }
+
+#[test]
+fn l_plays_the_motion_of_a_picture_and_keeps_its_other_meanings() {
+    assert_eq!(
+        map_key(key('L'), NONE, false, IMAGE),
+        Some(Command::ToggleMotion)
+    );
+    assert_eq!(
+        map_key(key('L'), NONE, false, TIMED),
+        Some(Command::SeekSecs(10.0))
+    );
+    assert_eq!(
+        map_key(key('L'), CTRL, false, IMAGE),
+        Some(Command::OpenAddress)
+    );
+}

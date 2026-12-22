@@ -229,12 +229,22 @@ impl Shared {
     /// event of a new file arrives. The rendering added before is removed, so mpv holds at most two.
     /// Does nothing when another file loaded meanwhile, or the picture is shown as a 360 view.
     fn swap_rendering(&self, generation: u64, file: &Path) -> Result<()> {
-        let f = lock(&self.file);
+        let mut f = lock(&self.file);
+        self.swap_in(&mut f, generation, file)
+    }
+
+    /// [`Self::swap_rendering`] with the file lock held. A clip on screen keeps the screen: the
+    /// rendering waits for the picture to come back.
+    pub(super) fn swap_in(&self, f: &mut FileCtx, generation: u64, file: &Path) -> Result<()> {
         if self.stop.load(Ordering::SeqCst)
             || f.generation != generation
             || !f.loaded
             || !f.is_image()
         {
+            return Ok(());
+        }
+        if f.motion_play.is_some() {
+            f.rendering_waiting = Some(file.to_path_buf());
             return Ok(());
         }
         let _apply = lock(&self.v360_apply);

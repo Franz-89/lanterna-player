@@ -63,6 +63,9 @@ pub(super) struct ImageViewCtrl {
     /// from the picture shown: a rendering of the same picture may differ a little in shape (a
     /// preview is cropped by the camera) and is still taken for it.
     pub(super) pinned: bool,
+    /// The clip of a motion photo is on screen: the size and rotation mpv reports are its own and
+    /// must not become those of the picture.
+    pub(super) motion_active: bool,
     pub(super) view: ImageView,
     /// Values currently applied to mpv's `file-local-options/video-zoom`, `video-pan-x`, `video-pan-y`.
     pub(super) applied: MpvImageProps,
@@ -95,6 +98,7 @@ impl ImageViewCtrl {
         self.rendering_ratio = None;
         self.pinned = false;
         self.source_rotation = source_rotation % 360;
+        self.motion_active = false;
         if valid_positive(raw_size) {
             self.unrotated_size = Some(raw_size);
             self.image_size = Some(oriented_size(raw_size, self.source_rotation));
@@ -118,6 +122,7 @@ impl ImageViewCtrl {
         self.image_size = None;
         self.rendering_ratio = None;
         self.pinned = false;
+        self.motion_active = false;
         self.view.reset();
         self.applied = MpvImageProps::ZERO;
         self.dirty = false;
@@ -348,7 +353,7 @@ impl Shared {
         };
         let wake = {
             let mut iv = lock(&self.image_view);
-            if !iv.is_image {
+            if !iv.is_image || iv.motion_active {
                 return;
             }
             if from_restart {
@@ -448,7 +453,7 @@ impl Shared {
         // releases the hold, and the step comes again.
         lock(&self.slideshow).hold();
         let target = {
-            let mut f = lock(&self.file);
+            let f = lock(&self.file);
             let generation = f.generation;
             let waits = f
                 .playlist
@@ -458,9 +463,8 @@ impl Shared {
             if waits {
                 return true;
             }
-            f.playlist
-                .as_mut()
-                .and_then(|pl| pl.next().map(Path::to_path_buf))
+            drop(f);
+            self.step_playlist(true)
         };
         match target {
             Some(path) => {

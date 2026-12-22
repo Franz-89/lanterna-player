@@ -160,6 +160,10 @@ final class InputController {
         case .imageResetView: controls.resetImageView()
         case .rotateStep(let quarters): controls.rotateImage(by: quarters)
         case .showImageInfo: controls.toggleImageInfo()
+        case .toggleMotion:
+            // Not a picture with a clip: the key is not ours, as it was before L meant something there.
+            guard controls.motionOffered else { return false }
+            controls.toggleMotion()
         case .toggleFullscreen, .leaveFullscreen, .togglePip, .skipChapter, .markIntro, .cycleSleepTimer, .pasteAddress, .showContextMenu, .look, .zoomView, .resetView: break
         }
         return true

@@ -6,8 +6,9 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
 use blocks::{Data, read_blocks};
-use io::Budget;
+pub(crate) use io::Budget;
 
+mod apple;
 mod blocks;
 mod exif;
 mod io;
@@ -24,6 +25,9 @@ pub struct ImageMeta {
     pub xmp: Vec<String>,
     /// The size of the picture in pixels, when the file's header gives it cheaply (JPEG and PNG).
     pub size: Option<(u32, u32)>,
+    /// The identifier an iPhone writes in its photos and in the clip of their Live Photo (the
+    /// MakerNote tag 0x0011).
+    pub content_id: Option<String>,
 }
 
 /// Reads the metadata of `path`. Never fails and never panics: a file that cannot be read, has
@@ -64,6 +68,9 @@ fn read_file(path: &Path) -> ImageMeta {
         };
         if let Some(parsed) = parsed {
             meta.exif.fill_from(parsed.exif);
+            if meta.content_id.is_none() {
+                meta.content_id = parsed.content_id;
+            }
             packets.extend(parsed.xmp);
         }
     }
