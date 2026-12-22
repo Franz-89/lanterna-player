@@ -5,9 +5,9 @@ description: Seek-bar preview thumbnails and audio cover art made by a second he
 tags: [thumbnails, cache, controls]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T07:35:05+01:00
+timestamp: 2026-12-22T16:11:23+01:00
 covers: [core/src/common/file_cache.rs, core/src/common/file_cache/**, core/src/media/thumbnails.rs, core/src/media/thumbnails/**, macos/ffi/src/thumbnail.rs, windows/src/controls/thumb.rs, linux/src/controls/thumb/**, linux/src/controls/thumb.rs]
-src_hash: 4c842c612a2b
+src_hash: 6126af6936c4
 ---
 PURPOSE: hovering the seek bar shows the frame at that time; the start screen's "Continue watching" rows, the audio window and OS now-playing artwork show a picture of the file. One generator in core serves every app, so frames are cached on disk and reused across sessions.
 ENTRY: `ThumbnailGenerator::{new, thumbnail_at, cover_art, shutdown}` (`core/src/media/thumbnails.rs`); macOS FFI object of the same name (`macos/ffi/src/thumbnail.rs`); app workers `ThumbWorker` in `windows/src/controls/thumb.rs` and `linux/src/controls/thumb.rs`; Mac callers `macos/Sources/Lanterna/controls/SeekPreview.swift` (+ `ThumbnailLoader.swift`), `empty_state/RecentThumbnails.swift`, `video/ArtworkGenerator.swift`.
@@ -23,6 +23,7 @@ DATA: cache folder per platform: Windows `%LOCALAPPDATA%\Lanterna\thumbnails` (d
 CONTRACT: apps decode the JPEG themselves: Windows WIC → premultiplied BGRA for Direct2D; Linux GDK pixbuf → BGRA (covers shrunk while decoding, cut to central square); macOS ImageIO `CGImage`. `ThumbResult` frames carry the requested `secs`.
 RULES:
 - GoPro MAX `.360` thumbnails show a 960x540 crop of the front face centre of track 1 scaled to 320 wide (`gopro_filter`, `vid=1`); the per-file filter memo is keyed by path and `file_key`, so a file replaced in place is re-read; the cache version tag is `-maxv1`.
+- `thumbnail_at` resolves the split recording (GoPro, DJI, Insta360 chapters) of a file once and reuses it for 10 s, so hovering the seek bar lists the folder once, not per request.
 - Cache pruning (`file_cache::prune` in core/src/common, shared with converted pictures; run by `tidy` at generator start): per-file folders older than `MAX_FOLDER_AGE` (90 days since the newest file change) go, then oldest first until the total is ≤ `MAX_CACHE_BYTES` (500 MB, about 25 000 thumbnails). Only folders whose name is a 16-hex `file_key` are touched; nothing else in the folder is ever deleted.
 - Scratch folders of dead processes are removed (`sweep_stale_work`): on unix by asking whether the pid runs, elsewhere when untouched for 7 days. The folder of a running process (this one included) stays.
 - A generator is created lazily on the first request (Linux: a session that never hovers the bar pays nothing; Mac recent rows drop theirs when a file starts playing).

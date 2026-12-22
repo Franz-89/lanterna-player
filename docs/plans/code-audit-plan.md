@@ -20,7 +20,7 @@
 
 ### Step 3. Core engine and media
 
-- [ ] Position updates throttled in core, passthrough check that settles, unknown settings keys kept, cached log tables, installed engines replaced when the pinned version changes, folder listing only after the cache check, picture memory limits, PNG metadata budget, the other low findings of core (C1-2, C1-6 to C1-10, C2-1, C2-3, C2-5 and low C2, C3-3 to C3-7, C3-10, C3-11, C4-4, C4-7 to C4-13, C9-1 to C9-3)
+- [x] Position updates throttled in core, passthrough check that settles, unknown settings keys kept, cached log tables, installed engines replaced when the pinned version changes, folder listing only after the cache check, picture memory limits, PNG metadata budget, the other low findings of core (C1-2, C1-6 to C1-10, C2-1, C2-3, C2-5 and low C2, C3-3 to C3-7, C3-10, C3-11, C4-4, C4-7 to C4-13, C9-1 to C9-3)
 
 ### Step 4. Linux app
 
