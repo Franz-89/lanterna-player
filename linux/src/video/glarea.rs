@@ -59,10 +59,13 @@ struct Gl {
 /// start in 25), and 8 bits per channel is all such a renderer is used for. The default downscaler
 /// draws dark grid lines on pictures of about 2400x1600 or more, and the default chroma scaler
 /// sometimes leaves a 360 photo green with a per-pixel hatch, so both use plain bilinear filtering.
-const SOFTWARE_RENDERER_OPTIONS: [(&str, &str); 3] = [
+/// The default upscaler (a wide windowed filter) draws dark lines across a picture or video that is
+/// enlarged a lot, from about 300% up, so it is plain bilinear too.
+const SOFTWARE_RENDERER_OPTIONS: [(&str, &str); 4] = [
     ("fbo-format", "rgba8"),
     ("dscale", "bilinear"),
     ("cscale", "bilinear"),
+    ("scale", "bilinear"),
 ];
 
 impl GlAreaView {
