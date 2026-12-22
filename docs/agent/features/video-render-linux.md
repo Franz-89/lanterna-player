@@ -5,9 +5,9 @@ description: Linux video output in GTK4: GtkGLArea default path, optional Waylan
 tags: [linux, video, gtk, wayland]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T08:21:40+01:00
+timestamp: 2026-12-22T14:59:23+01:00
 covers: [linux/src/video/**, linux/src/video.rs]
-src_hash: faf424eacecb
+src_hash: 64b94ad8bed6
 ---
 PURPOSE: show libmpv frames in a GTK4 window with the render API, by default through a `GtkGLArea`, optionally as dmabuf textures GTK can hand to a Wayland compositor without a copy.
 ENTRY: linux/src/video.rs `VideoView::new`, `set_player`, `release`, `redraw`, `new_file`, `set_video_size`; backends `glarea::GlAreaView`, `offload::OffloadView`; GL lookup linux/src/video/gl.rs; player created in linux/src/app/startup.rs `create_player` (`render_api = true`).
@@ -21,7 +21,7 @@ FLOW:
 DATA: `Backend` enum (None, GlArea, Offload); `VideoFrame` custom widget wraps the child and sizes it.
 CONTRACT: core `Player::attach_gl_renderer`, `render_frame`, `report_swap` (features/playback-engine); `gl.rs` answers mpv's GL symbol lookups from the same API as GTK's context (GLX on X11 when GTK uses it, EGL otherwise).
 RULES:
-- On a CPU rasterizer (`gl::is_software_renderer` on `GL_RENDERER`: llvmpipe, softpipe, software) the GLArea path sets mpv's `fbo-format` to `rgba8` before attaching: with the default 16-bit float buffer about one start in 25 under llvmpipe drew black frames for the whole run (mpv's output buffer was black while frames and redraws went on normally). Not applied on the offload path.
+- On a CPU rasterizer (`gl::is_software_renderer` on `GL_RENDERER`: llvmpipe, softpipe, software) the GLArea path sets the `SOFTWARE_RENDERER_OPTIONS` mpv options (glarea.rs) before attaching: `fbo-format=rgba8` (with the default 16-bit float buffer about one start in 25 under llvmpipe drew black frames for the whole run) and `scale`/`dscale`/`cscale=bilinear` (mpv's default upscaler draws dark lines on pictures and video enlarged from about 300%, its downscaler on pictures of about 2400x1600 or more, and the default chroma scaler sometimes leaves a 360 photo green with a per-pixel hatch). A real graphics card keeps mpv's defaults. Not applied on the offload path.
 - libgbm and all EGL extensions are resolved at run time; the binary starts where they are missing and the GLArea path is used.
 - Everything in dmabuf lives on the main thread; GTK may drop a texture on another thread, which only lowers the buffer use count, and the buffer is freed on main later.
 - A buffer is reused only after GTK released every texture made from it and the compositor finished reading (sync files in `targets.rs`).
