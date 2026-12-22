@@ -220,6 +220,20 @@ Use the network-enabled DLL set alongside the Windows executable. For a developm
 - [ ] On the Mac, in Video ▸ Log colors ▸ load a LUT file and in the panel that loads subtitles, choose "All files" in the Format menu: files with any extension can be selected.
 - [ ] On the Mac, zoom a photo with a two-finger pinch and with the wheel: the point under the pointer stays still.
 
+## 3D models
+
+Files to try: any `.obj`, `.stl`, `.ply`, `.gltf` or `.glb`, best a large one and one with textures.
+
+- [ ] On Windows, with a real mouse and keyboard: drag turns the model and it slows down gently after a quick release; Shift + drag and the middle button move it; the wheel zooms where the pointer is; Ctrl + arrows turn it; W, Space, Ctrl+0, I and double click do what the shortcuts panel (F1) says.
+- [ ] On a Mac: the same with the trackpad (two-finger pinch zooms, ⌥ + arrows turn), on a Retina screen the edges are smooth, and the model stays in place while the window is resized and in full screen.
+- [ ] On a real Linux PC (Wayland and X11): the same, also with `LANTERNA_VIDEO=offload`, and on a PC with two graphics cards.
+- [ ] With a touch screen: one finger turns, two fingers zoom.
+- [ ] Leave the turntable running, then minimise the window: the processor and the graphics card go quiet; the turntable goes on when the window is back.
+- [ ] Open a model, then a video, a photo, a song and the model again with Previous and Next: each has its own bar, nothing of the previous file stays on screen, and the video starts as fast as usual.
+- [ ] Move the window between two screens with different scaling while a model is open: the model stays sharp.
+- [ ] Open an `.obj` without its `.mtl` or textures: the model shows in plain colour, a notice says that files are missing, and Information (I) names them.
+- [ ] Open a few models, then go back to the start screen: "Continue watching" shows a picture of each. On the Mac and on Linux, Now Playing and the media controls show it too.
+
 ## Items still open in the plan that depend on you
 
 - [ ] Taskbar (phase 3, Windows): check the button icons in the preview and the progress on the Lanterna button. The taskbar is hidden on this PC; the ready-to-use script is `windows/tools/check-taskbar.ps1`.

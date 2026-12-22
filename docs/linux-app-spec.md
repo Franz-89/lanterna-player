@@ -63,6 +63,15 @@ The Linux player: a native Rust app (`linux/`, crate `lanterna-linux`) built wit
 - Not supported: HDR files play tone-mapped to SDR in both video paths (the app gives mpv an 8-bit framebuffer GTK treats as sRGB, and the core sets no HDR option).
 - Real HDR output would need a float or 10-bit framebuffer tagged PQ/BT.2020 through GTK's colour-state API and Wayland colour management (GNOME 48 or later with HDR on, a GTK that enables it, a real HDR screen). None of this can be tested in the VM, so it is not built.
 
+## 3D models
+
+- Opens OBJ, STL, PLY, glTF and GLB, to look at only: nothing in the file is ever changed.
+- A model never goes through mpv: it is read in core and drawn on the graphics card, and it opens in a few milliseconds when it is small. Nothing is drawn while nothing moves.
+- Drawn with OpenGL or OpenGL ES, in the surface that shows the video.
+- Mouse, keys and buttons are the same on the three apps: turn, move, zoom at the pointer, first view, turntable, wireframe, full screen, previous and next file.
+- Information shows format, triangles, vertices, parts, textures, file size and the files that are missing. A model that misses its materials or textures still opens.
+- Point clouds, and glTF files that require Draco, meshopt or another extension Lanterna does not know, are refused with a notice that names the reason; what was playing goes on. Animations are ignored: the model shows still. KTX2 and WebP textures are not read.
+
 ## Rejected approaches
 
 - **mpv's own Wayland output (`vo=dmabuf-wayland`).** It is the fastest, but GTK has no way to hand mpv a subsurface, so it cannot be used inside a GTK window.

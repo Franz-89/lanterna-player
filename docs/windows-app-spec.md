@@ -76,6 +76,15 @@ An incomplete original leaves the preview as the default without a prompt. Slow-
 - **Seek and gear input.** Both seek endpoints leave room for the hover knob and normal inner padding. A seek drag holds its track geometry while inline volume animation waits. Gear fades at its anchored position and closes on file load or when opening the context menu. Right, Enter and Space activate choices. Dismissal restores focus to the gear button, with a ring for keyboard navigation. UI Automation keeps submenu owners addressable and announces value, checked and expansion changes.
 - **Tooltips & keys.** Bar buttons and `Elapsed`/`Total` show `"Name (key)"` (or state-dependent labels for time) after a `400` ms hover delay with shortcut badges read from `input::BINDINGS` (`400` ms delay does not delay the immediate `Seek` preview). Keyboard bindings include `C` (toggle subtitles), `0`–`9` on top row or numpad (jump to `0%`–`90%`), `,` / `.` (character-mapped frame step when paused), and `<` / `>` (character-mapped `SpeedStep` down/up across keyboard layouts), alongside existing `K`, `J`, `L`, `M`, `F`, `I`, `[`/`]` and arrow keys. All bar controls participate in UI Automation (including collapsed `Volume` marked offscreen) in left-to-right visual Tab order, with UIA `SetFocus` and structure/property change notifications.
 
+## 3D models
+
+- Opens OBJ, STL, PLY, glTF and GLB, to look at only: nothing in the file is ever changed.
+- A model never goes through mpv: it is read in core and drawn on the graphics card, and it opens in a few milliseconds when it is small. Nothing is drawn while nothing moves.
+- Drawn with Direct3D 11, in its own surface below the controls: no OpenGL driver is needed.
+- Mouse, keys and buttons are the same on the three apps: turn, move, zoom at the pointer, first view, turntable, wireframe, full screen, previous and next file.
+- Information shows format, triangles, vertices, parts, textures, file size and the files that are missing. A model that misses its materials or textures still opens.
+- Point clouds, and glTF files that require Draco, meshopt or another extension Lanterna does not know, are refused with a notice that names the reason; what was playing goes on. Animations are ignored: the model shows still. KTX2 and WebP textures are not read.
+
 ## Rejected approaches
 
 - **Prototyping the stack first, then keeping only the winner.** Video hosting, overlay composition, input routing through the disabled container, cursor hiding and fullscreen were validated with throwaway prototypes before the production code was written; the prototypes were removed.
