@@ -1,9 +1,9 @@
 //! Automatic translation: the state kept between checks, questions and runs.
 
-use crate::speech::TranslateEvent;
 use crate::speech::auto::{self, CacheLookup, FileState};
 use crate::speech::gpu::Hardware;
 use crate::speech::translate_ui::SubtitleSource;
+use crate::speech::{SpeechEvent, TranslateEvent};
 use crate::video::engine::{CoreEvent, Events};
 use lanterna_core::speech::TranslationModel;
 use lanterna_core::speech::catalog::CpuCheck;
@@ -205,10 +205,9 @@ impl PendingLookup {
 impl Drop for PendingLookup {
     fn drop(&mut self) {
         if let Some(request) = self.request {
-            self.events
-                .push(CoreEvent::Translate(TranslateEvent::LookupAbandoned {
-                    request,
-                }));
+            self.events.push(CoreEvent::Speech(SpeechEvent::Translate(
+                TranslateEvent::LookupAbandoned { request },
+            )));
         }
     }
 }

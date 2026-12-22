@@ -52,15 +52,15 @@ enum RepeatModes {
 /// The recent files as the start screen and the menu use them (`windows/src/empty_state/empty.rs`).
 enum RecentRules {
     // Vertical layout in points of the start screen with rows: the name, the open button right under it, the
-    // heading, then the rows.
-    static let titleH: CGFloat = 38
-    static let buttonY: CGFloat = 46
-    static let buttonH: CGFloat = 36
-    static let headingY: CGFloat = 106
-    static let headingH: CGFloat = 21
-    static let rowsY: CGFloat = 134
-    static let rowPitch: CGFloat = 46
-    static let bottomPad: CGFloat = 6
+    // heading, then the rows. The distances are the core's, the same on all three apps.
+    private static let metrics = startScreenMetrics()
+    static let titleH = CGFloat(metrics.titleH)
+    static let buttonY = CGFloat(metrics.buttonY)
+    static let buttonH = CGFloat(metrics.buttonH)
+    static let headingY = CGFloat(metrics.headingY)
+    static let headingH = CGFloat(metrics.headingH)
+    static let rowsY = CGFloat(metrics.rowsY)
+    static let rowPitch = CGFloat(metrics.rowPitch)
 
     static func name(_ entry: RecentEntry) -> String { SourceName.display(entry.path) }
 
@@ -87,14 +87,13 @@ enum RecentRules {
 
     /// How many of `entries` rows fit in a window this big; 0 shows the plain start screen.
     static func visibleRows(client: CGSize, entries: Int) -> Int {
-        let room = client.height - 16 - rowsY - bottomPad
-        return room < rowPitch ? 0 : min(entries, Int(room / rowPitch))
+        Int(startScreenVisibleRows(clientHeight: Float(client.height), entries: UInt32(entries)))
     }
 
     /// Size of the start screen for `rows` rows already limited by `visibleRows`.
     static func size(client: CGSize, rows: Int) -> CGSize {
         if rows == 0 { return CGSize(width: Theme.emptyW, height: Theme.emptyH) }
-        return CGSize(width: min(Theme.emptyW, max(client.width - 20, 1)), height: rowsY + CGFloat(rows) * rowPitch + bottomPad)
+        return CGSize(width: min(Theme.emptyW, max(client.width - 20, 1)), height: CGFloat(startScreenBlockHeight(rows: UInt32(rows))))
     }
 
     /// The entries of the menu: newest first, files that still exist only, at most `RecentFiles.limit`.

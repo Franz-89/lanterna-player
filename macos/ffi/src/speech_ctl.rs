@@ -8,7 +8,7 @@
 //! must hop to the main thread itself. No lock is held while the host is called.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -29,10 +29,10 @@ pub use hardware::*;
 pub use types::*;
 
 use crate::speech::auto::FollowAction;
+use crate::speech::gpu;
 use crate::speech::logic::{self, TranslateAvail};
-use crate::speech::models;
-use crate::speech::translate::{self, Source};
-use crate::speech::worker::{self, Handle};
+use crate::speech::platform::{GenerationConfig, Handle, MacPlatform, TranslationConfig};
+use crate::speech::translate;
 use crate::speech::{
     self, AskKind, Dirs, Events, Fail, Outcome, Part, Phase, Question, SpeechEvent, TFail,
     TOutcome, TPhase, TranslateEvent,
@@ -40,6 +40,8 @@ use crate::speech::{
 use crate::{Player, Settings, Track};
 use auto_flow::{AutoState, SubtitleSource};
 use lanterna_core::speech::coord::Feed;
+use lanterna_core::speech::translate_worker::{self, Source};
+use lanterna_core::speech::worker;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -117,7 +119,7 @@ struct Inner {
     t_target: Option<String>,
     /// What the translated track was made from: the original that can be shown next to it.
     t_original: Option<SubtitleSource>,
-    t_pending: Option<translate::Config>,
+    t_pending: Option<TranslationConfig>,
     follow: Option<Follow>,
     // automatic translation
     auto: AutoState,
@@ -424,7 +426,7 @@ impl SpeechController {
         }
         self.shared
             .host
-            .confirm_delete(logic::megabytes(self.space_used()));
+            .confirm_delete(catalog::megabytes(self.space_used()));
     }
 
     /// The answer to `SpeechHost::confirm_delete`.

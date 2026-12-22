@@ -222,6 +222,44 @@ pub fn prepare_open(paths: Vec<PathBuf>, policy: OpenSelectionPolicy) -> OpenSel
     OpenSelection::from_paths(paths)
 }
 
+/// What an open request is for once network addresses and files are told apart.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenTarget {
+    /// Nothing to open.
+    Nothing,
+    /// The one address that plays; it is not a file on disk and joins no playlist.
+    Address(PathBuf),
+    /// The files of the request, in the order received.
+    Files(Vec<PathBuf>),
+}
+
+/// Why part of an open request was left out. The text is what the person is told.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum OpenNotice {
+    #[error("cannot open more than one address at a time")]
+    SeveralAddresses,
+    #[error("cannot open an address together with files")]
+    AddressWithFiles,
+}
+
+/// The one rule for a request that may hold addresses and files: files win over addresses (an
+/// address cannot join a playlist of files, and pruning missing files would drop it), several
+/// addresses open the first, and what is left out comes back as a notice.
+pub fn split_addresses(paths: Vec<PathBuf>) -> (OpenTarget, Option<OpenNotice>) {
+    let (addresses, files): (Vec<_>, Vec<_>) = paths
+        .into_iter()
+        .partition(|path| crate::media::address::from_path(path).is_some());
+    if !files.is_empty() {
+        let notice = (!addresses.is_empty()).then_some(OpenNotice::AddressWithFiles);
+        return (OpenTarget::Files(files), notice);
+    }
+    let notice = (addresses.len() > 1).then_some(OpenNotice::SeveralAddresses);
+    match addresses.into_iter().next() {
+        Some(first) => (OpenTarget::Address(first), notice),
+        None => (OpenTarget::Nothing, None),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Shuffle {
     rng: u64,

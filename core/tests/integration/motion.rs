@@ -206,6 +206,28 @@ fn a_google_motion_photo_plays_its_clip_once_and_the_picture_comes_back() {
 }
 
 #[test]
+fn a_clip_does_not_sound_while_a_tv_holds_the_player_back() {
+    run_mpv(90, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        let photo = google_photo(dir.path(), "a.jpg");
+        let f = start(&dll, |_| {});
+        f.player.simulate_viewport(1000.0, 800.0);
+        open_wait(&f, &photo);
+        f.player.set_waiting(true);
+        assert!(f.player.play_motion().unwrap());
+        assert_eq!(prop(&f, "pause"), "yes");
+        f.player.stop_motion().unwrap();
+        wait_for(5, "the picture back", || !f.player.state().motion);
+        assert_eq!(prop(&f, "pause"), "yes");
+        // Once the TV is done the clip plays as ever.
+        f.player.set_waiting(false);
+        assert!(f.player.play_motion().unwrap());
+        wait_for(5, "the clip runs", || prop(&f, "pause") == "no");
+        f.player.shutdown();
+    });
+}
+
+#[test]
 fn another_file_or_a_sphere_ends_the_clip_and_leaves_nothing_behind() {
     run_mpv(90, |dll| {
         let dir = tempfile::tempdir().unwrap();

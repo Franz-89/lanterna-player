@@ -2,6 +2,7 @@
 
 use crate::theme;
 use crate::window::{MAIN_STYLE, WindowState, normal, work_area};
+use lanterna_core::common::audio_window::{fit_width, load_width};
 use lanterna_core::media::profile::WindowLayout;
 use lanterna_kit::window::dpi_of;
 use lanterna_kit::window::outer_size_for_client;
@@ -17,22 +18,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 /// Audio resize rules apply to the framed window, including while its placement is restored.
 pub(crate) static AUDIO_FRAMED: AtomicBool = AtomicBool::new(false);
 
-const AUDIO_WIDTH_FILE: &str = "audio-width";
-
 /// Read only when the first audio file is classified, on the core listener thread.
 pub fn load_audio_width(dir: &Path) -> Option<u32> {
-    std::fs::read_to_string(dir.join(AUDIO_WIDTH_FILE))
-        .ok()?
-        .trim()
-        .parse::<u32>()
-        .ok()
-        .filter(|&w| w >= theme::AUDIO_MIN_W)
-}
-
-/// Written through the core's atomic write: a unique temporary file, synced, then renamed, so two
-/// quick saves never leave a half-written number.
-pub fn save_audio_width(dir: &Path, width: u32) -> lanterna_core::error::Result<()> {
-    lanterna_core::common::write_atomic(&dir.join(AUDIO_WIDTH_FILE), width.to_string().as_bytes())
+    load_width(dir, theme::AUDIO_WINDOW_MIN_W)
 }
 
 pub fn audio_framed() -> bool {
@@ -99,19 +87,18 @@ pub fn fit_to_audio(hwnd: HWND, state: &mut WindowState) {
             return;
         }
         let dpi = dpi_of(hwnd);
-        let requested = state.audio_width.unwrap_or(theme::AUDIO_WINDOW_DEFAULT_W);
         let work = work_area(&r);
         let (min, _) = audio_outer_size(dpi, theme::AUDIO_WINDOW_MIN_W);
         let work_width = work.right - work.left;
         // Limit the request before computing the framed size, including for hand-edited settings.
         let max_dip = ((work_width.max(0) as f64 * 96.0) / f64::from(dpi)).ceil() as u32;
-        let (w, h) = audio_outer_size(
-            dpi,
-            requested.clamp(
-                theme::AUDIO_WINDOW_MIN_W,
-                max_dip.max(theme::AUDIO_WINDOW_MIN_W),
-            ),
+        let width = fit_width(
+            state.audio_width,
+            theme::AUDIO_WINDOW_DEFAULT_W,
+            theme::AUDIO_WINDOW_MIN_W,
+            Some(max_dip),
         );
+        let (w, h) = audio_outer_size(dpi, width);
         let w = w.min(work_width.max(min));
         let x = r.left.clamp(work.left, (work.right - w).max(work.left));
         let y = r.top.clamp(work.top, (work.bottom - h).max(work.top));

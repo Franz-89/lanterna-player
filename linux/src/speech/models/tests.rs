@@ -36,14 +36,3 @@ fn linux_lets_the_light_model_fall_back_to_the_processor_and_never_the_7b() {
         TranslationChoice::Auto
     );
 }
-
-#[test]
-fn the_hardware_the_program_sees_has_the_debug_overrides_applied() {
-    let hw = crate::speech::gpu::test_hardware(Gpu::Discrete, 8);
-    let none = DebugOverrides {
-        no_gpu: true,
-        ..DebugOverrides::default()
-    };
-    assert_eq!(apply(&none, &hw).gpu.kind, Gpu::None);
-    assert_eq!(apply(&DebugOverrides::default(), &hw), *hw);
-}

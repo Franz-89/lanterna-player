@@ -17,14 +17,14 @@ use crate::i18n;
 use crate::i18n::Key;
 use crate::menus::{TranslateMenu, TranslateRun};
 use crate::speech::auto::FollowAction;
+use crate::speech::gpu;
 use crate::speech::logic::{self, TranslateAvail};
-use crate::speech::models;
-use crate::speech::translate::{self, Config, Source};
-use crate::speech::worker::Handle;
+use crate::speech::platform::{Handle, LinuxPlatform, TranslationConfig};
 use crate::speech::{
     self, AskKind, Question, SpeechEvent, TFail, TOutcome, TPhase, TranslateEvent,
 };
 use crate::theme;
+use lanterna_core::speech::translate_worker::{self, Source};
 
 mod start;
 mod state;
@@ -92,7 +92,7 @@ pub(crate) struct TranslateUi {
     pub(super) original: Option<SubtitleSource>,
     /// The service dialog is open.
     /// The configuration that waits for the player to say which stream the subtitle is.
-    pending: Option<Config>,
+    pending: Option<TranslationConfig>,
     follow: Option<Follow>,
     /// A start that waits for the hardware to be read (a translation needs to know the card).
     after_hardware: Option<LaunchRequest>,
@@ -214,16 +214,11 @@ fn buttons_for(kind: AskKind) -> Buttons {
     }
 }
 
-/// Shows a question of a thread of the feature: the confirmation of a download carries a link.
+/// Shows a question of a thread of the feature.
 pub(super) fn show_question(parent: &impl gtk::prelude::IsA<gtk::Widget>, question: Question) {
-    let buttons = buttons_for(question.kind);
     let text = question.text.clone();
-    let link = question.link.clone();
-    let answer = move |yes| question.answer(yes);
-    match link {
-        Some(link) => confirm::ask_linked(parent, &text, &link, buttons, answer),
-        None => confirm::ask(parent, &text, buttons, answer),
-    }
+    let buttons = buttons_for(question.kind);
+    confirm::ask(parent, &text, buttons, move |yes| question.answer(yes));
 }
 
 impl Inner {
@@ -418,7 +413,7 @@ impl Inner {
                     translate.pending.take().filter(|c| c.session == session)
                 };
                 match (source, pending) {
-                    (Ok((source, tag)), Some(config)) => self.translate_spawn(Config {
+                    (Ok((source, tag)), Some(config)) => self.translate_spawn(TranslationConfig {
                         source: Source::Track(source),
                         source_tag: tag,
                         ..config
@@ -533,7 +528,7 @@ impl Inner {
                 complete,
             } => self.auto_cached(request, path, target, srt, complete),
             TranslateEvent::Local { request, local } => self.auto_local(request, local),
-            TranslateEvent::Hardware => self.on_hardware(),
+            TranslateEvent::Hardware { .. } => self.on_hardware(),
             TranslateEvent::CredentialsCleaned => {
                 let mut settings = self.controller.settings();
                 if !settings.credentials_cleaned {

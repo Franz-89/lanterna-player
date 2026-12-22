@@ -41,6 +41,7 @@ impl App {
             win,
         } = init;
         let loading = opts.starts_with_media;
+        let cast = crate::cast::CastState::new(&events);
         let dpi = opts.dpi_override.unwrap_or_else(|| window::dpi_of(hwnd));
         let center_first_video = settings.window.is_none();
         App {
@@ -75,7 +76,7 @@ impl App {
             video_fit_pending: None,
             integrations: integrations::Integrations::default(),
             language_updates: language::LanguageUpdates::default(),
-            cast: crate::cast::CastState::new(),
+            cast,
             remote: crate::phone_remote::PhoneRemote::default(),
             speech: speech_ui::SpeechUi::new(speech_dirs),
             auto: auto_translate_ui::AutoUi::default(),
@@ -371,13 +372,7 @@ impl App {
             self.integrations = integrations::Integrations::default();
             // Jobs that start child processes are told to stop. The TV is told to stop in the
             // background and waited for below, inside the time of the loop that waits for the engine.
-            if let Some(active) = self.cast.active.take() {
-                active
-                    .cancel
-                    .store(true, std::sync::atomic::Ordering::SeqCst);
-                let controller = crate::cast::release_controller(&active.slot);
-                crate::cast::stop_in_background(controller, &self.events, active.id, false);
-            }
+            self.cast.mode.quit();
             self.speech_shutdown();
             self.cancel_subtitle_sync(false);
             self.translation_shutdown();
@@ -401,7 +396,8 @@ impl App {
             }
         }
         // What is left of the time goes to the stop on its way to the TV.
-        crate::cast::wait_for_stops(deadline.saturating_duration_since(std::time::Instant::now()));
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        self.cast.mode.stops().wait(left);
         if action == EndSessionAction::SaveAndClose || already {
             self.destroy_window();
         }
@@ -432,7 +428,7 @@ impl App {
         if let Some(width) = self.win.audio_width {
             let dir = self.config_dir.clone();
             self.engine.run("save audio width", move |_| {
-                crate::audio_mode::frame::save_audio_width(&dir, width)
+                lanterna_core::common::audio_window::save_width(&dir, width)
             });
         }
     }
