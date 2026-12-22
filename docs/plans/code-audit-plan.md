@@ -16,7 +16,7 @@
 
 ### Step 2. Build, CI and website delivery
 
-- [ ] Release profile for the macOS crate, `--locked` everywhere, one Linux job instead of two copies, version check before the merge, only used files deployed, keyboard and autoplay behaviour of the site (R1-1 to R1-7 and the low R1 findings that are safe)
+- [x] Release profile for the macOS crate, `--locked` everywhere, one Linux job instead of two copies, version check before the merge, only used files deployed, keyboard and autoplay behaviour of the site (R1-1 to R1-7 and the low R1 findings that are safe)
 
 ### Step 3. Core engine and media
 
