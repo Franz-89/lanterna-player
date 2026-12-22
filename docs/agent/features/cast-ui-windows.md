@@ -5,9 +5,9 @@ description: The Windows side of casting to a TV - adapter filter, firewall rule
 tags: [cast, windows, firewall]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T19:03:16+01:00
+timestamp: 2026-12-22T19:30:33+01:00
 covers: [windows/src/cast/**, windows/src/cast.rs]
-src_hash: ce55fe09ffa1
+src_hash: b3aefcb24739
 ---
 PURPOSE: connect the shared cast core to the Win32 app: which adapters to search from, getting the TV through Windows Defender Firewall, running start/stop on workers, and turning the window into a remote while a TV plays.
 ENTRY: windows/src/cast.rs (module root); `windows/src/cast/cast_ui.rs` (`impl App`: the UI side) around core's `cast::session::Cast` (`CastState::mode`)
@@ -24,6 +24,7 @@ FLOW:
 DATA: `CastState` (`mode`, `keep_sub_style` for the session, the `SleepGuard` of the running cast).
 CONTRACT: core `lanterna_core::cast::{session, machine}` (features/cast-session, cast-discovery); settings `cast_quality`, `cast_known_tvs`; i18n keys `cast_*` (features/i18n). The firewall rule name is `FIREWALL_RULE_NAME` = "Lanterna (trasmissione alla TV)" in `windows/kit/src/platform/system.rs`.
 RULES:
+- `commands_work()` is false while the TV connects or stops: volume, mute and jumps then do nothing and show no OSD.
 - A new cast cancels subtitle synchronization along with generation and translation.
 - Adapters (`cast/adapters.rs`): up, Ethernet or Wi-Fi interface type, private IPv4, physical or a Hyper-V external switch. Virtual adapter names are filtered by `is_virtual`. Unicast prefix lengths define the phone remote peer scope.
 - Firewall rule (netsh, one elevated `cmd`, started by full System32 path from the System32 folder, so a `cmd.exe` in the current folder is never picked; the wait for the elevated command checks the cancel flag every 200 ms, but the prompt itself stays open until the user answers it): first deletes every inbound rule of this program path (our rule and the block rules Windows creates when a prompt is cancelled), then adds an inbound allow for this exe, profiles private+domain, any protocol, `remoteip=localsubnet`. Matching is by program, so another copy of Lanterna keeps its own rule. A path with `"`, `%` or NUL is refused. `rules_allow`: blocks win over allows.

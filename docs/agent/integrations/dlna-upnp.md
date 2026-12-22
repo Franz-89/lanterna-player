@@ -5,9 +5,9 @@ description: What Lanterna speaks to TVs: SSDP search, device description, SOAP 
 tags: [dlna, upnp, ssdp, soap, cast]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T19:03:16+01:00
+timestamp: 2026-12-22T19:30:33+01:00
 covers: [core/tests/fixtures/dlna/**, core/src/cast/dlna/**, core/src/common/http.rs, core/src/common/http/**]
-src_hash: c0d5b576ae38
+src_hash: e6efeedecd9e
 ---
 PURPOSE: Lanterna is a DLNA/UPnP AV control point: it finds MediaRenderers (smart TVs) on the LAN, tells one to play a URL served by Lanterna's own HTTP server, and polls its state. This card is the protocol contract; the feature flow is in the cast cards. Std-only code, no UPnP library.
 ENTRY: `core/src/cast/dlna/mod.rs` (module layers, error type `DlnaError`, UPnP error codes); `ssdp::discover`, `description::fetch`, `Renderer`, `CastSession`; host orchestration: `CastController` (core/src/cast/controller.rs)
@@ -15,7 +15,7 @@ FLOW:
 1. Search (`ssdp::discover(local_ips, timeout)`): for each LAN IPv4 a UDP socket sends two `M-SEARCH` datagrams to 239.255.255.250:1900 (`ST: urn:schemas-upnp-org:device:MediaRenderer:1`, MX 2) and collects `200 OK` answers until the timeout; dedupes by device USN and LOCATION. Answers whose `ST`/`USN` do not mention MediaRenderer are dropped (a Philips Hue bridge answers every search).
 2. Describe (`description::fetch/parse`): HTTP GET of LOCATION → `RendererInfo` (friendly name, manufacturer, model name/number/description, UDN, `URLBase`, and for `AVTransport`, `RenderingControl`, `ConnectionManager` the service type and absolute control URL). `RendererInfo::profile(sink)` feeds `DeviceProfile::for_model` (core/src/cast/device.rs) with the brand table and the `GetProtocolInfo` sink list.
 3. Control (`Renderer`, blocking, one connection per call, InstanceID 0): `SetAVTransportURI(CurrentURI, CurrentURIMetaData=DIDL)`, `Play(Speed=1)`, `Pause`, `Stop`, `Seek(Unit=REL_TIME, Target=H:MM:SS)`, `GetPositionInfo` (RelTime, TrackDuration), `GetTransportInfo` (CurrentTransportState), `GetProtocolInfo` (Sink), `GetVolume`/`SetVolume`, `GetMute`/`SetMute` (Channel Master, volume 0-100).
-4. Session (`CastSession`): worker thread `dlna-worker` runs queued `Command`s, poller `dlna-poller` reads state every 500 ms while loaded, 2 s when idle, and reports an error after 3 consecutive failed polls (again at 6, 9...). `Load` = `Stop` (701 ignored) → `SetAVTransportURI` → `Play` → `loaded()` → optional `Seek(start_at)`; `shutdown` ends a `Load` under way before its next step and returns true when the caller has to stop the TV (a queued `Stop` was dropped, or a load was running); a newer `Load` supersedes queued commands and a failure of a superseded load is silent; consecutive `Seek`s are coalesced.
+4. Session (`CastSession`): worker thread `dlna-worker` runs queued `Command`s, poller `dlna-poller` reads state every 500 ms while loaded, 2 s when idle, and reports an error after 3 consecutive failed polls (again at 6, 9...). `Load` = `Stop` (701 ignored) → `SetAVTransportURI` → `Play` → `loaded()` → optional `Seek(start_at)`; `shutdown` ends a `Load` under way before its next step and returns true when the caller has to stop the TV (a queued `Stop` was dropped, or a load was running); `wait_for_load` then waits until that load has ended, its own late `Stop` included; a newer `Load` supersedes queued commands and a failure of a superseded load is silent; consecutive `Seek`s are coalesced.
 5. Media side (core/src/cast/http): the TV pulls the file; responses carry `Accept-Ranges: bytes`, `transferMode.dlna.org: Streaming`, `contentFeatures.dlna.org` (`DLNA.ORG_OP=01;DLNA.ORG_CI=0|1;DLNA.ORG_FLAGS=0170...`, with `DLNA.ORG_PN=MPEG_TS_HD_NA` for live MPEG-TS) and, with a subtitle, `CaptionInfo.sec`.
 DATA:
 - `TransportState`: Playing, Paused (`PAUSED_PLAYBACK`/`PAUSED`), Stopped, Transitioning (any text containing `TRANSITION`, e.g. `LG_TRANSITIONING`), NoMedia (`NO_MEDIA_PRESENT`), Other(text).

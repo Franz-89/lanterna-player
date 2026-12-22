@@ -5,9 +5,9 @@ description: Context menu and application menus built from one plain-data model 
 tags: [menus, context-menu, menu-bar]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T19:01:43+01:00
+timestamp: 2026-12-22T19:30:33+01:00
 covers: [windows/src/menus.rs, windows/src/menus/**, macos/Sources/Lanterna/menus/**, macos/Tests/LanternaTests/menus/**, linux/src/menus.rs, linux/src/menus/**]
-src_hash: e423e9817919
+src_hash: 00f0cd690e5b
 ---
 PURPOSE: every player action reachable by mouse or keyboard menu: tracks, subtitles, playback speed/repeat, video (aspect, rotate, 360), cast, speech, open/recent, settings, About, Picture-in-Picture. One model describes the entries as plain data, so structure, order, checks and enabled state are unit tested without a toolkit; each platform only renders it natively.
 ENTRY:

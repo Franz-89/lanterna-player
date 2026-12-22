@@ -5,9 +5,9 @@ description: The GTK4 side of casting to a TV - interface filter, ffmpeg lookup,
 tags: [cast, linux, gtk, flatpak]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T19:03:16+01:00
+timestamp: 2026-12-22T19:30:33+01:00
 covers: [linux/src/cast/**, linux/src/cast.rs]
-src_hash: 1c1d3aeb6a01
+src_hash: 2ce5a9583c86
 ---
 PURPOSE: connect the shared cast core to the GTK app, without the firewall step Windows has: search from the right interfaces, find an ffmpeg, run start/stop on workers and make the window a remote while a TV plays.
 ENTRY: `linux/src/cast.rs` (module root: `events`, `machine`, `media_keys`, `network`, `sleep_guard`, `state`); `linux/src/cast/ui.rs` and `cast/ui/{search,session,commands,bar}.rs` (`impl Inner`, the UI side) around core's `cast::session::Cast` (`CastState::mode`)
@@ -23,6 +23,7 @@ FLOW:
 DATA: `CastState` (`mode`, `keep_sub_style`, `sleep`, the search and re-cast timers); settings `cast_quality`, `cast_known_tvs`.
 CONTRACT: core `cast::{session, machine, interfaces}` (features/cast-session, cast-discovery); i18n keys `cast_*` (the Windows-only `cast_firewall_*` and `cast_public_network` keys exist in the files but this app does not use them).
 RULES:
+- `commands_work()` is false while the TV connects or stops: volume, mute and jumps then do nothing and show no OSD.
 - The cast button and menu entry are offered for local files only: `cast_available` is false while an HTTP(S) address plays and `start_cast` returns for one (the sender serves files of this PC).
 - Interfaces (`cast/network.rs`): core's `interfaces::home_networks` with `is_virtual` as the rule for names: up, not loopback, not point-to-point, name not starting with a virtual prefix (`docker`, `br-`, `virbr`, `veth`, `vnet`, `tun`, `tap`, `wg`, `tailscale`, `zt`, `vmnet`, `vboxnet`, `lxc`, `lxdbr`, `podman`, `cni`, `flannel`), private IPv4. When nothing is left, the address of the default route (`local_ip_towards` 239.255.255.250) if private.
 - ffmpeg lookup `pick_ffmpeg`: executable `ffmpeg` beside the program (a bundled build), else the first on `PATH` (Flatpak: `/app/bin/ffmpeg`). None: a file the TV plays as it is (direct) still casts; any conversion is refused with `NoFfmpeg`.
