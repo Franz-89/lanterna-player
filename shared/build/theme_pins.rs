@@ -67,6 +67,14 @@ fn shared_values_equal_the_literals_they_replaced() {
     assert_eq!(AUDIO_COVER_RADIUS, 10.0);
     assert_eq!(AUDIO_COVER_FRACTION, 0.40);
     assert_eq!(BAR_MAX_W, 960.0);
+    assert_eq!(SEEK_MIN_W, 96.0);
+    assert_eq!(BAR_FULL_MIN_W, 424.0);
+    assert_eq!(AUDIO_WINDOW_DEFAULT_W, 660);
+    assert_eq!(AUDIO_WINDOW_MIN_W, 432);
+    assert_eq!(OSD_W, 760.0);
+    assert_eq!(OSD_PILL_SLACK, 4.0);
+    assert_eq!(ORIENT_SIZE, 64.0);
+    assert_eq!(ORIENT_MARGIN, 16.0);
     assert_eq!(BAR_H, 60.0);
     assert_eq!(BAR_MARGIN, 16.0);
     assert_eq!(MEDALLION, Color::white(0.16));

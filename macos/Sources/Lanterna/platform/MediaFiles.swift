@@ -101,18 +101,18 @@ enum MediaFiles {
         }
     }
 
-    /// Why a request cannot start, or `nil`. A folder (unless AVCHD), a broken alias or a path that
-    /// vanished is refused before anything changes, so the file that plays keeps playing. Reads the
-    /// file system: not for the main thread.
-    static func refusal(for request: OpenRequest) -> String? {
-        func isOpenable(_ path: String) -> Bool {
-            var isDirectory: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else { return false }
-            return !isDirectory.boolValue || isAvchdFolder(path: path)
-        }
-        switch request {
-        case .single(let path): return SourceName.isAddress(path) || isOpenable(path) ? nil : "not a file: \(path)"
-        case .playlist(let paths): return paths.contains(where: isOpenable) ? nil : "no supported media files"
+    /// Why a request cannot start, or `nil`: the core's own refusal (a folder that is not AVCHD, a path that
+    /// vanished, a RAW format that cannot play), asked before anything changes so that the file that plays keeps
+    /// playing. Reads the file system: not for the main thread.
+    static func refusal(for request: OpenRequest) -> Error? {
+        do {
+            switch request {
+            case .single(let path): try checkOpen(path: path)
+            case .playlist(let paths): try checkOpenFiles(paths: paths)
+            }
+            return nil
+        } catch {
+            return error
         }
     }
 

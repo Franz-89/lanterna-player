@@ -116,14 +116,19 @@ pub(super) fn recent_menu(s: &MenuState) -> Entry {
     let enabled = s.remember_recent && !s.recent.is_empty();
     let mut items = Vec::new();
     if enabled {
-        items.extend(s.recent.iter().take(10).map(|path| {
-            plain(
-                Action::OpenRecent(path.clone()),
-                recent_name(path),
-                true,
-                None,
-            )
-        }));
+        items.extend(
+            s.recent
+                .iter()
+                .take(lanterna_core::settings::choices::RECENT_MENU_LIMIT)
+                .map(|path| {
+                    plain(
+                        Action::OpenRecent(path.clone()),
+                        recent_name(path),
+                        true,
+                        None,
+                    )
+                }),
+        );
         items.push(Entry::Separator);
     }
     items.push(plain(

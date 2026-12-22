@@ -1,51 +1,12 @@
-use super::sleep::{
-    LADDER, PowerAnswer, fade_allowed, next_setting, other_load, power_goes_ahead,
-    read_power_answer, run_power, setting_text,
-};
+use super::sleep::{other_load, power_choice, run_power, setting_text};
 use crate::platform::power::fake::RecordingPower;
-use lanterna_core::media::sleep::{SleepAction, SleepSetting};
+use lanterna_core::media::sleep::{PowerChoice, SleepAction, SleepSetting};
 
 #[test]
-fn the_sleep_key_walks_the_ladder_and_comes_back_to_off() {
-    let mut setting = SleepSetting::Off;
-    let mut seen = Vec::new();
-    for _ in 0..LADDER.len() {
-        setting = next_setting(setting);
-        seen.push(setting);
-    }
-    assert_eq!(seen.last(), Some(&SleepSetting::Off));
-    assert_eq!(seen[0], SleepSetting::Minutes(15));
-    assert!(seen.contains(&SleepSetting::EndOfFile));
-    assert!(seen.contains(&SleepSetting::EndOfPlaylist));
-}
-
-#[test]
-fn a_minutes_value_that_is_not_on_the_ladder_restarts_it() {
-    assert_eq!(
-        next_setting(SleepSetting::Minutes(7)),
-        SleepSetting::Minutes(15)
-    );
-}
-
-#[test]
-fn only_the_button_or_an_unanswered_deadline_goes_ahead() {
-    assert_eq!(read_power_answer(Some(1), false), PowerAnswer::Now);
-    assert_eq!(read_power_answer(Some(0), false), PowerAnswer::Cancelled);
-    assert_eq!(
-        read_power_answer(None, false),
-        PowerAnswer::Cancelled,
-        "Esc"
-    );
-    assert_eq!(read_power_answer(None, true), PowerAnswer::Expired);
-    assert_eq!(
-        read_power_answer(Some(0), true),
-        PowerAnswer::Cancelled,
-        "a Cancel that arrives with the deadline still cancels"
-    );
-    assert!(power_goes_ahead(PowerAnswer::Now, false));
-    assert!(power_goes_ahead(PowerAnswer::Expired, true));
-    assert!(!power_goes_ahead(PowerAnswer::Expired, false));
-    assert!(!power_goes_ahead(PowerAnswer::Cancelled, true));
+fn the_buttons_of_the_countdown_dialog_map_to_the_choices() {
+    assert_eq!(power_choice(Some(1)), PowerChoice::Now);
+    assert_eq!(power_choice(Some(0)), PowerChoice::Cancel);
+    assert_eq!(power_choice(None), PowerChoice::Closed, "Esc");
 }
 
 #[test]
@@ -81,89 +42,6 @@ fn the_intro_is_looked_up_once_the_file_can_be_fingerprinted() {
 }
 
 #[test]
-fn a_failed_forget_recovers_the_saved_mark_and_preserves_a_known_mark_if_reading_fails() {
-    use super::intro::IntroState;
-    use lanterna_core::media::intro::IntroMark;
-
-    let mark = |id: &str| -> IntroMark {
-        serde_json::from_value(serde_json::json!({
-            "version": 2, "id": id, "seconds": 5.0, "episode_seconds": 60.0,
-            "audio_index": 0, "hashes": vec![1; 100], "times": vec![0; 100]
-        }))
-        .unwrap()
-    };
-    let mut intro = IntroState::default();
-    let old = mark("0000000000000001");
-    let new = mark("0000000000000002");
-    assert!(intro.restore_saved_mark(Some(old)));
-    assert!(intro.restore_saved_mark(Some(new.clone())));
-    assert!(!intro.restore_saved_mark(None));
-    assert!(!intro.restore_saved_mark(Some(new)));
-}
-
-#[test]
-fn the_folder_scan_owns_lookup_until_it_is_replaced_or_the_source_changes() {
-    use super::intro::IntroState;
-    use std::sync::atomic::Ordering;
-
-    let mut intro = IntroState::default();
-    intro.set_folder(Some("show".into()));
-    let lookup = intro.start_lookup();
-    let old = intro.start_scan();
-    assert!(lookup.load(Ordering::SeqCst));
-    assert!(intro.defer_lookup());
-    intro.set_folder(Some("show".into()));
-    assert!(intro.accepts_scan(&old));
-    assert!(!old.load(Ordering::SeqCst));
-
-    let new = intro.start_scan();
-    assert!(old.load(Ordering::SeqCst));
-    assert!(!intro.accepts_scan(&old));
-    assert!(intro.accepts_scan(&new));
-    intro.set_folder(Some("other show".into()));
-    assert!(new.load(Ordering::SeqCst));
-    assert!(!intro.defer_lookup());
-
-    let lookup = intro.start_lookup();
-    intro.set_folder(None);
-    assert!(lookup.load(Ordering::SeqCst));
-    let scan = intro.start_scan();
-    intro.set_folder(Some("next show".into()));
-    assert!(scan.load(Ordering::SeqCst));
-    let scan = intro.start_scan();
-    intro.set_folder(None);
-    assert!(scan.load(Ordering::SeqCst));
-    assert!(!intro.accepts_scan(&scan));
-}
-
-#[test]
-fn intro_results_are_scoped_to_the_episode_identity_and_mark() {
-    use super::intro::IntroState;
-    use lanterna_core::media::intro::{EpisodeIdentity, Found};
-
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("episode.mkv");
-    std::fs::write(&path, b"episode").unwrap();
-    let old = EpisodeIdentity::read(&path).unwrap();
-    let found = Found {
-        start: 5.0,
-        end: 15.0,
-        votes: 100,
-        partial: false,
-    };
-    let mut intro = IntroState::default();
-    intro.record_result(old.clone(), "mark-a", Some(found));
-    assert_eq!(intro.result_for(old.clone(), "mark-a"), Some(Some(found)));
-    assert_eq!(intro.result_for(old, "mark-b"), None);
-
-    std::fs::write(&path, b"new episode").unwrap();
-    let new = EpisodeIdentity::read(&path).unwrap();
-    assert_eq!(intro.result_for(new.clone(), "mark-a"), None);
-    intro.record_result(new.clone(), "mark-a", None);
-    assert_eq!(intro.result_for(new, "mark-a"), Some(None));
-}
-
-#[test]
 fn the_intro_uses_the_selected_internal_audio_tracks_index_and_language() {
     use lanterna_core::media::tracks::{Track, TrackKind};
     use lanterna_core::speech::source::selected_audio_stream;
@@ -194,23 +72,6 @@ fn the_intro_uses_the_selected_internal_audio_tracks_index_and_language() {
 }
 
 #[test]
-fn the_beat_where_the_sleep_timer_fires_runs_no_prompt_tick() {
-    use super::{TickPlan, tick_plan};
-    assert_eq!(tick_plan(true, true), TickPlan::Sleeping);
-    assert_eq!(tick_plan(true, false), TickPlan::Sleeping);
-    assert_eq!(tick_plan(false, true), TickPlan::Prompts);
-    assert_eq!(tick_plan(false, false), TickPlan::Held);
-}
-
-#[test]
-fn a_fade_gives_the_volume_back_when_casting_or_passthrough_starts_or_the_file_closes() {
-    assert!(fade_allowed(false, false, true));
-    assert!(!fade_allowed(true, false, true));
-    assert!(!fade_allowed(false, true, true));
-    assert!(!fade_allowed(false, false, false));
-}
-
-#[test]
 fn only_another_file_counts_as_the_user_being_awake() {
     assert!(
         !other_load(Some("a.mkv"), "a.mkv"),
@@ -221,19 +82,20 @@ fn only_another_file_counts_as_the_user_being_awake() {
 }
 
 #[test]
-fn the_pause_of_the_timer_holds_the_next_episode_until_it_is_reported() {
-    use super::next::{FileEnd, decide_file_end};
-    use super::{TickPlan, tick_plan};
-    // The beat after the timer fired: still waiting for the pause.
-    assert_eq!(tick_plan(true, true), TickPlan::Sleeping);
-    assert_eq!(
-        decide_file_end(true, false, true, false, false, false, true),
-        FileEnd::Stop,
-        "the end of the file is held while the pause is on its way"
-    );
-    assert_eq!(
-        decide_file_end(false, false, true, false, false, false, true),
-        FileEnd::Advanced,
-        "nothing stays held once the pause was reported or the user resumed"
-    );
+fn while_the_sleep_pause_is_on_its_way_no_prompt_tick_runs_and_the_end_of_the_file_stops() {
+    use super::TickPlan;
+    use lanterna_core::media::file_end::{FileEnd, FileEndFacts, decide_file_end};
+    use lanterna_core::media::prompts::tick_plan;
+    let ended = |sleep_stopped| {
+        decide_file_end(FileEndFacts {
+            sleep_stopped,
+            next_finished_at_end: true,
+            ..FileEndFacts::default()
+        })
+    };
+    // `sleep_stopped` is what `on_series_timer` hands to the plan, with the beat's `fired`.
+    assert_eq!(tick_plan(true, true), TickPlan::Hold);
+    assert_eq!(ended(true), FileEnd::Stop);
+    assert_eq!(tick_plan(false, true), TickPlan::Prompts);
+    assert_eq!(ended(false), FileEnd::Advanced);
 }

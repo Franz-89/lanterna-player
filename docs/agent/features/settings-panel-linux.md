@@ -5,9 +5,9 @@ description: Linux GTK settings side panel (pure model drawn on a layer), its ro
 tags: [settings, linux, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T19:50:29+01:00
+timestamp: 2026-12-22T21:03:58+01:00
 covers: [linux/src/panels/settings/**, linux/src/panels/settings.rs]
-src_hash: c7796f191685
+src_hash: 1405db180f41
 ---
 PURPOSE: the settings side panel of the GTK app (Ctrl+,): same rows and keyboard model as the Windows panel, drawn by the shared panel layer, with no updater rows. Changes apply to the player at once and are written to `settings.toml` after a short delay.
 ENTRY: `Inner::toggle_settings` / `open_settings` in `linux/src/panels/ui.rs`; model `settings::SettingsPanel` (`linux/src/panels/settings.rs`, `settings/panel.rs`); rows `settings/rows.rs`; change `settings::apply_change`; outcome `Inner::settings_outcome` in `linux/src/panels/ui/outcomes.rs`.
@@ -18,7 +18,7 @@ FLOW:
 4. `update_settings` runs `p.update_settings` on the engine thread, then `schedule_save`: one timer of `SAVE_DELAY` (1 s) → `write_settings` → `Settings::save`.
 5. `settings/options.rs` and `settings/video_ui.rs` are the playback options reached from keys and the menu (delays, repeat, clearer dialogue, subtitle look, audio device, clear recent; fill screen, rotation, A-B loop, shuffle), each ending in `change_settings` or a core call; they mirror `windows/src/panels/settings/preferences.rs`.
 DATA: `Settings` (see settings-core). `RowId` order is display order. Footnote text is measured per language and its height feeds the scroll extent (`set_footnote_height`).
-CONTRACT: the panel model is GTK-free (testable); `settings/draw.rs` and `panel.rs` paint. Value tables in `labels.rs` (`VOLUME_STEPS` [2, 5, 10], cast qualities, window sizes, language lists from core `PREFERRED_LANGUAGES`). Text from `i18n::Key` (see i18n).
+CONTRACT: the panel model is GTK-free (testable); `settings/draw.rs` and `panel.rs` paint. Value tables in `labels.rs` (the numeric ones, `SEEK_STEPS`, `VOLUME_STEPS` and the slideshow intervals, are core `settings::choices` re-exported; cast qualities, window sizes, language lists from core `PREFERRED_LANGUAGES`). Text from `i18n::Key` (see i18n).
 RULES:
 - Interface-language row: automatic (None) then each bundled language by its own name; a change calls `i18n::apply_setting` before the rows are rebuilt so they appear in the new language.
 - `AudioPassthrough` is a switch right after `ClearerDialogue` (`SettingPassthrough`, hint `SettingPassthroughHint`) on the generic change path.

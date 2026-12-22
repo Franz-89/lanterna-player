@@ -27,7 +27,7 @@ pub use cast::{CastSession, DlnaError, Renderer, RendererInfo, SessionListener, 
 pub use engine::player::{
     Chapter, EndReason, ImageDetails, MediaInfo, ModelDetails, ModelView, ModelViewState,
     PlaybackState, Player, PlayerConfig, PlayerListener, RenderHost, SeekPrecision, Still,
-    VOLUME_MAX,
+    VOLUME_MAX, VOLUME_NORMAL, step_volume, subtitle_pos_for_inset, volume_limit,
 };
 pub use error::{CoreError, Result};
 pub use image::{HdrScreen, ImageFormat, ImageViewState, InfoField, InfoRow, InfoValue};

@@ -6,11 +6,6 @@ pub fn stepped_speed(current: f64, steps: i32) -> f64 {
     (quarters / 4.0).clamp(0.25, 4.0)
 }
 
-/// Next volume for `steps` steps of `step` percent, clamped to 0..=`VOLUME_MAX`.
-pub fn stepped_volume(current: f64, steps: i32, step: u32) -> f64 {
-    (current + f64::from(steps) * f64::from(step)).clamp(0.0, lanterna_core::VOLUME_MAX)
-}
-
 /// Pixels of a smooth (touchpad) scroll that make one wheel step.
 pub const SMOOTH_PIXELS_PER_STEP: f64 = 40.0;
 

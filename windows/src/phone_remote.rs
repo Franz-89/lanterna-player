@@ -3,7 +3,7 @@
 mod page;
 pub(crate) mod panel;
 
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,9 +11,8 @@ use std::time::Instant;
 
 use lanterna_core::cast::http::LanHttp;
 use lanterna_core::cast::http::remote::{
-    RemoteCommand, RemoteControl, RemoteNetwork, RemoteSkip, RemoteState, RemoteTrack, qr,
+    FileWatch, RemoteCommand, RemoteControl, RemoteInput, RemoteNetwork, RemoteTrack, TvView, qr,
 };
-use lanterna_core::media::chapters::ChapterKind;
 use lanterna_core::media::profile::Renderer;
 use lanterna_core::{MediaProfile, SeekPrecision, TrackKind};
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
@@ -23,7 +22,6 @@ use crate::cast::{Failure, LanUse, adapters, firewall_access};
 use crate::controls::osd::Osd;
 use crate::input::Command;
 use crate::menus::menu::Action;
-use crate::series::SkipShown;
 use crate::strings::Key;
 use crate::video::engine::CoreEvent;
 
@@ -35,8 +33,8 @@ pub(crate) struct PhoneRemote {
     pending: Option<Arc<AtomicBool>>,
     clients: Vec<IpAddr>,
     image: Option<Box<qr::Matrix>>,
-    media: Option<Instant>,
-    revision: u64,
+    /// The file the phones were shown, and the number their thumbnail goes by.
+    file: FileWatch<Instant>,
     thumbnail_requested: bool,
 }
 
@@ -62,17 +60,14 @@ impl App {
                 let result = (|| {
                     let exe = std::env::current_exe().map_err(|_| Failure::Other)?;
                     let adapters = adapters::local_adapters();
-                    let (address, network) = adapters::usable_subnets(&adapters)
-                        .find_map(|(address, prefix)| {
-                            RemoteNetwork::new(address, prefix).map(|network| (address, network))
-                        })
-                        .unwrap_or_else(|| {
-                            (
-                                Ipv4Addr::LOCALHOST,
-                                RemoteNetwork::new(Ipv4Addr::LOCALHOST, 8).unwrap(),
-                            )
-                        });
-                    firewall_access(owner, &exe, Some(address.into()), &cancel, LanUse::Phone)?;
+                    let network = RemoteNetwork::pick(adapters::usable_subnets(&adapters));
+                    firewall_access(
+                        owner,
+                        &exe,
+                        Some(network.address().into()),
+                        &cancel,
+                        LanUse::Phone,
+                    )?;
                     Ok(network)
                 })();
                 events.push(CoreEvent::RemoteReady(cancel, result));
@@ -144,7 +139,7 @@ impl App {
         }
         self.remote.clients.clear();
         self.remote.image = None;
-        self.remote.media = None;
+        self.remote.file.forget();
         self.remote.thumbnail_requested = false;
     }
 
@@ -156,12 +151,10 @@ impl App {
             .info
             .as_ref()
             .filter(|_| self.has_media && !self.loading);
-        let identity = media.map(|i| i.loaded_at);
-        if identity != self.remote.media {
-            self.remote.media = identity;
-            self.remote.revision = self.remote.revision.wrapping_add(1);
+        if self.remote.file.observe(media.map(|i| i.loaded_at)) {
             self.remote.thumbnail_requested = false;
         }
+        let revision = self.remote.file.revision();
         let clients = control.clients();
         let mut thumbnail = None;
         if !clients.is_empty()
@@ -176,11 +169,11 @@ impl App {
             thumbnail = Some((
                 PathBuf::from(&info.path),
                 secs,
-                control.thumbnail_target(self.remote.revision),
+                control.thumbnail_target(revision),
             ));
             self.remote.thumbnail_requested = true;
         }
-        control.publish(self.phone_playback(media.is_some()), self.remote.revision);
+        control.publish(self.remote_input().state(), revision);
         if let Some((path, secs, target)) = thumbnail {
             self.thumb_worker().request_remote(path, secs, target);
         }
@@ -191,8 +184,9 @@ impl App {
         }
     }
 
-    fn phone_playback(&self, media: bool) -> RemoteState {
-        let view = self.playback_view();
+    /// What the core needs of the player to build the phone's state and to judge its commands. The
+    /// Windows dialogs are not a reason to hold phone commands back (see the parity matrix).
+    fn remote_input(&self) -> RemoteInput {
         let tracks = |kind| {
             self.track_items(kind)
                 .into_iter()
@@ -202,59 +196,29 @@ impl App {
                 })
                 .collect()
         };
-        let mut state = RemoteState::from_playback(&self.st);
-        state.media = media;
-        state.title = if media {
-            self.title.clone()
-        } else {
-            String::new()
-        };
-        state.position = if self.profile.timeline {
-            view.position
-        } else {
-            0.0
-        };
-        state.duration = if self.profile.timeline {
-            view.duration
-        } else {
-            0.0
-        };
-        state.can_seek = media && self.profile.timeline && state.duration > 0.0;
-        state.paused = if self.profile.play_pause {
-            view.paused
-        } else {
-            true
-        };
-        state.volume = view.volume;
-        state.muted = view.muted;
-        state.volume_enabled = self.profile.volume && !self.passthrough_active();
-        state.volume_max = if self.cast_active() {
-            100.0
-        } else {
-            lanterna_core::VOLUME_MAX
-        };
-        state.speed_enabled = self.profile.speed && !self.cast_active();
-        state.fullscreen = self.win.fullscreen;
-        state.can_fullscreen = media && self.profile.full_screen;
-        state.previous = self.can_step_file(false);
-        state.next = self.can_step_file(true);
-        if media {
-            state.audio = tracks(TrackKind::Audio);
-            state.subtitles = tracks(TrackKind::Subtitle);
-            state.skip = self.phone_skip();
+        RemoteInput {
+            title: self.title.clone(),
+            has_media: self.has_media && self.info.is_some(),
+            loading: self.loading,
+            profile: self.profile,
+            playback: self.st.clone(),
+            tv: self.cast.active.as_ref().map(|a| TvView {
+                position: a.machine.position(),
+                duration: a.machine.duration(),
+                paused: a.machine.phase() == crate::cast::Phase::Paused,
+                volume: a.volume,
+                muted: a.muted_from.is_some(),
+            }),
+            casting: self.cast_active(),
+            passthrough: self.passthrough_active(),
+            fullscreen: self.win.fullscreen,
+            can_previous: self.can_step_file(false),
+            can_next: self.can_step_file(true),
+            audio: tracks(TrackKind::Audio),
+            subtitles: tracks(TrackKind::Subtitle),
+            skip: self.series.skip_shown,
+            dialog_open: false,
         }
-        state
-    }
-
-    fn phone_skip(&self) -> Option<RemoteSkip> {
-        Some(match self.series.skip_shown {
-            SkipShown::Hidden => return None,
-            SkipShown::Undo(_) => RemoteSkip::Undo,
-            SkipShown::Offer(ChapterKind::Intro) => RemoteSkip::Intro,
-            SkipShown::Offer(ChapterKind::Recap) => RemoteSkip::Recap,
-            SkipShown::Offer(ChapterKind::Credits) => RemoteSkip::Credits,
-            SkipShown::Offer(ChapterKind::Preview) => RemoteSkip::Preview,
-        })
     }
 
     pub(crate) fn on_phone_remote_commands(&mut self) {
@@ -262,72 +226,34 @@ impl App {
             return;
         };
         for command in control.take_commands() {
-            if self.loading || !self.has_media {
-                continue;
-            }
             // The phone saw the file of the last state it was sent: a command made for an earlier
             // load never acts on the next one.
             let current = self.info.as_ref().map(|i| i.loaded_at);
-            if !command_is_for_current_file(self.remote.media, current) {
+            let Some(command) = self
+                .remote_input()
+                .allow(command, self.remote.file.is_current(current))
+            else {
                 continue;
-            }
+            };
             match command {
                 RemoteCommand::PlayPause => self.execute(Command::TogglePause),
                 RemoteCommand::SeekRelative(v) => self.execute(Command::SeekSecs(v)),
-                RemoteCommand::SeekTo(v) if self.profile.timeline => {
+                RemoteCommand::SeekTo(v) => {
                     self.seek_to(v, SeekPrecision::Exact);
                 }
-                RemoteCommand::Volume(v) if self.profile.volume => self.set_volume(v, true),
+                RemoteCommand::Volume(v) => self.set_volume(v, true),
                 RemoteCommand::Mute => self.execute(Command::ToggleMute),
                 RemoteCommand::Previous => self.execute(Command::PreviousFile),
                 RemoteCommand::Next => self.execute(Command::NextFile),
                 RemoteCommand::CycleAudio => self.execute(Command::CycleAudio),
                 RemoteCommand::CycleSubtitle => self.execute(Command::CycleSubtitles),
-                RemoteCommand::Audio(id) if self.profile.volume => {
-                    self.on_menu_action(Action::Audio(id))
-                }
-                RemoteCommand::Subtitle(id) if self.profile.subtitles => {
-                    self.on_menu_action(Action::Subtitle(id))
-                }
-                RemoteCommand::Speed(v) if self.profile.speed && !self.cast_active() => {
-                    self.set_speed(v)
-                }
-                RemoteCommand::Fullscreen if self.profile.full_screen => {
-                    self.execute(Command::ToggleFullscreen)
-                }
-                RemoteCommand::Skip if self.phone_skip().is_some() => {
-                    self.execute(Command::SkipIntro)
-                }
-                RemoteCommand::SeekTo(_)
-                | RemoteCommand::Volume(_)
-                | RemoteCommand::Audio(_)
-                | RemoteCommand::Subtitle(_)
-                | RemoteCommand::Speed(_)
-                | RemoteCommand::Fullscreen
-                | RemoteCommand::Skip => {}
+                RemoteCommand::Audio(id) => self.on_menu_action(Action::Audio(id)),
+                RemoteCommand::Subtitle(id) => self.on_menu_action(Action::Subtitle(id)),
+                RemoteCommand::Speed(v) => self.set_speed(v),
+                RemoteCommand::Fullscreen => self.execute(Command::ToggleFullscreen),
+                RemoteCommand::Skip => self.execute(Command::SkipIntro),
             }
         }
         self.poll_phone_remote();
-    }
-}
-
-/// A phone command acts only when the phone saw the file that is loaded now: `shown` is the load of
-/// the last state published to it, `current` the load now.
-fn command_is_for_current_file(shown: Option<Instant>, current: Option<Instant>) -> bool {
-    shown.is_some() && shown == current
-}
-
-#[cfg(test)]
-mod command_tests {
-    use super::*;
-
-    #[test]
-    fn a_command_for_an_earlier_file_is_dropped() {
-        let first = Instant::now();
-        let second = first + std::time::Duration::from_secs(1);
-        assert!(command_is_for_current_file(Some(first), Some(first)));
-        assert!(!command_is_for_current_file(Some(first), Some(second)));
-        assert!(!command_is_for_current_file(None, Some(second)));
-        assert!(!command_is_for_current_file(None, None));
     }
 }

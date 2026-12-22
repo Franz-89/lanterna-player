@@ -50,6 +50,78 @@ pub enum SleepSetting {
 
 /// Volume factor (0..=1) for `remaining_ms` left before the end: 1 until the fade starts, then a
 /// straight line down to 0.
+/// The settings the sleep key goes through, in order: off, the minutes, the end of the file, the
+/// end of the playlist, off again.
+pub const LADDER: [SleepSetting; 7] = [
+    SleepSetting::Off,
+    SleepSetting::Minutes(SLEEP_MINUTES[0]),
+    SleepSetting::Minutes(SLEEP_MINUTES[1]),
+    SleepSetting::Minutes(SLEEP_MINUTES[2]),
+    SleepSetting::Minutes(SLEEP_MINUTES[3]),
+    SleepSetting::EndOfFile,
+    SleepSetting::EndOfPlaylist,
+];
+
+impl SleepSetting {
+    /// The setting the sleep key moves to from this one; one that is not on the ladder starts over
+    /// from off.
+    pub fn next(self) -> SleepSetting {
+        let at = LADDER.iter().position(|s| *s == self).unwrap_or(0);
+        LADDER[(at + 1) % LADDER.len()]
+    }
+
+    /// The number of minutes a label of this setting shows: what is left when known, else the
+    /// minutes chosen. `None` for settings without minutes.
+    pub fn label_minutes(self, minutes_left: Option<u32>) -> Option<u32> {
+        match self {
+            Self::Minutes(m) => Some(minutes_left.unwrap_or(m)),
+            _ => None,
+        }
+    }
+}
+
+/// What the person did with the countdown dialog before a power action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PowerChoice {
+    /// Pressed "Do it now".
+    Now,
+    /// Pressed Cancel.
+    Cancel,
+    /// Closed without a button (Esc, or the dialog could not be shown).
+    Closed,
+}
+
+/// How the countdown dialog ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PowerAnswer {
+    /// "Do it now".
+    Now,
+    /// Cancel, Esc, or the dialog could not be shown: the computer stays on.
+    Cancelled,
+    /// The seconds ran out and the app closed the dialog.
+    Expired,
+}
+
+/// Reads the dialog: `withdrawn` is whether the app closed it at the deadline. Only an explicit
+/// "Do it now" or an unanswered deadline carries the action out.
+pub fn read_power_answer(choice: PowerChoice, withdrawn: bool) -> PowerAnswer {
+    match choice {
+        PowerChoice::Now => PowerAnswer::Now,
+        PowerChoice::Cancel => PowerAnswer::Cancelled,
+        PowerChoice::Closed if withdrawn => PowerAnswer::Expired,
+        PowerChoice::Closed => PowerAnswer::Cancelled,
+    }
+}
+
+/// Whether an answer carries the action out, given whether the deadline passed.
+pub fn power_goes_ahead(answer: PowerAnswer, deadline_passed: bool) -> bool {
+    match answer {
+        PowerAnswer::Now => true,
+        PowerAnswer::Cancelled => false,
+        PowerAnswer::Expired => deadline_passed,
+    }
+}
+
 pub fn fade_gain(remaining_ms: u64) -> f64 {
     if remaining_ms >= FADE_MS {
         1.0

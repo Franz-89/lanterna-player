@@ -5,9 +5,9 @@ description: Windows settings overlay panel, its rows and changes, and the playb
 tags: [settings, windows, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T19:50:29+01:00
+timestamp: 2026-12-22T21:03:58+01:00
 covers: [windows/src/panels/settings/**, windows/src/panels/settings.rs]
-src_hash: e3406e923b36
+src_hash: 4632c238b19a
 ---
 PURPOSE: the in-window settings panel (overlay on the right edge, Ctrl+,) where Windows users edit `Settings`; every change applies at once and is saved. Windows-specific rows include updates and audio passthrough under Audio.
 ENTRY: `Ui::toggle_settings` / `open_settings` in `windows/src/panels/settings/settings_ui.rs`; panel model `settings_panel::SettingsPanel` in `settings_panel.rs`; rows built by `rows::*`, applied by `settings_panel::apply_change`.
@@ -18,7 +18,7 @@ FLOW:
 4. `commit_settings`: `engine.run("update settings", p.update_settings(new))` then `Settings::save(config_dir)`; `live = false` for the interface-language row, which instead calls `change_ui_language` (rebuilds text, menus, panels).
 5. `preferences.rs` holds playback menu actions that sit in the same module: A-B loop, fill screen, rotation, shuffle, repeat, delays, clearer dialogue, audio-device list and the remembered-device check; file prefs go through the core resume store.
 DATA: `Settings` (see settings-core). Row ids in `RowId` have fixed numeric values (UI Automation ids stay stable when the display order changes; gaps 17-18 are unused). Headings: Playback (`RememberPosition`), Audio, Subtitles, Window (`UiLanguage`).
-CONTRACT: panel is pure: knows nothing of windows or the player; the app feeds values and applies `Change`s. Text from `strings::Key` (see i18n). UI automation tree from `settings_panel` parts. Value tables in `values.rs`: `SEEK_STEPS` [5, 10], `VOLUME_STEPS` [2, 5, 10], `MODES`, `WINDOW_SIZES`, `CAST_QUALITIES`, `LANGUAGES` from core `PREFERRED_LANGUAGES`, `UI_LANGUAGES` from `lanterna_kit::strings`.
+CONTRACT: panel is pure: knows nothing of windows or the player; the app feeds values and applies `Change`s. Text from `strings::Key` (see i18n). UI automation tree from `settings_panel` parts. Value tables in `values.rs`: the numeric ones (`SEEK_STEPS`, `VOLUME_STEPS`, the slideshow intervals with `slideshow_interval_values`) are core `settings::choices` re-exported (features/settings-core), with `MODES`, `WINDOW_SIZES`, `CAST_QUALITIES` and the model lists as `(value, text key)` pairs in the display order of the core lists, `LANGUAGES` from core `PREFERRED_LANGUAGES`, `UI_LANGUAGES` from `lanterna_kit::strings`.
 RULES:
 - `close_settings` releases gear capture before clearing overlay flags and restores the gear button as the logical focus target when available, with a separate keyboard ring state. Closing the compositor overlay restores the series button layout.
 - `RowId::AudioPassthrough` applies `Settings::audio_passthrough` live and persists it. The row explains the receiver and dialogue-filter behavior.

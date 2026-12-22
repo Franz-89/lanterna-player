@@ -67,6 +67,10 @@ audio_bar_h = 66.0
 audio_cover_radius = 10.0
 audio_cover_fraction = 0.4
 bar_max_w = 960.0
+# Narrowest the flexible seek track gets in the single-row bar, and the narrowest the whole bar stays while a
+# side panel takes the right of the window (fits Play, Mute, expanded Volume, min Seek, CC, Gear and Fullscreen).
+seek_min_w = 96.0
+bar_full_min_w = 424.0
 bar_h = 60.0
 bar_margin = 16.0
 bar_pad = 12.0
@@ -110,6 +114,10 @@ top_pad_x = 24.0
 top_title_y = 13.0
 # ---- OSD, glyph, tooltip, empty state
 osd_top = 20.0
+# The widest an OSD message or notice pill gets.
+osd_w = 760.0
+# Slack added to the measured text width of a notice pill.
+osd_pill_slack = 4.0
 osd_pill_h = 44.0
 osd_pad_x = 20.0
 working_h = 34.0
@@ -139,6 +147,9 @@ empty_w = 448.0
 empty_h = 320.0
 empty_button_w = 154.0
 empty_button_h = 44.0
+# ---- 360 orientation sphere
+orient_size = 64.0
+orient_margin = 16.0
 # ---- Picture-in-Picture
 pip_w = 400.0
 pip_min_w = 240.0
@@ -184,6 +195,9 @@ font_empty_name = 36.0
 audio_client_w = 440
 audio_client_h = 160
 audio_min_w = 360
+# Compact audio window: width when nothing is remembered, and the narrowest it can be made.
+audio_window_default_w = 660
+audio_window_min_w = 432
 
 [window_ints]
 # ---- window

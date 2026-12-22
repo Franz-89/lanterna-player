@@ -432,21 +432,6 @@ pub fn bar_width_with_panel(client_w: f32, panel_t: f32, pip: bool) -> f32 {
 /// mpv's default `sub-pos`: subtitles at the very bottom.
 pub const SUB_POS_DEFAULT: i64 = 100;
 
-/// The `sub-pos` the core sets for an inset (same arithmetic as the core's
-/// `subtitle_pos_for_inset`, margin of 22 px at 720 p): lets the controls send only when the
-/// player would actually move the subtitles.
-pub fn sub_pos_for_inset(inset_px: Option<u32>, window_height_px: u32) -> i64 {
-    let Some(inset) = inset_px.filter(|_| window_height_px > 0) else {
-        return SUB_POS_DEFAULT;
-    };
-    let h = f64::from(window_height_px);
-    let raise = f64::from(inset) - 22.0 * h / 720.0;
-    if raise <= 0.0 {
-        return SUB_POS_DEFAULT;
-    }
-    (100.0 - (raise * 100.0 / h).ceil()).clamp(0.0, 100.0) as i64
-}
-
 /// Where the side panel sits when fully shown: on the right edge, `top` below the window top (the
 /// header bar, when it is on screen), `SETTINGS_INSET` from the edges.
 pub fn panel_rect(client_w: f32, client_h: f32, top: f32, panel_w: f32) -> Rect {

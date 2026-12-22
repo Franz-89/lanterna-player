@@ -38,7 +38,6 @@ final class StringsTests: XCTestCase {
         let comma: Set<Lang> = [.it, .es, .fr, .de, .ptBR, .ru]
         for lang in Lang.allCases {
             Strings.setLanguage(lang)
-            XCTAssertEqual(Strings.decimal(0.75), comma.contains(lang) ? "0,75" : "0.75", lang.code)
             XCTAssertTrue(Strings.speed(0.75).contains(comma.contains(lang) ? "0,75" : "0.75"), "\(lang.code): \(Strings.speed(0.75))")
         }
         Strings.setLanguage(.en)

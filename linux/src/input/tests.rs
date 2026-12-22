@@ -351,9 +351,6 @@ fn speed_and_volume_stepping() {
     assert_eq!(stepped_speed(0.25, -1), 0.25);
     assert_eq!(stepped_speed(4.0, 1), 4.0);
     assert_eq!(stepped_speed(1.1, 1), 1.25, "snaps to quarter steps");
-    assert_eq!(stepped_volume(100.0, 1, 5), 105.0);
-    assert_eq!(stepped_volume(128.0, 1, 5), 130.0);
-    assert_eq!(stepped_volume(2.0, -1, 5), 0.0);
 }
 
 #[test]

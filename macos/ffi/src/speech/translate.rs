@@ -8,9 +8,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use lanterna_core::speech::catalog::{self, Component};
+use lanterna_core::speech::catalog::Component;
 use lanterna_core::speech::generation::StartFailure;
 use lanterna_core::speech::source::TrackSource;
+use lanterna_core::speech::texts;
 use lanterna_core::speech::translate::TranslateFail;
 use lanterna_core::speech::translation::{
     TranslationConfig, TranslationEvent, TranslationFailure, TranslationOutcome, TranslationPhase,
@@ -162,11 +163,9 @@ fn ask(cfg: &Config, text: String, kind: AskKind, link: Option<String>) -> bool 
 pub fn unavailable_reason_text(why: Why) -> String {
     let reason = match why {
         Why::NoAppleChip => strings::text(Key::TranslationNeedsAppleChip).to_string(),
-        Why::NeedsMemory { ram_gib } => {
-            strings::text_with(Key::TranslationNeedsGpu, &[("size", &ram_gib.to_string())])
-        }
+        Why::NeedsMemory { ram_gib } => texts::needs_gpu_reason(&strings::word, ram_gib as f32),
     };
-    strings::text_with(Key::TranslationUnavailable, &[("reason", &reason)])
+    texts::unavailable(&strings::word, &reason)
 }
 
 /// The reason a request to the local translation server failed, in the user's language.
@@ -189,41 +188,7 @@ pub fn failure_text(fail: logic::TranslateFail) -> String {
 /// What the confirmation of the local model says: the parts, the total, the folder, and a note
 /// about the old translation model when one is on disk (it is deleted once the new one is verified).
 pub fn confirm_text(components: &[&Component], folder: &Path) -> String {
-    let items: Vec<String> = components
-        .iter()
-        .map(|c| {
-            let name = match c.id {
-                id if id == catalog::HY_MT3_ACCURATE.id => Key::TranslationComponentModelAccurate,
-                id if id == catalog::HY_MT3_LIGHT.id => Key::TranslationComponentModelLight,
-                _ => Key::TranslationComponentEngine,
-            };
-            strings::text_with(
-                Key::SpeechDownloadItem,
-                &[
-                    ("name", strings::text(name)),
-                    ("size", &logic::megabytes(c.size).to_string()),
-                ],
-            )
-        })
-        .collect();
-    let total = logic::megabytes(logic::total_bytes(components)).to_string();
-    let mut text = strings::text_with(
-        Key::TranslationConfirmDownload,
-        &[
-            ("items", &items.join("\n")),
-            ("total", &total),
-            ("folder", &folder.to_string_lossy()),
-        ],
-    );
-    if !logic::legacy_translation_files(folder).is_empty() {
-        let size = logic::megabytes(logic::legacy_translation_bytes(folder)).to_string();
-        text.push('\n');
-        text.push_str(&strings::text_with(
-            Key::TranslationConfirmDeleteOld,
-            &[("size", &size)],
-        ));
-    }
-    text
+    texts::confirm_download(&strings::word, components, folder)
 }
 
 /// Held while a model file is verified and the old one is removed on its account: runs of different

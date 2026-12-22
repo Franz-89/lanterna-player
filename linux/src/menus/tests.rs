@@ -257,7 +257,7 @@ fn current_choices_are_checked() {
     assert_eq!(checked_labels(&entries[1]), vec![i18n::subtitles_none()]);
     assert_eq!(
         checked_labels(&items(&entries[2])[0]),
-        vec![i18n::speed_normal()]
+        vec![i18n::text(i18n::Key::SpeedNormal)]
     );
     assert_eq!(checked_labels(&items(&entries[3])[1]), vec!["16:9"]);
 }
@@ -396,7 +396,7 @@ fn speeds_and_aspects_are_the_windows_lists() {
     let speeds: Vec<String> = [
         "0,5\u{d7}",
         "0,75\u{d7}",
-        i18n::speed_normal(),
+        i18n::text(i18n::Key::SpeedNormal),
         "1,25\u{d7}",
         "1,5\u{d7}",
         "2\u{d7}",
@@ -525,7 +525,7 @@ fn menu_without_media_disables_what_needs_a_file() {
 
 #[test]
 fn speed_labels_and_aspect_keys() {
-    assert_eq!(i18n::speed_label(1.0), i18n::speed_normal());
+    assert_eq!(i18n::speed_label(1.0), i18n::text(i18n::Key::SpeedNormal));
     assert_eq!(i18n::speed_label(0.75), "0,75\u{d7}");
     assert_eq!(i18n::speed_label(1.5), "1,5\u{d7}");
     assert_eq!(i18n::speed_label(2.0), "2\u{d7}");

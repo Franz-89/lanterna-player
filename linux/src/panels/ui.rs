@@ -300,7 +300,7 @@ impl Inner {
             None
         };
         // What mpv is told is a whole percentage: many steps of the fade give the same one.
-        let pos = layout::sub_pos_for_inset(inset, height_px);
+        let pos = lanterna_core::subtitle_pos_for_inset(inset, height_px);
         let changed = std::mem::replace(&mut self.s.borrow_mut().sub_pos, pos) != pos;
         if changed {
             self.controller.set_subtitle_inset(inset, height_px);

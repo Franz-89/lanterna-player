@@ -341,11 +341,16 @@ fn subtitles_lift_by_the_bar_footprint_and_follow_its_fade() {
 #[test]
 fn many_fade_steps_give_few_subtitle_positions() {
     let steps: std::collections::BTreeSet<i64> = (0..=240)
-        .map(|i| sub_pos_for_inset(subtitle_inset_px(i as f32 / 240.0, 1.0, false), 720))
+        .map(|i| {
+            lanterna_core::subtitle_pos_for_inset(
+                subtitle_inset_px(i as f32 / 240.0, 1.0, false),
+                720,
+            )
+        })
         .collect();
     assert!(steps.len() <= 12, "{steps:?}");
-    assert_eq!(sub_pos_for_inset(None, 720), 100);
-    assert_eq!(sub_pos_for_inset(Some(84), 720), 91);
+    assert_eq!(lanterna_core::subtitle_pos_for_inset(None, 720), 100);
+    assert_eq!(lanterna_core::subtitle_pos_for_inset(Some(84), 720), 91);
 }
 
 #[test]

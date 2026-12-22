@@ -18,9 +18,9 @@ extension ControlsController {
             ended: state.eofReached,
             volume: state.volume,
             muted: state.muted,
-            hasPrevious: canStep(forward: false),
-            hasNext: canStep(forward: true),
-            hasSubtitles: info?.tracks.contains { $0.kind == .subtitle } ?? false,
+            hasPrevious: canStepBack,
+            hasNext: canStepForward,
+            hasSubtitles: hasSubtitleTracks,
             subtitlesOn: state.subtitleTrack != nil,
             gearOpen: gearOpen,
             castAvailable: cast.isAvailable && !SourceName.isAddress(state.path ?? ""),
@@ -28,7 +28,7 @@ extension ControlsController {
             fullscreen: window.styleMask.contains(.fullScreen),
             showRemaining: showRemaining,
             volumeBlocked: passthroughActive,
-            chapters: info?.chapters.map(\.start) ?? [], abLoop: abLoop,
+            chapters: chapterStarts, abLoop: abLoop,
             hasPlayPause: profile.playPause, hasTimeline: profile.timeline, canPip: profile.pip,
             canZoom: imageView != nil, zoomed: imageView.map { !$0.fit } ?? false,
             canRotate: canRotate, canSlideshow: canSlideshow, slideshowOn: state.slideshow,
@@ -192,10 +192,7 @@ extension ControlsController {
     }
 
     /// Whether there is a file to step to: the folder's edges count only without "repeat folder", which wraps.
-    func canStep(forward: Bool) -> Bool {
-        guard let folder else { return false }
-        return canStepInFolder(index: UInt32(folder.index), count: UInt32(folder.count), forward: forward, repeat: repeatMode)
-    }
+    func canStep(forward: Bool) -> Bool { forward ? canStepForward : canStepBack }
 
     /// `expecting` is the load the step was decided for: nothing at all happens if another file is open by now.
     func stepFile(forward: Bool, play: Bool = false, expecting load: Int? = nil) {

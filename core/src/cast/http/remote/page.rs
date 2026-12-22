@@ -95,15 +95,25 @@ fn command(stream: &mut TcpStream, remote: &Session, req: &Request) -> u16 {
     if !matches!(req.header("Content-Type"), Ok(Some("application/json"))) {
         return 415;
     }
-    let Some(cmd) = req
+    let Some((cmd, file)) = req
         .read_body(stream, 512)
         .ok()
-        .and_then(|body| serde_json::from_slice::<RemoteCommand>(&body).ok())
-        .filter(|cmd| cmd.valid())
+        .and_then(|body| parse_command(&body))
+        .filter(|(cmd, _)| cmd.valid())
     else {
         return 400;
     };
-    if remote.enqueue(cmd) { 204 } else { 503 }
+    if remote.enqueue(cmd, file) { 204 } else { 503 }
+}
+
+/// A command and, when the page names it in `file`, the file it showed when the command was made.
+pub(super) fn parse_command(body: &[u8]) -> Option<(RemoteCommand, Option<u64>)> {
+    let mut value: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let file = match value.as_object_mut()?.remove("file") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(file) => Some(file.as_u64()?),
+    };
+    Some((serde_json::from_value(value).ok()?, file))
 }
 
 struct Client<'a> {

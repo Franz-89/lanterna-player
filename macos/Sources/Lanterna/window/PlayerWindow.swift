@@ -39,7 +39,7 @@ final class PlayerWindow: NSWindow {
 
     init() {
         let screen = NSScreen.main ?? NSScreen.screens[0]
-        let size = Geometry.emptyContentSize(Theme.emptyContentSize, in: screen.visibleFrame.size, fraction: Theme.emptyWindowFraction)
+        let size = WindowSizing.fitted(video: Theme.emptyContentSize, in: screen.visibleFrame.size, fraction: Theme.emptyWindowFraction, enlarge: false)
         super.init(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -102,11 +102,11 @@ final class PlayerWindow: NSWindow {
             if let restored = restoredFrame {
                 // Same place and size as last time; a video of another shape is fitted inside that size.
                 let box = contentRect(forFrameRect: restored).size
-                let content = Geometry.fittedContentSize(video: size, in: box, fraction: 1)
+                let content = WindowSizing.fitted(video: size, in: box, fraction: 1)
                 frame = frameRect(forContentRect: NSRect(origin: .zero, size: content))
                 center = NSPoint(x: restored.midX, y: restored.midY)
             } else {
-                let content = Geometry.fittedContentSize(video: size, in: area.size, fraction: Theme.initialWindowFraction)
+                let content = WindowSizing.fitted(video: size, in: area.size, fraction: Theme.initialWindowFraction)
                 frame = frameRect(forContentRect: NSRect(origin: .zero, size: content))
             }
             frame.origin = NSPoint(x: center.x - frame.width / 2, y: center.y - frame.height / 2)
@@ -127,11 +127,12 @@ final class PlayerWindow: NSWindow {
     /// setting (which leaves the window alone for a new file) the window keeps its size as far as it can: its content
     /// box is refitted to the new shape around the same centre.
     func fitRotated(toVideo size: NSSize, mode: WindowSize) {
+        guard size.width > 0, size.height > 0 else { return }
         fit(toVideo: size, mode: mode)
         guard mode == .custom, !isPip, !isZoomed, !styleMask.contains(.fullScreen), windowLayout != .compact,
             let area = (screen ?? NSScreen.main)?.visibleFrame else { return }
         let box = contentRect(forFrameRect: frame).size
-        let content = Geometry.fittedContentSize(video: size, in: box, fraction: 1)
+        let content = WindowSizing.fitted(video: size, in: box, fraction: 1)
         let outer = frameRect(forContentRect: NSRect(origin: .zero, size: content)).size
         let target = WindowSizing.frame(around: NSPoint(x: frame.midX, y: frame.midY), outer: outer, in: area)
         if target != frame { setFrame(target, display: true) }

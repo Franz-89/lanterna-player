@@ -12,8 +12,6 @@ pub const PIP_MIN_H: i32 = 120;
 const PIP_SETTLE_STEP: std::time::Duration = std::time::Duration::from_millis(40);
 const PIP_SETTLE_TRIES: u32 = 75;
 const PIP_STABLE_TICKS: u32 = 8;
-/// Largest share of the monitor height a tall (portrait) compact window takes.
-const PIP_MAX_SCREEN_H: f32 = 0.8;
 
 /// Size of the compact window for a video of `aspect` (width / height): `width` wide (never below
 /// the minimum), as tall as the aspect says, but never taller than `max_h` (the width shrinks then,
@@ -98,7 +96,7 @@ pub fn enter_pip(window: &adw::ApplicationWindow, header: &adw::HeaderBar, aspec
     let (w, h) = pip_size(
         aspect,
         theme::PIP_W as i32,
-        monitor_size(window).map(|m| (m.1 as f32 * PIP_MAX_SCREEN_H) as i32),
+        monitor_size(window).map(|m| window_geometry::pip_max_height(f64::from(m.1)) as i32),
     );
     window.set_default_size(w, h);
     if window.is_maximized() || window.is_fullscreen() {
@@ -168,7 +166,7 @@ pub fn refit_pip(window: &adw::ApplicationWindow, aspect: f32) {
     let (w, h) = pip_size(
         aspect,
         width,
-        monitor_size(window).map(|m| (m.1 as f32 * PIP_MAX_SCREEN_H) as i32),
+        monitor_size(window).map(|m| window_geometry::pip_max_height(f64::from(m.1)) as i32),
     );
     window.set_default_size(w, h);
 }

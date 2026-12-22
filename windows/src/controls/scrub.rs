@@ -338,10 +338,6 @@ impl App {
         }
         let v = v.clamp(0.0, VOLUME_MAX);
         self.st.volume = v;
-        if self.series.fade.base.is_some() {
-            // The user's own level while the sleep timer fades the sound.
-            self.series.fade.base = Some(v);
-        }
         self.engine.run_keyed("volume", move |p| p.set_volume(v));
         if unmute && self.st.muted && v > 0.0 {
             self.st.muted = false;

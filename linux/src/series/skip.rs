@@ -4,36 +4,15 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 
-use lanterna_core::media::chapters::{ChapterKind, SkipSegment};
+use lanterna_core::media::chapters::ChapterKind;
+use lanterna_core::media::skip::{end_skip_yields_to_next, undo_yields_to_next};
 
 use super::SkipShown;
-use super::prompts::{Prompt, is_end};
+use super::prompts::Prompt;
 use crate::app::state::Inner;
 use crate::controls::layout::WidgetId;
 use crate::i18n::{self, Key};
 use crate::theme;
-
-/// Resolves end-prompt priority before offering or activating a skip: Next episode owns credits
-/// and preview chapters at the end of the video whenever it is shown or autoplay is eligible,
-/// including during the 500 ms chapter-detection lead and across multiple end-credits chapters.
-pub(crate) fn end_skip_yields_to_next(
-    segment: SkipSegment,
-    duration: f64,
-    next_shown: bool,
-    autoplay_eligible: bool,
-) -> bool {
-    if !is_end(segment.kind) {
-        return false;
-    }
-    if next_shown {
-        return true;
-    }
-    autoplay_eligible && duration.is_finite() && duration > 0.0 && segment.start >= duration / 2.0
-}
-
-pub(crate) fn undo_yields_to_next(kind: ChapterKind, next_shown: bool) -> bool {
-    is_end(kind) && next_shown
-}
 
 fn skip_label(kind: ChapterKind) -> &'static str {
     i18n::text(match kind {

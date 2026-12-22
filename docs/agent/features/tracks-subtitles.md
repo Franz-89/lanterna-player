@@ -5,7 +5,7 @@ description: How audio and subtitle tracks are chosen automatically and by the u
 tags: [tracks, subtitles, audio, core]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T15:50:42+01:00
+timestamp: 2026-12-22T18:34:45+01:00
 covers: [core/src/media/tracks.rs, core/src/media/tracks/**, core/src/engine/player/subtitles.rs, windows/src/tracks.rs, windows/src/tracks/**, macos/Sources/Lanterna/tracks/**, macos/Tests/LanternaTests/tracks/**, linux/src/tracks.rs, linux/src/tracks/**, core/tests/integration/tracks_and_settings.rs]
 src_hash: fa5996f6aa70
 ---
@@ -28,7 +28,7 @@ DATA:
 - `SubtitlePrefs` in the resume entry stores secondary identity, delay and position, and the synchronized copy's path and source for undo. `subtitles/sync` contains SRT and correction metadata keyed by media identity, audio stream, subtitle source identity and algorithm version.
 CONTRACT:
 - Language matching accepts ISO 639-1, 639-2 (B and T) and English names, strips region (`pt-BR`); the table `LANGUAGES` holds 25 languages, `TrackLanguage` 20 with interface names (`track_language_key` takes exact codes only).
-- Label: language name + title when the title adds something, language alone, title alone, or "Track N" (`TrackLabelParts`); each app words it through its i18n (windows/kit/src/i18n/strings.rs, linux/src/i18n.rs, macOS `Strings.trackLabel`).
+- Label: language name + title when the title adds something, language alone, title alone, or "Track N" (`TrackLabelParts`); the words come from the app's catalog through core `common::messages::track_label` (windows/kit/src/i18n/strings.rs and linux/src/i18n.rs call it; macOS `Strings.trackLabel` calls the `trackLabelText` export).
 - Subtitle extensions for pickers: `SUBTITLE_EXTENSIONS` (features/media-formats).
 - macOS exposes the helpers by UniFFI (`nextTrackId`, `preferredLanguageOptions`, `subtitleExtensions`).
 RULES:

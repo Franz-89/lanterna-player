@@ -7,7 +7,7 @@ use std::time::Instant;
 use lanterna_core::{Player, ProjectionOverride, ViewState};
 use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 
-use crate::app::{App, LookDrag};
+use crate::app::App;
 use crate::controls::osd::Osd;
 
 use crate::draw::anim::Target;
@@ -15,10 +15,7 @@ use crate::platform::util::Rect;
 use crate::strings::Key;
 use crate::theme;
 use crate::view360::orient_sphere::OrientView;
-use lanterna_core::video360::look::{self as look360, Inertia, Sample};
-
-/// Samples older than this are dropped from a drag (only the last 100 ms matter for the release).
-const SAMPLE_KEEP: f64 = 0.25;
+use lanterna_core::video360::look::{self as look360, LookDrag};
 
 impl App {
     /// True when the current video is shown as a sphere.
@@ -219,10 +216,7 @@ impl App {
     /// The press on the video moved past the drag threshold: start looking around from the press point.
     pub(crate) fn begin_look(&mut self, from: (i32, i32)) {
         self.cancel_view_motion();
-        self.look = Some(LookDrag {
-            last: from,
-            samples: Vec::new(),
-        });
+        self.look = Some(LookDrag::begin((f64::from(from.0), f64::from(from.1))));
         crate::window::wndproc::set_look_cursor(true);
         self.log_frame_counters("drag start");
     }
@@ -235,24 +229,15 @@ impl App {
         };
         let now = self.seconds();
         let Some(l) = self.look.as_mut() else { return };
-        let (dx, dy) = (x - l.last.0, y - l.last.1);
-        if dx == 0 && dy == 0 {
-            return;
-        }
-        l.last = (x, y);
-        let (dyaw, dpitch) = look360::drag_to_angles(
-            f64::from(dx),
-            f64::from(dy),
+        let Some((dyaw, dpitch)) = l.moved(
+            (f64::from(x), f64::from(y)),
+            now,
             fov,
             f64::from(w),
             f64::from(h),
-        );
-        l.samples.push(Sample {
-            t: now,
-            dyaw,
-            dpitch,
-        });
-        l.samples.retain(|s| now - s.t <= SAMPLE_KEEP);
+        ) else {
+            return;
+        };
         self.rotate(dyaw, dpitch);
     }
 
@@ -266,7 +251,7 @@ impl App {
         unsafe {
             let _ = ReleaseCapture();
         }
-        if coast && let Some(v) = Inertia::from_release(&l.samples, self.seconds()) {
+        if coast && let Some(v) = l.release(self.seconds()) {
             self.inertia = Some(v);
             self.inertia_t = Instant::now();
             self.arm_anim_timer();

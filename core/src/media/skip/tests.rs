@@ -136,3 +136,91 @@ fn a_range_added_later_is_offered_unless_a_chapter_covers_it() {
     assert_eq!(tracker.update(70.0, 0).offer, Some(intro));
     assert_eq!(tracker.skip(70.0), Some(140.0));
 }
+
+fn segment(kind: ChapterKind, start: f64) -> SkipSegment {
+    SkipSegment {
+        kind,
+        start,
+        end: start + 90.0,
+    }
+}
+
+#[test]
+fn the_end_kinds_are_credits_and_preview() {
+    assert!(ChapterKind::Credits.is_end());
+    assert!(ChapterKind::Preview.is_end());
+    assert!(!ChapterKind::Intro.is_end());
+    assert!(!ChapterKind::Recap.is_end());
+}
+
+#[test]
+fn start_chapters_never_yield_to_the_next_episode() {
+    for kind in [ChapterKind::Intro, ChapterKind::Recap] {
+        assert!(!end_skip_yields_to_next(
+            segment(kind, 1300.0),
+            1400.0,
+            true,
+            true
+        ));
+        assert!(!undo_yields_to_next(kind, true));
+    }
+}
+
+#[test]
+fn an_end_chapter_yields_while_the_button_is_shown() {
+    for kind in [ChapterKind::Credits, ChapterKind::Preview] {
+        assert!(end_skip_yields_to_next(
+            segment(kind, 1300.0),
+            1400.0,
+            true,
+            false
+        ));
+        // Shown wins even for a chapter in the first half.
+        assert!(end_skip_yields_to_next(
+            segment(kind, 10.0),
+            1400.0,
+            true,
+            false
+        ));
+        assert!(undo_yields_to_next(kind, true));
+        assert!(!undo_yields_to_next(kind, false));
+    }
+}
+
+#[test]
+fn an_end_chapter_yields_before_the_button_shows_only_when_autoplay_is_eligible_in_the_second_half()
+{
+    let credits = |start| segment(ChapterKind::Credits, start);
+    assert!(end_skip_yields_to_next(
+        credits(1300.0),
+        1400.0,
+        false,
+        true
+    ));
+    assert!(end_skip_yields_to_next(credits(700.0), 1400.0, false, true));
+    assert!(!end_skip_yields_to_next(
+        credits(699.0),
+        1400.0,
+        false,
+        true
+    ));
+    assert!(!end_skip_yields_to_next(
+        credits(1300.0),
+        1400.0,
+        false,
+        false
+    ));
+    assert!(!end_skip_yields_to_next(credits(1300.0), 0.0, false, true));
+    assert!(!end_skip_yields_to_next(
+        credits(1300.0),
+        f64::NAN,
+        false,
+        true
+    ));
+    assert!(!end_skip_yields_to_next(
+        credits(1300.0),
+        f64::INFINITY,
+        false,
+        true
+    ));
+}

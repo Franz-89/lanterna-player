@@ -265,7 +265,7 @@ struct GearPanelModel: PanelPointerModel {
             var rows = [
                 GearItem(
                     label: Strings.speedMenu, enabled: s.hasMedia && s.profile.speed,
-                    kind: .subpanel(target: .speed, icon: .speed, value: MenuModel.speedLabel(s.speed))),
+                    kind: .subpanel(target: .speed, icon: .speed, value: Strings.speedLabel(s.speed))),
                 GearItem(
                     label: Strings.subtitlesMenu, enabled: subtitles,
                     kind: .subpanel(target: .subtitles, icon: .closedCaption, value: subtitleSummary(s))),

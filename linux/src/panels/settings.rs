@@ -15,7 +15,7 @@ use crate::i18n;
 use crate::menus::SUBTITLE_SIZES;
 use crate::speech::gpu::{GIB, Hardware};
 use crate::speech::logic::Gpu;
-use crate::speech::models::{self, Capacity, CpuFacts, CpuReason, CpuState, Placement, Why};
+use crate::speech::models::{self, Capacity, CpuFacts, CpuState, Placement, Why};
 use crate::theme;
 
 mod labels;

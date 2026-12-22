@@ -21,7 +21,7 @@ use crate::cast::{
     self, Active, CastEvent, CastJob, Effect, Failure, Leave, Machine, Notice, Phase, notice_key,
     phase_key,
 };
-use crate::input::{self, Command};
+use crate::input::Command;
 use crate::media_session::smtc::MediaKey;
 use crate::menus::menu::{CastDeviceItem, CastMenu, SubStyleMenu};
 use crate::strings::{self, Key};
@@ -266,8 +266,8 @@ impl App {
         };
         let id = self.cast.next_session;
         self.cast.next_session += 1;
-        // A sleep-timer fade in progress is not the user's volume: send and keep the real one.
-        let volume = self.series.fade.base.unwrap_or(self.st.volume);
+        // The state holds the user's volume, never the faded output.
+        let volume = self.st.volume;
         // A file that has just ended starts from the beginning on the TV (same rule on every platform).
         let start_at =
             lanterna_core::cast::jobs::start_position(self.st.position, self.st.duration);
@@ -595,7 +595,12 @@ impl App {
             Command::FrameOrMinute(d) => self.cast_seek_relative(f64::from(d) * 60.0),
             Command::VolumeStep(d) => {
                 let current = self.cast.active.as_ref().map_or(0.0, |a| a.volume);
-                self.cast_set_volume(input::stepped_volume(current, d, self.settings.volume_step));
+                self.cast_set_volume(lanterna_core::step_volume(
+                    current,
+                    d,
+                    self.settings.volume_step,
+                    lanterna_core::volume_limit(true),
+                ));
             }
             Command::ToggleMute => self.cast_toggle_mute(),
             // Speed, chapters and frame stepping do not exist on the TV.

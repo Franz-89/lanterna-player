@@ -5,9 +5,9 @@ description: What the window does while a photo or an animation is open - image 
 tags: [windows, macos, linux, image, ui, input]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T19:50:29+01:00
+timestamp: 2026-12-22T21:03:58+01:00
 covers: [macos/ffi/src/image_rules.rs, macos/ffi/src/image_rules/**, windows/src/image_mode.rs, windows/src/image_mode/**, macos/Sources/Lanterna/image_mode/**, macos/Tests/LanternaTests/image_mode/**, linux/src/image_mode.rs, linux/src/image_mode/**]
-src_hash: 083487ea082b
+src_hash: b1939f1b42e6
 ---
 PURPOSE: give photos their own controls in the same window, with the code beside the video code and every zoom, timing and stepping rule left in core (features/image-formats).
 ENTRY: Windows `App::sync_bar_set` (windows/src/image_mode/mode.rs), called on load and close; gestures and commands in image_mode/view.rs; the bar switch is `Ui::set_layout` (audio_mode/ui_audio.rs), which takes `BarMode::of(profile.bar, framed)`.
