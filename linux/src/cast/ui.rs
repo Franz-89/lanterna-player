@@ -14,8 +14,7 @@ use gtk::{gdk, glib};
 use lanterna_core::cast::CastPrefs;
 use lanterna_core::cast::machine::{Notice, Phase};
 use lanterna_core::cast::session::{
-    CastEvent, Here, Input, Left, Local, LocalPlayer, Message, Outcome, Request, Resume, STOP_WAIT,
-    View,
+    CastEvent, Here, Input, Left, Local, LocalPlayer, Message, Outcome, Request, STOP_WAIT, View,
 };
 
 use crate::app::state::{Inner, alive};
@@ -91,6 +90,12 @@ impl Inner {
         self.cast_view()
             .and_then(|v| v.duration)
             .unwrap_or_else(|| self.controller.state().duration)
+    }
+
+    /// A command of the user has an effect: always here, on a TV only while it is connected.
+    pub(crate) fn commands_work(&self) -> bool {
+        let c = self.cast.borrow();
+        !c.mode.is_casting() || c.mode.takes_commands()
     }
 
     fn cast_view(&self) -> Option<View> {

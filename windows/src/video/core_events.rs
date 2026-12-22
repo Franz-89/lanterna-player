@@ -266,6 +266,7 @@ impl App {
         self.cancel_subtitle_sync(false);
         // The same recording now plays as its low-resolution preview: nothing of the session changes.
         if info.insta360_preview && self.info.as_ref().is_some_and(|i| i.path == info.path) {
+            self.cast_file_loaded(&info.path);
             self.projection = info.projection;
             self.info = Some(info);
             self.intro_closed();

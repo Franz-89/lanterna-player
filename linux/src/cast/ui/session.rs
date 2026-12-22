@@ -156,19 +156,8 @@ impl Inner {
         }
         // This gives the computer back its permission to suspend.
         drop(sleep);
-        match left.resume {
-            Resume::Play(position) => {
-                self.controller.seek_exact(position);
-                self.controller.set_paused(false);
-            }
-            Resume::Pause(position) => {
-                self.controller.seek_exact(position);
-                self.controller.set_paused(true);
-            }
-            Resume::AsBefore { paused } | Resume::NewFile { paused } => {
-                self.controller.set_paused(paused);
-            }
-        }
+        // The file is at the position of the TV already.
+        self.controller.set_paused(left.resume.paused());
         if let Some(message) = left.message {
             let (key, severity) = message_text(message);
             // Even a plain one (the video ended) stays long enough to be read.

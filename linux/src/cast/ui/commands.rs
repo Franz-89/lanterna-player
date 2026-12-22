@@ -62,7 +62,8 @@ impl Inner {
     }
 
     fn cast_seek_relative(self: &Rc<Self>, secs: f64) {
-        if self.cast_input(Input::SeekBy(secs)) {
+        if self.commands_work() {
+            self.cast_input(Input::SeekBy(secs));
             self.osd(move || i18n::seek_offset(secs), theme::OSD_HOLD);
         }
     }
@@ -77,16 +78,20 @@ impl Inner {
     /// Volume of the TV, 0 to 100.
     pub(crate) fn cast_set_volume(self: &Rc<Self>, v: f64) {
         self.cast_input(Input::SetVolume(v));
+        // Also when nothing changed: a slider that was moved goes back.
         self.sync_bar();
-        if let Some(view) = self.cast_view() {
+        if self.commands_work()
+            && let Some(view) = self.cast_view()
+        {
             self.osd(move || i18n::volume(view.volume), theme::OSD_HOLD);
         }
     }
 
     fn cast_toggle_mute(self: &Rc<Self>) {
-        if !self.cast_input(Input::ToggleMute) {
+        if !self.commands_work() {
             return;
         }
+        self.cast_input(Input::ToggleMute);
         let muted = self.cast_view().is_some_and(|v| v.muted);
         self.osd(
             move || {

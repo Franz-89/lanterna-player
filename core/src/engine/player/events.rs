@@ -14,7 +14,9 @@ impl Shared {
     }
 
     pub(super) fn record_resume(&self, f: &FileCtx) {
-        let blocked = match f.elsewhere {
+        // Only while the player waits: once it plays, its own position counts, however it was started.
+        let elsewhere = f.elsewhere.filter(|_| lock(&self.state).paused);
+        let blocked = match elsewhere {
             Some(_) => !f.loaded,
             None => f.blocks_resume(),
         };
@@ -27,7 +29,7 @@ impl Shared {
         let (position, duration, address_seekable) = {
             let st = lock(&self.state);
             (
-                f.elsewhere.unwrap_or(st.position),
+                elsewhere.unwrap_or(st.position),
                 st.duration,
                 st.address_seekable,
             )

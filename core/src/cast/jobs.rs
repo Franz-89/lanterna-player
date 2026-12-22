@@ -3,8 +3,8 @@
 //! (and stopping the TV when the cast was cancelled meanwhile), and closing a controller.
 
 use super::{
-    CastController, CastError, CastListener, CastMedia, CastPlan, CastPrefs, CastSource, Reason,
-    TransportState,
+    CastController, CastError, CastListener, CastMedia, CastPlan, CastPrefs, CastSource, Closed,
+    Reason, TransportState,
     dlna::{CommandKind, DlnaError},
     machine::Tv,
 };
@@ -36,9 +36,8 @@ pub trait CastTarget: Send + Sync + 'static {
     fn stop(&self) -> Option<f64>;
     /// The TV's volume, when it says.
     fn volume(&self) -> Option<u8>;
-    /// Closes the controller: the TV is stopped, and has answered (or taken too long) when this returns. The
-    /// position it was at, when known.
-    fn disconnect(&self) -> Option<f64>;
+    /// Closes the controller: the TV is stopped, and has answered (or taken too long) when this returns.
+    fn disconnect(&self) -> Closed;
 }
 
 impl CastTarget for CastController {
@@ -56,7 +55,7 @@ impl CastTarget for CastController {
     fn volume(&self) -> Option<u8> {
         self.session().renderer().volume().ok()
     }
-    fn disconnect(&self) -> Option<f64> {
+    fn disconnect(&self) -> Closed {
         CastController::disconnect(self)
     }
 }
@@ -282,8 +281,8 @@ impl<J: RecastJob> Recasts<J> {
     }
 }
 
-/// Stops the TV and closes the controller on a worker thread. `on_stopped` gets the position the TV
-/// was at once the TV has answered the stop, so whoever plays on here does not play over it; it is called
+/// Stops the TV and closes the controller on a worker thread. `on_stopped` is told how the TV was
+/// left once it has answered the stop, so whoever plays on here does not play over it; it is called
 /// by reference and stays alive (with whatever event sink it holds) until the worker ends, after `ticket` is
 /// released. `ticket` is dropped when the worker is done (it counts the stops in flight).
 ///
@@ -291,7 +290,7 @@ impl<J: RecastJob> Recasts<J> {
 pub fn stop_in_background<C: CastTarget>(
     controller: Option<Arc<C>>,
     ticket: impl Send + 'static,
-    on_stopped: impl Fn(Option<f64>) + Send + 'static,
+    on_stopped: impl Fn(Closed) + Send + 'static,
 ) -> bool {
     // If the thread cannot start, the controller must not be dropped here (on the UI thread, where
     // closing it could block): this extra reference keeps it alive for good, a small leak in a case
@@ -301,7 +300,7 @@ pub fn stop_in_background<C: CastTarget>(
         .name("lanterna-cast-stop".into())
         .spawn(move || {
             let _ticket = ticket;
-            on_stopped(controller.and_then(|c| c.disconnect()));
+            on_stopped(controller.map_or_else(Closed::default, |c| c.disconnect()));
         });
     if let Err(e) = spawned {
         log::warn!("cast: cannot start the stop thread: {e}");

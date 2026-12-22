@@ -111,6 +111,9 @@ fn show(message: Message) -> Action {
     Action::Here(Here::Show(message))
 }
 
+/// Where the TV was in the tests that open another file.
+const AT: Option<f64> = Some(1500.0);
+
 const PAUSED: Local = Local {
     paused: true,
     ..FILM
@@ -341,7 +344,7 @@ fn a_tv_that_could_not_be_stopped_is_not_played_over() {
     w.on(Input::Stop);
     assert_eq!(
         w.report(Report::NotStopped),
-        [left(Resume::Pause(1500.0), Message::Lost)]
+        [left(Resume::Pause(1500.0), Message::MayStillPlay)]
     );
 }
 
@@ -418,7 +421,16 @@ fn a_new_file_plays_when_the_tv_is_silent() {
     let mut w = Window::playing(FILM, 1500.0);
     assert_eq!(
         w.on(Input::NewFile),
-        [stop(true), left(Resume::NewFile { paused: true }, None)]
+        [
+            stop(true),
+            left(
+                Resume::NewFile {
+                    paused: true,
+                    at: AT
+                },
+                None
+            )
+        ]
     );
     assert!(!w.state.is_casting());
     assert_eq!(w.report(stopped(1500.0)), [Action::Here(Here::PlayNewFile)]);
@@ -430,7 +442,16 @@ fn a_new_file_stays_paused_when_the_player_was_paused_before_the_cast() {
     let mut w = Window::playing(PAUSED, 1500.0);
     assert_eq!(
         w.on(Input::NewFile),
-        [stop(false), left(Resume::NewFile { paused: true }, None)]
+        [
+            stop(false),
+            left(
+                Resume::NewFile {
+                    paused: true,
+                    at: AT
+                },
+                None
+            )
+        ]
     );
 }
 
@@ -440,7 +461,13 @@ fn a_new_file_during_a_stop_waits_for_the_answer_already_expected() {
     w.on(Input::Stop);
     assert_eq!(
         w.on(Input::NewFile),
-        [left(Resume::NewFile { paused: true }, None)]
+        [left(
+            Resume::NewFile {
+                paused: true,
+                at: AT
+            },
+            None
+        )]
     );
     assert_eq!(w.report(stopped(1500.0)), [Action::Here(Here::PlayNewFile)]);
 }
@@ -453,7 +480,13 @@ fn an_end_while_another_file_opens_does_not_move_that_file() {
     w.opening = true;
     assert_eq!(
         w.report(stopped(1500.0)),
-        [left(Resume::NewFile { paused: false }, None)]
+        [left(
+            Resume::NewFile {
+                paused: false,
+                at: AT
+            },
+            None
+        )]
     );
     // The TV gets to the end by itself meanwhile.
     let mut w = Window::playing(FILM, 3599.0);
@@ -462,7 +495,13 @@ fn an_end_while_another_file_opens_does_not_move_that_file() {
         w.tv(Tv::State(TransportState::Stopped)),
         [
             stop(true),
-            left(Resume::NewFile { paused: true }, Message::Ended)
+            left(
+                Resume::NewFile {
+                    paused: true,
+                    at: Some(3599.0)
+                },
+                Message::Ended
+            )
         ]
     );
     assert_eq!(w.report(stopped(None)), [Action::Here(Here::PlayNewFile)]);
@@ -479,6 +518,80 @@ fn a_cast_of_the_new_file_before_the_old_tv_is_silent_knows_it_was_playing() {
     assert_eq!(
         w.report_of(2, stopped(None)),
         [left(Resume::AsBefore { paused: false }, None)]
+    );
+}
+
+#[test]
+fn a_new_cast_that_ends_first_leaves_the_file_waiting_for_the_old_tv() {
+    for fails in [false, true] {
+        let mut w = Window::playing(FILM, 1500.0);
+        w.on(Input::NewFile);
+        w.on(Input::Start(PAUSED));
+        w.connected = false;
+        let end = if fails {
+            w.report_of(2, Report::Failed(Failure::NotStarted))
+        } else {
+            w.on(Input::Stop);
+            w.report_of(2, stopped(None))
+        };
+        assert_eq!(
+            end.last(),
+            Some(&left(Resume::AsBefore { paused: true }, None)),
+            "the first TV may still play"
+        );
+        assert_eq!(
+            w.report_of(1, stopped(1500.0)),
+            [Action::Here(Here::PlayNewFile)]
+        );
+    }
+}
+
+#[test]
+fn the_answer_of_an_old_tv_never_plays_here_during_a_new_cast() {
+    // The user had pressed play while the new file waited: the player is not paused.
+    for local in [FILM, PAUSED] {
+        let mut w = Window::playing(FILM, 1500.0);
+        w.on(Input::NewFile);
+        w.on(Input::Start(local));
+        assert_eq!(w.report_of(1, stopped(1500.0)), [], "{local:?}");
+        assert!(w.state.is_casting());
+        // Nothing is left to wait for.
+        w.on(Input::Stop);
+        assert_eq!(
+            w.report_of(2, stopped(None)),
+            [left(Resume::AsBefore { paused: false }, None)]
+        );
+    }
+}
+
+#[test]
+fn a_new_file_waits_for_every_tv_that_was_left() {
+    let mut w = Window::playing(FILM, 1500.0);
+    w.on(Input::NewFile);
+    w.on(Input::Start(PAUSED));
+    w.on(Input::NewFile);
+    assert_eq!(w.report_of(2, stopped(None)), []);
+    assert_eq!(
+        w.report_of(1, stopped(1500.0)),
+        [Action::Here(Here::PlayNewFile)]
+    );
+}
+
+#[test]
+fn a_new_file_plays_with_a_warning_when_the_tv_does_not_confirm_the_stop() {
+    let mut w = Window::playing(FILM, 1500.0);
+    w.on(Input::NewFile);
+    assert_eq!(
+        w.report(Report::NotStopped),
+        [Action::Here(Here::PlayNewFile), show(Message::MayStillPlay)]
+    );
+    // During a new cast there is only the warning.
+    let mut w = Window::playing(FILM, 1500.0);
+    w.on(Input::NewFile);
+    w.on(Input::Start(PAUSED));
+    assert_eq!(
+        w.report_of(1, Report::NotStopped),
+        [show(Message::MayStillPlay)]
     );
 }
 
@@ -588,6 +701,25 @@ fn a_jump_before_the_tv_plays_is_not_lost_by_a_stop() {
         w.report(stopped(2000.0)),
         [left(Resume::Play(2000.0), None)]
     );
+}
+
+#[test]
+fn a_jump_during_a_load_goes_out_after_it() {
+    let mut w = Window::connecting(FILM);
+    w.connected = true;
+    // Sent now, the load would throw it away.
+    assert_eq!(w.on(Input::SeekTo(2000.0)), []);
+    assert_eq!(w.view().position, 2000.0);
+    assert_eq!(w.report(started()), [Action::Tv(TvAction::Seek(2000.0))]);
+    assert_eq!(w.report(started()), [], "once");
+    // The same while the file loads again; a load that starts there needs no jump.
+    w.on(Input::TracksChanged);
+    assert_eq!(w.on(Input::SeekBy(60.0)), []);
+    assert_eq!(
+        w.on(Input::TracksChanged),
+        [Action::Tv(TvAction::CastAgain { start_at: 2060.0 })]
+    );
+    assert_eq!(w.report(started()), []);
 }
 
 #[test]

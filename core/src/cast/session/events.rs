@@ -24,10 +24,9 @@ pub enum Failure {
 }
 
 impl Failure {
-    /// Without ffmpeg a missing encoder is only the consequence.
-    pub fn of(error: &CastError, ffmpeg_missing: bool) -> Failure {
+    pub fn of(error: &CastError) -> Failure {
         match error {
-            CastError::NoEncoder if ffmpeg_missing => Failure::NoFfmpeg,
+            CastError::NoFfmpeg => Failure::NoFfmpeg,
             CastError::NoEncoder => Failure::NoEncoder,
             _ => Failure::Other,
         }
@@ -49,7 +48,7 @@ pub enum Report {
     Stopped {
         position: Option<f64>,
     },
-    /// The stop could not be sent (no thread for it): the TV may still play.
+    /// The TV refused the stop, did not answer it, or it could not be sent: it may still play.
     NotStopped,
 }
 
@@ -96,13 +95,5 @@ mod tests {
         assert!(!position(2, 2.0).replaces(&position(1, 1.0)));
         assert!(!position(1, 2.0).replaces(&of(1, Tv::Loaded)));
         assert!(!of(1, Tv::Loaded).replaces(&position(1, 1.0)));
-    }
-
-    #[test]
-    fn without_ffmpeg_that_is_the_reason() {
-        let of = Failure::of;
-        assert_eq!(of(&CastError::NoEncoder, true), Failure::NoFfmpeg);
-        assert_eq!(of(&CastError::NoEncoder, false), Failure::NoEncoder);
-        assert_eq!(of(&CastError::Disconnected, true), Failure::Other);
     }
 }

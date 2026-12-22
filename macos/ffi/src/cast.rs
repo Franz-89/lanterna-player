@@ -22,9 +22,11 @@ use crate::sync::lock_unpoisoned;
 
 pub(crate) mod devices;
 mod machine;
+mod outbox;
 mod state;
 mod types;
 
+use outbox::Outbox;
 pub(crate) use state::*;
 pub use types::*;
 
@@ -99,9 +101,14 @@ impl CastCoordinator {
         self.shared.input(Input::Stop);
     }
 
-    /// Another file is being opened: stops the TV and ends the cast mode (resuming as it was).
-    pub fn leave(&self) {
-        self.shared.input(Input::NewFile);
+    /// Tells whether another file is being opened: a cast that ends meanwhile does not pause that file.
+    pub fn set_opening(&self, opening: bool) {
+        self.shared.set_opening(opening);
+    }
+
+    /// A file finished loading: when it is not the one being cast, the TV stops and the cast mode ends.
+    pub fn file_loaded(&self, path: String) {
+        self.shared.file_loaded(&path);
     }
 
     pub fn play(&self) {

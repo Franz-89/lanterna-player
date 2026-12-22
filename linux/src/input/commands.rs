@@ -298,7 +298,7 @@ impl Inner {
             }
             Command::SeekPercent(n) => {
                 let duration = self.view_duration();
-                if duration > 0.0 {
+                if duration > 0.0 && self.commands_work() {
                     let n = n.min(9);
                     let target = duration * f64::from(n) / 10.0;
                     if self.cast_active() {

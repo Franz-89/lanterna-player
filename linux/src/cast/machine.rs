@@ -31,6 +31,7 @@ pub(crate) fn message_text(message: Message) -> (Key, Severity) {
         Message::Ended => (Key::CastEnded, Severity::Info),
         Message::StoppedOnTv => (Key::CastStoppedOnTv, Severity::Info),
         Message::Lost => (Key::CastLost, Severity::Error),
+        Message::MayStillPlay => (Key::CastMayStillPlay, Severity::Warning),
         Message::Failed(Failure::NoEncoder) => (Key::CastNoEncoder, Severity::Error),
         Message::Failed(Failure::NoFfmpeg) => (Key::CastNoFfmpeg, Severity::Error),
         // There is no firewall step on Linux.

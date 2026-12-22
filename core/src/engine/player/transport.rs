@@ -414,6 +414,21 @@ impl Player {
         }
     }
 
+    /// The TV is done: the load `loaded_at` goes to the position it had got to, which stays the one to save
+    /// until the playback goes on. Ignored when another load is open.
+    pub fn move_from_elsewhere(&self, loaded_at: Instant, secs: f64) {
+        self.set_position_elsewhere(loaded_at, secs);
+        let mut file = lock(&self.shared.file);
+        if file.elsewhere != Some(secs) || !file.is_loaded_at(loaded_at) {
+            return;
+        }
+        let args = ["seek", &format!("{secs:.3}"), SeekPrecision::Exact.flags()];
+        match self.alive().and_then(|s| s.mpv.command_async(0, &args)) {
+            Ok(()) => file.seek_flag = true,
+            Err(e) => log::warn!("cannot go to the position of the TV: {e}"),
+        }
+    }
+
     /// Writes the current position of the loaded file to the resume store now, with the same
     /// rules as the periodic save and the one in [`Player::shutdown`], and keeps playing. For a host
     /// that may be killed soon after (a session about to end) but is not stopping yet.

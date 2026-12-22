@@ -216,6 +216,7 @@ final class ControlsController: NSObject {
         // The same recording now plays as its low-resolution preview: nothing of the session changes.
         if continuesSession(with: loaded) {
             info = loaded
+            cast.fileLoaded(path: loaded.path)
             look.previewReplaced(loaded)
             if loaded.insta360Preview { osd(Strings.insta360Preview, severity: .warning) }
             return

@@ -58,3 +58,12 @@ fn this_computer_lists_its_loopback() {
     assert!(loopback.up && loopback.loopback);
     assert_eq!(loopback.prefix, 8);
 }
+
+#[test]
+fn a_mask_may_stop_before_its_zero_bytes() {
+    assert_eq!(prefix_of(&[16, 2, 0, 0, 255, 255, 255, 0, 0, 0]), 24);
+    assert_eq!(prefix_of(&[7, 0, 0, 0, 255, 255, 255]), 24);
+    assert_eq!(prefix_of(&[5, 0, 0, 0, 255]), 8);
+    assert_eq!(prefix_of(&[7, 0, 0, 0, 255, 255, 240]), 20);
+    assert_eq!(prefix_of(&[0]), 0, "the default route has no mask");
+}

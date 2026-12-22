@@ -18,7 +18,9 @@ pub mod plan;
 pub mod session;
 pub mod transcode;
 
-pub use controller::{CastController, CastListener, CastSource, ControllerConfig, FfmpegObserver};
+pub use controller::{
+    CastController, CastListener, CastSource, Closed, ControllerConfig, FfmpegObserver,
+};
 pub use device::{DeviceProfile, VideoCap};
 pub use http::{CastServer, LiveSource, ServerConfig, SidecarSub, local_ip_towards};
 pub use media::{

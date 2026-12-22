@@ -54,6 +54,9 @@ impl std::fmt::Debug for FfmpegObserver {
 pub struct ControllerConfig {
     /// Path of `ffmpeg.exe` (subtitle conversion and extraction, later the live streams).
     pub ffmpeg: PathBuf,
+    /// There is an `ffmpeg`. Without one only a file the TV plays as it is can be cast: any other fails with
+    /// [`CastError::NoFfmpeg`] before the TV is told anything. Default true.
+    pub has_ffmpeg: bool,
     /// Encoders available on this PC, from [`EncoderCaps::probe`] (probe once; the UI caches it).
     pub encoders: EncoderCaps,
     /// Called every time `ffmpeg` is started for a live stream, with the command line (for logs and tools).
@@ -72,6 +75,7 @@ impl ControllerConfig {
     pub fn new(ffmpeg: impl Into<PathBuf>) -> ControllerConfig {
         ControllerConfig {
             ffmpeg: ffmpeg.into(),
+            has_ffmpeg: true,
             encoders: EncoderCaps::default(),
             on_ffmpeg: None,
             connect_timeout: Duration::from_secs(8),
@@ -129,6 +133,25 @@ struct Served {
     mime: String,
     features: &'static str,
     size: Option<u64>,
+}
+
+/// How a TV was left by [`CastController::disconnect`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Closed {
+    /// The last known position.
+    pub position: Option<f64>,
+    /// False when the TV refused the stop or did not answer: it may still play.
+    pub silent: bool,
+}
+
+impl Default for Closed {
+    /// Nothing was playing.
+    fn default() -> Closed {
+        Closed {
+            position: None,
+            silent: true,
+        }
+    }
 }
 
 /// Drives one TV: connects, casts files, forwards the controls.
@@ -250,7 +273,14 @@ impl CastController {
             return Err(CastError::Disconnected);
         }
         let epoch = self.epoch.load(Ordering::SeqCst);
-        let plan = decide(media, &self.profile, prefs, &self.config.encoders)?;
+        let plan = decide(media, &self.profile, prefs, &self.config.encoders);
+        let plan = match plan {
+            Err(CastError::NoEncoder) if !self.config.has_ffmpeg => Err(CastError::NoFfmpeg),
+            Ok(plan) if plan.mode != CastMode::Direct && !self.config.has_ffmpeg => {
+                Err(CastError::NoFfmpeg)
+            }
+            plan => plan,
+        }?;
         let mut source = source;
         let file_size = std::fs::metadata(&source.path)
             .map_err(|e| CastError::Io(format!("{}: {e}", source.path.display())))?
@@ -372,18 +402,26 @@ impl CastController {
         self.session.set_volume(volume);
     }
 
-    /// Sends the stop to the TV past the command queue and waits for the answer, at most 3 s.
-    fn stop_tv_now(&self) {
+    /// Sends the stop to the TV past the command queue and waits for the answer, at most 3 s. False when the
+    /// TV may still play.
+    fn stop_tv_now(&self) -> bool {
         let mut renderer = self.session.renderer().clone();
         renderer.request_timeout = Duration::from_secs(3);
-        let _ = renderer.stop();
+        match renderer.stop() {
+            // 701: nothing to stop.
+            Ok(()) | Err(DlnaError::Upnp { code: 701, .. }) => true,
+            Err(e) => {
+                log::warn!("cast: the TV did not confirm the stop: {e}");
+                false
+            }
+        }
     }
 
     /// Stops the TV, then closes the session and the server. Returns once the TV has answered the stop (or
-    /// has not within 3 s) with its last known position. Also done on drop.
-    pub fn disconnect(&self) -> Option<f64> {
+    /// has not within 3 s) and no load is under way any more. Also done on drop.
+    pub fn disconnect(&self) -> Closed {
         if self.down.swap(true, Ordering::SeqCst) {
-            return None;
+            return Closed::default();
         }
         let position = self.relay.finish();
         let was_casting = {
@@ -394,19 +432,23 @@ impl CastController {
         };
         // Nothing else goes out from here on: a load under way does not go on to play.
         self.session.send(super::dlna::Command::Shutdown);
+        let mut silent = true;
         if was_casting {
             // Shutting the session down drops queued commands, so the stop goes out directly.
-            self.stop_tv_now();
+            silent = self.stop_tv_now();
         }
         // A `stop` just before may have been queued behind a command the TV is slow to answer, and a load
         // under way may have made the TV play after the stop above.
         if self.session.shutdown() {
-            self.stop_tv_now();
+            silent = self.stop_tv_now();
+            // A TV slow to answer the load may start playing even now; the worker stops it then. The listener
+            // stays taken until that is over, or that stop would hit the next cast.
+            self.session.wait_for_load();
         }
         if lock(&self.lan_lease).take().is_none() {
             self.server.stop();
         }
-        position
+        Closed { position, silent }
     }
 
     fn prepare_subtitle(

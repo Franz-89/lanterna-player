@@ -234,11 +234,7 @@ fn a_remembered_tv_is_found_cast_to_controlled_and_stopped() {
     {
         let seen = observer.seen.lock().unwrap();
         let left = &seen.left[0];
-        assert_eq!(
-            (left.resume, left.notice, left.paused),
-            (CastResume::Play, None, false)
-        );
-        assert!(left.position >= 0.0);
+        assert_eq!((left.notice, left.paused), (None, false));
     }
     assert!(coordinator.snapshot().session.is_none());
     in_actions(&fake, "stop sent", |a| {
@@ -253,12 +249,17 @@ fn a_remembered_tv_is_found_cast_to_controlled_and_stopped() {
             .and_then(|x| x.session.as_ref())
             .is_some_and(|x| x.phase == CastPhase::Playing)
     });
-    coordinator.leave();
+    coordinator.file_loaded(file.clone());
+    assert!(
+        coordinator.snapshot().session.is_some(),
+        "the file being cast loaded again"
+    );
+    coordinator.file_loaded(sample("example.mkv"));
     observer.wait("the new file", |s| s.new_file_plays == 1);
     {
         let seen = observer.seen.lock().unwrap();
         let left = seen.left.last().unwrap();
-        assert_eq!((left.resume, left.paused), (CastResume::NewFile, true));
+        assert!(left.paused, "it waits for the TV");
     }
     assert_eq!(fake.state.lock().unwrap().transport, "STOPPED");
 
@@ -301,7 +302,7 @@ fn a_tv_that_refuses_the_file_ends_the_cast_with_a_notice() {
     observer.wait("left", |s| !s.left.is_empty());
     let seen = observer.seen.lock().unwrap();
     assert_eq!(seen.left[0].notice, Some(CastNotice::Failed));
-    assert_eq!(seen.left[0].resume, CastResume::Pause);
+    assert!(seen.left[0].paused);
     drop(seen);
     coordinator.shutdown();
     player.shutdown();

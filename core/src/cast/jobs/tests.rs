@@ -74,13 +74,16 @@ impl CastTarget for Fake {
         self.calls.lock().unwrap().push("volume");
         self.volume
     }
-    fn disconnect(&self) -> Option<f64> {
+    fn disconnect(&self) -> Closed {
         let gate = self.disconnect_gate.lock().unwrap().take();
         if let Some(gate) = gate {
             let _ = gate.recv();
         }
         self.calls.lock().unwrap().push("disconnect");
-        self.position
+        Closed {
+            position: self.position,
+            silent: true,
+        }
     }
 }
 
@@ -172,8 +175,8 @@ fn stop_in_background_reports_only_when_the_tv_has_answered() {
         ..Fake::default()
     });
     let (tx, rx) = channel();
-    assert!(stop_in_background(Some(Arc::clone(&fake)), (), move |p| tx
-        .send(p)
+    assert!(stop_in_background(Some(Arc::clone(&fake)), (), move |c| tx
+        .send(c.position)
         .unwrap()));
     // The TV has not answered: playing on here would be heard over it.
     assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
@@ -185,7 +188,7 @@ fn stop_in_background_reports_only_when_the_tv_has_answered() {
 #[test]
 fn stop_in_background_without_controller_still_reports() {
     let (tx, rx) = channel();
-    stop_in_background::<Fake>(None, (), move |p| tx.send(p).unwrap());
+    stop_in_background::<Fake>(None, (), move |c| tx.send(c.position).unwrap());
     assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), None);
 }
 

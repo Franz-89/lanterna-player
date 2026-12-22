@@ -94,7 +94,7 @@ pub enum Here {
     Show(Message),
     /// The cast mode is over.
     Left(Left),
-    /// The TV is silent now: the file opened in place of the cast one plays.
+    /// Every TV that was left is silent now: the file that waited for it plays.
     PlayNewFile,
 }
 
@@ -113,8 +113,28 @@ pub enum Resume {
     Pause(f64),
     /// The TV never played the file: as it was before the cast, where it is.
     AsBefore { paused: bool },
-    /// Another file is open: only the pause made for the cast is undone.
-    NewFile { paused: bool },
+    /// Another file is open, or on its way: only the pause made for the cast is undone. Should that file be
+    /// refused, the one that was cast is at `at`.
+    NewFile { paused: bool, at: Option<f64> },
+}
+
+impl Resume {
+    pub fn paused(self) -> bool {
+        match self {
+            Resume::Play(_) => false,
+            Resume::Pause(_) => true,
+            Resume::AsBefore { paused } | Resume::NewFile { paused, .. } => paused,
+        }
+    }
+
+    /// Where the file that was cast goes on, when that is not where it is.
+    pub fn position(self) -> Option<f64> {
+        match self {
+            Resume::Play(at) | Resume::Pause(at) => Some(at),
+            Resume::AsBefore { .. } => None,
+            Resume::NewFile { at, .. } => at,
+        }
+    }
 }
 
 /// A message for the user (each app has its own texts).
@@ -126,6 +146,8 @@ pub enum Message {
     Ended,
     StoppedOnTv,
     Lost,
+    /// The TV has not confirmed the stop.
+    MayStillPlay,
     /// Never [`Failure::NotStarted`]: the user knows.
     Failed(Failure),
 }
@@ -152,6 +174,10 @@ struct Session {
     leaving: bool,
     /// The TV was told to load the file at least once: a later failure is a re-cast failing.
     started: bool,
+    /// A load is on its way to the TV: a jump sent now would be thrown away by it.
+    loading: bool,
+    /// The user jumped during that load: the jump goes out after it.
+    jump_waits: bool,
     /// The user jumped somewhere, maybe before the TV played.
     jumped: bool,
     /// Where the player here waits.
@@ -180,8 +206,10 @@ pub struct State {
     session: Option<Session>,
     last_id: u64,
     closed: bool,
-    /// The session whose TV has to be silent before the file opened in its place plays.
-    silencing: Option<u64>,
+    /// The sessions left for another file whose TV has not answered the stop yet.
+    silencing: Vec<u64>,
+    /// The player here is paused only until those TVs are silent.
+    plays_when_silent: bool,
 }
 
 impl State {
@@ -222,7 +250,8 @@ impl State {
             Input::NewFile => self.leave_for_new_file(),
             Input::Quit => {
                 self.closed = true;
-                self.silencing = None;
+                self.silencing.clear();
+                self.plays_when_silent = false;
                 let casting = self.session.take().is_some();
                 casting
                     .then_some(Action::Tv(TvAction::Stop { report: false }))
@@ -250,8 +279,10 @@ impl State {
         if self.closed || self.session.is_some() {
             return Vec::new();
         }
-        // A file waiting for the last TV to be silent is paused only for that.
-        let was_paused = local.paused && self.silencing.take().is_none();
+        // A file waiting for the last TV to be silent is paused only for that. The new cast has it now; the TVs
+        // still count, for when this cast ends before they have answered.
+        let waited = std::mem::take(&mut self.plays_when_silent);
+        let was_paused = local.paused && !waited;
         self.last_id += 1;
         let start_at = start_position(local.position, local.duration);
         self.session = Some(Session {
@@ -260,6 +291,8 @@ impl State {
             volume: TvVolume::new(local.volume),
             leaving: false,
             started: false,
+            loading: true,
+            jump_waits: false,
             jumped: false,
             local_position: local.position,
             was_paused,
@@ -274,15 +307,8 @@ impl State {
     }
 
     fn report(&mut self, id: u64, report: Report, moment: &Moment) -> Vec<Action> {
-        if self.silencing == Some(id) {
-            match report {
-                Report::Stopped { .. } => {
-                    self.silencing = None;
-                    return vec![Action::Here(Here::PlayNewFile)];
-                }
-                Report::NotStopped => self.silencing = None,
-                _ => {}
-            }
+        if self.silencing.contains(&id) {
+            return self.silenced(id, &report);
         }
         let Some(session) = self.session.as_mut().filter(|s| s.id == id) else {
             // A late report of an earlier session.
@@ -294,7 +320,7 @@ impl State {
                 Report::Stopped { position } => self.stopped(position, moment),
                 Report::NotStopped => {
                     let resume = Resume::Pause(session.position());
-                    self.leave(resume, Some(Message::Lost), true, moment.opening)
+                    self.leave(resume, Some(Message::MayStillPlay), true, moment.opening)
                 }
                 _ => Vec::new(),
             };
@@ -303,10 +329,12 @@ impl State {
             Report::Started { reasons } => {
                 session.machine.started(moment.now);
                 session.started = true;
-                plan_notice(&reasons)
-                    .map(|notice| Action::Here(Here::Show(Message::Notice(notice))))
-                    .into_iter()
-                    .collect()
+                session.loading = false;
+                let jump = std::mem::take(&mut session.jump_waits)
+                    .then(|| Action::Tv(TvAction::Seek(session.machine.position())));
+                let notice = plan_notice(&reasons)
+                    .map(|notice| Action::Here(Here::Show(Message::Notice(notice))));
+                jump.into_iter().chain(notice).collect()
             }
             Report::Volume(volume) => {
                 session.volume.set(f64::from(volume));
@@ -330,6 +358,25 @@ impl State {
             // Nobody asked for a stop.
             Report::Stopped { .. } | Report::NotStopped => Vec::new(),
         }
+    }
+
+    /// The TV of a session left for another file has answered the stop, or has not confirmed it.
+    fn silenced(&mut self, id: u64, report: &Report) -> Vec<Action> {
+        let confirmed = match report {
+            Report::Stopped { .. } => true,
+            Report::NotStopped => false,
+            _ => return Vec::new(),
+        };
+        self.silencing.retain(|s| *s != id);
+        let mut out = Vec::new();
+        if self.silencing.is_empty() && std::mem::take(&mut self.plays_when_silent) {
+            out.push(Action::Here(Here::PlayNewFile));
+        }
+        if !confirmed {
+            // Waiting for ever would help nobody: the user can stop the TV by hand.
+            out.push(Action::Here(Here::Show(Message::MayStillPlay)));
+        }
+        out
     }
 
     /// The TV has answered the stop the user asked for.
@@ -399,8 +446,10 @@ impl State {
         let Some(session) = self.session.as_ref() else {
             return Vec::new();
         };
-        let resume = Resume::NewFile {
-            paused: session.was_paused,
+        let resume = if session.moved() {
+            Resume::Pause(session.position())
+        } else {
+            Resume::AsBefore { paused: true }
         };
         self.leave(resume, None, false, true)
     }
@@ -418,18 +467,30 @@ impl State {
             return Vec::new();
         };
         if other_file {
-            let waits = !silent && !session.was_paused;
-            self.silencing = waits.then_some(session.id);
             resume = Resume::NewFile {
-                paused: session.was_paused || waits,
+                paused: session.was_paused,
+                at: resume.position(),
             };
         }
         let mut out = Vec::new();
+        let answer_wanted = other_file && !silent && !session.was_paused;
+        if answer_wanted {
+            self.silencing.push(session.id);
+        }
         // While leaving, the stop is on its way already and will report.
         if !silent && !session.leaving {
             out.push(Action::Tv(TvAction::Stop {
-                report: self.silencing.is_some(),
+                report: answer_wanted,
             }));
+        }
+        // Nothing plays here before every TV that was left is silent.
+        if !resume.paused() && !self.silencing.is_empty() {
+            self.plays_when_silent = true;
+            resume = match resume {
+                Resume::Play(at) => Resume::Pause(at),
+                Resume::NewFile { at, .. } => Resume::NewFile { paused: true, at },
+                Resume::AsBefore { .. } | Resume::Pause(_) => Resume::AsBefore { paused: true },
+            };
         }
         out.push(Action::Here(Here::Left(Left { resume, message })));
         out
@@ -443,7 +504,10 @@ impl Session {
             // While connecting nothing is loaded yet: the start takes the new choice.
             if moment.connected {
                 self.machine.reload(moment.now);
+                self.loading = true;
             }
+            // The load starts where the jump went.
+            self.jump_waits = false;
             return Some(Action::Tv(TvAction::CastAgain {
                 start_at: self.machine.position(),
             }));
@@ -479,7 +543,8 @@ impl Session {
         let target = seek_target(secs, self.machine.duration())?;
         self.machine.set_position(target);
         self.jumped = true;
-        Some(TvAction::Seek(target))
+        self.jump_waits = self.loading;
+        (!self.loading).then_some(TvAction::Seek(target))
     }
 }
 

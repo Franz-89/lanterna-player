@@ -12,7 +12,7 @@ import Testing
     private func session(
         phase: CastPhase = .playing, position: Double = 30, duration: Double = 120, volume: Double = 40, muted: Bool = false
     ) -> CastSessionInfo {
-        CastSessionInfo(deviceName: "Salotto", phase: phase, position: position, duration: duration, volume: volume, muted: muted, leaving: false)
+        CastSessionInfo(deviceName: "Salotto", phase: phase, position: position, duration: duration, volume: volume, muted: muted, leaving: false, takesCommands: true)
     }
 
     private var local: PlaybackState {

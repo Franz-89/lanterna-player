@@ -2,15 +2,28 @@
 
 use super::*;
 use lc::cast::session::{Cast, CastEvent, Here, Input, Local, Outcome, Request, STOP_WAIT};
-use std::sync::atomic::AtomicU64;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 
 type Adapters = Arc<dyn Fn() -> Vec<Ipv4Addr> + Send + Sync>;
+
+/// What the observer has to be told.
+enum Told {
+    KnownTvs(Vec<KnownTv>),
+    Notice(CastNotice),
+    Left(CastLeft),
+    PlayNewFile,
+    Snapshot(CastSnapshot),
+}
 
 pub(crate) struct Shared {
     cast: Mutex<Cast>,
     observer: Arc<dyn CastObserver>,
     /// The last number given to a snapshot or a leave (always taken with the lock held).
     seq: AtomicU64,
+    outbox: Outbox<Told>,
+    /// The app is opening another file.
+    opening: AtomicBool,
     ffmpeg: Option<PathBuf>,
     /// The addresses to search from (the interfaces of this Mac; replaced in tests).
     adapters: Adapters,
@@ -33,6 +46,8 @@ impl Shared {
                 cast: Mutex::new(Cast::new(Arc::new(sink))),
                 observer,
                 seq: AtomicU64::new(0),
+                outbox: Outbox::default(),
+                opening: AtomicBool::new(false),
                 ffmpeg,
                 adapters,
             }
@@ -59,6 +74,7 @@ impl Shared {
                 volume: view.volume,
                 muted: view.muted,
                 leaving: view.leaving,
+                takes_commands: cast.takes_commands(),
             });
         CastSnapshot {
             devices: cast
@@ -81,49 +97,63 @@ impl Shared {
         self.snapshot_of(&self.lock())
     }
 
-    /// Runs `f` on the cast mode, then tells the observer what came of it with the lock released.
+    /// Runs `f` on the cast mode, then tells the observer what came of it.
     fn with(&self, f: impl FnOnce(&mut Cast) -> Outcome) {
         let mut cast = self.lock();
         let outcome = f(&mut cast);
-        // Numbered in the order they are told.
-        let here: Vec<(Here, u64)> = outcome
-            .here
-            .into_iter()
-            .map(|action| (action, self.next_seq()))
-            .collect();
-        let snapshot = outcome.changed.then(|| self.snapshot_of(&cast));
-        drop(cast);
-        for (action, seq) in here {
-            match action {
+        for action in outcome.here {
+            self.outbox.push(match action {
                 // Swift pauses when `start` says true.
-                Here::Pause => {}
-                Here::Show(message) => self.observer.on_notice(message.into()),
-                Here::Left(left) => self.observer.on_left(CastLeft::new(left, seq)),
-                Here::PlayNewFile => self.observer.on_play_new_file(),
-            }
+                Here::Pause => continue,
+                Here::Show(message) => Told::Notice(message.into()),
+                Here::Left(left) => Told::Left(CastLeft::new(left, self.next_seq())),
+                Here::PlayNewFile => Told::PlayNewFile,
+            });
         }
-        if let Some(snapshot) = snapshot {
-            self.observer.on_snapshot(snapshot);
+        if outcome.changed {
+            self.outbox.push(Told::Snapshot(self.snapshot_of(&cast)));
         }
+        drop(cast);
+        self.deliver();
+    }
+
+    /// Calls the observer, never with the lock of the cast mode held.
+    fn deliver(&self) {
+        self.outbox.deliver(|told| match told {
+            Told::KnownTvs(tvs) => self.observer.on_known_tvs(tvs),
+            Told::Notice(notice) => self.observer.on_notice(notice),
+            Told::Left(left) => self.observer.on_left(left),
+            Told::PlayNewFile => self.observer.on_play_new_file(),
+            Told::Snapshot(snapshot) => self.observer.on_snapshot(snapshot),
+        });
     }
 
     /// From the worker threads.
     fn on_event(&self, event: CastEvent) {
         match event {
-            CastEvent::Devices(found, known) => {
+            CastEvent::Devices(found, known) => self.with(|cast| {
                 let known = known.into_iter().map(KnownTv::from).collect();
-                self.observer.on_known_tvs(known);
-                self.with(|cast| {
-                    cast.tvs.found(found);
-                    Outcome {
-                        changed: true,
-                        ..Outcome::default()
-                    }
-                });
+                self.outbox.push(Told::KnownTvs(known));
+                cast.tvs.found(found);
+                Outcome {
+                    changed: true,
+                    ..Outcome::default()
+                }
+            }),
+            CastEvent::Session { id, report } => {
+                let opening = self.opening.load(Ordering::SeqCst);
+                self.with(|cast| cast.report(id, report, opening));
             }
-            // Swift leaves the cast mode before it opens another file.
-            CastEvent::Session { id, report } => self.with(|cast| cast.report(id, report, false)),
         }
+    }
+
+    /// Another file is being opened, or that is over.
+    pub(super) fn set_opening(&self, opening: bool) {
+        self.opening.store(opening, Ordering::SeqCst);
+    }
+
+    pub(super) fn file_loaded(&self, path: &str) {
+        self.with(|cast| cast.file_loaded(Path::new(path)));
     }
 
     pub(super) fn search(&self, known: Vec<CoreKnownTv>) -> bool {
@@ -188,7 +218,8 @@ impl Shared {
                     if me.lock().session_id() != Some(id) {
                         break;
                     }
-                    me.with(|cast| cast.tick(false));
+                    let opening = me.opening.load(Ordering::SeqCst);
+                    me.with(|cast| cast.tick(opening));
                 }
             });
         if let Err(e) = ticker {

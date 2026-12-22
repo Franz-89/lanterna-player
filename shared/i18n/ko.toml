@@ -210,6 +210,7 @@ cast_lost = "TV 연결이 끊겨 여기서 동영상이 일시 정지되었습�
 cast_failed = "전송을 시작할 수 없습니다"
 cast_no_encoder = "이 PC에서는 TV용으로 동영상을 변환할 수 없습니다"
 cast_command_failed = "TV가 명령에 응답하지 않았습니다"
+cast_may_still_play = "TV가 중지를 확인하지 않았습니다. 여전히 재생 중일 수 있습니다"
 cast_firewall_explain = "TV에 동영상을 표시하려면 Windows에서 Lanterna가 홈 네트워크의 연결을 받을 수 있도록 허용해야 합니다. Windows에서 한 번만 권한을 요청합니다."
 cast_firewall_declined = "권한이 없으면 TV에서 Lanterna의 동영상을 읽을 수 없습니다"
 cast_firewall_failed = "방화벽에서 Lanterna를 허용할 수 없습니다"

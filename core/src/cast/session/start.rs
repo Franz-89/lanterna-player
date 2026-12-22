@@ -25,6 +25,10 @@ pub trait LocalPlayer: Send + Sync {
     fn loaded_at(&self) -> Option<Instant>;
     /// See [`Player::set_position_elsewhere`](crate::Player::set_position_elsewhere).
     fn set_position_elsewhere(&self, loaded_at: Instant, secs: f64);
+    /// See [`Player::move_from_elsewhere`](crate::Player::move_from_elsewhere).
+    fn move_from_elsewhere(&self, loaded_at: Instant, secs: f64);
+    /// See [`Player::save_resume_now`](crate::Player::save_resume_now).
+    fn save_resume_now(&self);
 }
 
 impl LocalPlayer for crate::Player {
@@ -36,6 +40,12 @@ impl LocalPlayer for crate::Player {
     }
     fn set_position_elsewhere(&self, loaded_at: Instant, secs: f64) {
         crate::Player::set_position_elsewhere(self, loaded_at, secs);
+    }
+    fn move_from_elsewhere(&self, loaded_at: Instant, secs: f64) {
+        crate::Player::move_from_elsewhere(self, loaded_at, secs);
+    }
+    fn save_resume_now(&self) {
+        crate::Player::save_resume_now(self);
     }
 }
 
@@ -124,7 +134,7 @@ impl RecastJob for CastJob {
             &mut |event| match event {
                 JobEvent::Started { reasons } => self.report(Report::Started { reasons }),
                 JobEvent::Volume(volume) => self.report(Report::Volume(volume)),
-                JobEvent::Failed(e) => self.fail(Failure::of(&e, self.ffmpeg.is_none())),
+                JobEvent::Failed(e) => self.fail(Failure::of(&e)),
             },
         );
     }
@@ -164,6 +174,7 @@ fn run_start(job: &CastJob, recasts: &Recasts<CastJob>, preflight: Option<Prefli
     }
     let ffmpeg = job.ffmpeg.clone().unwrap_or_else(|| "ffmpeg".into());
     let mut config = ControllerConfig::new(ffmpeg);
+    config.has_ffmpeg = job.ffmpeg.is_some();
     config.encoders = abilities.encoders;
     // Stopping the cast ends the wait for a listener that an earlier cast still holds.
     config.cancel = Some(Arc::clone(&job.cancel));
@@ -195,7 +206,7 @@ fn run_start(job: &CastJob, recasts: &Recasts<CastJob>, preflight: Option<Prefli
         Err(e) => {
             log::warn!("cast: cannot connect to {}: {e}", job.device.name);
             if !job.is_cancelled() {
-                job.fail(Failure::of(&e, job.ffmpeg.is_none()));
+                job.fail(Failure::of(&e));
             }
         }
     }

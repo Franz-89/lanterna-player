@@ -28,6 +28,7 @@ pub(crate) fn message_osd(message: Message) -> Osd {
         Message::Ended => Key::CastEnded.into(),
         Message::StoppedOnTv => Key::CastStoppedOnTv.into(),
         Message::Lost => Osd::error(Key::CastLost),
+        Message::MayStillPlay => Osd::warning(Key::CastMayStillPlay),
         Message::Failed(Failure::FirewallDeclined) => Osd::error(Key::CastFirewallDeclined),
         Message::Failed(Failure::FirewallError) => Osd::error(Key::CastFirewallFailed),
         // ffmpeg comes with the program: without it there is no encoder.

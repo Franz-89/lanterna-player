@@ -15,6 +15,8 @@ const POLL_IDLE: Duration = Duration::from_secs(2);
 /// Consecutive failed polls behind each error event: one after 3, another after 6, and so on.
 const POLL_FAILURES: u32 = 3;
 /// How long `shutdown` waits for a thread that is inside a slow call before leaving it to finish alone.
+/// The longest a load under way can take to end: a `Play` and a `Stop` the TV does not answer.
+const LOAD_END_WAIT: Duration = Duration::from_secs(17);
 const JOIN_GRACE: Duration = Duration::from_secs(1);
 
 /// What was being done when an error happened.
@@ -239,6 +241,17 @@ impl CastSession {
             }
         }
         std::mem::take(&mut lock(&self.shared.st).stop_needed)
+    }
+}
+
+impl CastSession {
+    /// After [`CastSession::shutdown`]: waits until the TV has answered the requests of a load that was under
+    /// way, the stop that ends it included.
+    pub fn wait_for_load(&self) {
+        let deadline = Instant::now() + LOAD_END_WAIT;
+        while lock(&self.shared.st).loading && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 }
 

@@ -45,6 +45,11 @@ impl App {
         self.cast.mode.is_casting()
     }
 
+    /// A command of the user has an effect: always here, on a TV only while it is connected.
+    pub(crate) fn commands_work(&self) -> bool {
+        !self.cast_active() || self.cast.mode.takes_commands()
+    }
+
     /// The cast button is shown: a TV is known and a castable file is loaded.
     pub(crate) fn cast_available(&self) -> bool {
         self.has_media && self.profile.cast && !self.cast.mode.tvs.is_empty()
@@ -333,17 +338,10 @@ impl App {
         }
         // This gives the PC back its permission to sleep.
         self.cast.sleep = None;
-        let (position, paused) = match left.resume {
-            Resume::Play(position) => (Some(position), false),
-            Resume::Pause(position) => (Some(position), true),
-            Resume::AsBefore { paused } | Resume::NewFile { paused } => (None, paused),
-        };
-        self.engine.run("resume after casting", move |p| {
-            if let Some(position) = position {
-                p.seek_absolute(position)?;
-            }
-            p.set_paused(paused)
-        });
+        // The file is at the position of the TV already.
+        let paused = left.resume.paused();
+        self.engine
+            .run("resume after casting", move |p| p.set_paused(paused));
         if let Some(message) = left.message {
             let notice = message_osd(message);
             let hold = notice.severity().hold().max(theme::OSD_HOLD_LONG);
@@ -424,7 +422,8 @@ impl App {
     }
 
     fn cast_seek_relative(&mut self, secs: f64) {
-        if self.cast_input(Input::SeekBy(secs)) {
+        if self.commands_work() {
+            self.cast_input(Input::SeekBy(secs));
             self.osd(Osd::SeekOffset(secs));
         }
     }
@@ -439,14 +438,18 @@ impl App {
     /// Volume of the TV, 0 to 100.
     pub(crate) fn cast_set_volume(&mut self, v: f64) {
         self.cast_input(Input::SetVolume(v));
+        // Also when nothing changed: a slider that was moved goes back.
         self.sync_bar();
-        if let Some(view) = self.cast.mode.view() {
+        if self.commands_work()
+            && let Some(view) = self.cast.mode.view()
+        {
             self.osd(Osd::Volume(view.volume));
         }
     }
 
     fn cast_toggle_mute(&mut self) {
-        if self.cast_input(Input::ToggleMute) {
+        if self.commands_work() {
+            self.cast_input(Input::ToggleMute);
             let muted = self.cast.mode.view().is_some_and(|v| v.muted);
             self.osd(if muted { Key::Muted } else { Key::Unmuted });
         }

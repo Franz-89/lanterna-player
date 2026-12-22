@@ -21,16 +21,27 @@ use common::*;
 const SINK: &str = "http-get:*:video/mp4:*,http-get:*:audio/mp4:*";
 const PATIENCE: Duration = Duration::from_secs(20);
 
-/// A player that only remembers where the TV is said to be.
+/// A player that only remembers what it is told of the TV.
 struct Waiting {
-    load: Instant,
-    elsewhere: Mutex<Option<f64>>,
+    load: Mutex<Instant>,
+    container: Mutex<Container>,
+    elsewhere: Mutex<Option<(Instant, f64)>>,
+    /// Where the file was sent when a cast ended.
+    moved: Mutex<Option<(Instant, f64)>>,
+    /// The position when it was written to disk.
+    saved: Mutex<Option<f64>>,
+}
+
+impl Waiting {
+    fn elsewhere(&self) -> Option<f64> {
+        self.elsewhere.lock().unwrap().map(|(_, secs)| secs)
+    }
 }
 
 impl LocalPlayer for Waiting {
     fn cast_media(&self) -> lanterna_core::Result<CastMedia> {
         Ok(CastMedia {
-            container: Container::Mp4,
+            container: self.container.lock().unwrap().clone(),
             duration: Some(180.0),
             video: Some(VideoStream {
                 ff_index: Some(0),
@@ -47,11 +58,18 @@ impl LocalPlayer for Waiting {
         })
     }
     fn loaded_at(&self) -> Option<Instant> {
-        Some(self.load)
+        Some(*self.load.lock().unwrap())
     }
     fn set_position_elsewhere(&self, loaded_at: Instant, secs: f64) {
-        assert_eq!(loaded_at, self.load);
-        *self.elsewhere.lock().unwrap() = Some(secs);
+        if self.loaded_at() == Some(loaded_at) {
+            *self.elsewhere.lock().unwrap() = Some((loaded_at, secs));
+        }
+    }
+    fn move_from_elsewhere(&self, loaded_at: Instant, secs: f64) {
+        *self.moved.lock().unwrap() = Some((loaded_at, secs));
+    }
+    fn save_resume_now(&self) {
+        *self.saved.lock().unwrap() = self.elsewhere();
     }
 }
 
@@ -78,8 +96,11 @@ impl App {
             })),
             events,
             player: Arc::new(Waiting {
-                load: Instant::now(),
+                load: Mutex::new(Instant::now()),
+                container: Mutex::new(Container::Mp4),
                 elsewhere: Mutex::new(None),
+                moved: Mutex::new(None),
+                saved: Mutex::new(None),
             }),
             lan: Arc::new(LanHttp::default()),
             file,
@@ -167,12 +188,12 @@ fn a_cast_plays_is_controlled_and_goes_back_to_the_player() {
     assert_eq!(app.here, [Here::Pause]);
     app.until_playing();
     app.until("the start position", |app| {
-        *app.player.elsewhere.lock().unwrap() == Some(25.0)
+        app.player.elsewhere() == Some(25.0)
     });
     let outcome = app.cast.input(Input::SeekTo(40.0));
     assert!(outcome.changed);
     assert_eq!(app.cast.view().unwrap().position, 40.0);
-    assert_eq!(*app.player.elsewhere.lock().unwrap(), Some(40.0));
+    assert_eq!(app.player.elsewhere(), Some(40.0));
     app.until("the jump", |_| tv.state.lock().unwrap().rel_secs == 40);
 
     // The TV is slow to stop: nothing resumes here before it is silent.
@@ -189,6 +210,8 @@ fn a_cast_plays_is_controlled_and_goes_back_to_the_player() {
         })
     );
     assert!(!app.cast.is_casting());
+    let load = app.player.loaded_at().unwrap();
+    assert_eq!(*app.player.moved.lock().unwrap(), Some((load, 40.0)));
 }
 
 #[test]
@@ -224,7 +247,13 @@ fn a_new_file_waits_for_the_tv_and_a_cast_of_it_to_the_same_tv_is_not_stopped() 
     assert_eq!(app.cast.file_loaded(&same), Outcome::default());
     let outcome = app.cast.file_loaded(&same.with_extension("mkv"));
     app.take(outcome);
-    assert_eq!(app.left().unwrap().resume, Resume::NewFile { paused: true });
+    assert_eq!(
+        app.left().unwrap().resume,
+        Resume::NewFile {
+            paused: true,
+            at: Some(25.0)
+        }
+    );
     // The stop of the old session is on its way; the new session's load must come after it.
     app.start(&tv);
     app.until_playing();
@@ -283,5 +312,112 @@ fn a_tv_that_refuses_the_file_ends_the_cast() {
             resume: Resume::Pause(25.0),
             message: Some(Message::Failed(Failure::Other)),
         })
+    );
+}
+
+#[test]
+fn without_ffmpeg_a_file_that_needs_it_is_refused_before_the_tv_hears_of_it() {
+    // A remux needs ffmpeg as much as a conversion does.
+    for container in [Container::Matroska, Container::Mp4] {
+        let tv = Fake::start_with_sink(SINK);
+        let mut app = App::new();
+        let direct = container == Container::Mp4;
+        *app.player.container.lock().unwrap() = container;
+        app.start(&tv);
+        if direct {
+            app.until_playing();
+            app.cast.quit();
+            assert!(app.cast.stops().wait(STOP_WAIT));
+            continue;
+        }
+        app.until("the end", |app| app.left().is_some());
+        assert_eq!(
+            app.left(),
+            Some(Left {
+                resume: Resume::AsBefore { paused: false },
+                message: Some(Message::Failed(Failure::NoFfmpeg)),
+            })
+        );
+        assert!(
+            !tv.actions().iter().any(|a| a == "SetAVTransportURI"),
+            "{:?}",
+            tv.actions()
+        );
+    }
+}
+
+#[test]
+fn a_tv_that_refuses_the_stop_is_not_played_over() {
+    let tv = Fake::start_with_sink(SINK);
+    let mut app = App::new();
+    app.start(&tv);
+    app.until_playing();
+    tv.fault("Stop", 501, "Action Failed");
+    app.cast.input(Input::Stop);
+    app.until("the end", |app| app.left().is_some());
+    let left = app.left().unwrap();
+    assert!(left.resume.paused(), "{left:?}");
+    assert_eq!(left.message, Some(Message::MayStillPlay));
+}
+
+#[test]
+fn a_load_the_tv_answers_late_does_not_stop_the_next_cast() {
+    let tv = Fake::start_with_sink(SINK);
+    *tv.play_delay.lock().unwrap() = Duration::from_millis(2500);
+    let mut app = App::new();
+    app.start(&tv);
+    app.until("the load", |_| tv.actions().iter().any(|a| a == "Play"));
+    app.cast.input(Input::Stop);
+    app.until("the end", |app| app.left().is_some());
+    *tv.play_delay.lock().unwrap() = Duration::ZERO;
+    app.here.clear();
+    app.start(&tv);
+    app.until_playing();
+    std::thread::sleep(Duration::from_millis(3000));
+    assert_eq!(transport(&tv), "PLAYING", "{:?}", tv.actions());
+    app.cast.quit();
+    assert!(app.cast.stops().wait(STOP_WAIT));
+}
+
+#[test]
+fn the_same_file_opened_again_keeps_the_position_of_the_tv_and_closing_saves_it() {
+    let tv = Fake::start_with_sink(SINK);
+    let mut app = App::new();
+    app.start(&tv);
+    app.until_playing();
+    app.cast.input(Input::SeekTo(40.0));
+    let again = Instant::now();
+    *app.player.load.lock().unwrap() = again;
+    *app.player.elsewhere.lock().unwrap() = None;
+    let file = app.file.clone();
+    assert_eq!(app.cast.file_loaded(&file), Outcome::default());
+    assert_eq!(
+        *app.player.elsewhere.lock().unwrap(),
+        Some((again, 40.0)),
+        "for the new load, at once"
+    );
+    app.cast.input(Input::SeekTo(50.0));
+    app.cast.quit();
+    assert_eq!(*app.player.saved.lock().unwrap(), Some(50.0));
+    assert!(app.cast.stops().wait(STOP_WAIT));
+}
+
+#[test]
+fn a_cast_that_ends_while_the_player_loads_another_file_only_undoes_the_pause() {
+    let tv = Fake::start_with_sink(SINK);
+    let mut app = App::new();
+    app.start(&tv);
+    app.until_playing();
+    app.cast.input(Input::SeekTo(40.0));
+    app.cast.input(Input::Stop);
+    // The app has not said that a file is opening: the player knows.
+    *app.player.load.lock().unwrap() = Instant::now();
+    app.until("the end", |app| app.left().is_some());
+    assert_eq!(
+        app.left().unwrap().resume,
+        Resume::NewFile {
+            paused: false,
+            at: Some(40.0)
+        }
     );
 }

@@ -115,6 +115,12 @@ impl Cast {
         self.link.as_ref().map(|l| &l.job.prefs)
     }
 
+    /// Whether volume, mute and jumps reach the TV now: not while connecting, and not once the cast was
+    /// stopped. The app shows nothing for a command that does nothing.
+    pub fn takes_commands(&self) -> bool {
+        self.view().is_some_and(|v| !v.leaving) && self.controller().is_some()
+    }
+
     /// See [`CastTools::cannot_burn_subtitles`].
     pub fn cannot_burn_subtitles(&self) -> bool {
         self.tools.cannot_burn_subtitles()
@@ -198,12 +204,16 @@ impl Cast {
         self.run(input, false)
     }
 
-    /// A file finished loading here: when it is not the one being cast, the cast is over.
+    /// A file finished loading here: when it is not the one being cast, the cast is over. When it is, the
+    /// position of the TV belongs to the new load from here on.
     pub fn file_loaded(&mut self, path: &Path) -> Outcome {
-        match &self.link {
-            Some(link) if link.job.path != path => self.input(Input::NewFile),
-            _ => Outcome::default(),
+        match &mut self.link {
+            Some(link) if link.job.path != path => return self.input(Input::NewFile),
+            Some(link) => link.loaded_at = link.job.player.as_ref().and_then(|p| p.loaded_at()),
+            None => {}
         }
+        self.save_position();
+        Outcome::default()
     }
 
     /// The user chose other tracks: the TV loads the file again from where it is. Several quick choices should
@@ -215,17 +225,26 @@ impl Cast {
         self.input(Input::TracksChanged)
     }
 
-    /// The app is closing: tells the TV to stop, on a worker. Then wait for [`Cast::stops`], not longer than
-    /// [`STOP_WAIT`], before the process ends.
+    /// The app is closing: saves the position of the TV for the file and tells the TV to stop, on a worker.
+    /// Then wait for [`Cast::stops`], not longer than [`STOP_WAIT`], before the process ends.
     pub fn quit(&mut self) {
+        self.save_position();
+        if let Some(player) = self.link.as_ref().and_then(|l| l.job.player.as_ref()) {
+            player.save_resume_now();
+        }
         self.input(Input::Quit);
     }
 
     fn moment(&self, opening: bool) -> Moment {
+        // The app knows of a request before the player does; the player knows of every load.
+        let replaced = self.link.as_ref().is_some_and(|l| {
+            let player = l.job.player.as_ref();
+            player.is_some_and(|p| p.loaded_at() != l.loaded_at)
+        });
         Moment {
             now: Instant::now(),
             connected: self.controller().is_some(),
-            opening,
+            opening: opening || replaced,
         }
     }
 
@@ -234,7 +253,7 @@ impl Cast {
     }
 
     fn run(&mut self, input: Input, opening: bool) -> Outcome {
-        let before = self.view();
+        let before = (self.view(), self.takes_commands());
         let mut here = Vec::new();
         let mut next = Some(input);
         while let Some(input) = next.take() {
@@ -249,6 +268,7 @@ impl Cast {
         for action in &here {
             if let Here::Left(left) = action {
                 log::info!("cast: left the cast mode ({:?})", left.resume);
+                self.move_here(left.resume);
             }
         }
         if self.is_casting() {
@@ -258,7 +278,17 @@ impl Cast {
         }
         Outcome {
             here,
-            changed: before != self.view(),
+            changed: before != (self.view(), self.takes_commands()),
+        }
+    }
+
+    /// The file that was cast goes on from here. Nothing happens to a file opened in its place.
+    fn move_here(&self, resume: Resume) {
+        if let Some(link) = &self.link
+            && let (Some(player), Some(load)) = (&link.job.player, link.loaded_at)
+            && let Some(position) = resume.position()
+        {
+            player.move_from_elsewhere(load, position);
         }
     }
 
@@ -296,9 +326,13 @@ impl Cast {
                 let stopping = jobs::stop_in_background(
                     take_controller(&link.job.slot),
                     self.stops.ticket(),
-                    move |position| {
+                    move |closed| {
                         if report {
-                            let report = Report::Stopped { position };
+                            let position = closed.position;
+                            let report = match closed.silent {
+                                true => Report::Stopped { position },
+                                false => Report::NotStopped,
+                            };
                             sink(CastEvent::Session { id, report });
                         }
                     },

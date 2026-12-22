@@ -37,11 +37,12 @@ pub fn interfaces() -> Vec<Interface> {
         if entry.ifa_name.is_null() {
             continue;
         }
-        // SAFETY: both pointers are null or point to a socket address of the list.
-        let (address, mask) = unsafe { (ipv4(entry.ifa_addr), ipv4(entry.ifa_netmask)) };
-        let Some(address) = address else {
+        // SAFETY: the pointer is null or points to a socket address of the list.
+        let Some(address) = (unsafe { ipv4(entry.ifa_addr) }) else {
             continue;
         };
+        // SAFETY: the same, for the netmask of an IPv4 address.
+        let prefix = unsafe { netmask_prefix(entry.ifa_netmask) };
         // SAFETY: the name is a NUL-terminated string owned by the list.
         let name = unsafe { CStr::from_ptr(entry.ifa_name) }
             .to_string_lossy()
@@ -53,7 +54,7 @@ pub fn interfaces() -> Vec<Interface> {
             loopback: flags & libc::IFF_LOOPBACK != 0,
             point_to_point: flags & libc::IFF_POINTOPOINT != 0,
             address,
-            prefix: mask.map_or(0, |m| u32::from(m).leading_ones() as u8),
+            prefix,
         });
     }
     // SAFETY: `head` came from `getifaddrs` and is not used after this.
@@ -73,6 +74,35 @@ unsafe fn ipv4(address: *const libc::sockaddr) -> Option<Ipv4Addr> {
     // SAFETY: an `AF_INET` address is a `sockaddr_in`; it is read without assuming its alignment.
     let raw = unsafe { address.cast::<libc::sockaddr_in>().read_unaligned() };
     Some(Ipv4Addr::from(u32::from_be(raw.sin_addr.s_addr)))
+}
+
+/// The prefix length in the netmask of an IPv4 address, 0 when there is none.
+///
+/// # Safety
+/// `mask` is null or points to a socket address as long as the system says.
+unsafe fn netmask_prefix(mask: *const libc::sockaddr) -> u8 {
+    if mask.is_null() {
+        return 0;
+    }
+    // macOS leaves out the zero bytes at the end of a mask (and may not set its family): it says how many bytes
+    // there are, and reading more would leave the list.
+    #[cfg(target_vendor = "apple")]
+    // SAFETY: `sa_len` is the first byte of every socket address there.
+    let len = usize::from(unsafe { mask.cast::<u8>().read() });
+    #[cfg(not(target_vendor = "apple"))]
+    let len = size_of::<libc::sockaddr_in>();
+    // SAFETY: `len` bytes are there.
+    prefix_of(unsafe { std::slice::from_raw_parts(mask.cast::<u8>(), len) })
+}
+
+/// [`netmask_prefix`] of the bytes of a mask, which may stop before the address does.
+fn prefix_of(mask: &[u8]) -> u8 {
+    let mut octets = [0u8; 4];
+    let start = std::mem::offset_of!(libc::sockaddr_in, sin_addr);
+    for (octet, byte) in octets.iter_mut().zip(mask.iter().skip(start)) {
+        *octet = *byte;
+    }
+    u32::from_be_bytes(octets).leading_ones() as u8
 }
 
 /// The `(address, prefix length)` of the interfaces a TV or a phone can be behind, each address once: up, not
