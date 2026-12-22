@@ -10,8 +10,12 @@ pub mod http;
 pub mod latest;
 /// Interface texts assembled from values (times, speeds, sizes, labels).
 pub mod messages;
+/// Running ffmpeg with a timeout or a cancel flag, and the hook that ties its children to the app.
+pub mod process;
 /// The rule of a resumed download, shared by every downloader.
 pub mod resume;
+/// Subtitle files as bytes: the size limit, the charset fix and the ffmpeg arguments that extract a text track.
+pub(crate) mod srt_file;
 /// The layout of the start screen with the recent files.
 pub mod start_screen;
 pub mod text;

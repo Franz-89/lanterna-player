@@ -1,5 +1,6 @@
 use super::super::model_policy::GIB;
 use super::*;
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 

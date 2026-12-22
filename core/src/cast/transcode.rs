@@ -35,13 +35,13 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use super::controller::run_capture;
 use super::http::LiveSource;
 use super::media::{AudioCodec, CastMedia, Hdr, SubtitleStream, VideoCodec};
 use super::plan::{
     AudioAction, CastError, CastPlan, EncoderCaps, HwEncoder, HwSupport, OutAudio, OutVideo,
     SubAction, VideoAction,
 };
+use crate::common::process::run_capture;
 
 /// MIME type of a live video stream (MPEG-TS).
 pub const MIME_VIDEO: &str = "video/mpeg";

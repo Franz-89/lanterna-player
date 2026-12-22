@@ -12,7 +12,7 @@ use super::SpeechError;
 use super::http::{Field, http_get, http_post_multipart};
 use super::srt::Cue;
 #[cfg(test)]
-use crate::cast::controller::run_capture;
+use crate::common::process::run_capture;
 
 /// What the server heard in one chunk; cue times are relative to the chunk.
 #[derive(Debug, Clone, PartialEq)]

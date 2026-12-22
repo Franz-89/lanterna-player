@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use crate::cast::controller::run_pipe_cancellable;
+use crate::common::process::run_pipe_cancellable;
 
 /// Sample rate of the decoded audio.
 pub(crate) const SAMPLE_RATE: usize = 16_000;

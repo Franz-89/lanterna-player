@@ -9,10 +9,8 @@
 //! call it from a worker thread. Everything else returns at once.
 
 use std::ffi::OsString;
-use std::io::Read;
 use std::net::{IpAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -115,17 +113,19 @@ pub trait CastListener: Send + Sync {
     fn no_connection(&self) {}
 }
 
+use crate::common::process::run_capture;
+use crate::common::srt_file::{decode_srt, extract_srt_args, read_srt_file};
 use crate::common::util::lock;
 
 mod mime;
-mod process;
 mod relay;
 mod subtitles;
+mod watch;
 
 pub(crate) use mime::*;
-pub(crate) use process::*;
 use relay::*;
 pub(crate) use subtitles::*;
+pub(crate) use watch::*;
 
 /// What the server exposes for the item being cast.
 struct Served {
