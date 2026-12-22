@@ -30,6 +30,8 @@ pub enum ImageFormat {
     Dpx,
     Xwd,
     JpegXl,
+    /// JPEG XR (`.jxr`, `.hdp`, `.wdp`), which only Windows reads (through WIC).
+    JpegXr,
     Svg,
     Cur,
     /// A camera file (CR2, NEF, ARW, DNG...): shown through the picture it embeds or developed.
@@ -56,7 +58,45 @@ impl ImageFormat {
     /// Formats libmpv cannot open directly and that core converts to a cached PNG, JPEG or ICO before
     /// loading.
     pub const fn needs_conversion(self) -> bool {
-        matches!(self, Self::JpegXl | Self::Svg | Self::Cur | Self::Raw)
+        matches!(
+            self,
+            Self::JpegXl | Self::JpegXr | Self::Svg | Self::Cur | Self::Raw
+        )
+    }
+
+    /// The name of the format as a person says it: no word to translate.
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::Jpeg => "JPEG",
+            Self::Png => "PNG",
+            Self::Gif => "GIF",
+            Self::Webp => "WebP",
+            Self::Avif => "AVIF",
+            Self::Heif => "HEIF",
+            Self::Bmp => "BMP",
+            Self::Tiff => "TIFF",
+            Self::Ico => "ICO",
+            Self::Tga => "TGA",
+            Self::Qoi => "QOI",
+            Self::Pnm => "PNM",
+            Self::Exr => "OpenEXR",
+            Self::Hdr => "Radiance HDR",
+            Self::Dds => "DDS",
+            Self::Psd => "PSD",
+            Self::Jpeg2000 => "JPEG 2000",
+            Self::Pcx => "PCX",
+            Self::Sgi => "SGI",
+            Self::SunRaster => "Sun Raster",
+            Self::Xbm => "XBM",
+            Self::JpegLs => "JPEG-LS",
+            Self::Dpx => "DPX",
+            Self::Xwd => "XWD",
+            Self::JpegXl => "JPEG XL",
+            Self::JpegXr => "JPEG XR",
+            Self::Svg => "SVG",
+            Self::Cur => "CUR",
+            Self::Raw => "Camera RAW",
+        }
     }
 }
 
@@ -89,6 +129,7 @@ pub fn format_of_path(path: &Path) -> Option<ImageFormat> {
         "dpx" => ImageFormat::Dpx,
         "xwd" => ImageFormat::Xwd,
         "jxl" => ImageFormat::JpegXl,
+        "jxr" | "hdp" | "wdp" => ImageFormat::JpegXr,
         "svg" | "svgz" => ImageFormat::Svg,
         "cur" => ImageFormat::Cur,
         "cr2" | "cr3" | "crw" | "nef" | "nrw" | "arw" | "srf" | "sr2" | "raf" | "rw2" | "rwl"
@@ -127,6 +168,10 @@ mod tests {
             format_of_path(Path::new("a.JXL")),
             Some(ImageFormat::JpegXl)
         );
+        assert_eq!(
+            format_of_path(Path::new("a.WDP")),
+            Some(ImageFormat::JpegXr)
+        );
         assert_eq!(format_of_path(Path::new("a.SVGZ")), Some(ImageFormat::Svg));
         assert_eq!(format_of_path(Path::new("a.CUR")), Some(ImageFormat::Cur));
         assert_eq!(format_of_path(Path::new("a.NEF")), Some(ImageFormat::Raw));
@@ -142,6 +187,7 @@ mod tests {
     fn converted_formats_do_not_fall_back_on_extension() {
         for fmt in [
             ImageFormat::JpegXl,
+            ImageFormat::JpegXr,
             ImageFormat::Svg,
             ImageFormat::Cur,
             ImageFormat::Raw,

@@ -5,15 +5,15 @@ description: How core recognises still and animated images from their content, w
 tags: [core, image, formats, playback]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T09:56:32+01:00
-covers: [core/src/image.rs, core/src/image/**, core/src/engine/player/image_view.rs, core/src/engine/player/refine.rs, core/tests/integration/image.rs, core/tests/fixtures/image/**]
-src_hash: 2a8e0f896755
+timestamp: 2026-12-22T10:19:53+01:00
+covers: [core/src/image.rs, core/src/image/convert/**, core/src/image/convert.rs, core/src/image/format.rs, core/src/image/orientation.rs, core/src/image/playback.rs, core/src/image/prepare.rs, core/src/image/sharper.rs, core/src/image/slideshow.rs, core/src/image/sniff/**, core/src/image/sniff.rs, core/src/image/steps/**, core/src/image/steps.rs, core/src/image/view.rs, core/src/engine/player/image_view.rs, core/src/engine/player/refine.rs, core/tests/integration/image.rs, core/tests/fixtures/image/**]
+src_hash: ae0b8420a600
 ---
 PURPOSE: open photos and animations in the same window and mpv instance as videos, with rules of their own kept out of the video code.
 ENTRY: core/src/image/sniff.rs `sniff(path) → Option<Sniffed>`; format.rs `ImageFormat`, `format_of_path`; orientation.rs `rotation`; playback.rs `load_options`, `has_timeline`. Called by `Shared::load_plan` / `load_file` / `on_preloaded` (core/src/engine/player/load.rs).
 FLOW:
 1. `load_plan`: path not an address and extension not a known video or audio one → `sniff` before the playback lock. `Some` → image plan (no Insta360, no split, no 360 detection); `None` → loads like any other file (MP4 named .gif plays as video, text named .jpg fails with an error).
-   `ImageFormat::needs_conversion` (JPEG XL, SVG, CUR, camera RAW) → `image::prepare::prepare` converts here too: PNG, APNG or ICO in `<cache_dir>/images/<file_key>/picture-<version>.<ext>`, found again on the next open; `Sniffed` then describes the converted file with the original `format`.
+   `ImageFormat::needs_conversion` (JPEG XL, SVG, CUR, camera RAW, JPEG XR) → `image::prepare::prepare` converts here too: PNG, APNG or ICO in `<cache_dir>/images/<file_key>/picture-<version>.<ext>`, found again on the next open; `Sniffed` then describes the converted file with the original `format`.
 2. `load_file` sends `loadfile` with `load_options`; `FileCtx::image` keeps `Sniffed`.
 3. `on_preloaded`: `media_kind_from_tracks(tracks, sniffed)` → `MediaKind::Image`; ICO and CUR → `vid` = largest `demux-w`; no file preferences, resume, track choice.
 4. `MediaInfo.image` = `ImageDetails`; `duration` = one pass when `has_timeline`, else 0; `video_rotation` from EXIF orientation.
@@ -30,6 +30,7 @@ RULES:
 - SVG: view still for 200 ms with more screen pixels than picture pixels → a worker draws it with the long side doubled as needed (core/src/image/sharper.rs: up to 16384 per side, 120 million pixels), never smaller again.
 - Camera RAW (core/src/image/convert/raw.rs, `raw/`): known by extension and first bytes together ∴ a `.tif` stays a TIFF. First picture = the largest JPEG in the file (`embedded.rs`), copied as it is. Its long side ≥ 60% of the sensor's: that is the picture. Smaller: `picture-<v>-preview-<w>x<h>.jpg`, the sensor's size is the logical size from the first frame (`Prepared::sensor`, `ImageViewCtrl::pinned`), black bars around it are cut (`inside_bars`), and `check_development` puts the developed `picture-<v>-full.png` in its place; that file is found first on the next open. No JPEG of 512 pixels: developed before it is shown.
 - Development (`develop.rs`, `color.rs`): rawler up to the sensor's colours, then our own white balance and matrix (rawler's takes bright saturated colours towards grey), then one curve per channel that matches the tones of the embedded JPEG ∴ the swap shows no jump.
+- JPEG XR (`convert/wic.rs`): decoded by Windows (WIC), so its extensions exist only there; elsewhere a clear error. Float pictures (HDR screenshots, scRGB) become BT.2020 PQ with `cICP`.
 - Slideshow: a worker converts the next entry while a picture is shown; a step that comes before it ends holds the slideshow until then (`Slideshow::release`) ∴ no conversion on the event thread, except after a shuffled list starts again.
 - Cache: 1 GiB, 30 days without use, least used first; pruning shared with thumbnails (core/src/common/file_cache.rs).
 - Fit shrinks big pictures and never enlarges small ones (mpv's own fit does ∴ negative `video-zoom`). Scale 1 = one image pixel per screen pixel. Zooming out ends in Fit; max = max(8, 32 × fit). Every load, rotation and return from 360 starts at Fit.

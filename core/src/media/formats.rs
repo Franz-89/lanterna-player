@@ -30,6 +30,7 @@ pub const AUDIO_EXTENSIONS: &[&str] = &[
 ];
 
 /// Extensions treated as images (still and animated), lowercase without the dot.
+#[rustfmt::skip]
 pub const IMAGE_EXTENSIONS: &[&str] = &[
     "jpg", "jpeg", "jpe", "jfif", "mpo", "jps", "png", "apng", "gif", "webp", "avif", "heic",
     "heif", "hif", "bmp", "dib", "tif", "tiff", "ico", "tga", "qoi", "pbm", "pgm", "ppm", "pnm",
@@ -37,6 +38,10 @@ pub const IMAGE_EXTENSIONS: &[&str] = &[
     "jls", "dpx", "xwd", "jxl", "svg", "svgz", "cur", "cr2", "cr3", "crw", "nef", "nrw", "arw",
     "srf", "sr2", "raf", "rw2", "rwl", "orf", "dng", "pef", "srw", "erf", "kdc", "dcr", "dcs",
     "mrw", "mef", "mos", "iiq", "3fr", "fff", "x3f",
+    // JPEG XR: only Windows has a decoder for it.
+    #[cfg(windows)] "jxr",
+    #[cfg(windows)] "hdp",
+    #[cfg(windows)] "wdp",
 ];
 
 /// Extensions of the subtitle files the apps offer in their "load subtitles" picker, lowercase without the dot.

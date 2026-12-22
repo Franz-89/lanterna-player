@@ -371,6 +371,16 @@ impl Player {
         Ok(self.inner.statistics()?.map(Into::into))
     }
 
+    /// The rows of the information panel for the loaded picture (name, format, size, date, camera...),
+    /// `None` while no picture is loaded or the file changed during the reading. Reads the original file
+    /// from disk: call it off the main thread.
+    pub fn image_info(&self) -> Res<Option<Vec<InfoRow>>> {
+        Ok(self
+            .inner
+            .image_info()?
+            .map(|rows| rows.into_iter().map(Into::into).collect()))
+    }
+
     /// Reads an mpv property as text (for example `video-params/gamma`); an error when it is unavailable.
     pub fn mpv_property(&self, name: String) -> Res<String> {
         Ok(self.inner.mpv_property(&name)?)

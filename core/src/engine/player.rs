@@ -53,6 +53,7 @@ const RESUME_GUARD: Duration = Duration::from_secs(3);
 mod bitstream;
 mod dialogue;
 mod events;
+mod image_info;
 mod image_view;
 mod level;
 mod load;

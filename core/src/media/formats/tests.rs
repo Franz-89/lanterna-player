@@ -6,7 +6,8 @@ use super::*;
 fn extensions_are_unique_lowercase_and_dotless() {
     assert_eq!(VIDEO_EXTENSIONS.len(), 56);
     assert_eq!(AUDIO_EXTENSIONS.len(), 48);
-    assert_eq!(IMAGE_EXTENSIONS.len(), 71);
+    // 71 everywhere, and jxr, hdp and wdp on Windows.
+    assert_eq!(IMAGE_EXTENSIONS.len(), if cfg!(windows) { 74 } else { 71 });
     let mut seen = HashSet::new();
     for &extension in VIDEO_EXTENSIONS
         .iter()
