@@ -51,17 +51,15 @@ pub fn known() -> Option<Arc<Hardware>> {
 /// The hardware of this computer, read once; `cpu` reads the processor. Loads the graphics driver, so
 /// call it from a worker thread. A reading that is not definitive is made again by the next call.
 pub fn read(cpu: impl FnOnce() -> CpuInfo) -> Reading {
-    CACHE.read(cpu, || probe_vulkan(LOADER), PROBE_PAUSE)
+    CACHE.read(cpu, || probe_vulkan(LOADER), PROBE_PAUSE, false)
 }
 
 /// [`read`], where a card that could not be listed after the usual tries counts as none for the rest
 /// of the session: for an application that has no way to show "not known yet".
 pub fn read_settled(cpu: impl FnOnce() -> CpuInfo) -> Arc<Hardware> {
-    let reading = read(cpu);
-    if !reading.definitive {
-        CACHE.settle();
-    }
-    reading.hardware
+    CACHE
+        .read(cpu, || probe_vulkan(LOADER), PROBE_PAUSE, true)
+        .hardware
 }
 
 impl Cache {
@@ -73,15 +71,14 @@ impl Cache {
         Some(effective(&hardware))
     }
 
-    fn settle(&self) {
-        let _ = self.gpu.set(GpuInfo::none());
-    }
-
+    /// With `settle` the last answer is kept whatever it is. It is kept before the next reader gets its
+    /// turn, so every reader of a session sees the same card.
     fn read(
         &self,
         cpu: impl FnOnce() -> CpuInfo,
         mut probe: impl FnMut() -> VulkanProbe,
         pause: Duration,
+        settle: bool,
     ) -> Reading {
         let _probing = self.probing.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(hardware) = self.known() {
@@ -99,15 +96,16 @@ impl Cache {
             std::thread::sleep(pause);
             answer = probe();
         }
-        let definitive = answer != VulkanProbe::Retryable;
+        let definitive = settle || answer != VulkanProbe::Retryable;
+        if answer == VulkanProbe::Retryable {
+            log::warn!("speech: the graphics cards cannot be listed now, using the processor");
+        }
         let gpu = match answer {
             VulkanProbe::Listed(gpu) => gpu,
             VulkanProbe::NoLoader | VulkanProbe::Retryable => GpuInfo::none(),
         };
         if definitive {
             let _ = self.gpu.set(gpu.clone());
-        } else {
-            log::warn!("speech: the graphics cards cannot be listed now, using the processor");
         }
         let hardware = Hardware { gpu, cpu };
         log::info!("speech: hardware: {hardware:?}");

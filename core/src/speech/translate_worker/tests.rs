@@ -202,6 +202,30 @@ fn a_run_asks_downloads_translates_and_is_complete_the_next_time_without_an_engi
 }
 
 #[test]
+fn a_complete_saved_translation_is_copied_next_to_the_video_when_the_setting_asks() {
+    let fake = Fake::new(italian);
+    let mut cfg = config(&fake, track(&fake, TWO_LINES), 60.0);
+    let copies = || {
+        let found = std::fs::read_dir(fake.dir.path()).unwrap().flatten();
+        found
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with("film.") && name.ends_with(".srt"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(end_of(&fake, &cfg), TOutcome::Complete);
+    assert!(copies().is_empty(), "the setting was off");
+    // Served from the saved entry, more than once: one copy.
+    cfg.save_next_to_video = true;
+    for _ in 0..2 {
+        assert_eq!(end_of(&fake, &cfg), TOutcome::Complete);
+        assert_eq!(copies(), ["film.it.srt"]);
+    }
+    assert_eq!(fake.launches().len(), 1, "nothing was translated again");
+    let copy = std::fs::read(fake.dir.path().join("film.it.srt")).unwrap();
+    assert_eq!(copy, std::fs::read(saved(&cfg).srt_path()).unwrap());
+}
+
+#[test]
 fn a_computer_that_cannot_translate_says_why_unless_the_run_is_silent() {
     let weak = || {
         let mut weak = (*hardware(Gpu::None, 0)).clone();

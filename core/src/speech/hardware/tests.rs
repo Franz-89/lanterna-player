@@ -21,6 +21,10 @@ fn card() -> GpuInfo {
 
 /// Reads through `cache` with a loader that gives `answers` in turn, and says how often it was asked.
 fn read_with(cache: &Cache, answers: &[VulkanProbe]) -> (Reading, usize) {
+    read_or_settle(cache, answers, false)
+}
+
+fn read_or_settle(cache: &Cache, answers: &[VulkanProbe], settle: bool) -> (Reading, usize) {
     let mut asked = 0;
     let reading = cache.read(
         cpu,
@@ -29,6 +33,7 @@ fn read_with(cache: &Cache, answers: &[VulkanProbe]) -> (Reading, usize) {
             answers[asked - 1].clone()
         },
         Duration::ZERO,
+        settle,
     );
     (reading, asked)
 }
@@ -75,11 +80,12 @@ fn a_card_that_cannot_be_listed_now_is_not_taken_for_none() {
     // The next reading finds it.
     let (reading, _) = read_with(&cache, &[VulkanProbe::Listed(card())]);
     assert!(reading.definitive && reading.hardware.gpu == card());
-    // An application that must decide takes the last answer for good.
+    // An application that must decide takes the last answer for good, for every later reader.
     let cache = Cache::default();
-    let (reading, _) = read_with(&cache, &[retry(), retry(), retry()]);
-    cache.settle();
-    assert_eq!(cache.known(), Some(reading.hardware));
+    let (reading, asked) = read_or_settle(&cache, &[retry(), retry(), retry()], true);
+    assert!(reading.definitive && asked == 3);
+    assert_eq!(cache.known(), Some(Arc::clone(&reading.hardware)));
+    assert_eq!(read_with(&cache, &[]), (reading, 0));
 }
 
 #[test]

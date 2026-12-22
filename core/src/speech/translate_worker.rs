@@ -30,6 +30,7 @@ use super::run::{
 };
 use super::runtime::RuntimeKind;
 use super::server::{self, ServerStart};
+use super::sidecar;
 use super::source::TrackSource;
 use super::translate::{ChatClient, LocalHttp, describe_failure, translate_failure};
 use super::translation::{
@@ -266,6 +267,10 @@ impl<P: Platform> Run<'_, P> {
                 cfg.duration,
             )
         {
+            // The copy next to the video may be missing: the setting was off when the translation was made,
+            // or the file was moved. One that is there with the same text is left alone.
+            let (media, target) = (&cfg.media, Some(cfg.target.as_str()));
+            sidecar::save_complete(cfg.save_next_to_video, &srt, media, target);
             self.progress(100);
             self.send(TranslateEvent::Covered {
                 session: cfg.session,
