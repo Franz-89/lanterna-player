@@ -5,9 +5,9 @@ description: How core recognises still and animated images from their content, w
 tags: [core, image, formats, playback]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T07:35:05+01:00
+timestamp: 2026-12-22T08:25:28+01:00
 covers: [core/src/image.rs, core/src/image/**, core/src/engine/player/image_view.rs, core/tests/integration/image.rs, core/tests/fixtures/image/**]
-src_hash: 6771764df118
+src_hash: 880f986f3089
 ---
 PURPOSE: open photos and animations in the same window and mpv instance as videos, with rules of their own kept out of the video code.
 ENTRY: core/src/image/sniff.rs `sniff(path) → Option<Sniffed>`; format.rs `ImageFormat`, `format_of_path`; orientation.rs `rotation`; playback.rs `load_options`, `has_timeline`. Called by `Shared::load_plan` / `load_file` / `on_preloaded` (core/src/engine/player/load.rs).
@@ -21,6 +21,7 @@ DATA: `Sniffed { format, animated, frame_count, loop_count (0 = forever, n = pas
 CONTRACT:
 - `ImageFormat`, `ImageDetails`, `MediaKind::Image`, `image_extensions` mirrored in macos/ffi. `MediaProfile::for_info` (features/media-formats) says what an image offers.
 - Zoom and pan: apps send `Player::zoom_image(factor, cursor)`, `pan_image`, `toggle_image_actual_size`, `reset_image_view` and read `image_view() → ImageViewState { scale, fit, pannable }` (None for other files and in a 360 view). Units are physical pixels, cursor from viewport top left. Maths in core/src/image/view.rs (no mpv); core/src/engine/player/image_view.rs turns it into file-local `video-zoom`, `video-pan-x/y`. Viewport comes from mpv `osd-dimensions`, image size from `video-params`: apps report nothing.
+- App steps on top of the view (`core/src/image/steps.rs`): key zoom 1.25, wheel zoom 1.2 per notch, zoom message percentage, quarter-turn rotation, and `actual_size_step` (Toggle from Fit, Zoom by 1/scale, Keep within 0.005 of 1:1). The apps call these; none keeps its own copy.
 - Slideshow: `Player::set_slideshow(on) → running`, `PlaybackState::slideshow`, setting `slideshow_interval_secs` (1..=3600, default 5). Clock in core/src/image/slideshow.rs, checked by the event thread, which steps by itself: apps only show the state.
 RULES:
 - Converted picture: mpv gets the cached file, everything apps see (path, title, playlist, statistics) is the original (`FileCtx::converted_from`); `ImageDetails.converted` tells. A failed conversion is logged and the original goes to mpv, which fails with the events of any damaged picture.

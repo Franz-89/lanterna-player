@@ -7,8 +7,8 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::gdk;
 use lanterna_core::ImageViewState;
+use lanterna_core::image::{self, ActualSizeStep};
 
-use super::{KEY_ZOOM_FACTOR, rotation_after, wheel_zoom_factor, zoom_percent};
 use crate::app::state::Inner;
 use crate::i18n::{self, Key};
 use crate::theme;
@@ -68,7 +68,7 @@ impl Inner {
     }
 
     fn show_image_zoom(self: &Rc<Self>, state: ImageViewState) {
-        let percent = zoom_percent(state.fit, state.scale);
+        let percent = image::zoom_percent(state.fit, state.scale);
         self.osd(move || i18n::image_zoom(percent), theme::OSD_HOLD);
     }
 
@@ -93,7 +93,7 @@ impl Inner {
     /// Plus and Minus: `steps` quarter zooms around the centre.
     pub(crate) fn zoom_image_by_key(self: &Rc<Self>, steps: i32) {
         if steps != 0 {
-            self.zoom_image(KEY_ZOOM_FACTOR.powi(steps), None);
+            self.zoom_image(image::key_zoom_factor(steps), None);
         }
     }
 
@@ -104,7 +104,7 @@ impl Inner {
             return;
         }
         let at = self.s.borrow().mouse.map(|m| self.image_point(m));
-        self.zoom_image(wheel_zoom_factor(notches), at);
+        self.zoom_image(image::wheel_zoom_factor(notches), at);
     }
 
     /// A pinch around the pointer (or the centre when it is not on the picture).
@@ -142,12 +142,10 @@ impl Inner {
         let Some(before) = player.image_view() else {
             return;
         };
-        let done = if before.fit {
-            player.toggle_image_actual_size(None)
-        } else if (before.scale - 1.0).abs() > 0.005 {
-            player.zoom_image(1.0 / before.scale, None)
-        } else {
-            Ok(())
+        let done = match image::actual_size_step(before) {
+            ActualSizeStep::Toggle => player.toggle_image_actual_size(None),
+            ActualSizeStep::Zoom(factor) => player.zoom_image(factor, None),
+            ActualSizeStep::Keep => Ok(()),
         };
         if let Err(e) = done {
             eprintln!("lanterna: actual size: {e}");
@@ -184,7 +182,7 @@ impl Inner {
             .file_preferences()
             .rotation
             .unwrap_or_default();
-        self.rotate_video(rotation_after(current, steps));
+        self.rotate_video(image::rotation_after(current, steps));
     }
 
     /// Space and the bar's button: starts or stops the slideshow.

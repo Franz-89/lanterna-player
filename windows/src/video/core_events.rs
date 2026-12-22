@@ -358,7 +358,7 @@ impl App {
                 center_on_monitor,
             };
             let from_audio = self.video_fit_pending.take().is_some() || was_audio;
-            let should_fit = crate::image_mode::mode::should_fit_window(
+            let should_fit = lanterna_core::common::window_fit::should_fit_window(
                 image,
                 was_image,
                 from_audio,
