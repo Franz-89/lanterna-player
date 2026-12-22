@@ -118,6 +118,20 @@ impl Shared {
         result
     }
 
+    /// How a camera file opens: the Insta360 and DJI plans, or the GoPro MAX one. A host that
+    /// projects the picture itself (`render_api`) cannot draw a cubemap yet: MAX files open as
+    /// plain files there.
+    fn open_plan(
+        &self,
+        path: &Path,
+        hardware: bool,
+        joined: bool,
+        twin: Option<&str>,
+    ) -> Option<insta360_open::OpenPlan> {
+        insta360_open::plan(path, hardware, joined, twin)
+            .or_else(|| gopro_open::plan(path, hardware).filter(|_| !self.render_api))
+    }
+
     /// Reads the files before the playback state is locked.
     pub(super) fn load_plan(
         &self,
@@ -142,7 +156,7 @@ impl Shared {
             && let Some((edl, twin)) = recording.edls()
         {
             let first = recording.first();
-            let insta = insta360_open::plan(first, hardware, true, twin.as_deref());
+            let insta = self.open_plan(first, hardware, true, twin.as_deref());
             if !crate::video360::insta360::is_insta360_name(first)
                 || insta
                     .as_ref()
@@ -160,7 +174,7 @@ impl Shared {
             }
         }
         LoadPlan {
-            insta: insta360_open::plan(path, hardware, false, None),
+            insta: self.open_plan(path, hardware, false, None),
             joined: None,
             image: None,
         }
@@ -419,8 +433,24 @@ impl Shared {
 
     /// Chooses and applies the audio and subtitle track. Runs inside the `on_preloaded` hook, so
     /// mpv has not created any decoder yet and the choice costs nothing.
-    fn apply_choice(&self, tracks: &[Track], prefs: FilePrefs) -> TrackChoice {
-        let choice = choose_tracks_with_file_prefs(tracks, &self.track_prefs(), prefs);
+    fn apply_choice(
+        &self,
+        tracks: &[Track],
+        prefs: FilePrefs,
+        default_audio: Option<i64>,
+    ) -> TrackChoice {
+        let mut choice = choose_tracks_with_file_prefs(tracks, &self.track_prefs(), prefs);
+        // No remembered choice and no language match: the file's own preferred track (the stereo
+        // mix of a GoPro MAX file), if it is there.
+        if choice.audio.is_none()
+            && let Some(d) = default_audio.filter(|d| {
+                tracks
+                    .iter()
+                    .any(|t| t.kind == TrackKind::Audio && t.id == *d)
+            })
+        {
+            choice.audio = Some(d);
+        }
         if let Some(a) = choice.audio
             && let Err(e) = self.mpv.set_property_i64("aid", a)
         {
@@ -558,7 +588,7 @@ impl Shared {
                     log::warn!("cannot apply playback speed: {e}");
                 }
             }
-            let choice = self.apply_choice(&tracks, prefs);
+            let choice = self.apply_choice(&tracks, prefs, insta.default_audio);
             // Allow the audio output to negotiate its layout before selecting a downmix.
             if let Err(e) = self.update_dialogue_filter(false) {
                 log::warn!("cannot prepare the dialogue audio filter: {e}");
@@ -587,7 +617,13 @@ impl Shared {
             };
             // A file without a fixed level takes the one from the track it already has (a preview
             // carries its original's).
-            v.set_detected(detected);
+            // The cubemap projection comes from the probe that built the graph (it is shown only
+            // when the two tracks are merged); a second read of the file never adds or removes it.
+            v.set_detected(if insta.eac {
+                Some(Projection::eac())
+            } else {
+                detected.filter(|d| d.kind != ProjectionKind::Eac)
+            });
         }
         let projection = self.apply_projection(keeps_view);
         let mut info = read_media_info(

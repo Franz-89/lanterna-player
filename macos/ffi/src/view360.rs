@@ -9,9 +9,10 @@ pub enum ProjectionKind {
     Cubemap,
     Mesh,
     DualFisheye,
+    Eac,
 }
 
-mirror_enum!(lc::ProjectionKind, ProjectionKind; Flat, Equirectangular, Cubemap, Mesh, DualFisheye);
+mirror_enum!(lc::ProjectionKind, ProjectionKind; Flat, Equirectangular, Cubemap, Mesh, DualFisheye, Eac);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum StereoLayout {

@@ -273,6 +273,8 @@ fn a_preview_carrying_the_track_of_an_original_without_a_fixed_level_is_levelled
 fn a_failed_load_keeps_the_state_of_the_file_still_playing() {
     let playing = InstaFile {
         merged: true,
+        default_audio: None,
+        eac: false,
         missing_twin: true,
         missing_lens: false,
         size: Some((10, 5)),
@@ -660,4 +662,29 @@ mod display_size {
         let no_par = MpvNode::Array(vec![video_track(720, 576, None)]);
         assert_eq!(video_size_from_tracks(&no_par), (720, 576));
     }
+}
+
+#[test]
+fn an_equirectangular_choice_keeps_the_projection_of_a_camera_picture() {
+    use crate::video360::projection::{ProjectionKind, ProjectionOverride, StereoLayout};
+    let mono = StereoLayout::Mono;
+    for camera in [unlevelled_view(None).detected.unwrap(), Projection::eac()] {
+        let mut v = unlevelled_view(None);
+        v.detected = Some(camera);
+        for choice in [
+            ProjectionOverride::Equirectangular { stereo: mono },
+            ProjectionOverride::Equirectangular180 { stereo: mono },
+        ] {
+            v.override_ = Some(choice);
+            assert_eq!(v.effective().kind, camera.kind);
+        }
+        // "Off" shows the picture as it is.
+        v.override_ = Some(ProjectionOverride::Flat);
+        assert_eq!(v.effective().kind, ProjectionKind::Flat);
+    }
+    // A plain equirectangular file follows the choice as before.
+    let mut v = unlevelled_view(None);
+    v.detected = Some(Projection::flat());
+    v.override_ = Some(ProjectionOverride::Equirectangular { stereo: mono });
+    assert_eq!(v.effective().kind, ProjectionKind::Equirectangular);
 }
