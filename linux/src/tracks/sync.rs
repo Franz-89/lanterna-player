@@ -342,7 +342,6 @@ impl Inner {
             Event::Applied(_, Ok(_)) => self.refresh_subtitle_sync_preferences(),
             _ => {}
         }
-        self.refresh_menu_if_closed();
     }
 
     fn refresh_subtitle_sync_preferences(&self) {

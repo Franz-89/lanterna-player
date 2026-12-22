@@ -44,8 +44,8 @@ import Testing
         // It is the second control to go as the bar narrows: at the narrowest bar it is gone, with the others kept.
         #expect(BarLayout.frames(width: Theme.barFullMinW, cast: true)[.cast] == nil)
         #expect(BarLayout.frames(width: Theme.barFullMinW, cast: true)[.seek] != nil)
-        #expect(BarLayout.frames(width: 500, mode: .audio)[.cast] == nil)
-        #expect(BarLayout.frames(width: 500, mode: .audio, cast: true)[.cast] != nil)
+        #expect(BarLayout.frames(width: 500, mode: .compact)[.cast] == nil)
+        #expect(BarLayout.frames(width: 500, mode: .compact, cast: true)[.cast] != nil)
     }
 
     @Test func theSeekBarShrinksByTheButtonBeforeItIsWideEnough() {
@@ -84,10 +84,10 @@ import Testing
         #expect(Theme.osdW == 760)
         #expect(CastStatusView.pillWidth(textWidth: 900, maxWidth: 300) == 300)
         let below = Theme.osdTop + Theme.osdPillH + 8
-        #expect(CastStatusView.top(areaHeight: 600, pip: false, audio: false) == (600 - Theme.osdPillH) / 2)
-        #expect(CastStatusView.top(areaHeight: 100, pip: false, audio: false) == below, "a small window")
-        #expect(CastStatusView.top(areaHeight: 600, pip: false, audio: true) == below)
-        #expect(CastStatusView.top(areaHeight: 600, pip: true, audio: false) == Theme.pipOsdTop + Theme.osdPillH + 8)
+        #expect(CastStatusView.top(areaHeight: 600, pip: false, compact: false) == (600 - Theme.osdPillH) / 2)
+        #expect(CastStatusView.top(areaHeight: 100, pip: false, compact: false) == below, "a small window")
+        #expect(CastStatusView.top(areaHeight: 600, pip: false, compact: true) == below)
+        #expect(CastStatusView.top(areaHeight: 600, pip: true, compact: false) == Theme.pipOsdTop + Theme.osdPillH + 8)
     }
 
     @Test func noticesSayWhatHappenedAndHowSerious() {

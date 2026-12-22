@@ -8,9 +8,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
-use lanterna_core::ThumbnailGenerator;
 use lanterna_core::cast::http::remote::RemoteThumbnail;
 use lanterna_core::engine::mpv::MpvLib;
+use lanterna_core::media::formats::playback_kind_of_path;
+use lanterna_core::media::profile::Artwork;
+use lanterna_core::{MediaProfile, ThumbnailGenerator};
 use lanterna_kit::platform::com::Apartment;
 use windows::Win32::Foundation::{E_INVALIDARG, GENERIC_READ, HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Imaging::{
@@ -233,14 +235,14 @@ fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path, hwnd_raw: isize, messag
 }
 
 fn recent_image(generator: &ThumbnailGenerator, path: &Path, position: f64) -> Option<Image> {
-    let audio =
-        lanterna_core::media::formats::kind_of_path(path) == Some(lanterna_core::MediaKind::Audio);
-    let thumbnail = if audio {
+    let profile = MediaProfile::for_kind(playback_kind_of_path(path));
+    let cover = profile.artwork == Artwork::Cover;
+    let thumbnail = if cover {
         generator.cover_art(path).ok().flatten()
     } else {
         generator.thumbnail_at(path, position).ok()
     }?;
-    decode(&thumbnail, audio).ok()
+    decode(&thumbnail, cover).ok()
 }
 
 fn produce(

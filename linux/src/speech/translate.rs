@@ -122,7 +122,12 @@ pub fn spawn(cfg: Config) -> std::io::Result<()> {
         .spawn(move || {
             let (events, session, slot) =
                 (Arc::clone(&cfg.events), cfg.session, Arc::clone(&cfg.slot));
-            let outcome = run(&cfg);
+            // A panic must still end the run: the window waits for this event.
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&cfg)))
+                .unwrap_or_else(|_| {
+                    log::error!("translate: run {session} panicked");
+                    TOutcome::Failed(TFail::Unknown)
+                });
             slot.kill();
             log::info!("translate: run {session} ended: {outcome:?}");
             events.push(SpeechEvent::Translate(TranslateEvent::Finished {

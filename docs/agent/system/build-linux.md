@@ -5,15 +5,15 @@ description: How the Linux app builds, installs and ships: Cargo and GTK4 depend
 tags: [linux, build, flatpak, gtk4]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T16:07:04+01:00
+timestamp: 2026-12-22T17:11:38+01:00
 covers: [linux/Cargo.toml, linux/Cargo.lock, linux/build.rs, linux/flatpak/**, linux/data/**, linux/tools/**, linux/src/tests.rs]
-src_hash: be16fa1b907b
+src_hash: 312959518c89
 ---
 PURPOSE: Build `lanterna` (GTK 4 + libadwaita, Rust) on Linux, install it for one user or as a Flatpak, publish the Flatpak through Lanterna's own GPG-signed repository, and develop it from a Mac in a Fedora VM. Targets Fedora GNOME on Wayland first.
 ENTRY: `cd linux && cargo build --release` → `linux/target/release/lanterna`; `linux/tools/install-local.sh`; `flatpak-builder ... linux/flatpak/io.github.franz_89.lanterna-player.yml`; `linux/flatpak/build-repo.sh`; `linux/tools/vm/vm.sh`
 FLOW:
 1. Build dependencies (Fedora): `gcc git rsync ffmpeg rustup gtk4-devel libadwaita-devel libepoxy-devel libsecret-devel 'pkgconfig(mpv)' mpv-libs` (ffmpeg from RPM Fusion). GTK >= 4.20 and libadwaita >= 1.8 (crate features `v4_20`, `v1_8`).
-2. `linux/build.rs`: loads `shared/i18n` and `linux/i18n`, requires the same language set, validates each against its own Italian file, merges (a Linux key may not repeat a shared key), writes `i18n.rs`; generates `theme.rs` from `shared/theme/theme.toml` (see system/shared-generators). Helpers come from `shared/build/*.rs` through `#[path]`.
+2. `linux/build.rs`: loads `shared/i18n` and `linux/i18n`, requires the same language set, validates each against its own Italian file, merges (a Linux key may not repeat a shared key), writes `i18n.rs` (with `KEY_NAMES`, the key names in `Key` order, for `i18n::text_named`); generates `theme.rs` from `shared/theme/theme.toml` (see system/shared-generators). Helpers come from `shared/build/*.rs` through `#[path]`.
 3. `tools/install-local.sh [--binary path | --uninstall]`: builds release, installs binary to `~/.local/bin`, the desktop file, metainfo and icons (16 to 512 px) under `$XDG_DATA_HOME`, refreshes caches; `--uninstall` removes exactly those files.
 4. Flatpak (`linux/flatpak/io.github.franz_89.lanterna-player.yml`): runtime `org.gnome.Platform` 51, rust-stable SDK extension. Modules in order: libass, uchardet, FFmpeg (LGPL, small encoder/muxer set: png, mjpeg, aac, ac3, srt, VA-API h264/hevc, pcm for subtitle audio, the `spdif` muxer for audio passthrough; network input limited to http, https, httpproxy, tcp, tls and crypto, TLS by the runtime's GnuTLS, DASH by the runtime's libxml2, no new permission), libplacebo, libdisplay-info (+ hwdata), libmpv (`-Dgpl=false`, no cplayer, GL/EGL, Wayland, VA-API), shaderc, spirv-headers, whisper-cpp (`whisper-server` only, Vulkan), then `lanterna` built offline with `cargo --offline build --release --locked` using `cargo-sources.json`.
 5. `tools/build-speech-runtime.sh <whisper|llama> <out-dir>`: builds `whisper-server` or `llama-server` with Vulkan from pinned sources into `<name>-runtime-linux-<arch>.tar.gz` (+ `.sha256`); run by the whisper-runtime workflow for x86_64 and aarch64 (see system/release-ci). Env `SPEECH_VULKAN` (1/auto/0), `SPEECH_JOBS`.
@@ -21,7 +21,7 @@ FLOW:
 7. VM (Mac with Apple Silicon): `tools/vm/create-vm.sh` (UTM + QEMU, Fedora Cloud aarch64, cloud-init seed from `meta-data` and `user-data.in`), `vm.sh provision` (runs `provision.sh`: GNOME Wayland, RPM Fusion ffmpeg, build deps, Rust), then `vm.sh run <cmd>` (rsync repo to `~/lanterna`, run there) and `vm.sh gui <cmd>` (inside the GNOME session).
 DATA:
 - App id and file names: `io.github.franz_89.lanterna-player` (desktop file, metainfo with `<release>` entries, icons under `data/icons/hicolor/<size>/apps/`).
-- Flatpak sandbox: Wayland + fallback X11, DRI, PulseAudio, `--filesystem=host:ro` (folder playlist and sibling subtitles), `xdg-pictures/Lanterna:create` (screenshots), own name `org.mpris.MediaPlayer2.lanterna`, `--share=network` (DLNA search and HTTP server).
+- Flatpak sandbox: Wayland + fallback X11, DRI, PulseAudio, `--filesystem=host:ro` (folder playlist and reading sibling subtitles; the app cannot save subtitles next to a video there, and says so), `xdg-pictures/Lanterna:create` (screenshots), own name `org.mpris.MediaPlayer2.lanterna`, `--share=network` (DLNA search and HTTP server).
 - Repository: served at `https://lanternaplayer.com/flatpak` (`repo/`, `lanterna.flatpakrepo`, `lanterna-player.flatpakref`); ref `app/io.github.franz_89.lanterna-player/<arch>/stable`; signing key fingerprint `68E0187644BFA42C06520C93B92B0CDA0C43446C` (private key only in the `FLATPAK_GPG_PRIVATE_KEY` secret, public key `flatpak/lanterna-repo.gpg`).
 - The Apache-2.0 licence of the Material Symbols icons (`shared/icons/material/LICENSE`) is installed as `licenses/Material-Symbols-Apache-2.0.txt` and listed in the notices.
 - Licence texts of the built libraries are installed to `/app/share/lanterna/licenses/` plus `THIRD-PARTY-NOTICES.txt`, `THIRD-PARTY-RUST.txt` (generated during the build by `tools/gen-rust-notices.py` from the vendored crates) and `licenses-README.txt` (what the About panel lists); Lanterna's own `LICENSE` goes to `/app/share/licenses/<app-id>/`; keep module licence `install` lines in sync with new modules.

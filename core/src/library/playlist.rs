@@ -8,8 +8,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use super::series;
 use crate::common::util::{canonical_media_path, folder};
 use crate::media::avchd;
-use crate::media::formats::{MediaKind, is_accepted_media_file, is_media_file, kind_of_path};
 pub use crate::media::formats::{VIDEO_EXTENSIONS, is_video_file};
+use crate::media::formats::{
+    album_cover_filter, is_accepted_media_file, is_media_file, kind_of_path, playback_kind_of_path,
+};
 use crate::media::split;
 use crate::video360::insta360::{file_ignoring_case, lrv_original_of, primary_of};
 
@@ -186,17 +188,6 @@ pub struct OpenSelectionPolicy {
     pub skip_directories: bool,
 }
 
-/// Whether `candidate` belongs in the folder playlist of an `opened` file:
-/// opening an image includes photos and videos of the folder, opening a video keeps videos only,
-/// and opening an audio file keeps audio only.
-pub fn same_group(opened: MediaKind, candidate: MediaKind) -> bool {
-    match opened {
-        MediaKind::Image => matches!(candidate, MediaKind::Image | MediaKind::Video),
-        MediaKind::Video => candidate == MediaKind::Video,
-        MediaKind::Audio => candidate == MediaKind::Audio,
-    }
-}
-
 /// Decides what to open from `paths`, keeping their order: first the directories (with
 /// `skip_directories`) and (with `media_first`) the files without a media extension are left out,
 /// then (with `prune_missing`) the missing ones. It only stats paths and never reads a file or a
@@ -214,12 +205,8 @@ pub fn prepare_open(paths: Vec<PathBuf>, policy: OpenSelectionPolicy) -> OpenSel
             .filter(|p| is_media_file(p) || p.is_dir())
             .cloned()
             .collect();
-        if media
-            .iter()
-            .any(|p| kind_of_path(p) == Some(MediaKind::Audio))
-        {
-            media.retain(|p| kind_of_path(p) != Some(MediaKind::Image));
-        }
+        let is_cover = album_cover_filter(&media);
+        media.retain(|p| !is_cover(p));
         paths = if media.is_empty() {
             paths.into_iter().take(1).collect()
         } else {
@@ -342,13 +329,13 @@ impl FolderPlaylist {
             return (Self::new(items, index), opened);
         }
         let path = &primary_of(path);
-        let kind = kind_of_path(path).unwrap_or(MediaKind::Video);
+        let kind = playback_kind_of_path(path);
         let mut items: Vec<PathBuf> = std::fs::read_dir(folder(path))
             .map(|rd| {
                 rd.filter_map(|e| e.ok())
                     .map(|e| e.path())
                     .filter(|p| {
-                        kind_of_path(p).is_some_and(|c| same_group(kind, c))
+                        kind_of_path(p).is_some_and(|c| kind.queues_with(c))
                             && p.is_file()
                             && is_accepted_media_file(p)
                             && !is_hidden_insta360(p)
@@ -421,9 +408,7 @@ impl FolderPlaylist {
             .into_iter()
             .map(|p| p.as_ref().to_path_buf())
             .collect();
-        let has_audio = collected
-            .iter()
-            .any(|p| kind_of_path(p) == Some(MediaKind::Audio));
+        let is_cover = album_cover_filter(&collected);
         let mut items: Vec<PathBuf> = Vec::new();
         let mut seen = std::collections::HashSet::new();
         let mut first_selected = None;
@@ -458,8 +443,7 @@ impl FolderPlaylist {
                 }
                 continue;
             }
-            let queued_cover = has_audio && kind_of_path(path) == Some(MediaKind::Image);
-            if queued_cover || !is_accepted_media_file(path) {
+            if is_cover(path) || !is_accepted_media_file(path) {
                 continue;
             }
             push_path(path, false);

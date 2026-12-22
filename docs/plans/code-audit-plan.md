@@ -12,7 +12,7 @@
 
 ### Step 1. macOS speech bridge
 
-- [ ] Fix the self-deadlock when a translation leaves the download phase, with a regression test (M2-1), and the smaller faults next to it (M2-3 to M2-7, M2-9, M9-2, M9-7, M9-9, M9-10, M9-11)
+- [x] Fix the self-deadlock when a translation leaves the download phase, with a regression test (M2-1), and the smaller faults next to it (M2-3 to M2-7, M2-9, M9-2, M9-7, M9-9, M9-10, M9-11)
 
 ### Step 2. Build, CI and website delivery
 
@@ -24,7 +24,7 @@
 
 ### Step 4. Linux app
 
-- [ ] Subtitles next to the video in the Flatpak, Video menu for audio files, one picture job for the media panel, no menu rebuild while closed, no blocking calls on the main loop, retry after a not-ready translation (L1, L2, L9 findings that are not duplicates, X1-4, X1-5 for Linux)
+- [x] Subtitles next to the video in the Flatpak, Video menu for audio files, one picture job for the media panel, no menu rebuild while closed, no blocking calls on the main loop, retry after a not-ready translation (L1, L2, L9 findings that are not duplicates, X1-4, X1-5 for Linux)
 
 ### Step 5. macOS app
 

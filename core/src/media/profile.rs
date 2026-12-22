@@ -1,8 +1,72 @@
-//! What the player offers for each kind of file. The apps ask for a named ability here instead of comparing kinds,
-//! so a new kind of media is one more row in this table.
+//! What the player offers for each kind of file. The apps and the rest of core ask for a named ability here
+//! instead of comparing kinds, so a new kind of media is one more row in this table. Only `formats.rs`, this file
+//! and the detector in `engine/player/media_info.rs` name a `MediaKind`.
 
 use crate::engine::player::{ImageDetails, MediaInfo};
 use crate::media::formats::MediaKind;
+
+/// How much of the screen the window takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowLayout {
+    /// The normal player window, sized to the picture.
+    Full,
+    /// The small music window: cover, title lines and a compact bar.
+    Compact,
+}
+
+/// Which set of controls the bottom bar shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BarSet {
+    /// The full transport bar with the seek bar and the video buttons.
+    Timeline,
+    /// The compact transport bar of the music window.
+    Compact,
+    /// The picture bar: zoom, rotation and slideshow.
+    Picture,
+}
+
+impl BarSet {
+    /// The set the window shows: the compact bar only in the compact window when it is framed (not full screen,
+    /// not Picture-in-Picture), the timeline bar otherwise.
+    pub const fn shown(self, framed: bool) -> Self {
+        match self {
+            Self::Compact if !framed => Self::Timeline,
+            other => other,
+        }
+    }
+}
+
+/// The picture that stands for a file in the recent files, the OS media controls, the phone remote and the cast
+/// receiver.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Artwork {
+    /// A frame of the file itself (a seek preview, or the picture).
+    Frame,
+    /// The cover art of the file or of its folder.
+    Cover,
+}
+
+/// How the OS media controls present the file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionKind {
+    /// A video.
+    Video,
+    /// A music track: title, artist and album.
+    Music,
+    /// A picture.
+    Picture,
+}
+
+/// How a remembered position applies to the file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResumePolicy {
+    /// The configured rules (minimum position, end margin and duration).
+    Rules,
+    /// The configured rules, but only for a file longer than the audio minimum duration.
+    LongOnly,
+    /// Never remembered.
+    Never,
+}
 
 /// The abilities that depend on the kind of file. Whether a file is open, loading or shown as a sphere is not
 /// part of it: the callers combine those states with these flags.
@@ -48,10 +112,39 @@ pub struct MediaProfile {
     pub ab_loop: bool,
     /// The file can be cast to a TV.
     pub cast: bool,
-    /// The picture can be zoomed and panned.
+    /// The picture can be zoomed and panned. Which shortcuts apply is `keys`.
     pub zoom_pan: bool,
     /// Slideshow stepping applies.
     pub slideshow: bool,
+    /// The sleep timer command and menu apply.
+    pub sleep_timer: bool,
+    /// The intro and series menu applies.
+    pub intro_menu: bool,
+    /// The file has a picture of its own with a size (a video or a photo; a cover does not count).
+    pub picture: bool,
+    /// The engine draws the file with its own picture pipeline (decoded in core, shown by the image view)
+    /// instead of mpv's video output.
+    pub image_pipeline: bool,
+    /// How much of the screen the window takes.
+    pub layout: WindowLayout,
+    /// Which controls the bottom bar shows.
+    pub bar: BarSet,
+    /// Which shortcut scope applies while the file is open.
+    pub keys: KeyScope,
+    /// The picture that stands for the file in the recent files, the media session, the remote and the cast.
+    pub artwork: Artwork,
+    /// How the OS media controls present the file.
+    pub session: SessionKind,
+    /// How a remembered position applies.
+    pub resume: ResumePolicy,
+    /// The file goes in the recent files list.
+    pub history: bool,
+    /// The window can go full screen.
+    pub full_screen: bool,
+    /// The gear (settings) panel is offered.
+    pub gear: bool,
+    /// Playing the file keeps the display awake, not only the PC.
+    pub display_awake: bool,
 }
 
 impl MediaProfile {
@@ -78,6 +171,20 @@ impl MediaProfile {
         cast: true,
         zoom_pan: false,
         slideshow: false,
+        sleep_timer: true,
+        intro_menu: true,
+        picture: true,
+        image_pipeline: false,
+        layout: WindowLayout::Full,
+        bar: BarSet::Timeline,
+        keys: KeyScope::Timed,
+        artwork: Artwork::Frame,
+        session: SessionKind::Video,
+        resume: ResumePolicy::Rules,
+        history: true,
+        full_screen: true,
+        gear: true,
+        display_awake: true,
     };
 
     const AUDIO: Self = Self {
@@ -103,6 +210,20 @@ impl MediaProfile {
         cast: true,
         zoom_pan: false,
         slideshow: false,
+        sleep_timer: true,
+        intro_menu: true,
+        picture: false,
+        image_pipeline: false,
+        layout: WindowLayout::Compact,
+        bar: BarSet::Compact,
+        keys: KeyScope::Timed,
+        artwork: Artwork::Cover,
+        session: SessionKind::Music,
+        resume: ResumePolicy::LongOnly,
+        history: true,
+        full_screen: false,
+        gear: false,
+        display_awake: false,
     };
 
     const IMAGE: Self = Self {
@@ -128,6 +249,20 @@ impl MediaProfile {
         cast: false,
         zoom_pan: true,
         slideshow: true,
+        sleep_timer: false,
+        intro_menu: false,
+        picture: true,
+        image_pipeline: true,
+        layout: WindowLayout::Full,
+        bar: BarSet::Picture,
+        keys: KeyScope::Image,
+        artwork: Artwork::Frame,
+        session: SessionKind::Picture,
+        resume: ResumePolicy::Never,
+        history: false,
+        full_screen: true,
+        gear: true,
+        display_awake: true,
     };
 
     /// The abilities of a kind of file.
@@ -173,21 +308,16 @@ pub enum KeyScope {
     Any,
     /// Active for video, audio and when no file is open.
     Timed,
-    /// Active for pictures (`profile.zoom_pan`), flat or shown as a 360 view: the commands of this
+    /// Active for pictures (`profile.keys`), flat or shown as a 360 view: the commands of this
     /// scope act on the view when there is one.
     Image,
 }
 
 impl KeyScope {
-    /// The active scope for the current player state: `Image` when an open file is a picture
-    /// (`zoom_pan`), whether or not it is shown as a 360 view, `Timed` otherwise (including when no
-    /// file is open).
+    /// The active scope for the current player state: the `keys` of the profile of an open file, whether
+    /// or not it is shown as a 360 view, `Timed` when no file is open.
     pub const fn for_state(has_media: bool, profile: MediaProfile) -> Self {
-        if has_media && profile.zoom_pan {
-            Self::Image
-        } else {
-            Self::Timed
-        }
+        if has_media { profile.keys } else { Self::Timed }
     }
 
     /// True when a binding in `self` acts while `active` is the current scope.
@@ -240,7 +370,7 @@ pub const fn keep_awake(
     if !profile.play_pause || paused || eof_reached {
         return None;
     }
-    if profile.screenshot {
+    if profile.display_awake {
         Some(KeepAwake::Display)
     } else {
         Some(KeepAwake::System)
@@ -294,6 +424,7 @@ mod tests {
         assert!(p.aspect && p.fill_screen && p.rotate && p.view360 && p.auto_hide);
         assert!(p.play_pause && p.timeline && p.volume && p.speed && p.ab_loop && p.cast);
         assert!(!p.zoom_pan && !p.slideshow);
+        assert!(p.sleep_timer && p.intro_menu);
     }
 
     #[test]
@@ -304,6 +435,7 @@ mod tests {
         assert!(!p.aspect && !p.fill_screen && !p.rotate && !p.view360 && !p.auto_hide);
         assert!(p.play_pause && p.timeline && p.volume && p.speed && p.ab_loop && p.cast);
         assert!(!p.zoom_pan && !p.slideshow);
+        assert!(p.sleep_timer && p.intro_menu);
     }
 
     #[test]
@@ -334,6 +466,8 @@ mod tests {
                 && !still.speed
                 && !still.ab_loop
                 && !still.cast
+                && !still.sleep_timer
+                && !still.intro_menu
         );
 
         let short_anim = MediaProfile::for_info(&image_info(true, 0.0));
@@ -348,6 +482,7 @@ mod tests {
                 && long_anim.timeline
         );
         assert!(!long_anim.volume && !long_anim.speed && !long_anim.cast);
+        assert!(!long_anim.sleep_timer && !long_anim.intro_menu);
     }
 
     #[test]
@@ -462,5 +597,77 @@ mod tests {
             keep_awake(true, anim, false, true, true),
             Some(KeepAwake::Display)
         );
+    }
+
+    #[test]
+    fn the_kind_bound_fields_of_every_kind() {
+        let video = MediaProfile::for_kind(MediaKind::Video);
+        assert_eq!(video.layout, WindowLayout::Full);
+        assert_eq!(video.bar, BarSet::Timeline);
+        assert_eq!(video.keys, KeyScope::Timed);
+        assert_eq!(video.artwork, Artwork::Frame);
+        assert_eq!(video.session, SessionKind::Video);
+        assert_eq!(video.resume, ResumePolicy::Rules);
+        assert!(video.picture && !video.image_pipeline);
+        assert!(video.history && video.full_screen && video.gear && video.display_awake);
+
+        let audio = MediaProfile::for_kind(MediaKind::Audio);
+        assert_eq!(audio.layout, WindowLayout::Compact);
+        assert_eq!(audio.bar, BarSet::Compact);
+        assert_eq!(audio.keys, KeyScope::Timed);
+        assert_eq!(audio.artwork, Artwork::Cover);
+        assert_eq!(audio.session, SessionKind::Music);
+        assert_eq!(audio.resume, ResumePolicy::LongOnly);
+        assert!(!audio.picture && !audio.image_pipeline);
+        assert!(audio.history && !audio.full_screen && !audio.gear && !audio.display_awake);
+
+        let image = MediaProfile::for_kind(MediaKind::Image);
+        assert_eq!(image.layout, WindowLayout::Full);
+        assert_eq!(image.bar, BarSet::Picture);
+        assert_eq!(image.keys, KeyScope::Image);
+        assert_eq!(image.artwork, Artwork::Frame);
+        assert_eq!(image.session, SessionKind::Picture);
+        assert_eq!(image.resume, ResumePolicy::Never);
+        assert!(image.picture && image.image_pipeline);
+        assert!(!image.history && image.full_screen && image.gear && image.display_awake);
+    }
+
+    #[test]
+    fn the_compact_bar_shows_only_in_a_framed_window() {
+        assert_eq!(BarSet::Compact.shown(true), BarSet::Compact);
+        assert_eq!(BarSet::Compact.shown(false), BarSet::Timeline);
+        assert_eq!(BarSet::Timeline.shown(true), BarSet::Timeline);
+        assert_eq!(BarSet::Timeline.shown(false), BarSet::Timeline);
+        assert_eq!(BarSet::Picture.shown(true), BarSet::Picture);
+        assert_eq!(BarSet::Picture.shown(false), BarSet::Picture);
+    }
+
+    #[test]
+    fn an_animation_keeps_the_kind_bound_fields_of_a_picture() {
+        let still = MediaProfile::for_kind(MediaKind::Image);
+        let anim = MediaProfile::for_info(&image_info(true, 12.0));
+        assert_eq!(
+            (anim.layout, anim.bar, anim.keys, anim.artwork, anim.session),
+            (
+                still.layout,
+                still.bar,
+                still.keys,
+                still.artwork,
+                still.session
+            )
+        );
+        assert_eq!((anim.resume, anim.history), (still.resume, still.history));
+    }
+
+    #[test]
+    fn key_scope_is_the_profile_keys_only_while_a_file_is_open() {
+        for kind in MediaKind::ALL {
+            let mut profile = MediaProfile::for_kind(kind);
+            assert_eq!(KeyScope::for_state(true, profile), profile.keys);
+            assert_eq!(KeyScope::for_state(false, profile), KeyScope::Timed);
+            // `zoom_pan` only says the picture can be zoomed.
+            profile.zoom_pan = !profile.zoom_pan;
+            assert_eq!(KeyScope::for_state(true, profile), profile.keys);
+        }
     }
 }

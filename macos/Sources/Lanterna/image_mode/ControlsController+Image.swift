@@ -14,9 +14,6 @@ extension ControlsController {
     /// A picture is open and flat: zoom and pan act on the picture itself.
     var isFlatPicture: Bool { isImageScope && !look.is360 }
 
-    /// The bar is the picture bar (a 360 picture keeps it, with the zoom and rotation off).
-    var hasImageBar: Bool { hasMedia && profile.zoomPan }
-
     /// The zoom and pan of the picture now.
     var imageViewState: ImageViewState? { isFlatPicture ? player?.currentImageView() : nil }
 

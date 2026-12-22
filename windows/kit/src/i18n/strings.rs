@@ -108,6 +108,13 @@ pub fn text_in(lang: Lang, key: Key) -> &'static str {
     TEXT[lang as usize][key as usize]
 }
 
+/// The text of the catalog entry called `id` (the `snake_case` name in `shared/i18n`), for the labels core
+/// names by id, such as the file types of the open dialog.
+pub fn text_by_id(id: &str) -> Option<&'static str> {
+    let index = KEY_IDS.iter().position(|known| *known == id)?;
+    Some(TEXT[language() as usize][index])
+}
+
 /// The text of `key` with its `{name}` placeholders replaced by `values`.
 pub fn text_with(key: Key, values: &[(&str, &str)]) -> String {
     format_text(key, values)
@@ -147,9 +154,6 @@ text_functions! {
     open_file => OpenFile,
     open_dialog_title => OpenDialogTitle,
     media_files => MediaFiles,
-    video_files => VideoFiles,
-    audio_files => AudioFiles,
-    image_files => ImageFiles,
     all_files => AllFiles,
     menu_screenshot => MenuScreenshot,
     menu_audio => MenuAudio,

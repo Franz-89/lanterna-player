@@ -5,6 +5,7 @@ use crate::controls::bottom_bar::BarMode;
 use crate::controls::thumb::CoverArt;
 use crate::draw::Ui;
 use crate::platform::util::Rect;
+use lanterna_core::media::profile::{BarSet, WindowLayout};
 use std::cell::Cell;
 use std::sync::Arc;
 
@@ -16,16 +17,19 @@ pub(crate) struct AudioView {
 }
 
 impl Ui {
-    pub fn set_audio_mode(&mut self, on: bool, compact: bool) {
-        let mode = if on && compact {
-            BarMode::Audio
-        } else {
-            BarMode::Full
-        };
-        if self.audio.is_some() == on && (!on || self.bar.mode == mode) {
+    /// Shows the compact view (cover and text lines) for the compact layout and the bar of `bar`, the bar set of
+    /// the open file; `framed` is true while the compact window is at its compact size. Picture-in-Picture
+    /// keeps its bar: leaving it is the PiP switch's.
+    pub fn set_layout(&mut self, layout: WindowLayout, bar: BarSet, framed: bool) {
+        let compact = layout == WindowLayout::Compact;
+        if !compact && self.bar.mode == BarMode::Pip {
             return;
         }
-        self.audio = on.then(|| self.audio.take().unwrap_or_default());
+        let mode = BarMode::of(bar, framed);
+        if self.audio.is_some() == compact && self.bar.mode == mode {
+            return;
+        }
+        self.audio = compact.then(|| self.audio.take().unwrap_or_default());
         if let Some(audio) = &self.audio {
             audio.dirty.set(true);
         }
@@ -53,7 +57,7 @@ impl Ui {
         let audio = self.audio.as_ref()?;
         Some(audio::Layout::new(
             self.client_dip(),
-            self.bar.mode == BarMode::Audio,
+            self.bar.mode == BarMode::Compact,
             !audio.details.is_empty(),
         ))
     }

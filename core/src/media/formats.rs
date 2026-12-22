@@ -12,6 +12,72 @@ pub enum MediaKind {
     Image,
 }
 
+impl MediaKind {
+    /// Every kind, in the order the open dialogs list them.
+    pub const ALL: [MediaKind; 3] = [MediaKind::Video, MediaKind::Audio, MediaKind::Image];
+
+    /// The extensions of this kind, lowercase without the dot.
+    pub const fn extensions(self) -> &'static [&'static str] {
+        match self {
+            MediaKind::Video => VIDEO_EXTENSIONS,
+            MediaKind::Audio => AUDIO_EXTENSIONS,
+            MediaKind::Image => IMAGE_EXTENSIONS,
+        }
+    }
+
+    /// Whether a file of kind `candidate` belongs in the folder playlist of an opened file of this kind:
+    /// opening an image includes photos and videos of the folder, opening a video keeps videos only, and
+    /// opening an audio file keeps audio only.
+    pub const fn queues_with(self, candidate: MediaKind) -> bool {
+        match self {
+            MediaKind::Image => matches!(candidate, MediaKind::Image | MediaKind::Video),
+            MediaKind::Video => matches!(candidate, MediaKind::Video),
+            MediaKind::Audio => matches!(candidate, MediaKind::Audio),
+        }
+    }
+
+    /// Whether a file of this kind is only the album cover when `other` is in the same selection, and so is not
+    /// queued: pictures next to audio files.
+    pub const fn is_cover_beside(self, other: MediaKind) -> bool {
+        match self {
+            MediaKind::Image => matches!(other, MediaKind::Audio),
+            MediaKind::Video | MediaKind::Audio => false,
+        }
+    }
+
+    /// Whether the extension alone settles that a file of this kind is not a picture, so its content is not
+    /// sniffed for one.
+    const fn never_a_picture(self) -> bool {
+        match self {
+            MediaKind::Video | MediaKind::Audio => true,
+            MediaKind::Image => false,
+        }
+    }
+}
+
+/// What an open dialog offers for one kind: the label of its file type and its extensions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KindFormats {
+    pub kind: MediaKind,
+    /// The key of the label in the shared translation catalogs (`shared/i18n/*.toml`).
+    pub label_key: &'static str,
+    pub extensions: &'static [&'static str],
+}
+
+/// The file types of the open dialogs, in dialog order. The "all media files" entry is the union of these
+/// and comes first; the apps build it by looping.
+pub fn openable() -> [KindFormats; 3] {
+    MediaKind::ALL.map(|kind| KindFormats {
+        kind,
+        label_key: match kind {
+            MediaKind::Video => "video_files",
+            MediaKind::Audio => "audio_files",
+            MediaKind::Image => "image_files",
+        },
+        extensions: kind.extensions(),
+    })
+}
+
 /// Extensions treated as video, lowercase without the dot.
 pub const VIDEO_EXTENSIONS: &[&str] = &[
     "mkv", "mk3d", "mp4", "m4v", "mov", "qt", "3gp", "3g2", "avi", "divx", "webm", "wmv", "asf",
@@ -58,6 +124,26 @@ pub fn kind_of_path(path: &Path) -> Option<MediaKind> {
         Some(MediaKind::Image)
     } else {
         None
+    }
+}
+
+/// The kind a file is played as: unknown extensions are handed to mpv, which plays them as video.
+pub fn playback_kind_of_path(path: &Path) -> MediaKind {
+    kind_of_path(path).unwrap_or(MediaKind::Video)
+}
+
+/// True when the extension names a kind that is never a picture (a video or audio file), so the content
+/// is not sniffed for one. A name without a known extension may still be a picture.
+pub fn extension_rules_out_picture(path: &Path) -> bool {
+    kind_of_path(path).is_some_and(MediaKind::never_a_picture)
+}
+
+/// Which files of a selection are only the album cover of the audio next to them and are not queued.
+pub fn album_cover_filter(paths: &[PathBuf]) -> impl Fn(&Path) -> bool + use<> {
+    let kinds: Vec<MediaKind> = paths.iter().filter_map(|p| kind_of_path(p)).collect();
+    move |path| {
+        kind_of_path(path)
+            .is_some_and(|kind| kinds.iter().any(|&other| kind.is_cover_beside(other)))
     }
 }
 
