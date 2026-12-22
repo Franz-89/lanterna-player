@@ -293,7 +293,7 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
         Timing.markLoaded()
         Timing.mark("fileLoaded")
         DispatchQueue.main.async { [self] in
-            endOpening()
+            lock.withLock { gate.loaded() }
             if let handler = onFileLoaded {
                 handler(info)
             } else {

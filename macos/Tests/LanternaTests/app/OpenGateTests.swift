@@ -8,17 +8,25 @@ final class OpenGateTests: XCTestCase {
         XCTAssertFalse(gate.isLoading)
         gate.began()
         XCTAssertTrue(gate.isLoading)
-        gate.settled()
+        gate.loaded()
         XCTAssertFalse(gate.isLoading)
     }
 
-    func testTheLoadOfAnOlderFileDoesNotEndANewerRequest() {
+    func testAnOpenReplacedBeforeItsFileLoadedDoesNotKeepTheMenusGrey() {
         var gate = OpenGate()
-        gate.began()   // A
-        gate.began()   // B
-        gate.settled() // A loaded
+        gate.began()  // A, replaced: it never reports
+        gate.began()  // B
+        gate.loaded() // B
+        XCTAssertFalse(gate.isLoading)
+    }
+
+    func testARefusedOpenDoesNotEndANewerRequest() {
+        var gate = OpenGate()
+        gate.began()
+        gate.began()
+        gate.settled()
         XCTAssertTrue(gate.isLoading)
-        gate.settled() // B loaded
+        gate.loaded()
         XCTAssertFalse(gate.isLoading)
     }
 
@@ -33,7 +41,7 @@ final class OpenGateTests: XCTestCase {
         // The report carries no path: a folder, an AVCHD folder, a symlink or an Insta360 preview settles like a file.
         var gate = OpenGate()
         gate.began()
-        gate.settled()
+        gate.loaded()
         XCTAssertEqual(gate.pending, 0)
     }
 
