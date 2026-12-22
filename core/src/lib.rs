@@ -9,6 +9,7 @@ pub mod common;
 pub mod engine;
 pub mod error;
 pub mod image;
+pub mod input;
 pub mod library;
 pub mod media;
 pub mod model3d;
