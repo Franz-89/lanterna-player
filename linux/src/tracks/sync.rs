@@ -153,7 +153,7 @@ impl Inner {
             return;
         };
         let path = info.path;
-        let cache = self.speech.borrow().dirs.subtitles.join("sync");
+        let cache = self.speech.borrow().dirs().subtitles.join("sync");
         let stop = Arc::new(AtomicBool::new(false));
         self.sync.borrow_mut().job = Some(Job {
             stop: Arc::clone(&stop),
@@ -234,7 +234,7 @@ impl Inner {
 
     /// Goes back to the subtitles as they were before the alignment.
     pub(crate) fn undo_subtitle_sync(self: &Rc<Self>) {
-        self.auto_user_chose_subtitle();
+        self.speech_tell(crate::speech::Input::UserChoseSubtitle);
         let Some((path, load)) = self.controller.media().map(|m| (m.path, m.loaded_at)) else {
             return;
         };
@@ -269,7 +269,7 @@ impl Inner {
                 self.show_sync_progress(percent);
             }
             Event::Ready(stop, request, synced) if self.active_subtitle_sync(&stop) => {
-                self.auto_user_chose_subtitle();
+                self.speech_tell(crate::speech::Input::UserChoseSubtitle);
                 let bridge = self.controller.bridge();
                 self.controller
                     .on_player("apply synchronized subtitles", move |p| {

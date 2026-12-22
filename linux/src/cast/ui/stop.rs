@@ -64,6 +64,7 @@ impl Inner {
         }
         self.sync_bar();
         self.refresh_cast_menus();
+        self.speech_surroundings_changed();
         self.schedule_idle();
     }
 

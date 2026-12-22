@@ -251,6 +251,16 @@ pub enum PlayerWork {
     ShowSubtitles(bool),
 }
 
+impl PlayerWork {
+    /// The title of the track it adds, for the application to word.
+    pub fn title(&self) -> Option<&TrackTitle> {
+        match self {
+            PlayerWork::Swap { title, .. } => Some(title),
+            _ => None,
+        }
+    }
+}
+
 /// Whether the user took the subtitles of a file load into their own hands. Shared with the commands on
 /// the player's queue: they may run long after they were asked for.
 #[derive(Debug, Clone, Default)]
@@ -1048,8 +1058,13 @@ impl Controller {
         self.hardware.as_ref()
     }
 
+    /// The processor check measured under a debug override: it counts for this session only.
+    pub fn session_check(&self) -> Option<&CpuCheck> {
+        self.session_check.as_ref()
+    }
+
     /// The processor checks known.
-    pub fn verdicts(&self) -> Verdicts {
+    fn verdicts(&self) -> Verdicts {
         Verdicts {
             saved: self.settings.translation_cpu_check.clone(),
             session: self.session_check.clone(),

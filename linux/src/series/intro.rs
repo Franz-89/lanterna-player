@@ -61,7 +61,7 @@ fn lower_priority() {
 
 impl Inner {
     fn intro_dir(&self) -> PathBuf {
-        self.speech.borrow().dirs.data.join("intro")
+        self.speech.borrow().dirs().data.join("intro")
     }
 
     /// The open file when its sound can be fingerprinted: a local video with a selected internal

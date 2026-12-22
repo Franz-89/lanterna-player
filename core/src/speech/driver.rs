@@ -333,8 +333,8 @@ pub struct PlayerJob<P: Platform> {
 }
 
 impl<P: Platform> PlayerJob<P> {
-    /// Runs the command. `title` words the title of a track.
-    pub fn run(mut self, player: &Player, title: impl FnOnce(&TrackTitle) -> String) {
+    /// Runs the command. `title` words the one of [`PlayerWork::title`].
+    pub fn run(mut self, player: &Player, title: &str) {
         let Some(work) = self.work.take() else {
             return;
         };
@@ -359,7 +359,7 @@ impl<P: Platform> PlayerJob<P> {
                 let mut gone: Vec<String> = remove.iter().map(|p| text(p)).collect();
                 gone.push(add.clone());
                 let select = select && !unless.is_some_and(|chose| chose.get());
-                let added = player.replace_external_subtitle(&gone, &add, &title(&what), select);
+                let added = player.replace_external_subtitle(&gone, &add, title, select);
                 if let Err(e) = &added {
                     log::warn!("speech: cannot add the subtitles: {e}");
                 }

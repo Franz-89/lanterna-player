@@ -3,9 +3,6 @@
 //! processors, vector instructions, system memory) come from `/proc`, which the Flatpak sandbox
 //! leaves readable.
 
-use std::sync::Arc;
-
-pub use lanterna_core::speech::hardware::known;
 use lanterna_core::speech::hardware::{self, Reading};
 #[cfg(test)]
 pub use lanterna_core::speech::model_policy::GpuInfo;
@@ -16,13 +13,6 @@ pub use lanterna_core::speech::model_policy::{CpuInfo, GIB, Hardware};
 /// card".
 pub fn read() -> Reading {
     hardware::read(probe_cpu)
-}
-
-/// The hardware of this computer, read once (the answer is kept). Loads the graphics driver, so call
-/// it from a worker thread. A card that cannot be listed counts as none: the window has no way to
-/// show that it is not known yet.
-pub fn hardware() -> Arc<Hardware> {
-    hardware::read_settled(probe_cpu)
 }
 
 /// The memory the system can give a program now, in bytes (`MemAvailable`).

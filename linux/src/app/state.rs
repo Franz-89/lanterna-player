@@ -214,12 +214,9 @@ pub(crate) struct Inner {
     pub(crate) cast: RefCell<crate::cast::CastState>,
     /// What the cast worker threads report, for the main loop.
     pub(crate) cast_events: std::sync::Arc<crate::cast::Events>,
-    /// The generated subtitles: the run, the track and what the worker threads report.
+    /// The generated and translated subtitles: what the controller of the core knows, its worker
+    /// threads, and what is on screen of them.
     pub(crate) speech: RefCell<crate::speech::speech_ui::SpeechUi>,
-    /// The translation of subtitles: the run and the translated track.
-    pub(crate) translate: RefCell<crate::speech::translate_ui::TranslateUi>,
-    /// Automatic translation: the question, the option's runs and the indicator.
-    pub(crate) auto: RefCell<crate::speech::auto_translate_ui::AutoUi>,
     /// The audio alignment of the subtitles that runs, if one does.
     pub(crate) sync: RefCell<crate::tracks::sync::SubtitleSyncUi>,
     /// Skip button, next episode and sleep timer.
@@ -269,7 +266,6 @@ pub fn stop_speech() {
         inner.cancel_subtitle_sync(false);
         inner.intro_closed();
         inner.speech_shutdown();
-        inner.translate_shutdown();
     }
 }
 
@@ -294,9 +290,8 @@ impl Controls {
             cast_events: crate::cast::Events::new(),
             speech: RefCell::new(crate::speech::speech_ui::SpeechUi::new(
                 crate::speech::Dirs::resolve(),
+                !controller.persists(),
             )),
-            translate: RefCell::new(crate::speech::translate_ui::TranslateUi::new()),
-            auto: RefCell::default(),
             sync: RefCell::default(),
             series: RefCell::new(crate::series::Series::new()),
             remote: RefCell::new(crate::remote::Remote::new()),

@@ -13,8 +13,8 @@ use lanterna_core::speech::hardware::Reading;
 use lanterna_core::speech::model_policy::TranslationPolicy;
 use lanterna_core::speech::platform::{Platform, Sentence};
 use lanterna_core::speech::process::{ServerLaunch, TiedChild};
-use lanterna_core::speech::run::{self, SpeechEvent};
-use lanterna_core::speech::{texts, translate_worker, worker};
+use lanterna_core::speech::run::SpeechEvent;
+use lanterna_core::speech::texts;
 
 use super::{Events, gpu, models, translate};
 use crate::i18n::{self, Key};
@@ -30,9 +30,8 @@ impl LinuxPlatform {
     }
 }
 
-pub type Handle = run::Handle<TiedChild>;
-pub type GenerationConfig = worker::Config<LinuxPlatform>;
-pub type TranslationConfig = translate_worker::Config<LinuxPlatform>;
+#[cfg(test)]
+pub type Handle = lanterna_core::speech::run::Handle<TiedChild>;
 
 /// Makes the kernel kill the child when its parent goes away, so a crash of Lanterna cannot leave a
 /// server or an ffmpeg behind.

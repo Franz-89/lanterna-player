@@ -13,7 +13,7 @@ impl Inner {
         let current = self.controller.state().subtitle_track;
         self.cancel_subtitle_sync(false);
         self.s.borrow_mut().last_secondary_subtitle = None;
-        self.auto_user_chose_subtitle();
+        self.speech_tell(crate::speech::Input::UserChoseSubtitle);
         let ids: Vec<i64> = subs.iter().map(|t| t.id).collect();
         let next =
             next_track_id(&ids, current, true).and_then(|id| subs.iter().find(|t| t.id == id));
