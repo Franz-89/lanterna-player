@@ -5,9 +5,9 @@ description: The short clip of a photo (Google, Samsung, HEIF, iPhone) - how it 
 tags: [core, windows, macos, linux, image, playback, playlist]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T19:01:43+01:00
+timestamp: 2026-12-22T19:59:35+01:00
 covers: [core/src/image/motion.rs, core/src/image/motion/**, core/src/common/xmp.rs, core/src/engine/player/motion.rs, core/src/engine/player/clip_steps.rs, core/tests/integration/motion.rs]
-src_hash: 20f12dd61846
+src_hash: 65feb1845102
 ---
 PURPOSE: play the clip that a phone stores with a photo, once and with sound, then show the photo again as it was.
 ENTRY: `find_motion(path, &ImageMeta)` (core/src/image/motion.rs); `Player::toggle_motion`, `play_motion`, `stop_motion`, `motion_available` (engine/player/motion.rs); `Shared::step_playlist` (engine/player/clip_steps.rs).
@@ -23,6 +23,7 @@ RULES:
 - While the clip plays apps hear only `PlaybackState.motion`: no end, pause, track, size or restart (`motion_event`, `ImageViewCtrl::motion_active`, `visible_tracks`).
 - Zoom, pan and the user's rotation stay: mpv applies them to the clip relative to its own size and rotation.
 - A better rendering that is ready while the clip plays waits for the picture (`swap_in`, features/image-formats).
+- While a TV holds the player back (`Player::set_waiting`, features/cast-session) the clip starts paused and the picture comes back paused: it never sounds over a TV that is not silent yet.
 - Next, previous, slideshow and automatic advance skip the `.mov` of a photo in the playlist. The playlist panel lists it, and opening it plays it as a video. Verdicts live in `FolderPlaylist` (`remembered_clip`).
 - Offered for still pictures from local files, not in a 360 view. Bar button (before Slideshow) and context menu entry exist only then, the item of the macOS menu bar is disabled; key L does nothing otherwise. The entry's label says what it does now, so it carries no check.
 - Sleep guard: apps pass `PlaybackState::picture_in_motion()` as `slideshow` to `keep_awake`.

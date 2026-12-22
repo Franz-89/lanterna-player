@@ -5,9 +5,9 @@ description: The cast mode of an app window in core (Cast and its pure reducer, 
 tags: [cast, controller, state-machine]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T19:46:44+01:00
+timestamp: 2026-12-22T19:59:35+01:00
 covers: [core/src/cast/session.rs, core/src/cast/session/**, core/src/cast/interfaces.rs, core/src/cast/interfaces/**, core/tests/cast_session.rs, core/src/cast/controller.rs, core/src/cast/controller/**, core/src/cast/machine.rs, core/src/cast/machine/**, core/src/cast/jobs.rs, core/src/cast/jobs/**, core/src/cast/children.rs, core/src/cast/children/**, core/tests/cast_controller.rs, core/tests/dlna.rs, core/examples/dlna_cast.rs, core/src/cast/mod.rs]
-src_hash: fd430c473118
+src_hash: 8acd53c7aa1c
 ---
 PURPOSE: cast the open file to one DLNA TV and turn the window into its remote control. Core holds everything that is the same on Windows, macOS and Linux; the apps keep texts, menus, timers, the event queue and the step before a start (Windows firewall).
 ENTRY: core/src/cast/mod.rs (re-exports `CastController`, `CastListener`, `CastSource`, `ControllerConfig`, `FfmpegObserver`)
@@ -32,7 +32,7 @@ CONTRACT: `CastListener` (state, position, loaded, error, subtitle_unavailable, 
 RULES:
 - Never play here over a TV that still plays, never leave a TV playing after the app closes, never lose the position. The position of the TV is handed to the player while casting (`Player::set_position_elsewhere`), so it is the one saved for the file whatever ends the app.
 - A TV reports 0 while it loads, until it has jumped to the start, and once stopped: `Machine` ignores those (`accepts_position`: within 5 s of the start asked for, or after 8 s of playing for a TV that cannot jump).
-- While a TV plays, or a file waits for one to be silent, the player does not start in any way (`Player::set_waiting`, set by `Cast`): a file opened at the end of another one would unpause itself. A file that had ended goes on from the TV's position, not from the beginning.
+- While a TV plays, or a file waits for one to be silent, the player does not start in any way (`Player::set_waiting`, set by `Cast`): a file opened at the end of another one would unpause itself. A file that had ended goes on from the TV's position, not from the beginning. A `Cast` that is dropped clears the flag, and the clip of a motion photo respects it too.
 - Before the TV has played or the user has jumped, the position that counts is the one here (a finished file starts at 0 on the TV but keeps its place here).
 - Commands before the connection or while leaving change nothing, and the apps show nothing for them (`Cast::takes_commands`). A jump while a load is on its way goes out after it (`Report::Started`).
 - Without ffmpeg only a file the TV plays as it is can be cast: a remux or a conversion fails with `CastError::NoFfmpeg` before the TV is told anything (`ControllerConfig::has_ffmpeg`). Seek stays in `[0, duration - 1]`; volume is a whole number 0 to 100; mute is volume 0, gives back at least 10, and any volume above 0 ends it.
