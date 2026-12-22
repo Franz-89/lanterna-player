@@ -5,9 +5,9 @@ description: Player facade over libmpv in core: load, transport, options, state 
 tags: [core, playback, mpv]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T17:30:54+01:00
+timestamp: 2026-12-22T18:34:45+01:00
 covers: [core/src/engine.rs, core/src/engine/player.rs, core/src/engine/player/bitstream.rs, core/src/engine/player/load.rs, core/src/engine/player/transport.rs, core/src/engine/player/options.rs, core/src/engine/player/types.rs, core/src/engine/player/media_info.rs, core/src/engine/player/speed_watch.rs, core/src/engine/player/level.rs, core/src/engine/player/dialogue.rs, core/src/engine/player/view.rs, core/src/engine/player/subtitle_style.rs, core/src/engine/player/tests.rs, core/src/common/time_format.rs, core/src/common/time_format/**, core/tests/integration/playback.rs, core/tests/integration/passthrough.rs, core/tests/integration/spatial.rs]
-src_hash: deb73f02e6e1
+src_hash: 64730f0ec853
 ---
 PURPOSE: one UI-agnostic `Player` that all three apps drive. It owns one libmpv handle, one event thread, playback state, per-file track/option choice, resume, network source identity, the folder playlist and the 360 view. Apps only draw and marshal callbacks; they never talk to libmpv directly.
 ENTRY: `core/src/engine/player.rs` Player::new(PlayerConfig, Arc<dyn PlayerListener>) → Arc<Player>; Player::shutdown (also on Drop)
@@ -46,7 +46,7 @@ RULES:
 - Work done for a superseded load is dropped by comparing `generation`. `seek_loaded_file` validates `MediaInfo::loaded_at` and submits an asynchronous seek under the file lock. The event loop logs failed command replies and discards successful replies.
 - A manual projection override applies to one recording; the LRV preview and the reload of the original count as the same recording.
 - Dialogue filter label `@lanterna-dialogue`: compressor, or centre-weighted stereo downmix when source has >2 channels and output is stereo; re-evaluated when channel counts change.
-- Subtitle bottom inset uses `sub-pos` (moves text and ASS alike); `subtitle_pos_for_inset` converts pixels against a 720-high reference margin of 22.
+- Subtitle bottom inset uses `sub-pos` (moves text and ASS alike); `subtitle_pos_for_inset` (public, re-exported from the crate root) converts pixels against a 720-high reference margin of 22; Linux calls it too to send an inset only when the whole-percent value changes. `volume_limit(casting)`, `step_volume` and `VOLUME_NORMAL` (transport.rs) give the largest volume the controls reach (`VOLUME_MAX` here, 100 while casting) and the stepping rule; the apps and the phone remote use them.
 - `hardware_decoding` toggled during a merged Insta360 file is applied on the next ordinary file (`hwdec_resync`).
 - `format_clock` (core/src/common/time_format.rs): `mm:ss`, `h:mm:ss` from 1 h, floors, non-finite or negative → `00:00`; `format_clock_compact` shares the formatter without leading zero on minutes (`m:ss` / `h:mm:ss`).
 - `Player::is_loaded_at(loaded_at)` tells whether the open file is the load that reported that instant, for requests that must not act on another file (skip seek, next episode).

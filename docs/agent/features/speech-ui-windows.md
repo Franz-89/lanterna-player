@@ -5,14 +5,15 @@ description: The Win32 side of generated and translated subtitles - worker threa
 tags: [speech, windows, whisper, llama, translation]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T17:12:52+01:00
+timestamp: 2026-12-22T18:34:45+01:00
 covers: [windows/src/speech/**]
-src_hash: b5c78576f855
+src_hash: b7919dfa0448
 ---
 PURPOSE: run the shared speech engine (features/speech-generation, features/speech-translation) in the Windows app: threads, processes, downloads, dialogs, the track in mpv and the menu, settings and OSD states. On Windows (and Linux) translation may run on the processor after a calibration; macOS has no processor path.
 ENTRY: `windows/src/speech/mod.rs` (events, `Dirs`, phases and failure enums; module root); `speech_ui.rs`, `translate_ui.rs`, `auto_translate_ui/*` (`impl App`, quick UI-thread code)
 - generate: `App::speech_toggle` / `speech_set_language` → `worker::spawn(Config)` → `SpeechEvent`s → `on_speech_event`
 - translate: `App::translate_toggle` / `translate_begin` → `translate::config::spawn` → `translate::run::run` → `TranslateEvent`s → `on_translate_event`
+- translation texts: `translate/text.rs` calls core `speech::texts` (unavailable reason, slow-calibration warning, download confirmation) with `strings::word`; sizes in GB and seconds use the language's decimal separator, and a component is named by its `ComponentKind`.
 - automatic: `auto_loaded`, `auto_check`, `auto_start`, `auto_ask`/`auto_answer`, `auto_finished`; pure decisions in `auto.rs` (`engine_ready`, `calibrates_first`, wrappers of `lanterna_core::speech::auto_translate`)
 - hardware: `gpu::hardware()` / `hardware_status()`; install: `install::download_all`; processes: `procs::{Server, ServerSlot, extract_chunk}`
 FLOW:
