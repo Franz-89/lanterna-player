@@ -5,7 +5,7 @@ description: Which files Lanterna treats as video, audio or subtitles by extensi
 tags: [core, media, formats]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T18:40:55+01:00
+timestamp: 2026-12-22T19:03:53+01:00
 covers: [core/src/media.rs, core/src/media/formats.rs, core/src/media/formats/**, core/src/media/commands.rs, core/src/media/profile.rs, core/src/common.rs, core/src/common/text.rs, macos/Sources/Lanterna/platform/MediaFiles.swift, tools/check_media_kinds.py, tools/test_check_media_kinds.py]
 src_hash: 86bec72f91ea
 ---

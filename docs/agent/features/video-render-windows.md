@@ -5,7 +5,7 @@ description: How the Windows app shows video: mpv draws into a child window, and
 tags: [windows, video, mpv]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T18:40:55+01:00
+timestamp: 2026-12-22T19:03:53+01:00
 covers: [windows/src/video.rs, windows/src/video/engine.rs, windows/src/video/core_events.rs, windows/src/video/engine/**, windows/src/video/core_events/**]
 src_hash: e998db457aa6
 ---

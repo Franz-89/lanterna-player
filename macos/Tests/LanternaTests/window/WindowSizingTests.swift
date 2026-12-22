@@ -79,4 +79,14 @@ final class WindowSizingTests: XCTestCase {
         XCTAssertEqual(frame.minX, work.minX)
         XCTAssertEqual(frame.maxY, work.maxY)
     }
+
+    @MainActor
+    func testAnUnknownVideoSizeLeavesTheWindowAloneWhenTurned() {
+        let window = PlayerWindow()
+        let before = window.frame
+        window.fitRotated(toVideo: .zero, mode: .custom)
+        XCTAssertEqual(window.frame, before)
+        window.fitRotated(toVideo: NSSize(width: 0, height: 1080), mode: .custom)
+        XCTAssertEqual(window.frame, before)
+    }
 }

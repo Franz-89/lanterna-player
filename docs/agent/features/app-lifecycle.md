@@ -5,7 +5,7 @@ description: How each app starts (player thread, first window, first file), rece
 tags: [startup, lifecycle, single-instance, session-end, controller]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T18:55:38+01:00
+timestamp: 2026-12-22T19:03:53+01:00
 covers: [windows/src/app/**, windows/src/app.rs, macos/Sources/Lanterna/app/**, macos/Tests/LanternaTests/app/**, linux/src/app/**, linux/src/app.rs, windows/src/main.rs, macos/Sources/Lanterna/main.swift, linux/src/main.rs, macos/Tests/LanternaTests/platform/CommandLineRequestTests.swift]
 src_hash: fa1f784a2d4c
 ---

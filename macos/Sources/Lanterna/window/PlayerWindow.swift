@@ -127,6 +127,7 @@ final class PlayerWindow: NSWindow {
     /// setting (which leaves the window alone for a new file) the window keeps its size as far as it can: its content
     /// box is refitted to the new shape around the same centre.
     func fitRotated(toVideo size: NSSize, mode: WindowSize) {
+        guard size.width > 0, size.height > 0 else { return }
         fit(toVideo: size, mode: mode)
         guard mode == .custom, !isPip, !isZoomed, !styleMask.contains(.fullScreen), windowLayout != .compact,
             let area = (screen ?? NSScreen.main)?.visibleFrame else { return }
