@@ -1,4 +1,5 @@
 import AppKit
+import LanternaCore
 
 /// Everything Lanterna draws over the video: the top gradient and title, the bottom bar, the OSD capsule and
 /// the centre glyph. It covers the whole window but only the bottom bar takes the pointer; everywhere
@@ -6,7 +7,7 @@ import AppKit
 final class ControlsView: NSView {
     /// What assistive technology sees of the picture; the first subview, so it comes first in reading order.
     let videoArea = VideoAreaView()
-    /// The cover and the text of an audio file; only in the audio window.
+    /// The cover and the text of a file with the compact layout; only shown there.
     let audio = AudioView()
     let topBar = TopBarView()
     let bottomBar = BottomBarView()
@@ -42,17 +43,21 @@ final class ControlsView: NSView {
     /// Whether the compact Picture-in-Picture layout is on: the compact bar, no title, no compass.
     private(set) var isPip = false
 
-    /// Whether an audio file is open: the cover and text replace the picture, the title bar text and the
-    /// compass go, and the bar stays.
-    private(set) var isAudio = false
-    /// Audio in the small window: the bar sits beside the cover (fullscreen keeps the normal bar).
-    private(set) var isAudioCompact = false
-    /// A picture is open: the bar has the picture controls (zoom, rotate, slideshow) and no volume.
-    private(set) var isImageBar = false
+    /// The layout of the open file: `.compact` puts the cover and text in place of the picture, takes the title bar
+    /// text and the compass away, and keeps the bar.
+    private(set) var windowLayout = WindowLayout.full
+    /// Which set of controls the bar of the open file has: the picture bar has zoom, rotate and slideshow and no
+    /// volume.
+    private(set) var barSet = BarSet.timeline
+    /// The window is full screen while the layout is compact: the compact layout then has a large cover and the
+    /// normal bar, not the bar beside the small cover.
+    private(set) var fullScreen = false
     /// The bar that goes with what is shown.
-    var barMode: BarMode { isPip ? .pip : isAudioCompact ? .audio : isImageBar ? .image : .full }
-    /// How far below the window's top the audio layout area starts: the title bar's height.
-    private var audioInset: CGFloat = 0
+    var barMode: BarMode { BarMode.make(bar: barSet, pip: isPip, fullScreen: fullScreen) }
+    /// How far below the window's top the compact layout area starts: the title bar's height.
+    private var coverInset: CGFloat = 0
+    /// The cover and text replace the picture.
+    private var isCompactLayout: Bool { windowLayout == .compact }
 
     /// Width of the area left of the settings panel.
     var contentWidth: CGFloat { SettingsLayout.contentWidth(client: bounds.width, progress: layoutProgress) }
@@ -85,8 +90,8 @@ final class ControlsView: NSView {
         let w = bounds.width, h = bounds.height
         topBar.frame = CGRect(x: 0, y: 0, width: w, height: Theme.topH)
         videoArea.frame = bounds
-        if isAudio {
-            audio.place(client: CGSize(width: w, height: h - audioInset), inset: audioInset, compact: isAudioCompact)
+        if isCompactLayout {
+            audio.place(client: CGSize(width: w, height: h - coverInset), inset: coverInset, compact: !fullScreen)
         }
         bottomBar.frame = barFrame()
         layoutPrompts()
@@ -100,37 +105,34 @@ final class ControlsView: NSView {
     func setPip(_ on: Bool) {
         guard on != isPip else { return }
         isPip = on
-        topBar.isHidden = on || isAudio
+        topBar.isHidden = on || isCompactLayout
         bottomBar.setMode(barMode)
-        if on || isAudio { compass.alphaValue = 0 } else if isShown { compass.alphaValue = 1 }
+        if on || isCompactLayout { compass.alphaValue = 0 } else if isShown { compass.alphaValue = 1 }
         layoutChildren()
     }
 
-    /// Turns the audio layout on or off. `compact` is the small window (the bar beside the cover); `topInset` is
-    /// the height of the title bar, above the layout area.
-    func setAudio(_ on: Bool, compact: Bool, topInset: CGFloat) {
-        guard on != isAudio || compact != isAudioCompact || topInset != audioInset else { return }
-        isAudio = on
-        isAudioCompact = on && compact
-        audioInset = on ? topInset : 0
-        audio.isHidden = !on
-        topBar.isHidden = on || isPip
+    /// Sets the layout and the bar set of the open file (its profile's `layout` and `bar`). `fullScreen` is the
+    /// window's state; `topInset` is the height of the title bar, above the compact layout's area.
+    func setLayout(_ layout: WindowLayout, bar: BarSet, fullScreen: Bool, topInset: CGFloat) {
+        let inset = layout == .compact ? topInset : 0
+        // Only the compact layout looks at full screen (a large cover and the normal bar): the others do not
+        // redo their layout when it changes.
+        let compactFull = layout == .compact && fullScreen
+        guard layout != windowLayout || bar != barSet || compactFull != self.fullScreen || inset != coverInset else { return }
+        windowLayout = layout
+        barSet = bar
+        self.fullScreen = compactFull
+        coverInset = inset
+        audio.isHidden = !isCompactLayout
+        topBar.isHidden = isCompactLayout || isPip
         bottomBar.setMode(barMode)
-        if on { compass.alphaValue = 0 } else if isShown && !isPip { compass.alphaValue = 1 }
+        if isCompactLayout { compass.alphaValue = 0 } else if isShown && !isPip { compass.alphaValue = 1 }
         layoutChildren()
     }
 
     /// The picture bar changed what it holds (a timeline came or went): it takes the width its controls need.
     func refreshBarWidth() {
-        if isImageBar, bottomBar.frame != barFrame() { layoutChildren() }
-    }
-
-    /// Switches the bar between the one of a picture and the one of a video.
-    func setImageBar(_ on: Bool) {
-        guard on != isImageBar else { return }
-        isImageBar = on
-        bottomBar.setMode(barMode)
-        layoutChildren()
+        if barMode == .picture, bottomBar.frame != barFrame() { layoutChildren() }
     }
 
     /// The interface language changed: the accessibility names of the controls are set again.
@@ -158,13 +160,13 @@ final class ControlsView: NSView {
                 x: ((bounds.width - width) / 2).rounded(), y: bounds.height - Theme.pipBarMargin - Theme.pipBarH,
                 width: width, height: Theme.pipBarH)
         }
-        if isAudioCompact {
-            return AudioGeometry.barFrame(client: CGSize(width: bounds.width, height: bounds.height - audioInset))
-                .offsetBy(dx: 0, dy: audioInset)
+        if barMode == .compact {
+            return AudioGeometry.barFrame(client: CGSize(width: bounds.width, height: bounds.height - coverInset))
+                .offsetBy(dx: 0, dy: coverInset)
         }
         var width = SettingsLayout.barWidth(client: bounds.width, progress: layoutProgress)
         // A picture without a timeline gets a bar as wide as its controls, in the middle.
-        if bottomBar.mode == .image { width = bottomBar.imageBarWidth(available: width).rounded(.up) }
+        if bottomBar.mode == .picture { width = bottomBar.imageBarWidth(available: width).rounded(.up) }
         return CGRect(
             x: max(((contentWidth - width) / 2).rounded(), 0), y: bounds.height - Theme.barMargin - Theme.barH,
             width: width, height: Theme.barH)
@@ -181,10 +183,10 @@ final class ControlsView: NSView {
     private func placeOSD() {
         let x = ((contentWidth - Theme.osdW) / 2).rounded()
         let pillLeft = (contentWidth - osd.pillWidth) / 2
-        let collides = isShown && !isPip && !isAudio && topBar.titleEnd + 12 > pillLeft
+        let collides = isShown && !isPip && !isCompactLayout && topBar.titleEnd + 12 > pillLeft
         var y = isPip ? Theme.pipOsdTop : collides ? Theme.osdTopBelowTitle : Theme.osdTop
         // Over the start screen a tall notice rises so that it stays clear of the lantern.
-        if !videoArea.hasMedia, !isPip, !isAudio {
+        if !videoArea.hasMedia, !isPip, !isCompactLayout {
             let clear = (bounds.height - Theme.emptyH) / 2 + Theme.lanternTop - NoticeLayout.pillHeight(lines: osd.lines) - 8
             y = min(Theme.osdTop, max(clear, 6))
         }
@@ -202,7 +204,7 @@ final class ControlsView: NSView {
         castStatus.set(castStatus.text, maxWidth: min(contentWidth - 16, Theme.osdW))
         castStatus.frame.origin = CGPoint(
             x: ((contentWidth - Theme.osdW) / 2).rounded(),
-            y: CastStatusView.top(areaHeight: bounds.height, pip: isPip, audio: isAudio) + osd.extraHeight)
+            y: CastStatusView.top(areaHeight: bounds.height, pip: isPip, compact: isCompactLayout) + osd.extraHeight)
     }
 
     /// The core says whether the translation indicator is needed.
@@ -218,7 +220,7 @@ final class ControlsView: NSView {
         working.setText(workingText ?? Strings.text(.translateWorking))
         working.place(
             area: WorkingGeometry.area(
-                contentWidth: contentWidth, height: bounds.height, controlsShown: isShown, pip: isPip, audio: isAudio,
+                contentWidth: contentWidth, height: bounds.height, controlsShown: isShown, pip: isPip, compact: isCompactLayout,
                 hasMedia: videoArea.hasMedia))
     }
 
@@ -227,7 +229,7 @@ final class ControlsView: NSView {
     func isOverBar(_ point: NSPoint) -> Bool { isShown && barFrame().contains(point) }
 
     /// Whether `point` is on the compass (which also keeps the controls from hiding).
-    func isOverCompass(_ point: NSPoint) -> Bool { isShown && !isPip && !isAudio && !compass.isHidden && compass.frame.contains(point) }
+    func isOverCompass(_ point: NSPoint) -> Bool { isShown && !isPip && !isCompactLayout && !compass.isHidden && compass.frame.contains(point) }
 
     // MARK: Showing and hiding
 
@@ -247,7 +249,7 @@ final class ControlsView: NSView {
         guard animated else {
             topBar.alphaValue = shown ? 1 : 0
             bottomBar.alphaValue = shownAlpha
-            compass.alphaValue = shown && !isPip && !isAudio ? 1 : 0
+            compass.alphaValue = shown && !isPip && !isCompactLayout ? 1 : 0
             return
         }
         let duration = shown ? Theme.fadeIn : Theme.fadeOut
@@ -257,7 +259,7 @@ final class ControlsView: NSView {
             context.allowsImplicitAnimation = true
             topBar.animator().alphaValue = shown ? 1 : 0
             bottomBar.animator().alphaValue = shownAlpha
-            compass.animator().alphaValue = shown && !isPip && !isAudio ? 1 : 0
+            compass.animator().alphaValue = shown && !isPip && !isCompactLayout ? 1 : 0
         }
         // t is the opacity, easing 0 to 1 (in) or 1 to 0 (out); the bar is `barSlide` lower while t is 0.
         let slide = Motion.curve("transform.translation.y", duration: duration, additive: true) { u in

@@ -163,7 +163,7 @@ impl App {
     /// The picture has a clip to play and nothing (the 360 view) keeps it from playing.
     pub(crate) fn motion_offered(&self) -> bool {
         self.has_media
-            && self.win.image
+            && self.profile.image_pipeline
             && !self.is_360()
             && self
                 .info

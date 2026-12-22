@@ -370,7 +370,7 @@ impl Inner {
         state.volume_max = crate::a11y::volume_max(casting);
         state.speed_enabled = profile.speed && !casting;
         state.fullscreen = self.window.is_fullscreen();
-        state.can_fullscreen = shown && !self.is_audio();
+        state.can_fullscreen = shown && profile.full_screen;
         state.previous = shown && self.can_step_file(false);
         state.next = shown && self.can_step_file(true);
         if shown {
@@ -454,7 +454,7 @@ impl Inner {
                 self.pick_subtitle(id);
             }
             RemoteCommand::Speed(v) if !casting && self.profile().speed => self.set_speed(v),
-            RemoteCommand::Fullscreen if !self.is_audio() => {
+            RemoteCommand::Fullscreen if self.profile().full_screen => {
                 self.execute(Command::ToggleFullscreen)
             }
             RemoteCommand::Skip if self.phone_skip().is_some() => self.execute(Command::SkipIntro),

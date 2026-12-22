@@ -79,8 +79,6 @@ final class ControlsController: NSObject {
     var lastSecondarySubtitleTrack: Int64?
     /// Bumped when the user changes a delay, so the stored values read after a load do not overwrite it.
     var delayEdits = 0
-    /// An audio file is open: the compact window with the cover.
-    private(set) var isAudio = false
     /// What the kind of the open file allows (reset to default when nothing is open).
     private(set) var profile = defaultMediaProfile()
     var showRemaining = false
@@ -199,6 +197,8 @@ final class ControlsController: NSObject {
         player.onProjection = { [weak self] projection in
             guard let self, profile.view360 else { return }
             look.projectionChanged(projection)
+            // Zoom and rotation of a picture depend on it.
+            syncBar()
         }
         syncBar()
     }
@@ -240,8 +240,7 @@ final class ControlsController: NSObject {
         // Another file than the one being cast: the TV stops and the new file plays here.
         cast.fileLoaded(path: loaded.path)
         hasMedia = true
-        isAudio = loaded.kind == .audio
-        profile = mediaProfile(kind: loaded.kind, duration: loaded.duration, image: loaded.image)
+        profile = loaded.profile
         abLoop = .off
         rotation = 0
         logColors = "off"
@@ -276,9 +275,9 @@ final class ControlsController: NSObject {
         view.videoArea.title = title
         view.videoArea.hasMedia = true
         view.audio.title = title
-        view.audio.details = isAudio ? Strings.audioDetails(artist: loaded.artist, album: loaded.album) : ""
+        view.audio.details = profile.layout == .compact ? Strings.audioDetails(artist: loaded.artist, album: loaded.album) : ""
         view.audio.cover = nil
-        applyAudioLayout()
+        applyLayout()
         NSAccessibility.post(element: view, notification: .layoutChanged)
         updateTitleBar()
         if let resume = loaded.resumePosition, resume > 0 { osd(Strings.resume(resume)) }
@@ -308,7 +307,6 @@ final class ControlsController: NSObject {
         stopSubtitleSync()
         resetSubtitlePreferences()
         closeGear()
-        isAudio = false
         profile = defaultMediaProfile()
         info = nil
         folder = nil
@@ -325,7 +323,7 @@ final class ControlsController: NSObject {
         view.audio.title = ""
         view.audio.details = ""
         view.audio.cover = nil
-        applyAudioLayout()
+        applyLayout()
         view.topBar.title = ""
         view.videoArea.title = ""
         view.videoArea.hasMedia = false
@@ -380,7 +378,7 @@ final class ControlsController: NSObject {
         // The local pause that goes with casting is not the user's: no glyph, and the TV's state rules the bar.
         // A picture that cannot be paused shows neither the glyph nor the bar for it.
         if hasMedia, old.paused != new.paused, !cast.isActive, profile.playPause {
-            if !new.eofReached, !isAudio { view.glyph.pop(playing: !new.paused) }
+            if !new.eofReached, profile.picture { view.glyph.pop(playing: !new.paused) }
             if new.paused { showControls() } else { lastActivity = Date() }
         }
         if hasMedia, old.slideshow != new.slideshow { slideshowChanged(running: new.slideshow) }
@@ -394,7 +392,7 @@ final class ControlsController: NSObject {
     // MARK: Window
 
     @objc private func windowGeometryChanged(_ notification: Notification) {
-        applyAudioLayout()
+        applyLayout()
         updateTitleBar()
         syncBar()
         settingsPanel?.windowResized()
@@ -402,11 +400,11 @@ final class ControlsController: NSObject {
         subtitleLift.viewResized()
     }
 
-    /// The audio layout follows the window: compact (cover beside the bar) in the small window, the large cover
-    /// with the normal bar in fullscreen. A video keeps the plain layout.
-    private func applyAudioLayout() {
+    /// The layout and the bar of the open file follow the window: the compact layout has the cover beside the bar in
+    /// the small window and the large cover with the normal bar in fullscreen. A video keeps the plain layout.
+    private func applyLayout() {
         let fullScreen = window.styleMask.contains(.fullScreen)
-        view.setAudio(isAudio, compact: !fullScreen, topInset: fullScreen ? 0 : window.titleBarHeight)
+        view.setLayout(profile.layout, bar: profile.bar, fullScreen: fullScreen, topInset: fullScreen ? 0 : window.titleBarHeight)
     }
 
     /// Sets the cover of the audio file being shown.

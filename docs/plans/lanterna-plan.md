@@ -1868,16 +1868,21 @@ Still to do, found during this work:
 - One renderer per graphics API, no copies per app:
   - OpenGL (Linux and macOS both draw with GL 3.2 core): the renderer lives in core, behind a `gl` module that takes the platform's `get_proc_address`, and is called by the Linux app and by Swift through UniFFI. One code path for two apps.
   - Direct3D 11 (Windows): the renderer lives in the Windows app, drawing into a DirectComposition visual below the controls, because mpv owns the `wid` child window.
-  - Shaders: one GLSL source in `core/shaders/model.glsl`. The HLSL for Windows is generated from it at build time with `naga` (a build dependency only, MIT/Apache), so the two never drift apart.
+  - Shaders: one WGSL source in `core/shaders/model.wgsl`. `naga` (a build dependency only, MIT/Apache) turns it into GLSL 1.50 and HLSL at build time, so the platforms never drift apart. (`naga` cannot read the GLSL of OpenGL 3.2, so GLSL is an output.) On Windows `windows/build.rs` also compiles the HLSL to bytecode, so the first model opens without compiling shaders.
+  - OpenGL entry points come from `glow` (MIT/Apache/Zlib). The renderer saves and restores the GL state mpv relies on.
+  - A frame is drawn only when something changed (camera, size, a texture that arrived, an animation tick): no GPU use at rest.
 - Capabilities instead of kind checks (10.B). The apps ask `MediaProfile` what a file can do; they never compare `MediaKind` themselves.
   - New profile fields for the questions the apps ask today with `kind == Audio` / `win.audio`: compact window layout, cover art instead of frames, full screen allowed, gear panel offered, media-session type (video, music, picture) for SMTC, MPRIS and Now Playing, playlist group, resume rule, and the renderer (`Mpv` or `Model`).
   - `KeyScope::Image` stops being read from `zoom_pan`. The profile says which key scope applies, so a model gets its own keys and not the picture keys.
   - `BarMode` comes from the profile, not from the kind.
   - Only `formats.rs` and `profile.rs` may match on `MediaKind`, always exhaustively. A check in `tools/` (run by CI) fails on `MediaKind::` comparisons, `kind == .audio` in Swift, or `win.audio`-style kind flags anywhere else.
-  - `media_kind_from_tracks` and the playlist's `unwrap_or(Video)` stop defaulting unknown files to video.
+  - A file with an unknown extension is handed to mpv, which plays it as video, through one named function (`playback_kind_of_path`). A known kind never gets there.
   - Adding a kind then means: one variant, one extension list, one profile row. The compiler and the check point at anything else.
 - Loading without mpv (10.C):
-  - `MediaProfile.renderer == Model`: the player skips mpv, loads the scene on a worker thread and sends the same loaded event as for any file. Playlists, recent files, window title and close work unchanged.
+  - `load_plan` recognises a model and parses it there, like a picture that needs converting: before the lock, on the same thread. An unsupported or damaged file is an error from `Player::open`, and the file that was open stays open.
+  - `load_file` branches on `MediaProfile.renderer` (`Mpv` or `Model`): the old position is saved, mpv gets `stop`, the generation changes, the model becomes the open file. The loaded event reaches the listener on the events thread, as for any file.
+  - While a model is open the engine ignores mpv's end-file, position, duration, path and track events, and transport and track commands do nothing (a pause set then would leak into the next video).
+  - `MediaInfo.model` carries the details (format, triangles, vertices, parts, textures, warnings). `Player` owns the camera: drag, pan, zoom, keys, reset, tick, and `model_frame(w, h, depth)`, which gives a renderer all it needs. The apps hold no camera rule.
   - Models have no timeline, so there is no resume position; the recent list still records them.
   - Folder playlist: a model groups with models only.
 - Speed targets, measured by a benchmark over `samples/models/` on the Windows PC (Ryzen 5 3600) and recorded in the card:
@@ -1897,15 +1902,15 @@ Still to do, found during this work:
 - [x] `decode_texture` for PNG and JPEG (file or byte range), in parallel
 - [x] `OrbitCamera` and `math.rs`: orbit, zoom at the pointer, pan, fit, reset, inertia, view and projection matrices with near and far planes from the bounds
 - [x] Benchmark over `samples/models/` (skipped when the folder is missing) with the times above; tests with small fixtures built in code
-- [ ] Card `features/model3d`, stamp, index, check; PR into `initial-development`, CI green, merged
+- [x] Card `features/model3d`, stamp, index, check; PR into `initial-development`, CI green, merged
 
 ### 10.B Capabilities instead of "not audio means video" (after PR 274)
 
-- [ ] Core: new `MediaProfile` fields and `KeyScope` from the profile; `BarMode` in core; no default to video for unknown files; tests per kind
-- [ ] Check in `tools/` that fails on kind comparisons outside `formats.rs` and `profile.rs`, run in CI
-- [ ] Windows: replace `win.audio`, `win.image` and the kind checks with profile fields
-- [ ] Linux: replace `is_audio()`, `kind == Audio` and the kind checks with profile fields
-- [ ] macOS: UniFFI mirror of the new fields; replace `isAudio`, `kind == .audio` and the rebuilt profiles with `controls.profile`
+- [x] Core: new `MediaProfile` fields and `KeyScope` from the profile; `BarMode` in core; no default to video for unknown files; tests per kind
+- [x] Check in `tools/` that fails on kind comparisons outside `formats.rs` and `profile.rs`, run in CI
+- [x] Windows: replace `win.audio`, `win.image` and the kind checks with profile fields
+- [x] Linux: replace `is_audio()`, `kind == Audio` and the kind checks with profile fields
+- [x] macOS: UniFFI mirror of the new fields; replace `isAudio`, `kind == .audio` and the rebuilt profiles with `controls.profile`
 - [ ] Cards and parity matrix; PR into `initial-development`, CI green, merged
 
 ### 10.C Core: models as a media kind (after 7.J)
@@ -1916,7 +1921,7 @@ Still to do, found during this work:
 
 ### 10.D Linux
 
-- [ ] GL renderer in core (`model3d/gl`), `core/shaders/model.glsl`; drawn in the existing `GtkGLArea`
+- [ ] GL renderer in core (`model3d/gl`), `core/shaders/model.wgsl`; drawn in the existing `GtkGLArea`
 - [ ] Model mode: bar, keys, orbit with drag, zoom with wheel and pinch, pan, reset, wireframe, auto-rotate
 - [ ] Open dialog filter, drops, i18n strings
 
@@ -1926,7 +1931,7 @@ Still to do, found during this work:
 
 ### 10.F Windows
 
-- [ ] D3D11 renderer in a DirectComposition visual below the controls; HLSL generated from `model.glsl` with `naga`
+- [ ] D3D11 renderer in a DirectComposition visual at the bottom of the tree (above mpv's child window, below the controls); HLSL generated from `model.wgsl` and compiled at build time
 - [ ] Model mode, keys, pointer and wheel; open dialog filter
 
 ### 10.G Information and thumbnails

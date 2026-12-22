@@ -15,6 +15,7 @@ RULES:
 - The three apps share core, i18n catalogs (`shared/i18n` for all, `linux/i18n` and `macos/i18n` for own keys), key meaning and OSD text; only OS conventions differ.
 - Modifier mapping is by design: app commands use ⌘ on macOS and Ctrl on Windows/Linux (open, playlist panel, repeat, settings, zoom 360); 360 look uses Option+arrows on macOS (Ctrl+arrows is Mission Control); screenshot is ⇧⌘S on macOS (Ctrl+S, Print elsewhere); macOS has no F11, Alt+Enter, bare Q or bare Print.
 - All three apps are always dark; no theme setting.
+- What a file offers (Picture-in-Picture, sleep timer, intro menu, bar, gear root, session title) is core's `MediaProfile` field on all three apps, and the compact bar only in the framed compact window is `BarSet::shown`; no app compares media kinds (features/media-formats).
 GOTCHAS:
 - Phone remote differences: Linux asks the same OK/Cancel question as Windows before every start, but has no public-network detection (nothing on Linux reports it; a blocking firewall zone is the user's). Windows has no guard for commands behind a dialog; Linux (and macOS) let only play/pause, seek, volume and mute act behind one and drop the rest; on Linux the Insta360 full-resolution question counts as a file loading, so there every phone command waits for the answer.
 - Open gaps (fix on the named platform):

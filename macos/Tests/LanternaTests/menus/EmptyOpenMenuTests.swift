@@ -25,14 +25,43 @@ import Testing
     }
 
     @Test func panelFiltersAreTheFiveOfWindows() {
-        #expect(MediaFiles.Filter.allCases.map(\.title) == ["Tutti i file multimediali", "Video", "Audio", "Immagini", "Tutti i file"])
-        #expect(MediaFiles.Filter.all.contentTypes.isEmpty)
-        #expect(MediaFiles.Filter.video.contentTypes.contains(.movie))
-        #expect(!MediaFiles.Filter.video.contentTypes.contains(.audio))
-        #expect(MediaFiles.Filter.audio.contentTypes.contains(.audio))
-        #expect(MediaFiles.Filter.media.contentTypes.contains(.movie) && MediaFiles.Filter.media.contentTypes.contains(.audio))
-        #expect(MediaFiles.Filter.media.contentTypes.contains(.image) && MediaFiles.Filter.image.contentTypes.contains(.image))
-        #expect(!MediaFiles.Filter.image.contentTypes.contains(.movie))
+        let filters = MediaFiles.filters()
+        #expect(filters.map(\.title) == ["Tutti i file multimediali", "Video", "Audio", "Immagini", "Tutti i file"])
+        let (media, video, audio, image, all) = (filters[0], filters[1], filters[2], filters[3], filters[4])
+        #expect(all.contentTypes.isEmpty)
+        #expect(video.contentTypes.contains(.movie))
+        #expect(!video.contentTypes.contains(.audio))
+        #expect(audio.contentTypes.contains(.audio))
+        #expect(media.contentTypes.contains(.movie) && media.contentTypes.contains(.audio))
+        #expect(media.contentTypes.contains(.image) && image.contentTypes.contains(.image))
+        #expect(!image.contentTypes.contains(.movie))
+    }
+
+    /// The menu is made by looping over the core's `openableFormats()`: one entry per kind in its order, named by the
+    /// core's label key, so a new kind needs no change here (only its base type, `baseType(of:)`, which the compiler
+    /// asks for).
+    @Test func panelFiltersFollowTheCoresFormats() {
+        let formats = openableFormats()
+        let filters = MediaFiles.filters()
+        #expect(filters.count == formats.count + 2)
+        #expect(filters.first?.title == Strings.mediaFiles && filters.last?.title == Strings.allFiles)
+        for (format, filter) in zip(formats, filters.dropFirst()) {
+            #expect(filter.title == MediaFiles.title(of: format))
+            #expect(filter.title != format.labelKey, "\(format.labelKey) has no text in the catalog")
+            #expect(filter.contentTypes == MediaFiles.contentTypes(of: format))
+            #expect(filter.contentTypes.first == MediaFiles.baseType(of: format.kind))
+            for ext in format.extensions {
+                if let type = UTType(filenameExtension: ext) { #expect(filter.contentTypes.contains(type), ".\(ext)") }
+            }
+        }
+        #expect(Set(filters[0].contentTypes) == Set(filters.dropFirst().dropLast().flatMap(\.contentTypes)))
+        #expect(MediaFiles.camelCase("video_files") == "videoFiles" && MediaFiles.camelCase("all") == "all")
+    }
+
+    @Test func everyKindHasADistinctBaseType() {
+        let kinds = mediaKinds()
+        #expect(Set(kinds.map { MediaFiles.baseType(of: $0) }).count == kinds.count)
+        #expect(Set(openableFormats().map(\.kind)) == Set(kinds))
     }
 }
 
@@ -155,22 +184,44 @@ import Testing
         }
         #expect(!listed.isEmpty)
         for type in imported { #expect(listed.contains(type), "imported type \(type) is not a document type") }
-        for ext in MediaFiles.videoExtensions + MediaFiles.audioExtensions {
+        for ext in associatedExtensions {
             let identifier = try #require(declared[ext] ?? UTType(filenameExtension: ext)?.identifier, "no UTI for .\(ext)")
             #expect(listed.contains(identifier), ".\(ext) (\(identifier)) missing from CFBundleDocumentTypes")
         }
         // Pictures: the type is listed itself, or the system's type for the extension conforms to a listed one
         // (`public.image`, `public.camera-raw-image`), which Launch Services honours.
         let listedTypes = listed.compactMap { UTType($0) }
-        for ext in MediaFiles.imageExtensions {
+        for ext in offeredKinds.flatMap({ extensions(of: $0) }) {
             let identifier = try #require(declared[ext] ?? UTType(filenameExtension: ext)?.identifier, "no UTI for .\(ext)")
             let conforming = UTType(identifier).map { type in listedTypes.contains { type.conforms(to: $0) } } ?? false
             #expect(listed.contains(identifier) || conforming, ".\(ext) (\(identifier)) missing from CFBundleDocumentTypes")
         }
     }
 
-    /// The Mac lists must stay equal (same order) to the core's `VIDEO_EXTENSIONS`, `AUDIO_EXTENSIONS` and `IMAGE_EXTENSIONS`, which
-    /// the Windows app and the folder playlist use, so the two cannot drift apart again.
+    /// The kinds whose every extension Info.plist names, and the ones it only offers to open through a general type
+    /// (pictures: `public.image`, never the default app). A new kind is in neither list until someone decides about
+    /// its document type, so this fails and says so.
+    private let associatedKinds: Set<MediaKind> = [.video, .audio]
+    private let offeredKinds: Set<MediaKind> = [.image]
+
+    private func extensions(of kind: MediaKind) -> [String] {
+        openableFormats().first { $0.kind == kind }?.extensions ?? []
+    }
+
+    private var associatedExtensions: [String] {
+        openableFormats().filter { associatedKinds.contains($0.kind) }.flatMap(\.extensions)
+    }
+
+    @Test func infoPlistDecidesEveryKind() {
+        let kinds = Set(mediaKinds())
+        #expect(kinds == associatedKinds.union(offeredKinds), "a new kind needs a decision about Info.plist document types")
+        #expect(associatedKinds.isDisjoint(with: offeredKinds))
+        for kind in kinds { #expect(!extensions(of: kind).isEmpty) }
+    }
+
+    /// The Mac lists (the core's, through `openableFormats()`) must stay equal (same order) to the core's
+    /// `VIDEO_EXTENSIONS`, `AUDIO_EXTENSIONS` and `IMAGE_EXTENSIONS`, which the Windows app and the folder playlist use, so the two cannot
+    /// drift apart again.
     @Test func extensionsMatchCoreLists() throws {
         let coreURL = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -185,9 +236,9 @@ import Testing
             return body.split(separator: "\"").enumerated().filter { $0.offset % 2 == 1 }.map { String($0.element) }
         }
         #expect(!(try list("VIDEO_EXTENSIONS")).isEmpty)
-        #expect(MediaFiles.videoExtensions == (try list("VIDEO_EXTENSIONS")))
-        #expect(MediaFiles.audioExtensions == (try list("AUDIO_EXTENSIONS")))
-        #expect(MediaFiles.imageExtensions == (try list("IMAGE_EXTENSIONS")))
+        #expect(extensions(of: .video) == (try list("VIDEO_EXTENSIONS")))
+        #expect(extensions(of: .audio) == (try list("AUDIO_EXTENSIONS")))
+        #expect(extensions(of: .image) == (try list("IMAGE_EXTENSIONS")))
     }
 
     /// The audio document type exists, is a viewer like the video one, and every audio extension reaches it.

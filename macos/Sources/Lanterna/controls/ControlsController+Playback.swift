@@ -62,8 +62,8 @@ extension ControlsController {
         // The core ignores a rotation the file already has, so a not yet read `rotation` cannot cause a wrong skip.
         guard canRotate, let info else { return }
         // A picture has no saved rotation for the core to compare with: it is compared here.
-        if profile.zoomPan, rotation == degrees { return }
-        player?.rotate(to: UInt32(degrees), path: info.path, skipsSame: !profile.zoomPan) { [weak self] effective in
+        if profile.imagePipeline, rotation == degrees { return }
+        player?.rotate(to: UInt32(degrees), path: info.path, skipsSame: !profile.imagePipeline) { [weak self] effective in
             guard let self, var current = self.info, current.path == info.path else { return }
             current.videoRotation = effective
             self.info = current

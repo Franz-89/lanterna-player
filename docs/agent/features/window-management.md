@@ -5,9 +5,9 @@ description: How the main window is sized for a video, placed, put in fullscreen
 tags: [window, geometry, fullscreen, settings]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T13:38:09+01:00
+timestamp: 2026-12-22T15:57:43+01:00
 covers: [core/src/common/window_fit.rs, core/src/common/window_fit/**, macos/ffi/src/window_fit.rs, core/src/common/window_geometry.rs, core/src/common/window_geometry/**, macos/ffi/src/window_rules.rs, windows/src/window/**, windows/src/window.rs, macos/Sources/Lanterna/window/**, macos/Tests/LanternaTests/window/**, linux/src/window/**, linux/src/window.rs]
-src_hash: 7394db796272
+src_hash: 2a05d5f1708e
 ---
 PURPOSE: one window per app that opens at a sensible size for each video ("Window size" setting), comes back where it was last run, and switches to fullscreen / compact / audio forms without losing the normal geometry. Pure arithmetic is shared in core so the three apps decide alike; each app keeps its own units and native calls.
 ENTRY: core/src/common/window_geometry.rs (rules); Windows windows/src/window.rs (initial_placement, fit_to_video, capture_geometry, toggle_fullscreen), windows/src/window/geometry.rs (App::on_size, on_dpi_changed, set_window_title), windows/src/window/wndproc.rs (wndproc); macOS macos/Sources/Lanterna/window/PlayerWindow.swift (fit, rememberedGeometry); Linux linux/src/window.rs (build), linux/src/window/sizing.rs (Sizing), linux/src/window/geometry.rs (initial_size, capture_geometry).
@@ -34,7 +34,7 @@ GOTCHAS:
 - Linux: Wayland gives no window position, so only size is saved and restored; `place_around_center` is not used there, the compositor places the window. New windows covering most of a small screen get maximized by GNOME, so the default is shrunk to 70% (FIT_FRACTION) of the first monitor.
 - Linux hides the video for up to 100 ms (`HOLD_LIMIT`) while the window takes a new size to avoid a stretched frame.
 - macOS: Custom fits only the first video and keeps the restored frame centre, a video of another shape is fitted inside the restored size; fixed modes keep the window centre.
-- Windows: `on_enter_size_move` sets user_shaped except in audio mode (there the width is tracked in dip as `audio_width`).
+- Windows: `on_enter_size_move` sets user_shaped except in the compact layout (`WindowState::is_compact`; there the width is tracked in dip as `audio_width`).
 - `Precision` and `DeviceSnap` exist so each app keeps its historical rounding; do not unify without checking all three.
 CHANGE: shared rule ⇒ core/src/common/window_geometry.rs + tests.rs, then check all three call sites (windows/src/window.rs, macos/ffi/src/window_rules.rs + WindowMemory.swift, linux/src/window/geometry.rs) and rebuild UniFFI bindings for macOS if the ffi signature changes. Sizing ⇒ one app's sizing file; mirror behaviour in the other two. Verify: `cargo test -p lanterna-core window_geometry`, windows/src/window/tests.rs, linux/src/window/tests.rs, macos WindowSizingTests.
 SEE: features/pip, features/audio-mode, features/settings-core, features/app-lifecycle, system/build-windows (windows/kit/src/window.rs: frame, DPI, outer_size_for_client, monitor_info helpers)

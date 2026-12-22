@@ -9,6 +9,7 @@ use crate::draw::icons::Icon;
 use crate::platform::util::fmt_bar_time;
 use crate::series::prompts::Prompt;
 use crate::{i18n, theme};
+use lanterna_core::media::profile::BarSet;
 use lanterna_core::{MediaProfile, VOLUME_MAX};
 
 pub use lanterna_core::library::playlist::AbLoop;
@@ -167,10 +168,9 @@ pub struct Bar {
     max_width: f32,
     /// Picture-in-Picture: the compact bar with restore, play / pause and close.
     pub pip: bool,
-    /// The compact audio window: one row of controls beside the cover.
-    pub audio: bool,
-    /// A picture is open: the bar of image mode.
-    pub image: bool,
+    /// Which set of controls the bar shows when it is not the Picture-in-Picture one: the `bar` of the
+    /// profile of the open file, as far as the window is that layout.
+    set: BarSet,
     /// The Picture-in-Picture button may be shown (not for audio files).
     pip_allowed: bool,
     /// The cast button takes part in the layout.
@@ -268,8 +268,7 @@ impl Bar {
             width: 0.0,
             max_width: 0.0,
             pip: false,
-            audio: false,
-            image: false,
+            set: BarSet::Timeline,
             pip_allowed: true,
             cast: false,
             motion: false,
@@ -292,15 +291,12 @@ impl Bar {
         self.widgets.iter_mut().find(|w| w.id == id)
     }
 
-    fn mode(&self) -> BarMode {
+    /// The mode the bar is laid out in: Picture-in-Picture, or the set of the open file.
+    pub fn mode(&self) -> BarMode {
         if self.pip {
             BarMode::Pip
-        } else if self.audio {
-            BarMode::Audio
-        } else if self.image {
-            BarMode::Image
         } else {
-            BarMode::Full
+            BarMode::of(self.set)
         }
     }
 
@@ -312,20 +308,15 @@ impl Bar {
         }
     }
 
-    /// Switches between the full bar and the one of the compact audio window.
-    pub fn set_audio(&mut self, audio: bool) {
-        if self.audio != audio {
-            self.audio = audio;
-            self.relayout();
+    /// Switches to the set of controls of the open file (the timeline bar, the compact window's bar
+    /// or the picture bar). Returns true when it changed.
+    pub fn set_bar(&mut self, set: BarSet) -> bool {
+        if self.set == set {
+            return false;
         }
-    }
-
-    /// Switches between the full bar and the one of a picture.
-    pub fn set_image(&mut self, image: bool) {
-        if self.image != image {
-            self.image = image;
-            self.relayout();
-        }
+        self.set = set;
+        self.relayout();
+        true
     }
 
     /// How far the volume slider has opened, 0..1.

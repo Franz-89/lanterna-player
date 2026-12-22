@@ -125,7 +125,7 @@ impl Inner {
                 || m.working.is_some()
         });
         let empty = self.layer.read(|m| m.empty);
-        if shown && (empty || self.s.borrow().ready || self.is_audio()) {
+        if shown && (empty || self.s.borrow().ready || !self.profile().picture) {
             self.layer.queue_draw();
         }
     }

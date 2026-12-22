@@ -187,7 +187,7 @@ import Testing
 
 @Suite struct ImageBarTests {
     private func params(_ width: CGFloat, playPause: Bool = false, timeline: Bool = false, motion: Bool = false) -> BarLayoutParams {
-        BarLayoutParams(width: width, mode: .image, pipAllowed: false, cast: false, playPause: playPause, timeline: timeline, motion: motion)
+        BarLayoutParams(width: width, mode: .picture, pipAllowed: false, cast: false, playPause: playPause, timeline: timeline, motion: motion)
     }
 
     private func contentWidth(playPause: Bool, motion: Bool = false) -> CGFloat {
@@ -271,8 +271,8 @@ import Testing
     }
 
     @Test func theBarModeHasTheFullBarsHeight() {
-        #expect(BarMode.image.height == BarMode.full.height)
-        #expect(BarMode.image.margin == BarMode.full.margin)
+        #expect(BarMode.picture.height == BarMode.full.height)
+        #expect(BarMode.picture.margin == BarMode.full.margin)
         #expect(BarLayout.frames(params(960, playPause: true))[.zoom] != nil)
     }
 }

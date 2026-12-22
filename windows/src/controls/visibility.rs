@@ -47,7 +47,7 @@ impl App {
         if !self.controls_wanted() {
             return;
         }
-        if self.win.audio {
+        if !self.profile.auto_hide {
             if !self.controls_visible || self.ui.as_ref().is_some_and(|u| u.controls_t() < 1.0) {
                 self.controls_visible = true;
                 self.dirty_bar = true;
@@ -107,7 +107,7 @@ impl App {
     }
 
     pub(crate) fn schedule_idle(&mut self) {
-        if self.win.audio {
+        if !self.profile.auto_hide {
             return;
         }
         // SAFETY: plain timer calls on our own window.

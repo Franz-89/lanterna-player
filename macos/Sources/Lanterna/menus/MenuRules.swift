@@ -105,7 +105,8 @@ enum MenuRules {
         case .castMenu: return c.hasMedia && !c.address
         case .about, .open, .openAddress, .close, .fullscreen, .recentMenu, .settings, .shortcuts: return true
         // A picture has no sleep timer or series to mark.
-        case .sleepMenu, .introMenu: return !(c.hasMedia && c.profile.slideshow)
+        case .sleepMenu: return !c.hasMedia || c.profile.sleepTimer
+        case .introMenu: return !c.hasMedia || c.profile.introMenu
         case .slideshow: return c.hasMedia && c.canSlideshow
         case .motion: return c.hasMedia && c.canMotion
         case .zoomMenu, .zoomFit, .zoomActual, .zoomIn, .zoomOut: return c.hasMedia && c.profile.zoomPan && !c.is360

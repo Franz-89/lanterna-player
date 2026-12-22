@@ -8,8 +8,6 @@ struct MediaSnapshot: Equatable {
     var hasMedia = false
     /// The media title, or the file name when the file has none.
     var title = ""
-    /// An audio file: Now Playing shows it as music, with its artist and album.
-    var isAudio = false
     var artist: String?
     var album: String?
     var duration = 0.0
@@ -19,7 +17,8 @@ struct MediaSnapshot: Equatable {
     var speed = 1.0
     var hasPrevious = false
     var hasNext = false
-    /// What the open file offers: a picture has no play/pause and, unless it is an animation, no time.
+    /// What the open file offers: a picture has no play/pause and, unless it is an animation, no time. Its `session`
+    /// decides how Now Playing presents it.
     var profile = defaultMediaProfile()
     /// The picture is in motion: the slideshow of pictures runs, or the clip of a motion photo plays.
     var slideshow = false
@@ -39,7 +38,7 @@ enum NowPlayingModel {
         guard s.hasMedia else { return nil }
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: s.title,
-            MPNowPlayingInfoPropertyMediaType: (s.isAudio ? MPNowPlayingInfoMediaType.audio : .video).rawValue,
+            MPNowPlayingInfoPropertyMediaType: mediaType(of: s.profile.session).rawValue,
         ]
         // A still picture has no time and nothing to play or pause.
         if s.profile.timeline {
@@ -51,6 +50,14 @@ enum NowPlayingModel {
         if let album = s.album, !album.isEmpty { info[MPMediaItemPropertyAlbumTitle] = album }
         if s.profile.timeline, s.duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = s.duration }
         return info
+    }
+
+    /// How the system lists the file: music as audio, a video or a picture as video.
+    static func mediaType(of session: SessionKind) -> MPNowPlayingInfoMediaType {
+        switch session {
+        case .music: .audio
+        case .video, .picture: .video
+        }
     }
 
     /// The clock the system extrapolates from is re-sent at least this often while playing.
