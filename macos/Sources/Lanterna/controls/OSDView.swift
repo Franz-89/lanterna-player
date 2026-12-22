@@ -6,7 +6,8 @@ import AppKit
 final class OSDView: NSView {
     // The corner radius stays that of the one-line capsule when a long notice makes it taller.
     private let glass = GlassLayer(tint: Theme.floatingGlass, radius: Theme.osdPillH / 2)
-    private let field = NSTextField(labelWithString: "")
+    /// The text label of the pill (internal so a test can compare the room it needs with the room it has).
+    let field = NSTextField(labelWithString: "")
     private let icon = NoticeIconView()
     private var hideWork: DispatchWorkItem?
     /// Width of the capsule for the current text.
@@ -59,7 +60,13 @@ final class OSDView: NSView {
     func show(_ text: String, severity: NoticeSeverity = .info, hold: TimeInterval? = nil, maxWidth: CGFloat = Theme.osdW) {
         let hold = hold ?? severity.hold
         let font = Theme.osdFont
-        let textWidth = ceil(NSAttributedString(string: text, attributes: [.font: font]).size().width)
+        // The label's cell needs more than the bare text (its own insets): measure with a cell, so the pill is wide
+        // enough for the text to be drawn whole in every language.
+        let measured = NSAttributedString(string: text, attributes: [.font: font])
+        field.attributedStringValue = measured
+        field.lineBreakMode = .byTruncatingTail
+        let cellWidth = ceil(field.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: 100_000, height: 100)).width ?? 0)
+        let textWidth = max(ceil(measured.size().width), cellWidth - NoticeLayout.cellInset)
         let width = severity.pillWidth(text: textWidth, maxWidth: maxWidth)
         pillWidth = width
         icon.severity = severity

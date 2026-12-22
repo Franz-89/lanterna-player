@@ -45,7 +45,10 @@ final class CastStatusView: NSView {
             text = ""
             return changed
         }
-        let width = Self.pillWidth(textWidth: { field.stringValue = new; return ceil(field.attributedStringValue.size().width) }(), maxWidth: maxWidth)
+        let width = Self.pillWidth(textWidth: { field.stringValue = new; let bare = ceil(field.attributedStringValue.size().width)
+                // The label's cell needs more than the bare text: size the capsule for the cell.
+                let cell = ceil(field.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: 100_000, height: 100)).width ?? 0)
+                return max(bare, cell - NoticeLayout.cellInset) }(), maxWidth: maxWidth)
         guard new != text || width != pillWidth else { return false }
         text = new
         pillWidth = width

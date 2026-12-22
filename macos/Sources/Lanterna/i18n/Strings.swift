@@ -15,8 +15,10 @@ enum Strings {
         handOverTexts()
     }
 
-    /// The language whose texts the Rust side holds.
+    /// The language whose texts the Rust side holds, and the lock that guards it: text builders run on worker
+    /// threads too, and two of them must not hand the texts over at once.
     private static var handedOver: Lang?
+    private static let handOverLock = NSLock()
 
     /// Every text of the active language by its key name in the translation files: what the Rust side reads to
     /// build the sentences it assembles from values (`LanternaCore.setInterfaceTexts`) and the worker threads'
@@ -28,6 +30,8 @@ enum Strings {
 
     /// Gives the Rust side the texts of the active language, once per language.
     static func handOverTexts() {
+        handOverLock.lock()
+        defer { handOverLock.unlock() }
         guard handedOver != language else { return }
         setInterfaceTexts(texts: allTexts)
         handedOver = language

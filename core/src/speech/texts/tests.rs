@@ -73,7 +73,8 @@ fn the_slow_calibration_warning_writes_seconds_in_the_language() {
         "Translation on the processor took 31.5 s for 10 lines (limit 20 s): it is too slow for this PC. Do you want to delete the downloaded model (1348 MB)?"
     );
     assert!(calibration_slow(&it_text, 31.46, 20.0, 1_348_432_160).contains("31,5 s"));
-    assert!(calibration_slow(&it_text, 30.0, 20.0, 500_000).contains("30 s per 10 righe"));
+    assert!(calibration_slow(&it_text, 30.0, 20.0, 500_000).contains("30,0 s per 10 righe"));
+    assert!(calibration_slow(&en_text, 2.0, 20.0, 500_000).contains("took 2.0 s for"));
     assert!(calibration_slow(&it_text, 30.0, 20.0, 500_000).contains("(1 MB)"));
 }
 

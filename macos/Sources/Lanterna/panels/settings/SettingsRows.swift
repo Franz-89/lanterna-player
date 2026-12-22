@@ -9,17 +9,39 @@ enum SettingsRows {
         languageCodes.map { ($0, Strings.languageName($0) ?? $0.uppercased()) }
     }
     static let seekSteps = offeredSeekSteps()
-    /// What "Skip intro and credits" can be, in the order of the row.
-    static let skipModes: [(mode: SkipMode, key: Key)] = [(.ask, .skipModeAsk), (.auto, .skipModeAuto), (.never, .skipModeNever)]
+    /// What "Skip intro and credits" can be, in the display order of the core list. A new case does not compile
+    /// until it has a text.
+    static let skipModes: [(mode: SkipMode, key: Key)] = offeredSkipModes().map { ($0, skipModeKey($0)) }
     static let volumeSteps = offeredVolumeSteps()
-    static let modes: [SubtitleMode] = [.auto, .always, .off]
-    static let windowSizes: [WindowSize] = [.half, .original, .double, .custom]
-    static let speechModels: [(model: SpeechModel, key: Key)] = [
-        (.auto, .speechModelAuto), (.accurate, .speechModelAccurate), (.fast, .speechModelFast),
-    ]
-    static let translationModels: [(choice: TranslationChoice, key: Key)] = [
-        (.auto, .translationModelAuto), (.light, .translationModelLight), (.accurate, .translationModelAccurate),
-    ]
+    static let modes = offeredSubtitleModes()
+    static let windowSizes = offeredWindowSizes()
+    static let speechModels: [(model: SpeechModel, key: Key)] = offeredSpeechModels().map { ($0, speechModelKey($0)) }
+    static let translationModels: [(choice: TranslationChoice, key: Key)] =
+        offeredTranslationModels().map { ($0, translationModelKey($0)) }
+
+    private static func skipModeKey(_ mode: SkipMode) -> Key {
+        switch mode {
+        case .ask: .skipModeAsk
+        case .auto: .skipModeAuto
+        case .never: .skipModeNever
+        }
+    }
+
+    private static func speechModelKey(_ model: SpeechModel) -> Key {
+        switch model {
+        case .auto: .speechModelAuto
+        case .accurate: .speechModelAccurate
+        case .fast: .speechModelFast
+        }
+    }
+
+    private static func translationModelKey(_ choice: TranslationChoice) -> Key {
+        switch choice {
+        case .auto: .translationModelAuto
+        case .light: .translationModelLight
+        case .accurate: .translationModelAccurate
+        }
+    }
 
     /// Why a translation model cannot run on this Mac, in words.
     static func reason(_ availability: ModelAvailability) -> String? {

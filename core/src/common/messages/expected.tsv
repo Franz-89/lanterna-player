@@ -18,12 +18,20 @@ de	speed(2)	Geschwindigkeit 2×
 de	speed_label(2)	2×
 de	speed(4)	Geschwindigkeit 4×
 de	speed_label(4)	4×
+de	speed(0)	Geschwindigkeit 0×
+de	speed_label(0)	0×
+de	speed(NaN)	Geschwindigkeit NaN×
+de	speed_label(NaN)	NaN×
+de	speed(1000000000000)	Geschwindigkeit 1000000000000×
+de	speed_label(1000000000000)	1000000000000×
 de	volume(0)	Lautstärke 0 %
 de	volume(49.5)	Lautstärke 50 %
 de	volume(99.6)	Lautstärke 100 %
 de	volume(100)	Lautstärke 100 %
 de	volume(130)	Lautstärke 130 %
 de	volume(-0.4)	Lautstärke 0 %
+de	volume(NaN)	Lautstärke 0 %
+de	volume(1000000000000000000000000000000)	Lautstärke 9223372036854775807 %
 de	volume_step(2)	2 %
 de	seek_step(10)	10 s
 de	seek_offset(5)	+5 s
@@ -85,6 +93,18 @@ de	resume(-3)	Fortgesetzt ab 00:00
 de	remaining_time(-3)	−0:00
 de	resume(NaN)	Fortgesetzt ab 00:00
 de	remaining_time(NaN)	−0:00
+de	resume(86399.9)	Fortgesetzt ab 23:59:59
+de	remaining_time(86399.9)	−23:59:59
+de	resume(86400)	Fortgesetzt ab 24:00:00
+de	remaining_time(86400)	−24:00:00
+de	resume(90000)	Fortgesetzt ab 25:00:00
+de	remaining_time(90000)	−25:00:00
+de	resume(360000)	Fortgesetzt ab 100:00:00
+de	remaining_time(360000)	−100:00:00
+de	resume(inf)	Fortgesetzt ab 00:00
+de	remaining_time(inf)	−0:00
+de	resume(1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000)	Fortgesetzt ab 5124095576030431:00:15
+de	remaining_time(1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000)	−5124095576030431:00:15
 de	audio_details(None,None)	
 de	audio_details(Some("Artist"),None)	Artist
 de	audio_details(None,Some("Album"))	Album
@@ -103,12 +123,18 @@ de	format_gib(5.96)	6
 de	format_gib(7.25)	7,2
 de	format_gib(11.99)	12
 de	format_gib(24)	24
+de	format_gib(1000000)	1000000
+de	format_gib(10000000000)	4294967295
+de	format_gib(NaN)	NaN
 de	format_secs(0)	0
 de	format_secs(2.04)	2
 de	format_secs(2.05)	2,1
 de	format_secs(2.96)	3
 de	format_secs(10)	10
 de	format_secs(12.34)	12,3
+de	format_secs(86400)	86400
+de	format_secs(1000000000000)	1000000000000
+de	format_secs(NaN)	NaN
 en	speed(0.25)	Speed 0.25×
 en	speed_label(0.25)	0.25×
 en	speed(0.5)	Speed 0.5×
@@ -129,12 +155,20 @@ en	speed(2)	Speed 2×
 en	speed_label(2)	2×
 en	speed(4)	Speed 4×
 en	speed_label(4)	4×
+en	speed(0)	Speed 0×
+en	speed_label(0)	0×
+en	speed(NaN)	Speed NaN×
+en	speed_label(NaN)	NaN×
+en	speed(1000000000000)	Speed 1000000000000×
+en	speed_label(1000000000000)	1000000000000×
 en	volume(0)	Volume 0 %
 en	volume(49.5)	Volume 50 %
 en	volume(99.6)	Volume 100 %
 en	volume(100)	Volume 100 %
 en	volume(130)	Volume 130 %
 en	volume(-0.4)	Volume 0 %
+en	volume(NaN)	Volume 0 %
+en	volume(1000000000000000000000000000000)	Volume 9223372036854775807 %
 en	volume_step(2)	2 %
 en	seek_step(10)	10 s
 en	seek_offset(5)	+5 s
@@ -196,6 +230,18 @@ en	resume(-3)	Resumed from 00:00
 en	remaining_time(-3)	−0:00
 en	resume(NaN)	Resumed from 00:00
 en	remaining_time(NaN)	−0:00
+en	resume(86399.9)	Resumed from 23:59:59
+en	remaining_time(86399.9)	−23:59:59
+en	resume(86400)	Resumed from 24:00:00
+en	remaining_time(86400)	−24:00:00
+en	resume(90000)	Resumed from 25:00:00
+en	remaining_time(90000)	−25:00:00
+en	resume(360000)	Resumed from 100:00:00
+en	remaining_time(360000)	−100:00:00
+en	resume(inf)	Resumed from 00:00
+en	remaining_time(inf)	−0:00
+en	resume(1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000)	Resumed from 5124095576030431:00:15
+en	remaining_time(1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000)	−5124095576030431:00:15
 en	audio_details(None,None)	
 en	audio_details(Some("Artist"),None)	Artist
 en	audio_details(None,Some("Album"))	Album
@@ -214,12 +260,18 @@ en	format_gib(5.96)	6
 en	format_gib(7.25)	7.2
 en	format_gib(11.99)	12
 en	format_gib(24)	24
+en	format_gib(1000000)	1000000
+en	format_gib(10000000000)	4294967295
+en	format_gib(NaN)	NaN
 en	format_secs(0)	0
 en	format_secs(2.04)	2
 en	format_secs(2.05)	2.1
 en	format_secs(2.96)	3
 en	format_secs(10)	10
 en	format_secs(12.34)	12.3
+en	format_secs(86400)	86400
+en	format_secs(1000000000000)	1000000000000
+en	format_secs(NaN)	NaN
 es	speed(0.25)	Velocidad 0,25×
 es	speed_label(0.25)	0,25×
 es	speed(0.5)	Velocidad 0,5×
@@ -240,12 +292,20 @@ es	speed(2)	Velocidad 2×
 es	speed_label(2)	2×
 es	speed(4)	Velocidad 4×
 es	speed_label(4)	4×
+es	speed(0)	Velocidad 0×
+es	speed_label(0)	0×
+es	speed(NaN)	Velocidad NaN×
+es	speed_label(NaN)	NaN×
+es	speed(1000000000000)	Velocidad 1000000000000×
+es	speed_label(1000000000000)	1000000000000×
 es	volume(0)	Volumen 0 %
 es	volume(49.5)	Volumen 50 %
 es	volume(99.6)	Volumen 100 %
 es	volume(100)	Volumen 100 %
 es	volume(130)	Volumen 130 %
 es	volume(-0.4)	Volumen 0 %
+es	volume(NaN)	Volumen 0 %
+es	volume(1000000000000000000000000000000)	Volumen 9223372036854775807 %
 es	volume_step(2)	2 %
 es	seek_step(10)	10 s
 es	seek_offset(5)	+5 s
@@ -307,6 +367,18 @@ es	resume(-3)	Reanudado desde 00:00
 es	remaining_time(-3)	−0:00
 es	resume(NaN)	Reanudado desde 00:00
 es	remaining_time(NaN)	−0:00
+es	resume(86399.9)	Reanudado desde 23:59:59
+es	remaining_time(86399.9)	−23:59:59
+es	resume(86400)	Reanudado desde 24:00:00
+es	remaining_time(86400)	−24:00:00
+es	resume(90000)	Reanudado desde 25:00:00
+es	remaining_time(90000)	−25:00:00
+es	resume(360000)	Reanudado desde 100:00:00
+es	remaining_time(360000)	−100:00:00
+es	resume(inf)	Reanudado desde 00:00
+es	remaining_time(inf)	−0:00
+es	resume(1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000)	Reanudado desde 5124095576030431:00:15
+es	remaining_time(1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000)	−5124095576030431:00:15
 es	audio_details(None,None)	
 es	audio_details(Some("Artist"),None)	Artist
 es	audio_details(None,Some("Album"))	Album
@@ -325,12 +397,18 @@ es	format_gib(5.96)	6
 es	format_gib(7.25)	7,2
 es	format_gib(11.99)	12
 es	format_gib(24)	24
+es	format_gib(1000000)	1000000
+es	format_gib(10000000000)	4294967295
+es	format_gib(NaN)	NaN
 es	format_secs(0)	0
 es	format_secs(2.04)	2
 es	format_secs(2.05)	2,1
 es	format_secs(2.96)	3
 es	format_secs(10)	10
 es	format_secs(12.34)	12,3
+es	format_secs(86400)	86400
+es	format_secs(1000000000000)	1000000000000
+es	format_secs(NaN)	NaN
 fr	speed(0.25)	Vitesse 0,25×
 fr	speed_label(0.25)	0,25×
 fr	speed(0.5)	Vitesse 0,5×
@@ -351,12 +429,20 @@ fr	speed(2)	Vitesse 2×
 fr	speed_label(2)	2×
 fr	speed(4)	Vitesse 4×
 fr	speed_label(4)	4×
+fr	speed(0)	Vitesse 0×
+fr	speed_label(0)	0×
+fr	speed(NaN)	Vitesse NaN×
+fr	speed_label(NaN)	NaN×
+fr	speed(1000000000000)	Vitesse 1000000000000×
+fr	speed_label(1000000000000)	1000000000000×
 fr	volume(0)	Volume 0 %
 fr	volume(49.5)	Volume 50 %
 fr	volume(99.6)	Volume 100 %
 fr	volume(100)	Volume 100 %
 fr	volume(130)	Volume 130 %
 fr	volume(-0.4)	Volume 0 %
+fr	volume(NaN)	Volume 0 %
+fr	volume(1000000000000000000000000000000)	Volume 9223372036854775807 %
 fr	volume_step(2)	2 %
 fr	seek_step(10)	10 s
 fr	seek_offset(5)	+5 s
@@ -418,6 +504,18 @@ fr	resume(-3)	Reprise à 00:00
 fr	remaining_time(-3)	−0:00
 fr	resume(NaN)	Reprise à 00:00
 fr	remaining_time(NaN)	−0:00
+fr	resume(86399.9)	Reprise à 23:59:59
+fr	remaining_time(86399.9)	−23:59:59
+fr	resume(86400)	Reprise à 24:00:00
+fr	remaining_time(86400)	−24:00:00
+fr	resume(90000)	Reprise à 25:00:00
+fr	remaining_time(90000)	−25:00:00
+fr	resume(360000)	Reprise à 100:00:00
+fr	remaining_time(360000)	−100:00:00
+fr	resume(inf)	Reprise à 00:00
+fr	remaining_time(inf)	−0:00
+fr	resume(1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000)	Reprise à 5124095576030431:00:15
+fr	remaining_time(1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000)	−5124095576030431:00:15
 fr	audio_details(None,None)	
 fr	audio_details(Some("Artist"),None)	Artist
 fr	audio_details(None,Some("Album"))	Album
@@ -436,12 +534,18 @@ fr	format_gib(5.96)	6
 fr	format_gib(7.25)	7,2
 fr	format_gib(11.99)	12
 fr	format_gib(24)	24
+fr	format_gib(1000000)	1000000
+fr	format_gib(10000000000)	4294967295
+fr	format_gib(NaN)	NaN
 fr	format_secs(0)	0
 fr	format_secs(2.04)	2
 fr	format_secs(2.05)	2,1
 fr	format_secs(2.96)	3
 fr	format_secs(10)	10
 fr	format_secs(12.34)	12,3
+fr	format_secs(86400)	86400
+fr	format_secs(1000000000000)	1000000000000
+fr	format_secs(NaN)	NaN
 it	speed(0.25)	Velocità 0,25×
 it	speed_label(0.25)	0,25×
 it	speed(0.5)	Velocità 0,5×
@@ -462,12 +566,20 @@ it	speed(2)	Velocità 2×
 it	speed_label(2)	2×
 it	speed(4)	Velocità 4×
 it	speed_label(4)	4×
+it	speed(0)	Velocità 0×
+it	speed_label(0)	0×
+it	speed(NaN)	Velocità NaN×
+it	speed_label(NaN)	NaN×
+it	speed(1000000000000)	Velocità 1000000000000×
+it	speed_label(1000000000000)	1000000000000×
 it	volume(0)	Volume 0 %
 it	volume(49.5)	Volume 50 %
 it	volume(99.6)	Volume 100 %
 it	volume(100)	Volume 100 %
 it	volume(130)	Volume 130 %
 it	volume(-0.4)	Volume 0 %
+it	volume(NaN)	Volume 0 %
+it	volume(1000000000000000000000000000000)	Volume 9223372036854775807 %
 it	volume_step(2)	2 %
 it	seek_step(10)	10 s
 it	seek_offset(5)	+5 s
@@ -529,6 +641,18 @@ it	resume(-3)	Ripresa da 00:00
 it	remaining_time(-3)	−0:00
 it	resume(NaN)	Ripresa da 00:00
 it	remaining_time(NaN)	−0:00
+it	resume(86399.9)	Ripresa da 23:59:59
+it	remaining_time(86399.9)	−23:59:59
+it	resume(86400)	Ripresa da 24:00:00
+it	remaining_time(86400)	−24:00:00
+it	resume(90000)	Ripresa da 25:00:00
+it	remaining_time(90000)	−25:00:00
+it	resume(360000)	Ripresa da 100:00:00
+it	remaining_time(360000)	−100:00:00
+it	resume(inf)	Ripresa da 00:00
+it	remaining_time(inf)	−0:00
+it	resume(1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000)	Ripresa da 5124095576030431:00:15
+it	remaining_time(1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000)	−5124095576030431:00:15
 it	audio_details(None,None)	
 it	audio_details(Some("Artist"),None)	Artist
 it	audio_details(None,Some("Album"))	Album
@@ -547,12 +671,18 @@ it	format_gib(5.96)	6
 it	format_gib(7.25)	7,2
 it	format_gib(11.99)	12
 it	format_gib(24)	24
+it	format_gib(1000000)	1000000
+it	format_gib(10000000000)	4294967295
+it	format_gib(NaN)	NaN
 it	format_secs(0)	0
 it	format_secs(2.04)	2
 it	format_secs(2.05)	2,1
 it	format_secs(2.96)	3
 it	format_secs(10)	10
 it	format_secs(12.34)	12,3
+it	format_secs(86400)	86400
+it	format_secs(1000000000000)	1000000000000
+it	format_secs(NaN)	NaN
 ja	speed(0.25)	再生速度 0.25×
 ja	speed_label(0.25)	0.25×
 ja	speed(0.5)	再生速度 0.5×
@@ -573,12 +703,20 @@ ja	speed(2)	再生速度 2×
 ja	speed_label(2)	2×
 ja	speed(4)	再生速度 4×
 ja	speed_label(4)	4×
+ja	speed(0)	再生速度 0×
+ja	speed_label(0)	0×
+ja	speed(NaN)	再生速度 NaN×
+ja	speed_label(NaN)	NaN×
+ja	speed(1000000000000)	再生速度 1000000000000×
+ja	speed_label(1000000000000)	1000000000000×
 ja	volume(0)	音量 0 %
 ja	volume(49.5)	音量 50 %
 ja	volume(99.6)	音量 100 %
 ja	volume(100)	音量 100 %
 ja	volume(130)	音量 130 %
 ja	volume(-0.4)	音量 0 %
+ja	volume(NaN)	音量 0 %
+ja	volume(1000000000000000000000000000000)	音量 9223372036854775807 %
 ja	volume_step(2)	2 %
 ja	seek_step(10)	10 s
 ja	seek_offset(5)	+5 s
@@ -640,6 +778,18 @@ ja	resume(-3)	00:00 から再開
 ja	remaining_time(-3)	−0:00
 ja	resume(NaN)	00:00 から再開
 ja	remaining_time(NaN)	−0:00
+ja	resume(86399.9)	23:59:59 から再開
+ja	remaining_time(86399.9)	−23:59:59
+ja	resume(86400)	24:00:00 から再開
+ja	remaining_time(86400)	−24:00:00
+ja	resume(90000)	25:00:00 から再開
+ja	remaining_time(90000)	−25:00:00
+ja	resume(360000)	100:00:00 から再開
+ja	remaining_time(360000)	−100:00:00
+ja	resume(inf)	00:00 から再開
+ja	remaining_time(inf)	−0:00
+ja	resume(1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000)	5124095576030431:00:15 から再開
+ja	remaining_time(1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000)	−5124095576030431:00:15
 ja	audio_details(None,None)	
 ja	audio_details(Some("Artist"),None)	Artist
 ja	audio_details(None,Some("Album"))	Album
@@ -658,12 +808,18 @@ ja	format_gib(5.96)	6
 ja	format_gib(7.25)	7.2
 ja	format_gib(11.99)	12
 ja	format_gib(24)	24
+ja	format_gib(1000000)	1000000
+ja	format_gib(10000000000)	4294967295
+ja	format_gib(NaN)	NaN
 ja	format_secs(0)	0
 ja	format_secs(2.04)	2
 ja	format_secs(2.05)	2.1
 ja	format_secs(2.96)	3
 ja	format_secs(10)	10
 ja	format_secs(12.34)	12.3
+ja	format_secs(86400)	86400
+ja	format_secs(1000000000000)	1000000000000
+ja	format_secs(NaN)	NaN
 ko	speed(0.25)	재생 속도 0.25×
 ko	speed_label(0.25)	0.25×
 ko	speed(0.5)	재생 속도 0.5×
@@ -684,12 +840,20 @@ ko	speed(2)	재생 속도 2×
 ko	speed_label(2)	2×
 ko	speed(4)	재생 속도 4×
 ko	speed_label(4)	4×
+ko	speed(0)	재생 속도 0×
+ko	speed_label(0)	0×
+ko	speed(NaN)	재생 속도 NaN×
+ko	speed_label(NaN)	NaN×
+ko	speed(1000000000000)	재생 속도 1000000000000×
+ko	speed_label(1000000000000)	1000000000000×
 ko	volume(0)	볼륨 0 %
 ko	volume(49.5)	볼륨 50 %
 ko	volume(99.6)	볼륨 100 %
 ko	volume(100)	볼륨 100 %
 ko	volume(130)	볼륨 130 %
 ko	volume(-0.4)	볼륨 0 %
+ko	volume(NaN)	볼륨 0 %
+ko	volume(1000000000000000000000000000000)	볼륨 9223372036854775807 %
 ko	volume_step(2)	2 %
 ko	seek_step(10)	10 s
 ko	seek_offset(5)	+5 s
@@ -751,6 +915,18 @@ ko	resume(-3)	00:00부터 다시 재생
 ko	remaining_time(-3)	−0:00
 ko	resume(NaN)	00:00부터 다시 재생
 ko	remaining_time(NaN)	−0:00
+ko	resume(86399.9)	23:59:59부터 다시 재생
+ko	remaining_time(86399.9)	−23:59:59
+ko	resume(86400)	24:00:00부터 다시 재생
+ko	remaining_time(86400)	−24:00:00
+ko	resume(90000)	25:00:00부터 다시 재생
+ko	remaining_time(90000)	−25:00:00
+ko	resume(360000)	100:00:00부터 다시 재생
+ko	remaining_time(360000)	−100:00:00
+ko	resume(inf)	00:00부터 다시 재생
+ko	remaining_time(inf)	−0:00
+ko	resume(1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000)	5124095576030431:00:15부터 다시 재생
+ko	remaining_time(1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000)	−5124095576030431:00:15
 ko	audio_details(None,None)	
 ko	audio_details(Some("Artist"),None)	Artist
 ko	audio_details(None,Some("Album"))	Album
@@ -769,12 +945,18 @@ ko	format_gib(5.96)	6
 ko	format_gib(7.25)	7.2
 ko	format_gib(11.99)	12
 ko	format_gib(24)	24
+ko	format_gib(1000000)	1000000
+ko	format_gib(10000000000)	4294967295
+ko	format_gib(NaN)	NaN
 ko	format_secs(0)	0
 ko	format_secs(2.04)	2
 ko	format_secs(2.05)	2.1
 ko	format_secs(2.96)	3
 ko	format_secs(10)	10
 ko	format_secs(12.34)	12.3
+ko	format_secs(86400)	86400
+ko	format_secs(1000000000000)	1000000000000
+ko	format_secs(NaN)	NaN
 pt-BR	speed(0.25)	Velocidade 0,25×
 pt-BR	speed_label(0.25)	0,25×
 pt-BR	speed(0.5)	Velocidade 0,5×
@@ -795,12 +977,20 @@ pt-BR	speed(2)	Velocidade 2×
 pt-BR	speed_label(2)	2×
 pt-BR	speed(4)	Velocidade 4×
 pt-BR	speed_label(4)	4×
+pt-BR	speed(0)	Velocidade 0×
+pt-BR	speed_label(0)	0×
+pt-BR	speed(NaN)	Velocidade NaN×
+pt-BR	speed_label(NaN)	NaN×
+pt-BR	speed(1000000000000)	Velocidade 1000000000000×
+pt-BR	speed_label(1000000000000)	1000000000000×
 pt-BR	volume(0)	Volume 0 %
 pt-BR	volume(49.5)	Volume 50 %
 pt-BR	volume(99.6)	Volume 100 %
 pt-BR	volume(100)	Volume 100 %
 pt-BR	volume(130)	Volume 130 %
 pt-BR	volume(-0.4)	Volume 0 %
+pt-BR	volume(NaN)	Volume 0 %
+pt-BR	volume(1000000000000000000000000000000)	Volume 9223372036854775807 %
 pt-BR	volume_step(2)	2 %
 pt-BR	seek_step(10)	10 s
 pt-BR	seek_offset(5)	+5 s
@@ -862,6 +1052,18 @@ pt-BR	resume(-3)	Retomado em 00:00
 pt-BR	remaining_time(-3)	−0:00
 pt-BR	resume(NaN)	Retomado em 00:00
 pt-BR	remaining_time(NaN)	−0:00
+pt-BR	resume(86399.9)	Retomado em 23:59:59
+pt-BR	remaining_time(86399.9)	−23:59:59
+pt-BR	resume(86400)	Retomado em 24:00:00
+pt-BR	remaining_time(86400)	−24:00:00
+pt-BR	resume(90000)	Retomado em 25:00:00
+pt-BR	remaining_time(90000)	−25:00:00
+pt-BR	resume(360000)	Retomado em 100:00:00
+pt-BR	remaining_time(360000)	−100:00:00
+pt-BR	resume(inf)	Retomado em 00:00
+pt-BR	remaining_time(inf)	−0:00
+pt-BR	resume(1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000)	Retomado em 5124095576030431:00:15
+pt-BR	remaining_time(1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000)	−5124095576030431:00:15
 pt-BR	audio_details(None,None)	
 pt-BR	audio_details(Some("Artist"),None)	Artist
 pt-BR	audio_details(None,Some("Album"))	Album
@@ -880,12 +1082,18 @@ pt-BR	format_gib(5.96)	6
 pt-BR	format_gib(7.25)	7,2
 pt-BR	format_gib(11.99)	12
 pt-BR	format_gib(24)	24
+pt-BR	format_gib(1000000)	1000000
+pt-BR	format_gib(10000000000)	4294967295
+pt-BR	format_gib(NaN)	NaN
 pt-BR	format_secs(0)	0
 pt-BR	format_secs(2.04)	2
 pt-BR	format_secs(2.05)	2,1
 pt-BR	format_secs(2.96)	3
 pt-BR	format_secs(10)	10
 pt-BR	format_secs(12.34)	12,3
+pt-BR	format_secs(86400)	86400
+pt-BR	format_secs(1000000000000)	1000000000000
+pt-BR	format_secs(NaN)	NaN
 ru	speed(0.25)	Скорость 0,25×
 ru	speed_label(0.25)	0,25×
 ru	speed(0.5)	Скорость 0,5×
@@ -906,12 +1114,20 @@ ru	speed(2)	Скорость 2×
 ru	speed_label(2)	2×
 ru	speed(4)	Скорость 4×
 ru	speed_label(4)	4×
+ru	speed(0)	Скорость 0×
+ru	speed_label(0)	0×
+ru	speed(NaN)	Скорость NaN×
+ru	speed_label(NaN)	NaN×
+ru	speed(1000000000000)	Скорость 1000000000000×
+ru	speed_label(1000000000000)	1000000000000×
 ru	volume(0)	Громкость 0 %
 ru	volume(49.5)	Громкость 50 %
 ru	volume(99.6)	Громкость 100 %
 ru	volume(100)	Громкость 100 %
 ru	volume(130)	Громкость 130 %
 ru	volume(-0.4)	Громкость 0 %
+ru	volume(NaN)	Громкость 0 %
+ru	volume(1000000000000000000000000000000)	Громкость 9223372036854775807 %
 ru	volume_step(2)	2 %
 ru	seek_step(10)	10 с
 ru	seek_offset(5)	+5 с
@@ -973,6 +1189,18 @@ ru	resume(-3)	Продолжение с 00:00
 ru	remaining_time(-3)	−0:00
 ru	resume(NaN)	Продолжение с 00:00
 ru	remaining_time(NaN)	−0:00
+ru	resume(86399.9)	Продолжение с 23:59:59
+ru	remaining_time(86399.9)	−23:59:59
+ru	resume(86400)	Продолжение с 24:00:00
+ru	remaining_time(86400)	−24:00:00
+ru	resume(90000)	Продолжение с 25:00:00
+ru	remaining_time(90000)	−25:00:00
+ru	resume(360000)	Продолжение с 100:00:00
+ru	remaining_time(360000)	−100:00:00
+ru	resume(inf)	Продолжение с 00:00
+ru	remaining_time(inf)	−0:00
+ru	resume(1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000)	Продолжение с 5124095576030431:00:15
+ru	remaining_time(1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000)	−5124095576030431:00:15
 ru	audio_details(None,None)	
 ru	audio_details(Some("Artist"),None)	Artist
 ru	audio_details(None,Some("Album"))	Album
@@ -991,12 +1219,18 @@ ru	format_gib(5.96)	6
 ru	format_gib(7.25)	7,2
 ru	format_gib(11.99)	12
 ru	format_gib(24)	24
+ru	format_gib(1000000)	1000000
+ru	format_gib(10000000000)	4294967295
+ru	format_gib(NaN)	NaN
 ru	format_secs(0)	0
 ru	format_secs(2.04)	2
 ru	format_secs(2.05)	2,1
 ru	format_secs(2.96)	3
 ru	format_secs(10)	10
 ru	format_secs(12.34)	12,3
+ru	format_secs(86400)	86400
+ru	format_secs(1000000000000)	1000000000000
+ru	format_secs(NaN)	NaN
 zh-Hans	speed(0.25)	速度 0.25×
 zh-Hans	speed_label(0.25)	0.25×
 zh-Hans	speed(0.5)	速度 0.5×
@@ -1017,12 +1251,20 @@ zh-Hans	speed(2)	速度 2×
 zh-Hans	speed_label(2)	2×
 zh-Hans	speed(4)	速度 4×
 zh-Hans	speed_label(4)	4×
+zh-Hans	speed(0)	速度 0×
+zh-Hans	speed_label(0)	0×
+zh-Hans	speed(NaN)	速度 NaN×
+zh-Hans	speed_label(NaN)	NaN×
+zh-Hans	speed(1000000000000)	速度 1000000000000×
+zh-Hans	speed_label(1000000000000)	1000000000000×
 zh-Hans	volume(0)	音量 0 %
 zh-Hans	volume(49.5)	音量 50 %
 zh-Hans	volume(99.6)	音量 100 %
 zh-Hans	volume(100)	音量 100 %
 zh-Hans	volume(130)	音量 130 %
 zh-Hans	volume(-0.4)	音量 0 %
+zh-Hans	volume(NaN)	音量 0 %
+zh-Hans	volume(1000000000000000000000000000000)	音量 9223372036854775807 %
 zh-Hans	volume_step(2)	2 %
 zh-Hans	seek_step(10)	10 s
 zh-Hans	seek_offset(5)	+5 s
@@ -1084,6 +1326,18 @@ zh-Hans	resume(-3)	从 00:00 继续播放
 zh-Hans	remaining_time(-3)	−0:00
 zh-Hans	resume(NaN)	从 00:00 继续播放
 zh-Hans	remaining_time(NaN)	−0:00
+zh-Hans	resume(86399.9)	从 23:59:59 继续播放
+zh-Hans	remaining_time(86399.9)	−23:59:59
+zh-Hans	resume(86400)	从 24:00:00 继续播放
+zh-Hans	remaining_time(86400)	−24:00:00
+zh-Hans	resume(90000)	从 25:00:00 继续播放
+zh-Hans	remaining_time(90000)	−25:00:00
+zh-Hans	resume(360000)	从 100:00:00 继续播放
+zh-Hans	remaining_time(360000)	−100:00:00
+zh-Hans	resume(inf)	从 00:00 继续播放
+zh-Hans	remaining_time(inf)	−0:00
+zh-Hans	resume(1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000)	从 5124095576030431:00:15 继续播放
+zh-Hans	remaining_time(1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000)	−5124095576030431:00:15
 zh-Hans	audio_details(None,None)	
 zh-Hans	audio_details(Some("Artist"),None)	Artist
 zh-Hans	audio_details(None,Some("Album"))	Album
@@ -1102,9 +1356,15 @@ zh-Hans	format_gib(5.96)	6
 zh-Hans	format_gib(7.25)	7.2
 zh-Hans	format_gib(11.99)	12
 zh-Hans	format_gib(24)	24
+zh-Hans	format_gib(1000000)	1000000
+zh-Hans	format_gib(10000000000)	4294967295
+zh-Hans	format_gib(NaN)	NaN
 zh-Hans	format_secs(0)	0
 zh-Hans	format_secs(2.04)	2
 zh-Hans	format_secs(2.05)	2.1
 zh-Hans	format_secs(2.96)	3
 zh-Hans	format_secs(10)	10
 zh-Hans	format_secs(12.34)	12.3
+zh-Hans	format_secs(86400)	86400
+zh-Hans	format_secs(1000000000000)	1000000000000
+zh-Hans	format_secs(NaN)	NaN

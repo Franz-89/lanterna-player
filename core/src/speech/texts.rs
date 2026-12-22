@@ -6,7 +6,7 @@ use std::path::Path;
 
 use super::catalog::{self, Component, ComponentKind};
 use super::model_policy::{CpuReason, Why};
-use crate::common::messages::{Lookup, Word, format_gib, format_secs};
+use crate::common::messages::{Lookup, Word, format_gib, format_one_decimal};
 use crate::common::text::{TemplateMode, format_template};
 
 fn fill(text: Lookup, word: Word, values: &[(&str, &str)]) -> String {
@@ -50,7 +50,7 @@ pub fn calibration_slow(text: Lookup, secs: f64, limit: f64, model_bytes: u64) -
         text,
         Word::TranslationCalibrationSlow,
         &[
-            ("secs", &format_secs(text, secs)),
+            ("secs", &format_one_decimal(text, secs)),
             ("limit", &(limit.round() as u64).to_string()),
             ("size", &catalog::megabytes(model_bytes).to_string()),
         ],

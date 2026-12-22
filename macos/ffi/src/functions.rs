@@ -330,6 +330,42 @@ pub fn audio_delay_step() -> i64 {
     lc::settings::choices::DELAY_STEP_AUDIO_MS
 }
 
+/// The subtitle mode choices in display order.
+#[uniffi::export]
+pub fn offered_subtitle_modes() -> Vec<SubtitleMode> {
+    lc::settings::choices::SUBTITLE_MODES
+        .map(Into::into)
+        .to_vec()
+}
+
+/// The skip-intro choices in display order.
+#[uniffi::export]
+pub fn offered_skip_modes() -> Vec<SkipMode> {
+    lc::settings::choices::SKIP_MODES.map(Into::into).to_vec()
+}
+
+/// The window-size choices in display order.
+#[uniffi::export]
+pub fn offered_window_sizes() -> Vec<WindowSize> {
+    lc::settings::choices::WINDOW_SIZES.map(Into::into).to_vec()
+}
+
+/// The speech model choices in display order.
+#[uniffi::export]
+pub fn offered_speech_models() -> Vec<SpeechModel> {
+    lc::settings::choices::SPEECH_MODELS
+        .map(Into::into)
+        .to_vec()
+}
+
+/// The translation model choices in display order.
+#[uniffi::export]
+pub fn offered_translation_models() -> Vec<TranslationChoice> {
+    lc::settings::choices::TRANSLATION_MODELS
+        .map(Into::into)
+        .to_vec()
+}
+
 /// The playback speeds the menus offer, in order.
 #[uniffi::export]
 pub fn offered_speeds() -> Vec<f64> {

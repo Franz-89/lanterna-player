@@ -50,9 +50,13 @@ fn word_positions_follow_the_catalog() {
     assert_eq!(positions[Word::Speed as usize], Word::Speed as usize);
 }
 
-/// Every text, in the ten languages, for values at and around the boundaries, equals what the Windows
-/// and Linux apps wrote before the rules moved here (and the Mac, except for the clock of "Resumed from",
-/// which wrote `1:05` where the others wrote `01:05`: the padded form won).
+/// Every text, in the ten languages, for values at and around the boundaries (a day and more, huge
+/// sizes, zero and NaN) equals the output of the Windows and Linux code before the rules moved here;
+/// `expected.tsv` was written by running that old code. The Mac wrote the clock of "Resumed from" as
+/// `1:05` where the others wrote `01:05`: the padded form won. `format_gib` and `format_secs` rows come
+/// from the old settings-panel helpers, which already used the language's separator; the sentences of the
+/// translation dialogs that carry those sizes are new behaviour (they wrote "." before) and are tested
+/// in `speech::texts`, not here.
 #[test]
 fn texts_equal_the_ones_the_apps_wrote_before() {
     let expected = include_str!("expected.tsv");
@@ -72,11 +76,25 @@ fn texts_equal_the_ones_the_apps_wrote_before() {
 fn cases(text: Lookup) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
     let mut add = |name: String, value: String| out.push((name, value));
-    for f in [0.25, 0.5, 0.75, 1.0, 1.005, 1.25, 1.0 / 3.0, 1.5, 2.0, 4.0] {
+    for f in [
+        0.25,
+        0.5,
+        0.75,
+        1.0,
+        1.005,
+        1.25,
+        1.0 / 3.0,
+        1.5,
+        2.0,
+        4.0,
+        0.0,
+        f64::NAN,
+        1e12,
+    ] {
         add(format!("speed({f})"), speed(text, f));
         add(format!("speed_label({f})"), speed_label(text, f));
     }
-    for p in [0.0, 49.5, 99.6, 100.0, 130.0, -0.4] {
+    for p in [0.0, 49.5, 99.6, 100.0, 130.0, -0.4, f64::NAN, 1e30] {
         add(format!("volume({p})"), volume(text, p));
     }
     add("volume_step(2)".into(), volume_step(text, 2));
@@ -131,7 +149,22 @@ fn cases(text: Lookup) -> Vec<(String, String)> {
     for ms in [-1000, -50, 0, 50, 100] {
         add(format!("delay_ms({ms})"), delay_ms(text, ms));
     }
-    for s in [0.0, 5.9, 65.0, 3599.9, 3600.0, 3725.0, -3.0, f64::NAN] {
+    for s in [
+        0.0,
+        5.9,
+        65.0,
+        3599.9,
+        3600.0,
+        3725.0,
+        -3.0,
+        f64::NAN,
+        86399.9,
+        86400.0,
+        90000.0,
+        360000.0,
+        f64::INFINITY,
+        1e300,
+    ] {
         add(format!("resume({s})"), resume(text, s));
         add(format!("remaining_time({s})"), remaining_time(text, s));
     }
@@ -160,10 +193,23 @@ fn cases(text: Lookup) -> Vec<(String, String)> {
             audio_window_title(text, title, artist).unwrap_or_else(|| title.to_string()),
         );
     }
-    for g in [0.0f32, 1.0, 5.04, 5.05, 5.5, 5.96, 7.25, 11.99, 24.0] {
+    for g in [
+        0.0f32,
+        1.0,
+        5.04,
+        5.05,
+        5.5,
+        5.96,
+        7.25,
+        11.99,
+        24.0,
+        1e6,
+        1e10,
+        f32::NAN,
+    ] {
         add(format!("format_gib({g})"), format_gib(text, g));
     }
-    for s in [0.0, 2.04, 2.05, 2.96, 10.0, 12.34] {
+    for s in [0.0, 2.04, 2.05, 2.96, 10.0, 12.34, 86400.0, 1e12, f64::NAN] {
         add(format!("format_secs({s})"), format_secs(text, s));
     }
     out

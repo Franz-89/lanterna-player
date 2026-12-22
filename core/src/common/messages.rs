@@ -145,6 +145,11 @@ pub fn format_secs(text: Lookup, secs: f64) -> String {
     raw.replace('.', text(Word::DecimalSeparator))
 }
 
+/// `value` with exactly one decimal ("2.0", "31.5"), written with the language's decimal separator.
+pub fn format_one_decimal(text: Lookup, value: f64) -> String {
+    format!("{value:.1}").replace('.', text(Word::DecimalSeparator))
+}
+
 /// OSD text of the playback speed ("Speed 0.75×").
 pub fn speed(text: Lookup, factor: f64) -> String {
     fill(text, Word::Speed, &[("value", &decimal(text, factor))])
