@@ -27,8 +27,12 @@ impl Platform for Plain {
         unreachable!()
     }
 
-    fn hardware(&self) -> Arc<Hardware> {
+    fn hardware(&self) -> Reading {
         unreachable!()
+    }
+
+    fn ffmpeg(&self) -> Option<PathBuf> {
+        None
     }
 
     fn available_ram(&self) -> u64 {

@@ -296,6 +296,7 @@ impl App {
             Action::Audio(id) => {
                 self.cancel_subtitle_sync(false);
                 self.st.audio_track = Some(id);
+                self.speech_state();
                 self.run_track_choice("audio track", move |p| p.select_audio(id));
                 self.cast_tracks_changed();
                 self.osd(Osd::AudioTrack(self.track_for_notice(TrackKind::Audio, id)));
@@ -366,8 +367,8 @@ impl App {
                 self.commit_settings(true);
             }
             Action::ToggleKeepSubStyle => self.toggle_keep_sub_style(),
-            Action::SpeechToggle => self.speech_toggle(),
-            Action::TranslateToggle => self.translate_toggle(),
+            Action::SpeechToggle => self.speech_tell(crate::speech::Input::ToggleGeneration),
+            Action::TranslateToggle => self.speech_tell(crate::speech::Input::ToggleTranslation),
             Action::SpokenLanguage(language) => self.speech_set_language(language),
             Action::Repeat(mode) => self.set_repeat(mode),
             Action::PreviousFile => self.execute(Command::PreviousFile),

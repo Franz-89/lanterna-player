@@ -239,6 +239,8 @@ final class ControlsController: NSObject {
         // The same recording now plays as its low-resolution preview: nothing of the session changes.
         if continuesSession(with: loaded) {
             info = loaded
+            // For the subtitles it is the file that played: what was asked for is over.
+            speech.openRefused(loading: player?.loading ?? false)
             cast.fileLoaded(path: loaded.path)
             look.previewReplaced(loaded)
             if loaded.insta360Preview { osd(Strings.insta360Preview, severity: .warning) }
@@ -325,6 +327,7 @@ final class ControlsController: NSObject {
 
     /// The file could not be played: back to a state without media (the empty state shows instead).
     func mediaFailed() {
+        speech.closed()
         hasMedia = false
         loadID = nil
         stopSubtitleSync()

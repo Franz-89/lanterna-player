@@ -6,6 +6,7 @@
 
 use super::lang::is_same_language;
 use super::planner::GAP_EPS;
+use super::run::{TFail, TOutcome};
 
 /// What the local translation engine looks like on this computer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,6 +18,10 @@ pub struct Local {
     pub ready: bool,
     /// The next run checks the processor first (processor path, no verdict yet).
     pub calibrates: bool,
+    /// The graphics card is known for sure: without it "unavailable" may be wrong.
+    pub definitive: bool,
+    /// What makes it unavailable may be gone in a moment (little free memory).
+    pub passing: bool,
 }
 
 /// A trimmed subtitle language tag, if it names a known language.
@@ -156,41 +161,6 @@ pub fn takes_over(file: FileState, waiting: bool, automatic: bool, stopped: bool
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum Answer {
-    Enable,
-    No {
-        decline_file: bool,
-        never_ask: bool,
-    },
-    /// The question was about another file or subtitle than the current one: only a ticked "never
-    /// ask again" survives; the choice itself is not applied to what is open now.
-    Stale {
-        never_ask: bool,
-    },
-    /// The question was taken back because it no longer applies: nothing is declined, enabled or remembered.
-    Withdrawn,
-}
-
-/// `current`: the question was asked for the file load and the subtitle that are selected now.
-/// `withdrawn`: the question was closed by the application, not answered by the user.
-pub fn answer(yes: bool, never: bool, current: bool, withdrawn: bool) -> Answer {
-    if withdrawn {
-        Answer::Withdrawn
-    } else if !current {
-        Answer::Stale {
-            never_ask: !yes && never,
-        }
-    } else if yes {
-        Answer::Enable
-    } else {
-        Answer::No {
-            decline_file: true,
-            never_ask: never,
-        }
-    }
-}
-
-#[derive(Debug, PartialEq, Eq)]
 pub enum EnableResult {
     /// The opt-in is undone: the option goes off again.
     Disable,
@@ -199,11 +169,32 @@ pub enum EnableResult {
     Done,
 }
 
+/// How the end of a run decides about the opt-in it was started under (`owner`); `stopped`: the user
+/// stopped it.
+pub fn enable_result(owner: bool, outcome: TOutcome, stopped: bool) -> EnableResult {
+    match outcome {
+        _ if !owner => EnableResult::Done,
+        TOutcome::Declined | TOutcome::TooSlow | TOutcome::Failed(TFail::Download(_)) => {
+            EnableResult::Disable
+        }
+        TOutcome::Cancelled if stopped => EnableResult::Disable,
+        // Not ready is no refusal: the opt-in goes on and the window looks again.
+        TOutcome::Cancelled | TOutcome::NotReady => EnableResult::Pending,
+        _ => EnableResult::Done,
+    }
+}
+
+/// Whether the end of a run that no opt-in owns turns the option off: a too slow processor found by
+/// the check of the option already on. Debug overrides play no part: this always happens.
+pub fn too_slow_turns_option_off(outcome: TOutcome, option_on: bool) -> bool {
+    outcome == TOutcome::TooSlow && option_on
+}
+
 pub fn retry_cache_hit(loading: bool, running: bool, same_target: bool) -> bool {
     loading || running || !same_target
 }
 
-#[derive(Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 enum LookupStatus {
     #[default]
     Unchecked,
@@ -213,6 +204,7 @@ enum LookupStatus {
 }
 
 /// A cache check and its retry budget for the current source and target of a file load.
+#[derive(Debug)]
 pub struct CacheLookup<K> {
     key: Option<K>,
     status: LookupStatus,
@@ -276,37 +268,8 @@ impl<K: PartialEq> CacheLookup<K> {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub enum FollowAction {
-    Drop,
-    Retry,
-    Start,
-}
-
-pub fn follow_action(option_on: bool, took_over: bool, ready: bool) -> FollowAction {
-    if !option_on || took_over {
-        FollowAction::Drop
-    } else if ready {
-        FollowAction::Start
-    } else {
-        FollowAction::Retry
-    }
-}
-
 pub fn select_cached(option_on: bool, file: FileState) -> bool {
     option_on && !file.took_over
-}
-
-/// Playback is of a local file on this computer, and it is the file the player holds. `is_local`
-/// says whether a path names a file on a disk (its spelling depends on the system).
-pub fn available(
-    has_media: bool,
-    casting: bool,
-    loaded: Option<&str>,
-    playing: Option<&str>,
-    is_local: impl Fn(&str) -> bool,
-) -> bool {
-    has_media && !casting && loaded == playing && loaded.is_some_and(is_local)
 }
 
 #[cfg(test)]

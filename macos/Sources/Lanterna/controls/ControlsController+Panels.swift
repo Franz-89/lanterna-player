@@ -70,6 +70,7 @@ extension ControlsController {
             self?.series.settingsChanged()
             self?.onSettingChanged?(row)
         }
+        created.onTranslateAuto = { [weak self] on in self?.speech.translateAutoChanged(on) }
         created.speechRows = { [weak self] in
             self?.speech.spaceUsed ?? 0
         }

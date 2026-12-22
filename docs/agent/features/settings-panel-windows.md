@@ -5,16 +5,16 @@ description: Windows settings overlay panel, its rows and changes, and the playb
 tags: [settings, windows, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T21:03:26+01:00
+timestamp: 2026-12-22T21:46:54+01:00
 covers: [windows/src/panels/settings/**, windows/src/panels/settings.rs]
-src_hash: acc345624e12
+src_hash: 2955e09dc112
 ---
 PURPOSE: the in-window settings panel (overlay on the right edge, Ctrl+,) where Windows users edit `Settings`; every change applies at once and is saved. Windows-specific rows include updates and audio passthrough under Audio.
 ENTRY: `Ui::toggle_settings` / `open_settings` in `windows/src/panels/settings/settings_ui.rs`; panel model `settings_panel::SettingsPanel` in `settings_panel.rs`; rows built by `rows::*`, applied by `settings_panel::apply_change`.
 FLOW:
 1. `open_settings` → `settings_rows()` builds `Vec<Row>` from `App.settings` (speech-model disk size from a cached folder walk, hardware and calibration view models) → `SettingsPanel::set_rows`.
 2. Pointer/keys: `settings_hover`, `settings_button_down/up`, `settings_wheel`, `settings_key` (shared overlay input in `windows/src/panels/overlay_input.rs`) → panel `click` / `key` / `choose` / `step` → `Outcome::{Close, Changed(Change)}`.
-3. `settings_outcome`: special rows first (`SpeechSpace` delete models, `UpdateCheck` check now, `ProcessorCheck` rerun calibration); otherwise `apply_change(&mut settings, change)` → side effects per row (subtitle mode recheck, translation engine refresh, window size refit, translate-auto enable/off, clearer-dialogue notice, remember-recent off clears the list) → `commit_settings(live)`.
+3. `settings_outcome`: special rows first (`SpeechSpace` delete models, `UpdateCheck` check now, `ProcessorCheck` rerun calibration); otherwise `apply_change(&mut settings, change)` → side effects per row (window size refit, translate-auto opt-in/out, clearer-dialogue notice, remember-recent off clears the list) → `commit_settings(live)`, which also tells the speech controller.
 4. `commit_settings`: `engine.run("update settings", p.update_settings(new))` then `Settings::save(config_dir)`; `live = false` for the interface-language row, which instead calls `change_ui_language` (rebuilds text, menus, panels).
 5. `preferences.rs` holds playback menu actions that sit in the same module: A-B loop, fill screen, rotation, shuffle, repeat, delays, clearer dialogue, audio-device list and the remembered-device check; file prefs go through the core resume store.
 DATA: `Settings` (see settings-core). Row ids in `RowId` have fixed numeric values (UI Automation ids stay stable when the display order changes; gaps 17-18 are unused). Headings: Playback (`RememberPosition`), Audio, Subtitles, Window (`UiLanguage`).

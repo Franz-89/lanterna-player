@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::auto_translate::Local;
-use super::catalog::{CpuCheck, TranslationModel};
+use super::catalog::CpuCheck;
 use super::events::{EventQueue, ReplySender};
 use super::generation::{GenerationFailure, GenerationOutcome};
 use super::install::{InstallError, Part};
@@ -233,7 +233,6 @@ pub enum SpeechEvent {
     /// The answer of a lookup for generated subtitles from before: `srt` is `None` when there are
     /// none (the answer still comes, so a lookup overtaken by an audio change is made again).
     Cached {
-        path: String,
         srt: Option<PathBuf>,
         language: Option<String>,
         /// What the lookup was made for: the file load (see [`super::events::file_session`]), the
@@ -243,10 +242,8 @@ pub enum SpeechEvent {
         audio_index: u32,
         spoken: Option<String>,
     },
-    /// The track swap for the SRT of the file at `path` ran, while file load number `file` was
-    /// current; `id` is the track it got.
+    /// The swap of the generated track asked for in the file load `file` ran; `id` is the track it got.
     TrackAdded {
-        path: String,
         file: u64,
         id: Option<i64>,
     },
@@ -256,8 +253,10 @@ pub enum SpeechEvent {
         session: u64,
         question: Question,
     },
-    /// The delete dialog closed: `None` the user said no, else whether the models are gone.
-    ModelsDeleted(Option<bool>),
+    /// The question before the models are deleted was answered.
+    DeleteAnswer(bool),
+    /// The deletion is over: whether the models are gone.
+    ModelsDeleted(bool),
     /// The translation reports.
     Translate(TranslateEvent),
 }
@@ -303,10 +302,9 @@ pub enum TranslateEvent {
         session: u64,
         outcome: TOutcome,
     },
-    /// The track swap for the translated SRT of the file at `path` ran, while file load number
-    /// `file` was current; `id` is the track it got.
+    /// The swap of the translated track asked for in the file load `file` ran; `id` is the track it
+    /// got.
     TrackAdded {
-        path: String,
         file: u64,
         id: Option<i64>,
     },
@@ -320,7 +318,6 @@ pub enum TranslateEvent {
     /// saved track (if there is one), `complete` says whether it covers the whole file.
     Cached {
         request: u64,
-        path: String,
         target: String,
         srt: Option<PathBuf>,
         complete: bool,
@@ -335,29 +332,42 @@ pub enum TranslateEvent {
         hardware: Arc<Hardware>,
         definitive: bool,
     },
-    /// Whether files of the engine or of `model` are missing (`model` is `None` when this computer
-    /// has none to run).
-    Readiness {
-        request: u64,
-        model: Option<TranslationModel>,
-        missing: bool,
-    },
     /// What is known about the local engine on this computer.
     Local {
         request: u64,
         local: Local,
     },
-    /// The question about automatic translation was answered (`yes`, and `never`: the "don't ask
-    /// again" box) or taken back by the application (`withdrawn`).
-    AutoAnswer {
-        path: String,
+    /// The question `id` about automatic translation was closed: `yes`, and `never` for the "don't ask
+    /// again" box. One the application took back is answered too, with "no".
+    Answered {
+        id: u64,
         yes: bool,
         never: bool,
-        withdrawn: bool,
     },
     /// The keys of the retired online services were removed from the system's keyring: the setting
     /// remembers it so that it is not tried again.
     CredentialsCleaned,
+}
+
+/// Where the lines to translate come from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    /// The generated subtitles of this cache entry: they grow while the translation follows them.
+    Generated { key: String },
+    /// A subtitle track, read once.
+    Track(TrackSource),
+}
+
+/// A lookup for generated subtitles of the file that was just opened.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lookup {
+    /// The file as the player names it.
+    pub path: String,
+    /// The number of the file load the lookup is for.
+    pub file: u64,
+    pub audio_index: u32,
+    /// The spoken language the user fixed, if any.
+    pub spoken: Option<String>,
 }
 
 /// The queue between the speech threads and the window (see [`EventQueue`]).

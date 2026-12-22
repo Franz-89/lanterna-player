@@ -516,8 +516,12 @@ impl Inner {
         plain("clear-recent", true, |i| i.clear_recent());
         plain("cast-stop", true, |i| i.stop_cast());
         plain("cast-search", true, |i| i.search_again());
-        plain("speech-toggle", true, |i| i.speech_toggle());
-        plain("translate-toggle", true, |i| i.translate_toggle());
+        plain("speech-toggle", true, |i| {
+            i.speech_tell(crate::speech::Input::ToggleGeneration)
+        });
+        plain("translate-toggle", true, |i| {
+            i.speech_tell(crate::speech::Input::ToggleTranslation)
+        });
         let stepped = |name: &str, run: fn(&Rc<Inner>, i64)| {
             let action = gio::SimpleAction::new(name, Some(glib::VariantTy::INT64));
             let weak = weak.clone();

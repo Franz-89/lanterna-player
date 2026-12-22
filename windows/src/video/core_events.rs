@@ -40,9 +40,9 @@ impl App {
                 CoreEvent::TracksChanged(tracks) => {
                     log::debug!("track list changed: {} entries", tracks.len());
                     if let Some(info) = self.info.as_mut() {
-                        info.tracks = tracks;
+                        info.tracks.clone_from(&tracks);
                         self.intro_state_changed();
-                        self.auto_check();
+                        self.speech_tracks_changed(&tracks);
                         self.refresh_gear();
                         self.sync_bar();
                         self.sync_bar_tooltip();
@@ -88,6 +88,7 @@ impl App {
                     log::error!("engine failed: {msg}");
                     self.series_file_gone("the engine failed");
                     self.loading = false;
+                    self.speech_open_refused();
                     self.osd(Osd::error(Key::ErrorEngine));
                     self.after_media_change();
                 }
@@ -146,6 +147,7 @@ impl App {
                 CoreEvent::PlaylistChanged { merged } => {
                     if merged && self.has_media {
                         self.loading = false;
+                        self.speech_open_refused();
                     }
                     self.sync_playlist();
                     self.series_playlist_changed();
@@ -248,8 +250,6 @@ impl App {
         }
         self.intro_state_changed();
         self.speech_state();
-        self.translate_state();
-        self.auto_check();
         self.sync_integrations();
         if let Some((target, until)) = self.seek_shown
             && ((self.st.position - target).abs() < 1.0 || Instant::now() > until)
@@ -282,9 +282,7 @@ impl App {
         self.read_file_preferences(info.path.clone());
         self.recent_loaded(&info);
         self.cast_file_loaded(&info.path);
-        crate::speech::file_changed();
         self.speech_loaded(&info);
-        self.translate_loaded(&info);
         self.has_media = true;
         self.loading = false;
         self.title = info
@@ -331,8 +329,6 @@ impl App {
         self.subtitle_sync.prefs = Default::default();
         self.read_subtitle_preferences();
         self.series_loaded();
-        self.auto_loaded();
-        self.auto_check();
         self.set_layout(profile.layout, audio_width);
         self.sync_bar_set();
         self.sync_orient();
@@ -430,6 +426,7 @@ impl App {
     fn refuse_open(&mut self, notice: Osd) {
         self.end_countdown_cancelled("a file failed to open");
         self.loading = false;
+        self.speech_open_refused();
         self.osd(notice);
         self.after_media_change();
         if self.has_media {
@@ -443,9 +440,7 @@ impl App {
         self.record_recent_progress();
         log::warn!("playback error: {msg}");
         self.series_file_gone("the file failed or was closed");
-        crate::speech::file_changed();
-        self.speech_cancel(false);
-        self.translate_cancel(false);
+        self.speech_closed();
         self.intro_closed();
         self.has_media = false;
         self.loading = false;

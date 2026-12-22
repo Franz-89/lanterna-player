@@ -21,10 +21,6 @@ fn card() -> GpuInfo {
 
 /// Reads through `cache` with a loader that gives `answers` in turn, and says how often it was asked.
 fn read_with(cache: &Cache, answers: &[VulkanProbe]) -> (Reading, usize) {
-    read_or_settle(cache, answers, false)
-}
-
-fn read_or_settle(cache: &Cache, answers: &[VulkanProbe], settle: bool) -> (Reading, usize) {
     let mut asked = 0;
     let reading = cache.read(
         cpu,
@@ -33,7 +29,6 @@ fn read_or_settle(cache: &Cache, answers: &[VulkanProbe], settle: bool) -> (Read
             answers[asked - 1].clone()
         },
         Duration::ZERO,
-        settle,
     );
     (reading, asked)
 }
@@ -80,12 +75,6 @@ fn a_card_that_cannot_be_listed_now_is_not_taken_for_none() {
     // The next reading finds it.
     let (reading, _) = read_with(&cache, &[VulkanProbe::Listed(card())]);
     assert!(reading.definitive && reading.hardware.gpu == card());
-    // An application that must decide takes the last answer for good, for every later reader.
-    let cache = Cache::default();
-    let (reading, asked) = read_or_settle(&cache, &[retry(), retry(), retry()], true);
-    assert!(reading.definitive && asked == 3);
-    assert_eq!(cache.known(), Some(Arc::clone(&reading.hardware)));
-    assert_eq!(read_with(&cache, &[]), (reading, 0));
 }
 
 #[test]
@@ -114,7 +103,6 @@ fn the_background_reading_is_repeated_until_definitive_and_then_gives_the_last_a
 
 #[test]
 fn this_computer_is_read_once() {
-    let first = read_settled(cpu);
-    assert_eq!(first, read_settled(|| unreachable!("kept")));
-    assert_eq!(known(), Some(first));
+    let first = read(cpu).hardware;
+    assert_eq!(first, read(|| unreachable!("kept")).hardware);
 }

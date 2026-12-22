@@ -1059,7 +1059,12 @@ fn processor_check_row_survives_a_failed_calibration_and_needs_no_film() {
         vram: 0,
         cpu: models.cpu,
     };
-    assert_eq!(models::choose(s.translation_choice, &cap), None);
+    let plan = lanterna_core::speech::model_policy::choose_translation(
+        s.translation_choice,
+        &cap,
+        models::POLICY,
+    );
+    assert_eq!(plan, None);
 
     let rows = rows_with(&s, true, 0, &UpdateCheckStatus::Idle, &models);
     let idx = row_index(&rows, RowId::ProcessorCheck);

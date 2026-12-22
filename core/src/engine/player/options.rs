@@ -391,6 +391,19 @@ impl Player {
         result
     }
 
+    /// Whether mpv plays the file `path` right now. It may have gone to the next file of a playlist
+    /// before [`Player::state`] says so.
+    pub fn plays(&self, path: &str) -> bool {
+        let Ok(s) = self.alive() else {
+            return false;
+        };
+        // What mpv plays has another name for a preview, a joined or a converted file.
+        let named = lock(&s.file).source_path();
+        named
+            .or_else(|| s.mpv.get_property_string("path").ok())
+            .is_some_and(|playing| playing == path)
+    }
+
     /// Reads an mpv property as text, for diagnostics and tests.
     #[doc(hidden)]
     pub fn mpv_property(&self, name: &str) -> Result<String> {

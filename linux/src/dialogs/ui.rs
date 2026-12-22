@@ -118,7 +118,7 @@ impl Inner {
 
     /// Takes the Insta360 question back, if it is on screen: something else is being opened, or
     /// the window is closing. The request it held stops counting as loading.
-    pub(crate) fn withdraw_full_question(&self) {
+    pub(crate) fn withdraw_full_question(self: &Rc<Self>) {
         let Some(question) = self.s.borrow_mut().full_question.take() else {
             return;
         };

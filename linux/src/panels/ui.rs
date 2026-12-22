@@ -114,7 +114,7 @@ impl Inner {
         if crate::pip::is_pip() {
             return;
         }
-        self.hardware_wanted();
+        self.speech_tell(crate::speech::Input::HardwareWanted);
         let rows = settings::rows_with(
             &self.controller.settings(),
             self.speech_space(),
@@ -261,7 +261,7 @@ impl Inner {
         self.schedule_idle();
         self.layer.queue_draw();
         // The question waited for the panel to close.
-        self.auto_check();
+        self.speech_surroundings_changed();
     }
 
     // ------------------------------------------------------------------ subtitles above the bar

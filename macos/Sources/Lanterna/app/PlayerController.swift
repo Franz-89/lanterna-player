@@ -60,13 +60,16 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     var loading: Bool { lock.withLock { gate.isLoading } }
 
     private func beginOpening() { changeGate { $0.began() } }
-    private func endOpening() { changeGate { $0.settled() } }
-    private func changeGate(_ change: (inout OpenGate) -> Void) {
+    private func endOpening() { speech?.openRefused(loading: changeGate { $0.settled() }) }
+    /// Whether a file is still being opened after the change.
+    @discardableResult
+    private func changeGate(_ change: (inout OpenGate) -> Void) -> Bool {
         let loading = lock.withLock {
             change(&gate)
             return gate.isLoading
         }
         cast?.openingChanged(loading)
+        return loading
     }
 
     /// Creates the player in render-API mode. Throws when libmpv or the data folder cannot be used.
@@ -258,7 +261,10 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
         speech?.opening()
         subtitleSync?.tracksChanged()
         run("change file") { player in
-            let changed = forward ? try player.nextInFolder() : try player.previousInFolder()
+            var changed = false
+            // Without another file the one that plays goes on, also when the step fails.
+            defer { if !changed { DispatchQueue.main.async { [self] in speech?.openRefused(loading: loading) } } }
+            changed = forward ? try player.nextInFolder() : try player.previousInFolder()
             if changed, play { try player.setPaused(paused: false) }
         }
     }

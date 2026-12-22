@@ -70,8 +70,9 @@ impl App {
             self.last_subtitle_track = Some(id);
         }
         self.cancel_subtitle_sync(false);
-        self.auto_user_chose_subtitle();
+        self.speech_tell(crate::speech::Input::UserChoseSubtitle);
         self.st.subtitle_track = target;
+        self.speech_state();
         self.run_track_choice("subtitle track", move |p| p.select_subtitle(target));
         self.sync_bar();
         self.cast_tracks_changed();
@@ -171,6 +172,7 @@ impl App {
         let id = track.id;
         self.cancel_subtitle_sync(false);
         self.st.audio_track = Some(id);
+        self.speech_state();
         self.engine.run("audio track", move |p| p.select_audio(id));
         self.cast_tracks_changed();
         self.osd(Osd::AudioTrack(Some(track)));

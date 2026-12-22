@@ -57,8 +57,7 @@ impl Inner {
         self.restore_volume();
         // Casting and the speech work compete for the same disk, ffmpeg and graphics card: whatever
         // generates or translates subtitles stops (with its servers) and does not come back by itself.
-        self.speech_cancel(false);
-        self.translate_cancel(false);
+        self.speech_tell(crate::speech::Input::StopAll);
         let sleep = SleepGuard::new(
             self.window.application(),
             Some(self.window.upcast_ref::<gtk::Window>()),
@@ -165,6 +164,10 @@ impl Inner {
             self.osd_as(severity, move || i18n::text(key).to_owned(), hold);
         }
         self.refresh_cast_menus();
+        // Automatic translation looks at a new file when it has loaded.
+        if !matches!(left.resume, Resume::NewFile { .. }) {
+            self.speech_surroundings_changed();
+        }
         self.schedule_idle();
     }
 

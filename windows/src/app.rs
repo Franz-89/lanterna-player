@@ -31,7 +31,7 @@ use crate::controls::osd::Osd;
 use crate::empty_state::recent_ui;
 use crate::i18n::language;
 use crate::panels::settings::preferences::{self, AbLoop};
-use crate::speech::{auto_translate_ui, speech_ui, translate_ui};
+use crate::speech::speech_ui;
 
 pub(crate) fn video_dimensions(info: &MediaInfo) -> (u32, u32) {
     if matches!(info.video_rotation, 90 | 270) {
@@ -190,8 +190,6 @@ pub struct App {
     pub(crate) remote: crate::phone_remote::PhoneRemote,
     /// Generated subtitles: the run in progress and the track it feeds.
     pub(crate) speech: speech_ui::SpeechUi,
-    pub(crate) auto: auto_translate_ui::AutoUi,
-    pub(crate) translate: translate_ui::TranslateUi,
     pub(crate) subtitle_sync: crate::tracks::sync::SubtitleUi,
 
     // context menu, overlays and window modes

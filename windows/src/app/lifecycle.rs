@@ -12,7 +12,7 @@ use crate::i18n::language;
 use crate::menus::menu::Aspect;
 use crate::panels::settings::preferences::{self, AbLoop};
 use crate::platform::timing;
-use crate::speech::{auto_translate_ui, speech_ui, translate_ui};
+use crate::speech::speech_ui;
 use crate::video::engine::CoreEvent;
 use crate::window::{self};
 use lanterna_core::{MediaProfile, PlaybackState, Projection, Repeat};
@@ -41,6 +41,7 @@ impl App {
             win,
         } = init;
         let loading = opts.starts_with_media;
+        let speech = speech_ui::SpeechUi::new(speech_dirs, &events, hwnd, opts.measure);
         let cast = crate::cast::CastState::new(&events);
         let dpi = opts.dpi_override.unwrap_or_else(|| window::dpi_of(hwnd));
         let center_first_video = settings.window.is_none();
@@ -78,9 +79,7 @@ impl App {
             language_updates: language::LanguageUpdates::default(),
             cast,
             remote: crate::phone_remote::PhoneRemote::default(),
-            speech: speech_ui::SpeechUi::new(speech_dirs),
-            auto: auto_translate_ui::AutoUi::default(),
-            translate: translate_ui::TranslateUi::new(),
+            speech,
             subtitle_sync: crate::tracks::sync::SubtitleUi::default(),
             pending_menu: None,
             menu_open: false,
@@ -336,7 +335,6 @@ impl App {
         self.cast_shutdown();
         self.speech_shutdown();
         self.cancel_subtitle_sync(false);
-        self.translation_shutdown();
         self.closing_recent = self.stop_recent();
         self.closing_engine = self.engine_ready || self.has_media || self.engine.has_player();
         self.engine.shutdown();
@@ -365,7 +363,6 @@ impl App {
             self.intro_closed();
             self.stop_statistics_poll();
             self.stop_image_info();
-            self.auto.question_withdrawn(false);
             self.save_settings();
             self.hide_and_stop_timers();
             self.thumbs = None;
@@ -375,7 +372,6 @@ impl App {
             self.cast.mode.quit();
             self.speech_shutdown();
             self.cancel_subtitle_sync(false);
-            self.translation_shutdown();
             self.closing_recent = self.stop_recent();
             self.closing_engine = self.engine_ready || self.has_media || self.engine.has_player();
             // The worker saves the resume position first, then stops mpv.

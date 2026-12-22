@@ -43,7 +43,7 @@ impl Inner {
         };
         self.cancel_subtitle_sync(false);
         self.s.borrow_mut().last_secondary_subtitle = None;
-        self.auto_user_chose_subtitle();
+        self.speech_tell(crate::speech::Input::UserChoseSubtitle);
         self.controller.select_subtitle(id);
         self.cast_tracks_changed();
         self.osd(render, theme::OSD_HOLD);

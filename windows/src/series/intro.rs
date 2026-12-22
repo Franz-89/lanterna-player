@@ -39,7 +39,7 @@ pub(super) fn lookup_due(file: Option<&Path>, looked_up: Option<&Path>) -> bool 
 
 impl App {
     fn intro_dir(&self) -> PathBuf {
-        self.speech.dirs.data.join("intro")
+        self.speech.dirs().data.join("intro")
     }
 
     /// The session of this window, made on first use.
