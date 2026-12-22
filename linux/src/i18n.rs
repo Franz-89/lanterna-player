@@ -60,58 +60,9 @@ pub fn match_language(tag: &str) -> Option<Lang> {
         .and_then(Lang::from_code)
 }
 
-/// Language tags of a POSIX locale value (`it_IT.UTF-8`, `sr_RS@latin`, `de`): the encoding and the
-/// modifier are dropped and `_` becomes `-`. `C`, `POSIX` and empty values give nothing.
-fn locale_tag(value: &str) -> Option<String> {
-    let name = value.split(['.', '@']).next().unwrap_or_default().trim();
-    if name.is_empty() || name == "C" || name == "POSIX" {
-        return None;
-    }
-    Some(name.replace('_', "-"))
-}
-
-/// The names glibc's gettext treats as "no translation": exactly `C` or `POSIX`.
-fn is_c_locale(value: &str) -> bool {
-    matches!(value.trim(), "C" | "POSIX")
-}
-
-/// The user's languages in order of preference, from the environment values the C library and
-/// gettext use. The effective locale is the first of `LC_ALL`, `LC_MESSAGES` and `LANG` that is
-/// set. When it is `C` or `POSIX` (or nothing is set) `LANGUAGE` is ignored, as glibc does, and
-/// there is no preference. Otherwise the `LANGUAGE` list (colon-separated) comes first, up to the
-/// first `C` or `POSIX` entry, then the effective locale itself.
-pub fn system_languages_from(
-    language: Option<&str>,
-    lc_all: Option<&str>,
-    lc_messages: Option<&str>,
-    lang: Option<&str>,
-) -> Vec<String> {
-    let locale = [lc_all, lc_messages, lang]
-        .into_iter()
-        .flatten()
-        .find(|value| !value.trim().is_empty());
-    let Some(locale) = locale.filter(|value| !is_c_locale(value)) else {
-        return Vec::new();
-    };
-    let mut tags: Vec<String> = language
-        .unwrap_or_default()
-        .split(':')
-        .take_while(|entry| !is_c_locale(entry))
-        .filter_map(locale_tag)
-        .collect();
-    tags.extend(locale_tag(locale));
-    tags
-}
-
-/// [`system_languages_from`] with the values of the process environment.
+/// The user's languages in order of preference (see the core's `system_languages_from`).
 pub fn system_languages() -> Vec<String> {
-    let var = |name: &str| std::env::var(name).ok();
-    system_languages_from(
-        var("LANGUAGE").as_deref(),
-        var("LC_ALL").as_deref(),
-        var("LC_MESSAGES").as_deref(),
-        var("LANG").as_deref(),
-    )
+    lanterna_core::settings::ui_language::system_languages()
 }
 
 /// Picks the interface language: the user's setting, then the first system language that is

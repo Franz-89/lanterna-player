@@ -31,7 +31,7 @@ RULES:
 GOTCHAS:
 - Settings are saved from several places (panel change, volume, window on close); never write the file with a struct built from defaults on the Mac, go through `save_settings`.
 - `Settings` is `#[serde(default)]` at struct level, so a new field only needs a value in `Default`; enum variants added later make older versions drop the key (and preserve it), so keep variant names stable.
-- Linux `load_settings` writes nothing (and does not sweep temporary files), so `--measure` runs and forwarding launches never create or rewrite the file; the first real save calls `Settings::set_aside_invalid`.
+- Linux `load_settings` writes nothing (it only calls `Settings::sweep_stale_tmp`, as `load_with_language` does), so `--measure` runs and forwarding launches never create or rewrite the file; the first real save calls `Settings::set_aside_invalid`.
 - Settings equality ignores `preserved`: a changed-settings check cannot detect it.
 - The macOS FFI `Settings` mirror carries `skip_intro`, `auto_next_episode` and `sleep_action`; a new field must be added to the struct, `From<lc::Settings>` and `overlay` in macos/ffi/src/settings.rs.
 CHANGE: new setting → `Settings` field + `Default` in `core/src/settings.rs`, mirror field and both `From`/`overlay` in `macos/ffi/src/settings.rs` (only if the Mac shows it), row in each panel (see settings-panel-*), tests in `core/src/settings/tests.rs`. New window rule → `window_geometry.rs` + `tests.rs`, then each app's caller; Mac through `window_rules.rs`. Verify `cargo test -p lanterna-core settings` and `window_geometry`.

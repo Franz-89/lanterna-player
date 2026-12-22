@@ -300,8 +300,7 @@ impl Settings {
     /// Like [`Settings::load`]; when the file is missing or invalid, the created defaults use
     /// `language` (see [`Settings::for_language`]). An existing valid file is never changed.
     pub fn load_with_language(dir: &Path, language: Option<&str>) -> Result<Settings> {
-        // Temporary files of a save that was cut short by a crash or a power loss.
-        crate::common::util::sweep_stale_tmp(dir, STALE_TMP_AGE);
+        Settings::sweep_stale_tmp(dir);
         match std::fs::read_to_string(dir.join(SETTINGS_FILE)) {
             Ok(text) => {
                 let (settings, invalid) = Settings::from_text(dir, &text, language);
@@ -334,6 +333,11 @@ impl Settings {
                 (Settings::for_language(language), false)
             }
         }
+    }
+
+    /// Removes the temporary files of a save that was cut short by a crash or a power loss.
+    pub fn sweep_stale_tmp(dir: &Path) {
+        crate::common::util::sweep_stale_tmp(dir, STALE_TMP_AGE);
     }
 
     /// Moves an invalid settings file to `settings.toml.bad`, so the next save does not overwrite
@@ -468,21 +472,16 @@ pub fn os_language() -> String {
         .unwrap_or_else(|| "en".to_string())
 }
 
+/// The primary language (two or three letters, lower case) of a locale value or language tag.
 fn parse_locale(v: &str) -> Option<String> {
-    let lang: String = v
-        .chars()
-        .take_while(|c| c.is_ascii_alphabetic())
-        .collect::<String>()
+    let tag = ui_language::locale_tag(v)?;
+    let lang = tag
+        .split('-')
+        .next()
+        .unwrap_or_default()
         .to_ascii_lowercase();
-    if lang.len() == 2 || lang.len() == 3 {
-        if lang == "c" || lang == "posix" {
-            None
-        } else {
-            Some(lang)
-        }
-    } else {
-        None
-    }
+    ((lang.len() == 2 || lang.len() == 3) && lang.chars().all(|c| c.is_ascii_alphabetic()))
+        .then_some(lang)
 }
 
 /// Config and data directories.

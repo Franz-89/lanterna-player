@@ -224,10 +224,11 @@ struct RecentState {
 }
 
 /// Reads the settings without touching the disk, so `--measure` runs and a second launch that only
-/// forwards its file never create or rewrite them. The flag says the file is not valid: the first
+/// forwards its file never create or rewrite them (only the leftovers of a cut-short save are removed). The flag says the file is not valid: the first
 /// save sets it aside. The file is written by [`Controller::save_on_close`] and the volume save.
 pub fn load_settings() -> (Settings, PathBuf, bool) {
     let config_dir = default_dirs().config_dir;
+    Settings::sweep_stale_tmp(&config_dir);
     let (settings, invalid_file) = Settings::load_without_writing(&config_dir, None);
     (settings, config_dir, invalid_file)
 }
