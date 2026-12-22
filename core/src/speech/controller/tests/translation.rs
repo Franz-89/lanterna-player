@@ -353,3 +353,49 @@ fn a_swap_that_ran_unheard_leaves_no_second_track() {
         [format!("remove v.srt, {}", add("w.srt"))]
     );
 }
+
+#[test]
+fn a_refusal_of_an_open_that_was_never_told_changes_nothing() {
+    let refused = || Input::OpenRefused { loading: false };
+    let mut b = Bench::asked();
+    assert_eq!(b.does(refused()), [""; 0], "the question is on its way");
+    assert_eq!(b.sourced(1), ["translate 1"]);
+    assert_eq!(b.sourced(1), [""; 0], "answered once");
+    // A swap is on its way and the text grew: one swap at a time.
+    b.t_text(1);
+    b.t_text(1);
+    assert_eq!(b.does(refused()), [""; 0]);
+    assert_eq!(b.does(Input::OpenRefused { loading: true }), [""; 0]);
+    assert_eq!(b.t_added(Some(8)), [format!("remove t.srt, {ADD}")]);
+}
+
+#[test]
+fn what_the_user_asks_for_is_shown_although_it_is_in_the_list_already() {
+    // A translation from before is listed, not selected: the option is off.
+    let mut b = Bench::playing();
+    b.selects(Some(1));
+    assert_eq!(b.saved(Some(("/s/t.srt", true))), [ADD]);
+    b.t_added(Some(8));
+    b.does(Input::ToggleTranslation);
+    b.sourced(1);
+    let again = format!("remove t.srt, {ADD}");
+    assert_eq!(b.t_text(1), [format!("{again}, selected")]);
+    b.t_added(Some(9));
+    // Only its first text: later the choice of the user stays.
+    assert_eq!(b.t_text(1), [again]);
+
+    // The same for generated subtitles, with others on screen.
+    let mut b = Bench::new();
+    b.loaded(FILM);
+    b.plays_file(FILM);
+    b.selects(Some(1));
+    let add = r#"add g0.srt as Generated(Some("en"))"#;
+    assert_eq!(b.found(0, Some("/s/g0.srt"))[0], add);
+    b.does(Input::ToggleGeneration);
+    // The one from before is still on its way.
+    assert_eq!(b.text(1, "/s/g0.srt"), [""; 0]);
+    assert!(
+        b.added(Some(7))
+            .contains(&format!("remove g0.srt, {add}, selected"))
+    );
+}

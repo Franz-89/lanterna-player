@@ -84,21 +84,54 @@ fn the_background_reading_is_repeated_until_definitive_and_then_gives_the_last_a
         definitive,
     };
     let mut calls = 0;
-    let found = read_until_definitive(5, Duration::ZERO, || {
-        calls += 1;
-        if calls < 3 {
-            reading(GpuInfo::none(), false)
-        } else {
-            reading(card(), true)
-        }
-    });
+    let found = read_until_definitive(
+        5,
+        Duration::ZERO,
+        || false,
+        || {
+            calls += 1;
+            if calls < 3 {
+                reading(GpuInfo::none(), false)
+            } else {
+                reading(card(), true)
+            }
+        },
+    );
     assert_eq!((found, calls), (reading(card(), true), 3));
     let mut calls = 0;
-    let last = read_until_definitive(4, Duration::ZERO, || {
-        calls += 1;
-        reading(GpuInfo::none(), false)
-    });
+    let last = read_until_definitive(
+        4,
+        Duration::ZERO,
+        || false,
+        || {
+            calls += 1;
+            reading(GpuInfo::none(), false)
+        },
+    );
     assert_eq!((last, calls), (reading(GpuInfo::none(), false), 4));
+}
+
+#[test]
+fn a_stop_ends_the_wait_for_the_card() {
+    let calls = std::cell::Cell::new(0);
+    let began = std::time::Instant::now();
+    let answer = read_until_definitive(
+        6,
+        Duration::from_secs(60),
+        || calls.get() > 0,
+        || {
+            calls.set(calls.get() + 1);
+            Reading {
+                hardware: Arc::new(Hardware {
+                    gpu: GpuInfo::none(),
+                    cpu: cpu(),
+                }),
+                definitive: false,
+            }
+        },
+    );
+    assert!(!answer.definitive && calls.get() == 1);
+    assert!(began.elapsed() < Duration::from_secs(30));
 }
 
 #[test]

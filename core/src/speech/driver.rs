@@ -87,7 +87,7 @@ impl<P: Platform> Driver<P> {
             Work::ReadHardware => {
                 let platform = Arc::clone(&self.platform);
                 let read = move || {
-                    let reading = read_patiently(|| platform.hardware());
+                    let reading = read_patiently(|| false, || platform.hardware());
                     platform.send(SpeechEvent::Translate(TranslateEvent::Hardware {
                         hardware: reading.hardware,
                         definitive: reading.definitive,
@@ -293,7 +293,7 @@ fn local_engine<P: Platform>(
     choice: TranslationChoice,
     verdicts: &Verdicts,
 ) -> Local {
-    let reading = read_patiently(|| platform.hardware());
+    let reading = read_patiently(|| false, || platform.hardware());
     let verdict = in_force(verdicts);
     let capacity = capacity(
         &reading.hardware,

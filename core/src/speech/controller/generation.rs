@@ -9,6 +9,8 @@ pub(super) struct Generation {
     pub audio_index: u32,
     pub phase: Phase,
     pub percent: u8,
+    /// How its next text is selected.
+    pub select: Select,
 }
 
 impl Controller {
@@ -29,7 +31,7 @@ impl Controller {
             && self.playing_stream().is_some()
     }
 
-    pub(super) fn start_generation(&mut self, a: &mut Actions) {
+    pub(super) fn start_generation(&mut self, select: Select, a: &mut Actions) {
         let (true, Some(audio_index), Some(media)) =
             (self.can_generate(), self.playing_stream(), &self.media)
         else {
@@ -57,6 +59,7 @@ impl Controller {
             audio_index,
             phase: Phase::Preparing,
             percent: 0,
+            select,
         });
     }
 
@@ -128,7 +131,7 @@ impl Controller {
         log::info!("speech: the generated subtitles follow the audio from stream {left} to {now}");
         self.stop_generation(false, a);
         self.look_up = true;
-        self.start_generation(a);
+        self.start_generation(Select::New, a);
     }
 
     /// Looks for generated subtitles from before, once the playback is that of the loaded file and its
@@ -154,7 +157,7 @@ impl Controller {
         &mut self,
         srt: PathBuf,
         entry: Generated,
-        select: bool,
+        select: Select,
         a: &mut Actions,
     ) {
         if let Some(files) = self.generated.show(srt, entry, select, self.loading) {
