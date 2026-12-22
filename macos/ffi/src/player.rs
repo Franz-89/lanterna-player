@@ -14,8 +14,9 @@ pub struct Player {
 #[uniffi::export]
 impl Player {
     /// `render_api` draws through libmpv's OpenGL render API (needed on macOS); the app then calls
-    /// `attach_gl_renderer` before `open`.
-    #[uniffi::constructor]
+    /// `attach_gl_renderer` before `open`. `cache_dir` holds derived files such as converted images
+    /// (defaults to `data_dir` when omitted or empty).
+    #[uniffi::constructor(default(cache_dir = None))]
     pub fn new(
         libmpv_path: String,
         data_dir: String,
@@ -23,8 +24,12 @@ impl Player {
         mpv_options: Vec<MpvOption>,
         settings: Settings,
         listener: Arc<dyn PlayerListener>,
+        cache_dir: Option<String>,
     ) -> Res<Arc<Player>> {
         let mut config = lc::PlayerConfig::new(PathBuf::from(libmpv_path), PathBuf::from(data_dir));
+        if let Some(dir) = cache_dir.filter(|d| !d.is_empty()) {
+            config.cache_dir = PathBuf::from(dir);
+        }
         config.render_api = render_api;
         config.mpv_options = mpv_options.into_iter().map(|o| (o.key, o.value)).collect();
         config.settings = settings.into_core();

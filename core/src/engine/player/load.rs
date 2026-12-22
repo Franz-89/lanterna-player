@@ -8,6 +8,8 @@ pub(super) struct LoadPlan {
     pub(super) insta: Option<insta360_open::OpenPlan>,
     joined: Option<Joined>,
     pub(super) image: Option<crate::image::Sniffed>,
+    /// Cached PNG/ICO path when a sniffed image needed conversion before handing it to mpv.
+    converted: Option<PathBuf>,
     /// Decode in software: the file is multilayer HEVC.
     software: bool,
 }
@@ -24,6 +26,7 @@ impl LoadPlan {
             insta: Some(insta),
             joined: None,
             image: None,
+            converted: None,
             software: false,
         }
     }
@@ -146,10 +149,23 @@ impl Shared {
             )
             && let Some(sniffed) = crate::image::sniff(path)
         {
+            let (sniffed, converted) = if sniffed.format.needs_conversion() {
+                let cache = self.cache_dir.join("images");
+                match crate::image::prepare::prepare(path, sniffed, &cache) {
+                    Ok(prepared) => (prepared.sniffed, Some(prepared.file)),
+                    Err(e) => {
+                        log::warn!("cannot convert image: {e}");
+                        (sniffed, None)
+                    }
+                }
+            } else {
+                (sniffed, None)
+            };
             return LoadPlan {
                 insta: None,
                 joined: None,
                 image: Some(sniffed),
+                converted,
                 software: false,
             };
         }
@@ -172,6 +188,7 @@ impl Shared {
                         start: (start > 0.0).then_some(start),
                     }),
                     image: None,
+                    converted: None,
                     software: false,
                 };
             }
@@ -186,6 +203,7 @@ impl Shared {
             insta,
             joined: None,
             image: None,
+            converted: None,
             software,
         }
     }
@@ -204,18 +222,21 @@ impl Shared {
             return Err(CoreError::Shutdown);
         }
         // Insta360 loads can combine two lenses. Address loads restrict FFmpeg's I/O.
+        // Converted images hand the cached file to mpv while keeping `target` as the source path.
         let target = plan.identity(path);
         let source_address = address::from_path(target);
+        let mpv_target = plan.converted.as_deref().unwrap_or(target);
         let target_str = match source_address {
             Some(url) => address::mpv_address(url),
             None => plan
                 .joined
                 .as_ref()
-                .map_or(path_str(target)?, |j| j.edl.as_str())
+                .map_or(path_str(mpv_target)?, |j| j.edl.as_str())
                 .into(),
         };
         let joined = plan.joined.as_ref();
         let image = plan.image;
+        let converted = plan.converted.is_some();
         let software = plan.software;
         let plan = &plan.insta;
         self.record_resume(f);
@@ -281,6 +302,7 @@ impl Shared {
         f.loaded = false;
         f.kind = None;
         f.image = image;
+        f.converted_from = converted.then(|| target.to_string_lossy().into_owned());
         f.slideshow_shown = false;
         f.key = None;
         f.guard = None;
@@ -588,14 +610,18 @@ impl Shared {
         };
         let mut selected_vid = None;
         let (key, prefs, choice) = if is_image {
-            if sniffed.is_some_and(|s| s.format == crate::image::ImageFormat::Ico)
-                && let Some(vid) = largest_video_track(&list)
+            if sniffed.is_some_and(|s| {
+                matches!(
+                    s.format,
+                    crate::image::ImageFormat::Ico | crate::image::ImageFormat::Cur
+                )
+            }) && let Some(vid) = largest_video_track(&list)
             {
                 if let Err(e) = self
                     .mpv
                     .set_property_string("file-local-options/vid", &vid.to_string())
                 {
-                    log::warn!("cannot select largest ICO track {vid}: {e}");
+                    log::warn!("cannot select largest icon track {vid}: {e}");
                 } else {
                     selected_vid = Some(vid);
                 }
@@ -669,6 +695,7 @@ impl Shared {
             InfoHints {
                 joined: f.joined_path.is_some(),
                 sniffed: sniffed.as_ref(),
+                converted: f.converted_from.is_some(),
                 selected_vid,
             },
         );

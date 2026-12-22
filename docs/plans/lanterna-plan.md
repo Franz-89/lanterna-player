@@ -1531,7 +1531,7 @@
 - [x] Linux: `State.profile`, same split
 - [x] macOS: `ControlsController.profile`, same split; `MenuRules.swift` and `MenuModel.swift` ask core instead of repeating the rules
 - [x] Cards `media-formats`, `audio-mode`, `menus`, `uniffi-bridge`
-- [ ] CI green on the three platforms, merged
+- [x] CI green on the three platforms, merged
 
 ### 7.B Core: image kind, formats read by mpv, loading
 
@@ -1544,7 +1544,7 @@
 - [x] Integration tests on real files (`core/tests/integration/image.rs`), image decoders in the decoder list test
 - [x] UniFFI: `MediaKind::Image`, `ImageFormat`, `ImageDetails`, `image_extensions`, `media_profile(kind, duration, image)`
 - [x] Card `features/image-formats`; `media-formats`, `playlist`, `resume-recent`, `media-session`, `playback-engine`
-- [ ] CI green on the three platforms, merged
+- [x] CI green on the three platforms, merged
 - No image thumbnails: the playlist panel shows names only and images are not in the recent list, so nothing would use them.
 - `route` and `DecodeRoute` come with the first converted format (7.G).
 
@@ -1556,7 +1556,7 @@
 - [x] `image/slideshow.rs`, `Player::set_slideshow`, `PlaybackState.slideshow`, setting `slideshow_interval_secs`; core steps by itself, videos in the list play to their end
 - [x] UniFFI: `ImagePoint`, `ImageViewState`, the commands and the setting
 - [x] Card `features/image-formats` covers this part too
-- [ ] CI green on the three platforms, merged
+- [x] CI green on the three platforms, merged
 
 ### 7.D Windows image mode
 
@@ -1569,27 +1569,32 @@
 - [x] `keep_awake` in core: a still photo lets the screen turn off, a slideshow does not
 - [x] Strings translated in the ten languages
 - [x] Checked in the real app: 21 formats, orientations, animations, broken files, 24 MP (0.8 s to the picture) and 200 MP, zoom, pan, rotation, slideshow with a video in the folder, image → video → audio → image, 0% CPU on a still
-- [ ] CI green on the three platforms, merged
+- [x] CI green on the three platforms, merged
 - Not checked: Ctrl and Shift shortcuts with real keys, a touchpad, a screen reader.
 
 ### 7.E macOS image mode
 
-- [ ] `image_mode/` and `BarMode.image` with the same layout, pointer, keys, slideshow, open panel types from `image_extensions`, accessibility
-- [ ] `swift test`, and on the Mac the same checks as 7.D; commit
+- [x] `image_mode/` and `BarMode.image` with the same layout, pointer, keys, slideshow, open panel types from `image_extensions`, accessibility
+- [x] `swift test`, CI green, merged
+- [ ] On the Mac, the same checks as 7.D
 
 ### 7.F Linux image mode
 
-- [ ] `image_mode/` and `BarMode::Image` with the same layout, pointer, keys, slideshow, open filter, accessibility; both render paths (GtkGLArea and dmabuf)
-- [ ] `cargo test -p lanterna-linux` and the same checks as 7.D in the VM; real PC by the user; commit
+- [x] `image_mode/` and `BarMode::Image` with the same layout, pointer, keys, slideshow, open filter, accessibility; both render paths (GtkGLArea and dmabuf)
+- [x] Tests of the Linux app, CI green, merged
+- [ ] The same checks as 7.D in the VM; real PC by the user
 
 ### 7.G Formats outside libmpv
 
-- [ ] `image/prepare.rs`: converted file in the cache, keyed by path, size and modification time, pruned with the thumbnail cache rules (move the shared key and pruning code from `media/thumbnails/cache.rs` to `common/` rather than copying it); `MediaInfo.image.converted`
-- [ ] JPEG XL with the `jxl` crate (`convert/jxl.rs`), still and animated, 16 bit kept; CUR through the ICO reader; tests
-- [ ] SVG and SVGZ with resvg (`convert/svg.rs`), rendered at screen size and again when the zoom passes 2×; tests
+- [x] `image/prepare.rs`: converted file in the cache, keyed by path, size and modification time, pruned with the thumbnail cache rules (move the shared key and pruning code from `media/thumbnails/cache.rs` to `common/` rather than copying it); `MediaInfo.image.converted`
+- [x] JPEG XL with the `jxl` crate (`convert/jxl.rs`), still and animated, 16 bit kept; CUR through the ICO reader; tests
+- [x] SVG and SVGZ with resvg (`convert/svg.rs`), rendered with the long side at 4096 pixels; references outside the file refused; tests
+- [ ] Picture replaced by a better one while it is shown, zoom and pan kept: SVG drawn again when the zoom passes its pixels, RAW after its preview
+- [ ] Slideshow: the next picture is converted on a worker thread before its turn, not on the event thread
 - [ ] RAW (`convert/raw.rs`): embedded preview first, full development after, with the library chosen in 7.0; tests on the brand samples
 - [ ] `ExternalDecoder`: Windows WIC for JPEG XR (`windows/src/image_mode/wic.rs`), macOS ImageIO where 7.0 chose it (`macos/Sources/Lanterna/image_mode/ImageIODecoder.swift` through a UniFFI foreign trait); Linux none unless 7.0 says so (reason in `domain/parity-matrix`)
-- [ ] Extensions of these formats added to `IMAGE_EXTENSIONS`; verification on the three platforms; commit
+- [x] Extensions of JPEG XL, SVG and CUR in `IMAGE_EXTENSIONS`
+- [ ] Extensions of RAW and JPEG XR; verification on the three platforms; commit
 
 ### 7.H Metadata and information panel
 
