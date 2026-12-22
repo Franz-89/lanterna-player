@@ -182,10 +182,11 @@ pub fn default_media_profile() -> MediaProfile {
     lc::MediaProfile::default().into()
 }
 
-/// The scope the keyboard shortcuts act in for the open file: `Image` for a flat picture, `Timed` otherwise.
+/// The scope the keyboard shortcuts act in for the open file: `Image` for a picture (flat or shown as a 360
+/// view), `Timed` otherwise.
 #[uniffi::export]
-pub fn key_scope_for_state(has_media: bool, profile: MediaProfile, is_360: bool) -> KeyScope {
-    lc::media::profile::KeyScope::for_state(has_media, profile.into(), is_360).into()
+pub fn key_scope_for_state(has_media: bool, profile: MediaProfile) -> KeyScope {
+    lc::media::profile::KeyScope::for_state(has_media, profile.into()).into()
 }
 
 /// Whether a shortcut bound in `binding` acts while `active` is the current scope.

@@ -403,11 +403,14 @@ fn initial_view_comes_from_the_projection() {
         yaw: 0.0,
         pitch: 0.0,
         roll: 0.0,
+        center_h: 0.0,
+        center_v: 0.0,
         coverage_h: 360.0,
         coverage_v: 180.0,
         source: ProjectionSource::None,
         lenses: None,
         eac: None,
+        level: None,
     };
     assert_eq!(
         initial_view(flat.clone()),

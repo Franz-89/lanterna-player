@@ -87,6 +87,7 @@ pub(crate) fn tooltip_for_widget(
             }),
             Command::ToggleSlideshow,
         ),
+        WidgetId::Info => label_with_key(i18n::text(Key::ImageInfo), Command::ShowImageInfo),
         WidgetId::Restore => i18n::pip_restore().to_string(),
         WidgetId::Close => i18n::pip_close().to_string(),
         _ => return None,
@@ -132,8 +133,7 @@ impl Inner {
             image_zoomed: self.image_view_state().is_some_and(|v| !v.fit),
             slideshow: st.slideshow,
         };
-        let scope =
-            input::KeyScope::for_state(self.s.borrow().wanted, self.profile(), self.is_360());
+        let scope = input::KeyScope::for_state(self.s.borrow().wanted, self.profile());
         tooltip_for_widget(id, &view, &|cmd| input::tooltip_key(cmd, scope))
     }
 

@@ -392,7 +392,11 @@ enum MenuModel {
         var video: [MenuEntry] = [
             choice(.showStatistics, Strings.text(.statisticsTitle), checked: false, enabled: s.hasMedia && !s.pip, key: MenuKey.of(.statistics)),
         ]
-        if s.profile.zoomPan { video.append(zoom(s)) }
+        if s.profile.zoomPan {
+            video.append(zoom(s))
+            video.append(choice(.showImageInfo, Strings.text(.imageInfo), checked: false,
+                                enabled: ImageInfoPanel.offered(hasMedia: s.hasMedia, profile: s.profile) && !s.pip))
+        }
         video += [.submenu(title: Strings.aspectMenu, enabled: caps.aspect, items: aspect(s))] + pictureOptions(s) + [
             .submenu(title: Strings.menu360, enabled: caps.view360, items: projection(s)),
             .separator,

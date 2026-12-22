@@ -8,6 +8,7 @@ mod common;
 mod gopro_max;
 mod image;
 mod insta360;
+mod panorama;
 mod passthrough;
 mod phone_remote;
 mod playback;

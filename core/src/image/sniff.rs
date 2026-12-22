@@ -86,6 +86,10 @@ pub(crate) fn sniff_reader<R: BufRead + Seek>(
         let riff_size = u32::from_le_bytes([h[4], h[5], h[6], h[7]]);
         return Some(sniff_webp(reader, riff_size));
     }
+    // JPEG XR: a TIFF-like header with its own magic, so it comes before the TIFF check.
+    if h.starts_with(b"II\xBC\x01") || h.starts_with(b"II\xBC\x00") {
+        return Some(Sniffed::still(ImageFormat::JpegXr, 1));
+    }
     // Camera RAW: the extension names one and the start fits the makers' files. Checked before the
     // generic TIFF and `ftyp` ones, which would take it for a TIFF or a HEIF.
     if ext_format == Some(ImageFormat::Raw) && is_raw_start(h) {

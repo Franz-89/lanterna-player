@@ -556,3 +556,34 @@ fn a_focused_control_that_becomes_disabled_cannot_be_focused() {
     bar.apply_view(&v);
     assert!(!bar.can_focus(WidgetId::Next));
 }
+
+#[test]
+fn the_information_button_is_for_pictures_and_lit_while_its_panel_is_open() {
+    let mut bar = Bar::new();
+    bar.set_width(900.0);
+    bar.set_image(true);
+    let mut v = BarView {
+        has_media: true,
+        profile: MediaProfile::for_kind(MediaKind::Image),
+        ..BarView::default()
+    };
+    bar.apply_view(&v);
+    let info = bar.widget(WidgetId::Info).unwrap();
+    assert!(info.visible && info.enabled && !info.active);
+    assert!(matches!(
+        info.kind,
+        Kind::Icon {
+            icon: Icon::Info,
+            ..
+        }
+    ));
+    v.image_info_open = true;
+    bar.apply_view(&v);
+    assert!(bar.widget(WidgetId::Info).unwrap().active);
+    // A video has no information button, and it would be off there anyway.
+    bar.set_image(false);
+    v.profile = MediaProfile::for_kind(MediaKind::Video);
+    bar.apply_view(&v);
+    let info = bar.widget(WidgetId::Info).unwrap();
+    assert!(!info.visible && !info.enabled);
+}

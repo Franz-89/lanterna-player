@@ -380,31 +380,18 @@ pub(crate) fn parse_xmp_uuid(payload: &[u8]) -> Option<Projection> {
     parse_xmp(&String::from_utf8_lossy(&payload[16..]))
 }
 
-/// Value of an XMP property written either as `<name>value</name>` or `name="value"`.
-fn xmp_value<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
-    let open = format!("<{name}>");
-    if let Some(i) = xml.find(&open) {
-        let rest = &xml[i + open.len()..];
-        return Some(rest[..rest.find('<')?].trim());
-    }
-    let attr = format!("{name}=\"");
-    let i = xml.find(&attr)?;
-    let rest = &xml[i + attr.len()..];
-    Some(rest[..rest.find('"')?].trim())
-}
-
 /// Parses a Google Spherical Video V1 XMP packet.
 pub(crate) fn parse_xmp(xml: &str) -> Option<Projection> {
-    if !xmp_value(xml, "GSpherical:Spherical")?.eq_ignore_ascii_case("true") {
+    if !xmp::value(xml, "GSpherical:Spherical")?.eq_ignore_ascii_case("true") {
         return None;
     }
-    let kind = match xmp_value(xml, "GSpherical:ProjectionType") {
+    let kind = match xmp::value(xml, "GSpherical:ProjectionType") {
         Some(t) if t.eq_ignore_ascii_case("equirectangular") => ProjectionKind::Equirectangular,
         Some(t) if t.eq_ignore_ascii_case("cubemap") => ProjectionKind::Cubemap,
         Some(_) => ProjectionKind::Mesh,
         None => ProjectionKind::Equirectangular, // V1 files are equirectangular
     };
-    let stereo = match xmp_value(xml, "GSpherical:StereoMode")
+    let stereo = match xmp::value(xml, "GSpherical:StereoMode")
         .map(str::to_ascii_lowercase)
         .as_deref()
     {
@@ -412,7 +399,7 @@ pub(crate) fn parse_xmp(xml: &str) -> Option<Projection> {
         Some("left-right") => StereoLayout::LeftRight,
         _ => StereoLayout::Mono,
     };
-    let num = |name: &str| xmp_value(xml, name).and_then(|v| v.parse::<f64>().ok());
+    let num = |name: &str| xmp::value(xml, name).and_then(|v| v.parse::<f64>().ok());
     let pose = (
         num("GSpherical:InitialViewHeadingDegrees").unwrap_or(0.0),
         num("GSpherical:InitialViewPitchDegrees").unwrap_or(0.0),

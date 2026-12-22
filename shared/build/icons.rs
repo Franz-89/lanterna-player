@@ -953,7 +953,7 @@ mod tests {
         let icons_dir =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../shared/icons/material");
         let icons = load_svg_icons(&icons_dir).unwrap();
-        assert_eq!(icons.len(), 31);
+        assert_eq!(icons.len(), 32);
         for (stem, ops) in &icons {
             assert!(!ops.is_empty(), "{stem} has no ops");
             for op in ops {

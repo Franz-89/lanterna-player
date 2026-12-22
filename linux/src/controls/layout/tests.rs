@@ -512,6 +512,7 @@ fn a_still_picture_bar_is_as_wide_as_its_controls_and_holds_no_time_or_play_butt
         WidgetId::Zoom,
         WidgetId::Rotate,
         WidgetId::Slideshow,
+        WidgetId::Info,
         WidgetId::Settings,
         WidgetId::Fullscreen,
     ] {
@@ -550,12 +551,13 @@ fn an_animation_bar_fills_the_width_with_the_timeline_and_the_play_button() {
 }
 
 #[test]
-fn a_narrow_picture_bar_drops_total_elapsed_rotate_zoom_then_previous_and_next() {
+fn a_narrow_picture_bar_drops_total_elapsed_information_rotate_zoom_then_previous_and_next() {
     let mut order: Vec<Vec<WidgetId>> = Vec::new();
     let mut last: Option<Vec<WidgetId>> = None;
     let optional = [
         WidgetId::Total,
         WidgetId::Elapsed,
+        WidgetId::Info,
         WidgetId::Rotate,
         WidgetId::Zoom,
         WidgetId::Previous,
@@ -596,4 +598,17 @@ fn the_picture_bar_keeps_settings_slideshow_and_full_screen_at_any_width() {
             }
         }
     }
+}
+
+#[test]
+fn the_information_button_sits_between_slideshow_and_settings() {
+    for (play, timeline) in [(false, false), (true, true)] {
+        let (_, l) = compute_layout_with_width(&image_params(theme::BAR_MAX_W, play, timeline));
+        let x = |id| rect_of(&l, id).unwrap().x;
+        assert!(x(WidgetId::Slideshow) < x(WidgetId::Info), "{timeline}");
+        assert!(x(WidgetId::Info) < x(WidgetId::Settings), "{timeline}");
+    }
+    // Only the picture bar has it.
+    let (_, full) = compute_layout_with_width(&params(960.0, false, 0.0));
+    assert!(!has(&full, WidgetId::Info));
 }

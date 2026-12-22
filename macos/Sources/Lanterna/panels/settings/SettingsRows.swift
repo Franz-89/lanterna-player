@@ -234,6 +234,10 @@ enum SettingsRows {
             break
         // The phone remote's buttons are handled by the remote, not by a setting.
         case .remoteQr, .remoteAddress, .remoteCode, .remoteStop: break
+        // The picture information is only shown.
+        case .imageInfoName, .imageInfoFormat, .imageInfoSize, .imageInfoFileSize, .imageInfoFrames, .imageInfoTaken,
+             .imageInfoCamera, .imageInfoLens, .imageInfoExposure, .imageInfoFocal, .imageInfoLocation:
+            break
         }
         return s != before
     }

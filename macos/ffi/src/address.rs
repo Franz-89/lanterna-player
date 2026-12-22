@@ -4,6 +4,8 @@
 use lanterna_core as lc;
 use lanterna_core::media::address;
 
+use crate::mirror::mirror_enum;
+
 /// The address in `input` when it is a direct HTTP or HTTPS one (surrounding white space removed, the
 /// rest kept as typed), `None` for anything else.
 #[uniffi::export]
@@ -86,6 +88,72 @@ impl From<lc::engine::player::PlaybackStatistics> for PlaybackStatistics {
     }
 }
 
+/// What a row of the image information panel is about; the order of the rows is the order here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum InfoField {
+    FileName,
+    Format,
+    Size,
+    FileSize,
+    Frames,
+    Taken,
+    Camera,
+    Lens,
+    Exposure,
+    Focal,
+    Location,
+}
+
+mirror_enum!(
+    lc::InfoField,
+    InfoField;
+    FileName,
+    Format,
+    Size,
+    FileSize,
+    Frames,
+    Taken,
+    Camera,
+    Lens,
+    Exposure,
+    Focal,
+    Location,
+);
+
+/// The value of an information row.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum InfoValue {
+    /// Text with no word to translate (names, numbers, units).
+    Text { text: String },
+    /// A yes the app writes in its own words (the picture has a location).
+    Present,
+}
+
+impl From<lc::InfoValue> for InfoValue {
+    fn from(value: lc::InfoValue) -> Self {
+        match value {
+            lc::InfoValue::Text(text) => InfoValue::Text { text },
+            lc::InfoValue::Present => InfoValue::Present,
+        }
+    }
+}
+
+/// One row of the image information panel.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct InfoRow {
+    pub field: InfoField,
+    pub value: InfoValue,
+}
+
+impl From<lc::InfoRow> for InfoRow {
+    fn from(row: lc::InfoRow) -> Self {
+        InfoRow {
+            field: row.field.into(),
+            value: row.value.into(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -99,6 +167,34 @@ mod tests {
         for input in ["ftp://x/y", "file:///a.mp4", "/tmp/a.mp4", "", "http://"] {
             assert_eq!(parse_address(input.into()), None, "{input}");
         }
+    }
+
+    #[test]
+    fn info_rows_keep_their_field_and_value() {
+        let text = lc::InfoRow {
+            field: lc::InfoField::Camera,
+            value: lc::InfoValue::Text("SONY ILCE-7M3".into()),
+        };
+        assert_eq!(
+            InfoRow::from(text),
+            InfoRow {
+                field: InfoField::Camera,
+                value: InfoValue::Text {
+                    text: "SONY ILCE-7M3".into()
+                },
+            }
+        );
+        let place = lc::InfoRow {
+            field: lc::InfoField::Location,
+            value: lc::InfoValue::Present,
+        };
+        assert_eq!(
+            InfoRow::from(place),
+            InfoRow {
+                field: InfoField::Location,
+                value: InfoValue::Present,
+            }
+        );
     }
 
     #[test]

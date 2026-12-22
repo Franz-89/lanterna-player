@@ -20,6 +20,7 @@ use crate::a11y::events::{Change, Snapshot, changes, osd_notification, sync_base
 use crate::a11y::uia::{self, ElemId, Info, Role};
 use crate::app::App;
 use crate::draw::widgets::WidgetId;
+use crate::input::Command;
 use crate::panels::about::about_panel;
 use crate::panels::gear::gear_panel;
 use crate::panels::playlist::playlist_panel;
@@ -483,6 +484,13 @@ impl App {
                     .is_some_and(|i| i.enabled);
                 if usable {
                     self.toggle_slideshow();
+                }
+                usable
+            }
+            ElemId::Bar(WidgetId::Info) => {
+                let usable = self.bar_info(WidgetId::Info).is_some_and(|i| i.enabled);
+                if usable {
+                    self.execute(Command::ShowImageInfo);
                 }
                 usable
             }

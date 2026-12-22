@@ -38,12 +38,18 @@ impl Inner {
                 self.auto_check();
                 self.menus_file_changed();
                 self.statistics_file_changed();
+                self.image_info_file_changed();
             }
             Update::Statistics {
                 token,
                 loaded_at,
                 snapshot,
             } => self.on_statistics(token, *loaded_at, snapshot.as_deref()),
+            Update::ImageInfo {
+                token,
+                loaded_at,
+                rows,
+            } => self.on_image_info(token, *loaded_at, rows.as_deref()),
             Update::SubtitlePrefs => {
                 self.refresh_gear();
                 self.refresh_menu_if_closed();

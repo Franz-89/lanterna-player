@@ -204,8 +204,10 @@ impl Inner {
     /// Puts a panel in the side slot. From another panel it replaces it without a new animation.
     pub(crate) fn show_panel(self: &Rc<Self>, make: impl FnOnce(f32) -> Panel) {
         let was_open = std::mem::replace(&mut self.s.borrow_mut().panel_open, true);
-        // Another panel takes the slot: the statistics stop being read.
+        // Another panel takes the slot: the statistics stop being read and the picture
+        // information is no longer the open panel.
         self.stop_statistics_poll();
+        self.stop_image_info();
         self.focus_clear();
         self.set_hot(None);
         self.hide_tooltip();
@@ -235,6 +237,7 @@ impl Inner {
         }
         self.s.borrow_mut().panel_pressed = None;
         self.stop_statistics_poll();
+        self.stop_image_info();
         // Closed from the keyboard, the gear panel hands the ring back to the gear button.
         let gear_ring = self
             .layer

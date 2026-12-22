@@ -64,13 +64,16 @@ enum KeyAction: Equatable {
     case imageResetView
     /// R / ⇧R (images): a quarter turn clockwise (+1) or counterclockwise (−1).
     case rotateStep(Int)
+    /// I (images): opens or closes the information panel of the picture.
+    case showImageInfo
 
-    /// The mode the key acts in: images have their own keys, video and the empty window the timed ones.
+    /// The mode the key acts in: images have their own keys, video and the empty window the timed ones; the look keys
+    /// work on any picture shown as 360.
     var scope: KeyScope {
         switch self {
-        case .toggleSlideshow, .imageToggleActualSize, .imageZoom, .imageResetView, .rotateStep: .image
+        case .toggleSlideshow, .imageToggleActualSize, .imageZoom, .imageResetView, .rotateStep, .showImageInfo: .image
         case .togglePause, .toggleFullscreen, .leaveFullscreen, .frameOrMinute, .frameStep, .nextFile, .previousFile,
-             .pasteAddress, .showContextMenu: .any
+             .pasteAddress, .showContextMenu, .look: .any
         default: .timed
         }
     }
@@ -83,6 +86,15 @@ enum KeyAction: Equatable {
         }
     }
 
+    /// What the key does to a picture shown as a 360 view when it is one of the zoom and fit keys of a flat picture.
+    var viewInstead: ViewInstead? {
+        switch self {
+        case .imageZoom(let steps): .zoom(steps: steps)
+        case .imageToggleActualSize, .imageResetView, .rotateStep: .reset
+        default: nil
+        }
+    }
+
     /// Whether holding the key repeats the action (seeking and volume do; toggles do not).
     var repeats: Bool {
         switch self {
@@ -90,6 +102,12 @@ enum KeyAction: Equatable {
         default: false
         }
     }
+}
+
+/// The effect of a picture key on the 360 view of a picture: zoom it by the 360 key step, or go back to the first view.
+enum ViewInstead: Equatable {
+    case zoom(steps: Int)
+    case reset
 }
 
 /// Key press to action. Pure: no AppKit state, so the table can be tested.
@@ -113,8 +131,8 @@ enum KeyMap {
         return found
     }
 
-    /// The keys of images: previous and next picture, the slideshow, zoom and rotation. They shadow the keys of the
-    /// same name in video (arrows, Space, Z, R, + and −).
+    /// The keys of images: previous and next picture, the slideshow, zoom, rotation and the information. They shadow
+    /// the keys of the same name in video (arrows, Space, Z, R, I, + and −).
     private static func imageAction(keyCode: UInt16, characters: String?, modifiers mods: NSEvent.ModifierFlags) -> KeyAction? {
         let plain = mods.isEmpty, shift = mods == [.shift]
         if plain {
@@ -137,6 +155,7 @@ enum KeyMap {
         switch key {
         case "z": return plain ? .imageToggleActualSize : nil
         case "r": return .rotateStep(plain ? 1 : -1)
+        case "i": return plain ? .showImageInfo : nil
         default: return nil
         }
     }
@@ -342,13 +361,13 @@ enum MonitorRouting {
 /// What a turn of the wheel or a two-finger scroll does when no panel takes it.
 enum WheelTarget: Equatable {
     case zoom, volume
-    /// A flat picture: the wheel zooms around the pointer.
+    /// A flat picture (not shown as a 360 view): the wheel zooms around the pointer.
     case imageZoom
 
     /// Flat video, and the speaker button or volume slider, change the volume; elsewhere on a 360
     /// video the scroll zooms, and ⌘+scroll zooms even over those controls.
     static func of(is360: Bool, command: Bool, overVolumeControl: Bool, isImage: Bool = false) -> WheelTarget {
-        if isImage { return .imageZoom }
+        if isImage, !is360 { return .imageZoom }
         return is360 && (command || !overVolumeControl) ? .zoom : .volume
     }
 }

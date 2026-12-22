@@ -55,6 +55,8 @@ pub struct BarView {
     pub can_slideshow: bool,
     /// The settings are open: the gear shows it.
     pub gear_open: bool,
+    /// The information panel of the picture is open: its button shows it.
+    pub image_info_open: bool,
     /// A TV is known and a file is open: the cast button is shown.
     pub cast_available: bool,
     /// The window is a remote control for a TV.
@@ -232,6 +234,7 @@ impl Bar {
             Widget::new(WidgetId::Zoom, icon(Icon::ZoomIn, PANEL_ICON_SIZE)),
             Widget::new(WidgetId::Rotate, icon(Icon::RotateRight, PANEL_ICON_SIZE)),
             Widget::new(WidgetId::Slideshow, icon(Icon::Slideshow, PANEL_ICON_SIZE)),
+            Widget::new(WidgetId::Info, icon(Icon::Info, PANEL_ICON_SIZE)),
             Widget::new(WidgetId::Settings, icon(Icon::Settings, PANEL_ICON_SIZE)),
             Widget::new(
                 WidgetId::Pip,

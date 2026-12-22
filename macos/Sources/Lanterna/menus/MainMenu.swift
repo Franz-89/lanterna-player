@@ -162,6 +162,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
                 add(zoom, Strings.text(.shortcutZoomIn), #selector(imageZoomIn(_:)), command: .zoomIn)
                 add(zoom, Strings.text(.shortcutZoomOut), #selector(imageZoomOut(_:)), command: .zoomOut)
             })
+            add(menu, Strings.text(.imageInfo), #selector(showImageInfo(_:)), command: .imageInfo)
             menu.addItem(lazySubmenu(Strings.text(.menuLogColors), logColorsMenu, command: .logColorsMenu))
             menu.addItem(lazySubmenu(Strings.menu360, projectionMenu, command: .projectionMenu))
         })

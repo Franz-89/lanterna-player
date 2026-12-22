@@ -200,6 +200,8 @@ pub struct App {
     pub(crate) gear_open: bool,
     pub(crate) gear_status: Option<crate::panels::gear::gear_ui::GearStatus>,
     pub(crate) statistics_poll: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// The information panel of the picture is open: cleared when it closes, so a late read is dropped.
+    pub(crate) image_info_poll: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub(crate) address_dialog_open: bool,
     pub(crate) dirty_settings: bool,
     /// Name of the subtitle file loaded from disk (its track is not in the file's own track list).

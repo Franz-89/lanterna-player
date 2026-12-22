@@ -41,6 +41,12 @@ pub(super) struct V360 {
     pub(super) override_: Option<ProjectionOverride>,
     /// Spherical metadata of the current file.
     pub(super) detected: Option<Projection>,
+    /// The current file is a picture: it opens as a sphere by itself only when it covers one
+    /// ([`Projection::covers_sphere`]); a narrower panorama opens flat and keeps its metadata for
+    /// the user's "On".
+    pub(super) picture: bool,
+    /// Which of [`REDRAW_SLOPES`] mpv has.
+    pub(super) redraw_slope: usize,
     /// What is in effect: the override, else the metadata, else flat.
     pub(super) projection: Projection,
     pub(super) view: ViewState,
@@ -57,6 +63,10 @@ pub(super) struct V360 {
     /// the projection while it is set).
     pub(super) dynamic: Option<Rotation>,
 }
+
+/// Two values of `sigmoid-slope` nobody can tell apart (the first is mpv's default); see
+/// [`Shared::push_view_options`].
+const REDRAW_SLOPES: [&str; 2] = ["6.5", "6.500001"];
 
 /// The continuous level is pushed to mpv only when it turned by more than this, degrees.
 const LEVEL_PUSH_DEGREES: f64 = 0.05;
@@ -110,7 +120,10 @@ impl V360 {
     ///
     /// A camera file whose picture is not an equirectangular one (dual fisheye, GoPro MAX cubemap)
     /// keeps its detected projection when the user chooses "On" or "On (180)": reading those pictures
-    /// as equirectangular only garbles them. "Off" still shows them flat.
+    /// as equirectangular only garbles them. "Off" still shows them flat. "On" for a file whose
+    /// metadata is equirectangular uses that: its coverage, the place of the picture on the sphere
+    /// and its pose; without metadata it is the full sphere. A picture that covers less than a
+    /// sphere shows flat until the user chooses "On".
     pub(super) fn effective(&self) -> Projection {
         match (self.override_, self.detected) {
             (Some(ProjectionOverride::Flat), _) => ProjectionOverride::Flat.to_projection(),
@@ -119,8 +132,18 @@ impl V360 {
             {
                 d
             }
+            (Some(ProjectionOverride::Equirectangular { stereo }), Some(d))
+                if d.kind == ProjectionKind::Equirectangular =>
+            {
+                Projection {
+                    stereo,
+                    source: crate::video360::projection::ProjectionSource::Override,
+                    ..d
+                }
+            }
             (Some(o), _) => o.to_projection(),
-            (None, d) => d.unwrap_or_else(Projection::flat),
+            (None, Some(d)) if !self.picture || d.covers_sphere() => d,
+            (None, _) => Projection::flat(),
         }
     }
 
@@ -261,11 +284,7 @@ impl Shared {
                     self.on_leave_360_locked();
                 }
             }
-            (true, true) => {
-                if let Err(e) = self.mpv.set_property_string("glsl-shader-opts", &opts) {
-                    log::warn!("cannot set the 360 view: {e}");
-                }
-            }
+            (true, true) => self.push_view_options(&opts),
             (false, true) => {
                 self.deactivate_360();
                 self.on_leave_360_locked();
@@ -343,6 +362,30 @@ impl Shared {
         self.restore_360_options(&saved);
     }
 
+    /// Gives mpv the options of the view on screen. Caller must hold `self.v360_apply`.
+    ///
+    /// While a still picture is shown mpv keeps the frame it has drawn and does not see that a
+    /// shader parameter changed: the view would stay where it is. A renderer option that changes
+    /// with it makes mpv draw the frame again. `sigmoid-slope` shapes only the upscaling, which the
+    /// 360 shader does by itself, and moves by a millionth.
+    fn push_view_options(&self, opts: &str) {
+        if let Err(e) = self.mpv.set_property_string("glsl-shader-opts", opts) {
+            log::warn!("cannot set the 360 view: {e}");
+            return;
+        }
+        let slope = {
+            let mut v = lock(&self.v360);
+            if !v.picture {
+                return;
+            }
+            v.redraw_slope = 1 - v.redraw_slope;
+            REDRAW_SLOPES[v.redraw_slope]
+        };
+        if let Err(e) = self.mpv.set_property_string("sigmoid-slope", slope) {
+            log::warn!("cannot draw the 360 picture again: {e}");
+        }
+    }
+
     /// Applies `f` to the view of a 360 video (clamped) and wakes the view thread. No-op otherwise.
     pub(super) fn update_view(&self, f: impl FnOnce(ViewState) -> ViewState) {
         {
@@ -384,10 +427,8 @@ impl Shared {
                     let v = lock(&self.v360);
                     v.active.then(|| v.opts())
                 };
-                if let Some(opts) = opts
-                    && let Err(e) = self.mpv.set_property_string("glsl-shader-opts", &opts)
-                {
-                    log::warn!("cannot update the 360 view: {e}");
+                if let Some(opts) = opts {
+                    self.push_view_options(&opts);
                 }
             }
             self.apply_image_props_locked();

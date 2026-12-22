@@ -121,10 +121,10 @@ fn the_shown_source_and_the_copied_report_carry_no_credentials_or_query() {
 fn a_snapshot_belongs_to_the_load_it_was_read_for_not_to_the_same_path() {
     let first = Instant::now();
     let second = first + Duration::from_millis(5);
-    assert!(snapshot_is_current(Some(first), Some(first)));
-    assert!(!snapshot_is_current(Some(first), Some(second)));
-    assert!(!snapshot_is_current(None, None));
-    assert!(!snapshot_is_current(Some(first), None));
+    assert!(read_is_current(Some(first), Some(first)));
+    assert!(!read_is_current(Some(first), Some(second)));
+    assert!(!read_is_current(None, None));
+    assert!(!read_is_current(Some(first), None));
 }
 
 #[test]

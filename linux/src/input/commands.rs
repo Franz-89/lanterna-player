@@ -143,7 +143,7 @@ impl Inner {
         if wanted && self.next_prompt_key(k, mods_of(state), repeat) {
             return glib::Propagation::Stop;
         }
-        let scope = KeyScope::for_state(wanted, self.profile(), self.is_360());
+        let scope = KeyScope::for_state(wanted, self.profile());
         let Some(cmd) = input::map_key(k, mods_of(state), focus_active, scope) else {
             return glib::Propagation::Proceed;
         };
@@ -250,6 +250,9 @@ impl Inner {
         }
         // What the open file does not offer does nothing and shows nothing.
         if wanted && !self.profile_allows(cmd) {
+            return;
+        }
+        if self.on_view_instead(cmd) {
             return;
         }
         // While casting the transport commands go to the TV.
@@ -385,6 +388,7 @@ impl Inner {
             Command::ImageZoom(steps) => self.zoom_image_by_key(steps),
             Command::ImageResetView => self.reset_image_view(),
             Command::RotateStep(steps) => self.rotate_image_step(steps),
+            Command::ShowImageInfo => self.toggle_image_info(),
             Command::MoveFocus { backwards } => self.move_focus(backwards),
             Command::ActivateFocused => {
                 let focus = self.s.borrow().focus;
@@ -393,6 +397,21 @@ impl Inner {
                 }
             }
         }
+    }
+
+    /// A picture shown as a 360 view keeps the keys of a picture, and the commands that would zoom
+    /// or fit the flat picture act on the view instead ([`input::view_instead`]). True when `cmd`
+    /// was one. A video's view has no such commands: it is in the Timed scope.
+    fn on_view_instead(self: &Rc<Self>, cmd: Command) -> bool {
+        if !self.is_360() || !self.profile().zoom_pan {
+            return false;
+        }
+        match input::view_instead(cmd) {
+            Some(input::ViewInstead::Zoom(steps)) => self.zoom_steps(f64::from(steps)),
+            Some(input::ViewInstead::Reset) => self.reset_view(),
+            None => return false,
+        }
+        true
     }
 
     /// Mutes or unmutes and says which of the two happened.
@@ -457,6 +476,7 @@ impl Inner {
                 p.zoom_pan
             }
             Command::RotateStep(_) => p.rotate,
+            Command::ShowImageInfo => p.zoom_pan,
             _ => true,
         }
     }

@@ -76,6 +76,7 @@ impl App {
             slideshow: self.st.slideshow,
             can_slideshow: self.folder.is_some_and(|(_, count)| count > 1),
             gear_open: self.gear_open,
+            image_info_open: self.image_info_poll.is_some(),
             cast_available: self.cast_available(),
             casting: tv.is_some(),
             fullscreen: self.win.fullscreen,

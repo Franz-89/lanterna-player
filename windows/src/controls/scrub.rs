@@ -85,6 +85,7 @@ pub(crate) fn tooltip_for_widget(id: WidgetId, state: TooltipState) -> Option<St
             }),
             Command::ToggleSlideshow,
         ),
+        WidgetId::Info => with_key(strings::text(Key::ImageInfo), Command::ShowImageInfo),
         WidgetId::Settings => strings::settings_title().to_string(),
         WidgetId::Pip => with_key(strings::picture_in_picture(), Command::TogglePip),
         WidgetId::Cast => strings::text(Key::AccCast).to_string(),

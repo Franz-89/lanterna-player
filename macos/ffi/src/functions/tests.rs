@@ -276,10 +276,10 @@ fn media_profiles_and_command_capabilities_follow_core() {
 fn key_scope_and_keep_awake_follow_core() {
     let video = media_profile(MediaKind::Video, 0.0, None);
     let still = media_profile(MediaKind::Image, 0.0, None);
-    assert_eq!(key_scope_for_state(true, still, false), KeyScope::Image);
-    assert_eq!(key_scope_for_state(true, still, true), KeyScope::Timed);
-    assert_eq!(key_scope_for_state(false, still, false), KeyScope::Timed);
-    assert_eq!(key_scope_for_state(true, video, false), KeyScope::Timed);
+    // A picture is in the Image scope whether or not it is shown as a 360 view: the view is not an input.
+    assert_eq!(key_scope_for_state(true, still), KeyScope::Image);
+    assert_eq!(key_scope_for_state(false, still), KeyScope::Timed);
+    assert_eq!(key_scope_for_state(true, video), KeyScope::Timed);
 
     assert!(key_scope_matches(KeyScope::Any, KeyScope::Image));
     assert!(key_scope_matches(KeyScope::Image, KeyScope::Image));

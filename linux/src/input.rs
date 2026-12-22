@@ -119,7 +119,8 @@ pub enum Command {
     },
     /// Space / Enter on a focused control.
     ActivateFocused,
-    /// Ctrl+arrows (360 video): turn the view by steps of 15 degrees, `yaw` right (+) and `pitch` up (+).
+    /// Ctrl+arrows (360 video, and a picture shown as 360, so in every scope): turn the view by
+    /// steps of 15 degrees, `yaw` right (+) and `pitch` up (+).
     LookStep {
         yaw: i32,
         pitch: i32,
@@ -138,6 +139,8 @@ pub enum Command {
     ImageResetView,
     /// R and Shift+R (pictures): turn a quarter clockwise (+1) or back (-1).
     RotateStep(i32),
+    /// I (pictures): the information panel of the picture (toggles).
+    ShowImageInfo,
 }
 
 impl Command {
@@ -166,16 +169,37 @@ impl Command {
             | Command::RepeatAb
             | Command::ToggleFillScreen
             | Command::TogglePip
-            | Command::LookStep { .. }
             | Command::ZoomView(_)
             | Command::ResetView => KeyScope::Timed,
             Command::ToggleSlideshow
             | Command::ImageToggleActualSize
             | Command::ImageZoom(_)
             | Command::ImageResetView
-            | Command::RotateStep(_) => KeyScope::Image,
+            | Command::RotateStep(_)
+            | Command::ShowImageInfo => KeyScope::Image,
             _ => KeyScope::Any,
         }
+    }
+}
+
+/// What a command of the Image scope does to a picture shown as a 360 view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ViewInstead {
+    /// Zoom the view by this many steps (the step of the 360 keys).
+    Zoom(i32),
+    /// Back to the first view: Fit, Actual size and the turns.
+    Reset,
+}
+
+/// The effect `cmd` has on the view of a picture shown as a sphere, `None` for the commands that
+/// work as on any picture.
+pub(crate) fn view_instead(cmd: Command) -> Option<ViewInstead> {
+    match cmd {
+        Command::ImageZoom(steps) => Some(ViewInstead::Zoom(steps)),
+        Command::ImageToggleActualSize | Command::ImageResetView | Command::RotateStep(_) => {
+            Some(ViewInstead::Reset)
+        }
+        _ => None,
     }
 }
 

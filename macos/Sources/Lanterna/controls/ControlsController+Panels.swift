@@ -27,6 +27,10 @@ extension ControlsController {
     /// ⌘I and the Video menu: opens the playback statistics, or closes them when they are open.
     func toggleStatistics() { statistics.toggle() }
 
+    /// I on a picture, the bar's Information button and the Video menu: opens the information panel of the picture, or
+    /// closes it when it is open.
+    func toggleImageInfo() { imageInfoPanel.toggle() }
+
     /// Playback > Phone remote control…: opens the panel with the QR code, switching the remote on when it is off.
     func showPhoneRemote() { phoneRemote.open() }
 

@@ -19,6 +19,7 @@ impl Inner {
         let (cast_available, casting) = self.cast_bar_flags();
         let has_subtitles = !self.tracks_of(TrackKind::Subtitle).is_empty();
         let gear_open = self.gear_showing();
+        let image_info_open = self.image_info_showing();
         let image_zoomed = self.image_view_state().is_some_and(|v| !v.fit);
         let s = self.s.borrow();
         BarView {
@@ -41,6 +42,7 @@ impl Inner {
             slideshow: st.slideshow,
             can_slideshow: s.folder.is_some_and(|(_, count)| count > 1),
             gear_open,
+            image_info_open,
             cast_available,
             casting,
             passthrough: super::passthrough::volume_locked(st.audio_passthrough, casting),

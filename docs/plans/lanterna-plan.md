@@ -1635,22 +1635,25 @@ Still to do, found during this work:
 - [x] Slideshow: the next picture is converted on a worker thread before its turn, not on the event thread
 - [x] RAW with rawler (`convert/raw/`): the largest embedded JPEG is shown when its long side is at least 60% of the sensor's; else it is shown first and the developed picture, with its tones matched to it, takes its place; tests on the brand samples
   - 11 files: first picture in at most 0.1 s, developed in at most 1.3 s (release build), tones like the camera's. The colour step is ours: rawler's makes bright saturated colours pale
-- [ ] `ExternalDecoder`: Windows WIC for JPEG XR (`windows/src/image_mode/wic.rs`), macOS ImageIO where 7.0 chose it (`macos/Sources/Lanterna/image_mode/ImageIODecoder.swift` through a UniFFI foreign trait); Linux none unless 7.0 says so (reason in `domain/parity-matrix`)
+- [x] JPEG XR through WIC, in core (`convert/wic.rs`), HDR screenshots included; Windows only (reason in `domain/parity-matrix`). No `ExternalDecoder` trait: no other platform decoder is needed, so it would have one user
 - [x] Extensions of JPEG XL, SVG, CUR and RAW in `IMAGE_EXTENSIONS`
-- [ ] Extensions of JPEG XR; verification on the three platforms; commit
+- [x] Extensions of JPEG XR
+- [ ] Verification on the three platforms
 
 ### 7.H Metadata and information panel
 
-- [ ] `image/meta/`: EXIF (orientation, camera, lens, date, GPS present), XMP, MPF, SEFT readers over a byte reader, no extra crate unless 7.0 says so; tests with real samples and with broken segments
-- [ ] `image/info.rs`: `image_info_rows(&MediaInfo, file_size) -> Vec<InfoRow>`, labels from `shared/i18n`; tests
-- [ ] Panel `panels/image_info/` on Windows, macOS, Linux on top of the glass overlay (`features/panels-scaffold`); menu entry and key; accessibility; commit
+- [x] `image/meta/`: EXIF (camera, lens, date, exposure, GPS present) and XMP readers with bounded reads, no extra crate; tests with real samples and with broken files. MPF and SEFT come with 7.J and 7.K, which need them
+- [x] `image/info.rs`: `info_rows(&InfoFacts) -> Vec<InfoRow>`, `Player::image_info`, UniFFI; the apps add the labels; tests
+- [x] Panel `panels/image_info/` on Windows, macOS, Linux on top of the glass overlay (`features/panels-scaffold`); key I, bar button, menu entry; accessibility
 
 ### 7.I 360° photos
 
-- [ ] `video360/projection/xmp.rs`: GPano full and partial, `.insp`, DJI, GoPro, Gear 360; `detect` and `applies_to` accept image extensions; tests
-- [ ] Partial panoramas placed in the sphere (`CroppedArea*`, `FullPano*`, pose): extend `Projection` and the shader once for photos and videos
-- [ ] Manual 360° activation for 2:1 images; profile turns `zoom_pan` off and `view360` on
-- [ ] Verification with real photos on the three platforms; card `features/video-360`; commit
+- [x] `video360/projection/xmp.rs` and `picture.rs`: GPano full and partial (what DJI, GoPro, Gear 360 and Theta write), `.insp`; `detect` and `applies_to` accept image extensions; tests
+- [x] Partial panoramas placed in the sphere (`CroppedArea*`, `FullPano*`, pose): `Projection` and the three shaders extended for photos and videos
+  - Panoramas narrower than the whole circle open flat; the 360 menu places them in the sphere
+- [x] Manual 360° activation for any image from the menu; in the 360 view the picture keeps its keys and zoom acts on the view
+- [x] Checked in the Windows app with drawn panoramas: whole, band, tilted camera, zoom, drag, reset, back to a flat photo
+- [ ] Verification with real photos on the three platforms
 
 ### 7.J Motion photos and Live Photos
 

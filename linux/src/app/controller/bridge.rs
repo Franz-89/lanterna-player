@@ -17,7 +17,7 @@ pub(crate) enum Raw {
     UnsupportedCamera(String),
     Screenshot(bool),
     SubtitlesLoaded(bool),
-    Projection(Projection),
+    Projection(Box<Projection>),
     /// A delay of the file `path` was changed: the new value in milliseconds.
     Delay {
         path: String,
@@ -94,6 +94,13 @@ pub(crate) enum Raw {
         token: Arc<AtomicBool>,
         loaded_at: Option<Instant>,
         snapshot: Option<Box<PlaybackStatistics>>,
+    },
+    /// The rows of the picture information panel read for the poll `token`, for the load that
+    /// began at `loaded_at`.
+    ImageInfo {
+        token: Arc<AtomicBool>,
+        loaded_at: Option<Instant>,
+        rows: Option<Vec<InfoRow>>,
     },
 }
 
@@ -179,7 +186,7 @@ impl PlayerListener for BridgeListener {
     }
 
     fn on_projection_changed(&self, projection: Projection) {
-        self.0.push(Raw::Projection(projection));
+        self.0.push(Raw::Projection(Box::new(projection)));
     }
 
     fn on_end_of_file(&self, reason: EndReason) {

@@ -340,6 +340,14 @@ fn the_zoom_submenu_checks_fit_or_actual_size_and_the_rotation_shows_its_key() {
         .find(|e| matches!(e, Entry::Submenu { label, .. } if label == i18n::text(Key::MenuZoom)))
         .unwrap();
     assert!(matches!(zoom, Entry::Submenu { enabled: false, .. }));
+    // R resets the view there, so Rotate is off and shows no key.
+    let rotate = items(&e[3])
+        .iter()
+        .find(|e| matches!(e, Entry::Submenu { label, .. } if label.starts_with(i18n::text(Key::MenuRotate))))
+        .unwrap();
+    assert!(
+        matches!(rotate, Entry::Submenu { label, enabled: false, .. } if label == i18n::text(Key::MenuRotate))
+    );
 }
 
 #[test]
@@ -363,4 +371,34 @@ fn the_interval_choices_check_the_current_one_and_keep_an_unlisted_one() {
     let unlisted = values(15);
     assert_eq!(unlisted.len(), 8);
     assert_eq!(unlisted[4], (Action::SlideshowInterval(15), true));
+}
+
+#[test]
+fn the_picture_information_entry_follows_zoom_is_never_checked_and_is_absent_for_a_video() {
+    i18n::set_language(i18n::Lang::En);
+    let mut s = picture_state();
+    let e = build(&s);
+    let video = items(&e[3]);
+    let zoom = video
+        .iter()
+        .position(
+            |e| matches!(e, Entry::Submenu { label, .. } if label == i18n::text(Key::MenuZoom)),
+        )
+        .unwrap();
+    assert!(matches!(
+        &video[zoom + 1],
+        Entry::Item { action: Action::ShowImageInfo, label, enabled: true, checked: false, radio: false, .. }
+            if label.starts_with(i18n::text(Key::ImageInfo)) && label.contains("(I)")
+    ));
+    // Picture-in-Picture has no room for a panel.
+    s.pip = true;
+    assert!(!enabled(&build(&s), &Action::ShowImageInfo));
+    // A picture shown as 360 keeps the keys of a picture.
+    s.pip = false;
+    s.is_360 = true;
+    assert!(matches!(
+        entry_for(&build(&s), &Action::ShowImageInfo),
+        Some(Entry::Item { label, enabled: true, .. }) if label.contains("(I)")
+    ));
+    assert!(entry_for(&build(&state()), &Action::ShowImageInfo).is_none());
 }
