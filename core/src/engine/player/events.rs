@@ -484,6 +484,8 @@ impl Shared {
     }
 
     /// FILE_LOADED publishes the information prepared by the hook unless another load superseded it.
+    /// From here mpv prepares the decoders and the output: a property read can wait for them (80 ms on a
+    /// 4K file), so whatever the hook can read is read there, and what is left is for rare files only.
     fn on_file_loaded(&self) {
         let loaded_at = Instant::now();
         let info = {
@@ -535,23 +537,19 @@ impl Shared {
             if wake_image {
                 self.wake_view();
             }
-            let speed = self.mpv.get_property_f64("speed").unwrap_or(1.0);
             let address_seekable =
                 f.address.is_some() && address::seekable(&self.mpv, info.duration);
             let address_preview =
                 address_seekable && address::preview_allowed(&self.mpv, info.duration);
-            let output = self.mpv.get_property_string("audio-out-params/format").ok();
-            let passthrough = bitstream_output(output.as_deref()) && !self.output_is_null();
-            log::debug!(
-                "playback loaded: address={} seekable={} speed={speed}x audio_passthrough={passthrough}",
-                f.address.is_some(),
-                address_seekable
-            );
             let mut st = lock(&self.state);
-            st.speed = speed;
+            log::debug!(
+                "playback loaded: address={} seekable={address_seekable} speed={}x audio_passthrough={}",
+                f.address.is_some(),
+                st.speed,
+                st.audio_passthrough
+            );
             st.address_seekable = address_seekable;
             st.address_preview = address_preview;
-            st.audio_passthrough = passthrough;
             if info.path.is_empty() {
                 info.path = st.path.clone().unwrap_or_default();
                 if MediaProfile::for_kind(info.kind).resume != ResumePolicy::Never {
@@ -593,11 +591,14 @@ impl Shared {
                 .as_mut()
                 .and_then(|p| p.carried.take())
                 .or_else(|| f.returned.as_mut().and_then(|r| r.carried.take()));
+            let tracks_carried = carried.is_some();
             if let Some(carried) = carried {
                 carried.apply(&self.mpv);
             }
-            if let Some(key) = f.key.as_deref() {
-                let (primary, secondary) = self.restore_subtitles(key, &f);
+            // Without anything to restore the tracks are the ones chosen in the hook.
+            if let Some(key) = f.key.as_deref()
+                && let Some((primary, secondary)) = self.restore_subtitles(key, &f, tracks_carried)
+            {
                 let mut st = lock(&self.state);
                 st.subtitle_track = primary;
                 st.secondary_subtitle_track = secondary;
@@ -605,9 +606,10 @@ impl Shared {
             (info, f.generation, f.log_notice.take())
         };
         let (info, generation, log_notice) = info;
-        // The picture exists now, so its declared range is known.
-        self.sync_log_range();
         self.call_listener("on_file_loaded", |l| l.on_file_loaded(info));
+        // The picture exists now, so its declared range is known. It reads the decoder's format, so it can
+        // wait for it: only after the listener.
+        self.sync_log_range();
         if let Some((file, reason)) = log_notice {
             self.call_listener("on_log_colors_unavailable", |l| {
                 l.on_log_colors_unavailable(file, reason)

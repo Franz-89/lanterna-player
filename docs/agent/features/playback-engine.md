@@ -5,9 +5,9 @@ description: Player facade over libmpv in core: load, transport, options, state 
 tags: [core, playback, mpv]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T16:44:44+01:00
+timestamp: 2026-12-22T20:53:16+01:00
 covers: [core/src/engine.rs, core/src/engine/player.rs, core/src/engine/player/bitstream.rs, core/src/engine/player/load.rs, core/src/engine/player/transport.rs, core/src/engine/player/options.rs, core/src/engine/player/types.rs, core/src/engine/player/media_info.rs, core/src/engine/player/speed_watch.rs, core/src/engine/player/level.rs, core/src/engine/player/dialogue.rs, core/src/engine/player/view.rs, core/src/engine/player/subtitle_style.rs, core/src/engine/player/tests.rs, core/src/common/time_format.rs, core/src/common/time_format/**, core/tests/integration/playback.rs, core/tests/integration/passthrough.rs, core/tests/integration/spatial.rs]
-src_hash: 69664aed0a93
+src_hash: ba7f034efc0b
 ---
 PURPOSE: one UI-agnostic `Player` that all three apps drive. It owns one libmpv handle, one event thread, playback state, per-file track/option choice, resume, network source identity, the folder playlist and the 360 view. Apps only draw and marshal callbacks; they never talk to libmpv directly.
 ENTRY: `core/src/engine/player.rs` Player::new(PlayerConfig, Arc<dyn PlayerListener>) → Arc<Player>; Player::shutdown (also on Drop)
@@ -35,7 +35,7 @@ CONTRACT:
 - Fixed mpv options: `vo=gpu-next` (replaced by `libmpv` with render API), `osc=no`, `osd-level=0`, `input-default-bindings=no`, `input-vo-keyboard=no`, `keep-open=yes`, `idle=yes`, `audio-display=no`, `sub-auto=fuzzy`, `sub-file-paths=subs:Subs:sub:Subtitles`, `deinterlace=auto`, `terminal=no`. Settings-driven: `hwdec` (`auto-safe`/`no`), `sub-scale`, `audio-device`, `audio-spdif`, `volume`. TLS verification is on. yt-dlp is disabled. `network-timeout` uses the 15 s value shared with thumbnails. Render API adds `vd-lavc-dr=no`.
 RULES:
 - The subtitle inset setter uses a cached whole-percent value so unchanged calls avoid the file lock and mpv. Primary selections clear a matching secondary preference even when the track was re-added.
-- FILE_LOADED restores remembered external tracks and applies the second subtitle under the file lock. The snapshot reports both subtitle IDs.
+- FILE_LOADED restores remembered external tracks and applies the second subtitle under the file lock. The snapshot reports both subtitle IDs. Without remembered or carried-over tracks mpv is not asked: the state keeps the choice of the hook.
 - Core UI-agnostic; no `unsafe` outside engine/mpv.rs. Bad input returns `CoreError`, never panics (`check_finite`, `path_str` require UTF-8).
 - Public methods start with `alive()?`: after shutdown they return `CoreError::Shutdown`.
 - Clamps: volume 0..=130, speed 0.25..=4.0, seek position ≥ 0. Seek precision: Default=`absolute`, Keyframes (scrubbing), Exact (on release).
@@ -53,6 +53,7 @@ RULES:
 - Before mpv is touched, `check_playable_file` refuses an unsupported RAW file (`UnsupportedRaw`) and a tracker `.mod`; an AVCHD folder passed to `Player::open` loads its first entry with that recording's EDL.
 GOTCHAS:
 - The wakeup callback holds only the wake flag and condvar, never `Shared`: dropping the last `Arc<Shared>` inside libmpv's callback would deadlock on its wakeup lock.
+- After FILE_LOADED mpv prepares decoders and output, and a synchronous property read can wait for them (80 ms on a 4K file, only on some opens): what the listener needs is read in the `on_preloaded` hook, where mpv answers at once (`publish_output_state`: speed, passthrough). Do not add a read between FILE_LOADED and `on_file_loaded`; `playback::load_notification_is_prompt_and_ordered` watches it.
 - mpv emits no `aid`/`sid` change when the new file's value equals the previous one: state is set from `FileCtx::chosen` at FILE_LOADED.
 - Per-file mpv values go through `file-local-options/...` so they reset with the next file.
 - `replace_external_subtitle` and `set_ab_loop`-style calls block on the player: call from a worker thread.
