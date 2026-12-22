@@ -85,7 +85,7 @@ fn single_row_layout_places_controls_left_to_right_with_seek_in_center_and_never
     assert!((play.x - prev.right() - theme::BAR_BUTTON_GAP).abs() < 0.01);
     assert!((next.x - play.right() - theme::BAR_BUTTON_GAP).abs() < 0.01);
 
-    let min_window_bar = bar_width(theme::MIN_CLIENT_W as f32, BarMode::Full);
+    let min_window_bar = bar_width(theme::MIN_CLIENT_W as f32, BarMode::Timeline);
     for width in [
         960.0f32,
         800.0,
@@ -205,7 +205,7 @@ fn audio_controls_fit_at_minimum_and_wide_widths_without_video_buttons() {
     for width in [min_bar_w, default_bar_w, 460.0] {
         let layout = compute_layout_params(&LayoutParams {
             width,
-            mode: BarMode::Audio,
+            mode: BarMode::Compact,
             pip_allowed: false,
             cast: true,
             volume_expand_t: 1.0,
@@ -233,7 +233,7 @@ fn audio_controls_fit_at_minimum_and_wide_widths_without_video_buttons() {
     // The default audio window shows the full audio row in left-to-right order.
     let mut wide = compute_layout_params(&LayoutParams {
         width: default_bar_w,
-        mode: BarMode::Audio,
+        mode: BarMode::Compact,
         pip_allowed: false,
         cast: true,
         volume_expand_t: 1.0,
@@ -396,9 +396,9 @@ fn subtitles_button_reflects_track_presence_and_active_state() {
 
 #[test]
 fn width_is_capped_and_margined() {
-    assert_eq!(bar_width(2000.0, BarMode::Full), 960.0);
-    assert_eq!(bar_width(500.0, BarMode::Full), 468.0);
-    assert_eq!(bar_width(10.0, BarMode::Full), 0.0);
+    assert_eq!(bar_width(2000.0, BarMode::Timeline), 960.0);
+    assert_eq!(bar_width(500.0, BarMode::Timeline), 468.0);
+    assert_eq!(bar_width(10.0, BarMode::Timeline), 0.0);
     assert_eq!(bar_width(400.0, BarMode::Pip), 240.0);
     assert_eq!(bar_width(200.0, BarMode::Pip), 184.0);
 }
@@ -543,7 +543,7 @@ fn picture_in_picture_bar_shows_three_controls() {
     for (id, r) in &layout {
         assert!(r.x >= 0.0 && r.right() <= 184.0, "{id:?} fits");
     }
-    bar.set_mode(BarMode::Full);
+    bar.set_mode(BarMode::Timeline);
     bar.set_width(900.0);
     assert!(!bar.widget(WidgetId::Close).unwrap().visible);
 }
@@ -660,8 +660,8 @@ fn seek_knob_clears_neighbours_and_pill_edges_at_both_extremes() {
         theme::AUDIO_CLIENT_H as f32,
     );
     for (mode, min, pad) in [
-        (BarMode::Full, theme::BAR_FULL_MIN_W, theme::BAR_PAD),
-        (BarMode::Audio, audio_min, 6.0),
+        (BarMode::Timeline, theme::BAR_FULL_MIN_W, theme::BAR_PAD),
+        (BarMode::Compact, audio_min, 6.0),
     ] {
         for width in min as u32..=theme::BAR_MAX_W as u32 {
             for expand in [0.0, 0.1, 0.5, 1.0] {
@@ -823,7 +823,7 @@ fn image_bar_layout_follows_profile_for_still_short_and_long_animations() {
     };
 
     let mut bar = BottomBar::new();
-    bar.set_mode(BarMode::Image);
+    bar.set_mode(BarMode::Picture);
     bar.set_width(960.0);
 
     // Still image: compact centred width (smaller than 960), no PlayPause, no timeline.
@@ -956,7 +956,7 @@ fn narrow_image_bar_hides_in_exact_order_and_keeps_core_controls() {
         let width = w as f32;
         let (bar_w, l) = compute_layout_with_width(&LayoutParams {
             width,
-            mode: BarMode::Image,
+            mode: BarMode::Picture,
             play_pause: true,
             timeline: true,
             ..LayoutParams::default()
@@ -1002,7 +1002,7 @@ fn narrow_image_bar_hides_in_exact_order_and_keeps_core_controls() {
         let width = w as f32;
         let (bar_w, l) = compute_layout_with_width(&LayoutParams {
             width,
-            mode: BarMode::Image,
+            mode: BarMode::Picture,
             play_pause: false,
             timeline: false,
             ..LayoutParams::default()
@@ -1033,7 +1033,7 @@ fn info_button_sits_between_slideshow_and_settings_and_is_lit_while_its_panel_is
     use lanterna_core::MediaKind;
 
     let mut bar = BottomBar::new();
-    bar.set_mode(BarMode::Image);
+    bar.set_mode(BarMode::Picture);
     bar.set_width(960.0);
     let mut view = BarView {
         has_media: true,
@@ -1059,7 +1059,7 @@ fn info_button_sits_between_slideshow_and_settings_and_is_lit_while_its_panel_is
     assert!(bar.widget(WidgetId::Info).unwrap().active);
 
     // A video has no information button, and it would be disabled there anyway.
-    bar.set_mode(BarMode::Full);
+    bar.set_mode(BarMode::Timeline);
     view.profile = MediaProfile::for_kind(MediaKind::Video);
     bar.apply_view(&view);
     let info = bar.widget(WidgetId::Info).unwrap();
@@ -1071,7 +1071,7 @@ fn motion_button_shows_only_with_a_clip_before_slideshow_and_is_lit_while_it_pla
     use lanterna_core::MediaKind;
 
     let mut bar = BottomBar::new();
-    bar.set_mode(BarMode::Image);
+    bar.set_mode(BarMode::Picture);
     bar.set_width(960.0);
     let mut view = BarView {
         has_media: true,
@@ -1120,7 +1120,7 @@ fn narrow_image_bar_drops_the_motion_button_after_info_and_before_rotate() {
         let width = w as f32;
         let (_, l) = compute_layout_with_width(&LayoutParams {
             width,
-            mode: BarMode::Image,
+            mode: BarMode::Picture,
             motion: true,
             ..LayoutParams::default()
         });
@@ -1133,4 +1133,24 @@ fn narrow_image_bar_drops_the_motion_button_after_info_and_before_rotate() {
         }
     }
     assert_eq!(dropped, watched);
+}
+
+#[test]
+fn the_bar_mode_follows_the_bar_set_of_the_profile() {
+    use lanterna_core::MediaProfile;
+    use lanterna_core::media::formats::MediaKind;
+    use lanterna_core::media::profile::BarSet;
+
+    assert_eq!(BarMode::of(BarSet::Timeline, false), BarMode::Timeline);
+    assert_eq!(BarMode::of(BarSet::Timeline, true), BarMode::Timeline);
+    assert_eq!(BarMode::of(BarSet::Compact, true), BarMode::Compact);
+    // The compact set shows the full bar while the compact window is not at its compact size.
+    assert_eq!(BarMode::of(BarSet::Compact, false), BarMode::Timeline);
+    assert_eq!(BarMode::of(BarSet::Picture, false), BarMode::Picture);
+    assert_eq!(BarMode::of(BarSet::Picture, true), BarMode::Picture);
+
+    let mode = |kind| BarMode::of(MediaProfile::for_kind(kind).bar, true);
+    assert_eq!(mode(MediaKind::Video), BarMode::Timeline);
+    assert_eq!(mode(MediaKind::Audio), BarMode::Compact);
+    assert_eq!(mode(MediaKind::Image), BarMode::Picture);
 }

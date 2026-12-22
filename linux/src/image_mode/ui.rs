@@ -8,29 +8,40 @@ use adw::prelude::*;
 use gtk::gdk;
 use lanterna_core::ImageViewState;
 use lanterna_core::image::{self, ActualSizeStep};
+use lanterna_core::media::profile::BarSet;
 
 use crate::app::state::Inner;
+use crate::audio_mode;
 use crate::i18n::{self, Key};
 use crate::theme;
 
 impl Inner {
-    /// The open file is a picture (or nothing is): the bar is the picture bar and a drag of the
-    /// picture ends. The only place that reacts to the kind of the file being a picture.
-    pub(crate) fn set_image_mode(self: &Rc<Self>, image: bool) {
+    /// The bar follows the open file (or the empty window): a file that is not offered Picture-in-Picture
+    /// ends it, and a drag of the picture ends. The only place that reacts to the kind of the file
+    /// changing the bar.
+    pub(crate) fn sync_bar_set(self: &Rc<Self>) {
         self.end_image_pan();
-        if image && crate::pip::is_pip() {
+        if !self.profile().pip && crate::pip::is_pip() {
             self.leave_pip();
         }
+        let set = self.bar_set();
         let (w, h) = (self.layer.width() as f32, self.layer.height() as f32);
         let changed = self.layer.with(|m| {
-            let changed = m.bar.image != image;
-            m.bar.set_image(image);
+            let changed = m.bar.set_bar(set);
             m.sync_geometry(w, h);
             changed
         });
         if changed {
             self.layer.queue_draw();
         }
+    }
+
+    /// The set of controls the bar shows: the one the file's profile asks for, except that the
+    /// compact bar needs the compact window (full screen and a maximized window have the normal bar).
+    pub(crate) fn bar_set(&self) -> BarSet {
+        self.profile()
+            .bar
+            .shown(audio_mode::audio_compact(&self.window))
     }
 
     /// A picture is open and no 360 view is on: zoom and pan apply.
@@ -199,7 +210,7 @@ impl Inner {
     pub(crate) fn motion_offered(&self) -> bool {
         let picture = {
             let s = self.s.borrow();
-            s.wanted && s.profile.zoom_pan
+            s.wanted && s.profile.image_pipeline
         };
         picture && !self.is_360() && self.controller.has_motion()
     }

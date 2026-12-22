@@ -1,6 +1,7 @@
 //! Building the menu entries from the menu state, with the helpers that turn choices into keys and labels.
 
 use super::*;
+use lanterna_core::media::profile::BarSet;
 
 mod chapters;
 mod picture;
@@ -304,10 +305,10 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         .map(|a| radio(Action::Aspect(*a), a.label(), s.aspect == *a))
         .collect();
     let spherical = projection_entries(s);
-    let mut playback = if s.profile.slideshow {
-        picture_playback(s, scope)
-    } else {
-        Vec::new()
+    // The playback menu of a picture is its own; the bar tells which one the file has.
+    let mut playback = match s.profile.bar {
+        BarSet::Picture => picture_playback(s, scope),
+        BarSet::Timeline | BarSet::Compact => Vec::new(),
     };
     playback.extend([
         Entry::Submenu {
@@ -344,9 +345,10 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             Some("<Control>p"),
         ),
     ]);
-    // A slideshow has no series and no sleep timer.
-    if !s.profile.slideshow {
+    if s.profile.intro_menu {
         playback.push(intro_submenu(&s.intro));
+    }
+    if s.profile.sleep_timer {
         playback.push(sleep_submenu(&s.sleep));
     }
     playback.push(toggle(
@@ -411,8 +413,12 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             Some("<Control>s"),
         ),
     ];
+    let mut picture_at = 1;
     if s.profile.zoom_pan {
-        video_items.insert(1, zoom_submenu(s, scope));
+        video_items.insert(picture_at, zoom_submenu(s, scope));
+        picture_at += 1;
+    }
+    if s.profile.image_pipeline {
         // Right after Zoom, with the other picture entries. The key is shown only where it acts:
         // I is Picture-in-Picture outside the picture scope.
         let info_label = if scope == KeyScope::Image {
@@ -421,7 +427,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             i18n::text(Key::ImageInfo).to_owned()
         };
         video_items.insert(
-            2,
+            picture_at,
             plain(
                 Action::ShowImageInfo,
                 info_label,
@@ -436,7 +442,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         || can.view360
         || can.log_colors
         || can.screenshot
-        || (s.has_media && s.profile.zoom_pan);
+        || (s.has_media && (s.profile.zoom_pan || s.profile.image_pipeline));
     vec![
         Entry::Submenu {
             label: i18n::menu_audio().into(),

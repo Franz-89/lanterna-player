@@ -136,7 +136,8 @@ pub(crate) fn render_png(dir: &str) {
             }),
             ..Model::default()
         };
-        m.bar.set_audio(true);
+        m.bar
+            .set_bar(lanterna_core::media::profile::BarSet::Compact);
         m.sync_geometry(aw, ah);
         m.bar.apply_view(&BarView {
             profile: MediaProfile::for_kind(MediaKind::Audio),

@@ -25,6 +25,17 @@ pub enum BarSet {
     Picture,
 }
 
+impl BarSet {
+    /// The set the window shows: the compact bar only in the compact window when it is framed (not full screen,
+    /// not Picture-in-Picture), the timeline bar otherwise.
+    pub const fn shown(self, framed: bool) -> Self {
+        match self {
+            Self::Compact if !framed => Self::Timeline,
+            other => other,
+        }
+    }
+}
+
 /// The picture that stands for a file in the recent files, the OS media controls, the phone remote and the cast
 /// receiver.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,6 +116,10 @@ pub struct MediaProfile {
     pub zoom_pan: bool,
     /// Slideshow stepping applies.
     pub slideshow: bool,
+    /// The sleep timer command and menu apply.
+    pub sleep_timer: bool,
+    /// The intro and series menu applies.
+    pub intro_menu: bool,
     /// The file has a picture of its own with a size (a video or a photo; a cover does not count).
     pub picture: bool,
     /// The engine draws the file with its own picture pipeline (decoded in core, shown by the image view)
@@ -156,6 +171,8 @@ impl MediaProfile {
         cast: true,
         zoom_pan: false,
         slideshow: false,
+        sleep_timer: true,
+        intro_menu: true,
         picture: true,
         image_pipeline: false,
         layout: WindowLayout::Full,
@@ -193,6 +210,8 @@ impl MediaProfile {
         cast: true,
         zoom_pan: false,
         slideshow: false,
+        sleep_timer: true,
+        intro_menu: true,
         picture: false,
         image_pipeline: false,
         layout: WindowLayout::Compact,
@@ -230,6 +249,8 @@ impl MediaProfile {
         cast: false,
         zoom_pan: true,
         slideshow: true,
+        sleep_timer: false,
+        intro_menu: false,
         picture: true,
         image_pipeline: true,
         layout: WindowLayout::Full,
@@ -403,6 +424,7 @@ mod tests {
         assert!(p.aspect && p.fill_screen && p.rotate && p.view360 && p.auto_hide);
         assert!(p.play_pause && p.timeline && p.volume && p.speed && p.ab_loop && p.cast);
         assert!(!p.zoom_pan && !p.slideshow);
+        assert!(p.sleep_timer && p.intro_menu);
     }
 
     #[test]
@@ -413,6 +435,7 @@ mod tests {
         assert!(!p.aspect && !p.fill_screen && !p.rotate && !p.view360 && !p.auto_hide);
         assert!(p.play_pause && p.timeline && p.volume && p.speed && p.ab_loop && p.cast);
         assert!(!p.zoom_pan && !p.slideshow);
+        assert!(p.sleep_timer && p.intro_menu);
     }
 
     #[test]
@@ -443,6 +466,8 @@ mod tests {
                 && !still.speed
                 && !still.ab_loop
                 && !still.cast
+                && !still.sleep_timer
+                && !still.intro_menu
         );
 
         let short_anim = MediaProfile::for_info(&image_info(true, 0.0));
@@ -457,6 +482,7 @@ mod tests {
                 && long_anim.timeline
         );
         assert!(!long_anim.volume && !long_anim.speed && !long_anim.cast);
+        assert!(!long_anim.sleep_timer && !long_anim.intro_menu);
     }
 
     #[test]
@@ -604,6 +630,16 @@ mod tests {
         assert_eq!(image.resume, ResumePolicy::Never);
         assert!(image.picture && image.image_pipeline);
         assert!(!image.history && image.full_screen && image.gear && image.display_awake);
+    }
+
+    #[test]
+    fn the_compact_bar_shows_only_in_a_framed_window() {
+        assert_eq!(BarSet::Compact.shown(true), BarSet::Compact);
+        assert_eq!(BarSet::Compact.shown(false), BarSet::Timeline);
+        assert_eq!(BarSet::Timeline.shown(true), BarSet::Timeline);
+        assert_eq!(BarSet::Timeline.shown(false), BarSet::Timeline);
+        assert_eq!(BarSet::Picture.shown(true), BarSet::Picture);
+        assert_eq!(BarSet::Picture.shown(false), BarSet::Picture);
     }
 
     #[test]

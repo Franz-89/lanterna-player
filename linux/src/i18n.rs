@@ -144,6 +144,13 @@ pub fn text_in(lang: Lang, key: Key) -> &'static str {
     TEXT[lang as usize][key as usize]
 }
 
+/// The text of the key called `name` in the catalogs (`video_files`), in the active language: for a
+/// name that comes from the core, which does not know this app's `Key`.
+pub fn text_named(name: &str) -> Option<&'static str> {
+    let index = KEY_NAMES.iter().position(|key| *key == name)?;
+    Some(TEXT[language() as usize][index])
+}
+
 fn format_text(key: Key, values: &[(&str, &str)]) -> String {
     lanterna_core::common::text::format_template(
         text(key),
@@ -186,7 +193,6 @@ text_functions! {
     acc_volume => AccVolume,
     acc_windowed => AccWindowed,
     all_files => AllFiles,
-    audio_files => AudioFiles,
     app_name => AppName,
     aspect_auto => AspectAuto,
     compass_north => CompassNorth,
@@ -196,7 +202,6 @@ text_functions! {
     first_file => FirstFile,
     frame_back => FrameBack,
     frame_forward => FrameForward,
-    image_files => ImageFiles,
     last_file => LastFile,
     load_subtitles => LoadSubtitles,
     load_subtitles_title => LoadSubtitlesTitle,
@@ -282,7 +287,6 @@ text_functions! {
     subtitles_none => SubtitlesNone,
     subtitles_off => SubtitlesOff,
     unmuted => Unmuted,
-    video_files => VideoFiles,
 }
 
 /// Spoken name of a shortcut line: the keys, then what they do.

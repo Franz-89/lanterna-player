@@ -5,9 +5,9 @@ description: Folder or explicit-selection playlist model (order, repeat, shuffle
 tags: [playlist, library, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T14:27:06+01:00
+timestamp: 2026-12-22T15:57:43+01:00
 covers: [core/src/library/playlist.rs, core/src/library/playlist/**, core/tests/integration/playlist.rs, windows/src/panels/playlist/**, windows/src/panels/playlist.rs, macos/Sources/Lanterna/panels/playlist/**, linux/src/panels/playlist/**, linux/src/panels/playlist.rs]
-src_hash: e4e494496751
+src_hash: e39f71f6c445
 ---
 PURPOSE: opening one file plays its folder as a playlist (previous/next, repeat, shuffle); several files opened together play in the order received. A side panel (Ctrl+P, ⌘P) lists the files in playing order with the current one marked and lets the user jump.
 ENTRY: core `FolderPlaylist::{for_file, from_files, from_selection}` (`core/src/library/playlist.rs`), owned by `Player` (`core/src/engine/player/transport.rs`: `open`, `open_files`, `next_in_folder`, `previous_in_folder`, `play_playlist_item`, `folder_position`); panels `windows/src/panels/playlist/playlist_ui.rs`, `linux/src/panels/playlist/ui.rs`, `macos/Sources/Lanterna/panels/playlist/SettingsController+Playlist.swift`.
@@ -31,7 +31,7 @@ RULES:
 - Panels share one overlay slot with settings/About/Shortcuts; opening one swaps the content.
 - Linux panel rows read "S01E04 · Title" through `library::series::playlist_label`, falling back to the file name.
 GOTCHAS:
-- Stepping clears the A-B loop, and in audio mode the cover (Windows `step_file`); mpv pauses at EOF in keep-open mode, so core `load_file` unpauses when the file it replaces had ended (a pause of the user stays); `play` after `next_in_folder` also unpauses a file that had not ended.
+- Stepping clears the A-B loop, and the cover of a file whose artwork is a cover (Windows `step_file`); mpv pauses at EOF in keep-open mode, so core `load_file` unpauses when the file it replaces had ended (a pause of the user stays); `play` after `next_in_folder` also unpauses a file that had not ended.
 - Shuffle keeps `natural_indices` to restore order; changing items under it must go through the playlist methods.
 - Folders dropped on a window are skipped; there is no open-folder or open-URL (gap on all three platforms).
 - macOS playlist names use `episodeLabel(path:)` from the FFI ("S01E04 · Title") and fall back to the file name.

@@ -358,6 +358,14 @@ fn media_profile_kind_fields_round_trip_through_the_mirror() {
     assert_eq!(still.keys, KeyScope::Image);
     assert_eq!(still.resume, ResumePolicy::Never);
     assert!(!still.history && still.image_pipeline && still.picture);
+    assert!(audio.sleep_timer && audio.intro_menu && !still.sleep_timer && !still.intro_menu);
+}
+
+#[test]
+fn bar_set_shown_follows_core() {
+    assert_eq!(bar_set_shown(BarSet::Compact, true), BarSet::Compact);
+    assert_eq!(bar_set_shown(BarSet::Compact, false), BarSet::Timeline);
+    assert_eq!(bar_set_shown(BarSet::Picture, false), BarSet::Picture);
 }
 
 #[test]
@@ -370,10 +378,7 @@ fn open_dialog_formats_and_grouping_follow_core() {
     assert_eq!(formats.len(), media_kinds().len());
     for (kind, f) in media_kinds().into_iter().zip(&formats) {
         assert_eq!(f.kind, kind);
-        assert_eq!(f.extensions, media_kind_extensions(kind));
+        assert_eq!(f.extensions, lc::MediaKind::from(kind).extensions());
         assert!(!f.extensions.is_empty() && f.label_key.ends_with("_files"));
     }
-    assert!(media_kind_queues_with(MediaKind::Image, MediaKind::Video));
-    assert!(!media_kind_queues_with(MediaKind::Video, MediaKind::Image));
-    assert_eq!(playback_kind_of_path("a.unknown".into()), MediaKind::Video);
 }

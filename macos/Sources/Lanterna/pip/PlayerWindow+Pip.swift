@@ -19,8 +19,9 @@ extension PlayerWindow {
 
     var isPip: Bool { pipSaved != nil }
 
-    /// Whether Picture-in-Picture can start: there is a picture and a window to take it from.
-    var canEnterPip: Bool { videoSize != nil && !isAudio }
+    /// Whether Picture-in-Picture can start: the open file offers it (its profile's `pip`) and there is a picture
+    /// and a window to take it from.
+    var canEnterPip: Bool { videoSize != nil && pipAllowed }
 
     /// The shape of the compact window: the video's, or 16:9 for a 360 video (which fills any shape).
     private var pipAspect: CGFloat {
