@@ -385,6 +385,13 @@ impl Inner {
         }
     }
 
+    /// Where the file is at this moment, for the commands that record a time: on the TV while one plays it,
+    /// since the local player waits, hidden.
+    pub(crate) fn position_now(&self) -> f64 {
+        self.cast_bar_overrides()
+            .map_or_else(|| self.controller.state().position, |tv| tv.position)
+    }
+
     /// What the player is doing, for the rules of the core.
     fn situation(&self) -> Situation {
         Situation {

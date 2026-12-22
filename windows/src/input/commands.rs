@@ -139,8 +139,11 @@ impl App {
 
     /// Where the player is at this moment, for the commands that record or compare a time: `st` holds the
     /// position last reported, which can be a tenth of a second old. That one stays when the player has gone on
-    /// to another file.
+    /// to another file. While a TV plays the file it is the TV's position: the local player waits, hidden.
     pub(crate) fn position_now(&self) -> f64 {
+        if let Some(tv) = self.cast.active.as_ref() {
+            return tv.machine.position();
+        }
         self.engine
             .player()
             .map(|player| player.state())

@@ -283,7 +283,7 @@ impl Inner {
     /// Shift+X: the first press marks where the intro starts, the second where it ends.
     pub(crate) fn mark_intro(self: &Rc<Self>) {
         let file = self.intro_audio().map(|s| s.path);
-        let position = self.controller.state().position;
+        let position = self.position_now();
         let waiting = file
             .zip(self.series.borrow().intro.session.clone())
             .and_then(|(file, session)| session.pending_start(&file))
@@ -300,7 +300,7 @@ impl Inner {
             self.osd_warning(|| i18n::text(Key::IntroUnavailable).to_owned());
             return;
         };
-        let start = self.controller.state().position.max(0.0);
+        let start = self.position_now().max(0.0);
         log::info!("intro: start marked at {start:.1} s");
         self.intro_session().set_start(&source.path, start);
         self.osd(
@@ -322,7 +322,7 @@ impl Inner {
             self.osd_warning(|| i18n::text(Key::IntroUnavailable).to_owned());
             return;
         };
-        let end = self.controller.state().position;
+        let end = self.position_now();
         let mark_info = MarkInfo {
             audio_index: source.audio_index,
             language: source.language,
