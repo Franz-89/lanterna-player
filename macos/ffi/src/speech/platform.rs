@@ -105,7 +105,13 @@ impl Platform for MacPlatform {
         text(sentence)
     }
 
+    /// The variables of the launch pick a Vulkan device: the engines here run on Metal, so the server
+    /// gets the environment of the app as it is.
     fn start_server(&self, launch: &ServerLaunch) -> io::Result<TiedChild> {
+        let launch = ServerLaunch {
+            envs: &[],
+            ..*launch
+        };
         let child = launch.command().spawn()?;
         procs::die_with_parent(&child);
         Ok(TiedChild::new(child, ()))

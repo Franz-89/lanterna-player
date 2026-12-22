@@ -93,3 +93,29 @@ fn a_question_reaches_the_window_through_the_queue() {
     question.answer(true);
     assert!(asker.join().unwrap());
 }
+
+#[test]
+fn a_server_gets_no_vulkan_variable() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("server.log");
+    let name = "GGML_VK_VISIBLE_DEVICES";
+    let launch = ServerLaunch {
+        exe: Path::new("/usr/bin/env"),
+        args: &[],
+        envs: &[(name.into(), Some("0".into()))],
+        log: Some(&log),
+    };
+    let slot = Handle::new().slot;
+    slot.set(
+        MacPlatform::new(Events::new())
+            .start_server(&launch)
+            .unwrap(),
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !slot.exited() {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let environment = std::fs::read_to_string(&log).unwrap();
+    assert!(environment.contains("PATH=") && !environment.contains(name));
+}
