@@ -45,6 +45,12 @@ RULES:
 - merged Insta360 file → a recording stored as `_00_` and `_10_` files (or two tracks) that plays as one → core/src/video360/insta360/naming.rs, core/src/video360/insta360/open.rs
 - LRV preview → the low-resolution file used instead of the original when the PC cannot play it in real time → core/src/engine/player/speed_watch.rs
 - osv → DJI Osmo 360 video; treated as video, thumbnails get their own version tag → core/src/video360/dji.rs
+- image mode → the window's state while a picture is open: photo bar, photo keys, zoom and pan → features/image-mode
+- motion photo → a photo with a short clip inside (or a `.mov` beside it) that plays once with sound → core/src/image/motion.rs
+- gain map → the second picture of an HDR photo that says how much brighter each part is than the SDR one → core/src/image/hdr/find.rs
+- insp → Insta360 photo, a JPEG; opens as a picture, as a 360 view when it carries panorama data → core/src/media/formats.rs `IMAGE_EXTENSIONS`
+- ImageFile (ProgID) → `Lanterna.ImageFile`, the Windows file class of the picture extensions; offered, never default → windows/setup/src/registry.rs
+- ModelFile (ProgID) → `Lanterna.ModelFile`, the Windows file class of the 3D model extensions; offered, never default → windows/setup/src/registry.rs
 - horizon levelling → turning the 360 picture so the horizon stays level, from the camera's motion samples fused into an up direction per moment → core/src/video360/horizon.rs `UpTrack`, `level_rotation`
 - PiP → picture-in-picture: small always-visible player window (key I) → features/pip
 - audio mode → compact window for music with cover art instead of video → features/audio-mode

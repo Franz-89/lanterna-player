@@ -191,13 +191,21 @@ import Testing
             let identifier = try #require(declared[ext] ?? UTType(filenameExtension: ext)?.identifier, "no UTI for .\(ext)")
             #expect(listed.contains(identifier), ".\(ext) (\(identifier)) missing from CFBundleDocumentTypes")
         }
+        // Pictures: the type is listed itself, or the system's type for the extension conforms to a listed one
+        // (`public.image`, `public.camera-raw-image`), which Launch Services honours.
+        let listedTypes = listed.compactMap { UTType($0) }
+        for ext in offeredKinds.flatMap({ extensions(of: $0) }) {
+            let identifier = try #require(declared[ext] ?? UTType(filenameExtension: ext)?.identifier, "no UTI for .\(ext)")
+            let conforming = UTType(identifier).map { type in listedTypes.contains { type.conforms(to: $0) } } ?? false
+            #expect(listed.contains(identifier) || conforming, ".\(ext) (\(identifier)) missing from CFBundleDocumentTypes")
+        }
     }
 
-    /// The kinds Info.plist gives a document type, and the ones it leaves to the system (pictures: the app opens them
-    /// but does not claim them in Finder). A new kind is in neither list until someone decides about its document
-    /// type, so this fails and says so.
+    /// The kinds whose every extension Info.plist names, and the ones it only offers to open through a general type
+    /// or as an alternative (pictures: `public.image`; 3D models: each format; never the default app). A new kind is in neither list until someone decides about
+    /// its document type, so this fails and says so.
     private let associatedKinds: Set<MediaKind> = [.video, .audio]
-    private let unassociatedKinds: Set<MediaKind> = [.image, .model]
+    private let offeredKinds: Set<MediaKind> = [.image, .model]
 
     private func extensions(of kind: MediaKind) -> [String] {
         openableFormats().first { $0.kind == kind }?.extensions ?? []
@@ -209,13 +217,13 @@ import Testing
 
     @Test func infoPlistDecidesEveryKind() {
         let kinds = Set(mediaKinds())
-        #expect(kinds == associatedKinds.union(unassociatedKinds), "a new kind needs a decision about Info.plist document types")
-        #expect(associatedKinds.isDisjoint(with: unassociatedKinds))
-        for kind in associatedKinds { #expect(!extensions(of: kind).isEmpty) }
+        #expect(kinds == associatedKinds.union(offeredKinds), "a new kind needs a decision about Info.plist document types")
+        #expect(associatedKinds.isDisjoint(with: offeredKinds))
+        for kind in kinds { #expect(!extensions(of: kind).isEmpty) }
     }
 
     /// The Mac lists (the core's, through `openableFormats()`) must stay equal (same order) to the core's
-    /// `VIDEO_EXTENSIONS` and `AUDIO_EXTENSIONS`, which the Windows app and the folder playlist use, so the two cannot
+    /// `VIDEO_EXTENSIONS`, `AUDIO_EXTENSIONS` and `IMAGE_EXTENSIONS` (the 3D list lives with its readers), which the Windows app and the folder playlist use, so the two cannot
     /// drift apart again.
     @Test func extensionsMatchCoreLists() throws {
         let coreURL = URL(fileURLWithPath: #filePath)
@@ -226,11 +234,14 @@ import Testing
             let start = try #require(source.range(of: "\(name): &[&str] ="))
             let rest = source[start.upperBound...]
             let end = try #require(rest.range(of: "];"))
-            return rest[..<end.lowerBound].split(separator: "\"").enumerated().filter { $0.offset % 2 == 1 }.map { String($0.element) }
+            // Extensions only some platforms decode (`#[cfg(windows)]`) are not in the Mac list.
+            let body = rest[..<end.lowerBound].split(separator: "\n").filter { !$0.contains("#[cfg(") }.joined(separator: "\n")
+            return body.split(separator: "\"").enumerated().filter { $0.offset % 2 == 1 }.map { String($0.element) }
         }
         #expect(!(try list("VIDEO_EXTENSIONS")).isEmpty)
         #expect(extensions(of: .video) == (try list("VIDEO_EXTENSIONS")))
         #expect(extensions(of: .audio) == (try list("AUDIO_EXTENSIONS")))
+        #expect(extensions(of: .image) == (try list("IMAGE_EXTENSIONS")))
     }
 
     /// The audio document type exists, is a viewer like the video one, and every audio extension reaches it.
@@ -241,5 +252,29 @@ import Testing
         #expect(audio["CFBundleTypeRole"] as? String == video["CFBundleTypeRole"] as? String)
         #expect(audio["LSHandlerRank"] as? String == video["LSHandlerRank"] as? String)
         #expect((audio["LSItemContentTypes"] as? [String])?.contains("public.audio") == true)
+    }
+
+    /// Pictures are only offered: a viewer with the `Alternate` rank never becomes the default for a type, and
+    /// the document type reaches every picture through `public.image` and `public.camera-raw-image`.
+    @Test func imageDocumentTypeOnlyOffersTheApp() throws {
+        let (_, docTypes) = try infoPlistDocumentTypes()
+        let image = try #require(docTypes.first { $0["CFBundleTypeName"] as? String == "Image" })
+        #expect(image["CFBundleTypeRole"] as? String == "Viewer")
+        #expect(image["LSHandlerRank"] as? String == "Alternate")
+        let types = image["LSItemContentTypes"] as? [String] ?? []
+        #expect(types.contains("public.image") && types.contains("public.camera-raw-image"))
+        #expect(docTypes.allSatisfy { $0["LSHandlerRank"] as? String == "Alternate" })
+    }
+
+    /// 3D models are only offered, and only the formats the app reads: the general `public.3d-content` would
+    /// offer it for scenes it cannot open.
+    @Test func modelDocumentTypeOffersOnlyTheFormatsTheAppReads() throws {
+        let (_, docTypes) = try infoPlistDocumentTypes()
+        let model = try #require(docTypes.first { $0["CFBundleTypeName"] as? String == "3D model" })
+        #expect(model["CFBundleTypeRole"] as? String == "Viewer")
+        #expect(model["LSHandlerRank"] as? String == "Alternate")
+        let types = model["LSItemContentTypes"] as? [String] ?? []
+        #expect(types.count == extensions(of: .model).count)
+        #expect(!types.contains("public.3d-content"))
     }
 }

@@ -233,6 +233,19 @@ Files to try: any `.obj`, `.stl`, `.ply`, `.gltf` or `.glb`, best a large one an
 - [ ] Move the window between two screens with different scaling while a model is open: the model stays sharp.
 - [ ] Open an `.obj` without its `.mtl` or textures: the model shows in plain colour, a notice says that files are missing, and Information (I) names them.
 - [ ] Open a few models, then go back to the start screen: "Continue watching" shows a picture of each. On the Mac and on Linux, Now Playing and the media controls show it too.
+- [ ] After installing, right-click an `.obj`, an `.stl` and a `.glb` in Explorer, in Finder and in a Linux file manager: "Open with" lists Lanterna, and the default program is the one it was before. On Windows, Settings ▸ Apps ▸ Default apps ▸ Lanterna lists the 3D types, and uninstalling removes them.
+
+## Pictures: associations, HDR, motion, 360 and touch
+
+- [ ] Windows, after installing: right-click a `.jpg`, a `.heic`, a `.cr2`, a `.jxl` and an `.svg` in Explorer: "Open with" lists Lanterna with its icon. Settings ▸ Apps ▸ Default apps ▸ Lanterna lists the picture types, except SVG and PSD. The default for pictures is still the program it was before; uninstalling removes the entries.
+- [ ] macOS: Get Info on a `.png`, a `.heic`, a `.nef` and an Insta360 `.insp` ▸ Open with: Lanterna is listed; the default stays the one it was.
+- [ ] Linux (Flatpak and a native desktop): right-click a `.jpg`, a `.webp`, a `.avif` and a `.dng` in the file manager: "Open With" lists Lanterna and the default application is unchanged.
+- [ ] On each system, open a folder with a video, a song and three pictures from one picture: Left and Right walk through the pictures and the video, not the song; Space starts a slideshow that plays the video to its end. Opened from the video, the list has only the video.
+- [ ] On a PC or Mac with an HDR screen (HDR turned on), open a phone photo with a gain map: it is brighter in the highlights than on an ordinary screen. Move the window to an ordinary screen: it goes back to SDR without a flash. A screenshot of it is the SDR picture.
+- [ ] Open a Google, Samsung and iPhone motion photo (with its `.mov` beside it): the Motion button appears, the clip plays once with sound, and the photo comes back as it was. L does the same. Next and Previous do not stop on the `.mov`.
+- [ ] Open a 360 photo and an `.insp`: the picture is a 360 view; drag, keys and wheel look around, and Zoom and Rotate of the bar are off.
+- [ ] I opens the information panel with the format, size, camera and exposure; a photo with a place says only that it has one, never the coordinates.
+- [ ] Touch and gestures: pinch a photo on a Mac trackpad and on a Linux touch screen or touchpad: the point under the fingers stays still. On Windows a touch screen has no pinch; the wheel and the bar buttons zoom.
 
 ## Items still open in the plan that depend on you
 

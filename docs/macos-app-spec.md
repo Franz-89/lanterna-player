@@ -33,14 +33,20 @@ The macOS player: a native Swift + AppKit app (`macos/`) built on `lanterna-core
 - **Context menu from the keyboard.** ⇧F10 (fn on a laptop), the Menu key of a PC keyboard and ⌃↩ open the right-click menu by the focused control or in the middle of the video.
 - **Statistics** (Video ▸ Statistics, ⌘I): the settings glass panel reused with read-only rows in the Windows order, refreshed once a second only while it is open, with a copy button; it stays open when the file changes and closes when opening fails.
 
+## Pictures
+
+The picture rules are shared (`docs/core-spec.md`). On the Mac:
+
+- Pinch with the trackpad zooms at the pointer. Menu items show no key for Space, Z and R: they would clash with menu key equivalents.
+- HDR photos use the EDR layer: a gain-map photo is rendered for the headroom of the screen it is on, and goes back to SDR for captures.
+- `Info.plist` lists an `Image` document type (viewer, rank `Alternate`) with `public.image`, `public.camera-raw-image` and the UTI of each extension of `IMAGE_EXTENSIONS`, declared here for those the system lacks; Lanterna is offered in Open With and never becomes the default. The test in `EmptyOpenMenuTests.swift` keeps it in step with the core list.
+
 ## 3D models
 
-- Opens OBJ, STL, PLY, glTF and GLB, to look at only: nothing in the file is ever changed.
-- A model never goes through mpv: it is read in core and drawn on the graphics card, and it opens in a few milliseconds when it is small. Nothing is drawn while nothing moves.
+The 3D model rules are shared (`docs/core-spec.md`). On the Mac:
+
 - Drawn with OpenGL, in the layer that shows the video.
-- Mouse, keys and buttons are the same on the three apps: turn, move, zoom at the pointer, first view, turntable, wireframe, full screen, previous and next file.
-- Information shows format, triangles, vertices, parts, textures, file size and the files that are missing. A model that misses its materials or textures still opens.
-- Point clouds, and glTF files that require Draco, meshopt or another extension Lanterna does not know, are refused with a notice that names the reason; what was playing goes on. Animations are ignored: the model shows still. KTX2 and WebP textures are not read.
+- `Info.plist` lists a `3D model` document type (viewer, rank `Alternate`) with the UTI of each format; the glTF ones are declared here because the system lacks them. Lanterna is offered in Open With and never becomes the default.
 
 ## Rejected approaches
 

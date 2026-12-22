@@ -63,14 +63,20 @@ The Linux player: a native Rust app (`linux/`, crate `lanterna-linux`) built wit
 - Not supported: HDR files play tone-mapped to SDR in both video paths (the app gives mpv an 8-bit framebuffer GTK treats as sRGB, and the core sets no HDR option).
 - Real HDR output would need a float or 10-bit framebuffer tagged PQ/BT.2020 through GTK's colour-state API and Wayland colour management (GNOME 48 or later with HDR on, a GTK that enables it, a real HDR screen). None of this can be tested in the VM, so it is not built.
 
+## Pictures
+
+The picture rules are shared (`docs/core-spec.md`). On Linux:
+
+- Pinch on a touch screen or touchpad zooms at the pointer. A photo with a gain map stays SDR because there is no HDR output.
+- JPEG XR is not offered (the extensions exist only on Windows).
+- The `.desktop` file and the AppStream metadata list the MIME type of every picture extension (JPEG for `insp`, `mpo` and `jps`; `image/x-*` raw types for camera files). The list only offers Lanterna in "Open With": the file declares no default handler, so the user's choice is never changed. Extensions without a shared MIME type (`pam`, `jls`, `dpx`, `dcs`, `rwl`) are opened from "Open with" by name only.
+
 ## 3D models
 
-- Opens OBJ, STL, PLY, glTF and GLB, to look at only: nothing in the file is ever changed.
-- A model never goes through mpv: it is read in core and drawn on the graphics card, and it opens in a few milliseconds when it is small. Nothing is drawn while nothing moves.
+The 3D model rules are shared (`docs/core-spec.md`). On Linux:
+
 - Drawn with OpenGL or OpenGL ES, in the surface that shows the video.
-- Mouse, keys and buttons are the same on the three apps: turn, move, zoom at the pointer, first view, turntable, wireframe, full screen, previous and next file.
-- Information shows format, triangles, vertices, parts, textures, file size and the files that are missing. A model that misses its materials or textures still opens.
-- Point clouds, and glTF files that require Draco, meshopt or another extension Lanterna does not know, are refused with a notice that names the reason; what was playing goes on. Animations are ignored: the model shows still. KTX2 and WebP textures are not read.
+- The `.desktop` file and the AppStream metadata list the MIME types of OBJ, STL, glTF and GLB, only to offer Lanterna in "Open With". PLY has no shared MIME type and is opened from "Open with" by name only.
 
 ## Rejected approaches
 
