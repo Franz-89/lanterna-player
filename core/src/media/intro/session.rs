@@ -33,6 +33,9 @@ pub trait IntroScanner: Send + Sync + 'static {
     fn thread_start(&self) {}
     /// The mark kept for `folder`.
     fn load_mark(&self, folder: &Path) -> Option<IntroMark>;
+    /// No mark is kept for `folder`: it was never made or was forgotten. A mark that cannot be read
+    /// is not absent.
+    fn mark_absent(&self, folder: &Path) -> bool;
     /// Reads the identity of `path`, marks `start..end` of it and keeps the mark.
     fn make_mark(
         &self,
@@ -101,6 +104,13 @@ impl IntroScanner for DiskScanner {
 
     fn load_mark(&self, folder: &Path) -> Option<IntroMark> {
         super::load_mark(&self.dir, folder)
+    }
+
+    fn mark_absent(&self, folder: &Path) -> bool {
+        matches!(
+            std::fs::metadata(super::mark_path(&self.dir, folder)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound
+        )
     }
 
     fn make_mark(
@@ -408,11 +418,23 @@ impl Shared {
             match self.search_now(&other, &mark, &run.stop) {
                 Ok((episode, found)) => {
                     found_count += usize::from(found.is_some());
-                    {
+                    let kept = {
                         let mut st = lock(&self.state);
-                        if !st.scan_is(run.id) || !st.record(&other, &episode, &mark.id, found) {
+                        if !st.scan_is(run.id) {
                             return;
                         }
+                        st.record(&other, &episode, &mark.id, found)
+                    };
+                    if !kept {
+                        // The mark changed under the run: it cannot go on, and its slot is freed.
+                        self.end_scan(
+                            run.id,
+                            IntroReport::MarkFailed {
+                                run: run.id,
+                                error: IntroError::Store("the intro mark changed".into()),
+                            },
+                        );
+                        return;
                     }
                     self.tell(IntroReport::Searched {
                         run: run.id,
@@ -499,10 +521,10 @@ impl Shared {
                 },
             ))
         };
-        let kept = path
-            .parent()
-            .and_then(|f| self.scanner.load_mark(f))
-            .map(Arc::new);
+        let folder = path.parent();
+        let kept = folder.and_then(|f| self.scanner.load_mark(f)).map(Arc::new);
+        // Only a mark that is really absent drops the one in memory; a read error keeps it.
+        let absent = kept.is_none() && folder.is_none_or(|f| self.scanner.mark_absent(f));
         {
             let mut st = lock(&self.state);
             if !st.lookup_is(run.id) {
@@ -513,14 +535,14 @@ impl Shared {
                     st.mark = Some(Arc::clone(kept));
                     st.results.clear();
                 }
-                None if st.mark.is_some() => {
+                None if absent && st.mark.is_some() => {
                     st.mark = None;
                     st.results.clear();
                 }
                 _ => {}
             }
         }
-        let Some(mark) = kept else {
+        let Some(mark) = kept.or_else(|| lock(&self.state).mark.clone()) else {
             return no_mark();
         };
         match self.search_now(path, &mark, &run.stop) {
@@ -679,6 +701,7 @@ impl IntroSession {
     /// Looks for the intro of the open file `path` in the mark of its folder. With `from_memory`, an
     /// answer already known is returned at once; a folder scan that is going owns the searches.
     pub fn lookup(&self, path: &Path, from_memory: bool) -> LookupStart {
+        let ready = self.shared.scanner.ready();
         let run = {
             let mut st = lock(&self.shared.state);
             st.set_folder(path.parent().map(Path::to_path_buf));
@@ -688,7 +711,7 @@ impl IntroSession {
             if st.scan.is_some() {
                 return LookupStart::Deferred;
             }
-            if !self.shared.scanner.ready() {
+            if !ready {
                 return LookupStart::Unavailable;
             }
             st.stop_lookup();

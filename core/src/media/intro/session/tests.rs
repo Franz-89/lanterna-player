@@ -93,6 +93,7 @@ struct Fake {
     make: Mutex<Arc<MakeFn>>,
     search: Mutex<Arc<SearchFn>>,
     clear_fails: AtomicBool,
+    unreadable: AtomicBool,
     cleared: AtomicUsize,
     pruned: Mutex<Vec<PathBuf>>,
     threads: AtomicUsize,
@@ -108,6 +109,7 @@ impl Fake {
             make: Mutex::new(Arc::new(|_| Ok(()))),
             search: Mutex::new(Arc::new(|_, _| Ok(None))),
             clear_fails: AtomicBool::new(false),
+            unreadable: AtomicBool::new(false),
             cleared: AtomicUsize::new(0),
             pruned: Mutex::new(Vec::new()),
             threads: AtomicUsize::new(0),
@@ -148,7 +150,14 @@ impl IntroScanner for Fake {
     }
 
     fn load_mark(&self, _folder: &Path) -> Option<IntroMark> {
+        if self.unreadable.load(Ordering::SeqCst) {
+            return None;
+        }
         self.saved.lock().unwrap().clone()
+    }
+
+    fn mark_absent(&self, _folder: &Path) -> bool {
+        !self.unreadable.load(Ordering::SeqCst) && self.saved.lock().unwrap().is_none()
     }
 
     fn make_mark(
@@ -896,4 +905,29 @@ fn ffmpeg_installed_while_the_app_runs_is_found() {
     assert!(!scanner.ready());
     std::fs::write(&wanted, b"").unwrap();
     assert!(scanner.ready());
+}
+
+#[test]
+fn a_mark_that_cannot_be_read_is_not_a_mark_that_is_gone() {
+    let fake = Fake::new();
+    *fake.saved.lock().unwrap() = Some(mark("a"));
+    fake.set_search(|_, _| Ok(Some(found(3.0))));
+    let (session, rx) = setup(&fake);
+    let file = Path::new("/show/e4.mkv");
+    session.lookup(file, false);
+    next(&rx);
+    // A read error: the mark in memory stays, and is searched with.
+    fake.unreadable.store(true, Ordering::SeqCst);
+    session.lookup(file, false);
+    assert!(matches!(
+        next(&rx).0,
+        IntroReport::Searched { found: Some(_), .. }
+    ));
+    assert_eq!(session.mark().map(|m| m.id.clone()).as_deref(), Some("a"));
+    // Really gone: the mark in memory goes too.
+    fake.unreadable.store(false, Ordering::SeqCst);
+    *fake.saved.lock().unwrap() = None;
+    session.lookup(file, false);
+    assert!(matches!(next(&rx).0, IntroReport::NoMark { .. }));
+    assert!(session.mark().is_none());
 }
