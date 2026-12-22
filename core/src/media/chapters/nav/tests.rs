@@ -40,3 +40,18 @@ fn generic_titles_are_not_shown() {
     assert_eq!(shown_title(""), None);
     assert_eq!(shown_title(" Chapter 01 "), None);
 }
+
+#[test]
+fn exactly_three_seconds_into_a_chapter_goes_to_the_previous_one() {
+    assert_eq!(step_target(&STARTS, 63.0, false), Some(0));
+    assert_eq!(step_target(&STARTS, 63.001, false), Some(1));
+}
+
+#[test]
+fn a_hair_before_a_start_already_counts_as_inside_for_jumps() {
+    assert_eq!(playing_at(&STARTS, 59.95), Some(1));
+    assert_eq!(playing_at(&STARTS, 59.949), Some(0));
+    assert_eq!(playing_at(&[10.0], 2.0), Some(0));
+    assert_eq!(playing_at(&[], 2.0), None);
+    assert_eq!(step_target(&STARTS, 59.96, true), Some(2));
+}

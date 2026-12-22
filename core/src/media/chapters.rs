@@ -4,7 +4,7 @@
 use crate::engine::player::Chapter;
 
 mod nav;
-pub use nav::{index_at, shown_title, step_target};
+pub use nav::{index_at, playing_at, shown_title, step_target};
 
 /// What a chapter of an episode holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

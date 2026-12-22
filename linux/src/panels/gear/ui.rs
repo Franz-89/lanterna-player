@@ -88,16 +88,7 @@ impl Inner {
 
     /// The chapter at `position`, when the file has any.
     pub(crate) fn gear_chapter(&self, position: f64) -> Option<usize> {
-        let s = self.s.borrow();
-        if s.chapters.is_empty() {
-            return None;
-        }
-        Some(
-            s.chapters
-                .iter()
-                .rposition(|&start| start <= position + 0.05)
-                .unwrap_or(0),
-        )
+        lanterna_core::media::chapters::playing_at(&self.s.borrow().chapters, position)
     }
 
     /// The player's state as the panel needs it.

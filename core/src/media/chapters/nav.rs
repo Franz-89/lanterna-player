@@ -15,16 +15,27 @@ pub fn index_at(starts: &[f64], secs: f64) -> Option<usize> {
     starts.iter().rposition(|&s| s <= secs + HOVER_SLACK)
 }
 
+/// The chapter playing at `position` (a hair early counts as inside), the first one before it starts;
+/// `None` only when there are no chapters.
+pub fn playing_at(starts: &[f64], position: f64) -> Option<usize> {
+    if starts.is_empty() {
+        return None;
+    }
+    Some(
+        starts
+            .iter()
+            .rposition(|&s| s <= position + JUMP_SLACK)
+            .unwrap_or(0),
+    )
+}
+
 /// The chapter a next or previous jump from `position` goes to, or `None` when there is none (after
 /// the last chapter, or no chapters). Going back more than 3 s into a chapter restarts it.
 pub fn step_target(starts: &[f64], position: f64, forward: bool) -> Option<usize> {
     if starts.is_empty() {
         return None;
     }
-    let current = starts
-        .iter()
-        .rposition(|&s| s <= position + JUMP_SLACK)
-        .unwrap_or(0);
+    let current = playing_at(starts, position)?;
     if forward {
         return (current + 1 < starts.len()).then_some(current + 1);
     }
