@@ -68,8 +68,11 @@ enum AudioGeometry {
     /// The layout-area width to give the window: the remembered one (660 when there is none), kept between the
     /// minimum and the width of the screen.
     static func width(requested: CGFloat?, screenWidth: CGFloat) -> CGFloat {
-        let wanted = requested ?? Theme.audioWindowDefaultW
-        return min(max(wanted, Theme.audioWindowMinW), max(screenWidth, Theme.audioWindowMinW))
+        CGFloat(
+            fitAudioWindowWidth(
+                remembered: requested.map { UInt32(max($0, 0).rounded()) },
+                default: UInt32(Theme.audioWindowDefaultW), min: UInt32(Theme.audioWindowMinW),
+                max: UInt32(max(screenWidth, 0).rounded(.down))))
     }
 
     /// The window frame for the compact size: the top left corner stays where it is, and the window is pushed
@@ -104,26 +107,14 @@ enum AudioGeometry {
 /// The width of the audio window, kept between launches in a file of its own next to the settings
 /// (`audio-width`, in points), like the Windows app. Read once, when the first audio file opens.
 enum AudioWidthStore {
-    static let fileName = "audio-width"
-
     /// The stored width; `nil` when missing, not a number or under the minimum.
     static func load(from directory: URL) -> CGFloat? {
-        guard let text = try? String(contentsOf: directory.appendingPathComponent(fileName), encoding: .utf8),
-            let width = UInt32(text.trimmingCharacters(in: .whitespacesAndNewlines)), CGFloat(width) >= Theme.audioWindowMinW
-        else { return nil }
-        return CGFloat(width)
+        loadAudioWindowWidth(dir: directory.path, min: UInt32(Theme.audioWindowMinW)).map { CGFloat($0) }
     }
 
-    /// Writes through a temporary file so a crash never leaves half a number.
+    /// Written in one step by the core, so a crash never leaves half a number.
     static func save(_ width: CGFloat, to directory: URL) throws {
-        let temp = directory.appendingPathComponent("audio-width.tmp")
-        try "\(Int(width.rounded()))".write(to: temp, atomically: false, encoding: .utf8)
-        let target = directory.appendingPathComponent(fileName)
-        if FileManager.default.fileExists(atPath: target.path) {
-            _ = try FileManager.default.replaceItemAt(target, withItemAt: temp)
-        } else {
-            try FileManager.default.moveItem(at: temp, to: target)
-        }
+        try saveAudioWindowWidth(dir: directory.path, width: UInt32(max(width, 0).rounded()))
     }
 }
 

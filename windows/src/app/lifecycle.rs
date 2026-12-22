@@ -432,7 +432,7 @@ impl App {
         if let Some(width) = self.win.audio_width {
             let dir = self.config_dir.clone();
             self.engine.run("save audio width", move |_| {
-                crate::audio_mode::frame::save_audio_width(&dir, width)
+                lanterna_core::common::audio_window::save_width(&dir, width)
             });
         }
     }

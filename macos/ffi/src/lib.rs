@@ -29,6 +29,7 @@
 
 mod about;
 mod address;
+mod audio_width;
 mod chapters;
 mod error;
 mod functions;
@@ -62,6 +63,7 @@ mod subtitles;
 
 pub use about::*;
 pub use address::*;
+pub use audio_width::*;
 pub use cast::*;
 pub use error::*;
 pub use functions::*;

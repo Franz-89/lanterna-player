@@ -1,5 +1,7 @@
 //! Helpers shared by several features.
 
+/// The compact audio window's remembered width.
+pub mod audio_window;
 pub mod components;
 pub(crate) mod file_cache;
 /// The one address parser and plain-HTTP client of core.
