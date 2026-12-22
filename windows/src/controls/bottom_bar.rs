@@ -1281,7 +1281,12 @@ pub fn draw_widget(c: &Canvas, w: &Widget) -> Result<()> {
                 theme::ICON_DISABLED
             } else if matches!(
                 w.id,
-                WidgetId::Cast | WidgetId::Slideshow | WidgetId::Info | WidgetId::Motion
+                WidgetId::Cast
+                    | WidgetId::Slideshow
+                    | WidgetId::Info
+                    | WidgetId::Motion
+                    | WidgetId::Turntable
+                    | WidgetId::Wireframe
             ) && w.active
             {
                 theme::WARM
@@ -1296,7 +1301,12 @@ pub fn draw_widget(c: &Canvas, w: &Widget) -> Result<()> {
             c.icon_rotated(*icon, r, *size, color, angle)?;
             if matches!(
                 w.id,
-                WidgetId::Subtitles | WidgetId::Slideshow | WidgetId::Info | WidgetId::Motion
+                WidgetId::Subtitles
+                    | WidgetId::Slideshow
+                    | WidgetId::Info
+                    | WidgetId::Motion
+                    | WidgetId::Turntable
+                    | WidgetId::Wireframe
             ) && w.active
             {
                 let (cx, cy) = r.center();

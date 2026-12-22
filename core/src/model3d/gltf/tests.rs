@@ -712,11 +712,11 @@ fn compressed_and_unknown_required_extensions_are_refused_by_name() {
             &["KHR_draco_mesh_compression"],
             &["KHR_draco_mesh_compression"]
         )),
-        "Draco compression"
+        "Draco"
     );
     assert_eq!(
         name(with_extensions(&["EXT_meshopt_compression"], &[])),
-        "meshopt compression"
+        "meshopt"
     );
     assert_eq!(
         name(with_extensions(&["VENDOR_magic"], &[])),

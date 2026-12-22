@@ -5,9 +5,9 @@ description: How an open 3D model is seen: orbit camera, the frame a renderer ge
 tags: [model3d, camera, shader, opengl, naga, glow, wireframe, textures]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T17:27:47+01:00
+timestamp: 2026-12-22T18:40:44+01:00
 covers: [core/src/model3d/plan.rs, core/src/model3d/camera.rs, core/src/model3d/camera/**, core/src/model3d/math.rs, core/src/model3d/math/**, core/src/model3d/frame.rs, core/src/model3d/shader.rs, core/src/model3d/gl.rs, core/src/model3d/gl/**, core/src/model3d/texture_stream.rs, core/tests/model3d_gl.rs, core/build.rs, core/shaders/model.wgsl, shared/build/model_shader.rs]
-src_hash: 00f9cb4e6332
+src_hash: cb3ecd059891
 ---
 PURPOSE: Draw an open model the same way on every platform. Camera, light and shader exist once, in core; an app only owns a surface, forwards input and asks for a frame when something changed.
 ENTRY: `model3d::OrbitCamera` → `core/src/model3d/camera.rs`; matrices → `core/src/model3d/math.rs`; `ModelFrame` and `BACKGROUND` → `core/src/model3d/frame.rs`; `gl::GlRenderer` → `core/src/model3d/gl.rs`; `TextureStream` → `core/src/model3d/texture_stream.rs`; `Player::model_*` → `core/src/engine/player/model_view.rs` (features/playback-engine).

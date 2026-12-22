@@ -22,7 +22,7 @@ pub enum LanternaError {
     #[error("unsupported RAW format ({maker})")]
     UnsupportedRaw { maker: String },
     /// A 3D model needs a feature that is not supported yet (`feature` is its English name, for example
-    /// "Draco compression"); the previous media stayed loaded.
+    /// "Draco"); the previous media stayed loaded.
     #[error("unsupported 3D model feature: {feature}")]
     UnsupportedModel { feature: String },
     /// A 3D model file is damaged or empty; the previous media stayed loaded.
