@@ -22,7 +22,7 @@ CONTRACT: core `MediaInfo{kind, artist, album, title}` and the cover generator; 
 RULES:
 - Mode is chosen once per loaded file, never from the extension alone.
 - Compact frame is not applied while the window is fullscreen or zoomed (macOS waits until it ends; Windows `audio_size_pending`, Linux `audio_compact`); the video window's own frame is kept and given back.
-- The width file stores a normal compact window's whole-number width. The reader accepts values ≥ the app's audio window minimum (432) and ignores anything else; `fit_width` keeps the width between that minimum and the screen on all three apps.
+- The width file stores a normal compact window's whole-number width. The reader raises a stored width under the app's audio window minimum (432) to the minimum and ignores a file that is not a number; `fit_width` keeps the width between that minimum and the screen on all three apps.
 - Window keeps its top-left position when it shrinks and is pushed back inside the visible screen area.
 - The audio view takes no pointer events; clicks and drags go to the window as in video mode.
 - Per platform:

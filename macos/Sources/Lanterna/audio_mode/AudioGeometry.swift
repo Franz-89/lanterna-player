@@ -108,7 +108,7 @@ enum AudioGeometry {
 /// The width of the audio window, kept between launches in a file of its own next to the settings
 /// (`audio-width`, in points), like the Windows app. Read once, when the first audio file opens.
 enum AudioWidthStore {
-    /// The stored width; `nil` when missing, not a number or under the minimum.
+    /// The stored width, raised to the minimum when smaller; `nil` when missing or not a number.
     static func load(from directory: URL) -> CGFloat? {
         loadAudioWindowWidth(dir: directory.path, min: UInt32(Theme.audioWindowMinW)).map { CGFloat($0) }
     }

@@ -17,7 +17,7 @@ fn a_saved_width_comes_back_and_a_bad_file_is_ignored() {
     assert_eq!(load_width(dir.path(), 432), Some(512));
     save_width(dir.path(), 600).unwrap();
     assert_eq!(load_width(dir.path(), 432), Some(600));
-    assert_eq!(load_width(dir.path(), 700), None, "under the minimum");
+    assert_eq!(load_width(dir.path(), 700), Some(700), "raised to the minimum");
     std::fs::write(dir.path().join("audio-width"), " 640\n").unwrap();
     assert_eq!(load_width(dir.path(), 432), Some(640));
     std::fs::write(dir.path().join("audio-width"), "abc").unwrap();

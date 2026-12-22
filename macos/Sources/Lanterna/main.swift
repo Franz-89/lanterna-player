@@ -17,6 +17,7 @@ let app = NSApplication.shared
 Timing.mark("appShared")
 let delegate = AppDelegate(initialFile: request == nil ? nil : arguments.files.first, measure: arguments.measure, startup: startup)
 app.delegate = delegate
+delegate.startupNotice = MediaFiles.notice(fromArguments: arguments.files)
 if askFirst, let request { delegate.pendingFile = request }
 app.setActivationPolicy(.regular)
 InterfaceLanguage.applyAtLaunch()

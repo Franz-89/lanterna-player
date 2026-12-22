@@ -92,13 +92,17 @@ enum MediaFiles {
     /// drops, so unsupported ones are dropped and one file keeps its folder as the playlist.
     static func request(fromArguments arguments: [String]) -> OpenRequest? {
         let split = splitOpenRequest(paths: arguments)
-        if let notice = split.notice { Log.error(notice) }
         if let address = split.address { return .single(address) }
         if split.files.isEmpty { return nil }
         switch prepareOpenFiles(paths: split.files) {
         case .single(let path): return .single(path)
         case .playlist(let paths): return .playlist(paths)
         }
+    }
+
+    /// What the core left out of the command-line request (an address among files, several addresses), or `nil`.
+    static func notice(fromArguments arguments: [String]) -> String? {
+        splitOpenRequest(paths: arguments).notice
     }
 
     /// Why a request cannot start, or `nil`: the core's own refusal (a folder that is not AVCHD, a path that

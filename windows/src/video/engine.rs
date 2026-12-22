@@ -15,7 +15,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use lanterna_core::library::playlist::{
-    OpenSelection, OpenSelectionPolicy, OpenTarget, natural_cmp, prepare_open, split_addresses,
+    OpenNotice, OpenSelection, OpenSelectionPolicy, OpenTarget, natural_cmp, prepare_open, split_addresses,
 };
 use lanterna_core::media::profile::WindowLayout;
 use lanterna_core::video360::insta360::full_resolution_offer;
@@ -127,6 +127,9 @@ pub enum CoreEvent {
         entries: Vec<lanterna_core::RecentEntry>,
     },
     RecentStopped,
+    /// Part of an open request was left out (an address among files, several addresses): said on
+    /// the screen, playback untouched.
+    OpenNotice(String),
     /// Version to announce on the on-screen display after an update.
     UpdateNotice(String),
     /// A check for updates the user asked for finished.
@@ -649,6 +652,11 @@ fn open_failure(e: &lanterna_core::CoreError) -> CoreEvent {
     }
 }
 
+/// The event for a left-out part of an open request: it only informs, unlike a failed open.
+fn open_notice_event(notice: OpenNotice) -> CoreEvent {
+    CoreEvent::OpenNotice(notice.to_string())
+}
+
 /// A selection plays its first playable file: missing files and unsupported ones are skipped.
 /// A request that joins a burst (see [`plan_open`]) only extends the playlist.
 fn open_selection(
@@ -663,7 +671,7 @@ fn open_selection(
     }
     let (target, notice) = split_addresses(paths);
     if let Some(notice) = notice {
-        events.push(CoreEvent::Error(notice.to_string()));
+        events.push(open_notice_event(notice));
     }
     let paths = match target {
         OpenTarget::Nothing => return Ok(false),

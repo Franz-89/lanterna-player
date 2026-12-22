@@ -7,7 +7,7 @@ use lanterna_core::common::audio_window as core;
 
 use crate::*;
 
-/// The remembered width in `dir`; `None` when missing, not a number or under `min`.
+/// The remembered width in `dir`, raised to `min` when smaller; `None` when missing or not a number.
 #[uniffi::export]
 pub fn load_audio_window_width(dir: String, min: u32) -> Option<u32> {
     core::load_width(Path::new(&dir), min)

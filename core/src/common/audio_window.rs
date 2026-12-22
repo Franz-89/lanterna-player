@@ -9,14 +9,15 @@ use crate::error::Result;
 
 const FILE: &str = "audio-width";
 
-/// The remembered width; `None` when the file is missing, not a number or under `min`.
+/// The remembered width, raised to `min` when it is smaller; `None` when the file is missing or
+/// not a number.
 pub fn load_width(dir: &Path, min: u32) -> Option<u32> {
     std::fs::read_to_string(dir.join(FILE))
         .ok()?
         .trim()
         .parse::<u32>()
         .ok()
-        .filter(|&w| w >= min)
+        .map(|w| w.max(min))
 }
 
 /// Remembers the width. Written atomically: two quick saves never leave a half-written number.

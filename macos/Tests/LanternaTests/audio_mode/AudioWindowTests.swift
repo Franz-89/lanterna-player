@@ -99,6 +99,8 @@ final class AudioWindowTests: XCTestCase {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         XCTAssertNil(AudioWidthStore.load(from: dir))
+        try "100".write(to: dir.appendingPathComponent("audio-width"), atomically: true, encoding: .utf8)
+        XCTAssertEqual(AudioWidthStore.load(from: dir), Theme.audioWindowMinW, "raised to the minimum")
         try AudioWidthStore.save(512, to: dir)
         XCTAssertEqual(AudioWidthStore.load(from: dir), 512)
         try AudioWidthStore.save(600, to: dir)
