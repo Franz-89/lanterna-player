@@ -418,13 +418,8 @@ impl App {
         if self.opts.measure {
             return;
         }
-        self.settings.volume = self
-            .series
-            .fade
-            .base()
-            .unwrap_or(self.st.volume)
-            .round()
-            .clamp(0.0, lanterna_core::VOLUME_MAX) as u32;
+        // The state holds the user's volume, never the faded output.
+        self.settings.volume = self.st.volume.round().clamp(0.0, lanterna_core::VOLUME_MAX) as u32;
         if !self.win.is_compact()
             && self.video_fit_pending.is_none()
             && let Some(g) = window::capture_geometry(self.hwnd, &self.win)

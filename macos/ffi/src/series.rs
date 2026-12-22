@@ -618,45 +618,10 @@ pub fn fade_allowed(casting: bool, passthrough: bool, open: bool) -> bool {
     volume_fade::fade_allowed(casting, passthrough, open)
 }
 
-/// The volume the sleep timer fades, and the volume to give back.
-#[derive(uniffi::Object)]
-pub struct VolumeFade {
-    inner: Mutex<volume_fade::VolumeFade>,
-}
-
+/// The factor to ask the player for this beat: the fade's own while it may run, 1 when it may not.
 #[uniffi::export]
-impl VolumeFade {
-    #[uniffi::constructor]
-    pub fn new() -> Self {
-        VolumeFade {
-            inner: Mutex::new(volume_fade::VolumeFade::default()),
-        }
-    }
-
-    /// The user's own volume while a fade is on.
-    pub fn base(&self) -> Option<f64> {
-        lock_unpoisoned(&self.inner).base()
-    }
-
-    pub fn is_fading(&self) -> bool {
-        lock_unpoisoned(&self.inner).is_fading()
-    }
-
-    /// One beat: the volume to ask the player for, if any.
-    pub fn drive(&self, gain: f64, allowed: bool, current: f64) -> Option<f64> {
-        lock_unpoisoned(&self.inner).drive(gain, allowed, current)
-    }
-
-    /// Ends the fade: the user's own volume to give back, if a fade was on.
-    pub fn restore(&self, current: f64) -> Option<f64> {
-        lock_unpoisoned(&self.inner).restore(current)
-    }
-}
-
-impl Default for VolumeFade {
-    fn default() -> Self {
-        Self::new()
-    }
+pub fn gain_to_ask(gain: f64, allowed: bool) -> f64 {
+    volume_fade::gain_to_ask(gain, allowed)
 }
 
 #[cfg(test)]
@@ -750,9 +715,8 @@ mod tests {
             next_started: false,
         };
         assert_eq!(decide_file_end(facts), FileEnd::Advanced);
-        let fade = VolumeFade::new();
-        assert_eq!(fade.drive(0.5, true, 80.0), Some(40.0));
-        assert_eq!(fade.restore(40.0), Some(80.0));
+        assert_eq!(gain_to_ask(0.5, false), 1.0);
+        assert!(fade_allowed(false, false, true));
     }
 
     #[test]

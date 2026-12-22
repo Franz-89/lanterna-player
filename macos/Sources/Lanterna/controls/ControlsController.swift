@@ -180,7 +180,6 @@ final class ControlsController: NSObject {
     /// Starts following the player. State that arrived before the controls existed is picked up here.
     func connect(player: PlayerController) {
         self.player = player
-        player.userVolume = { [weak self] in self?.series.userSetVolume($0) }
         if let current = player.currentState() { localState = current }
         player.onState = { [weak self] new in self?.stateChanged(new) }
         player.refreshAudioDevices()

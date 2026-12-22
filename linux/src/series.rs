@@ -23,7 +23,6 @@ use lanterna_core::media::next_episode::{NextEpisode, trigger_position};
 use lanterna_core::media::prompts::{PromptFacts, TickPlan, prompts_allowed, tick_plan};
 use lanterna_core::media::skip::SkipTracker;
 use lanterna_core::media::sleep::{SleepAction, SleepTimer};
-use lanterna_core::media::volume_fade::VolumeFade;
 
 use crate::app::state::Inner;
 use crate::controls::layout::WidgetId;
@@ -56,7 +55,8 @@ pub(crate) struct Series {
     pub sleep: SleepTimer,
     pub power: Rc<dyn Power>,
     pub countdown: Option<PowerCountdown>,
-    pub fade: VolumeFade,
+    /// The sleep timer's fade is on: the player holds the user's volume and the fade's factor.
+    pub fading: bool,
     pub skip_shown: SkipShown,
     /// Text of the skip prompt's second line as last shown.
     pub skip_message: Option<String>,
@@ -96,7 +96,7 @@ impl Series {
             sleep: SleepTimer::default(),
             power,
             countdown: None,
-            fade: VolumeFade::default(),
+            fading: false,
             skip_shown: SkipShown::Hidden,
             skip_message: None,
             auto_kind: None,
@@ -330,7 +330,7 @@ impl Inner {
         (self.s.borrow().wanted && (skipping || next || shown))
             || sr.sleep.is_active()
             || sr.countdown.is_some()
-            || sr.fade.is_fading()
+            || sr.fading
     }
 
     /// Whether the prompts over the video may show now.

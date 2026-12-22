@@ -17,7 +17,6 @@ use lanterna_core::media::next_episode::{NextEpisode, trigger_position};
 use lanterna_core::media::prompts::{PromptFacts, TickPlan, prompts_allowed, tick_plan};
 use lanterna_core::media::skip::SkipTracker;
 use lanterna_core::media::sleep::{SleepAction, SleepTimer};
-use lanterna_core::media::volume_fade::VolumeFade;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
@@ -55,7 +54,8 @@ pub(crate) struct SeriesState {
     /// The timer just ran out and the pause it asked for has not been reported yet: the
     /// next-episode countdown and the end of the file are held.
     pub sleep_stopped: bool,
-    pub fade: VolumeFade,
+    /// The sleep timer's fade is on: the player holds the user's volume and the fade's factor.
+    pub fading: bool,
     pub skip_shown: SkipShown,
     /// Text of the skip prompt's message as last shown.
     pub skip_message: Option<String>,
@@ -83,7 +83,7 @@ impl SeriesState {
             countdown: None,
             countdown_seq: 0,
             sleep_stopped: false,
-            fade: VolumeFade::default(),
+            fading: false,
             skip_shown: SkipShown::Hidden,
             skip_message: None,
             auto_kind: None,
@@ -224,7 +224,7 @@ impl App {
         (self.has_media && (skipping || next || shown))
             || self.series.sleep.is_active()
             || self.series.countdown.is_some()
-            || self.series.fade.is_fading()
+            || self.series.fading
     }
 
     /// Whether any modal overlay panel (gear, settings, about, shortcuts, playlist, etc.) is open

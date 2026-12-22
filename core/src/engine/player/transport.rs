@@ -310,11 +310,23 @@ impl Player {
     }
 
     /// Volume in percent, clamped to 0..=[`VOLUME_MAX`].
+    /// This is the user's volume (keys, wheel, slider, menu, media keys, remote): it is kept, shown
+    /// in the state and saved; a sleep-timer fade in progress scales from it at once.
     pub fn set_volume(&self, volume: f64) -> Result<()> {
         check_finite(volume)?;
-        self.alive()?
-            .mpv
-            .set_property_f64("volume", volume.clamp(0.0, VOLUME_MAX))
+        let s = self.alive()?;
+        let volume = volume.clamp(0.0, VOLUME_MAX);
+        let output = lock(&s.volume).set_user(volume);
+        lock(&s.state).volume = volume;
+        s.mpv.set_property_f64("volume", output)
+    }
+
+    /// The sleep timer's fade: the output plays at `gain` (0..=1) times the user's volume, which
+    /// stays as it is. 1 ends the fade.
+    pub fn set_fade_gain(&self, gain: f64) -> Result<()> {
+        let s = self.alive()?;
+        let output = lock(&s.volume).set_gain(gain);
+        s.mpv.set_property_f64("volume", output)
     }
 
     pub fn set_muted(&self, muted: bool) -> Result<()> {

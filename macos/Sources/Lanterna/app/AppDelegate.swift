@@ -404,6 +404,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Keeps the window frame and the volume for the next launch (a `--measure` run leaves them alone).
     private func remember() {
         guard !measure, let settings = controller?.settings else { return }
-        WindowMemory.save(settings: settings, volume: controls?.series.rememberedVolume(controller?.currentState()?.volume) ?? controller?.currentState()?.volume, window: window.rememberedGeometry)
+        WindowMemory.save(settings: settings, volume: controller?.currentState()?.volume, window: window.rememberedGeometry)
     }
 }

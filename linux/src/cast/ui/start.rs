@@ -68,8 +68,8 @@ impl Inner {
         };
         let path = PathBuf::from(&info.path);
         let st = self.controller.state();
-        // A sleep-timer fade in progress is not the user's volume: send and keep the real one.
-        let volume = self.series.borrow().fade.base().unwrap_or(st.volume);
+        // The state holds the user's volume, never the faded output.
+        let volume = st.volume;
         self.restore_volume();
         // A file that has just ended starts from the beginning on the TV (same rule on every platform).
         let start_at = lanterna_core::cast::jobs::start_position(st.position, st.duration);

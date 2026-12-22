@@ -1,70 +1,70 @@
-//! The volume the sleep timer fades, and the volume to give back. Pure state; the apps ask the
-//! player for the volumes it returns.
-
-/// Volumes the fade asked for are told apart from the user's own within this much (volume is 0-100).
-const SAME_VOLUME: f64 = 0.6;
-/// How many of the volumes the fade asked for are remembered.
-const SENT_KEPT: usize = 4;
+//! The volume of the player split in two: the user's own, and the fade the sleep timer puts over
+//! it. Pure state; the player owns one and writes the output volume to mpv.
+//!
+//! The user's volume is written only by the normal volume call (keys, wheel, slider, menu, media
+//! keys, MPRIS, phone remote), so it is always known, with no guessing from what the player
+//! reports. The fade has its own call that changes the output volume without touching it.
 
 /// Whether the volume may fade: not while casting, with passthrough audio or with nothing open.
 pub fn fade_allowed(casting: bool, passthrough: bool, open: bool) -> bool {
     !casting && !passthrough && open
 }
 
-/// The fade of one file: the user's own volume while it is faded.
-#[derive(Debug, Clone, Default, PartialEq)]
+/// The factor to ask the player for this beat: the fade's own while it may run, 1 (the user's
+/// volume back) when casting or passthrough starts or the file closes.
+pub fn gain_to_ask(gain: f64, allowed: bool) -> f64 {
+    if allowed && !gain.is_nan() {
+        gain.clamp(0.0, 1.0)
+    } else {
+        1.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VolumeFade {
-    base: Option<f64>,
-    sent: Vec<f64>,
+    user: f64,
+    gain: f64,
 }
 
 impl VolumeFade {
-    /// The user's own volume while a fade is on, `None` when none is.
-    pub fn base(&self) -> Option<f64> {
-        self.base
+    pub fn new(user: f64) -> Self {
+        Self { user, gain: 1.0 }
+    }
+
+    /// The user's own volume: what the controls show and what is saved.
+    pub fn user(&self) -> f64 {
+        self.user
+    }
+
+    /// The fade's factor, 1 when no fade is on.
+    pub fn gain(&self) -> f64 {
+        self.gain
     }
 
     pub fn is_fading(&self) -> bool {
-        self.base.is_some()
+        self.gain < 1.0
     }
 
-    /// One beat of the fade. Returns the volume to ask the player for, if any: `gain` times the
-    /// user's own volume while the fade runs; the user's own volume back when it ends (`gain` of 1
-    /// or more) or may not run (`allowed` false). A `current` volume the fade did not ask for is
-    /// the user's own change, by whatever control: it becomes the volume to give back.
-    pub fn drive(&mut self, gain: f64, allowed: bool, current: f64) -> Option<f64> {
-        if gain >= 1.0 || !allowed {
-            return self.restore(current);
-        }
-        if self.base.is_none() || self.user_changed(current) {
-            self.base = Some(current);
-            self.sent.clear();
-        }
-        let volume = self.base.unwrap_or(current) * gain;
-        self.sent.push(volume);
-        if self.sent.len() > SENT_KEPT {
-            self.sent.remove(0);
-        }
-        Some(volume)
+    /// The volume the output plays at: the user's, scaled by the fade.
+    pub fn output(&self) -> f64 {
+        self.user * self.gain
     }
 
-    /// Ends the fade: the user's own volume to give back, if a fade was on. `current` is the volume
-    /// the player has now: a change the user made since the last beat is not lost.
-    pub fn restore(&mut self, current: f64) -> Option<f64> {
-        if self.user_changed(current) {
-            self.base = Some(current);
-        }
-        self.sent.clear();
-        self.base.take()
+    /// The user chose a volume; a fade in progress scales from it at once. Returns the output.
+    pub fn set_user(&mut self, user: f64) -> f64 {
+        self.user = user;
+        self.output()
     }
 
-    /// Whether `current` is a volume the fade did not ask for.
-    fn user_changed(&self, current: f64) -> bool {
-        !self.sent.is_empty()
-            && self
-                .sent
-                .iter()
-                .all(|sent| (sent - current).abs() > SAME_VOLUME)
+    /// The fade asks for `gain` times the user's volume; 1 or more (or not a number) ends it.
+    /// Returns the output.
+    pub fn set_gain(&mut self, gain: f64) -> f64 {
+        self.gain = if gain.is_nan() {
+            1.0
+        } else {
+            gain.clamp(0.0, 1.0)
+        };
+        self.output()
     }
 }
 

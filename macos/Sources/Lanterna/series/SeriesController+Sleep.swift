@@ -39,30 +39,23 @@ extension SeriesController {
         applyFade(min(sleepTimer.minutesGain(nowMs: now), endGain))
     }
 
-    /// Sets the volume to `gain` times the user's own; 1 gives the user's volume back. A fade that may not run any more
-    /// (a TV plays, the audio goes out as a bitstream and the volume belongs to the receiver, nothing is open) gives
-    /// the level it took back too.
+    /// Asks the player for `gain` times the user's volume; 1 gives the user's volume back. A fade that may not run any
+    /// more (a TV plays, the audio goes out as a bitstream and the volume belongs to the receiver, nothing is open) ends
+    /// too. The player keeps the user's volume: a change made during the fade is taken at once, and what is saved is
+    /// the user's.
     private func applyFade(_ gain: Double) {
         let allowed = fadeAllowed(casting: controls.cast.isActive, passthrough: controls.passthroughActive, open: controls.hasMedia)
-        let wasFading = fade.isFading()
-        guard let volume = fade.drive(gain: gain, allowed: allowed, current: controls.state.volume) else { return }
-        if wasFading, !fade.isFading() { returnedVolume = volume }
-        hooks.setVolume(volume)
+        let gain = gainToAsk(gain: gain, allowed: allowed)
+        guard gain < 1 || fading else { return }
+        fading = gain < 1
+        hooks.setFadeGain(gain)
     }
 
     func restoreVolume() {
-        guard let base = fade.restore(current: controls.state.volume) else { return }
-        returnedVolume = base
-        hooks.setVolume(base)
+        guard fading else { return }
+        fading = false
+        hooks.setFadeGain(1)
     }
-
-    /// The user moved the volume: a fade in progress notices it by itself and gives that level back.
-    func userSetVolume(_ volume: Double) {
-        returnedVolume = nil
-    }
-
-    /// The volume to remember for the next launch: the user's own, not the faded one.
-    func rememberedVolume(_ current: Double?) -> Double? { fade.base() ?? returnedVolume ?? current }
 
     /// The timer ran out.
     func sleepFire() {
