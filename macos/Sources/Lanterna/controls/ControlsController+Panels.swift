@@ -47,6 +47,7 @@ extension ControlsController {
         let created = SettingsController(window: window, player: { [weak self] in self?.player })
         created.onProgress = { [weak self] progress in
             self?.view.setSettingsProgress(progress, reservesSpace: created.reservesSpace)
+            self?.gearFollowsBar()
             self?.onSettingsProgress?(progress)
         }
         created.onOpenChanged = { [weak self] open in
