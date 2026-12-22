@@ -5,19 +5,19 @@ description: GitHub workflows (CI, DCO, Linux, release, pages, whisper-runtime),
 tags: [ci, release, github-actions, libmpv, whisper]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T08:25:34+01:00
-covers: [.github/workflows/ci.yml, .github/workflows/dco.yml, .github/workflows/linux.yml, .github/workflows/release.yml, .github/workflows/whisper-runtime.yml, .github/ISSUE_TEMPLATE/**, .github/PULL_REQUEST_TEMPLATE.md, libmpv/**, tools/whisper-runtime/**, tools/gen-rust-notices.py, tools/test_gen_rust_notices.py, CONTRIBUTING.md]
-src_hash: eedea26ad4c5
+timestamp: 2026-12-22T16:07:04+01:00
+covers: [.github/workflows/ci.yml, .github/workflows/dco.yml, .github/workflows/linux.yml, .github/workflows/release.yml, .github/workflows/whisper-runtime.yml, .github/ISSUE_TEMPLATE/**, .github/PULL_REQUEST_TEMPLATE.md, libmpv/**, tools/whisper-runtime/**, tools/check-versions.sh, tools/gen-rust-notices.py, tools/test_gen_rust_notices.py, CONTRIBUTING.md]
+src_hash: fcefd325c7ea
 ---
 PURPOSE: Every PR is built and tested on the three platforms; a merge to `main` with a new version creates the GitHub release as a draft (Windows installer, macOS DMG and library sources, two signed Flatpak bundles), which the owner signs and publishes with `windows/installer/sign-release.ps1`; service builds publish the libmpv bundle and the speech engines the apps download. This card is the map of those pipelines.
 ENTRY: `.github/workflows/ci.yml`, `dco.yml`, `linux.yml`, `release.yml`, `pages.yml`, `whisper-runtime.yml`; `windows/installer/sign-release.ps1`; `libmpv/build-libmpv.sh`; `CONTRIBUTING.md`
 FLOW:
-1. PR or push to `initial-development`/`main` → `ci.yml` (concurrency cancels older runs): job `windows` (`windows-2025`: fetch libmpv asset, fmt, clippy `-D warnings`, tests), job `macos` (`xcode-27`: restore or build libmpv with `macos/tools/build-deps.sh`, fmt, clippy, `cargo test` in `macos/ffi`, `brew install glslang`, generators, `swift test --skip FileAssociationTests`), job `linux` (`ubuntu-latest` with a Fedora container for GTK: build, clippy, test, core tests, fmt). Nothing is signed or packaged here.
+1. PR or push to `initial-development`/`main`/`linux-development` → `ci.yml` (concurrency cancels older runs): jobs `agent-cards`, `versions` (same version in every manifest) and `site` (the bundle the site deploy would publish has every file the pages load); job `windows` (`windows-2025`: fetch libmpv asset, fmt, clippy `-D warnings`, tests), job `macos` (`xcode-27`: restore or build libmpv with `macos/tools/build-deps.sh`, fmt, clippy, `cargo test` in `macos/ffi`, `brew install glslang`, generators, `swift test --skip FileAssociationTests`), job `linux` (`ubuntu-latest` with a Fedora container for GTK: build, clippy, test, core tests, fmt). Nothing is signed or packaged here.
 2. PR by anyone but the repository owner → `dco.yml`: every non-merge commit needs `Signed-off-by: Name <email>`.
-3. `linux.yml` (push/PR on `main` and `linux-development` touching `linux/`, `core/`, `shared/i18n|theme|build`): native job + Flatpak x86_64 build.
+3. `linux.yml` (push/PR on `main` and `linux-development` touching `linux/`, `core/`, `shared/i18n|theme|build`): the Flatpak x86_64 build only; the native build, clippy and tests are the `linux` job of `ci.yml`.
 4. `pages.yml`: deploys `site/` to GitHub Pages (push to `main`/`initial-development`) with, under `/flatpak`, the signed Flatpak repository rebuilt from the latest published release; a published release triggers it too (features/website-video).
 5. Release (`release.yml`, push to `main` or manual dispatch; `publish` input off = dry run, artifacts kept 7 days; only a run on `main` can publish):
-- `prepare`: version = `windows/Cargo.toml`; must equal core, kit, setup, macos/ffi, linux `Cargo.toml`, `macos/Info.plist` `CFBundleShortVersionString`, and the newest `<release>` in the Linux metainfo; `docs/release-notes/v<version>.md` must exist and be non-empty; if tag `v<version>` exists the run ends successfully with nothing to release.
+- `prepare`: version = `windows/Cargo.toml`; `tools/check-versions.sh` (also the `versions` job of `ci.yml`, so a forgotten bump fails the pull request) requires core, kit, setup, macos/ffi, linux `Cargo.toml`, `macos/Info.plist` `CFBundleShortVersionString` and the newest `<release>` in the Linux metainfo to equal it; `docs/release-notes/v<version>.md` must exist and be non-empty; if tag `v<version>` exists the run ends successfully with nothing to release.
 - `build` (Windows): clippy, tests, `windows/installer/build.ps1` → `Lanterna-Setup-<version>-x64.exe` (+ SHA-256).
 - `linux` matrix x86_64 (`ubuntu-latest`) and aarch64 (`ubuntu-24.04-arm`): imports `FLATPAK_GPG_PRIVATE_KEY` and checks its fingerprint is `FLATPAK_GPG_FPR`, builds on Flatpak branch `stable` with GPG-signed commits, makes the signed bundle `Lanterna-<version>-<arch>.flatpak` with `build-bundle --repo-url $FLATPAK_REPO_URL --gpg-keys linux/flatpak/lanterna-repo.gpg` (so installs update from the repository), checks the licence files in it, writes `.sha256`.
 - `build-macos`: clippy, Rust and Swift tests, `macos/build.sh release`, verifies universal binary and codesign, packs `Lanterna-<version>-macOS-universal.dmg`.
@@ -36,6 +36,7 @@ CONTRACT:
 - Speech engine archives are pinned by URL, size and SHA-256 in `core/src/speech/catalog.rs`: a new `whisper-runtime-<n>` tag needs the catalog updated (see integrations/external-services).
 - Core tests (`cargo test -p lanterna-core -- --test-threads=1`), DCO sign-off, one change per PR, English code and commit messages (`CONTRIBUTING.md`).
 RULES:
+- Every cargo call in CI, release and build scripts passes `--locked`: the root, `linux/` and `macos/ffi` have three separate lockfiles, and a build must use exactly the committed versions. A manifest change needs its lockfile committed.
 - Generated Rust notices include the `alass-core` copyright and GPL grant from its source header and the nested libfvad licence, patent grant and authors from `webrtc-vad`.
 - The Windows ffmpeg service build enables the raw signed 16-bit PCM muxer for subtitle sync. Existing bundles can pipe the same PCM with WAVE framing.
 - A merge to `main` without a version bump releases nothing.
