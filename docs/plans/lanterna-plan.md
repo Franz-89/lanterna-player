@@ -121,7 +121,7 @@
 - [x] Core: update the track list after loading an external subtitle (`on_tracks_changed`)
 - [x] Core: tracks selected in mpv's `on_preloaded` hook, resume with `start=` on load (no subsequent jump), immediate notification to the interface
 - [x] Core: subtitles above the control bar (`Player::set_subtitle_bottom_inset`, the Windows function: moves mpv's `sub-pos`; ASS signs positioned with `\pos` stay in place; the Mac-only function `set_subtitle_bottom_reserve` was removed in step 27)
-- [ ] Subtitles above the bar: call `Player::set_subtitle_bottom_inset(inset_px, altezza_finestra_px)` when the bar appears or disappears (following its animation) and on resize; inset = bar height + bottom margin + a small gap, in backing pixels, `nil` when hidden
+- [x] Subtitles above the bar: call `Player::set_subtitle_bottom_inset(inset_px, altezza_finestra_px)` when the bar appears or disappears (following its animation) and on resize; inset = bar height + bottom margin + a small gap, in backing pixels, `nil` when hidden
 - [x] App name in the "in riproduzione" panel (AppUserModelID `Lanterna.Player` in the program and shortcut)
 - [x] Reduced the 4K HDR delay relative to the prototype from ~43 to ~12 ms
 - [x] Startup difference relative to the prototype: with LGPL libmpv the app is at 180 ms (1080p) and 185 ms (4K HDR) versus 172 and 178 for the prototype; the 7–10 ms comes from the window adapting to the video size (without adaptation 164 versus 168), not from the interface. Left as is: it is a feature
@@ -416,7 +416,7 @@
 - Test devices: to be decided with the user. Research on 2026-12-17: the Android Studio Android TV emulator and Android inside Docker on Windows do not appear usable as Cast receivers (Google’s guides assume a physical device; the emulator and Docker Desktop are behind a virtual network that does not pass mDNS discovery). There is no complete open-source Cast receiver. A real device on the same network is required.
 
 - [ ] Preliminary test with the development `ffmpeg` and a Google device: handwritten HLS playlist, 2, 4 and 6 s segments, progressive delivery in 0.5 s fragments; startup and seek times measured, including with VLC. Decisions recorded here
-- [ ] Core: keyframe index (MKV Cues, MP4 `stss`, no decoding) and HLS playlist (copied video and transcoding), with tests
+- [x] Core: keyframe index (MKV Cues, MP4 `stss`, no decoding) and HLS playlist (copied video and transcoding), with tests
 - [ ] Windows: mDNS discovery and Cast protocol (connection, startup, play/pause, seeking, volume, state, tracks, disconnection)
 - [ ] Direct casting, with WebVTT subtitles
 - [ ] On-demand segments with remuxing and transcoding: cancellation and restart on seeks, prefetching, cleanup, progressive delivery, early start
@@ -603,6 +603,7 @@
 - [x] Analyze the user's files (ONE X2): tracks, resolutions, audio, final block, calibration, preview
 - [x] Obtain a two-track `.insv` in a single file (X5, in `C:\WebDev\campioni-360`) and record the same details
 - [ ] Obtain an Insta360 recording split into parts, if one exists
+  - One real part is available (X3, Zenodo): its `file_group` numbering confirms the rule used for joining; a complete set of parts is still missing
 - [x] Short, small versions of the test files in `samples/insta360/` using `tools/make-samples.sh` and `tools/inject-insta360.py`, generated from scratch (pair, two tracks, side-by-side preview, missing companion)
 - [x] Disposable feasibility test at 5.7K (ONE X2, file pair): `external-files` with the `_10_` file and `lavfi-complex=[vid1][vid2]hstack[vo];[aid1]anull[ao]` produce a smooth 5760×2880 frame. Result: CPU stitching with `hwdec=d3d11va-copy`
   - Without stitching (`_00_` only, d3d11va): first frame 0.12 s, 0 dropped, CPU 1.4% of one core, 280 MB
@@ -625,7 +626,7 @@
   - DJI Osmo 360 remains slow (two 10-bit 3840² HEVC streams): decoding 1.6× but CPU copying and stitching 0.8×. Only for 10-bit files like this, stitching without copies would be needed (our own d3d11 filter); not tested on NVIDIA and Intel cards
 - [x] Compare with Insta360 Studio 6.1.2 on the same PC: Studio does not play the 8K X5 file smoothly either. It decodes both tracks at full resolution on the graphics card (video decoder at 83% average, peaks at 100%) and runs in slow motion, about 0.5 times real time (~12 fps); it creates no previews or cache files. The limit is this card's decoding, not Lanterna: a clear notice and a smooth reduced view would already be better than Studio
 - [x] Core: read the Insta360 final block (signature, record index, model, text calibration), with tests on samples and truncated or damaged files; an unreadable block never prevents opening (`core/src/insta360.rs`)
-- [x] Core: also read first part, `pano_record_type` and `offset_v3` distortion coefficients — `TrailerInfo` now holds `file_group` (field 26), `fov_type` (47), `offset_v3` (54), `focus_sensor` (57), `expect_output_type` (58); real ONE X2 `.insv`/LRV files all parse them (`file_group` kind 6 index 0, LRV index 1, no `identify`, no real split clips). `campioni-360` holds only `SOURCES.md` and `campioni-formati` has no Insta360 files, so X3, ONE RS and X5 are unchecked. Seam on 6 ONE X2 clips: equidistant `offset` 15.73, `offset_v3` alone 36.77, `offset_v3` + `window_crop_info` 3040→2880 10.03; shader unchanged until measured on other models.
+- [x] Core: also read first part, `pano_record_type` and `offset_v3` distortion coefficients — `TrailerInfo` now holds `file_group` (field 26), `fov_type` (47), `offset_v3` (54), `focus_sensor` (57), `expect_output_type` (58); verified on real ONE X2, X3 (incl. split-recording `file_group` kind 12 index 20 `identify` on Zenodo), X4, X5 and ONE RS 1-inch files. Seam overlap MAE (all / sharp frames) across `(a) current`, `(b) best hfov`, `(c) offset_v3 + window_crop_info`, `(d) offset_v3 alone`: ONE X2 (13 clips, 65 frames) 20.98/28.56, 19.74/27.27 (92.0°), 19.46/27.10, 25.18/35.10; X3 (2 clips, 12 frames) 36.21/42.06, 36.21/42.06 (95.0°), 36.00/41.99, 46.68/53.92; X4 (7 frames) 33.11/39.37, 24.73/30.12 (92.0°), 23.31/28.39, 39.30/46.59; X5 (7 frames) 28.91/31.47, 28.04/30.54 (95.5°), 33.93/35.86, 36.21/38.57 (far sky/horizon 7.69 vs 7.46, NCC 0.890 vs 0.905); ONE RS 1-inch (7 frames) 36.71/37.96, 32.06/32.92 (94.5°), 32.14/33.33, 48.05/48.70. Code and shaders left unchanged: `(c)` does not consistently beat `(a)` and `(b)` across all cameras (ties `(b)` on ONE X2/X3/ONE RS, regresses on X5), and `(b)`'s gain cannot be fixed in the equidistant model by `window_crop_info` with one shared `half_fov` (optimal cropped `half_fov` varies from 96.4° on ONE RS to 98.2° on X3).
 - [x] Core: recognize the layout (two tracks, file pair, side-by-side preview), find the `_10_` companion file from `_00_` and vice versa, new "doppio fisheye" projection type in `projection.rs`
 - [x] Core: configure mpv to combine the two lenses (tracks or companion file) and return to normal settings for the next file; opening `_10_` opens the pair as `_00_`
 - [x] Core: dual fisheye → perspective shader with field of view, order and rotation per lens and soft blending in the overlap area, from text calibration (equidistant lens), otherwise defaults
@@ -658,7 +659,8 @@
   - Verified with synthetic libmpv fixtures for GoPro, explicitly numbered DJI and paired Insta360 using trailer group IDs, including starts and seeks across the shared timeline. Joined 360 recordings use fixed levelling from the first part where supported.
 - [x] GoPro MAX `.360`: two tracks in EAC projection (equi-angular cubemap), EAC shader with the same track stitching as 3.S; orientation from the GPMF track (to verify)
   - Verified on the real 5.6K file (Windows): faces, stitch lines and borders render straight, real time with 0 dropped frames. Not done: GPMF levelling, 3K mode, macOS and Linux cubemap pass.
-- [ ] Log video (DJI D-Log and D-Log M, Sony S-Log, Panasonic V-Log, Apple Log): option to correct colors to Rec.709 with a LUT; manufacturer LUT licenses to verify
+- [x] Log video (DJI D-Log and D-Log M, Sony S-Log, Panasonic V-Log, Apple Log): option to correct colors to Rec.709 with a LUT; manufacturer LUT licenses to verify
+  - Video > Log colors on all three apps: S-Log3 (S-Gamut3 and Cine), V-Log, D-Log, Apple Log from the published formulas, plus the user's `.cube`; D-Log M only through a `.cube` (no published curve). Verified on Windows with the real S-Log3 file; the macOS and Linux render-API path and Swift/GTK code were not run.
 - [x] AVCHD: open the `BDMV` folder and join split clips; add `.mod`
 - Motion photos (iPhone Live Photo, Samsung and Google photos with embedded video) moved to phase 7 (image viewer).
 - [x] DJI Osmo 360 `.osv` at 360°: the two tracks (10-bit 3840² HEVC, one per lens, no Insta360 block) are combined like a two-track `.insv` and viewed with the dual fisheye shader from 3.S, with nominal lenses (200°), without horizon leveling; `osv` among video extensions, installer and `docs/core-spec.md`; synthetic sample `samples/insta360/CAM_20990101000000_0001_D.OSV` and tests. Verified in the app on the real file: stitched panorama, initial view on the lens from track 0 (toward the driver, in the sample)
@@ -670,7 +672,9 @@
 - [x] DJI Osmo 360 II (and Osmo 360 Air, Avata 360, same `wa530` schema): calibration in field 5 of `StreamMeta`, front lens on track 0; verified in the app on a real file (`campioni-360/dji-osmo360-ii`)
 - [ ] DJI Osmo 360 and 360 II: horizon leveling. The 360 II also saves raw gyroscope (rad/s) and accelerometer (g) readings, already read by `dji::read_motion`; the only 360 II file found is a motorcycle riding straight on a level road (gravity always on the sensor's z axis), so the horizontal axes cannot be verified. Motion data is read (`dji::read_motion`: about 40 orientation quaternions per frame at 1 kHz, already fused by the camera, and angular velocity derived from them; the Osmo 360 does not save raw gyroscope and accelerometer readings, and `camera_acc` is acceleration without gravity). Not enabled: in the sample, orientation in the first 4 s indicates a 20° tilt that the image does not show, and afterward gives about 5° versus the roughly 2° visible on poles, so the mapping between sensor axes and view cannot be verified. A clearly tilted Osmo 360 video is needed
 - [ ] DJI `.lrf` previews (extension, layout and switching to the preview when the `.osv` cannot keep up): a real file is needed. No public `.lrf` found on 2026-12-18 (Gyroflow, telemetry-parser, DJI pages, mirame360, Zenodo, archive.org, Reddit)
-- [ ] iPhone spatial video (MV-HEVC): at least the base view; stereo view if FFmpeg decodes it (to verify)
+- [x] iPhone spatial video (MV-HEVC): at least the base view; stereo view if FFmpeg decodes it (to verify)
+  - The base view plays flat at its own size and no 360 or side-by-side misreading (checked on two sample files, not a real iPhone file); no stereo viewing.
+  - Hardware decoders (d3d11va, d3d11va-copy, d3d12va-copy) give a mostly green, torn picture for `pico-mv-hevc.mp4` (the same size of ordinary HEVC decodes correctly in hardware; `multiview.mov` is fine in every mode). Files whose sample entry has an `lhvC` box therefore open with `hwdec=no` for that file only: measured cost about 0.25 of a core at 1080p30 and about one core at 2048x1536 at 60 fps, with no dropped frames. The rendering test compares pixels with software decoding.
 - Blackmagic `.braw` playback is excluded by choice.
 - [x] Clear notice for unsupported RAW formats (`.r3d`, `.ari`, `.crm`) instead of a generic error
 
@@ -965,8 +969,8 @@
 - [x] Text in the ten languages (Codex), `docs/windows-app-spec.md`, `docs/user-checks.md`
   - Done on 2026-12-21 (Windows parts A–C): single-row `60` DIP bar (after the user reviewed the two-row layout), Material Symbols Rounded paths generated in Rust at build time, transport cluster (`Previous` · `PlayPause` · `Next`), collapsible volume, clickable `Elapsed`/`Total` ("0:07" / "0:50" / "−0:43"), centered flexible `Seek` (min `96` DIP) with YouTube-style preview (thumbnail, chapter name underneath, hovered time below it), `CC` toggling both subtitle channels, `320` DIP glass gear panel with Speed, Subtitles, Audio, Chapters (load-guarded seek) and Sleep timer, `PiP` button, and keys by character. The thumbnail toolbar under the taskbar preview does not show on this PC with this build nor with the previous one: a separate, older issue to look into (the new taskbar icons are therefore not seen yet).
 - [ ] Verification: tests and clippy; startup unchanged; screenshots before and after, next to YouTube, at 1920×1080, 1366×768 and 200%, narrow window, fullscreen, audio window; 3.O usability test plus: from a playing video, find subtitles, speed, volume, Picture-in-Picture and fullscreen at the first try, where they are on YouTube
-- [ ] macOS: same layout and icons (Mac-native frame and menus, same values inside the window, as in 4.D)
-- [ ] Linux: same layout and icons
+- [x] macOS: same layout and icons (Mac-native frame and menus, same values inside the window, as in 4.D)
+- [x] Linux: same layout and icons
 - [ ] Website (screenshots, demo window) and release notes
 
 ### 3.AC AI subtitles saved next to the video

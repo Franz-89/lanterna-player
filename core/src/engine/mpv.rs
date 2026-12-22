@@ -374,6 +374,61 @@ impl Mpv {
         self.lib.check(code)
     }
 
+    /// Reads a list-of-strings option (`glsl-shaders`, `vf` entries are not strings) as its items.
+    pub fn get_property_string_list(&self, name: &str) -> Result<Vec<String>> {
+        match self.get_property_node(name)? {
+            MpvNode::Array(items) => Ok(items
+                .iter()
+                .filter_map(|n| n.as_str().map(str::to_owned))
+                .collect()),
+            MpvNode::None => Ok(Vec::new()),
+            other => Err(CoreError::Mpv {
+                code: 0,
+                message: format!("{name} is not a list: {other:?}"),
+            }),
+        }
+    }
+
+    /// Sets a list-of-strings option as a node array: every item stays one entry whatever characters
+    /// it holds (the text form of such a list splits at `:` or `;`).
+    pub fn set_property_string_list(&self, name: &str, items: &[String]) -> Result<()> {
+        let n = cstring(name)?;
+        let owned = items
+            .iter()
+            .map(|i| cstring(i))
+            .collect::<Result<Vec<_>>>()?;
+        let mut values: Vec<RawNode> = owned
+            .iter()
+            .map(|c| RawNode {
+                u: RawNodeData {
+                    string: c.as_ptr().cast_mut(),
+                },
+                format: FORMAT_STRING,
+            })
+            .collect();
+        let mut list = RawNodeList {
+            num: values.len() as c_int,
+            values: if values.is_empty() {
+                std::ptr::null_mut()
+            } else {
+                values.as_mut_ptr()
+            },
+            keys: std::ptr::null_mut(),
+        };
+        let mut node = RawNode {
+            u: RawNodeData {
+                list: &raw mut list,
+            },
+            format: FORMAT_NODE_ARRAY,
+        };
+        // SAFETY: FORMAT_NODE expects a pointer to an mpv_node; libmpv copies the tree before returning,
+        // and `owned`, `values` and `list` outlive the call.
+        let code = unsafe {
+            (self.lib.f.set_property)(self.handle, n.as_ptr(), FORMAT_NODE, (&raw mut node).cast())
+        };
+        self.lib.check(code)
+    }
+
     pub fn set_property_bool(&self, name: &str, value: bool) -> Result<()> {
         let n = cstring(name)?;
         let mut v: c_int = c_int::from(value);

@@ -37,6 +37,8 @@ extension MainMenu {
         case .openPlaylist: controls.togglePlaylist()
         case .toggleFillScreen: controls.toggleFillScreen()
         case .rotate(let degrees): controls.rotateVideo(degrees)
+        case .logColors(let id): controls.setLogColors(id)
+        case .loadLut: loadLut()
         case .outputDevice(let name): controls.chooseOutputDevice(name)
         case .toggleClearerDialogue: controls.toggleClearerDialogue()
         case .speed(let value): setSpeed(value)
@@ -139,6 +141,23 @@ extension MainMenu {
         // The compact window always floats; the menu item is off there, this guards the other paths.
         guard !window.isPip else { return }
         window.level = isTopmost ? .normal : .floating
+    }
+
+    /// Video > Log colors > "Load LUT file": the chosen `.cube` file converts the recording.
+    private func loadLut() {
+        controls.dismissTransient()
+        // The load the panel is opened for: it can return after the next file began.
+        guard let generation = player()?.fileGeneration else { return }
+        let panel = NSOpenPanel()
+        panel.message = Strings.text(.loadLutTitle)
+        panel.allowedContentTypes = [UTType(filenameExtension: "cube")].compactMap { $0 }
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        // Not modal: playback keeps running while the panel is open.
+        panel.begin { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            self?.controls.setLogColors("lut:" + url.path, generation: generation)
+        }
     }
 
     @objc private func loadSubtitles(_ sender: Any?) {

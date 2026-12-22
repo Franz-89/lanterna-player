@@ -200,6 +200,30 @@ impl Player {
         Ok(self.inner.set_rotation(degrees)?)
     }
 
+    /// The log colour conversion of the loaded file as text: `off`, the id of a format from
+    /// `log_color_formats()`, or `lut:` followed by the path of a `.cube` file.
+    pub fn log_colors(&self) -> String {
+        self.inner.log_colors().id()
+    }
+
+    /// The number that tells the loads of files apart: it changes with every file opened.
+    pub fn file_generation(&self) -> u64 {
+        self.inner.file_generation()
+    }
+
+    /// Sets and remembers the log colour conversion of the file whose `file_generation()` is `generation`
+    /// (a text as `log_colors()` returns it); a choice for a file that is gone is dropped. `None` when it
+    /// applies; otherwise the reason it did not (English), and nothing changes.
+    pub fn set_log_colors(&self, generation: u64, id: String) -> Option<String> {
+        let Some(choice) = lc::media::log_video::LogColors::from_id(&id) else {
+            return Some(format!("unknown choice {id}"));
+        };
+        self.inner
+            .set_log_colors_for_generation(generation, choice)
+            .err()
+            .map(|e| lc::media::log_video::reason_of(&e))
+    }
+
     /// The rotation in the file's own metadata, before the user's.
     pub fn source_rotation(&self) -> Res<u32> {
         Ok(self.inner.source_rotation()?)

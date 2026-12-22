@@ -103,6 +103,10 @@ pub struct ResumeEntry {
     pub speed: Option<f64>,
     #[serde(default, skip_serializing_if = "SubtitlePrefs::is_empty")]
     pub subtitles: SubtitlePrefs,
+    /// The log-colour conversion chosen for the file (`LogColors::id`). Kept as text so an entry
+    /// written by a later version still loads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_colors: Option<String>,
 }
 
 impl ResumeEntry {
@@ -268,7 +272,10 @@ impl ResumeStore {
         entries.retain(|_, entry| {
             let prefs = entry.preferences().normalized();
             entry.set_preferences(prefs);
-            entry.duration != 0.0 || prefs != FilePrefs::default() || !entry.subtitles.is_empty()
+            entry.duration != 0.0
+                || prefs != FilePrefs::default()
+                || !entry.subtitles.is_empty()
+                || entry.log_colors.is_some()
         });
         let known_keys = entries.keys().cloned().collect();
         let mut store = ResumeStore {
@@ -337,9 +344,9 @@ impl ResumeStore {
     pub(crate) fn set_preferences_for_key(&mut self, key: &str, prefs: FilePrefs) {
         let prefs = prefs.normalized();
         if prefs == FilePrefs::default()
-            && self
-                .get(key)
-                .is_none_or(|entry| entry.duration == 0.0 && entry.subtitles.is_empty())
+            && self.get(key).is_none_or(|entry| {
+                entry.duration == 0.0 && entry.subtitles.is_empty() && entry.log_colors.is_none()
+            })
         {
             self.clear(key);
             return;
@@ -365,7 +372,10 @@ impl ResumeStore {
             return;
         }
         let entry = self.entries.entry(key.to_string()).or_default();
-        if prefs.is_empty() && entry.duration == 0.0 && entry.preferences() == FilePrefs::default()
+        if prefs.is_empty()
+            && entry.duration == 0.0
+            && entry.preferences() == FilePrefs::default()
+            && entry.log_colors.is_none()
         {
             self.clear(key);
         } else {
@@ -374,6 +384,38 @@ impl ResumeStore {
             self.dirty = true;
             self.prune();
         }
+    }
+
+    /// The remembered log-colour choice of a file, as `LogColors::id` text.
+    pub(crate) fn log_colors(&self, key: &str) -> Option<String> {
+        self.get(key).and_then(|entry| entry.log_colors.clone())
+    }
+
+    /// Remembers (`Some`) or forgets (`None`) the log-colour choice of a file.
+    pub(crate) fn set_log_colors(&mut self, key: &str, id: Option<String>) {
+        if self.log_colors(key) == id {
+            return;
+        }
+        let Some(id) = id else {
+            let entry = self.entries.get_mut(key);
+            if let Some(entry) = entry {
+                entry.log_colors = None;
+                let bare = entry.duration == 0.0
+                    && entry.subtitles.is_empty()
+                    && entry.preferences() == FilePrefs::default();
+                if bare {
+                    self.clear(key);
+                } else {
+                    self.dirty = true;
+                }
+            }
+            return;
+        };
+        let entry = self.entries.entry(key.to_string()).or_default();
+        entry.log_colors = Some(id);
+        entry.updated_at = now_secs();
+        self.dirty = true;
+        self.prune();
     }
 
     fn prune(&mut self) {
@@ -395,7 +437,10 @@ impl ResumeStore {
         let Some(entry) = self.entries.get_mut(key) else {
             return false;
         };
-        if entry.preferences() == FilePrefs::default() && entry.subtitles.is_empty() {
+        if entry.preferences() == FilePrefs::default()
+            && entry.subtitles.is_empty()
+            && entry.log_colors.is_none()
+        {
             return self.clear(key);
         }
         let changed = entry.position != 0.0 || entry.duration != 0.0;

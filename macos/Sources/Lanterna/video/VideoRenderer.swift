@@ -14,6 +14,8 @@ protocol VideoRenderer: AnyObject, Sendable {
     /// A file finished loading. Its first frame is held until its colours are known (HDR or not), so an
     /// HDR video starts in EDR without a flash of the SDR picture. `headroom`: see `screenChanged`. Main thread.
     func fileLoaded(hasVideo: Bool, headroom: CGFloat)
+    /// The log colour conversion of the open file was switched on or off. Main thread.
+    func logColorsChanged()
     /// The EDR headroom of the screen showing the video changed (1 = no EDR). Main thread.
     func screenChanged(headroom: CGFloat)
     /// Called on the main thread when the layer must be replaced by a new `makeLayer()` (the output switched

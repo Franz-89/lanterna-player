@@ -418,6 +418,30 @@ fn video_holds_aspect_360_and_the_screenshot() {
 }
 
 #[test]
+fn log_colors_offer_each_format_and_a_lut_for_video_only() {
+    use lanterna_core::media::log_video::{LogColors, LogProfile};
+    let mut s = state();
+    s.profile = MediaProfile::for_kind(MediaKind::Video);
+    s.log_colors = LogColors::Profile(LogProfile::VLog);
+    let entries = build(&s);
+    let video = items(&entries, 3);
+    let log = submenu_with(video, strings::text(Key::MenuLogColors));
+    assert!(matches!(log, Entry::Submenu { enabled: true, .. }));
+    assert_eq!(checked_labels(log), vec!["Panasonic V-Log"]);
+    let Entry::Submenu { items: choices, .. } = log else {
+        unreachable!()
+    };
+    // Off, the five formats, a separator, the file picker.
+    assert_eq!(choices.len(), 8);
+    item_with(choices, Action::LoadLut);
+
+    s.profile = MediaProfile::for_kind(MediaKind::Audio);
+    let entries = build(&s);
+    let log = submenu_with(items(&entries, 3), strings::text(Key::MenuLogColors));
+    assert!(matches!(log, Entry::Submenu { enabled: false, .. }));
+}
+
+#[test]
 fn current_choices_are_checked() {
     let entries = build(&state());
     assert_eq!(checked_labels(&entries[0]), vec!["Inglese"]);

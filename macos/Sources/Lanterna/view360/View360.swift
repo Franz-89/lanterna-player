@@ -164,8 +164,8 @@ enum OrientGeometry {
 }
 
 extension Projection {
-    /// Drawn as a sphere by the host: an equirectangular picture or a dual-fisheye one.
-    var isSphere: Bool { kind == .equirectangular || kind == .dualFisheye }
+    /// Drawn as a sphere by the host: equirectangular, dual fisheye or GoPro MAX cubemap.
+    var isSphere: Bool { kind == .equirectangular || kind == .dualFisheye || kind == .eac }
 
     /// A dual-fisheye picture that the camera's motion data can level.
     var canLevel: Bool { kind == .dualFisheye && lenses?.level != nil }

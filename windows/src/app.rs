@@ -206,6 +206,9 @@ pub struct App {
     // playback model
     pub(crate) st: PlaybackState,
     pub(crate) file_prefs: lanterna_core::FilePrefs,
+    pub(crate) log_colors: lanterna_core::media::log_video::LogColors,
+    /// The load the open `.cube` dialog was started for.
+    pub(crate) lut_target: Option<std::time::Instant>,
     pub(crate) info: Option<MediaInfo>,
     pub(crate) last_subtitle_track: Option<i64>,
     pub(crate) last_secondary_subtitle_track: Option<i64>,

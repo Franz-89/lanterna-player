@@ -7,6 +7,7 @@ pub mod children;
 pub mod controller;
 pub mod device;
 pub mod discovery;
+pub mod hls;
 pub mod http;
 pub mod jobs;
 pub mod machine;

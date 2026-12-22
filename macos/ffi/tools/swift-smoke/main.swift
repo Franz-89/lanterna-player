@@ -7,8 +7,12 @@ final class Listener: PlayerListener, @unchecked Sendable {
     func onFileLoaded(info: MediaInfo) { duration = info.duration; loaded.signal() }
     func onEndOfFile(reason: EndReason) {}
     func onError(message: String) { print("error: \(message)") }
+    func onAddressError(message: String) { print("address error: \(message)") }
     func onPlaybackRestarted() {}
+    func onTracksChanged(tracks: [Track]) {}
     func onProjectionChanged(projection: Projection) {}
+    func onSlowPlayback() {}
+    func onLogColorsUnavailable(file: String, reason: String) {}
 }
 
 let args = CommandLine.arguments

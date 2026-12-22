@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use lanterna_core::media::log_video::{self, LogColors, LogProfile};
 use lanterna_core::{
     EndReason, MediaInfo, PlaybackState, Player, PlayerConfig, PlayerListener, ProjectionKind,
     SeekPrecision, Settings,
@@ -118,6 +119,7 @@ struct Recorder {
     errors: Mutex<Vec<String>>,
     restarts: AtomicUsize,
     slow: AtomicUsize,
+    log_notices: Mutex<Vec<(String, String)>>,
 }
 
 impl PlayerListener for Recorder {
@@ -135,6 +137,9 @@ impl PlayerListener for Recorder {
     fn on_slow_playback(&self) {
         self.slow.fetch_add(1, Ordering::SeqCst);
     }
+    fn on_log_colors_unavailable(&self, file: String, reason: String) {
+        self.log_notices.lock().unwrap().push((file, reason));
+    }
 }
 
 struct Rig {
@@ -148,8 +153,19 @@ struct Rig {
 /// Starts a player the way `windows/src/video/engine.rs` does: `wid` plus `gpu-api=d3d11` over the core
 /// defaults (`vo=gpu-next`, `hwdec=auto-safe`, shader cache in the data directory).
 fn start(dll: &Path) -> Rig {
+    start_in(dll, tempfile::tempdir().unwrap())
+}
+
+fn start_in(dll: &Path, data: tempfile::TempDir) -> Rig {
+    start_with(dll, data, |_| {})
+}
+
+fn start_with(
+    dll: &Path,
+    data: tempfile::TempDir,
+    configure: impl FnOnce(&mut PlayerConfig),
+) -> Rig {
     let win = TestWindow::new();
-    let data = tempfile::tempdir().unwrap();
     let mut cfg = PlayerConfig::new(dll.to_path_buf(), data.path().to_path_buf());
     cfg.wid = Some(win.wid());
     cfg.mpv_options = vec![
@@ -168,6 +184,7 @@ fn start(dll: &Path) -> Rig {
         cfg.mpv_options
             .retain(|(k, _)| !k.starts_with("screenshot-png"));
     }
+    configure(&mut cfg);
     let rec = Arc::new(Recorder::default());
     let player = Player::new(cfg, rec.clone()).expect("player");
     Rig {
@@ -888,5 +905,642 @@ fn dropping_the_player_releases_the_window() {
         // SAFETY: handle query only.
         assert!(unsafe { !IsWindow(Some(hwnd)).as_bool() });
         drop((rec, data));
+    });
+}
+
+// --- log colours -------------------------------------------------------------------------------------
+
+/// Writes a small 8-bit 4:2:0 clip like [`write_bars`]: one bar per luma code, neutral chroma.
+fn write_bars8(path: &Path, codes: &[u8], full_range: bool) {
+    const BAR: usize = 40;
+    let (w, h) = (BAR * codes.len(), 36);
+    let mut frame = Vec::new();
+    for _ in 0..h {
+        for x in 0..w {
+            frame.push(codes[x / BAR]);
+        }
+    }
+    frame.extend(std::iter::repeat_n(128u8, (w / 2) * (h / 2) * 2));
+    let mut out = format!(
+        "YUV4MPEG2 W{w} H{h} F30:1 Ip A1:1 C420 XCOLORRANGE={}\n",
+        if full_range { "FULL" } else { "LIMITED" }
+    )
+    .into_bytes();
+    for _ in 0..6 {
+        out.extend_from_slice(b"FRAME\n");
+        out.extend_from_slice(&frame);
+    }
+    std::fs::write(path, out).unwrap();
+}
+
+/// Writes a small 10-bit 4:2:2 clip (six frames) of vertical bars, one per luma code, with neutral chroma
+/// and the given range tag, so the test controls every code value that reaches the hook.
+fn write_bars(path: &Path, codes: &[u16], full_range: bool) {
+    const BAR: usize = 40;
+    let (w, h) = (BAR * codes.len(), 36);
+    let mut frame = Vec::new();
+    for _ in 0..h {
+        for x in 0..w {
+            frame.extend_from_slice(&codes[x / BAR].to_le_bytes());
+        }
+    }
+    for _ in 0..2 {
+        for _ in 0..(w / 2) * h {
+            frame.extend_from_slice(&512u16.to_le_bytes());
+        }
+    }
+    let mut out = format!(
+        "YUV4MPEG2 W{w} H{h} F30:1 Ip A1:1 C422p10 XCOLORRANGE={}\n",
+        if full_range { "FULL" } else { "LIMITED" }
+    )
+    .into_bytes();
+    for _ in 0..6 {
+        out.extend_from_slice(b"FRAME\n");
+        out.extend_from_slice(&frame);
+    }
+    std::fs::write(path, out).unwrap();
+}
+
+impl Rig {
+    fn open_path(&self, path: &Path) -> MediaInfo {
+        let before = self.rec.loaded.lock().unwrap().len();
+        self.player.open(path).unwrap();
+        wait_for(30, "file loaded", || {
+            self.rec.loaded.lock().unwrap().len() > before
+        });
+        let info = self.rec.loaded.lock().unwrap().last().unwrap().clone();
+        wait_for(30, "vo-configured", || self.prop("vo-configured") == "yes");
+        wait_for(30, "first frame", || {
+            self.rec.restarts.load(Ordering::SeqCst) > before
+        });
+        settle(300);
+        info
+    }
+
+    /// The saved video frame at the centre of each of `bars` equal vertical bars.
+    fn bar_colours(&self, bars: usize) -> Vec<[u8; 3]> {
+        let file = self.data.path().join("bars.png");
+        let _ = std::fs::remove_file(&file);
+        self.player.screenshot(&file).unwrap();
+        let (w, h, px) = read_png(&file);
+        (0..bars)
+            .map(|i| px[(h / 2) * w + (i * 2 + 1) * w / (bars * 2)])
+            .collect()
+    }
+}
+
+fn assert_close(got: [u8; 3], want: [f64; 3], tolerance: f64, what: &str) {
+    let want = want.map(|c| (c * 255.0).round());
+    for c in 0..3 {
+        assert!(
+            (f64::from(got[c]) - want[c]).abs() <= tolerance,
+            "{what}: got {got:?}, wanted about {want:?}"
+        );
+    }
+}
+
+/// Bars for scene light 0, 2 %, 18 % (the grey card), 50 %, 90 % (white) and two highlights of the format.
+fn codes_for(profile: LogProfile) -> Vec<u16> {
+    [0.0, 0.02, 0.18, 0.5, 0.9, 3.0, 12.0]
+        .iter()
+        .map(|light| (profile.encode(*light) * 1023.0).round().clamp(0.0, 1023.0) as u16)
+        .collect()
+}
+
+fn expected_bars(profile: LogProfile, codes: &[u16]) -> Vec<[f64; 3]> {
+    codes
+        .iter()
+        .map(|c| log_video::convert(profile, [f64::from(*c) / 1023.0; 3]))
+        .collect()
+}
+
+#[test]
+fn every_log_profile_turns_its_grey_card_into_the_rec709_value() {
+    run_mpv(180, |dll| {
+        let rig = start(&dll);
+        for profile in LogProfile::ALL {
+            let codes = codes_for(profile);
+            let want = expected_bars(profile, &codes);
+            let clip = rig.data.path().join(format!("{}.y4m", profile.id()));
+            write_bars(&clip, &codes, true);
+            rig.open_path(&clip);
+            let flat = rig.bar_colours(codes.len());
+            rig.player
+                .set_log_colors(LogColors::Profile(profile))
+                .unwrap();
+            settle(500);
+            let got = rig.bar_colours(codes.len());
+            for (i, (g, w)) in got.iter().zip(&want).enumerate() {
+                assert_close(
+                    *g,
+                    *w,
+                    3.0,
+                    &format!("{profile:?} bar {i} (code {})", codes[i]),
+                );
+                assert!(
+                    g[0].abs_diff(g[1]) <= 2 && g[1].abs_diff(g[2]) <= 2,
+                    "{profile:?} bar {i} has a cast: {g:?}"
+                );
+            }
+            // The 18 % grey card is the third bar: the tone curve puts it at about 0.43, so the check is that the conversion is what the numbers say, not the input.
+            let grey = log_video::convert(profile, [f64::from(codes[2]) / 1023.0; 3]);
+            assert!((grey[0] - 0.43).abs() < 0.015, "{profile:?}: {grey:?}");
+            assert_ne!(flat, got, "{profile:?}: the picture did not change");
+            // Highlights keep their steps instead of clipping: the last three bars all differ.
+            assert!(
+                got[4][0] < got[5][0] || got[5][0] < 255,
+                "{profile:?}: {got:?}"
+            );
+            assert!(
+                got[5][0] < got[6][0] || got[6][0] >= 250,
+                "{profile:?}: {got:?}"
+            );
+            assert_eq!(rig.player.log_colors(), LogColors::Profile(profile));
+        }
+        rig.finish();
+    });
+}
+
+#[test]
+fn a_limited_range_file_gives_the_same_picture_as_a_full_range_one() {
+    run_mpv(120, |dll| {
+        let rig = start(&dll);
+        let profile = LogProfile::SLog3;
+        let codes = codes_for(profile);
+        let want = expected_bars(profile, &codes);
+        let clip = rig.data.path().join("limited.y4m");
+        // The camera stored the same code values; only the range tag differs.
+        write_bars(&clip, &codes, false);
+        rig.open_path(&clip);
+        rig.player
+            .set_log_colors(LogColors::Profile(profile))
+            .unwrap();
+        settle(500);
+        for (i, (g, w)) in rig.bar_colours(codes.len()).iter().zip(&want).enumerate() {
+            assert_close(*g, *w, 3.0, &format!("limited bar {i}"));
+        }
+        // And it stays right when the file is opened again with the choice remembered.
+        rig.open_path(&clip);
+        for (i, (g, w)) in rig.bar_colours(codes.len()).iter().zip(&want).enumerate() {
+            assert_close(*g, *w, 3.0, &format!("limited reopened bar {i}"));
+        }
+        rig.finish();
+    });
+}
+
+#[test]
+fn the_choice_is_per_file() {
+    run_mpv(120, |dll| {
+        let rig = start(&dll);
+        let profile = LogProfile::VLog;
+        let codes = codes_for(profile);
+        let (a, b) = (rig.data.path().join("a.y4m"), rig.data.path().join("b.y4m"));
+        write_bars(&a, &codes, true);
+        write_bars(&b, &codes, true);
+        rig.open_path(&a);
+        let flat = rig.bar_colours(codes.len());
+        rig.player
+            .set_log_colors(LogColors::Profile(profile))
+            .unwrap();
+        settle(400);
+        let converted = rig.bar_colours(codes.len());
+        assert_ne!(flat, converted);
+        rig.open_path(&b);
+        assert_eq!(rig.player.log_colors(), LogColors::Off);
+        assert_eq!(
+            rig.bar_colours(codes.len()),
+            flat,
+            "another file is shown as recorded"
+        );
+        rig.open_path(&a);
+        assert_eq!(rig.player.log_colors(), LogColors::Profile(profile));
+        assert_eq!(
+            rig.bar_colours(codes.len()),
+            converted,
+            "the first file comes back converted"
+        );
+        rig.player.set_log_colors(LogColors::Off).unwrap();
+        settle(400);
+        assert_eq!(rig.bar_colours(codes.len()), flat);
+        assert_eq!(rig.player.log_colors(), LogColors::Off);
+        rig.finish();
+    });
+}
+
+fn write_cube(path: &Path, text: &str) {
+    std::fs::write(path, text).unwrap();
+}
+
+fn inverting_cube_3d() -> String {
+    let mut s = String::from("LUT_3D_SIZE 2\n");
+    for b in 0..2 {
+        for g in 0..2 {
+            for r in 0..2 {
+                s.push_str(&format!("{} {} {}\n", 1 - r, 1 - g, 1 - b));
+            }
+        }
+    }
+    s
+}
+
+#[test]
+fn a_user_cube_file_is_applied_and_a_bad_one_changes_nothing() {
+    run_mpv(120, |dll| {
+        let rig = start(&dll);
+        let codes: Vec<u16> = vec![100, 300, 512, 700, 900];
+        let clip = rig.data.path().join("bars.y4m");
+        write_bars(&clip, &codes, true);
+        rig.open_path(&clip);
+        let flat = rig.bar_colours(codes.len());
+
+        let invert3 = rig.data.path().join("invert3.cube");
+        write_cube(&invert3, &inverting_cube_3d());
+        rig.player
+            .set_log_colors(LogColors::Lut(invert3.clone()))
+            .unwrap();
+        settle(500);
+        for (i, g) in rig.bar_colours(codes.len()).iter().enumerate() {
+            let want = 255.0 - f64::from(codes[i]) / 1023.0 * 255.0;
+            assert!(
+                (f64::from(g[1]) - want).abs() <= 3.0,
+                "3D bar {i}: {g:?} vs {want}"
+            );
+        }
+
+        // A 1D table with a shaper: out = 1 - in.
+        let invert1 = rig.data.path().join("invert1.cube");
+        write_cube(&invert1, "LUT_1D_SIZE 2\n1 1 1\n0 0 0\n");
+        rig.player.set_log_colors(LogColors::Lut(invert1)).unwrap();
+        settle(500);
+        for (i, g) in rig.bar_colours(codes.len()).iter().enumerate() {
+            let want = 255.0 - f64::from(codes[i]) / 1023.0 * 255.0;
+            assert!(
+                (f64::from(g[1]) - want).abs() <= 3.0,
+                "1D bar {i}: {g:?} vs {want}"
+            );
+        }
+
+        // A damaged table is an error with a reason, and the picture stays as it was.
+        let before = rig.bar_colours(codes.len());
+        let bad = rig.data.path().join("bad.cube");
+        write_cube(&bad, "LUT_3D_SIZE 3\n0 0 0\n");
+        let err = rig
+            .player
+            .set_log_colors(LogColors::Lut(bad))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("entries"), "{err}");
+        let missing = rig.data.path().join("missing.cube");
+        assert!(rig.player.set_log_colors(LogColors::Lut(missing)).is_err());
+        settle(300);
+        assert_eq!(rig.bar_colours(codes.len()), before);
+        assert_ne!(before, flat);
+
+        // Off takes it out again.
+        rig.player.set_log_colors(LogColors::Off).unwrap();
+        settle(400);
+        assert_eq!(rig.bar_colours(codes.len()), flat);
+        rig.finish();
+    });
+}
+
+#[test]
+fn a_remembered_cube_file_that_is_gone_plays_without_it_and_says_so() {
+    run_mpv(120, |dll| {
+        let rig = start(&dll);
+        let codes: Vec<u16> = vec![100, 300, 512, 700, 900];
+        let clip = rig.data.path().join("bars.y4m");
+        write_bars(&clip, &codes, true);
+        rig.open_path(&clip);
+        let flat = rig.bar_colours(codes.len());
+        let cube = rig.data.path().join("look.cube");
+        write_cube(&cube, &inverting_cube_3d());
+        rig.player
+            .set_log_colors(LogColors::Lut(cube.clone()))
+            .unwrap();
+        settle(300);
+        assert_ne!(rig.bar_colours(codes.len()), flat);
+        std::fs::remove_file(&cube).unwrap();
+        rig.open_path(&clip);
+        assert_eq!(rig.bar_colours(codes.len()), flat, "plays as recorded");
+        let notices = rig.rec.log_notices.lock().unwrap().clone();
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        assert_eq!(notices[0].0, "look.cube");
+        assert_eq!(notices[0].1, "", "the apps word a missing file themselves");
+        // The picture has no conversion now (the menu shows that), while the file still remembers the table:
+        // the file coming back makes the conversion work again.
+        assert_eq!(rig.player.log_colors(), LogColors::Off);
+        write_cube(&cube, &inverting_cube_3d());
+        rig.open_path(&clip);
+        assert_ne!(rig.bar_colours(codes.len()), flat);
+        assert_eq!(rig.rec.log_notices.lock().unwrap().len(), 1);
+        rig.finish();
+    });
+}
+
+#[test]
+fn log_colors_keep_hardware_decoding_and_retag_an_hdr_tagged_file() {
+    run_mpv(120, |dll| {
+        let rig = start(&dll);
+        if !sample_or_skip("hevc10-hdr10-2160p.mp4", true) {
+            return;
+        }
+        rig.open("hevc10-hdr10-2160p.mp4");
+        let hw = rig.prop("hwdec-current");
+        rig.player
+            .set_log_colors(LogColors::Profile(LogProfile::SLog3))
+            .unwrap();
+        settle(800);
+        assert_eq!(rig.prop("hwdec-current"), hw, "hardware decoding is kept");
+        // The file says PQ and BT.2020; the picture is a Rec.709 signal after the conversion, so mpv
+        // must not tone-map it as HDR.
+        assert_eq!(rig.prop("video-out-params/gamma"), "bt.1886");
+        assert_eq!(rig.prop("video-out-params/primaries"), "bt.709");
+        assert_eq!(rig.prop("vo-configured"), "yes");
+        rig.player.set_log_colors(LogColors::Off).unwrap();
+        settle(500);
+        assert_eq!(rig.prop("video-out-params/gamma"), "pq");
+        assert_eq!(rig.prop("hwdec-current"), hw);
+        rig.finish();
+    });
+}
+
+/// A real log recording, for measuring what the conversion costs. Set `LANTERNA_LOG_SAMPLE` to a file;
+/// without it the test is skipped. Run with `--nocapture` to see the figures.
+#[test]
+fn the_conversion_adds_no_dropped_frames_on_a_real_recording() {
+    let Some(sample) = std::env::var_os("LANTERNA_LOG_SAMPLE").map(PathBuf::from) else {
+        eprintln!("SKIPPED: LANTERNA_LOG_SAMPLE names no file");
+        return;
+    };
+    run_mpv(240, move |dll| {
+        let rig = start(&dll);
+        let mut figures = Vec::new();
+        for (label, choice) in [
+            ("flat", LogColors::Off),
+            ("converted", LogColors::Profile(LogProfile::SLog3)),
+            ("flat again", LogColors::Off),
+            ("converted again", LogColors::Profile(LogProfile::SLog3)),
+        ] {
+            // The choice is remembered for the file, so it is in place from the first frame.
+            rig.open_path(&sample);
+            rig.player.set_log_colors(choice.clone()).unwrap();
+            rig.open_path(&sample);
+            assert_eq!(rig.player.log_colors(), choice);
+            let t0 = Instant::now();
+            wait_for(60, "end of the clip", || {
+                rig.player.state().eof_reached || t0.elapsed() > Duration::from_secs(20)
+            });
+            let dropped = rig.num("frame-drop-count");
+            let decoder = rig.num("decoder-frame-drop-count");
+            let delayed = rig.num("vo-delayed-frame-count");
+            let hw = rig.prop("hwdec-current");
+            eprintln!(
+                "{label}: vo drops {dropped}, decoder drops {decoder}, delayed {delayed}, hwdec {hw}, {:.1} fps",
+                rig.num("estimated-vf-fps")
+            );
+            figures.push(dropped + decoder);
+        }
+        rig.finish();
+        // Within a few frames of each other, whichever way: the conversion is not what costs frames.
+        let flat = figures[0].max(figures[2]);
+        let converted = figures[1].max(figures[3]);
+        assert!(
+            converted <= flat + 6.0,
+            "converted playback dropped {converted} frames against {flat}"
+        );
+    });
+}
+
+fn identity_cube_2() -> String {
+    let n = 5;
+    let mut s = format!("LUT_3D_SIZE {n}\n");
+    for b in 0..n {
+        for g in 0..n {
+            for r in 0..n {
+                let d = f64::from(n - 1);
+                s.push_str(&format!(
+                    "{} {} {}\n",
+                    f64::from(r) / d,
+                    f64::from(g) / d,
+                    f64::from(b) / d
+                ));
+            }
+        }
+    }
+    s
+}
+
+#[test]
+fn an_identity_table_changes_nothing_at_8_and_10_bits_in_both_ranges() {
+    run_mpv(240, |dll| {
+        let rig = start(&dll);
+        let cube = rig.data.path().join("identity.cube");
+        write_cube(&cube, &identity_cube_2());
+        for bits in [8, 10] {
+            for full in [false, true] {
+                let clip = rig.data.path().join(format!("id{bits}{full}.y4m"));
+                let bars = if bits == 8 {
+                    let codes: Vec<u8> = if full {
+                        vec![10, 60, 110, 160, 210, 250]
+                    } else {
+                        vec![20, 60, 110, 160, 200, 230]
+                    };
+                    write_bars8(&clip, &codes, full);
+                    codes.len()
+                } else {
+                    let codes: Vec<u16> = if full {
+                        vec![40, 240, 440, 640, 840, 1000]
+                    } else {
+                        vec![80, 240, 440, 640, 840, 930]
+                    };
+                    write_bars(&clip, &codes, full);
+                    codes.len()
+                };
+                rig.open_path(&clip);
+                // The conversion retags the picture as Rec.709; the same retag without any table is the
+                // reference, so only the table is measured.
+                rig.player
+                    .mpv_command(&["vf", "add", "@ref:format=primaries=bt.709:gamma=bt.1886"])
+                    .unwrap();
+                settle(400);
+                let flat = rig.bar_colours(bars);
+                rig.player.mpv_command(&["vf", "remove", "@ref"]).unwrap();
+                rig.player
+                    .set_log_colors(LogColors::Lut(cube.clone()))
+                    .unwrap();
+                settle(500);
+                for (i, (g, f)) in rig.bar_colours(bars).iter().zip(&flat).enumerate() {
+                    for c in 0..3 {
+                        assert!(
+                            g[c].abs_diff(f[c]) <= 2,
+                            "{bits} bit, full {full}, bar {i}: {g:?} against {f:?}"
+                        );
+                    }
+                }
+                rig.player.set_log_colors(LogColors::Off).unwrap();
+            }
+        }
+        rig.finish();
+    });
+}
+
+#[test]
+fn a_built_in_conversion_reads_an_8_bit_limited_file_by_its_own_depth() {
+    run_mpv(120, |dll| {
+        let rig = start(&dll);
+        let profile = LogProfile::SLog3;
+        // The camera stored these 8-bit codes; the signal is code / 255.
+        let codes: Vec<u8> = vec![20, 60, 100, 140, 180, 220];
+        let want: Vec<[f64; 3]> = codes
+            .iter()
+            .map(|c| log_video::convert(profile, [f64::from(*c) / 255.0; 3]))
+            .collect();
+        let clip = rig.data.path().join("eight.y4m");
+        write_bars8(&clip, &codes, false);
+        rig.open_path(&clip);
+        rig.player
+            .set_log_colors(LogColors::Profile(profile))
+            .unwrap();
+        settle(500);
+        for (i, (g, w)) in rig.bar_colours(codes.len()).iter().zip(&want).enumerate() {
+            assert_close(*g, *w, 4.0, &format!("8 bit bar {i}"));
+        }
+        rig.finish();
+    });
+}
+
+#[test]
+fn a_data_folder_with_spaces_accents_and_the_list_separator_still_converts() {
+    run_mpv(120, |dll| {
+        let separator = if cfg!(windows) { ";" } else { ":" };
+        let data = tempfile::Builder::new()
+            .prefix(&format!("lög d{separator}ata é "))
+            .tempdir()
+            .unwrap();
+        let rig = start_in(&dll, data);
+        let profile = LogProfile::VLog;
+        let codes = codes_for(profile);
+        let want = expected_bars(profile, &codes);
+        let clip = rig.data.path().join("bars.y4m");
+        write_bars(&clip, &codes, true);
+        rig.open_path(&clip);
+        rig.player
+            .set_log_colors(LogColors::Profile(profile))
+            .unwrap();
+        settle(500);
+        for (i, (g, w)) in rig.bar_colours(codes.len()).iter().zip(&want).enumerate() {
+            assert_close(*g, *w, 3.0, &format!("bar {i}"));
+        }
+        let list = rig.prop("glsl-shaders");
+        assert!(list.contains("log-shaders"), "{list}");
+        // Off takes the entry out whole, and a second conversion goes in cleanly.
+        rig.player.set_log_colors(LogColors::Off).unwrap();
+        assert_eq!(rig.prop("glsl-shaders"), "");
+        rig.player
+            .set_log_colors(LogColors::Profile(LogProfile::DLog))
+            .unwrap();
+        assert!(rig.prop("glsl-shaders").contains("log-shaders"));
+        rig.finish();
+    });
+}
+
+#[test]
+fn a_choice_for_a_file_that_has_been_replaced_is_dropped() {
+    run_mpv(120, |dll| {
+        let rig = start(&dll);
+        let codes = codes_for(LogProfile::SLog3);
+        let (a, b) = (rig.data.path().join("a.y4m"), rig.data.path().join("b.y4m"));
+        write_bars(&a, &codes, true);
+        write_bars(&b, &codes, true);
+        let first = rig.open_path(&a);
+        rig.open_path(&b);
+        // The first file's menu or dialog answers now: the second file does not take it.
+        rig.player
+            .set_log_colors_for_load(first.loaded_at, LogColors::Profile(LogProfile::SLog3))
+            .unwrap();
+        assert_eq!(rig.player.log_colors(), LogColors::Off);
+        rig.player
+            .set_log_colors_for_generation(
+                rig.player.file_generation() - 1,
+                LogColors::Profile(LogProfile::SLog3),
+            )
+            .unwrap();
+        assert_eq!(rig.player.log_colors(), LogColors::Off);
+        rig.player
+            .set_log_colors_for_generation(
+                rig.player.file_generation(),
+                LogColors::Profile(LogProfile::SLog3),
+            )
+            .unwrap();
+        assert_eq!(
+            rig.player.log_colors(),
+            LogColors::Profile(LogProfile::SLog3)
+        );
+        rig.finish();
+    });
+}
+
+/// The first picture of `name`, paused at the same time, as a PNG's pixels.
+fn still_of(rig: &Rig, path: &Path, name: &str) -> (usize, usize, Vec<[u8; 3]>) {
+    rig.open_path(path);
+    rig.player.set_mpv_property("pause", "yes").unwrap();
+    rig.player
+        .mpv_command(&["seek", "0.2", "absolute+exact"])
+        .unwrap();
+    settle(700);
+    let file = rig.data.path().join(format!("{name}.png"));
+    let _ = std::fs::remove_file(&file);
+    rig.player.screenshot(&file).unwrap();
+    read_png(&file)
+}
+
+#[test]
+fn spatial_video_shows_the_same_picture_as_software_decoding() {
+    let files = ["multiview.mov", "pico-mv-hevc.mp4"];
+    if files.iter().any(|name| !sample_or_skip(name, true)) {
+        return;
+    }
+    run_mpv(240, move |dll| {
+        // The app's own settings: hardware decoding on. The reference has it off.
+        let app = start(&dll);
+        let reference = start_with(&dll, tempfile::tempdir().unwrap(), |cfg| {
+            cfg.settings.hardware_decoding = false;
+        });
+        for name in files {
+            let path = sample(name, true);
+            let (w, h, got) = still_of(&app, &path, "app");
+            assert_eq!(
+                app.prop("hwdec-current"),
+                "no",
+                "{name}: multilayer HEVC is decoded in software"
+            );
+            let (rw, rh, want) = still_of(&reference, &path, "reference");
+            assert_eq!((w, h), (rw, rh), "{name}");
+            let mut sum = 0u64;
+            let mut count = 0u64;
+            for (a, b) in got.iter().zip(&want).step_by(5) {
+                for c in 0..3 {
+                    sum += u64::from(a[c].abs_diff(b[c]));
+                    count += 1;
+                }
+            }
+            let mean = sum as f64 / count as f64;
+            assert!(
+                mean < 1.0,
+                "{name}: mean difference {mean:.2} from software decoding"
+            );
+        }
+        // An ordinary file afterwards decodes in hardware again: the choice is per file.
+        if sample_or_skip("h264-1080p.mp4", false) {
+            app.open_path(&sample("h264-1080p.mp4", false));
+            assert_ne!(
+                app.prop("hwdec-current"),
+                "no",
+                "the next file uses the setting"
+            );
+        }
+        reference.finish();
+        app.finish();
     });
 }

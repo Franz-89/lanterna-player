@@ -1,10 +1,73 @@
-//! Where a direction lands in a GoPro MAX frame and back: the reference of the cubemap shader
-//! (`core/shaders/equirect.glsl`, `eq_mode` 2), used by the tests.
+//! Where a direction lands in a GoPro MAX frame and back: the reference of the cubemap rendering
+//! (`core/shaders/equirect.glsl` and the host sphere passes), and the single source of truth for
+//! the EAC strip constants and layout.
 //!
 //! The frame is the two video tracks side by side. World frame as in the 360 view: x right, y up,
 //! z forward (out of the front face).
 
-use super::{EacLayout, MARGIN, OVERLAP};
+/// Size of each video track in the only recognised mode.
+pub const TRACK_SIZE: (u32, u32) = (4096, 1344);
+
+/// Pixels the two halves of an outer face repeat around the stitch line.
+pub const OVERLAP: u32 = 64;
+
+/// Width of the margin of the centre face, each side, and top and bottom of the strip.
+pub const MARGIN: u32 = 16;
+
+/// The pixel geometry of one strip (one video track) of height `height`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EacLayout {
+    /// Pixels per quarter turn: the face core, `height - 2 * margin`.
+    pub core: u32,
+    pub height: u32,
+    /// Margin on each side of a centre face, and top and bottom of the strip.
+    pub margin: u32,
+    /// Pixels the two halves of an outer face repeat around the stitch line.
+    pub overlap: u32,
+}
+
+impl EacLayout {
+    /// The layout of a strip of `size`, `None` for sizes that are not a measured mode.
+    pub const fn for_track(size: (u32, u32)) -> Option<EacLayout> {
+        if size.0 == TRACK_SIZE.0 && size.1 == TRACK_SIZE.1 {
+            Some(EacLayout {
+                core: size.1 - 2 * MARGIN,
+                height: size.1,
+                margin: MARGIN,
+                overlap: OVERLAP,
+            })
+        } else {
+            None
+        }
+    }
+
+    /// The layout of the only recognised mode (5.6K).
+    pub const fn max_5k() -> EacLayout {
+        EacLayout {
+            core: TRACK_SIZE.1 - 2 * MARGIN,
+            height: TRACK_SIZE.1,
+            margin: MARGIN,
+            overlap: OVERLAP,
+        }
+    }
+
+    /// Column of the first pixel of the three faces, and the width of each.
+    pub fn faces(&self) -> [(u32, u32); 3] {
+        let outer = self.core + self.overlap;
+        let centre = self.core + 2 * self.margin;
+        [(0, outer), (outer, centre), (outer + centre, outer)]
+    }
+
+    /// Width of one strip.
+    pub const fn width(&self) -> u32 {
+        3 * self.core + 2 * self.overlap + 2 * self.margin
+    }
+
+    /// Size of the two-strip frame (`width * 2`, `height`).
+    pub const fn frame_size(&self) -> (u32, u32) {
+        (2 * self.width(), self.height)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Face {
@@ -39,7 +102,7 @@ impl Face {
 
     /// The axis out of the face, the direction of growing column and that of growing `q` (up in
     /// the strip, which is the top of the picture).
-    fn frame(self) -> (Vec3, Vec3, Vec3) {
+    pub fn frame(self) -> (Vec3, Vec3, Vec3) {
         match self {
             Face::Left => ([-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]),
             Face::Front => ([0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
@@ -66,7 +129,7 @@ impl Face {
 
     /// First column and width of the face in its strip, and whether it is two halves around a
     /// stitch line (the outer faces of a strip).
-    fn slot(self, layout: &EacLayout) -> (f64, f64, bool) {
+    pub fn slot(self, layout: &EacLayout) -> (f64, f64, bool) {
         let faces = layout.faces();
         let (index, seam) = match self {
             Face::Left | Face::Down => (0, true),
@@ -101,7 +164,7 @@ pub fn locate(layout: &EacLayout, d: Vec3) -> Located {
 }
 
 /// Where `d` is read in `face`, `None` when it is outside what the face holds (more than its margin
-/// beyond the quarter turn, or behind it). The centre faces hold 16 pixels beyond their quarter turn.
+/// beyond the quarter turn, or behind it). The centre faces hold `layout.margin` pixels beyond their quarter turn.
 pub fn locate_in(layout: &EacLayout, face: Face, d: Vec3) -> Option<Located> {
     let (a, r, u) = face.frame();
     let c = dot(d, a);
@@ -115,14 +178,14 @@ pub fn locate_in(layout: &EacLayout, face: Face, d: Vec3) -> Option<Located> {
     let (x0, w, seam) = face.slot(layout);
     let strip = face.strip();
     let at = |col: f64| Pixel { strip, col, row };
-    let reach = 1.0 + f64::from(MARGIN) / half;
+    let reach = 1.0 + f64::from(layout.margin) / half;
     let (pixel, other) = if seam {
         if p.abs() > 1.0 + 1e-9 {
             return None;
         }
         let along = (p + 1.0) * half;
-        let overlap = f64::from(OVERLAP) / 2.0;
-        let second = x0 + along + f64::from(OVERLAP);
+        let overlap = f64::from(layout.overlap) / 2.0;
+        let second = x0 + along + f64::from(layout.overlap);
         let near_stitch = (along - half).abs() <= overlap;
         let (first, second) = (at(x0 + along), at(second));
         if along < half {
@@ -170,7 +233,7 @@ pub fn direction_in(layout: &EacLayout, face: Face, pixel: Pixel) -> Option<Vec3
         if local < w / 2.0 {
             local
         } else {
-            local - f64::from(OVERLAP)
+            local - f64::from(layout.overlap)
         }
     } else {
         pixel.col - x0 - w / 2.0 + half

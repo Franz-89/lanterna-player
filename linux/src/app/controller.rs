@@ -112,6 +112,18 @@ pub enum Update {
         degrees: u32,
         effective: u32,
     },
+    /// The log conversion of the open file changed: [`Controller::log_colors`].
+    LogColors,
+    /// The conversion asked for could not be applied (file name, reason).
+    LogColorsFailed {
+        file: String,
+        reason: String,
+    },
+    /// The conversion remembered for the file could not be applied: it plays without it.
+    LogColorsGone {
+        file: String,
+        reason: String,
+    },
     /// The A-B loop could not be set: the file changed meanwhile.
     AbLoopRefused,
     /// The playlist order (shuffle) changed: read the player.
@@ -181,6 +193,8 @@ pub struct Controller {
     /// The open file's remembered preferences, kept here so the menu never has to ask the core
     /// (whose lock a command on the worker thread can hold) from the main thread.
     file_prefs: RefCell<(String, FilePrefs)>,
+    /// The log conversion of the open file, with the path it belongs to.
+    log_colors: RefCell<(String, lanterna_core::media::log_video::LogColors)>,
     /// The open file's second subtitle and synchronized copy, kept the same way.
     sub_prefs: RefCell<(String, SubtitlePrefs)>,
     /// The remembered output device is missing and playback runs on the default one.
@@ -289,6 +303,7 @@ impl Controller {
             save_timer: RefCell::new(None),
             repeat: Cell::new(Repeat::Off),
             file_prefs: RefCell::new((String::new(), FilePrefs::default())),
+            log_colors: RefCell::new((String::new(), Default::default())),
             sub_prefs: RefCell::new((String::new(), SubtitlePrefs::default())),
             device_fallback: Cell::new(false),
             recent: RefCell::new(RecentState::default()),
@@ -420,6 +435,7 @@ impl Controller {
                     *self.tracks.borrow_mut() = info.tracks.clone();
                     *self.media.borrow_mut() = Some(info.clone());
                     *self.file_prefs.borrow_mut() = (info.path.clone(), FilePrefs::default());
+                    *self.log_colors.borrow_mut() = (info.path.clone(), Default::default());
                     self.read_file_preferences(info.path.clone());
                     *self.sub_prefs.borrow_mut() = (info.path.clone(), SubtitlePrefs::default());
                     self.read_subtitle_preferences();
@@ -463,6 +479,25 @@ impl Controller {
                     if self.media.borrow().as_ref().is_some_and(|m| m.path == path) {
                         self.notify(&Update::Delay { audio, ms })
                     }
+                }
+                Raw::LogColors { path, choice } => {
+                    let current = {
+                        let mut cached = self.log_colors.borrow_mut();
+                        let current = cached.0 == path;
+                        if current {
+                            cached.1 = choice;
+                        }
+                        current
+                    };
+                    if current {
+                        self.notify(&Update::LogColors);
+                    }
+                }
+                Raw::LogColorsFailed { file, reason } => {
+                    self.notify(&Update::LogColorsFailed { file, reason })
+                }
+                Raw::LogColorsGone { file, reason } => {
+                    self.notify(&Update::LogColorsGone { file, reason })
                 }
                 Raw::FilePrefs { path, prefs } => {
                     let mut cached = self.file_prefs.borrow_mut();

@@ -38,6 +38,7 @@ pub use media::tracks::{Track, TrackChoice, TrackKind, TrackPrefs, choose_tracks
 pub use settings::{
     Dirs, Settings, SkipMode, SubtitleMode, SubtitleSize, WindowGeometry, default_dirs, os_language,
 };
+pub use video360::gopro::EacLayout;
 pub use video360::projection::{
     DualFisheye, FisheyeLens, Projection, ProjectionKind, ProjectionOverride, ProjectionSource,
     StereoLayout,

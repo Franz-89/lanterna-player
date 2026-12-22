@@ -47,4 +47,19 @@ final class ShaderSourceTests: XCTestCase {
         XCTAssertNotEqual(broken, SpherePass.fragmentSource)
         XCTAssertNotNil(try Self.validate(stage: "frag", source: broken))
     }
+
+    func testTheEacShaderBranchDefinesAllSixFacesAndModeTwo() {
+        XCTAssertTrue(SpherePass.fragmentSource.contains("if (uMode == 2)"))
+        XCTAssertTrue(SpherePass.fragmentSource.contains("uniform vec4 uEac;"))
+        for expected in [
+            "EacFace(vec3(0.0, 0.0, 1.0), vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), 0.0, outer, centre, false)",
+            "EacFace(vec3(0.0, 0.0, -1.0), vec3(0.0, 1.0, 0.0), vec3(1.0, 0.0, 0.0), 1.0, outer, centre, false)",
+            "EacFace(vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, -1.0), vec3(0.0, 1.0, 0.0), 0.0, outer + centre, outer, true)",
+            "EacFace(vec3(-1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), vec3(0.0, 1.0, 0.0), 0.0, 0.0, outer, true)",
+            "EacFace(vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, 1.0), vec3(1.0, 0.0, 0.0), 1.0, outer + centre, outer, true)",
+            "EacFace(vec3(0.0, -1.0, 0.0), vec3(0.0, 0.0, -1.0), vec3(1.0, 0.0, 0.0), 1.0, 0.0, outer, true)",
+        ] {
+            XCTAssertTrue(SpherePass.fragmentSource.contains(expected), "missing \(expected)")
+        }
+    }
 }

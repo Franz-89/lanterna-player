@@ -61,9 +61,9 @@ pub(crate) struct OpenPlan {
     pub preview: Option<PathBuf>,
     /// The audio track to use when neither a remembered choice nor a language preference picks one.
     pub default_audio: Option<i64>,
-    /// The picture is the two strips of a GoPro MAX cubemap: the projection comes from this same
-    /// probe, not from a second read of the file.
-    pub eac: bool,
+    /// The two strips of a GoPro MAX cubemap: the projection comes from this same probe, not from
+    /// a second read of the file.
+    pub eac: Option<crate::video360::gopro::EacLayout>,
 }
 
 /// Quotes a value for mpv's option parser (`%N%value`, N = length in bytes), so commas, `;`,
@@ -128,7 +128,7 @@ fn build(
             merged: true,
             preview: None,
             default_audio: None,
-            eac: false,
+            eac: None,
         };
     let two_lenses = |main: &Path, external: Option<&Path>| {
         let graph = format!(
@@ -153,7 +153,7 @@ fn build(
             merged: true,
             preview: None,
             default_audio: None,
-            eac: false,
+            eac: None,
         }
     };
     match &info.layout {
@@ -166,7 +166,7 @@ fn build(
             merged: false,
             preview: None,
             default_audio: None,
-            eac: false,
+            eac: None,
         }),
         Layout::TwoTracks => match info.video_tracks.get(1) {
             Some(second) if (first.width, first.height) == (second.width, second.height) => {

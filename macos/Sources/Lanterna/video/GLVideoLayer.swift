@@ -70,7 +70,8 @@ final class GLVideoLayer: CAOpenGLLayer {
             // A frame consumed during the check was not shown: render it (mpv redraws it) now.
             let afterCheck = !pending && renderer.renderAfterCheck
             if !pending { renderer.renderAfterCheck = false }
-            if projection.isSphere, renderer.sphere.prepare(video: renderer.videoSize == .zero ? CGSize(width: Int(width), height: Int(height)) : renderer.videoSize, float: edr) {
+            let fallbackSize = renderer.videoSize == .zero ? CGSize(width: Int(width), height: Int(height)) : renderer.videoSize
+            if projection.isSphere, renderer.sphere.prepare(video: SpherePass.sourceSize(projection: projection, fallback: fallbackSize), float: edr) {
                 // 360: mpv renders the flat picture into the offscreen texture (only when it has a new
                 // frame), then the layer shows the perspective view of it.
                 let pass = renderer.sphere
@@ -87,7 +88,7 @@ final class GLVideoLayer: CAOpenGLLayer {
                     pass.draw(
                         .init(
                             view: player.view(), stereo: projection.stereo, coverageH: projection.coverageH, coverageV: projection.coverageV,
-                            lenses: projection.lenses, level: renderer.levelHorizon),
+                            lenses: projection.lenses, eac: projection.eac, level: renderer.levelHorizon),
                         width: width, height: height)
                 }
             } else {

@@ -197,6 +197,7 @@ impl App {
             cast: self.cast_menu_state(),
             sub_style: self.sub_style_menu_state(),
             prefs: self.file_prefs,
+            log_colors: self.log_colors.clone(),
             subtitle_size: self.settings.subtitle_scale,
             subtitle_background: self.settings.subtitle_background,
             repeat: self.repeat,
@@ -389,6 +390,11 @@ impl App {
             Action::Aspect(_) => {}
             Action::ToggleFillScreen => self.execute(Command::ToggleFillScreen),
             Action::Rotate(degrees) => self.rotate_video(degrees),
+            Action::LogColors(choice) => self.set_log_colors(choice),
+            Action::LoadLut => {
+                self.lut_target = self.info.as_ref().map(|info| info.loaded_at);
+                dialogs::pick_file(self.hwnd, WM_FILE_PICKED, PickKind::Lut)
+            }
             Action::Projection(choice) => self.set_projection_choice(choice),
             Action::ResetView => self.execute(Command::ResetView),
             Action::ToggleLevelHorizon => {

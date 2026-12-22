@@ -156,6 +156,17 @@ final class LoopOnTheSeekBarTests: XCTestCase {
         }
     }
 
+    @Test func logColorsListEveryFormatAndOnlyVideoCanUseThem() {
+        let s = state { $0.logColors = "vlog" }
+        let entries = MenuModel.logColors(s)
+        // Off, the formats of the core, a separator, the file picker.
+        #expect(entries.count == logColorFormats().count + 3)
+        #expect(entries.compactMap { if case .item(_, let t, true, _, _) = $0 { t } else { nil } } == ["Panasonic V-Log"])
+        guard case .item(.loadLut, _, _, true, _) = entries.last! else { Issue.record("no LUT entry"); return }
+        let audio = state { $0.profile = mediaProfile(kind: .audio, duration: 0, image: nil) }
+        guard case .item(_, _, _, false, _) = MenuModel.logColors(audio)[0] else { Issue.record("still enabled"); return }
+    }
+
     @Test func playbackShowsTheLoopStateAndWhatThePlaylistAllows() {
         var s = state { $0.playlistCount = 1 }
         for (loop, key, checked) in [(AbLoop.off, Key.menuRepeatAb, false), (.point(1), .menuSetPointB, true), (.range(1, 2), .menuClearAb, true)] {

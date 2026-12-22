@@ -460,3 +460,44 @@ fn sphere_shaders_are_valid_glsl() {
         }
     }
 }
+
+#[test]
+fn eac_shader_faces_match_core_geometry() {
+    use lanterna_core::video360::gopro::geometry::{EacLayout, Face};
+    let l = EacLayout::max_5k();
+    let face_fn = super::shaders::FRAGMENT_SOURCE
+        .split("EacFace eac_face(")
+        .nth(1)
+        .and_then(|s| s.split("vec4 eac_tap(").next())
+        .expect("eac_face in Linux fragment shader");
+    let vec_lit = |v: [f64; 3]| format!("vec3({:.1}, {:.1}, {:.1})", v[0], v[1], v[2]);
+    for face in Face::ALL {
+        let (a, r, u) = face.frame();
+        let (x0, w, seam) = face.slot(&l);
+        let strip = format!("{}.0", face.strip());
+        let x0_expr = if x0 == 0.0 {
+            "0.0"
+        } else if (x0 - f64::from(l.core + l.overlap)).abs() < 1e-6 {
+            "outer"
+        } else {
+            "outer + centre"
+        };
+        let w_expr = if (w - f64::from(l.core + l.overlap)).abs() < 1e-6 {
+            "outer"
+        } else {
+            "centre"
+        };
+        let expected = format!(
+            "EacFace({}, {}, {}, {strip}, {x0_expr}, {w_expr}, {seam})",
+            vec_lit(a),
+            vec_lit(r),
+            vec_lit(u),
+        );
+        assert!(
+            face_fn.contains(&expected),
+            "missing {expected} in eac_face:\n{face_fn}"
+        );
+    }
+    assert_eq!(SpherePass::texture_size(l.frame_size(), 8192), (8192, 1344));
+    assert_eq!(SpherePass::texture_size(l.frame_size(), 4096), (4096, 672));
+}

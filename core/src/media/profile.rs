@@ -28,6 +28,8 @@ pub struct MediaProfile {
     pub rotate: bool,
     /// The picture can be shown as a sphere.
     pub view360: bool,
+    /// A log recording can be converted to Rec.709.
+    pub log_colors: bool,
     /// Subtitles can be generated from the speech.
     pub speech: bool,
     /// Episodes, intros and the next-episode countdown apply.
@@ -64,6 +66,7 @@ impl MediaProfile {
         fill_screen: true,
         rotate: true,
         view360: true,
+        log_colors: true,
         speech: true,
         series: true,
         auto_hide: true,
@@ -88,6 +91,7 @@ impl MediaProfile {
         fill_screen: false,
         rotate: false,
         view360: false,
+        log_colors: false,
         speech: false,
         series: false,
         auto_hide: false,
@@ -112,6 +116,7 @@ impl MediaProfile {
         fill_screen: false,
         rotate: true,
         view360: true,
+        log_colors: false,
         speech: false,
         series: false,
         auto_hide: true,

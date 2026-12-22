@@ -62,6 +62,23 @@ impl Inner {
         self.refresh_menu();
     }
 
+    pub(crate) fn load_lut_dialog(self: &Rc<Self>) {
+        // The file the dialog was opened for: it can return after the next one began.
+        let Some(loaded_at) = self.controller.media().map(|m| m.loaded_at) else {
+            return;
+        };
+        self.pick_file(
+            lut_dialog(),
+            move |i, path| {
+                i.set_log_colors_for(
+                    loaded_at,
+                    lanterna_core::media::log_video::LogColors::Lut(path),
+                )
+            },
+            i18n::error_open,
+        );
+    }
+
     pub(crate) fn load_subtitles_dialog(self: &Rc<Self>) {
         self.pick_file(
             subtitles_dialog(),
