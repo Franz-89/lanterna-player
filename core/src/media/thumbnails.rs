@@ -25,6 +25,7 @@ use crate::media::formats::MediaKind;
 use crate::media::tracks::TrackKind;
 use crate::media::{address, split};
 use crate::video360::dji;
+use crate::video360::gopro;
 use crate::video360::insta360::open::mpv_quote;
 use crate::video360::insta360::{self, Layout, TrailerInfo};
 use crate::video360::projection::{DualFisheye, FisheyeLens};
@@ -252,14 +253,20 @@ fn thumbnail_version_tag(path: &Path) -> &'static str {
         "-osvv3"
     } else if insta360::is_insta360_name(path) {
         "-i360v1"
+    } else if gopro::is_max_name(path) {
+        "-maxv1"
     } else {
         ""
     }
 }
 
+/// The thumbnail filter of the last file asked for, with the identity (`file_key`) it was made
+/// for: a file replaced in place gets a new one.
+type FilterMemo = Option<(PathBuf, String, Option<String>)>;
+
 fn worker_loop(inner: &Inner, mpv: &Mpv, work: &Path) {
     // The Insta360 filter of the file of the last request, so scrubbing one file reads its trailer once.
-    let mut filters: Option<(PathBuf, Option<String>)> = None;
+    let mut filters: FilterMemo = None;
     loop {
         let job = {
             let mut q = lock(&inner.queue);
@@ -283,7 +290,7 @@ fn produce(
     mpv: &Mpv,
     work: &Path,
     job: &Job,
-    filters: &mut Option<(PathBuf, Option<String>)>,
+    filters: &mut FilterMemo,
 ) -> Result<Option<PathBuf>> {
     if job.out.is_file() {
         return Ok(Some(job.out.clone()));
@@ -390,14 +397,16 @@ fn cover_options(remote: bool) -> String {
 /// Fraction of a lens circle's diameter that a thumbnail shows (the middle, where distortion is lowest).
 const FISHEYE_CROP: f64 = 0.6;
 
-fn cached_filter(cache: &mut Option<(PathBuf, Option<String>)>, path: &Path) -> Option<String> {
-    if let Some((cached, filter)) = cache
+fn cached_filter(cache: &mut FilterMemo, path: &Path) -> Option<String> {
+    let key = file_key(path).unwrap_or_default();
+    if let Some((cached, cached_key, filter)) = cache
         && cached == path
+        && *cached_key == key
     {
         return filter.clone();
     }
-    let filter = insta360_filter(path);
-    *cache = Some((path.to_path_buf(), filter.clone()));
+    let filter = insta360_filter(path).or_else(|| gopro_filter(path));
+    *cache = Some((path.to_path_buf(), key, filter.clone()));
     filter
 }
 
@@ -445,6 +454,20 @@ fn insta360_filter(path: &Path) -> Option<String> {
         ""
     };
     Some(format!("{vid}vf={}", mpv_quote(&vf)))
+}
+
+/// The file-local options of a thumbnail of a GoPro MAX file: a 16:9 piece from the middle of the front
+/// face, the centre of the first video track (the only one played). `None` for other files.
+fn gopro_filter(path: &Path) -> Option<String> {
+    let layout = gopro::inspect(path)?.layout;
+    let (w, h) = (layout.width(), layout.height);
+    let (cw, ch) = (960, 540);
+    let vf = format!(
+        "crop={cw}:{ch}:{}:{},scale=320:-2",
+        (w - cw) / 2,
+        (h - ch) / 2
+    );
+    Some(format!("vid=1,vf={}", mpv_quote(&vf)))
 }
 
 /// The lens that looks forward: the one whose yaw is nearest 0 (the first on a tie).

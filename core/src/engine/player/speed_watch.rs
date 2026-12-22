@@ -175,6 +175,8 @@ impl Shared {
             merged_size: None,
             merged: false,
             preview: None,
+            default_audio: None,
+            eac: false,
         };
         // Read before the file lock: no lock is held while mpv is asked.
         let cast = self.read_cast_media().ok();

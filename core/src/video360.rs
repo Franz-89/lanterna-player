@@ -2,6 +2,7 @@
 //! levelling and the view state.
 
 pub mod dji;
+pub mod gopro;
 pub mod horizon;
 pub mod insta360;
 pub mod look;

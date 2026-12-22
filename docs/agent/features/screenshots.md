@@ -5,7 +5,7 @@ description: Saving the current video frame as a PNG in Pictures/Lanterna: share
 tags: [screenshot, core, platform]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T23:20:55+01:00
+timestamp: 2026-12-22T01:04:41+01:00
 covers: [windows/src/video/screenshot.rs]
 src_hash: 385a18a246dc
 ---
@@ -22,6 +22,8 @@ CONTRACT: UniFFI `screenshot_file_name`, `screenshot_file_path` (macos/ffi/src/f
 RULES:
 - Same name rule on every platform (Windows' forbidden set covers the other two); file names stay far below the 255-byte limit of APFS/ext4.
 - mpv overwrites silently, so the core makes names unique; never build the name in the app.
+- While the Windows 360 shader draws the view (`V360.active`, not `render_api`) the capture is mpv's `window` mode, the picture on screen at the window size (subtitles hidden for the capture, as in `video`); `video` would render the view at the merged source size (GoPro MAX 8192x1344: seconds to encode, a strip of the sphere). Flat videos and 360 set to Off use `video` at source size.
+- `Player::screenshot` returns `Ok` only when the file holds bytes; otherwise it removes the file and returns an error (the apps show the failure notice), so an empty PNG is never left.
 - No file is written for audio files or when no video is loaded.
 - Per platform (what differs):
   - Title: Windows uses the window title (`self.title`), macOS `WindowTitle.make(mediaTitle:path:)`, Linux the file stem of the media path. The three can name the same shot differently.

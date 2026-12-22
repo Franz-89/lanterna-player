@@ -25,7 +25,9 @@ pub(super) fn container_for_extension(path: &Path) -> Option<Container> {
 
 /// Whether [`detect`] looks at files like `path` (by extension).
 pub(crate) fn applies_to(path: &Path) -> bool {
-    container_for_extension(path).is_some() || insta360::is_insta360_name(path)
+    container_for_extension(path).is_some()
+        || insta360::is_insta360_name(path)
+        || gopro::is_max_name(path)
 }
 
 /// Spherical metadata of the file at `path`, `None` for flat videos, unsupported containers and
@@ -34,6 +36,9 @@ pub(crate) fn applies_to(path: &Path) -> bool {
 pub fn detect(path: &Path) -> Option<Projection> {
     if insta360::is_insta360_name(path) {
         return detect_insta360(path);
+    }
+    if gopro::is_max_name(path) {
+        return gopro::inspect(path).map(|_| Projection::eac());
     }
     container_for_extension(path)?;
     let mut f = File::open(path).ok()?;
