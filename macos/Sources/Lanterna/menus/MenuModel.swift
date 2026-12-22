@@ -432,9 +432,9 @@ enum MenuModel {
         ]
     }
 
-    /// "Normale", "0,75×", "1,5×".
+    /// The normal-speed word, or the speed with the decimal separator of the interface language ("0.75×", "0,75×").
     static func speedLabel(_ v: Double) -> String {
         if abs(v - 1) < 1e-9 { return Strings.speedNormalLabel }
-        return v.formatted(.number.precision(.fractionLength(0...2)).locale(Locale(identifier: "it_IT"))) + "×"
+        return Strings.format(.speedLabel, ["value": Strings.decimal(v)])
     }
 }

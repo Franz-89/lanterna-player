@@ -207,6 +207,8 @@ fn run_start(job: &CastJob, recasts: &Recasts) {
     }
     let mut config = ControllerConfig::new(job.ffmpeg.clone());
     config.encoders = encoders;
+    // Stopping the cast ends the wait for a route that a previous cast still holds.
+    config.cancel = Some(Arc::clone(&job.cancel));
     config.on_ffmpeg = Some(FfmpegObserver(Arc::new(|info| {
         // The transcoder logs the command line itself at INFO.
         log::debug!(
@@ -283,7 +285,7 @@ pub(crate) fn firewall_access(
         return Err(Failure::NotStarted);
     }
     if step == FirewallStep::AskThenAllow {
-        let result = firewall::request_allow(exe);
+        let result = firewall::request_allow(exe, cancel);
         if let Err(e) = &result {
             log::warn!("cannot add the LAN firewall rule: {e}");
         }

@@ -1,5 +1,8 @@
 name: Linux
 
+# The native build, clippy and tests run in ci.yml (job `linux`). This workflow only builds the
+# Flatpak bundle, when something it packages changes.
+
 on:
   push:
     branches: [main, linux-development]
@@ -17,56 +20,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The app needs GTK >= 4.20 and libadwaita >= 1.8, newer than Ubuntu runners ship, so the native
-  # job runs in a Fedora container. libmpv is loaded at run time, so no mpv package is needed to
-  # build or to run the tests that do not play video.
-  native:
-    name: Native (build, clippy, test, fmt)
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    container: fedora:latest
-    steps:
-      - name: Install build dependencies
-        id: deps
-        run: |
-          dnf install -y --setopt=install_weak_deps=False gcc git rustup \
-            gtk4-devel libadwaita-devel libepoxy-devel libsecret-devel pkgconf-pkg-config glslang
-          rustup-init -y --profile minimal --component clippy,rustfmt
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          pkg-config --atleast-version=4.20 gtk4
-          pkg-config --atleast-version=1.8 libadwaita-1
-      - uses: actions/checkout@v7
-      - uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            linux/target
-          key: native-${{ hashFiles('linux/Cargo.lock', 'core/Cargo.toml') }}-${{ github.sha }}
-          restore-keys: |
-            native-${{ hashFiles('linux/Cargo.lock', 'core/Cargo.toml') }}-
-            native-
-      - name: Build
-        id: build
-        working-directory: linux
-        run: cargo build --locked --all-targets --color never
-      - name: Clippy
-        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
-        working-directory: linux
-        run: cargo clippy --locked --all-targets --color never -- -D warnings
-      - name: Test
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        working-directory: linux
-        run: cargo test --locked --color never -- --test-threads=1
-      - name: Core tests
-        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
-        # Playback tests skip themselves without libmpv; what runs here is the pure logic.
-        run: cargo test --locked -p lanterna-core --color never -- --test-threads=1
-      - name: Format
-        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
-        working-directory: linux
-        run: cargo fmt --check
-
   flatpak:
     name: Flatpak (x86_64)
     runs-on: ubuntu-latest

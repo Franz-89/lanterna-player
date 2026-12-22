@@ -301,10 +301,14 @@ fn navigate_from(
 
 // ---------------------------------------------------------------------------- the root
 
+// The providers read state that lives on the UI thread, so they are not agile: COM then calls them
+// through the single-threaded apartment of the window, which `options()` asks for.
+
 #[implement(
     IRawElementProviderSimple,
     IRawElementProviderFragment,
-    IRawElementProviderFragmentRoot
+    IRawElementProviderFragmentRoot,
+    Agile = false
 )]
 struct RootProvider {
     hwnd: isize,
@@ -386,7 +390,8 @@ impl IRawElementProviderFragmentRoot_Impl for RootProvider_Impl {
     IToggleProvider,
     ISelectionItemProvider,
     IValueProvider,
-    IExpandCollapseProvider
+    IExpandCollapseProvider,
+    Agile = false
 )]
 struct ElementProvider {
     hwnd: isize,

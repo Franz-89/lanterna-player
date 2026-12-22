@@ -2,15 +2,12 @@ import Foundation
 import ImageIO
 import LanternaCore
 
-/// Makes the thumbnails of the "Continue watching" rows with its own generator (its own libmpv instance, created on
-/// the first request and dropped when a file starts to play so that playback carries no extra weight). The JPEG
+/// Makes the thumbnails of the "Continue watching" rows with the background generator of `ThumbnailService`. The JPEG
 /// files are cached on disk; decoding happens here, off the main thread.
 final class RecentThumbnails: @unchecked Sendable {
     private let queue = DispatchQueue(label: "lanterna.recent-thumbnails", qos: .utility)
     private let lock = NSLock()
     private var token = 0
-    private var generator: ThumbnailGenerator?
-    private var unavailable = false
 
     /// Produces the pictures of `items` one after the other; `done` runs on the main thread for each one.
     func request(_ items: [(path: String, position: Double)], done: @escaping (String, Double, CGImage) -> Void) {
@@ -27,35 +24,15 @@ final class RecentThumbnails: @unchecked Sendable {
         }
     }
 
-    /// Cancels what is queued and frees the generator.
+    /// Cancels what is queued. The generator is not dropped here: the service releases it when it has been idle.
     func stop() {
         lock.withLock { token += 1 }
-        queue.async { [self] in
-            generator?.shutdown()
-            generator = nil
-        }
     }
 
     private func image(_ path: String, _ position: Double) -> CGImage? {
-        if unavailable { return nil }
-        if generator == nil {
-            do {
-                generator = try ThumbnailGenerator(libmpvPath: LibMpv.path, cacheDir: Self.cacheDir.path)
-            } catch {
-                Log.error("thumbnails unavailable: \(error)")
-                unavailable = true
-                return nil
-            }
-        }
-        guard let file = try? generator?.thumbnailAt(path: path, secs: position) else { return nil }
+        guard let file = try? ThumbnailService.shared.with(.background, { try $0.thumbnailAt(path: path, secs: position) }) else { return nil }
         let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
         guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: file) as CFURL, nil) else { return nil }
         return CGImageSourceCreateImageAtIndex(source, 0, options)
-    }
-
-    static var cacheDir: URL {
-        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        return base.appendingPathComponent("Lanterna/thumbnails", isDirectory: true)
     }
 }

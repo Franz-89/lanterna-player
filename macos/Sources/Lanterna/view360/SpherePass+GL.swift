@@ -33,9 +33,11 @@ extension SpherePass {
     }
 
     func build() -> Bool {
-        guard let vs = compile(GLenum(GL_VERTEX_SHADER), Self.vertexSource),
-            let fs = compile(GLenum(GL_FRAGMENT_SHADER), Self.fragmentSource)
-        else { return false }
+        guard let vs = compile(GLenum(GL_VERTEX_SHADER), Self.vertexSource) else { return false }
+        guard let fs = compile(GLenum(GL_FRAGMENT_SHADER), Self.fragmentSource) else {
+            glDeleteShader(vs)
+            return false
+        }
         let prog = glCreateProgram()
         glAttachShader(prog, vs)
         glAttachShader(prog, fs)

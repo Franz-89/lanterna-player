@@ -17,8 +17,11 @@ use lanterna_core::media::sleep::SleepAction;
 const DESTINATION: &str = "org.freedesktop.login1";
 const PATH: &str = "/org/freedesktop/login1";
 const INTERFACE: &str = "org.freedesktop.login1.Manager";
-/// How long a call to logind may take before it counts as failed.
+/// How long a `Can...` call to logind may take before it counts as failed.
 const TIMEOUT_MS: i32 = 3000;
+/// How long an action may take: logind can wait for the user to confirm it through the session's
+/// authentication agent.
+const ACTION_TIMEOUT_MS: i32 = 120_000;
 
 /// What the sleep timer asks of the system.
 pub trait Power {
@@ -30,8 +33,10 @@ pub trait Power {
     fn can_suspend(&self) -> bool;
     /// The system lets this session power off.
     fn can_shutdown(&self) -> bool;
-    fn suspend(&self) -> io::Result<()>;
-    fn shutdown(&self) -> io::Result<()>;
+    /// Starts the suspend without blocking; `done` gets the result when logind has answered.
+    fn suspend(&self, done: Box<dyn FnOnce(io::Result<()>)>);
+    /// Starts the power off without blocking; `done` gets the result when logind has answered.
+    fn shutdown(&self, done: Box<dyn FnOnce(io::Result<()>)>);
 }
 
 impl dyn Power {
@@ -83,33 +88,37 @@ async fn can_async(method: &str) -> bool {
     }
 }
 
-/// A call of the logind manager on the system bus (for the actions, which run on their own).
-fn call(method: &str, args: Option<&glib::Variant>) -> Result<glib::Variant, glib::Error> {
-    let bus = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE)?;
-    bus.call_sync(
-        Some(DESTINATION),
-        PATH,
-        INTERFACE,
-        method,
-        args,
-        None,
-        gio::DBusCallFlags::NONE,
-        TIMEOUT_MS,
-        gio::Cancellable::NONE,
-    )
-}
-
 /// What a `Can...` answer means: "yes" and "challenge" (the system asks the user to confirm) allow
 /// the action; "no" and "na" do not.
 pub fn allows(answer: &str) -> bool {
     matches!(answer, "yes" | "challenge")
 }
 
-fn act(method: &str) -> io::Result<()> {
-    // `true`: logind may ask the user to confirm through the session's authentication agent.
-    call(method, Some(&(true,).to_variant()))
-        .map(|_| ())
-        .map_err(|e| io::Error::other(e.to_string()))
+/// One action on the system bus, without blocking the main loop; `done` gets the outcome.
+fn act(method: &'static str, done: Box<dyn FnOnce(io::Result<()>)>) {
+    glib::spawn_future_local(async move {
+        let reply = async {
+            let bus = gio::bus_get_future(gio::BusType::System).await?;
+            // `true`: logind may ask the user to confirm through the session's authentication agent.
+            bus.call_future(
+                Some(DESTINATION),
+                PATH,
+                INTERFACE,
+                method,
+                Some(&(true,).to_variant()),
+                None,
+                gio::DBusCallFlags::NONE,
+                ACTION_TIMEOUT_MS,
+            )
+            .await
+        }
+        .await;
+        done(
+            reply
+                .map(|_| ())
+                .map_err(|e| io::Error::other(e.to_string())),
+        );
+    });
 }
 
 impl Power for SystemPower {
@@ -133,12 +142,12 @@ impl Power for SystemPower {
         self.shutdown.get().unwrap_or(false)
     }
 
-    fn suspend(&self) -> io::Result<()> {
-        act("Suspend")
+    fn suspend(&self, done: Box<dyn FnOnce(io::Result<()>)>) {
+        act("Suspend", done)
     }
 
-    fn shutdown(&self) -> io::Result<()> {
-        act("PowerOff")
+    fn shutdown(&self, done: Box<dyn FnOnce(io::Result<()>)>) {
+        act("PowerOff", done)
     }
 }
 
@@ -162,13 +171,13 @@ pub mod fake {
         fn can_shutdown(&self) -> bool {
             self.shutdown_ok
         }
-        fn suspend(&self) -> io::Result<()> {
+        fn suspend(&self, done: Box<dyn FnOnce(io::Result<()>)>) {
             self.calls.borrow_mut().push("suspend");
-            Ok(())
+            done(Ok(()));
         }
-        fn shutdown(&self) -> io::Result<()> {
+        fn shutdown(&self, done: Box<dyn FnOnce(io::Result<()>)>) {
             self.calls.borrow_mut().push("shutdown");
-            Ok(())
+            done(Ok(()));
         }
     }
 }

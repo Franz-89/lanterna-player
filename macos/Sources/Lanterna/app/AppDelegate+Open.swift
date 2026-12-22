@@ -46,6 +46,8 @@ extension AppDelegate {
                 self?.openRefused("unsupported RAW format (\(maker))", notice: Strings.unsupportedRaw(maker))
             },
             failed: { [weak self] message in self?.openFailed("\(Strings.cannotOpen): \(message)") })
+        // The open is pending now: a gear panel that is up greys what needs a settled file.
+        controls.refreshGear()
     }
 
     /// The sheet of the window: "Play at full resolution" is the default button, Esc keeps the preview. With no

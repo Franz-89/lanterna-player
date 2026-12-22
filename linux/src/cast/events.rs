@@ -236,6 +236,8 @@ pub(super) fn run_start(job: &CastJob, recasts: &Recasts) {
     );
     let mut config = ControllerConfig::new(ffmpeg);
     config.encoders = encoders;
+    // A connect that waits for the shared TV listener gives up as soon as this cast is dropped.
+    config.cancel = Some(Arc::clone(&job.cancel));
     config.on_ffmpeg = Some(FfmpegObserver(Arc::new(|info| {
         // The transcoder logs the command line itself at INFO.
         log::debug!(
