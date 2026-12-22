@@ -479,19 +479,10 @@ impl Inner {
         if starts.is_empty() {
             return;
         }
-        let current = starts
-            .iter()
-            .rposition(|&start| start <= position + 0.05)
-            .unwrap_or(0);
-        let target = if delta > 0 {
-            if current + 1 >= starts.len() {
-                return;
-            }
-            current + 1
-        } else if position - starts[current] > 3.0 {
-            current
-        } else {
-            current.saturating_sub(1)
+        let Some(target) =
+            lanterna_core::media::chapters::step_target(&starts, position, delta > 0)
+        else {
+            return;
         };
         if delta > 0 {
             self.controller.next_chapter();

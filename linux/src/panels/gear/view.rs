@@ -88,12 +88,10 @@ pub(super) fn audio_summary(s: &MenuState) -> String {
 
 /// "Chapter N" for a generic title, "Chapter N: title" for a meaningful one.
 pub(crate) fn chapter_label(index: usize, title: &str) -> String {
-    let title = title.trim();
-    if lanterna_core::media::chapters::is_generic_title(title) {
-        i18n::chapter(index, "")
-    } else {
-        i18n::chapter(index, title)
-    }
+    i18n::chapter(
+        index,
+        lanterna_core::media::chapters::shown_title(title).unwrap_or(""),
+    )
 }
 
 /// What the timer is set to, for the row of the root page.

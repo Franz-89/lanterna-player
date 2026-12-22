@@ -27,6 +27,7 @@
 
 mod about;
 mod address;
+mod chapters;
 mod error;
 mod functions;
 mod intro;
