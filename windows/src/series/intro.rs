@@ -47,8 +47,7 @@ impl App {
         if let Some(session) = &self.series.intro.session {
             return session.clone();
         }
-        let ffmpeg = crate::speech::procs::bundled_ffmpeg();
-        let scanner = DiskScanner::new(self.intro_dir(), ffmpeg);
+        let scanner = DiskScanner::new(self.intro_dir(), crate::speech::procs::bundled_ffmpeg);
         let events = Arc::clone(&self.events);
         let session = IntroSession::new(
             Arc::new(scanner),

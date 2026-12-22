@@ -107,7 +107,7 @@ impl Inner {
         if let Some(session) = &self.series.borrow().intro.session {
             return session.clone();
         }
-        let scanner = DiskScanner::new(self.intro_dir(), crate::cast::find_ffmpeg())
+        let scanner = DiskScanner::new(self.intro_dir(), crate::cast::find_ffmpeg)
             .with_thread_hook(lower_priority);
         let bridge = self.controller.bridge();
         let session = IntroSession::new(

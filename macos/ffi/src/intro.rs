@@ -134,7 +134,7 @@ impl SeriesIntro {
         let ffmpeg = ffmpeg_path.filter(|p| !p.is_empty()).map(PathBuf::from);
         Arc::new(SeriesIntro {
             session: IntroSession::new(
-                Arc::new(DiskScanner::new(dir, ffmpeg)),
+                Arc::new(DiskScanner::new(dir, move || ffmpeg.clone())),
                 Arc::new(move |report| tell(observer.as_ref(), report)),
             ),
         })
