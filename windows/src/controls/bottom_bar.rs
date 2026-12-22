@@ -85,6 +85,14 @@ pub struct BarView {
     pub has_next: bool,
     pub has_subtitles: bool,
     pub subtitles_on: bool,
+    pub is_360: bool,
+    pub loading: bool,
+    /// True when the loaded image is zoomed past Fit (clicking Zoom returns to Fit).
+    pub image_zoomed: bool,
+    /// True when the slideshow is currently running.
+    pub slideshow: bool,
+    /// True when the playlist has more than one entry and can start a slideshow.
+    pub can_slideshow: bool,
     pub gear_open: bool,
     /// A TV is known: the cast button is shown.
     pub cast_available: bool,
@@ -106,12 +114,15 @@ pub enum BarMode {
     Pip,
     /// Single row of controls to the right of the cover in the compact audio window.
     Audio,
+    /// Floating image controls: navigation, optional animation playback/timeline, zoom, rotate,
+    /// slideshow, settings and fullscreen.
+    Image,
 }
 
 impl BarMode {
     pub fn height(self) -> f32 {
         match self {
-            BarMode::Full => theme::BAR_H,
+            BarMode::Full | BarMode::Image => theme::BAR_H,
             BarMode::Pip => theme::PIP_BAR_H,
             BarMode::Audio => theme::AUDIO_BAR_H,
         }
@@ -119,7 +130,7 @@ impl BarMode {
 
     pub fn margin(self) -> f32 {
         match self {
-            BarMode::Full => theme::BAR_MARGIN,
+            BarMode::Full | BarMode::Image => theme::BAR_MARGIN,
             BarMode::Pip => theme::PIP_BAR_MARGIN,
             BarMode::Audio => theme::AUDIO_PAD,
         }
@@ -133,6 +144,8 @@ pub struct LayoutParams {
     pub mode: BarMode,
     pub pip_allowed: bool,
     pub cast: bool,
+    pub play_pause: bool,
+    pub timeline: bool,
     pub volume_expand_t: f32,
     pub elapsed_w: f32,
     pub total_w: f32,
@@ -145,6 +158,8 @@ impl Default for LayoutParams {
             mode: BarMode::Full,
             pip_allowed: true,
             cast: false,
+            play_pause: true,
+            timeline: true,
             volume_expand_t: 0.0,
             elapsed_w: 48.0,
             total_w: 56.0,
@@ -170,22 +185,35 @@ pub fn compute_layout_with(width: f32, mode: BarMode, cast: bool) -> Vec<(Widget
 }
 
 /// Computes panel-local widget rectangles for `p`.
+#[cfg(test)]
 pub fn compute_layout_params(p: &LayoutParams) -> Vec<(WidgetId, Rect)> {
+    compute_layout_with_width(p).1
+}
+
+/// Computes `(bar_width, widget_rects)` for `p`. Without a timeline in [`BarMode::Image`], the
+/// returned bar width is shrunk to its visible content so the compositor centres it.
+pub fn compute_layout_with_width(p: &LayoutParams) -> (f32, Vec<(WidgetId, Rect)>) {
     use theme::*;
+    if p.mode == BarMode::Image {
+        return compute_image_layout(p);
+    }
     let cy = p.mode.height() / 2.0;
     if p.mode == BarMode::Pip {
         let btn = |x: f32, w: f32, h: f32| Rect::new(x, cy - h / 2.0, w, h);
-        return vec![
-            (WidgetId::Restore, btn(6.0, BUTTON_SIZE, BUTTON_SIZE)),
-            (
-                WidgetId::PlayPause,
-                btn((p.width - PLAY_SIZE) / 2.0, PLAY_SIZE, PLAY_SIZE),
-            ),
-            (
-                WidgetId::Close,
-                btn(p.width - 6.0 - BUTTON_SIZE, BUTTON_SIZE, BUTTON_SIZE),
-            ),
-        ];
+        return (
+            p.width,
+            vec![
+                (WidgetId::Restore, btn(6.0, BUTTON_SIZE, BUTTON_SIZE)),
+                (
+                    WidgetId::PlayPause,
+                    btn((p.width - PLAY_SIZE) / 2.0, PLAY_SIZE, PLAY_SIZE),
+                ),
+                (
+                    WidgetId::Close,
+                    btn(p.width - 6.0 - BUTTON_SIZE, BUTTON_SIZE, BUTTON_SIZE),
+                ),
+            ],
+        );
     }
 
     let is_audio = p.mode == BarMode::Audio;
@@ -353,7 +381,181 @@ pub fn compute_layout_params(p: &LayoutParams) -> Vec<(WidgetId, Rect)> {
         WidgetId::Seek,
         Rect::new(seek_x, cy - SEEK_TRACK_H / 2.0, seek_w, SEEK_TRACK_H),
     ));
-    out
+    (p.width, out)
+}
+
+fn compute_image_layout(p: &LayoutParams) -> (f32, Vec<(WidgetId, Rect)>) {
+    use theme::*;
+    let cy = p.mode.height() / 2.0;
+    let pad = BAR_PAD;
+    let btn_s = BUTTON_SIZE;
+    let play_s = PLAY_SIZE;
+    let btn_gap = BAR_BUTTON_GAP;
+    let group_gap = 8.0;
+    let seek_min = SEEK_MIN_W;
+    let seek_gap = pad + BAR_KNOB_HOVER_R;
+    let elapsed_w = p.elapsed_w.max(36.0);
+    let total_w = p.total_w.max(40.0);
+
+    let mut show_total = p.timeline;
+    let mut show_elapsed = p.timeline;
+    let mut show_rotate = true;
+    let mut show_zoom = true;
+    let mut show_skip = true;
+
+    let left_width = |skip: bool| -> f32 {
+        let mut w = 0.0;
+        let mut count = 0;
+        if skip {
+            w += btn_s + btn_gap + btn_s;
+            count += 2;
+        }
+        if p.play_pause {
+            if count > 0 {
+                w += btn_gap;
+            }
+            w += play_s;
+        }
+        w
+    };
+
+    let right_width = |zoom: bool, rotate: bool| -> f32 {
+        let count = 3 + usize::from(zoom) + usize::from(rotate);
+        count as f32 * btn_s + (count - 1) as f32 * btn_gap
+    };
+
+    let required = |skip: bool, elapsed: bool, total: bool, zoom: bool, rotate: bool| -> f32 {
+        let lw = left_width(skip);
+        let rw = right_width(zoom, rotate);
+        if p.timeline {
+            let before_seek = lw
+                + if elapsed {
+                    (if lw > 0.0 { group_gap } else { 0.0 }) + elapsed_w
+                } else {
+                    0.0
+                };
+            let after_seek = if total {
+                seek_gap + total_w + group_gap + rw + pad
+            } else {
+                seek_gap + rw + pad
+            };
+            pad + before_seek
+                + if before_seek > 0.0 {
+                    seek_gap
+                } else {
+                    BAR_KNOB_HOVER_R
+                }
+                + seek_min
+                + after_seek
+        } else {
+            let mid_gap = if lw > 0.0 { group_gap } else { 0.0 };
+            pad + lw + mid_gap + rw + pad
+        }
+    };
+
+    let fits = |skip: bool, elapsed: bool, total: bool, zoom: bool, rotate: bool| -> bool {
+        required(skip, elapsed, total, zoom, rotate) <= p.width + 0.01
+    };
+
+    // Narrow hiding order: Total, Elapsed, Rotate, Zoom, Previous/Next (together).
+    if show_total && !fits(show_skip, show_elapsed, show_total, show_zoom, show_rotate) {
+        show_total = false;
+    }
+    if show_elapsed && !fits(show_skip, show_elapsed, show_total, show_zoom, show_rotate) {
+        show_elapsed = false;
+    }
+    if show_rotate && !fits(show_skip, show_elapsed, show_total, show_zoom, show_rotate) {
+        show_rotate = false;
+    }
+    if show_zoom && !fits(show_skip, show_elapsed, show_total, show_zoom, show_rotate) {
+        show_zoom = false;
+    }
+    if show_skip && !fits(show_skip, show_elapsed, show_total, show_zoom, show_rotate) {
+        show_skip = false;
+    }
+
+    let bar_w = if p.timeline {
+        p.width
+    } else {
+        required(show_skip, show_elapsed, show_total, show_zoom, show_rotate).min(p.width)
+    };
+
+    let box_at = |x: f32, side: f32| Rect::new(x, cy - side / 2.0, side, side);
+    let mut out = Vec::new();
+    let mut x = pad;
+    let mut left_any = false;
+    if show_skip {
+        out.push((WidgetId::Previous, box_at(x, btn_s)));
+        x += btn_s + btn_gap;
+        out.push((WidgetId::Next, box_at(x, btn_s)));
+        x += btn_s;
+        left_any = true;
+    }
+    if p.play_pause {
+        if left_any {
+            x += btn_gap;
+        }
+        out.push((WidgetId::PlayPause, box_at(x, play_s)));
+        x += play_s;
+        left_any = true;
+    }
+
+    if p.timeline {
+        if show_elapsed {
+            if left_any {
+                x += group_gap;
+            }
+            out.push((WidgetId::Elapsed, Rect::new(x, cy - 16.0, elapsed_w, 32.0)));
+            x += elapsed_w;
+            left_any = true;
+        }
+        let seek_x = x + if left_any { seek_gap } else { BAR_KNOB_HOVER_R };
+        let rw = right_width(show_zoom, show_rotate);
+        let mut rx = bar_w - pad;
+        let mut r_start = rx - rw;
+        if show_zoom {
+            out.push((WidgetId::Zoom, box_at(r_start, btn_s)));
+            r_start += btn_s + btn_gap;
+        }
+        if show_rotate {
+            out.push((WidgetId::Rotate, box_at(r_start, btn_s)));
+            r_start += btn_s + btn_gap;
+        }
+        out.push((WidgetId::Slideshow, box_at(r_start, btn_s)));
+        r_start += btn_s + btn_gap;
+        out.push((WidgetId::Settings, box_at(r_start, btn_s)));
+        r_start += btn_s + btn_gap;
+        out.push((WidgetId::Fullscreen, box_at(r_start, btn_s)));
+        rx -= rw + if show_total { group_gap } else { seek_gap };
+        if show_total {
+            rx -= total_w;
+            out.push((WidgetId::Total, Rect::new(rx, cy - 16.0, total_w, 32.0)));
+            rx -= seek_gap;
+        }
+        let seek_w = (rx - seek_x).max(0.0);
+        out.push((
+            WidgetId::Seek,
+            Rect::new(seek_x, cy - SEEK_TRACK_H / 2.0, seek_w, SEEK_TRACK_H),
+        ));
+    } else {
+        if left_any {
+            x += group_gap;
+        }
+        if show_zoom {
+            out.push((WidgetId::Zoom, box_at(x, btn_s)));
+            x += btn_s + btn_gap;
+        }
+        if show_rotate {
+            out.push((WidgetId::Rotate, box_at(x, btn_s)));
+            x += btn_s + btn_gap;
+        }
+        out.push((WidgetId::Slideshow, box_at(x, btn_s)));
+        x += btn_s + btn_gap;
+        out.push((WidgetId::Settings, box_at(x, btn_s)));
+        x += btn_s + btn_gap;
+        out.push((WidgetId::Fullscreen, box_at(x, btn_s)));
+    }
+    (bar_w, out)
 }
 
 /// Width of the bar in dip for a client area `client_w` dip wide.
@@ -369,10 +571,13 @@ pub fn bar_width(client_w: f32, mode: BarMode) -> f32 {
 pub struct BottomBar {
     pub widgets: Vec<Widget>,
     pub width: f32,
+    max_width: f32,
     pub mode: BarMode,
     pip_allowed: bool,
     /// The cast button takes part in the layout.
     cast: bool,
+    play_pause: bool,
+    timeline: bool,
     volume_expand_t: f32,
     elapsed_w: f32,
     total_w: f32,
@@ -433,6 +638,15 @@ impl BottomBar {
                 WidgetId::Subtitles,
                 icon(Icon::ClosedCaption, theme::PANEL_ICON_SIZE),
             ),
+            Widget::new(WidgetId::Zoom, icon(Icon::ZoomIn, theme::PANEL_ICON_SIZE)),
+            Widget::new(
+                WidgetId::Rotate,
+                icon(Icon::RotateRight, theme::PANEL_ICON_SIZE),
+            ),
+            Widget::new(
+                WidgetId::Slideshow,
+                icon(Icon::Slideshow, theme::PANEL_ICON_SIZE),
+            ),
             Widget::new(
                 WidgetId::Settings,
                 icon(Icon::Settings, theme::PANEL_ICON_SIZE),
@@ -455,9 +669,12 @@ impl BottomBar {
         let mut bar = BottomBar {
             widgets,
             width: 0.0,
+            max_width: 0.0,
             mode: BarMode::Full,
             pip_allowed: true,
             cast: false,
+            play_pause: true,
+            timeline: true,
             volume_expand_t: 0.0,
             elapsed_w: 48.0,
             total_w: 56.0,
@@ -493,22 +710,25 @@ impl BottomBar {
         true
     }
 
-    /// Re-lays out the widgets for a bar `width` dip wide.
+    /// Re-lays out the widgets for an available bar width `width` dip.
     pub fn set_width(&mut self, width: f32) {
-        self.width = width;
+        self.max_width = width;
         self.relayout();
     }
 
     fn relayout(&mut self) {
-        let layout = compute_layout_params(&LayoutParams {
-            width: self.width,
+        let (bar_w, layout) = compute_layout_with_width(&LayoutParams {
+            width: self.max_width,
             mode: self.mode,
             pip_allowed: self.pip_allowed,
             cast: self.cast,
+            play_pause: self.play_pause,
+            timeline: self.timeline,
             volume_expand_t: self.volume_expand_t,
             elapsed_w: self.elapsed_w,
             total_w: self.total_w,
         });
+        self.width = bar_w;
         for w in &mut self.widgets {
             match layout.iter().find(|(id, _)| *id == w.id) {
                 Some((_, r)) => {
@@ -655,13 +875,19 @@ impl BottomBar {
             estimate_text_width(&probe) + theme::BAR_TIME_PAD
         });
         let pip_allowed = v.profile.pip;
+        let play_pause = v.profile.play_pause;
+        let timeline = v.profile.timeline;
         if self.cast != v.cast_available
             || self.pip_allowed != pip_allowed
+            || self.play_pause != play_pause
+            || self.timeline != timeline
             || (self.elapsed_w - next_elapsed_w).abs() > 0.5
             || (self.total_w - next_total_w).abs() > 0.5
         {
             self.cast = v.cast_available;
             self.pip_allowed = pip_allowed;
+            self.play_pause = play_pause;
+            self.timeline = timeline;
             self.elapsed_w = next_elapsed_w;
             self.total_w = next_total_w;
             self.relayout();
@@ -803,6 +1029,33 @@ impl BottomBar {
                 size: icon_s,
             };
         });
+        set(self, WidgetId::Zoom, &|w| {
+            w.enabled = v.has_media && v.profile.zoom_pan && !v.is_360;
+            w.active = v.image_zoomed;
+            w.kind = Kind::IconButton {
+                icon: if v.image_zoomed {
+                    Icon::ZoomOut
+                } else {
+                    Icon::ZoomIn
+                },
+                size: icon_s,
+            };
+        });
+        set(self, WidgetId::Rotate, &|w| {
+            w.enabled = v.has_media && v.profile.rotate && !v.is_360 && !v.loading;
+            w.kind = Kind::IconButton {
+                icon: Icon::RotateRight,
+                size: icon_s,
+            };
+        });
+        set(self, WidgetId::Slideshow, &|w| {
+            w.enabled = v.has_media && v.profile.slideshow && (v.slideshow || v.can_slideshow);
+            w.active = v.slideshow;
+            w.kind = Kind::IconButton {
+                icon: Icon::Slideshow,
+                size: icon_s,
+            };
+        });
         set(self, WidgetId::Settings, &|w| {
             w.enabled = v.has_media;
             w.active = v.gear_open;
@@ -874,7 +1127,7 @@ pub fn draw_widget(c: &Canvas, w: &Widget) -> Result<()> {
             }
             let color = if !w.enabled {
                 theme::ICON_DISABLED
-            } else if w.id == WidgetId::Cast && w.active {
+            } else if matches!(w.id, WidgetId::Cast | WidgetId::Slideshow) && w.active {
                 theme::WARM
             } else {
                 theme::ICON
@@ -885,7 +1138,7 @@ pub fn draw_widget(c: &Canvas, w: &Widget) -> Result<()> {
                 0.0
             };
             c.icon_rotated(*icon, r, *size, color, angle)?;
-            if w.id == WidgetId::Subtitles && w.active {
+            if matches!(w.id, WidgetId::Subtitles | WidgetId::Slideshow) && w.active {
                 let (cx, cy) = r.center();
                 c.fill_rrect(
                     Rect::new(

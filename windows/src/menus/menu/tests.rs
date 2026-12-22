@@ -1266,3 +1266,118 @@ fn bar_menu_anchor_sits_above_the_whole_bar() {
     assert_eq!(cy, 624);
     assert_eq!(cexcl, bar);
 }
+
+#[test]
+fn image_menu_has_navigation_slideshow_zoom_rotate_360_screenshot_and_disables_sound_subtitles_speed()
+ {
+    strings::set_language(strings::Lang::En);
+    let mut s = MenuState {
+        has_media: true,
+        profile: MediaProfile::for_kind(MediaKind::Image),
+        playlist_count: 3,
+        has_previous: true,
+        has_next: true,
+        slideshow: true,
+        image_view: Some(lanterna_core::ImageViewState {
+            scale: 0.5,
+            fit: true,
+            pannable: false,
+        }),
+        ..MenuState::default()
+    };
+    let menu = build(&s);
+
+    // Audio and Subtitles submenus are disabled; Cast and PiP disabled.
+    assert!(matches!(&menu[0], Entry::Submenu { enabled: false, .. }));
+    assert!(matches!(&menu[1], Entry::Submenu { enabled: false, .. }));
+    let subs = items(&menu, 1);
+    assert!(matches!(
+        item_with(subs, Action::LoadSubtitles),
+        Entry::Item { enabled: false, .. }
+    ));
+    assert!(matches!(
+        item_with(&menu, Action::TogglePip),
+        Entry::Item { enabled: false, .. }
+    ));
+    assert!(matches!(
+        submenu_with(&menu, strings::text(Key::MenuCast)),
+        Entry::Submenu { enabled: false, .. }
+    ));
+
+    // Playback submenu has Previous, Next, Slideshow (checked) with image-scope shortcuts, Speed disabled.
+    let playback = items(&menu, 2);
+    assert!(matches!(
+        item_with(playback, Action::PreviousFile),
+        Entry::Item { enabled: true, label, .. } if label == "Previous file\t\u{2190}"
+    ));
+    assert!(matches!(
+        item_with(playback, Action::NextFile),
+        Entry::Item { enabled: true, label, .. } if label == "Next file\t\u{2192}"
+    ));
+    assert!(matches!(
+        item_with(playback, Action::ToggleSlideshow),
+        Entry::Item { enabled: true, checked: true, label, .. } if label == "Slideshow\tSpace"
+    ));
+    assert!(matches!(
+        submenu_with(playback, strings::menu_speed()),
+        Entry::Submenu { enabled: false, .. }
+    ));
+
+    // Video submenu has Zoom (Fit checked, Actual size, Zoom in, Zoom out), Rotate (R), 360, Screenshot.
+    let video = items(&menu, 3);
+    let Entry::Submenu {
+        enabled: zoom_en,
+        items: zoom_items,
+        ..
+    } = submenu_with(video, strings::text(Key::MenuZoom))
+    else {
+        unreachable!()
+    };
+    assert!(*zoom_en);
+    assert!(matches!(
+        item_with(zoom_items, Action::ImageFit),
+        Entry::Item { enabled: true, checked: true, label, .. } if label == "Fit\tCtrl+0"
+    ));
+    assert!(matches!(
+        item_with(zoom_items, Action::ImageActualSize),
+        Entry::Item { enabled: true, checked: false, label, .. } if label == "Actual size\tZ"
+    ));
+    assert!(matches!(
+        item_with(zoom_items, Action::ImageZoomIn),
+        Entry::Item { enabled: true, label, .. } if label == "Zoom in\tCtrl++"
+    ));
+    assert!(matches!(
+        item_with(zoom_items, Action::ImageZoomOut),
+        Entry::Item { enabled: true, label, .. } if label == "Zoom out\tCtrl+-"
+    ));
+    assert!(matches!(
+        submenu_with(video, "Rotate\tR"),
+        Entry::Submenu { enabled: true, .. }
+    ));
+    assert!(matches!(
+        submenu_with(video, strings::menu_360()),
+        Entry::Submenu { enabled: true, .. }
+    ));
+    assert!(matches!(
+        item_with(video, Action::Screenshot),
+        Entry::Item { enabled: true, .. }
+    ));
+
+    // With 360 active on an image: Zoom and Rotate are disabled and Previous/Next use Timed shortcuts (P/N).
+    s.is_360 = true;
+    let menu360 = build(&s);
+    let playback360 = items(&menu360, 2);
+    assert!(matches!(
+        item_with(playback360, Action::PreviousFile),
+        Entry::Item { label, .. } if label == "Previous file\tP"
+    ));
+    let video360 = items(&menu360, 3);
+    assert!(matches!(
+        submenu_with(video360, strings::text(Key::MenuZoom)),
+        Entry::Submenu { enabled: false, .. }
+    ));
+    assert!(matches!(
+        submenu_with(video360, strings::text(Key::MenuRotate)),
+        Entry::Submenu { enabled: false, .. }
+    ));
+}

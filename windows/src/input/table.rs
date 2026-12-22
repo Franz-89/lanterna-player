@@ -3,6 +3,8 @@
 use super::types::Binding;
 use super::types::Command;
 use super::types::KeyCode;
+use super::types::KeyScope;
+use super::types::KeyScope::{Any, Image, Timed};
 use super::types::Modifier;
 use super::types::Modifier::{Alt, Ctrl, None as Plain, Shift};
 use super::types::Topic;
@@ -23,6 +25,7 @@ const fn letter(c: char) -> VIRTUAL_KEY {
 const fn row(
     key: VIRTUAL_KEY,
     modifier: Modifier,
+    scope: KeyScope,
     command: Command,
     topic: Topic,
     text: Text,
@@ -31,6 +34,7 @@ const fn row(
         key: KeyCode::Vk(key),
         modifier,
         when: When::Always,
+        scope,
         command,
         topic,
         text,
@@ -40,6 +44,7 @@ const fn row(
 const fn row_when(
     key: VIRTUAL_KEY,
     when: When,
+    scope: KeyScope,
     command: Command,
     topic: Topic,
     text: Text,
@@ -48,17 +53,19 @@ const fn row_when(
         key: KeyCode::Vk(key),
         modifier: Modifier::None,
         when,
+        scope,
         command,
         topic,
         text,
     }
 }
 
-const fn row_char(c: char, command: Command, topic: Topic, text: Text) -> Binding {
+const fn row_char(c: char, scope: KeyScope, command: Command, topic: Topic, text: Text) -> Binding {
     Binding {
         key: KeyCode::Char(c),
         modifier: Modifier::None,
         when: When::Always,
+        scope,
         command,
         topic,
         text,
@@ -71,6 +78,7 @@ pub static BINDINGS: &[Binding] = &[
     row_when(
         VK_SPACE,
         When::Unfocused,
+        Timed,
         C::TogglePause,
         T::Playback,
         Text::ShortcutPlayPause,
@@ -78,17 +86,43 @@ pub static BINDINGS: &[Binding] = &[
     row(
         letter('K'),
         Plain,
+        Any,
         C::TogglePause,
         T::Playback,
         Text::ShortcutPlayPause,
     ),
-    row_char('[', C::SpeedStep(-1), T::Playback, Text::ShortcutSpeedDown),
-    row_char('<', C::SpeedStep(-1), T::Playback, Text::ShortcutSpeedDown),
-    row_char(']', C::SpeedStep(1), T::Playback, Text::ShortcutSpeedUp),
-    row_char('>', C::SpeedStep(1), T::Playback, Text::ShortcutSpeedUp),
+    row_char(
+        '[',
+        Timed,
+        C::SpeedStep(-1),
+        T::Playback,
+        Text::ShortcutSpeedDown,
+    ),
+    row_char(
+        '<',
+        Timed,
+        C::SpeedStep(-1),
+        T::Playback,
+        Text::ShortcutSpeedDown,
+    ),
+    row_char(
+        ']',
+        Timed,
+        C::SpeedStep(1),
+        T::Playback,
+        Text::ShortcutSpeedUp,
+    ),
+    row_char(
+        '>',
+        Timed,
+        C::SpeedStep(1),
+        T::Playback,
+        Text::ShortcutSpeedUp,
+    ),
     row(
         letter('R'),
         Ctrl,
+        Any,
         C::CycleRepeat,
         T::Playback,
         Text::ShortcutRepeat,
@@ -96,6 +130,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         letter('B'),
         Plain,
+        Timed,
         C::RepeatAb,
         T::Playback,
         Text::ShortcutRepeatAb,
@@ -103,6 +138,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         letter('P'),
         Ctrl,
+        Any,
         C::ShowPlaylist,
         T::Playback,
         Text::ShortcutPlaylist,
@@ -110,6 +146,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         letter('Z'),
         Plain,
+        Timed,
         C::ToggleFillScreen,
         T::Video,
         Text::ShortcutFillScreen,
@@ -117,6 +154,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         VK_BACK,
         Plain,
+        Timed,
         C::SpeedReset,
         T::Playback,
         Text::ShortcutSpeedReset,
@@ -124,6 +162,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         VK_PRIOR,
         Plain,
+        Timed,
         C::PreviousChapter,
         T::Playback,
         Text::ShortcutPreviousChapter,
@@ -131,6 +170,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         VK_NEXT,
         Plain,
+        Timed,
         C::NextChapter,
         T::Playback,
         Text::ShortcutNextChapter,
@@ -138,6 +178,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         letter('X'),
         Plain,
+        Timed,
         C::SkipIntro,
         T::Playback,
         Text::ShortcutSkip,
@@ -145,6 +186,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         letter('X'),
         Shift,
+        Timed,
         C::MarkIntro,
         T::Playback,
         Text::ShortcutMarkIntro,
@@ -152,6 +194,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         letter('T'),
         Plain,
+        Timed,
         C::CycleSleepTimer,
         T::Playback,
         Text::ShortcutSleepTimer,
@@ -159,15 +202,24 @@ pub static BINDINGS: &[Binding] = &[
     row(
         letter('P'),
         Plain,
+        Any,
         C::PreviousFile,
         T::Playback,
         Text::AccPrevious,
     ),
-    row(letter('N'), Plain, C::NextFile, T::Playback, Text::AccNext),
+    row(
+        letter('N'),
+        Plain,
+        Any,
+        C::NextFile,
+        T::Playback,
+        Text::AccNext,
+    ),
     // Seeking
     row(
         VK_LEFT,
         Plain,
+        Timed,
         C::SeekStep(-1),
         T::Seeking,
         Text::ShortcutSeekBack,
@@ -175,6 +227,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         VK_RIGHT,
         Plain,
+        Timed,
         C::SeekStep(1),
         T::Seeking,
         Text::ShortcutSeekForward,
@@ -182,6 +235,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         letter('J'),
         Plain,
+        Timed,
         C::SeekSecs(-10.0),
         T::Seeking,
         Text::ShortcutBack10,
@@ -189,6 +243,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         letter('L'),
         Plain,
+        Timed,
         C::SeekSecs(10.0),
         T::Seeking,
         Text::ShortcutForward10,
@@ -196,6 +251,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         VK_LEFT,
         Shift,
+        Any,
         C::FrameOrMinute(-1),
         T::Seeking,
         Text::ShortcutFrameBack,
@@ -203,18 +259,21 @@ pub static BINDINGS: &[Binding] = &[
     row(
         VK_RIGHT,
         Shift,
+        Any,
         C::FrameOrMinute(1),
         T::Seeking,
         Text::ShortcutFrameForward,
     ),
     row_char(
         ',',
+        Any,
         C::FrameStep(-1),
         T::Seeking,
         Text::ShortcutFrameStepBack,
     ),
     row_char(
         '.',
+        Any,
         C::FrameStep(1),
         T::Seeking,
         Text::ShortcutFrameStepForward,
@@ -222,6 +281,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         letter('0'),
         Plain,
+        Timed,
         C::SeekPercent(0),
         T::Seeking,
         Text::ShortcutSeekPercent,
@@ -229,6 +289,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         letter('1'),
         Plain,
+        Timed,
         C::SeekPercent(1),
         T::Seeking,
         Text::ShortcutSeekPercent,
@@ -236,6 +297,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         letter('2'),
         Plain,
+        Timed,
         C::SeekPercent(2),
         T::Seeking,
         Text::ShortcutSeekPercent,
@@ -243,6 +305,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         letter('3'),
         Plain,
+        Timed,
         C::SeekPercent(3),
         T::Seeking,
         Text::ShortcutSeekPercent,
@@ -250,6 +313,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         letter('4'),
         Plain,
+        Timed,
         C::SeekPercent(4),
         T::Seeking,
         Text::ShortcutSeekPercent,
@@ -257,6 +321,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         letter('5'),
         Plain,
+        Timed,
         C::SeekPercent(5),
         T::Seeking,
         Text::ShortcutSeekPercent,
@@ -264,6 +329,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         letter('6'),
         Plain,
+        Timed,
         C::SeekPercent(6),
         T::Seeking,
         Text::ShortcutSeekPercent,
@@ -271,6 +337,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         letter('7'),
         Plain,
+        Timed,
         C::SeekPercent(7),
         T::Seeking,
         Text::ShortcutSeekPercent,
@@ -278,6 +345,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         letter('8'),
         Plain,
+        Timed,
         C::SeekPercent(8),
         T::Seeking,
         Text::ShortcutSeekPercent,
@@ -285,6 +353,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         letter('9'),
         Plain,
+        Timed,
         C::SeekPercent(9),
         T::Seeking,
         Text::ShortcutSeekPercent,
@@ -292,6 +361,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         VK_NUMPAD0,
         Plain,
+        Timed,
         C::SeekPercent(0),
         T::Seeking,
         Text::ShortcutSeekPercent,
@@ -299,6 +369,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         VK_NUMPAD1,
         Plain,
+        Timed,
         C::SeekPercent(1),
         T::Seeking,
         Text::ShortcutSeekPercent,
@@ -306,6 +377,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         VK_NUMPAD2,
         Plain,
+        Timed,
         C::SeekPercent(2),
         T::Seeking,
         Text::ShortcutSeekPercent,
@@ -313,6 +385,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         VK_NUMPAD3,
         Plain,
+        Timed,
         C::SeekPercent(3),
         T::Seeking,
         Text::ShortcutSeekPercent,
@@ -320,6 +393,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         VK_NUMPAD4,
         Plain,
+        Timed,
         C::SeekPercent(4),
         T::Seeking,
         Text::ShortcutSeekPercent,
@@ -327,6 +401,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         VK_NUMPAD5,
         Plain,
+        Timed,
         C::SeekPercent(5),
         T::Seeking,
         Text::ShortcutSeekPercent,
@@ -334,6 +409,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         VK_NUMPAD6,
         Plain,
+        Timed,
         C::SeekPercent(6),
         T::Seeking,
         Text::ShortcutSeekPercent,
@@ -341,6 +417,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         VK_NUMPAD7,
         Plain,
+        Timed,
         C::SeekPercent(7),
         T::Seeking,
         Text::ShortcutSeekPercent,
@@ -348,6 +425,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         VK_NUMPAD8,
         Plain,
+        Timed,
         C::SeekPercent(8),
         T::Seeking,
         Text::ShortcutSeekPercent,
@@ -355,6 +433,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         VK_NUMPAD9,
         Plain,
+        Timed,
         C::SeekPercent(9),
         T::Seeking,
         Text::ShortcutSeekPercent,
@@ -363,6 +442,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         VK_UP,
         Plain,
+        Timed,
         C::VolumeStep(1),
         T::Volume,
         Text::ShortcutVolumeUp,
@@ -370,6 +450,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         VK_DOWN,
         Plain,
+        Timed,
         C::VolumeStep(-1),
         T::Volume,
         Text::ShortcutVolumeDown,
@@ -377,6 +458,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         letter('M'),
         Plain,
+        Timed,
         C::ToggleMute,
         T::Volume,
         Text::ShortcutMute,
@@ -384,6 +466,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         letter('A'),
         Plain,
+        Timed,
         C::CycleAudio,
         T::Volume,
         Text::ShortcutCycleAudio,
@@ -391,6 +474,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         letter('G'),
         Shift,
+        Timed,
         C::AudioDelay(-50),
         T::Volume,
         Text::ShortcutAudioDelay,
@@ -398,6 +482,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         letter('H'),
         Shift,
+        Timed,
         C::AudioDelay(50),
         T::Volume,
         Text::ShortcutAudioDelay,
@@ -405,6 +490,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         letter('D'),
         Plain,
+        Timed,
         C::ToggleClearerDialogue,
         T::Volume,
         Text::ClearerDialogue,
@@ -413,6 +499,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         letter('C'),
         Plain,
+        Timed,
         C::ToggleSubtitles,
         T::Subtitles,
         Text::ShortcutToggleSubtitles,
@@ -420,6 +507,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         letter('S'),
         Plain,
+        Timed,
         C::CycleSubtitles,
         T::Subtitles,
         Text::ShortcutCycleSubtitles,
@@ -427,6 +515,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         letter('G'),
         Plain,
+        Timed,
         C::SubtitleDelay(-100),
         T::Subtitles,
         Text::ShortcutSubDelay,
@@ -434,6 +523,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         letter('H'),
         Plain,
+        Timed,
         C::SubtitleDelay(100),
         T::Subtitles,
         Text::ShortcutSubDelay,
@@ -442,6 +532,7 @@ pub static BINDINGS: &[Binding] = &[
     row_when(
         VK_RETURN,
         When::Unfocused,
+        Any,
         C::ToggleFullscreen,
         T::Window,
         Text::AccFullscreen,
@@ -449,6 +540,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         VK_RETURN,
         Alt,
+        Any,
         C::ToggleFullscreen,
         T::Window,
         Text::AccFullscreen,
@@ -456,6 +548,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         VK_F11,
         Plain,
+        Any,
         C::ToggleFullscreen,
         T::Window,
         Text::AccFullscreen,
@@ -463,6 +556,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         letter('F'),
         Plain,
+        Any,
         C::ToggleFullscreen,
         T::Window,
         Text::AccFullscreen,
@@ -470,6 +564,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         VK_ESCAPE,
         Plain,
+        Any,
         C::LeaveFullscreen,
         T::Window,
         Text::AccWindowed,
@@ -477,6 +572,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         letter('I'),
         Plain,
+        Timed,
         C::TogglePip,
         T::Window,
         Text::PictureInPicture,
@@ -485,6 +581,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         VK_LEFT,
         Ctrl,
+        Timed,
         C::LookStep { yaw: -1, pitch: 0 },
         T::View360,
         Text::ShortcutLook,
@@ -492,6 +589,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         VK_RIGHT,
         Ctrl,
+        Timed,
         C::LookStep { yaw: 1, pitch: 0 },
         T::View360,
         Text::ShortcutLook,
@@ -499,6 +597,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         VK_UP,
         Ctrl,
+        Timed,
         C::LookStep { yaw: 0, pitch: 1 },
         T::View360,
         Text::ShortcutLook,
@@ -506,6 +605,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         VK_DOWN,
         Ctrl,
+        Timed,
         C::LookStep { yaw: 0, pitch: -1 },
         T::View360,
         Text::ShortcutLook,
@@ -513,6 +613,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         VK_OEM_PLUS,
         Ctrl,
+        Timed,
         C::ZoomView(1),
         T::View360,
         Text::ShortcutZoomIn,
@@ -520,6 +621,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         VK_ADD,
         Ctrl,
+        Timed,
         C::ZoomView(1),
         T::View360,
         Text::ShortcutZoomIn,
@@ -527,6 +629,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         VK_OEM_MINUS,
         Ctrl,
+        Timed,
         C::ZoomView(-1),
         T::View360,
         Text::ShortcutZoomOut,
@@ -534,6 +637,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         VK_SUBTRACT,
         Ctrl,
+        Timed,
         C::ZoomView(-1),
         T::View360,
         Text::ShortcutZoomOut,
@@ -541,15 +645,153 @@ pub static BINDINGS: &[Binding] = &[
     row(
         letter('R'),
         Plain,
+        Timed,
         C::ResetView,
         T::View360,
         Text::ResetView,
     ),
+    // Images
+    row(
+        VK_LEFT,
+        Plain,
+        Image,
+        C::PreviousFile,
+        T::Images,
+        Text::AccPrevious,
+    ),
+    row(
+        VK_RIGHT,
+        Plain,
+        Image,
+        C::NextFile,
+        T::Images,
+        Text::AccNext,
+    ),
+    row_when(
+        VK_SPACE,
+        When::Unfocused,
+        Image,
+        C::ToggleSlideshow,
+        T::Images,
+        Text::ShortcutSlideshow,
+    ),
+    row(
+        letter('Z'),
+        Plain,
+        Image,
+        C::ImageToggleActualSize,
+        T::Images,
+        Text::ShortcutZoomToggle,
+    ),
+    row(
+        VK_OEM_PLUS,
+        Ctrl,
+        Image,
+        C::ImageZoom(1),
+        T::Images,
+        Text::ShortcutZoomIn,
+    ),
+    row(
+        VK_ADD,
+        Ctrl,
+        Image,
+        C::ImageZoom(1),
+        T::Images,
+        Text::ShortcutZoomIn,
+    ),
+    row(
+        VK_OEM_PLUS,
+        Plain,
+        Image,
+        C::ImageZoom(1),
+        T::Images,
+        Text::ShortcutZoomIn,
+    ),
+    row(
+        VK_ADD,
+        Plain,
+        Image,
+        C::ImageZoom(1),
+        T::Images,
+        Text::ShortcutZoomIn,
+    ),
+    row(
+        VK_OEM_MINUS,
+        Ctrl,
+        Image,
+        C::ImageZoom(-1),
+        T::Images,
+        Text::ShortcutZoomOut,
+    ),
+    row(
+        VK_SUBTRACT,
+        Ctrl,
+        Image,
+        C::ImageZoom(-1),
+        T::Images,
+        Text::ShortcutZoomOut,
+    ),
+    row(
+        VK_OEM_MINUS,
+        Plain,
+        Image,
+        C::ImageZoom(-1),
+        T::Images,
+        Text::ShortcutZoomOut,
+    ),
+    row(
+        VK_SUBTRACT,
+        Plain,
+        Image,
+        C::ImageZoom(-1),
+        T::Images,
+        Text::ShortcutZoomOut,
+    ),
+    row(
+        letter('0'),
+        Ctrl,
+        Image,
+        C::ImageResetView,
+        T::Images,
+        Text::ShortcutZoomFit,
+    ),
+    row(
+        VK_NUMPAD0,
+        Ctrl,
+        Image,
+        C::ImageResetView,
+        T::Images,
+        Text::ShortcutZoomFit,
+    ),
+    row(
+        letter('R'),
+        Plain,
+        Image,
+        C::RotateStep(1),
+        T::Images,
+        Text::RotateClockwise,
+    ),
+    row(
+        letter('R'),
+        Shift,
+        Image,
+        C::RotateStep(-1),
+        T::Images,
+        Text::RotateCounterclockwise,
+    ),
     // General
-    row(letter('O'), Ctrl, C::OpenFile, T::General, Text::OpenFile),
+    row(
+        letter('O'),
+        Ctrl,
+        Any,
+        C::OpenFile,
+        T::General,
+        Text::OpenFile,
+    ),
     row(
         letter('L'),
         Ctrl,
+        Any,
         C::OpenAddress,
         T::General,
         Text::MenuAddress,
@@ -557,6 +799,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         letter('V'),
         Ctrl,
+        Any,
         C::PasteAddress,
         T::General,
         Text::ShortcutPasteAddress,
@@ -564,6 +807,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         letter('I'),
         Ctrl,
+        Any,
         C::ShowStatistics,
         T::General,
         Text::StatisticsTitle,
@@ -571,6 +815,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         letter('S'),
         Ctrl,
+        Any,
         C::Screenshot,
         T::General,
         Text::MenuScreenshot,
@@ -578,6 +823,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         VK_SNAPSHOT,
         Plain,
+        Any,
         C::Screenshot,
         T::General,
         Text::MenuScreenshot,
@@ -585,6 +831,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         VK_OEM_COMMA,
         Ctrl,
+        Any,
         C::OpenSettings,
         T::General,
         Text::SettingsTitle,
@@ -592,6 +839,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         VK_F1,
         Plain,
+        Any,
         C::ShowShortcuts,
         T::General,
         Text::ShortcutsTitle,
@@ -599,6 +847,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         VK_APPS,
         Plain,
+        Any,
         C::ShowMenu,
         T::General,
         Text::ShortcutContextMenu,
@@ -606,16 +855,32 @@ pub static BINDINGS: &[Binding] = &[
     row(
         VK_F10,
         Shift,
+        Any,
         C::ShowMenu,
         T::General,
         Text::ShortcutContextMenu,
     ),
-    row(letter('Q'), Plain, C::Quit, T::General, Text::ShortcutQuit),
-    row(letter('W'), Ctrl, C::Quit, T::General, Text::ShortcutQuit),
+    row(
+        letter('Q'),
+        Plain,
+        Any,
+        C::Quit,
+        T::General,
+        Text::ShortcutQuit,
+    ),
+    row(
+        letter('W'),
+        Ctrl,
+        Any,
+        C::Quit,
+        T::General,
+        Text::ShortcutQuit,
+    ),
     // Keyboard focus
     row(
         VK_TAB,
         Plain,
+        Any,
         C::MoveFocus { backwards: false },
         T::Focus,
         Text::ShortcutMoveFocus,
@@ -623,6 +888,7 @@ pub static BINDINGS: &[Binding] = &[
     row(
         VK_TAB,
         Shift,
+        Any,
         C::MoveFocus { backwards: true },
         T::Focus,
         Text::ShortcutMoveFocus,
@@ -630,6 +896,7 @@ pub static BINDINGS: &[Binding] = &[
     row_when(
         VK_SPACE,
         When::Focused,
+        Any,
         C::ActivateFocused,
         T::Focus,
         Text::ShortcutActivate,
@@ -637,6 +904,7 @@ pub static BINDINGS: &[Binding] = &[
     row_when(
         VK_RETURN,
         When::Focused,
+        Any,
         C::ActivateFocused,
         T::Focus,
         Text::ShortcutActivate,

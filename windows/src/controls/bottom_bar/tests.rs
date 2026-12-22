@@ -783,3 +783,232 @@ fn an_audio_file_has_no_pip_button() {
     let pip = bar.widget(WidgetId::Pip).unwrap();
     assert!(!pip.visible && !pip.enabled);
 }
+
+#[test]
+fn image_bar_layout_follows_profile_for_still_short_and_long_animations() {
+    use lanterna_core::{ImageDetails, ImageFormat, MediaKind};
+
+    let still = MediaProfile::for_kind(MediaKind::Image);
+    let short_anim = MediaProfile::for_parts(
+        MediaKind::Image,
+        0.0,
+        Some(&ImageDetails {
+            format: Some(ImageFormat::Gif),
+            animated: true,
+            frame_count: Some(5),
+            loop_count: Some(0),
+        }),
+    );
+    let long_anim = MediaProfile::for_parts(
+        MediaKind::Image,
+        15.0,
+        Some(&ImageDetails {
+            format: Some(ImageFormat::Gif),
+            animated: true,
+            frame_count: Some(150),
+            loop_count: Some(0),
+        }),
+    );
+
+    let ordered_ids = |bar: &BottomBar| -> Vec<WidgetId> {
+        let mut ws: Vec<_> = bar.widgets.iter().filter(|w| w.visible).collect();
+        ws.sort_by(|a, b| a.rect.x.partial_cmp(&b.rect.x).unwrap());
+        ws.into_iter().map(|w| w.id).collect()
+    };
+
+    let mut bar = BottomBar::new();
+    bar.set_mode(BarMode::Image);
+    bar.set_width(960.0);
+
+    // Still image: compact centred width (smaller than 960), no PlayPause, no timeline.
+    bar.apply_view(&BarView {
+        has_media: true,
+        profile: still,
+        has_previous: true,
+        has_next: true,
+        can_slideshow: true,
+        ..BarView::default()
+    });
+    assert!(
+        bar.width < 400.0,
+        "still bar should hug content: {}",
+        bar.width
+    );
+    assert_eq!(
+        ordered_ids(&bar),
+        vec![
+            WidgetId::Previous,
+            WidgetId::Next,
+            WidgetId::Zoom,
+            WidgetId::Rotate,
+            WidgetId::Slideshow,
+            WidgetId::Settings,
+            WidgetId::Fullscreen,
+        ]
+    );
+
+    // Short animation: adds PlayPause after Next, still compact without timeline.
+    bar.apply_view(&BarView {
+        has_media: true,
+        profile: short_anim,
+        has_previous: true,
+        has_next: true,
+        can_slideshow: true,
+        ..BarView::default()
+    });
+    assert!(
+        bar.width < 450.0,
+        "short anim bar should hug content: {}",
+        bar.width
+    );
+    assert_eq!(
+        ordered_ids(&bar),
+        vec![
+            WidgetId::Previous,
+            WidgetId::Next,
+            WidgetId::PlayPause,
+            WidgetId::Zoom,
+            WidgetId::Rotate,
+            WidgetId::Slideshow,
+            WidgetId::Settings,
+            WidgetId::Fullscreen,
+        ]
+    );
+
+    // Long animation: full bar width with Elapsed, Seek, Total in the middle.
+    bar.apply_view(&BarView {
+        has_media: true,
+        profile: long_anim,
+        duration: 15.0,
+        has_previous: true,
+        has_next: true,
+        can_slideshow: true,
+        ..BarView::default()
+    });
+    assert_eq!(bar.width, 960.0);
+    assert_eq!(
+        ordered_ids(&bar),
+        vec![
+            WidgetId::Previous,
+            WidgetId::Next,
+            WidgetId::PlayPause,
+            WidgetId::Elapsed,
+            WidgetId::Seek,
+            WidgetId::Total,
+            WidgetId::Zoom,
+            WidgetId::Rotate,
+            WidgetId::Slideshow,
+            WidgetId::Settings,
+            WidgetId::Fullscreen,
+        ]
+    );
+
+    // Zoom icon shows what clicking will do; Slideshow reflects active state.
+    assert!(matches!(
+        bar.widget(WidgetId::Zoom).unwrap().kind,
+        Kind::IconButton {
+            icon: Icon::ZoomIn,
+            ..
+        }
+    ));
+    assert!(!bar.widget(WidgetId::Slideshow).unwrap().active);
+    bar.apply_view(&BarView {
+        has_media: true,
+        profile: still,
+        image_zoomed: true,
+        slideshow: true,
+        can_slideshow: true,
+        ..BarView::default()
+    });
+    assert!(matches!(
+        bar.widget(WidgetId::Zoom).unwrap().kind,
+        Kind::IconButton {
+            icon: Icon::ZoomOut,
+            ..
+        }
+    ));
+    assert!(bar.widget(WidgetId::Slideshow).unwrap().active);
+}
+
+#[test]
+fn narrow_image_bar_hides_in_exact_order_and_keeps_core_controls() {
+    // Hiding order: Total, Elapsed, Rotate, Zoom, Previous+Next (together);
+    // never Slideshow, Settings, Fullscreen, PlayPause, Seek.
+    let watched = [
+        WidgetId::Total,
+        WidgetId::Elapsed,
+        WidgetId::Rotate,
+        WidgetId::Zoom,
+        WidgetId::Previous,
+    ];
+    let mut dropped_order: Vec<WidgetId> = Vec::new();
+    for w in (320..=960).rev() {
+        let width = w as f32;
+        let (bar_w, l) = compute_layout_with_width(&LayoutParams {
+            width,
+            mode: BarMode::Image,
+            play_pause: true,
+            timeline: true,
+            ..LayoutParams::default()
+        });
+        assert_eq!(bar_w, width);
+        assert_row_fits(width, l.iter());
+        assert_eq!(
+            rect_of(&l, WidgetId::Previous).is_some(),
+            rect_of(&l, WidgetId::Next).is_some(),
+            "Previous and Next must hide together at width {width}"
+        );
+        let seek = rect_of(&l, WidgetId::Seek).unwrap();
+        assert!(seek.w >= theme::SEEK_MIN_W - 0.01);
+        for must_stay in [
+            WidgetId::PlayPause,
+            WidgetId::Seek,
+            WidgetId::Slideshow,
+            WidgetId::Settings,
+            WidgetId::Fullscreen,
+        ] {
+            assert!(
+                rect_of(&l, must_stay).is_some(),
+                "{must_stay:?} dropped at width {width}"
+            );
+        }
+        for &id in &watched {
+            if rect_of(&l, id).is_none() && !dropped_order.contains(&id) {
+                dropped_order.push(id);
+            }
+        }
+    }
+    assert_eq!(dropped_order, watched);
+
+    // Without timeline: drops Rotate, Zoom, Previous+Next in order and shrinks pill width to fit.
+    let mut still_dropped: Vec<WidgetId> = Vec::new();
+    let still_watched = [WidgetId::Rotate, WidgetId::Zoom, WidgetId::Previous];
+    for w in (140..=360).rev() {
+        let width = w as f32;
+        let (bar_w, l) = compute_layout_with_width(&LayoutParams {
+            width,
+            mode: BarMode::Image,
+            play_pause: false,
+            timeline: false,
+            ..LayoutParams::default()
+        });
+        assert!(bar_w <= width + 0.01);
+        assert_row_fits(bar_w, l.iter());
+        for must_stay in [
+            WidgetId::Slideshow,
+            WidgetId::Settings,
+            WidgetId::Fullscreen,
+        ] {
+            assert!(
+                rect_of(&l, must_stay).is_some(),
+                "{must_stay:?} dropped at width {width}"
+            );
+        }
+        for &id in &still_watched {
+            if rect_of(&l, id).is_none() && !still_dropped.contains(&id) {
+                still_dropped.push(id);
+            }
+        }
+    }
+    assert_eq!(still_dropped, still_watched);
+}

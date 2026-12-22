@@ -18,6 +18,7 @@ mod dialogs;
 mod draw;
 mod empty_state;
 mod i18n;
+mod image_mode;
 mod input;
 mod media_session;
 mod menus;

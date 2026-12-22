@@ -29,6 +29,8 @@ pub(crate) enum Osd {
     Repeat(Repeat),
     AbLoop(AbLoop),
     Rotation(u32),
+    /// Image zoom percentage, or `None` for Fit.
+    ImageZoom(Option<u32>),
     /// Downloading a speech component; the percent of the whole download.
     SpeechDownload(Part, u8),
     /// Downloading the translation model; the percent of the whole download.
@@ -107,6 +109,8 @@ impl Osd {
             Self::Rotation(degrees) => {
                 strings::text_with(Key::OsdRotation, &[("degrees", &degrees.to_string())])
             }
+            Self::ImageZoom(Some(percent)) => strings::zoom_percent(*percent),
+            Self::ImageZoom(None) => strings::text(Key::ZoomFit).into(),
             Self::TranslateDownload(percent) => strings::text_with(
                 Key::OsdTranslateDownloading,
                 &[("percent", &percent.to_string())],

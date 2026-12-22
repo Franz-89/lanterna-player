@@ -161,14 +161,21 @@ impl App {
             subtitle_current: self.st.subtitle_track,
             secondary: self.secondary_menu_state(),
             speed: self.st.speed,
+            projection: self.proj_choice,
             is_360: self.is_360(),
             pip: self.win.is_pip(),
             cast: menu::CastMenu {
                 casting: self.cast_active(),
                 ..Default::default()
             },
+            prefs: self.file_prefs,
             playlist_count: self.folder.map_or(0, |(_, count)| count),
             sleep: self.sleep_menu_state(),
+            has_previous: self.can_step_file(false),
+            has_next: self.can_step_file(true),
+            slideshow: self.st.slideshow,
+            slideshow_interval_secs: self.settings.slideshow_interval_secs,
+            image_view: self.image_view_state(),
             loaded_at: self.info.as_ref().map(|info| info.loaded_at),
             chapters: self.chapter_menu_items(),
             chapter_current: self.current_chapter_index(self.playback_view().position),
@@ -346,6 +353,19 @@ impl App {
             Action::TranslateToggle => self.translate_toggle(),
             Action::SpokenLanguage(language) => self.speech_set_language(language),
             Action::Repeat(mode) => self.set_repeat(mode),
+            Action::PreviousFile => self.execute(Command::PreviousFile),
+            Action::NextFile => self.execute(Command::NextFile),
+            Action::ToggleSlideshow => self.execute(Command::ToggleSlideshow),
+            Action::SlideshowInterval(secs) => {
+                if self.settings.slideshow_interval_secs != secs {
+                    self.settings.slideshow_interval_secs = secs;
+                    self.commit_settings(true);
+                }
+            }
+            Action::ImageFit => self.reset_image_view(),
+            Action::ImageActualSize => self.set_image_actual_size(),
+            Action::ImageZoomIn => self.zoom_image_by_key(1),
+            Action::ImageZoomOut => self.zoom_image_by_key(-1),
             Action::SleepSetting(setting) => self.set_sleep_timer(setting),
             Action::SleepAction(action) => self.set_sleep_action(action),
             Action::MarkIntroStart => self.mark_intro_start(),

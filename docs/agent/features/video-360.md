@@ -5,9 +5,9 @@ description: How Lanterna shows 360 and dual-fisheye video: projection detection
 tags: [360, projection, view, shader]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T04:47:00+01:00
+timestamp: 2026-12-22T06:49:49+01:00
 covers: [core/src/video360.rs, core/src/video360/projection.rs, core/src/video360/projection/detection.rs, core/src/video360/projection/matroska.rs, core/src/video360/projection/mp4.rs, core/src/video360/projection/types.rs, core/src/video360/projection/tests.rs, core/src/video360/view360.rs, core/src/video360/view360/**, core/src/video360/look.rs, core/src/video360/look/**, core/shaders/**, core/tests/integration/projection.rs, windows/src/view360.rs, windows/src/view360/**, macos/Sources/Lanterna/view360/**, macos/Tests/LanternaTests/view360/**, macos/ffi/src/view360.rs, linux/src/view360.rs, linux/src/view360/**]
-src_hash: 600621f012b1
+src_hash: a61c1369b255
 ---
 PURPOSE: play 360 videos (equirectangular, VR180, stereo, Insta360/DJI dual fisheye, GoPro MAX cubemap) as a perspective view the user drags, zooms and resets, on all three apps. Flat video is untouched.
 ENTRY: core `video360::projection::detect(path)` (per file, from the load hook) → `Projection`; `Player::projection`, `shown_projection`, `set_projection`, `view`, `sphere_view`, `set_view`, `rotate_view`, `zoom_view`, `reset_view` (engine/player/view.rs); `video360::view360::shader_opts`; `video360::look` maths. App side: windows/src/view360/look_ui.rs, linux/src/view360/look.rs, macos/Sources/Lanterna/view360/LookController.swift.

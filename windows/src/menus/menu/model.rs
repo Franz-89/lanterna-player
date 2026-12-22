@@ -3,7 +3,9 @@
 use crate::panels::settings::preferences::AbLoop;
 use crate::strings::{self, Key};
 use lanterna_core::media::sleep::{SleepAction, SleepSetting};
-use lanterna_core::{FilePrefs, MediaProfile, ProjectionOverride, Repeat, SubtitleSize};
+use lanterna_core::{
+    FilePrefs, ImageViewState, MediaProfile, ProjectionOverride, Repeat, SubtitleSize,
+};
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -79,6 +81,14 @@ pub enum Action {
     TranslateToggle,
     Repeat(Repeat),
     RepeatAb,
+    PreviousFile,
+    NextFile,
+    ToggleSlideshow,
+    SlideshowInterval(u32),
+    ImageFit,
+    ImageActualSize,
+    ImageZoomIn,
+    ImageZoomOut,
     ToggleShuffle,
     OpenPlaylist,
     OutputDevice(Option<String>),
@@ -282,6 +292,11 @@ pub struct MenuState {
     pub translate: TranslateMenu,
     pub sleep: SleepMenu,
     pub intro: IntroMenu,
+    pub has_previous: bool,
+    pub has_next: bool,
+    pub slideshow: bool,
+    pub slideshow_interval_secs: u32,
+    pub image_view: Option<ImageViewState>,
     pub loaded_at: Option<Instant>,
     pub chapters: Vec<(usize, String, f64)>,
     pub chapter_current: Option<usize>,

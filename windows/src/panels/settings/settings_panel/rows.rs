@@ -18,6 +18,8 @@ use super::values::VOLUME_STEPS;
 use super::values::WINDOW_SIZES;
 use super::values::language_choice;
 use super::values::language_options;
+use super::values::slideshow_interval_options;
+use super::values::slideshow_interval_values;
 use super::values::ui_language_index;
 use crate::speech::gpu::GIB;
 use crate::speech::logic::Gpu;
@@ -54,6 +56,7 @@ pub fn rows_with(
         .collect();
     let (audio, audio_i) = language_options(s.audio_languages.first().map(String::as_str));
     let (subs, subs_i) = language_options(s.subtitle_languages.first().map(String::as_str));
+    let (slideshow_intervals, slideshow_i) = slideshow_interval_options(s.slideshow_interval_secs);
     let segmented = |options: Vec<String>, selected: usize| Control::Segmented {
         options,
         selected,
@@ -189,6 +192,16 @@ pub fn rows_with(
             detail: None,
             control: Control::Switch {
                 on: s.auto_next_episode,
+            },
+        },
+        Row {
+            id: RowId::SlideshowInterval,
+            label: strings::text(Key::SettingSlideshowInterval),
+            hint: None,
+            detail: None,
+            control: Control::Stepper {
+                options: slideshow_intervals,
+                selected: slideshow_i,
             },
         },
         Row {
@@ -518,6 +531,12 @@ pub fn apply_change(s: &mut Settings, c: Change) -> bool {
                 .unwrap_or_default()
         }
         RowId::AutoNextEpisode => s.auto_next_episode = c.index == 1,
+        RowId::SlideshowInterval => {
+            let (values, _) = slideshow_interval_values(s.slideshow_interval_secs);
+            if let Some(&secs) = values.get(c.index) {
+                s.slideshow_interval_secs = secs;
+            }
+        }
         RowId::ClearerDialogue => s.clearer_dialogue = c.index == 1,
         RowId::AudioPassthrough => s.audio_passthrough = c.index == 1,
         RowId::SpeechModel => {

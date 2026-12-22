@@ -37,7 +37,11 @@ impl App {
             return;
         }
         match cmd {
-            Command::TogglePause => self.engine.run("toggle pause", |p| p.toggle_pause()),
+            Command::TogglePause => {
+                if self.profile.play_pause {
+                    self.engine.run("toggle pause", |p| p.toggle_pause());
+                }
+            }
             Command::ToggleFullscreen => {
                 if self.win.is_pip() {
                     self.leave_pip();
@@ -65,6 +69,9 @@ impl App {
                 self.seek_relative(f64::from(d) * f64::from(self.settings.seek_step_secs))
             }
             Command::SeekPercent(n) => {
+                if !self.profile.timeline {
+                    return;
+                }
                 let dur = self.view_duration();
                 if dur > 0.0 {
                     let target = dur * f64::from(n.min(9)) / 10.0;
@@ -103,10 +110,16 @@ impl App {
                 }
             }
             Command::VolumeStep(d) => {
+                if !self.profile.volume {
+                    return;
+                }
                 let v = input::stepped_volume(self.st.volume, d, self.settings.volume_step);
                 self.set_volume(v, d > 0);
             }
             Command::ToggleMute => {
+                if !self.profile.volume {
+                    return;
+                }
                 if self.passthrough_volume_notice() {
                     return;
                 }
@@ -116,23 +129,79 @@ impl App {
                 self.sync_bar();
                 self.osd(if muted { Key::Muted } else { Key::Unmuted });
             }
-            Command::SpeedStep(d) => self.set_speed(input::stepped_speed(self.st.speed, d)),
-            Command::SpeedReset => self.set_speed(1.0),
-            Command::NextChapter => self.step_chapter(1),
-            Command::PreviousChapter => self.step_chapter(-1),
-            Command::SkipIntro => self.skip_now(),
-            Command::MarkIntro => self.mark_intro(),
-            Command::CycleSleepTimer => self.cycle_sleep_timer(),
+            Command::SpeedStep(d) => {
+                if self.profile.speed {
+                    self.set_speed(input::stepped_speed(self.st.speed, d));
+                }
+            }
+            Command::SpeedReset => {
+                if self.profile.speed {
+                    self.set_speed(1.0);
+                }
+            }
+            Command::NextChapter => {
+                if self.profile.timeline {
+                    self.step_chapter(1);
+                }
+            }
+            Command::PreviousChapter => {
+                if self.profile.timeline {
+                    self.step_chapter(-1);
+                }
+            }
+            Command::SkipIntro => {
+                if self.profile.series {
+                    self.skip_now();
+                }
+            }
+            Command::MarkIntro => {
+                if self.profile.series {
+                    self.mark_intro();
+                }
+            }
+            Command::CycleSleepTimer => {
+                if !self.profile.slideshow {
+                    self.cycle_sleep_timer();
+                }
+            }
             Command::NextFile => self.step_file(true, false),
             Command::PreviousFile => self.step_file(false, false),
-            Command::ToggleSubtitles => self.toggle_subtitles(),
-            Command::CycleSubtitles => self.cycle_subtitles(),
-            Command::CycleAudio => self.cycle_audio(),
-            Command::SubtitleDelay(step) => self.change_delay(false, Some(step)),
-            Command::AudioDelay(step) => self.change_delay(true, Some(step)),
-            Command::ToggleClearerDialogue => self.toggle_clearer_dialogue(),
+            Command::ToggleSubtitles => {
+                if self.profile.subtitles {
+                    self.toggle_subtitles();
+                }
+            }
+            Command::CycleSubtitles => {
+                if self.profile.subtitles {
+                    self.cycle_subtitles();
+                }
+            }
+            Command::CycleAudio => {
+                if self.profile.volume {
+                    self.cycle_audio();
+                }
+            }
+            Command::SubtitleDelay(step) => {
+                if self.profile.subtitles {
+                    self.change_delay(false, Some(step));
+                }
+            }
+            Command::AudioDelay(step) => {
+                if self.profile.volume {
+                    self.change_delay(true, Some(step));
+                }
+            }
+            Command::ToggleClearerDialogue => {
+                if self.profile.volume {
+                    self.toggle_clearer_dialogue();
+                }
+            }
             Command::CycleRepeat => self.cycle_repeat(),
-            Command::RepeatAb => self.cycle_ab_loop(),
+            Command::RepeatAb => {
+                if self.profile.ab_loop {
+                    self.cycle_ab_loop();
+                }
+            }
             Command::ToggleFillScreen => self.toggle_fill_screen(),
             Command::ShowPlaylist => self.toggle_playlist(),
             Command::OpenAddress => self.prompt_address(),
@@ -152,6 +221,11 @@ impl App {
                 }
             }
             Command::ResetView => self.reset_view(),
+            Command::ToggleSlideshow => self.toggle_slideshow(),
+            Command::ImageToggleActualSize => self.toggle_image_actual_size(None),
+            Command::ImageZoom(steps) => self.zoom_image_by_key(steps),
+            Command::ImageResetView => self.reset_image_view(),
+            Command::RotateStep(dir) => self.rotate_image_step(dir),
             Command::MoveFocus { backwards } => self.move_focus(backwards),
             Command::ActivateFocused => {
                 self.reconcile_focus();
@@ -165,6 +239,9 @@ impl App {
     }
 
     fn seek_relative(&mut self, secs: f64) {
+        if !self.profile.timeline {
+            return;
+        }
         self.recent_user_seeked();
         self.engine.run("seek", move |p| p.seek_relative(secs));
         self.osd(Osd::SeekOffset(secs));

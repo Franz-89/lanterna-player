@@ -29,6 +29,10 @@ pub(crate) struct GearStatus {
     chapter: Option<usize>,
     sleep: SleepMenu,
     casting: bool,
+    rotation: Option<u32>,
+    projection: Option<lanterna_core::ProjectionOverride>,
+    is_360: bool,
+    slideshow_interval_secs: u32,
 }
 
 impl OverlayModel for GearPanel {
@@ -95,6 +99,10 @@ impl App {
             chapter: self.current_chapter_index(self.playback_view().position),
             sleep: self.sleep_menu_state(),
             casting: self.cast_active(),
+            rotation: self.file_prefs.rotation,
+            projection: self.proj_choice,
+            is_360: self.is_360(),
+            slideshow_interval_secs: self.settings.slideshow_interval_secs,
         }
     }
 

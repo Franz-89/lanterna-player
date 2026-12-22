@@ -57,13 +57,16 @@ impl App {
         self.cast.active.is_some()
     }
 
-    /// The cast button is shown: a TV is known and a file is loaded.
+    /// The cast button is shown: a TV is known and a castable file is loaded.
     pub(crate) fn cast_available(&self) -> bool {
-        self.has_media && !self.cast.devices.is_empty()
+        self.has_media && self.profile.cast && !self.cast.devices.is_empty()
     }
 
-    /// Duration the bar shows: the TV's while casting.
+    /// Duration the bar shows: the TV's while casting, 0 when the open file has no timeline.
     pub(crate) fn view_duration(&self) -> f64 {
+        if !self.profile.timeline {
+            return 0.0;
+        }
         self.cast
             .active
             .as_ref()

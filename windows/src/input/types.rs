@@ -1,6 +1,7 @@
 //! The types of the keyboard shortcut map: commands, modifiers and bindings.
 
 use crate::strings::{self, Key as Text};
+pub use lanterna_core::media::profile::KeyScope;
 use windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY;
 
 /// What a turn of the mouse wheel does when no panel takes it.
@@ -8,15 +9,25 @@ use windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY;
 pub enum WheelTarget {
     /// Zooms the 360 view.
     Zoom,
+    /// Zooms a flat image at the pointer.
+    ImageZoom,
     /// Steps the volume.
     Volume,
 }
 
-/// Where a wheel turn goes: flat video, and the speaker button or volume slider, change the volume;
-/// elsewhere on a 360 video the wheel zooms, and Ctrl+wheel zooms even over those controls.
-pub fn wheel_target(is_360: bool, ctrl: bool, over_volume_control: bool) -> WheelTarget {
+/// Where a wheel turn goes: on a flat image (`zoom_pan && !is_360`), both plain and Ctrl+wheel
+/// zoom at the pointer; on a 360 view, the wheel zooms except over the volume controls unless Ctrl
+/// is held; elsewhere it steps the volume.
+pub fn wheel_target(
+    is_360: bool,
+    image_zoom: bool,
+    ctrl: bool,
+    over_volume_control: bool,
+) -> WheelTarget {
     if is_360 && (ctrl || !over_volume_control) {
         WheelTarget::Zoom
+    } else if image_zoom {
+        WheelTarget::ImageZoom
     } else {
         WheelTarget::Volume
     }
@@ -93,6 +104,16 @@ pub enum Command {
     ZoomView(i32),
     /// R (360 video): back to the initial view.
     ResetView,
+    /// Space (flat image): start or stop the slideshow.
+    ToggleSlideshow,
+    /// Z (flat image): toggle between Fit and actual size.
+    ImageToggleActualSize,
+    /// Plus / Minus (flat image): zoom in (+1) or out (-1) around the centre.
+    ImageZoom(i32),
+    /// Ctrl+0 (flat image): reset zoom and pan to Fit.
+    ImageResetView,
+    /// R / Shift+R (flat image): rotate 90 degrees clockwise (+1) or counterclockwise (-1).
+    RotateStep(i32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -112,13 +133,14 @@ pub enum Topic {
     Window,
     Video,
     View360,
+    Images,
     General,
     Focus,
 }
 
 impl Topic {
     /// Display order of the panel.
-    pub const ALL: [Topic; 9] = [
+    pub const ALL: [Topic; 10] = [
         Topic::Playback,
         Topic::Seeking,
         Topic::Volume,
@@ -126,6 +148,7 @@ impl Topic {
         Topic::Window,
         Topic::Video,
         Topic::View360,
+        Topic::Images,
         Topic::General,
         Topic::Focus,
     ];
@@ -139,6 +162,7 @@ impl Topic {
             Topic::Window => Text::ShortcutsWindow,
             Topic::Video => Text::MenuVideo,
             Topic::View360 => Text::Menu360,
+            Topic::Images => Text::ImageFiles,
             Topic::General => Text::ShortcutsGeneral,
             Topic::Focus => Text::ShortcutsFocus,
         })
@@ -193,6 +217,7 @@ pub struct Binding {
     pub key: KeyCode,
     pub modifier: Modifier,
     pub when: When,
+    pub scope: KeyScope,
     pub command: Command,
     pub topic: Topic,
     /// What the shortcut does, in the user's language. Bindings of one topic with the same text share a line.

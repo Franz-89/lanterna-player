@@ -32,7 +32,11 @@ pub(crate) struct Devices {
 
 impl App {
     pub(crate) fn can_repeat_ab(&self) -> bool {
-        self.has_media && !self.loading && !self.cast_active() && self.view_duration() > 0.0
+        self.has_media
+            && self.profile.ab_loop
+            && !self.loading
+            && !self.cast_active()
+            && self.view_duration() > 0.0
     }
 
     /// Forgets the loop (and its marks on the bar) as soon as another file is about to start.
@@ -84,18 +88,19 @@ impl App {
         });
     }
 
-    pub(crate) fn rotate_video(&self, degrees: u32) {
+    pub(crate) fn rotate_video(&mut self, degrees: u32) {
         if !self.profile.rotate || self.is_360() || self.loading {
             return;
         }
+        if self.file_prefs.rotation.unwrap_or_default() == degrees {
+            return;
+        }
         let Some(info) = &self.info else { return };
+        self.file_prefs.rotation = (degrees != 0).then_some(degrees);
         let path = info.path.clone();
         let events = Arc::clone(&self.events);
         self.engine.run("video rotation", move |p| {
-            if p.state().path.as_deref() == Some(&path)
-                && !p.projection().is_360()
-                && p.file_preferences().rotation.unwrap_or_default() != degrees
-            {
+            if p.state().path.as_deref() == Some(&path) && !p.projection().is_360() {
                 p.set_rotation(degrees)?;
                 let effective = (p.source_rotation()? + degrees) % 360;
                 events.push(CoreEvent::Rotated {
@@ -115,11 +120,14 @@ impl App {
         info.video_rotation = effective;
         let size = crate::app::video_dimensions(info);
         self.file_prefs.rotation = (degrees != 0).then_some(degrees);
-        self.refit_current_video();
+        if !self.profile.zoom_pan {
+            self.refit_current_video();
+        }
         self.with_ui(|ui| {
             ui.set_thumb_aspect(size.0, size.1);
             Ok(())
         });
+        self.sync_bar();
         self.osd(crate::controls::osd::Osd::Rotation(degrees));
     }
 

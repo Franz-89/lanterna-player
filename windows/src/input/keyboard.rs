@@ -21,6 +21,7 @@ fn repeats(cmd: Command) -> bool {
             | Command::FrameStep(_)
             | Command::LookStep { .. }
             | Command::ZoomView(_)
+            | Command::ImageZoom(_)
             | Command::SubtitleDelay(_)
             | Command::AudioDelay(_)
     )
@@ -108,6 +109,10 @@ impl App {
         }
     }
 
+    pub(crate) fn key_scope(&self) -> input::KeyScope {
+        input::KeyScope::for_state(self.has_media, self.profile, self.is_360())
+    }
+
     pub fn on_key_down(&mut self, vk: u16, repeat: bool) {
         let mods = Self::mods();
         if self.settings_open && self.settings_key(vk, mods, repeat) {
@@ -137,7 +142,12 @@ impl App {
                 return;
             }
         }
-        let Some(cmd) = input::map_key(VIRTUAL_KEY(vk), mods, self.focus.is_some()) else {
+        let Some(cmd) = input::map_key(
+            VIRTUAL_KEY(vk),
+            mods,
+            self.focus.is_some(),
+            self.key_scope(),
+        ) else {
             return;
         };
         self.activity();
@@ -154,7 +164,7 @@ impl App {
         if self.settings_open {
             return;
         }
-        if let Some(cmd) = input::map_char(c) {
+        if let Some(cmd) = input::map_char(c, self.key_scope()) {
             if repeat && !repeats(cmd) {
                 return;
             }
@@ -296,7 +306,7 @@ mod tests {
     #[test]
     fn the_speed_keys_do_not_repeat() {
         for c in ['[', ']'] {
-            let cmd = input::map_char(c).expect("speed key is bound");
+            let cmd = input::map_char(c, input::KeyScope::Timed).expect("speed key is bound");
             assert!(!repeats(cmd));
         }
     }

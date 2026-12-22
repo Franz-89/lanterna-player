@@ -149,6 +149,7 @@ text_functions! {
     media_files => MediaFiles,
     video_files => VideoFiles,
     audio_files => AudioFiles,
+    image_files => ImageFiles,
     all_files => AllFiles,
     menu_screenshot => MenuScreenshot,
     menu_audio => MenuAudio,
@@ -326,6 +327,10 @@ pub fn seek_percent(percent: u8, time: &str) -> String {
         Key::OsdSeekPercent,
         &[("percent", &percent.to_string()), ("time", time)],
     )
+}
+
+pub fn zoom_percent(percent: u32) -> String {
+    format_text(Key::OsdZoom, &[("percent", &percent.to_string())])
 }
 
 pub fn resume(secs: f64) -> String {

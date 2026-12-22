@@ -22,6 +22,27 @@ pub const SEEK_STEPS: [u32; 2] = [5, 10];
 
 pub const VOLUME_STEPS: [u32; 3] = [2, 5, 10];
 
+pub const SLIDESHOW_INTERVALS: [u32; 7] = [2, 3, 5, 10, 20, 30, 60];
+
+/// Choices for the slideshow interval (seconds) and the index of `current`. An unlisted value is
+/// included in sorted order and shown as is.
+pub fn slideshow_interval_values(current: u32) -> (Vec<u32>, usize) {
+    let mut values = SLIDESHOW_INTERVALS.to_vec();
+    if let Some(index) = values.iter().position(|&v| v == current) {
+        (values, index)
+    } else {
+        let pos = values.partition_point(|&v| v < current);
+        values.insert(pos, current);
+        (values, pos)
+    }
+}
+
+pub fn slideshow_interval_options(current: u32) -> (Vec<String>, usize) {
+    let (values, selected) = slideshow_interval_values(current);
+    let options = values.into_iter().map(strings::seek_step).collect();
+    (options, selected)
+}
+
 pub(crate) const MODES: [SubtitleMode; 3] =
     [SubtitleMode::Auto, SubtitleMode::Always, SubtitleMode::Off];
 
