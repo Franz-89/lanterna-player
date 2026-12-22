@@ -320,12 +320,26 @@ impl Component {
             .join(self.marker.unwrap_or(self.file_name))
     }
 
+    /// File inside an unpacked engine folder that names the pinned archive it came from.
+    pub const STAMP_FILE: &'static str = ".component";
+
+    /// Records which pinned archive was unpacked into the folder of this component.
+    pub fn write_stamp(&self, root: &Path) -> std::io::Result<()> {
+        std::fs::write(self.install_dir(root).join(Self::STAMP_FILE), self.sha256)
+    }
+
     /// A model file is there with the pinned size, or a zip's marker file is there. The full hash is
-    /// checked when downloading.
+    /// checked when downloading. An unpacked engine that records another pinned archive than this
+    /// one is out of date and counts as not installed, so it is downloaded again; one with no record
+    /// (installed before the record existed) keeps working.
     pub fn installed(&self, root: &Path) -> bool {
         let file = self.main_file(root);
         match self.marker {
-            Some(_) => file.is_file(),
+            Some(_) => {
+                file.is_file()
+                    && std::fs::read_to_string(self.install_dir(root).join(Self::STAMP_FILE))
+                        .map_or(true, |recorded| recorded.trim() == self.sha256)
+            }
             None => {
                 self.is_pinned()
                     && std::fs::metadata(&file).is_ok_and(|m| m.is_file() && m.len() == self.size)

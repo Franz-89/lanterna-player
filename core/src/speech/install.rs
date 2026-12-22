@@ -172,6 +172,9 @@ pub fn install_components(
             let unpacked = backend.unpack(&dest, &target, c.marker.unwrap_or_default());
             let _ = std::fs::remove_file(&dest);
             if unpacked.is_ok() {
+                if let Err(e) = c.write_stamp(root) {
+                    log::warn!("speech: cannot record the version of {}: {e}", c.file_name);
+                }
                 backend.unpacked(c, &target);
             }
             unpacked.map_err(|e| {
@@ -210,8 +213,22 @@ pub fn unpack_into(
         if !marker.is_empty() && !root.join(marker).is_file() {
             return Err(format!("{marker} is not in the archive"));
         }
-        let _ = std::fs::remove_dir_all(target);
-        std::fs::rename(&root, target).map_err(|e| e.to_string())?;
+        // The old engine is set aside, not deleted, until the new one is in place.
+        let mut old: OsString = target.as_os_str().to_owned();
+        old.push(".old");
+        let old = PathBuf::from(old);
+        let _ = std::fs::remove_dir_all(&old);
+        let set_aside = target.exists();
+        if set_aside {
+            std::fs::rename(target, &old).map_err(|e| e.to_string())?;
+        }
+        if let Err(e) = std::fs::rename(&root, target) {
+            if set_aside {
+                let _ = std::fs::rename(&old, target);
+            }
+            return Err(e.to_string());
+        }
+        let _ = std::fs::remove_dir_all(&old);
         if root != staging {
             let _ = std::fs::remove_dir_all(&staging);
         }

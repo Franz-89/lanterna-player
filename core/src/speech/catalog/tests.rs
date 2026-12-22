@@ -131,6 +131,24 @@ fn installed_checks_size_and_marker() {
 }
 
 #[test]
+fn an_unpacked_engine_of_another_pinned_archive_is_out_of_date() {
+    let root = tempfile::tempdir().unwrap();
+    let engine = LLAMA_SERVER;
+    std::fs::create_dir_all(engine.install_dir(root.path())).unwrap();
+    std::fs::write(engine.main_file(root.path()), b"x").unwrap();
+    // Installed before the record existed: keeps working.
+    assert!(engine.installed(root.path()));
+    engine.write_stamp(root.path()).unwrap();
+    assert!(engine.installed(root.path()));
+    // The pin moved to another archive: the engine is downloaded again.
+    let newer = Component {
+        sha256: "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+        ..engine
+    };
+    assert!(!newer.installed(root.path()));
+}
+
+#[test]
 fn space_used_and_remove_all() {
     let root = tempfile::tempdir().unwrap();
     let models = root.path().join("models");
