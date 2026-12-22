@@ -5,9 +5,9 @@ description: The Win32 side of generated and translated subtitles - worker threa
 tags: [speech, windows, whisper, llama, translation]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T18:34:45+01:00
+timestamp: 2026-12-22T18:37:15+01:00
 covers: [windows/src/speech/**]
-src_hash: b7919dfa0448
+src_hash: 3f41f34bf773
 ---
 PURPOSE: run the shared speech engine (features/speech-generation, features/speech-translation) in the Windows app: threads, processes, downloads, dialogs, the track in mpv and the menu, settings and OSD states. On Windows (and Linux) translation may run on the processor after a calibration; macOS has no processor path.
 ENTRY: `windows/src/speech/mod.rs` (events, `Dirs`, phases and failure enums; module root); `speech_ui.rs`, `translate_ui.rs`, `auto_translate_ui/*` (`impl App`, quick UI-thread code)
