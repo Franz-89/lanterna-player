@@ -5,7 +5,7 @@ description: Seek-bar preview thumbnails and audio cover art made by a second he
 tags: [thumbnails, cache, controls]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T01:04:53+01:00
+timestamp: 2026-12-22T02:06:08+01:00
 covers: [core/src/media/thumbnails.rs, core/src/media/thumbnails/**, macos/ffi/src/thumbnail.rs, windows/src/controls/thumb.rs, linux/src/controls/thumb/**, linux/src/controls/thumb.rs]
 src_hash: da1d827a793f
 ---
@@ -31,6 +31,7 @@ RULES:
 - Windows phone remote uses the same generator and cache at 10% of duration or asks for the audio cover. The worker sends bounded image bytes to the session matching the load revision, with local preview requests taking priority.
 - Seek previews are keyframe-accurate (`hr-seek=no`), 0.15-0.5 s each.
 GOTCHAS:
+- Seek previews come from a headless mpv without the log colour hook: a log recording converted in the player still shows unconverted previews (features/log-video).
 - The second mpv shares the loaded libmpv (dlopen is reference counted); `shutdown` is idempotent.
 - Each caller using its own generator on the same cache dir is safe: file names are per bucket and moves are atomic renames; scratch dirs are per instance.
 - A late end-of-file or frame of an abandoned file must not leak into the next job: the worker stops the file and waits up to 2 s for its `EndFile`.

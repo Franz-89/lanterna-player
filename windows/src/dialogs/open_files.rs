@@ -139,6 +139,15 @@ impl App {
                     self.load_subtitles(p)
                 }
             }
+            Some((PickKind::Lut, paths)) => {
+                if let (Some(path), Some(load)) = (paths.into_iter().next(), self.lut_target.take())
+                {
+                    self.set_log_colors_for(
+                        load,
+                        lanterna_core::media::log_video::LogColors::Lut(path),
+                    );
+                }
+            }
             None => {}
         }
     }

@@ -296,12 +296,23 @@ enum MenuModel {
         return [
             choice(.toggleFillScreen, Strings.text(.menuFillScreen), checked: s.fillScreen, enabled: caps.fillScreen, key: MenuKey.of(.fillScreen)),
             .submenu(title: Strings.text(.menuRotate), enabled: caps.rotate, items: rotations(s)),
+            .submenu(title: Strings.text(.menuLogColors), enabled: caps.logColors, items: logColors(s)),
         ]
     }
 
     static func rotations(_ s: MenuState) -> [MenuEntry] {
         let canRotate = s.capabilities.rotate
         return VideoRotations.all.map { choice(.rotate($0), "\($0)°", checked: s.rotation == $0, enabled: canRotate) }
+    }
+
+    /// Video > Log colors: off, one entry per camera format, and the user's own `.cube` file.
+    static func logColors(_ s: MenuState) -> [MenuEntry] {
+        let enabled = s.capabilities.logColors
+        var entries = [choice(.logColors("off"), Strings.text(.logColorsOff), checked: s.logColors == "off", enabled: enabled)]
+        entries += logColorFormats().map { choice(.logColors($0.id), $0.label, checked: s.logColors == $0.id, enabled: enabled) }
+        entries.append(.separator)
+        entries.append(choice(.loadLut, Strings.text(.menuLogColorsLut), checked: false, enabled: enabled))
+        return entries
     }
 
     static func speed(_ s: MenuState) -> [MenuEntry] {
@@ -358,7 +369,7 @@ enum MenuModel {
     /// speed, Video the aspect ratio, the 360 view and the screenshot.
     static func contextMenu(_ s: MenuState) -> [MenuEntry] {
         let caps = s.capabilities
-        let videoMenuEnabled = caps.aspect || caps.fillScreen || caps.rotate || caps.view360 || caps.screenshot
+        let videoMenuEnabled = caps.aspect || caps.fillScreen || caps.rotate || caps.view360 || caps.logColors || caps.screenshot
         // A picture has no audio, subtitles, speed, sleep timer or series; the menus that hold preferences stay for
         // the empty window and for music.
         let hasSound = !s.hasMedia || s.profile.volume

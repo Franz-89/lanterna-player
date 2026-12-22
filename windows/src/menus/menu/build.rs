@@ -1006,6 +1006,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             enabled: can.view360,
             items: spherical,
         },
+        log_colors_submenu(s, can.log_colors),
         Entry::Separator,
         plain(
             Action::Screenshot,
@@ -1081,4 +1082,36 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         ),
         plain(Action::OpenAbout, strings::menu_about(), false, true),
     ]
+}
+
+/// The log recording conversions: off, one per camera format, and the user's own `.cube` file.
+fn log_colors_submenu(s: &MenuState, enabled: bool) -> Entry {
+    use lanterna_core::media::log_video::{LogColors, LogProfile};
+    let mut items = vec![Entry::Item {
+        action: Action::LogColors(LogColors::Off),
+        label: strings::text(Key::LogColorsOff).into(),
+        checked: s.log_colors.is_off(),
+        radio: true,
+        enabled,
+    }];
+    items.extend(LogProfile::ALL.into_iter().map(|profile| Entry::Item {
+        action: Action::LogColors(LogColors::Profile(profile)),
+        label: profile.label().into(),
+        checked: s.log_colors == LogColors::Profile(profile),
+        radio: true,
+        enabled,
+    }));
+    items.push(Entry::Separator);
+    items.push(Entry::Item {
+        action: Action::LoadLut,
+        label: strings::text(Key::MenuLogColorsLut).into(),
+        checked: s.log_colors.lut_path().is_some(),
+        radio: false,
+        enabled,
+    });
+    Entry::Submenu {
+        label: strings::text(Key::MenuLogColors).into(),
+        enabled,
+        items,
+    }
 }

@@ -76,6 +76,7 @@ extension MainMenu {
         state.slideshow = controls.state.slideshow
         state.canSlideshow = controls.canSlideshow
         state.imageView = controls.imageViewState
+        state.logColors = controls.logColors
         if let settings = player()?.settings {
             state.slideshowIntervalSecs = settings.slideshowIntervalSecs
             state.subtitleSize = settings.subtitleScale
@@ -117,6 +118,8 @@ extension MainMenu {
             entries = MenuModel.repeatModes(menuState())
         } else if menu === rotateMenu {
             entries = MenuModel.rotations(menuState())
+        } else if menu === logColorsMenu {
+            entries = MenuModel.logColors(menuState())
         } else if menu === subtitleMenu {
             entries = MenuModel.subtitles(menuState())
         } else if menu === speedMenu {

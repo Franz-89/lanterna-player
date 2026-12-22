@@ -48,6 +48,10 @@ enum MenuAction: Equatable {
     case toggleFillScreen
     /// Adds this many degrees to the file's own rotation.
     case rotate(Int)
+    /// The log colour conversion: `off`, a format id of `logColorFormats()` or `lut:<path>`.
+    case logColors(String)
+    /// Asks for a `.cube` file for the log colour conversion.
+    case loadLut
     /// `nil` follows the system's default output.
     case outputDevice(String?)
     case toggleClearerDialogue
@@ -177,6 +181,8 @@ struct MenuState {
     var fillScreen = false
     /// The rotation the user added to the current file.
     var rotation = 0
+    /// The log colour conversion of the current file.
+    var logColors = "off"
     var audioDevices: [AudioDevice] = []
     /// The saved output device; `nil` is the system default.
     var audioDevice: String?

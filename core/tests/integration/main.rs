@@ -15,6 +15,7 @@ mod playlist;
 mod projection;
 mod render;
 mod resume;
+mod spatial;
 mod split;
 mod support;
 mod tracks_and_settings;

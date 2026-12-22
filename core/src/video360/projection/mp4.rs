@@ -32,6 +32,69 @@ pub(crate) fn movie_duration(path: &Path) -> Option<f64> {
     (scale > 0 && duration > 0).then(|| duration as f64 / f64::from(scale))
 }
 
+/// Whether an MP4 or MOV file holds multilayer HEVC (MV-HEVC, iPhone spatial video): a video sample
+/// entry that carries an `lhvC` box next to the `hvcC` one. Only boxes are read, with the same bounds as
+/// the 360 detection; anything else (other containers, damaged files) is `false`.
+pub(crate) fn has_multilayer_hevc(path: &Path) -> bool {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    if !matches!(ext.as_deref(), Some("mp4" | "mov" | "m4v")) {
+        return false;
+    }
+    let Ok(mut file) = File::open(path) else {
+        return false;
+    };
+    let Ok(meta) = file.metadata() else {
+        return false;
+    };
+    multilayer_in(&mut file, meta.len())
+}
+
+pub(super) fn multilayer_in<R: Read + Seek>(r: &mut R, len: u64) -> bool {
+    let mut steps = 0;
+    let Some(moov) = find_moov(r, len, &mut steps) else {
+        return false;
+    };
+    let traks = children(r, moov.content(), moov.end(), len, &mut steps, 64);
+    traks
+        .iter()
+        .filter(|k| &k.kind == b"trak")
+        .any(|trak| trak_has_lhvc(r, trak, len, &mut steps))
+}
+
+fn trak_has_lhvc<R: Read + Seek>(r: &mut R, trak: &BoxHdr, len: u64, steps: &mut usize) -> bool {
+    let find = |r: &mut R, parent: &BoxHdr, kind: &[u8; 4], steps: &mut usize| {
+        children(r, parent.content(), parent.end(), len, steps, 32)
+            .into_iter()
+            .find(|k| &k.kind == kind)
+    };
+    let Some(mdia) = find(r, trak, b"mdia", steps) else {
+        return false;
+    };
+    let Some(minf) = find(r, &mdia, b"minf", steps) else {
+        return false;
+    };
+    let Some(stbl) = find(r, &minf, b"stbl", steps) else {
+        return false;
+    };
+    let Some(stsd) = find(r, &stbl, b"stsd", steps) else {
+        return false;
+    };
+    // full box (4) + entry count (4), then the first sample entry (78 bytes of fields, then boxes).
+    let Some(entry) = box_header(r, stsd.content() + 8, stsd.end(), len) else {
+        return false;
+    };
+    let first = entry.content() + 78;
+    if entry.end() > stsd.end() || first > entry.end() {
+        return false;
+    }
+    children(r, first, entry.end(), len, steps, 32)
+        .iter()
+        .any(|k| &k.kind == b"lhvC")
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct BoxHdr {
     pub(crate) pos: u64,

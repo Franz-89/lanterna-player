@@ -5,9 +5,9 @@ description: Linux GTK settings side panel (pure model drawn on a layer), its ro
 tags: [settings, linux, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T00:43:29+01:00
+timestamp: 2026-12-22T06:51:26+01:00
 covers: [linux/src/panels/settings/**, linux/src/panels/settings.rs]
-src_hash: 4cdb2ce5c986
+src_hash: e47d00e43625
 ---
 PURPOSE: the settings side panel of the GTK app (Ctrl+,): same rows and keyboard model as the Windows panel, drawn by the shared panel layer, with no updater rows. Changes apply to the player at once and are written to `settings.toml` after a short delay.
 ENTRY: `Inner::toggle_settings` / `open_settings` in `linux/src/panels/ui.rs`; model `settings::SettingsPanel` (`linux/src/panels/settings.rs`, `settings/panel.rs`); rows `settings/rows.rs`; change `settings::apply_change`; outcome `Inner::settings_outcome` in `linux/src/panels/ui/outcomes.rs`.
@@ -33,5 +33,6 @@ GOTCHAS:
 - `video_ui.rs` and `options.rs` carry Windows-menu behaviour: change both platforms' messages together when wording changes.
 - Final save on exit goes through `save_on_close(window)` in `recent_files.rs` (which also stores the window geometry).
 - Phone remote panel: `PanelKind::Remote` rows `RemoteQr`, `RemoteAddress` (Copy link), `RemoteCode`, `RemoteStop` (Turn off); built by `remote::panel::remote_rows`, opens on the link row, no footnote.
+- `Inner::set_log_colors` (`panels/settings/video_ui.rs`) forwards the Video menu's log colour choice to the controller when the profile allows it.
 CHANGE: new row → `RowId` + `rows.rs` + `apply_change` + labels + strings in `shared/i18n` + `settings/tests.rs`; core field first (see settings-core). Verify `cargo test -p lanterna-linux settings` from `linux/`.
 SEE: features/settings-core, features/settings-panel-windows, features/i18n, features/panels-scaffold, features/speech-ui-linux, features/app-lifecycle

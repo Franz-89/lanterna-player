@@ -245,6 +245,8 @@ impl Shared {
                     self.on_osd_dimensions(&value);
                 } else if name == "video-params" {
                     self.on_video_params(&value, false);
+                } else if name.starts_with("video-params/") {
+                    self.sync_log_range();
                 } else if self.on_property(&name, &value) {
                     *dirty = true;
                 }
@@ -412,6 +414,7 @@ impl Shared {
         match reason {
             EndFileReason::Eof => self.on_eof(),
             EndFileReason::Error => {
+                self.clear_log_colors();
                 let recovered = {
                     let mut f = lock(&self.file);
                     let was_loaded = std::mem::replace(&mut f.loaded, false);
@@ -565,10 +568,17 @@ impl Shared {
                 st.subtitle_track = primary;
                 st.secondary_subtitle_track = secondary;
             }
-            (info, f.generation)
+            (info, f.generation, f.log_notice.take())
         };
-        let (info, generation) = info;
+        let (info, generation, log_notice) = info;
+        // The picture exists now, so its declared range is known.
+        self.sync_log_range();
         self.call_listener("on_file_loaded", |l| l.on_file_loaded(info));
+        if let Some((file, reason)) = log_notice {
+            self.call_listener("on_log_colors_unavailable", |l| {
+                l.on_log_colors_unavailable(file, reason)
+            });
+        }
         let notice = {
             let mut f = lock(&self.file);
             f.generation == generation && std::mem::take(&mut f.slow_notice_pending)

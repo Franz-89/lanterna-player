@@ -117,6 +117,8 @@ fn route(action: &Action) -> (&'static str, Option<glib::Variant>) {
         Action::ImageZoomIn => ("player.image-zoom-in", None),
         Action::ImageZoomOut => ("player.image-zoom-out", None),
         Action::Rotate(degrees) => ("player.rotate", Some(i64::from(*degrees).to_variant())),
+        Action::LogColors(choice) => ("player.log-colors", Some(choice.id().to_variant())),
+        Action::LoadLut => ("player.load-lut", None),
         Action::OutputDevice(name) => (
             "player.audio-device",
             Some(name.clone().unwrap_or_default().to_variant()),
@@ -235,6 +237,12 @@ fn checked_targets(entries: &[Entry], out: &mut Vec<Action>) {
             _ => {}
         }
     }
+}
+
+fn lut_dialog() -> gtk::FileDialog {
+    let luts = open::filter(i18n::text(i18n::Key::LutFiles), &[&["cube"]]);
+    let all = open::all_files_filter();
+    open::file_dialog(i18n::text(i18n::Key::LoadLutTitle), &[&luts, &all])
 }
 
 fn subtitles_dialog() -> gtk::FileDialog {
@@ -414,6 +422,21 @@ impl Inner {
             }),
         );
         stateful(
+            "log-colors",
+            glib::VariantTy::STRING,
+            String::new().to_variant(),
+            Box::new(|i, p| {
+                let Some(choice) = p
+                    .get::<String>()
+                    .and_then(|id| lanterna_core::media::log_video::LogColors::from_id(&id))
+                else {
+                    return false;
+                };
+                i.set_log_colors(choice);
+                true
+            }),
+        );
+        stateful(
             "audio-device",
             glib::VariantTy::STRING,
             NO_DEVICE.to_variant(),
@@ -496,6 +519,7 @@ impl Inner {
         plain("open-address", true, |i| i.address_dialog());
         plain("statistics", true, |i| i.toggle_statistics());
         plain("load-subtitles", true, |i| i.load_subtitles_dialog());
+        plain("load-lut", true, |i| i.load_lut_dialog());
         plain("settings", true, |i| i.open_settings());
         plain("about", true, |i| i.open_about());
         plain("pip", true, |i| i.toggle_pip());

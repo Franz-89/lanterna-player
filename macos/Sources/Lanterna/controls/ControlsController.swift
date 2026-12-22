@@ -48,8 +48,12 @@ final class ControlsController: NSObject {
     var fillScreen = false
     /// The rotation the user added to the current file, in degrees.
     var rotation = 0
+    /// The log colour conversion of the current file: `off`, a format id or `lut:<path>`.
+    var logColors = "off"
     /// The picture's shape changed because the user rotated it: the window follows.
     var onRotated: ((MediaInfo) -> Void)?
+    /// The log colour conversion of the open file changed: the output colours are decided again.
+    var onLogColorsChanged: (() -> Void)?
     /// Delays of the current file in seconds, as the core remembers them.
     var subtitleDelay = 0.0
     var audioDelay = 0.0
@@ -176,6 +180,9 @@ final class ControlsController: NSObject {
         player.refreshAudioDevices()
         look.notice = { [weak self] text, severity in self?.osd(text, severity: severity) }
         player.onSlow = { [weak self] in self?.osd(Strings.insta360Slow, severity: .warning) }
+        player.onLogColorsGone = { [weak self] file, reason in
+            self?.osd(Strings.format(.logColorsLutMissing, ["file": file, "reason": reason.isEmpty ? Strings.text(.logColorsLutNotFound) : reason]), severity: .warning)
+        }
         player.cast = cast
         player.speech = speech
         if let ffi = player.player, let settings = player.settings { speech.connect(player: ffi, settings: settings) }
@@ -229,11 +236,16 @@ final class ControlsController: NSObject {
         profile = mediaProfile(kind: loaded.kind, duration: loaded.duration, image: loaded.image)
         abLoop = .off
         rotation = 0
+        logColors = "off"
         syncPlaylist()
         series.fileLoaded(loaded)
         subtitleDelay = 0
         audioDelay = 0
         checkRememberedDevice()
+        player?.readLogColors(path: loaded.path) { [weak self] id in
+            self?.logColors = id
+            self?.onLogColorsChanged?()
+        }
         let editsAtLoad = delayEdits
         player?.readFilePreferences(path: loaded.path) { [weak self] prefs in
             guard let self, delayEdits == editsAtLoad else { return }

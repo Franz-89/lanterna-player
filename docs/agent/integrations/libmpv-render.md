@@ -5,9 +5,9 @@ description: How hosts draw video through libmpv's OpenGL render API (macOS, Lin
 tags: [libmpv, render, opengl, video]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T01:04:53+01:00
+timestamp: 2026-12-22T03:05:16+01:00
 covers: [core/src/engine/mpv/render.rs, core/src/engine/player/render.rs, core/tests/rendering.rs, core/tests/integration/render.rs]
-src_hash: a7678067990d
+src_hash: d66cd7490008
 ---
 PURPOSE: Two ways to put mpv's picture on screen. Windows gives mpv a child window (`wid`, `vo=gpu-next`). macOS and Linux cannot (mpv ignores `wid` on macOS; GTK cannot hand mpv a surface), so they own a GL surface and ask mpv to render into its framebuffer each frame (`PlayerConfig::render_api = true`, `vo=libmpv`). Core exposes that mode as a small, platform-neutral API.
 ENTRY: `Player::attach_gl_renderer`, `render_frame`, `report_swap`, `detach_renderer` (core/src/engine/player/render.rs); `GlRenderContext` (core/src/engine/mpv/render.rs); hosts: linux/src/video/glarea.rs, linux/src/video/offload.rs, macos/Sources/Lanterna/video/{GLRenderer,GLVideoLayer}.swift, macos/ffi/src/player.rs
@@ -29,6 +29,7 @@ RULES:
 - `render_frame` calls `update()` before `render()`; a bad target (`width`/`height` <= 0 or `fbo` < 0) is `InvalidArgument`; no renderer → `InvalidArgument`.
 - `glFenceSync` is answered with a stub that creates nothing and `vd-lavc-dr=no` is set: libmpv 0.40/0.41 leak one fence per rendered frame in render-API mode (mpv issue 17217; with Mesa virgl each fence is a file descriptor and the process dies after about 35 s). Remove only when every shipped libmpv has the upstream fix.
 - Panics in host callbacks are caught (`catch_unwind`); the update trampoline takes the `active` lock so it cannot run after `free`.
+- The render API renderer (`vo=gpu` code path) ignores mpv's `lut` and `image-lut` (only `gpu-next` honours them) but runs user hook shaders (`glsl-shaders`), which is how log colour conversion reaches macOS and Linux (features/log-video). That path was verified with `vo=gpu` on Windows as a stand-in; no macOS or Linux GL build ran it.
 GOTCHAS:
 - `flip_y`: Linux `GtkGLArea` and macOS `CAOpenGLLayer` framebuffers arrive upside down for GL, so the host passes `true`; offscreen 360 targets and the Linux dmabuf path pass `false`.
 - A render-mode file needs audio to load without a renderer in tests (the 360 samples include a silent track for this).
@@ -36,4 +37,4 @@ GOTCHAS:
 - Linux default path is `GtkGLArea` (`linux/src/video/glarea.rs`); `LANTERNA_VIDEO=offload` draws into GBM/dmabuf buffers shown through `GtkGraphicsOffload` (`offload.rs`, `dmabuf/`), falling back to the GL area when anything fails.
 - Tests: `core/tests/integration/render.rs` (render mode without renderer, runtime property set, projection without shader, `renderer_needs_render_api_mode`, and on macOS an offscreen CGL context test for render/detach/shutdown); `core/tests/rendering.rs` (Windows only, visible window, d3d11, HDR and shader-cache checks, not run in CI).
 CHANGE: new render parameter (e.g. another API) → `RenderFns` + `GlRenderContext` in core/src/engine/mpv/render.rs and the Player method; mirror it in macos/ffi/src/player.rs and both hosts. New mpv option the display needs → host calls `set_mpv_property`. Verify with `cargo test -p lanterna-core --test integration render -- --test-threads=1`.
-SEE: integrations/libmpv-api, integrations/uniffi-bridge, system/threading, features/video-output, features/video360, features/hdr
+SEE: features/log-video, integrations/libmpv-api, integrations/uniffi-bridge, system/threading, features/video-output, features/video360, features/hdr

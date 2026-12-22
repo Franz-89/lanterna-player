@@ -5,9 +5,9 @@ description: Context menu and application menus built from one plain-data model 
 tags: [menus, context-menu, menu-bar]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T00:43:29+01:00
+timestamp: 2026-12-22T06:51:26+01:00
 covers: [windows/src/menus.rs, windows/src/menus/**, macos/Sources/Lanterna/menus/**, macos/Tests/LanternaTests/menus/**, linux/src/menus.rs, linux/src/menus/**]
-src_hash: 5831d114b3d9
+src_hash: 3b8d4870fc4b
 ---
 PURPOSE: every player action reachable by mouse or keyboard menu: tracks, subtitles, playback speed/repeat, video (aspect, rotate, 360), cast, speech, open/recent, settings, About, Picture-in-Picture. One model describes the entries as plain data, so structure, order, checks and enabled state are unit tested without a toolkit; each platform only renders it natively.
 ENTRY:
@@ -22,6 +22,7 @@ FLOW:
 DATA: fixed choices shared by all apps live in core (`SPEEDS` etc. in core/src/media/commands.rs); aspect list (Automatic, 16:9, 4:3, 21:9, 1:1; back to Automatic per file on Linux, kept across files on macOS), speeds 0.5..2.
 CONTRACT: key hints come from the shortcut table (`menu_keys` on Windows and Linux, `MenuKey.of(command)` → `KeyBindings.chord` on macOS). Order, labels and submenus share the same model conventions across platforms.
 RULES:
+- Video holds Log colors (Off, one entry per `LogProfile`, "Load LUT file (.cube)…"), enabled by `capabilities.log_colors` (video, not loading; a 360 sphere takes it too); its logic is features/log-video. macOS has it in the Video menu bar and the context menu (`MenuModel.logColors`), Windows and Linux in the Video submenu.
 - Windows dismisses open gear before posting the native context menu.
 - Windows and Linux Open group the file and address pickers (Linux: `Open` submenu with Ctrl+O and Ctrl+L; Statistics, Ctrl+I, is the first Video item, off without media or in PiP; the Audio menu adds a disabled receiver-volume line while `MenuState.audio_passthrough`). Video exposes Statistics for audio and video playback. Audio shows the receiver-volume notice when negotiated passthrough is active (Windows and Linux).
 - Windows Subtitles groups appearance and delay controls, offers a separate Second subtitle submenu, and shows the audio sync action as Start, Cancel with progress or Undo.
@@ -46,5 +47,5 @@ GOTCHAS:
 - macOS Playback ends with the checked "Phone remote control…" entry (`MenuAction.phoneRemote`, `MenuCommand.phoneRemote`, `MenuState.remoteOn`), off in Picture-in-Picture; the context menu holds it in its Playback submenu, which is off without a file.
 - Linux Playback ends with a check item "Phone remote control…" (`Action::PhoneRemote`, action `player.phone-remote`): checked while the session runs, off in the compact window; it opens the session panel (features/phone-remote).
 CHANGE: add an item → add the `Action`/`MenuAction` variant, the entry in the model (windows/src/menus/menu/model.rs + build.rs, linux/src/menus/model.rs + build.rs, macos MenuModel.swift/MenuAction.swift), the handler in the app, the render route (linux `route`, macOS `runMenuAction`, Windows action match), and tests (menus tests in each platform).
-SEE: features/series-playback, features/network-playback, features/playback-statistics, features/input-shortcuts, features/shortcuts-panel, features/media-formats, features/tracks-subtitles, features/cast-ui-windows, features/speech-ui-windows, features/pip
+SEE: features/log-video, features/series-playback, features/network-playback, features/playback-statistics, features/input-shortcuts, features/shortcuts-panel, features/media-formats, features/tracks-subtitles, features/cast-ui-windows, features/speech-ui-windows, features/pip
 - macOS: the Subtitles menu is built by `MenuModel.subtitles` in the Windows order (tracks, load, `delayMenu` submenu, Appearance, Second subtitle, sync, speech); `delayMenu` is the primary (±100 ms) and second (±50 ms) delay, `secondaryTracks` and `hasSecondarySubtitles` are shared with the gear panel; actions `subtitleDelay`, `secondarySubtitle`, `showOriginalSubtitle`, `secondaryDelay`, `secondaryPosition`, `subtitleSync`, `undoSubtitleSync` run in `MainMenu.perform`; `MenuState.secondary` and `subtitleSync` come from `ControlsController.secondaryMenuState` / `syncMenuState`. The delay submenus show no G and H hints (those keys are key-map rows, not menu commands). `MenuModel.subtitleTracks` and `MenuModel.chapters` are shared by the gear panel, which runs a row through `MainMenu.perform(_:)` (`MenuAction.chapter`); `MenuState` carries `chapters`, `chapterCurrent` and `loadID`.

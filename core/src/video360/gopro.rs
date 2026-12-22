@@ -28,50 +28,13 @@ use std::path::Path;
 
 use crate::video360::projection::{BoxHdr, MAX_STEPS, box_header, find_moov, read_at};
 
-/// Size of each video track in the only recognised mode.
-pub const TRACK_SIZE: (u32, u32) = (4096, 1344);
-
-/// Pixels the two halves of an outer face repeat around the stitch line.
-pub const OVERLAP: u32 = 64;
-
-/// Width of the margin of the centre face, each side.
-pub const MARGIN: u32 = 16;
+pub use geometry::{EacLayout, MARGIN, OVERLAP, TRACK_SIZE};
 
 /// Whether `path` is named like a GoPro MAX recording. The name only says that the content is worth
 /// reading: [`inspect`] decides.
 pub fn is_max_name(path: &Path) -> bool {
     path.extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("360"))
-}
-
-/// The pixel geometry of one strip (one video track) of height `height`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct EacLayout {
-    /// Pixels per quarter turn: the face core, `height - 32`.
-    pub core: u32,
-    pub height: u32,
-}
-
-impl EacLayout {
-    /// The layout of a strip of `size`, `None` for sizes that are not a measured mode.
-    pub fn for_track(size: (u32, u32)) -> Option<EacLayout> {
-        (size == TRACK_SIZE).then(|| EacLayout {
-            core: size.1 - 2 * MARGIN,
-            height: size.1,
-        })
-    }
-
-    /// Column of the first pixel of the three faces, and the width of each.
-    pub fn faces(&self) -> [(u32, u32); 3] {
-        let outer = self.core + OVERLAP;
-        let centre = self.core + 2 * MARGIN;
-        [(0, outer), (outer, centre), (outer + centre, outer)]
-    }
-
-    /// Width of one strip.
-    pub fn width(&self) -> u32 {
-        3 * self.core + 2 * OVERLAP + 2 * MARGIN
-    }
 }
 
 /// What the player needs to know about a MAX file.

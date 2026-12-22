@@ -82,6 +82,21 @@ pub enum CoreEvent {
         audio: bool,
         ms: i64,
     },
+    /// The log conversion of the file, read back from the player.
+    LogColors {
+        path: String,
+        choice: lanterna_core::media::log_video::LogColors,
+    },
+    /// The conversion asked for could not be applied.
+    LogColorsFailed {
+        file: String,
+        reason: String,
+    },
+    /// The remembered conversion could not be applied when the file opened; it plays without it.
+    LogColorsGone {
+        file: String,
+        reason: String,
+    },
     Rotated {
         path: String,
         degrees: u32,
@@ -244,6 +259,9 @@ impl PlayerListener for UiListener {
     fn on_projection_changed(&self, projection: Projection) {
         self.events
             .push(CoreEvent::Projection(Box::new(projection)));
+    }
+    fn on_log_colors_unavailable(&self, file: String, reason: String) {
+        self.events.push(CoreEvent::LogColorsGone { file, reason });
     }
     fn on_slow_playback(&self) {
         self.events

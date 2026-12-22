@@ -30,6 +30,8 @@ enum MenuCommand: CaseIterable {
     case introMenu
     /// Video > "Riempi lo schermo" (Z) and the "Ruota" submenu.
     case fillScreen, rotateMenu
+    /// Video > "Log colors".
+    case logColorsMenu
     case fullscreen, screenshot, pictureInPicture
     /// The "Video a 360°" submenu, its four modes, and "Ripristina vista".
     case projectionMenu, projectionMode, resetView
@@ -110,6 +112,7 @@ enum MenuRules {
         case .resetView: return caps.view360 && c.is360
         case .fillScreen: return caps.fillScreen
         case .rotateMenu: return caps.rotate
+        case .logColorsMenu: return caps.logColors
         case .repeatAb: return c.hasMedia && c.canRepeatAb
         case .shuffle: return caps.shuffle
         case .playlist: return caps.playlist

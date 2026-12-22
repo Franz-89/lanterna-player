@@ -17,6 +17,15 @@ use windows::Win32::UI::WindowsAndMessaging::{
     KillTimer, SWP_NOACTIVATE, SWP_NOZORDER, SetTimer, SetWindowPos,
 };
 
+/// The words for why a `.cube` file cannot be used: the core's text, or ours when the file is not there.
+fn lut_reason(reason: String) -> String {
+    if reason.is_empty() {
+        strings::text(Key::LogColorsLutNotFound).into()
+    } else {
+        reason
+    }
+}
+
 impl App {
     pub fn on_core_events(&mut self) {
         for ev in self.events.drain() {
@@ -101,6 +110,25 @@ impl App {
                         *delay = (ms != 0).then_some(ms as f64 / 1000.0);
                         self.osd(Osd::Delay { audio, ms });
                     }
+                }
+                CoreEvent::LogColors { path, choice } => {
+                    if self.info.as_ref().is_some_and(|info| info.path == path) {
+                        self.log_colors = choice;
+                    }
+                }
+                CoreEvent::LogColorsFailed { file, reason } => {
+                    let reason = lut_reason(reason);
+                    self.osd(Osd::error(Osd::Message(strings::text_with(
+                        Key::LogColorsLutError,
+                        &[("file", &file), ("reason", &reason)],
+                    ))))
+                }
+                CoreEvent::LogColorsGone { file, reason } => {
+                    let reason = lut_reason(reason);
+                    self.osd(Osd::warning(Osd::Message(strings::text_with(
+                        Key::LogColorsLutMissing,
+                        &[("file", &file), ("reason", &reason)],
+                    ))))
                 }
                 CoreEvent::Rotated {
                     path,
@@ -248,6 +276,7 @@ impl App {
         self.last_subtitle_track = None;
         self.last_secondary_subtitle_track = None;
         self.file_prefs = lanterna_core::FilePrefs::default();
+        self.log_colors = Default::default();
         self.read_file_preferences(info.path.clone());
         self.recent_loaded(&info);
         self.cast_file_loaded(&info.path);
@@ -422,6 +451,7 @@ impl App {
             self.close_settings();
         }
         self.file_prefs = lanterna_core::FilePrefs::default();
+        self.log_colors = Default::default();
         self.profile = MediaProfile::default();
         self.set_image_mode(false);
         if self.win.audio {

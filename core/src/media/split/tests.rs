@@ -167,3 +167,158 @@ fn edl_quotes_utf8_byte_lengths_and_uses_explicit_durations() {
         )
     );
 }
+
+fn insta(name: &str, kind: u32, index: u32, identify: Option<&str>) -> Option<(Group, Position)> {
+    let group = insta360::FileGroupInfo {
+        kind,
+        index,
+        identify: identify.map(str::to_owned),
+    };
+    insta_part(name, &group)
+}
+
+/// Groups the parts like `recordings_matching` and returns the runs as lists of file names.
+fn insta_runs(parts: &[(&str, u32, u32, Option<&str>)]) -> Vec<Vec<String>> {
+    let mut groups = HashMap::<_, Vec<_>>::new();
+    for &(name, kind, index, identify) in parts {
+        if let Some((group, position)) = insta(name, kind, index, identify) {
+            groups.entry(group).or_default().push((position, name));
+        }
+    }
+    let mut out = Vec::new();
+    for mut group in groups.into_values() {
+        group.sort_unstable_by_key(|(position, _)| position.number);
+        for run in contiguous_runs(&group).into_iter().filter(|r| r.len() > 1) {
+            out.push(run.iter().map(|name| name.to_string()).collect());
+        }
+    }
+    out.sort();
+    out
+}
+
+const FIRST: &str = "VID_20231218_145319_00_012.insv";
+const FIRST_PATH: &str = "/DCIM/Camera01/VID_20231218_145319_00_012.insv";
+
+#[test]
+fn insta360_parts_join_with_the_real_numbering() {
+    // Each part adds 2 to the index and 1 to the file number; the times in the names differ.
+    let parts = [
+        (FIRST, 12, 0, Some(FIRST_PATH)),
+        ("VID_20231218_145419_00_013.insv", 12, 2, Some(FIRST_PATH)),
+        ("VID_20231218_145519_00_014.insv", 12, 4, Some(FIRST_PATH)),
+    ];
+    assert_eq!(
+        insta_runs(&parts),
+        [parts.map(|p| p.0.to_string()).to_vec()]
+    );
+    // The real eleventh part names the first one and has index 20.
+    let (group, position) =
+        insta("VID_20231218_150323_00_022.insv", 12, 20, Some(FIRST_PATH)).unwrap();
+    assert_eq!(group, Group::Insta360(12, FIRST.to_ascii_lowercase()));
+    assert_eq!((position.number, position.index), (22, 20));
+}
+
+#[test]
+fn insta360_parts_join_with_a_step_of_one() {
+    let parts = [
+        (FIRST, 6, 0, Some(FIRST_PATH)),
+        ("VID_20231218_145419_00_013.insv", 6, 1, Some(FIRST_PATH)),
+        ("VID_20231218_145519_00_014.insv", 6, 2, Some(FIRST_PATH)),
+    ];
+    assert_eq!(insta_runs(&parts).len(), 1);
+    assert_eq!(insta_runs(&parts)[0].len(), 3);
+    // A step that changes inside the run splits it.
+    let mixed = [
+        (FIRST, 6, 0, Some(FIRST_PATH)),
+        ("VID_20231218_145419_00_013.insv", 6, 1, Some(FIRST_PATH)),
+        ("VID_20231218_145519_00_014.insv", 6, 3, Some(FIRST_PATH)),
+    ];
+    assert_eq!(
+        insta_runs(&mixed),
+        [vec![FIRST, "VID_20231218_145419_00_013.insv"]]
+    );
+}
+
+#[test]
+fn insta360_gaps_split_the_run() {
+    let id = Some(FIRST_PATH);
+    // Missing file number.
+    let parts = [
+        (FIRST, 12, 0, id),
+        ("VID_20231218_145419_00_013.insv", 12, 2, id),
+        ("VID_20231218_145619_00_015.insv", 12, 6, id),
+        ("VID_20231218_145719_00_016.insv", 12, 8, id),
+    ];
+    assert_eq!(
+        insta_runs(&parts),
+        [
+            vec![FIRST, "VID_20231218_145419_00_013.insv"],
+            vec![
+                "VID_20231218_145619_00_015.insv",
+                "VID_20231218_145719_00_016.insv"
+            ]
+        ]
+    );
+    // Consecutive file numbers but a jump in the index.
+    let jump = [
+        (FIRST, 12, 0, id),
+        ("VID_20231218_145419_00_013.insv", 12, 6, id),
+    ];
+    assert!(insta_runs(&jump).is_empty());
+}
+
+#[test]
+fn insta360_first_part_may_lack_or_repeat_its_identify() {
+    let later = ("VID_20231218_145419_00_013.insv", 12, 2, Some(FIRST_PATH));
+    // No identify at all (X3 tilted, ONE X2), and one that names itself (X4, X5).
+    for first in [
+        None,
+        Some(FIRST_PATH),
+        Some("/dcim/camera01/vid_20231218_145319_00_012.INSV"),
+    ] {
+        let runs = insta_runs(&[(FIRST, 12, 0, first), later]);
+        assert_eq!(runs, [vec![FIRST, later.0]], "{first:?}");
+    }
+    // A later part without identify cannot be placed.
+    assert!(insta("VID_20231218_145419_00_013.insv", 12, 2, None).is_none());
+}
+
+#[test]
+fn insta360_unrelated_recordings_never_join() {
+    let none = [
+        (FIRST, 6, 0, None),
+        ("VID_20231218_160000_00_013.insv", 6, 0, None),
+    ];
+    assert!(insta_runs(&none).is_empty());
+    let own = [
+        (FIRST, 12, 0, Some(FIRST_PATH)),
+        (
+            "VID_20231218_160000_00_013.insv",
+            12,
+            0,
+            Some("/DCIM/Camera01/VID_20231218_160000_00_013.insv"),
+        ),
+    ];
+    assert!(insta_runs(&own).is_empty());
+    // Another kind with the same first part does not mix.
+    let kinds = [
+        (FIRST, 12, 0, Some(FIRST_PATH)),
+        ("VID_20231218_145419_00_013.insv", 6, 2, Some(FIRST_PATH)),
+    ];
+    assert!(insta_runs(&kinds).is_empty());
+}
+
+#[test]
+fn insta360_names_and_identify_compare_ignoring_case() {
+    let parts = [
+        ("vid_20231218_145319_00_012.INSV", 12, 0, None),
+        (
+            "Vid_20231218_145419_00_013.insv",
+            12,
+            2,
+            Some("/DCIM/CAMERA01/VID_20231218_145319_00_012.insv"),
+        ),
+    ];
+    assert_eq!(insta_runs(&parts).len(), 1);
+    assert_eq!(camera_file_name("C:\\DCIM\\A.INSV"), "a.insv");
+}

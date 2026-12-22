@@ -23,6 +23,9 @@ pub trait PlayerListener: Send + Sync {
     fn on_projection_changed(&self, projection: Projection);
     /// An Insta360 file plays slowly on this Mac and has no LRV preview to fall back to.
     fn on_slow_playback(&self);
+    /// The log colour conversion remembered for the file could not be applied when it opened: the file plays
+    /// without it. `file` is the name of the `.cube` file, `reason` says why in English.
+    fn on_log_colors_unavailable(&self, file: String, reason: String);
 }
 
 /// What the app provides to the OpenGL render API. Implemented in Swift.
@@ -64,6 +67,9 @@ impl lc::PlayerListener for ListenerAdapter {
     }
     fn on_slow_playback(&self) {
         self.0.on_slow_playback();
+    }
+    fn on_log_colors_unavailable(&self, file: String, reason: String) {
+        self.0.on_log_colors_unavailable(file, reason);
     }
 }
 

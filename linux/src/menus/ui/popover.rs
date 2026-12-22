@@ -145,6 +145,7 @@ impl Inner {
             slideshow: st.slideshow,
             slideshow_interval_secs: settings.slideshow_interval_secs,
             image_view: self.image_view_state(),
+            log_colors: self.controller.log_colors(),
             audio_devices,
             audio_device: settings.audio_device.clone().filter(|name| name != "auto"),
             clearer_dialogue: settings.clearer_dialogue,
@@ -210,6 +211,7 @@ impl Inner {
         set("rotate", NONE_I64.to_variant());
         set("image-zoom", String::new().to_variant());
         set("slideshow", state.slideshow.to_variant());
+        set("log-colors", String::new().to_variant());
         let mut available = Vec::new();
         check_availability(&entries, &mut available);
         for (name, enabled) in available {

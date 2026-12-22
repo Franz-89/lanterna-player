@@ -126,6 +126,30 @@ extension PlayerController {
     /// Crops the black bars until the picture fills the window (the core keeps it off for 360 video).
     func setFillScreen(_ enabled: Bool) { run("fill screen") { try $0.setFillScreen(enabled: enabled) } }
 
+    /// Reads the log colour conversion of `path` (`off`, a format id or `lut:<path>`); `done` runs on the main thread.
+    func readLogColors(path: String, done: @escaping (String) -> Void) {
+        run("read log colors") { player in
+            guard player.state().path == path else { return }
+            let id = player.logColors()
+            DispatchQueue.main.async { done(id) }
+        }
+    }
+
+    /// The load of the file that is open now, to give to `setLogColors` later.
+    var fileGeneration: UInt64? { player?.fileGeneration() }
+
+    /// Converts the log recording of the load `generation` with `id` and remembers it; a file that is gone
+    /// by then ignores it. `done` runs on the main thread with the reason it could not be applied (nothing
+    /// changed then), or `nil`, and the conversion now in place.
+    func setLogColors(_ id: String, generation: UInt64, done: @escaping (String?, String) -> Void) {
+        run("log colors") { player in
+            guard player.fileGeneration() == generation else { return }
+            let reason = player.setLogColors(generation: generation, id: id)
+            let now = player.logColors()
+            DispatchQueue.main.async { done(reason, now) }
+        }
+    }
+
     /// Adds a rotation to the file's own and remembers it. `done` runs on the main thread with the rotation the
     /// picture has now (the file's own plus `degrees`), unless another file plays by then or the rotation is the same.
     /// A picture has no saved preferences to compare with, so `skipsSame: false` turns it whatever the core holds (the

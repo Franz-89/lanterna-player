@@ -5,9 +5,9 @@ description: How each app starts (player thread, first window, first file), rece
 tags: [startup, lifecycle, single-instance, session-end, controller]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T00:44:22+01:00
+timestamp: 2026-12-22T06:51:26+01:00
 covers: [windows/src/app/**, windows/src/app.rs, macos/Sources/Lanterna/app/**, macos/Tests/LanternaTests/app/**, linux/src/app/**, linux/src/app.rs, windows/src/main.rs, macos/Sources/Lanterna/main.swift, linux/src/main.rs]
-src_hash: 3e55c7550d9e
+src_hash: 0bb471b6bca3
 ---
 PURPOSE: get the first frame on screen fast, then wire the player, open the file the user asked for, route later "open" requests to the one running instance, and persist settings, window frame and resume position however the app ends. Each platform's app object also holds the central state/controller that other features talk to.
 ENTRY: Windows windows/src/main.rs (main, run) → windows/src/app.rs (App, with_app, defer) + windows/src/app/lifecycle.rs (App::new, init_ui, close_requested, end_session, save_settings), windows/src/app/single.rs (claim, send, decode), windows/src/app/integrations.rs; macOS macos/Sources/Lanterna/main.swift → app/Startup.swift, app/AppDelegate.swift (prepare, playerReady, shutdownPlayer, remember), app/AppDelegate+Open.swift (open), app/SessionEnd.swift; Linux linux/src/main.rs (main, show) → linux/src/app/startup.rs (Startup), app/session_end.rs, app/controller.rs (Controller), app/state.rs (Controls).
@@ -45,5 +45,6 @@ GOTCHAS:
 - Windows app/ also holds the animation timer (`animation.rs`) and which-panel/redraw logic (`draw.rs`); Linux `controller/` splits bridge (core listener → main loop, only newest playback state kept), worker (commands queued off the main thread so mpv never blocks the UI), commands, settings, recent_files.
 - macOS: the end-of-file handler asks `controls.series.fileEnded()` first and only runs the folder-repeat logic when it says carry on; `remember()` saves `series.rememberedVolume` so a fade in progress never saves a lowered volume.
 - The phone remote is off until opened and ends first in the application shutdown handler (`stop_remote`), before the TV is stopped, so nothing listens once the window is closed.
+- The open file's log colour choice is app state (`App.log_colors` on Windows, `Controller` cache on Linux, `ControlsController.logColors` on macOS), reset on load and read back from the core (features/log-video).
 CHANGE: new startup step ⇒ keep it off the first-frame path; add to the platform's start file above and to the close order if it holds resources. New OS-open route ⇒ funnel into the platform's single open entry (Windows `open_external_paths`, macOS `AppDelegate.open`, Linux `Startup::request_open`). Verify: windows/src/app/*/tests.rs, linux/src/app/tests.rs + session_end/tests.rs, macos SessionEndTests/OpenRefusalTests; run with `--measure` to check start-up timing.
 SEE: features/network-playback, features/window-management, features/platform-services (sleep inhibit, logging, timing), features/media-session, features/dialogs, features/windows-updates, features/empty-state, system/architecture
