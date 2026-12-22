@@ -5,9 +5,9 @@ description: The screen shown while no file is open: lantern, open prompt and th
 tags: [empty-state, recent, ui]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T00:43:29+01:00
+timestamp: 2026-12-22T08:19:15+01:00
 covers: [windows/src/empty_state/**, windows/src/empty_state.rs, macos/Sources/Lanterna/empty_state/**, linux/src/empty_state/**, linux/src/empty_state.rs]
-src_hash: 0c6a9ecd035d
+src_hash: 528218a100bb
 ---
 PURPOSE: what the window shows before a file plays: the lantern, the app name, a hint and an "open file" button; once files were watched, up to five "Continue watching" rows (thumbnail, name, progress) that reopen a file where it was left. Also owns, per app, the thread that keeps `recent.json` current and tracks the progress of the open file.
 ENTRY: Windows `empty::layout_recent`, `recent_ui::History` + `App::{refresh_recent, open_recent, clear_recent, track_recent_progress}` (`windows/src/empty_state/`); Linux `widget.rs` widget + `recent.rs` worker + `ui.rs` (`set_empty`, `sync_recent_view`); macOS `EmptyStateView`, `RecentTracker`, `RecentRowsView`, `RecentThumbnails`, `RecentFiles` (`macos/Sources/Lanterna/empty_state/`).
@@ -19,7 +19,7 @@ FLOW:
 5. While playing: `track` per playback state, save when due (30 s), `user_seeked` ends the pending-resume phase, `finish` on close/quit. `remember_recent` off → list cleared and not tracked.
 6. Window shows the start screen again when playback is closed; `reset_to_empty` (Linux, which also closes a playlist or gear panel) / `set_empty_visible` (Windows).
 DATA: no own storage; reads `recent.json` (see resume-recent). Texts: `empty_hint` (`shared/i18n`; macOS overrides it for ⌘O in `macos/i18n`), `open_file`, continue-watching heading keys.
-CONTRACT: Windows and Linux use core `RecentTracker`/`Progress`; macOS has its own Swift `RecentTracker` (`@unchecked Sendable`, one background queue, `RecentHistory` FFI) with `saveEvery` 30 s and `quitWait` 1 s (the longest a closing app waits for the last save). macOS also feeds the system recent-documents store (`RecentStore`, Dock and Finder menus) and clears it with the list.
+CONTRACT: All three use core `RecentTracker`/`Progress` (macOS through the FFI object `RecentTracking`); the macOS Swift `RecentTracker` (`@unchecked Sendable`, one background queue, `RecentHistory` FFI) is a thin wrapper with `quitWait` 1 s (the longest a closing app waits for the last save). macOS also feeds the system recent-documents store (`RecentStore`, Dock and Finder menus) and clears it with the list.
 RULES:
 - Only the Open button and the rows take pointer/keyboard focus; Tab order = button, then rows; Linux keeps the focused part inside the rows still shown after a resize (`clamp_focus` in `widget/layout.rs`).
 - The lantern shrinks to 0.55 in short windows so the error pill fits above the lens (Windows scene, macOS view, Linux widget).

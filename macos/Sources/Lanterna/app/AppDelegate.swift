@@ -334,7 +334,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             loadCover(info)
             empty.stopThumbnails()
             if !measure { recent.fileLoaded(info) }
-            noteRecent(info.path)
+            noteRecent(info.path, kind: info.kind)
         }
         if let error = ready.openError {
             if case LanternaError.UnsupportedRaw(let maker) = error {
