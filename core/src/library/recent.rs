@@ -149,6 +149,41 @@ pub fn continue_entries(entries: &[RecentEntry], policy: ContinuePolicy) -> Vec<
         .collect()
 }
 
+/// An older Windows version stored a network address as a path under the folder it was started
+/// from (`C:\\work\\https:\\host\\v\\a.mp4` for `https://host/v/a.mp4`). The address is put back
+/// with the entry's position; when the rest does not make a valid address the entry is dropped.
+fn repaired_address(mut entry: RecentEntry) -> Option<RecentEntry> {
+    let Some(text) = entry.path.to_str() else {
+        return Some(entry);
+    };
+    let bytes = text.as_bytes();
+    let drive_path = bytes.len() > 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/');
+    if !drive_path || address::from_path(&entry.path).is_some() {
+        return Some(entry);
+    }
+    let parts: Vec<&str> = text.split(['\\', '/']).collect();
+    let Some(at) = parts
+        .iter()
+        .position(|p| p.eq_ignore_ascii_case("http:") || p.eq_ignore_ascii_case("https:"))
+    else {
+        return Some(entry);
+    };
+    let rebuilt = format!(
+        "{}//{}",
+        parts[at].to_ascii_lowercase(),
+        parts[at + 1..].join("/")
+    );
+    if address::from_path(Path::new(&rebuilt)).is_none() {
+        log::warn!("recent files: dropping an address that was stored as a path: {text}");
+        return None;
+    }
+    entry.path = PathBuf::from(rebuilt);
+    Some(entry)
+}
+
 impl RecentList {
     /// Loads the list from the same profile data directory used by [`crate::ResumeStore::load`].
     /// A missing file gives an empty list; an entry that cannot be read is skipped (the whole file
@@ -175,6 +210,7 @@ impl RecentList {
         let mut seen = HashSet::new();
         let entries: Vec<RecentEntry> = entries
             .into_iter()
+            .filter_map(repaired_address)
             .filter(|entry| seen.insert(recent_key(&entry.path)))
             .take(MAX_RECENT_ENTRIES)
             .collect();
