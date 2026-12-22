@@ -15,8 +15,8 @@ use lanterna_core::speech::platform::Platform;
 use lanterna_core::speech::process::{ServerLaunch, llama_args_with_key};
 
 use super::Events;
-use super::models::Placement;
 use super::platform::{Handle, LinuxPlatform};
+use lanterna_core::speech::model_policy::Placement;
 
 #[test]
 #[ignore = "needs LANTERNA_LLAMA_SERVER (and LANTERNA_LLAMA_MODEL for the full check): see the module documentation"]

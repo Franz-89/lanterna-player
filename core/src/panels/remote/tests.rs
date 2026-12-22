@@ -5,7 +5,7 @@ use crate::panels::tests::t;
 fn panel() -> SettingsPanel {
     let texts = PanelTexts {
         text: t,
-        note_height: |_, _| 18.0,
+        note_height: std::rc::Rc::new(|_, _| 16.0),
     };
     let rows = remote_rows("http://192.168.1.5:4000/r/abc/", "abc", &[], &t);
     SettingsPanel::new(PanelKind::Remote, rows, 700.0, texts)

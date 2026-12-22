@@ -2,7 +2,7 @@ use super::*;
 use crate::controls::model::BarView;
 use crate::input::text_of;
 use crate::panels::about::{AboutPanel, Component};
-use crate::panels::settings::{Row, RowId, SettingsPanel};
+use crate::panels::settings::{PanelKind, Row, RowId, test_panel};
 use crate::view360::orient_sphere::OrientView;
 use lanterna_core::controls::BarFacts;
 
@@ -220,7 +220,11 @@ fn the_focus_ring_is_the_focused_control_unless_a_panel_has_the_keyboard() {
         .map(|s| s.key)
         .collect();
     assert_eq!(focused, vec![Key::Bar(WidgetId::Volume)]);
-    m.panel = Some(Panel::Settings(SettingsPanel::new(Vec::new(), 600.0)));
+    m.panel = Some(Panel::Settings(test_panel(
+        PanelKind::Settings,
+        Vec::new(),
+        600.0,
+    )));
     m.panel_open = true;
     let specs = describe(&m, 1280.0, 720.0);
     assert!(!find(&specs, Key::Bar(WidgetId::Volume)).focused);
@@ -306,7 +310,6 @@ fn rows() -> Vec<Row> {
         Row {
             id: RowId::AudioLanguage,
             detail: None,
-            disabled: Vec::new(),
             label: "Lingua audio",
             hint: None,
             control: Control::Stepper {
@@ -317,18 +320,18 @@ fn rows() -> Vec<Row> {
         Row {
             id: RowId::SubtitleMode,
             detail: None,
-            disabled: Vec::new(),
             label: "Sottotitoli",
             hint: None,
             control: Control::Segmented {
                 options: vec!["Auto".into(), "Sempre".into(), "Mai".into()],
                 selected: 2,
+                disabled: Vec::new(),
+                stored: None,
             },
         },
         Row {
             id: RowId::RememberPosition,
             detail: None,
-            disabled: Vec::new(),
             label: "Riprendi",
             hint: Some("Dal punto lasciato"),
             control: Control::Switch { on: true },
@@ -339,7 +342,7 @@ fn rows() -> Vec<Row> {
 #[test]
 fn settings_rows_mirror_the_windows_controls() {
     let mut m = Model::default();
-    let mut p = SettingsPanel::new(rows(), 600.0);
+    let mut p = test_panel(PanelKind::Settings, rows(), 600.0);
     p.focus = Stop::Row(1);
     m.panel = Some(Panel::Settings(p));
     m.panel_open = true;
@@ -454,15 +457,15 @@ fn an_action_row_is_a_button_that_says_its_value() {
     let row = Row {
         id: RowId::SpeechSpace,
         detail: None,
-        disabled: Vec::new(),
         label: "Spazio",
         hint: None,
         control: Control::Action {
             value: "190 MB".into(),
             button: "Elimina",
+            enabled: true,
         },
     };
-    let mut p = SettingsPanel::new(vec![row], 600.0);
+    let mut p = test_panel(PanelKind::Settings, vec![row], 600.0);
     p.focus = Stop::Row(0);
     m.panel = Some(Panel::Settings(p));
     m.panel_open = true;
@@ -481,7 +484,7 @@ fn about_panel_lists_buttons_version_and_components() {
         version: "0.40".into(),
         licence: "LGPL".into(),
     }];
-    let mut a = AboutPanel::new(components, true, false, 600.0);
+    let mut a = AboutPanel::new("1.0", components, true, false, 600.0);
     a.focus = AboutPart::Licences;
     let version = format!("{} {}", i18n::about_version(), a.version);
     m.panel = Some(Panel::About(a));
@@ -512,7 +515,9 @@ fn about_panel_lists_buttons_version_and_components() {
 fn shortcuts_panel_lists_the_close_button_then_headings_and_shortcuts() {
     i18n::set_language(i18n::Lang::En);
     let mut m = Model::default();
-    let panel = ShortcutsPanel::new(700.0, 600.0, &|t: &str, _| t.len() as f32 * 7.0);
+    let groups =
+        lanterna_core::input::shortcut_groups(lanterna_core::input::Platform::Linux, &text_of);
+    let panel = ShortcutsPanel::new(groups, 700.0, 600.0, &|t: &str, _| t.len() as f32 * 7.0);
     let spoken = panel.items();
     m.panel = Some(Panel::Shortcuts(panel));
     m.panel_open = true;
@@ -593,7 +598,7 @@ fn playlist_panel_lists_the_close_button_the_list_and_its_rows() {
 #[test]
 fn gear_panel_names_its_rows_and_marks_the_chosen_one() {
     use crate::menus::{MenuFacts, MenuState, TrackItem};
-    use crate::panels::gear::{GearPage, GearPanel};
+    use crate::panels::gear::{GearPage, gear_panel};
     i18n::set_language(i18n::Lang::En);
     let state = MenuState {
         facts: MenuFacts {
@@ -616,7 +621,7 @@ fn gear_panel_names_its_rows_and_marks_the_chosen_one() {
     };
     let mut m = playing();
     m.panel_open = true;
-    m.panel = Some(Panel::Gear(GearPanel::new(&state, 500.0, Some(1), true)));
+    m.panel = Some(Panel::Gear(gear_panel(&state, 500.0, 1, true)));
     let specs = describe(&m, 1280.0, 720.0);
     let gear: Vec<_> = specs
         .iter()
@@ -636,7 +641,7 @@ fn gear_panel_names_its_rows_and_marks_the_chosen_one() {
     assert!(find(&specs, Key::GearItem(0)).focused);
 
     // A sub-page has a Back button that names the page, and its choices are radio buttons.
-    let mut panel = GearPanel::new(&state, 500.0, Some(1), true);
+    let mut panel = gear_panel(&state, 500.0, 1, true);
     panel.open_subpanel(GearPage::Audio, &state);
     m.panel = Some(Panel::Gear(panel));
     let specs = describe(&m, 1280.0, 720.0);
@@ -773,8 +778,9 @@ fn the_speaker_and_the_slider_are_off_and_say_why_while_the_receiver_sets_the_vo
 #[test]
 fn the_statistics_panel_is_named_and_its_facts_read_as_label_and_value() {
     let mut m = playing();
-    m.panel = Some(Panel::Settings(SettingsPanel::statistics(
-        crate::panels::statistics::statistics_rows(None),
+    m.panel = Some(Panel::Settings(test_panel(
+        PanelKind::Statistics,
+        lanterna_core::panels::statistics::statistics_rows(None, &text_of),
         600.0,
     )));
     m.panel_open = true;
@@ -795,10 +801,10 @@ fn the_statistics_panel_is_named_and_its_facts_read_as_label_and_value() {
 fn the_phone_remote_panel_describes_its_qr_code_with_the_link() {
     let mut m = playing();
     let link = "http://192.168.1.5:4000/r/abc/";
-    m.panel = Some(Panel::Settings(SettingsPanel::remote(
-        crate::remote::panel::remote_rows(link, "abc", &["192.168.1.9".into()]),
+    m.panel = Some(Panel::Settings(test_panel(
+        PanelKind::Remote,
+        lanterna_core::panels::remote::remote_rows(link, "abc", &["192.168.1.9".into()], &text_of),
         600.0,
-        None,
     )));
     m.panel_open = true;
     let specs = describe(&m, 1280.0, 720.0);

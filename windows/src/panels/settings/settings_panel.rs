@@ -19,7 +19,7 @@ use lanterna_kit::controls::{draw_control_frame, draw_stepper, draw_switch};
 pub fn rows_panel(kind: PanelKind, rows: Vec<Row>, height: f32) -> SettingsPanel {
     let texts = PanelTexts {
         text: text_of,
-        note_height,
+        note_height: std::rc::Rc::new(note_height),
     };
     SettingsPanel::new(kind, rows, height, texts)
 }
@@ -57,15 +57,14 @@ fn note_height(text: &str, width: f32) -> f32 {
         slot.as_ref()
             .and_then(|(_, fonts)| fonts.wrapped_height(text, &fonts.note_wrap, width).ok())
     });
-    let h = measured.unwrap_or_else(|| {
+    measured.unwrap_or_else(|| {
         let chars_per_line = (width / 7.0).floor().max(1.0) as usize;
         let lines: usize = text
             .split('\n')
             .map(|line| line.chars().count().div_ceil(chars_per_line).max(1))
             .sum();
         lines as f32 * 16.0
-    });
-    (h + 2.0).max(18.0)
+    })
 }
 
 pub fn draw(p: &SettingsPanel, c: &Canvas) -> Result<()> {

@@ -27,7 +27,7 @@ fn snapshot() -> PlaybackStatistics {
 fn panel(rows: Vec<Row>, height: f32) -> SettingsPanel {
     let texts = PanelTexts {
         text: t,
-        note_height: |_, _| 18.0,
+        note_height: std::rc::Rc::new(|_, _| 16.0),
     };
     SettingsPanel::new(PanelKind::Statistics, rows, height, texts)
 }

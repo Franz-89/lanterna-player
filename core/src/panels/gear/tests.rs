@@ -536,3 +536,22 @@ fn the_360_page_of_a_picture_offers_the_modes_and_resets_a_sphere() {
     assert_eq!(p.items.len(), 6);
     assert!(p.items[4].is_divider());
 }
+
+#[test]
+fn the_panel_sits_above_the_bar_and_keeps_to_the_window() {
+    // A bar 960 wide centred in a 1280 x 720 window, 76 from the bottom edge.
+    let bar = Rect::new(160.0, 600.0, 960.0, 60.0);
+    let at = gear_rect(1280.0, bar, 0.0, 200.0);
+    assert_eq!(at.w, GEAR_W);
+    assert_eq!(at.right(), bar.right());
+    assert_eq!(at.bottom(), bar.y - GEAR_GAP);
+    // A narrow window: the bar's right edge is past what fits, the panel stays inside the inset.
+    let narrow = gear_rect(400.0, Rect::new(0.0, 600.0, 400.0, 60.0), 0.0, 200.0);
+    assert_eq!(narrow.right(), 400.0 - SETTINGS_INSET);
+    // Never taller than 70% of the window, nor than the room above the bar.
+    assert_eq!(gear_max_height(720.0, 600.0, 0.0), 504.0);
+    assert_eq!(
+        gear_max_height(720.0, 200.0, 0.0),
+        200.0 - GEAR_GAP - SETTINGS_INSET
+    );
+}

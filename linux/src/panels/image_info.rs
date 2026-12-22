@@ -3,7 +3,6 @@
 //! player's queue once when the panel opens and once for each picture that loads while it is open,
 //! never on the main thread.
 
-mod rows;
 #[cfg(test)]
 mod tests;
 
@@ -13,11 +12,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use adw::prelude::*;
+use lanterna_core::panels::image_info::image_info_rows;
 use lanterna_core::{InfoRow, MediaProfile};
 
 use crate::app::state::Inner;
+use crate::input::text_of;
 use crate::panels::panel::Panel;
-use crate::panels::settings::{PanelKind, SettingsPanel};
+use crate::panels::settings::{PanelKind, rows_panel};
 use crate::panels::statistics::read_is_current;
 
 /// The panel needs a picture of the engine's own pipeline, the one that has image details.
@@ -48,7 +49,14 @@ impl Inner {
 
     fn open_image_info(self: &Rc<Self>) {
         // The rows come with the first read: an empty panel for a moment, not rows of dashes.
-        self.show_panel(|height| Panel::Settings(SettingsPanel::image_info(Vec::new(), height)));
+        self.show_panel(|height| {
+            Panel::Settings(rows_panel(
+                PanelKind::ImageInfo,
+                Vec::new(),
+                height,
+                &self.layer,
+            ))
+        });
         // Placed after `show_panel`, which has just ended any earlier panel's token.
         let token = Arc::new(AtomicBool::new(true));
         self.s.borrow_mut().image_info_poll = Some(Arc::clone(&token));
@@ -99,9 +107,9 @@ impl Inner {
         let Some(read) = rows.filter(|_| read_is_current(loaded_at, open)) else {
             return;
         };
-        let rows = rows::image_info_rows(read);
+        let rows = image_info_rows(read, &text_of);
         let changed = self.layer.with(|m| match &mut m.panel {
-            Some(Panel::Settings(s)) if s.kind == PanelKind::ImageInfo && s.rows != rows => {
+            Some(Panel::Settings(s)) if s.kind == PanelKind::ImageInfo && s.rows() != rows => {
                 s.set_rows(rows);
                 true
             }

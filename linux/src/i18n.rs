@@ -51,13 +51,6 @@ fn bundled_codes() -> Vec<&'static str> {
     Lang::ALL.iter().map(|lang| lang.code()).collect()
 }
 
-/// Maps a language tag (`de`, `pt_BR`, `zh-Hans-CN`, `en-GB`) to a bundled language, or `None`.
-/// The rules (case, `_`, primary language, Traditional Chinese) are the core's `match_ui_language`.
-pub fn match_language(tag: &str) -> Option<Lang> {
-    lanterna_core::settings::ui_language::match_ui_language(tag, &bundled_codes())
-        .and_then(Lang::from_code)
-}
-
 /// The user's languages in order of preference (see the core's `system_languages_from`).
 pub fn system_languages() -> Vec<String> {
     lanterna_core::settings::ui_language::system_languages()
@@ -148,19 +141,10 @@ text_functions! {
     media_files => MediaFiles,
     menu_about => MenuAbout,
     menu_button => MenuButton,
-    clearer_dialogue => ClearerDialogue,
     continue_watching => ContinueWatching,
     output_device_missing => OutputDeviceMissing,
-    remember_recent => RememberRecent,
-    remember_recent_hint => RememberRecentHint,
-    subtitle_background => SubtitleBackground,
-    subtitle_size => SubtitleSize,
-    mode_always => ModeAlways,
-    mode_auto => ModeAuto,
-    mode_never => ModeNever,
     muted => Muted,
     no_audio_tracks => NoAudioTracks,
-    no_language => NoLanguage,
     no_subtitles => NoSubtitles,
     open_dialog_title => OpenDialogTitle,
     open_file => OpenFile,
@@ -171,21 +155,6 @@ text_functions! {
     reset_view => ResetView,
     screenshot_failed => ScreenshotFailed,
     screenshot_saved => ScreenshotSaved,
-    setting_audio_language => SettingAudioLanguage,
-    setting_hwdec => SettingHwdec,
-    setting_hwdec_hint => SettingHwdecHint,
-    setting_no => SettingNo,
-    setting_remember => SettingRemember,
-    setting_remember_hint => SettingRememberHint,
-    setting_seek_step => SettingSeekStep,
-    setting_subtitle_language => SettingSubtitleLanguage,
-    setting_subtitle_mode => SettingSubtitleMode,
-    setting_ui_language => SettingUiLanguage,
-    setting_ui_language_auto => SettingUiLanguageAuto,
-    setting_volume_step => SettingVolumeStep,
-    setting_window_size => SettingWindowSize,
-    setting_window_size_hint => SettingWindowSizeHint,
-    setting_yes => SettingYes,
     settings_close => SettingsClose,
     settings_footnote => SettingsFootnote,
     settings_title => SettingsTitle,
@@ -194,10 +163,6 @@ text_functions! {
     subtitle_files => SubtitleFiles,
     subtitles_failed => SubtitlesFailed,
     subtitles_loaded => SubtitlesLoaded,
-    window_size_custom => WindowSizeCustom,
-    window_size_double => WindowSizeDouble,
-    window_size_half => WindowSizeHalf,
-    window_size_original => WindowSizeOriginal,
     subtitles_off => SubtitlesOff,
     unmuted => Unmuted,
 }
@@ -295,15 +260,6 @@ pub fn chapter(index: usize, title: &str) -> String {
     messages::chapter(&word, index, title)
 }
 
-/// Value of a seek-step choice of the settings panel.
-pub fn seek_step(seconds: u32) -> String {
-    messages::seek_step(&word, seconds)
-}
-
-pub fn volume_step(percent: u32) -> String {
-    messages::volume_step(&word, percent)
-}
-
 pub fn subtitle_track(label: &str) -> String {
     messages::subtitle_track(&word, label)
 }
@@ -325,20 +281,6 @@ pub fn audio_window_title(title: &str, artist: Option<&str>) -> String {
 pub fn audio_details(artist: Option<&str>, album: Option<&str>) -> String {
     messages::audio_details(&word, artist, album)
 }
-
-/// The interface languages in selector order, written in their own languages.
-pub const UI_LANGUAGES: [(Lang, &str); 10] = [
-    (Lang::It, "Italiano"),
-    (Lang::En, "English"),
-    (Lang::Es, "Español"),
-    (Lang::Fr, "Français"),
-    (Lang::De, "Deutsch"),
-    (Lang::PtBr, "Português (Brasil)"),
-    (Lang::Ru, "Русский"),
-    (Lang::ZhHans, "简体中文"),
-    (Lang::Ja, "日本語"),
-    (Lang::Ko, "한국어"),
-];
 
 /// Localised name of an ISO 639-1/639-2 language code, when known.
 pub fn language_name(code: &str) -> Option<&'static str> {

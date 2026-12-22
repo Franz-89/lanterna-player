@@ -2,6 +2,8 @@
 //! information of a picture, the phone remote). It knows nothing of the player: the app feeds it the rows and applies
 //! the [`Change`]s it reports.
 
+use std::rc::Rc;
+
 use super::{BOTTOM_GAP, PanelKey, Scroll, TextOf, WHEEL_STEP};
 use super::{clamp_scroll, close_rect, in_viewport, inner_width, scroll_key_offset};
 use super::{step_stop, viewport_height};
@@ -23,6 +25,8 @@ pub const QR_HEIGHT: f32 = 164.0;
 /// Space above and below the footnote, and its least height (two lines).
 const FOOTNOTE_GAP: f32 = 4.0;
 const FOOTNOTE_H: f32 = 40.0;
+/// Least height of a hint or a value.
+const NOTE_MIN_H: f32 = 18.0;
 /// Space under the last row.
 const CONTENT_BOTTOM: f32 = 8.0;
 /// Space of the title of a group of settings.
@@ -293,12 +297,14 @@ pub enum Outcome {
     Close,
 }
 
+/// The height a text takes in the small font of the hints when it wraps to a width.
+pub type NoteHeight = dyn Fn(&str, f32) -> f32;
+
 /// What the app gives the panel to lay its texts out.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone)]
 pub struct PanelTexts {
     pub text: TextOf,
-    /// The height a text takes in the small font of the hints when it wraps to a width.
-    pub note_height: fn(&str, f32) -> f32,
+    pub note_height: Rc<NoteHeight>,
 }
 
 /// Heights that depend on the texts of a row.
@@ -364,7 +370,9 @@ impl SettingsPanel {
     }
 
     fn install(&mut self, rows: Vec<Row>) {
-        let measure = |text: &str| (self.texts.note_height)(text, inner_width());
+        // Never less than a line, and a little room before what follows.
+        let measure =
+            |text: &str| ((self.texts.note_height)(text, inner_width()) + 2.0).max(NOTE_MIN_H);
         self.sizes = rows
             .iter()
             .map(|row| {

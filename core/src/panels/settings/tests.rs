@@ -1,3 +1,4 @@
+use std::rc::Rc;
 use std::sync::Arc;
 
 use super::*;
@@ -21,16 +22,18 @@ fn note_height(text: &str, width: f32) -> f32 {
         .lines()
         .map(|line| line.chars().count().div_ceil(per_line).max(1))
         .sum();
-    lines as f32 * 16.0 + 2.0
+    lines as f32 * 16.0
 }
 
-const TEXTS: PanelTexts = PanelTexts {
-    text: t,
-    note_height,
-};
+fn texts() -> PanelTexts {
+    PanelTexts {
+        text: t,
+        note_height: Rc::new(note_height),
+    }
+}
 
 fn panel_of(rows: Vec<Row>, height: f32) -> SettingsPanel {
-    SettingsPanel::new(PanelKind::Settings, rows, height, TEXTS)
+    SettingsPanel::new(PanelKind::Settings, rows, height, texts())
 }
 
 /// The rows with no speech models on the disk, no update check made, and unknown hardware.
@@ -1458,7 +1461,7 @@ fn the_rows_that_say_their_value_in_text_take_the_height_it_needs() {
         Row::info(RowId::ImageInfoName, "name", long),
         Row::info(RowId::ImageInfoFormat, "format", "PNG".into()),
     ];
-    let p = SettingsPanel::new(PanelKind::ImageInfo, rows, 600.0, TEXTS);
+    let p = SettingsPanel::new(PanelKind::ImageInfo, rows, 600.0, texts());
     assert!(p.control_rect(0).h > p.control_rect(1).h);
     assert!(p.control_rect(0).bottom() < p.row_top(1));
     assert_eq!(p.focus, Stop::Close, "nothing to press");
@@ -1487,11 +1490,11 @@ fn only_the_settings_end_with_a_footnote_and_a_long_one_gets_its_room() {
     let settings = panel_of(rows(), 600.0);
     let end = |p: &SettingsPanel| p.row_top(p.rows().len());
     assert_eq!(settings.content_height(), end(&settings) + 52.0);
-    let bare = SettingsPanel::new(PanelKind::Statistics, rows(), 600.0, TEXTS);
+    let bare = SettingsPanel::new(PanelKind::Statistics, rows(), 600.0, texts());
     assert_eq!(bare.content_height(), end(&bare) + 12.0);
     let tall = PanelTexts {
-        note_height: |_, _| 70.0,
-        ..TEXTS
+        text: t,
+        note_height: Rc::new(|_, _| 68.0),
     };
     let long = SettingsPanel::new(PanelKind::Settings, rows(), 600.0, tall);
     assert_eq!(long.footnote_rect().h, 70.0);

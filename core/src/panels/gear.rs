@@ -5,7 +5,9 @@ use std::ops::Range;
 
 use super::{Scroll, TextOf, WHEEL_STEP, clamp_scroll, scroll_key_offset, step_stop};
 use crate::controls::Rect;
-use crate::controls::sizes::{GEAR_PAD, GEAR_ROW_H, GEAR_W};
+use crate::controls::sizes::{
+    GEAR_GAP, GEAR_MAX_H_FRACTION, GEAR_PAD, GEAR_ROW_H, GEAR_W, SETTINGS_INSET,
+};
 use crate::input::Platform;
 use crate::menu::{Action, GearPage, GearRow, GearRowKind, MenuState};
 use crate::menu::{gear_page, gear_page_applies};
@@ -492,6 +494,23 @@ impl<Load: Copy + PartialEq> GearPanel<Load> {
         self.scroll_to_focus();
         true
     }
+}
+
+/// Tallest the gear panel may be: a part of the window, and never up into what is above the video
+/// (`top`) or the inset above the top of the bar (`bar_top`).
+pub fn gear_max_height(client_h: f32, bar_top: f32, top: f32) -> f32 {
+    let room = (bar_top - GEAR_GAP - top - SETTINGS_INSET).max(0.0);
+    (client_h * GEAR_MAX_H_FRACTION).min(room)
+}
+
+/// Where the gear panel sits: a gap above the bar and aligned to the bar's right edge, kept
+/// an inset from the window edges and below what is above the video (`top`).
+pub fn gear_rect(client_w: f32, bar: Rect, top: f32, height: f32) -> Rect {
+    let w = GEAR_W;
+    let inset = SETTINGS_INSET;
+    let x = (bar.right() - w).clamp(inset, (client_w - inset - w).max(inset));
+    let y = (bar.y - GEAR_GAP - height).max(top + inset);
+    Rect::new(x, y, w, height)
 }
 
 #[cfg(test)]

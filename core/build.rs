@@ -9,7 +9,7 @@ mod theme_values;
 
 /// The sizes the controls and the panels of core read from `[sizes]`: a missing one stops the build naming the file and the key,
 /// not as an unknown name deep in the generated code.
-const REQUIRED_SIZES: [&str; 64] = [
+const REQUIRED_SIZES: [&str; 66] = [
     "audio_pad",
     "audio_bar_h",
     "audio_bar_pad",
@@ -66,6 +66,8 @@ const REQUIRED_SIZES: [&str; 64] = [
     "gear_w",
     "gear_row_h",
     "gear_pad",
+    "gear_gap",
+    "gear_max_h_fraction",
     "osd_w",
     "osd_pill_slack",
     "osd_pill_h",

@@ -2,6 +2,8 @@
 
 use std::time::Instant;
 
+use lanterna_core::panels::gear::{gear_max_height, gear_rect};
+
 use crate::draw::SettingsUi;
 use crate::draw::Ui;
 use crate::draw::gfx::Result;
@@ -9,7 +11,6 @@ use crate::menus::menu::MenuState;
 use crate::panels::gear::gear_panel::{GearPanel, Part};
 use crate::panels::settings::settings_panel::{PanelKind, rows_panel};
 use crate::platform::util::Rect;
-use crate::theme;
 
 impl Ui {
     pub fn open_gear(
@@ -35,28 +36,22 @@ impl Ui {
     }
 
     pub fn gear_max_height_dip(&self) -> f32 {
-        let bar_top = self.bar_rect_px().y / self.scale;
-        let max_above_bar = (bar_top - theme::GEAR_GAP - theme::SETTINGS_INSET).max(0.0);
-        (self.client_dip().1 * theme::GEAR_MAX_H_FRACTION).min(max_above_bar)
+        let bar = self.bar_rect_px();
+        gear_max_height(self.client_dip().1, bar.y / self.scale, 0.0)
     }
 
     /// Anchored bottom-right, `GEAR_GAP` (12 DIP) above the bar top and aligned to the bar's right edge.
     pub fn gear_rect_px(&self) -> Rect {
         let s = self.scale;
-        let w = theme::GEAR_W;
         let h = self.gear_ref().map_or(0.0, |g| g.height());
         let bar = self.bar_rect_px();
-        let bar_right = bar.right() / s;
-        let bar_top = bar.y / s;
-        let client_w = self.client_dip().0;
-        let inset = theme::SETTINGS_INSET;
-        let x = (bar_right - w).clamp(inset, (client_w - inset - w).max(inset));
-        let y = (bar_top - theme::GEAR_GAP - h).max(inset);
+        let bar = Rect::new(bar.x / s, bar.y / s, bar.w / s, bar.h / s);
+        let r = gear_rect(self.client_dip().0, bar, 0.0, h);
         Rect::new(
-            (x * s).round(),
-            (y * s).round(),
-            (w * s).round(),
-            (h * s).round(),
+            (r.x * s).round(),
+            (r.y * s).round(),
+            (r.w * s).round(),
+            (r.h * s).round(),
         )
     }
 

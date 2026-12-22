@@ -281,7 +281,7 @@ pub(crate) fn render_png(dir: &str) {
     // The gear panel above the bar: the root with the audio and chapter rows, a long page that
     // scrolls, and a page with the keyboard ring.
     use crate::menus::{MenuFacts, MenuState, TrackItem};
-    use crate::panels::gear::{GearPage, GearPanel};
+    use crate::panels::gear::{GearPage, gear_panel};
     let track = |id: i64, label: &str| TrackItem {
         id,
         label: label.into(),
@@ -317,14 +317,14 @@ pub(crate) fn render_png(dir: &str) {
     };
     let mut m = model(AbLoop::Off);
     m.bar.apply_view(&full_view(&|v| v.facts.gear_open = true));
-    let mut panel = GearPanel::new(&state, 0.0, Some(1), false);
+    let mut panel = gear_panel(&state, 0.0, 1, false);
     panel.hot = Some(crate::panels::gear::Part::Item(3));
     m.panel = Some(Panel::Gear(panel));
     m.panel_open = true;
     m.panel_t = 1.0;
     m.sync_geometry(w, h);
     frame("gear-root", &m);
-    let mut panel = GearPanel::new(&state, 0.0, Some(1), true);
+    let mut panel = gear_panel(&state, 0.0, 1, true);
     panel.open_subpanel(GearPage::Subtitles, &state);
     m.panel = Some(Panel::Gear(panel));
     m.sync_geometry(w, h);
