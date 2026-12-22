@@ -9,7 +9,7 @@ use super::format::ImageFormat;
 
 mod cur;
 mod jxl;
-mod png_out;
+pub(in crate::image) mod png_out;
 mod raw;
 mod svg;
 #[cfg(windows)]
@@ -18,7 +18,7 @@ mod wic;
 pub(crate) use raw::Made;
 
 /// Maximum input file size for JPEG XL and CUR conversions (512 MiB).
-pub(super) const MAX_SOURCE_BYTES: u64 = 512 * 1024 * 1024;
+pub(in crate::image) const MAX_SOURCE_BYTES: u64 = 512 * 1024 * 1024;
 /// Maximum input file size for SVG, both raw and decompressed (64 MiB).
 pub(super) const MAX_SVG_BYTES: u64 = 64 * 1024 * 1024;
 /// Maximum picture width or height in pixels.
@@ -75,7 +75,7 @@ fn guarded<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
 }
 
 /// Checks picture dimensions before allocating pixel memory.
-pub(super) fn check_dimensions(width: u32, height: u32) -> Result<()> {
+pub(in crate::image) fn check_dimensions(width: u32, height: u32) -> Result<()> {
     if width == 0 || height == 0 {
         return Err(CoreError::Io("image has zero size".into()));
     }
@@ -90,7 +90,7 @@ pub(super) fn check_dimensions(width: u32, height: u32) -> Result<()> {
 }
 
 /// Verifies `source` is not larger than `limit` bytes before reading it.
-pub(super) fn check_file_size(source: &Path, limit: u64) -> Result<u64> {
+pub(in crate::image) fn check_file_size(source: &Path, limit: u64) -> Result<u64> {
     let len = std::fs::metadata(source)?.len();
     if len > limit {
         return Err(CoreError::Io("image file exceeds size limit".into()));

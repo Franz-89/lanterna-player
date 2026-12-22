@@ -57,6 +57,7 @@ mod bitstream;
 mod clip_steps;
 mod dialogue;
 mod events;
+mod hdr;
 mod image_info;
 mod image_view;
 mod level;
@@ -152,11 +153,13 @@ fn monotonic_seconds() -> f64 {
 }
 
 /// What a worker reads from a file while it loads: its spherical metadata and, for a picture, the
-/// clip of a motion photo. One read of the picture's metadata serves both.
+/// clip of a motion photo and the gain map of an HDR one. One read of the picture's metadata serves
+/// all.
 #[derive(Default)]
 pub(super) struct Detection {
     pub(super) projection: Option<Projection>,
     pub(super) motion: Option<MotionSource>,
+    pub(super) gain_map: Option<crate::image::hdr::GainMapSource>,
 }
 
 fn detect_file(path: &Path) -> Detection {
@@ -164,12 +167,14 @@ fn detect_file(path: &Path) -> Detection {
         return Detection {
             projection: projection::detect(path),
             motion: None,
+            gain_map: None,
         };
     }
     let meta = meta::read(path);
     Detection {
         projection: projection::detect_with_meta(path, &meta),
         motion: find_motion(path, &meta),
+        gain_map: crate::image::hdr::find_gain_map(path, &meta),
     }
 }
 
@@ -373,6 +378,7 @@ impl Player {
             slideshow: Mutex::new(crate::image::Slideshow::new(slideshow_interval)),
             sharper: Mutex::default(),
             prefetch: Mutex::default(),
+            hdr: Mutex::default(),
             state_dirty: AtomicBool::new(false),
             data_dir: config.data_dir.clone(),
             cache_dir: config.cache_dir.clone(),

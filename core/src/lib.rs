@@ -27,7 +27,7 @@ pub use engine::player::{
     PlayerListener, RenderHost, SeekPrecision, Still, VOLUME_MAX,
 };
 pub use error::{CoreError, Result};
-pub use image::{ImageFormat, ImageViewState, InfoField, InfoRow, InfoValue};
+pub use image::{HdrScreen, ImageFormat, ImageViewState, InfoField, InfoRow, InfoValue};
 pub use library::playlist::{FolderPlaylist, Repeat};
 pub use library::recent::{RecentEntry, RecentList, same_recent_file};
 pub use library::resume::{FilePrefs, ResumeRules, ResumeStore, SubtitleTrackChoice};

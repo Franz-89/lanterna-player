@@ -2,11 +2,13 @@
 
 pub(crate) mod convert;
 pub mod format;
+pub mod hdr;
 pub mod info;
 pub mod meta;
 pub mod motion;
 pub mod orientation;
 pub mod playback;
+pub(crate) mod pq;
 pub(crate) mod prepare;
 pub(crate) mod sharper;
 pub mod slideshow;
@@ -15,6 +17,7 @@ pub mod steps;
 pub mod view;
 
 pub use format::{ImageFormat, format_of_path};
+pub use hdr::{GainMapSource, HdrScreen, find_gain_map};
 pub use info::{InfoFacts, InfoField, InfoRow, InfoValue, info_rows};
 pub use meta::{Exif, ImageMeta, Taken};
 pub use motion::{MotionSource, find_motion};

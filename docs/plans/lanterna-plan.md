@@ -1623,8 +1623,12 @@
 
 ### 7.K HDR photos
 
-- [ ] `image/hdr/`: detection of Ultra HDR, ISO 21496-1 and Apple gain maps; `HdrKind` in `ImageDetails`; tests
-- [ ] Gain map applied on HDR screens with the method chosen in 7.0, SDR image otherwise, tone mapping never twice; verification on an HDR screen per platform; commit
+- Method: the gain map is applied by core on the processor, for the white and peak of the screen in use, and the result replaces the SDR picture that is shown first. Neither libplacebo nor our FFmpeg applies gain maps, and libultrahdr would be one more library.
+- [x] `image/hdr/`: JPEG with Ultra HDR, ISO 21496-1 and Apple gain maps; `ImageDetails.hdr`; tests, and one real Apple file
+- [x] Applied on HDR screens on Windows, SDR picture otherwise; screenshots stay SDR. 12 megapixels 0.9 s, 48 megapixels 2.9 s, both in the background
+- [ ] The same on macOS (CI green). Linux has no HDR output yet, so it shows the SDR picture
+- [ ] HEIC gain maps (iPhone): core has no HEVC decoder; choose how to read them when a real sample is there
+- [ ] Verification on an HDR screen on Windows and macOS, with real Ultra HDR and iPhone photos
 
 ### 7.L Integration, documents and release
 
@@ -1633,6 +1637,46 @@
 - [ ] Text in the ten languages (Codex), `docs/core-spec.md`, the three app specs, `docs/user-checks.md`, `domain/parity-matrix`, `domain/glossary`, `domain/lifecycles`
 - [ ] Final check: tests and clippy on the three platforms, 3.O usability test, times and memory recorded here
 - [ ] Release, website (format counts, FAQ) and release notes
+
+### 7.M Basic photo editing
+
+- Requested and confirmed on 2026-12-22. It starts after 7.L, so the viewer can be released without waiting for the editor.
+- What it does: basic corrections only. Out of scope: layers, brushes, text, retouching, editing several photos at once.
+- Performance rules: nothing runs, no memory and no thread is taken until the user presses Edit. The preview runs on the graphics card from the picture already on screen; the full-resolution calculation runs only when saving, in the background.
+- Targets to measure: editor open within 100 ms, each adjustment within one frame (16 ms), a 12-megapixel photo saved within 1 s, at most 500 KB more in the app.
+- All rules, formulas and defaults live in core; the preview and the saved file must give the same picture on the three apps. mpv's renderer on macOS and Linux does not take the parameters of our shaders, so there the preview is a pass of the app, as for the 360 view.
+- Not offered for animations and in the 360 view.
+- Saving: "Save a copy" is the main choice, "Overwrite" asks first. JPEG for JPEG, HEIC and camera files, PNG for the others; the shooting data stay. Camera files are never overwritten. HDR photos and motion photos can only be saved as a copy, because the HDR part and the clip would be lost.
+
+#### 7.M.1 Rotation saved in the file, from the viewer
+
+- [ ] Core: rotating a JPEG in the viewer (key, button, menu) writes the EXIF orientation in the file: no new compression, nothing else in the file changes, safe write (a failure leaves the original as it was). Several quarter turns in a row are written once
+- [ ] Other formats, read-only files and files the system does not let us write: the rotation stays on the view only, as today; decide with a test which other formats can hold it without a new compression
+- [ ] Files with a gain map, a motion clip or a Live Photo identifier keep them after the write; tests on each
+- [ ] The three apps, playlist thumbnails refreshed, cards, checks in the real app
+
+#### 7.M.2 Prototype and measures
+
+- [ ] Preview shader on Windows with all adjustments at once, and as an app pass on macOS and Linux; times of opening and of one adjustment on a 12 and a 48 megapixel photo
+- [ ] Choice of the curve and histogram method from those measures
+
+#### 7.M.3 Core
+
+- [ ] `core/src/image/edit/`: the list of adjustments, undo and redo, reset, comparison with the original; tests
+- [ ] Geometry: quarter turns, mirror, straighten, crop free or with fixed shapes (original, 1:1, 4:3, 3:2, 16:9)
+- [ ] White: automatic, picker on a gray point, temperature, tint
+- [ ] Light and colour: exposure, contrast, highlights, shadows, saturation, automatic "Enhance"
+- [ ] Levels and curves: histogram, black, gray and white points, one curve or one for red, green and blue
+- [ ] Effects with an intensity: black and white, sepia, warm, cool, vintage, vignette
+- [ ] Full-resolution calculation on all cores, compared by tests with the preview
+- [ ] Saving with the rules above, shooting data and colour profile kept, safe write
+
+#### 7.M.4 Apps
+
+- [ ] Windows: Edit button in the picture bar, menu entry, key (E if free on the three apps), panel, crop frame, curve editor, accessibility
+- [ ] macOS and Linux: the same
+- [ ] Text in the ten languages (Codex), specs, cards, `docs/user-checks.md`
+- [ ] Targets measured again on the three platforms and recorded here; start-up time and memory of the viewer unchanged; checks with real photos
 
 ## Phase 8 — Android app (`android/`)
 

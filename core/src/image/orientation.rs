@@ -27,6 +27,16 @@ pub fn rotation(orientation: u8) -> u32 {
     }
 }
 
+/// The TIFF payload of an EXIF block that holds only `orientation`: what a PNG's `eXIf` chunk or a
+/// JPEG's APP1 carries for a picture whose pixels are not turned upright.
+pub(crate) fn exif_tiff(orientation: u8) -> [u8; 26] {
+    let mut tiff = [0u8; 26];
+    tiff[..8].copy_from_slice(b"MM\0\x2A\0\0\0\x08");
+    // One entry: tag 0x0112, type SHORT, count 1, the value in the first two bytes.
+    tiff[8..22].copy_from_slice(&[0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, orientation, 0, 0]);
+    tiff
+}
+
 /// Parses the EXIF Orientation tag (`0x0112`) from a raw TIFF payload (with an optional leading
 /// `Exif\0\0` header). Returns `1` when absent or malformed.
 pub(crate) fn parse_tiff_orientation(raw: &[u8]) -> u8 {

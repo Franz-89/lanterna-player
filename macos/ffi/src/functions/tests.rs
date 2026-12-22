@@ -212,6 +212,7 @@ fn media_profiles_and_command_capabilities_follow_core() {
             loop_count: Some(0),
             converted: false,
             motion: false,
+            hdr: false,
         }),
     );
     assert_eq!(default_media_profile(), video);
@@ -316,13 +317,24 @@ fn motion_crosses_the_bridge_in_the_image_details_and_the_playback_state() {
         loop_count: None,
         converted: false,
         motion: true,
+        hdr: true,
     };
     let core: lc::ImageDetails = details.clone().into();
-    assert!(core.motion);
+    assert!(core.motion && core.hdr);
     assert_eq!(ImageDetails::from(core), details);
     let state = lc::PlaybackState {
         motion: true,
         ..lc::PlaybackState::default()
     };
     assert!(PlaybackState::from(state).motion);
+}
+
+#[test]
+fn the_hdr_screen_crosses_the_bridge_unrounded() {
+    let screen = HdrScreen {
+        white_nits: 203.0,
+        peak_nits: 1049.0,
+    };
+    let core: lc::HdrScreen = screen.into();
+    assert_eq!((core.white_nits, core.peak_nits), (203.0, 1049.0));
 }

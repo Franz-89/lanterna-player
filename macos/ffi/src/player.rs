@@ -382,6 +382,14 @@ impl Player {
         self.inner.motion_available()
     }
 
+    /// Tells the player whether the screen the picture is shown on shows HDR (`None` when it does not).
+    /// A photo with a gain map (`ImageDetails.hdr`) is then shown in HDR once its own picture is on
+    /// screen, and `PlayerListener.on_hdr_picture_changed` tells when it takes the picture's place or
+    /// leaves it. Ask the system when such a photo loads and when the screen changes.
+    pub fn set_hdr_screen(&self, screen: Option<HdrScreen>) -> Res<()> {
+        Ok(self.inner.set_hdr_screen(screen.map(Into::into))?)
+    }
+
     /// What the Statistics panel shows about the loaded file, `None` while nothing is loaded or the file
     /// changed during the reading. Reads libmpv properties, which can wait: call it off the main thread.
     pub fn statistics(&self) -> Res<Option<PlaybackStatistics>> {

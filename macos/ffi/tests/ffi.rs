@@ -82,6 +82,7 @@ impl PlayerListener for Recorder {
     fn on_playback_restarted(&self) {}
     fn on_slow_playback(&self) {}
     fn on_log_colors_unavailable(&self, _: String, _: String) {}
+    fn on_hdr_picture_changed(&self, _: bool) {}
     fn on_tracks_changed(&self, _tracks: Vec<Track>) {}
     fn on_projection_changed(&self, projection: Projection) {
         self.ev.lock().unwrap().projections.push(projection);

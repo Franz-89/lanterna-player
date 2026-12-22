@@ -30,20 +30,12 @@ use crate::error::{CoreError, Result};
 
 use super::png_out::{ColorProfile, PngSpec, PngWriter};
 use super::{MAX_SOURCE_BYTES, check_dimensions, check_file_size};
+use crate::image::pq::{CICP_BT2020_PQ, pq_code};
 
 /// Bytes copied from WIC at once: a band of rows, not the picture.
 const BAND_BYTES: u64 = 16 * 1024 * 1024;
 /// scRGB 1.0 in nits.
 const SCRGB_WHITE_NITS: f32 = 80.0;
-/// `cICP` of BT.2020 primaries, PQ transfer, identity matrix, full range.
-const CICP_BT2020_PQ: [u8; 4] = [9, 16, 0, 1];
-
-const PQ_M1: f64 = 0.159_301_757_812_5;
-const PQ_M2: f64 = 78.843_75;
-const PQ_C1: f64 = 0.835_937_5;
-const PQ_C2: f64 = 18.851_562_5;
-const PQ_C3: f64 = 18.687_5;
-
 fn wic_error(e: windows::core::Error) -> CoreError {
     CoreError::Io(format!("JPEG XR: {e}"))
 }
@@ -336,14 +328,6 @@ fn scrgb_to_pq([r, g, b]: [f32; 3]) -> [u16; 3] {
         let linear = (row[0] * r + row[1] * g + row[2] * b).max(0.0);
         pq_code(linear * SCRGB_WHITE_NITS)
     })
-}
-
-/// The PQ curve (SMPTE ST 2084) of `nits`, 10 000 being the top, as a 16 bit code.
-fn pq_code(nits: f32) -> u16 {
-    let y = (f64::from(nits) / 10_000.0).clamp(0.0, 1.0);
-    let p = y.powf(PQ_M1);
-    let encoded = ((PQ_C1 + PQ_C2 * p) / (1.0 + PQ_C3 * p)).powf(PQ_M2);
-    (encoded * 65_535.0).round() as u16
 }
 
 #[cfg(test)]
