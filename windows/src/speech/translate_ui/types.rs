@@ -3,8 +3,7 @@
 use super::PendingRequest;
 use super::SubtitleSource;
 use crate::speech::logic::TranslateFail;
-use crate::speech::translate::{self};
-use crate::speech::worker::Handle;
+use crate::speech::platform::{Handle, TranslationConfig};
 use crate::speech::{TFail, TPhase};
 use crate::strings::{self, Key};
 use lanterna_core::speech::catalog::CpuCheck;
@@ -62,7 +61,7 @@ pub(crate) struct TranslateUi {
     /// A manual (or calibration) request queued while hardware detection is still in flight.
     pub(crate) pending: Option<PendingRequest>,
     /// The configuration that waits for the player to say which stream the subtitle is.
-    pub(crate) pending_source: Option<translate::Config>,
+    pub(crate) pending_source: Option<TranslationConfig>,
     pub(crate) follow: Option<Follow>,
 }
 
@@ -112,7 +111,7 @@ impl TranslateUi {
     }
 
     /// The pieces that stop the active run from another thread.
-    pub(crate) fn run_handle(&self) -> Option<crate::speech::worker::Handle> {
+    pub(crate) fn run_handle(&self) -> Option<Handle> {
         self.run.as_ref().map(|r| r.handle.clone())
     }
 

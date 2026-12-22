@@ -179,7 +179,6 @@ impl App {
                 }
                 CoreEvent::RemoteCommands => self.on_phone_remote_commands(),
                 CoreEvent::Speech(event) => self.on_speech_event(event),
-                CoreEvent::Translate(event) => self.on_translate_event(event),
                 CoreEvent::SubtitleSync(event) => self.on_subtitle_sync_event(event),
                 CoreEvent::Intro(event) => self.on_intro_event(event),
                 CoreEvent::PowerAnswer(id, answer) => self.on_power_answer(id, answer),

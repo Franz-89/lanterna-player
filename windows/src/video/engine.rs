@@ -141,9 +141,8 @@ pub enum CoreEvent {
         Result<lanterna_core::cast::http::remote::RemoteNetwork, crate::cast::Failure>,
     ),
     RemoteCommands,
-    /// Generated subtitles: a run of the recognizer reported something.
+    /// Generated or translated subtitles: a run reported something.
     Speech(crate::speech::SpeechEvent),
-    Translate(crate::speech::TranslateEvent),
     SubtitleSync(crate::tracks::sync::Event),
     /// The intro of a series was marked or searched for.
     Intro(crate::series::intro::Event),
