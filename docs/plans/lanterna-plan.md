@@ -677,6 +677,7 @@
   - Hardware decoders (d3d11va, d3d11va-copy, d3d12va-copy) give a mostly green, torn picture for `pico-mv-hevc.mp4` (the same size of ordinary HEVC decodes correctly in hardware; `multiview.mov` is fine in every mode). Files whose sample entry has an `lhvC` box therefore open with `hwdec=no` for that file only: measured cost about 0.25 of a core at 1080p30 and about one core at 2048x1536 at 60 fps, with no dropped frames. The rendering test compares pixels with software decoding.
 - Blackmagic `.braw` playback is excluded by choice.
 - [x] Clear notice for unsupported RAW formats (`.r3d`, `.ari`, `.crm`) instead of a generic error
+- [ ] Check with real files not found so far: a complete AVCHD card, complete split sets from DJI and Insta360, V-Log, D-Log and Apple Log clips, an iPhone spatial video, a GoPro MAX 3K recording
 
 ### 3.U Automatic subtitle translation
 
@@ -981,7 +982,8 @@
 
 - [x] Core: write a complete generated or translated subtitle next to the video (naming, no overwrite, atomic write, unwritable folder), no duplicate track when the sidecar is also loaded
 - [x] Setting in the three apps, text in the ten languages
-- [ ] Verification: tests; live on Windows with a local folder and a read-only folder; Jellyfin picks the file up (user)
+- [x] Verification: tests; live on Windows with a local folder and a read-only folder
+  - Done on 2026-12-21 with generated subtitles: file written only when complete, no duplicate track, existing file untouched, unwritable folder without a dialog, setting off. A translated subtitle was not tried live (it is in `docs/user-checks.md`). No check with Jellyfin: not needed (user, 2026-12-22).
 
 ## Phase 4 — macOS interface (`macos/`)
 
@@ -1159,6 +1161,33 @@
 - [x] Step 58: small gaps: Insta360 full-resolution prompt, long notices on up to 3 lines, context menu from the keyboard
 - [x] Step 59: final verification: universal release build, tests, on-screen walkthrough, spec and user checks
 
+### 4.H Fifth alignment: macOS and Linux with the features added after 0.8.1
+
+- Request from 2026-12-22: bring macOS and Linux level with the new Windows features only, without a general clean-up: no duplicated logic, main functions in core, files of about 600 lines, everything tested. Covers Linux too.
+- [x] Core library tests build and run on macOS, also in CI (#264)
+- [x] Picture rules (zoom, rotation, window size) once in core; 2:1 window for GoPro MAX on Linux (#266)
+- [x] Chapters in the menus, check mark on the loaded LUT, gear panel as on Windows; chapter rules in core (#267)
+- [x] macOS: pictures no longer enter the recent files, through the tracker of the core (#268)
+- [x] Linux: bar, model, commands and key table split by topic (#269)
+- [x] Screenshots save what is shown: 360° view, log colours, rotation (#271)
+- [x] Tried in the running apps: macOS on the Mac, Linux in a container (software graphics)
+
+Still to do, found during this work:
+
+- [ ] macOS and Linux: check camera RAW pictures and the new icons in the running apps, once those changes are merged
+- [ ] Linux: the open dialog takes one file only; Windows and macOS take several and make a playlist (`linux/src/dialogs/ui.rs` `pick_file` → `open_multiple`)
+- [ ] macOS: `Lanterna a.mkv b.mkv` on the command line plays only the first file; Windows and Linux make a playlist (`macos/Sources/Lanterna/app/CommandArguments.swift`)
+- [ ] Sleep timer fade: on Linux a volume the user changes during the fade becomes the new base (`fade_step`). Check whether Windows (`apply_fade`) and macOS (`fadeBase`) overwrite it, and put one rule in core
+- [ ] Shortcuts panel: same order of the rows on the three apps (Windows is the reference)
+- [ ] To confirm in the apps, seen only by reading the code: Linux translation-model hint empty while the hardware is read (Windows shows a fixed text); macOS asks Yes/No before deleting the translation model where the others ask Delete/Keep; number-pad keys on Linux
+- [ ] Bar layout in core: the same computation is written in Windows (`controls/bottom_bar.rs`), Linux (`controls/layout.rs` and `layout/image.rs`) and macOS (`BarLayout.swift`), photo bar included. A change of its own, it touches Windows a lot
+- [ ] Other logic written in more than one app, to move to core one piece at a time: volume track and its opening, skip and next-episode decisions, sleep timer steps, intro scan worker, statistics rows, seek tooltip and audio window geometry, values offered in the settings, words and colours of the phone remote page, movement of the 360° view. Larger: gear panel, menu entries, key table, speech worker
+- [ ] Source files still over about 600 lines, tests excluded. Core: `cast/hls/mp4.rs`, `engine/player/load.rs`, `image/sniff.rs`, `cast/plan.rs`, `engine/mpv.rs`, `engine/player/image_view.rs`, `media/intro.rs`, `engine/player/events.rs`, `library/playlist.rs`, `media/thumbnails.rs`. Linux: `series/intro.rs`, `app/controller.rs`, `media_session/dbus.rs`. macOS bridge: `speech_ctl/auto_flow.rs`. Windows files were not looked at in this round
+- [ ] Decide what a screenshot of a transparent picture saves: macOS and Linux keep the transparency, Windows saves the checkerboard. The same on all three, or a difference by design in the parity matrix
+- [ ] macOS: applying log colours on the last frame of an HDR file can show a half-converted picture for up to about half a second
+- [ ] Tests that can fail by timing: `load_notification_is_prompt_and_ordered` (50 ms limit) and `a_zoomed_drawing_is_drawn_again_in_place_without_a_new_load` (failed once in an interrupted Linux run, passed in the next)
+- The checks that need real hardware (Linux graphics card, HDR screen) are in `docs/user-checks.md`. Lanterna as an app for pictures ("Open with") is in 7.L.
+
 ## Phase 5 — Release
 
 - [x] Check the licensing obligations for libmpv (LGPL) and FFmpeg
@@ -1170,6 +1199,17 @@
 - Windows (done): LGPL libmpv built from source with `windows/tools/build-libmpv.sh` (MSYS2 UCRT64, versions pinned and verified with SHA-256; mpv 0.42 `-Dgpl=false`, FFmpeg 9.1 LGPL, libplacebo d3d11 + libdovi, libass DirectWrite, uchardet). 51.6 MB DLL instead of 123, faster startup (1080p 191 versus 205 ms, 4K HDR 194 versus 229) and less memory; 17.8 MB installer instead of 34.7, with license texts and `THIRD-PARTY-NOTICES.txt`. "Informazioni su Lanterna" panel (context menu) with version, components and licenses read from `licenses/README.txt`, buttons to open licenses and notices. Still missing, as on Mac: sources or a written offer with the binaries and a public project URL in the notices.
 - [ ] First public Windows release
 - [ ] First public macOS release
+
+### 5.A Release 0.9.0
+
+- The website is published at every merge into `initial-development` or `main`, so it already describes features that the downloadable 0.8.1 does not have (split recordings, AVCHD, GoPro MAX, log colors, wheel zoom).
+- [ ] Decide (user): publish 0.9.0 soon, or bring the website back to the 0.8.1 features until then
+- [ ] Decide which open pull requests go in, then complete `docs/release-notes/v0.9.0.md`
+- [ ] Try the release build on Windows with the user's own videos (user)
+- [ ] Retake the website tour video and stills with the new control bar (`tour-1080.mp4`, `tour-720.mp4`, `tour-poster.jpg`, `tour-thumbs.jpg`, `frame-seek.jpg`)
+- [ ] Merge the website update (#262, draft) together with the release, not before
+- [ ] Publish 0.9.0 (user's decision)
+- [ ] Delete the test screenshots of 2026-12-22 in `Pictures\Lanterna` on the Windows PC, after the user's OK
 
 ## Phase 6 — Linux interface (`linux/`)
 
@@ -1577,12 +1617,14 @@
 - [x] `image_mode/` and `BarMode.image` with the same layout, pointer, keys, slideshow, open panel types from `image_extensions`, accessibility
 - [x] `swift test`, CI green, merged
 - [ ] On the Mac, the same checks as 7.D
+  - Checked on the Mac: large, small, portrait and EXIF-rotated JPEG, HEIC, long GIF, JPEG XL, SVG, SVGZ and CUR; zoom, pan, rotation, slideshow, audio → photo. Missing: the other formats, broken files, CPU use on a still, pinch and wheel by hand.
 
 ### 7.F Linux image mode
 
 - [x] `image_mode/` and `BarMode::Image` with the same layout, pointer, keys, slideshow, open filter, accessibility; both render paths (GtkGLArea and dmabuf)
 - [x] Tests of the Linux app, CI green, merged
 - [ ] The same checks as 7.D in the VM; real PC by the user
+  - Checked in a container with software graphics: zoom at the pointer, pan, rotation, EXIF, slideshow, GIF, broken PNG, JPEG XL, SVG and CUR, image → video → audio → image. Missing: Wayland, a real graphics card, the other formats. Thin line grids on zoomed pictures appear there with plain mpv too.
 
 ### 7.G Formats outside libmpv
 
