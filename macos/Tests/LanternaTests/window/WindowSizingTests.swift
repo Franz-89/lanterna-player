@@ -72,9 +72,11 @@ final class WindowSizingTests: XCTestCase {
         XCTAssertEqual(frame.midY, work.midY, accuracy: 0.5)
     }
 
-    func testAWindowBiggerThanTheWorkAreaStartsAtItsCorner() {
+    func testAWindowBiggerThanTheWorkAreaStartsAtItsTopLeftCorner() {
         let work = NSRect(x: 100, y: 50, width: 800, height: 600)
         let frame = WindowSizing.frame(around: NSPoint(x: 500, y: 350), outer: NSSize(width: 1000, height: 700), in: work)
-        XCTAssertEqual(frame.origin, NSPoint(x: 100, y: 50))
+        // The title bar stays reachable: the top edge is the work area's.
+        XCTAssertEqual(frame.minX, work.minX)
+        XCTAssertEqual(frame.maxY, work.maxY)
     }
 }

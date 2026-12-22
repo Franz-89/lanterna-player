@@ -50,6 +50,7 @@ mod thumbnail;
 mod ui_language;
 mod view360;
 mod window_fit;
+mod window_frames;
 mod window_rules;
 
 pub mod cast;
