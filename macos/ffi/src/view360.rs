@@ -45,6 +45,41 @@ pub struct Projection {
     pub source: ProjectionSource,
     /// Lens geometry of a `DualFisheye` picture (an Insta360 or DJI two-lens file), `None` for every other kind.
     pub lenses: Option<DualFisheye>,
+    /// Strip geometry of an `Eac` picture (GoPro MAX `.360`), `None` for every other kind.
+    pub eac: Option<EacLayout>,
+}
+
+/// Strip geometry of an equi-angular cubemap picture (`ProjectionKind::Eac`), in pixels of one track.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct EacLayout {
+    pub strip_width: u32,
+    pub height: u32,
+    pub core: u32,
+    pub margin: u32,
+    pub overlap: u32,
+}
+
+impl From<lc::EacLayout> for EacLayout {
+    fn from(l: lc::EacLayout) -> Self {
+        EacLayout {
+            strip_width: l.width(),
+            height: l.height,
+            core: l.core,
+            margin: l.margin,
+            overlap: l.overlap,
+        }
+    }
+}
+
+impl From<EacLayout> for lc::EacLayout {
+    fn from(l: EacLayout) -> Self {
+        lc::EacLayout {
+            core: l.core,
+            height: l.height,
+            margin: l.margin,
+            overlap: l.overlap,
+        }
+    }
 }
 
 /// One fisheye lens of a dual-fisheye frame (see `core/src/video360/projection.rs`): positions are normalised
@@ -141,6 +176,7 @@ impl From<lc::Projection> for Projection {
             coverage_v: p.coverage_v,
             source: p.source.into(),
             lenses: p.lenses.map(Into::into),
+            eac: p.eac.map(Into::into),
         }
     }
 }
@@ -157,6 +193,7 @@ impl From<Projection> for lc::Projection {
             coverage_v: p.coverage_v,
             source: p.source.into(),
             lenses: p.lenses.map(Into::into),
+            eac: p.eac.map(Into::into),
         }
     }
 }

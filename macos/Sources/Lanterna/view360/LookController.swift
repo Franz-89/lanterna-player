@@ -256,5 +256,5 @@ final class LookController: NSObject {
 /// Values the 360 code starts from.
 enum Look360Defaults {
     static let flat = Projection(
-        kind: .flat, stereo: .mono, yaw: 0, pitch: 0, roll: 0, coverageH: 360, coverageV: 180, source: .none, lenses: nil)
+        kind: .flat, stereo: .mono, yaw: 0, pitch: 0, roll: 0, coverageH: 360, coverageV: 180, source: .none, lenses: nil, eac: nil)
 }

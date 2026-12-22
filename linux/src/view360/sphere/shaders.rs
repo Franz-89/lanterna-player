@@ -33,6 +33,8 @@ uniform float uL1K5, uL2K5;
 // Levelling: the rows of the rotation from the levelled world to the camera (from its
 // accelerometer), applied before looking up the lenses; the identity when off.
 uniform vec3 uLv0, uLv1, uLv2;
+// Equi-angular cubemap (uMode 2, GoPro MAX): core, margin, overlap, strip height in source pixels.
+uniform vec4 uEac;
 out vec4 fragColor;
 
 const float PI = 3.14159265358979;
@@ -208,6 +210,85 @@ vec4 main_dual(vec2 pos, vec2 px, float aspect) {
     return vec4(sum.rgb / float(n * n), 1.0);
 }
 
+// ---- equi-angular cubemap (uMode 2) ----
+
+struct EacFace {
+    vec3 a;
+    vec3 r;
+    vec3 u;
+    float strip;
+    float x0;
+    float w;
+    bool seam;
+};
+
+float eac_scale() { return uSize.y / max(uEac.w, 1.0); }
+
+EacFace eac_face(vec3 d, float core, float margin, float overlap) {
+    float outer = core + overlap, centre = core + 2.0 * margin;
+    vec3 ad = abs(d);
+    if (ad.z >= ad.x && ad.z >= ad.y) {
+        if (d.z > 0.0) return EacFace(vec3(0.0, 0.0, 1.0), vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), 0.0, outer, centre, false);
+        return EacFace(vec3(0.0, 0.0, -1.0), vec3(0.0, 1.0, 0.0), vec3(1.0, 0.0, 0.0), 1.0, outer, centre, false);
+    }
+    if (ad.x >= ad.y) {
+        if (d.x > 0.0) return EacFace(vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, -1.0), vec3(0.0, 1.0, 0.0), 0.0, outer + centre, outer, true);
+        return EacFace(vec3(-1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), vec3(0.0, 1.0, 0.0), 0.0, 0.0, outer, true);
+    }
+    if (d.y > 0.0) return EacFace(vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, 1.0), vec3(1.0, 0.0, 0.0), 1.0, outer + centre, outer, true);
+    return EacFace(vec3(0.0, -1.0, 0.0), vec3(0.0, 0.0, -1.0), vec3(1.0, 0.0, 0.0), 1.0, 0.0, outer, true);
+}
+
+vec4 eac_tap(float strip, float col, float row, float lo, float hi, bool cubic) {
+    float sw = uSize.x * 0.5;
+    vec2 uv = vec2(strip * sw + col, row) / uSize;
+    vec2 l = vec2(strip * sw + lo, 0.0) / uSize;
+    vec2 h = vec2(strip * sw + hi, uSize.y) / uSize;
+    return cubic ? fetch_cubic_rect(uv, l, h) : fetch_rect(uv, l, h);
+}
+
+vec4 eac_sample(vec3 d, bool cubic) {
+    float sc = eac_scale();
+    float core = uEac.x * sc;
+    float margin = uEac.y * sc;
+    float overlap = uEac.z * sc;
+    EacFace f = eac_face(d, core, margin, overlap);
+    float c = dot(d, f.a);
+    float p = atan(dot(d, f.r) / c) * 4.0 / PI;
+    float q = atan(dot(d, f.u) / c) * 4.0 / PI;
+    float row = uSize.y * 0.5 - q * core * 0.5;
+    if (!f.seam) {
+        float col = f.x0 + f.w * 0.5 + p * core * 0.5;
+        return eac_tap(f.strip, col, row, f.x0, f.x0 + f.w, cubic);
+    }
+    float u = (p + 1.0) * core * 0.5;
+    float mid = f.x0 + f.w * 0.5;
+    float half_ov = overlap * 0.5;
+    float wr = smoothstep(core * 0.5 - half_ov, core * 0.5 + half_ov, u);
+    vec4 col = vec4(0.0);
+    if (wr < 1.0) col += eac_tap(f.strip, f.x0 + u, row, f.x0, mid, cubic) * (1.0 - wr);
+    if (wr > 0.0) col += eac_tap(f.strip, f.x0 + u + overlap, row, mid, f.x0 + f.w, cubic) * wr;
+    return col;
+}
+
+vec4 main_eac(vec2 pos, vec2 px, float aspect) {
+    vec3 r0 = ray(pos, aspect);
+    float ang = max(acos(clamp(dot(r0, ray(pos + vec2(px.x, 0.0), aspect)), -1.0, 1.0)),
+                    acos(clamp(dot(r0, ray(pos + vec2(0.0, px.y), aspect)), -1.0, 1.0)));
+    float core = uEac.x * eac_scale();
+    float s = ang * core * 2.0 / PI * 1.5;
+    if (s <= 1.0) return vec4(max(eac_sample(r0, true).rgb, 0.0), 1.0);
+    int n = int(clamp(ceil(s), 2.0, 4.0));
+    vec4 sum = vec4(0.0);
+    for (int j = 0; j < n; j++) {
+        for (int i = 0; i < n; i++) {
+            vec2 o = (vec2(float(i), float(j)) + 0.5) / float(n) - 0.5;
+            sum += eac_sample(ray(pos + o * px, aspect), false);
+        }
+    }
+    return vec4(sum.rgb / float(n * n), 1.0);
+}
+
 void main() {
     vec2 ts = uTarget;
     float aspect = ts.x / ts.y;
@@ -215,6 +296,7 @@ void main() {
     vec2 pos = vec2(gl_FragCoord.x / ts.x, py);
     vec2 px = 1.0 / ts;
     if (uMode == 1) { fragColor = main_dual(pos, px, aspect); return; }
+    if (uMode == 2) { fragColor = main_eac(pos, px, aspect); return; }
 
     vec3 d0 = ray(pos, aspect);
     float ang = max(acos(clamp(dot(d0, ray(pos + vec2(px.x, 0.0), aspect)), -1.0, 1.0)),

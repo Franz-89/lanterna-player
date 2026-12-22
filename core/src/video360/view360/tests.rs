@@ -79,7 +79,9 @@ fn shader_opts_lists_every_parameter_of_the_shader() {
 
 #[test]
 fn shader_opts_of_a_cubemap_select_mode_2_and_keep_the_view_forward() {
-    let p = crate::video360::projection::Projection::eac();
+    let p =
+        crate::video360::projection::Projection::eac(crate::video360::gopro::EacLayout::max_5k());
+    assert_eq!(p.eac, Some(crate::video360::gopro::EacLayout::max_5k()));
     assert!(p.is_360() && !p.is_unsupported() && !p.can_level());
     let v = ViewState::initial(&p);
     assert_eq!(

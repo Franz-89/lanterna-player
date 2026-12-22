@@ -274,7 +274,7 @@ fn a_failed_load_keeps_the_state_of_the_file_still_playing() {
     let playing = InstaFile {
         merged: true,
         default_audio: None,
-        eac: false,
+        eac: None,
         missing_twin: true,
         missing_lens: false,
         size: Some((10, 5)),
@@ -673,7 +673,10 @@ mod display_size {
 fn an_equirectangular_choice_keeps_the_projection_of_a_camera_picture() {
     use crate::video360::projection::{ProjectionKind, ProjectionOverride, StereoLayout};
     let mono = StereoLayout::Mono;
-    for camera in [unlevelled_view(None).detected.unwrap(), Projection::eac()] {
+    for camera in [
+        unlevelled_view(None).detected.unwrap(),
+        Projection::eac(crate::video360::gopro::EacLayout::max_5k()),
+    ] {
         let mut v = unlevelled_view(None);
         v.detected = Some(camera);
         for choice in [

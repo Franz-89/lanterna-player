@@ -28,7 +28,7 @@ fn build(path: &Path, info: &MaxInfo, hardware_decoding: bool) -> OpenPlan {
         merged: true,
         preview: None,
         default_audio: info.stereo_audio().and_then(|n| i64::try_from(n).ok()),
-        eac: true,
+        eac: Some(info.layout),
     }
 }
 
@@ -50,7 +50,7 @@ mod tests {
         assert_eq!(p.merged_size, Some((5248, 2624)));
         assert!(p.merged && p.preview.is_none() && !p.missing_twin && !p.missing_lens);
         assert!(p.options.contains("[vid1][vid2]hstack[vo]") && !p.options.contains("aid"));
-        assert!(p.default_audio == Some(1) && p.eac);
+        assert!(p.default_audio == Some(1) && p.eac == Some(info(vec![]).layout));
         assert!(p.options.contains("d3d12va-copy"));
     }
 

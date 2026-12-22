@@ -402,6 +402,7 @@ fn initial_view_comes_from_the_projection() {
         coverage_v: 180.0,
         source: ProjectionSource::None,
         lenses: None,
+        eac: None,
     };
     assert_eq!(
         initial_view(flat.clone()),

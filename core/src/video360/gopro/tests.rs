@@ -530,3 +530,55 @@ fn a_sample_entry_too_short_for_its_fields_is_not_read_past() {
     ]);
     assert_eq!(read(&b), None);
 }
+
+#[test]
+fn equirect_shader_literals_match_gopro_geometry() {
+    let shader = crate::video360::view360::SHADER_SOURCE;
+    let l = layout();
+    let double_margin = format!("{:.1}", f64::from(l.margin * 2));
+    let overlap = format!("{:.1}", f64::from(l.overlap));
+    let block = shader
+        .split("EacFace eac_face(")
+        .nth(1)
+        .and_then(|s| s.split("vec4 hook()").next())
+        .expect("eac section in equirect.glsl");
+    assert!(block.contains(&format!("HOOKED_size.y - {double_margin}")));
+    assert!(block.contains(&format!("core + {overlap}")));
+    assert!(block.contains(&format!("core + {double_margin}")));
+    // Specifically check the smoothstep half-overlap (32.0) and right-half shift (64.0).
+    let half_overlap = format!("{:.1}", f64::from(l.overlap / 2));
+    assert!(block.contains(&format!(
+        "smoothstep(core * 0.5 - {half_overlap}, core * 0.5 + {half_overlap}, u)"
+    )));
+    assert!(block.contains(&format!("f.x0 + u + {overlap}")));
+
+    let face_fn = block.split("vec4 eac_tap(").next().expect("eac_face body");
+    let vec_lit = |v: [f64; 3]| format!("vec3({}, {}, {})", v[0] as i32, v[1] as i32, v[2] as i32);
+    for face in Face::ALL {
+        let (a, r, u) = face.frame();
+        let (x0, w, seam) = face.slot(&l);
+        let strip = format!("{}.0", face.strip());
+        let x0_expr = if x0 == 0.0 {
+            "0.0"
+        } else if (x0 - f64::from(l.core + l.overlap)).abs() < 1e-6 {
+            "outer"
+        } else {
+            "outer + centre"
+        };
+        let w_expr = if (w - f64::from(l.core + l.overlap)).abs() < 1e-6 {
+            "outer"
+        } else {
+            "centre"
+        };
+        let expected = format!(
+            "EacFace({}, {}, {}, {strip}, {x0_expr}, {w_expr}, {seam})",
+            vec_lit(a),
+            vec_lit(r),
+            vec_lit(u),
+        );
+        assert!(
+            face_fn.contains(&expected),
+            "missing {expected} in eac_face:\n{face_fn}"
+        );
+    }
+}

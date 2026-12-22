@@ -15,10 +15,21 @@ final class SpherePass {
         var stereo: StereoLayout
         var coverageH: Double
         var coverageV: Double
-        /// The two lenses of a dual-fisheye picture (an Insta360 or DJI file), `nil` for an equirectangular one.
+        /// The two lenses of a dual-fisheye picture (an Insta360 or DJI file), `nil` for other projections.
         var lenses: DualFisheye?
+        /// Strip geometry of a GoPro MAX cubemap (`Eac`), `nil` for other projections.
+        var eac: EacLayout? = nil
         /// Whether the horizon is levelled with the camera's motion data (the "Level horizon" setting).
         var level = true
+    }
+
+    /// Source frame size for the offscreen texture: EAC carries its two-strip pixel size in `eac`,
+    /// since `MediaInfo` holds the 2:1 display shape for window sizing.
+    static func sourceSize(projection: Projection, fallback: CGSize) -> CGSize {
+        if let eac = projection.eac {
+            return CGSize(width: Int(eac.stripWidth) * 2, height: Int(eac.height))
+        }
+        return fallback
     }
 
     /// The rotation the shader applies before it looks the lenses up: the camera's own when the file has
@@ -90,7 +101,11 @@ final class SpherePass {
         set1("uCovV", p.coverageV)
         let stereo: GLint = p.stereo == .topBottom ? 1 : p.stereo == .leftRight ? 2 : 0
         glUniform1i(uniforms["uStereo"] ?? -1, stereo)
-        glUniform1i(uniforms["uMode"] ?? -1, p.lenses == nil ? 0 : 1)
+        let mode: GLint = p.eac != nil ? 2 : p.lenses != nil ? 1 : 0
+        glUniform1i(uniforms["uMode"] ?? -1, mode)
+        if let eac = p.eac {
+            glUniform4f(uniforms["uEac"] ?? -1, GLfloat(eac.core), GLfloat(eac.margin), GLfloat(eac.overlap), GLfloat(eac.height))
+        }
         if let lenses = p.lenses {
             for (name, lens) in [("uL1", lenses.first), ("uL2", lenses.second)] {
                 glUniform4f(uniforms[name] ?? -1, GLfloat(lens.u), GLfloat(lens.v), GLfloat(lens.radius), GLfloat(lens.halfFov))
