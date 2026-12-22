@@ -5,7 +5,7 @@ description: What differs between the Windows, macOS and Linux apps today, which
 tags: [parity, platforms]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T19:37:00+01:00
+timestamp: 2026-12-22T20:36:12+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -34,7 +34,7 @@ GOTCHAS:
   - All three build sibling playlists. Dropped folders are skipped. 360 look by pointer position and the Google Cast protocol are outside the current feature set.
   - Screenshots save the same picture on all three apps (360 view as seen, whole frame or picture with log colors and rotation), except an unturned picture with transparency: Windows saves it over mpv's checkerboard as on screen, macOS and Linux keep the transparency (a turned one has the checkerboard everywhere). A frame the macOS or Linux app draws itself has 8 bits per channel, mpv's own capture 16 for a 10-bit source.
   - Log colors (Video ▸ Log colors, features/log-video): all three apps have the menu and the shared core path. The hook runs in the render API renderer on macOS and Linux with a synthetic log clip; check it with a real log file. Screenshots include the conversion everywhere.
-  - GoPro MAX `.360`: core (`render_api`), Linux (`SpherePass` + `shaders.rs`) and macOS (`SpherePass` + `View360.swift` + `GLVideoLayer.swift`) now implement the EAC cubemap view (the 3K mode and GPMF levelling are not implemented on any platform). The host GLSL shaders (macOS GLSL 150 and Linux GLSL 150 / GLES 3.00) were compiled and rendered offscreen on Windows against `core/shaders/equirect.glsl`; the Linux crate and Swift package were not compiled or run on real macOS/Linux machines here (check in CI and on-device).
+  - GoPro MAX `.360`: core (`render_api`), Linux (`SpherePass` + `shaders.rs`) and macOS (`SpherePass` + `View360.swift` + `GLVideoLayer.swift`) now implement the EAC cubemap view (the 3K mode and GPMF levelling are not implemented on any platform). The three apps project with one GLSL text (`core/shaders/sphere.glsl`, assembled per target by `core/src/video360/shader.rs`: mpv user shader, GLSL 150, GLES 3.00); the maths cannot differ between them, only the uniform upload and the draw in each app.
 - Differences by design:
   - Updates: Windows only (windows/src/updates, features/windows-updates); macOS ships a dmg; the Linux Flatpak updates from Lanterna's signed Flatpak repository through Flatpak itself (system/build-linux); the auto-update setting and rows exist only on Windows.
   - Cast firewall and public-network prompts: Windows only (windows/src/cast/firewall.rs, Defender Firewall); macOS and Linux need none.
