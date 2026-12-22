@@ -1,5 +1,12 @@
+use super::ureq_transport::redirect_target;
 use super::*;
 use std::fs::File;
+use std::io::{Read, Write};
+
+/// The partial file of the "hello world" download.
+fn part_path(dest: &Path) -> std::path::PathBuf {
+    crate::common::resume::part_path(dest, &decode_hex_32(HELLO_SHA).unwrap())
+}
 
 /// Serves `body` once on a local port.
 fn serve(body: Vec<u8>) -> (String, std::thread::JoinHandle<()>) {
@@ -41,18 +48,27 @@ fn a_body_that_stalls_ends_the_download_thread_by_itself() {
         // Headers and two bytes, then silence: the socket stays open.
         std::thread::sleep(Duration::from_secs(4));
     });
-    let (tx, rx) = sync_channel(8);
+    // A sink that takes everything: nobody cancels, only the stall limit can end the call.
+    struct Takes;
+    impl Sink for Takes {
+        fn answer(&mut self, _: u16, _: Option<&str>, _: Option<u64>) -> bool {
+            true
+        }
+        fn data(&mut self, _: &[u8]) -> bool {
+            true
+        }
+    }
+    let transport = UreqTransport {
+        version: "test".into(),
+        stall: Duration::from_millis(300),
+    };
     let began = Instant::now();
-    let reader =
-        std::thread::spawn(move || read_body(&url, "test", Duration::from_millis(300), None, &tx));
-    // Nobody reads the channel after the first piece, as when a download was cancelled.
-    let _ = rx.recv_timeout(Duration::from_secs(2));
-    reader.join().unwrap();
+    let result = transport.get(&url, None, &mut Takes);
+    assert!(result.is_err(), "{result:?}");
     assert!(
         began.elapsed() < Duration::from_secs(3),
-        "the thread waited for the server"
+        "the call waited for the server"
     );
-    drop(rx);
     let _ = server.join();
 }
 
@@ -221,18 +237,18 @@ fn a_redirect_goes_only_to_https() {
     );
     assert!(matches!(
         redirect_target(from, "http://evil.example/a"),
-        Err(FetchError::Network(_))
+        Err(_)
     ));
     assert!(
         matches!(
             redirect_target("http://127.0.0.1:9/a", "/b"),
-            Err(FetchError::Network(_))
+            Err(_)
         ),
         "a relative one keeps the scheme"
     );
     assert!(matches!(
         redirect_target(from, "ftp://x/a"),
-        Err(FetchError::Network(_))
+        Err(_)
     ));
 }
 
