@@ -1879,20 +1879,21 @@ Still to do, found during this work:
   - Folder playlist: a model groups with models only.
 - Speed targets, measured by a benchmark over `samples/models/` on the Windows PC (Ryzen 5 3600) and recorded in the card:
   - Binary STL or glb up to 1 M triangles: scene ready in under 100 ms.
-  - xyzrgb_dragon.obj (500 k triangles, 12 MB ASCII): under 250 ms.
+  - xyzrgb_dragon.obj (250 k triangles, 12 MB ASCII): under 250 ms.
   - First frame drawn: at most 50 ms after the scene is ready. Textures come after the first frame.
   - Memory: 36 bytes per vertex plus 4 per index, nothing kept from the parse.
+  - Measured on 2026-12-22 (release, best of the runs): 1 M-triangle binary STL 67 ms, xyzrgb_dragon.obj 31 ms, 3DBenchy.stl 26 ms, dragon_vrip.ply (871 k faces, 34 MB ASCII) 113 ms, Sponza.gltf 13 ms.
 - Cards: new `features/model3d` (core `model3d`). The app glue goes in a `features/model-mode` card in 10.D–10.F. Update `features/media-formats`, `features/audio-mode`, `features/image-mode`, `domain/parity-matrix` and `domain/glossary` in 10.B and 10.C.
 
 ### 10.A Core module (isolated)
 
-- [ ] `core/src/model3d.rs` + `core/src/model3d/`: `Scene`, `Vertex`, `Part`, `Material`, `TextureSource`, `Bounds`, `UpAxis`, `ModelError`, `ModelFormat` with `format_of_path` and content sniffing (glb magic, ASCII vs binary STL, `ply` header)
-- [ ] Binary and ASCII STL, binary and ASCII PLY (vertex colours, faces as polygons), with crease-angle normals and bounds
-- [ ] OBJ + MTL: negative indices, polygons, groups and materials, vertex colours, parallel parsing of large files, missing MTL or texture as a warning
-- [ ] glTF 2.0 and glb: node transforms, indexed and non-indexed primitives, normalized integer attributes (`KHR_mesh_quantization`), sparse accessors, base colour texture and `KHR_texture_transform`, a clear error for Draco and meshopt
-- [ ] `decode_texture` for PNG and JPEG (file or byte range), in parallel
-- [ ] `OrbitCamera` and `math.rs`: orbit, zoom at the pointer, pan, fit, reset, inertia, view and projection matrices with near and far planes from the bounds
-- [ ] Benchmark over `samples/models/` (skipped when the folder is missing) with the times above; tests with small fixtures built in code
+- [x] `core/src/model3d.rs` + `core/src/model3d/`: `Scene`, `Vertex`, `Part`, `Material`, `TextureSource`, `Bounds`, `UpAxis`, `ModelError`, `ModelFormat` with `format_of_path` and content sniffing (glb magic, ASCII vs binary STL, `ply` header)
+- [x] Binary and ASCII STL, binary and ASCII PLY (vertex colours, faces as polygons), with crease-angle normals and bounds
+- [x] OBJ + MTL: negative indices, polygons, groups and materials, vertex colours, parallel parsing of large files, missing MTL or texture as a warning
+- [x] glTF 2.0 and glb: node transforms, indexed and non-indexed primitives, normalized integer attributes (`KHR_mesh_quantization`), sparse accessors, base colour texture and `KHR_texture_transform`, a clear error for Draco and meshopt
+- [x] `decode_texture` for PNG and JPEG (file or byte range), in parallel
+- [x] `OrbitCamera` and `math.rs`: orbit, zoom at the pointer, pan, fit, reset, inertia, view and projection matrices with near and far planes from the bounds
+- [x] Benchmark over `samples/models/` (skipped when the folder is missing) with the times above; tests with small fixtures built in code
 - [ ] Card `features/model3d`, stamp, index, check; PR into `initial-development`, CI green, merged
 
 ### 10.B Capabilities instead of "not audio means video" (after PR 274)
