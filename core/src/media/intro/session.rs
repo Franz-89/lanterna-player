@@ -596,6 +596,7 @@ impl IntroSession {
         }
         let run = {
             let mut st = lock(&self.shared.state);
+            st.set_folder(path.parent().map(Path::to_path_buf));
             st.stop_all();
             let run = st.new_run();
             st.scan = Some(run.clone());
