@@ -1,6 +1,5 @@
 //! Image conversion for formats libmpv cannot open directly (JPEG XL, SVG, CUR, camera RAW).
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
 use crate::error::{CoreError, Result};
@@ -19,6 +18,8 @@ pub(crate) use raw::Made;
 pub(super) const MAX_SOURCE_BYTES: u64 = 512 * 1024 * 1024;
 /// Maximum input file size for SVG, both raw and decompressed (64 MiB).
 pub(super) const MAX_SVG_BYTES: u64 = 64 * 1024 * 1024;
+/// Stack of the thread a decoder runs on (macOS opens files from threads that have 512 KiB).
+const DECODER_STACK_BYTES: usize = 8 * 1024 * 1024;
 /// Maximum picture width or height in pixels.
 pub(super) const MAX_SIDE: u32 = 65_535;
 /// Maximum total pixels per picture.
@@ -58,12 +59,18 @@ pub(crate) fn raw_full(source: &Path, out: &Path) -> Result<()> {
     guarded(|| raw::full(source, out))
 }
 
-/// Runs `work`, turning a decoder panic into an error.
-fn guarded<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
-    match catch_unwind(AssertUnwindSafe(work)) {
-        Ok(result) => result,
-        Err(_) => Err(CoreError::Io("image decoder panicked".into())),
-    }
+/// Runs `work` on a thread with [`DECODER_STACK_BYTES`] of stack and waits for it, turning a decoder
+/// panic into an error. The caller's own stack can be too small: a stack overflow is not a panic, it
+/// ends the app.
+fn guarded<T: Send>(work: impl FnOnce() -> Result<T> + Send) -> Result<T> {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .name("image-decoder".into())
+            .stack_size(DECODER_STACK_BYTES)
+            .spawn_scoped(scope, work)?
+            .join()
+            .unwrap_or_else(|_| Err(CoreError::Io("image decoder panicked".into())))
+    })
 }
 
 /// Checks picture dimensions before allocating pixel memory.
