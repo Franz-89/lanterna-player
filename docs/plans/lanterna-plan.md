@@ -677,6 +677,7 @@
   - Hardware decoders (d3d11va, d3d11va-copy, d3d12va-copy) give a mostly green, torn picture for `pico-mv-hevc.mp4` (the same size of ordinary HEVC decodes correctly in hardware; `multiview.mov` is fine in every mode). Files whose sample entry has an `lhvC` box therefore open with `hwdec=no` for that file only: measured cost about 0.25 of a core at 1080p30 and about one core at 2048x1536 at 60 fps, with no dropped frames. The rendering test compares pixels with software decoding.
 - Blackmagic `.braw` playback is excluded by choice.
 - [x] Clear notice for unsupported RAW formats (`.r3d`, `.ari`, `.crm`) instead of a generic error
+- [ ] Check with real files not found so far: a complete AVCHD card, complete split sets from DJI and Insta360, V-Log, D-Log and Apple Log clips, an iPhone spatial video, a GoPro MAX 3K recording
 
 ### 3.U Automatic subtitle translation
 
@@ -981,7 +982,8 @@
 
 - [x] Core: write a complete generated or translated subtitle next to the video (naming, no overwrite, atomic write, unwritable folder), no duplicate track when the sidecar is also loaded
 - [x] Setting in the three apps, text in the ten languages
-- [ ] Verification: tests; live on Windows with a local folder and a read-only folder; Jellyfin picks the file up (user)
+- [x] Verification: tests; live on Windows with a local folder and a read-only folder
+  - Done on 2026-12-21 with generated subtitles: file written only when complete, no duplicate track, existing file untouched, unwritable folder without a dialog, setting off. A translated subtitle was not tried live (it is in `docs/user-checks.md`). No check with Jellyfin: not needed (user, 2026-12-22).
 
 ## Phase 4 — macOS interface (`macos/`)
 
@@ -1170,6 +1172,17 @@
 - Windows (done): LGPL libmpv built from source with `windows/tools/build-libmpv.sh` (MSYS2 UCRT64, versions pinned and verified with SHA-256; mpv 0.42 `-Dgpl=false`, FFmpeg 9.1 LGPL, libplacebo d3d11 + libdovi, libass DirectWrite, uchardet). 51.6 MB DLL instead of 123, faster startup (1080p 191 versus 205 ms, 4K HDR 194 versus 229) and less memory; 17.8 MB installer instead of 34.7, with license texts and `THIRD-PARTY-NOTICES.txt`. "Informazioni su Lanterna" panel (context menu) with version, components and licenses read from `licenses/README.txt`, buttons to open licenses and notices. Still missing, as on Mac: sources or a written offer with the binaries and a public project URL in the notices.
 - [ ] First public Windows release
 - [ ] First public macOS release
+
+### 5.A Release 0.9.0
+
+- The website is published at every merge into `initial-development` or `main`, so it already describes features that the downloadable 0.8.1 does not have (split recordings, AVCHD, GoPro MAX, log colors, wheel zoom).
+- [ ] Decide (user): publish 0.9.0 soon, or bring the website back to the 0.8.1 features until then
+- [ ] Decide which open pull requests go in, then complete `docs/release-notes/v0.9.0.md`
+- [ ] Try the release build on Windows with the user's own videos (user)
+- [ ] Retake the website tour video and stills with the new control bar (`tour-1080.mp4`, `tour-720.mp4`, `tour-poster.jpg`, `tour-thumbs.jpg`, `frame-seek.jpg`)
+- [ ] Merge the website update (#262, draft) together with the release, not before
+- [ ] Publish 0.9.0 (user's decision)
+- [ ] Delete the test screenshots of 2026-12-22 in `Pictures\Lanterna` on the Windows PC, after the user's OK
 
 ## Phase 6 — Linux interface (`linux/`)
 
