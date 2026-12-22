@@ -19,10 +19,6 @@ impl Shared {
         self.host.message(message, SpeechSeverity::Error);
     }
 
-    pub(super) fn menu_changed(&self) {
-        self.host.menu_changed();
-    }
-
     // ----- the playback
 
     pub(super) fn opening(&self) {
@@ -77,7 +73,6 @@ impl Shared {
             inner.media = Some(media);
         }
         self.auto_loaded();
-        self.menu_changed();
         // No lookup yet: the state seen now may still be the one of the file before. The state that
         // follows the load carries its own path and audio track.
     }

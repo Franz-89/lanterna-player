@@ -5,9 +5,9 @@ description: How Lanterna shows 360 and dual-fisheye video: projection detection
 tags: [360, projection, view, shader]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T18:40:44+01:00
+timestamp: 2026-12-22T19:06:53+01:00
 covers: [core/src/video360.rs, core/src/video360/projection.rs, core/src/video360/projection/detection.rs, core/src/video360/projection/matroska.rs, core/src/video360/projection/mp4.rs, core/src/video360/projection/types.rs, core/src/video360/projection/tests.rs, core/src/video360/projection/xmp.rs, core/src/video360/projection/picture.rs, core/src/video360/projection/picture_tests.rs, core/tests/integration/panorama.rs, core/src/video360/view360.rs, core/src/video360/view360/**, core/src/video360/look.rs, core/src/video360/look/**, core/src/video360/offscreen.rs, core/shaders/equirect.glsl, core/tests/integration/projection.rs, windows/src/view360.rs, windows/src/view360/**, macos/Sources/Lanterna/view360/**, macos/Tests/LanternaTests/view360/**, macos/ffi/src/view360.rs, linux/src/view360.rs, linux/src/view360/**]
-src_hash: e72adf8630b2
+src_hash: 7c0ed363fc57
 ---
 PURPOSE: play 360 videos (equirectangular, VR180, stereo, Insta360/DJI dual fisheye, GoPro MAX cubemap) as a perspective view the user drags, zooms and resets, on all three apps. Panorama photos and Insta360 `.insp` photos use the same view. Flat video is untouched.
 ENTRY: core `video360::projection::detect(path)` (per file, from the load hook) → `Projection`; `Player::projection`, `shown_projection`, `set_projection`, `view`, `sphere_view`, `set_view`, `rotate_view`, `zoom_view`, `reset_view` (engine/player/view.rs); `video360::view360::shader_opts`; `video360::look` maths. App side: windows/src/view360/look_ui.rs, linux/src/view360/look.rs, macos/Sources/Lanterna/view360/LookController.swift.
@@ -40,6 +40,7 @@ RULES:
 - Keyboard modifiers differ by platform: look = Ctrl+arrows (Windows, Linux) or ⌥+arrows (macOS); zoom = the wheel (two-finger scroll on macOS), Ctrl +/- or ⌘ on macOS; over the speaker button and volume slider the wheel stays the volume unless Ctrl/⌘ is held; zoom-in stops at 25° (about 3.6× the default; further the source is upscaled too far), zoom-out at 120°, and notches at a limit do nothing; Mac trackpad pinch zooms in 360 (full screen in flat video); Linux touchpad pinch zooms. Reset = R.
 - `eq_mode` is 0 equirectangular, 1 dual fisheye, 2 GoPro MAX equi-angular cubemap (`eq_mode` 2 reads the hstacked frame of the two tracks: strip 0 = left, front, right; strip 1 = down, back, up; geometry in features/camera-formats). The initial view faces the front lens (yaw 0).
 - A manual "On" / "On (180)" choice on a camera file with its own projection (dual fisheye, MAX cubemap) keeps the detected projection (`V360::effective`); only "Off" changes it.
+- Linux 360 video hides mpv's own subtitles and draws them itself: one 120 ms timer (`poll_subtitle`, kept in `sub_poll`) asks for `sub-text` through `Controller::read_properties`, one read at a time, so the main loop never waits for mpv; the Insta360 preview size is asked the same way, until mpv knows it.
 - Notices for Insta360 files that load (preview in use, missing half of recording, unusable lens) are warnings: Windows `insta360_notice` (video/core_events.rs), macOS `Insta360Notice`, Linux view360/insta360.rs.
 GOTCHAS:
 - Windows: while a still is shown mpv keeps the frame it has drawn and ignores a changed shader parameter. `push_view_options` (engine/player/level.rs) therefore also moves `sigmoid-slope` by a millionth for a picture.

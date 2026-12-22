@@ -69,7 +69,11 @@ impl Inner {
         self.s.borrow_mut().last_activity = Instant::now();
         self.show_cursor();
         self.show_controls();
-        self.schedule_idle();
+        // A timer already armed fires no later than the new countdown needs: `on_idle` looks at
+        // `last_activity` and waits the rest, so a stream of pointer events does not re-arm it.
+        if self.s.borrow().idle_timer.is_none() {
+            self.schedule_idle();
+        }
     }
 
     fn can_auto_hide(&self) -> bool {

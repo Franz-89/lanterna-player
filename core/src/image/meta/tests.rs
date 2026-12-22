@@ -629,6 +629,16 @@ fn png_inflation_is_capped_and_chunks_are_counted() {
 }
 
 #[test]
+fn png_metadata_after_many_picture_data_chunks_is_found() {
+    let tiff = full_tiff(false);
+    let mut chunks: Vec<Vec<u8>> = (0..MAX_ITEMS + 10)
+        .map(|_| png_chunk(b"IDAT", &[0; 8]))
+        .collect();
+    chunks.push(png_chunk(b"eXIf", &tiff));
+    assert_eq!(bytes_of(&blocks_of(&png(&chunks)).exif[0]), tiff.as_slice());
+}
+
+#[test]
 fn webp_gives_exif_and_xmp_with_padding() {
     let tiff = full_tiff(false);
     let mut with_header = b"Exif\0\0".to_vec();

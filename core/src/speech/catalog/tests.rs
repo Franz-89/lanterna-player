@@ -131,6 +131,56 @@ fn installed_checks_size_and_marker() {
 }
 
 #[test]
+fn an_unpacked_engine_of_another_pinned_archive_is_out_of_date() {
+    let root = tempfile::tempdir().unwrap();
+    let engine = LLAMA_SERVER;
+    std::fs::create_dir_all(engine.install_dir(root.path())).unwrap();
+    std::fs::write(engine.main_file(root.path()), b"x").unwrap();
+    // Installed before the record existed: keeps working.
+    assert!(engine.installed(root.path()));
+    // Taken for the archive pinned now: recorded, and still installed.
+    engine.adopt_unrecorded(root.path());
+    assert!(
+        engine
+            .install_dir(root.path())
+            .join(Component::STAMP_FILE)
+            .is_file()
+    );
+    assert!(engine.installed(root.path()));
+    // The pin moved to another archive: the engine is downloaded again.
+    let newer = Component {
+        sha256: "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+        ..engine
+    };
+    assert!(!newer.installed(root.path()));
+}
+
+#[test]
+fn adoption_leaves_alone_what_is_not_an_unrecorded_engine() {
+    let root = tempfile::tempdir().unwrap();
+    // Nothing installed: nothing written, no folder made.
+    LLAMA_SERVER.adopt_unrecorded(root.path());
+    assert!(!LLAMA_SERVER.install_dir(root.path()).exists());
+    // A record that is there is not overwritten.
+    std::fs::create_dir_all(LLAMA_SERVER.install_dir(root.path())).unwrap();
+    std::fs::write(LLAMA_SERVER.main_file(root.path()), b"x").unwrap();
+    let record = LLAMA_SERVER
+        .install_dir(root.path())
+        .join(Component::STAMP_FILE);
+    std::fs::write(&record, "older").unwrap();
+    LLAMA_SERVER.adopt_unrecorded(root.path());
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), "older");
+    // A model file has no record.
+    WHISPER_SMALL.adopt_unrecorded(root.path());
+    assert!(
+        !WHISPER_SMALL
+            .install_dir(root.path())
+            .join(Component::STAMP_FILE)
+            .exists()
+    );
+}
+
+#[test]
 fn space_used_and_remove_all() {
     let root = tempfile::tempdir().unwrap();
     let models = root.path().join("models");
@@ -338,4 +388,15 @@ fn the_old_gemma_model_is_removed_only_when_the_new_one_is_verified() {
     assert_eq!(cleanup_legacy(dir.path(), true), 1000);
     assert!(!old.exists() && legacy_translation_files(dir.path()).is_empty());
     assert_eq!(cleanup_legacy(dir.path(), true), 0);
+}
+
+#[test]
+fn an_engine_checked_for_a_run_is_adopted_on_every_platform() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = LLAMA_SERVER.install_dir(root.path());
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(LLAMA_SERVER.main_file(root.path()), b"x").unwrap();
+    let missing = missing_components(root.path(), Some(&LLAMA_SERVER), &WHISPER_SMALL);
+    assert!(!missing.iter().any(|c| c.id == LLAMA_SERVER.id));
+    assert!(dir.join(Component::STAMP_FILE).is_file());
 }

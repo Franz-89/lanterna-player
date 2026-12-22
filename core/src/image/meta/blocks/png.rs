@@ -11,6 +11,8 @@ const XMP_KEYWORD: &[u8] = b"XML:com.adobe.xmp\0";
 /// Chunk header (length and type) and the CRC that ends a chunk.
 const HEADER: u64 = 8;
 const CRC: u64 = 4;
+/// Picture data chunks that do not count as items (a file of 800 MB in chunks of 8 KB).
+const MAX_DATA_CHUNKS: u32 = 100_000;
 
 pub(in crate::image::meta) fn read<R: Read + Seek>(
     r: &mut R,
@@ -18,6 +20,7 @@ pub(in crate::image::meta) fn read<R: Read + Seek>(
     out: &mut Blocks,
 ) {
     let mut pos = 8;
+    let mut data_chunks = 0u32;
     while budget.item() {
         let Some(head) = budget.read_at(r, pos, HEADER) else {
             break;
@@ -28,6 +31,14 @@ pub(in crate::image::meta) fn read<R: Read + Seek>(
         let data = pos + HEADER;
         match &head[4..8] {
             b"IEND" => break,
+            // Picture data comes in many chunks: they must not use up the item budget before a
+            // metadata chunk that follows the data.
+            b"IDAT" => {
+                data_chunks += 1;
+                if data_chunks <= MAX_DATA_CHUNKS {
+                    budget.uncount_item();
+                }
+            }
             b"IHDR" => {
                 if let Some(size) = budget.read_at(r, data, 8.min(len)) {
                     out.size = be32(&size)

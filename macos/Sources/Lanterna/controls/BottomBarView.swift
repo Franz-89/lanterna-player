@@ -487,6 +487,16 @@ final class BottomBarView: NSView {
         apply(model, force: true)
     }
 
+    private var widthsCache: (duration: Double, widths: (elapsed: CGFloat, total: CGFloat))?
+
+    /// `timeWidths(duration:)`, measured again only when the duration changes.
+    private func timeWidths(forDuration duration: Double) -> (elapsed: CGFloat, total: CGFloat) {
+        if let widthsCache, widthsCache.duration == duration { return widthsCache.widths }
+        let widths = Self.timeWidths(duration: duration)
+        widthsCache = (duration, widths)
+        return widths
+    }
+
     /// The widest the time labels get for a file of this length: its digits all zero, plus padding. The total
     /// is measured with the minus of the remaining form so toggling it never moves the seek bar.
     static func timeWidths(duration: Double) -> (elapsed: CGFloat, total: CGFloat) {
@@ -495,11 +505,46 @@ final class BottomBarView: NSView {
         return (width(zeros) + Theme.barTimePad, width("\u{2212}" + zeros) + Theme.barTimePad)
     }
 
+    /// The common report during playback changes nothing but the position and the buffered time. It then updates the
+    /// time labels once per displayed second and the seek bar only when the knob moves by half a point, not the dozens of
+    /// labels, strings and the track drawing the full pass redoes. Returns whether it took the report.
+    private func applyProgress(_ new: BarModel) -> Bool {
+        var rest = new
+        rest.position = model.position
+        rest.buffered = model.buffered
+        guard rest == model else { return false }
+        let duration = max(new.duration, 0)
+        model = new
+        let fraction = { (t: Double) in duration > 0 ? min(max(t / duration, 0), 1) : 0 }
+        // The texts decide, not the integer second: they are what the user sees, and a position that is not a number
+        // or a duration that is not whole must not leave a label one second off.
+        var textChanged = false
+        let elapsedText = TimeFormat.clock(new.position)
+        if elapsed.text != elapsedText {
+            elapsed.text = elapsedText
+            textChanged = true
+        }
+        if new.showRemaining {
+            let remainingText = TimeFormat.remaining(duration: duration, position: new.position)
+            if total.text != remainingText {
+                total.text = remainingText
+                textChanged = true
+            }
+        }
+        if textChanged { seek.accessibilityValueText = Strings.seekValue(position: new.position, duration: duration) }
+        let value = fraction(new.position)
+        let moved = abs(value - seek.value) * seek.bounds.width
+        if moved >= 0.5 || value == 0 || value == 1 { seek.value = value }
+        seek.buffered = max(fraction(new.buffered), seek.value)
+        return true
+    }
+
     /// Copies the playback view into the controls. Only what changed is touched.
     func apply(_ new: BarModel, force: Bool = false) {
         guard force || new != model else { return }
         let duration = max(new.duration, 0)
-        let widths = Self.timeWidths(duration: duration)
+        if !force, applyProgress(new) { return }
+        let widths = timeWidths(forDuration: duration)
         // The cast button comes and goes with the list of TVs, the motion button with the picture, and the time labels grow
         // with the duration.
         let relayoutNeeded = new.castAvailable != model.castAvailable || abs(widths.elapsed - elapsedW) > 0.5

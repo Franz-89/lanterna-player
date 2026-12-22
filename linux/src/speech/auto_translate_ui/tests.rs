@@ -151,3 +151,13 @@ fn a_failed_download_is_a_refusal_of_the_opt_in_but_a_failed_engine_is_not() {
         auto::EnableResult::Done
     );
 }
+
+#[test]
+fn a_not_ready_start_is_looked_at_again_once_per_opt_in() {
+    let mut auto = AutoUi::default();
+    auto.opt_in_begins();
+    assert!(!auto.not_ready_again(), "the first one is tried again");
+    assert!(auto.not_ready_again(), "the second one gives up");
+    auto.opt_in_begins();
+    assert!(!auto.not_ready_again(), "a new opt-in starts afresh");
+}

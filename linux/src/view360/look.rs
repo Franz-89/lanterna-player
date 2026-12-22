@@ -261,28 +261,39 @@ impl Inner {
         }
     }
 
-    /// Reads the subtitle text of a 360 video while its own rendering is off.
+    /// Reads the subtitle text of a 360 video while its own rendering is off. The reads go through
+    /// the player queue, one at a time, and one timer serves however often the mode flips.
     fn poll_subtitle(self: &Rc<Self>) {
+        if self.s.borrow().sub_poll.is_some() {
+            return;
+        }
         let weak = Rc::downgrade(self);
-        glib::timeout_add_local(SUBTITLE_POLL, move || {
+        let source = glib::timeout_add_local(SUBTITLE_POLL, move || {
             let mut flow = glib::ControlFlow::Break;
             alive(&weak, |i| {
                 if !i.s.borrow().sub_hidden {
+                    i.s.borrow_mut().sub_poll = None;
                     return;
                 }
                 flow = glib::ControlFlow::Continue;
-                let text = i
-                    .controller
-                    .player()
-                    .and_then(|p| p.mpv_property("sub-text").ok())
-                    .unwrap_or_default();
-                if i.layer.read(|m| m.subtitle != text) {
-                    i.layer.with(|m| m.subtitle = text);
-                    i.layer.queue_draw();
+                if std::mem::replace(&mut i.s.borrow_mut().sub_read, true) {
+                    return;
                 }
+                let weak = Rc::downgrade(i);
+                i.controller.read_properties(&["sub-text"], move |values| {
+                    alive(&weak, |i| {
+                        i.s.borrow_mut().sub_read = false;
+                        let text = values.into_iter().next().flatten().unwrap_or_default();
+                        if i.s.borrow().sub_hidden && i.layer.read(|m| m.subtitle != text) {
+                            i.layer.with(|m| m.subtitle = text);
+                            i.layer.queue_draw();
+                        }
+                    })
+                });
             });
             flow
         });
+        self.s.borrow_mut().sub_poll = Some(source);
     }
 
     // ------------------------------------------------------------------ 360 mode
@@ -351,9 +362,6 @@ impl Inner {
                 },
                 theme::OSD_HOLD,
             );
-        }
-        if !self.s.borrow().popover_open {
-            self.refresh_menu();
         }
     }
 

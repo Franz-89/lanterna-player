@@ -310,7 +310,8 @@ fn run(
         let _ = SetForegroundWindow(hwnd);
 
         let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+        // -1 is an error, not a message: stop instead of spinning.
+        while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }

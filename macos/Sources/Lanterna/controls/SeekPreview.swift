@@ -91,13 +91,11 @@ final class SeekPreview {
     }
 }
 
-/// Makes thumbnail images with the core's generator. Touched only from the loader's queue, except
-/// `path`, which is set on the main thread before a file's first request.
+/// Makes thumbnail images with the seek-preview generator of `ThumbnailService`. Touched only from the loader's queue,
+/// except `path`, which is set on the main thread before a file's first request.
 private final class ThumbnailSource: @unchecked Sendable {
     private let lock = NSLock()
     private var _path: String?
-    private var generator: ThumbnailGenerator?
-    private var generatorFailed = false
 
     var path: String? {
         get { lock.withLock { _path } }
@@ -106,20 +104,11 @@ private final class ThumbnailSource: @unchecked Sendable {
 
     func image(at secs: Double) throws -> CGImage {
         guard let path else { throw ThumbnailFailure.failed }
-        if generatorFailed { throw ThumbnailFailure.unsupported }
-        if generator == nil {
-            do {
-                generator = try ThumbnailGenerator(libmpvPath: LibMpv.path, cacheDir: Self.cacheDir.path)
-            } catch {
-                Log.error("thumbnails unavailable: \(error)")
-                generatorFailed = true
-                throw ThumbnailFailure.unsupported
-            }
-        }
-        guard let generator else { throw ThumbnailFailure.failed }
         let file: String
         do {
-            file = try generator.thumbnailAt(path: path, secs: secs)
+            file = try ThumbnailService.shared.with(.seekPreview) { try $0.thumbnailAt(path: path, secs: secs) }
+        } catch is ThumbnailService.Unavailable {
+            throw ThumbnailFailure.unsupported
         } catch LanternaError.Unsupported {
             throw ThumbnailFailure.unsupported
         } catch {
@@ -131,11 +120,5 @@ private final class ThumbnailSource: @unchecked Sendable {
             let image = CGImageSourceCreateImageAtIndex(src, 0, options)
         else { throw ThumbnailFailure.failed }
         return image
-    }
-
-    static var cacheDir: URL {
-        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        return base.appendingPathComponent("Lanterna/thumbnails", isDirectory: true)
     }
 }

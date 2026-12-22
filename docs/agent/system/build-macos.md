@@ -5,9 +5,9 @@ description: How Lanterna.app is built on macOS: Rust FFI crate, generated Swift
 tags: [macos, build, swiftpm, uniffi, libmpv]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T16:59:29+01:00
+timestamp: 2026-12-22T19:06:53+01:00
 covers: [macos/Package.swift, macos/Info.plist, macos/build.sh, macos/THIRD-PARTY-NOTICES.template.txt, macos/Assets/**, macos/tools/build-deps.sh, macos/tools/build-speech-runtime.sh, macos/tools/bundle-libmpv.py, macos/tools/make-icon.swift, macos/tools/patches/**, macos/ffi/Cargo.toml, macos/ffi/Cargo.lock, macos/ffi/generate-swift.sh, macos/ffi/bindgen/**, macos/.gitignore]
-src_hash: b3341d7e3c39
+src_hash: 739b40a47144
 ---
 PURPOSE: Produce `macos/build/Lanterna.app` (universal in release) from the Swift sources and the Rust FFI crate, with an LGPL libmpv bundled so the app runs without Homebrew.
 ENTRY: `bash macos/build.sh [debug|release] [--bundle|--no-bundle]` (default release); `bash macos/build.sh --check` (tests of the generators, then stops); `macos/ffi/generate-swift.sh [--debug|--release] [--universal]`
@@ -31,7 +31,7 @@ RULES:
 - Debug build = this Mac's architecture only, no bundling: the app loads Homebrew's `/opt/homebrew/lib/libmpv.2.dylib` (GPL, arm64); only release builds ship the LGPL universal libmpv.
 - The static library the package links is always the one the bindings were generated from; a debug library with release bindings (or the reverse) fails UniFFI's checksum check at launch.
 - Generated files (`Sources/LanternaFFI`, `Sources/LanternaCore`, string and theme Swift) are never committed.
-- `macos/ffi` has its own `[workspace]`, `Cargo.lock` and target dir; root cargo commands do not build it.
+- `macos/ffi` has its own `[workspace]`, `Cargo.lock` and target dir; root cargo commands do not build it. For the same reason it carries its own `[profile.release]` (`opt-level 3`, `lto`, `codegen-units 1`, panics unwind), matching the root workspace and `linux/`; `generate-swift.sh` builds with `--locked`.
 - The FFI lockfile includes core's `getrandom` and `subtle` edges. The phone protocol has no Swift adapter.
 - The app is ad-hoc signed and not notarized; the release notes explain the first-open step.
 GOTCHAS:

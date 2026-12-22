@@ -5,9 +5,9 @@ description: Linux GTK settings side panel (pure model drawn on a layer), its ro
 tags: [settings, linux, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T10:55:02+01:00
+timestamp: 2026-12-22T15:50:42+01:00
 covers: [linux/src/panels/settings/**, linux/src/panels/settings.rs]
-src_hash: 0b0258eafae5
+src_hash: 41f81c557440
 ---
 PURPOSE: the settings side panel of the GTK app (Ctrl+,): same rows and keyboard model as the Windows panel, drawn by the shared panel layer, with no updater rows. Changes apply to the player at once and are written to `settings.toml` after a short delay.
 ENTRY: `Inner::toggle_settings` / `open_settings` in `linux/src/panels/ui.rs`; model `settings::SettingsPanel` (`linux/src/panels/settings.rs`, `settings/panel.rs`); rows `settings/rows.rs`; change `settings::apply_change`; outcome `Inner::settings_outcome` in `linux/src/panels/ui/outcomes.rs`.
@@ -23,7 +23,7 @@ RULES:
 - Interface-language row: automatic (None) then each bundled language by its own name; a change calls `i18n::apply_setting` before the rows are rebuilt so they appear in the new language.
 - `AudioPassthrough` is a switch right after `ClearerDialogue` (`SettingPassthrough`, hint `SettingPassthroughHint`) on the generic change path.
 - `SettingsPanel.kind` is `Settings`, `Statistics`, `ImageInfo` or `Remote`; the statistics and picture information panels reuse the rows, scrolling and drawing with their own title and no footnote, and `toggle_settings` / `refresh_settings_rows_for` only touch `Settings`.
-- `SaveSubtitles` is a switch right after `TranslateAuto` for `save_subtitles_next_to_video`; it takes the generic change path (`update_settings`, delayed save).
+- `SaveSubtitles` is a switch right after `TranslateAuto` for `save_subtitles_next_to_video`; it takes the generic change path (`update_settings`, delayed save). In a Flatpak whose `/.flatpak-info` grants no write access to the user's files (`platform::sandbox::can_write_beside_videos`) it is an info row saying it is unavailable there (`SettingSaveSubtitlesSandboxed`). `refresh_settings_rows_for` reads the disk and `/proc` only while the settings panel is showing.
 - Not persisted when `persist` is false (`--measure`, forwarding launch); a settings file that failed to parse is renamed `settings.toml.bad` by the first save (`invalid_file` flag).
 - No update rows (Flatpak/package manager updates); `Settings.auto_update` is unused here.
 - Rows `SkipIntro` (segmented Ask/Auto/Never over `SKIP_MODES`) and `AutoNextEpisode` (switch) follow Seek step; a change reaches the running series state through `Update::Settings`.

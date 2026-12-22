@@ -5,15 +5,15 @@ description: Which threads exist in core and in each app, which callbacks arrive
 tags: [threading, libmpv, callbacks]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T17:26:15+01:00
+timestamp: 2026-12-22T19:06:53+01:00
 covers: [core/src/engine/player/events.rs, core/src/engine/player/state.rs, core/src/common/util.rs, core/src/common/util/**]
-src_hash: bbc9621b09b1
+src_hash: 6ea8d764a830
 ---
 PURPOSE: Map of threads and callback directions so a change does not block the UI thread, call libmpv from a wakeup callback, or free the render context from the wrong place.
 ENTRY: core/src/engine/player.rs (`Player::new` spawns the workers, `Player::shutdown` stops them); core/src/engine/player/events.rs (`Shared::run`, event loop); core/src/engine/player/level.rs (`Shared::run_view`)
 FLOW:
 1. libmpv wakes up (any thread) → wakeup callback only sets the `wake` flag and notifies `wake_cv`.
-2. Event thread `lanterna-events` (`Shared::run`): waits on `wake_cv` (500 ms timeout), drains `Mpv::wait_event(Duration::ZERO)`, updates `PlaybackState`/`FileCtx` under their mutexes, then calls the `PlayerListener` once per batch (`notify_state` coalesces to one `on_state_changed`). Also runs periodic resume saves (15 s), the resume guard expiry and the slow-playback watch.
+2. Event thread `lanterna-events` (`Shared::run`): waits on `wake_cv` (500 ms timeout, shorter while a held-back position waits for its 100 ms interval), runs each turn (`Shared::turn`) under a panic guard, drains `Mpv::wait_event(Duration::ZERO)`, updates `PlaybackState`/`FileCtx` under their mutexes, then calls the `PlayerListener` once per batch (`notify_state` coalesces to one `on_state_changed`). Also runs periodic resume saves (15 s), the resume guard expiry and the slow-playback watch.
 3. `on_preloaded` hook (`MpvEvent::Hook`) runs on the event thread while mpv waits: picks tracks, applies the part offset or resume start, reads the projection result from the `lanterna-detect` thread (3 s cap), then always `hook_continue`.
 4. View thread `lanterna-view` (`Shared::run_view`): pushes the 360 view to mpv as `glsl-shader-opts`, coalescing updates (skipped when `render_api` is on: the host projects), and image zoom and pan on every host.
 5. Other core threads: `lanterna-level-track` (builds the Insta360 level track, one at a time, cancelled by flag), `lanterna-thumbs` (one worker with its own headless `Mpv`, queue + condvar), `lanterna-download` (verified downloads), cast threads (`lanterna-cast`, `lanterna-cast-stop`, `cast-watchdog`, `cast-http-accept`/`-conn`, `cast-ffmpeg-stderr`, `dlna-worker` + `dlna-poller` of `CastSession`), speech child-process readers.

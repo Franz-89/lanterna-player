@@ -88,6 +88,19 @@ enum MediaFiles {
         }
     }
 
+    /// The request for the paths on the command line: an address as the first argument opens on its own; otherwise the
+    /// files (an address among them is left out) go through the same preparation as Finder and drops, so unsupported
+    /// ones are dropped and one file keeps its folder as the playlist.
+    static func request(fromArguments arguments: [String]) -> OpenRequest? {
+        guard let first = arguments.first else { return nil }
+        if SourceName.isAddress(first) { return .single(first) }
+        let files = arguments.filter { !SourceName.isAddress($0) }
+        switch prepareOpenFiles(paths: files) {
+        case .single(let path): return .single(path)
+        case .playlist(let paths): return .playlist(paths)
+        }
+    }
+
     /// Why a request cannot start, or `nil`. A folder (unless AVCHD), a broken alias or a path that
     /// vanished is refused before anything changes, so the file that plays keeps playing. Reads the
     /// file system: not for the main thread.

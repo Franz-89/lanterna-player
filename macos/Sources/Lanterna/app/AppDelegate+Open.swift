@@ -47,6 +47,8 @@ extension AppDelegate {
             },
             modelRefused: { [weak self] message, notice in self?.openRefused(message, notice: notice) },
             failed: { [weak self] message in self?.openFailed("\(Strings.cannotOpen): \(message)") })
+        // The open is pending now: a gear panel that is up greys what needs a settled file.
+        controls.refreshGear()
     }
 
     /// The sheet of the window: "Play at full resolution" is the default button, Esc keeps the preview. With no

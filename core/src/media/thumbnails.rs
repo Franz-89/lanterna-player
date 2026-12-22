@@ -68,6 +68,19 @@ pub struct ThumbnailGenerator {
     cache_dir: PathBuf,
     inner: Arc<Inner>,
     thread: Mutex<Option<JoinHandle<()>>>,
+    /// The split recording the last requested file belongs to: hovering the seek bar asks for many
+    /// times of one file, and finding its parts lists the folder.
+    recording: Mutex<Option<ResolvedRecording>>,
+}
+
+/// How long a resolved recording is reused (a recording still being written grows new parts).
+const RECORDING_TTL: Duration = Duration::from_secs(10);
+
+struct ResolvedRecording {
+    path: PathBuf,
+    at: Instant,
+    /// `None`: the file is named like a part but belongs to no recording.
+    found: Option<Arc<(split::Recording, f64)>>,
 }
 
 impl ThumbnailGenerator {
@@ -132,6 +145,7 @@ impl ThumbnailGenerator {
             cache_dir: cache_dir.to_path_buf(),
             inner,
             thread: Mutex::new(Some(handle)),
+            recording: Mutex::new(None),
         })
     }
 
@@ -144,17 +158,43 @@ impl ThumbnailGenerator {
         }
         let start = (secs as u64 / BUCKET_SECS) * BUCKET_SECS;
         let no_frame = || CoreError::Io(format!("no frame produced at {start}s"));
-        let recording = if address::from_path(path).is_none() {
-            split::for_file(path)
-        } else {
-            None
-        };
-        let (source, local) = match &recording {
+        let mut recording = self.recording_of(path, false);
+        // A recording still being written grows: a time past the last known part looks again.
+        if recording
+            .as_deref()
+            .is_some_and(|(run, _)| run.part_at(start as f64).is_none())
+        {
+            recording = self.recording_of(path, true);
+        }
+        let (source, local) = match recording.as_deref() {
             Some((run, _)) => run.part_at(start as f64).ok_or_else(no_frame)?,
             None => (path, start as f64),
         };
         self.request(path, source, Request::Thumbnail(local))?
             .ok_or_else(no_frame)
+    }
+
+    fn recording_of(&self, path: &Path, fresh: bool) -> Option<Arc<(split::Recording, f64)>> {
+        if address::from_path(path).is_some() {
+            return None;
+        }
+        let mut memo = lock(&self.recording);
+        if !fresh
+            && let Some(r) = memo.as_ref()
+            && r.path == path
+            && r.at.elapsed() < RECORDING_TTL
+        {
+            return r.found.clone();
+        }
+        // A file that is named like a part but belongs to no recording is remembered too, so the
+        // folder is not listed again on every hover.
+        let found = split::for_file(path).map(Arc::new);
+        *memo = Some(ResolvedRecording {
+            path: path.to_path_buf(),
+            at: Instant::now(),
+            found: found.clone(),
+        });
+        found
     }
 
     /// Returns a cached JPEG from an embedded cover or the path to a sibling cover image.

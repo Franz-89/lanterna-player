@@ -5,9 +5,9 @@ description: How the Linux app builds, installs and ships: Cargo and GTK4 depend
 tags: [linux, build, flatpak, gtk4]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T16:59:29+01:00
+timestamp: 2026-12-22T19:06:53+01:00
 covers: [linux/Cargo.toml, linux/Cargo.lock, linux/build.rs, linux/flatpak/**, linux/data/**, linux/tools/**, linux/src/tests.rs]
-src_hash: fc8213b15229
+src_hash: 1bd6195e5589
 ---
 PURPOSE: Build `lanterna` (GTK 4 + libadwaita, Rust) on Linux, install it for one user or as a Flatpak, publish the Flatpak through Lanterna's own GPG-signed repository, and develop it from a Mac in a Fedora VM. Targets Fedora GNOME on Wayland first.
 ENTRY: `cd linux && cargo build --release` → `linux/target/release/lanterna`; `linux/tools/install-local.sh`; `flatpak-builder ... linux/flatpak/io.github.franz_89.lanterna-player.yml`; `linux/flatpak/build-repo.sh`; `linux/tools/vm/vm.sh`
@@ -21,7 +21,7 @@ FLOW:
 7. VM (Mac with Apple Silicon): `tools/vm/create-vm.sh` (UTM + QEMU, Fedora Cloud aarch64, cloud-init seed from `meta-data` and `user-data.in`), `vm.sh provision` (runs `provision.sh`: GNOME Wayland, RPM Fusion ffmpeg, build deps, Rust), then `vm.sh run <cmd>` (rsync repo to `~/lanterna`, run there) and `vm.sh gui <cmd>` (inside the GNOME session).
 DATA:
 - App id and file names: `io.github.franz_89.lanterna-player` (desktop file, metainfo with `<release>` entries, icons under `data/icons/hicolor/<size>/apps/`).
-- Flatpak sandbox: Wayland + fallback X11, DRI, PulseAudio, `--filesystem=host:ro` (folder playlist and sibling subtitles), `xdg-pictures/Lanterna:create` (screenshots), own name `org.mpris.MediaPlayer2.lanterna`, `--share=network` (DLNA search and HTTP server).
+- Flatpak sandbox: Wayland + fallback X11, DRI, PulseAudio, `--filesystem=host:ro` (folder playlist and reading sibling subtitles; the app cannot save subtitles next to a video there, and says so), `xdg-pictures/Lanterna:create` (screenshots), own name `org.mpris.MediaPlayer2.lanterna`, `--share=network` (DLNA search and HTTP server).
 - Repository: served at `https://lanternaplayer.com/flatpak` (`repo/`, `lanterna.flatpakrepo`, `lanterna-player.flatpakref`); ref `app/io.github.franz_89.lanterna-player/<arch>/stable`; signing key fingerprint `68E0187644BFA42C06520C93B92B0CDA0C43446C` (private key only in the `FLATPAK_GPG_PRIVATE_KEY` secret, public key `flatpak/lanterna-repo.gpg`).
 - The Apache-2.0 licence of the Material Symbols icons (`shared/icons/material/LICENSE`) is installed as `licenses/Material-Symbols-Apache-2.0.txt` and listed in the notices.
 - Licence texts of the built libraries are installed to `/app/share/lanterna/licenses/` plus `THIRD-PARTY-NOTICES.txt`, `THIRD-PARTY-RUST.txt` (generated during the build by `tools/gen-rust-notices.py` from the vendored crates) and `licenses-README.txt` (what the About panel lists); Lanterna's own `LICENSE` goes to `/app/share/licenses/<app-id>/`; keep module licence `install` lines in sync with new modules.

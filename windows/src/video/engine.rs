@@ -490,7 +490,15 @@ fn worker_main(
             }
         };
         match job {
-            Some(j) => (j.run)(&player),
+            // A job that panics must not end the thread: the queue would never be drained and the
+            // shutdown (which saves the resume position) would never run.
+            Some(j) => {
+                let run = j.run;
+                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&player))).is_err()
+                {
+                    log::error!("an engine job panicked");
+                }
+            }
             None => break,
         }
     }

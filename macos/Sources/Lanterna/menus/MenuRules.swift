@@ -88,6 +88,8 @@ struct MenuContext: Equatable {
     var canSlideshow = false
     /// The flat picture has a clip to play.
     var canMotion = false
+    /// A file is being opened: the entries that need a settled file are off until it loads.
+    var loading = false
 }
 
 enum MenuRules {
@@ -95,7 +97,7 @@ enum MenuRules {
         if command.usesBareKey && !c.playerWindowIsKey { return false }
         let caps = commandCapabilities(context: CommandContext(
             hasMedia: c.hasMedia, profile: c.profile, is360: c.is360,
-            loading: false, pip: c.pip, playlistCount: UInt32(clamping: c.playlistCount)))
+            loading: c.loading, pip: c.pip, playlistCount: UInt32(clamping: c.playlistCount)))
         switch command {
         case .alwaysOnTop, .phoneRemote: return !c.pip
         // The statistics are mpv's: a 3D model has none.

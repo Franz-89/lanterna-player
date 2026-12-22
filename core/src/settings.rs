@@ -342,10 +342,19 @@ impl Settings {
         text: &str,
         language: Option<&str>,
     ) -> std::result::Result<(Settings, Vec<String>), toml::de::Error> {
-        if let Ok(settings) = toml::from_str::<Settings>(text) {
+        let file: toml::Table = toml::from_str(text)?;
+        if let Ok(mut settings) = toml::from_str::<Settings>(text) {
+            // Everything parsed, but a key this version does not know (a newer version wrote it)
+            // is still kept for the next save.
+            if let Ok(toml::Value::Table(known)) = toml::Value::try_from(&settings) {
+                for (key, value) in file {
+                    if !known.contains_key(&key) {
+                        settings.preserved.unknown.insert(key, value);
+                    }
+                }
+            }
             return Ok((settings, Vec::new()));
         }
-        let file: toml::Table = toml::from_str(text)?;
         let defaults = Settings::for_language(language);
         let Ok(toml::Value::Table(mut merged)) = toml::Value::try_from(&defaults) else {
             return Ok((defaults, file.keys().cloned().collect()));

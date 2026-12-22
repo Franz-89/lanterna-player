@@ -53,15 +53,13 @@ impl Inner {
         self.refresh_menu();
     }
 
-    /// [`Inner::refresh_menu`] after reading the output devices the player lists: done only when a
-    /// menu is about to open, as asking the player can wait for it.
+    /// [`Inner::refresh_menu`] for a menu about to open: the one place the model is built. The
+    /// list of recent files and the output devices are read again each time a menu opens; the
+    /// answers come back through the controller, so this menu shows the lists of the last read
+    /// and the next one the new ones.
     pub(crate) fn refresh_menu_now(self: &Rc<Self>) {
-        // The list of recent files and the presence of the remembered device are looked at again
-        // each time a menu opens; the answers come back through the controller.
         self.controller.refresh_recent();
-        self.controller.check_audio_device();
-        let devices = self.controller.audio_devices();
-        self.s.borrow_mut().audio_devices = devices;
+        self.controller.refresh_audio_devices();
         self.refresh_menu();
     }
 
@@ -99,9 +97,8 @@ impl Inner {
         let settings = self.controller.settings();
         let prefs = self.controller.file_preferences();
         let audio_devices = self
-            .s
-            .borrow()
-            .audio_devices
+            .controller
+            .audio_devices()
             .iter()
             .map(|(name, description)| AudioDevice {
                 name: name.clone(),

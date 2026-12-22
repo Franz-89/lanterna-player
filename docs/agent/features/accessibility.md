@@ -5,9 +5,9 @@ description: Exposes the custom-drawn player controls to screen readers (UI Auto
 tags: [accessibility, uia, voiceover, at-spi, screen-reader]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T18:40:44+01:00
+timestamp: 2026-12-22T19:06:53+01:00
 covers: [windows/src/a11y.rs, windows/src/a11y/**, windows/kit/src/a11y.rs, windows/kit/src/a11y/**, macos/Sources/Lanterna/a11y/**, macos/Tests/LanternaTests/a11y/**, linux/src/a11y.rs, linux/src/a11y/**]
-src_hash: c2a57514a0fb
+src_hash: f55361a043ec
 ---
 PURPOSE: controls are painted by the app (Windows GDI/D2D layer, Linux GTK layer, macOS custom views), so the OS knows nothing about them. This feature builds the accessibility tree by hand so NVDA/Narrator, VoiceOver and Orca read bar buttons, sliders, panels and on-screen messages. Names, roles and values are the same on the three apps (Italian labels come from shared i18n).
 ENTRY:
@@ -40,7 +40,7 @@ RULES:
 - Controls stay in the tree while hidden (fade/auto-hide only change opacity). macOS auto-hide keeps controls shown while VoiceOver runs (`AutoHide.Situation.assistiveTechnology`), assistive focus shows them.
 - Linux: setting a slider value above 0 unmutes, as keys do. While Orca sits on the seek bar of a playing video the value is held and re-sent on a jump, otherwise Orca reads the time every second.
   Per platform (why):
-- Windows: providers are thin (id + ask `App`), created with COM threading so UIA calls run on the UI thread between messages; `query` fails the call when the app is busy/gone. Offscreen flag marks hidden bar controls.
+- Windows: providers are thin (id + ask `App`), not agile (`Agile = false`) and created with COM threading so UIA calls run on the UI thread between messages; `query` fails the call when the app is busy/gone. Offscreen flag marks hidden bar controls.
 - Linux: GTK only gives AT-SPI actions to widgets, so drawn controls have none; Space/Enter on the focused control presses it (`Layer::connect_a11y_activate`). GTK >= 4.10 non-widget accessibles. Hidden controls are removed children and return as the same object (GTK reports everything as showing; no offscreen).
 - macOS: `NSAccessibilityElement` stand-ins need `screenFrame(of:)` because flipped views mirror frames. Announcements are the only way a message reaches a blind user there. The video area is an element "Video: <title>" (`VideoAreaView`).
 - macOS accessibility lives in many UI files not owned here (grep `setAccessibility|accessibilityLabel`): controls/ (BottomBarView, SliderView `onAccessibilityStep/Set`, TimeLabel, IconButton), video/VideoAreaView, audio_mode/AudioView, empty_state, panels/* (settings `+Accessibility`, about, shortcuts, playlist), view360/OrientSphereView.

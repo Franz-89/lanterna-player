@@ -20,6 +20,29 @@ const OUTPUT_GRACE: Duration = Duration::from_secs(3);
 pub(super) struct BitstreamWatch {
     /// The pass-through decoder runs and no output is open yet, since when.
     waiting_since: Option<Instant>,
+    /// When the next read of mpv is due: the reads are paced, not stopped, because the output can
+    /// turn into the null one at any time (a receiver switched off, a cable pulled, a sleep) and
+    /// audio can start late in a file.
+    next_check: Option<Instant>,
+}
+
+/// How often the audio chain is looked at.
+const CHECK_EVERY: Duration = Duration::from_secs(1);
+
+impl BitstreamWatch {
+    /// Judge again at once: the file, the audio track or the device changed.
+    pub(super) fn rearm(&mut self) {
+        *self = Self::default();
+    }
+
+    /// True when mpv should be read now; the next read is then `CHECK_EVERY` away.
+    fn due(&mut self, now: Instant) -> bool {
+        if self.next_check.is_some_and(|at| now < at) {
+            return false;
+        }
+        self.next_check = Some(now + CHECK_EVERY);
+        true
+    }
 }
 
 /// What mpv reports about the audio chain.
@@ -72,11 +95,14 @@ pub(super) fn decide(p: Probe) -> Verdict {
 }
 
 impl Shared {
-    /// Called on every turn of the event loop; reads mpv only while the option is on, a file with
+    /// Called on every turn of the event loop; reads mpv once a second, and only while the option is on, a file with
     /// audio is loaded and this load has not fallen back.
     pub(super) fn check_bitstream(&self) {
-        let loaded = lock(&self.file).loaded;
-        if !loaded
+        let due = {
+            let mut f = lock(&self.file);
+            f.loaded && f.bitstream.due(Instant::now())
+        };
+        if !due
             || self.bitstream_declined.load(Ordering::SeqCst)
             || !lock(&self.settings).audio_passthrough
         {
@@ -144,10 +170,10 @@ impl Shared {
     /// must not lock `file` again. Lock order everywhere: `file`, then `dialogue_filter`, then
     /// `settings`; `check_bitstream` and `decode_instead_of_bitstream` take them one at a time.
     pub(super) fn retry_bitstream(&self, file: &mut FileCtx) {
+        file.bitstream.rearm();
         if !self.bitstream_declined.swap(false, Ordering::SeqCst) {
             return;
         }
-        file.bitstream.waiting_since = None;
         log::debug!("trying the audio bitstream again on the user's request");
         let codecs = spdif_codecs(lock(&self.settings).audio_passthrough);
         let _ = self.mpv.set_property_string("audio-spdif", codecs);
@@ -165,7 +191,7 @@ impl Shared {
 
     /// A new file starts: it tries the bitstream again.
     pub(super) fn reset_bitstream(&self) {
-        lock(&self.file).bitstream.waiting_since = None;
+        lock(&self.file).bitstream.rearm();
         if self.bitstream_declined.swap(false, Ordering::SeqCst) {
             let codecs = spdif_codecs(lock(&self.settings).audio_passthrough);
             let _ = self.mpv.set_property_string("audio-spdif", codecs);
@@ -185,6 +211,37 @@ mod tests {
             output,
             waited: Duration::from_secs(waited),
         }
+    }
+
+    #[test]
+    fn the_watch_reads_mpv_once_a_second_and_a_rearm_reads_at_once() {
+        let t0 = Instant::now();
+        let mut w = BitstreamWatch::default();
+        assert!(w.due(t0));
+        assert!(!w.due(t0 + Duration::from_millis(900)));
+        assert!(w.due(t0 + CHECK_EVERY));
+        w.rearm();
+        assert!(w.due(t0 + CHECK_EVERY));
+    }
+
+    #[test]
+    fn a_device_that_went_away_after_it_took_the_bitstream_is_noticed() {
+        // The check goes on after a device took the bitstream: the null output then decodes.
+        assert_eq!(decide(probe(Some(Output::Device), 0)), Verdict::Keep);
+        assert_eq!(decide(probe(Some(Output::Null), 0)), Verdict::Decode);
+        assert_eq!(decide(probe(None, 4)), Verdict::Decode);
+    }
+
+    #[test]
+    fn audio_that_starts_late_is_still_judged() {
+        // No bitstream decoder yet at 10 s: nothing to decide; once it runs without an output
+        // for the grace time it is.
+        let plain = Probe {
+            bitstream_decoder: false,
+            ..probe(None, 0)
+        };
+        assert_eq!(decide(plain), Verdict::Keep);
+        assert_eq!(decide(probe(None, 3)), Verdict::Decode);
     }
 
     #[test]

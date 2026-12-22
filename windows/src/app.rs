@@ -78,6 +78,29 @@ pub const TIMER_REMOTE: usize = 17;
 pub const TIMER_VOLUME_COLLAPSE: usize = 18;
 pub const TIMER_BAR_TOOLTIP: usize = 19;
 
+/// Every timer of the app, for the shutdown paths.
+pub const ALL_TIMERS: [usize; 19] = [
+    TIMER_ANIM,
+    TIMER_IDLE,
+    TIMER_CLICK,
+    TIMER_OSD,
+    TIMER_THUMB,
+    TIMER_MEASURE,
+    TIMER_MEASURE_LIMIT,
+    TIMER_INTEGRATE,
+    TIMER_UPDATE,
+    TIMER_CAST_SEARCH,
+    TIMER_CAST_TICK,
+    TIMER_CAST_RECAST,
+    TIMER_WORKING,
+    TIMER_REBUILD,
+    TIMER_STATISTICS,
+    TIMER_SERIES,
+    TIMER_REMOTE,
+    TIMER_VOLUME_COLLAPSE,
+    TIMER_BAR_TOOLTIP,
+];
+
 /// Frame interval while something animates.
 const ANIM_INTERVAL_MS: u32 = 16;
 pub(crate) const WORKING_INTERVAL_MS: u32 = 33;

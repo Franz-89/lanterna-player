@@ -5,9 +5,9 @@ description: The screen shown while no file is open: lantern, open prompt and th
 tags: [empty-state, recent, ui]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T16:37:42+01:00
+timestamp: 2026-12-22T19:06:53+01:00
 covers: [windows/src/empty_state/**, windows/src/empty_state.rs, macos/Sources/Lanterna/empty_state/**, linux/src/empty_state/**, linux/src/empty_state.rs]
-src_hash: eac9d31e3b3e
+src_hash: 300016577955
 ---
 PURPOSE: what the window shows before a file plays: the lantern, the app name, a hint and an "open file" button; once files were watched, up to five "Continue watching" rows (thumbnail, name, progress) that reopen a file where it was left. Also owns, per app, the thread that keeps `recent.json` current and tracks the progress of the open file.
 ENTRY: Windows `empty::layout_recent`, `recent_ui::History` + `App::{refresh_recent, open_recent, clear_recent, track_recent_progress}` (`windows/src/empty_state/`); Linux `widget.rs` widget + `recent.rs` worker + `ui.rs` (`set_empty`, `sync_recent_view`); macOS `EmptyStateView`, `RecentTracker`, `RecentRowsView`, `RecentThumbnails`, `RecentFiles` (`macos/Sources/Lanterna/empty_state/`).
@@ -29,7 +29,7 @@ RULES:
 GOTCHAS:
 - Three implementations of the same rules: change layout constants and recent rules in all of them (Windows is the model; Linux and Mac say "port of").
 - macOS `RecentRules` (in `panels/settings/PlaybackPrefs.swift`) holds the limits and constants used by the view; it calls FFI for finished/continue logic.
-- Row thumbnails use a generator created on first use and dropped when a file starts (Mac) so playback carries no extra mpv.
+- Row thumbnails use the shared background generator of `ThumbnailService` on Mac (see thumbnails): created on first use, shut down 30 s after the last request, so playback carries no extra mpv for long.
 - A recent row of a file with `Artwork::None` (a 3D model) asks for no thumbnail on any app.
 CHANGE: row look/layout → `windows/src/empty_state/empty.rs` first, then `linux/src/empty_state/widget/layout.rs` and Mac `EmptyStateView`/`RecentRowsView`; list rules → core `recent.rs`. Verify `cargo test` in `windows/` and `linux/` (`empty_state` tests), Swift tests for `RecentRules`.
 SEE: features/network-playback, features/resume-recent, features/thumbnails, features/settings-panel-macos, features/drawing-primitives, features/menus, features/i18n

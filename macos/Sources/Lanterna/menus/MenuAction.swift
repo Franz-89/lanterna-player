@@ -238,12 +238,14 @@ struct MenuState {
     var imageView: ImageViewState?
     /// The switches of the open 3D model; `nil` for anything else.
     var modelView: ModelViewState?
+    /// A file is being opened.
+    var loading = false
 
     /// Which playback commands are available for this menu state.
     var capabilities: CommandCapabilities {
         commandCapabilities(context: CommandContext(
             hasMedia: hasMedia, profile: profile, is360: is360,
-            loading: false, pip: pip, playlistCount: UInt32(clamping: playlistCount)))
+            loading: loading, pip: pip, playlistCount: UInt32(clamping: playlistCount)))
     }
 }
 

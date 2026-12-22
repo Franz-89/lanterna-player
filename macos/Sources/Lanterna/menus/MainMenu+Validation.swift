@@ -19,7 +19,7 @@ extension MainMenu {
             pip: window.isPip, profile: controls.profile, canRepeatAb: controls.canRepeatAb, playlistCount: controls.folder?.count ?? 0,
             passthrough: controls.passthroughActive, muted: controls.state.muted,
             address: SourceName.isAddress(controls.state.path ?? ""), canSlideshow: controls.canSlideshow,
-            canMotion: controls.motionOffered)
+            canMotion: controls.motionOffered, loading: player()?.loading ?? false)
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
@@ -58,6 +58,7 @@ extension MainMenu {
         }
         var state = MenuState()
         state.hasMedia = controls.hasMedia
+        state.loading = player()?.loading ?? false
         state.profile = controls.profile
         state.audio = items(.audio)
         state.audioCurrent = controls.state.audioTrack

@@ -20,7 +20,8 @@ pub(crate) fn pq_signal(nits: f64) -> f64 {
     ((PQ_C1 + PQ_C2 * p) / (1.0 + PQ_C3 * p)).powf(PQ_M2)
 }
 
-/// The PQ curve of `nits` as a 16 bit code.
+/// The PQ curve of `nits` as a 16 bit code (the Windows conversion and the tests use it).
+#[cfg(any(windows, test))]
 pub(crate) fn pq_code(nits: f32) -> u16 {
     (pq_signal(f64::from(nits)) * 65_535.0).round() as u16
 }

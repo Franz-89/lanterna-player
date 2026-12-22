@@ -25,7 +25,7 @@ fn unpacking_puts_the_files_in_the_target_once_the_marker_is_there() {
     let target = dir.path().join("whisper-runtime");
     std::fs::create_dir_all(&target).unwrap();
     std::fs::write(target.join("old.txt"), b"old").unwrap();
-    unpack(&archive, &target, "whisper-server").unwrap();
+    unpack(&archive, &target, "whisper-server", None).unwrap();
     assert_eq!(std::fs::read(target.join("libggml.so")).unwrap(), b"lib");
     assert!(target.join("whisper-server").is_file());
     assert!(
@@ -41,13 +41,13 @@ fn an_archive_without_the_marker_or_a_broken_one_leaves_no_folder() {
     let archive = make_archive(dir.path(), &[("other.txt", b"x")]);
     let target = dir.path().join("engine");
     assert!(
-        unpack(&archive, &target, "whisper-server")
+        unpack(&archive, &target, "whisper-server", None)
             .unwrap_err()
             .contains("not in the archive")
     );
     assert!(!target.exists() && !dir.path().join("engine.unpacking").exists());
     std::fs::write(&archive, b"this is not an archive").unwrap();
-    assert!(unpack(&archive, &target, "whisper-server").is_err());
+    assert!(unpack(&archive, &target, "whisper-server", None).is_err());
     assert!(!target.exists() && !dir.path().join("engine.unpacking").exists());
 }
 

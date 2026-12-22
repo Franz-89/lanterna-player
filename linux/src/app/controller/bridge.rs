@@ -42,11 +42,13 @@ pub(crate) enum Raw {
     SubtitleSync(crate::tracks::sync::Event),
     /// The intro of a series was marked or searched for.
     Intro(crate::series::intro::Event),
-    /// The remembered audio device was looked up in a non-empty device list.
-    AudioDevice {
-        name: String,
-        present: bool,
+    /// The answer to [`Controller::read_properties`]: the values in the order asked.
+    Properties {
+        token: u64,
+        values: Vec<Option<String>>,
     },
+    /// The output devices mpv lists now (never empty).
+    AudioDevices(Vec<(String, String)>),
     /// The recent-files list changed.
     Recent {
         generation: u64,

@@ -76,10 +76,7 @@ impl Controller {
         if paths.is_empty() {
             return;
         }
-        let paths = paths
-            .into_iter()
-            .map(crate::platform::portal::host_path)
-            .collect();
+        let paths = crate::platform::portal::host_paths(paths);
         self.open_serial.set(self.open_serial.get() + 1);
         self.recent.borrow_mut().tracker.cancel_continue();
         self.notify(&Update::Opening);
@@ -442,7 +439,7 @@ impl Controller {
     }
 
     /// Converts the log recording that reported `loaded_at` to Rec.709 with `choice` (or stops converting)
-    /// and remembers it for the file; [`Update::LogColors`] follows, or [`Update::LogColorsFailed`] and
+    /// and remembers it for the file ([`Controller::log_colors`]), or [`Update::LogColorsFailed`] and
     /// nothing changes. A choice for a file that is not the open one any more is dropped by the core.
     pub fn set_log_colors(
         &self,

@@ -71,7 +71,8 @@ final class GLVideoLayer: CAOpenGLLayer {
                 onDraw?(false)
                 return
             }
-            let projection = player.shownProjection()
+            // Only a sphere comes back as a record: a flat video is a plain "nothing".
+            let projection = player.shownSphere()
             let newFrame = renderer.takeFrameReady()
             // A new file's colours are being checked, or its output is switching.
             let pending = renderer.colourPending
@@ -79,7 +80,7 @@ final class GLVideoLayer: CAOpenGLLayer {
             let afterCheck = !pending && renderer.renderAfterCheck
             if !pending { renderer.renderAfterCheck = false }
             let fallbackSize = renderer.videoSize == .zero ? CGSize(width: Int(width), height: Int(height)) : renderer.videoSize
-            if projection.isSphere, renderer.sphere.prepare(video: SpherePass.sourceSize(projection: projection, fallback: fallbackSize), float: edr) {
+            if let projection, projection.isSphere, renderer.sphere.prepare(video: SpherePass.sourceSize(projection: projection, fallback: fallbackSize), float: edr) {
                 // 360: mpv renders the flat picture into the offscreen texture (only when it has a new
                 // frame), then the layer shows the perspective view of it.
                 let pass = renderer.sphere

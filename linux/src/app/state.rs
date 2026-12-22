@@ -187,14 +187,16 @@ pub(crate) struct State {
     pub(crate) pinch_last: f64,
     /// Origin of the clock of the drag samples.
     pub(crate) epoch: Instant,
-    /// Output devices the player listed when a menu last opened, as `(name, description)`.
-    pub(crate) audio_devices: Vec<(String, String)>,
     /// Makes the thumbnails of Continue watching; it lives only while the start screen shows.
     pub(crate) recent_thumbs: Option<ThumbWorker>,
     /// Size in pixels of the open video.
     pub(crate) video_size: (u32, u32),
     /// mpv's own subtitles are hidden and the layer draws them (a 360 video).
     pub(crate) sub_hidden: bool,
+    /// The timer that reads the subtitle text of a 360 video, while one runs.
+    pub(crate) sub_poll: Option<glib::SourceId>,
+    /// A read of that text is on its way.
+    pub(crate) sub_read: bool,
     /// The crop mpv was told to apply (the first eye of a stereo sphere) or restore.
     pub(crate) crop: Option<(u32, u32)>,
 }
@@ -368,9 +370,10 @@ impl Controls {
                 pinch_last: 1.0,
                 epoch: Instant::now(),
                 video_size: (0, 0),
-                audio_devices: Vec::new(),
                 recent_thumbs: None,
                 sub_hidden: false,
+                sub_poll: None,
+                sub_read: false,
                 crop: None,
                 dialog_open: false,
                 closing: false,

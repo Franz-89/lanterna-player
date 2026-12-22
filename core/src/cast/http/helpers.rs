@@ -68,7 +68,17 @@ pub(super) fn peer_allowed(allowed: &[IpAddr], ip: IpAddr) -> bool {
     allowed.contains(&ip)
 }
 
+/// A 128-bit token from the operating system's random source.
 pub(super) fn random_token() -> String {
+    let mut bytes = [0u8; 16];
+    if getrandom::fill(&mut bytes).is_err() {
+        return time_seeded_token();
+    }
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Only when the system has no random source: keys of this process mixed with the time.
+fn time_seeded_token() -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())

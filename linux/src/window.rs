@@ -134,6 +134,7 @@ pub fn build(
         at_first_paint: Cell::new(None),
         restored: initial.restored,
         last_asked: Cell::new(None),
+        asked_from: Cell::new(None),
         user_shaped: Cell::new(false),
         video: Cell::new(None),
         mode: Cell::new(WindowSize::default()),
