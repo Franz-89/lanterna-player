@@ -128,10 +128,6 @@ impl RecastJob for CastJob {
             },
         );
     }
-
-    fn spawn_failed(&self) {
-        // `Recasts::request` says so to its caller.
-    }
 }
 
 /// Runs the start on a worker thread. False when it could not start.
