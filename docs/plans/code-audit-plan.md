@@ -70,7 +70,7 @@
 
 ### Step 15. Speech types and workers
 
-- [ ] Shared outcome types, worker and translation runs over a small platform trait (M2-2, C4-2, W2-5, L2-6)
+- [x] Shared outcome types, worker and translation runs over a small platform trait (M2-2, C4-2, W2-5, L2-6)
 
 ### Step 16. Speech controller
 

@@ -5,7 +5,7 @@ description: In-app update of the Windows player from the GitHub releases feed: 
 tags: [windows, updates, release]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T18:56:25+01:00
+timestamp: 2026-12-22T19:37:00+01:00
 covers: [windows/src/updates/**, windows/src/updates.rs, core/src/common/download.rs, core/src/common/download/**, core/src/common/resume.rs]
 src_hash: 9c5d9f4b880a
 ---
@@ -39,6 +39,6 @@ GOTCHAS:
 - State and installers live under the user data dir; with `--profile-dir` the data dir moves, which is another reason sandbox runs never update.
 - Tests: windows/src/updates/update/tests.rs, windows/src/updates/download/tests.rs.
 - Per platform, Windows: everything above. macOS and Linux have no updater: no Settings rows, `Settings.auto_update` unused.
-- Per platform, core/src/common/download.rs: the same pinned download (partial file, size, SHA-256, 60 s stall) for Linux and macOS speech components through the `ureq` transport (https-only redirects) (linux/src/speech/install.rs, macos/ffi/src/speech/install.rs); it never updates the app itself.
+- Per platform, core/src/common/download.rs: the same pinned download (partial file, size, SHA-256, 60 s stall) for Linux and macOS speech components through the `ureq` transport (https-only redirects) (linux/src/speech/platform.rs, macos/ffi/src/speech/platform.rs); it never updates the app itself.
 CHANGE: new feed field or asset rule → `parse_release` (+ release.yml naming + installer name in windows/installer/Version.ps1). New update setting → windows/src/updates/tasks.rs and the settings row. Verify with `cargo test -p lanterna updates` on Windows and the sandboxed installer test (features/windows-installer).
 SEE: features/windows-installer, features/settings-panel-windows, features/speech-generation, system/release-ci
