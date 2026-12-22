@@ -5,9 +5,9 @@ description: Context menu and application menus built from one plain-data model 
 tags: [menus, context-menu, menu-bar]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T19:29:12+01:00
+timestamp: 2026-12-22T19:58:15+01:00
 covers: [windows/src/menus.rs, windows/src/menus/**, macos/Sources/Lanterna/menus/**, macos/Tests/LanternaTests/menus/**, linux/src/menus.rs, linux/src/menus/**]
-src_hash: 278bf68a0d5a
+src_hash: 563780b9e51f
 ---
 PURPOSE: every player action reachable by mouse or keyboard menu: tracks, subtitles, playback speed/repeat, video (aspect, rotate, 360), cast, speech, open/recent, settings, About, Picture-in-Picture. One model describes the entries as plain data, so structure, order, checks and enabled state are unit tested without a toolkit; each platform only renders it natively.
 ENTRY:
@@ -20,7 +20,7 @@ FLOW:
 3. Platform renderer shows them; choosing returns an `Action` / `MenuAction` that the app executes (track pick, `SetAspect`, repeat mode...).
 4. Menus rebuild just before opening, so labels, checks and enabled state are current; after a language change they are rebuilt. Linux builds the model only at open (`refresh_menu_now`): progress, track and cast events do not touch it while it is closed, and an open menu keeps what it shows. The output device list comes from the controller's cache, read on the player queue at start and at each open, so the first open after a change may show the list of the one before. The Video submenu is on whenever Statistics is (a file is open, not in Picture-in-Picture), so music reaches it; its other entries stay off.
 DATA: fixed choices shared by all apps live in core (`SPEEDS` etc. in core/src/media/commands.rs); aspect list (Automatic, 16:9, 4:3, 21:9, 1:1; back to Automatic per file on Linux, kept across files on macOS), speeds 0.5..2 (macOS takes `SPEEDS` and `ROTATIONS` through the bridge: `offered_speeds`, `offered_rotations`).
-CONTRACT: key hints come from the shortcut table (`menu_keys` on Windows and Linux, `MenuKey.of(command)` → `KeyBindings.chord` on macOS). Order, labels and submenus share the same model conventions across platforms.
+CONTRACT: key hints come from core's keyboard table (`menu_keys` on Windows and Linux, `MenuKey.of(command)` → `menuBarChord` on macOS, features/input-shortcuts). Order, labels and submenus share the same model conventions across platforms.
 RULES:
 - Video holds Log colors (Off, one entry per `LogProfile`, "Load LUT file (.cube)…", checked while a table is active), enabled by `capabilities.log_colors` (video, not loading; a 360 sphere takes it too); its logic is features/log-video. macOS has it in the Video menu bar and the context menu (`MenuModel.logColors`), Windows and Linux in the Video submenu.
 - Windows dismisses open gear before posting the native context menu.

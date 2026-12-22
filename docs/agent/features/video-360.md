@@ -5,9 +5,9 @@ description: How Lanterna shows 360 and dual-fisheye video: projection detection
 tags: [360, projection, view, shader]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T19:29:12+01:00
+timestamp: 2026-12-22T19:58:15+01:00
 covers: [core/src/video360.rs, core/src/video360/projection.rs, core/src/video360/projection/detection.rs, core/src/video360/projection/matroska.rs, core/src/video360/projection/mp4.rs, core/src/video360/projection/types.rs, core/src/video360/projection/tests.rs, core/src/video360/projection/xmp.rs, core/src/video360/projection/picture.rs, core/src/video360/projection/picture_tests.rs, core/tests/integration/panorama.rs, core/src/video360/view360.rs, core/src/video360/view360/**, core/src/video360/look.rs, core/src/video360/look/**, core/src/video360/offscreen.rs, core/shaders/**, core/tests/integration/projection.rs, windows/src/view360.rs, windows/src/view360/**, macos/Sources/Lanterna/view360/**, macos/Tests/LanternaTests/view360/**, macos/ffi/src/view360.rs, linux/src/view360.rs, linux/src/view360/**, macos/ffi/src/look.rs, core/src/video360/orient.rs, core/src/video360/orient/**]
-src_hash: 44f9bb282e7d
+src_hash: b3a2e6f6208b
 ---
 PURPOSE: play 360 videos (equirectangular, VR180, stereo, Insta360/DJI dual fisheye, GoPro MAX cubemap) as a perspective view the user drags, zooms and resets, on all three apps. Panorama photos and Insta360 `.insp` photos use the same view. Flat video is untouched.
 ENTRY: core `video360::projection::detect(path)` (per file, from the load hook) → `Projection`; `Player::projection`, `shown_projection`, `set_projection`, `view`, `sphere_view`, `set_view`, `rotate_view`, `zoom_view`, `reset_view` (engine/player/view.rs); `video360::view360::shader_opts`; `video360::look` maths. App side: windows/src/view360/look_ui.rs, linux/src/view360/look.rs, macos/Sources/Lanterna/view360/LookController.swift.
@@ -29,7 +29,7 @@ RULES:
 - A photo opens in the 360 view by itself only when it covers the circle (`Projection::covers_sphere`, 359°). A narrower panorama opens flat with zoom and pan; "On" uses its own coverage, centre and pose (`V360::effective`). Without metadata "On" is the full sphere.
 - Look maths: `video360::look` (drag to angles, `LookDrag` with the `SAMPLE_KEEP` window, inertia, return animation, compass numbers) and `video360::orient` (the world axes and the horizon and meridian rings as the viewer sees them). All three apps use `LookDrag` for the drag and `orient` for the sphere; each app only draws (the colours stay per app).
 - `Projection::can_level` is the one rule for the level horizon entry: motion data of a dual fisheye or the pose of an equirectangular picture.
-- A picture is in `KeyScope::Image` also in the 360 view: its zoom keys zoom the view, Z, fit and rotate go back to the first view (`view_instead` on each app), the look keys are in scope `Any`.
+- A picture is in `KeyScope::Image` also in the 360 view: its zoom keys zoom the view, Z, fit and rotate go back to the first view (core `Command::resolve`), the look keys are in scope `Any`.
 - `.insp` is never an Insta360 video name: it does not enter the twin and preview plans.
 - The MP4 box walker also exposes `movie_duration` for split-camera timelines and `has_multilayer_hevc` (an `lhvC` box in the video sample entry, for the player's software-decoding choice, features/playback-engine). `matroska.rs` also exposes `pub(crate)` EBML and `SeekHead` helpers (`find_segment`, `ebml_at`, `ebml_iter`, `seek_head_entries`, `uint`, `float`) for the cast HLS keyframe index (features/cast-hls). Detection reads bounded bytes: every length is checked, `MAX_STEPS` = 4096 header reads, small boxes ≤ 64 KiB; garbage returns `None`, never panics. Only extensions in `container_for_extension` (mp4 m4v mov qt 3gp 3g2 mkv webm mk3d), Insta360/DJI names and pictures that can hold XMP are opened.
 - A joined recording detects projection and fixed levelling from its first physical part.

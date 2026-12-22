@@ -138,11 +138,14 @@ impl App {
     }
 
     /// Where the player is at this moment, for the commands that record or compare a time: `st` holds the
-    /// position last reported, which can be a tenth of a second old.
+    /// position last reported, which can be a tenth of a second old. That one stays when the player has gone on
+    /// to another file.
     pub(crate) fn position_now(&self) -> f64 {
         self.engine
             .player()
-            .map_or(self.st.position, |player| player.state().position)
+            .map(|player| player.state())
+            .filter(|now| now.path == self.st.path)
+            .map_or(self.st.position, |now| now.position)
     }
 
     /// What the player is doing, for the rules of the core.

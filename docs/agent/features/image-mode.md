@@ -5,9 +5,9 @@ description: What the window does while a photo or an animation is open - image 
 tags: [windows, macos, linux, image, ui, input]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T18:37:08+01:00
+timestamp: 2026-12-22T19:58:15+01:00
 covers: [macos/ffi/src/image_rules.rs, macos/ffi/src/image_rules/**, windows/src/image_mode.rs, windows/src/image_mode/**, macos/Sources/Lanterna/image_mode/**, macos/Tests/LanternaTests/image_mode/**, linux/src/image_mode.rs, linux/src/image_mode/**]
-src_hash: a6bf9899714f
+src_hash: f30405be396b
 ---
 PURPOSE: give photos their own controls in the same window, with the code beside the video code and every zoom, timing and stepping rule left in core (features/image-formats).
 ENTRY: Windows `App::sync_bar_set` (windows/src/image_mode/mode.rs), called on load and close; gestures and commands in image_mode/view.rs; the bar switch is `Ui::set_layout` (audio_mode/ui_audio.rs), which takes `BarMode::of(profile.bar, framed)`.
@@ -31,5 +31,5 @@ GOTCHAS:
 - Cursor and pan units are physical pixels of the video container from its top left, not DIP or points. macOS window coordinates have y upwards: flip points and moves.
 - Core keeps no preferences for a picture, so `file_preferences().rotation` is always empty there: apps compare a new rotation with the one they hold, else turning back to 0 is refused.
 - High-resolution wheels and touchpads send parts of a notch: factor is `1.2^notches` (Windows `delta/120`, macOS 24 points), not a step count. Pinch zooms at the pointer on macOS and Linux.
-CHANGE: new image command → `Command`, row in `BINDINGS` with scope, `execute`, menu, shortcuts panel; keep rule in core. Do it in all three apps. Verify `cargo test -p lanterna`; CI builds and tests macOS and Linux.
+CHANGE: new image command → core `Command` and a row of `ROWS` with scope `Image` (features/input-shortcuts), `execute`, menu; keep rule in core. Do it in all three apps. Verify `cargo test -p lanterna`; CI builds and tests macOS and Linux.
 SEE: features/image-formats, features/controls-bottom-bar, features/input-shortcuts, features/window-management, features/audio-mode, features/hdr-photos

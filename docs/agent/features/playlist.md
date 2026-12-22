@@ -5,9 +5,9 @@ description: Folder or explicit-selection playlist model (order, repeat, shuffle
 tags: [playlist, library, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T15:57:43+01:00
+timestamp: 2026-12-22T19:58:15+01:00
 covers: [core/src/library/playlist.rs, core/src/library/playlist/**, core/tests/integration/playlist.rs, windows/src/panels/playlist/**, windows/src/panels/playlist.rs, macos/Sources/Lanterna/panels/playlist/**, linux/src/panels/playlist/**, linux/src/panels/playlist.rs]
-src_hash: e39f71f6c445
+src_hash: b02d73487e9e
 ---
 PURPOSE: opening one file plays its folder as a playlist (previous/next, repeat, shuffle); several files opened together play in the order received. A side panel (Ctrl+P, ⌘P) lists the files in playing order with the current one marked and lets the user jump.
 ENTRY: core `FolderPlaylist::{for_file, from_files, from_selection}` (`core/src/library/playlist.rs`), owned by `Player` (`core/src/engine/player/transport.rs`: `open`, `open_files`, `next_in_folder`, `previous_in_folder`, `play_playlist_item`, `folder_position`); panels `windows/src/panels/playlist/playlist_ui.rs`, `linux/src/panels/playlist/ui.rs`, `macos/Sources/Lanterna/panels/playlist/SettingsController+Playlist.swift`.

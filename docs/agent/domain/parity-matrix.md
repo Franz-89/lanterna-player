@@ -5,7 +5,7 @@ description: What differs between the Windows, macOS and Linux apps today, which
 tags: [parity, platforms]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T15:50:52+01:00
+timestamp: 2026-12-22T19:58:15+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -13,7 +13,7 @@ PURPOSE: before adding or changing a user-visible feature, know what the other t
 RULES:
 - A listed difference marked "by design" must stay; "open" is a gap a change may close. Closing or opening one means editing the platform apps and this card together.
 - The three apps share core, i18n catalogs (`shared/i18n` for all, `linux/i18n` and `macos/i18n` for own keys), key meaning and OSD text; only OS conventions differ.
-- Modifier mapping is by design: app commands use ⌘ on macOS and Ctrl on Windows/Linux (open, playlist panel, repeat, settings, zoom 360); 360 look uses Option+arrows on macOS (Ctrl+arrows is Mission Control); screenshot is ⇧⌘S on macOS (Ctrl+S, Print elsewhere); macOS has no F11, Alt+Enter, bare Q or bare Print.
+- Modifier mapping is by design: app commands use ⌘ on macOS and Ctrl on Windows/Linux (open, playlist panel, repeat, settings, zoom 360); 360 look uses Option+arrows on macOS (Ctrl+arrows is Mission Control); screenshot is ⇧⌘S on macOS (Ctrl+S, Print elsewhere); macOS has no F11, Alt+Enter, bare Q or bare Print. Linux adds the keys of GNOME applications: Ctrl+Q quits and Ctrl+? (Ctrl+/) opens the shortcuts panel. Ctrl+W quits on Windows and Linux, ⌘W closes the window on macOS, where the app goes on without one. Every such row is marked in core/src/input/table.rs.
 - All three apps are always dark; no theme setting.
 - What a file offers (Picture-in-Picture, sleep timer, intro menu, bar, gear root, session title) is core's `MediaProfile` field on all three apps, and the compact bar only in the framed compact window is `BarSet::shown`; no app compares media kinds (features/media-formats).
 GOTCHAS:
@@ -48,5 +48,5 @@ GOTCHAS:
   - Sleep inhibition: a playing video keeps the display awake on all three (Windows `Hold::Display` in windows/src/platform/sleep_guard.rs, macOS platform/SleepInhibitor.swift, Linux idle+suspend in linux/src/platform/inhibit.rs); a playing audio file holds only the system awake (display may sleep) on all three; paused holds nothing; casting holds the system awake on all three.
   - macOS-only strings `mac_*` (menu bar, Mac wording) and Linux-only keys (`menu_button`, `pip_keep_on_top_hint`, `seek_value`, `cast_no_ffmpeg`, `output_device_*`, `translation_local_unavailable`).
   - OSD and notice pills are 760 wide at most on all three (`osd_w`).
-CHANGE: new user-visible feature → core first, then one app each; if one app lags, add its row here under open gaps, with the file to touch. Check parity by comparing the menus, key tables (windows/src/input/table.rs, macos KeyBindings.swift, linux/src/input/bindings.rs) and i18n key usage across the three apps. Manual checks that need a person and devices are in docs/user-checks.md.
+CHANGE: new user-visible feature → core first, then one app each; if one app lags, add its row here under open gaps, with the file to touch. Check parity by comparing the menus, the platform rows of the key table (core/src/input/table.rs) and i18n key usage across the three apps. Manual checks that need a person and devices are in docs/user-checks.md.
 SEE: domain/glossary, domain/lifecycles, features/input-shortcuts, features/shortcuts-panel, features/menus, features/window-management, features/windows-updates, features/cast-ui-windows, features/video-render-windows, features/video-render-macos, features/video-render-linux
