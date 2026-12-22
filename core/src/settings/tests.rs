@@ -707,3 +707,31 @@ fn slideshow_interval_defaults_clamps_and_roundtrips() {
         std::time::Duration::from_secs(3600)
     );
 }
+
+#[test]
+fn loading_without_writing_creates_nothing_and_flags_an_invalid_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let (settings, invalid) = Settings::load_without_writing(dir.path(), Some("it-IT"));
+    assert!(!invalid);
+    assert_eq!(settings.audio_languages, ["it", "en"]);
+    assert!(!dir.path().join("settings.toml").exists());
+
+    std::fs::write(dir.path().join("settings.toml"), "volume = 40\n").unwrap();
+    let (settings, invalid) = Settings::load_without_writing(dir.path(), None);
+    assert!(!invalid);
+    assert_eq!(settings.volume, 40);
+
+    std::fs::write(dir.path().join("settings.toml"), "not = [toml").unwrap();
+    let (settings, invalid) = Settings::load_without_writing(dir.path(), Some("it"));
+    assert!(invalid);
+    assert_eq!(settings.audio_languages, ["it", "en"]);
+    assert!(
+        dir.path().join("settings.toml").exists(),
+        "left where it is"
+    );
+    assert!(!dir.path().join("settings.toml.bad").exists());
+
+    Settings::set_aside_invalid(dir.path());
+    assert!(dir.path().join("settings.toml.bad").exists());
+    assert!(!dir.path().join("settings.toml").exists());
+}

@@ -11,7 +11,7 @@ extension PlayerWindow {
     }
 
     /// A file with another layout opens (or nothing takes its place). The compact window is the content area of
-    /// 440 × 160 pt below the title bar, with a width the user can change (360 at least) and a fixed height.
+    /// 440 × 160 pt below the title bar, with a width the user can change (`Theme.audioWindowMinW` at least) and a fixed height.
     /// It stays where the window is. Not applied while the window is fullscreen or zoomed; the video window's
     /// frame is kept, to come back to it.
     func setLayout(_ new: WindowLayout, rememberedWidth: CGFloat? = nil) {

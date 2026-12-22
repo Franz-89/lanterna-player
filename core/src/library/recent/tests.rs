@@ -308,3 +308,47 @@ fn remote_recents_are_kept_without_filesystem_checks_and_compare_verbatim() {
         None
     );
 }
+
+#[test]
+fn an_address_stored_as_a_windows_path_is_put_back_on_load() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut list = RecentList::load(dir.path());
+    list.entries = vec![
+        entry(
+            r"C:\Users\ann\Videos\https:\example.com\v\a.mp4",
+            30.0,
+            90.0,
+        ),
+        entry(r"D:\work\http:\user:pw@host\clip.mp4?t=1", 5.0, 60.0),
+        entry(r"C:\Users\ann\Videos\movie.mkv", 1.0, 10.0),
+        // The list is newest first: the first spelling of an address keeps its place and position.
+        entry("https://example.com/v/a.mp4", 70.0, 90.0),
+    ];
+    list.save().unwrap();
+    let list = RecentList::load(dir.path());
+    let seen: Vec<_> = list
+        .entries()
+        .iter()
+        .map(|e| (e.path.to_str().unwrap().to_string(), e.position))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("https://example.com/v/a.mp4".to_string(), 30.0),
+            ("http://user:pw@host/clip.mp4?t=1".to_string(), 5.0),
+            (r"C:\Users\ann\Videos\movie.mkv".to_string(), 1.0),
+        ]
+    );
+}
+
+#[test]
+fn a_mangled_address_that_is_not_an_address_is_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut list = RecentList::load(dir.path());
+    list.entries = vec![
+        entry(r"C:\work\https:\", 1.0, 2.0),
+        entry(r"C:\work\https:\ \x", 1.0, 2.0),
+    ];
+    list.save().unwrap();
+    assert!(RecentList::load(dir.path()).entries().is_empty());
+}

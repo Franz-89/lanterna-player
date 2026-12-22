@@ -7,7 +7,7 @@ status: active
 source_kind: agent-written
 timestamp: 2026-12-22T17:45:36+01:00
 covers: [core/src/media.rs, core/src/media/formats.rs, core/src/media/formats/**, core/src/media/commands.rs, core/src/media/profile.rs, core/src/common.rs, core/src/common/text.rs, macos/Sources/Lanterna/platform/MediaFiles.swift, tools/check_media_kinds.py, tools/test_check_media_kinds.py]
-src_hash: d7c00896453c
+src_hash: fcad5ad36dc0
 ---
 PURPOSE: one list of media extensions for all apps (open dialogs, drag and drop, folder playlists, file associations), one `MediaKind` rule, and the platform-independent rules for what the playback menu offers. Keeps the three apps from drifting.
 ENTRY: core/src/media/formats.rs `MediaKind` (`ALL`, `extensions`, `queues_with`, `is_cover_beside`), `openable`, `KindFormats`, `playback_kind_of_path`, `kind_of_path`, `is_media_file`, `is_video_file`, `is_audio_file`, `is_image_file`, `VIDEO_EXTENSIONS`, `AUDIO_EXTENSIONS`, `IMAGE_EXTENSIONS`, `SUBTITLE_EXTENSIONS`; core/src/media/commands.rs `capabilities`; core/src/media/profile.rs `MediaProfile`, `BarSet::shown`; macos/Sources/Lanterna/platform/MediaFiles.swift `MediaFiles` and `MediaInfo.profile`; tools/check_media_kinds.py (the guard).

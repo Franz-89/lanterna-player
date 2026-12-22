@@ -7,17 +7,8 @@ pub fn unavailable_reason_text(why: Why) -> String {
     lanterna_core::speech::texts::unavailable_reason(&i18n::word, why)
 }
 
-/// How a run ends when no plan fits: a lasting reason is a refusal that undoes an opt-in, a passing
-/// one (little free memory right now) is only not-ready.
-pub(super) fn unavailable_outcome(why: Why) -> TOutcome {
-    if why.is_temporary() {
-        TOutcome::NotReady
-    } else {
-        TOutcome::Declined
-    }
-}
-
-pub(super) fn calibration_slow_text(secs: f64, limit: f64, model_bytes: u64) -> String {
+/// What the offer to delete the model of a too slow processor says.
+pub fn calibration_slow_text(secs: f64, limit: f64, model_bytes: u64) -> String {
     lanterna_core::speech::texts::calibration_slow(&i18n::word, secs, limit, model_bytes)
 }
 

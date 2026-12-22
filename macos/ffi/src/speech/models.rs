@@ -13,12 +13,10 @@ use lanterna_core::speech::{TranslationChoice, TranslationModel};
 use super::gpu;
 use super::logic::Gpu;
 
-pub use lanterna_core::speech::model_policy::{
-    AUTO_ACCURATE_VRAM, effective_speech_choice, speech_accurate_fits,
-};
+pub use lanterna_core::speech::model_policy::{AUTO_ACCURATE_VRAM, speech_accurate_fits};
 
 /// The Mac only ever uses its graphics card; the processor of the shared capacity is not read.
-const POLICY: TranslationPolicy = TranslationPolicy::GpuOnly;
+pub const POLICY: TranslationPolicy = TranslationPolicy::GpuOnly;
 
 /// What the GPU of this Mac offers the translation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,8 +39,8 @@ impl Capacity {
 pub fn capacity() -> Capacity {
     let hardware = gpu::hardware();
     Capacity {
-        gpu: hardware.gpu,
-        vram: hardware.vram,
+        gpu: hardware.gpu.kind,
+        vram: hardware.gpu.vram,
     }
 }
 

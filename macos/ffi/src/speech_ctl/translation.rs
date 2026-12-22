@@ -177,24 +177,24 @@ impl Shared {
                 .store(st.position.to_bits(), Ordering::SeqCst);
             (
                 session,
-                translate::Config {
+                TranslationConfig {
                     session,
                     silent,
                     setup_only,
-                    events: Arc::clone(&self.events),
                     media: PathBuf::from(&path),
                     duration,
                     ffmpeg,
                     dirs: self.dirs.clone(),
                     choice,
-                    capacity: models::capacity(),
+                    hardware: gpu::hardware(),
+                    cpu_check: None,
+                    force_calibration: false,
                     source: Source::Generated { key: String::new() },
                     source_tag: String::new(),
                     target: target.clone(),
                     target_name: target_name.to_string(),
                     position: Arc::clone(&self.t_position),
-                    stop: Arc::clone(&handle.stop),
-                    slot: Arc::clone(&handle.slot),
+                    handle: handle.clone(),
                     save_next_to_video,
                     feed: Arc::clone(&self.feed),
                 },
@@ -228,7 +228,7 @@ impl Shared {
             self.message(SpeechMessage::TranslateStarting);
         }
         match source {
-            SubtitleSource::Generated(key) => self.translate_spawn(translate::Config {
+            SubtitleSource::Generated(key) => self.translate_spawn(TranslationConfig {
                 source: Source::Generated { key: key.clone() },
                 source_tag: key,
                 ..config
@@ -244,7 +244,7 @@ impl Shared {
     }
 
     /// An external or embedded track: ask the player which stream it is, then start.
-    pub(super) fn translate_resolve_source(&self, config: translate::Config, id: i64) {
+    pub(super) fn translate_resolve_source(&self, config: TranslationConfig, id: i64) {
         let session = config.session;
         let path = config.media.to_string_lossy().into_owned();
         let file_session = speech::file_session();
@@ -274,9 +274,10 @@ impl Shared {
         }
     }
 
-    pub(super) fn translate_spawn(&self, config: translate::Config) {
+    pub(super) fn translate_spawn(&self, config: TranslationConfig) {
         let session = config.session;
-        if let Err(e) = translate::spawn(config) {
+        if let Err(e) = translate_worker::spawn(MacPlatform::new(Arc::clone(&self.events)), config)
+        {
             log::warn!("translate: cannot start the thread: {e}");
             lock(&self.inner).t_run = None;
             self.auto_finished(session, TOutcome::Failed(TFail::Unknown), false);

@@ -383,6 +383,9 @@ pub enum CastError {
     /// The video must be re-encoded but no usable encoder exists on this PC.
     #[error("no video encoder available for this file")]
     NoEncoder,
+    /// The file cannot be sent as it is and there is no `ffmpeg` to remux or convert it.
+    #[error("no ffmpeg to prepare this file")]
+    NoFfmpeg,
     /// This way of sending the file is not implemented yet.
     #[error("casting in {0:?} mode is not supported yet")]
     NotYetSupported(CastMode),

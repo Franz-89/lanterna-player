@@ -579,5 +579,42 @@ pub fn prepare_open_files(paths: Vec<String>) -> OpenSelection {
     }
 }
 
+/// A request told apart into the address it opens or the files it opens, as on Windows and Linux.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct OpenSplit {
+    /// The one address that opens; set only when the request holds no file.
+    pub address: Option<String>,
+    /// The files of the request, in the order received.
+    pub files: Vec<String>,
+    /// What was left out, in words, when something was.
+    pub notice: Option<String>,
+}
+
+/// Tells addresses from files in an open request: files win over addresses, several addresses open
+/// the first.
+#[uniffi::export]
+pub fn split_open_request(paths: Vec<String>) -> OpenSplit {
+    let (target, notice) =
+        lc::library::playlist::split_addresses(paths.into_iter().map(Into::into).collect());
+    let notice = notice.map(|n| n.to_string());
+    match target {
+        lc::library::playlist::OpenTarget::Nothing => OpenSplit {
+            address: None,
+            files: Vec::new(),
+            notice,
+        },
+        lc::library::playlist::OpenTarget::Address(address) => OpenSplit {
+            address: Some(path_string(&address)),
+            files: Vec::new(),
+            notice,
+        },
+        lc::library::playlist::OpenTarget::Files(files) => OpenSplit {
+            address: None,
+            files: files.iter().map(|p| path_string(p)).collect(),
+            notice,
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests;

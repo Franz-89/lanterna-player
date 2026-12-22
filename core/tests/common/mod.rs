@@ -290,7 +290,9 @@ fn handle(
         "GetMute" => "<CurrentMute>1</CurrentMute>".to_string(),
         "Play" => {
             state.lock().unwrap().transport = "LG_TRANSITIONING".into();
-            thread::sleep(*delay.lock().unwrap());
+            // Copied, so that a test can change it while this waits.
+            let d = *delay.lock().unwrap();
+            thread::sleep(d);
             state.lock().unwrap().transport = "PLAYING".into();
             String::new()
         }

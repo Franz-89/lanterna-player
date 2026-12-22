@@ -211,6 +211,7 @@ cast_lost = "TVとの接続が切れました。こちらの動画は一時停�
 cast_failed = "キャストを開始できませんでした"
 cast_no_encoder = "このPCではTV用に動画を変換できません"
 cast_command_failed = "TVが操作に応答しませんでした"
+cast_may_still_play = "TVが停止を確認しませんでした。再生が続いている可能性があります"
 cast_firewall_explain = "TVに動画を表示するには、WindowsでLanternaがホームネットワーク上の接続を受信できるようにする必要があります。Windowsは一度だけ許可を求めます。"
 cast_firewall_declined = "許可しないと、TVはLanternaから動画を読み込めません"
 cast_firewall_failed = "ファイアウォールでLanternaを許可できませんでした"
