@@ -245,22 +245,59 @@ struct MenuState {
     }
 }
 
-/// A key shown on a menu item, taken from the keyboard table (`KeyBindings`) so that the menu and the
-/// shortcuts panel say the same thing. A bare key has no modifier (AppKit would default to ⌘).
+/// A key shown on a menu item, taken from the core's keyboard table so that the menu and the shortcuts panel say
+/// the same thing. A bare key has no modifier (AppKit would default to ⌘).
 struct MenuKey: Equatable {
     var key: String
     var modifiers: NSEvent.ModifierFlags
 
-    init(_ chord: KeyChord) {
-        key = chord.key.menuKey
-        modifiers = chord.modifiers
+    init(key: String, modifiers: NSEvent.ModifierFlags = []) {
+        self.key = key
+        self.modifiers = modifiers
     }
 
-    /// The hint of "Mark intro start here": the shortcut marks the start, then the end.
-    static var markIntro: MenuKey? { KeyBindings.all.first { $0.text == .shortcutMarkIntro }.map { MenuKey($0.chord) } }
+    init(_ chord: KeyChord) { self.init(key: chord.menuKey, modifiers: chord.modifiers) }
 
-    /// The key of a menu command, `nil` when the table has none.
-    static func of(_ command: MenuCommand) -> MenuKey? { KeyBindings.chord(of: command).map(MenuKey.init) }
+    /// The hint of "Mark intro start here": the shortcut marks the start, then the end.
+    static var markIntro: MenuKey? { commandChord(command: .markIntro, scope: .timed).map(MenuKey.init) }
+
+    /// The key of a menu command, `nil` when the table gives it none.
+    static func of(_ command: MenuCommand) -> MenuKey? {
+        command.keyCommand.flatMap { menuBarChord(command: $0) }.map(MenuKey.init)
+    }
+}
+
+extension MenuCommand {
+    /// The command of the keyboard table that does what the item does, for the items that have a key.
+    var keyCommand: Command? {
+        switch self {
+        case .playPause: .togglePause
+        case .seekForward: .seekStep(1)
+        case .seekBack: .seekStep(-1)
+        case .nextChapter: .nextChapter
+        case .previousChapter: .previousChapter
+        case .speedUp: .speedStep(1)
+        case .speedDown: .speedStep(-1)
+        case .speedReset: .speedReset
+        case .volumeUp: .volumeStep(1)
+        case .volumeDown: .volumeStep(-1)
+        case .cycleRepeat: .cycleRepeat
+        case .repeatAb: .repeatAb
+        case .playlist: .showPlaylist
+        case .fillScreen: .toggleFillScreen
+        case .resetView: .resetView
+        case .pictureInPicture: .togglePip
+        case .fullscreen: .toggleFullscreen
+        case .screenshot: .screenshot
+        case .statistics: .showStatistics
+        case .open: .openFile
+        case .openAddress: .openAddress
+        case .settings: .openSettings
+        case .shortcuts: .showShortcuts
+        case .close: .closeWindow
+        default: nil
+        }
+    }
 }
 
 /// One line of a menu, as plain data: both the menu bar and the right-click menu are built from it, so

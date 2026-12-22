@@ -73,8 +73,8 @@ pub fn menu_hint(
 ) -> Option<String> {
     let keys: Vec<String> = commands
         .iter()
-        .filter_map(|command| row_of(platform, *command, scope, |_| true))
-        .map(|row| row.chord.label(platform, text))
+        .filter_map(|command| chord_of(platform, *command, scope))
+        .map(|chord| chord.label(platform, text))
         .collect();
     (!keys.is_empty()).then(|| keys.join(" / "))
 }
@@ -105,6 +105,11 @@ pub fn tooltip_key(
     let label = row.chord.label(platform, text);
     let bare = row.chord.mods == Mods::default() && label.chars().count() == 1;
     Some(if bare { label.to_lowercase() } else { label })
+}
+
+/// The first key of `command` on `platform` in the mode `scope`, whoever acts on it.
+pub fn chord_of(platform: Platform, command: Command, scope: KeyScope) -> Option<Chord> {
+    row_of(platform, command, scope, |_| true).map(|row| row.chord)
 }
 
 /// The key equivalent the menu bar of the Mac gives to the item that does what `command` does.

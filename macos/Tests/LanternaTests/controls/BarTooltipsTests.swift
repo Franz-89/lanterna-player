@@ -1,4 +1,5 @@
 import AppKit
+import LanternaCore
 import Testing
 @testable import Lanterna
 
@@ -19,11 +20,13 @@ import Testing
         #expect(BarTooltips.text(.fullscreen, c) == "\(Strings.fullscreen) (f)")
         c.fullscreen = true
         #expect(BarTooltips.text(.fullscreen, c) == "\(Strings.windowed) (f)")
+        c.scope = .image
         #expect(BarTooltips.text(.info, c) == "\(Strings.text(.imageInfo)) (i)")
+        #expect(BarTooltips.text(.previous, c) == "\(Strings.previousFile) (←)", "the key made for pictures")
     }
 
     @Test func theMotionButtonOffersToPlayThenToStopWithItsKey() {
-        var c = BarTooltips.Context()
+        var c = BarTooltips.Context(scope: .image)
         #expect(BarTooltips.text(.motion, c) == "\(Strings.text(.motionPlay)) (l)")
         c.motionOn = true
         #expect(BarTooltips.text(.motion, c) == "\(Strings.text(.motionStop)) (l)")
@@ -52,8 +55,8 @@ import Testing
     }
 
     @Test func symbolKeysStandTogetherTheMacWay() {
-        #expect(BarTooltips.keyHint(for: .toggleFullscreen) == "f")
-        #expect(BarTooltips.keyHint(for: .seekSeconds(-10)) == "j")
-        #expect(BarTooltips.keyHint(for: .seekStep(direction: -1)) == "←")
+        #expect(tooltipKey(command: .toggleFullscreen, scope: .timed) == "f")
+        #expect(tooltipKey(command: .seekSecs(-10), scope: .timed) == "j")
+        #expect(tooltipKey(command: .seekStep(-1), scope: .timed) == "←")
     }
 }

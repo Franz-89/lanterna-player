@@ -46,18 +46,27 @@ final class InputController {
     /// Returns whether the key was ours. Text being edited keeps its keys.
     func keyDown(_ event: NSEvent) -> Bool {
         if window.firstResponder is NSText { return false }
-        guard let action = KeyMap.action(
+        guard let command = KeyMap.command(
             keyCode: event.keyCode, characters: event.charactersIgnoringModifiers, modifiers: event.modifierFlags,
             scope: controls.keyScope)
         else { return false }
-        if event.isARepeat && !action.repeats { return true }
-        return perform(action)
+        if event.isARepeat && !commandRepeats(command: command) { return true }
+        return perform(command)
     }
 
-    /// Whether the action applied; keys that need a video (or a fullscreen window) are left alone otherwise. The
-    /// phone remote runs its commands through here too.
-    func perform(_ action: KeyAction) -> Bool {
-        switch action {
+    /// What the player is doing, for the rules of the core.
+    private var situation: CommandSituation {
+        CommandSituation(
+            hasMedia: controls.hasMedia, profile: controls.profile, is360: controls.look.is360, paused: controls.state.paused,
+            casting: controls.cast.isActive)
+    }
+
+    /// Runs `asked`, or what it means now (`resolveCommand`). Returns whether it applied: a key that does nothing is left
+    /// alone. The menu bar and the phone remote run their commands through here too.
+    @discardableResult
+    func perform(_ asked: Command) -> Bool {
+        guard let command = resolveCommand(command: asked, situation: situation) else { return false }
+        switch command {
         case .toggleFullscreen:
             window.toggleFullScreen(nil)
             return true
@@ -69,64 +78,35 @@ final class InputController {
             guard isFullScreen else { return false }
             window.toggleFullScreen(nil)
             return true
-        case .togglePip:
-            guard controls.hasMedia, controls.profile.pip else { return false }
-            controls.togglePip()
-            return true
         // The sleep timer works without a file too.
         case .cycleSleepTimer:
-            guard controls.profile.sleepTimer else { return false }
             controls.series.cycleSleepTimer()
             return true
         case .pasteAddress:
             onPasteAddress?()
             return true
-        case .showContextMenu:
+        case .showMenu:
             return showContextMenuFromKeyboard()
-        case .skipChapter:
-            guard controls.profile.series else { return false }
-            guard controls.hasMedia else { return false }
+        case .togglePip:
+            controls.togglePip()
+            return true
+        case .skipIntro:
             controls.series.skipNow()
             return true
         case .markIntro:
-            guard controls.profile.series else { return false }
-            guard controls.hasMedia else { return false }
             controls.series.markIntro()
             return true
         default: break
         }
-        guard controls.hasMedia, let player = player() else { return false }
-        if action.scope == .image, !controls.isImageScope { return false }
-        guard Self.profileAllows(action, controls.profile) else { return false }
-        // A picture shown as a 360 view keeps the keys of a picture; the ones that would zoom or fit it act on the view.
-        if controls.look.is360, let instead = action.viewInstead {
-            switch instead {
-            case .zoom(let steps): controls.look.zoom(notches: Double(steps))
-            case .reset: controls.look.resetView()
-            }
-            return true
-        }
-        if action.needs360 {
-            guard controls.look.is360 else { return false }
-            switch action {
-            case .look(let yaw, let pitch): controls.look.lookStep(yaw: yaw, pitch: pitch)
-            case .zoomView(let steps): controls.look.zoom(notches: Double(steps))
-            default: controls.look.resetView()
-            }
-            return true
-        }
-        switch action {
+        guard let player = player() else { return false }
+        switch command {
+        case .lookStep(let yaw, let pitch): controls.look.lookStep(yaw: Int(yaw), pitch: Int(pitch))
+        case .zoomView(let steps): controls.look.zoom(notches: Double(steps))
+        case .resetView: controls.look.resetView()
         case .togglePause: player.togglePause()
         case .seekStep(let direction): seek(Double(direction) * seekStep)
-        case .seekSeconds(let seconds): seek(seconds)
-        case .frameOrMinute(let forward):
-            if controls.state.paused, controls.profile.frameStep, !controls.cast.isActive {
-                player.frameStep(forward: forward)
-                controls.osd(forward ? Strings.frameForward : Strings.frameBack)
-            } else {
-                seek(forward ? 60 : -60)
-            }
-        case .volumeStep(let direction): stepVolume(by: direction)
+        case .seekSecs(let seconds): seek(seconds)
+        case .volumeStep(let steps): stepVolume(by: Int(steps))
         case .toggleMute:
             if controls.passthroughBlocksMute() { break }
             let muted = !controls.state.muted
@@ -134,21 +114,17 @@ final class InputController {
             controls.osd(muted ? Strings.muted : Strings.unmuted)
         case .cycleSubtitles: cycleSubtitles(player)
         case .toggleSubtitles: controls.toggleSubtitles()
-        case .seekPercent(let tenth): seekPercent(tenth, player)
-        case .frameStep(let forward):
-            // Only while paused, and never on a file without frame stepping or on a TV.
-            guard controls.state.paused, controls.profile.frameStep, !controls.cast.isActive else { break }
-            player.frameStep(forward: forward)
-            controls.osd(forward ? Strings.frameForward : Strings.frameBack)
-        case .speedStep(let direction):
-            // The TV has no speed.
-            guard !controls.cast.isActive else { break }
-            let speed = Self.steppedSpeed(from: controls.state.speed, steps: direction)
-            player.setSpeed(speed)
-            controls.osd(Strings.speed(speed))
+        case .seekPercent(let digit): seekPercent(digit, player)
+        case .frameStep(let steps):
+            player.frameStep(forward: steps > 0)
+            controls.osd(steps > 0 ? Strings.frameForward : Strings.frameBack)
+        case .speedStep(let steps): setSpeed(stepSpeed(current: controls.state.speed, steps: steps), player)
+        case .speedReset: setSpeed(1, player)
+        case .nextChapter: controls.jumpChapter(forward: true)
+        case .previousChapter: controls.jumpChapter(forward: false)
         case .cycleAudio: cycleAudio(player)
-        case .subtitleDelay(let step): controls.changeDelay(audio: false, step: step)
-        case .audioDelay(let step): controls.changeDelay(audio: true, step: step)
+        case .subtitleDelay(let ms): controls.changeDelay(audio: false, step: Int(ms))
+        case .audioDelay(let ms): controls.changeDelay(audio: true, step: Int(ms))
         case .toggleClearerDialogue: controls.toggleClearerDialogue()
         case .repeatAb: controls.cycleAbLoop()
         case .toggleFillScreen: controls.toggleFillScreen()
@@ -156,32 +132,28 @@ final class InputController {
         case .previousFile: controls.stepFile(forward: false)
         case .toggleSlideshow: controls.toggleSlideshow()
         case .imageToggleActualSize: controls.toggleImageActualSize()
-        case .imageZoom(let steps): controls.zoomImage(steps: steps)
+        case .imageZoom(let steps): controls.zoomImage(steps: Int(steps))
         case .imageResetView: controls.resetImageView()
-        case .rotateStep(let quarters): controls.rotateImage(by: quarters)
+        case .rotateStep(let quarters): controls.rotateImage(by: Int(quarters))
         case .showImageInfo: controls.toggleImageInfo()
         case .toggleMotion:
-            // Not a picture with a clip: the key is not ours, as it was before L meant something there.
+            // Not a picture with a clip: the key is not ours.
             guard controls.motionOffered else { return false }
             controls.toggleMotion()
-        case .toggleFullscreen, .leaveFullscreen, .togglePip, .skipChapter, .markIntro, .cycleSleepTimer, .pasteAddress, .showContextMenu, .look, .zoomView, .resetView: break
+        // Run above, or turned into a frame or a minute by the core.
+        case .toggleFullscreen, .leaveFullscreen, .cycleSleepTimer, .pasteAddress, .showMenu, .togglePip, .skipIntro, .markIntro, .frameOrMinute:
+            return false
+        // The menu bar, the app menu and the controls have these.
+        case .cycleRepeat, .showPlaylist, .openFile, .openAddress, .showStatistics, .screenshot, .quit, .closeWindow, .openSettings,
+             .showShortcuts, .moveFocus, .activateFocused:
+            return false
         }
         return true
     }
 
-    /// Whether the open file has what the action works on (a picture has no timeline, volume, speed or subtitles).
-    static func profileAllows(_ action: KeyAction, _ profile: MediaProfile) -> Bool {
-        switch action {
-        case .togglePause: profile.playPause
-        case .seekStep, .seekSeconds, .seekPercent, .frameOrMinute: profile.timeline
-        case .frameStep: profile.frameStep
-        case .volumeStep, .toggleMute, .cycleAudio, .audioDelay, .toggleClearerDialogue: profile.volume
-        case .speedStep: profile.speed
-        case .cycleSubtitles, .toggleSubtitles, .subtitleDelay: profile.subtitles
-        case .repeatAb: profile.abLoop
-        case .toggleFillScreen: profile.fillScreen
-        default: true
-        }
+    private func setSpeed(_ speed: Double, _ player: PlayerController) {
+        player.setSpeed(speed)
+        controls.osd(Strings.speed(speed))
     }
 
     private func seek(_ seconds: Double) {
@@ -189,20 +161,12 @@ final class InputController {
         controls.osd(Strings.seekOffset(seconds))
     }
 
-    /// The speed after `steps` steps of a quarter, kept between 0.25 and 4.
-    static func steppedSpeed(from current: Double, steps: Int) -> Double {
-        min(max(((current * 4).rounded() + Double(steps)) / 4, 0.25), 4)
-    }
-
-    /// The time a digit key jumps to: that tenth of the file.
-    static func percentTarget(tenth: Int, duration: Double) -> Double { duration * Double(min(max(tenth, 0), 9)) / 10 }
-
-    private func seekPercent(_ tenth: Int, _ player: PlayerController) {
+    private func seekPercent(_ digit: UInt8, _ player: PlayerController) {
         let duration = controls.state.duration
         guard duration > 0 else { return }
-        let target = Self.percentTarget(tenth: tenth, duration: duration)
+        let target = percentTarget(digit: digit, duration: duration)
         player.seek(to: target, precision: .exact)
-        controls.osd(Strings.seekPercent(percent: tenth * 10, time: TimeFormat.clock(target)))
+        controls.osd(Strings.seekPercent(percent: Int(digit) * 10, time: TimeFormat.clock(target)))
     }
 
     /// The volume after `steps` steps of `step` percent, kept between 0 and the limit of the target.
@@ -401,10 +365,9 @@ final class InputController {
         let up = inverted ? -event.scrollingDeltaY : event.scrollingDeltaY
         let forward = inverted ? event.scrollingDeltaX : -event.scrollingDeltaX
         // On a 360 video the scroll zooms (⌘ also over the volume controls); otherwise it is the volume.
-        let target = WheelTarget.of(
-            is360: controls.look.is360,
-            command: event.modifierFlags.contains(.command),
-            overVolumeControl: isOverVolumeControl(event), isImage: controls.isImageScope)
+        let target = wheelTarget(
+            is360: controls.look.is360, imageZoom: controls.isImageScope && !controls.look.is360,
+            command: event.modifierFlags.contains(.command), overVolumeControl: isOverVolumeControl(event))
         if target == .imageZoom {
             scrollImage(event, up: up)
             return

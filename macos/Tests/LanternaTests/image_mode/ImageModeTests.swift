@@ -48,32 +48,32 @@ import Testing
 }
 
 @Suite struct ImageKeysTests {
-    private func action(_ code: UInt16, _ chars: String?, _ mods: NSEvent.ModifierFlags = [], _ scope: KeyScope) -> KeyAction? {
-        KeyMap.action(keyCode: code, characters: chars, modifiers: mods, scope: scope)
+    private func action(_ code: UInt16, _ chars: String?, _ mods: NSEvent.ModifierFlags = [], _ scope: KeyScope) -> Command? {
+        KeyMap.command(keyCode: code, characters: chars, modifiers: mods, scope: scope)
     }
 
     @Test func theArrowsStepThroughThePicturesAndSpaceRunsTheSlideshow() {
         #expect(action(KeyMap.left, nil, [], .image) == .previousFile)
         #expect(action(KeyMap.right, nil, [], .image) == .nextFile)
-        #expect(action(KeyMap.space, " ", [], .image) == .toggleSlideshow)
+        #expect(action(49, " ", [], .image) == .toggleSlideshow)
         // In video the same keys seek, and Space is left to the menu's play/pause.
-        #expect(action(KeyMap.left, nil, [], .timed) == .seekStep(direction: -1))
-        #expect(action(KeyMap.space, " ", [], .timed) == nil)
+        #expect(action(KeyMap.left, nil, [], .timed) == .seekStep(-1))
+        #expect(action(49, " ", [], .timed) == nil)
     }
 
     @Test func zoomFitAndRotationHaveTheirKeys() {
         #expect(action(255, "z", [], .image) == .imageToggleActualSize)
         #expect(action(255, "z", [], .timed) == .toggleFillScreen)
-        #expect(action(255, "+", [], .image) == .imageZoom(steps: 1))
-        #expect(action(255, "=", [], .image) == .imageZoom(steps: 1))
-        #expect(action(255, "-", [], .image) == .imageZoom(steps: -1))
-        #expect(action(255, "+", .command, .image) == .imageZoom(steps: 1))
-        #expect(action(255, "-", .command, .image) == .imageZoom(steps: -1))
+        #expect(action(255, "+", [], .image) == .imageZoom(1))
+        #expect(action(255, "=", [], .image) == .imageZoom(1))
+        #expect(action(255, "-", [], .image) == .imageZoom(-1))
+        #expect(action(255, "+", .command, .image) == .imageZoom(1))
+        #expect(action(255, "-", .command, .image) == .imageZoom(-1))
         #expect(action(255, "0", .command, .image) == .imageResetView)
         #expect(action(255, "r", [], .image) == .rotateStep(1))
         #expect(action(255, "r", .shift, .image) == .rotateStep(-1))
         // 360 video keeps its own zoom and reset.
-        #expect(action(255, "+", .command, .timed) == .zoomView(steps: 1))
+        #expect(action(255, "+", .command, .timed) == .zoomView(1))
         #expect(action(255, "r", [], .timed) == .resetView)
         // The image keys mean nothing in video.
         #expect(action(255, "-", [], .timed) == nil)
@@ -82,33 +82,20 @@ import Testing
 
     @Test func iOpensThePictureInformationOnlyInTheImageScope() {
         #expect(action(255, "i", [], .image) == .showImageInfo)
-        // In video the same key is Picture-in-Picture; ⌘I is the statistics, a menu key that the key map leaves alone.
+        // In video the same key is Picture-in-Picture; ⌘I is the statistics, a menu key that the window leaves alone.
         #expect(action(255, "i", [], .timed) == .togglePip)
         for scope in [KeyScope.image, .timed] {
             #expect(action(255, "i", .command, scope) == nil)
-            #expect(action(255, "i", .shift, scope) == nil)
         }
-        #expect(KeyAction.showImageInfo.scope == .image)
-        #expect(!KeyAction.showImageInfo.repeats)
-        let row = KeyBindings.all.first { $0.text == .shortcutImageInfo }
-        #expect(row?.topic == .images && row?.scope == .image)
-        #expect(row?.chord == KeyChord.char("i"))
     }
 
     @Test func lPlaysTheMotionOfAPictureAndKeepsItsSeekInVideo() {
         #expect(action(255, "l", [], .image) == .toggleMotion)
-        #expect(action(255, "l", [], .timed) == .seekSeconds(10))
-        // ⌘L is the address, a menu key that the key map leaves alone; ⇧L is nothing.
+        #expect(action(255, "l", [], .timed) == .seekSecs(10))
+        // ⌘L is the address, a menu key that the window leaves alone.
         for scope in [KeyScope.image, .timed] {
             #expect(action(255, "l", .command, scope) == nil)
-            #expect(action(255, "l", .shift, scope) == nil)
         }
-        #expect(KeyAction.toggleMotion.scope == .image)
-        #expect(!KeyAction.toggleMotion.repeats)
-        #expect(KeyAction.toggleMotion.viewInstead == nil)
-        let row = KeyBindings.all.first { $0.text == .shortcutMotion }
-        #expect(row?.topic == .images && row?.scope == .image)
-        #expect(row?.chord == KeyChord.char("l"))
     }
 
     @Test func keysThatMeanNothingOnAPictureDoNothing() {
@@ -122,39 +109,19 @@ import Testing
     @Test func theKeysOfAnimationsAreForEveryModeAndTheProfileGatesThem() {
         for scope in [KeyScope.timed, .image] {
             #expect(action(255, "k", [], scope) == .togglePause)
-            #expect(action(255, ",", [], scope) == .frameStep(forward: false))
-            #expect(action(255, ".", [], scope) == .frameStep(forward: true))
-            #expect(action(KeyMap.right, nil, .shift, scope) == .frameOrMinute(forward: true))
+            #expect(action(255, ",", [], scope) == .frameStep(-1))
+            #expect(action(255, ".", [], scope) == .frameStep(1))
+            #expect(action(KeyMap.right, nil, .shift, scope) == .frameOrMinute(1))
         }
-        let still = mediaProfile(kind: .image, duration: 0, image: nil)
-        let video = mediaProfile(kind: .video, duration: 100, image: nil)
-        #expect(!InputController.profileAllows(.togglePause, still))
-        #expect(!InputController.profileAllows(.frameStep(forward: true), still))
-        #expect(!InputController.profileAllows(.volumeStep(direction: 1), still))
-        #expect(!InputController.profileAllows(.speedStep(direction: 1), still))
-        #expect(!InputController.profileAllows(.seekSeconds(10), still))
-        #expect(InputController.profileAllows(.togglePause, video))
-        #expect(InputController.profileAllows(.volumeStep(direction: 1), video))
-    }
-
-    @Test func noKeyIsBoundTwiceInOneModeAndEveryImageRowIsInTheImagesTopic() {
-        let images = KeyBindings.all.filter { $0.topic == .images }
-        #expect(images.count == 13)
-        #expect(images.allSatisfy { $0.scope == .image })
-        #expect(KeyBindings.all.contains { $0.text == .shortcutSlideshow })
-        #expect(KeyTopic.images.title == Strings.text(.imageFiles))
-    }
-
-    @Test func theWheelZoomsPicturesWhateverTheModifier() {
-        #expect(WheelTarget.of(is360: false, command: false, overVolumeControl: false, isImage: true) == .imageZoom)
-        #expect(WheelTarget.of(is360: false, command: true, overVolumeControl: true, isImage: true) == .imageZoom)
-        #expect(WheelTarget.of(is360: false, command: false, overVolumeControl: false) == .volume)
-        #expect(WheelTarget.of(is360: true, command: false, overVolumeControl: false) == .zoom)
-    }
-
-    @Test func aPictureShownAs360ZoomsTheViewWithTheWheel() {
-        #expect(WheelTarget.of(is360: true, command: false, overVolumeControl: false, isImage: true) == .zoom)
-        #expect(WheelTarget.of(is360: true, command: true, overVolumeControl: true, isImage: true) == .zoom)
+        func runs(_ command: Command, _ kind: MediaKind) -> Bool {
+            let profile = mediaProfile(kind: kind, duration: kind == .image ? 0 : 100, image: nil)
+            let situation = CommandSituation(hasMedia: true, profile: profile, is360: false, paused: true, casting: false)
+            return resolveCommand(command: command, situation: situation) != nil
+        }
+        for command in [Command.togglePause, .frameStep(1), .volumeStep(1), .speedStep(1), .seekSecs(10)] {
+            #expect(!runs(command, .image), "\(command)")
+            #expect(runs(command, .video), "\(command)")
+        }
     }
 
     @Test func aPictureStaysInTheImageScopeWhateverItsView() {
@@ -168,20 +135,21 @@ import Testing
     @Test func aPictureShownAs360KeepsItsKeysAndTurnsTheView() {
         // The look keys work in the scope of a picture as in that of a video.
         for scope in [KeyScope.timed, .image] {
-            #expect(action(KeyMap.left, nil, .option, scope) == .look(yaw: -1, pitch: 0))
-            #expect(action(KeyMap.up, nil, .option, scope) == .look(yaw: 0, pitch: 1))
+            #expect(action(KeyMap.left, nil, .option, scope) == .lookStep(yaw: -1, pitch: 0))
+            #expect(action(KeyMap.up, nil, .option, scope) == .lookStep(yaw: 0, pitch: 1))
         }
-        #expect(KeyAction.look(yaw: 1, pitch: 0).scope == .any)
         // The keys of a picture are the same; the zoom and fit ones act on the view while it is a sphere.
-        #expect(action(255, "+", .command, .image)?.viewInstead == .zoom(steps: 1))
-        #expect(action(255, "-", [], .image)?.viewInstead == .zoom(steps: -1))
+        let picture = mediaProfile(kind: .image, duration: 0, image: nil)
+        let sphere = CommandSituation(hasMedia: true, profile: picture, is360: true, paused: false, casting: false)
+        func done(_ chars: String, _ mods: NSEvent.ModifierFlags = []) -> Command? {
+            action(255, chars, mods, .image).flatMap { resolveCommand(command: $0, situation: sphere) }
+        }
+        #expect(done("+", .command) == .zoomView(1))
+        #expect(done("-") == .zoomView(-1))
         for (chars, mods) in [("z", NSEvent.ModifierFlags()), ("0", .command), ("r", []), ("r", .shift)] {
-            #expect(action(255, chars, mods, .image)?.viewInstead == .reset, "\(chars)")
+            #expect(done(chars, mods) == .resetView, "\(chars)")
         }
-        // Left, Right, Space, I and L work as on any picture, and so do the animation keys.
-        for key in [KeyAction.previousFile, .nextFile, .toggleSlideshow, .showImageInfo, .toggleMotion, .togglePause, .frameStep(forward: true), .togglePip] {
-            #expect(key.viewInstead == nil, "\(key)")
-        }
+        #expect(done("i") == .showImageInfo)
     }
 }
 

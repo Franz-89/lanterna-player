@@ -114,7 +114,7 @@ import Testing
         let video = submenu(MenuModel.contextMenu(playing()), Strings.videoMenu)
         guard case .item(.screenshot, _, _, let enabled, let key)? = video?.items.last else { Issue.record("no screenshot entry"); return }
         #expect(enabled)
-        #expect(key == MenuKey(KeyChord.char("s", [.command, .shift])))
+        #expect(key == MenuKey(key: "s", modifiers: [.command, .shift]))
     }
 
     @Test func pictureInPictureNeedsAFileAndLocksTheTopmostEntry() {

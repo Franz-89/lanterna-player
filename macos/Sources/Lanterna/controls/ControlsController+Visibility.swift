@@ -65,9 +65,8 @@ extension ControlsController {
             return true
         default:
             let maximum = cast.isActive ? VolumeTrack.normalVolume : VolumeTrack.maxVolume
-            let step = Double(player?.settings?.volumeStep ?? 5)
             guard let change = Self.volumeFocusKey(
-                on: bar.focused, bar: bar, keyCode: event.keyCode, repeating: event.isARepeat, shift: shift, current: state.volume, maximum: maximum, step: step)
+                on: bar.focused, bar: bar, event: event, current: state.volume, maximum: maximum, step: player?.settings?.volumeStep ?? 5)
             else { return false }
             activity()
             setVolume(change.volume / volumeRange)

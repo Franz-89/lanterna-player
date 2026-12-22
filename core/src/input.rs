@@ -21,8 +21,8 @@ mod table;
 pub use command::{Command, Situation};
 pub use keys::{Chord, Key, Mods, Texts};
 pub use lookup::{
-    ShortcutEntry, ShortcutGroup, command_for_key, menu_bar_chord, menu_hint, shortcut_groups,
-    text_ids, tooltip_key,
+    ShortcutEntry, ShortcutGroup, chord_of, command_for_key, menu_bar_chord, menu_hint,
+    shortcut_groups, text_ids, tooltip_key,
 };
 pub use steps::{VolumeControl, WheelTarget, percent_target, step_speed, volume_key, wheel_target};
 pub use table::{MacOwner, Platforms, ROWS, Row, Topic, When};

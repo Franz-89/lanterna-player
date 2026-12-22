@@ -174,7 +174,7 @@ extension ControlsController {
     /// Next or previous chapter, with the chapter's name on screen. Does nothing on a TV or without chapters.
     func jumpChapter(forward: Bool) {
         guard !cast.isActive, let chapters = info?.chapters,
-            let target = ChapterText.jumpTarget(starts: chapters.map(\.start), position: state.position, forward: forward)
+            let target = ChapterText.jumpTarget(starts: chapters.map(\.start), position: positionNow, forward: forward)
         else { return }
         if forward { player?.nextChapter() } else { player?.previousChapter() }
         osd(ChapterText.osdText(index: target, title: chapters[target].title))

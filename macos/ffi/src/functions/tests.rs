@@ -307,12 +307,6 @@ fn key_scope_and_keep_awake_follow_core() {
     assert_eq!(key_scope_for_state(false, still), KeyScope::Timed);
     assert_eq!(key_scope_for_state(true, video), KeyScope::Timed);
 
-    assert!(key_scope_matches(KeyScope::Any, KeyScope::Image));
-    assert!(key_scope_matches(KeyScope::Image, KeyScope::Image));
-    assert!(!key_scope_matches(KeyScope::Image, KeyScope::Timed));
-    assert!(key_scope_overlaps(KeyScope::Any, KeyScope::Timed));
-    assert!(!key_scope_overlaps(KeyScope::Timed, KeyScope::Image));
-
     // A still lets the Mac sleep unless a slideshow runs; a video keeps the display on while it plays.
     assert_eq!(keep_awake(true, still, false, false, false), None);
     assert_eq!(

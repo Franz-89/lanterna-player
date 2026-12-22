@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::sync::RwLock;
 
 use lanterna_core::common::messages::Word;
+use lanterna_core::input::{Platform, text_ids};
 
 macro_rules! keys {
     ($($variant:ident => $name:literal,)*) => {
@@ -54,6 +55,7 @@ pub fn set_texts(texts: HashMap<String, String>) {
         .iter()
         .copied()
         .chain(Word::ALL.iter().map(|word| word.id()))
+        .chain(text_ids(Platform::MacOs))
         .filter_map(|name| {
             let text = texts.get(name)?;
             let same = held
@@ -82,12 +84,18 @@ pub fn text(key: Key) -> &'static str {
 
 /// The text of a word of the core's message rules; its id itself when no text was given.
 pub fn word(word: Word) -> &'static str {
+    by_id(word.id())
+}
+
+/// The text the core names by its key in the translation files ([`text_ids`]); the id itself when no text
+/// was given.
+pub fn by_id(id: &'static str) -> &'static str {
     TEXTS
         .read()
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
-        .and_then(|t| t.get(word.id()).copied())
-        .unwrap_or_else(|| word.id())
+        .and_then(|t| t.get(id).copied())
+        .unwrap_or(id)
 }
 
 /// The text of `key` with every `{name}` replaced by its value in `values`.

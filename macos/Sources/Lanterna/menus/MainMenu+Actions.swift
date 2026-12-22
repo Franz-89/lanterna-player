@@ -4,7 +4,6 @@ import UniformTypeIdentifiers
 
 extension MainMenu {
     var seekStep: Int { Int(player()?.settings?.seekStepSecs ?? 5) }
-    private var volumeStep: Double { Double(player()?.settings?.volumeStep ?? 5) }
 
     // MARK: Actions
 
@@ -100,9 +99,9 @@ extension MainMenu {
         if window.isPip { window.close() } else { window.performClose(nil) }
     }
 
-    @objc func playPause(_ sender: Any?) { player()?.togglePause() }
-    @objc func seekForward(_ sender: Any?) { seek(Double(seekStep)) }
-    @objc func seekBack(_ sender: Any?) { seek(-Double(seekStep)) }
+    @objc func playPause(_ sender: Any?) { window.input?.perform(.togglePause) }
+    @objc func seekForward(_ sender: Any?) { window.input?.perform(.seekStep(1)) }
+    @objc func seekBack(_ sender: Any?) { window.input?.perform(.seekStep(-1)) }
     @objc func nextFile(_ sender: Any?) { player()?.stepFile(forward: true) }
     @objc func previousFile(_ sender: Any?) { player()?.stepFile(forward: false) }
     @objc func toggleSlideshow(_ sender: Any?) { controls.toggleSlideshow() }
@@ -113,19 +112,14 @@ extension MainMenu {
     @objc func imageZoomOut(_ sender: Any?) { controls.zoomImage(steps: -1) }
     @objc func nextChapter(_ sender: Any?) { controls.jumpChapter(forward: true) }
     @objc func previousChapter(_ sender: Any?) { controls.jumpChapter(forward: false) }
-    @objc func speedUp(_ sender: Any?) { setSpeed(controls.state.speed + 0.25) }
-    @objc func speedDown(_ sender: Any?) { setSpeed(controls.state.speed - 0.25) }
-    @objc func speedReset(_ sender: Any?) { setSpeed(1) }
-    @objc func volumeUp(_ sender: Any?) { setVolume(controls.state.volume + volumeStep) }
-    @objc func volumeDown(_ sender: Any?) { setVolume(controls.state.volume - volumeStep) }
+    @objc func speedUp(_ sender: Any?) { window.input?.perform(.speedStep(1)) }
+    @objc func speedDown(_ sender: Any?) { window.input?.perform(.speedStep(-1)) }
+    @objc func speedReset(_ sender: Any?) { window.input?.perform(.speedReset) }
+    @objc func volumeUp(_ sender: Any?) { window.input?.perform(.volumeStep(1)) }
+    @objc func volumeDown(_ sender: Any?) { window.input?.perform(.volumeStep(-1)) }
     @objc func toggleFullscreen(_ sender: Any?) { window.toggleFullScreen(nil) }
 
-    @objc func toggleMute(_ sender: Any?) {
-        if controls.passthroughBlocksMute() { return }
-        let muted = !controls.state.muted
-        player()?.setMuted(muted)
-        controls.osd(muted ? Strings.muted : Strings.unmuted)
-    }
+    @objc func toggleMute(_ sender: Any?) { window.input?.perform(.toggleMute) }
 
     private func pickAudio(_ id: Int64) {
         player()?.selectAudio(id)
@@ -216,11 +210,6 @@ extension MainMenu {
         }
     }
 
-    private func seek(_ seconds: Double) {
-        player()?.seekRelative(seconds)
-        controls.osd(Strings.seekOffset(seconds))
-    }
-
     /// "Level horizon": flips the setting (the core levels the picture again at once and the choice is saved).
     private func toggleLevelHorizon() {
         guard let player = player(), var settings = player.settings else { return }
@@ -232,12 +221,5 @@ extension MainMenu {
         let clamped = min(max(speed, 0.25), 4)
         player()?.setSpeed(clamped)
         controls.osd(Strings.speed(clamped))
-    }
-
-    private func setVolume(_ volume: Double) {
-        if controls.passthroughVolumeNotice() { return }
-        let clamped = min(max(volume, 0), volumeLimit(casting: controls.cast.isActive))
-        player()?.setVolume(clamped)
-        controls.osd(Strings.volume(clamped))
     }
 }

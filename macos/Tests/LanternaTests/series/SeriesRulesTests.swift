@@ -26,14 +26,11 @@ import Testing
         }
     }
 
-    @Test func theKeysAreInTheTableAndTheMap() {
-        func action(_ key: String) -> KeyAction? { KeyMap.action(keyCode: 0, characters: key, modifiers: []) }
-        #expect(action("x") == .skipChapter)
+    @Test func theKeysOfTheSeriesReachTheirCommands() {
+        func action(_ key: String) -> Command? { KeyMap.command(keyCode: 0, characters: key, modifiers: []) }
+        #expect(action("x") == .skipIntro)
         #expect(action("t") == .cycleSleepTimer)
-        #expect(KeyBindings.all.contains { $0.chord == .char("x") && $0.text == .shortcutSkip })
-        #expect(KeyMap.action(keyCode: 7, characters: "X", modifiers: [.shift]) == .markIntro)
-        #expect(KeyBindings.all.contains { $0.chord == KeyChord(modifiers: .shift, key: .char("x")) && $0.text == .shortcutMarkIntro })
-        #expect(KeyBindings.all.contains { $0.chord == .char("t") && $0.text == .shortcutSleepTimer })
+        #expect(KeyMap.command(keyCode: 7, characters: "X", modifiers: [.shift]) == .markIntro)
     }
 }
 

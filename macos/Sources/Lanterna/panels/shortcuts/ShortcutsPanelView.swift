@@ -1,7 +1,8 @@
 import AppKit
+import LanternaCore
 
 /// The keyboard shortcuts panel: the same glass layer as the settings, wider, with the topics of
-/// `KeyBindings` listed in columns and the keys drawn as small key caps. Paints `ShortcutsPanelModel`; the
+/// the keyboard table listed in columns and the keys drawn as small key caps. Paints `ShortcutsPanelModel`; the
 /// model decides everything else. Port of `ShortcutsPanel::draw` in `windows/src/panels/shortcuts/shortcuts_panel.rs`.
 /// Built on first open, never at launch.
 final class ShortcutsPanelView: GlassPanelView {

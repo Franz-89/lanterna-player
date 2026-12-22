@@ -8,7 +8,7 @@
 //! - Records and enums: `PlaybackState`, `MediaInfo`, `MediaKind`, `ImageFormat`, `ImageDetails`,
 //!   `ImagePoint`, `ImageViewState`, `MediaProfile`, `KeyScope`, `KeepAwake`, `WindowLayout`, `BarSet`, `Artwork`, `SessionKind`,
 //!   `ResumePolicy`, `KindFormats`, `CommandContext`,
-//!   `CommandCapabilities`, `Track`, `TrackKind`, `Chapter`, `EndReason`,
+//!   `CommandCapabilities`, `Command`, `CommandSituation`, `ShortcutKey`, `KeyMods`, `KeyChord`, `Track`, `TrackKind`, `Chapter`, `EndReason`,
 //!   `SeekPrecision`, `Settings`, `SubtitleMode`, `WindowSize`, `WindowGeometry`, `Dirs`, `MpvOption`, and for 360
 //!   video `Projection`, `ProjectionKind`, `StereoLayout`, `ProjectionSource`, `ProjectionOverride`,
 //!   `ViewState`, and for two-lens cameras `DualFisheye`, `FisheyeLens`.
@@ -22,8 +22,9 @@
 //!   `initialView(projection:)`, `videoExtensions()`, `audioExtensions()`, `imageExtensions()`, `mediaKindOfPath(path:)`,
 //!   `mediaKinds()`, `openableFormats()`, `barSetShown(bar:framed:)`,
 //!   `mediaProfile(kind:duration:image:)`, `defaultMediaProfile()`, `keyScopeForState(hasMedia:profile:)`,
-//!   `keyScopeMatches(binding:active:)`, `keyScopeOverlaps(a:b:)`, `keepAwake(hasMedia:profile:paused:eofReached:slideshow:)`,
-//!   `commandCapabilities(context:)`,
+//!   `keepAwake(hasMedia:profile:paused:eofReached:slideshow:)`,
+//!   `commandCapabilities(context:)`, `commandForKey(key:mods:scope:)`, `resolveCommand(command:situation:)`,
+//!   `menuBarChord(command:)`, `shortcutGroups()`,
 //!   `isMediaFile(path:)`, `insta360TwinOf(path:)`, `nextTrackId(ids:current:allowOff:)`, `preferredLanguages()`,
 //!   `preferredLanguageOptions(current:)`, `applyPreferredLanguage(list:index:)`, `screenshotFileName(title:fallback:timestamp:)`.
 
@@ -33,6 +34,7 @@ mod chapters;
 mod error;
 mod functions;
 mod image_rules;
+mod input;
 mod intro;
 mod listener;
 mod look;
@@ -67,6 +69,7 @@ pub use cast::*;
 pub use error::*;
 pub use functions::*;
 pub use image_rules::*;
+pub use input::*;
 pub use intro::*;
 pub use listener::*;
 pub use media::*;

@@ -204,18 +204,6 @@ pub fn key_scope_for_state(has_media: bool, profile: MediaProfile) -> KeyScope {
     lc::media::profile::KeyScope::for_state(has_media, profile.into()).into()
 }
 
-/// Whether a shortcut bound in `binding` acts while `active` is the current scope.
-#[uniffi::export]
-pub fn key_scope_matches(binding: KeyScope, active: KeyScope) -> bool {
-    lc::media::profile::KeyScope::from(binding).matches(active.into())
-}
-
-/// Whether shortcuts bound in `a` and `b` can both act at the same time.
-#[uniffi::export]
-pub fn key_scope_overlaps(a: KeyScope, b: KeyScope) -> bool {
-    lc::media::profile::KeyScope::from(a).overlaps(b.into())
-}
-
 /// The bar set the window shows: the compact bar only in a framed compact window, the timeline bar otherwise.
 #[uniffi::export]
 pub fn bar_set_shown(bar: BarSet, framed: bool) -> BarSet {

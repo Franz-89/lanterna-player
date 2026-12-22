@@ -72,24 +72,26 @@ final class OrientGeometryTests: XCTestCase {
 }
 
 final class View360KeyTests: XCTestCase {
-    private func action(_ code: UInt16, _ chars: String?, _ mods: NSEvent.ModifierFlags) -> KeyAction? {
-        KeyMap.action(keyCode: code, characters: chars, modifiers: mods)
+    private func action(_ code: UInt16, _ chars: String?, _ mods: NSEvent.ModifierFlags) -> Command? {
+        KeyMap.command(keyCode: code, characters: chars, modifiers: mods)
     }
 
     func testOptionArrowsTurnTheView() {
-        XCTAssertEqual(action(KeyMap.left, nil, .option), .look(yaw: -1, pitch: 0))
-        XCTAssertEqual(action(KeyMap.right, nil, .option), .look(yaw: 1, pitch: 0))
-        XCTAssertEqual(action(KeyMap.up, nil, .option), .look(yaw: 0, pitch: 1))
-        XCTAssertEqual(action(KeyMap.down, nil, .option), .look(yaw: 0, pitch: -1))
+        XCTAssertEqual(action(KeyMap.left, nil, .option), .lookStep(yaw: -1, pitch: 0))
+        XCTAssertEqual(action(KeyMap.right, nil, .option), .lookStep(yaw: 1, pitch: 0))
+        XCTAssertEqual(action(KeyMap.up, nil, .option), .lookStep(yaw: 0, pitch: 1))
+        XCTAssertEqual(action(KeyMap.down, nil, .option), .lookStep(yaw: 0, pitch: -1))
         XCTAssertNil(action(KeyMap.left, nil, .control), "control + arrows are Mission Control's")
     }
 
     func testCommandPlusMinusZoomAndRResets() {
-        XCTAssertEqual(action(24, "=", .command), .zoomView(steps: 1))
-        XCTAssertEqual(action(24, "+", [.command, .shift]), .zoomView(steps: 1))
-        XCTAssertEqual(action(27, "-", .command), .zoomView(steps: -1))
+        XCTAssertEqual(action(24, "=", .command), .zoomView(1))
+        XCTAssertEqual(action(24, "+", [.command, .shift]), .zoomView(1))
+        XCTAssertEqual(action(27, "-", .command), .zoomView(-1))
         XCTAssertEqual(action(15, "r", []), .resetView)
-        XCTAssertTrue(KeyAction.resetView.needs360 && KeyAction.zoomView(steps: 1).needs360)
-        XCTAssertFalse(KeyAction.togglePause.needs360)
+        let flat = CommandSituation(
+            hasMedia: true, profile: mediaProfile(kind: .video, duration: 100, image: nil), is360: false, paused: false, casting: false)
+        XCTAssertNil(resolveCommand(command: .resetView, situation: flat), "a flat video leaves the keys of the view alone")
+        XCTAssertNil(resolveCommand(command: .zoomView(1), situation: flat))
     }
 }

@@ -147,7 +147,7 @@ final class LoopOnTheSeekBarTests: XCTestCase {
         let options = MenuModel.pictureOptions(s)
         guard case .item(.toggleFillScreen, _, let checked, let enabled, let key) = options[0] else { Issue.record("no fill item"); return }
         #expect(checked && enabled)
-        #expect(key == MenuKey(KeyChord.char("z")))
+        #expect(key == MenuKey(key: "z"))
         #expect(MenuModel.rotations(s).map(\.title) == ["0°", "90°", "180°", "270°"])
         #expect(MenuModel.rotations(s).compactMap { if case .item(_, let t, true, _, _) = $0 { t } else { nil } } == ["90°"])
         for edit in [{ (s: inout MenuState) in s.profile = mediaProfile(kind: .audio, duration: 0, image: nil) }, { (s: inout MenuState) in s.is360 = true }] {
@@ -178,12 +178,12 @@ final class LoopOnTheSeekBarTests: XCTestCase {
             let items = MenuModel.playbackExtras(s)
             guard case .item(.repeatAb, let title, let c, true, let k) = items[0] else { Issue.record("no A-B item"); return }
             #expect(title == Strings.text(key) && c == checked)
-            #expect(k == MenuKey(KeyChord.char("b")))
+            #expect(k == MenuKey(key: "b"))
             // One file: nothing to shuffle, but the playlist still opens.
             guard case .item(.toggleShuffle, _, _, false, _) = items[1], case .item(.openPlaylist, _, _, true, let pk) = items[2] else {
                 Issue.record("wrong shuffle or playlist entry"); return
             }
-            #expect(pk == MenuKey(KeyChord.char("p", .command)))
+            #expect(pk == MenuKey(key: "p", modifiers: .command))
         }
         s.playlistCount = 3
         s.shuffled = true
@@ -208,12 +208,12 @@ final class LoopOnTheSeekBarTests: XCTestCase {
     }
 
     @Test func theNewKeysAreInTheTable() {
-        #expect(KeyMap.action(keyCode: 255, characters: "b", modifiers: []) == .repeatAb)
-        #expect(KeyMap.action(keyCode: 255, characters: "z", modifiers: []) == .toggleFillScreen)
-        #expect(KeyMap.action(keyCode: 255, characters: "p", modifiers: []) == .previousFile)
-        #expect(KeyMap.action(keyCode: 255, characters: "p", modifiers: .command) == nil)
-        #expect(MenuKey.of(.playlist) == MenuKey(KeyChord.char("p", .command)))
-        let groups = ShortcutGroups.from(KeyBindings.all)
+        #expect(KeyMap.command(keyCode: 255, characters: "b", modifiers: []) == .repeatAb)
+        #expect(KeyMap.command(keyCode: 255, characters: "z", modifiers: []) == .toggleFillScreen)
+        #expect(KeyMap.command(keyCode: 255, characters: "p", modifiers: []) == .previousFile)
+        #expect(KeyMap.command(keyCode: 255, characters: "p", modifiers: .command) == nil)
+        #expect(MenuKey.of(.playlist) == MenuKey(key: "p", modifiers: .command))
+        let groups = ShortcutGroups.current()
         let video = groups.first { $0.title == Strings.text(.menuVideo) }
         #expect(video?.entries.map(\.description) == [Strings.text(.shortcutFillScreen)])
         #expect(video?.entries.first?.alternatives == [["Z"]])
