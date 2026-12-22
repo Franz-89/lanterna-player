@@ -5,16 +5,17 @@ description: How core recognises still and animated images from their content, w
 tags: [core, image, formats, playback]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T23:47:01+01:00
-covers: [core/src/image.rs, core/src/image/**, core/src/engine/player/image_view.rs, core/tests/integration/image.rs]
-src_hash: 93056ce25412
+timestamp: 2026-12-22T07:35:05+01:00
+covers: [core/src/image.rs, core/src/image/**, core/src/engine/player/image_view.rs, core/tests/integration/image.rs, core/tests/fixtures/image/**]
+src_hash: 6771764df118
 ---
 PURPOSE: open photos and animations in the same window and mpv instance as videos, with rules of their own kept out of the video code.
 ENTRY: core/src/image/sniff.rs `sniff(path) → Option<Sniffed>`; format.rs `ImageFormat`, `format_of_path`; orientation.rs `rotation`; playback.rs `load_options`, `has_timeline`. Called by `Shared::load_plan` / `load_file` / `on_preloaded` (core/src/engine/player/load.rs).
 FLOW:
 1. `load_plan`: path not an address and extension not a known video or audio one → `sniff` before the playback lock. `Some` → image plan (no Insta360, no split, no 360 detection); `None` → loads like any other file (MP4 named .gif plays as video, text named .jpg fails with an error).
+   `ImageFormat::needs_conversion` (JPEG XL, SVG, CUR) → `image::prepare::prepare` converts here too: PNG, APNG or ICO in `<cache_dir>/images/<file_key>/picture-<version>.<ext>`, found again on the next open; `Sniffed` then describes the converted file with the original `format`.
 2. `load_file` sends `loadfile` with `load_options`; `FileCtx::image` keeps `Sniffed`.
-3. `on_preloaded`: `media_kind_from_tracks(tracks, sniffed)` → `MediaKind::Image`; ICO → `vid` = largest `demux-w`; no file preferences, resume, track choice.
+3. `on_preloaded`: `media_kind_from_tracks(tracks, sniffed)` → `MediaKind::Image`; ICO and CUR → `vid` = largest `demux-w`; no file preferences, resume, track choice.
 4. `MediaInfo.image` = `ImageDetails`; `duration` = one pass when `has_timeline`, else 0; `video_rotation` from EXIF orientation.
 DATA: `Sniffed { format, animated, frame_count, loop_count (0 = forever, n = passes), duration of one pass, orientation 1..=8 }`. Nothing is stored: `FileCtx::key` is None for images, so no resume, recent entry, rotation or speed is remembered.
 CONTRACT:
@@ -22,6 +23,9 @@ CONTRACT:
 - Zoom and pan: apps send `Player::zoom_image(factor, cursor)`, `pan_image`, `toggle_image_actual_size`, `reset_image_view` and read `image_view() → ImageViewState { scale, fit, pannable }` (None for other files and in a 360 view). Units are physical pixels, cursor from viewport top left. Maths in core/src/image/view.rs (no mpv); core/src/engine/player/image_view.rs turns it into file-local `video-zoom`, `video-pan-x/y`. Viewport comes from mpv `osd-dimensions`, image size from `video-params`: apps report nothing.
 - Slideshow: `Player::set_slideshow(on) → running`, `PlaybackState::slideshow`, setting `slideshow_interval_secs` (1..=3600, default 5). Clock in core/src/image/slideshow.rs, checked by the event thread, which steps by itself: apps only show the state.
 RULES:
+- Converted picture: mpv gets the cached file, everything apps see (path, title, playlist, statistics) is the original (`FileCtx::converted_from`); `ImageDetails.converted` tells. A failed conversion is logged and the original goes to mpv, which fails with the events of any damaged picture.
+- Converters (core/src/image/convert/): sizes checked before pixels are allocated, a decoder panic is an error, `CONVERTER_VERSION` goes up when their output changes. JPEG XL: colour written as `cICP` when PNG can name it, else `iCCP`; more than 8 bits → 16. SVG: long side 4096 (own size when larger, up to 8192), transparent background, references outside the file never followed (a UNC path would make Windows contact a server), system fonts loaded once and only for drawings with text.
+- Cache: 1 GiB, 30 days without use, least used first; pruning shared with thumbnails (core/src/common/file_cache.rs).
 - Fit shrinks big pictures and never enlarges small ones (mpv's own fit does ∴ negative `video-zoom`). Scale 1 = one image pixel per screen pixel. Zooming out ends in Fit; max = max(8, 32 × fit). Every load, rotation and return from 360 starts at Fit.
 - Zoom commands only store the view; the `lanterna-view` thread pushes it, so fast wheel and drag coalesce. First values are set in the preload hook ∴ a small picture never flashes enlarged.
 - `panscan` and aspect chosen for videos are off for images (per-file options) and return with the next video.
@@ -44,5 +48,5 @@ GOTCHAS:
 - `BufReader::seek` drops its buffer: short skips go through `seek_rel`, which stays in the buffer.
 - TGA has no size before decoding: `on_file_loaded` asks mpv.
 - FFmpeg plays the GIF loop count as passes, browsers as repeats after the first; `loop_count` follows browsers.
-CHANGE: new format mpv reads → `IMAGE_EXTENSIONS`, `ImageFormat`, `sniff`, macos/ffi mirror, decoder list test in core/tests/integration/playback.rs. Verify `cargo test -p lanterna-core image`.
+CHANGE: new format mpv does not read → the same list plus `needs_conversion` and a converter. New format mpv reads → `IMAGE_EXTENSIONS`, `ImageFormat`, `sniff`, macos/ffi mirror, decoder list test in core/tests/integration/playback.rs. Verify `cargo test -p lanterna-core image`.
 SEE: features/media-formats, features/playback-engine, features/playlist, features/resume-recent, features/video-360

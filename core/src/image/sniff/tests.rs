@@ -330,3 +330,85 @@ fn a_long_gif_is_read_once() {
     );
     assert!(read.get() < size + size / 2, "{} of {size}", read.get());
 }
+
+#[test]
+fn jxl_cur_and_svg_signatures_and_disambiguation() {
+    // JPEG XL: naked codestream and ISO BMFF container.
+    assert_eq!(
+        sniff_bytes(&[0xFF, 0x0A, 0x00, 0x00], "pic.jxl"),
+        Some(Sniffed::still(ImageFormat::JpegXl, 1))
+    );
+    assert_eq!(
+        sniff_bytes(
+            &[
+                0x00, 0x00, 0x00, 0x0C, 0x4A, 0x58, 0x4C, 0x20, 0x0D, 0x0A, 0x87, 0x0A, 0x00
+            ],
+            "box.bin"
+        ),
+        Some(Sniffed::still(ImageFormat::JpegXl, 1))
+    );
+
+    // CUR: type 2, count in 1..=256, reserved byte 9 == 0.
+    let mut cur = [0u8; 22];
+    cur[2] = 2;
+    cur[4] = 1;
+    assert_eq!(
+        sniff_bytes(&cur, "arrow.cur"),
+        Some(Sniffed::still(ImageFormat::Cur, 1))
+    );
+    // TGA with image type 2 and non-zero byte 9 (or count 0) stays TGA.
+    let mut tga = [0u8; 18];
+    tga[2] = 2;
+    tga[4] = 1;
+    tga[9] = 1;
+    assert_eq!(
+        sniff_bytes(&tga, "image.tga"),
+        Some(Sniffed::still(ImageFormat::Tga, 1))
+    );
+    let mut tga_zero_count = [0u8; 18];
+    tga_zero_count[2] = 2;
+    assert_eq!(
+        sniff_bytes(&tga_zero_count, "truecolor.tga"),
+        Some(Sniffed::still(ImageFormat::Tga, 1))
+    );
+
+    // SVG: optional BOM + whitespace, XML header, <svg> or <ns:svg>.
+    assert_eq!(
+        sniff_bytes(
+            b"\xEF\xBB\xBF  \n<?xml version=\"1.0\"?><svg width=\"1\"/>",
+            "a.bin"
+        ),
+        Some(Sniffed::still(ImageFormat::Svg, 1))
+    );
+    assert_eq!(
+        sniff_bytes(
+            b"<ns:svg xmlns:ns=\"http://www.w3.org/2000/svg\"></ns:svg>",
+            "b.svg"
+        ),
+        Some(Sniffed::still(ImageFormat::Svg, 1))
+    );
+
+    // HTML with an inline <svg> is not an image.
+    assert_eq!(
+        sniff_bytes(
+            b"<!DOCTYPE html><html><body><svg></svg></body></html>",
+            "page.html"
+        ),
+        None
+    );
+    assert_eq!(
+        sniff_bytes(b"  <html lang=\"en\"><svg></svg></html>", "page.svg"),
+        None
+    );
+
+    // Gzipped SVG only matches with .svgz or .svg extension.
+    assert_eq!(
+        sniff_bytes(&[0x1F, 0x8B, 0x08, 0x00], "vector.svgz"),
+        Some(Sniffed::still(ImageFormat::Svg, 1))
+    );
+    assert_eq!(
+        sniff_bytes(&[0x1F, 0x8B, 0x08, 0x00], "vector.svg"),
+        Some(Sniffed::still(ImageFormat::Svg, 1))
+    );
+    assert_eq!(sniff_bytes(&[0x1F, 0x8B, 0x08, 0x00], "archive.gz"), None);
+}

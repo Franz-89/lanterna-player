@@ -21,6 +21,8 @@ pub(super) struct FileCtx {
     pub(super) kind: Option<MediaKind>,
     /// Image facts sniffed before loading (`None` for video, audio and addresses).
     pub(super) image: Option<crate::image::Sniffed>,
+    /// Original file path when mpv was given a converted copy instead of the source file.
+    pub(super) converted_from: Option<String>,
     /// The slideshow timer was already armed for the loaded image on its first `PlaybackRestart`.
     pub(super) slideshow_shown: bool,
     /// Start target just applied; saves are skipped until playback reaches it.
@@ -87,6 +89,7 @@ impl FileCtx {
             .clone()
             .or_else(|| self.preview.as_ref().map(|p| p.identity.clone()))
             .or_else(|| self.joined_path.clone())
+            .or_else(|| self.converted_from.clone())
     }
 
     pub(super) fn is_loaded_at(&self, expected: Instant) -> bool {
@@ -251,6 +254,8 @@ pub(super) struct Shared {
     pub(super) state_dirty: AtomicBool,
     /// The profile data folder (where the generated hooks are kept).
     pub(super) data_dir: PathBuf,
+    /// Cache folder (converted images live in `cache_dir/images`).
+    pub(super) cache_dir: PathBuf,
     /// The log-colour conversion that is in mpv now.
     pub(super) log: Mutex<LogApplied>,
     /// Held while mpv's `glsl-shaders` list is read and written back: the log hook and the 360 shader share it.

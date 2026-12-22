@@ -108,6 +108,7 @@ fn player(mpv: &str, dir: &Path) -> Arc<Player> {
         ],
         settings,
         Arc::new(Quiet),
+        None,
     )
     .unwrap()
 }

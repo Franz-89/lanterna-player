@@ -102,6 +102,7 @@ fn make(mpv: &str, dir: &Path, rec: &Arc<Recorder>) -> Arc<Player> {
         }],
         settings,
         rec.clone(),
+        None,
     )
     .unwrap()
 }
@@ -206,6 +207,7 @@ fn errors_are_mapped() {
         vec![],
         load_settings(dir.path().to_string_lossy().into_owned(), None).unwrap(),
         rec,
+        None,
     );
     assert!(matches!(err, Err(LanternaError::LibraryLoad { .. })));
 
