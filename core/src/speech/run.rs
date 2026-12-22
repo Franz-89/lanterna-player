@@ -10,15 +10,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use super::auto_translate::Local;
 use super::catalog::{CpuCheck, TranslationModel};
 use super::events::{EventQueue, ReplySender};
-use super::generation::{GenerationEvent, GenerationFailure, GenerationOutcome, GenerationPhase};
+use super::generation::{GenerationFailure, GenerationOutcome};
 use super::install::{InstallError, Part};
 use super::model_policy::Hardware;
 use super::process::{ManagedChild, ServerSlot};
 use super::source::TrackSource;
 use super::translate::TranslateFail;
-use super::translation::{
-    TranslationEvent, TranslationFailure, TranslationOutcome, TranslationPhase,
-};
+use super::translation::{TranslationFailure, TranslationOutcome};
 
 /// Where a generation is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -362,46 +360,6 @@ pub enum TranslateEvent {
     CredentialsCleaned,
 }
 
-impl SpeechEvent {
-    /// What the generation loop reports, as the event of the run `session`.
-    pub(super) fn of_generation(session: u64, event: GenerationEvent) -> SpeechEvent {
-        match event {
-            GenerationEvent::Phase(phase) => SpeechEvent::Phase {
-                session,
-                phase: match phase {
-                    GenerationPhase::Generating => Phase::Generating,
-                    GenerationPhase::Waiting => Phase::Waiting,
-                },
-            },
-            GenerationEvent::Progress(percent) => SpeechEvent::Progress { session, percent },
-            GenerationEvent::Track { srt, language } => SpeechEvent::Track {
-                session,
-                srt,
-                language,
-            },
-            GenerationEvent::Measured(rtf) => SpeechEvent::Measured { session, rtf },
-        }
-    }
-}
-
-impl TranslateEvent {
-    /// What the translation loop reports, as the event of the run `session`.
-    pub(super) fn of_translation(session: u64, event: TranslationEvent) -> TranslateEvent {
-        match event {
-            TranslationEvent::Phase(phase) => TranslateEvent::Phase {
-                session,
-                phase: match phase {
-                    TranslationPhase::Translating => TPhase::Translating,
-                    TranslationPhase::Waiting => TPhase::Waiting,
-                },
-            },
-            TranslationEvent::Progress(percent) => TranslateEvent::Progress { session, percent },
-            TranslationEvent::Covered(ranges) => TranslateEvent::Covered { session, ranges },
-            TranslationEvent::Track(srt) => TranslateEvent::Track { session, srt },
-        }
-    }
-}
-
 /// The queue between the speech threads and the window (see [`EventQueue`]).
 pub type SpeechEvents = EventQueue<SpeechEvent>;
 
@@ -486,6 +444,7 @@ pub fn models_busy(generating: Option<Phase>, translating: Option<TPhase>) -> bo
 
 /// Runs `work` and gives its result, or `on_panic` when it panicked: the window waits for the end of
 /// every run, so a panic must end it like any other failure.
+#[cfg(feature = "pinned-download")]
 pub(super) fn guarded<T>(what: &str, session: u64, on_panic: T, work: impl FnOnce() -> T) -> T {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).unwrap_or_else(|_| {
         log::error!("{what}: run {session} panicked");

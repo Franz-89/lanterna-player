@@ -12,8 +12,8 @@ use std::time::Duration;
 use super::catalog::{ModelChoice, WhisperModel, missing_components};
 use super::coord::Feed;
 use super::generation::{
-    GenerationConfig, GenerationRuntime, SERVER_READY_TIMEOUT, StartFailure,
-    lookup_generation_cache, run_generation,
+    GenerationConfig, GenerationEvent, GenerationPhase, GenerationRuntime, SERVER_READY_TIMEOUT,
+    StartFailure, lookup_generation_cache, run_generation,
 };
 use super::model_policy::{Gpu, Hardware, Placement, effective_speech_choice, pick_model};
 use super::platform::{Ask, EnginePlan, Platform, Sentence, download};
@@ -179,9 +179,29 @@ fn run<P: Platform>(platform: &P, cfg: &Config<P>) -> Outcome {
         cpu_only: gpu == Gpu::None,
     };
     run_generation(&generation, &mut runtime, |event| {
-        platform.send(SpeechEvent::of_generation(cfg.session, event));
+        platform.send(event_of(cfg.session, event));
     })
     .into()
+}
+
+/// What the loop reports, as the event of the run `session`.
+fn event_of(session: u64, event: GenerationEvent) -> SpeechEvent {
+    match event {
+        GenerationEvent::Phase(phase) => SpeechEvent::Phase {
+            session,
+            phase: match phase {
+                GenerationPhase::Generating => Phase::Generating,
+                GenerationPhase::Waiting => Phase::Waiting,
+            },
+        },
+        GenerationEvent::Progress(percent) => SpeechEvent::Progress { session, percent },
+        GenerationEvent::Track { srt, language } => SpeechEvent::Track {
+            session,
+            srt,
+            language,
+        },
+        GenerationEvent::Measured(rtf) => SpeechEvent::Measured { session, rtf },
+    }
 }
 
 /// What the generation loop needs around it: the graphics-card start with its fallback to the

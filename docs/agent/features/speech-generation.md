@@ -5,9 +5,9 @@ description: The shared engine of the Generate subtitles feature - whisper-serve
 tags: [speech, whisper, subtitles, cache]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T19:37:00+01:00
+timestamp: 2026-12-22T19:46:05+01:00
 covers: [core/src/speech/whisper.rs, core/src/speech/whisper/**, core/src/speech/process.rs, core/src/speech/process/**, core/src/speech/runtime.rs, core/src/speech/runtime/**, core/src/speech/generation.rs, core/src/speech/generation/**, core/src/speech/planner.rs, core/src/speech/planner/**, core/src/speech/srt.rs, core/src/speech/srt/**, core/src/speech/cache.rs, core/src/speech/cache/**, core/src/speech/sidecar.rs, core/src/speech/sidecar/**, core/src/speech/coord.rs, core/src/speech/coord/**, core/src/speech/events.rs, core/src/speech/events/**, core/src/speech/source.rs, core/src/speech/source/**, core/src/speech/lang.rs, core/src/speech/lang/**, core/src/speech/run.rs, core/src/speech/run/**, core/src/speech/platform.rs, core/src/speech/platform/**, core/src/speech/server.rs, core/src/speech/worker.rs, core/src/speech/worker/**, core/src/speech/mod.rs]
-src_hash: f959ba76e6d2
+src_hash: 87154e65ea0f
 ---
 PURPOSE: turn the audio of a local video into subtitles on the user's PC (whisper.cpp), ahead of the playback position, so a film with no subtitles can be watched. Core holds the whole run, thread included; each app gives it a `Platform` (start a tied process, hardware facts, words, a question, a download), draws what the events say and adds the track to mpv.
 ENTRY: core/src/speech/mod.rs (module list, `SpeechError`, re-exports `SubtitleCache`, `cache_key`, `Cue`, `Transcript`); the types every run and window share are in `run.rs`

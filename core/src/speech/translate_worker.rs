@@ -33,8 +33,8 @@ use super::server::{self, ServerStart};
 use super::source::TrackSource;
 use super::translate::{ChatClient, LocalHttp, describe_failure, translate_failure};
 use super::translation::{
-    CalibrationRun, TranslationConfig, TranslationRuntime, TranslationSource, run_cpu_calibration,
-    run_translation,
+    CalibrationRun, TranslationConfig, TranslationEvent, TranslationPhase, TranslationRuntime,
+    TranslationSource, run_cpu_calibration, run_translation,
 };
 
 /// How long a started server may take to load its model.
@@ -172,6 +172,22 @@ fn unavailable_outcome(why: Why) -> TOutcome {
         TOutcome::NotReady
     } else {
         TOutcome::Declined
+    }
+}
+
+/// What the loop reports, as the event of the run `session`.
+fn event_of(session: u64, event: TranslationEvent) -> TranslateEvent {
+    match event {
+        TranslationEvent::Phase(phase) => TranslateEvent::Phase {
+            session,
+            phase: match phase {
+                TranslationPhase::Translating => TPhase::Translating,
+                TranslationPhase::Waiting => TPhase::Waiting,
+            },
+        },
+        TranslationEvent::Progress(percent) => TranslateEvent::Progress { session, percent },
+        TranslationEvent::Covered(ranges) => TranslateEvent::Covered { session, ranges },
+        TranslationEvent::Track(srt) => TranslateEvent::Track { session, srt },
     }
 }
 
@@ -452,7 +468,7 @@ impl<P: Platform> Run<'_, P> {
             covered_after_progress: true,
         };
         run_translation(&config, server, |event| {
-            self.send(TranslateEvent::of_translation(cfg.session, event));
+            self.send(event_of(cfg.session, event));
         })
         .into()
     }
