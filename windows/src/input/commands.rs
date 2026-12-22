@@ -260,22 +260,11 @@ impl App {
         if info.chapters.is_empty() {
             return;
         }
-        let pos = self.st.position;
-        // Chapter playing now; going back more than 3 s into it restarts it instead of going to the previous one.
-        let current = info
-            .chapters
-            .iter()
-            .rposition(|c| c.start <= pos + 0.05)
-            .unwrap_or(0);
-        let target = if delta > 0 {
-            if current + 1 >= info.chapters.len() {
-                return;
-            }
-            current + 1
-        } else if pos - info.chapters[current].start > 3.0 {
-            current
-        } else {
-            current.saturating_sub(1)
+        let starts: Vec<f64> = info.chapters.iter().map(|c| c.start).collect();
+        let Some(target) =
+            lanterna_core::media::chapters::step_target(&starts, self.st.position, delta > 0)
+        else {
+            return;
         };
         let title = info.chapters[target].title.clone();
         if delta > 0 {

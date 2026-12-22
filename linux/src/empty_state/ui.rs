@@ -46,7 +46,7 @@ impl Inner {
         self.set_image_mode(false);
         // The next picture opens a window of its own size, not the one that followed a picture.
         if let Some(sizing) = crate::window::SIZING.with(|s| s.borrow().upgrade()) {
-            sizing.begin_file(false);
+            sizing.begin_file(false, false);
         }
         self.forget_projection();
         self.cancel_click();

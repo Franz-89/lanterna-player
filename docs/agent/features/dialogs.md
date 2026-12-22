@@ -5,16 +5,16 @@ description: Open-file pickers and the dark two-button confirmation dialogs on e
 tags: [dialogs, open, confirm]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T06:51:26+01:00
+timestamp: 2026-12-22T08:10:12+01:00
 covers: [windows/src/dialogs/**, windows/src/dialogs.rs, macos/Sources/Lanterna/dialogs/**, linux/src/dialogs/**, linux/src/dialogs.rs]
-src_hash: 57d131199156
+src_hash: 7451a685c90d
 ---
 PURPOSE: let the user pick media (several files make one playlist) or a subtitle file, enter a direct HTTP(S) address on Windows and Linux, and answer a yes/no style question in the app's own dark look instead of a light system message box. Questions come from other features (speech download, model deletion, translation offer, cast firewall).
 ENTRY: Windows `dialogs::{pick_file, take_picked, ask, ask_with_check, ask_unless_stopped}` (`windows/src/dialogs.rs`, `dialogs/picker.rs`, `dialogs/confirm/show.rs`); Linux `Inner::{open_dialog, pick_file}` (`linux/src/dialogs/ui.rs`), `confirm::{ask, ask_linked, ask_with_check}`; macOS `AppDelegate.chooseFile` (`macos/Sources/Lanterna/app/AppDelegate+Open.swift`), `ConfirmDialog` (`macos/Sources/Lanterna/dialogs/ConfirmDialog.swift`).
 FLOW:
 1. Open (Windows): `pick_file(hwnd, message, PickKind::{Media, Subtitles})` spawns thread `lanterna-open-dialog` (COM apartment, `IFileOpenDialog`, multi-select, file-system paths only), stores the choice in `PICKED`, posts `message`; the UI thread calls `on_file_picked` → `take_picked` → `open_paths` (media) or `load_subtitles` (first file only). Paths are kept as the file system holds them (NTFS allows unpaired surrogates).
 2. Open (Linux): `gtk::FileDialog` built by `open::dialog()` (filters Video/Audio from `VIDEO_EXTENSIONS` / `AUDIO_EXTENSIONS`, the same lists as the folder playlist), modal to the window; `dialog_open` flag blocks a second one; a non-local result (sftp://, trash://) shows the `not_local` error, cancel does nothing. Drops: `open::` picks every video/audio file (several become a playlist) else the first file.
-3. Open (macOS): non-modal `NSOpenPanel` (playback keeps running), multi-select, no directories, accessory `FilterPopUp` (all media, video, audio, every file); `MediaFiles.request(from:)` turns URLs into an open request.
+3. Open (macOS): non-modal `NSOpenPanel` (playback keeps running), multi-select, no directories, accessory `FilterPopUp` (all media, video, audio, every file); the subtitle and LUT panels of the menus carry a `FileTypePopUp` (the wanted kind, then All files); `MediaFiles.request(from:)` turns URLs into an open request.
 4. Confirm: caller passes text and `Buttons`; the dialog returns the answer (agree = first, default button).
 5. Windows `confirm::show*` builds a modal child-window dialog owned by the caller's window with its own message loop on the calling thread (real child controls, so focus, hit testing and screen readers work; composition layer paints it); `ask` blocks, so call it from a worker thread. On failure it falls back to the system task dialog `system_ask` with the same words.
 6. `ask_unless_stopped(…, stop)`: for a question belonging to a cancellable worker run; when the flag is set the dialog is not opened, or closes within a fraction of a second, answer no.

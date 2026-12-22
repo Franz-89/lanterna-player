@@ -257,6 +257,7 @@ fn spoken_clip_with_late_subtitle_is_synchronized_and_undone() {
             .to_vec(),
         settings,
         listener.clone(),
+        None,
     )
     .unwrap();
     let path = clip.to_string_lossy().into_owned();
@@ -342,6 +343,7 @@ fn without_ffmpeg_the_run_is_refused_at_once() {
         vec![],
         settings,
         listener,
+        None,
     )
     .unwrap();
     let watch = Arc::new(Watch::default());

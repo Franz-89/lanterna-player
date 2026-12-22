@@ -40,10 +40,7 @@ impl Player {
             if !f.loaded {
                 return Ok(None);
             }
-            let source = f
-                .address
-                .clone()
-                .or_else(|| f.preview.as_ref().map(|p| p.identity.clone()));
+            let source = f.source_path();
             (source, f.generation)
         };
         let mpv = &s.mpv;

@@ -14,6 +14,9 @@ pub struct PlayerConfig {
     pub settings: Settings,
     /// Profile data directory for `resume.json`, `recent.json` and the shader cache.
     pub data_dir: PathBuf,
+    /// Cache directory for derived files such as converted pictures (`cache_dir/images`).
+    /// Defaults to `data_dir`.
+    pub cache_dir: PathBuf,
     /// Thresholds for resuming a stored position.
     pub resume_rules: ResumeRules,
     /// Draw through libmpv's render API instead of a native window (`vo=libmpv`, no `wid`). The
@@ -29,6 +32,7 @@ impl PlayerConfig {
             wid: None,
             mpv_options: Vec::new(),
             settings: Settings::default(),
+            cache_dir: data_dir.clone(),
             data_dir,
             resume_rules: ResumeRules::default(),
             render_api: false,
@@ -86,6 +90,8 @@ pub struct ImageDetails {
     pub animated: bool,
     pub frame_count: Option<u32>,
     pub loop_count: Option<u32>,
+    /// True when core converted the source file into a cached PNG or ICO before handing it to mpv.
+    pub converted: bool,
 }
 
 /// Facts about the file that was just loaded.

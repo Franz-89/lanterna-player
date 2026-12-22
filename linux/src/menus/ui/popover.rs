@@ -146,6 +146,8 @@ impl Inner {
             slideshow_interval_secs: settings.slideshow_interval_secs,
             image_view: self.image_view_state(),
             log_colors: self.controller.log_colors(),
+            chapters: self.menu_chapters(),
+            chapter_current: self.gear_chapter(st.position),
             audio_devices,
             audio_device: settings.audio_device.clone().filter(|name| name != "auto"),
             clearer_dialogue: settings.clearer_dialogue,
@@ -212,6 +214,11 @@ impl Inner {
         set("image-zoom", String::new().to_variant());
         set("slideshow", state.slideshow.to_variant());
         set("log-colors", String::new().to_variant());
+        set(
+            "load-lut",
+            state.log_colors.lut_path().is_some().to_variant(),
+        );
+        set("chapter", NONE_I64.to_variant());
         let mut available = Vec::new();
         check_availability(&entries, &mut available);
         for (name, enabled) in available {

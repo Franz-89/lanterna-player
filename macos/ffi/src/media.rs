@@ -126,6 +126,9 @@ pub enum ImageFormat {
     JpegLs,
     Dpx,
     Xwd,
+    JpegXl,
+    Svg,
+    Cur,
 }
 
 mirror_enum!(
@@ -155,6 +158,9 @@ mirror_enum!(
     JpegLs,
     Dpx,
     Xwd,
+    JpegXl,
+    Svg,
+    Cur,
 );
 
 /// Image-specific facts about a loaded image file.
@@ -164,6 +170,8 @@ pub struct ImageDetails {
     pub animated: bool,
     pub frame_count: Option<u32>,
     pub loop_count: Option<u32>,
+    #[uniffi(default = false)]
+    pub converted: bool,
 }
 
 /// Point in viewport physical pixels (origin at the viewport's top-left).
@@ -198,6 +206,7 @@ impl From<lc::ImageDetails> for ImageDetails {
             animated: d.animated,
             frame_count: d.frame_count,
             loop_count: d.loop_count,
+            converted: d.converted,
         }
     }
 }
@@ -209,6 +218,7 @@ impl From<ImageDetails> for lc::ImageDetails {
             animated: d.animated,
             frame_count: d.frame_count,
             loop_count: d.loop_count,
+            converted: d.converted,
         }
     }
 }

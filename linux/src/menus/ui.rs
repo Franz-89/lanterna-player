@@ -22,6 +22,9 @@ use crate::{i18n, theme};
 
 mod actions;
 mod popover;
+mod route;
+
+use route::route;
 
 /// Applies a choice; false when it was refused (the radio state then stays as it was).
 type Handler = Box<dyn Fn(&Rc<Inner>, &glib::Variant) -> bool>;
@@ -39,106 +42,6 @@ pub(crate) struct Menus {
     /// The list of TVs, opened at the cast button of the bar.
     cast: gtk::PopoverMenu,
     actions: gio::SimpleActionGroup,
-}
-
-/// Action name and target of an entry.
-fn route(action: &Action) -> (&'static str, Option<glib::Variant>) {
-    match action {
-        Action::Audio(id) => ("player.audio", Some(id.to_variant())),
-        Action::Subtitle(id) => ("player.subtitle", Some(id.unwrap_or(-1).to_variant())),
-        Action::LoadSubtitles => ("player.load-subtitles", None),
-        Action::SecondarySubtitle(id) => (
-            "player.secondary-subtitle",
-            Some(id.unwrap_or(-1).to_variant()),
-        ),
-        Action::SecondaryDelay(step) => (
-            "player.secondary-delay",
-            Some(step.unwrap_or(NONE_I64).to_variant()),
-        ),
-        Action::SecondaryPosition(position) => (
-            "player.secondary-position",
-            Some(i64::from(*position).to_variant()),
-        ),
-        Action::ShowOriginalSubtitle(_) => ("player.show-original", None),
-        Action::SubtitleSync => ("player.subtitle-sync", None),
-        Action::UndoSubtitleSync => ("player.undo-subtitle-sync", None),
-        Action::SubtitleDelay(step) => ("player.sub-delay", Some(step.to_variant())),
-        Action::Speed(v) => ("player.speed", Some(v.to_variant())),
-        Action::Aspect(a) => ("player.aspect", Some(a.key().to_variant())),
-        Action::Projection(choice) => (
-            "player.projection",
-            Some(menus::projection_key(*choice).to_variant()),
-        ),
-        Action::ResetView => ("player.reset-view", None),
-        Action::ToggleLevelHorizon => ("player.level-horizon", None),
-        Action::OpenFile => ("player.open", None),
-        Action::VolumePassthrough => ("player.disabled", None),
-        Action::OpenAddress => ("player.open-address", None),
-        Action::ShowStatistics => ("player.statistics", None),
-        Action::PhoneRemote => ("player.phone-remote", None),
-        Action::OpenSettings => ("player.settings", None),
-        Action::OpenAbout => ("player.about", None),
-        Action::TogglePip => ("player.pip", None),
-        Action::Screenshot => ("player.screenshot", None),
-        Action::DelayValue => ("player.disabled", None),
-        Action::ResetSubtitleDelay => ("player.reset-sub-delay", None),
-        Action::ResetAudioDelay => ("player.reset-audio-delay", None),
-        Action::SubtitleSize(size) => (
-            "player.sub-size",
-            Some(menus::subtitle_size_key(*size).to_variant()),
-        ),
-        Action::ToggleSubtitleBackground => ("player.sub-background", None),
-        Action::ToggleKeepSubStyle => ("player.keep-sub-style", None),
-        Action::Repeat(mode) => ("player.repeat", Some(menus::repeat_key(*mode).to_variant())),
-        Action::RepeatAb => ("player.repeat-ab", None),
-        Action::ToggleShuffle => ("player.shuffle", None),
-        Action::OpenPlaylist => ("player.playlist", None),
-        Action::MarkIntroStart => ("player.mark-intro-start", None),
-        Action::MarkIntroEnd => ("player.mark-intro-end", None),
-        Action::ClearIntro => ("player.clear-intro", None),
-        Action::SleepSetting(setting) => (
-            "player.sleep-setting",
-            Some(menus::sleep_setting_key(*setting).to_variant()),
-        ),
-        Action::SleepAction(action) => (
-            "player.sleep-action",
-            Some(menus::sleep_action_key(*action).to_variant()),
-        ),
-        Action::ToggleFillScreen => ("player.fill-screen", None),
-        Action::PreviousFile => ("player.previous-file", None),
-        Action::NextFile => ("player.next-file", None),
-        Action::ToggleSlideshow => ("player.slideshow", None),
-        Action::SlideshowInterval(secs) => (
-            "player.slideshow-interval",
-            Some(i64::from(*secs).to_variant()),
-        ),
-        Action::ImageFit => ("player.image-zoom", Some("fit".to_variant())),
-        Action::ImageActualSize => ("player.image-zoom", Some("actual".to_variant())),
-        Action::ImageZoomIn => ("player.image-zoom-in", None),
-        Action::ImageZoomOut => ("player.image-zoom-out", None),
-        Action::Rotate(degrees) => ("player.rotate", Some(i64::from(*degrees).to_variant())),
-        Action::LogColors(choice) => ("player.log-colors", Some(choice.id().to_variant())),
-        Action::LoadLut => ("player.load-lut", None),
-        Action::OutputDevice(name) => (
-            "player.audio-device",
-            Some(name.clone().unwrap_or_default().to_variant()),
-        ),
-        Action::ToggleClearerDialogue => ("player.clearer-dialogue", None),
-        Action::OpenRecent(path) => (
-            "player.open-recent",
-            Some(path.as_os_str().as_bytes().to_variant()),
-        ),
-        Action::ClearRecent => ("player.clear-recent", None),
-        Action::CastTo(id) => ("player.cast-to", Some((*id as i64).to_variant())),
-        Action::CastStop => ("player.cast-stop", None),
-        Action::CastSearch => ("player.cast-search", None),
-        Action::SpeechToggle => ("player.speech-toggle", None),
-        Action::TranslateToggle => ("player.translate-toggle", None),
-        Action::SpokenLanguage(code) => (
-            "player.spoken-language",
-            Some(code.clone().unwrap_or_default().to_variant()),
-        ),
-    }
 }
 
 fn menu_item(label: &str, action: &Action, enabled: bool, accel: Option<&str>) -> gio::MenuItem {
@@ -206,6 +109,7 @@ fn is_check(action: &Action) -> bool {
             | Action::ToggleFillScreen
             | Action::ToggleSlideshow
             | Action::PhoneRemote
+            | Action::LoadLut
     )
 }
 
@@ -476,6 +380,7 @@ impl Inner {
             ("fill-screen", |i| i.toggle_fill_screen()),
             ("slideshow", |i| i.toggle_slideshow()),
             ("phone-remote", |i| i.open_phone_remote()),
+            ("load-lut", |i| i.load_lut_dialog()),
         ] {
             let action = gio::SimpleAction::new_stateful(name, None, &false.to_variant());
             let weak = weak.clone();
@@ -489,6 +394,16 @@ impl Inner {
             });
             actions.add_action(&action);
         }
+        stateful(
+            "chapter",
+            glib::VariantTy::INT64,
+            NONE_I64.to_variant(),
+            Box::new(|i, p| {
+                p.get::<i64>()
+                    .and_then(|index| usize::try_from(index).ok())
+                    .is_some_and(|index| i.pick_chapter(index))
+            }),
+        );
         let open_recent = gio::SimpleAction::new("open-recent", Some(glib::VariantTy::BYTE_STRING));
         open_recent.connect_activate({
             let weak = weak.clone();
@@ -519,7 +434,6 @@ impl Inner {
         plain("open-address", true, |i| i.address_dialog());
         plain("statistics", true, |i| i.toggle_statistics());
         plain("load-subtitles", true, |i| i.load_subtitles_dialog());
-        plain("load-lut", true, |i| i.load_lut_dialog());
         plain("settings", true, |i| i.open_settings());
         plain("about", true, |i| i.open_about());
         plain("pip", true, |i| i.toggle_pip());
