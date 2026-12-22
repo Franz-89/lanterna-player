@@ -28,6 +28,7 @@ final class GearController: NSObject {
     /// every `minInterval`; the timer of the series refreshes the panel every quarter second, so a change shows at once
     /// enough.
     private var lastRead: CFTimeInterval = 0
+    private var trailing: DispatchWorkItem?
     private static let minInterval: CFTimeInterval = 0.2
 
     /// Called when the panel opens (`true`) or starts to close (`false`); on closing, whether the keyboard
@@ -47,6 +48,7 @@ final class GearController: NSObject {
         var rotation: Int
         var projection: ProjectionOverride?
         var slideshowInterval: UInt32
+        var loading: Bool
     }
 
     init(window: PlayerWindow, source: @escaping () -> GearSource?, barFrame: @escaping () -> CGRect, loadID: @escaping () -> Int?) {
@@ -105,7 +107,7 @@ final class GearController: NSObject {
             speed: s.speed, audio: s.audioCurrent, subtitle: s.subtitleCurrent, secondary: s.secondary.current,
             original: s.secondary.original, chapter: s.chapterCurrent, casting: s.cast.casting,
             tracks: s.audio.map(\.id) + s.subtitles.map(\.id), rotation: s.rotation, projection: s.projection,
-            slideshowInterval: s.slideshowIntervalSecs)
+            slideshowInterval: s.slideshowIntervalSecs, loading: s.loading)
     }
 
     /// Something the panel lists may have changed (the player's state or the track list): the rows are rebuilt when
@@ -114,7 +116,12 @@ final class GearController: NSObject {
         guard isOpen, let panel, let source = source() else { return }
         if panel.model.isStale(current: loadID()) { return close() }
         let clock = CACurrentMediaTime()
-        guard force || clock - lastRead >= Self.minInterval else { return }
+        guard force || clock - lastRead >= Self.minInterval else {
+            scheduleTrailingRefresh(after: Self.minInterval - (clock - lastRead))
+            return
+        }
+        trailing?.cancel()
+        trailing = nil
         lastRead = clock
         let state = source.state()
         let now = makeStatus(state)
@@ -123,6 +130,18 @@ final class GearController: NSObject {
         panel.update(state: state)
         if panel.model.maxHeight != maxHeight(in: host) { windowResized() }
         place(panel)
+    }
+
+    /// The refresh that was held back runs once the interval is over, so the last change of a burst is shown even when
+    /// nothing else reports (a paused video, two key presses close together).
+    private func scheduleTrailingRefresh(after delay: CFTimeInterval) {
+        guard trailing == nil else { return }
+        let item = DispatchWorkItem { [weak self] in
+            self?.trailing = nil
+            self?.refresh()
+        }
+        trailing = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay + 0.01, execute: item)
     }
 
     func languageChanged() { refresh(force: true) }

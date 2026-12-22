@@ -484,14 +484,24 @@ final class BottomBarView: NSView {
         rest.buffered = model.buffered
         guard rest == model else { return false }
         let duration = max(new.duration, 0)
-        let secondChanged = Int(new.position) != Int(model.position)
         model = new
         let fraction = { (t: Double) in duration > 0 ? min(max(t / duration, 0), 1) : 0 }
-        if secondChanged {
-            elapsed.text = TimeFormat.clock(new.position)
-            if new.showRemaining { total.text = TimeFormat.remaining(duration: duration, position: new.position) }
-            seek.accessibilityValueText = Strings.seekValue(position: new.position, duration: duration)
+        // The texts decide, not the integer second: they are what the user sees, and a position that is not a number
+        // or a duration that is not whole must not leave a label one second off.
+        var textChanged = false
+        let elapsedText = TimeFormat.clock(new.position)
+        if elapsed.text != elapsedText {
+            elapsed.text = elapsedText
+            textChanged = true
         }
+        if new.showRemaining {
+            let remainingText = TimeFormat.remaining(duration: duration, position: new.position)
+            if total.text != remainingText {
+                total.text = remainingText
+                textChanged = true
+            }
+        }
+        if textChanged { seek.accessibilityValueText = Strings.seekValue(position: new.position, duration: duration) }
         let value = fraction(new.position)
         let moved = abs(value - seek.value) * seek.bounds.width
         if moved >= 0.5 || value == 0 || value == 1 { seek.value = value }

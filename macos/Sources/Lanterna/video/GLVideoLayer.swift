@@ -63,8 +63,8 @@ final class GLVideoLayer: CAOpenGLLayer {
         if let player = renderer.player, width > 0, height > 0, !renderer.awaitsOutput {
             var framebuffer: GLint = 0
             glGetIntegerv(GLenum(GL_FRAMEBUFFER_BINDING), &framebuffer)
-            // The record is read only for a sphere: a flat video needs just the answer.
-            let projection = player.showsSphere() ? player.shownProjection() : nil
+            // Only a sphere comes back as a record: a flat video is a plain "nothing".
+            let projection = player.shownSphere()
             let newFrame = renderer.takeFrameReady()
             // A new file's colours are being checked, or its output is switching.
             let pending = renderer.colourPending

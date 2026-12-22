@@ -52,9 +52,37 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     private var pendingState: PlaybackState?
     private var deliveryScheduled = false
     private var missedFileInfo: MediaInfo?
-    /// A file the user asked for is being opened and has not loaded or failed yet (main thread only). While it is
-    /// true the menus grey the entries that need a settled file, like the other apps do.
-    private(set) var loading = false
+    /// The files asked for that have not loaded, been refused or failed yet, oldest first, each with the path it will
+    /// report (`nil` for a playlist). Guarded by `lock`. A file that loads settles its own request and every older one
+    /// (a request replaced before it loaded never reports); a refusal settles only its own.
+    private var opening: [(token: Int, path: String?)] = []
+    private var openCounter = 0
+
+    /// A file the user asked for is being opened and has not loaded or failed yet. While it is true the menus grey the
+    /// entries that need a settled file, like the other apps do.
+    var loading: Bool { lock.withLock { !opening.isEmpty } }
+
+    private func beginOpening(_ request: MediaFiles.OpenRequest) -> Int {
+        let token: Int = lock.withLock {
+            openCounter += 1
+            if case .single(let path) = request { opening.append((openCounter, path)) } else { opening.append((openCounter, nil)) }
+            return openCounter
+        }
+        // A request that never reports (a path the player turns into another one) does not grey the menus for good.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in self?.endOpening(token) }
+        return token
+    }
+
+    private func endOpening(_ token: Int) {
+        lock.withLock { opening.removeAll { $0.token == token } }
+    }
+
+    private func fileLoadedOpening(path: String) {
+        lock.withLock {
+            guard let index = opening.lastIndex(where: { $0.path == nil || $0.path == path }) else { return }
+            opening.removeFirst(index + 1)
+        }
+    }
 
     /// Creates the player in render-API mode. Throws when libmpv or the data folder cannot be used.
     init() throws {
@@ -97,8 +125,20 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
 
     /// Opens a file before the window exists (start-up, on its own thread): nothing plays yet, so nothing
     /// has to be kept when it fails.
-    func open(_ paths: [String]) throws {
-        if paths.count == 1 { try player?.open(path: paths[0]) } else { try player?.openFiles(paths: paths) }
+    func open(_ request: MediaFiles.OpenRequest) throws {
+        let token = beginOpening(request)
+        defer { if player == nil { endOpening(token) } }
+        do { try openNow(request) } catch {
+            endOpening(token)
+            throw error
+        }
+    }
+
+    private func openNow(_ request: MediaFiles.OpenRequest) throws {
+        switch request {
+        case .single(let path): try player?.open(path: path)
+        case .playlist(let paths): try player?.openFiles(paths: paths)
+        }
     }
 
     /// Opens a request from the window. The checks that can refuse it (a folder, a vanished path) and the
@@ -111,11 +151,11 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
         unsupportedRaw: (@Sendable (String) -> Void)? = nil,
         failed: @escaping @Sendable (String) -> Void
     ) {
-        loading = true
+        let token = beginOpening(request)
         commands.async { [self] in
             if let reason = MediaFiles.refusal(for: request) {
                 DispatchQueue.main.async { [self] in
-                    loading = false
+                    endOpening(token)
                     refused(reason)
                 }
                 return
@@ -126,7 +166,7 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
                 speech?.opening()
                 subtitleSync?.tracksChanged()
                 commands.async { [self] in
-                    guard let player else { return }
+                    guard let player else { return DispatchQueue.main.async { [self] in endOpening(token) } }
                     do {
                         switch request {
                         case .single(let path): try player.open(path: path)
@@ -134,17 +174,17 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
                         }
                     } catch LanternaError.UnsupportedRaw(let maker) {
                         DispatchQueue.main.async { [self] in
-                            loading = false
+                            endOpening(token)
                             if let unsupportedRaw { unsupportedRaw(maker) } else { refused(Strings.unsupportedRaw(maker)) }
                         }
                     } catch LanternaError.OpenRefused(let message) {
                         DispatchQueue.main.async { [self] in
-                            loading = false
+                            endOpening(token)
                             refused(message)
                         }
                     } catch {
                         DispatchQueue.main.async { [self] in
-                            loading = false
+                            endOpening(token)
                             failed("\(error)")
                         }
                     }
@@ -276,7 +316,7 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
         Timing.markLoaded()
         Timing.mark("fileLoaded")
         DispatchQueue.main.async { [self] in
-            loading = false
+            fileLoadedOpening(path: info.path)
             if let handler = onFileLoaded {
                 handler(info)
             } else {
@@ -291,14 +331,14 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
 
     func onError(message: String) {
         DispatchQueue.main.async { [self] in
-            loading = false
+            lock.withLock { opening.removeAll() }
             onError?(message)
         }
     }
 
     func onAddressError(message: String) {
         DispatchQueue.main.async { [self] in
-            loading = false
+            lock.withLock { opening.removeAll() }
             onAddressError?(message)
         }
     }

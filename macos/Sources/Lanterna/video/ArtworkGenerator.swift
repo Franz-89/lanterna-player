@@ -32,9 +32,12 @@ final class ArtworkGenerator: @unchecked Sendable {
     func thumbnail(path: String, secs: Double) -> String? {
         lock.withLock {
             guard !noThumbnail.contains(path) else { return nil }
-            if let file = try? ThumbnailService.shared.with(.background, { try $0.thumbnailAt(path: path, secs: secs) }) { return file }
-            noThumbnail.insert(path)
-            return nil
+            do { return try ThumbnailService.shared.with(.background) { try $0.thumbnailAt(path: path, secs: secs) } } catch is ThumbnailService.Unavailable {
+                return nil   // the service is closed or has no libmpv: not a fact about this file
+            } catch {
+                noThumbnail.insert(path)
+                return nil
+            }
         }
     }
 
@@ -42,7 +45,11 @@ final class ArtworkGenerator: @unchecked Sendable {
     func cover(path: String) -> String? {
         lock.withLock {
             guard !noCover.contains(path) else { return nil }
-            if let file = try? ThumbnailService.shared.with(.background, { try $0.coverArt(path: path) }) { return file }
+            do {
+                if let file = try ThumbnailService.shared.with(.background, { try $0.coverArt(path: path) }) { return file }
+            } catch is ThumbnailService.Unavailable {
+                return nil
+            } catch {}
             noCover.insert(path)
             return nil
         }

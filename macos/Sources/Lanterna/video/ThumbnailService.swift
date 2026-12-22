@@ -30,7 +30,6 @@ final class ThumbnailService: @unchecked Sendable {
         var generator: ThumbnailGenerator?
         var failed = false
         var lastUse = Date.distantPast
-        var closed = false
     }
 
     private let slots: [Lane: Slot] = [.seekPreview: Slot(), .background: Slot()]
@@ -42,7 +41,7 @@ final class ThumbnailService: @unchecked Sendable {
         let slot = slots[lane]!
         slot.lock.lock()
         defer { slot.lock.unlock() }
-        guard !slot.closed, !slot.failed else { throw Unavailable() }
+        guard !isClosed, !slot.failed else { throw Unavailable() }
         let generator: ThumbnailGenerator
         if let current = slot.generator {
             generator = current
@@ -74,14 +73,23 @@ final class ThumbnailService: @unchecked Sendable {
         }
     }
 
-    /// Stops both generators for good (the app is quitting).
+    /// Stops both generators for good (the app is quitting). It does not wait for a thumbnail being made: the generators
+    /// are shut down on another queue once their current job is over, and the process may end before.
     func shutdown() {
+        closedLock.withLock { closed = true }
         for slot in slots.values {
-            slot.lock.withLock {
-                slot.closed = true
-                slot.generator?.shutdown()
-                slot.generator = nil
+            DispatchQueue.global(qos: .utility).async {
+                slot.lock.withLock {
+                    slot.generator?.shutdown()
+                    slot.generator = nil
+                }
             }
         }
     }
+
+    private let closedLock = NSLock()
+    private var closed = false
+
+    /// Whether the service was shut down (the app is quitting).
+    var isClosed: Bool { closedLock.withLock { closed } }
 }

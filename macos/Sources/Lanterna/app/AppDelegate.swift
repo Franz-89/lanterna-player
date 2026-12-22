@@ -314,6 +314,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         ready.controller.onFileLoaded = { [weak self] info in
             guard let self else { return }
             addressFailed = false
+            // The start screen's rows stop first, so the artwork of this file does not wait behind them.
+            empty.stopThumbnails()
             let audio = info.kind == .audio
             let previousKind = controls.hasMedia ? controls.info?.kind : nil
             renderer?.fileLoaded(hasVideo: !audio && info.videoWidth > 0, headroom: videoView.edrHeadroom)
@@ -346,7 +348,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             showEmptyState(false, audio: audio)
             controls.fileLoaded(info)
             loadCover(info)
-            empty.stopThumbnails()
             if !measure { recent.fileLoaded(info) }
             noteRecent(info.path, kind: info.kind)
         }

@@ -14,8 +14,8 @@ final class Startup: @unchecked Sendable {
     private var outcome: Result<Ready, Error>?
     private var handler: ((Result<Ready, Error>) -> Void)?
 
-    /// Starts the work. `files` are opened as soon as the renderer is attached: one file as itself, several as a playlist.
-    func begin(files: [String]) {
+    /// Starts the work. `request` is opened as soon as the renderer is attached.
+    func begin(request: MediaFiles.OpenRequest?) {
         Thread.detachNewThread { [self] in
             let result = Result<Ready, Error> {
                 let controller = try PlayerController()
@@ -24,9 +24,9 @@ final class Startup: @unchecked Sendable {
                 try renderer.attach(player: controller.player!)
                 Timing.mark("rendererAttached")
                 var openError: Error?
-                if !files.isEmpty {
+                if let request {
                     Timing.mark("open")
-                    do { try controller.open(files) } catch { openError = error }
+                    do { try controller.open(request) } catch { openError = error }
                 }
                 return Ready(controller: controller, renderer: renderer, openError: openError)
             }
