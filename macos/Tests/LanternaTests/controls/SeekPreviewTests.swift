@@ -94,16 +94,22 @@ final class ThumbnailLoaderTests: XCTestCase {
     }
 
     func testCancelDropsPendingAndRunningResults() {
-        let loader = ThumbnailLoader<Double>(debounce: 0.03, queue: DispatchQueue(label: "t")) { s in
-            Thread.sleep(forTimeInterval: 0.1)
+        let started = expectation(description: "the fetch is running")
+        let release = DispatchSemaphore(value: 0)
+        let queue = DispatchQueue(label: "t")
+        let loader = ThumbnailLoader<Double>(debounce: 0.03, queue: queue) { s in
+            started.fulfill()
+            release.wait()
             return s
         }
         var got: [Double] = []
         loader.onImage = { got.append($0) }
         loader.request(seconds: 1)
-        pump(0.08)  // the fetch is running
+        wait(for: [started], timeout: 10)
         loader.cancel()
-        pump(0.3)
+        release.signal()
+        queue.sync {}  // the fetch is over: its result, if any, is on its way to the main queue
+        pump(0.1)
         XCTAssertEqual(got, [])
     }
 

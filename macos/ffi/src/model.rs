@@ -85,8 +85,7 @@ impl Player {
 
     /// Wheel notches, positive zooms in, towards the pointer `(x, y)`.
     pub fn model_zoom_steps(&self, steps: f64, x: f64, y: f64, width: f64, height: f64) {
-        self.inner
-            .model_zoom_steps(steps, (x, y), (width, height));
+        self.inner.model_zoom_steps(steps, (x, y), (width, height));
     }
 
     /// A pinch factor, above 1 zooms in, towards the pointer `(x, y)`.
