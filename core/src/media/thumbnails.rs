@@ -79,7 +79,7 @@ const RECORDING_TTL: Duration = Duration::from_secs(10);
 struct ResolvedRecording {
     path: PathBuf,
     at: Instant,
-    found: Option<Arc<(split::Recording, f64)>>,
+    found: Arc<(split::Recording, f64)>,
 }
 
 impl ThumbnailGenerator {
@@ -157,7 +157,14 @@ impl ThumbnailGenerator {
         }
         let start = (secs as u64 / BUCKET_SECS) * BUCKET_SECS;
         let no_frame = || CoreError::Io(format!("no frame produced at {start}s"));
-        let recording = self.recording_of(path);
+        let mut recording = self.recording_of(path, false);
+        // A recording still being written grows: a time past the last known part looks again.
+        if recording
+            .as_deref()
+            .is_some_and(|(run, _)| run.part_at(start as f64).is_none())
+        {
+            recording = self.recording_of(path, true);
+        }
         let (source, local) = match recording.as_deref() {
             Some((run, _)) => run.part_at(start as f64).ok_or_else(no_frame)?,
             None => (path, start as f64),
@@ -166,24 +173,27 @@ impl ThumbnailGenerator {
             .ok_or_else(no_frame)
     }
 
-    fn recording_of(&self, path: &Path) -> Option<Arc<(split::Recording, f64)>> {
+    fn recording_of(&self, path: &Path, fresh: bool) -> Option<Arc<(split::Recording, f64)>> {
         if address::from_path(path).is_some() {
             return None;
         }
         let mut memo = lock(&self.recording);
-        if let Some(r) = memo.as_ref()
+        if !fresh
+            && let Some(r) = memo.as_ref()
             && r.path == path
             && r.at.elapsed() < RECORDING_TTL
         {
-            return r.found.clone();
+            return Some(Arc::clone(&r.found));
         }
-        let found = split::for_file(path).map(Arc::new);
+        // A file that is not part of a recording is not remembered: finding that out is cheap
+        // for plain names, and a recording may appear next to the file.
+        let found = Arc::new(split::for_file(path)?);
         *memo = Some(ResolvedRecording {
             path: path.to_path_buf(),
             at: Instant::now(),
-            found: found.clone(),
+            found: Arc::clone(&found),
         });
-        found
+        Some(found)
     }
 
     /// Returns a cached JPEG from an embedded cover or the path to a sibling cover image.

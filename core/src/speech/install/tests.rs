@@ -341,6 +341,21 @@ fn unpacking_puts_the_files_in_the_target_once_the_marker_is_there() {
 
 #[cfg(unix)]
 #[test]
+fn the_record_of_the_archive_appears_together_with_the_engine() {
+    let dir = tempfile::tempdir().unwrap();
+    let archive = make_archive(dir.path(), &[("whisper-server", b"exe")]);
+    let target = dir.path().join("whisper-runtime");
+    super::STAMP.with(|s| *s.borrow_mut() = Some("abc"));
+    unpack_into(&archive, &target, "whisper-server", false, tar).unwrap();
+    super::STAMP.with(|s| *s.borrow_mut() = None);
+    assert_eq!(
+        std::fs::read_to_string(target.join(Component::STAMP_FILE)).unwrap(),
+        "abc"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn an_archive_without_the_marker_or_a_broken_one_leaves_no_folder() {
     let dir = tempfile::tempdir().unwrap();
     let archive = make_archive(dir.path(), &[("other.txt", b"x")]);

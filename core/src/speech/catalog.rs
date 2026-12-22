@@ -323,9 +323,17 @@ impl Component {
     /// File inside an unpacked engine folder that names the pinned archive it came from.
     pub const STAMP_FILE: &'static str = ".component";
 
-    /// Records which pinned archive was unpacked into the folder of this component.
-    pub fn write_stamp(&self, root: &Path) -> std::io::Result<()> {
-        std::fs::write(self.install_dir(root).join(Self::STAMP_FILE), self.sha256)
+    /// An unpacked engine that has no record of its archive (installed before records existed)
+    /// is taken for the one pinned now, which has not changed since the first release: the record
+    /// is written so that the next change of the pin replaces it. Best effort: errors are ignored.
+    pub fn adopt_unrecorded(&self, root: &Path) {
+        let dir = self.install_dir(root);
+        if self.marker.is_some()
+            && self.main_file(root).is_file()
+            && !dir.join(Self::STAMP_FILE).exists()
+        {
+            let _ = std::fs::write(dir.join(Self::STAMP_FILE), self.sha256);
+        }
     }
 
     /// A model file is there with the pinned size, or a zip's marker file is there. The full hash is

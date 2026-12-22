@@ -169,12 +169,13 @@ pub fn install_components(
         before += c.size;
         if c.zip {
             let target = root.join(c.subdir);
+            // `unpack_into`, run by the backend on this thread, records the archive in the
+            // staging folder so the record and the engine appear together.
+            STAMP.with(|s| *s.borrow_mut() = Some(c.sha256));
             let unpacked = backend.unpack(&dest, &target, c.marker.unwrap_or_default());
+            STAMP.with(|s| *s.borrow_mut() = None);
             let _ = std::fs::remove_file(&dest);
             if unpacked.is_ok() {
-                if let Err(e) = c.write_stamp(root) {
-                    log::warn!("speech: cannot record the version of {}: {e}", c.file_name);
-                }
                 backend.unpacked(c, &target);
             }
             unpacked.map_err(|e| {
@@ -185,6 +186,11 @@ pub fn install_components(
         published(c);
     }
     Ok(())
+}
+
+thread_local! {
+    /// The pinned hash of the archive being installed on this thread, written next to the engine.
+    static STAMP: std::cell::RefCell<Option<&'static str>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Unpacks the archive `archive` into a fresh folder next to `target` and renames it to `target`
@@ -212,6 +218,11 @@ pub fn unpack_into(
         };
         if !marker.is_empty() && !root.join(marker).is_file() {
             return Err(format!("{marker} is not in the archive"));
+        }
+        if let Some(sha) = STAMP.with(|s| *s.borrow())
+            && let Err(e) = std::fs::write(root.join(Component::STAMP_FILE), sha)
+        {
+            log::warn!("speech: cannot record the version of the engine: {e}");
         }
         // The old engine is set aside, not deleted, until the new one is in place.
         let mut old: OsString = target.as_os_str().to_owned();

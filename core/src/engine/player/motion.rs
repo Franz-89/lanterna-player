@@ -203,7 +203,7 @@ impl Shared {
                 && self
                     .mpv
                     .get_property_node(name)
-                    .is_ok_and(|now| now != *value);
+                    .is_ok_and(|now| !same_value(name, &now, value));
         }
         if name == "eof-reached" && matches!(value, MpvNode::Flag(true)) {
             self.stop_motion_locked(&mut f);
@@ -214,6 +214,16 @@ impl Shared {
     /// Whether the clip is on screen (the listener is not told of the restarts it causes).
     pub(super) fn motion_plays(&self) -> bool {
         lock(&self.file).motion_play.is_some()
+    }
+}
+
+/// Whether two reports of `name` say the same: tracks by their id (mpv reports `aid` as a number
+/// or as `no`, whichever way it was set).
+fn same_value(name: &str, a: &MpvNode, b: &MpvNode) -> bool {
+    if name == "aid" {
+        track_id(a) == track_id(b)
+    } else {
+        a == b
     }
 }
 

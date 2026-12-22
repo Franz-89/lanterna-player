@@ -129,12 +129,9 @@ pub(super) fn convert(source: &Path, out: &Path) -> Result<()> {
         .ok_or_else(|| CoreError::Io("JPEG XL frame size overflow".into()))?;
 
     // Guarantee 2-byte alignment for 16-bit output without unsafe code.
-    // A header can promise gigabytes: an allocation that fails is an error, not an abort.
-    let mut storage = Vec::new();
-    storage
-        .try_reserve_exact(frame_bytes + 1)
-        .map_err(|_| CoreError::Io("JPEG XL picture is too large for the memory".into()))?;
-    storage.resize(frame_bytes + 1, 0u8);
+    // A header can promise gigabytes: the pages come lazily, and a refused size is an error.
+    let mut storage = crate::common::util::zeroed_bytes(frame_bytes + 1)
+        .ok_or_else(|| CoreError::Io("JPEG XL picture is too large for the memory".into()))?;
     let offset = if use_16bit {
         storage.as_ptr().align_offset(2).min(1)
     } else {

@@ -138,7 +138,14 @@ fn an_unpacked_engine_of_another_pinned_archive_is_out_of_date() {
     std::fs::write(engine.main_file(root.path()), b"x").unwrap();
     // Installed before the record existed: keeps working.
     assert!(engine.installed(root.path()));
-    engine.write_stamp(root.path()).unwrap();
+    // Taken for the archive pinned now: recorded, and still installed.
+    engine.adopt_unrecorded(root.path());
+    assert!(
+        engine
+            .install_dir(root.path())
+            .join(Component::STAMP_FILE)
+            .is_file()
+    );
     assert!(engine.installed(root.path()));
     // The pin moved to another archive: the engine is downloaded again.
     let newer = Component {
@@ -146,6 +153,31 @@ fn an_unpacked_engine_of_another_pinned_archive_is_out_of_date() {
         ..engine
     };
     assert!(!newer.installed(root.path()));
+}
+
+#[test]
+fn adoption_leaves_alone_what_is_not_an_unrecorded_engine() {
+    let root = tempfile::tempdir().unwrap();
+    // Nothing installed: nothing written, no folder made.
+    LLAMA_SERVER.adopt_unrecorded(root.path());
+    assert!(!LLAMA_SERVER.install_dir(root.path()).exists());
+    // A record that is there is not overwritten.
+    std::fs::create_dir_all(LLAMA_SERVER.install_dir(root.path())).unwrap();
+    std::fs::write(LLAMA_SERVER.main_file(root.path()), b"x").unwrap();
+    let record = LLAMA_SERVER
+        .install_dir(root.path())
+        .join(Component::STAMP_FILE);
+    std::fs::write(&record, "older").unwrap();
+    LLAMA_SERVER.adopt_unrecorded(root.path());
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), "older");
+    // A model file has no record.
+    WHISPER_SMALL.adopt_unrecorded(root.path());
+    assert!(
+        !WHISPER_SMALL
+            .install_dir(root.path())
+            .join(Component::STAMP_FILE)
+            .exists()
+    );
 }
 
 #[test]
