@@ -25,6 +25,7 @@ use crate::library::resume::{
 use crate::media::address;
 use crate::media::address::source_key;
 use crate::media::formats::MediaKind;
+use crate::media::profile::{MediaProfile, ResumePolicy};
 pub use crate::media::tracks::{Track, TrackKind};
 use crate::media::tracks::{TrackChoice, TrackPrefs, choose_tracks_with_file_prefs};
 use crate::settings::Settings;
@@ -380,6 +381,7 @@ impl Player {
             prefetch: Mutex::default(),
             hdr: Mutex::default(),
             state_dirty: AtomicBool::new(false),
+            position_pace: Mutex::default(),
             data_dir: config.data_dir.clone(),
             cache_dir: config.cache_dir.clone(),
             log: Mutex::new(LogApplied::default()),

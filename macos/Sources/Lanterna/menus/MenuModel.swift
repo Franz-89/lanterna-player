@@ -256,9 +256,10 @@ enum MenuModel {
             choice(.openPlaylist, Strings.text(.playlistTitle), checked: false,
                    enabled: caps.playlist, key: MenuKey.of(.playlist)),
         ]
-        // A picture has no series to mark and no sleep timer.
-        if !s.profile.slideshow {
+        if s.profile.introMenu {
             entries.append(.submenu(title: Strings.text(.menuIntro), enabled: true, items: intro(s)))
+        }
+        if s.profile.sleepTimer {
             entries.append(.submenu(title: sleepTitle(s.sleep), enabled: true, items: sleep(s)))
         }
         entries.append(choice(.phoneRemote, Strings.text(.remoteMenu), checked: s.remoteOn, enabled: !s.pip))
@@ -386,7 +387,11 @@ enum MenuModel {
         // A picture has no audio, subtitles, speed, sleep timer or series; the menus that hold preferences stay for
         // the empty window and for music.
         let hasSound = !s.hasMedia || s.profile.volume
-        var playback: [MenuEntry] = s.profile.slideshow ? imagePlayback(s) : []
+        // The playback menu of a picture is its own; the bar tells which one the file has.
+        var playback: [MenuEntry] = switch s.profile.bar {
+        case .picture: imagePlayback(s)
+        case .timeline, .compact: []
+        }
         playback += [
             .submenu(title: Strings.speedMenu, enabled: s.hasMedia && s.profile.speed, items: speed(s)),
             .submenu(title: Strings.text(.menuRepeat), enabled: s.hasMedia, items: repeatModes(s)),
@@ -397,8 +402,8 @@ enum MenuModel {
         var video: [MenuEntry] = [
             choice(.showStatistics, Strings.text(.statisticsTitle), checked: false, enabled: s.hasMedia && !s.pip, key: MenuKey.of(.statistics)),
         ]
-        if s.profile.zoomPan {
-            video.append(zoom(s))
+        if s.profile.zoomPan { video.append(zoom(s)) }
+        if s.profile.imagePipeline {
             video.append(choice(.showImageInfo, Strings.text(.imageInfo), checked: false,
                                 enabled: ImageInfoPanel.offered(hasMedia: s.hasMedia, profile: s.profile) && !s.pip))
         }

@@ -21,7 +21,7 @@ FLOW:
 DATA:
 - Linux MPRIS: an address is shown as `address::log_label` (no credentials or query) with no art requests; a `Volume` write is ignored while passthrough is negotiated.
 - Status: stopped without file; paused when paused or at end of file; playing otherwise (`Status::of` in linux model.rs).
-- Metadata: audio → music type with title, artist, album, cover; video → title only; image → image type with title on Windows (Windows `MediaKind`; macOS `MediaSnapshot.isAudio`; MPRIS always sends `xesam:artist` list, empty when none, else GNOME shows "Unknown artist").
+- Metadata: audio → music type with title, artist, album, cover; video → title only; image → image type with title on Windows (Windows `profile.session` through `Smtc::set_metadata`; macOS `profile.session` through `NowPlayingModel.mediaType(of:)`; MPRIS always sends `xesam:artist` list, empty when none, else GNOME shows "Unknown artist").
 - Neighbours (previous/next) come from the folder playlist (`can_step` / `canStepInFolder` in core library::playlist), repeat off at file load; `NowPlaying.stepsChanged` then follows what the bar offers (repeat mode, shuffle) on every state report, so Control Center and the Dock menu agree with the bar.
 - Timeline: position + duration; OS extrapolates between sends.
 CONTRACT:

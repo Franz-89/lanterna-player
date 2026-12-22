@@ -63,8 +63,15 @@ pub trait InstallBackend {
         crate::common::util::free_space(root)
     }
 
-    /// Unpacks the archive `archive` into `target`, which holds `marker` once it is complete.
-    fn unpack(&mut self, archive: &Path, target: &Path, marker: &str) -> Result<(), String>;
+    /// Unpacks the archive `archive` into `target`, which holds `marker` once it is complete, and
+    /// hands `stamp` (the pinned hash of the archive) on to [`unpack_into`].
+    fn unpack(
+        &mut self,
+        archive: &Path,
+        target: &Path,
+        marker: &str,
+        stamp: Option<&str>,
+    ) -> Result<(), String>;
 
     /// An archive of `component` was unpacked into `target`.
     fn unpacked(&mut self, _component: &Component, _target: &Path) {}
@@ -169,7 +176,8 @@ pub fn install_components(
         before += c.size;
         if c.zip {
             let target = root.join(c.subdir);
-            let unpacked = backend.unpack(&dest, &target, c.marker.unwrap_or_default());
+            let unpacked =
+                backend.unpack(&dest, &target, c.marker.unwrap_or_default(), Some(c.sha256));
             let _ = std::fs::remove_file(&dest);
             if unpacked.is_ok() {
                 backend.unpacked(c, &target);
@@ -187,11 +195,13 @@ pub fn install_components(
 /// Unpacks the archive `archive` into a fresh folder next to `target` and renames it to `target`
 /// once `marker` is there, so a folder with a marker is always complete. `extract(archive,
 /// staging)` runs the platform's archive tool. With `single_folder` an archive that keeps everything
-/// in one folder (llama.cpp's) has that folder taken for the engine.
+/// in one folder (llama.cpp's) has that folder taken for the engine. A `stamp` is written in the
+/// staging folder as the record of the archive, so the record and the engine appear together.
 pub fn unpack_into(
     archive: &Path,
     target: &Path,
     marker: &str,
+    stamp: Option<&str>,
     single_folder: bool,
     extract: impl FnOnce(&Path, &Path) -> Result<(), String>,
 ) -> Result<(), String> {
@@ -210,8 +220,27 @@ pub fn unpack_into(
         if !marker.is_empty() && !root.join(marker).is_file() {
             return Err(format!("{marker} is not in the archive"));
         }
-        let _ = std::fs::remove_dir_all(target);
-        std::fs::rename(&root, target).map_err(|e| e.to_string())?;
+        if let Some(sha) = stamp
+            && let Err(e) = std::fs::write(root.join(Component::STAMP_FILE), sha)
+        {
+            log::warn!("speech: cannot record the version of the engine: {e}");
+        }
+        // The old engine is set aside, not deleted, until the new one is in place.
+        let mut old: OsString = target.as_os_str().to_owned();
+        old.push(".old");
+        let old = PathBuf::from(old);
+        let _ = std::fs::remove_dir_all(&old);
+        let set_aside = target.exists();
+        if set_aside {
+            std::fs::rename(target, &old).map_err(|e| e.to_string())?;
+        }
+        if let Err(e) = std::fs::rename(&root, target) {
+            if set_aside {
+                let _ = std::fs::rename(&old, target);
+            }
+            return Err(e.to_string());
+        }
+        let _ = std::fs::remove_dir_all(&old);
         if root != staging {
             let _ = std::fs::remove_dir_all(&staging);
         }

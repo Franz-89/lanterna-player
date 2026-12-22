@@ -5,14 +5,14 @@ description: The compact, small video window (Picture-in-Picture) on each platfo
 tags: [pip, window, compact]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T23:20:55+01:00
+timestamp: 2026-12-22T15:57:43+01:00
 covers: [windows/src/pip/**, windows/src/pip.rs, macos/Sources/Lanterna/pip/**, macos/Tests/LanternaTests/pip/**, linux/src/pip/**, linux/src/pip.rs]
-src_hash: 4b70e3c87950
+src_hash: 105c06f9363a
 ---
 PURPOSE: lets the user keep a small video on screen while working. It is the same main window restyled as a compact player (never a second window or the OS-native PiP), so video layer, renderer and controls are untouched and nothing draws twice. Toggle: key I / menu entry; Restore, Esc, F, double click leave.
 ENTRY: Windows windows/src/pip/app_pip.rs (App::toggle_pip, enter_pip, leave_pip, display_aspect), windows/src/pip/window.rs (enter_pip, leave_pip, refit_pip, constrain_aspect, pip_hit), windows/src/pip/ui_pip.rs (Ui::set_pip → BarMode::Pip); macOS macos/Sources/Lanterna/pip/PlayerWindow+Pip.swift (enterPip, leavePip, refitPip), PipGeometry.swift, ControlsController+Pip.swift; Linux linux/src/pip.rs (enter_pip, leave_pip, refit_pip, PipState), linux/src/pip/ui.rs (Controller toggle/enter/leave, leave_pip_for_audio).
 FLOW:
-1. Enter refused when there is no media, or the audio window is open (macOS `canEnterPip`: needs `videoSize`, not audio).
+1. Enter refused when there is no media, or the open file has no `pip` in its profile (the music window; macOS `canEnterPip`: needs `videoSize` and `PlayerWindow.pipAllowed`, set from the profile when a file loads, and a file without `pip` leaves PiP; the bar's PiP button follows `BarModel.canPip`).
 2. Leave fullscreen first (Windows toggles it off; macOS waits for `windowDidExitFullScreen`, then enters and remembers `pipReturnsToFullScreen`; Linux `unfullscreen` + `unmaximize`). Settings panel / panels close.
 3. Save the normal window (Windows `PipSaved`: style, WINDOWPLACEMENT, topmost; macOS `PipSaved`: frame, styleMask, level, collectionBehavior, minSize; Linux `PipSaved`: size, maximized).
 4. Size: core `pip_aspect(aspect)` shapes the window, `pip_size` (Windows, Linux) gives width x height from `PipLimits`; width starts at theme PIP_W (400), min PIP_MIN_W (240); a tall video is capped at 80% of the monitor height by narrowing the width.

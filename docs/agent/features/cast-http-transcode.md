@@ -5,9 +5,9 @@ description: The cast compatibility decision (direct, remux, convert), the ffmpe
 tags: [cast, http, ffmpeg, transcode, security]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T04:25:54+01:00
+timestamp: 2026-12-22T16:11:23+01:00
 covers: [core/src/cast/http.rs, core/src/cast/http/server.rs, core/src/cast/http/request.rs, core/src/cast/http/helpers.rs, core/src/cast/http/range.rs, core/src/cast/http/shared.rs, core/src/cast/http/tests.rs, core/src/cast/transcode.rs, core/src/cast/transcode/**, core/src/cast/plan.rs, core/src/cast/plan/**, core/src/cast/media.rs, core/src/cast/media/**, core/tests/cast_http.rs, core/tests/cast_transcode.rs, core/examples/cast_serve.rs]
-src_hash: 050d7dde9bc7
+src_hash: 2cc536d294de
 ---
 PURPOSE: a DLNA TV does not receive the video, it fetches it by URL. This card owns what is served (the file, or a live MPEG-TS made by ffmpeg), the decision of how to serve it for a given TV, and the small HTTP server that only that TV may reach.
 ENTRY: core/src/cast/mod.rs re-exports
@@ -30,7 +30,7 @@ RULES:
 - Security model of the server, all enforced in `core/src/cast/http/`:
   - Dedicated cast bind: `local_ip_towards(tv_ip)` with port 0. IPv6 base URLs are bracketed. Shared Windows bind: ephemeral IPv4 wildcard socket; cast traffic must match both the TV address and the local address towards it. Advertised cast links use that local address.
   - Dedicated `allowed_peers` = `[tv_ip]`; IPv4-mapped IPv6 peers are unmapped. Peers outside both route scopes get 403 on a short-lived refuser thread (at most 8). Only cast requests count in `requests_served`.
-  - Token: every URL starts with a 32-hex per-server token (`random_token`: nanosecond clock, pid, address and OS-seeded `RandomState` keys); a wrong or missing token → 404, and the log shows the path with the token removed.
+  - Token: every URL starts with a 32-hex per-server token (`random_token`: 16 bytes from the operating system's random source); a wrong or missing token → 404, and the log shows the path with the token removed.
   - Exact URLs only: only resources installed by `set_*` exist (current media, its sidecar subtitle, cover), each under a counter-numbered name; there is no directory serving, so no path from the request ever reaches the filesystem. Only GET and HEAD (405 otherwise).
   - Limits: 8 simultaneous TV connections (extra → 503) plus a separate budget of 6 for phone-remote peers, head ≤ 16 KiB, 10 s request timeout, `Connection: close`, at most 2 live ffmpeg producers (`MAX_LIVE`; the oldest is closed so a seek's new connection can start).
   - Lifetime: `set_*` replaces the media and cancels its streams; `clear` makes old URLs 404. On Windows either lease can close its own routes while the other stays open. Releasing the last lease stops the listener and closes connections.

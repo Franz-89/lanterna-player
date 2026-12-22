@@ -7,6 +7,7 @@ use crate::panels::settings::preferences::AbLoop;
 use crate::platform::util::{Rect, fmt_bar_time};
 use crate::strings;
 use crate::theme;
+use lanterna_core::media::profile::BarSet;
 use lanterna_core::{MediaProfile, VOLUME_MAX};
 
 /// The local volume slider's 100% mark in its logical range.
@@ -114,31 +115,42 @@ pub struct BarView {
 /// Which set of controls the bar shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BarMode {
+    /// The full transport bar (`BarSet::Timeline`).
     #[default]
-    Full,
+    Timeline,
     /// Picture-in-Picture: restore, play/pause and close only.
     Pip,
-    /// Single row of controls to the right of the cover in the compact audio window.
-    Audio,
-    /// Floating image controls: navigation, optional animation playback/timeline, zoom, rotate,
-    /// slideshow, settings and fullscreen.
-    Image,
+    /// Single row of controls to the right of the cover in the compact window (`BarSet::Compact`).
+    Compact,
+    /// Floating picture controls: navigation, optional animation playback/timeline, zoom, rotate,
+    /// slideshow, settings and fullscreen (`BarSet::Picture`).
+    Picture,
 }
 
 impl BarMode {
+    /// The bar the profile of the open file asks for. `framed` is true while the compact window is at its compact
+    /// size: in fullscreen or while it is being sized the compact set shows the full transport bar.
+    pub fn of(set: BarSet, framed: bool) -> Self {
+        match set.shown(framed) {
+            BarSet::Timeline => BarMode::Timeline,
+            BarSet::Compact => BarMode::Compact,
+            BarSet::Picture => BarMode::Picture,
+        }
+    }
+
     pub fn height(self) -> f32 {
         match self {
-            BarMode::Full | BarMode::Image => theme::BAR_H,
+            BarMode::Timeline | BarMode::Picture => theme::BAR_H,
             BarMode::Pip => theme::PIP_BAR_H,
-            BarMode::Audio => theme::AUDIO_BAR_H,
+            BarMode::Compact => theme::AUDIO_BAR_H,
         }
     }
 
     pub fn margin(self) -> f32 {
         match self {
-            BarMode::Full | BarMode::Image => theme::BAR_MARGIN,
+            BarMode::Timeline | BarMode::Picture => theme::BAR_MARGIN,
             BarMode::Pip => theme::PIP_BAR_MARGIN,
-            BarMode::Audio => theme::AUDIO_PAD,
+            BarMode::Compact => theme::AUDIO_PAD,
         }
     }
 }
@@ -163,7 +175,7 @@ impl Default for LayoutParams {
     fn default() -> Self {
         Self {
             width: theme::BAR_MAX_W,
-            mode: BarMode::Full,
+            mode: BarMode::Timeline,
             pip_allowed: true,
             cast: false,
             motion: false,
@@ -199,11 +211,11 @@ pub fn compute_layout_params(p: &LayoutParams) -> Vec<(WidgetId, Rect)> {
     compute_layout_with_width(p).1
 }
 
-/// Computes `(bar_width, widget_rects)` for `p`. Without a timeline in [`BarMode::Image`], the
+/// Computes `(bar_width, widget_rects)` for `p`. Without a timeline in [`BarMode::Picture`], the
 /// returned bar width is shrunk to its visible content so the compositor centres it.
 pub fn compute_layout_with_width(p: &LayoutParams) -> (f32, Vec<(WidgetId, Rect)>) {
     use theme::*;
-    if p.mode == BarMode::Image {
+    if p.mode == BarMode::Picture {
         return compute_image_layout(p);
     }
     let cy = p.mode.height() / 2.0;
@@ -225,7 +237,7 @@ pub fn compute_layout_with_width(p: &LayoutParams) -> (f32, Vec<(WidgetId, Rect)
         );
     }
 
-    let is_audio = p.mode == BarMode::Audio;
+    let is_audio = p.mode == BarMode::Compact;
     let pad = if is_audio { 6.0 } else { BAR_PAD };
     let btn_s = if is_audio { 32.0 } else { BUTTON_SIZE };
     let play_s = if is_audio { 36.0 } else { PLAY_SIZE };
@@ -703,7 +715,7 @@ impl BottomBar {
             widgets,
             width: 0.0,
             max_width: 0.0,
-            mode: BarMode::Full,
+            mode: BarMode::Timeline,
             pip_allowed: true,
             cast: false,
             motion: false,
@@ -948,12 +960,12 @@ impl BottomBar {
                 }
             }
         };
-        let play_icon_s = if self.mode == BarMode::Audio {
+        let play_icon_s = if self.mode == BarMode::Compact {
             20.0
         } else {
             theme::BAR_ICON_SIZE
         };
-        let icon_s = if self.mode == BarMode::Audio {
+        let icon_s = if self.mode == BarMode::Compact {
             18.0
         } else {
             theme::PANEL_ICON_SIZE
@@ -1132,7 +1144,7 @@ impl BottomBar {
             };
         });
         set(self, WidgetId::Info, &|w| {
-            w.enabled = v.has_media && v.profile.zoom_pan;
+            w.enabled = v.has_media && v.profile.image_pipeline;
             w.active = v.image_info_open;
             w.kind = Kind::IconButton {
                 icon: Icon::Info,

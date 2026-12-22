@@ -102,7 +102,11 @@ fn watch_clip(f: &Fixture, loaded: usize) -> f64 {
             started.elapsed() < Duration::from_secs(15),
             "the clip never ended"
         );
-        assert_eq!(prop(f, "keep-open"), "yes");
+        // The end of the clip puts keep-open back and only then publishes that it is over.
+        if prop(f, "keep-open") != "yes" {
+            wait_for(5, "the clip left", || !f.player.state().motion);
+            break;
+        }
         furthest = furthest.max(number(f, "time-pos").max(0.0));
         assert_nothing_heard(f, loaded);
         std::thread::sleep(Duration::from_millis(20));
@@ -126,8 +130,13 @@ fn a_google_motion_photo_plays_its_clip_once_and_the_picture_comes_back() {
         f.player.zoom_image(2.0, None).unwrap();
         wait_for(5, "zoom applied", || number(&f, "video-zoom").abs() > 0.1);
         f.player.set_rotation(90).unwrap();
+        let first_zoom = number(&f, "video-zoom");
         f.player.zoom_image(2.0, None).unwrap();
-        wait_for(5, "zoom applied", || number(&f, "video-zoom").abs() > 0.1);
+        wait_for(5, "zoom settled", || {
+            let seen = number(&f, "video-zoom");
+            std::thread::sleep(Duration::from_millis(80));
+            (seen - first_zoom).abs() > 1e-6 && (number(&f, "video-zoom") - seen).abs() < 1e-9
+        });
         let (zoom, pan, rotate) = (
             number(&f, "video-zoom"),
             number(&f, "video-pan-x"),

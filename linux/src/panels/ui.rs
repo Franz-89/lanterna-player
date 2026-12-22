@@ -251,7 +251,7 @@ impl Inner {
             .read(|m| matches!(&m.panel, Some(Panel::Gear(g)) if g.focus_visible))
             && self.s.borrow().wanted
             && !crate::pip::is_pip()
-            && !self.is_audio();
+            && self.profile().gear;
         self.s.borrow_mut().gear_status = None;
         self.layer.with(|m| m.panel_open = false);
         if gear_ring {

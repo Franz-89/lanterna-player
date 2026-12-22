@@ -68,8 +68,14 @@ impl InstallBackend for Backend {
         })
     }
 
-    fn unpack(&mut self, archive: &Path, target: &Path, marker: &str) -> Result<(), String> {
-        unpack(archive, target, marker)
+    fn unpack(
+        &mut self,
+        archive: &Path,
+        target: &Path,
+        marker: &str,
+        stamp: Option<&str>,
+    ) -> Result<(), String> {
+        unpack(archive, target, marker, stamp)
     }
 }
 
@@ -92,8 +98,13 @@ pub fn download_all(
 
 /// Unpacks the `.tar.gz` `archive` into a fresh folder next to `target` and renames it to `target`
 /// once `marker` is there, so a folder with a marker is always complete.
-pub fn unpack(archive: &Path, target: &Path, marker: &str) -> Result<(), String> {
-    unpack_into(archive, target, marker, true, |archive, staging| {
+pub fn unpack(
+    archive: &Path,
+    target: &Path,
+    marker: &str,
+    stamp: Option<&str>,
+) -> Result<(), String> {
+    unpack_into(archive, target, marker, stamp, true, |archive, staging| {
         let status = Command::new("tar")
             .arg("-xzf")
             .arg(archive)

@@ -145,7 +145,9 @@ fn key_index(file: &mut File, keys: &BoxHdr, len: u64) -> Option<u32> {
         if size < 8 || pos + size > keys.end() {
             return None;
         }
-        if read_at(file, pos + 8, size - 8, len).as_deref() == Some(IDENTIFIER_KEY) {
+        if size - 8 == IDENTIFIER_KEY.len() as u64
+            && read_at(file, pos + 8, size - 8, len).as_deref() == Some(IDENTIFIER_KEY)
+        {
             return Some(index);
         }
         pos += size;

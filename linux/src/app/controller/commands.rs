@@ -409,7 +409,7 @@ impl Controller {
     /// already turned that far, is a sphere, or is not the open one any more.
     pub fn rotate(&self, degrees: u32) {
         let Some((path, picture)) = self.media.borrow().as_ref().map(|m| {
-            let picture = lanterna_core::MediaProfile::for_info(m).zoom_pan;
+            let picture = lanterna_core::MediaProfile::for_info(m).image_pipeline;
             (m.path.clone(), picture)
         }) else {
             return;

@@ -62,7 +62,8 @@ final class BottomBarView: NSView {
     lazy var restore = IconButton(icon: .fullscreenExit, size: Theme.panelIconSize, label: Strings.pipRestore)
     lazy var close = IconButton(icon: .close, size: Theme.panelIconSize, label: Strings.pipClose)
 
-    /// The full bar, the compact one of Picture-in-Picture (restore, play/pause, close), or the audio one.
+    /// The full bar, the one of Picture-in-Picture (restore, play/pause, close), the compact one beside the cover, or the
+    /// one of a picture.
     private(set) var mode = BarMode.full
 
     /// The capsule behind the controls: tint, wash, rim and shadow, painted once per size.
@@ -206,7 +207,7 @@ final class BottomBarView: NSView {
 
     private var layoutParams: BarLayoutParams {
         BarLayoutParams(
-            width: bounds.width, mode: mode, pipAllowed: mode != .audio, cast: model.castAvailable,
+            width: bounds.width, mode: mode, pipAllowed: model.canPip, cast: model.castAvailable,
             volumeExpandT: volumeExpandT, elapsedW: elapsedW, playPause: model.hasPlayPause, timeline: model.hasTimeline,
             motion: model.canMotion, totalW: totalW)
     }
@@ -241,7 +242,7 @@ final class BottomBarView: NSView {
     /// The width the picture bar takes in `available`: without a timeline only what its controls need.
     func imageBarWidth(available: CGFloat) -> CGFloat {
         var params = layoutParams
-        params.mode = .image
+        params.mode = .picture
         params.width = available
         return BarLayout.imageLayout(params).width
     }
@@ -252,11 +253,12 @@ final class BottomBarView: NSView {
         laidOutWidth = bounds.width
     }
 
-    /// Switches between the full bar, the compact one and the audio one. The owner then gives the bar its new frame.
+    /// Switches between the full bar, the one of Picture-in-Picture, the compact one beside the cover and the one of a
+    /// picture. The owner then gives the bar its new frame.
     func setMode(_ new: BarMode) {
         guard new != mode else { return }
         mode = new
-        glass.radius = new == .audio ? Theme.audioBarRadius : nil
+        glass.radius = new == .compact ? Theme.audioBarRadius : nil
         if new == .pip, restore.superview == nil {
             addSubview(restore)
             addSubview(close)
@@ -275,10 +277,10 @@ final class BottomBarView: NSView {
         relayout()
     }
 
-    /// Audio windows draw the icons a little smaller, like Windows.
+    /// The compact bar draws the icons a little smaller, like Windows.
     private func applyIconSizes() {
-        let small = mode == .audio ? Theme.audioIconSize : Theme.panelIconSize
-        let big = mode == .audio ? Theme.audioPlayIconSize : Theme.barIconSize
+        let small = mode == .compact ? Theme.audioIconSize : Theme.panelIconSize
+        let big = mode == .compact ? Theme.audioPlayIconSize : Theme.barIconSize
         for button in [previous, next, mute, cast, subtitles, settings, pip, fullscreen, zoom, rotate, motion, slideshow, info] {
             button.setIcon(button.icon, size: small)
         }
@@ -518,7 +520,7 @@ final class BottomBarView: NSView {
         // The cast button comes and goes with the list of TVs, the motion button with the picture, and the time labels grow
         // with the duration.
         let relayoutNeeded = new.castAvailable != model.castAvailable || abs(widths.elapsed - elapsedW) > 0.5
-            || new.hasPlayPause != model.hasPlayPause || new.hasTimeline != model.hasTimeline || new.canMotion != model.canMotion
+            || new.hasPlayPause != model.hasPlayPause || new.hasTimeline != model.hasTimeline || new.canMotion != model.canMotion || new.canPip != model.canPip
             || abs(widths.total - totalW) > 0.5
         model = new
         elapsedW = widths.elapsed
@@ -575,7 +577,7 @@ final class BottomBarView: NSView {
         subtitles.setAccessibilityValue(new.subtitlesOn ? Strings.subtitlesActive : Strings.subtitlesInactive)
         settings.isEnabled = new.hasMedia
         settings.isActive = new.gearOpen
-        pip.isEnabled = new.hasMedia && mode != .audio
+        pip.isEnabled = new.hasMedia && new.canPip
         cast.isActive = new.casting
         cast.setIcon(new.casting ? .castConnected : .cast)
         fullscreen.setIcon(new.fullscreen ? .fullscreenExit : .fullscreen)

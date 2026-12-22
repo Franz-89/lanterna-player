@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use lanterna_core::TrackKind;
 use lanterna_core::cast::CastPrefs;
+use lanterna_core::media::profile::SessionKind;
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
 use crate::app::{App, TIMER_CAST_RECAST, TIMER_CAST_SEARCH, TIMER_CAST_TICK};
@@ -218,7 +219,7 @@ impl App {
         let exe = std::env::current_exe().ok()?;
         let ffmpeg = exe.with_file_name("ffmpeg.exe");
         let title = match self.info.as_ref() {
-            Some(info) if self.win.audio => {
+            Some(info) if self.profile.session == SessionKind::Music => {
                 strings::audio_window_title(&self.title, info.artist.as_deref())
             }
             _ => self.title.clone(),

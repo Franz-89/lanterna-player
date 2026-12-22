@@ -227,7 +227,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         controls.refreshLanguage()
         if let info = controls.info {
             let title = WindowTitle.make(mediaTitle: info.title, path: info.path)
-            window.title = info.kind == .audio ? Strings.audioWindowTitle(title: title, artist: info.artist) : title
+            window.title = info.profile.session == .music ? Strings.audioWindowTitle(title: title, artist: info.artist) : title
         } else {
             window.title = Strings.appName
         }
@@ -271,7 +271,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         controls.onRotated = { [weak self] info in
             guard let self else { return }
             // A picture keeps the window the way the user has it; a video takes the new shape.
-            if controls.profile.zoomPan {
+            if controls.profile.imagePipeline {
                 window.keepSize(forVideo: info.displaySize)
             } else {
                 window.fitRotated(toVideo: info.displaySize, mode: controller?.settings?.windowSize ?? .original)
@@ -316,9 +316,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             addressFailed = false
             // The start screen's rows stop first, so the artwork of this file does not wait behind them.
             empty.stopThumbnails()
-            let audio = info.kind == .audio
-            let previousKind = controls.hasMedia ? controls.info?.kind : nil
-            renderer?.fileLoaded(hasVideo: !audio && info.videoWidth > 0, headroom: videoView.edrHeadroom)
+            let profile = info.profile
+            let previous = controls.hasMedia ? controls.profile : nil
+            renderer?.fileLoaded(hasVideo: profile.picture && info.videoWidth > 0, headroom: videoView.edrHeadroom)
             syncHdrScreen(for: info)
             // The low-resolution preview takes over from the original: only the picture changes.
             if controls.continuesSession(with: info) {
@@ -327,29 +327,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             self.nowPlaying?.fileLoaded(info)
             self.updateSleepInhibitor()
-            // Audio and video switch in the same window: the compact size and the old video size each come back.
-            window.setAudio(audio, rememberedWidth: audio ? AudioWidthStore.load(from: URL(fileURLWithPath: defaultDirs().configDir, isDirectory: true)) : nil)
-            // After leaving the audio window the previous video frame is back, so the size rule applies to it.
-            if !audio {
+            // A file without Picture-in-Picture leaves it, without animation: the frames below are then the window's real ones.
+            window.pipAllowed = profile.pip
+            if !profile.pip, window.isPip { window.leavePip(animated: false) }
+            // Files with different layouts switch in the same window: the compact size and the old video size each come back.
+            let compact = profile.layout == .compact
+            window.setLayout(
+                profile.layout,
+                rememberedWidth: compact ? AudioWidthStore.load(from: URL(fileURLWithPath: defaultDirs().configDir, isDirectory: true)) : nil)
+            // After leaving the compact window the previous video frame is back, so the size rule applies to it.
+            if !compact {
                 let mode = controller?.settings?.windowSize ?? .original
-                let fromAudio = previousKind == .audio
+                let fromCompact = previous?.layout == .compact
+                // The labels are the core's: a picture replacing a picture keeps the window, and coming out of the compact
+                // window always sizes it.
                 if shouldFitWindow(
-                    enteringImage: info.kind == .image, wasImage: previousKind == .image, fromAudio: fromAudio,
+                    enteringImage: profile.imagePipeline, wasImage: previous?.imagePipeline == true, fromAudio: fromCompact,
                     windowSize: mode, userShaped: window.userResized)
                 {
-                    window.fit(toVideo: info.displaySize, mode: mode, isAudio: false, afterAudio: fromAudio)
+                    window.fit(toVideo: info.displaySize, mode: mode, afterCompact: fromCompact)
                 } else {
                     // A window the user shaped (Custom) or one picture after another keeps its size; only its shape is learned.
                     window.keepSize(forVideo: info.displaySize)
                 }
             }
             let title = WindowTitle.make(mediaTitle: info.title, path: info.path)
-            window.title = audio ? Strings.audioWindowTitle(title: title, artist: info.artist) : title
-            showEmptyState(false, audio: audio)
+            window.title = profile.session == .music ? Strings.audioWindowTitle(title: title, artist: info.artist) : title
+            showEmptyState(false, pictureless: !profile.picture)
             controls.fileLoaded(info)
             loadCover(info)
             if !measure { recent.fileLoaded(info) }
-            noteRecent(info.path, kind: info.kind)
+            noteRecent(info.path, history: profile.history)
         }
         if let error = ready.openError {
             if case LanternaError.UnsupportedRaw(let maker) = error {
