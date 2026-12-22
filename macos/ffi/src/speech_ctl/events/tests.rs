@@ -114,3 +114,32 @@ fn a_translation_leaving_its_download_does_not_lock_the_state_against_itself() {
     );
     controller.shutdown();
 }
+
+#[test]
+fn events_after_the_shutdown_change_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(controller) = controller(dir.path()) else {
+        return;
+    };
+    let shared = Arc::clone(&controller.shared);
+    {
+        let mut inner = lock(&shared.inner);
+        inner.auto.shutting_down = true;
+        inner.t_run = Some(TRun {
+            session: 3,
+            path: "a.mkv".into(),
+            phase: TPhase::Translating,
+            percent: 10,
+            handle: Handle::new(),
+            generated: None,
+        });
+    }
+    shared.on_translate_event(TranslateEvent::Phase {
+        session: 3,
+        phase: TPhase::Waiting,
+    });
+    assert_eq!(
+        lock(&shared.inner).t_run.as_ref().map(|r| r.phase),
+        Some(TPhase::Translating)
+    );
+}

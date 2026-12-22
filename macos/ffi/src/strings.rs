@@ -49,17 +49,26 @@ keys! {
 static TEXTS: RwLock<Option<HashMap<&'static str, &'static str>>> = RwLock::new(None);
 
 /// Replaces the texts: `texts` maps a key name of [`KEY_NAMES`] to its text in the current language.
-/// The strings are kept for the life of the process (a language change leaks a few kilobytes).
+/// The strings are kept for the life of the process, so a text equal to the one already held is reused:
+/// only a language change adds new ones.
 pub fn set_texts(texts: HashMap<String, String>) {
+    let mut held = TEXTS.write().unwrap_or_else(|e| e.into_inner());
     let table = KEY_NAMES
         .iter()
         .filter_map(|name| {
             let text = texts.get(*name)?;
-            let leaked: &'static str = Box::leak(text.clone().into_boxed_str());
-            Some((*name, leaked))
+            let same = held
+                .as_ref()
+                .and_then(|t| t.get(*name).copied())
+                .filter(|old| *old == text.as_str());
+            let kept: &'static str = match same {
+                Some(old) => old,
+                None => Box::leak(text.clone().into_boxed_str()),
+            };
+            Some((*name, kept))
         })
         .collect();
-    *TEXTS.write().unwrap_or_else(|e| e.into_inner()) = Some(table);
+    *held = Some(table);
 }
 
 /// The text of `key`; the key name itself when no text was given (visible, never a crash).

@@ -206,6 +206,11 @@ impl Shared {
     }
 
     pub(super) fn on_translate_event(&self, event: TranslateEvent) {
+        // Late events (a cached track, the readiness of the engine) are not tied to a session: after the window
+        // closed they would still start work on the player.
+        if lock(&self.inner).auto.shutting_down {
+            return;
+        }
         match event {
             TranslateEvent::Source {
                 session,
