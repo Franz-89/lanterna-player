@@ -32,15 +32,7 @@ use crate::platform::power::{Power, SystemPower};
 /// How often the clock of this feature runs while a file or a timer needs it.
 const TICK: Duration = Duration::from_millis(250);
 
-/// What the skip prompt shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SkipShown {
-    Hidden,
-    /// The button for a chapter of this kind.
-    Offer(ChapterKind),
-    /// The message and the undo button after an automatic skip.
-    Undo(ChapterKind),
-}
+pub(crate) use lanterna_core::media::skip::SkipShown;
 
 /// The countdown before suspend or shutdown, with its question on screen.
 pub(crate) struct PowerCountdown {
