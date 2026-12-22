@@ -5,9 +5,9 @@ description: The Win32 side of generated and translated subtitles - worker threa
 tags: [speech, windows, whisper, llama, translation]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T23:20:55+01:00
+timestamp: 2026-12-22T15:59:51+01:00
 covers: [windows/src/speech/**]
-src_hash: 785ae052d7b4
+src_hash: ff5094ec5e80
 ---
 PURPOSE: run the shared speech engine (features/speech-generation, features/speech-translation) in the Windows app: threads, processes, downloads, dialogs, the track in mpv and the menu, settings and OSD states. On Windows (and Linux) translation may run on the processor after a calibration; macOS has no processor path.
 ENTRY: `windows/src/speech/mod.rs` (events, `Dirs`, phases and failure enums; module root); `speech_ui.rs`, `translate_ui.rs`, `auto_translate_ui/*` (`impl App`, quick UI-thread code)
@@ -16,7 +16,7 @@ ENTRY: `windows/src/speech/mod.rs` (events, `Dirs`, phases and failure enums; mo
 - automatic: `auto_loaded`, `auto_check`, `auto_start`, `auto_ask`/`auto_answer`, `auto_finished`; pure decisions in `auto.rs` (`engine_ready`, `calibrates_first`, wrappers of `lanterna_core::speech::auto_translate`)
 - hardware: `gpu::hardware()` / `hardware_status()`; install: `install::download_all`; processes: `procs::{Server, ServerSlot, extract_chunk}`
 FLOW:
-1. Menu "Generate subtitles" (becomes "Stop (NN%)" / "Cancel download") → `Config` built on the UI thread (model choice, `turbo_rtf`, audio track, language, `owner` HWND for dialogs) → one thread per run. The run asks for downloads with a native dialog (`dialogs::ask_unless_stopped`), downloads through WinHTTP (`updates::download::fetch_verified`, SHA-256), unpacks the engine with `tar.exe` (writes the llama.cpp licence file itself, the archive lacks it), starts `whisper-server` in a job object, then runs `core generation` with a `GenerationRuntime` implemented in `worker.rs`.
+1. Menu "Generate subtitles" (becomes "Stop (NN%)" / "Cancel download") → `Config` built on the UI thread (only when the selected audio track is one of the file's own; model choice, `turbo_rtf`, audio track, language, `owner` HWND for dialogs) → one thread per run. The run asks for downloads with a native dialog (`dialogs::ask_unless_stopped`), downloads through WinHTTP (`updates::download::fetch_verified`, SHA-256), unpacks the engine with `tar.exe` (writes the llama.cpp licence file itself, the archive lacks it), starts `whisper-server` in a job object, then runs `core generation` with a `GenerationRuntime` implemented in `worker.rs`.
 2. The worker never touches mpv: it sends events with the session number; the UI thread checks the session (`file_session`/`file_changed` counters) so a late event of an earlier file is ignored, then adds the SRT as an mpv track (title from `track_title`).
 3. Translate menu entry "Translate into <language>" (`translate_menu_state`; reports `NoSubtitle` while casting or without media). `translate/run.rs`: serve a complete cache first; hardware plan (`models::choose`); model install with a confirm dialog (`translate/text.rs` words, sizes); `translate/session.rs::start_llama` (key + port check, 240 s ready limit); processor path calibration (`run_cpu_calibration`); a too-slow processor asks to delete the model (`delete_model_after_stopping_server`); then `translate_with` runs the core loop with `Backend`.
 4. Automatic translation state lives in `auto_translate_ui/state.rs`; cache lookups, readiness and hardware replies are numbered requests so a late answer cannot act on another file or source; `auto_show_subtitles` restores mpv `sub-visibility` when the wait ends or the user takes over; the "Translating subtitles..." pill shows while the position is outside the covered ranges (`auto_covered`).

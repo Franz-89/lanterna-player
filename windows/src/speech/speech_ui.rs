@@ -177,7 +177,7 @@ impl App {
             && self.profile.speech
             && !self.cast_active()
             && info.duration > 0.0
-            && logic::has_audio(&info.tracks)
+            && logic::audio_stream_index(&info.tracks, self.st.audio_track).is_some()
             && self.speech.local
     }
 
@@ -223,7 +223,10 @@ impl App {
         let Some(info) = self.info.as_ref() else {
             return;
         };
-        let audio_index = logic::audio_stream_index(&info.tracks, self.st.audio_track).unwrap_or(0);
+        // `can_generate_subtitles` already requires an internal audio track to be selected.
+        let Some(audio_index) = logic::audio_stream_index(&info.tracks, self.st.audio_track) else {
+            return;
+        };
         let Some(ffmpeg) = super::procs::bundled_ffmpeg() else {
             return;
         };
@@ -317,7 +320,7 @@ impl App {
         let lookup = self.speech.run.is_none()
             && !self.opts.measure
             && lanterna_core::MediaProfile::for_info(info).speech
-            && logic::has_audio(&info.tracks)
+            && logic::audio_stream_index(&info.tracks, self.st.audio_track).is_some()
             && self.speech.local;
         self.speech.check_for = lookup.then(|| info.path.clone());
     }
@@ -391,10 +394,18 @@ impl App {
             .and_then(|t| t.lang.clone());
         let shown_is_generated =
             self.speech_track_id().is_some() && self.speech_track_id() == self.st.subtitle_track;
-        if !logic::follows_audio(
-            shown_is_generated,
+        // A run that already moved to another stream (a quick second switch) feeds the generated
+        // track shown: the subtitles are those of its stream, whatever is on screen until its
+        // first text arrives.
+        let (stream, language) = logic::generated_source(
+            self.speech.run.as_ref().map(|r| r.audio_index),
             self.speech.stream,
             self.speech.language.as_deref(),
+        );
+        if !logic::follows_audio(
+            shown_is_generated,
+            stream,
+            language.as_deref(),
             left,
             left_language.as_deref(),
         ) {
