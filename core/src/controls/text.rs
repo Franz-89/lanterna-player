@@ -1,9 +1,9 @@
 //! The widths of the texts of the bar.
 
-use super::sizes::{BAR_TIME_PAD, FONT_BODY};
 use crate::common::text::{TemplateMode, format_template};
 use crate::common::time_format::format_clock_compact;
 use crate::input::Texts;
+use crate::theme::{BAR_TIME_PAD, FONT_BODY};
 
 /// Width of a digit of the times before their font is known.
 const DIGIT_W: f32 = 7.4;

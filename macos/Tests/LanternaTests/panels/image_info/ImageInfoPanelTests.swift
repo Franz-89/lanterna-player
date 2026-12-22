@@ -32,7 +32,7 @@ import Testing
             .imageInfoCamera, .imageInfoLens, .imageInfoExposure, .imageInfoFocal, .imageInfoLocation,
         ].map { Strings.text($0) })
         #expect(values(rows).first == "IMG_0042.jpg")
-        #expect(rows.allSatisfy { $0.id.isImageInfo && !$0.id.isStatistics && !$0.id.isRemote })
+        #expect(rows.allSatisfy { !$0.id.isRemote })
     }
 
     @Test func aLocationIsAYesInTheWordsOfTheAppNeverACoordinate() {
@@ -83,10 +83,8 @@ import Testing
     }
 
     @Test func thePictureInformationIsNotASetting() {
-        #expect(SettingsRowID.settingsRows.allSatisfy { !$0.isImageInfo })
-        #expect(SettingsRowID.allCases.filter(\.isImageInfo).count == 11)
         var settings = Settings.forTests()
-        for id in SettingsRowID.allCases where id.isImageInfo {
+        for id in ImageInfoRows.make(everyRow).map(\.id) {
             #expect(!SettingsRows.apply(SettingsChange(row: id, index: 1), to: &settings), "\(id)")
         }
     }

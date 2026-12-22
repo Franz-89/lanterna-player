@@ -1,51 +1,13 @@
 //! Every colour, size, duration and font of the interface, in one place.
 //! Sizes are logical pixels (1 px = 1 dip on Windows), durations are the same as on Windows.
 //!
-//! The values that are the same in the Windows, Linux and macOS apps are generated from
-//! `shared/theme/theme.toml` by `build.rs` and included below under the names they always had. What stays
+//! The values that are the same in the Windows, Linux and macOS apps come from
+//! `shared/theme/theme.toml` through the core (`lanterna_core::theme`). What stays
 //! here exists only on Linux (and Windows), or has another value on the Mac.
-//!
-//! The generated list is the one of all three apps, so each app leaves part of it unused.
-#![allow(dead_code)]
 
 use std::time::Duration;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Color {
-    pub r: f32,
-    pub g: f32,
-    pub b: f32,
-    pub a: f32,
-}
-
-impl Color {
-    pub const fn rgba(r: f32, g: f32, b: f32, a: f32) -> Color {
-        Color { r, g, b, a }
-    }
-    pub const fn white(a: f32) -> Color {
-        Color::rgba(1.0, 1.0, 1.0, a)
-    }
-    pub const fn black(a: f32) -> Color {
-        Color::rgba(0.0, 0.0, 0.0, a)
-    }
-    pub const fn with_alpha(self, a: f32) -> Color {
-        Color { a, ..self }
-    }
-    /// Scales the alpha (used for disabled and animated states).
-    pub fn faded(self, k: f32) -> Color {
-        Color {
-            a: self.a * k,
-            ..self
-        }
-    }
-}
-
-// The shared colours, sizes and durations (`shared/theme/theme.toml`).
-include!(concat!(env!("OUT_DIR"), "/theme.rs"));
-
-#[cfg(test)]
-#[path = "../../shared/build/theme_pins.rs"]
-mod shared_values;
+pub use lanterna_core::theme::*;
 
 // ---- colours
 /// The dark mark of the warning icon: the shared `INK`.
@@ -55,11 +17,6 @@ pub const NOTICE_WARNING_MARK: Color = INK;
 // Windows and Linux only: not in the Mac theme.
 /// Space kept between subtitles and the top edge of the bar while it is shown.
 pub const SUBTITLE_BAR_GAP: f32 = 8.0;
-
-// ---- settings panel
-// Linux only: Windows and Mac have no such constant.
-/// Space of the title of a group of settings (Playback, Audio, Subtitles, Window).
-pub const SETTINGS_HEADING_H: f32 = 30.0;
 
 // ---- window
 // Linux only (GDK gives no work area).

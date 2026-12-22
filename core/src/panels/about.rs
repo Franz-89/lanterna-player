@@ -6,8 +6,8 @@ use super::{
 use super::{in_viewport, shows, step_stop, viewport_height};
 use crate::common::components::Component;
 use crate::controls::Rect;
-use crate::controls::sizes::{SETTINGS_HEADER_H, SETTINGS_PAD, SETTINGS_W};
 use crate::input::Texts;
+use crate::theme::{SETTINGS_HEADER_H, SETTINGS_PAD, SETTINGS_W};
 
 /// A clickable part of the panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

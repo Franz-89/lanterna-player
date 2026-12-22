@@ -254,24 +254,6 @@ pub fn volume_limit(casting: bool) -> f64 {
     lc::volume_limit(casting)
 }
 
-/// Seconds the seek step row offers.
-#[uniffi::export]
-pub fn offered_seek_steps() -> Vec<u32> {
-    lc::settings::choices::SEEK_STEPS.to_vec()
-}
-
-/// Percent the volume step row offers.
-#[uniffi::export]
-pub fn offered_volume_steps() -> Vec<u32> {
-    lc::settings::choices::VOLUME_STEPS.to_vec()
-}
-
-/// The slideshow interval choices in seconds, with `current` added in its sorted place when it is not on the list.
-#[uniffi::export]
-pub fn offered_slideshow_intervals(current: u32) -> Vec<u32> {
-    lc::settings::choices::slideshow_choices(current).0
-}
-
 /// How many files the Recent menu lists.
 #[uniffi::export]
 pub fn offered_recent_menu_limit() -> u32 {
@@ -290,42 +272,6 @@ pub fn audio_delay_step() -> i64 {
     lc::settings::choices::DELAY_STEP_AUDIO_MS
 }
 
-/// The subtitle mode choices in display order.
-#[uniffi::export]
-pub fn offered_subtitle_modes() -> Vec<SubtitleMode> {
-    lc::settings::choices::SUBTITLE_MODES
-        .map(Into::into)
-        .to_vec()
-}
-
-/// The skip-intro choices in display order.
-#[uniffi::export]
-pub fn offered_skip_modes() -> Vec<SkipMode> {
-    lc::settings::choices::SKIP_MODES.map(Into::into).to_vec()
-}
-
-/// The window-size choices in display order.
-#[uniffi::export]
-pub fn offered_window_sizes() -> Vec<WindowSize> {
-    lc::settings::choices::WINDOW_SIZES.map(Into::into).to_vec()
-}
-
-/// The speech model choices in display order.
-#[uniffi::export]
-pub fn offered_speech_models() -> Vec<SpeechModel> {
-    lc::settings::choices::SPEECH_MODELS
-        .map(Into::into)
-        .to_vec()
-}
-
-/// The translation model choices in display order.
-#[uniffi::export]
-pub fn offered_translation_models() -> Vec<TranslationChoice> {
-    lc::settings::choices::TRANSLATION_MODELS
-        .map(Into::into)
-        .to_vec()
-}
-
 /// ISO 639-1 codes of the languages offered for the preferred audio and subtitle languages, in list order.
 #[uniffi::export]
 pub fn preferred_languages() -> Vec<String> {
@@ -333,32 +279,6 @@ pub fn preferred_languages() -> Vec<String> {
         .iter()
         .map(|c| c.to_string())
         .collect()
-}
-
-/// The choices of a preferred-language row: the language codes in display order (a current language that
-/// is not offered comes first, in lowercase), then the app adds its "no preference" option.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct LanguageOptions {
-    pub codes: Vec<String>,
-    /// The option matching the current language; `codes.len()` (the "no preference" option) when none.
-    pub selected: u32,
-}
-
-/// Choices of a preferred-language row and the one matching `current` (the first preferred language).
-#[uniffi::export]
-pub fn preferred_language_options(current: Option<String>) -> LanguageOptions {
-    let options = lc::media::tracks::preferred_language_options(current.as_deref());
-    LanguageOptions {
-        selected: u32::try_from(options.selected).unwrap_or(u32::MAX),
-        codes: options.codes,
-    }
-}
-
-/// Preferred-language list after choosing option `index` of a row built from `preferred_language_options`
-/// for `list`: the choice goes first, the other entries stay as fall-backs (at most three in all).
-#[uniffi::export]
-pub fn apply_preferred_language(list: Vec<String>, index: u32) -> Vec<String> {
-    lc::media::tracks::apply_preferred_language(&list, index as usize)
 }
 
 /// File name of a screenshot: `<title> <timestamp>.png`, the title made safe for a file name by the

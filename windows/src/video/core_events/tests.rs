@@ -26,7 +26,10 @@ fn insta360_notices_are_warnings_and_the_missing_twin_comes_first() {
     assert!(insta360_notice(&info).is_none());
     info.insta360_missing_lens = true;
     let lens = insta360_notice(&info).unwrap();
-    assert_eq!(lens.severity(), lanterna_kit::notice::Severity::Warning);
+    assert_eq!(
+        lens.severity(),
+        lanterna_core::controls::notice::Severity::Warning
+    );
     assert_eq!(lens.text(), strings::text(Key::OsdInsta360MissingLens));
     info.insta360_preview = true;
     assert_eq!(

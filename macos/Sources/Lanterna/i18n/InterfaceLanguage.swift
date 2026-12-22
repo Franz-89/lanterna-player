@@ -1,30 +1,11 @@
 import Foundation
 import LanternaCore
 
-/// Which interface language to use and how the languages are listed. Uses the core's
+/// Which interface language to use. Uses the core's
 /// `settings::ui_language` rules (the Mac has no installer, so there is no second source).
 enum InterfaceLanguage {
     /// Where the language came from: the saved choice, the macOS preferred languages, or the English default.
     enum Source { case setting, system, fallback }
-
-    /// The languages in the order of the picker in the settings panel (the same as on Windows).
-    static let pickerOrder: [Lang] = [.it, .en, .es, .fr, .de, .ptBR, .ru, .zhHans, .ja, .ko]
-
-    /// Each language in its own name, as shown in the picker whatever the interface language is.
-    static func nativeName(_ lang: Lang) -> String {
-        switch lang {
-        case .it: "Italiano"
-        case .en: "English"
-        case .es: "Español"
-        case .fr: "Français"
-        case .de: "Deutsch"
-        case .ptBR: "Português (Brasil)"
-        case .ru: "Русский"
-        case .zhHans: "简体中文"
-        case .ja: "日本語"
-        case .ko: "한국어"
-        }
-    }
 
     /// The codes of the bundled languages, as the core's matching rules want them.
     private static var bundledCodes: [String] { Lang.allCases.map(\.code) }

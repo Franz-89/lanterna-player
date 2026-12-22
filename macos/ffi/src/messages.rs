@@ -139,12 +139,6 @@ pub fn audio_details_text(artist: Option<String>, album: Option<String>) -> Stri
     core::audio_details(&word, artist.as_deref(), album.as_deref())
 }
 
-/// "Needs N GB" for a model that wants `gib` of graphics memory.
-#[uniffi::export]
-pub fn needs_memory_text(gib: f32) -> String {
-    lanterna_core::speech::texts::needs_gpu_reason(&word, gib)
-}
-
 /// `format_clock_compact`: `m:ss`, or `h:mm:ss` from one hour on.
 #[uniffi::export]
 pub fn clock_text(seconds: f64) -> String {

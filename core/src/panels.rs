@@ -8,7 +8,7 @@
 //! outcomes.
 
 use crate::controls::Rect;
-use crate::controls::sizes::{SETTINGS_HEADER_H, SETTINGS_PAD, SETTINGS_W};
+use crate::theme::{SETTINGS_HEADER_H, SETTINGS_PAD, SETTINGS_W};
 
 pub mod about;
 pub mod gear;

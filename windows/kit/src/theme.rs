@@ -1,50 +1,13 @@
 //! Every colour, size, duration and font of the interface, in one place.
 //! Sizes are device-independent pixels (1 dip = 1/96 inch) unless stated otherwise.
 //!
-//! The values that are the same in the Windows, Linux and macOS apps are generated from
-//! `shared/theme/theme.toml` by `build.rs` and included below under the names they always had. What stays
+//! The values that are the same in the Windows, Linux and macOS apps come from
+//! `shared/theme/theme.toml` through the core (`lanterna_core::theme`). What stays
 //! here exists only on Windows (and Linux), or has another value on the Mac.
-
-pub mod notice;
 
 use std::time::Duration;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Color {
-    pub r: f32,
-    pub g: f32,
-    pub b: f32,
-    pub a: f32,
-}
-
-impl Color {
-    pub const fn rgba(r: f32, g: f32, b: f32, a: f32) -> Color {
-        Color { r, g, b, a }
-    }
-    pub const fn white(a: f32) -> Color {
-        Color::rgba(1.0, 1.0, 1.0, a)
-    }
-    pub const fn black(a: f32) -> Color {
-        Color::rgba(0.0, 0.0, 0.0, a)
-    }
-    pub const fn with_alpha(self, a: f32) -> Color {
-        Color { a, ..self }
-    }
-    /// Scales the alpha (used for disabled and animated states).
-    pub fn faded(self, k: f32) -> Color {
-        Color {
-            a: self.a * k,
-            ..self
-        }
-    }
-}
-
-// The shared colours, sizes and durations (`shared/theme/theme.toml`).
-include!(concat!(env!("OUT_DIR"), "/theme.rs"));
-
-#[cfg(test)]
-#[path = "../../../shared/build/theme_pins.rs"]
-mod shared_values;
+pub use lanterna_core::theme::*;
 
 // ---- colours
 /// The dark mark of the warning icon: the shared `INK`.

@@ -9,13 +9,17 @@ use super::logic;
 use super::models::Why;
 use crate::strings::{self, Key};
 
-/// Why local translation cannot run on this Mac, in the user's words.
-pub fn unavailable_reason_text(why: Why) -> String {
-    let reason = match why {
+/// What this Mac lacks for a translation model.
+pub fn reason_text(why: Why) -> String {
+    match why {
         Why::NoAppleChip => strings::text(Key::TranslationNeedsAppleChip).to_string(),
         Why::NeedsMemory { ram_gib } => texts::needs_gpu_reason(&strings::word, ram_gib as f32),
-    };
-    texts::unavailable(&strings::word, &reason)
+    }
+}
+
+/// Why local translation cannot run on this Mac, in the user's words.
+pub fn unavailable_reason_text(why: Why) -> String {
+    texts::unavailable(&strings::word, &reason_text(why))
 }
 
 /// The reason a request to the local translation server failed, in the user's language.

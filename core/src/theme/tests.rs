@@ -1,12 +1,10 @@
-//! Pins every constant generated from `shared/theme/theme.toml` to the literal it replaced in the theme
-//! files, so moving the values to the shared file changed nothing on screen. Included by the theme module of
-//! the Windows kit and of the Linux app with `#[path]`; a deliberate change of a shared value updates the
-//! file and this pin together.
+//! Pins every constant generated from `shared/theme/theme.toml` to its value: a deliberate change of a shared value
+//! updates the file and this pin together.
 
 use super::*;
 
 #[test]
-fn shared_values_equal_the_literals_they_replaced() {
+fn the_shared_values_are_the_pinned_ones() {
     assert_eq!(TEXT, Color::white(0.98));
     assert_eq!(TEXT_DIM, Color::white(0.76));
     assert_eq!(ICON, Color::white(0.97));

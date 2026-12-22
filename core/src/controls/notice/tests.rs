@@ -81,3 +81,11 @@ fn the_status_pill_moves_down_by_the_extra_lines() {
     assert_eq!(extra_height(3), 2.0 * LINE_H);
     assert_eq!(extra_height(7), extra_height(MAX_LINES));
 }
+
+#[test]
+fn a_status_is_in_the_middle_or_below_the_notice() {
+    let below = 20.0 + theme::OSD_PILL_H + 8.0;
+    assert_eq!(status_top(720.0, 20.0, 0.0, false), 338.0);
+    assert_eq!(status_top(160.0, 20.0, 0.0, false), below, "a low window");
+    assert_eq!(status_top(720.0, 20.0, 24.0, true), below + 24.0);
+}

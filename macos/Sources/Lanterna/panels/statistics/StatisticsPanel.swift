@@ -67,13 +67,13 @@ final class StatisticsPanel {
         player.readStatistics { [weak self] snapshot in self?.deliver(snapshot, run: mine, load: load) }
     }
 
-    private func deliver(_ snapshot: PlaybackStatistics?, run mine: Int, load: Int) {
+    private func deliver(_ snapshot: StatisticsReading?, run mine: Int, load: Int) {
         // Another file or another opening of the panel: the reading belongs to something that is gone.
         guard mine == run, isOpen, controls.loadID == load, let path = controls.info?.path else { return }
         show(snapshot.flatMap { $0.source == path ? $0 : nil })
     }
 
-    private func show(_ stats: PlaybackStatistics?) {
+    private func show(_ stats: StatisticsReading?) {
         let new = StatisticsRows.make(stats)
         guard new != rows else { return }
         rows = new

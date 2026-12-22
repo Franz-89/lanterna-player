@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 
 use super::{clamp_scroll, close_rect};
 use crate::controls::Rect;
-use crate::controls::sizes::{SETTINGS_HEADER_H, SETTINGS_INSET, SETTINGS_PAD, SETTINGS_W};
 use crate::library::series::playlist_label;
 use crate::media::address;
+use crate::theme::{SETTINGS_HEADER_H, SETTINGS_INSET, SETTINGS_PAD, SETTINGS_W};
 
 /// Height of one row of the list.
 const ROW_H: f32 = 34.0;

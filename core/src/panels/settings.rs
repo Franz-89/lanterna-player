@@ -9,7 +9,7 @@ use super::{clamp_scroll, close_rect, in_viewport, inner_width, scroll_key_offse
 use super::{step_stop, viewport_height};
 use crate::cast::http::remote::qr;
 use crate::controls::Rect;
-use crate::controls::sizes::{
+use crate::theme::{
     SETTINGS_CONTROL_H, SETTINGS_HEADER_H, SETTINGS_PAD, SETTINGS_ROW_H, SETTINGS_SWITCH_ROW_H,
     SETTINGS_W,
 };
@@ -17,7 +17,7 @@ use crate::controls::sizes::{
 mod models;
 mod rows;
 
-pub use models::{ModelFacts, ModelsView, ProcessorCheck, translation_detail};
+pub use models::{ModelFacts, ModelsView, ProcessorCheck, graphics_card, translation_detail};
 pub use rows::{SettingsFacts, UpdateCheckStatus, Updates, apply_change, settings_rows};
 
 /// Height of the picture of the QR code.

@@ -18,6 +18,7 @@ pub mod model3d;
 pub mod panels;
 pub mod settings;
 pub mod speech;
+pub mod theme;
 pub mod video360;
 
 pub use cast::{CastController, CastListener, CastSource, ControllerConfig};

@@ -8,7 +8,7 @@ use crate::draw::scene::Scene;
 use crate::draw::{ThumbBitmap, TooltipView};
 use crate::platform::util::Rect;
 use crate::theme;
-use lanterna_kit::notice::Severity;
+use lanterna_core::controls::notice::Severity;
 use std::time::Instant;
 
 pub(crate) struct Working {

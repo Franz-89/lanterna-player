@@ -1,7 +1,7 @@
 //! How wide the bar is and where it sits in the window.
 
-use super::sizes::*;
 use super::{BarMode, Rect};
+use crate::theme::*;
 
 /// The room the window has for its bar.
 #[derive(Debug, Clone, Copy, PartialEq)]

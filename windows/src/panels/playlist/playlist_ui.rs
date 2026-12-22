@@ -122,7 +122,7 @@ impl App {
                         Err(e) => {
                             events.push(crate::video::engine::CoreEvent::Notice(
                                 Key::ErrorOpen,
-                                lanterna_kit::notice::Severity::Error,
+                                lanterna_core::controls::notice::Severity::Error,
                             ));
                             Err(e)
                         }

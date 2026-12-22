@@ -33,8 +33,8 @@ use crate::platform::util::Rect;
 use crate::series::prompts::{PromptButton, Prompts};
 use crate::theme;
 use crate::view360::orient_sphere::OrientView;
+use lanterna_core::controls::notice::Severity;
 use lanterna_core::controls::{BarSpace, time_width, widest_times};
-use lanterna_kit::notice::Severity;
 
 /// Content of the seek tooltip.
 #[derive(Debug, Clone, PartialEq)]

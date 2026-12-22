@@ -9,7 +9,6 @@
 //! pushes the player's state to the phones while any is connected and runs their commands on the
 //! main thread.
 
-mod page;
 pub(crate) mod panel;
 
 use std::cell::RefCell;
@@ -24,7 +23,8 @@ use adw::prelude::*;
 use gtk::glib;
 use lanterna_core::cast::http::LanHttp;
 use lanterna_core::cast::http::remote::{
-    FileWatch, RemoteCommand, RemoteControl, RemoteInput, RemoteNetwork, RemoteTrack, TvView, qr,
+    FileWatch, RemoteCommand, RemoteControl, RemoteInput, RemoteNetwork, RemotePage, RemoteTrack,
+    TvView, qr,
 };
 use lanterna_core::panels::remote::remote_rows;
 use lanterna_core::{MediaProfile, TrackKind};
@@ -33,8 +33,7 @@ use crate::app::state::Inner;
 use crate::cast::local_networks;
 use crate::controls::thumb::ThumbWorker;
 use crate::i18n::{self, Key};
-use crate::input::Command;
-use crate::input::text_of;
+use crate::input::{Command, text_of};
 use crate::panels::panel::Panel;
 use crate::panels::settings::{PanelKind, rows_panel};
 use crate::theme;
@@ -159,7 +158,12 @@ impl Inner {
             }
         };
         let lan = Arc::clone(&self.remote.borrow().lan);
-        let control = match RemoteControl::start(lan, network, page::build(), wake.clone()) {
+        let control = match RemoteControl::start(
+            lan,
+            network,
+            RemotePage::new(i18n::language().code(), &text_of),
+            wake.clone(),
+        ) {
             Ok(control) => control,
             Err(e) => {
                 log::warn!("phone remote could not start: {e}");

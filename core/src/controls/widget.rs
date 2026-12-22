@@ -1,7 +1,7 @@
 //! The controls over the video by name, and the sets of them a bar shows.
 
-use super::sizes::*;
 use crate::media::profile::BarSet;
+use crate::theme::*;
 
 /// A control the pointer, the keyboard or a screen reader can be on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

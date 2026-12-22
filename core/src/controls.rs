@@ -1,7 +1,7 @@
 //! Rules of the controls over the video that are the same on every platform: which controls the bar shows and
 //! where ([`bar_layout`], [`BarSpace`]), which can be used and what they are called ([`BarFacts`]), the volume
 //! slider ([`VolumeTrack`], [`VolumeOpening`]), the tooltip ([`TooltipContent`]), the buttons above the bar
-//! ([`place_prompts`]), and when all of them hide by themselves ([`ControlsState`]). Plain arithmetic: the apps
+//! ([`place_prompts`]), the messages ([`notice`]), and when all of them hide by themselves ([`ControlsState`]). Plain arithmetic: the apps
 //! measure the texts, draw, animate and take the input.
 
 use std::time::Duration;
@@ -11,9 +11,9 @@ use crate::media::profile::MediaProfile;
 mod facts;
 mod geometry;
 mod layout;
+pub mod notice;
 mod place;
 mod prompts;
-pub(crate) mod sizes;
 mod text;
 mod tooltip;
 mod track;

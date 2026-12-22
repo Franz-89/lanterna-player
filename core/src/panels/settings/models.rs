@@ -120,12 +120,18 @@ impl ModelsView {
             can(TranslationModel::Light),
             can(TranslationModel::Accurate),
         );
-        let graphics_card = if gpu == Gpu::Discrete && vram > 0 && !hw.gpu.name.is_empty() {
-            let gb = (vram as f64 / GIB as f64).round().max(1.0);
-            let values = [("name", hw.gpu.name.as_str()), ("size", &gb.to_string())];
-            fill(text, "graphics_card_value", &values)
+        let card = if gpu == Gpu::Discrete {
+            &*hw.gpu.name
         } else {
-            text("graphics_card_none").to_owned()
+            ""
+        };
+        let graphics_card = match vram {
+            0 => graphics_card("", 0, text),
+            _ => graphics_card(
+                card,
+                ((vram as f64 / GIB as f64).round() as u64).max(1),
+                text,
+            ),
         };
         ModelFacts {
             graphics_card,
@@ -163,6 +169,15 @@ impl ModelsView {
             running: self.calibrating,
         }
     }
+}
+
+/// The value of the graphics card row: `name` with its memory in GB, or that there is none (no name or no memory).
+pub fn graphics_card(name: &str, gb: u64, text: Texts) -> String {
+    if name.is_empty() || gb == 0 {
+        return text("graphics_card_none").to_owned();
+    }
+    let values = [("name", name), ("size", &gb.to_string())];
+    fill(text, "graphics_card_value", &values)
 }
 
 fn reason(why: Why, text: Texts) -> String {

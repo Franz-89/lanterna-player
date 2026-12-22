@@ -125,7 +125,7 @@ final class AddressIntegrationTests: XCTestCase {
         app.delegate.open(.single(clips.first))
         XCTAssertTrue(waitForFile(clips.first))
         app.controls.toggleStatistics()
-        XCTAssertTrue(AppFixture.wait(timeout: 10) { !values(app.controls.statistics.rows).contains(StatisticsRows.missing) || values(app.controls.statistics.rows).count > 0 && app.controls.statistics.rows[0].actionDisabled == false })
+        XCTAssertTrue(AppFixture.wait(timeout: 10) { !values(app.controls.statistics.rows).contains("\u{2014}") || values(app.controls.statistics.rows).count > 0 && app.controls.statistics.rows[0].actionDisabled == false })
         let hardware = values(app.controls.statistics.rows)[9]
         // MPEG-4 part 2 has no hardware path: it reads "software", never an empty cell.
         XCTAssertEqual(hardware, Strings.text(.statisticsSoftware))

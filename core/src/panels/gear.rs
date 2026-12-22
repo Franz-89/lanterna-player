@@ -5,12 +5,10 @@ use std::ops::Range;
 
 use super::{Scroll, TextOf, WHEEL_STEP, clamp_scroll, scroll_key_offset, step_stop};
 use crate::controls::Rect;
-use crate::controls::sizes::{
-    GEAR_GAP, GEAR_MAX_H_FRACTION, GEAR_PAD, GEAR_ROW_H, GEAR_W, SETTINGS_INSET,
-};
 use crate::input::Platform;
 use crate::menu::{Action, GearPage, GearRow, GearRowKind, MenuState};
 use crate::menu::{gear_page, gear_page_applies};
+use crate::theme::{GEAR_GAP, GEAR_MAX_H_FRACTION, GEAR_PAD, GEAR_ROW_H, GEAR_W, SETTINGS_INSET};
 
 const HEADER_TOP: f32 = 4.0;
 const HEADER_GAP: f32 = 4.0;

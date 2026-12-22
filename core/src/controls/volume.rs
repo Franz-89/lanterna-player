@@ -2,7 +2,7 @@
 //! beside the speaker and closes again.
 
 use super::Rect;
-use super::sizes::CHAPTER_GAP;
+use crate::theme::CHAPTER_GAP;
 use crate::{VOLUME_MAX, volume_limit};
 
 /// How close to 100 % a drag has to come to stay there, in percentage points.

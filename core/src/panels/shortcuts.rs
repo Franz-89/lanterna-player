@@ -7,8 +7,8 @@ use std::ops::Range;
 use super::{PanelKey, Scroll, WHEEL_STEP, clamp_scroll, close_rect, scroll_key_offset};
 use super::{shows, viewport_height};
 use crate::controls::Rect;
-use crate::controls::sizes::{SETTINGS_HEADER_H, SETTINGS_INSET, SETTINGS_PAD};
 use crate::input::{ShortcutEntry as Entry, ShortcutGroup as Group};
+use crate::theme::{SETTINGS_HEADER_H, SETTINGS_INSET, SETTINGS_PAD};
 
 /// A clickable part of the panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

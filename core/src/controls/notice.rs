@@ -1,4 +1,5 @@
-//! Severity of an on-screen notice: the icon beside it, the room the icon takes, how long it stays.
+//! The messages over the video: the pill of a notice, how serious it is (the icon beside it, how long it stays), and
+//! the pill of a lasting status below it.
 
 use std::time::Duration;
 
@@ -29,7 +30,7 @@ impl Severity {
         }
     }
 
-    /// Width taken from the pill by the icon and the gap after it, in dip.
+    /// Width taken from the pill by the icon and the gap after it.
     pub fn icon_extent(self) -> f32 {
         if self.has_icon() {
             theme::OSD_ICON + theme::OSD_ICON_GAP
@@ -55,7 +56,7 @@ pub fn text_width(width: f32, severity: Severity) -> f32 {
 /// Most lines a notice wraps onto; the text past them ends in an ellipsis.
 pub const MAX_LINES: usize = 3;
 
-/// Height of one line of notice text, with room for tall scripts (dip).
+/// Height of one line of notice text, with room for tall scripts.
 pub const LINE_H: f32 = 24.0;
 
 /// Height of a notice pill whose text takes `lines` lines (at least one, at most `MAX_LINES`).
@@ -79,6 +80,18 @@ pub fn text_top(lines: usize) -> f32 {
 /// Corner radius of the pill: fully round for one line, the same radius when it grows.
 pub fn pill_radius() -> f32 {
     theme::OSD_PILL_H / 2.0
+}
+
+/// Where a status pill starts: in the middle of a video `area_h` tall, or right below the notice where that is taken.
+/// `notice_top` is where a notice starts and `extra` what its lines add ([`extra_height`]). `compact` is a window with
+/// room for one line under the other only (Picture-in-Picture, the audio window).
+pub fn status_top(area_h: f32, notice_top: f32, extra: f32, compact: bool) -> f32 {
+    let below = notice_top + theme::OSD_PILL_H + 8.0 + extra;
+    if compact {
+        below
+    } else {
+        ((area_h - theme::OSD_PILL_H) / 2.0).max(below)
+    }
 }
 
 #[cfg(test)]

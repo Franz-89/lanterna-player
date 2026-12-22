@@ -46,6 +46,7 @@ mod media;
 mod menu;
 mod messages;
 mod mirror;
+mod panel_rows;
 mod phone_remote;
 mod playback;
 mod player;

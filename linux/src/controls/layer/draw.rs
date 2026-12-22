@@ -443,7 +443,7 @@ pub(super) fn osd_top(m: &Model, w: f32, h: f32) -> f32 {
 /// line where that is taken (the compact windows).
 pub(super) fn draw_status(p: &Painter, m: &Model, w: f32, h: f32) {
     let text_w = p.measure(&m.status, Font::OSD);
-    let width = layout::osd_width(text_w, w);
+    let width = notice::pill_width(text_w, Severity::Info, w);
     let hgt = theme::OSD_PILL_H;
     // A notice that wrapped onto several lines is taller: stay below it.
     let extra = if m.osd_alpha > 0.0 && !m.osd_text.is_empty() {
@@ -458,12 +458,8 @@ pub(super) fn draw_status(p: &Painter, m: &Model, w: f32, h: f32) {
     } else {
         0.0
     };
-    let below_message = osd_top(m, w, h) + hgt + 8.0 + extra;
-    let top = if m.pip || m.audio.is_some() {
-        below_message
-    } else {
-        ((h - hgt) / 2.0).max(below_message)
-    };
+    let compact = m.pip || m.audio.is_some();
+    let top = notice::status_top(h, osd_top(m, w, h), extra, compact);
     let body = Rect::new((w - width) / 2.0, top, width, hgt);
     p.glass(body, hgt / 2.0, theme::FLOATING_GLASS);
     p.text(

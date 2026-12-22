@@ -45,14 +45,6 @@ pub fn subtitle_inset_px(controls_t: f32, scale: f32, pip: bool) -> Option<u32> 
     (px >= 1.0).then_some(px as u32)
 }
 
-/// Width of the OSD pill for a text `text_w` wide in a window `client_w` wide.
-pub fn osd_width(text_w: f32, client_w: f32) -> f32 {
-    (text_w.ceil() + 2.0 * theme::OSD_PAD_X + 4.0)
-        .min(theme::OSD_W)
-        .min(client_w - 16.0)
-        .max(1.0)
-}
-
 pub use lanterna_core::common::motion::settle;
 
 #[cfg(test)]

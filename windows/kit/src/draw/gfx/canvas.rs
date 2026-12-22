@@ -141,8 +141,12 @@ impl Canvas<'_> {
 
     /// The severity icon in the square `r`: an amber triangle for a warning, a red disc for an error.
     /// The shapes differ so that the severity does not depend on colour alone.
-    pub fn notice_icon(&self, severity: crate::notice::Severity, r: Rect) -> Result<()> {
-        use crate::notice::Severity;
+    pub fn notice_icon(
+        &self,
+        severity: lanterna_core::controls::notice::Severity,
+        r: Rect,
+    ) -> Result<()> {
+        use lanterna_core::controls::notice::Severity;
         let (cx, d) = (r.x + r.w / 2.0, r.w.min(r.h));
         let cy = r.y + r.h / 2.0;
         let (fill, mark) = match severity {

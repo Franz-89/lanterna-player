@@ -49,7 +49,7 @@ pinned-download = ["dep:sha2"]
 https-download = ["pinned-download", "dep:ureq", "dep:rustls"]
 subtitle-sync = ["dep:alass-core", "dep:webrtc-vad"]
 
-# Reads the sizes of the controls (`shared/theme/theme.toml`).
+# Reads the interface values (`shared/theme/theme.toml`).
 [build-dependencies]
 toml = "1.2.3"
 

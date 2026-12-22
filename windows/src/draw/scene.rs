@@ -21,7 +21,7 @@ use crate::strings::{self, Lang};
 use crate::theme::{self, Color, SHADOW_PAD};
 use crate::view360::orient_sphere;
 use lanterna_core::controls::TooltipContent;
-use lanterna_kit::notice::{self, Severity};
+use lanterna_core::controls::notice::{self, Severity};
 use windows::Win32::Foundation::HWND;
 
 /// The background owns the transform, the foreground owns the changing pixels.
@@ -581,10 +581,7 @@ impl Scene {
                 self.status_width = self.gfx.fonts.measure(&ui.status, &self.gfx.fonts.osd);
             }
             let (pad, h) = (theme::OSD_PAD_X, theme::OSD_PILL_H);
-            let width = (self.status_width.ceil() + 2.0 * pad + 4.0)
-                .min(theme::OSD_W)
-                .min(cw - 16.0)
-                .max(1.0);
+            let width = notice::pill_width(self.status_width, Severity::Info, cw);
             // Centred over the video; below the message line where that is taken (audio window, small window).
             // A notice that wrapped onto several lines is taller: stay below it.
             let extra = if ui.osd_alpha > 0.0 && !ui.osd_text.is_empty() {
@@ -592,13 +589,9 @@ impl Scene {
             } else {
                 0.0
             };
-            let y = if ui.bar.mode == BarMode::Pip {
-                8.0 + h + 8.0 + extra
-            } else if ui.audio.is_some() {
-                theme::OSD_TOP + h + 8.0 + extra
-            } else {
-                ((ch - h) / 2.0).max(theme::OSD_TOP + h + 8.0 + extra)
-            };
+            let pip = ui.bar.mode == BarMode::Pip;
+            let notice_top = if pip { 8.0 } else { theme::OSD_TOP };
+            let y = notice::status_top(ch, notice_top, extra, pip || ui.audio.is_some());
             self.status.place(
                 &self.gfx,
                 s,
