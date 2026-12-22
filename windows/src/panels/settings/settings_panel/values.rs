@@ -18,24 +18,9 @@ pub(crate) fn ui_language_index(setting: Option<&str>) -> usize {
 /// Languages offered for the audio and subtitle preferences, with their ISO 639-1 codes.
 pub use lanterna_core::media::tracks::PREFERRED_LANGUAGES as LANGUAGES;
 
-pub const SEEK_STEPS: [u32; 2] = [5, 10];
-
-pub const VOLUME_STEPS: [u32; 3] = [2, 5, 10];
-
-pub const SLIDESHOW_INTERVALS: [u32; 7] = [2, 3, 5, 10, 20, 30, 60];
-
-/// Choices for the slideshow interval (seconds) and the index of `current`. An unlisted value is
-/// included in sorted order and shown as is.
-pub fn slideshow_interval_values(current: u32) -> (Vec<u32>, usize) {
-    let mut values = SLIDESHOW_INTERVALS.to_vec();
-    if let Some(index) = values.iter().position(|&v| v == current) {
-        (values, index)
-    } else {
-        let pos = values.partition_point(|&v| v < current);
-        values.insert(pos, current);
-        (values, pos)
-    }
-}
+pub use lanterna_core::settings::choices::{
+    SEEK_STEPS, VOLUME_STEPS, slideshow_choices as slideshow_interval_values,
+};
 
 pub fn slideshow_interval_options(current: u32) -> (Vec<String>, usize) {
     let (values, selected) = slideshow_interval_values(current);

@@ -3,7 +3,7 @@ import LanternaCore
 
 /// The menus' contents. Each function is one submenu; `contextMenu` is the right-click menu.
 enum MenuModel {
-    static let speeds: [Double] = [0.5, 0.75, 1, 1.25, 1.5, 2]
+    static let speeds = offeredSpeeds()
 
     private static func choice(_ action: MenuAction, _ title: String, checked: Bool, enabled: Bool = true, key: MenuKey? = nil) -> MenuEntry {
         .item(action: action, title: title, checked: checked, enabled: enabled, key: key)
@@ -232,16 +232,8 @@ enum MenuModel {
         ])
     }
 
-    /// The seconds a picture stays in a slideshow, for the gear panel.
-    static let slideshowIntervals: [UInt32] = [2, 3, 5, 10, 20, 30, 60]
-
-    /// The interval choices, with `current` added in its place when it is not one of them.
-    static func slideshowIntervalChoices(current: UInt32) -> [UInt32] {
-        slideshowIntervals.contains(current) ? slideshowIntervals : (slideshowIntervals + [current]).sorted()
-    }
-
     static func slideshowInterval(_ s: MenuState) -> [MenuEntry] {
-        slideshowIntervalChoices(current: s.slideshowIntervalSecs).map {
+        offeredSlideshowIntervals(current: s.slideshowIntervalSecs).map {
             choice(.slideshowInterval($0), Strings.seekStep($0), checked: $0 == s.slideshowIntervalSecs)
         }
     }
@@ -324,7 +316,7 @@ enum MenuModel {
     }
 
     static func speed(_ s: MenuState) -> [MenuEntry] {
-        speeds.map { choice(.speed($0), speedLabel($0), checked: abs(s.speed - $0) < 0.005) }
+        speeds.map { choice(.speed($0), Strings.speedLabel($0), checked: abs(s.speed - $0) < 0.005) }
     }
 
     static func aspect(_ s: MenuState) -> [MenuEntry] {
@@ -430,11 +422,5 @@ enum MenuModel {
             choice(.openSettings, Strings.settings, checked: false, enabled: s.settingsEnabled, key: MenuKey.of(.settings)),
             choice(.openAbout, Strings.about, checked: false, enabled: s.aboutEnabled),
         ]
-    }
-
-    /// The normal-speed word, or the speed with the decimal separator of the interface language ("0.75×", "0,75×").
-    static func speedLabel(_ v: Double) -> String {
-        if abs(v - 1) < 1e-9 { return Strings.speedNormalLabel }
-        return Strings.format(.speedLabel, ["value": Strings.decimal(v)])
     }
 }

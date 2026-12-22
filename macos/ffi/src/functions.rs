@@ -288,6 +288,60 @@ pub fn next_track_id(ids: Vec<i64>, current: Option<i64>, allow_off: bool) -> Op
     lc::media::tracks::next_track_id(&ids, current, allow_off)
 }
 
+/// The largest volume the controls reach in percent: 130 while playing here, 100 while the window controls a TV.
+#[uniffi::export]
+pub fn volume_limit(casting: bool) -> f64 {
+    lc::volume_limit(casting)
+}
+
+/// Seconds the seek step row offers.
+#[uniffi::export]
+pub fn offered_seek_steps() -> Vec<u32> {
+    lc::settings::choices::SEEK_STEPS.to_vec()
+}
+
+/// Percent the volume step row offers.
+#[uniffi::export]
+pub fn offered_volume_steps() -> Vec<u32> {
+    lc::settings::choices::VOLUME_STEPS.to_vec()
+}
+
+/// The slideshow interval choices in seconds, with `current` added in its sorted place when it is not on the list.
+#[uniffi::export]
+pub fn offered_slideshow_intervals(current: u32) -> Vec<u32> {
+    lc::settings::choices::slideshow_choices(current).0
+}
+
+/// How many files the Recent menu lists.
+#[uniffi::export]
+pub fn offered_recent_menu_limit() -> u32 {
+    lc::settings::choices::RECENT_MENU_LIMIT as u32
+}
+
+/// Milliseconds one press of the subtitle delay keys moves the subtitles.
+#[uniffi::export]
+pub fn subtitle_delay_step() -> i64 {
+    lc::settings::choices::DELAY_STEP_SUB_MS
+}
+
+/// Milliseconds one press of the audio delay keys moves the sound.
+#[uniffi::export]
+pub fn audio_delay_step() -> i64 {
+    lc::settings::choices::DELAY_STEP_AUDIO_MS
+}
+
+/// The playback speeds the menus offer, in order.
+#[uniffi::export]
+pub fn offered_speeds() -> Vec<f64> {
+    lc::media::commands::SPEEDS.to_vec()
+}
+
+/// The rotations the Rotate menu offers, in degrees clockwise.
+#[uniffi::export]
+pub fn offered_rotations() -> Vec<u32> {
+    lc::media::commands::ROTATIONS.to_vec()
+}
+
 /// ISO 639-1 codes of the languages offered for the preferred audio and subtitle languages, in list order.
 #[uniffi::export]
 pub fn preferred_languages() -> Vec<String> {

@@ -1,4 +1,5 @@
 use super::*;
+use lanterna_core::settings::choices::SLIDESHOW_INTERVALS;
 
 /// Position of a row in the list.
 fn at(rows: &[Row], id: RowId) -> usize {

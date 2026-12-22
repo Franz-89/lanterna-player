@@ -1,4 +1,3 @@
-use super::models_view::format_gib_localized;
 use super::values::WINDOW_SIZES;
 use super::values::ui_language_index;
 use super::*;
@@ -1188,7 +1187,10 @@ fn long_localized_hints_wrap_and_show_every_reason() {
             "{lang:?}: missing Accurate reason in {hint:?}"
         );
         assert!(
-            hint.contains(&format_gib_localized(7.5)),
+            hint.contains(&lanterna_core::common::messages::format_gib(
+                &strings::word,
+                7.5
+            )),
             "{lang:?}: missing 7.5 GB threshold in {hint:?}"
         );
         assert!(
@@ -1417,7 +1419,10 @@ fn slideshow_interval_row_round_trips_presets_and_shows_unlisted_value_as_is() {
     assert_eq!(row.selected_label(), "5 s");
 
     // Round-trip every preset value.
-    for (idx, &secs) in values::SLIDESHOW_INTERVALS.iter().enumerate() {
+    for (idx, &secs) in lanterna_core::settings::choices::SLIDESHOW_INTERVALS
+        .iter()
+        .enumerate()
+    {
         let mut s = Settings::default();
         apply_change(
             &mut s,
