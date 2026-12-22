@@ -58,6 +58,11 @@ impl ModelChain {
         &self.chain
     }
 
+    /// The size of the buffers in pixels.
+    pub fn size(&self) -> (u32, u32) {
+        self.size
+    }
+
     /// Resizes the buffers (nothing holds them between frames).
     pub fn resize(&mut self, width: u32, height: u32) -> Result<(), D3dError> {
         let size = (width.max(1), height.max(1));

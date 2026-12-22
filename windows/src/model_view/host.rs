@@ -33,6 +33,8 @@ pub(crate) struct ModelHost {
     hides_container: bool,
     /// The renderer cannot be made or the model cannot be drawn: the window shows the error.
     failed: bool,
+    /// A lost device is being replaced (a second loss in the middle gives up).
+    recovering: bool,
 }
 
 impl ModelHost {
@@ -191,6 +193,12 @@ impl App {
         }
         self.model.failed = true;
         self.model_release_scene();
+        // No picture of the model before stays behind the error.
+        self.model.chain = None;
+        self.with_ui(|ui| {
+            ui.set_model_chain(None);
+            Ok(())
+        });
         self.osd(Osd::error(Key::ErrorOpen));
         self.show_controls();
     }
@@ -204,8 +212,20 @@ impl App {
         }
     }
 
+    /// Gives the UI layer the swap chain of the model that is open (a rebuilt layer starts without it).
+    pub(crate) fn model_attach_chain(&mut self) {
+        if let Some(chain) = self.model.chain.as_ref().map(|c| c.chain().clone()) {
+            self.with_ui(|ui| {
+                ui.set_model_chain(Some(chain));
+                Ok(())
+            });
+        }
+    }
+
     /// Another kind of file opened, or nothing is open any more.
     pub(crate) fn model_closed(&mut self) {
+        // A drag of the model that was open has nothing to move any more.
+        self.model_drag = None;
         if self.model.shown.is_none() && self.model.stream.is_none() && self.model.chain.is_none() {
             return;
         }
@@ -236,6 +256,10 @@ impl App {
             else {
                 return Ok(());
             };
+            if chain.size() != (w, h) {
+                // The views of the last frame are released for good before the buffers change.
+                renderer.flush();
+            }
             chain.resize(w, h)?;
             let target = chain.back_buffer()?;
             renderer.draw(&frame, &target)?;
@@ -287,19 +311,30 @@ impl App {
         let Some(view) = self.model.shown.clone() else {
             return;
         };
+        if self.model.recovering {
+            // The new device was lost while it was being set up: give up with the open error.
+            self.model_fail(Some(D3dError::Lost("the device was lost again".into())));
+            return;
+        }
+        self.model.recovering = true;
         self.model.stream = None;
         self.model.renderer = None;
         self.model.chain = None;
         match self.model_prepare(&view) {
-            Ok(()) => self.model_draw(),
+            Ok(()) => {
+                self.model.shown = Some(view);
+                self.model_draw();
+            }
             Err(e) => self.model_fail(Some(e)),
         }
+        self.model.recovering = false;
     }
 
     /// The window changed size: the picture follows.
     pub(crate) fn model_resized(&mut self) {
         if self.model.shown.is_some() {
             self.model_draw();
+            self.arm_anim_timer();
         }
     }
 
@@ -351,7 +386,10 @@ impl App {
 
     /// The model needs the animation timer.
     pub(crate) fn model_animating(&self) -> bool {
-        self.model.is_open() && self.engine.player().is_some_and(|p| p.model_is_animating())
+        // A minimised window draws nothing, so it needs no timer; restoring it starts the timer again.
+        self.model.is_open()
+            && !self.is_iconic()
+            && self.engine.player().is_some_and(|p| p.model_is_animating())
     }
 
     /// After an input that changed the view: draw it, and keep the timer running if it animates.

@@ -262,6 +262,16 @@ impl D3dRenderer {
         Ok(())
     }
 
+    /// Unbinds everything, sends the queued commands and lets the device release what was unbound, so the buffers of a
+    /// swap chain can be resized.
+    pub fn flush(&self) {
+        // SAFETY: plain call on the renderer's own context.
+        unsafe {
+            self.context.ClearState();
+            self.context.Flush();
+        }
+    }
+
     /// The immediate context, for the tests that read a texture back.
     #[cfg(test)]
     pub(crate) fn context(&self) -> &ID3D11DeviceContext {

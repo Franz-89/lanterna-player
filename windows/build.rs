@@ -309,8 +309,9 @@ fn compile_hlsl(hlsl: &str, entry: &str, target: &str) -> Result<Vec<u8>, String
 }
 
 fn compile_model_shaders() {
-    let source =
-        fs::read_to_string("../core/shaders/model.wgsl").expect("read core/shaders/model.wgsl");
+    let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+    let source = fs::read_to_string(manifest.join("../core/shaders/model.wgsl"))
+        .expect("read core/shaders/model.wgsl");
     let hlsl = match model_shader::generate(&source) {
         Ok(shaders) => shaders.hlsl,
         Err(message) => {

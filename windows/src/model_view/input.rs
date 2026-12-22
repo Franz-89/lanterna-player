@@ -120,6 +120,8 @@ impl App {
             button,
             last: (x, y),
         });
+        // The drag stops the turntable: the bar follows.
+        self.sync_bar();
         true
     }
 
@@ -159,7 +161,13 @@ impl App {
 
     /// The middle button went down over the picture (not over a control or a panel).
     pub fn on_middle_down(&mut self, x: i32, y: i32) {
-        if self.settings_open || self.hit(x, y).is_some() || self.model_drag.is_some() {
+        if self.settings_open
+            || self.hit(x, y).is_some()
+            || self.model_drag.is_some()
+            || self.drag != crate::app::Drag::None
+            || self.press.is_some()
+            || self.pressed.is_some()
+        {
             return;
         }
         self.mouse = (x, y);
@@ -202,32 +210,35 @@ impl App {
         let handle = HGESTUREINFO(handle.0 as *mut _);
         // SAFETY: `handle` comes from the gesture message being handled; `info` is sized for the call.
         let got = unsafe { GetGestureInfo(handle, &mut info) }.is_ok();
-        if got && info.dwID == GID_ZOOM {
-            if info.dwFlags & GID_BEGIN != 0 {
-                self.pinch_distance = Some(info.ullArguments);
-            } else if let Some(before) = self.pinch_distance.replace(info.ullArguments)
-                && let Some(factor) = pinch_factor(before, info.ullArguments)
-            {
-                let mut at = windows::Win32::Foundation::POINT {
-                    x: i32::from(info.ptsLocation.x),
-                    y: i32::from(info.ptsLocation.y),
-                };
-                // SAFETY: converting a point of our own window.
-                unsafe {
-                    let _ = windows::Win32::Graphics::Gdi::ScreenToClient(self.hwnd, &mut at);
-                }
-                let viewport = self.model_viewport();
-                if let Some(player) = self.engine.player() {
-                    player.model_zoom_factor(factor, (f64::from(at.x), f64::from(at.y)), viewport);
-                }
-                self.model_changed();
-            }
+        // Only the pinch is ours; pan, rotate and tap go to the default handling, so touch keeps
+        // working as everywhere else (the default handler also closes the handle).
+        if !got || info.dwID != GID_ZOOM {
+            return false;
         }
-        // SAFETY: the handle is closed once, here.
+        if info.dwFlags & GID_BEGIN != 0 {
+            self.pinch_distance = Some(info.ullArguments);
+        } else if let Some(before) = self.pinch_distance.replace(info.ullArguments)
+            && let Some(factor) = pinch_factor(before, info.ullArguments)
+        {
+            let mut at = windows::Win32::Foundation::POINT {
+                x: i32::from(info.ptsLocation.x),
+                y: i32::from(info.ptsLocation.y),
+            };
+            // SAFETY: converting a point of our own window.
+            unsafe {
+                let _ = windows::Win32::Graphics::Gdi::ScreenToClient(self.hwnd, &mut at);
+            }
+            let viewport = self.model_viewport();
+            if let Some(player) = self.engine.player() {
+                player.model_zoom_factor(factor, (f64::from(at.x), f64::from(at.y)), viewport);
+            }
+            self.model_changed();
+        }
+        // SAFETY: the handle is closed once, here (the message is answered with 0).
         unsafe {
             let _ = CloseGestureInfoHandle(handle);
         }
-        got
+        true
     }
 
     /// The commands of a model. True when `cmd` was handled (or has nothing to do for a model).
