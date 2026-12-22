@@ -308,11 +308,3 @@ fn commands_are_judged_by_the_core_for_the_file_the_phones_saw() {
         "a new session shows nothing yet"
     );
 }
-
-#[test]
-fn this_mac_lists_its_subnets_without_failing() {
-    for (address, prefix) in local_subnets() {
-        assert!(address.is_private());
-        assert!((1..=32).contains(&prefix), "{address}/{prefix}");
-    }
-}

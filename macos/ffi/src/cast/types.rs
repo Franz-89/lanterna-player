@@ -138,15 +138,18 @@ pub enum CastResume {
     Pause,
     /// Back to the local state from before the cast: paused or playing as it was, where it is.
     Restore,
+    /// Another file is open or on its way: only the pause made for the cast is undone.
+    NewFile,
 }
 
 /// The cast mode ended.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct CastLeft {
     pub resume: CastResume,
+    /// For `Play` and `Pause`.
     pub position: f64,
-    /// The local playback was paused when the cast began (for `Restore`).
-    pub was_paused: bool,
+    /// Whether the local playback is paused from here on.
+    pub paused: bool,
     pub notice: Option<CastNotice>,
     /// Same counter as `CastSnapshot::seq`: snapshots numbered below it describe the cast that just ended.
     pub seq: u64,
@@ -180,6 +183,8 @@ pub trait CastObserver: Send + Sync {
     fn on_notice(&self, notice: CastNotice);
     /// The cast mode ended; the window resumes the local playback as told.
     fn on_left(&self, left: CastLeft);
+    /// The cast was left for another file and its TV is silent now: that file plays.
+    fn on_play_new_file(&self);
     /// The list of remembered TVs changed: store it in the settings.
     fn on_known_tvs(&self, tvs: Vec<KnownTv>);
 }

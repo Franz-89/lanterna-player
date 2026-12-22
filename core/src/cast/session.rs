@@ -105,6 +105,16 @@ impl Cast {
         self.link.as_ref().map(|l| &l.job.device)
     }
 
+    /// The running session, as its reports name it.
+    pub fn session_id(&self) -> Option<u64> {
+        self.link.as_ref().map(|l| l.job.id)
+    }
+
+    /// The tracks and quality last asked for in the running session.
+    pub fn prefs(&self) -> Option<&CastPrefs> {
+        self.link.as_ref().map(|l| &l.job.prefs)
+    }
+
     /// See [`CastTools::cannot_burn_subtitles`].
     pub fn cannot_burn_subtitles(&self) -> bool {
         self.tools.cannot_burn_subtitles()

@@ -2,9 +2,9 @@ import AppKit
 import LanternaCore
 
 /// TV casting on the window side: the list of TVs, starting and stopping, and the cast mode in which the window
-/// is a remote control. Everything that talks to the network lives in the core (`CastCoordinator`); this class
-/// turns its reports into what the window shows and the window's commands into calls on it. Port of
-/// `windows/src/cast/cast_ui.rs`. Main thread only, except the observer methods the core calls from its workers.
+/// is a remote control. The cast mode lives in the core (`CastCoordinator`); this class turns its reports into what
+/// the window shows and the window's commands into calls on it. Main thread only, except the observer methods the core
+/// calls from its workers.
 final class CastController: NSObject, CastObserver, @unchecked Sendable {
     /// First search after the start of the application.
     static let firstSearchDelay: TimeInterval = 3
@@ -110,6 +110,13 @@ final class CastController: NSObject, CastObserver, @unchecked Sendable {
         DispatchQueue.main.async { [self] in finish(left) }
     }
 
+    /// The TV is silent: the file opened in place of the cast one plays.
+    func onPlayNewFile() {
+        DispatchQueue.main.async { [self] in
+            controls.castPlayer?.run("play after casting") { try $0.setPaused(paused: false) }
+        }
+    }
+
     func onKnownTvs(tvs: [KnownTv]) {
         DispatchQueue.main.async { [self] in controls.rememberTvs(tvs) }
     }
@@ -124,30 +131,20 @@ final class CastController: NSObject, CastObserver, @unchecked Sendable {
         // The list may arrive after the end: the mode is over already.
         lastSeq = max(lastSeq, left.seq)
         snapshot.session = nil
-        let castPath = self.castPath
-        let forNewFile = leavingForNewFile
+        // Another file may be loaded already: the position is not its own, only the pause made for the cast is undone.
+        let sameFile = castPath != nil && controls.info?.path == castPath
+        let position = sameFile && (left.resume == .play || left.resume == .pause) ? left.position : nil
         leavingForNewFile = false
-        self.castPath = nil
+        castPath = nil
         recastTimer?.invalidate()
         if let activity = sleepActivity {
             ProcessInfo.processInfo.endActivity(activity)
             sleepActivity = nil
         }
-        let player = controls.castPlayer
-        // Another file is loaded already (or being opened): the old position and pause state are not its own.
-        let sameFile = !forNewFile && castPath != nil && controls.info?.path == castPath
-        switch sameFile ? left.resume : nil {
-        case nil: break
-        case .play, .pause:
-            let play = left.resume == .play
-            let position = left.position
-            player?.run("resume after casting") {
-                try $0.seekAbsolute(secs: position)
-                try $0.setPaused(paused: !play)
-            }
-        case .restore:
-            let paused = left.wasPaused
-            player?.run("resume after casting") { try $0.setPaused(paused: paused) }
+        let paused = left.paused
+        controls.castPlayer?.run("resume after casting") {
+            if let position { try $0.seekAbsolute(secs: position) }
+            try $0.setPaused(paused: paused)
         }
         if let notice = left.notice {
             let shown = CastModel.notice(notice)
