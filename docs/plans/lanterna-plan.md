@@ -416,7 +416,7 @@
 - Test devices: to be decided with the user. Research on 2026-12-17: the Android Studio Android TV emulator and Android inside Docker on Windows do not appear usable as Cast receivers (Google’s guides assume a physical device; the emulator and Docker Desktop are behind a virtual network that does not pass mDNS discovery). There is no complete open-source Cast receiver. A real device on the same network is required.
 
 - [ ] Preliminary test with the development `ffmpeg` and a Google device: handwritten HLS playlist, 2, 4 and 6 s segments, progressive delivery in 0.5 s fragments; startup and seek times measured, including with VLC. Decisions recorded here
-- [ ] Core: keyframe index (MKV Cues, MP4 `stss`, no decoding) and HLS playlist (copied video and transcoding), with tests
+- [x] Core: keyframe index (MKV Cues, MP4 `stss`, no decoding) and HLS playlist (copied video and transcoding), with tests
 - [ ] Windows: mDNS discovery and Cast protocol (connection, startup, play/pause, seeking, volume, state, tracks, disconnection)
 - [ ] Direct casting, with WebVTT subtitles
 - [ ] On-demand segments with remuxing and transcoding: cancellation and restart on seeks, prefetching, cleanup, progressive delivery, early start

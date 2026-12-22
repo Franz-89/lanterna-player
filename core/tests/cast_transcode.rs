@@ -679,6 +679,7 @@ fn kept_hdr10_carries_mastering_metadata_and_colour_tags_on_both_pipelines() {
         args.push(out.to_string_lossy().into_owned());
         let status = std::process::Command::new(ffmpeg())
             .args(&args)
+            .stdin(std::process::Stdio::null())
             .status()
             .expect("ffmpeg");
         assert!(status.success(), "{pipeline:?}: {args:?}");
