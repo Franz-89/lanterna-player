@@ -312,8 +312,11 @@ function frameStep(dir) {
 if (videoEl) {
   videoEl.muted = true;
   videoEl.volume = state.volume / 100;
-  // Paint the poster before starting the MP4. A play gesture can start it sooner.
+  // Paint the poster first. The MP4 is fetched only once the player is on screen, never on
+  // Save-Data connections (a click on the player still loads it), and it pauses while off screen.
+  const saveData = Boolean(navigator.connection && navigator.connection.saveData);
   let loaded = false;
+  let autoPaused = false;
   function loadTour() {
     if (loaded) return;
     loaded = true;
@@ -321,7 +324,17 @@ if (videoEl) {
     videoEl.src = window.innerWidth < 900 ? 'media/tour-720.mp4' : 'media/tour-1080.mp4';
     if (videoEl.autoplay) videoEl.play().catch(renderPlayer);
   }
-  requestAnimationFrame(() => requestAnimationFrame(loadTour));
+  if ('IntersectionObserver' in window) {
+    new IntersectionObserver(entries => {
+      const visible = entries[entries.length - 1].isIntersecting;
+      if (visible && !loaded) { if (!saveData) loadTour(); }
+      else if (visible && autoPaused && !motionPreference.matches) videoEl.play().catch(renderPlayer);
+      else if (!visible && loaded && !videoEl.paused) { autoPaused = true; videoEl.pause(); }
+    }).observe(winEl);
+  } else if (!saveData) {
+    requestAnimationFrame(() => requestAnimationFrame(loadTour));
+  }
+  videoEl.addEventListener('play', () => { autoPaused = false; });
   winEl.addEventListener('pointerdown', loadTour, { once: true });
   motionPreference.addEventListener('change', () => {
     if (motionPreference.matches) {
@@ -457,18 +470,19 @@ renderPlayer();
 
 /* ------------------------------------------------ 3. Keyboard deck & global page shortcuts (QA #2) */
 const controlsSection = document.getElementById('controls');
-const heroSection = document.getElementById('top');
 const keyButtons = [...document.querySelectorAll('.kbd-key[data-key]')];
 
-function isSectionVisibleOrFocused(el) {
-  if (!el) return false;
-  if (document.activeElement && el.contains(document.activeElement)) return true;
-  const r = el.getBoundingClientRect();
-  return r.bottom > 80 && r.top < window.innerHeight - 80;
+// The shortcuts belong to the player window and the keyboard section. They act while focus is
+// inside one of them, after a pointer press inside one of them, or in fullscreen; anywhere else
+// the page scrolls and the browser keeps its own shortcuts.
+let pointerInPlayer = false;
+function inPlayerArea(node) {
+  return Boolean(node && node.nodeType === 1 && ((winEl && winEl.contains(node)) || (controlsSection && controlsSection.contains(node))));
 }
+document.addEventListener('pointerdown', e => { pointerInPlayer = inPlayerArea(e.target); }, true);
 
 function isPlayerContextActive() {
-  return isFullscreenActive() || isSectionVisibleOrFocused(heroSection) || isSectionVisibleOrFocused(controlsSection);
+  return isFullscreenActive() || inPlayerArea(document.activeElement) || pointerInPlayer;
 }
 
 function hitKeycap(code) {
