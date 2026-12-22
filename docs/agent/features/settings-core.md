@@ -5,14 +5,14 @@ description: Persisted settings file with lenient load, round-trip of unknown ke
 tags: [settings, window, i18n]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T18:34:53+01:00
-covers: [core/src/settings.rs, core/src/settings/**, macos/ffi/src/settings.rs, macos/ffi/src/ui_language.rs, macos/Sources/Lanterna/platform/AppSettingsFile.swift]
-src_hash: 9362a5c3b9f4
+timestamp: 2026-12-22T19:16:31+01:00
+covers: [core/src/settings.rs, core/src/settings/**, macos/ffi/src/settings.rs, macos/ffi/src/ui_language.rs, macos/Sources/Lanterna/platform/AppSettingsFile.swift, macos/Sources/Lanterna/platform/LatestWriter.swift, macos/Tests/LanternaTests/platform/LatestWriterTests.swift]
+src_hash: 0393d859a677
 ---
 PURPOSE: one settings model and one file (`settings.toml`) for all three apps, plus the pure rules for interface-language choice and window size/placement so every app decides the same. A file written by a newer or older version must never lose data when another version saves it.
 ENTRY: `lanterna_core::Settings::{load, load_with_language, parse_lenient, save, for_language}`; `settings::ui_language::{match_ui_language, choose_ui_language}`; `common::window_geometry::*`; macOS FFI `load_settings` / `save_settings` in `macos/ffi/src/functions.rs`.
 FLOW:
-1. Start: Windows `windows/src/main.rs` → `Settings::load_with_language(config_dir, os_language)`; macOS `AppSettingsFile::load` → FFI `load_settings`; Linux `controller::load_settings` (`linux/src/app/controller.rs`) → `parse_lenient` directly, no disk write.
+1. Start: Windows `windows/src/main.rs` → `Settings::load_with_language(config_dir, os_language)`; macOS `AppSettingsFile::load` → FFI `load_settings` (saving goes through `AppSettingsFile.save`: a background `LatestWriter`, newest value only, `flush()` at quit); Linux `controller::load_settings` (`linux/src/app/controller.rs`) → `parse_lenient` directly, no disk write.
 2. `load_with_language`: sweep stale `*.tmp` (`sweep_stale_tmp`, older than 1 h) → read → `parse_lenient`. Missing file → `for_language` defaults, written. Not TOML at all → file renamed `settings.toml.bad`, defaults written.
 3. `parse_lenient`: try strict `toml::from_str`. Fallback applies each key over the defaults one by one; a key whose value does not fit (wrong type, enum choice from a newer version) keeps its default and is returned as dropped.
 4. `Preserved` (field `Settings::preserved`) keeps `unknown` keys (not serialised back by this version) and `dropped` triples (key, raw value, substituted default). a key the file holds that this version does not know is kept even when every other key parses; `to_toml` writes unknown keys back as found; a dropped key is written back raw only if the table still holds the substituted default, i.e. the user did not change that setting since.

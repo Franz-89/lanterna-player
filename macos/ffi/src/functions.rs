@@ -268,17 +268,53 @@ pub fn is_media_file(path: String) -> bool {
     lc::media::formats::is_media_file(Path::new(&path))
 }
 
-/// Whether `path` is or contains an AVCHD structure (`BDMV/STREAM/*.MTS`, not Blu-ray).
+/// Whether the picture carries a levelling the "Level horizon" setting can apply (the camera's motion data of a
+/// dual-fisheye picture, the pose of an equirectangular one): the one rule every app's menu asks.
 #[uniffi::export]
-pub fn is_avchd_folder(path: String) -> bool {
-    lc::media::avchd::is_folder(Path::new(&path))
+pub fn projection_can_level(projection: Projection) -> bool {
+    lc::Projection::from(projection).can_level()
 }
 
-/// The full-resolution recording to offer for an Insta360 low-resolution preview (LRV) the user opened,
-/// or `None` when the file is not a preview or its original is missing or incomplete.
+/// The entry of an open request (its paths in the order given) that the Insta360 full-resolution question
+/// is about, by the names alone: only the entry the request starts playing, and only when it is an LRV preview.
+/// An ordinary open pays nothing, the disk is not read.
 #[uniffi::export]
-pub fn full_resolution_for_lrv(path: String) -> Option<String> {
-    lc::video360::insta360::full_resolution_for_lrv(Path::new(&path)).map(|p| path_string(&p))
+pub fn insta360_preview_entry(paths: Vec<String>) -> Option<u32> {
+    let paths: Vec<std::path::PathBuf> = paths.into_iter().map(Into::into).collect();
+    lc::video360::insta360::preview_entry(&paths).map(|i| i as u32)
+}
+
+/// The full-resolution recording that replaces an entry of the request.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FullResolutionOffer {
+    /// Which path of the request is the low-resolution preview.
+    pub index: u32,
+    /// The complete original beside it.
+    pub path: String,
+}
+
+/// The entry of an open request that is an Insta360 low-resolution preview whose complete original sits
+/// beside it, with that original; `None` when there is nothing to ask. Reads the disk: not for the main thread.
+#[uniffi::export]
+pub fn insta360_full_resolution_offer(paths: Vec<String>) -> Option<FullResolutionOffer> {
+    let paths: Vec<std::path::PathBuf> = paths.into_iter().map(Into::into).collect();
+    lc::video360::insta360::full_resolution_offer(&paths).map(|(index, path)| FullResolutionOffer {
+        index: index as u32,
+        path: path_string(&path),
+    })
+}
+
+/// Throws what opening `path` would refuse, before anything is changed (see `Player::open`). Reads the
+/// file system: not for the main thread.
+#[uniffi::export]
+pub fn check_open(path: String) -> Res<()> {
+    Ok(lc::engine::player::check_open(Path::new(&path))?)
+}
+
+/// Throws what opening these files as a playlist would refuse (see `Player::open_files`).
+#[uniffi::export]
+pub fn check_open_files(paths: Vec<String>) -> Res<()> {
+    Ok(lc::engine::player::check_open_files(&paths)?)
 }
 
 /// The track to select after `current` when cycling through `ids` (in track order): the first one when

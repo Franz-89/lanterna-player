@@ -8,7 +8,7 @@ use crate::draw::{TooltipView, Ui};
 use crate::menus::menu::{self, Aspect};
 use crate::video::engine::{Engine, Events};
 use crate::window::WindowState;
-use lanterna_core::video360::look::{Inertia, Sample};
+use lanterna_core::video360::look::{Inertia, LookDrag};
 use lanterna_core::{
     MediaInfo, MediaProfile, PlaybackState, Projection, ProjectionOverride, Repeat, Settings,
     ViewState,
@@ -130,15 +130,6 @@ pub(crate) struct VideoFit {
 pub(crate) struct VideoPress {
     pub(crate) x: i32,
     pub(crate) y: i32,
-}
-
-/// A drag that looks around a 360 video.
-#[derive(Debug)]
-pub(crate) struct LookDrag {
-    /// Last pointer position handled.
-    pub(crate) last: (i32, i32),
-    /// Recent movements, for the release speed.
-    pub(crate) samples: Vec<Sample>,
 }
 
 /// Everything `App::new` needs from `main`.

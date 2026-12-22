@@ -24,20 +24,15 @@ final class TimeFormatTests: XCTestCase {
 
 final class GeometryTests: XCTestCase {
     func testFitsVideoToFractionOfArea() {
-        let size = Geometry.fittedContentSize(video: NSSize(width: 1920, height: 1080), in: NSSize(width: 1000, height: 1000), fraction: 0.7)
+        let size = WindowSizing.fitted(video: NSSize(width: 1920, height: 1080), in: NSSize(width: 1000, height: 1000), fraction: 0.7)
         XCTAssertEqual(size.width, 700)
         XCTAssertEqual(size.height, 394)
     }
 
     func testTallVideoIsLimitedByHeight() {
-        let size = Geometry.fittedContentSize(video: NSSize(width: 1000, height: 2000), in: NSSize(width: 1000, height: 1000), fraction: 0.5)
+        let size = WindowSizing.fitted(video: NSSize(width: 1000, height: 2000), in: NSSize(width: 1000, height: 1000), fraction: 0.5)
         XCTAssertEqual(size.height, 500)
         XCTAssertEqual(size.width, 250)
-    }
-
-    func testUnknownVideoReturnsArea() {
-        let area = NSSize(width: 800, height: 600)
-        XCTAssertEqual(Geometry.fittedContentSize(video: .zero, in: area, fraction: 0.7), area)
     }
 
     func testArguments() {

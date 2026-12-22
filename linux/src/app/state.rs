@@ -168,7 +168,7 @@ pub(crate) struct State {
     /// The 360 mode chosen from the menu for the open file (`None`: automatic).
     pub(crate) proj_choice: Option<ProjectionOverride>,
     /// A drag on the video that turns a 360 view.
-    pub(crate) look: Option<crate::view360::look::LookDrag>,
+    pub(crate) look: Option<lanterna_core::video360::look::LookDrag>,
     /// A drag that moves an enlarged picture: where the pointer was last.
     pub(crate) image_pan: Option<(f32, f32)>,
     /// Whether the slideshow ran at the last state report (a change is told on screen).

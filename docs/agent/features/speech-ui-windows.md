@@ -5,7 +5,7 @@ description: The Win32 side of generated and translated subtitles - worker threa
 tags: [speech, windows, whisper, llama, translation]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T18:37:15+01:00
+timestamp: 2026-12-22T18:13:02+01:00
 covers: [windows/src/speech/**]
 src_hash: 3f41f34bf773
 ---

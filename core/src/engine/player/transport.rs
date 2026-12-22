@@ -56,6 +56,33 @@ fn check_playable_file(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The first file of an AVCHD folder and its playlist, `None` for any other path.
+fn avchd_start(path: &Path) -> Option<(PathBuf, FolderPlaylist)> {
+    if !path.is_dir() {
+        return None;
+    }
+    let playlist = FolderPlaylist::for_avchd(path)?;
+    let first = playlist.current().map(Path::to_path_buf)?;
+    Some((first, playlist))
+}
+
+/// What [`Player::open`](super::Player::open) would refuse for `path`, found without opening anything:
+/// a path that is not a file (a folder is fine when it is an AVCHD recording, an address is fine), an
+/// unsupported camera RAW file, a tracker `.mod` file. Reads the file system. The apps ask before they
+/// stop the TV or the speech work for a new file, so a refused open changes nothing.
+pub fn check_open(path: &Path) -> Result<()> {
+    if address::from_path(path).is_some() || avchd_start(path).is_some() {
+        return Ok(());
+    }
+    check_playable_file(path)
+}
+
+/// What [`Player::open_files`](super::Player::open_files) would refuse for these paths, found
+/// without opening anything: no file of the selection can be played.
+pub fn check_open_files(paths: impl IntoIterator<Item = impl AsRef<Path>>) -> Result<()> {
+    first_playable(paths).map(|_| ())
+}
+
 /// The file a selection starts with and the playlist around it, or a refusal when it has none.
 fn first_playable(
     paths: impl IntoIterator<Item = impl AsRef<Path>>,
@@ -113,10 +140,7 @@ impl Player {
         if let Some(address) = address::from_path(path) {
             return s.load_address(address);
         }
-        if path.is_dir()
-            && let Some(playlist) = FolderPlaylist::for_avchd(path)
-            && let Some(first) = playlist.current().map(Path::to_path_buf)
-        {
+        if let Some((first, playlist)) = avchd_start(path) {
             let split = crate::media::split::for_file(&first);
             let plan = s.load_plan(&first, split);
             return s.load_planned(&first, Some(playlist), plan);

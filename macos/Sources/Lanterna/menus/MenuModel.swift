@@ -3,6 +3,7 @@ import LanternaCore
 
 /// The menus' contents. Each function is one submenu; `contextMenu` is the right-click menu.
 enum MenuModel {
+    /// The speeds of the Speed submenu: the core's list.
     static let speeds = offeredSpeeds()
 
     private static func choice(_ action: MenuAction, _ title: String, checked: Bool, enabled: Bool = true, key: MenuKey? = nil) -> MenuEntry {
