@@ -2,9 +2,7 @@
 
 use crate::platform::util::wide;
 use crate::strings;
-use lanterna_core::media::formats::{
-    AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, SUBTITLE_EXTENSIONS, VIDEO_EXTENSIONS,
-};
+use lanterna_core::media::formats::{SUBTITLE_EXTENSIONS, openable};
 use lanterna_kit::platform::com::Apartment;
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
@@ -54,24 +52,37 @@ pub fn pick_file(hwnd: HWND, message: u32, kind: PickKind) {
     }
 }
 
+/// The filter pattern of a list of extensions, as the dialog takes it (`*.mkv;*.mp4`).
+fn pattern(extensions: &[&str]) -> String {
+    extensions
+        .iter()
+        .map(|e| format!("*.{e}"))
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+/// The media filters: "all media files" (the union of the kinds) first, then one entry per openable kind
+/// in core's order, labelled by its catalog key.
+fn media_filters() -> Vec<(&'static str, String)> {
+    let kinds = openable();
+    let all = kinds
+        .iter()
+        .map(|formats| pattern(formats.extensions))
+        .collect::<Vec<_>>()
+        .join(";");
+    let mut types = vec![(strings::media_files(), all)];
+    types.extend(kinds.iter().map(|formats| {
+        (
+            strings::text_by_id(formats.label_key).unwrap_or(formats.label_key),
+            pattern(formats.extensions),
+        )
+    }));
+    types
+}
+
 fn filter_specs(kind: PickKind) -> Vec<(&'static str, String)> {
-    let pattern = |extensions: &[&str]| {
-        extensions
-            .iter()
-            .map(|e| format!("*.{e}"))
-            .collect::<Vec<_>>()
-            .join(";")
-    };
     let mut types = if kind == PickKind::Media {
-        let video = pattern(VIDEO_EXTENSIONS);
-        let audio = pattern(AUDIO_EXTENSIONS);
-        let images = pattern(IMAGE_EXTENSIONS);
-        vec![
-            (strings::media_files(), format!("{video};{audio};{images}")),
-            (strings::video_files(), video),
-            (strings::audio_files(), audio),
-            (strings::image_files(), images),
-        ]
+        media_filters()
     } else if kind == PickKind::Lut {
         vec![(strings::text(strings::Key::LutFiles), "*.cube".into())]
     } else {
@@ -164,16 +175,27 @@ mod tests {
     }
 
     #[test]
-    fn media_filters_include_images_and_put_them_in_all_media() {
+    fn media_filters_follow_the_openable_kinds_and_put_them_in_all_media() {
         strings::set_language(strings::Lang::En);
+        let kinds = openable();
         let specs = filter_specs(PickKind::Media);
-        assert_eq!(specs.len(), 5);
+        assert_eq!(specs.len(), kinds.len() + 2);
         assert_eq!(specs[0].0, "All media files");
-        assert_eq!(specs[3].0, "Images");
-        for ext in IMAGE_EXTENSIONS {
-            let pat = format!("*.{ext}");
-            assert!(specs[0].1.contains(&pat), "all media missing {pat}");
-            assert!(specs[3].1.contains(&pat), "images filter missing {pat}");
+        assert_eq!(specs[specs.len() - 1].0, "All files");
+        for (formats, spec) in kinds.iter().zip(&specs[1..]) {
+            assert_eq!(Some(spec.0), strings::text_by_id(formats.label_key));
+            assert_ne!(
+                spec.0, formats.label_key,
+                "no label for {}",
+                formats.label_key
+            );
+            for ext in formats.extensions {
+                let pat = format!("*.{ext}");
+                assert!(specs[0].1.contains(&pat), "all media missing {pat}");
+                assert!(spec.1.contains(&pat), "{} filter missing {pat}", spec.0);
+            }
         }
+        assert_eq!(specs[1].0, "Video");
+        assert_eq!(specs[3].0, "Images");
     }
 }

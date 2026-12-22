@@ -255,7 +255,11 @@ struct GearPanelModel: PanelPointerModel {
         let subtitles = s.capabilities.subtitles
         switch view {
         case .root:
-            if s.profile.slideshow { return (nil, pictureRoot(s)) }
+            // The root of a picture is its own panel; the bar tells which one the file has.
+            switch s.profile.bar {
+            case .picture: return (nil, pictureRoot(s))
+            case .timeline, .compact: break
+            }
             var rows = [
                 GearItem(
                     label: Strings.speedMenu, enabled: s.hasMedia && s.profile.speed,

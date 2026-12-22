@@ -10,6 +10,7 @@ use lanterna_core::WindowGeometry;
 use lanterna_core::common::window_geometry::{
     self, DeviceSnap, ModeMemory, Rect, RestorePolicy, Visibility, WholePixels, WindowMode,
 };
+use lanterna_core::media::profile::WindowLayout;
 use lanterna_core::settings::WindowSize;
 use lanterna_kit::window::{monitor_info, outer_size_for_client, top_level_class};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -42,8 +43,9 @@ const VIDEO_CLASS: PCWSTR = w!("LanternaVideo");
 /// Fullscreen and "has the user shaped the window" bookkeeping.
 pub struct WindowState {
     pub fullscreen: bool,
-    pub audio: bool,
-    pub image: bool,
+    /// The layout the window is in: set by `set_layout` when the window changes, which is after the profile of the
+    /// file changes.
+    pub layout: WindowLayout,
     pub audio_width: Option<u32>,
     pub audio_size_pending: bool,
     pub(crate) saved_style: isize,
@@ -58,8 +60,7 @@ impl WindowState {
     pub fn new(user_shaped: bool) -> WindowState {
         WindowState {
             fullscreen: false,
-            audio: false,
-            image: false,
+            layout: WindowLayout::Full,
             audio_width: None,
             audio_size_pending: false,
             saved_style: 0,
@@ -71,6 +72,11 @@ impl WindowState {
 
     pub fn is_pip(&self) -> bool {
         self.pip.is_some()
+    }
+
+    /// The window is the small one of the compact layout (its frame, size and drawing).
+    pub fn is_compact(&self) -> bool {
+        self.layout == WindowLayout::Compact
     }
 }
 
@@ -399,7 +405,7 @@ pub fn toggle_fullscreen(hwnd: HWND, state: &mut WindowState) {
     // SAFETY: standard window style/placement manipulation on our own window.
     unsafe {
         if !state.fullscreen {
-            if state.audio {
+            if state.is_compact() {
                 AUDIO_FRAMED.store(false, Ordering::Relaxed);
             }
             state.saved_place.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
@@ -435,13 +441,13 @@ pub fn toggle_fullscreen(hwnd: HWND, state: &mut WindowState) {
                 SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER,
             );
             state.fullscreen = false;
-            if state.audio {
+            if state.is_compact() {
                 AUDIO_FRAMED.store(true, Ordering::Relaxed);
                 state.audio_size_pending = true;
                 fit_to_audio(hwnd, state);
             }
         }
-        if !state.audio {
+        if !state.is_compact() {
             state.user_shaped = true;
         }
     }

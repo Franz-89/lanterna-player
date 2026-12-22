@@ -170,7 +170,7 @@ impl App {
             && let Some(info) = &self.info
         {
             smtc.set_metadata(
-                info.kind,
+                self.profile.session,
                 &self.title,
                 info.artist.as_deref(),
                 info.album.as_deref(),

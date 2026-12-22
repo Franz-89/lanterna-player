@@ -25,6 +25,7 @@ use crate::library::resume::{
 use crate::media::address;
 use crate::media::address::source_key;
 use crate::media::formats::MediaKind;
+use crate::media::profile::{MediaProfile, ResumePolicy};
 pub use crate::media::tracks::{Track, TrackKind};
 use crate::media::tracks::{TrackChoice, TrackPrefs, choose_tracks_with_file_prefs};
 use crate::settings::Settings;

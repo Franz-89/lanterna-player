@@ -75,7 +75,7 @@ final class SpeechUI: SpeechHost, @unchecked Sendable {
     func loaded(_ info: MediaInfo) {
         controller?.loaded(media: SpeechMedia(
             path: info.path, duration: info.duration,
-            speech: mediaProfile(kind: info.kind, duration: info.duration, image: info.image).speech, tracks: info.tracks))
+            speech: info.profile.speech, tracks: info.tracks))
     }
 
     func tracksChanged(_ tracks: [Track]) { controller?.tracksChanged(tracks: tracks) }

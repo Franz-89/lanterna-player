@@ -21,7 +21,7 @@ use crate::common::util::{file_key, fnv1a64, folder};
 use crate::engine::mpv::{EndFileReason, Mpv, MpvEvent, MpvLib};
 use crate::engine::player::{media_kind_from_tracks, parse_tracks};
 use crate::error::{CoreError, Result};
-use crate::media::formats::MediaKind;
+use crate::media::profile::{Artwork, MediaProfile};
 use crate::media::tracks::TrackKind;
 use crate::media::{address, split};
 use crate::video360::dji;
@@ -567,7 +567,7 @@ enum CoverSource {
 
 fn select_cover(mpv: &Mpv) -> Result<CoverSource> {
     let tracks = parse_tracks(&mpv.get_property_node("track-list")?);
-    if media_kind_from_tracks(&tracks, None) != MediaKind::Audio {
+    if MediaProfile::for_kind(media_kind_from_tracks(&tracks, None)).artwork != Artwork::Cover {
         return Ok(CoverSource::Video);
     }
     if let Some(track) = tracks

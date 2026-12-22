@@ -320,7 +320,7 @@ impl Ui {
     /// animating): the bar, tooltip and centred feedback lay out within it.
     pub fn content_width_px(&self) -> f32 {
         let full = self.client_px.0 as f32;
-        if matches!(self.bar.mode, BarMode::Pip | BarMode::Audio) {
+        if matches!(self.bar.mode, BarMode::Pip | BarMode::Compact) {
             return full;
         }
         // The wide shortcuts panel and the floating gear panel cover the video instead of squeezing it.
@@ -338,13 +338,13 @@ impl Ui {
     }
 
     pub(crate) fn layout(&mut self) {
-        let mut width = if self.bar.mode == BarMode::Audio {
+        let mut width = if self.bar.mode == BarMode::Compact {
             let (w, h) = self.client_dip();
             audio::bar_width(w, h)
         } else {
             bar_width(self.content_width_dip(), self.bar.mode)
         };
-        if self.bar.mode == BarMode::Full && self.settings_t() > 0.0 {
+        if self.bar.mode == BarMode::Timeline && self.settings_t() > 0.0 {
             width =
                 width.max(theme::BAR_FULL_MIN_W.min(bar_width(self.client_dip().0, self.bar.mode)));
         }
@@ -358,7 +358,7 @@ impl Ui {
     pub fn bar_rect_px(&self) -> Rect {
         let s = self.scale;
         let w = self.bar.width * s;
-        let x = if self.bar.mode == BarMode::Audio {
+        let x = if self.bar.mode == BarMode::Compact {
             self.client_px.0 as f32 - theme::AUDIO_PAD * s - w
         } else {
             (self.content_width_px() - w) / 2.0
