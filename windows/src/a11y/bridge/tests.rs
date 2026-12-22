@@ -172,13 +172,16 @@ fn bar_elem_ids_have_distinct_codes() {
 #[test]
 fn gear_panel_exposes_menu_items_values_selected_and_expand_collapse() {
     use super::gear::{gear_elem_children, gear_elem_info, gear_elem_parent, gear_part};
-    use crate::menus::menu::{MenuState, TrackItem};
-    use crate::panels::gear::gear_panel::{GearKey, GearPanel, GearView};
+    use crate::menus::menu::{MenuFacts, MenuState, TrackItem};
+    use crate::panels::gear::gear_panel::{GearKey, GearPage, GearPanel};
     use crate::strings;
 
     strings::set_language(strings::Lang::En);
     let state = MenuState {
-        has_media: true,
+        facts: MenuFacts {
+            has_media: true,
+            ..MenuFacts::default()
+        },
         speed: 1.25,
         subtitles: vec![TrackItem {
             id: 10,
@@ -207,7 +210,7 @@ fn gear_panel_exposes_menu_items_values_selected_and_expand_collapse() {
 
     // Open Speed sub-panel
     panel.key(GearKey::Right, &state);
-    assert_eq!(panel.view, GearView::Speed);
+    assert_eq!(panel.view, GearPage::Speed);
     assert_eq!(gear_elem_children(&panel, ElemId::GearPane), vec![speed]);
     assert_eq!(
         gear_elem_info(&panel, speed).unwrap().0.expand_collapse,
@@ -226,16 +229,16 @@ fn gear_panel_exposes_menu_items_values_selected_and_expand_collapse() {
     let checked_idx = panel
         .items
         .iter()
-        .position(|it| it.checked_state() == Some(true))
+        .position(|it| it.checked() == Some(true))
         .unwrap();
-    let choice = ElemId::GearItem(panel.item_id(checked_idx).unwrap());
+    let choice = ElemId::GearRow(panel.item_id(checked_idx).unwrap());
     assert_eq!(gear_elem_parent(&panel, choice), Some(speed));
     let (choice_info, _) = gear_elem_info(&panel, choice).unwrap();
     assert_eq!(choice_info.role, Role::MenuItem);
     assert_eq!(choice_info.selected, Some(true));
     assert_eq!(choice_info.expand_collapse, None);
     assert!(choice_info.focused);
-    panel.close_subpanel(GearView::Speed, &state);
+    panel.close_subpanel(GearPage::Speed, &state);
     assert_eq!(
         gear_elem_info(&panel, speed).unwrap().0.expand_collapse,
         Some(false)
@@ -248,12 +251,15 @@ fn gear_panel_exposes_menu_items_values_selected_and_expand_collapse() {
 fn gear_refresh_reports_value_name_and_checked_choice_changes() {
     use super::gear::gear_elem_info;
     use crate::a11y::events::{Change, Snapshot, changes};
-    use crate::menus::menu::{MenuState, SleepMenu};
-    use crate::panels::gear::gear_panel::{GearPanel, GearView};
+    use crate::menus::menu::{MenuFacts, MenuState, SleepMenu};
+    use crate::panels::gear::gear_panel::{GearPage, GearPanel};
     use lanterna_core::media::sleep::SleepSetting;
 
     let mut state = MenuState {
-        has_media: true,
+        facts: MenuFacts {
+            has_media: true,
+            ..MenuFacts::default()
+        },
         speed: 1.0,
         sleep: SleepMenu {
             setting: SleepSetting::Minutes(30),
@@ -264,7 +270,7 @@ fn gear_refresh_reports_value_name_and_checked_choice_changes() {
     };
     let mut panel = GearPanel::new(&state, 500.0, None, true);
     let snap = |p: &GearPanel, id: ElemId| Snapshot::of(id, &gear_elem_info(p, id).unwrap().0);
-    let sleep = ElemId::GearItem(panel.item_id(2).unwrap());
+    let sleep = ElemId::GearRow(panel.item_id(2).unwrap());
     let before = snap(&panel, sleep);
     state.sleep.minutes_left = Some(11);
     panel.refresh(&state);
@@ -281,10 +287,10 @@ fn gear_refresh_reports_value_name_and_checked_choice_changes() {
             .any(|e| matches!(e, Change::TextValue { id, .. } if *id == sleep))
     );
 
-    panel.open_subpanel(GearView::Speed, &state);
+    panel.open_subpanel(GearPage::Speed, &state);
     let selected = match panel.focus {
         crate::panels::gear::gear_panel::Stop::Item(i) => {
-            ElemId::GearItem(panel.item_id(i).unwrap())
+            ElemId::GearRow(panel.item_id(i).unwrap())
         }
         _ => panic!("a speed is checked"),
     };

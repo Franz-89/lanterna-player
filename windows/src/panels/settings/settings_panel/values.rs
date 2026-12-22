@@ -18,9 +18,6 @@ pub(crate) fn ui_language_index(setting: Option<&str>) -> usize {
         .map_or(0, |index| index + 1)
 }
 
-/// Languages offered for the audio and subtitle preferences, with their ISO 639-1 codes.
-pub use lanterna_core::media::tracks::PREFERRED_LANGUAGES as LANGUAGES;
-
 pub use lanterna_core::settings::choices::{
     SEEK_STEPS, VOLUME_STEPS, slideshow_choices as slideshow_interval_values,
 };

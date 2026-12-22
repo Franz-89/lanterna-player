@@ -84,7 +84,7 @@ pub enum ElemId {
     PlaylistItem(usize),
     GearPane,
     GearBack(i32),
-    GearItem(i32),
+    GearRow(i32),
 }
 
 impl ElemId {
@@ -139,7 +139,7 @@ impl ElemId {
             ElemId::PlaylistList => 232,
             ElemId::PlaylistItem(i) => i32::MIN + i as i32,
             ElemId::GearPane => 240,
-            ElemId::GearBack(id) | ElemId::GearItem(id) => id,
+            ElemId::GearBack(id) | ElemId::GearRow(id) => id,
         }
     }
 }
@@ -505,7 +505,7 @@ impl IRawElementProviderFragment_Impl for ElementProvider_Impl {
                 }
                 Ok(())
             }
-            ElemId::GearBack(_) | ElemId::GearItem(_) => {
+            ElemId::GearBack(_) | ElemId::GearRow(_) => {
                 if !query(|a| a.uia_focus_gear(self.id))? {
                     return Err(unavailable());
                 }
@@ -627,7 +627,7 @@ impl ISelectionItemProvider_Impl for ElementProvider_Impl {
         if matches!(self.id, ElemId::PlaylistItem(_)) {
             info_of(self.id)?;
             Ok(element(self.hwnd, ElemId::PlaylistList))
-        } else if matches!(self.id, ElemId::GearItem(_)) {
+        } else if matches!(self.id, ElemId::GearRow(_)) {
             info_of(self.id)?;
             let parent = query(|app| app.uia_parent(self.id))?.ok_or_else(unavailable)?;
             Ok(element(self.hwnd, parent))

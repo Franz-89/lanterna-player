@@ -296,7 +296,7 @@ pub fn rows_with(
             control: Control::Stepper {
                 options: crate::menus::menu::SUBTITLE_SIZES
                     .iter()
-                    .map(|(_, key)| strings::text(*key).into())
+                    .map(|(_, id)| crate::input::text_of(id).into())
                     .collect(),
                 selected: crate::menus::menu::SUBTITLE_SIZES
                     .iter()

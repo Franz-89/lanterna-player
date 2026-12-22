@@ -1,5 +1,6 @@
 use super::values::WINDOW_SIZES;
 use super::values::ui_language_index;
+use super::values::{language_choice, language_options};
 use super::*;
 use crate::speech::gpu::GIB;
 use crate::speech::gpu::Hardware;
@@ -329,7 +330,10 @@ fn language_choice_goes_first_and_keeps_fallbacks() {
     assert_eq!(language_choice(&list, 1), vec!["en", "it"]);
     assert_eq!(language_choice(&list, 0), vec!["it", "en"]);
     assert_eq!(
-        language_choice(&list, LANGUAGES.len()),
+        language_choice(
+            &list,
+            lanterna_core::media::tracks::PREFERRED_LANGUAGES.len()
+        ),
         Vec::<String>::new(),
         "Nessuna clears the list"
     );

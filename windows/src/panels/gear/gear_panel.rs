@@ -5,18 +5,18 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::Instant;
 
-use lanterna_core::media::commands::{CommandCapabilities, CommandContext, capabilities};
-use lanterna_core::media::profile::BarSet;
-use lanterna_core::media::sleep::SleepSetting;
+use lanterna_core::input::Platform;
+pub use lanterna_core::menu::{GearPage, GearRow, GearRowKind};
+use lanterna_core::menu::{GearRowKey, gear_page, gear_page_applies};
 
 use crate::draw::gfx::{Canvas, Result};
 use crate::draw::icons::Icon;
-use crate::menus::menu::{self, Action, Entry, MenuState, SleepMenu};
+use crate::input::text_of;
+use crate::menus::menu::{Action, MenuState};
 use crate::panels::overlay_draw::{draw_clipped, draw_scrollbar};
 use crate::panels::scroll::{Scroll, clamp_scroll, scroll_key_offset};
 use crate::panels::settings::settings_ui::WHEEL_STEP;
 use crate::platform::util::Rect;
-use crate::strings::{self, Key};
 use crate::theme;
 
 const HEADER_TOP: f32 = 4.0;
@@ -24,165 +24,26 @@ const HEADER_GAP: f32 = 4.0;
 const DIVIDER_H: f32 = 9.0;
 const ROW_RADIUS: f32 = 10.0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum GearView {
-    Root,
-    Speed,
-    Subtitles,
-    SecondarySubtitles,
-    Audio,
-    Chapters,
-    Sleep,
-    Rotate,
-    View360,
-    SlideshowInterval,
-}
-
-impl GearView {
-    pub fn parent(self) -> Option<Self> {
-        match self {
-            Self::Root => None,
-            Self::Speed
-            | Self::Subtitles
-            | Self::Audio
-            | Self::Chapters
-            | Self::Sleep
-            | Self::Rotate
-            | Self::View360
-            | Self::SlideshowInterval => Some(Self::Root),
-            Self::SecondarySubtitles => Some(Self::Subtitles),
-        }
+fn row_height(row: &GearRow) -> f32 {
+    if row.is_divider() {
+        DIVIDER_H
+    } else {
+        theme::GEAR_ROW_H
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum ItemKind {
-    Subpanel {
-        target: GearView,
-        icon: Option<Icon>,
-        value: String,
-    },
-    Action {
-        action: Action,
-        radio: bool,
-        checked: bool,
-    },
-    Divider,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct GearItem {
-    pub label: String,
-    pub enabled: bool,
-    pub kind: ItemKind,
-}
-
-impl GearItem {
-    pub fn is_interactive(&self) -> bool {
-        self.enabled && !matches!(self.kind, ItemKind::Divider)
-    }
-
-    pub fn is_divider(&self) -> bool {
-        matches!(self.kind, ItemKind::Divider)
-    }
-
-    fn height(&self) -> f32 {
-        if self.is_divider() {
-            DIVIDER_H
-        } else {
-            theme::GEAR_ROW_H
-        }
-    }
-
-    pub fn subpanel_target(&self) -> Option<GearView> {
-        match self.kind {
-            ItemKind::Subpanel { target, .. } => Some(target),
-            _ => None,
-        }
-    }
-
-    pub fn value_text(&self) -> Option<&str> {
-        match &self.kind {
-            ItemKind::Subpanel { value, .. } if !value.is_empty() => Some(value.as_str()),
-            _ => None,
-        }
-    }
-
-    pub fn checked_state(&self) -> Option<bool> {
-        match self.kind {
-            ItemKind::Action {
-                radio: true,
-                checked,
-                ..
-            } => Some(checked),
-            ItemKind::Action {
-                action: Action::ShowOriginalSubtitle(_),
-                checked,
-                ..
-            } => Some(checked),
-            _ => None,
-        }
-    }
-}
-
-/// Item identity excludes presentation and checked state. Providers are scoped to a panel and view.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum ItemKey {
-    Subpanel(GearView),
-    Speed(u64),
-    Audio(i64),
-    Subtitle(Option<i64>),
-    SecondarySubtitle(Option<i64>),
-    ShowOriginal(i64),
-    LoadSubtitles,
-    Chapter(usize),
-    SleepSetting(u8, u32),
-    SleepAction(u8),
-    Rotate(u32),
-    Projection(u8),
-    ResetView,
-    SlideshowInterval(u32),
-}
-
-impl GearItem {
-    fn key(&self) -> Option<ItemKey> {
-        use ItemKey as K;
-        Some(match self.kind {
-            ItemKind::Subpanel { target, .. } => K::Subpanel(target),
-            ItemKind::Action { ref action, .. } => match *action {
-                Action::Speed(speed) => K::Speed(speed.to_bits()),
-                Action::Audio(id) => K::Audio(id),
-                Action::Subtitle(id) => K::Subtitle(id),
-                Action::SecondarySubtitle(id) => K::SecondarySubtitle(id),
-                Action::ShowOriginalSubtitle(id) => K::ShowOriginal(id),
-                Action::LoadSubtitles => K::LoadSubtitles,
-                Action::Chapter { index, .. } => K::Chapter(index),
-                Action::SleepSetting(setting) => {
-                    let (kind, minutes) = match setting {
-                        SleepSetting::Off => (0, 0),
-                        SleepSetting::Minutes(minutes) => (1, minutes),
-                        SleepSetting::EndOfFile => (2, 0),
-                        SleepSetting::EndOfPlaylist => (3, 0),
-                    };
-                    K::SleepSetting(kind, minutes)
-                }
-                Action::SleepAction(action) => K::SleepAction(action as u8),
-                Action::Rotate(degrees) => K::Rotate(degrees),
-                Action::Projection(choice) => {
-                    let tag = match choice {
-                        None => 0,
-                        Some(lanterna_core::ProjectionOverride::Equirectangular { .. }) => 1,
-                        Some(lanterna_core::ProjectionOverride::Equirectangular180 { .. }) => 2,
-                        Some(lanterna_core::ProjectionOverride::Flat) => 3,
-                    };
-                    K::Projection(tag)
-                }
-                Action::ResetView => K::ResetView,
-                Action::SlideshowInterval(secs) => K::SlideshowInterval(secs),
-                _ => unreachable!("gear choice has no identity"),
-            },
-            ItemKind::Divider => return None,
-        })
+/// The icon of the row that opens `page`; a page without one lines its label up with the others.
+fn page_icon(page: GearPage) -> Option<Icon> {
+    match page {
+        GearPage::Speed => Some(Icon::Speed),
+        GearPage::Subtitles => Some(Icon::ClosedCaption),
+        GearPage::Audio => Some(Icon::GraphicEq),
+        GearPage::Chapters => Some(Icon::FormatListBulleted),
+        GearPage::Sleep => Some(Icon::Bedtime),
+        GearPage::Rotate => Some(Icon::RotateRight),
+        GearPage::View360 => Some(Icon::View360),
+        GearPage::SlideshowInterval => Some(Icon::Timer),
+        GearPage::Root | GearPage::SecondarySubtitles => None,
     }
 }
 
@@ -233,16 +94,16 @@ pub enum RefreshResult {
 }
 
 pub struct GearPanel {
-    pub view: GearView,
+    pub view: GearPage,
     pub title: Option<String>,
-    pub items: Vec<GearItem>,
+    pub items: Vec<GearRow>,
     pub loaded_at: Option<Instant>,
     offsets: Vec<f32>,
-    providers: HashMap<(GearView, ItemKey), i32>,
+    providers: HashMap<(GearPage, GearRowKey), i32>,
     ids: Vec<Option<i32>>,
     indices: HashMap<i32, usize>,
     pub back_id: i32,
-    pub owners: Vec<(i32, GearItem)>,
+    pub owners: Vec<(i32, GearRow)>,
     pub max_height: f32,
     pub scroll: f32,
     pub hot: Option<Part>,
@@ -258,9 +119,9 @@ impl GearPanel {
         loaded_at: Option<Instant>,
         focus_visible: bool,
     ) -> Self {
-        let (title, items) = build_view(GearView::Root, state);
+        let (title, items) = build_view(GearPage::Root, state);
         let mut panel = Self {
-            view: GearView::Root,
+            view: GearPage::Root,
             title,
             items: Vec::new(),
             loaded_at,
@@ -298,33 +159,10 @@ impl GearPanel {
     }
 
     pub fn refresh(&mut self, state: &MenuState) -> RefreshResult {
-        let can = gear_capabilities(state);
-        if self.view == GearView::Audio && state.audio.len() <= 1 {
-            self.switch_view(GearView::Root, state, Some(GearView::Audio));
-            return RefreshResult::StructureChanged;
-        }
-        if self.view == GearView::Chapters
-            && (state.chapters.is_empty() || state.loaded_at.is_none())
+        if !gear_page_applies(self.view, state, Platform::Windows)
+            && let Some(parent) = self.view.parent()
         {
-            self.switch_view(GearView::Root, state, None);
-            return RefreshResult::StructureChanged;
-        }
-        if self.view == GearView::SecondarySubtitles
-            && !menu::has_secondary_subtitles(state, can.subtitles)
-        {
-            self.switch_view(
-                GearView::Subtitles,
-                state,
-                Some(GearView::SecondarySubtitles),
-            );
-            return RefreshResult::StructureChanged;
-        }
-        if self.view == GearView::Rotate && !can.rotate {
-            self.switch_view(GearView::Root, state, Some(GearView::Rotate));
-            return RefreshResult::StructureChanged;
-        }
-        if self.view == GearView::View360 && !can.view360 {
-            self.switch_view(GearView::Root, state, Some(GearView::View360));
+            self.switch_view(parent, state, Some(self.view));
             return RefreshResult::StructureChanged;
         }
         let owners = self.owners.clone();
@@ -375,14 +213,14 @@ impl GearPanel {
         }
     }
 
-    fn set_items(&mut self, items: Vec<GearItem>) {
+    fn set_items(&mut self, items: Vec<GearRow>) {
         self.offsets.clear();
         self.offsets.push(0.0);
         self.ids.clear();
         self.indices.clear();
         let mut height = 0.0;
         for (index, item) in items.iter().enumerate() {
-            height += item.height();
+            height += row_height(item);
             self.offsets.push(height);
             let id = item.key().map(|key| {
                 *self
@@ -413,13 +251,10 @@ impl GearPanel {
         let mut child = self.view;
         while let Some(parent) = child.parent() {
             let (_, rows) = build_view(parent, state);
-            if let Some(row) = rows
-                .into_iter()
-                .find(|row| row.subpanel_target() == Some(child))
-            {
+            if let Some(row) = rows.into_iter().find(|row| row.page() == Some(child)) {
                 let id = *self
                     .providers
-                    .entry((parent, ItemKey::Subpanel(child)))
+                    .entry((parent, GearRowKey::Page(child)))
                     .or_insert_with(next_provider_id);
                 self.owners.push((id, row));
             }
@@ -430,38 +265,38 @@ impl GearPanel {
 
     fn stop_valid(&self, stop: Stop) -> bool {
         match stop {
-            Stop::Back => self.view != GearView::Root,
-            Stop::Item(i) => self.items.get(i).is_some_and(GearItem::is_interactive),
+            Stop::Back => self.view != GearPage::Root,
+            Stop::Item(i) => self.items.get(i).is_some_and(GearRow::is_interactive),
         }
     }
 
-    fn default_focus(&self, target_child: Option<GearView>) -> Stop {
+    fn default_focus(&self, target_child: Option<GearPage>) -> Stop {
         if let Some(child) = target_child
             && let Some(i) = self
                 .items
                 .iter()
-                .position(|it| it.is_interactive() && it.subpanel_target() == Some(child))
+                .position(|it| it.is_interactive() && it.page() == Some(child))
         {
             return Stop::Item(i);
         }
-        if self.view != GearView::Root
+        if self.view != GearPage::Root
             && let Some(i) = self
                 .items
                 .iter()
-                .position(|it| it.is_interactive() && it.checked_state() == Some(true))
+                .position(|it| it.is_interactive() && it.checked() == Some(true))
         {
             return Stop::Item(i);
         }
-        if let Some(i) = self.items.iter().position(GearItem::is_interactive) {
+        if let Some(i) = self.items.iter().position(GearRow::is_interactive) {
             Stop::Item(i)
-        } else if self.view != GearView::Root {
+        } else if self.view != GearPage::Root {
             Stop::Back
         } else {
             Stop::Item(0)
         }
     }
 
-    fn switch_view(&mut self, view: GearView, state: &MenuState, focus_child: Option<GearView>) {
+    fn switch_view(&mut self, view: GearPage, state: &MenuState, focus_child: Option<GearPage>) {
         let (title, items) = build_view(view, state);
         self.view = view;
         self.title = title;
@@ -475,7 +310,7 @@ impl GearPanel {
         self.scroll_to_focus();
     }
 
-    pub fn open_subpanel(&mut self, target: GearView, state: &MenuState) {
+    pub fn open_subpanel(&mut self, target: GearPage, state: &MenuState) {
         self.switch_view(target, state, None);
     }
 
@@ -488,7 +323,7 @@ impl GearPanel {
         true
     }
 
-    pub(crate) fn close_subpanel(&mut self, target: GearView, state: &MenuState) -> Outcome {
+    pub(crate) fn close_subpanel(&mut self, target: GearPage, state: &MenuState) -> Outcome {
         let Some(parent) = target.parent() else {
             return Outcome::None;
         };
@@ -497,7 +332,7 @@ impl GearPanel {
     }
 
     fn view_top(&self) -> f32 {
-        if self.view == GearView::Root {
+        if self.view == GearPage::Root {
             theme::GEAR_PAD
         } else {
             HEADER_TOP + theme::GEAR_ROW_H + 1.0 + HEADER_GAP
@@ -536,7 +371,7 @@ impl GearPanel {
     }
 
     pub fn back_rect(&self) -> Option<Rect> {
-        (self.view != GearView::Root).then(|| {
+        (self.view != GearPage::Root).then(|| {
             Rect::new(
                 theme::GEAR_PAD,
                 HEADER_TOP,
@@ -548,7 +383,7 @@ impl GearPanel {
 
     pub fn item_rect(&self, index: usize) -> Rect {
         let y_off = self.offsets[index];
-        let h = self.items.get(index).map_or(0.0, GearItem::height);
+        let h = self.items.get(index).map_or(0.0, row_height);
         Rect::new(
             theme::GEAR_PAD,
             self.view_top() + y_off - self.scroll,
@@ -604,7 +439,7 @@ impl GearPanel {
 
     pub fn stops(&self) -> Vec<Stop> {
         let mut out = Vec::new();
-        if self.view != GearView::Root {
+        if self.view != GearPage::Root {
             out.push(Stop::Back);
         }
         for (i, item) in self.items.iter().enumerate() {
@@ -619,8 +454,8 @@ impl GearPanel {
         if let Stop::Item(i) = self.focus
             && i < self.items.len()
         {
-            let y_off: f32 = self.items[..i].iter().map(GearItem::height).sum();
-            let h = self.items[i].height();
+            let y_off: f32 = self.items[..i].iter().map(row_height).sum();
+            let h = row_height(&self.items[i]);
             let top = self.view_top() + y_off;
             let view_top = self.view_top();
             let view_bottom = self.height() - theme::GEAR_PAD;
@@ -669,12 +504,12 @@ impl GearPanel {
                     return Outcome::None;
                 };
                 match item.kind {
-                    ItemKind::Subpanel { target, .. } => {
+                    GearRowKind::Page { target, .. } => {
                         self.open_subpanel(target, state);
                         Outcome::Navigated
                     }
-                    ItemKind::Action { action, .. } => Outcome::Pick(action),
-                    ItemKind::Divider => Outcome::None,
+                    GearRowKind::Action { action, .. } => Outcome::Pick(action),
+                    GearRowKind::Divider => Outcome::None,
                 }
             }
         }
@@ -685,7 +520,7 @@ impl GearPanel {
         match part {
             Part::Back => self.activate_stop(Stop::Back, state),
             Part::Item(i) => {
-                if self.items.get(i).is_some_and(GearItem::is_interactive) {
+                if self.items.get(i).is_some_and(GearRow::is_interactive) {
                     self.focus = Stop::Item(i);
                     self.activate_stop(Stop::Item(i), state)
                 } else {
@@ -820,10 +655,10 @@ impl GearPanel {
                 theme::ICON_DISABLED
             };
             match &item.kind {
-                ItemKind::Subpanel { icon, value, .. } => {
-                    let label_x = if let Some(ic) = icon {
+                GearRowKind::Page { target, value } => {
+                    let label_x = if let Some(ic) = page_icon(*target) {
                         c.icon(
-                            *ic,
+                            ic,
                             Rect::new(r.x + 10.0, r.y, theme::BAR_ICON_SIZE, r.h),
                             theme::BAR_ICON_SIZE,
                             icon_color,
@@ -870,7 +705,7 @@ impl GearPanel {
                         text_color,
                     );
                 }
-                ItemKind::Action {
+                GearRowKind::Action {
                     action, checked, ..
                 } => {
                     let slot = Rect::new(r.x + 10.0, r.y, theme::BAR_ICON_SIZE, r.h);
@@ -886,7 +721,7 @@ impl GearPanel {
                         text_color,
                     );
                 }
-                ItemKind::Divider => {}
+                GearRowKind::Divider => {}
             }
             if self.focus_visible && self.focus == Stop::Item(i) {
                 c.focus(r, ROW_RADIUS);
@@ -896,249 +731,8 @@ impl GearPanel {
     }
 }
 
-fn gear_capabilities(s: &MenuState) -> CommandCapabilities {
-    capabilities(&CommandContext {
-        has_media: s.has_media,
-        profile: s.profile,
-        is_360: s.is_360,
-        loading: s.loading,
-        pip: s.pip,
-        playlist_count: s.playlist_count,
-    })
-}
-
-fn subtitle_summary(s: &MenuState) -> String {
-    let active = s.subtitle_current.or(s.secondary.current);
-    active
-        .and_then(|id| s.subtitles.iter().find(|t| t.id == id))
-        .map(|t| t.label.clone())
-        .unwrap_or_else(|| strings::subtitles_none().to_string())
-}
-
-fn secondary_summary(s: &MenuState) -> String {
-    s.secondary
-        .current
-        .and_then(|id| s.subtitles.iter().find(|t| t.id == id))
-        .map(|t| t.label.clone())
-        .unwrap_or_else(|| strings::subtitles_none().to_string())
-}
-
-fn audio_summary(s: &MenuState) -> String {
-    s.audio_current
-        .and_then(|id| s.audio.iter().find(|t| t.id == id))
-        .map(|t| t.label.clone())
-        .unwrap_or_default()
-}
-
-fn chapter_summary(s: &MenuState) -> String {
-    s.chapter_current
-        .and_then(|idx| s.chapters.iter().find(|(i, _, _)| *i == idx))
-        .map(|(i, title, _)| menu::chapter_label(*i, title))
-        .unwrap_or_default()
-}
-
-fn sleep_summary(sleep: &SleepMenu) -> String {
-    match sleep.setting {
-        SleepSetting::Off => strings::text(Key::SleepOff).to_string(),
-        SleepSetting::Minutes(m) => strings::text_with(
-            Key::SleepMinutes,
-            &[("minutes", &sleep.minutes_left.unwrap_or(m).to_string())],
-        ),
-        SleepSetting::EndOfFile => strings::text(Key::SleepEndFile).to_string(),
-        SleepSetting::EndOfPlaylist => strings::text(Key::SleepEndPlaylist).to_string(),
-    }
-}
-
-fn items_from_entries(entries: Vec<Entry>) -> Vec<GearItem> {
-    entries
-        .into_iter()
-        .filter_map(|e| match e {
-            Entry::Separator => Some(GearItem {
-                label: String::new(),
-                enabled: false,
-                kind: ItemKind::Divider,
-            }),
-            Entry::Item {
-                action,
-                label,
-                checked,
-                radio,
-                enabled,
-            } => Some(GearItem {
-                label,
-                enabled,
-                kind: ItemKind::Action {
-                    action,
-                    radio,
-                    checked,
-                },
-            }),
-            Entry::Submenu { .. } => None,
-        })
-        .collect()
-}
-
-fn projection_summary(s: &MenuState) -> String {
-    menu::projection_choices()
-        .into_iter()
-        .find(|(choice, _)| *choice == s.projection)
-        .map(|(_, label)| label.to_string())
-        .unwrap_or_else(|| strings::projection_auto().to_string())
-}
-
-fn build_view(view: GearView, s: &MenuState) -> (Option<String>, Vec<GearItem>) {
-    let can = gear_capabilities(s);
-    match view {
-        GearView::Root => {
-            // The root of a picture is its own panel; the bar tells which one the file has.
-            match s.profile.bar {
-                BarSet::Picture => {
-                    let mut items = vec![GearItem {
-                        label: strings::text(Key::MenuRotate).to_string(),
-                        enabled: can.rotate,
-                        kind: ItemKind::Subpanel {
-                            target: GearView::Rotate,
-                            icon: Some(Icon::RotateRight),
-                            value: format!("{}°", s.prefs.rotation.unwrap_or_default()),
-                        },
-                    }];
-                    if s.profile.view360 {
-                        items.push(GearItem {
-                            label: strings::menu_360().to_string(),
-                            enabled: can.view360,
-                            kind: ItemKind::Subpanel {
-                                target: GearView::View360,
-                                icon: Some(Icon::View360),
-                                value: projection_summary(s),
-                            },
-                        });
-                    }
-                    items.push(GearItem {
-                        label: strings::text(Key::SettingSlideshowInterval).to_string(),
-                        enabled: true,
-                        kind: ItemKind::Subpanel {
-                            target: GearView::SlideshowInterval,
-                            icon: Some(Icon::Timer),
-                            value: strings::seek_step(s.slideshow_interval_secs),
-                        },
-                    });
-                    return (None, items);
-                }
-                BarSet::Timeline | BarSet::Compact => {}
-            }
-            let mut items = vec![
-                GearItem {
-                    label: strings::menu_speed().to_string(),
-                    enabled: s.has_media && s.profile.speed,
-                    kind: ItemKind::Subpanel {
-                        target: GearView::Speed,
-                        icon: Some(Icon::Speed),
-                        value: strings::speed_label(s.speed),
-                    },
-                },
-                GearItem {
-                    label: strings::menu_subtitles().to_string(),
-                    enabled: can.subtitles,
-                    kind: ItemKind::Subpanel {
-                        target: GearView::Subtitles,
-                        icon: Some(Icon::ClosedCaption),
-                        value: subtitle_summary(s),
-                    },
-                },
-            ];
-            if s.audio.len() > 1 {
-                items.push(GearItem {
-                    label: strings::menu_audio().to_string(),
-                    enabled: true,
-                    kind: ItemKind::Subpanel {
-                        target: GearView::Audio,
-                        icon: Some(Icon::GraphicEq),
-                        value: audio_summary(s),
-                    },
-                });
-            }
-            if !s.chapters.is_empty() && s.loaded_at.is_some() {
-                items.push(GearItem {
-                    label: strings::text(Key::AccChapters).to_string(),
-                    enabled: !s.cast.casting,
-                    kind: ItemKind::Subpanel {
-                        target: GearView::Chapters,
-                        icon: Some(Icon::FormatListBulleted),
-                        value: chapter_summary(s),
-                    },
-                });
-            }
-            items.push(GearItem {
-                label: strings::text(Key::MenuSleepTimer).to_string(),
-                enabled: true,
-                kind: ItemKind::Subpanel {
-                    target: GearView::Sleep,
-                    icon: Some(Icon::Bedtime),
-                    value: sleep_summary(&s.sleep),
-                },
-            });
-            (None, items)
-        }
-        GearView::Speed => (
-            Some(strings::menu_speed().to_string()),
-            items_from_entries(menu::speed_entries(s)),
-        ),
-        GearView::Subtitles => {
-            let mut items = items_from_entries(menu::subtitle_track_entries(s, can.subtitles));
-            items.push(GearItem {
-                label: String::new(),
-                enabled: false,
-                kind: ItemKind::Divider,
-            });
-            items.push(GearItem {
-                label: strings::load_subtitles().to_string(),
-                enabled: can.subtitles,
-                kind: ItemKind::Action {
-                    action: Action::LoadSubtitles,
-                    radio: false,
-                    checked: false,
-                },
-            });
-            items.push(GearItem {
-                label: strings::text(Key::SecondSubtitle).to_string(),
-                enabled: menu::has_secondary_subtitles(s, can.subtitles),
-                kind: ItemKind::Subpanel {
-                    target: GearView::SecondarySubtitles,
-                    icon: None,
-                    value: secondary_summary(s),
-                },
-            });
-            (Some(strings::menu_subtitles().to_string()), items)
-        }
-        GearView::SecondarySubtitles => (
-            Some(strings::text(Key::SecondSubtitle).to_string()),
-            items_from_entries(menu::secondary_subtitle_track_entries(s, can.subtitles)),
-        ),
-        GearView::Audio => (
-            Some(strings::menu_audio().to_string()),
-            items_from_entries(menu::audio_track_entries(s)),
-        ),
-        GearView::Chapters => (
-            Some(strings::text(Key::AccChapters).to_string()),
-            items_from_entries(menu::chapter_entries(s, false)),
-        ),
-        GearView::Sleep => (
-            Some(strings::text(Key::MenuSleepTimer).to_string()),
-            items_from_entries(menu::sleep_entries(&s.sleep)),
-        ),
-        GearView::Rotate => (
-            Some(strings::text(Key::MenuRotate).to_string()),
-            items_from_entries(menu::rotation_entries(s, can.rotate)),
-        ),
-        GearView::View360 => (
-            Some(strings::menu_360().to_string()),
-            items_from_entries(menu::projection_entries(s, false)),
-        ),
-        GearView::SlideshowInterval => (
-            Some(strings::text(Key::SettingSlideshowInterval).to_string()),
-            items_from_entries(menu::slideshow_interval_entries(s.slideshow_interval_secs)),
-        ),
-    }
+fn build_view(page: GearPage, s: &MenuState) -> (Option<String>, Vec<GearRow>) {
+    gear_page(page, s, Platform::Windows, &text_of)
 }
 
 #[cfg(test)]

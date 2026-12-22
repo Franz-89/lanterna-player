@@ -116,8 +116,6 @@ fn a_typed_character_is_not_also_a_key_press() {
 
 #[test]
 fn hints_are_in_the_language_of_the_interface() {
-    let hint = menu_keys("Repeat", &[Command::CycleRepeat], KeyScope::Timed);
-    assert_eq!(hint, strings::menu_shortcut("Repeat", "Ctrl+R"));
     assert_eq!(
         tooltip_key(Command::ToggleSlideshow, KeyScope::Image).as_deref(),
         Some(strings::text(strings::Key::KeySpace))

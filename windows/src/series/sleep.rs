@@ -19,18 +19,7 @@ use windows::Win32::Foundation::HWND;
 
 /// What the user sees about the timer in words: the menu label and the message of a change.
 pub(crate) fn setting_text(setting: SleepSetting, minutes_left: Option<u32>) -> String {
-    match setting {
-        SleepSetting::Off => strings::text(Key::OsdSleepOff).into(),
-        SleepSetting::Minutes(_) => strings::text_with(
-            Key::OsdSleepMinutes,
-            &[(
-                "minutes",
-                &setting.label_minutes(minutes_left).unwrap_or(0).to_string(),
-            )],
-        ),
-        SleepSetting::EndOfFile => strings::text(Key::OsdSleepEndFile).into(),
-        SleepSetting::EndOfPlaylist => strings::text(Key::OsdSleepEndPlaylist).into(),
-    }
+    lanterna_core::menu::sleep_state(&crate::input::text_of, setting, minutes_left)
 }
 
 /// Which button of the countdown dialog was pressed (0 Cancel, 1 Do it now); `None` for Esc or a
@@ -65,6 +54,8 @@ impl App {
             setting: self.series.sleep.setting(),
             minutes_left: self.series.sleep.minutes_left(self.series_now_ms()),
             action: self.settings.sleep_action,
+            can_suspend: true,
+            can_shutdown: true,
         }
     }
 

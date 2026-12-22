@@ -11,15 +11,6 @@ use crate::video::engine::CoreEvent;
 
 pub(crate) use lanterna_core::library::playlist::AbLoop;
 
-/// The label of the A-B menu entry: what the next press does.
-pub(crate) fn ab_menu_key(ab: AbLoop) -> Key {
-    match ab {
-        AbLoop::Off => Key::MenuRepeatAb,
-        AbLoop::Point(_) => Key::MenuSetPointB,
-        AbLoop::Range(_, _) => Key::MenuClearAb,
-    }
-}
-
 /// Audio-device bookkeeping. The list is read from the player's own mpv on the engine thread (it asks the
 /// audio driver, which can be slow) and kept here for the menu.
 #[derive(Default)]
@@ -348,6 +339,3 @@ impl App {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

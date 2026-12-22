@@ -88,12 +88,6 @@ pub fn text_of(id: &'static str) -> &'static str {
     strings::text_by_id(id).unwrap_or(id)
 }
 
-/// Adds the keys that do what `commands` do to a menu label.
-pub fn menu_keys(label: &str, commands: &[Command], scope: KeyScope) -> String {
-    let keys = core::menu_hint(Platform::Windows, commands, scope, &text_of).unwrap_or_default();
-    strings::menu_shortcut(label, &keys)
-}
-
 /// The key in the tooltip of a bar button.
 pub fn tooltip_key(cmd: Command, scope: KeyScope) -> Option<String> {
     core::tooltip_key(Platform::Windows, cmd, scope, &text_of)

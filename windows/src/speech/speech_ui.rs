@@ -181,7 +181,7 @@ impl App {
             && self.speech.local
     }
 
-    pub(crate) fn speech_menu_state(&self) -> (SpeechMenu, bool) {
+    pub(crate) fn speech_menu_state(&self) -> SpeechMenu {
         let run = match self.speech.run.as_ref() {
             None => SpeechRun::Idle,
             Some(r) => match r.phase {
@@ -191,13 +191,11 @@ impl App {
                 }
             },
         };
-        (
-            SpeechMenu {
-                run,
-                language: self.settings.speech_language.clone(),
-            },
-            self.can_generate_subtitles(),
-        )
+        SpeechMenu {
+            run,
+            language: self.settings.speech_language.clone(),
+            can_generate: self.can_generate_subtitles(),
+        }
     }
 
     /// The menu entry: start, or stop what runs.

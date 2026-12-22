@@ -121,7 +121,7 @@ impl App {
                     (0..p.names().len()).map(ElemId::PlaylistItem).collect()
                 })
             }
-            ElemId::GearPane | ElemId::GearItem(_) if self.gear_open => self
+            ElemId::GearPane | ElemId::GearRow(_) if self.gear_open => self
                 .gear_ref()
                 .map_or_else(Vec::new, |g| gear_elem_children(g, id)),
             ElemId::SettingsPane | ElemId::SettingRow(_) => self
@@ -233,10 +233,10 @@ impl App {
             ElemId::ShortcutsClose | ElemId::ShortcutsItem(_) => Some(ElemId::ShortcutsPane),
             ElemId::PlaylistClose | ElemId::PlaylistList => Some(ElemId::PlaylistPane),
             ElemId::PlaylistItem(_) => Some(ElemId::PlaylistList),
-            ElemId::GearBack(_) | ElemId::GearItem(_) if self.gear_open => {
+            ElemId::GearBack(_) | ElemId::GearRow(_) if self.gear_open => {
                 self.gear_ref().and_then(|g| gear_elem_parent(g, id))
             }
-            ElemId::GearBack(_) | ElemId::GearItem(_) => None,
+            ElemId::GearBack(_) | ElemId::GearRow(_) => None,
             ElemId::Bar(_)
             | ElemId::Orient
             | ElemId::AudioTitle
@@ -460,7 +460,7 @@ impl App {
             ElemId::PlaylistItem(index) => {
                 self.playlist_activate(playlist_panel::Part::File(index))
             }
-            ElemId::GearBack(_) | ElemId::GearItem(_) => self.uia_invoke_gear(id),
+            ElemId::GearBack(_) | ElemId::GearRow(_) => self.uia_invoke_gear(id),
             _ => false,
         };
         self.flush();
@@ -525,7 +525,7 @@ impl App {
             ElemId::PlaylistItem(index) => {
                 self.playlist_activate(playlist_panel::Part::File(index))
             }
-            ElemId::GearItem(_) => {
+            ElemId::GearRow(_) => {
                 self.gear_info(id).is_some_and(|i| i.selected.is_some()) && self.uia_invoke_gear(id)
             }
             _ => false,

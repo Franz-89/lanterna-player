@@ -11,8 +11,11 @@ use crate::controls::osd::Osd;
 
 use crate::dialogs::{self, PickKind};
 use crate::draw::widgets::WidgetId;
+use crate::empty_state::empty::recent_name;
 use crate::input::Command;
-use crate::menus::menu::{self, Action, Anchor, Entry, MenuKind, MenuState, TrackItem};
+use crate::menus::menu::{
+    self, Action, Anchor, ChapterItem, Entry, MenuFacts, MenuKind, MenuState, RecentItem, TrackItem,
+};
 use crate::platform::util::Rect;
 use crate::strings;
 use crate::window;
@@ -137,24 +140,48 @@ impl App {
             .cloned()
     }
 
-    fn chapter_menu_items(&self) -> Vec<(usize, String, f64)> {
-        self.info
-            .as_ref()
-            .map(|info| {
-                info.chapters
-                    .iter()
-                    .enumerate()
-                    .map(|(i, c)| (i, c.title.clone(), c.start))
-                    .collect()
-            })
-            .unwrap_or_default()
+    fn chapter_menu_items(&self) -> Vec<ChapterItem> {
+        self.info.as_ref().map_or_else(Vec::new, |info| {
+            info.chapters
+                .iter()
+                .map(|c| ChapterItem {
+                    title: c.title.clone(),
+                    start: c.start,
+                })
+                .collect()
+        })
     }
 
-    pub(crate) fn gear_menu_state(&self) -> MenuState {
-        MenuState {
+    /// What decides which entries can be used.
+    fn menu_facts(&self) -> MenuFacts {
+        let tracks = self.info.as_ref().map_or(&[][..], |info| &info.tracks);
+        MenuFacts {
             has_media: self.has_media,
             loading: self.loading,
             profile: self.profile,
+            is_360: self.is_360(),
+            can_level: self.projection.can_level(),
+            pip: self.win.is_pip(),
+            casting: self.cast_active(),
+            // Windows offers to cast an address too, so nothing here depends on it.
+            address: false,
+            playlist_count: self.folder.map_or(0, |(_, count)| count),
+            has_previous: self.can_step_file(false),
+            has_next: self.can_step_file(true),
+            slideshow: self.st.slideshow,
+            can_motion: self.motion_offered(),
+            can_repeat_ab: self.can_repeat_ab(),
+            chapter_count: self.info.as_ref().map_or(0, |info| info.chapters.len()),
+            audio_count: tracks.iter().filter(|t| t.kind == TrackKind::Audio).count(),
+            passthrough: self.passthrough_active(),
+            muted: self.st.muted,
+        }
+    }
+
+    /// The part of the state the gear panel shows; it is read at every state report while the panel is open.
+    pub(crate) fn gear_menu_state(&self) -> MenuState {
+        MenuState {
+            facts: self.menu_facts(),
             audio: self.track_items(TrackKind::Audio),
             audio_current: self.st.audio_track,
             subtitles: self.track_items(TrackKind::Subtitle),
@@ -162,23 +189,9 @@ impl App {
             secondary: self.secondary_menu_state(),
             speed: self.st.speed,
             projection: self.proj_choice,
-            is_360: self.is_360(),
-            pip: self.win.is_pip(),
-            cast: menu::CastMenu {
-                casting: self.cast_active(),
-                ..Default::default()
-            },
-            prefs: self.file_prefs,
-            playlist_count: self.folder.map_or(0, |(_, count)| count),
+            rotation: self.file_prefs.rotation.unwrap_or_default(),
             sleep: self.sleep_menu_state(),
-            has_previous: self.can_step_file(false),
-            has_next: self.can_step_file(true),
-            slideshow: self.st.slideshow,
-            can_motion: self.motion_offered(),
-            motion: self.st.motion,
             slideshow_interval_secs: self.settings.slideshow_interval_secs,
-            image_view: self.image_view_state(),
-            loaded_at: self.info.as_ref().map(|info| info.loaded_at),
             chapters: self.chapter_menu_items(),
             chapter_current: self.current_chapter_index(self.playback_view().position),
             ..MenuState::default()
@@ -186,28 +199,25 @@ impl App {
     }
 
     pub(crate) fn menu_state(&self) -> MenuState {
-        let (speech, can_generate) = self.speech_menu_state();
-        let translate = self.translate_menu_state();
         MenuState {
+            audio_delay: self.file_prefs.audio_delay.unwrap_or_default(),
+            subtitle_delay: self.file_prefs.sub_delay.unwrap_or_default(),
             subtitle_sync: self.subtitle_sync_menu_state(),
+            motion: self.st.motion,
+            image_view: self.image_view_state(),
             aspect: self.aspect,
-            projection: self.proj_choice,
             level_horizon: self.settings.level_horizon,
-            can_level: self.projection.can_level(),
             topmost: self.topmost,
             remote_on: self.remote.control.is_some(),
             cast: self.cast_menu_state(),
             sub_style: self.sub_style_menu_state(),
-            prefs: self.file_prefs,
             log_colors: self.log_colors.clone(),
             subtitle_size: self.settings.subtitle_scale,
             subtitle_background: self.settings.subtitle_background,
             repeat: self.repeat,
             ab_loop: self.ab_loop,
-            can_repeat_ab: self.can_repeat_ab(),
-            shuffled: self.shuffled && self.folder.is_some_and(|(_, count)| count > 1),
+            shuffled: self.shuffled,
             fill_screen: self.fill_screen,
-            audio_passthrough: self.passthrough_active(),
             audio_devices: self.audio_devices(),
             audio_device: self
                 .settings
@@ -219,13 +229,15 @@ impl App {
                 .recent
                 .entries
                 .iter()
-                .map(|entry| entry.path.clone())
+                .map(|entry| RecentItem {
+                    path: entry.path.clone(),
+                    title: recent_name(&entry.path),
+                })
                 .collect(),
             remember_recent: self.settings.remember_recent,
-            speech,
-            translate,
+            speech: self.speech_menu_state(),
+            translate: self.translate_menu_state(),
             intro: self.intro_menu_state(),
-            can_generate,
             ..self.gear_menu_state()
         }
     }
@@ -292,12 +304,15 @@ impl App {
                 let track = id.and_then(|id| self.track_for_notice(TrackKind::Subtitle, id));
                 self.set_subtitle_track(track);
             }
-            Action::Chapter { load, index } => {
+            Action::Chapter(index) => {
+                // The file can change while the menu is open: only a chapter of the file it was built for counts.
+                let built_for = self.subtitle_sync.menu_file;
                 if !self.cast_active()
-                    && let Some(info) = self.info.as_ref().filter(|info| info.loaded_at == load)
+                    && let Some(info) = self.info.as_ref()
+                    && built_for == Some(info.loaded_at)
                     && let Some(c) = info.chapters.get(index)
                 {
-                    let (start, title) = (c.start, c.title.clone());
+                    let (start, title, load) = (c.start, c.title.clone(), info.loaded_at);
                     self.recent_user_seeked();
                     self.engine
                         .run("seek chapter", move |p| p.seek_loaded_file(load, start));
