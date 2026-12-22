@@ -13,18 +13,6 @@ enum AudioGeometry {
     /// Side of the square cover of the compact window.
     static func coverSide(clientHeight: CGFloat) -> CGFloat { max(clientHeight - 2 * Theme.audioPad, 0) }
 
-    /// Width of the control bar to the right of the cover.
-    static func barWidth(client: CGSize) -> CGFloat {
-        max(client.width - 3 * Theme.audioPad - coverSide(clientHeight: client.height), 0)
-    }
-
-    /// The control bar of the compact window: against the right and bottom padding.
-    static func barFrame(client: CGSize) -> CGRect {
-        let width = barWidth(client: client)
-        return CGRect(x: client.width - Theme.audioPad - width, y: client.height - Theme.audioPad - Theme.audioBarH,
-                      width: width, height: Theme.audioBarH)
-    }
-
     /// The elements of the audio view: the block that holds them and, inside it, the cover and the text lines.
     struct Layout: Equatable {
         var bounds: CGRect

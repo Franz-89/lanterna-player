@@ -341,13 +341,6 @@ fn media_profile_kind_fields_round_trip_through_the_mirror() {
 }
 
 #[test]
-fn bar_set_shown_follows_core() {
-    assert_eq!(bar_set_shown(BarSet::Compact, true), BarSet::Compact);
-    assert_eq!(bar_set_shown(BarSet::Compact, false), BarSet::Timeline);
-    assert_eq!(bar_set_shown(BarSet::Picture, false), BarSet::Picture);
-}
-
-#[test]
 fn open_dialog_formats_and_grouping_follow_core() {
     assert_eq!(
         media_kinds(),

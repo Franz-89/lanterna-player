@@ -248,7 +248,7 @@ pub struct App {
     pub(crate) press: Option<VideoPress>,
     pub(crate) ignore_next_up: bool,
     /// Wheel movement not yet worth a volume step.
-    pub(crate) wheel_rest: crate::platform::util::WheelRest,
+    pub(crate) wheel_rest: lanterna_core::input::WheelSteps,
     pub(crate) focus: Option<WidgetId>,
     pub(crate) focus_visible: bool,
     pub(crate) scrub: Option<f64>,
@@ -265,8 +265,7 @@ pub struct App {
     pub(crate) last_tooltip: Option<TooltipView>,
     pub(crate) bar_tooltip_candidate: Option<WidgetId>,
     pub(crate) bar_tooltip_for: Option<WidgetId>,
-    pub(crate) volume_expand_wanted: bool,
-    pub(crate) volume_collapse_armed: bool,
+    pub(crate) volume_opening: lanterna_core::controls::VolumeOpening,
 
     // 360 video
     pub(crate) projection: Projection,

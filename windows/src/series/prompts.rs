@@ -4,13 +4,10 @@ use crate::draw::gfx::{Canvas, Result};
 use crate::draw::widgets::{Kind, Widget, WidgetId};
 use crate::platform::util::Rect;
 use crate::theme;
+use lanterna_core::controls::{PromptText, place_prompts};
 use lanterna_core::media::chapters::ChapterKind;
 use lanterna_core::media::next_episode::COUNTDOWN_MS;
 use std::time::Instant;
-
-const GAP_ABOVE_BAR: f32 = 14.0;
-const BUTTON_H: f32 = theme::SETTINGS_CONTROL_H;
-const PAD_X: f32 = 16.0;
 
 pub(super) fn countdown_progress(remaining_ms: u64) -> f32 {
     1.0 - remaining_ms.min(COUNTDOWN_MS) as f32 / COUNTDOWN_MS as f32
@@ -75,23 +72,12 @@ impl PromptButton {
         }
     }
 
-    fn place(&mut self, bar: Rect, available: bool) {
-        let width = |s: &str, size| {
-            s.chars()
-                .map(|c| if c.len_utf8() >= 3 { size } else { size * 0.60 })
-                .sum::<f32>()
-        };
-        let w = (width(self.label, theme::FONT_BODY).max(
-            self.message
-                .as_deref()
-                .map_or(0.0, |s| width(s, theme::FONT_SMALL)),
-        ) + 2.0 * PAD_X)
-            .max(112.0)
-            .min(bar.w);
-        let x = if self.end { bar.right() - w } else { bar.x };
-        let y = bar.y - GAP_ABOVE_BAR - BUTTON_H;
-        self.button.rect = Rect::new(x, y, w, BUTTON_H);
-        self.button.visible = available && w > 2.0 * PAD_X && y >= 0.0;
+    fn text(&self) -> PromptText<'_> {
+        PromptText {
+            label: self.label,
+            message: self.message.as_deref(),
+            at_end: self.end,
+        }
     }
 
     pub fn draw(&self, c: &Canvas, pad: f32, now: Instant) -> Result<()> {
@@ -121,7 +107,7 @@ impl PromptButton {
             c.rim(face, radius)?;
             c.text(
                 self.label,
-                r.inflate(-PAD_X, 0.0),
+                r.inflate(-theme::PROMPT_PAD_X, 0.0),
                 &c.fonts.button,
                 theme::INK,
             );
@@ -132,7 +118,7 @@ impl PromptButton {
         }
         if let Some(message) = self.message.as_deref() {
             lanterna_kit::controls::draw_honey_face(c, r, w.hot, w.pressed)?;
-            let text = r.inflate(-PAD_X, 0.0);
+            let text = r.inflate(-theme::PROMPT_PAD_X, 0.0);
             c.text(
                 self.label,
                 Rect {
@@ -173,15 +159,18 @@ impl Prompts {
         self.skip.is_none() && self.next.is_none()
     }
 
+    /// `bar` is in the coordinates of the window.
     pub fn layout(&mut self, bar: Rect, available: bool) {
-        if let Some(next) = &mut self.next {
-            next.place(bar, available);
-        }
-        if let Some(skip) = &mut self.skip {
-            skip.place(bar, available);
-            if let Some(next) = &self.next {
-                skip.button.visible &=
-                    !skip.end && skip.button.rect.right() + 10.0 <= next.button.rect.x;
+        let (skip, next) = place_prompts(
+            self.skip.as_ref().map(PromptButton::text),
+            self.next.as_ref().map(PromptButton::text),
+            bar,
+            bar.y,
+        );
+        for (prompt, placed) in [(&mut self.skip, skip), (&mut self.next, next)] {
+            if let (Some(prompt), Some(placed)) = (prompt, placed) {
+                prompt.button.rect = placed.rect;
+                prompt.button.visible = available && placed.shown;
             }
         }
     }

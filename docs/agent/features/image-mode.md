@@ -5,9 +5,9 @@ description: What the window does while a photo or an animation is open - image 
 tags: [windows, macos, linux, image, ui, input]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T21:03:26+01:00
+timestamp: 2026-12-22T22:02:34+01:00
 covers: [macos/ffi/src/image_rules.rs, macos/ffi/src/image_rules/**, windows/src/image_mode.rs, windows/src/image_mode/**, macos/Sources/Lanterna/image_mode/**, macos/Tests/LanternaTests/image_mode/**, linux/src/image_mode.rs, linux/src/image_mode/**]
-src_hash: d524e3923002
+src_hash: e97687fd12ed
 ---
 PURPOSE: give photos their own controls in the same window, with the code beside the video code and every zoom, timing and stepping rule left in core (features/image-formats).
 ENTRY: Windows `App::sync_bar_set` (windows/src/image_mode/mode.rs), called on load and close; gestures and commands in image_mode/view.rs; the bar switch is `Ui::set_layout` (audio_mode/ui_audio.rs), which takes `BarMode::of(profile.bar, framed)`.
@@ -17,7 +17,7 @@ FLOW:
 1. `on_loaded` → `set_layout(profile.layout)` → `sync_bar_set`: a profile without PiP leaves PiP, the bar becomes `BarMode::Picture` for the Picture set (`Timeline` or `Compact` otherwise). Windows asks `image_pipeline` for the motion command, the information panel and the rotation refit, `keys == Image` for the 360 view keys, `zoom_pan` only for zoom and pan.
 2. Wheel, drag, key, bar button or menu → `App::zoom_image*`, `image_pan_move`, `toggle_image_actual_size`, `rotate_image_step`, `toggle_slideshow` → `Player` → OSD from `image_view()` → `sync_bar`.
 3. `PlaybackState::slideshow` changes → OSD started/stopped, button state, sleep guard.
-CONTRACT: bar (`compute_image_layout` in windows/src/controls/bottom_bar.rs, `BarLayout.imageLayout` on macOS, `compute_image_layout` in linux/src/controls/layout/image.rs): Previous, Next, PlayPause (animations), Elapsed + Seek + Total (timeline only), Zoom, Rotate, Motion (only with a clip, features/motion-photos), Slideshow, Info, Settings, Fullscreen. Without timeline bar is as wide as its content. Hiding order when narrow: Total, Elapsed, Info, Motion, Rotate, Zoom, Previous with Next.
+CONTRACT: bar (`BarMode::Picture` of core `controls::bar_layout`): Previous, Next, PlayPause (animations), Elapsed + Seek + Total (timeline only), Zoom, Rotate, Motion (only with a clip, features/motion-photos), Slideshow, Info, Settings, Fullscreen. Without timeline bar is as wide as its content. Hiding order when narrow: Total, Elapsed, Info, Motion, Rotate, Zoom, Previous with Next.
 - Keys (`KeyScope::Image`; Ctrl is Command on macOS): Left/Right previous/next, Space slideshow, Z fit/actual size, +/- (also with Ctrl) zoom 1.25, Ctrl+0 fit, R / Shift+R rotate, I information panel (features/image-info), L motion clip. K, comma, period and Shift+arrows act on animations.
 - Wheel 1.2 per notch at pointer (`core/src/image/steps.rs`, covered by features/image-formats: `key_zoom_factor`, `wheel_zoom_factor`, `zoom_percent`, `rotation_after`, `actual_size_step` with the 0.005 tolerance; Swift gets them as `imageKeyZoomFactor` etc.). The menu's Actual size goes to 1:1 and stays there (`ActualSizeStep`) on all three apps. Drag moves an enlarged picture, else the window. Double click = fullscreen.
 RULES:

@@ -6,16 +6,15 @@ extension ControlsController {
 
     var bar: BottomBarView { view.bottomBar }
 
-    func syncBar() {
-        view.setCastStatus(CastModel.statusText(cast.session))
-        let imageView = imageViewState
-        bar.apply(BarModel(
-            hasMedia: hasMedia,
+    /// What the bar shows now: the player, or the TV while casting.
+    var barModel: BarModel {
+        BarModel(
+            hasMedia: hasMedia, loading: player?.loading ?? false, profile: profile, is360: look.is360,
             position: scrub ?? settling?.target ?? state.position,
             duration: state.duration,
             buffered: state.buffered,
             paused: state.paused,
-            ended: state.eofReached,
+            ended: state.eofReached && !cast.isActive,
             volume: state.volume,
             muted: state.muted,
             hasPrevious: canStepBack,
@@ -29,12 +28,13 @@ extension ControlsController {
             showRemaining: showRemaining,
             volumeBlocked: passthroughActive,
             chapters: chapterStarts, abLoop: abLoop,
-            hasPlayPause: profile.playPause, hasTimeline: profile.timeline, canPip: profile.pip,
-            canZoom: imageView != nil, zoomed: imageView.map { !$0.fit } ?? false,
-            canRotate: canRotate, canSlideshow: canSlideshow, slideshowOn: state.slideshow,
-            canInfo: ImageInfoPanel.offered(hasMedia: hasMedia, profile: profile), infoOpen: settingsPanel?.imageInfoOpen ?? false,
-            canMotion: motionOffered, motionOn: state.motion))
-        view.refreshBarWidth()
+            zoomed: imageZoomed, canSlideshow: (folder?.count ?? 0) > 1, slideshowOn: state.slideshow,
+            infoOpen: settingsPanel?.imageInfoOpen ?? false, canMotion: motionOffered, motionOn: state.motion)
+    }
+
+    func syncBar() {
+        view.setCastStatus(CastModel.statusText(cast.session))
+        bar.apply(barModel)
         reconcileBarFocus()
         refreshBarTooltip()
         refreshGear()
@@ -116,7 +116,7 @@ extension ControlsController {
     }
 
     /// What the full volume slider stands for in percent: 130 for the local player, 100 for a TV.
-    var volumeRange: Double { cast.isActive ? VolumeTrack.normalVolume : VolumeTrack.maxVolume }
+    var volumeRange: Double { volumeLimit(casting: cast.isActive) }
 
     /// `fraction` of the slider's whole range (0...1).
     func setVolume(_ fraction: Double) {

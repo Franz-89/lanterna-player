@@ -29,26 +29,6 @@ fn rect(bar: &Bar, id: WidgetId) -> Option<Rect> {
 }
 
 #[test]
-fn prompts_sit_above_the_bar_at_its_left_or_right_end() {
-    for (kind, end) in [
-        (ChapterKind::Intro, false),
-        (ChapterKind::Recap, false),
-        (ChapterKind::Credits, true),
-        (ChapterKind::Preview, true),
-    ] {
-        let bar = bar_with(kind, false, 960.0);
-        let skip = rect(&bar, WidgetId::Skip).unwrap();
-        assert_eq!(skip.bottom(), -GAP_ABOVE_BAR);
-        assert_eq!(skip.h, 40.0);
-        if end {
-            assert_eq!(skip.right(), 960.0);
-        } else {
-            assert_eq!(skip.x, 0.0);
-        }
-    }
-}
-
-#[test]
 fn next_and_start_prompts_share_a_row_at_opposite_edges() {
     let bar = bar_with(ChapterKind::Intro, true, 424.0);
     let skip = rect(&bar, WidgetId::Skip).unwrap();
@@ -140,17 +120,4 @@ fn the_clock_advances_with_elapsed_time_and_freezes_when_paused() {
     assert!((paused.progress_at(start) - 0.6).abs() < 1e-5);
     assert!((paused.progress_at(start + Duration::from_millis(3_000)) - 0.6).abs() < 1e-5);
     assert!(!paused.animating(start));
-}
-
-#[test]
-fn a_prompt_with_a_message_is_wide_enough_for_its_second_line() {
-    let plain = Prompt::skip(ChapterKind::Intro, "Skip", None);
-    let long = Prompt::skip(
-        ChapterKind::Intro,
-        "Skip",
-        Some("Skipping automatically in 3 s".into()),
-    );
-    assert_eq!(plain.width(960.0), 112.0);
-    assert!(long.width(960.0) > plain.width(960.0));
-    assert_eq!(long.width(100.0), 100.0);
 }

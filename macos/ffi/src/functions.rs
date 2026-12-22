@@ -212,12 +212,6 @@ pub fn key_scope_for_state(has_media: bool, profile: MediaProfile) -> KeyScope {
     lc::media::profile::KeyScope::for_state(has_media, profile.into()).into()
 }
 
-/// The bar set the window shows: the compact bar only in a framed compact window, the timeline bar otherwise.
-#[uniffi::export]
-pub fn bar_set_shown(bar: BarSet, framed: bool) -> BarSet {
-    lc::media::profile::BarSet::from(bar).shown(framed).into()
-}
-
 /// What power hold the current playback needs; `None` lets the Mac and the display sleep.
 #[uniffi::export]
 pub fn keep_awake(

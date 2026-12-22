@@ -73,7 +73,12 @@ fn the_keypad_types_the_digits_of_the_table() {
 #[test]
 fn hints_are_in_the_language_of_the_interface() {
     i18n::set_language(i18n::Lang::En);
-    let slideshow = tooltip_key(Command::ToggleSlideshow, KeyScope::Image);
+    let slideshow = core::tooltip_key(
+        Platform::Linux,
+        Command::ToggleSlideshow,
+        KeyScope::Image,
+        &text_of,
+    );
     assert_eq!(slideshow.as_deref(), Some("Space"));
 }
 
@@ -87,36 +92,6 @@ fn non_latin_layouts_use_the_latin_key_of_the_same_position() {
     assert_eq!(first_latin(&[Some('ς'), None, Some('W')]), Some('w'));
     assert_eq!(first_latin(&[Some('й'), None]), None);
     assert_eq!(first_latin(&[]), None);
-}
-
-#[test]
-fn a_wheel_notch_is_one_step() {
-    let mut w = WheelSteps::default();
-    assert_eq!(w.push(-1.0), -1);
-    assert_eq!(w.push(1.0), 1);
-    assert_eq!(w.push(2.0), 2);
-    assert_eq!(w.push(0.0), 0);
-    assert_eq!(w.push(f64::NAN), 0);
-}
-
-#[test]
-fn smooth_scrolling_accumulates_to_steps() {
-    let mut w = WheelSteps::default();
-    let per = SMOOTH_PIXELS_PER_STEP;
-    assert_eq!(w.push(10.0 / per), 0);
-    assert_eq!(w.push(20.0 / per), 0);
-    assert_eq!(w.push(15.0 / per), 1, "45 px is one step");
-    assert_eq!(w.push(35.0 / per), 1, "5 px left over plus 35 px");
-    assert_eq!(w.push(10.0 / per), 0);
-    assert_eq!(
-        w.push(-30.0 / per),
-        0,
-        "the other way drops the 10 px left over"
-    );
-    assert_eq!(w.push(-10.0 / per), -1);
-    w.push(30.0 / per);
-    w.reset();
-    assert_eq!(w.push(30.0 / per), 0);
 }
 
 #[test]

@@ -87,8 +87,3 @@ pub fn map_char(c: char, scope: KeyScope) -> Option<Command> {
 pub fn text_of(id: &'static str) -> &'static str {
     strings::text_by_id(id).unwrap_or(id)
 }
-
-/// The key in the tooltip of a bar button.
-pub fn tooltip_key(cmd: Command, scope: KeyScope) -> Option<String> {
-    core::tooltip_key(Platform::Windows, cmd, scope, &text_of)
-}

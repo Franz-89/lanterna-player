@@ -9,7 +9,6 @@ use crate::controls::scrub::Throttle;
 use crate::controls::thumb::{ThumbCache, ThumbWorker};
 use crate::draw::anim::Animator;
 use crate::empty_state::widget::Empty;
-use crate::input::WheelSteps;
 use crate::panels::about::licences::Licences;
 use crate::theme;
 use adw::prelude::*;
@@ -101,7 +100,7 @@ pub(crate) struct State {
     pub(crate) scrub_throttle: Throttle,
     pub(crate) scrub_timer: Option<glib::SourceId>,
     /// The volume slider beside the speaker: wanted open, or closing after its delay.
-    pub(crate) volume_expand: crate::controls::volume::VolumeExpandState,
+    pub(crate) volume_opening: lanterna_core::controls::VolumeOpening,
     pub(crate) volume_collapse_timer: Option<glib::SourceId>,
     pub(crate) popover_open: bool,
     /// Aspect ratio chosen from the menu for the open file.
@@ -124,7 +123,7 @@ pub(crate) struct State {
     pub(crate) held: std::collections::HashSet<u32>,
     /// The control with the keyboard focus ring (Tab), if any.
     pub(crate) focus: Option<WidgetId>,
-    pub(crate) wheel: WheelSteps,
+    pub(crate) wheel: lanterna_core::input::WheelSteps,
     /// Where a press on the video started, while it may still become a window drag.
     pub(crate) window_drag_from: Option<(f32, f32)>,
     /// The press became a window drag: it is not a click.
@@ -328,7 +327,7 @@ impl Controls {
                 tooltip_visible: false,
                 scrub_throttle: Throttle::new(theme::SCRUB_INTERVAL),
                 scrub_timer: None,
-                volume_expand: Default::default(),
+                volume_opening: Default::default(),
                 volume_collapse_timer: None,
                 popover_open: false,
                 aspect: crate::menus::Aspect::Auto,
@@ -340,7 +339,7 @@ impl Controls {
                 ready: false,
                 held: std::collections::HashSet::new(),
                 focus: None,
-                wheel: WheelSteps::default(),
+                wheel: lanterna_core::input::WheelSteps::new(1.0),
                 window_drag_from: None,
                 window_dragged: false,
                 idle_timer: None,

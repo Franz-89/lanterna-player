@@ -21,39 +21,6 @@ import Testing
             audioTrack: 1, subtitleTrack: nil, secondarySubtitleTrack: nil, eofReached: true, buffering: false, buffered: 50)
     }
 
-    // MARK: The bar
-
-    @Test func theCastButtonSitsBetweenPictureInPictureAndFullscreenWithoutOverlapOrSqueezingTheSeekBar() {
-        for width in [960.0, 800, 700] as [CGFloat] {
-            let frames = BarLayout.frames(width: width, cast: true)
-            let cast = frames[.cast]!
-            #expect(cast.minX >= frames[.settings]!.maxX, "\(width)")
-            #expect(cast.maxX <= frames[.fullscreen]!.minX, "\(width)")
-            #expect(cast.minY == frames[.fullscreen]!.minY)
-            #expect(cast.width == Theme.buttonSize)
-            #expect(frames[.seek]!.width >= Theme.seekMinW - 0.01)
-            for (item, rect) in frames where item != .cast && item != .seek && item != .subtitles && item != .fullscreen {
-                #expect(rect.maxX <= cast.minX + 0.01 || rect.minX >= cast.maxX - 0.01, "\(item) overlaps the cast button at \(width)")
-            }
-        }
-    }
-
-    @Test func theCastButtonIsOnlyThereWhenAskedForAndWhenTheBarIsWideEnough() {
-        #expect(BarLayout.frames(width: 960)[.cast] == nil)
-        #expect(BarLayout.frames(width: 960, cast: true)[.cast] != nil)
-        // It is the second control to go as the bar narrows: at the narrowest bar it is gone, with the others kept.
-        #expect(BarLayout.frames(width: Theme.barFullMinW, cast: true)[.cast] == nil)
-        #expect(BarLayout.frames(width: Theme.barFullMinW, cast: true)[.seek] != nil)
-        #expect(BarLayout.frames(width: 500, mode: .compact)[.cast] == nil)
-        #expect(BarLayout.frames(width: 500, mode: .compact, cast: true)[.cast] != nil)
-    }
-
-    @Test func theSeekBarShrinksByTheButtonBeforeItIsWideEnough() {
-        let without = BarLayout.frames(width: 960)[.seek]!.width
-        let with = BarLayout.frames(width: 960, cast: true)[.seek]!.width
-        #expect(without - with == Theme.buttonSize + Theme.barButtonGap)
-    }
-
     // MARK: What the window shows while casting
 
     @Test func theWindowShowsTheTvWhileCasting() {

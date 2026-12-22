@@ -144,6 +144,8 @@ final class ControlsController: NSObject {
     var tooltipTarget: NSView?
     var tooltipTimer: Timer?
     var tooltipShown = false
+    /// What the shown text was made from.
+    var tooltipFacts: BarFacts?
     /// Reports how far the settings panel is shown, 0 to 1 (the empty state dims with it).
     var onSettingsProgress: ((CGFloat) -> Void)?
     /// Called after the user picked another interface language in the settings (the choice is saved).

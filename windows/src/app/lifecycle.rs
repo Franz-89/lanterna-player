@@ -12,9 +12,11 @@ use crate::i18n::language;
 use crate::menus::menu::Aspect;
 use crate::panels::settings::preferences::{self, AbLoop};
 use crate::platform::timing;
+use crate::platform::util::WHEEL_NOTCH;
 use crate::speech::speech_ui;
 use crate::video::engine::CoreEvent;
 use crate::window::{self};
+use lanterna_core::input::WheelSteps;
 use lanterna_core::{MediaProfile, PlaybackState, Projection, Repeat};
 use std::cell::OnceCell;
 use std::time::{Duration, Instant};
@@ -129,7 +131,7 @@ impl App {
             drag: Drag::None,
             press: None,
             ignore_next_up: false,
-            wheel_rest: Default::default(),
+            wheel_rest: WheelSteps::new(f64::from(WHEEL_NOTCH)),
             focus: None,
             focus_visible: false,
             scrub: None,
@@ -144,8 +146,7 @@ impl App {
             last_tooltip: None,
             bar_tooltip_candidate: None,
             bar_tooltip_for: None,
-            volume_expand_wanted: false,
-            volume_collapse_armed: false,
+            volume_opening: Default::default(),
             projection: Projection::flat(),
             proj_choice: None,
             look: None,
@@ -234,9 +235,7 @@ impl App {
         }
         // The new layer has no panel: close whatever the app believed was open, so both agree.
         self.close_settings();
-        self.volume_expand_wanted = false;
-        if self.volume_collapse_armed {
-            self.volume_collapse_armed = false;
+        if std::mem::take(&mut self.volume_opening).closing {
             // SAFETY: plain timer call on our own window.
             unsafe {
                 let _ = KillTimer(Some(self.hwnd), TIMER_VOLUME_COLLAPSE);

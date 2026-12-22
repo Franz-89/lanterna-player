@@ -6,12 +6,14 @@ use crate::controls::thumb;
 use crate::dialogs::open;
 use crate::empty_state::recent;
 use crate::i18n;
-use crate::input::SMOOTH_PIXELS_PER_STEP;
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use std::rc::Rc;
 
 /// Runs `f` on the controls if they are still alive.
+/// Pixels of a smooth (touchpad) scroll that make one wheel step.
+const SMOOTH_PIXELS_PER_STEP: f64 = 40.0;
+
 /// A scroll in notches: a wheel notch is 1, smooth scrolling adds up in steps of
 /// `SMOOTH_PIXELS_PER_STEP` pixels.
 fn wheel_notches(controller: &gtk::EventControllerScroll, dy: f64) -> f64 {

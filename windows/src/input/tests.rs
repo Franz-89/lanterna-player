@@ -117,7 +117,13 @@ fn a_typed_character_is_not_also_a_key_press() {
 #[test]
 fn hints_are_in_the_language_of_the_interface() {
     assert_eq!(
-        tooltip_key(Command::ToggleSlideshow, KeyScope::Image).as_deref(),
+        lanterna_core::input::tooltip_key(
+            Platform::Windows,
+            Command::ToggleSlideshow,
+            KeyScope::Image,
+            &text_of
+        )
+        .as_deref(),
         Some(strings::text(strings::Key::KeySpace))
     );
 }

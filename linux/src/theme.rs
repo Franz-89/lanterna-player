@@ -56,11 +56,6 @@ pub const NOTICE_WARNING_MARK: Color = INK;
 /// Space kept between subtitles and the top edge of the bar while it is shown.
 pub const SUBTITLE_BAR_GAP: f32 = 8.0;
 
-// ---- compact audio window (client area below the header bar, in logical pixels)
-// Linux and Mac (`Theme.audioBarRadius`, same 12) only: Windows has no such constant.
-/// Radius of the bar's glass in the compact audio window.
-pub const AUDIO_BAR_RADIUS: f32 = 12.0;
-
 // ---- settings panel
 // Linux only: Windows and Mac have no such constant.
 /// Space of the title of a group of settings (Playback, Audio, Subtitles, Window).

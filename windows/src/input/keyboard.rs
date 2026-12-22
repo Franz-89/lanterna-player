@@ -252,7 +252,10 @@ mod tests {
         let mut ui = Ui::new(HWND::default(), 1.0, (800, 450)).unwrap();
         ui.apply_bar_view(
             &BarView {
-                has_media: true,
+                facts: lanterna_core::controls::BarFacts {
+                    has_media: true,
+                    ..Default::default()
+                },
                 duration: 120.0,
                 ..BarView::default()
             },

@@ -83,7 +83,7 @@
 
 ### Step 18. Bottom bar
 
-- [ ] Bar layout and volume track in core (X2-1, W1-2)
+- [x] Bar layout and volume track in core (X2-1, W1-2)
 
 ## Phase C — Order inside core
 

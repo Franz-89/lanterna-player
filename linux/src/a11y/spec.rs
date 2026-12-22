@@ -1,6 +1,8 @@
 //! What the screen reader is told: the names, roles, values and positions of the controls, as plain data (no GTK).
 
 use super::*;
+use crate::input::text_of;
+use lanterna_core::input::Platform;
 
 // ---------------------------------------------------------------------------- what is exposed
 
@@ -211,71 +213,13 @@ pub fn describe(m: &Model, w: f32, h: f32) -> Vec<Spec> {
     out
 }
 
-pub(super) fn bar_name(m: &Model, w: &Widget) -> String {
-    let v = &m.bar.view;
-    match w.id {
-        WidgetId::PlayPause => if v.has_media && v.ended {
-            i18n::acc_replay()
-        } else if v.paused {
-            i18n::acc_play()
-        } else {
-            i18n::acc_pause()
-        }
-        .to_string(),
-        WidgetId::Previous => i18n::acc_previous().to_string(),
-        WidgetId::Next => i18n::acc_next().to_string(),
-        WidgetId::Elapsed | WidgetId::Total => {
-            let text = match &w.kind {
-                Kind::Label { text, .. } => text.as_str(),
-                _ => "",
-            };
-            let what = if w.id == WidgetId::Elapsed {
-                i18n::acc_elapsed()
-            } else {
-                i18n::acc_total()
-            };
-            i18n::accessibility_time(what, text)
-        }
-        WidgetId::Seek => i18n::acc_seek().to_string(),
-        WidgetId::Mute => if v.muted {
-            i18n::acc_unmute()
-        } else {
-            i18n::acc_mute()
-        }
-        .to_string(),
-        WidgetId::Volume => i18n::acc_volume().to_string(),
-        WidgetId::Subtitles if !v.has_subtitles => i18n::subtitles_unavailable().to_string(),
-        WidgetId::Subtitles => i18n::acc_subtitles().to_string(),
-        WidgetId::Settings => i18n::settings_title().to_string(),
-        WidgetId::Pip => i18n::picture_in_picture().to_string(),
-        WidgetId::Cast => i18n::acc_cast().to_string(),
-        WidgetId::Fullscreen => if v.fullscreen {
-            i18n::acc_windowed()
-        } else {
-            i18n::acc_fullscreen()
-        }
-        .to_string(),
-        WidgetId::Zoom => i18n::text(if v.image_zoomed {
-            i18n::Key::ZoomFit
-        } else {
-            i18n::Key::ZoomActual
-        })
-        .to_string(),
-        WidgetId::Rotate => i18n::text(i18n::Key::RotateClockwise).to_string(),
-        WidgetId::Motion => i18n::text(if v.motion {
-            i18n::Key::MotionStop
-        } else {
-            i18n::Key::MotionPlay
-        })
-        .to_string(),
-        WidgetId::Slideshow => i18n::text(i18n::Key::Slideshow).to_string(),
-        WidgetId::Info => i18n::text(i18n::Key::ImageInfo).to_string(),
-        WidgetId::Skip | WidgetId::NextPlay => match &w.kind {
-            Kind::Prompt(Some(prompt)) => prompt.label.clone(),
-            _ => String::new(),
-        },
-        WidgetId::Restore => i18n::pip_restore().to_string(),
-        WidgetId::Close => i18n::pip_close().to_string(),
+fn bar_name(m: &Model, w: &Widget) -> String {
+    let name = m.bar.view.facts.name(w.id, Platform::Linux).map(text_of);
+    match (name, &w.kind) {
+        (Some(name), Kind::Label { text, .. }) => i18n::accessibility_time(name, text),
+        (Some(name), _) => name.to_string(),
+        (None, Kind::Prompt(Some(prompt))) => prompt.label.clone(),
+        (None, _) => String::new(),
     }
 }
 
@@ -303,7 +247,7 @@ pub(super) fn bar_spec(m: &Model, w: &Widget, bar: Rect, panel_open: bool) -> Sp
     // A mute that is on can still be turned off.
     let locked = match w.id {
         WidgetId::Volume => m.bar.view.passthrough,
-        WidgetId::Mute => m.bar.view.passthrough && !m.bar.view.muted,
+        WidgetId::Mute => m.bar.view.passthrough && !m.bar.view.facts.muted,
         _ => false,
     };
     if locked {
@@ -318,7 +262,7 @@ pub(super) fn bar_spec(m: &Model, w: &Widget, bar: Rect, panel_open: bool) -> Sp
     }
     s.range = match w.id {
         WidgetId::Seek => {
-            s.ticking = v.has_media && !v.paused;
+            s.ticking = v.facts.has_media && !v.facts.paused;
             let max = v.duration.max(0.0);
             // Whole seconds, like the text: the value then changes once a second while the
             // video plays, not on every frame.
@@ -331,15 +275,16 @@ pub(super) fn bar_spec(m: &Model, w: &Widget, bar: Rect, panel_open: bool) -> Sp
             })
         }
         WidgetId::Volume => {
-            let now = if v.muted {
+            let now = if v.facts.muted {
                 0.0
             } else {
-                v.volume.clamp(0.0, lanterna_core::volume_limit(v.casting))
+                v.volume
+                    .clamp(0.0, lanterna_core::volume_limit(v.facts.casting))
             };
             // No text: Orca already says the number as a percentage.
             Some(Range {
                 min: 0.0,
-                max: lanterna_core::volume_limit(v.casting),
+                max: lanterna_core::volume_limit(v.facts.casting),
                 now,
                 text: None,
             })

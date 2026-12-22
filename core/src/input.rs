@@ -6,8 +6,8 @@
 //! - [`ROWS`] is the keyboard table of all platforms. [`command_for_key`] looks a key up in it; the
 //!   shortcuts panel ([`shortcut_groups`]), the key hints of menus ([`chord_of`]) and of tooltips
 //!   ([`tooltip_key`]) read the same rows, so none of them can name a key that does not work.
-//! - [`volume_key`], [`step_speed`], [`percent_target`] and [`wheel_target`] are the arithmetic and the rules
-//!   behind some commands and the wheel.
+//! - [`volume_key`], [`step_speed`], [`percent_target`], [`wheel_target`] and [`WheelSteps`] are the arithmetic
+//!   and the rules behind some commands and the wheel.
 //!
 //! An app translates the key events of its toolkit to a [`Key`] with [`Mods`], runs the resolved command
 //! and gives the texts of its catalog by name.
@@ -17,6 +17,7 @@ mod keys;
 mod lookup;
 mod steps;
 mod table;
+mod wheel;
 
 pub use command::{Command, Situation};
 pub use keys::{Chord, Key, Mods, Texts};
@@ -26,6 +27,7 @@ pub use lookup::{
 };
 pub use steps::{VolumeControl, WheelTarget, percent_target, step_speed, volume_key, wheel_target};
 pub use table::{MacOwner, Platforms, ROWS, Row, Topic, When};
+pub use wheel::WheelSteps;
 
 /// The platform a key table is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

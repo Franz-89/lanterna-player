@@ -356,10 +356,6 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertEqual(SettingsLayout.contentWidth(client: 1000, progress: 0), 1000)
         XCTAssertEqual(SettingsLayout.contentWidth(client: 1000, progress: 1), 1000 - 372)
         XCTAssertEqual(SettingsLayout.contentWidth(client: 1000, progress: 0.5), 1000 - 186)
-        XCTAssertEqual(SettingsLayout.barWidth(client: 1000, progress: 0), BarLayout.barWidth(clientWidth: 1000))
-        XCTAssertEqual(SettingsLayout.barWidth(client: 1000, progress: 1), 628 - 32)
-        // A window barely wider than the panel still gets the minimum bar.
-        XCTAssertEqual(SettingsLayout.barWidth(client: 480, progress: 1), Theme.barFullMinW)
         XCTAssertEqual(SettingsLayout.contentWidth(client: 300, progress: 1), 0)
         XCTAssertEqual(SettingsLayout.barDim(progress: 1), 0.42, accuracy: 1e-9)
         XCTAssertEqual(SettingsLayout.emptyDim(progress: 1), 0.5, accuracy: 1e-9)

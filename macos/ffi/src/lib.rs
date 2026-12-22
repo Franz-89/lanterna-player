@@ -20,7 +20,7 @@
 //! - Callback interfaces implemented in Swift: `PlayerListener` and `RenderHost`.
 //! - Free functions: `loadSettings(dir:language:)`, `saveSettings(settings:dir:)`, `defaultDirs()`, `osLanguage()`,
 //!   `initialView(projection:)`, `videoExtensions()`, `audioExtensions()`, `imageExtensions()`, `mediaKindOfPath(path:)`,
-//!   `mediaKinds()`, `openableFormats()`, `barSetShown(bar:framed:)`,
+//!   `mediaKinds()`, `openableFormats()`, `barMode(bar:framed:)`, `barLayout(params:volumeOpen:)`, `barControls(facts:)`,
 //!   `mediaProfile(kind:duration:image:)`, `defaultMediaProfile()`, `keyScopeForState(hasMedia:profile:)`,
 //!   `keepAwake(hasMedia:profile:paused:eofReached:slideshow:)`,
 //!   `commandForKey(key:mods:scope:)`, `resolveCommand(command:situation:)`,
@@ -32,6 +32,7 @@
 mod about;
 mod address;
 mod audio_width;
+mod bar;
 mod chapters;
 mod controls;
 mod error;
@@ -71,6 +72,7 @@ mod subtitles;
 pub use about::*;
 pub use address::*;
 pub use audio_width::*;
+pub use bar::*;
 pub use cast::*;
 pub use controls::*;
 pub use error::*;
