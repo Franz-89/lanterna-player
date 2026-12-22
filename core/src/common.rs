@@ -2,6 +2,7 @@
 
 /// The compact audio window's remembered width.
 pub mod audio_window;
+pub(crate) mod binary;
 pub mod components;
 pub(crate) mod file_cache;
 /// The one address parser and plain-HTTP client of core.

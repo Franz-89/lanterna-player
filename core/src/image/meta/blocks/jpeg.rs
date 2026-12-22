@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 use std::io::{Read, Seek};
 
 use super::Blocks;
-use crate::image::meta::io::{Budget, MAX_BLOCK, be16, be32};
+use crate::common::binary::bytes::{be16, be32};
+use crate::image::meta::io::{Budget, MAX_BLOCK};
 
 const EXIF_HEADER: &[u8] = b"Exif\0\0";
 const XMP_HEADER: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
@@ -59,7 +60,7 @@ pub(in crate::image::meta) fn read<R: Read + Seek>(
             0x00 | 0xD9 | 0xDA => break,
             _ => {}
         }
-        let Some(segment) = be16(&head[2..]).filter(|n| *n >= 2) else {
+        let Some(segment) = be16(&head, 2).filter(|n| *n >= 2) else {
             break;
         };
         let payload = u64::from(segment) - 2;
@@ -70,8 +71,7 @@ pub(in crate::image::meta) fn read<R: Read + Seek>(
             && matches!(head[1], 0xC0..=0xCF)
             && !matches!(head[1], 0xC4 | 0xC8 | 0xCC)
             && let Some(frame) = budget.read_at(r, pos + 4, 5.min(payload))
-            && let (Some(h), Some(w)) =
-                (frame.get(1..).and_then(be16), frame.get(3..).and_then(be16))
+            && let (Some(h), Some(w)) = (be16(&frame, 1), be16(&frame, 3))
         {
             out.size = Some((u32::from(w), u32::from(h))).filter(|&(w, h)| w > 0 && h > 0);
         }
@@ -102,10 +102,7 @@ fn take_app1(data: Vec<u8>, out: &mut Blocks, extended: &mut BTreeMap<Guid, Exte
         out.xmp.push(xmp.to_vec());
     } else if let Some(rest) = data.strip_prefix(XMP_EXTENSION_HEADER)
         && let Some(guid) = rest.get(..GUID_LEN)
-        && let (Some(total), Some(offset)) = (
-            rest.get(GUID_LEN..).and_then(be32),
-            rest.get(GUID_LEN + 4..).and_then(be32),
-        )
+        && let (Some(total), Some(offset)) = (be32(rest, GUID_LEN), be32(rest, GUID_LEN + 4))
     {
         let guid: Guid = guid.try_into().expect("slice of GUID_LEN bytes");
         if !extended.contains_key(&guid) && extended.len() >= MAX_GUIDS {
