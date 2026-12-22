@@ -6,7 +6,7 @@ use super::*;
 fn extensions_are_unique_lowercase_and_dotless() {
     assert_eq!(VIDEO_EXTENSIONS.len(), 56);
     assert_eq!(AUDIO_EXTENSIONS.len(), 48);
-    assert_eq!(IMAGE_EXTENSIONS.len(), 41);
+    assert_eq!(IMAGE_EXTENSIONS.len(), 45);
     let mut seen = HashSet::new();
     for &extension in VIDEO_EXTENSIONS
         .iter()

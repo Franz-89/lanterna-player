@@ -2,25 +2,15 @@ import Foundation
 import LanternaCore
 
 /// Keeps the list of recent files (the core's `recent.json`) current while files play, and hands the list to the
-/// start screen and the File menu. Port of `windows/src/empty_state/recent_ui.rs`.
+/// start screen and the File menu. What to save and when (the 30-second save, the resume rules, pictures leaving
+/// no trace) is decided by the core's tracker (`RecentTracking`); this class owns the threads, the timers and the UI.
 ///
 /// Everything here runs on the main thread except the disk work, which goes to one background queue because even
 /// normalising a path may touch a network volume. The file being played is saved when it opens (after the first
 /// frame), every 30 seconds while it plays, and when it closes.
 final class RecentTracker: @unchecked Sendable {
-    /// How often the list is saved while a file plays, so a crash does not lose the session.
-    static let saveEvery: TimeInterval = 30
     /// The longest a closing app waits for the last save.
     static let quitWait: TimeInterval = 1
-
-    /// The file being watched: where it is now, and how long it is.
-    struct Progress: Equatable {
-        var path: String
-        var position: Double
-        var duration: Double
-        /// A resume seek is still to be applied: positions below this point are not progress yet.
-        var resumeTo: Double?
-    }
 
     private let dataDir: String
     private let queue = DispatchQueue(label: "lanterna.recent", qos: .utility)
@@ -35,12 +25,10 @@ final class RecentTracker: @unchecked Sendable {
     var resume: ((Double) -> Void)?
 
     private var generation = 0
-    private var progress: Progress?
-    private var lastSave: TimeInterval?
-    private var firstTouchPending = false
+    private let tracking = RecentTracking()
+    /// The new file waits here for its first save, which comes after the first frame.
+    private var firstTouch: RecentProgress?
     private var firstTouchToken = 0
-    /// Where a click on "Continue watching" asked the file to start.
-    private var manualResume: (path: String, position: Double)?
 
     init(dataDir: String) { self.dataDir = dataDir }
 
@@ -59,7 +47,8 @@ final class RecentTracker: @unchecked Sendable {
     /// Forgets every file.
     func clear() {
         generation += 1
-        progress = nil
+        firstTouch = nil
+        _ = tracking.finish()
         apply([], generation: generation)
         queue.async { [self] in
             do { try list().clear() } catch { Log.error("cannot clear the recent files: \(error)") }
@@ -79,7 +68,7 @@ final class RecentTracker: @unchecked Sendable {
         onChange?()
     }
 
-    private func touch(_ progress: Progress) {
+    private func touch(_ progress: RecentProgress) {
         let generation = generation
         queue.async { [self] in
             let history = list()
@@ -97,16 +86,16 @@ final class RecentTracker: @unchecked Sendable {
 
     /// A file finished loading. `resumePosition` is where the core resumed it from, if it did.
     func fileLoaded(_ info: MediaInfo) {
-        record()
-        let manual = manualResume.flatMap { $0.path == info.path ? $0.position : nil }
-        manualResume = nil
-        if info.resumePosition == nil, let manual, manual < info.duration { resume?(manual) }
-        guard isEnabled(), !info.path.isEmpty else { return }
-        let from = info.resumePosition ?? manual
-        progress = Progress(path: info.path, position: from ?? 0, duration: info.duration, resumeTo: from.flatMap { $0 > 0 ? $0 : nil })
-        lastSave = Self.now()
-        firstTouchPending = true
+        let enabled = isEnabled()
+        let loaded = tracking.loaded(
+            path: info.path, kind: info.kind, duration: info.duration, resumePosition: info.resumePosition,
+            remember: enabled, now: Self.now())
+        firstTouch = nil
         firstTouchToken += 1
+        if enabled, let previous = loaded.previous { touch(previous) }
+        if let seek = loaded.seekTo { resume?(seek) }
+        guard enabled, let current = loaded.current else { return }
+        firstTouch = current
         let token = firstTouchToken
         // Not before the first frame: start-up does not wait for the list.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
@@ -116,71 +105,35 @@ final class RecentTracker: @unchecked Sendable {
     }
 
     private func touchFirst() {
-        guard firstTouchPending, let progress else { return }
-        firstTouchPending = false
-        touch(progress)
+        guard let first = firstTouch else { return }
+        firstTouch = nil
+        touch(first)
     }
 
     /// The playback state moved on: follow the position of the tracked file and save now and then.
     func stateChanged(_ state: PlaybackState) {
-        guard var current = progress, let path = state.path, isTracked(path, current.path) else { return }
-        if state.duration > 0 { current.duration = state.duration }
-        if state.eofReached {
-            current.position = current.duration
-            current.resumeTo = nil
-        } else if let target = current.resumeTo {
-            // The resume seek is not applied yet: keep the saved position until playback passes it.
-            if state.position >= target - 2 {
-                current.resumeTo = nil
-                current.position = state.position
-            }
-        } else {
-            current.position = state.position
-        }
-        progress = current
-        if Self.saveDue(last: lastSave, now: Self.now()), !state.paused, isEnabled() {
-            lastSave = Self.now()
-            touch(current)
-        }
+        guard let due = tracking.track(state: state, now: Self.now()), isEnabled() else { return }
+        touch(due)
     }
 
     /// Seconds on a clock that keeps running steadily, unaffected by changes of the date or time zone.
     static func now() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
 
-    /// Whether the periodic save is due: a file is tracked (`last` set) and `saveEvery` seconds have passed.
-    static func saveDue(last: TimeInterval?, now: TimeInterval) -> Bool {
-        guard let last else { return false }
-        return now - last >= saveEvery
-    }
-
-    private var knownPath: (state: String, same: Bool)?
-
-    /// Plain equality first, then the list's own comparison (canonical paths), once per distinct path.
-    private func isTracked(_ statePath: String, _ tracked: String) -> Bool {
-        if statePath == tracked { return true }
-        if let knownPath, knownPath.state == statePath { return knownPath.same }
-        let same = sameRecentFile(a: statePath, b: tracked)
-        knownPath = (statePath, same)
-        return same
-    }
-
     /// The user seeked: from here on the playback position is real progress.
-    func userSeeked() { progress?.resumeTo = nil }
+    func userSeeked() { tracking.userSeeked() }
 
     /// Saves the file being watched (it changed, closed or failed).
     func record() {
-        firstTouchPending = false
-        lastSave = nil
-        knownPath = nil
-        if isEnabled(), let finished = progress { touch(finished) }
-        progress = nil
+        firstTouch = nil
+        firstTouchToken += 1
+        if let finished = tracking.finish(), isEnabled() { touch(finished) }
     }
 
     /// The tracked file's last position, for a closing app: saved before the process ends.
     func finish(with state: PlaybackState?) {
         if let state { stateChanged(state) }
-        guard isEnabled(), let finished = progress else { return }
-        progress = nil
+        firstTouch = nil
+        guard let finished = tracking.finish(), isEnabled() else { return }
         // The app is quitting: this one is written before the process ends, behind what is already queued. The
         // wait is bounded: the queue may be stuck on a network volume that is gone, and quitting must not hang.
         let done = DispatchSemaphore(value: 0)
@@ -195,8 +148,12 @@ final class RecentTracker: @unchecked Sendable {
 
     /// Opens a row: the file starts where it was left.
     func continueWatching(_ entry: RecentEntry) {
-        manualResume = RecentRules.resumePosition(entry).map { (entry.path, $0) }
+        if let position = RecentRules.resumePosition(entry) {
+            tracking.continueFrom(path: entry.path, position: position)
+        } else {
+            tracking.cancelContinue()
+        }
     }
 
-    func cancelManualResume() { manualResume = nil }
+    func cancelManualResume() { tracking.cancelContinue() }
 }

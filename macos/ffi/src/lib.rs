@@ -12,7 +12,7 @@
 //!   video `Projection`, `ProjectionKind`, `StereoLayout`, `ProjectionSource`, `ProjectionOverride`,
 //!   `ViewState`, and for two-lens cameras `DualFisheye`, `FisheyeLens`.
 //! - Error: `LanternaError` (thrown by every fallible call).
-//! - Object `Player`: `Player(libmpvPath:dataDir:renderApi:mpvOptions:settings:listener:)` plus every
+//! - Object `Player`: `Player(libmpvPath:dataDir:renderApi:mpvOptions:settings:listener:cacheDir:)` plus every
 //!   core command (`open`, `togglePause`, `seekAbsolute`, ..., `shutdown`) and the render methods
 //!   (`attachGlRenderer`, `renderFrame`, `reportSwap`, `detachRenderer`).
 //! - Object `ThumbnailGenerator`: `ThumbnailGenerator(libmpvPath:cacheDir:)`, `thumbnailAt(path:secs:)`, `coverArt(path:)`.
@@ -27,8 +27,10 @@
 
 mod about;
 mod address;
+mod chapters;
 mod error;
 mod functions;
+mod image_rules;
 mod intro;
 mod listener;
 mod media;
@@ -37,6 +39,7 @@ mod phone_remote;
 mod playback;
 mod player;
 mod recent;
+mod recent_tracking;
 mod series;
 mod settings;
 mod still;
@@ -44,6 +47,7 @@ mod sync;
 mod thumbnail;
 mod ui_language;
 mod view360;
+mod window_fit;
 mod window_rules;
 
 pub mod cast;
@@ -57,6 +61,7 @@ pub use address::*;
 pub use cast::*;
 pub use error::*;
 pub use functions::*;
+pub use image_rules::*;
 pub use intro::*;
 pub use listener::*;
 pub use media::*;
@@ -64,6 +69,7 @@ pub use phone_remote::*;
 pub use playback::*;
 pub use player::*;
 pub use recent::*;
+pub use recent_tracking::*;
 pub use series::*;
 pub use settings::*;
 pub use speech_ctl::*;
@@ -72,6 +78,7 @@ pub use subtitles::*;
 pub use thumbnail::*;
 pub use ui_language::*;
 pub use view360::*;
+pub use window_fit::*;
 pub use window_rules::*;
 
 uniffi::setup_scaffolding!();

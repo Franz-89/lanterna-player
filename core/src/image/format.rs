@@ -29,6 +29,9 @@ pub enum ImageFormat {
     JpegLs,
     Dpx,
     Xwd,
+    JpegXl,
+    Svg,
+    Cur,
 }
 
 impl ImageFormat {
@@ -46,6 +49,11 @@ impl ImageFormat {
                 | Self::Dpx
                 | Self::Xwd
         )
+    }
+
+    /// Formats libmpv cannot open directly and that core converts to a cached PNG or ICO before loading.
+    pub const fn needs_conversion(self) -> bool {
+        matches!(self, Self::JpegXl | Self::Svg | Self::Cur)
     }
 }
 
@@ -77,6 +85,9 @@ pub fn format_of_path(path: &Path) -> Option<ImageFormat> {
         "jls" => ImageFormat::JpegLs,
         "dpx" => ImageFormat::Dpx,
         "xwd" => ImageFormat::Xwd,
+        "jxl" => ImageFormat::JpegXl,
+        "svg" | "svgz" => ImageFormat::Svg,
+        "cur" => ImageFormat::Cur,
         _ => return None,
     };
     Some(format)
@@ -106,7 +117,23 @@ mod tests {
         );
         assert_eq!(format_of_path(Path::new("a.APNG")), Some(ImageFormat::Png));
         assert_eq!(format_of_path(Path::new("a.Hif")), Some(ImageFormat::Heif));
+        assert_eq!(
+            format_of_path(Path::new("a.JXL")),
+            Some(ImageFormat::JpegXl)
+        );
+        assert_eq!(format_of_path(Path::new("a.SVGZ")), Some(ImageFormat::Svg));
+        assert_eq!(format_of_path(Path::new("a.CUR")), Some(ImageFormat::Cur));
         assert_eq!(format_of_path(Path::new("a.mp4")), None);
         assert_eq!(format_of_path(Path::new("noext")), None);
+    }
+
+    #[test]
+    fn converted_formats_do_not_fall_back_on_extension() {
+        for fmt in [ImageFormat::JpegXl, ImageFormat::Svg, ImageFormat::Cur] {
+            assert!(fmt.needs_conversion());
+            assert!(!fmt.allows_extension_fallback());
+        }
+        assert!(!ImageFormat::Png.needs_conversion());
+        assert!(!ImageFormat::Ico.needs_conversion());
     }
 }

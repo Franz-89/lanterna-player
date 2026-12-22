@@ -11,6 +11,8 @@ pub struct Slideshow {
     since: Option<Instant>,
     /// Minimum wait for the current item (e.g. one pass of a short animation).
     min_duration: Duration,
+    /// The held step may go now (what it waited for is done).
+    go: bool,
 }
 
 impl Slideshow {
@@ -20,6 +22,7 @@ impl Slideshow {
             active: false,
             since: None,
             min_duration: Duration::ZERO,
+            go: false,
         }
     }
 
@@ -40,6 +43,7 @@ impl Slideshow {
         self.active = true;
         self.since = Some(now);
         self.min_duration = Duration::ZERO;
+        self.go = false;
     }
 
     /// Stops the slideshow.
@@ -47,6 +51,7 @@ impl Slideshow {
         self.active = false;
         self.since = None;
         self.min_duration = Duration::ZERO;
+        self.go = false;
     }
 
     /// Holds the timer without stopping the slideshow (while loading the next file or while a
@@ -54,6 +59,13 @@ impl Slideshow {
     pub fn hold(&mut self) {
         self.since = None;
         self.min_duration = Duration::ZERO;
+        self.go = false;
+    }
+
+    /// Ends a hold made while the step waited for something: the step is due at once. Does
+    /// nothing when the slideshow is stopped.
+    pub fn release(&mut self) {
+        self.go = self.active;
     }
 
     /// A new picture is on screen (or failed to open); waits at least `interval` and `min_duration`.
@@ -63,6 +75,7 @@ impl Slideshow {
         }
         self.since = Some(now);
         self.min_duration = min_duration;
+        self.go = false;
     }
 
     /// User interacted with the picture (zoom, pan, rotate): restarts the wait from `now`.
@@ -83,7 +96,7 @@ impl Slideshow {
 
     /// True when the current picture has been shown long enough and should advance.
     pub fn due(&self, now: Instant) -> bool {
-        self.deadline().is_some_and(|at| now >= at)
+        self.go || self.deadline().is_some_and(|at| now >= at)
     }
 }
 
@@ -154,6 +167,29 @@ mod tests {
 
         ss.stop();
         assert!(!ss.is_running());
+        assert!(!ss.due(t0 + Duration::from_secs(100)));
+    }
+
+    #[test]
+    fn a_released_hold_is_due_at_once_until_something_new_is_shown() {
+        let t0 = Instant::now();
+        let mut ss = Slideshow::new(Duration::from_secs(5));
+        ss.release();
+        assert!(!ss.due(t0), "a stopped slideshow stays quiet");
+
+        ss.start(t0);
+        ss.hold();
+        assert!(!ss.due(t0 + Duration::from_secs(100)));
+        ss.release();
+        assert!(ss.due(t0));
+        ss.hold();
+        assert!(!ss.due(t0 + Duration::from_secs(100)));
+
+        ss.release();
+        ss.shown(t0, Duration::ZERO);
+        assert!(!ss.due(t0));
+        ss.release();
+        ss.stop();
         assert!(!ss.due(t0 + Duration::from_secs(100)));
     }
 

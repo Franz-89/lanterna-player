@@ -320,10 +320,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.setAudio(audio, rememberedWidth: audio ? AudioWidthStore.load(from: URL(fileURLWithPath: defaultDirs().configDir, isDirectory: true)) : nil)
             // After leaving the audio window the previous video frame is back, so the size rule applies to it.
             if !audio {
-                if ImageRules.shouldFitWindow(opening: info.kind, previous: previousKind) {
-                    window.fit(toVideo: info.displaySize, mode: controller?.settings?.windowSize ?? .original, isAudio: false)
+                let mode = controller?.settings?.windowSize ?? .original
+                let fromAudio = previousKind == .audio
+                if shouldFitWindow(
+                    enteringImage: info.kind == .image, wasImage: previousKind == .image, fromAudio: fromAudio,
+                    windowSize: mode, userShaped: window.userResized)
+                {
+                    window.fit(toVideo: info.displaySize, mode: mode, isAudio: false, afterAudio: fromAudio)
                 } else {
-                    // From one picture to the next the window stays as it is; only its shape is learned.
+                    // A window the user shaped (Custom) or one picture after another keeps its size; only its shape is learned.
                     window.keepSize(forVideo: info.displaySize)
                 }
             }
@@ -334,7 +339,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             loadCover(info)
             empty.stopThumbnails()
             if !measure { recent.fileLoaded(info) }
-            noteRecent(info.path)
+            noteRecent(info.path, kind: info.kind)
         }
         if let error = ready.openError {
             if case LanternaError.UnsupportedRaw(let maker) = error {

@@ -60,7 +60,7 @@ extension MainMenu {
         state.subtitleCurrent = controls.state.subtitleTrack
         state.speed = controls.state.speed
         state.chapters = controls.info?.chapters ?? []
-        state.chapterCurrent = ChapterText.index(at: controls.state.position, starts: state.chapters.map(\.start))
+        state.chapterCurrent = ChapterText.playing(at: controls.state.position, starts: state.chapters.map(\.start))
         state.loadID = controls.loadID
         state.subtitleDelay = controls.subtitleDelay
         state.audioDelay = controls.audioDelay
@@ -118,6 +118,8 @@ extension MainMenu {
             entries = MenuModel.repeatModes(menuState())
         } else if menu === rotateMenu {
             entries = MenuModel.rotations(menuState())
+        } else if menu === chaptersMenu {
+            entries = MenuModel.chapters(menuState(), timestamps: true)
         } else if menu === logColorsMenu {
             entries = MenuModel.logColors(menuState())
         } else if menu === subtitleMenu {

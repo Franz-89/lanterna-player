@@ -814,12 +814,10 @@ fn zoom_submenu(s: &MenuState, scope: KeyScope) -> Entry {
 }
 
 pub(crate) fn chapter_label(index: usize, title: &str) -> String {
-    let title = title.trim();
-    if lanterna_core::media::chapters::is_generic_title(title) {
-        strings::chapter(index, "")
-    } else {
-        strings::chapter(index, title)
-    }
+    strings::chapter(
+        index,
+        lanterna_core::media::chapters::shown_title(title).unwrap_or(""),
+    )
 }
 
 /// Chapter labels, checked state and load-bound actions for both playback menus.

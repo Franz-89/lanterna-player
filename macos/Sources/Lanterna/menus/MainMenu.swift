@@ -35,6 +35,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     var repeatMenu = NSMenu()
     var rotateMenu = NSMenu()
     var logColorsMenu = NSMenu()
+    var chaptersMenu = NSMenu()
     /// The Audio menu of the menu bar: its options after the tracks are made when it opens.
     var audioTopMenu: NSMenu?
     var aspectMenu = NSMenu()
@@ -73,6 +74,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         repeatMenu = NSMenu(title: Strings.text(.menuRepeat))
         rotateMenu = NSMenu(title: Strings.text(.menuRotate))
         logColorsMenu = NSMenu(title: Strings.text(.menuLogColors))
+        chaptersMenu = NSMenu(title: Strings.text(.accChapters))
         aspectMenu = NSMenu(title: Strings.aspectMenu)
         projectionMenu = NSMenu(title: Strings.menu360)
         recentMenu = NSMenu(title: Strings.openRecent)
@@ -112,6 +114,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             menu.addItem(.separator())
             add(menu, Strings.nextChapter, #selector(nextChapter(_:)), command: .nextChapter)
             add(menu, Strings.previousChapter, #selector(previousChapter(_:)), command: .previousChapter)
+            menu.addItem(lazySubmenu(Strings.text(.accChapters), chaptersMenu, command: .chaptersMenu))
             menu.addItem(.separator())
             add(menu, Strings.speedUp, #selector(speedUp(_:)), command: .speedUp)
             add(menu, Strings.speedDown, #selector(speedDown(_:)), command: .speedDown)

@@ -3,10 +3,14 @@
 use super::*;
 
 /// With both lenses merged the audio is the first file's; the other file's audio (an external
-/// track) is not offered.
-pub(super) fn visible_tracks(mut tracks: Vec<Track>, insta: InstaFile) -> Vec<Track> {
+/// track) is not offered. A picture has no external video track of its own: those are the
+/// renderings added by the player to show the same picture sharper.
+pub(super) fn visible_tracks(mut tracks: Vec<Track>, insta: InstaFile, image: bool) -> Vec<Track> {
     if insta.merged {
         tracks.retain(|t| !(t.external && t.kind == TrackKind::Audio));
+    }
+    if image {
+        tracks.retain(|t| !(t.external && t.kind == TrackKind::Video));
     }
     tracks
 }
@@ -23,6 +27,7 @@ pub(super) fn track_id(v: &MpvNode) -> Option<i64> {
 pub(super) struct InfoHints<'a> {
     pub(super) joined: bool,
     pub(super) sniffed: Option<&'a crate::image::Sniffed>,
+    pub(super) converted: bool,
     pub(super) selected_vid: Option<i64>,
 }
 
@@ -37,6 +42,7 @@ pub(super) fn read_media_info(
     let InfoHints {
         joined,
         sniffed,
+        converted,
         selected_vid,
     } = hints;
     let chapters = mpv
@@ -53,7 +59,11 @@ pub(super) fn read_media_info(
     };
     let (artist, album) = artist_and_album(&tags);
     let (w, h) = video_size_for_track(list, selected_vid);
-    let title = if joined {
+    let title = if converted {
+        std::path::Path::new(&path)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+    } else if joined {
         // Without a title tag, mpv falls back to the EDL text as its filename.
         find_tag(&tags, "title")
             .filter(|value| !value.trim().is_empty())
@@ -81,12 +91,14 @@ pub(super) fn read_media_info(
                 animated: s.animated,
                 frame_count: s.frame_count,
                 loop_count: s.loop_count,
+                converted,
             },
             None => ImageDetails {
                 format: None,
                 animated: false,
                 frame_count: None,
                 loop_count: None,
+                converted: false,
             },
         };
         (duration, video_rotation, Some(details))

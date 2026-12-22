@@ -5,12 +5,12 @@ description: Conversion of log-recorded camera video (S-Log3, V-Log, D-Log, Appl
 tags: [video, color, log, lut]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T08:34:43+01:00
+timestamp: 2026-12-22T09:39:37+01:00
 covers: [core/src/media/log_video.rs, core/src/media/log_video/**, core/src/engine/player/log_colors.rs]
-src_hash: fb5000e23a19
+src_hash: 4e138192c9b9
 ---
 PURPOSE: footage shot in a camera log curve looks flat and grey; the user picks the camera format (or a .cube file) in Video > Log colors and the picture is shown in Rec.709. One choice at a time, remembered per file, never automatic. Video files only (`MediaProfile::log_colors`).
-ENTRY: `Player::set_log_colors` / `Player::log_colors` (`core/src/engine/player/log_colors.rs`); `LogColors` (Off, Profile(`LogProfile`), Lut(path)) in `core/src/media/log_video.rs`; menus in `windows/src/menus/menu/build.rs`, `linux/src/menus/build.rs`, `macos/Sources/Lanterna/menus/MenuModel.swift`.
+ENTRY: `Player::set_log_colors` / `Player::log_colors` (`core/src/engine/player/log_colors.rs`); `LogColors` (Off, Profile(`LogProfile`), Lut(path)) in `core/src/media/log_video.rs`; menus (Load LUT is checked while a table is active, on all three apps) in `windows/src/menus/menu/build.rs`, `linux/src/menus/build.rs`, `macos/Sources/Lanterna/menus/MenuModel.swift`.
 FLOW:
 1. Menu action → `set_log_colors(choice)` on the engine worker (Windows `App::set_log_colors`, Linux `Controller::set_log_colors`, macOS `PlayerController.setLogColors`).
 2. `Shared::show_log_colors` → `shader::builtin(profile, SourceRange)` or `shader::lut(&Cube)` text → `cache::store` (`<data dir>/log-shaders/<fnv1a64>.glsl`, atomic write, newest 12 kept, never the hook in use, stale `.tmp` leftovers swept) → `Shared::edit_shader_list`: `glsl-shaders` read and written back as a node array under one lock (Log hook first; the 360 shader in `level.rs` uses the same function, so paths keep every character).

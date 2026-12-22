@@ -67,6 +67,10 @@ impl Shared {
                     None => Duration::from_millis(500),
                 }
             };
+            let timeout = match lock(&self.sharper).settle_at {
+                Some(at) => timeout.min(at.saturating_duration_since(Instant::now())),
+                None => timeout,
+            };
             {
                 let mut w = lock(&self.wake);
                 if !*w && !timeout.is_zero() {
@@ -96,6 +100,8 @@ impl Shared {
                 self.notify_state();
             }
             self.check_slideshow();
+            self.check_sharper();
+            self.check_prefetch();
             self.start_level_track();
             let notice = lock(&self.projection_notice).take();
             if let Some((generation, p)) = notice
@@ -591,7 +597,11 @@ impl Shared {
     /// `track-list` changed: remember it, and tell the listener when the loaded file's tracks differ
     /// from what it knows.
     fn on_track_list(&self, value: &MpvNode) {
-        let tracks = visible_tracks(parse_tracks(value), lock(&self.file).insta);
+        let (insta, image) = {
+            let f = lock(&self.file);
+            (f.insta, f.is_image())
+        };
+        let tracks = visible_tracks(parse_tracks(value), insta, image);
         let changed = {
             let mut f = lock(&self.file);
             // The added subtitles of a loaded preview, for the original if the preview fails.

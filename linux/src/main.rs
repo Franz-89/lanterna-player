@@ -33,10 +33,11 @@ use std::time::Duration;
 use crate::app::controller::{Bridge, Controller, Update};
 use crate::app::startup::{Event, Startup};
 use crate::app::{controller, session_end, startup};
-use crate::platform::{inhibit, logging, portal, timing, util};
+use crate::platform::{inhibit, logging, portal, timing};
 use crate::video::VideoView;
 use adw::prelude::*;
 use gtk::{gio, glib};
+use lanterna_core::common::window_fit::window_video_size;
 use lanterna_core::media::address;
 use lanterna_core::{MediaKind, media::formats};
 
@@ -357,16 +358,17 @@ fn show(
         move |_, update| match update {
             Update::Loaded(info) => {
                 // Turned by the file's own rotation and the one remembered for it.
-                let coded =
-                    util::rotated_size((info.video_width, info.video_height), info.video_rotation);
+                let video = (info.video_width, info.video_height);
+                let is_360 = info.projection.is_360();
+                let coded = window_video_size(video, info.video_rotation, None, is_360);
                 let displayed = displayed_size(&size_controller);
-                sizing.begin_file(info.kind == MediaKind::Image);
+                sizing.begin_file(info.kind == MediaKind::Image, info.kind == MediaKind::Audio);
                 sizing.load(
                     &window,
-                    displayed.unwrap_or(coded),
+                    window_video_size(video, info.video_rotation, displayed, is_360),
                     size_controller.settings().window_size,
                 );
-                if displayed.is_none() && coded.0 > 0 && coded.1 > 0 {
+                if displayed.is_none() && coded.0 > 0 && coded.1 > 0 && !is_360 {
                     // mpv knows the displayed picture only once the decoder is set up, a moment
                     // after the file loads: size the window again then, before the first frame.
                     watch_displayed_size(&size_controller, &window, &sizing, info.path.clone());
@@ -394,10 +396,15 @@ fn show(
             Update::Rotated { effective, .. } => {
                 // The picture changed shape: the window follows, from the size mpv reports for it
                 // or, while it does not, from the size of the file turned by the new rotation.
-                let coded = size_controller.media().map_or((0, 0), |info| {
-                    util::rotated_size((info.video_width, info.video_height), *effective)
+                let displayed = displayed_size(&size_controller);
+                let shown = size_controller.media().map_or((0, 0), |info| {
+                    window_video_size(
+                        (info.video_width, info.video_height),
+                        *effective,
+                        displayed,
+                        info.projection.is_360(),
+                    )
                 });
-                let shown = displayed_size(&size_controller).unwrap_or(coded);
                 sizing.rotated(&window, shown, size_controller.settings().window_size);
             }
             Update::Failed(message) | Update::Error(message) => {
