@@ -612,7 +612,10 @@ fn registry_texts_follow_the_association_language() {
         english.file_type_audio,
         text_in(Lang::En, Key::FileTypeAudio)
     );
-    assert_eq!(english.file_type_image, text_in(Lang::En, Key::FileTypeImage));
+    assert_eq!(
+        english.file_type_image,
+        text_in(Lang::En, Key::FileTypeImage)
+    );
     assert_ne!(english.app_description, italian.install.app_description);
     // The saved installer language stays as it was while the app language decides the texts.
     let previous = PreviousChoices {
