@@ -11,7 +11,8 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 use lanterna_core::media::address;
-use lanterna_core::{MediaInfo, MediaKind, MediaProfile};
+use lanterna_core::media::profile::{Artwork, WindowLayout};
+use lanterna_core::{MediaInfo, MediaProfile};
 
 use crate::app::state::Inner;
 use crate::audio_mode;
@@ -21,9 +22,9 @@ use crate::draw::anim::Target;
 use crate::{i18n, window};
 
 impl Inner {
-    /// The open file is audio: the window is the compact player.
-    pub(crate) fn is_audio(&self) -> bool {
-        self.s.borrow().audio
+    /// The window and the controls are the compact player.
+    fn compact_layout(&self) -> bool {
+        self.s.borrow().layout == WindowLayout::Compact
     }
 
     /// What the kind of the open file allows.
@@ -33,18 +34,19 @@ impl Inner {
 
     /// Sets the window and the layer up for the kind of the file that just loaded.
     pub(crate) fn sync_media_kind(self: &Rc<Self>, info: &MediaInfo) {
-        self.s.borrow_mut().profile = MediaProfile::for_info(info);
-        if info.kind == MediaKind::Audio {
-            self.enter_audio(info);
-        } else {
-            self.leave_audio();
+        let profile = MediaProfile::for_info(info);
+        self.s.borrow_mut().profile = profile;
+        match profile.layout {
+            WindowLayout::Compact => self.enter_audio(info),
+            WindowLayout::Full => self.leave_audio(),
         }
-        self.set_image_mode(info.kind == MediaKind::Image);
+        self.sync_bar_set();
     }
 
     fn enter_audio(self: &Rc<Self>, info: &MediaInfo) {
-        let was_audio = std::mem::replace(&mut self.s.borrow_mut().audio, true);
-        if !was_audio {
+        let was_compact = std::mem::replace(&mut self.s.borrow_mut().layout, WindowLayout::Compact)
+            == WindowLayout::Compact;
+        if !was_compact {
             // Nothing of the video's tools applies: leave the compact video window (its saved
             // geometry is the one to give back), the preview, the keyboard focus ring, a click
             // waiting to become a pause and the glyph of the last one.
@@ -77,18 +79,16 @@ impl Inner {
     /// A video (or nothing) takes the window back from the audio player. Also for a file that was
     /// taken for audio from its extension (the window opened compact) and turned out to hold video.
     pub(crate) fn leave_audio(self: &Rc<Self>) {
-        let was_audio = std::mem::replace(&mut self.s.borrow_mut().audio, false);
-        if was_audio {
+        let was_compact = std::mem::replace(&mut self.s.borrow_mut().layout, WindowLayout::Full)
+            == WindowLayout::Compact;
+        if was_compact {
             if let Some(worker) = &self.s.borrow().thumbs {
                 worker.cancel_cover();
             }
-            self.layer.with(|m| {
-                m.audio = None;
-                m.bar.set_audio(false);
-            });
+            self.layer.with(|m| m.audio = None);
         }
         audio_mode::leave_audio(&self.window, &self.header);
-        if was_audio {
+        if was_compact {
             self.sync_audio_view();
             self.apply_controls();
             self.layer.queue_draw();
@@ -105,13 +105,14 @@ impl Inner {
             0.0
         };
         let (w, h) = (self.layer.width() as f32, self.layer.height() as f32);
+        let set = self.bar_set();
         self.layer.with(|m| {
             let compact = m.audio.is_some() && compact;
             if let Some(a) = m.audio.as_mut() {
                 a.compact = compact;
                 a.top = top;
             }
-            m.bar.set_audio(compact);
+            m.bar.set_bar(set);
             m.sync_geometry(w, h);
         });
         self.sync_bar();
@@ -127,7 +128,7 @@ impl Inner {
     /// The window was given a new size: only its width may change in the compact window.
     pub(crate) fn audio_resized(self: &Rc<Self>) {
         audio_mode::hold_audio_size(&self.window, &self.header);
-        if self.is_audio() {
+        if self.compact_layout() {
             self.sync_audio_view();
         }
     }
@@ -137,7 +138,9 @@ impl Inner {
     pub(crate) fn request_cover(self: &Rc<Self>, info: &MediaInfo) {
         // An address has no cover to look for: the thumbnail instance must not open it, and a
         // playlist behind it must not reach a local file.
-        if info.kind != MediaKind::Audio || address::parse(&info.path).is_ok() {
+        if MediaProfile::for_info(info).artwork != Artwork::Cover
+            || address::parse(&info.path).is_ok()
+        {
             return;
         }
         let path = PathBuf::from(&info.path);
@@ -153,7 +156,7 @@ impl Inner {
     /// The worker found (or did not find) the cover of `path`.
     pub(crate) fn on_cover(self: &Rc<Self>, path: PathBuf, image: Option<ThumbImage>) {
         // A result for a file that is no longer open is dropped (the worker discards most of them).
-        if !self.is_audio() || self.s.borrow().media_path.as_deref() != Some(path.as_path()) {
+        if !self.compact_layout() || self.s.borrow().media_path.as_deref() != Some(path.as_path()) {
             return;
         }
         let Some(image) = image else { return };

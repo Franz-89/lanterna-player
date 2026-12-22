@@ -1,4 +1,5 @@
 import CoreGraphics
+import LanternaCore
 
 /// The controls of the bottom bar, in the order they appear.
 enum BarItem: CaseIterable {
@@ -12,25 +13,37 @@ enum PipBarItem: CaseIterable {
     case restore, playPause, close
 }
 
-/// Which bar is shown: the full one, the compact one of Picture-in-Picture, or the single-row one beside the
-/// cover in the compact audio window.
+/// Which bar is shown: the full one, the compact one of Picture-in-Picture, the single-row one beside the
+/// cover in the compact window, or the one of a picture.
 enum BarMode: Equatable {
-    case full, pip, audio
+    case full, pip, compact
     /// The bar of a picture: full height, with the controls of image mode.
-    case image
+    case picture
+
+    /// The bar that goes with what is shown. Picture-in-Picture is a state of the app and wins; otherwise the
+    /// file's own `bar` decides. The compact set sits beside the cover, which only the small window has: in full
+    /// screen the normal bar is used.
+    static func make(bar: BarSet, pip: Bool, fullScreen: Bool) -> BarMode {
+        if pip { return .pip }
+        switch barSetShown(bar: bar, framed: !fullScreen) {
+        case .timeline: return .full
+        case .compact: return .compact
+        case .picture: return .picture
+        }
+    }
 
     var height: CGFloat {
         switch self {
-        case .full, .image: Theme.barH
+        case .full, .picture: Theme.barH
         case .pip: Theme.pipBarH
-        case .audio: Theme.audioBarH
+        case .compact: Theme.audioBarH
         }
     }
     var margin: CGFloat {
         switch self {
-        case .full, .image: Theme.barMargin
+        case .full, .picture: Theme.barMargin
         case .pip: Theme.pipBarMargin
-        case .audio: Theme.audioPad
+        case .compact: Theme.audioPad
         }
     }
     var maxWidth: CGFloat { self == .pip ? Theme.pipBarMaxW : Theme.barMaxW }
@@ -40,7 +53,7 @@ enum BarMode: Equatable {
 struct BarLayoutParams {
     var width: CGFloat
     var mode = BarMode.full
-    /// The Picture-in-Picture button takes part (not for audio files).
+    /// The Picture-in-Picture button takes part (not in the compact bar).
     var pipAllowed = true
     /// The cast button takes part.
     var cast = false
@@ -87,18 +100,18 @@ enum BarLayout {
     /// controls go greedily as the bar narrows: Picture-in-Picture, cast, the total time, previous and next
     /// together, the elapsed time. The slider rectangles are the tracks (not the taller hit areas).
     static func frames(_ p: BarLayoutParams) -> [BarItem: CGRect] {
-        if p.mode == .image { return imageLayout(p).frames }
+        if p.mode == .picture { return imageLayout(p).frames }
         let cy = p.mode.height / 2
-        let isAudio = p.mode == .audio
-        let pad = isAudio ? Theme.audioBarPad : Theme.barPad
-        let btn = isAudio ? Theme.audioButtonSize : Theme.buttonSize
-        let play = isAudio ? Theme.audioPlaySize : Theme.playSize
+        let compact = p.mode == .compact
+        let pad = compact ? Theme.audioBarPad : Theme.barPad
+        let btn = compact ? Theme.audioButtonSize : Theme.buttonSize
+        let play = compact ? Theme.audioPlaySize : Theme.playSize
         let btnGap = Theme.barButtonGap
-        let groupGap = isAudio ? Theme.audioGroupGap : Theme.barGroupGap
-        let volMax = isAudio ? Theme.audioVolumeW : Theme.barVolumeW
+        let groupGap = compact ? Theme.audioGroupGap : Theme.barGroupGap
+        let volMax = compact ? Theme.audioVolumeW : Theme.barVolumeW
         let volGap = Theme.barVolumeGap
         let seekGap = pad + Theme.barKnobHoverR
-        let showVideoRight = !isAudio
+        let showVideoRight = !compact
         let elapsedW = max(p.elapsedW, 36)
         let totalW = max(p.totalW, 40)
 

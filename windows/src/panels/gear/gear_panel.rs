@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::Instant;
 
 use lanterna_core::media::commands::{CommandCapabilities, CommandContext, capabilities};
+use lanterna_core::media::profile::BarSet;
 use lanterna_core::media::sleep::SleepSetting;
 
 use crate::draw::gfx::{Canvas, Result};
@@ -989,37 +990,41 @@ fn build_view(view: GearView, s: &MenuState) -> (Option<String>, Vec<GearItem>) 
     let can = gear_capabilities(s);
     match view {
         GearView::Root => {
-            if s.profile.slideshow {
-                let mut items = vec![GearItem {
-                    label: strings::text(Key::MenuRotate).to_string(),
-                    enabled: can.rotate,
-                    kind: ItemKind::Subpanel {
-                        target: GearView::Rotate,
-                        icon: Some(Icon::RotateRight),
-                        value: format!("{}°", s.prefs.rotation.unwrap_or_default()),
-                    },
-                }];
-                if s.profile.view360 {
-                    items.push(GearItem {
-                        label: strings::menu_360().to_string(),
-                        enabled: can.view360,
+            // The root of a picture is its own panel; the bar tells which one the file has.
+            match s.profile.bar {
+                BarSet::Picture => {
+                    let mut items = vec![GearItem {
+                        label: strings::text(Key::MenuRotate).to_string(),
+                        enabled: can.rotate,
                         kind: ItemKind::Subpanel {
-                            target: GearView::View360,
-                            icon: Some(Icon::View360),
-                            value: projection_summary(s),
+                            target: GearView::Rotate,
+                            icon: Some(Icon::RotateRight),
+                            value: format!("{}°", s.prefs.rotation.unwrap_or_default()),
+                        },
+                    }];
+                    if s.profile.view360 {
+                        items.push(GearItem {
+                            label: strings::menu_360().to_string(),
+                            enabled: can.view360,
+                            kind: ItemKind::Subpanel {
+                                target: GearView::View360,
+                                icon: Some(Icon::View360),
+                                value: projection_summary(s),
+                            },
+                        });
+                    }
+                    items.push(GearItem {
+                        label: strings::text(Key::SettingSlideshowInterval).to_string(),
+                        enabled: true,
+                        kind: ItemKind::Subpanel {
+                            target: GearView::SlideshowInterval,
+                            icon: Some(Icon::Timer),
+                            value: strings::seek_step(s.slideshow_interval_secs),
                         },
                     });
+                    return (None, items);
                 }
-                items.push(GearItem {
-                    label: strings::text(Key::SettingSlideshowInterval).to_string(),
-                    enabled: true,
-                    kind: ItemKind::Subpanel {
-                        target: GearView::SlideshowInterval,
-                        icon: Some(Icon::Timer),
-                        value: strings::seek_step(s.slideshow_interval_secs),
-                    },
-                });
-                return (None, items);
+                BarSet::Timeline | BarSet::Compact => {}
             }
             let mut items = vec![
                 GearItem {

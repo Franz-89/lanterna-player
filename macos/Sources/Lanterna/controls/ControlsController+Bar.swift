@@ -8,7 +8,6 @@ extension ControlsController {
 
     func syncBar() {
         view.setCastStatus(CastModel.statusText(cast.session))
-        view.setImageBar(hasImageBar)
         let imageView = imageViewState
         bar.apply(BarModel(
             hasMedia: hasMedia,
@@ -30,7 +29,7 @@ extension ControlsController {
             showRemaining: showRemaining,
             volumeBlocked: passthroughActive,
             chapters: info?.chapters.map(\.start) ?? [], abLoop: abLoop,
-            hasPlayPause: profile.playPause, hasTimeline: profile.timeline,
+            hasPlayPause: profile.playPause, hasTimeline: profile.timeline, canPip: profile.pip,
             canZoom: imageView != nil, zoomed: imageView.map { !$0.fit } ?? false,
             canRotate: canRotate, canSlideshow: canSlideshow, slideshowOn: state.slideshow,
             canInfo: ImageInfoPanel.offered(hasMedia: hasMedia, profile: profile), infoOpen: settingsPanel?.imageInfoOpen ?? false,

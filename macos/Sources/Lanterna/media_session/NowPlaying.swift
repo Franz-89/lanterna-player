@@ -30,18 +30,18 @@ final class NowPlaying: NSObject {
         let pos = controller?.folderPosition()
         snapshot = MediaSnapshot(
             hasMedia: true, title: MediaSnapshot.title(mediaTitle: info.title, path: path),
-            isAudio: info.kind == .audio, artist: info.artist, album: info.album,
+            artist: info.artist, album: info.album,
             duration: info.duration, position: 0, paused: snapshot.paused, ended: false,
             speed: snapshot.speed,
             hasPrevious: pos.map { canStepInFolder(index: UInt32($0.index), count: UInt32($0.count), forward: false, repeat: .off) } ?? false,
             hasNext: pos.map { canStepInFolder(index: UInt32($0.index), count: UInt32($0.count), forward: true, repeat: .off) } ?? false,
-            profile: mediaProfile(kind: info.kind, duration: info.duration, image: info.image), slideshow: false)
+            profile: info.profile, slideshow: false)
         artwork = nil
         lastSent = nil
         publish()
         pendingArtwork = info
         if started { requestArtwork(info) }
-        // No frame is drawn for an audio file: do not wait for one forever.
+        // No frame is drawn for a file with a cover only: do not wait for one forever.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.start() }
     }
 
@@ -188,7 +188,9 @@ final class NowPlaying: NSObject {
         // An address opens a connection of its own for the picture: wait until the player allows previews for it.
         if !NowPlayingModel.wantsArtwork(path: info.path, previewAllowed: previewAllowed) { return }
         pendingArtwork = nil
-        guard info.kind == .video, info.videoWidth > 0, info.videoHeight > 0,
+        // A frame of the file itself, as the seek bar's preview makes it: a cover is made elsewhere, a picture is its own.
+        let profile = info.profile
+        guard profile.artwork == .frame, profile.seekPreview, info.videoWidth > 0, info.videoHeight > 0,
             let secs = NowPlayingModel.artworkSeconds(duration: info.duration)
         else { return }
         artworkGeneration += 1

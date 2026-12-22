@@ -33,6 +33,8 @@ struct BarModel: Equatable {
     /// A picture has no play/pause (a still) or no timeline (a still, or an animation without a duration).
     var hasPlayPause = true
     var hasTimeline = true
+    /// The file can be shown in the small Picture-in-Picture window (the profile's `pip`).
+    var canPip = true
     /// Picture bar: zoom works on this file, the picture is zoomed past Fit, a quarter turn works, the slideshow can start.
     var canZoom = false
     var zoomed = false

@@ -7,6 +7,7 @@ use crate::platform::clipboard;
 use crate::strings::{self, Key};
 use crate::video::engine::CoreEvent;
 use lanterna_core::media::address;
+use lanterna_core::media::profile::Artwork;
 use std::panic::catch_unwind;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -112,7 +113,7 @@ impl App {
         self.focus_clear();
         // A TV playing the old file keeps playing until the new file has loaded (`cast_file_loaded`), so a
         // refused open does not drop the cast.
-        if self.win.audio {
+        if self.profile.artwork == Artwork::Cover {
             self.clear_cover();
         }
         self.translate_loading();

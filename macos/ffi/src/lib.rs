@@ -6,7 +6,8 @@
 //! Swift-facing API (names are the Swift names):
 //!
 //! - Records and enums: `PlaybackState`, `MediaInfo`, `MediaKind`, `ImageFormat`, `ImageDetails`,
-//!   `ImagePoint`, `ImageViewState`, `MediaProfile`, `KeyScope`, `KeepAwake`, `CommandContext`,
+//!   `ImagePoint`, `ImageViewState`, `MediaProfile`, `KeyScope`, `KeepAwake`, `WindowLayout`, `BarSet`, `Artwork`, `SessionKind`,
+//!   `ResumePolicy`, `KindFormats`, `CommandContext`,
 //!   `CommandCapabilities`, `Track`, `TrackKind`, `Chapter`, `EndReason`,
 //!   `SeekPrecision`, `Settings`, `SubtitleMode`, `WindowSize`, `WindowGeometry`, `Dirs`, `MpvOption`, and for 360
 //!   video `Projection`, `ProjectionKind`, `StereoLayout`, `ProjectionSource`, `ProjectionOverride`,
@@ -19,6 +20,7 @@
 //! - Callback interfaces implemented in Swift: `PlayerListener` and `RenderHost`.
 //! - Free functions: `loadSettings(dir:language:)`, `saveSettings(settings:dir:)`, `defaultDirs()`, `osLanguage()`,
 //!   `initialView(projection:)`, `videoExtensions()`, `audioExtensions()`, `imageExtensions()`, `mediaKindOfPath(path:)`,
+//!   `mediaKinds()`, `openableFormats()`, `barSetShown(bar:framed:)`,
 //!   `mediaProfile(kind:duration:image:)`, `defaultMediaProfile()`, `keyScopeForState(hasMedia:profile:)`,
 //!   `keyScopeMatches(binding:active:)`, `keyScopeOverlaps(a:b:)`, `keepAwake(hasMedia:profile:paused:eofReached:slideshow:)`,
 //!   `commandCapabilities(context:)`,

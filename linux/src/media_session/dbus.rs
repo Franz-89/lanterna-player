@@ -532,7 +532,7 @@ impl Inner {
         let generation = self.art_gen.get() + 1;
         self.art_gen.set(generation);
         let is_address = address::from_path(Path::new(&info.path)).is_some();
-        if info.kind == MediaKind::Audio {
+        if MediaProfile::for_info(info).artwork == Artwork::Cover {
             if !is_address {
                 self.request_cover(generation, info);
             }

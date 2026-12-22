@@ -80,11 +80,21 @@ fn generate_i18n() {
         }
         languages.insert(code, table);
     }
-    let out = i18n_catalog::generate(
+    let mut out = i18n_catalog::generate(
         &languages,
         "",
         "#[allow(dead_code, reason = \"Texts shared with Windows that Linux does not show (installer, file types, casting)\")]\n#[allow(clippy::enum_variant_names, reason = \"The names of the keys of a keyboard (KeyEsc, KeyLeft...) are texts too\")]\n",
     );
+    // The names of the keys in the order of `Key` and of the rows of `TEXT`, so that a text can be found
+    // by the name a core table gives it.
+    let names: String = languages["it"]
+        .keys()
+        .map(|key| format!("    {key:?},\n"))
+        .collect();
+    out.push_str(&format!(
+        "\nstatic KEY_NAMES: [&str; {}] = [\n{names}];\n",
+        languages["it"].len()
+    ));
     let path = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR")).join("i18n.rs");
     fs::write(&path, out).unwrap_or_else(|e| panic!("cannot write {}: {e}", path.display()));
 }

@@ -3,6 +3,7 @@
 //! unit tested. All values are logical pixels.
 
 use crate::theme;
+use lanterna_core::media::profile::BarSet;
 
 mod audio;
 mod image;
@@ -88,22 +89,33 @@ pub enum WidgetId {
 /// Which set of controls the bar shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BarMode {
+    /// The full transport bar (`BarSet::Timeline`).
     #[default]
-    Full,
-    /// Picture-in-Picture: restore, play / pause and close only.
+    Timeline,
+    /// Picture-in-Picture: restore, play / pause and close only. An app state, not a `BarSet`.
     Pip,
-    /// Single row of controls to the right of the cover in the compact audio window.
-    Audio,
-    /// A picture: navigation, the playback of an animation, zoom, rotation and slideshow.
-    Image,
+    /// Single row of controls to the right of the cover in the compact window (`BarSet::Compact`).
+    Compact,
+    /// A picture: navigation, the playback of an animation, zoom, rotation and slideshow
+    /// (`BarSet::Picture`).
+    Picture,
 }
 
 impl BarMode {
+    /// The mode of the bar a file's profile asks for.
+    pub fn of(set: BarSet) -> BarMode {
+        match set {
+            BarSet::Timeline => BarMode::Timeline,
+            BarSet::Compact => BarMode::Compact,
+            BarSet::Picture => BarMode::Picture,
+        }
+    }
+
     pub fn height(self) -> f32 {
         match self {
-            BarMode::Full | BarMode::Image => theme::BAR_H,
+            BarMode::Timeline | BarMode::Picture => theme::BAR_H,
             BarMode::Pip => theme::PIP_BAR_H,
-            BarMode::Audio => theme::AUDIO_BAR_H,
+            BarMode::Compact => theme::AUDIO_BAR_H,
         }
     }
 }
@@ -133,7 +145,7 @@ impl Default for LayoutParams {
     fn default() -> Self {
         Self {
             width: theme::BAR_MAX_W,
-            mode: BarMode::Full,
+            mode: BarMode::Timeline,
             pip_allowed: true,
             cast: false,
             motion: false,
@@ -189,16 +201,16 @@ pub fn compute_layout_params(p: &LayoutParams) -> Vec<(WidgetId, Rect)> {
         ];
     }
 
-    let is_audio = p.mode == BarMode::Audio;
-    let pad = if is_audio { 6.0 } else { BAR_PAD };
-    let btn_s = if is_audio { 32.0 } else { BUTTON_SIZE };
-    let play_s = if is_audio { 36.0 } else { PLAY_SIZE };
+    let compact = p.mode == BarMode::Compact;
+    let pad = if compact { 6.0 } else { BAR_PAD };
+    let btn_s = if compact { 32.0 } else { BUTTON_SIZE };
+    let play_s = if compact { 36.0 } else { PLAY_SIZE };
     let btn_gap = BAR_BUTTON_GAP;
-    let group_gap = if is_audio { 4.0 } else { 8.0 };
-    let vol_max = if is_audio { 48.0 } else { BAR_VOLUME_W };
+    let group_gap = if compact { 4.0 } else { 8.0 };
+    let vol_max = if compact { 48.0 } else { BAR_VOLUME_W };
     let vol_gap = 4.0;
     let seek_gap = pad + BAR_KNOB_HOVER_R;
-    let show_video_right = !is_audio;
+    let show_video_right = !compact;
     let elapsed_w = p.elapsed_w.max(36.0);
     let total_w = p.total_w.max(40.0);
 
@@ -357,7 +369,7 @@ pub fn compute_layout_params(p: &LayoutParams) -> Vec<(WidgetId, Rect)> {
 /// The width of the bar and the rectangles of its controls. Only the image bar without a timeline
 /// is narrower than `p.width`: it is as wide as what it holds, and the caller centres it.
 pub fn compute_layout_with_width(p: &LayoutParams) -> (f32, Vec<(WidgetId, Rect)>) {
-    if p.mode == BarMode::Image {
+    if p.mode == BarMode::Picture {
         compute_image_layout(p)
     } else {
         (p.width, compute_layout_params(p))

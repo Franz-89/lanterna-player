@@ -82,12 +82,12 @@ extension ControlsController {
     }
 
     /// The interface language changed: every text this controller owns is set again in the new language
-    /// (the bar names, the compass, the empty state's neighbours, the open panels, the audio details).
+    /// (the bar names, the compass, the empty state's neighbours, the open panels, the lines beside a cover).
     func refreshLanguage() {
         view.refreshLanguage()
         speech.languageChanged()
         settingsPanel?.languageChanged()
         gear?.languageChanged()
-        if isAudio, let info { view.audio.details = Strings.audioDetails(artist: info.artist, album: info.album) }
+        if profile.layout == .compact, let info { view.audio.details = Strings.audioDetails(artist: info.artist, album: info.album) }
     }
 }

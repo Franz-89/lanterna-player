@@ -17,8 +17,9 @@ final class ImageInfoPanel {
 
     init(controls: ControlsController) { self.controls = controls }
 
-    /// The panel needs a picture: `zoomPan` is the profile field that says one is open (still, animation or converted).
-    static func offered(hasMedia: Bool, profile: MediaProfile) -> Bool { hasMedia && profile.zoomPan }
+    /// The panel needs a picture: `imagePipeline` is the profile field that says one is open (still, animation or
+    /// converted).
+    static func offered(hasMedia: Bool, profile: MediaProfile) -> Bool { hasMedia && profile.imagePipeline }
 
     /// A reading is shown only for the opening of the panel and the load it was asked for, while the panel is open.
     static func accepts(askedRun: Int, run: Int, askedLoad: Int, load: Int?, isOpen: Bool) -> Bool {

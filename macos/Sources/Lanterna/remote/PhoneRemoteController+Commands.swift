@@ -52,7 +52,7 @@ extension PhoneRemoteController {
         case .speed(let value):
             if !controls.cast.isActive, controls.profile.speed { controls.gearSource?.run(.speed(value)) }
         case .fullscreen:
-            if !controls.isAudio { controls.window.toggleFullScreen(nil) }
+            if controls.profile.fullScreen { controls.window.toggleFullScreen(nil) }
         case .skip:
             if controls.series.skipShown != .hidden { _ = input?.perform(.skipChapter) }
         }
