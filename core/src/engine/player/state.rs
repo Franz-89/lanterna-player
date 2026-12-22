@@ -278,6 +278,8 @@ pub(super) struct Shared {
     pub(super) prefetch: Mutex<super::refine::Prefetch>,
     /// The HDR screen and the HDR rendering of the photo on screen (see `hdr.rs`). A leaf lock.
     pub(super) hdr: Mutex<super::hdr::HdrCtl>,
+    /// The turns of photos not yet written to their files (see `rotation_save.rs`).
+    pub(super) rotation: Arc<super::rotation_save::RotationSlot>,
     /// Set when an API call mutated `PlaybackState` and the event thread must notify the listener.
     pub(super) state_dirty: AtomicBool,
     /// The profile data folder (where the generated hooks are kept).

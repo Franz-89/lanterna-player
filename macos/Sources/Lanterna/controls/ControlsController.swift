@@ -188,6 +188,9 @@ final class ControlsController: NSObject {
         player.refreshAudioDevices()
         look.notice = { [weak self] text, severity in self?.osd(text, severity: severity) }
         player.onSlow = { [weak self] in self?.osd(Strings.insta360Slow, severity: .warning) }
+        player.onRotationSaved = { [weak self] written in
+            if !written { self?.osd(Strings.rotationNotSaved, severity: .warning) }
+        }
         player.onLogColorsGone = { [weak self] file, reason in
             self?.osd(Strings.format(.logColorsLutMissing, ["file": file, "reason": reason.isEmpty ? Strings.text(.logColorsLutNotFound) : reason]), severity: .warning)
         }

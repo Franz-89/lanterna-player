@@ -517,6 +517,7 @@ osd_insta360_slow = "Ce PC risque de lire la vidéo à 360° lentement"
 osd_insta360_preview = "Ce PC ne peut pas lire l'original en temps réel : affichage de l'aperçu en basse résolution"
 osd_insta360_missing_twin = "La moitié de la vue 360 est noire : {file} manque ou est inutilisable"
 osd_insta360_missing_lens = "La moitié de la vue 360 est noire : un objectif de cette vidéo est inutilisable"
+rotation_not_saved = "Rotation affichée mais non enregistrée : le fichier ne peut pas être modifié"
 
 # Network playback and diagnostics
 menu_open = "Ouvrir"

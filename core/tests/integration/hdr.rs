@@ -122,8 +122,12 @@ fn a_screen_with_hdr_swaps_the_picture_in_place_and_none_swaps_it_back() {
         let f = start(&dll, |_| {});
         f.player.simulate_viewport(1000.0, 800.0);
         let info = open_wait(&f, &path);
+        let fitted = number(&f, "video-zoom");
         f.player.zoom_image(2.0, None).unwrap();
-        wait_for(5, "zoom applied", || number(&f, "video-zoom").abs() > 0.1);
+        // A small picture is not at zoom 0 when it fits: the value has to move by one doubling.
+        wait_for(20, "zoom applied", || {
+            (number(&f, "video-zoom") - fitted - 1.0).abs() < 1e-6
+        });
         let original_vid = prop(&f, "vid");
         let before = view(&f);
         let loaded = f.rec.loaded.lock().unwrap().len();
@@ -192,7 +196,8 @@ fn another_screen_makes_another_rendering_that_replaces_the_first() {
         wait_for(30, "the second rendering", || {
             rendered_files(&f).len() == 2 && *f.rec.hdr_changes.lock().unwrap() == [true, true]
         });
-        assert!(is_hdr_shown(&f));
+        // The colours are unavailable for a moment after the track changed.
+        wait_for(20, "the second rendering on screen", || is_hdr_shown(&f));
         wait_for(5, "one rendering only", || {
             number(&f, "track-list/count") == 2.0
         });

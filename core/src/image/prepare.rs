@@ -108,7 +108,7 @@ pub(crate) fn prepare_hdr(
     screen: HdrScreen,
 ) -> Result<Prepared> {
     let key = file_key(&gain_map.path)?;
-    let name = hdr_name(screen);
+    let name = hdr_name(screen, sniffed.orientation);
     let target = cache.join(&key).join(&name);
     if target.is_file() {
         touch_mtime(&target);
@@ -125,9 +125,17 @@ pub(crate) fn prepare_hdr(
     finished(target, None, sniffed)
 }
 
-fn hdr_name(screen: HdrScreen) -> String {
+/// The orientation is part of the name: the rendering carries it, and the same file can be
+/// rendered with another one after its turn is saved (it is then found under another key too, but a
+/// rendering made from the picture loaded before the save must not be taken for the one made after).
+fn hdr_name(screen: HdrScreen, orientation: u8) -> String {
+    let turned = if orientation == 1 {
+        String::new()
+    } else {
+        format!("-o{orientation}")
+    };
     format!(
-        "picture-{CONVERTER_VERSION}-hdr-{}-{}.png",
+        "picture-{CONVERTER_VERSION}-hdr-{}-{}{turned}.png",
         screen.white_nits as u32, screen.peak_nits as u32
     )
 }

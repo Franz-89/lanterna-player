@@ -29,6 +29,8 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     var onLogColorsGone: ((String, String) -> Void)?
     /// The player swapped the picture for its HDR rendering (true) or back to the photo's own (false).
     var onHdrPicture: ((Bool) -> Void)?
+    /// The turn of a JPEG photo was written to its file (true) or could not be (false): the view stays turned.
+    var onRotationSaved: ((Bool) -> Void)?
     /// The track list of the loaded file changed (a subtitle track was added or removed).
     var onTracks: (([Track]) -> Void)?
 
@@ -294,6 +296,10 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
 
     func onHdrPictureChanged(shown: Bool) {
         DispatchQueue.main.async { [self] in onHdrPicture?(shown) }
+    }
+
+    func onPictureRotationSaved(written: Bool) {
+        DispatchQueue.main.async { [self] in onRotationSaved?(written) }
     }
 
     func onTracksChanged(tracks: [Track]) {

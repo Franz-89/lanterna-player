@@ -87,6 +87,8 @@ pub(crate) enum Raw {
     },
     /// An Insta360 file plays slowly and has no LRV preview to fall back to.
     SlowPlayback,
+    /// The turn of a JPEG photo could not be written to its file: it stays on the view only.
+    RotationNotSaved,
     /// The player has the new horizon levelling setting.
     LevelApplied,
     /// Statistics read for the poll `token`, for the load that began at `loaded_at`.
@@ -207,5 +209,12 @@ impl PlayerListener for BridgeListener {
 
     fn on_slow_playback(&self) {
         self.0.push(Raw::SlowPlayback);
+    }
+
+    fn on_picture_rotation_saved(&self, written: bool) {
+        // A turn that is written needs no word: the view was turned already.
+        if !written {
+            self.0.push(Raw::RotationNotSaved);
+        }
     }
 }

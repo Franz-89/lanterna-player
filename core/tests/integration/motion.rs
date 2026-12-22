@@ -64,6 +64,19 @@ fn number(f: &Fixture, name: &str) -> f64 {
     prop(f, name).trim().parse().unwrap_or(f64::NAN)
 }
 
+/// Waits until the zoom mpv holds stops changing: the player applies it on its event thread.
+fn settled_zoom(f: &Fixture) {
+    let mut last = f64::NAN;
+    let mut since = Instant::now();
+    wait_for(20, "zoom applied", || {
+        let now = number(f, "video-zoom");
+        if now != last {
+            (last, since) = (now, Instant::now());
+        }
+        since.elapsed() > Duration::from_millis(500)
+    });
+}
+
 /// What the listener may not have heard of the clip: no end, no error, no other file, no track of
 /// it, and none of the state of the clip.
 fn assert_nothing_heard(f: &Fixture, loaded: usize) {
@@ -89,7 +102,10 @@ fn assert_picture_back(f: &Fixture, vid: &str) {
     assert_eq!(prop(f, "vid"), vid);
     assert_eq!(prop(f, "pause"), "no");
     assert_eq!(prop(f, "eof-reached"), "no");
-    assert!(number(f, "time-pos") < 0.2, "{}", prop(f, "time-pos"));
+    // The clock of the clip can be read for a moment after its track left.
+    wait_for(20, "the clock of the picture", || {
+        number(f, "time-pos") < 0.2
+    });
 }
 
 /// Follows a clip to its end, checking what the listener may hear all along. Returns the furthest
@@ -102,7 +118,12 @@ fn watch_clip(f: &Fixture, loaded: usize) -> f64 {
             started.elapsed() < Duration::from_secs(15),
             "the clip never ended"
         );
-        assert_eq!(prop(f, "keep-open"), "yes");
+        let keep_open = prop(f, "keep-open");
+        // The clip may have ended between the two questions.
+        if !f.player.state().motion {
+            break;
+        }
+        assert_eq!(keep_open, "yes");
         furthest = furthest.max(number(f, "time-pos").max(0.0));
         assert_nothing_heard(f, loaded);
         std::thread::sleep(Duration::from_millis(20));
@@ -124,10 +145,11 @@ fn a_google_motion_photo_plays_its_clip_once_and_the_picture_comes_back() {
         let tracks_of_photo = info.tracks.clone();
 
         f.player.zoom_image(2.0, None).unwrap();
-        wait_for(5, "zoom applied", || number(&f, "video-zoom").abs() > 0.1);
+        settled_zoom(&f);
         f.player.set_rotation(90).unwrap();
         f.player.zoom_image(2.0, None).unwrap();
-        wait_for(5, "zoom applied", || number(&f, "video-zoom").abs() > 0.1);
+        wait_for(20, "turned", || prop(&f, "video-rotate") == "90");
+        settled_zoom(&f);
         let (zoom, pan, rotate) = (
             number(&f, "video-zoom"),
             number(&f, "video-pan-x"),

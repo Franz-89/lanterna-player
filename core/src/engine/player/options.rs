@@ -96,6 +96,7 @@ impl Player {
             |prefs| prefs.rotation = Some(degrees),
         )?;
         s.on_image_rotated(degrees);
+        s.rotation_turned(degrees);
         Ok(())
     }
 

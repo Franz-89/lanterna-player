@@ -26,6 +26,7 @@ final class StillTests: XCTestCase {
         func onSlowPlayback() {}
         func onLogColorsUnavailable(file: String, reason: String) {}
         func onHdrPictureChanged(shown: Bool) {}
+        func onPictureRotationSaved(written: Bool) {}
     }
 
     private static let size = (width: 640, height: 400)

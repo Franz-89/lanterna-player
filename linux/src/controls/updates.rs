@@ -65,6 +65,9 @@ impl Inner {
                 self.osd_warning(|| i18n::text(Key::OsdInsta360Slow).to_owned())
             }
             Update::SlowPlayback => {}
+            Update::RotationNotSaved => {
+                self.osd_warning(|| i18n::text(Key::RotationNotSaved).to_owned())
+            }
             Update::LevelApplied => self.video.redraw(),
             Update::Projection(p) => self.on_projection(*p),
             Update::State => self.on_state(),

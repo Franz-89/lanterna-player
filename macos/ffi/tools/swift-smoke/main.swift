@@ -14,6 +14,7 @@ final class Listener: PlayerListener, @unchecked Sendable {
     func onSlowPlayback() {}
     func onLogColorsUnavailable(file: String, reason: String) {}
     func onHdrPictureChanged(shown: Bool) {}
+    func onPictureRotationSaved(written: Bool) {}
 }
 
 let args = CommandLine.arguments

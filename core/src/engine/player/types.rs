@@ -223,4 +223,9 @@ pub trait PlayerListener: Send + Sync {
     /// file loading. A host that picks its own HDR output reads the colours of the picture then.
     /// Loading another file is no such change: it starts as the photo's own picture. Optional.
     fn on_hdr_picture_changed(&self, _shown: bool) {}
+    /// The turn of a JPEG photo was written to its file (`true`: the file says it now, the view stays
+    /// as it is and nothing loads again) or could not be (`false`: the file is read-only, changed on
+    /// disk or not safe to change; the view stays turned). Also told for a photo that was left, or
+    /// when the player ends. Never called for other formats, which turn on the view only. Optional.
+    fn on_picture_rotation_saved(&self, _written: bool) {}
 }

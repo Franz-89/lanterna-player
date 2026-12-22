@@ -273,6 +273,14 @@ impl PlayerListener for UiListener {
         self.events
             .push(CoreEvent::Notice(Key::OsdInsta360Slow, Severity::Warning));
     }
+    fn on_picture_rotation_saved(&self, written: bool) {
+        // A turn that is written needs no word: the view was turned already. One that could not be
+        // stays on the view only, and the user is told.
+        if !written {
+            self.events
+                .push(CoreEvent::Notice(Key::RotationNotSaved, Severity::Warning));
+        }
+    }
     fn on_playback_restarted(&self) {
         if !timing::first_frame_done() {
             timing::mark_first_frame();

@@ -1,6 +1,7 @@
 //! Loading a file on the event thread: media, projection, resume, preferences and track choice.
 
 use super::*;
+use crate::image::rotate_file::FileIdentity;
 use crate::media::split;
 
 #[derive(Default)]
@@ -15,6 +16,8 @@ pub(super) struct LoadPlan {
     sensor: Option<(u32, u32)>,
     /// Decode in software: the file is multilayer HEVC.
     software: bool,
+    /// The file of a JPEG picture as it was before it was read: what a save of its turn checks.
+    rotation_identity: Option<FileIdentity>,
 }
 
 /// What `path` is when it opens as a picture: not an address, not named as a video or audio file,
@@ -46,6 +49,7 @@ impl LoadPlan {
             converted: None,
             sensor: None,
             software: false,
+            rotation_identity: None,
         }
     }
 
@@ -160,6 +164,12 @@ impl Shared {
         path: &Path,
         split: Option<(split::Recording, f64)>,
     ) -> LoadPlan {
+        // A turn of this file that is not written yet is, so that what is read is what the user sees.
+        self.rotation_settle(path);
+        let rotation_identity = (crate::image::format_of_path(path)
+            == Some(crate::image::ImageFormat::Jpeg))
+        .then(|| FileIdentity::of(path).ok())
+        .flatten();
         if let Some(sniffed) = sniff_image(path) {
             let (sniffed, converted, sensor) = if sniffed.format.needs_conversion() {
                 let cache = self.cache_dir.join("images");
@@ -180,6 +190,7 @@ impl Shared {
                 converted,
                 sensor,
                 software: false,
+                rotation_identity,
             };
         }
         let hardware = lock(&self.settings).hardware_decoding;
@@ -204,6 +215,7 @@ impl Shared {
                     converted: None,
                     sensor: None,
                     software: false,
+                    rotation_identity: None,
                 };
             }
         }
@@ -220,6 +232,7 @@ impl Shared {
             converted: None,
             sensor: None,
             software,
+            rotation_identity: None,
         }
     }
 
@@ -257,6 +270,7 @@ impl Shared {
         let converted = plan.converted.is_some();
         let sensor = plan.sensor;
         let software = plan.software;
+        let rotation_identity = plan.rotation_identity;
         let plan = &plan.insta;
         self.record_resume(f);
         // `keep-open` pauses mpv at the end of a file and the pause would outlive it.
@@ -321,6 +335,12 @@ impl Shared {
         f.loaded = false;
         f.kind = None;
         f.image = image;
+        let savable = if source_address.is_none() && joined.is_none() && !converted {
+            Self::savable_file(f.generation, target, image.as_ref(), rotation_identity)
+        } else {
+            None
+        };
+        self.rotation_begin(savable);
         f.motion = None;
         f.gain_map = None;
         f.motion_tracks = None;

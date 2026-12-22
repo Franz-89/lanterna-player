@@ -1692,10 +1692,12 @@ Still to do, found during this work:
 
 #### 7.M.1 Rotation saved in the file, from the viewer
 
-- [ ] Core: rotating a JPEG in the viewer (key, button, menu) writes the EXIF orientation in the file: no new compression, nothing else in the file changes, safe write (a failure leaves the original as it was). Several quarter turns in a row are written once
-- [ ] Other formats, read-only files and files the system does not let us write: the rotation stays on the view only, as today; decide with a test which other formats can hold it without a new compression
-- [ ] Files with a gain map, a motion clip or a Live Photo identifier keep them after the write; tests on each
-- [ ] The three apps, playlist thumbnails refreshed, cards, checks in the real app
+- [x] Core: rotating a JPEG in the viewer (key, button, menu) writes the EXIF orientation in the file: no new compression, nothing else in the file changes, safe write (a failure leaves the original as it was). Several quarter turns in a row are written once
+- [x] Other formats, read-only files and files the system does not let us write: the rotation stays on the view only; a JPEG that cannot be written shows a notice
+- [ ] Choose whether TIFF (same tag, two bytes) and HEIC (`irot` box, shared by several items) get the same; PNG and WebP need a chunk with checksum or header changes
+- [x] Files with a gain map, a motion clip or a Live Photo identifier keep them after the write; tests on each
+- [x] The three apps show the notice; cards. No playlist shows picture thumbnails, so there is none to refresh
+- [ ] Checks in the real app on the three platforms, with real photos
 
 #### 7.M.2 Prototype and measures
 

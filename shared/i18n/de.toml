@@ -517,6 +517,7 @@ osd_insta360_slow = "Dieser PC spielt das 360°-Video möglicherweise langsam ab
 osd_insta360_preview = "Dieser PC kann das Original nicht in Echtzeit abspielen: Die Vorschau in niedriger Auflösung wird angezeigt"
 osd_insta360_missing_twin = "Die Hälfte der 360-Ansicht ist schwarz: {file} fehlt oder ist nicht verwendbar"
 osd_insta360_missing_lens = "Die Hälfte der 360-Ansicht ist schwarz: Eine Linse dieses Videos ist nicht verwendbar"
+rotation_not_saved = "Drehung angezeigt, aber nicht gespeichert: Die Datei kann nicht geändert werden"
 
 # Network playback and diagnostics
 menu_open = "Öffnen"

@@ -71,6 +71,10 @@ impl Shared {
                 Some(at) => timeout.min(at.saturating_duration_since(Instant::now())),
                 None => timeout,
             };
+            let timeout = match self.rotation_deadline() {
+                Some(at) => timeout.min(at.saturating_duration_since(Instant::now())),
+                None => timeout,
+            };
             {
                 let mut w = lock(&self.wake);
                 if !*w && !timeout.is_zero() {
@@ -105,6 +109,7 @@ impl Shared {
             self.check_development();
             self.check_hdr();
             self.check_hdr_notice();
+            self.check_rotation_save();
             self.start_level_track();
             let notice = lock(&self.projection_notice).take();
             if let Some((generation, p)) = notice

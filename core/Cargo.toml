@@ -37,7 +37,7 @@ rustix = { version = "1", default-features = false, features = ["std", "fs", "pr
 # JPEG XR is read through the Windows imaging component (WIC).
 [target.'cfg(windows)'.dependencies.windows]
 version = "0.101"
-features = ["Win32_Foundation", "Win32_Graphics_Imaging", "Win32_System_Com", "Win32_System_Com_StructuredStorage"]
+features = ["Win32_Foundation", "Win32_Graphics_Imaging", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Com_StructuredStorage"]
 
 [features]
 https-download = ["dep:sha2", "dep:ureq", "dep:rustls"]
