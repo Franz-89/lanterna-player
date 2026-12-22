@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Lanterna: free video and music player for Windows, Mac and Linux</title>
-<meta name="description" content="Lanterna plays videos and music on Windows 10 and 11, macOS 14 or later and Linux. It stitches raw Insta360 and DJI 360° files and makes subtitles from the audio on your computer.">
+<meta name="description" content="Lanterna plays videos, music and streams on Windows 10 and 11, macOS 14 or later and Linux. It stitches raw Insta360, DJI and GoPro MAX 360° files and makes subtitles on your computer.">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Lanterna: free video and music player for Windows, Mac and Linux">
-<meta property="og:description" content="Lanterna plays videos and music on Windows 10 and 11, macOS 14 or later and Linux. It stitches raw Insta360 and DJI 360° files and makes subtitles from the audio on your computer.">
+<meta property="og:description" content="Lanterna plays videos, music and streams on Windows 10 and 11, macOS 14 or later and Linux. It stitches raw Insta360, DJI and GoPro MAX 360° files and makes subtitles on your computer.">
 <meta property="og:url" content="https://lanternaplayer.com/">
 <meta property="og:image" content="https://lanternaplayer.com/share.jpg">
 <meta name="twitter:card" content="summary_large_image">
@@ -84,8 +84,8 @@
             </div>
             <div class="menu-col span-3">
               <p class="t-label">Beyond playback</p>
-              <a href="#cameras">360° cameras<span>Insta360 and DJI files, stitched</span></a>
-              <a href="#subtitles">Subtitles from speech<span>Made and translated on your computer</span></a>
+              <a href="#cameras">360° cameras<span>Insta360, DJI and GoPro MAX files</span></a>
+              <a href="#subtitles">Subtitles from speech<span>Generated, synced and translated locally</span></a>
               <a href="#cast">Cast to a TV<span>DLNA smart TVs at home</span></a>
             </div>
             <div class="menu-col span-3">
@@ -118,14 +118,14 @@
       <div class="hero-text">
         <div class="hero__c">
           <h1 id="hero-h">Free video player for Windows, Mac and Linux</h1>
-          <p class="hero__lead">Plays video and music, opens raw Insta360 and DJI 360° files and makes subtitles from the audio on your computer. Windows 10 and 11, macOS 14 and Linux.</p>
+          <p class="hero__lead">Plays video, music and streams, stitches raw 360° camera files and makes subtitles on your computer. Windows, Mac and Linux.</p>
           <div class="btn-row">
             <a class="btn btn--primary" href="#download" data-download-btn>Download Lanterna<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
             <a class="btn btn--secondary" href="formats.html#cameras">See supported cameras</a>
           </div>
         </div>
 
-        <div class="hero__window" data-visual aria-label="Lanterna Windows video player playing the feature tour">
+        <div class="hero__window" data-visual aria-label="Lanterna video player playing the feature tour">
           <div class="ly-piece lp-win ui" id="hero-player">
             <video class="lp-video" id="lp-video" poster="media/tour-poster.jpg" muted autoplay loop playsinline preload="metadata" width="1280" height="720" aria-label="Lanterna feature tour video">
               <track kind="subtitles" srclang="en" label="English" src="media/tour.en.vtt">
@@ -139,11 +139,11 @@
             <div class="lp-osd" id="lp-osd" role="status" aria-live="polite"></div>
 
             <div class="lp-centre-glyph" id="lp-centre-glyph" aria-hidden="true">
-              <svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l10.5-6.5z"/></svg>
+              <svg width="28" height="28" viewBox="0 -960 960 960" fill="currentColor"><path d="M320-273v-414q0-17 12-28.5t28-11.5q5 0 10.5 1.5T381-721l326 207q9 6 13.5 15t4.5 19q0 10-4.5 19T707-446L381-239q-5 3-10.5 4.5T360-233q-16 0-28-11.5T320-273Z"/></svg>
             </div>
 
             <button class="lp-poster-play" id="lp-poster-play" type="button" aria-label="Play feature tour video" hidden>
-              <svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg>
+              <svg width="28" height="28" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M320-273v-414q0-17 12-28.5t28-11.5q5 0 10.5 1.5T381-721l326 207q9 6 13.5 15t4.5 19q0 10-4.5 19T707-446L381-239q-5 3-10.5 4.5T360-233q-16 0-28-11.5T320-273Z"/></svg>
             </button>
 
             <div class="lp-sub-overlay" id="lp-sub-overlay" hidden></div>
@@ -153,23 +153,43 @@
               <span class="mono">Preview</span>
             </div>
 
-            <div class="lp-bar" role="region" aria-label="Video player controls">
-              <button class="lp-btn lp-btn--prev" id="lp-prev" type="button" aria-label="Previous chapter">
-                <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M3 3.5h1.5v9H3zm2.8 4.5 7.2 4.5v-9z"/></svg>
-              </button>
-              <button class="lp-btn lp-btn--play" id="lp-play" type="button" aria-label="Pause video" aria-pressed="true">
-                <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M5.5 4h3v12h-3zm6 0h3v12h-3z"/></svg>
-              </button>
-              <button class="lp-btn lp-btn--next" id="lp-next" type="button" aria-label="Next chapter">
-                <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M11.5 3.5H13v9h-1.5zm-8.5 9 7.2-4.5L3 3.5z"/></svg>
-              </button>
+            <div class="lp-gear" id="lp-gear-panel" role="dialog" aria-label="Quick settings" hidden></div>
 
-              <span class="lp-time lp-time--cur" id="lp-elapsed">00:00</span>
+            <div class="lp-bar" id="lp-bar" role="region" aria-label="Video player controls">
+              <div class="lp-cluster">
+                <button class="lp-btn lp-btn--prev" id="lp-prev" type="button" aria-label="Previous chapter" title="Previous chapter (PgUp)">
+                  <svg width="20" height="20" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M220-280v-400q0-17 11.5-28.5T260-720q17 0 28.5 11.5T300-680v400q0 17-11.5 28.5T260-240q-17 0-28.5-11.5T220-280Zm458-1L430-447q-9-6-13.5-14.5T412-480q0-10 4.5-18.5T430-513l248-166q5-4 11-5t11-1q16 0 28 11t12 29v330q0 18-12 29t-28 11q-5 0-11-1t-11-5Z"/></svg>
+                </button>
+                <button class="lp-btn lp-btn--play" id="lp-play" type="button" aria-label="Pause video" aria-pressed="true" title="Pause (Space)">
+                  <svg width="24" height="24" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M640-200q-33 0-56.5-23.5T560-280v-400q0-33 23.5-56.5T640-760q33 0 56.5 23.5T720-680v400q0 33-23.5 56.5T640-200Zm-320 0q-33 0-56.5-23.5T240-280v-400q0-33 23.5-56.5T320-760q33 0 56.5 23.5T400-680v400q0 33-23.5 56.5T320-200Z"/></svg>
+                </button>
+                <button class="lp-btn lp-btn--next" id="lp-next" type="button" aria-label="Next chapter" title="Next chapter (PgDn)">
+                  <svg width="20" height="20" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M660-280v-400q0-17 11.5-28.5T700-720q17 0 28.5 11.5T740-680v400q0 17-11.5 28.5T700-240q-17 0-28.5-11.5T660-280Zm-440-35v-330q0-18 12-29t28-11q5 0 11 1t11 5l248 166q9 6 13.5 14.5T548-480q0 10-4.5 18.5T530-447L282-281q-5 4-11 5t-11 1q-16 0-28-11t-12-29Z"/></svg>
+                </button>
+              </div>
 
-              <div class="lp-seek" id="lp-seek" role="slider" tabindex="0" aria-label="Seek timeline" aria-valuemin="0" aria-valuemax="42" aria-valuenow="0" aria-valuetext="00:00 of 00:42">
+              <div class="lp-vol-group" id="lp-vol-group">
+                <button class="lp-btn lp-btn--mute" id="lp-mute" type="button" aria-label="Unmute audio" aria-pressed="true" title="Unmute (M)">
+                  <svg width="20" height="20" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M671-177q-11 7-22 13t-23 11q-15 7-30.5 0T574-176q-6-15 1.5-29.5T598-227q7-3 13-6.5t12-7.5L480-368v111q0 27-24.5 37.5T412-228L280-360H160q-17 0-28.5-11.5T120-400v-160q0-17 11.5-28.5T160-600h88L84-764q-11-11-11-28t11-28q11-11 28-11t28 11l680 680q11 11 11 28t-11 28q-11 11-28 11t-28-11l-93-93Zm89-304q0-83-44-151.5T598-735q-15-7-22-21.5t-2-29.5q6-16 21.5-23t31.5 0q97 43 155 131t58 197q0 33-6 65.5T817-353q-8 22-24.5 27.5t-30.5.5q-14-5-22.5-18t-.5-30q11-26 16-52.5t5-55.5ZM591-623q33 21 51 63t18 80v10q0 5-1 10-2 13-14 17t-22-6l-51-51q-6-6-9-13.5t-3-15.5v-77q0-12 10.5-17.5t20.5.5Zm-201-59q-6-6-6-14t6-14l22-22q19-19 43.5-8.5T480-703v63q0 14-12 19t-22-5l-56-56Z"/></svg>
+                </button>
+                <div class="lp-vol" id="lp-vol" role="slider" tabindex="0" aria-label="Volume" aria-valuemin="0" aria-valuemax="130" aria-valuenow="0">
+                  <div class="lp-vol__track">
+                    <div class="lp-vol__seg lp-vol__seg--base"><div class="lp-vol__fill" id="lp-vol-fill"></div></div>
+                    <div class="lp-vol__seg lp-vol__seg--boost"><div class="lp-vol__boost" id="lp-vol-boost"></div></div>
+                  </div>
+                  <div class="lp-vol__knob" id="lp-vol-knob"></div>
+                </div>
+              </div>
+
+              <button class="lp-time lp-time--cur" id="lp-elapsed" type="button" aria-label="Toggle elapsed or remaining time" title="Show remaining time">0:00</button>
+
+              <div class="lp-seek" id="lp-seek" role="slider" tabindex="0" aria-label="Seek timeline" aria-valuemin="0" aria-valuemax="42" aria-valuenow="0" aria-valuetext="0:00 of 0:42">
                 <div class="lp-tip" id="lp-tip" aria-hidden="true">
                   <div class="lp-tip__thumb" id="lp-tip-thumb"></div>
-                  <div class="lp-tip__meta"><strong id="lp-tip-ch">Intro</strong><span id="lp-tip-time">00:00</span></div>
+                  <div class="lp-tip__meta">
+                    <strong id="lp-tip-ch">Intro</strong>
+                    <span id="lp-tip-time">0:00</span>
+                  </div>
                 </div>
                 <div class="lp-seek__track">
                   <div class="lp-seek__buf" id="lp-buf"></div>
@@ -185,23 +205,22 @@
                 <div class="lp-seek__knob" id="lp-knob"></div>
               </div>
 
-              <button class="lp-time lp-time--rem" id="lp-total" type="button" aria-label="Toggle remaining or total time">−00:42</button>
+              <button class="lp-time lp-time--rem" id="lp-total" type="button" aria-label="Toggle remaining or total time" title="Show total time">−0:42</button>
 
-              <button class="lp-btn lp-btn--mute" id="lp-mute" type="button" aria-label="Unmute audio" aria-pressed="true">
-                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6h2.6l3.4-2.8v9.6L5.1 10H2.5z" fill="currentColor" stroke="none"/><path d="m10.8 5.8 3.4 4.4M14.2 5.8l-3.4 4.4"/></svg>
-              </button>
-
-              <div class="lp-vol" id="lp-vol" role="slider" tabindex="0" aria-label="Volume" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-                <div class="lp-vol__track"><div class="lp-vol__fill" id="lp-vol-fill"></div></div>
+              <div class="lp-right">
+                <button class="lp-btn lp-btn--sub" id="lp-sub" type="button" aria-label="Toggle English subtitles" aria-pressed="false" title="Subtitles (C)">
+                  <svg width="20" height="20" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M200-160q-33 0-56.5-23.5T120-240v-480q0-33 23.5-56.5T200-800h560q33 0 56.5 23.5T840-720v480q0 33-23.5 56.5T760-160H200Zm80-200h120q17 0 28.5-11.5T440-400v-20q0-9-6-15t-15-6h-18q-9 0-15 6t-6 15h-80v-120h80q0 9 6 15t15 6h18q9 0 15-6t6-15v-20q0-17-11.5-28.5T400-600H280q-17 0-28.5 11.5T240-560v160q0 17 11.5 28.5T280-360Zm400-240H560q-17 0-28.5 11.5T520-560v160q0 17 11.5 28.5T560-360h120q17 0 28.5-11.5T720-400v-20q0-9-6-15t-15-6h-18q-9 0-15 6t-6 15h-80v-120h80q0 9 6 15t15 6h18q9 0 15-6t6-15v-20q0-17-11.5-28.5T680-600Z"/></svg>
+                </button>
+                <button class="lp-btn lp-btn--gear" id="lp-gear" type="button" aria-label="Settings" aria-expanded="false" title="Settings">
+                  <svg width="20" height="20" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M433-80q-27 0-46.5-18T363-142l-9-66q-13-5-24.5-12T307-235l-62 26q-25 11-50 2t-39-32l-47-82q-14-23-8-49t27-43l53-40q-1-7-1-13.5v-27q0-6.5 1-13.5l-53-40q-21-17-27-43t8-49l47-82q14-23 39-32t50 2l62 26q11-8 23-15t24-12l9-66q4-26 23.5-44t46.5-18h94q27 0 46.5 18t23.5 44l9 66q13 5 24.5 12t22.5 15l62-26q25-11 50-2t39 32l47 82q14 23 8 49t-27 43l-53 40q1 7 1 13.5v27q0 6.5-2 13.5l53 40q21 17 27 43t-8 49l-48 82q-14 23-39 32t-50-2l-60-26q-11 8-23 15t-24 12l-9 66q-4 26-23.5 44T527-80h-94Zm49-260q58 0 99-41t41-99q0-58-41-99t-99-41q-59 0-99.5 41T342-480q0 58 40.5 99t99.5 41Z"/></svg>
+                </button>
+                <button class="lp-btn lp-btn--pip" id="lp-pip-btn" type="button" aria-label="Picture-in-Picture" aria-pressed="false" title="Picture-in-Picture (I)">
+                  <svg width="20" height="20" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M160-160q-33 0-56.5-23.5T80-240v-480q0-33 23.5-56.5T160-800h640q33 0 56.5 23.5T880-720v480q0 33-23.5 56.5T800-160H160Zm0-80h640v-480H160v480Zm0 0v-480 480Zm320-40h240q17 0 28.5-11.5T760-320v-160q0-17-11.5-28.5T720-520H480q-17 0-28.5 11.5T440-480v160q0 17 11.5 28.5T480-280Zm40-80v-80h160v80H520Z"/></svg>
+                </button>
+                <button class="lp-btn lp-btn--fs" id="lp-fs" type="button" aria-label="Enter fullscreen" aria-pressed="false" title="Full screen (F)">
+                  <svg width="20" height="20" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M200-200h80q17 0 28.5 11.5T320-160q0 17-11.5 28.5T280-120H160q-17 0-28.5-11.5T120-160v-120q0-17 11.5-28.5T160-320q17 0 28.5 11.5T200-280v80Zm560 0v-80q0-17 11.5-28.5T800-320q17 0 28.5 11.5T840-280v120q0 17-11.5 28.5T800-120H680q-17 0-28.5-11.5T640-160q0-17 11.5-28.5T680-200h80ZM200-760v80q0 17-11.5 28.5T160-640q-17 0-28.5-11.5T120-680v-120q0-17 11.5-28.5T160-840h120q17 0 28.5 11.5T320-800q0 17-11.5 28.5T280-760h-80Zm560 0h-80q-17 0-28.5-11.5T640-800q0-17 11.5-28.5T680-840h120q17 0 28.5 11.5T840-800v120q0 17-11.5 28.5T800-640q-17 0-28.5-11.5T760-680v-80Z"/></svg>
+                </button>
               </div>
-
-              <button class="lp-btn lp-btn--sub" id="lp-sub" type="button" aria-label="Toggle English subtitles" aria-pressed="false">
-                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3.5" width="12" height="9" rx="1.5"/><path d="M4.5 8.5h3M9.5 8.5h2M4.5 10.5h5"/></svg>
-              </button>
-
-              <button class="lp-btn lp-btn--fs" id="lp-fs" type="button" aria-label="Enter fullscreen" aria-pressed="false">
-                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg>
-              </button>
             </div>
           </div>
         </div>
@@ -213,9 +232,9 @@
   <section class="section" id="playback" aria-labelledby="playback-h">
     <div class="wrap">
       <div class="grid">
-        <h2 class="span-5" id="playback-h">Player settings and playlists</h2>
+        <h2 class="span-5" id="playback-h">Player settings, series and playlists</h2>
         <div class="span-6 start-7 stack-4">
-          <p class="t-lead muted">Open a video or a song and its folder becomes the playlist: every video, or every song, in natural order, so episode 2 comes before episode 10. Settings open with Ctrl+, or ⌘, on a Mac.</p>
+          <p class="t-lead muted">Open a video, an episode or a song and its folder becomes the playlist: episodes play in season order, other files in natural order. Skip intros by chapter or by sound, start the next episode from a countdown, set a sleep timer, or open Settings with Ctrl+, (⌘, on a Mac).</p>
           <a class="link" href="#features">See all features</a>
         </div>
       </div>
@@ -314,13 +333,14 @@
       <div class="grid grid--top">
         <div class="span-5 stack-4 cam-copy">
           <h2 id="cameras-h">Raw 360° camera files, stitched as they play</h2>
-          <p class="t-lead muted">Open the file straight from the camera’s card. Lanterna joins the two lenses with the camera’s own calibration and levels the horizon, with no export step.</p>
+          <p class="t-lead muted">Open the file straight from the camera’s card. Lanterna joins the lenses with the camera’s calibration, levels the horizon on supported models and joins split recordings into one timeline.</p>
           <ul class="rows cam-rows" aria-label="360° files Lanterna opens">
-            <li><span class="rows__name">Insta360 .insv</span><span class="rows__value">Both lenses stitched, from one file or a pair</span></li>
+            <li><span class="rows__name">Insta360 .insv</span><span class="rows__value">Both lenses stitched, from one file or a pair; full-res prompt for .lrv previews</span></li>
             <li><span class="rows__name">Level horizon</span><span class="rows__value">ONE X2, X3, X4, X5 and ONE RS 1-Inch</span></li>
-            <li><span class="rows__name">DJI .osv</span><span class="rows__value">Osmo 360, Osmo 360 II, Osmo 360 Air, Avata360</span></li>
-            <li><span class="rows__name">Tagged 360° video</span><span class="rows__value">MP4, MOV, MKV and WebM open as a 360° view</span></li>
-            <li><span class="rows__name">Look around</span><span class="rows__value">Drag to look around, scroll to zoom, R to reset</span></li>
+            <li><span class="rows__name">DJI &amp; GoPro MAX</span><span class="rows__value">.osv (Osmo 360, II, Air, Avata360) and 5.6K .360; MAX 3K not supported</span></li>
+            <li><span class="rows__name">Split &amp; camcorder</span><span class="rows__value">Consecutive GoPro, DJI and Insta360 parts, AVCHD folders and .mod</span></li>
+            <li><span class="rows__name">Log &amp; spatial</span><span class="rows__value">S-Log3, V-Log, D-Log, Apple Log or .cube LUT to Rec.709; spatial video played flat</span></li>
+            <li><span class="rows__name">Look around</span><span class="rows__value">Drag to look around, scroll wheel to zoom, R to reset</span></li>
           </ul>
           <a class="link" href="formats.html#cameras">See every camera model</a>
         </div>
@@ -350,13 +370,14 @@
     <div class="wrap">
       <div class="grid grid--top">
         <div class="span-5 stack-4 sub-copy">
-          <h2 id="subtitles-h">Lanterna writes subtitles from the audio</h2>
-          <p class="t-lead muted">No subtitle file? Choose Subtitles, then Generate subtitles. The lines are written on your computer, and the audio never leaves it.</p>
-          <ul class="rows sub-rows" aria-label="How generated subtitles work">
+          <h2 id="subtitles-h">Lanterna writes, translates and syncs subtitles</h2>
+          <p class="t-lead muted">No subtitle file? Generate and translate subtitles on your computer, sync drifting lines to the speech, or show two tracks at once.</p>
+          <ul class="rows sub-rows" aria-label="How subtitles work">
             <li><span class="rows__name">Languages</span><span class="rows__value">Recognises many spoken languages, or pick the one spoken</span></li>
             <li><span class="rows__name">Translation</span><span class="rows__value">Into your language, on your computer too (not in the Linux Flatpak)</span></li>
-            <li><span class="rows__name">Where</span><span class="rows__value">Windows, Linux and Macs with Apple Silicon</span></li>
-            <li><span class="rows__name">Downloads</span><span class="rows__value">Only when you ask, with the size shown first</span></li>
+            <li><span class="rows__name">Two tracks &amp; sync</span><span class="rows__value">Show the original beside a translation, or sync lines to the audio</span></li>
+            <li><span class="rows__name">Saved .srt files</span><span class="rows__value">Complete generated and translated tracks save next to the video</span></li>
+            <li><span class="rows__name">Where &amp; downloads</span><span class="rows__value">Windows, Linux and Apple Silicon Macs; models download only when asked</span></li>
           </ul>
           <a class="link" href="#faq">Is my video sent anywhere?</a>
         </div>
@@ -370,8 +391,9 @@
               <div class="lt-menu__item"><i class="lt-menu__dot"></i>Off</div>
               <div class="lt-menu__sep"></div>
               <div class="lt-menu__item">Load subtitles…</div>
-              <div class="lt-menu__item">Size<b class="lt-menu__chev">›</b></div>
-              <div class="lt-menu__item">Dark background</div>
+              <div class="lt-menu__item">Appearance<b class="lt-menu__chev">›</b></div>
+              <div class="lt-menu__item">Second subtitle<b class="lt-menu__chev">›</b></div>
+              <div class="lt-menu__item">Sync with audio</div>
               <div class="lt-menu__sep"></div>
               <div class="lt-menu__item">Generate subtitles…</div>
               <div class="lt-menu__item is-open">Spoken language<b class="lt-menu__chev">›</b></div>
@@ -516,7 +538,7 @@
         <div class="grid">
           <article class="card card--row m-nolift span-6">
             <h3>Picks your audio and subtitle tracks</h3>
-            <p>Your languages first; forced subtitles show in Automatic.</p>
+            <p>Your languages first, forced tracks in Automatic, plus a second subtitle and audio sync.</p>
             <div class="panel panel--flush" data-fx="silk-folds" data-fx-seed="11" data-fx-params='{"speed":0,"tone":1,"folds":0.65,"sheen":0.55,"calm":0.55,"calmY":0.85}'>
               <div class="stage">
                 <div class="at-center" data-ui-loop>
@@ -546,14 +568,14 @@
 
           <article class="card card--row m-nolift span-6">
             <h3>Resumes where you stopped</h3>
-            <p>Each file keeps its place, tracks and delays.</p>
+            <p>Each file keeps its place, tracks, delays and speed; volume boosts up to 130 %.</p>
             <div class="panel panel--flush" data-fx="silk-folds" data-fx-seed="24" data-fx-params='{"speed":0,"tone":1,"folds":0.6,"sheen":0.5,"calm":0.55,"calmY":0.85}'>
               <div class="stage">
                 <div class="at-center">
                   <div class="ui ui-notify" data-ui="notify">
                     <ul class="ui-notify__list" data-notify-list>
                       <li class="ui-note"><span class="ui-note__ico"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M5 3.5v9l7-4.5z"/></svg></span><span class="ui-note__text"><span class="ui-note__title">Resumed from 41:18<time>OSD</time></span><span class="ui-note__body">Night_Train_4K.mp4</span></span></li>
-                      <li class="ui-note"><span class="ui-note__ico"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M3 6.5h2.5L9 3.5v9l-3.5-3H3z"/></svg></span><span class="ui-note__text"><span class="ui-note__title">Volume 75 % · Speed 1.25×<time>1 s</time></span><span class="ui-note__body">Playback controls</span></span></li>
+                      <li class="ui-note"><span class="ui-note__ico"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M3 6.5h2.5L9 3.5v9l-3.5-3H3z"/></svg></span><span class="ui-note__text"><span class="ui-note__title">Volume 115 % · Speed 1.25×<time>1 s</time></span><span class="ui-note__body">Playback controls</span></span></li>
                       <li class="ui-note"><span class="ui-note__ico"><svg class="ui-icon" viewBox="0 0 16 16"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg></span><span class="ui-note__text"><span class="ui-note__title">Screenshot saved<time>Ctrl+S</time></span><span class="ui-note__body">Video frame</span></span></li>
                     </ul>
                   </div>
@@ -567,8 +589,8 @@
       <div class="group group--more">
         <div class="grid">
           <article class="card card--row m-nolift span-6">
-            <h3>Opens 56 video and 48 audio formats</h3>
-            <p>From MKV and MP4 to FLAC and M4B audiobooks.</p>
+            <h3>Opens 56 video, 48 audio formats and streams</h3>
+            <p>From MKV, FLAC and M4B audiobooks to AVCHD cards and direct HTTP(S) or HLS streams.</p>
             <div class="panel panel--flush" data-fx="silk-folds" data-fx-seed="37" data-fx-params='{"speed":0,"tone":1,"folds":0.62,"sheen":0.52,"calm":0.55,"calmY":0.85}'>
               <div class="stage">
                 <div class="at-center">
@@ -639,8 +661,8 @@
           </article>
 
           <article class="card card--row m-nolift span-6">
-            <h3>Shrinks to Picture-in-Picture</h3>
-            <p>Press I for a small window with its own controls.</p>
+            <h3>PiP, phone remote and series controls</h3>
+            <p>Press I for PiP, scan a QR code to control from your phone, or skip intros and set a sleep timer.</p>
             <div class="panel panel--flush">
               <div class="dg" data-diagram><script type="application/json">{
                 "layout": "lanes",
@@ -661,8 +683,8 @@
 
         <div class="grid">
           <article class="card card--row m-nolift span-6">
-            <h3>Plays music in a small window</h3>
-            <p>Cover, title and artist, or the lantern without a cover.</p>
+            <h3>Music window and audio passthrough</h3>
+            <p>Cover, title and artist in a compact window, or AC-3/DTS/TrueHD passthrough to a receiver.</p>
             <div class="panel panel--flush" data-fx="silk-folds" data-fx-seed="52" data-fx-params='{"speed":0,"tone":1,"folds":0.6,"sheen":0.5,"calm":0.55,"calmY":0.85}'>
               <div class="stage">
                 <div class="at-center">
@@ -682,8 +704,8 @@
           </article>
 
           <article class="card card--row m-nolift span-6">
-            <h3>Works with screen readers</h3>
-            <p>Controls and panels speak to each system’s screen reader.</p>
+            <h3>Screen readers and playback statistics</h3>
+            <p>Controls speak to each OS screen reader; Ctrl+I (⌘I) opens live stats with one-click copy.</p>
             <div class="panel panel--flush">
               <div class="dg" data-diagram><script type="application/json">{
                 "layout": "hub",
@@ -716,21 +738,21 @@
         <div class="span-6 card m-nolift vlc-card vlc-card--us">
           <h3>Where Lanterna is ahead</h3>
           <ul class="rows" aria-label="Where Lanterna is ahead of VLC">
-            <li><span class="rows__name">360° camera files</span><span class="rows__value">Raw .insv and .osv stitched; VLC needs another tool</span></li>
-            <li><span class="rows__name">Subtitles from speech</span><span class="rows__value">Built in, with translation; VLC needs add-ons</span></li>
-            <li><span class="rows__name">Seek bar</span><span class="rows__value">Frame thumbnails; VLC 3 shows time and chapters</span></li>
-            <li><span class="rows__name">DLNA TVs</span><span class="rows__value">A list of TVs, conversion and subtitles; VLC 3 streams to them by hand</span></li>
-            <li><span class="rows__name">Resume</span><span class="rows__value">Automatic, with tracks, delays and Continue watching</span></li>
+            <li><span class="rows__name">360° camera files</span><span class="rows__value">Raw .insv, .osv and 5.6K .360 stitched; split clips and AVCHD join</span></li>
+            <li><span class="rows__name">Subtitles from speech</span><span class="rows__value">Built in, with translation, audio sync and two tracks; VLC needs add-ons</span></li>
+            <li><span class="rows__name">Series &amp; phone remote</span><span class="rows__value">Skip intro by chapter or sound, next episode, sleep timer and QR phone remote</span></li>
+            <li><span class="rows__name">Seek bar</span><span class="rows__value">Frame thumbnails and chapter names; VLC 3 shows time and chapters</span></li>
+            <li><span class="rows__name">DLNA TVs &amp; resume</span><span class="rows__value">TV list, conversion and subtitles; automatic resume with delays and speed</span></li>
           </ul>
         </div>
         <div class="span-6 card m-nolift vlc-card">
           <h3>Where VLC is ahead</h3>
           <ul class="rows" aria-label="Where VLC is ahead of Lanterna">
             <li><span class="rows__name">Discs and capture</span><span class="rows__value">DVD, Blu-ray, Audio CD, capture devices</span></li>
-            <li><span class="rows__name">Network</span><span class="rows__value">Links, streams, NAS shares, Chromecast</span></li>
+            <li><span class="rows__name">Network</span><span class="rows__value">NAS shares, UPnP servers, Chromecast</span></li>
             <li><span class="rows__name">Conversion</span><span class="rows__value">Convert, record and stream out</span></li>
-            <li><span class="rows__name">Sound and picture</span><span class="rows__value">Equalizer, passthrough, picture filters</span></li>
-            <li><span class="rows__name">Add-ons</span><span class="rows__value">Extensions, skins, custom keys, web remote</span></li>
+            <li><span class="rows__name">Sound and picture</span><span class="rows__value">Equalizer, spatializer, picture filters</span></li>
+            <li><span class="rows__name">Add-ons</span><span class="rows__value">Extensions, skins, custom keys, bookmarks</span></li>
           </ul>
         </div>
       </div>
@@ -897,11 +919,11 @@
         <div class="span-6 start-7 faq">
           <div class="faq__item">
             <h3><img loading="lazy" src="assets/icons/video.svg" alt="" width="26" height="26">Which files does Lanterna open?</h3>
-            <p>56 video types, including MKV, MP4, MOV and WebM, 48 audio types, including FLAC, MP3, Opus and M4B, and raw Insta360 and DJI 360° files. <a class="link" href="formats.html">See all formats</a></p>
+            <p>56 video types, including MKV, MP4, MOV and WebM, 48 audio types, including FLAC, MP3, Opus and M4B, AVCHD folders, camcorder .mod, raw Insta360, DJI and 5.6K GoPro MAX .360 files, and direct HTTP, HTTPS, HLS and DASH streams. Log footage converts to Rec.709, and spatial video plays its main view flat (stereo 3D is not supported). <a class="link" href="formats.html">See all formats</a></p>
           </div>
           <div class="faq__item">
             <h3>Does Lanterna send my videos anywhere to make subtitles?</h3>
-            <p>No. Speech is recognised on your computer and the audio never leaves it; translation runs there too, with no online service. The engine and models download only when you ask, after Lanterna shows their size. On a Mac this needs Apple Silicon. The Linux Flatpak makes subtitles but does not translate them.</p>
+            <p>No. Speech recognition, subtitle sync and translation all run on your computer. Complete generated and translated subtitles can save as .srt files next to the video for other players and Jellyfin. On a Mac, speech features need Apple Silicon; the Linux Flatpak generates subtitles without translation. The optional phone remote stays off until you open it and works only on your home network with a random session code.</p>
           </div>
           <div class="faq__item" id="faq-tv">
             <h3>Which TVs work with Lanterna?</h3>
