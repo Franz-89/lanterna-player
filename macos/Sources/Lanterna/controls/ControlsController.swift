@@ -219,6 +219,8 @@ final class ControlsController: NSObject {
         player.onProjection = { [weak self] projection in
             guard let self, profile.view360 else { return }
             look.projectionChanged(projection)
+            // Zoom and rotation of a picture depend on it.
+            syncBar()
         }
         syncBar()
     }

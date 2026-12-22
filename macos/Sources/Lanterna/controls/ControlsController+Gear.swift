@@ -7,13 +7,20 @@ extension ControlsController {
 
     /// The gear button (a click, or Space and Return on it): opens the panel, or closes it when it is open. It needs
     /// a file with a picture-in-picture-free window, and only for a file whose profile offers it (`gear`).
+    /// A panel that is open (settings, statistics, information) gives its place to it.
     func toggleGear(byKeyboard: Bool = false) {
-        guard hasMedia, profile.gear, !window.isPip, !settingsOpen else { return }
+        guard hasMedia, profile.gear, !window.isPip else { return }
+        settingsPanel?.close()
         if gear == nil { gear = makeGear() }
         gear?.toggle(byKeyboard: byKeyboard)
     }
 
     func closeGear() { gear?.close() }
+
+    /// The bar moved (a panel slides in or out): the open gear keeps its place above it.
+    func gearFollowsBar() {
+        if gearOpen { gear?.windowResized() }
+    }
 
     /// Something else takes over (a file or dialog opens, a menu shows, a panel opens, the window goes compact): the
     /// gear closes, the keyboard leaves the bar and the tooltip goes.
