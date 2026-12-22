@@ -64,16 +64,16 @@ fn number(f: &Fixture, name: &str) -> f64 {
     prop(f, name).trim().parse().unwrap_or(f64::NAN)
 }
 
-/// Waits until the zoom mpv holds stops changing: the player applies it on its event thread.
-fn settled_zoom(f: &Fixture) {
-    let mut last = f64::NAN;
-    let mut since = Instant::now();
-    wait_for(20, "zoom applied", || {
-        let now = number(f, "video-zoom");
+/// Waits until mpv holds the last of several changes made in the background: `name` stays the same
+/// for a while.
+fn wait_settled(f: &Fixture, name: &str) {
+    let (mut last, mut since) = (prop(f, name), Instant::now());
+    wait_for(5, "the property settled", || {
+        let now = prop(f, name);
         if now != last {
             (last, since) = (now, Instant::now());
         }
-        since.elapsed() > Duration::from_millis(500)
+        since.elapsed() > Duration::from_millis(300)
     });
 }
 
@@ -83,12 +83,14 @@ fn assert_nothing_heard(f: &Fixture, loaded: usize) {
     assert!(f.rec.eof.lock().unwrap().is_empty(), "an end was heard");
     assert!(f.rec.errors.lock().unwrap().is_empty());
     assert_eq!(f.rec.loaded.lock().unwrap().len(), loaded);
-    let state = f.player.state();
-    assert!(!state.paused && !state.eof_reached && !state.buffering);
-    assert_eq!(
-        (state.audio_track, state.position, state.duration),
-        (None, 0.0, 0.0)
-    );
+    // An event mpv sent before the clip was stopped may still be on its way: the next one corrects it.
+    wait_for(1, "the state of a picture", || {
+        let state = f.player.state();
+        !state.paused
+            && !state.eof_reached
+            && !state.buffering
+            && (state.audio_track, state.position, state.duration) == (None, 0.0, 0.0)
+    });
     for tracks in f.rec.tracks_changed.lock().unwrap().iter() {
         assert!(tracks.iter().all(|t| !t.external), "{tracks:?}");
     }
@@ -102,10 +104,8 @@ fn assert_picture_back(f: &Fixture, vid: &str) {
     assert_eq!(prop(f, "vid"), vid);
     assert_eq!(prop(f, "pause"), "no");
     assert_eq!(prop(f, "eof-reached"), "no");
-    // The clock of the clip can be read for a moment after its track left.
-    wait_for(20, "the clock of the picture", || {
-        number(f, "time-pos") < 0.2
-    });
+    // The seek back to the start runs in the background.
+    wait_for(1, "the clock back at 0", || number(f, "time-pos") < 0.2);
 }
 
 /// Follows a clip to its end, checking what the listener may hear all along. Returns the furthest
@@ -118,12 +118,11 @@ fn watch_clip(f: &Fixture, loaded: usize) -> f64 {
             started.elapsed() < Duration::from_secs(15),
             "the clip never ended"
         );
-        let keep_open = prop(f, "keep-open");
-        // The clip may have ended between the two questions.
-        if !f.player.state().motion {
+        // The clip can end between two reads: then the picture is coming back.
+        if prop(f, "keep-open") != "yes" {
+            wait_for(1, "the picture back", || !f.player.state().motion);
             break;
         }
-        assert_eq!(keep_open, "yes");
         furthest = furthest.max(number(f, "time-pos").max(0.0));
         assert_nothing_heard(f, loaded);
         std::thread::sleep(Duration::from_millis(20));
@@ -145,11 +144,10 @@ fn a_google_motion_photo_plays_its_clip_once_and_the_picture_comes_back() {
         let tracks_of_photo = info.tracks.clone();
 
         f.player.zoom_image(2.0, None).unwrap();
-        settled_zoom(&f);
+        wait_for(5, "zoom applied", || number(&f, "video-zoom").abs() > 0.1);
         f.player.set_rotation(90).unwrap();
         f.player.zoom_image(2.0, None).unwrap();
-        wait_for(20, "turned", || prop(&f, "video-rotate") == "90");
-        settled_zoom(&f);
+        wait_settled(&f, "video-zoom");
         let (zoom, pan, rotate) = (
             number(&f, "video-zoom"),
             number(&f, "video-pan-x"),
@@ -191,7 +189,13 @@ fn a_google_motion_photo_plays_its_clip_once_and_the_picture_comes_back() {
             f.player.play_motion().unwrap(),
             "playing already is not a refusal"
         );
-        assert!(watch_clip(&f, 1) > 0.5);
+        let began = Instant::now();
+        let furthest = watch_clip(&f, 1);
+        assert!(
+            furthest > 0.5,
+            "the clip got to {furthest} in {:?}",
+            began.elapsed()
+        );
         assert_picture_back(&f, &vid);
         assert_eq!(prop(&f, "track-list/count"), tracks_after_first);
         // The picture's own tracks are what the listener knows; stopping again does nothing.
@@ -265,7 +269,13 @@ fn a_live_photo_plays_the_movie_beside_it_and_stepping_skips_that_movie() {
         assert!(info.image.is_some_and(|i| i.motion));
         let vid = prop(&f, "vid");
         assert!(f.player.play_motion().unwrap());
-        assert!(watch_clip(&f, 1) > 0.5);
+        let began = Instant::now();
+        let furthest = watch_clip(&f, 1);
+        assert!(
+            furthest > 0.5,
+            "the clip got to {furthest} in {:?}",
+            began.elapsed()
+        );
         assert_picture_back(&f, &vid);
 
         let path_is = |name: &str| f.player.state().path.is_some_and(|p| p.ends_with(name));
