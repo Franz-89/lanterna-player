@@ -1300,3 +1300,18 @@ fn a_coverage_below_the_shader_minimum_counts_as_the_full_sphere() {
     assert_eq!(at((10.0, 10.0)), (10.0, 10.0));
     assert_eq!(at((180.0, 90.0)), (180.0, 90.0));
 }
+
+#[test]
+fn a_sample_entry_with_an_lhvc_box_is_multilayer_hevc() {
+    let with = mp4_with_entry(&bx(b"lhvC", &[0u8; 8]), b"vide", false, &[]);
+    let without = mp4_with_entry(&bx(b"hvcC", &[0u8; 8]), b"vide", true, &[]);
+    let n = |b: &Vec<u8>| mp4::multilayer_in(&mut Cursor::new(b), b.len() as u64);
+    assert!(n(&with));
+    assert!(!n(&without));
+    // Truncated and garbage input is a plain no.
+    assert!(!mp4::multilayer_in(
+        &mut Cursor::new(&with[..with.len() / 2]),
+        with.len() as u64 / 2
+    ));
+    assert!(!mp4::multilayer_in(&mut Cursor::new(vec![7u8; 300]), 300));
+}

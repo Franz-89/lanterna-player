@@ -55,6 +55,21 @@ pub(crate) enum Raw {
         degrees: u32,
         effective: u32,
     },
+    /// The log conversion of the file `path`, as the player has it.
+    LogColors {
+        path: String,
+        choice: lanterna_core::media::log_video::LogColors,
+    },
+    /// The conversion asked for could not be applied.
+    LogColorsFailed {
+        file: String,
+        reason: String,
+    },
+    /// The remembered conversion could not be applied when the file opened.
+    LogColorsGone {
+        file: String,
+        reason: String,
+    },
     /// An A-B loop was refused: the file it was set for is no longer the loaded one.
     AbLoopRefused {
         path: String,
@@ -177,6 +192,10 @@ impl PlayerListener for BridgeListener {
 
     fn on_error(&self, message: String) {
         self.0.push(Raw::Error(message));
+    }
+
+    fn on_log_colors_unavailable(&self, file: String, reason: String) {
+        self.0.push(Raw::LogColorsGone { file, reason });
     }
 
     fn on_slow_playback(&self) {

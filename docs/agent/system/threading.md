@@ -5,9 +5,9 @@ description: Which threads exist in core and in each app, which callbacks arrive
 tags: [threading, libmpv, callbacks]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T23:08:57+01:00
+timestamp: 2026-12-22T03:05:16+01:00
 covers: [core/src/engine/player/events.rs, core/src/engine/player/state.rs, core/src/common/util.rs, core/src/common/util/**]
-src_hash: 1e73bd855a2a
+src_hash: 6fef7ce24648
 ---
 PURPOSE: Map of threads and callback directions so a change does not block the UI thread, call libmpv from a wakeup callback, or free the render context from the wrong place.
 ENTRY: core/src/engine/player.rs (`Player::new` spawns the workers, `Player::shutdown` stops them); core/src/engine/player/events.rs (`Shared::run`, event loop); core/src/engine/player/level.rs (`Shared::run_view`)
@@ -41,5 +41,6 @@ GOTCHAS:
 - Linux GL drawing and macOS `CAOpenGLLayer` drawing run on the main thread; only the update callback comes from mpv's threads.
 - `ThumbnailGenerator` has its own libmpv instance; a second `MpvLib::load` of the same path returns the already mapped library.
 - Cast events (`CastListener`, `SessionListener`) come from worker threads and need the same hop as player events.
+- `Shared.log` (`LogApplied`) is a mutex of its own, and `Shared.shader_list` is held while `glsl-shaders` is read and written back (log hook and 360 shader); log colour changes run on the engine worker, `restore_log_colors` on the load path and `sync_log_range` on the event thread (features/log-video).
 CHANGE: new core callback → add a default-empty method to the trait, forward it in every host adapter (windows `UiListener`, linux `BridgeListener`, macos `ListenerAdapter` in macos/ffi/src/listener.rs and Swift `PlayerController`). New worker thread → give it a `lanterna-` name, a stop flag, and join or detach on shutdown. Verify with `cargo test -p lanterna-core -- --test-threads=1`.
 SEE: system/architecture, integrations/libmpv-api, integrations/libmpv-render, integrations/uniffi-bridge, features/playback-engine, features/cast-session

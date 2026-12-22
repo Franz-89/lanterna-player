@@ -87,6 +87,10 @@ pub enum Action {
     Aspect(Aspect),
     ToggleFillScreen,
     Rotate(u32),
+    /// Convert a log recording to Rec.709 (or stop).
+    LogColors(lanterna_core::media::log_video::LogColors),
+    /// Pick a `.cube` file for the log conversion.
+    LoadLut,
     /// The 360 mode of the current file: `None` follows the file's metadata.
     Projection(Option<ProjectionOverride>),
     ResetView,
@@ -258,6 +262,8 @@ pub struct MenuState {
     pub cast: CastMenu,
     pub sub_style: SubStyleMenu,
     pub prefs: FilePrefs,
+    /// The log conversion of the current file.
+    pub log_colors: lanterna_core::media::log_video::LogColors,
     pub subtitle_size: SubtitleSize,
     pub subtitle_background: bool,
     pub repeat: Repeat,

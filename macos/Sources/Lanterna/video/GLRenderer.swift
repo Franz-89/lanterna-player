@@ -42,7 +42,7 @@ final class GLRenderer: NSObject, RenderHost, VideoRenderer, @unchecked Sendable
     private var output = ColourOutput.sdr
     /// Whether the current file's colours are known. While not, its frames are not shown (see `colourPending`).
     private var colour = ColourCheck.decided
-    /// `video-params/gamma` of the current video, once known.
+    /// `video-out-params/gamma` of the current video, once known.
     private var gamma: String?
     /// Whether the current file has a picture.
     private var hasVideo = false
@@ -142,10 +142,19 @@ final class GLRenderer: NSObject, RenderHost, VideoRenderer, @unchecked Sendable
         }
     }
 
-    /// Colour queue: reads the video's transfer curve. Until mpv knows it (the video output is not configured
-    /// yet), the next frame asks again.
+    /// The log colour conversion was switched on or off: the picture mpv hands to the output changes its
+    /// transfer curve (the conversion tags it as SDR), so the output is chosen again.
+    func logColorsChanged() {
+        let settled = frameLock.withLock { hasVideo && colour == .decided }
+        guard settled else { return }
+        colourQueue.async { [weak self] in self?.checkColour() }
+    }
+
+    /// Colour queue: reads the transfer curve of the picture the output receives, after the video filters
+    /// (a log conversion retags it as SDR whatever the file says). Until mpv knows it (the video output is
+    /// not configured yet), the next frame asks again.
     private func checkColour() {
-        let value = try? player?.mpvProperty(name: "video-params/gamma")
+        let value = try? player?.mpvProperty(name: "video-out-params/gamma")
         guard let value, !value.isEmpty else {
             frameLock.withLock {
                 if colour == .querying { colour = .unchecked }

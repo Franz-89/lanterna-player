@@ -620,7 +620,7 @@ fn the_context_menu_has_the_cast_list_after_picture_in_picture() {
 fn the_video_submenu_holds_aspect_fill_rotation_360_and_the_screenshot() {
     let e = build(&state());
     let video = items(&e[3]);
-    assert_eq!(video.len(), 7);
+    assert_eq!(video.len(), 8);
     assert!(matches!(
         &video[0],
         Entry::Item {
@@ -643,9 +643,12 @@ fn the_video_submenu_holds_aspect_fill_rotation_360_and_the_screenshot() {
         matches!(&video[3], Entry::Submenu { label, .. } if label == i18n::text(Key::MenuRotate))
     );
     assert!(matches!(&video[4], Entry::Submenu { label, .. } if label == i18n::menu_360()));
-    assert!(matches!(video[5], Entry::Separator));
+    assert!(
+        matches!(&video[5], Entry::Submenu { label, .. } if label == i18n::text(Key::MenuLogColors))
+    );
+    assert!(matches!(video[6], Entry::Separator));
     assert!(matches!(
-        &video[6],
+        &video[7],
         Entry::Item {
             action: Action::Screenshot,
             enabled: true,

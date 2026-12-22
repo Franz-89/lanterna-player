@@ -188,6 +188,27 @@ pub fn command_capabilities(context: CommandContext) -> CommandCapabilities {
     lc::media::commands::capabilities(&context.into()).into()
 }
 
+/// A log recording format the player converts, for the Log colors menu.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LogColorFormat {
+    /// The text `Player::set_log_colors` takes.
+    pub id: String,
+    /// The name in the menu, the same in every language.
+    pub label: String,
+}
+
+/// The log recording formats, in menu order.
+#[uniffi::export]
+pub fn log_color_formats() -> Vec<LogColorFormat> {
+    lc::media::log_video::LogProfile::ALL
+        .into_iter()
+        .map(|p| LogColorFormat {
+            id: p.id().into(),
+            label: p.label().into(),
+        })
+        .collect()
+}
+
 /// Whether the path has a video or audio extension.
 #[uniffi::export]
 pub fn is_media_file(path: String) -> bool {

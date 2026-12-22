@@ -25,6 +25,8 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     var onUserSeek: (() -> Void)?
     /// An Insta360 file plays slowly and has no LRV preview to fall back to.
     var onSlow: (() -> Void)?
+    /// The log colour conversion remembered for the file could not be applied: (file name, reason).
+    var onLogColorsGone: ((String, String) -> Void)?
     /// The track list of the loaded file changed (a subtitle track was added or removed).
     var onTracks: (([Track]) -> Void)?
 
@@ -273,6 +275,10 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
 
     func onSlowPlayback() {
         DispatchQueue.main.async { [self] in onSlow?() }
+    }
+
+    func onLogColorsUnavailable(file: String, reason: String) {
+        DispatchQueue.main.async { [self] in onLogColorsGone?(file, reason) }
     }
 
     func onTracksChanged(tracks: [Track]) {

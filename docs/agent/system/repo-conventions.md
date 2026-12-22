@@ -5,9 +5,9 @@ description: Feature-folder layout shared by core and the three apps, where test
 tags: [conventions, tests, samples, layout]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T00:47:40+01:00
+timestamp: 2026-12-22T02:06:39+01:00
 covers: [core/tests/common/http.rs, core/tests/common/mod.rs, core/tests/common/paths.rs, core/tests/common/poll.rs, core/tests/integration/main.rs, core/tests/integration/support.rs, core/examples/support/**, tools/make-samples.sh, tools/make-subtitle-sync-sample.py, core/.gitignore, tools/agent_docs.py]
-src_hash: 63d3301ec6c6
+src_hash: 9b59a1ad19a1
 ---
 PURPOSE: One layout everywhere so a feature is found by the same name in core and in each app, tests sit next to the code they check, and every developer can regenerate the same synthetic media.
 ENTRY: `tools/make-samples.sh` (writes `samples/`); `core/tests/common/mod.rs` (helpers included by every test target); `core/tests/integration/main.rs` (single `integration` test target)
@@ -36,5 +36,6 @@ GOTCHAS:
 - `agent_docs.py` normalizes CRLF to LF when hashing UTF-8 text. Binary assets are hashed byte for byte.
 - Cast tests use real loopback sockets; run them single-threaded.
 - `core/tests/rendering.rs` opens a visible window on Windows and is not run in CI.
+- `core/tests/integration/spatial.rs` and the spatial test of `core/tests/rendering.rs` need `LANTERNA_SAMPLES` to hold two-view HEVC samples (`multiview.mov`, `pico-mv-hevc.mp4`) and skip without them; `core/tests/rendering.rs` log tests accept `LANTERNA_LOG_SAMPLE` (a real log recording) for the dropped-frame measurement.
 CHANGE: new core feature → folder + `tests.rs`; new media case → `tools/make-samples.sh` plus a test that uses `sample_or_skip`; new helper used by several targets → `core/tests/common/`. Verify with `bash tools/make-samples.sh && cargo test -p lanterna-core -- --test-threads=1`.
 SEE: features/camera-formats, system/architecture, system/release-ci, integrations/libmpv-api, integrations/libmpv-render, integrations/dlna-upnp, features/cast-session, features/video360

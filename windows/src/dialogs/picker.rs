@@ -75,6 +75,8 @@ fn show(owner: HWND, kind: PickKind) -> windows::core::Result<Vec<PathBuf>> {
                     (strings::video_files(), video),
                     (strings::audio_files(), audio),
                 ]
+            } else if kind == PickKind::Lut {
+                vec![(strings::text(strings::Key::LutFiles), "*.cube".into())]
             } else {
                 vec![(strings::subtitle_files(), pattern(SUBTITLE_EXTENSIONS))]
             };
@@ -92,10 +94,10 @@ fn show(owner: HWND, kind: PickKind) -> windows::core::Result<Vec<PathBuf>> {
                 .collect();
             dialog.SetFileTypes(&filters)?;
             dialog.SetFileTypeIndex(1)?;
-            let title = wide(if kind == PickKind::Media {
-                strings::open_dialog_title()
-            } else {
-                strings::load_subtitles_title()
+            let title = wide(match kind {
+                PickKind::Media => strings::open_dialog_title(),
+                PickKind::Lut => strings::text(strings::Key::LoadLutTitle),
+                PickKind::Subtitles => strings::load_subtitles_title(),
             });
             dialog.SetTitle(PCWSTR(title.as_ptr()))?;
             let options = dialog.GetOptions()?;
@@ -133,6 +135,8 @@ fn path_from_wide(wide: &[u16]) -> PathBuf {
 pub enum PickKind {
     Media,
     Subtitles,
+    /// A `.cube` colour table.
+    Lut,
 }
 
 #[cfg(test)]

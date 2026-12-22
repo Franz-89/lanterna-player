@@ -6,6 +6,7 @@ pub mod chapters;
 pub mod commands;
 pub mod formats;
 pub mod intro;
+pub mod log_video;
 pub mod next_episode;
 pub mod profile;
 pub mod skip;

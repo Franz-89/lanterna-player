@@ -140,6 +140,7 @@ impl Inner {
             shuffled,
             fill_screen,
             rotation: prefs.rotation.unwrap_or_default(),
+            log_colors: self.controller.log_colors(),
             audio_devices,
             audio_device: settings.audio_device.clone().filter(|name| name != "auto"),
             clearer_dialogue: settings.clearer_dialogue,
@@ -203,6 +204,7 @@ impl Inner {
         set("fill-screen", fill_screen.to_variant());
         set("phone-remote", state.remote_on.to_variant());
         set("rotate", NONE_I64.to_variant());
+        set("log-colors", String::new().to_variant());
         let mut available = Vec::new();
         check_availability(&entries, &mut available);
         for (name, enabled) in available {

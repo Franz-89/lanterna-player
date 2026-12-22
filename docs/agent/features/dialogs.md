@@ -5,9 +5,9 @@ description: Open-file pickers and the dark two-button confirmation dialogs on e
 tags: [dialogs, open, confirm]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T23:17:20+01:00
+timestamp: 2026-12-22T02:28:36+01:00
 covers: [windows/src/dialogs/**, windows/src/dialogs.rs, macos/Sources/Lanterna/dialogs/**, linux/src/dialogs/**, linux/src/dialogs.rs]
-src_hash: 1811d0ef7c5b
+src_hash: e7bbcfa545a9
 ---
 PURPOSE: let the user pick media (several files make one playlist) or a subtitle file, enter a direct HTTP(S) address on Windows and Linux, and answer a yes/no style question in the app's own dark look instead of a light system message box. Questions come from other features (speech download, model deletion, translation offer, cast firewall).
 ENTRY: Windows `dialogs::{pick_file, take_picked, ask, ask_with_check, ask_unless_stopped}` (`windows/src/dialogs.rs`, `dialogs/picker.rs`, `dialogs/confirm/show.rs`); Linux `Inner::{open_dialog, pick_file}` (`linux/src/dialogs/ui.rs`), `confirm::{ask, ask_linked, ask_with_check}`; macOS `AppDelegate.chooseFile` (`macos/Sources/Lanterna/app/AppDelegate+Open.swift`), `ConfirmDialog` (`macos/Sources/Lanterna/dialogs/ConfirmDialog.swift`).
@@ -37,5 +37,6 @@ GOTCHAS:
 - `windows/src/dialogs/open_files.rs` holds `App::open_paths*` (resets recent resume, thumbnails, AB loop, shows controls) and is the common entry for drops, command line, other instances and the picker; `open_external_paths` joins a burst of paths from another process.
 - macOS `DebugAsk.swift` implements `--debug-ask`: shows every confirmation one after the other without the conditions that lead to them.
 - Windows `ask` blocks the thread: never call it on the UI thread.
+- The .cube picker for log colours: `PickKind::Lut` (Windows `dialogs/picker.rs`, `*.cube` filter), `lut_dialog` (Linux `menus/ui.rs`), `loadLut` (macOS `MainMenu+Actions.swift`); a failed choice shows `log_colors_lut_error`.
 CHANGE: new question → add a `Buttons` variant and its label keys on the three platforms (`confirm::label_keys`, `Buttons::labels`, `ConfirmButtons.labels`) + strings in `shared/i18n`; new file type → `core/src/media/formats.rs` lists + the Linux filters + `MediaFiles.Filter` on macOS. Verify the `confirm/tests.rs`, `dialogs/tests.rs`, `open/tests.rs` unit tests and `--debug-ask`.
 SEE: features/series-playback, features/network-playback, features/media-formats, features/playlist, features/speech-ui-windows, features/cast-ui-windows, features/i18n, features/drawing-primitives

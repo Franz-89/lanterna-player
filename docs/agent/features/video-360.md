@@ -5,9 +5,9 @@ description: How Lanterna shows 360 and dual-fisheye video: projection detection
 tags: [360, projection, view, shader]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T01:04:53+01:00
+timestamp: 2026-12-22T03:05:16+01:00
 covers: [core/src/video360.rs, core/src/video360/projection.rs, core/src/video360/projection/detection.rs, core/src/video360/projection/matroska.rs, core/src/video360/projection/mp4.rs, core/src/video360/projection/types.rs, core/src/video360/projection/tests.rs, core/src/video360/view360.rs, core/src/video360/view360/**, core/src/video360/look.rs, core/src/video360/look/**, core/shaders/**, core/tests/integration/projection.rs, windows/src/view360.rs, windows/src/view360/**, macos/Sources/Lanterna/view360/**, macos/Tests/LanternaTests/view360/**, macos/ffi/src/view360.rs, linux/src/view360.rs, linux/src/view360/**]
-src_hash: f40e08cb4396
+src_hash: 1d56517f5235
 ---
 PURPOSE: play 360 videos (equirectangular, VR180, stereo, Insta360/DJI dual fisheye, GoPro MAX cubemap) as a perspective view the user drags, zooms and resets, on all three apps (GoPro MAX: Windows only for now, see RULES). Flat video is untouched.
 ENTRY: core `video360::projection::detect(path)` (per file, from the load hook) → `Projection`; `Player::projection`, `shown_projection`, `set_projection`, `view`, `sphere_view`, `set_view`, `rotate_view`, `zoom_view`, `reset_view` (engine/player/view.rs); `video360::view360::shader_opts`; `video360::look` maths. App side: windows/src/view360/look_ui.rs, linux/src/view360/look.rs, macos/Sources/Lanterna/view360/LookController.swift.
@@ -26,7 +26,7 @@ CONTRACT:
 - Listener: `PlayerListener::on_projection_changed`; settings `level_horizon` feeds `V360::level` (features/settings-core).
 - Menus (projection choice, level horizon, reset) live in features/menus; keys and gestures in features/input-shortcuts.
 RULES:
-- The MP4 box walker also exposes `movie_duration` for split-camera timelines. Detection reads bounded bytes: every length is checked, `MAX_STEPS` = 4096 header reads, small boxes ≤ 64 KiB; garbage returns `None`, never panics. Only extensions in `container_for_extension` (mp4 m4v mov qt 3gp 3g2 mkv webm mk3d) and Insta360/DJI names are opened.
+- The MP4 box walker also exposes `movie_duration` for split-camera timelines and `has_multilayer_hevc` (an `lhvC` box in the video sample entry, for the player's software-decoding choice, features/playback-engine). Detection reads bounded bytes: every length is checked, `MAX_STEPS` = 4096 header reads, small boxes ≤ 64 KiB; garbage returns `None`, never panics. Only extensions in `container_for_extension` (mp4 m4v mov qt 3gp 3g2 mkv webm mk3d) and Insta360/DJI names are opened.
 - A joined recording detects projection and fixed levelling from its first physical part.
 - A manual projection choice lasts one recording (`override_` cleared on the next file, kept for the LRV preview of the same recording) and restarts the view.
 - Stereo files show only one eye (top or left).

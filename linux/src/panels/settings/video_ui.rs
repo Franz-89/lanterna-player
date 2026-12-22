@@ -131,6 +131,25 @@ impl Inner {
         self.controller.rotate(degrees);
     }
 
+    /// Converts the open log recording with `choice` (from the Log colors menu).
+    pub(crate) fn set_log_colors(&self, choice: lanterna_core::media::log_video::LogColors) {
+        if let Some(loaded_at) = self.controller.media().map(|m| m.loaded_at) {
+            self.set_log_colors_for(loaded_at, choice);
+        }
+    }
+
+    /// The same for the load that reported `loaded_at` (a file dialog can return after another file began).
+    pub(crate) fn set_log_colors_for(
+        &self,
+        loaded_at: std::time::Instant,
+        choice: lanterna_core::media::log_video::LogColors,
+    ) {
+        if !self.profile().log_colors || self.s.borrow().loading > 0 {
+            return;
+        }
+        self.controller.set_log_colors(loaded_at, choice);
+    }
+
     /// The core turned the picture: the shapes that depend on it follow (the preview aspect, the
     /// compact window), and the message says how far it is turned.
     pub(crate) fn on_rotated(self: &Rc<Self>, degrees: u32, effective: u32) {
