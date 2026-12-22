@@ -236,6 +236,8 @@ pub(super) struct Shared {
     pub(super) settings: Mutex<Settings>,
     pub(super) rules: ResumeRules,
     pub(super) state: Mutex<PlaybackState>,
+    /// The user's volume and the sleep timer's fade over it; the output volume is written to mpv.
+    pub(super) volume: Mutex<crate::media::volume_fade::VolumeFade>,
     /// Last applied primary inset position. Writes are serialized by the file lock.
     pub(super) subtitle_bottom: AtomicI64,
     /// No device took the audio bitstream of this load: its audio plays decoded (`bitstream.rs`).

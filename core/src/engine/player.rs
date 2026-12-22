@@ -27,6 +27,7 @@ use crate::media::address::source_key;
 use crate::media::formats::MediaKind;
 pub use crate::media::tracks::{Track, TrackKind};
 use crate::media::tracks::{TrackChoice, TrackPrefs, choose_tracks_with_file_prefs};
+use crate::media::volume_fade::VolumeFade;
 use crate::settings::Settings;
 use crate::video360::gopro::open as gopro_open;
 use crate::video360::horizon::UpTrack;
@@ -327,8 +328,9 @@ impl Player {
             log::debug!("cannot request mpv log messages: {e}");
         }
 
+        let volume = config.settings.volume;
         let state = PlaybackState {
-            volume: f64::from(config.settings.volume),
+            volume: f64::from(volume),
             speed: 1.0,
             ..PlaybackState::default()
         };
@@ -343,6 +345,7 @@ impl Player {
             listener,
             settings: Mutex::new(config.settings),
             rules: config.resume_rules,
+            volume: Mutex::new(VolumeFade::new(f64::from(volume))),
             state: Mutex::new(state),
             subtitle_bottom: AtomicI64::new(-1),
             bitstream_declined: AtomicBool::new(false),

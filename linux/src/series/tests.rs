@@ -251,3 +251,24 @@ fn the_preview_switch_keeps_the_countdown_and_a_manual_reopen_does_not() {
     let reopened = preview + Duration::from_secs(5);
     assert!(other_load(followed, reopened));
 }
+
+#[test]
+fn while_the_sleep_pause_lasts_no_prompt_tick_runs_and_the_end_of_the_file_stops() {
+    use super::SleepHold;
+    use lanterna_core::media::file_end::{FileEnd, FileEndFacts, decide_file_end};
+    use lanterna_core::media::prompts::{TickPlan, tick_plan};
+    let ended = |held| {
+        decide_file_end(FileEndFacts {
+            sleep_stopped: held,
+            next_finished_at_end: true,
+            ..FileEndFacts::default()
+        })
+    };
+    let held = SleepHold::Pausing(1000).is_held();
+    assert_eq!(tick_plan(held, true), TickPlan::Hold);
+    assert_eq!(ended(held), FileEnd::Stop);
+    // The user resumed: nothing stays held.
+    let held = SleepHold::Paused.advance(false, 2000).is_held();
+    assert_eq!(tick_plan(held, true), TickPlan::Prompts);
+    assert_eq!(ended(held), FileEnd::Advanced);
+}

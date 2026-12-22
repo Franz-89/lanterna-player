@@ -10,7 +10,7 @@ use std::time::Duration;
 use lanterna_core::media::sleep::{
     POWER_COUNTDOWN_SECS, SleepAction, SleepSetting, power_goes_ahead, read_power_answer,
 };
-use lanterna_core::media::volume_fade::fade_allowed;
+use lanterna_core::media::volume_fade::{fade_allowed, gain_to_ask};
 
 use super::{PowerCountdown, SleepHold};
 use crate::app::state::{Inner, alive};
@@ -165,29 +165,32 @@ impl Inner {
         fired
     }
 
-    /// Sets the volume to `gain` times the user's own; 1 gives the user's volume back.
+    /// Asks the player for `gain` times the user's volume; 1 gives the user's volume back. A fade
+    /// that may not run any more (casting, passthrough, nothing open) ends too. The player keeps
+    /// the user's volume: a change made during the fade is taken at once.
     fn apply_fade(self: &Rc<Self>, gain: f64) {
         let allowed = fade_allowed(
             self.cast_active(),
             self.controller.state().audio_passthrough,
             self.s.borrow().wanted,
         );
-        let current = self.controller.state().volume;
-        // A fade that may not run any more gives the volume back.
-        let volume = self.series.borrow_mut().fade.drive(gain, allowed, current);
-        if let Some(volume) = volume {
-            // Not `Controller::set_volume`: the faded volume is never saved as the user's.
-            self.controller
-                .run("sleep fade", Some("volume"), move |p| p.set_volume(volume));
+        let gain = gain_to_ask(gain, allowed);
+        let fading = std::mem::replace(&mut self.series.borrow_mut().fading, gain < 1.0);
+        if gain >= 1.0 && !fading {
+            return;
         }
+        // Not `Controller::set_volume`: the user's volume is not touched. Another key than the
+        // user's volume, so a queued user change is never replaced by a beat.
+        self.controller
+            .run("sleep fade", Some("sleep fade"), move |p| {
+                p.set_fade_gain(gain)
+            });
     }
 
     pub(crate) fn restore_volume(self: &Rc<Self>) {
-        let current = self.controller.state().volume;
-        let base = self.series.borrow_mut().fade.restore(current);
-        if let Some(base) = base {
+        if std::mem::take(&mut self.series.borrow_mut().fading) {
             self.controller
-                .run("sleep fade", Some("volume"), move |p| p.set_volume(base));
+                .run("sleep fade", Some("sleep fade"), |p| p.set_fade_gain(1.0));
         }
     }
 

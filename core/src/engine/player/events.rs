@@ -342,7 +342,8 @@ impl Shared {
                     save_now = *v && !st.paused;
                     st.paused = *v;
                 }
-                ("volume", MpvNode::Double(v)) => st.volume = *v,
+                // The state shows the user's volume, not the faded output mpv reports.
+                ("volume", MpvNode::Double(_)) => st.volume = lock(&self.volume).user(),
                 ("mute", MpvNode::Flag(v)) => st.muted = *v,
                 ("speed", MpvNode::Double(v)) => st.speed = *v,
                 ("audio-out-params/format", value) => {

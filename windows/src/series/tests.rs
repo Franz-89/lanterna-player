@@ -163,3 +163,22 @@ fn only_another_file_counts_as_the_user_being_awake() {
     assert!(other_load(Some("a.mkv"), "b.mkv"));
     assert!(other_load(None, "a.mkv"));
 }
+
+#[test]
+fn while_the_sleep_pause_is_on_its_way_no_prompt_tick_runs_and_the_end_of_the_file_stops() {
+    use super::TickPlan;
+    use lanterna_core::media::file_end::{FileEnd, FileEndFacts, decide_file_end};
+    use lanterna_core::media::prompts::tick_plan;
+    let ended = |sleep_stopped| {
+        decide_file_end(FileEndFacts {
+            sleep_stopped,
+            next_finished_at_end: true,
+            ..FileEndFacts::default()
+        })
+    };
+    // `sleep_stopped` is what `on_series_timer` hands to the plan, with the beat's `fired`.
+    assert_eq!(tick_plan(true, true), TickPlan::Hold);
+    assert_eq!(ended(true), FileEnd::Stop);
+    assert_eq!(tick_plan(false, true), TickPlan::Prompts);
+    assert_eq!(ended(false), FileEnd::Advanced);
+}

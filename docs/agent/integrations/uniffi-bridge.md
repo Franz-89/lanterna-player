@@ -5,9 +5,9 @@ description: The Rust crate lanterna-ffi that exposes core to the Swift app thro
 tags: [uniffi, ffi, swift, macos]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T16:48:08+01:00
+timestamp: 2026-12-22T17:01:35+01:00
 covers: [macos/ffi/src/subtitles.rs, macos/ffi/tests/series_intro.rs, macos/ffi/src/lib.rs, macos/ffi/src/error.rs, macos/ffi/src/listener.rs, macos/ffi/src/mirror.rs, macos/ffi/src/sync.rs, macos/ffi/src/player.rs, macos/ffi/src/playback.rs, macos/ffi/src/media.rs, macos/ffi/src/functions.rs, macos/ffi/src/functions/**, macos/ffi/src/strings.rs, macos/ffi/src/strings/**, macos/ffi/src/cast.rs, macos/ffi/src/cast/**, macos/ffi/tests/**, macos/ffi/tools/**, macos/ffi/src/chapters.rs]
-src_hash: e5b905d5f2ef
+src_hash: b3bbc9d72616
 ---
 PURPOSE: Only macOS reaches core through a language bridge (Windows and Linux are Rust and call core directly). `lanterna-ffi` wraps core with UniFFI proc macros (no UDL) so Swift sees plain records, enums, objects and callback protocols, while core stays free of UniFFI. Everything Swift can call is listed here.
 ENTRY: `macos/ffi/src/lib.rs` (module list, `uniffi::setup_scaffolding!()`, re-exports); Swift side: generated `lanterna_ffi.swift` imported as module `LanternaCore` (never committed, see system/build-macos)
@@ -43,7 +43,7 @@ GOTCHAS:
 - `ffi/tools/swift-smoke.sh` compiles a tiny Swift program against the generated header and library and runs it (needs `samples/h264-1080p.mp4` and libmpv).
 - Tests (`macos/ffi/tests/ffi.rs`, `cast.rs`, `functions/tests.rs`, `cast/tests.rs`) need libmpv at `LANTERNA_MPV_DLL` or `/opt/homebrew/lib/libmpv.2.dylib` and skip otherwise; cast tests use core's fake DLNA renderer.
 - `macos/ffi/src/intro.rs` is `SeriesIntro` (mark, lookup, forget, cancel; observer `IntroObserver` called from worker threads with run numbers) plus `intro_audio_track`; tests in `macos/ffi/tests/series_intro.rs` on generated clips.
-- `macos/ffi/src/series.rs` wraps the core's `SkipTracker`, `NextEpisode`, `SleepTimer` and `VolumeFade` as objects around a `Mutex`, and exposes the series rules (end-of-file decision, prompt eligibility, key rule, sleep ladder, power answers, fade permission) as thin functions; Swift keeps no copy of their logic. Labels in Swift follow the generated bindings (`setCandidate(candidate:)`, `update(position:nowMs:)`).
+- `macos/ffi/src/series.rs` wraps the core's `SkipTracker`, `NextEpisode`, `SleepTimer` as objects around a `Mutex`, and exposes the series rules (end-of-file decision, prompt eligibility, key rule, sleep ladder, power answers, fade permission) as thin functions; Swift keeps no copy of their logic. Labels in Swift follow the generated bindings (`setCandidate(candidate:)`, `update(position:nowMs:)`).
 - Log colours: `Player.log_colors()` returns the text id, `Player.file_generation()` names the load and `Player.set_log_colors(generation, id)` returns the failure reason or nothing (a choice for a replaced load is dropped), `log_color_formats()` lists id and menu name, and the Swift listener implements `on_log_colors_unavailable` (features/log-video).
 CHANGE: new core API for macOS → mirror type + exported method here, then `bash macos/ffi/generate-swift.sh --debug`, then the Swift caller. New foreign callback → trait with `with_foreign` + adapter to the core trait. Verify: `cd macos/ffi && cargo test`; `swift build` after regenerating.
 SEE: system/build-macos, system/threading, integrations/libmpv-render, features/cast-session, features/cast-ui-macos, features/settings-core, features/speech-ui-macos

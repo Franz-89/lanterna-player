@@ -5,9 +5,9 @@ description: Player facade over libmpv in core: load, transport, options, state 
 tags: [core, playback, mpv]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T13:38:09+01:00
+timestamp: 2026-12-22T17:01:35+01:00
 covers: [core/src/engine.rs, core/src/engine/player.rs, core/src/engine/player/bitstream.rs, core/src/engine/player/load.rs, core/src/engine/player/transport.rs, core/src/engine/player/options.rs, core/src/engine/player/types.rs, core/src/engine/player/media_info.rs, core/src/engine/player/speed_watch.rs, core/src/engine/player/level.rs, core/src/engine/player/dialogue.rs, core/src/engine/player/view.rs, core/src/engine/player/subtitle_style.rs, core/src/engine/player/tests.rs, core/src/common/time_format.rs, core/src/common/time_format/**, core/tests/integration/playback.rs, core/tests/integration/passthrough.rs, core/tests/integration/spatial.rs]
-src_hash: c5b09b322c3d
+src_hash: 5dc25734ddcb
 ---
 PURPOSE: one UI-agnostic `Player` that all three apps drive. It owns one libmpv handle, one event thread, playback state, per-file track/option choice, resume, network source identity, the folder playlist and the 360 view. Apps only draw and marshal callbacks; they never talk to libmpv directly.
 ENTRY: `core/src/engine/player.rs` Player::new(PlayerConfig, Arc<dyn PlayerListener>) → Arc<Player>; Player::shutdown (also on Drop)
@@ -52,6 +52,7 @@ RULES:
 - `Player::is_loaded_at(loaded_at)` tells whether the open file is the load that reported that instant, for requests that must not act on another file (skip seek, next episode).
 - Before mpv is touched, `check_playable_file` refuses an unsupported RAW file (`UnsupportedRaw`) and a tracker `.mod`; an AVCHD folder passed to `Player::open` loads its first entry with that recording's EDL.
 GOTCHAS:
+- Volume is two numbers (`Shared::volume`, `media/volume_fade.rs`): the user's, written only by `Player::set_volume` and the one `PlaybackState::volume` shows and apps save, and the sleep-timer fade factor, written only by `Player::set_fade_gain`; mpv plays at their product. The observed mpv `volume` property is not read back as the user's.
 - The wakeup callback holds only the wake flag and condvar, never `Shared`: dropping the last `Arc<Shared>` inside libmpv's callback would deadlock on its wakeup lock.
 - mpv emits no `aid`/`sid` change when the new file's value equals the previous one: state is set from `FileCtx::chosen` at FILE_LOADED.
 - Per-file mpv values go through `file-local-options/...` so they reset with the next file.

@@ -11,7 +11,7 @@ use lanterna_core::media::sleep::{
     POWER_COUNTDOWN_SECS, PowerAnswer, PowerChoice, SleepAction, SleepSetting, power_goes_ahead,
     read_power_answer,
 };
-use lanterna_core::media::volume_fade::fade_allowed;
+use lanterna_core::media::volume_fade::{fade_allowed, gain_to_ask};
 use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -114,23 +114,29 @@ impl App {
         fired
     }
 
-    /// Sets the volume to `gain` times the user's own; 1 gives the user's volume back.
+    /// Asks the player for `gain` times the user's volume; 1 gives the user's volume back. A fade
+    /// that may not run any more (casting, passthrough, nothing open) ends too. The player keeps
+    /// the user's volume: a change made during the fade is taken at once.
     fn apply_fade(&mut self, gain: f64) {
         let allowed = fade_allowed(
             self.cast_active(),
             self.passthrough_active(),
             self.has_media,
         );
-        // A fade that may not run any more gives the volume back.
-        if let Some(volume) = self.series.fade.drive(gain, allowed, self.st.volume) {
-            self.engine
-                .run_keyed("volume", move |p| p.set_volume(volume));
+        let gain = gain_to_ask(gain, allowed);
+        if gain >= 1.0 && !self.series.fading {
+            return;
         }
+        self.series.fading = gain < 1.0;
+        // Another key than the user's volume: a queued user change is never replaced by a beat.
+        self.engine
+            .run_keyed("sleep fade", move |p| p.set_fade_gain(gain));
     }
 
     pub(crate) fn restore_volume(&mut self) {
-        if let Some(base) = self.series.fade.restore(self.st.volume) {
-            self.engine.run_keyed("volume", move |p| p.set_volume(base));
+        if std::mem::take(&mut self.series.fading) {
+            self.engine
+                .run_keyed("sleep fade", |p| p.set_fade_gain(1.0));
         }
     }
 
