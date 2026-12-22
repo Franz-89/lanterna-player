@@ -4,7 +4,7 @@
 
 pub(crate) mod intro;
 mod next;
-pub(crate) use next::FileEnd;
+pub(crate) use lanterna_core::media::file_end::FileEnd;
 pub(crate) mod prompts;
 mod skip;
 pub(crate) mod sleep;
@@ -14,6 +14,7 @@ use crate::platform::power::{Power, SystemPower};
 use lanterna_core::MediaProfile;
 use lanterna_core::media::chapters::{ChapterKind, skip_segments};
 use lanterna_core::media::next_episode::{NextEpisode, trigger_position};
+use lanterna_core::media::prompts::{PromptFacts, TickPlan, prompts_allowed, tick_plan};
 use lanterna_core::media::skip::SkipTracker;
 use lanterna_core::media::sleep::{SleepAction, SleepTimer};
 use std::sync::Arc;
@@ -23,15 +24,7 @@ use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 /// How often the clock of this feature runs while a file or a timer needs it.
 const TICK_MS: u32 = 250;
 
-/// What the skip prompt shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SkipShown {
-    Hidden,
-    /// The button for a chapter of this kind.
-    Offer(ChapterKind),
-    /// The message and the undo button after an automatic skip.
-    Undo(ChapterKind),
-}
+pub(crate) use lanterna_core::media::skip::SkipShown;
 
 /// The countdown before suspend or shutdown.
 pub(crate) struct PowerCountdown {
@@ -50,12 +43,6 @@ pub(crate) struct PowerCountdown {
     pub shown_secs: u32,
 }
 
-/// The volume the sleep timer is fading, and the value to give back.
-#[derive(Debug, Default)]
-pub(crate) struct Fade {
-    pub base: Option<f64>,
-}
-
 pub(crate) struct SeriesState {
     pub skip: SkipTracker,
     pub intro: intro::IntroState,
@@ -67,7 +54,8 @@ pub(crate) struct SeriesState {
     /// The timer just ran out and the pause it asked for has not been reported yet: the
     /// next-episode countdown and the end of the file are held.
     pub sleep_stopped: bool,
-    pub fade: Fade,
+    /// The sleep timer's fade is on: the player holds the user's volume and the fade's factor.
+    pub fading: bool,
     pub skip_shown: SkipShown,
     /// Text of the skip prompt's message as last shown.
     pub skip_message: Option<String>,
@@ -95,7 +83,7 @@ impl SeriesState {
             countdown: None,
             countdown_seq: 0,
             sleep_stopped: false,
-            fade: Fade::default(),
+            fading: false,
             skip_shown: SkipShown::Hidden,
             skip_message: None,
             auto_kind: None,
@@ -104,28 +92,6 @@ impl SeriesState {
             next_counting: false,
             ticking: false,
         }
-    }
-}
-
-/// What one beat of the clock does with the prompts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TickPlan {
-    /// Run the next-episode and skip ticks.
-    Prompts,
-    /// The sleep timer ran out in this beat or its pause is still on its way: no tick may start a
-    /// file; the prompts go.
-    Sleeping,
-    /// The prompts may not show: they wait and hide.
-    Held,
-}
-
-pub(crate) fn tick_plan(sleep_fired: bool, prompts_allowed: bool) -> TickPlan {
-    if sleep_fired {
-        TickPlan::Sleeping
-    } else if prompts_allowed {
-        TickPlan::Prompts
-    } else {
-        TickPlan::Held
     }
 }
 
@@ -258,7 +224,7 @@ impl App {
         (self.has_media && (skipping || next || shown))
             || self.series.sleep.is_active()
             || self.series.countdown.is_some()
-            || self.series.fade.base.is_some()
+            || self.series.fading
     }
 
     /// Whether any modal overlay panel (gear, settings, about, shortcuts, playlist, etc.) is open
@@ -269,13 +235,15 @@ impl App {
 
     /// Whether the prompts over the video may show now.
     pub(crate) fn series_prompts_allowed(&self) -> bool {
-        self.has_media
-            && !self.loading
-            && self.profile.series
-            && !self.win.is_pip()
-            && !self.cast_active()
-            && !self.st.eof_reached
-            && !self.overlay_open()
+        prompts_allowed(PromptFacts {
+            has_media: self.has_media,
+            loading: self.loading,
+            series_profile: self.profile.series,
+            pip: self.win.is_pip(),
+            casting: self.cast_active(),
+            eof_reached: self.st.eof_reached,
+            overlay_open: self.overlay_open(),
+        })
     }
 
     pub fn on_series_timer(&mut self) {
@@ -290,15 +258,9 @@ impl App {
                     self.tick_skip(now);
                 }
             }
-            // Pausing is asynchronous: no tick may start a file or skip in the beat the timer
-            // fired, and the prompts go.
-            TickPlan::Sleeping => {
-                // The countdown does not run while the pause is on its way.
-                self.series.next.hold(now);
-                self.series_hide_prompts();
-            }
-            TickPlan::Held => {
-                // Hidden prompts do not use up the automatic skip or the countdown.
+            // Pausing is asynchronous, so in the beat the timer fired no tick may start a file or
+            // seek; hidden prompts do not use up the automatic skip or the countdown.
+            TickPlan::Hold => {
                 self.series.skip.hold(now);
                 self.series.next.hold(now);
                 self.series_hide_prompts();

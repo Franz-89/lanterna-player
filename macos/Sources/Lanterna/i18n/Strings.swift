@@ -1,4 +1,5 @@
 import Foundation
+import LanternaCore
 
 /// All interface text, in the active interface language. The texts live in `shared/i18n/<lang>.toml` (shared
 /// with the Windows app) and `macos/i18n/<lang>.toml` (Mac-only texts and Mac versions of shared ones); the build
@@ -9,7 +10,32 @@ enum Strings {
     /// chooses. Written on the main thread only.
     private(set) static var language: Lang = .it
 
-    static func setLanguage(_ lang: Lang) { language = lang }
+    static func setLanguage(_ lang: Lang) {
+        language = lang
+        handOverTexts()
+    }
+
+    /// The language whose texts the Rust side holds, and the lock that guards it: text builders run on worker
+    /// threads too, and two of them must not hand the texts over at once.
+    private static var handedOver: Lang?
+    private static let handOverLock = NSLock()
+
+    /// Every text of the active language by its key name in the translation files: what the Rust side reads to
+    /// build the sentences it assembles from values (`LanternaCore.setInterfaceTexts`) and the worker threads'
+    /// questions.
+    static var allTexts: [String: String] {
+        let table = StringTables.all[language.rawValue]
+        return Dictionary(uniqueKeysWithValues: KeyNames.all.enumerated().map { ($0.element, table[$0.offset]) })
+    }
+
+    /// Gives the Rust side the texts of the active language, once per language.
+    static func handOverTexts() {
+        handOverLock.lock()
+        defer { handOverLock.unlock() }
+        guard handedOver != language else { return }
+        setInterfaceTexts(texts: allTexts)
+        handedOver = language
+    }
 
     static func text(_ key: Key) -> String { text(key, in: language) }
 
@@ -28,14 +54,6 @@ enum Strings {
         return out + rest
     }
 
-    /// A decimal number with at most two decimals, with the decimal separator of the interface language.
-    static func decimal(_ value: Double) -> String {
-        var text = String(format: "%.2f", value)
-        while text.hasSuffix("0") { text.removeLast() }
-        if text.hasSuffix(".") { text.removeLast() }
-        return text.replacingOccurrences(of: ".", with: Strings.text(.decimalSeparator))
-    }
-
     static var appName: String { text(.appName) }
     static var menu360: String { text(.menu360) }
     static var projectionAuto: String { text(.projectionAuto) }
@@ -51,10 +69,11 @@ enum Strings {
     static var insta360Preview: String { text(.osdInsta360Preview) }
     static var insta360MissingLens: String { text(.osdInsta360MissingLens) }
     static func insta360MissingTwin(file: String) -> String { format(.osdInsta360MissingTwin, ["file": file]) }
-    static func fieldOfView(_ degrees: Int) -> String { format(.fieldOfView, ["degrees": "\(degrees)"]) }
+    static func fieldOfView(_ degrees: Int) -> String { handOverTexts(); return fieldOfViewText(degrees: UInt32(degrees)) }
     /// What the compass reports to VoiceOver as its value.
     static func compassValue(heading: Int, fov: Int) -> String {
-        format(.compassHelp, ["heading": "\(heading)", "fov": "\(fov)"])
+        handOverTexts()
+        return compassHelpText(heading: UInt32(heading), fov: UInt32(fov))
     }
     static var about: String { text(.menuAbout) }
     static var settings: String { text(.menuSettings) }
@@ -115,7 +134,7 @@ enum Strings {
     static var speedNormalLabel: String { text(.speedNormal) }
     static var aspectMenu: String { text(.menuAspect) }
     static var aspectAuto: String { text(.aspectAuto) }
-    static func aspectRatio(_ label: String) -> String { format(.aspectRatio, ["label": label]) }
+    static func aspectRatio(_ label: String) -> String { handOverTexts(); return aspectRatioText(label: label) }
     static var noTracks: String { text(.menuNoTracks) }
     static var alwaysOnTop: String { text(.alwaysOnTop) }
     static var pictureInPicture: String { text(.pictureInPicture) }
@@ -132,13 +151,17 @@ enum Strings {
     static var screenshotFailed: String { text(.screenshotFailed) }
     static func seekForward(_ secs: Int) -> String { format(.macSeekForward, ["secs": "\(secs)"]) }
     static func seekBack(_ secs: Int) -> String { format(.macSeekBack, ["secs": "\(secs)"]) }
-    static func seekOffset(_ secs: Double) -> String {
-        let value = Int(secs.rounded())
-        return format(value >= 0 ? .seekOffset : .seekOffsetNegative, ["value": "\(abs(value))"])
+    static func seekOffset(_ secs: Double) -> String { handOverTexts(); return seekOffsetText(secs: secs) }
+    static func seekPercent(percent: Int, time: String) -> String {
+        handOverTexts()
+        return seekPercentText(percent: UInt8(percent), time: time)
     }
-    static func seekPercent(percent: Int, time: String) -> String { format(.osdSeekPercent, ["percent": "\(percent)", "time": time]) }
-    static func speed(_ value: Double) -> String { format(.speed, ["value": decimal(value)]) }
-    static func audioTrack(_ label: String) -> String { format(.audioTrack, ["label": label]) }
+    static func speed(_ value: Double) -> String { handOverTexts(); return speedText(factor: value) }
+    /// The normal-speed word, or the speed with the decimal separator of the interface language ("0.75×", "0,75×").
+    static func speedLabel(_ value: Double) -> String { handOverTexts(); return speedLabelText(factor: value) }
+    /// Why a translation model needs more memory: "needs N GB", the size in the language's decimal separator.
+    static func needsMemory(gib: Float) -> String { handOverTexts(); return needsMemoryText(gib: gib) }
+    static func audioTrack(_ label: String) -> String { handOverTexts(); return audioTrackText(label: label) }
     static var quit: String { text(.macQuit) }
     static var fileMenu: String { text(.macFileMenu) }
     static var open: String { text(.macOpen) }
@@ -167,15 +190,11 @@ enum Strings {
     static var lastFile: String { text(.lastFile) }
     static var firstFile: String { text(.firstFile) }
     static var subtitlesNone: String { text(.subtitlesNone) }
-    static func volume(_ percent: Double) -> String { format(.volume, ["value": "\(Int(percent.rounded()))"]) }
+    static func volume(_ percent: Double) -> String { handOverTexts(); return volumeText(percent: percent) }
     /// "Chapter 3" or "Chapter 3: Name"; `title` empty for a chapter without a meaningful name.
-    static func chapter(index: Int, title: String) -> String {
-        title.isEmpty
-            ? format(.chapter, ["number": "\(index + 1)"])
-            : format(.chapterWithTitle, ["number": "\(index + 1)", "title": title])
-    }
-    static func resume(_ seconds: Double) -> String { format(.resume, ["time": TimeFormat.clock(seconds)]) }
-    static func subtitleTrack(_ label: String) -> String { format(.subtitleTrack, ["label": label]) }
+    static func chapter(index: Int, title: String) -> String { handOverTexts(); return chapterText(index: UInt32(index), title: title) }
+    static func resume(_ seconds: Double) -> String { handOverTexts(); return resumeText(secs: seconds) }
+    static func subtitleTrack(_ label: String) -> String { handOverTexts(); return subtitleTrackText(label: label) }
 
     // Accessibility names of the controls
     static var play: String { text(.accPlay) }
@@ -205,63 +224,28 @@ enum Strings {
     }
     /// "Version 1.2.3", the way the About panel says it.
     static func aboutVersionLabel(_ version: String) -> String { format(.aboutVersionLabel, ["label": aboutVersion, "version": version]) }
-    /// A value of the seek or volume step rows: "5 s", "10 %".
-    static func seekStep(_ seconds: UInt32) -> String { format(.seekStep, ["value": "\(seconds)"]) }
-    static func volumeStep(_ percent: UInt32) -> String { format(.volumeStep, ["value": "\(percent)"]) }
+    static func seekStep(_ seconds: UInt32) -> String { handOverTexts(); return seekStepText(seconds: seconds) }
+    static func volumeStep(_ percent: UInt32) -> String { handOverTexts(); return volumeStepText(percent: percent) }
 
     /// The window title of an audio file: "Titolo – Artista", or just the title without an artist.
     static func audioWindowTitle(title: String, artist: String?) -> String {
-        guard let artist = artist?.trimmingCharacters(in: .whitespaces), !artist.isEmpty else { return title }
-        return format(.audioWindowTitle, ["title": title, "artist": artist])
+        handOverTexts()
+        return audioWindowTitleText(title: title, artist: artist) ?? title
     }
 
     /// The line under the title of an audio file: "Artista · Album", or whichever of the two exists.
     static func audioDetails(artist: String?, album: String?) -> String {
-        let artist = artist?.trimmingCharacters(in: .whitespaces) ?? ""
-        let album = album?.trimmingCharacters(in: .whitespaces) ?? ""
-        if artist.isEmpty || album.isEmpty { return artist + album }
-        return format(.audioDetails, ["artist": artist, "album": album])
+        handOverTexts()
+        return audioDetailsText(artist: artist, album: album)
     }
 
     /// Label of a track: its language name (with the title when it adds something), else the title,
     /// else "Traccia N".
     static func trackLabel(title: String?, lang: String?, id: Int64) -> String {
-        let title = title.flatMap { $0.isEmpty ? nil : $0 }
-        if let lang, !lang.isEmpty {
-            let name = languageName(lang) ?? lang.uppercased()
-            if let title, title.caseInsensitiveCompare(name) != .orderedSame, title.caseInsensitiveCompare(lang) != .orderedSame {
-                return format(.trackLabelWithTitle, ["name": name, "title": title])
-            }
-            return name
-        }
-        return title ?? format(.trackLabel, ["id": "\(id)"])
+        handOverTexts()
+        return trackLabelText(title: title, lang: lang, id: id)
     }
 
     /// Name, in the interface language, of an ISO 639-1/639-2 language code, when known.
-    static func languageName(_ code: String) -> String? {
-        let key: Key? = switch code.lowercased() {
-        case "it", "ita": .langIt
-        case "en", "eng": .langEn
-        case "fr", "fre", "fra": .langFr
-        case "de", "ger", "deu": .langDe
-        case "es", "spa": .langEs
-        case "pt", "por": .langPt
-        case "ja", "jpn": .langJa
-        case "zh", "chi", "zho": .langZh
-        case "ru", "rus": .langRu
-        case "ko", "kor": .langKo
-        case "nl", "dut", "nld": .langNl
-        case "pl", "pol": .langPl
-        case "sv", "swe": .langSv
-        case "tr", "tur": .langTr
-        case "ar", "ara": .langAr
-        case "hi", "hin": .langHi
-        case "el", "gre", "ell": .langEl
-        case "cs", "cze", "ces": .langCs
-        case "uk", "ukr": .langUk
-        case "ro", "rum", "ron": .langRo
-        default: nil
-        }
-        return key.map { text($0) }
-    }
+    static func languageName(_ code: String) -> String? { handOverTexts(); return languageNameText(code: code) }
 }

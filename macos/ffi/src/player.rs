@@ -77,6 +77,11 @@ impl Player {
         Ok(self.inner.set_volume(volume)?)
     }
 
+    /// The sleep timer's fade: the output plays at `gain` times the user's volume, which is kept.
+    pub fn set_fade_gain(&self, gain: f64) -> Res<()> {
+        Ok(self.inner.set_fade_gain(gain)?)
+    }
+
     pub fn set_muted(&self, muted: bool) -> Res<()> {
         Ok(self.inner.set_muted(muted)?)
     }

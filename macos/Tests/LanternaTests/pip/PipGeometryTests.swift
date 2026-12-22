@@ -29,12 +29,22 @@ final class PipGeometryTests: XCTestCase {
         XCTAssertEqual(PipGeometry.size(width: 400, aspect: -2), CGSize(width: 400, height: 225))
     }
 
-    func testCornerFrameStaysInsideASmallScreenAndAVeryTallVideo() {
-        let small = CGRect(x: 0, y: 0, width: 300, height: 200)
-        let f = PipGeometry.cornerFrame(in: small, aspect: 0.25)
-        XCTAssertTrue(small.contains(f))
-        let tall = PipGeometry.cornerFrame(in: screen, aspect: 0.2)
-        XCTAssertTrue(screen.contains(tall))
+    func testATallVideoIsCappedAtEightyPercentOfTheScreenHeight() {
+        let f = PipGeometry.cornerFrame(in: screen, aspect: 9.0 / 16.0)
+        XCTAssertEqual(f.height, screen.height * 0.8)
+        XCTAssertEqual(f.size, CGSize(width: 394, height: 700))
+        XCTAssertTrue(screen.contains(f))
+        // The narrowest shape: the minimum width wins over the cap, as on Windows and Linux, and the top edge stays on the screen.
+        let thin = PipGeometry.cornerFrame(in: screen, aspect: 0.2)
+        XCTAssertEqual(thin.width, Theme.pipMinW)
+        XCTAssertEqual(thin.maxY, screen.maxY)
+    }
+
+    func testARefitIsCappedToo() {
+        let frame = CGRect(x: 900, y: 40, width: 500, height: 281)
+        let f = PipGeometry.refit(frame, aspect: 9.0 / 16.0, in: screen)
+        XCTAssertEqual(f.height, 700)
+        XCTAssertTrue(screen.contains(f))
     }
 
     func testRefitKeepsWidthAndBottomRight() {

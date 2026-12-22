@@ -11,11 +11,7 @@ use crate::strings;
 /// The volume slider as a screen reader sees it: muted reads as zero, and the range ends where
 /// the player's limit does, so a volume above 100 is not reported as 100.
 pub(crate) fn volume_range(playback: &Playback, casting: bool, step: f64) -> Range {
-    let max = if casting {
-        100.0
-    } else {
-        lanterna_core::VOLUME_MAX
-    };
+    let max = lanterna_core::volume_limit(casting);
     Range {
         value: if playback.muted {
             0.0
@@ -96,6 +92,7 @@ impl App {
             }
             .to_string(),
             WidgetId::Volume => strings::acc_volume().to_string(),
+            WidgetId::Subtitles if !w.enabled => strings::subtitles_unavailable().to_string(),
             WidgetId::Subtitles => strings::acc_subtitles().to_string(),
             WidgetId::Zoom => strings::text(if w.active {
                 strings::Key::ZoomFit

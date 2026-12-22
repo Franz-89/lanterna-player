@@ -186,10 +186,10 @@ final class WindowMemoryTests: XCTestCase {
 
     func testEmptyWindowIsNeverEnlarged() {
         XCTAssertEqual(
-            Geometry.emptyContentSize(NSSize(width: 960, height: 540), in: NSSize(width: 2056, height: 1150), fraction: 0.9),
+            WindowSizing.fitted(video: NSSize(width: 960, height: 540), in: NSSize(width: 2056, height: 1150), fraction: 0.9, enlarge: false),
             NSSize(width: 960, height: 540))
         XCTAssertEqual(
-            Geometry.emptyContentSize(NSSize(width: 960, height: 540), in: NSSize(width: 800, height: 600), fraction: 0.9),
+            WindowSizing.fitted(video: NSSize(width: 960, height: 540), in: NSSize(width: 800, height: 600), fraction: 0.9, enlarge: false),
             NSSize(width: 720, height: 405))
     }
 }

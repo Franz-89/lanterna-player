@@ -2,23 +2,26 @@
 //! (`lanterna_core::cast::http::remote`) on the LAN listener the TV casting shares.
 //!
 //! Nothing here listens before [`PhoneRemote::start`]: the listener opens with the first session and
-//! closes with the last one. Swift owns the playback side: it publishes a [`PhoneState`], drains the
-//! [`PhoneCommand`]s a phone sent and runs them through the same paths as the keyboard and the bar.
+//! closes with the last one. Swift owns the playback side: it hands over what it knows of the player
+//! ([`PhoneInput`]), which the core turns into the state the phones see and uses to judge each
+//! [`PhoneCommand`] a phone sent; Swift runs the ones that pass through the same paths as the keyboard
+//! and the bar.
 //! The observer is told when commands are waiting and when a phone connected or left, so the app needs
 //! no timer while nobody is connected. Observer calls come from the server's threads with no lock held.
 
-use std::net::Ipv4Addr;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use lanterna_core as lc;
 use lc::cast::http::LanHttp;
 use lc::cast::http::remote::{
-    RemoteCommand, RemoteControl, RemoteNetwork, RemotePage, RemoteSkip, RemoteState, RemoteTrack,
+    FileWatch, RemoteCommand, RemoteControl, RemoteInput, RemoteNetwork, RemotePage, RemoteTrack,
     qr,
 };
+use lc::media::skip::SkipShown;
 
-use crate::cast::devices::is_ethernet_name;
+use crate::cast::devices::local_networks;
+use crate::sync::lock_unpoisoned;
 use crate::*;
 
 /// The one LAN listener of the process, shared by the phone remote and TV casting. It binds nothing
@@ -90,24 +93,41 @@ impl From<RemoteCommand> for PhoneCommand {
     }
 }
 
-/// The skip button the phone shows: the chapter on offer, or the undo of an automatic skip.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum PhoneSkip {
-    Intro,
-    Recap,
-    Credits,
-    Preview,
-    Undo,
+impl From<PhoneCommand> for RemoteCommand {
+    fn from(c: PhoneCommand) -> Self {
+        match c {
+            PhoneCommand::PlayPause => Self::PlayPause,
+            PhoneCommand::SeekRelative { secs } => Self::SeekRelative(secs),
+            PhoneCommand::SeekTo { secs } => Self::SeekTo(secs),
+            PhoneCommand::Volume { percent } => Self::Volume(percent),
+            PhoneCommand::Mute => Self::Mute,
+            PhoneCommand::Previous => Self::Previous,
+            PhoneCommand::Next => Self::Next,
+            PhoneCommand::CycleAudio => Self::CycleAudio,
+            PhoneCommand::CycleSubtitle => Self::CycleSubtitle,
+            PhoneCommand::Audio { id } => Self::Audio(id),
+            PhoneCommand::Subtitle { id } => Self::Subtitle(id),
+            PhoneCommand::Speed { value } => Self::Speed(value),
+            PhoneCommand::Fullscreen => Self::Fullscreen,
+            PhoneCommand::Skip => Self::Skip,
+        }
+    }
 }
 
-impl From<PhoneSkip> for RemoteSkip {
-    fn from(s: PhoneSkip) -> Self {
+/// What the skip prompt of the window shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum PhoneSkipShown {
+    Hidden,
+    Offer { kind: ChapterKind },
+    Undo { kind: ChapterKind },
+}
+
+impl From<PhoneSkipShown> for SkipShown {
+    fn from(s: PhoneSkipShown) -> Self {
         match s {
-            PhoneSkip::Intro => Self::Intro,
-            PhoneSkip::Recap => Self::Recap,
-            PhoneSkip::Credits => Self::Credits,
-            PhoneSkip::Preview => Self::Preview,
-            PhoneSkip::Undo => Self::Undo,
+            PhoneSkipShown::Hidden => Self::Hidden,
+            PhoneSkipShown::Offer { kind } => Self::Offer(kind.into()),
+            PhoneSkipShown::Undo { kind } => Self::Undo(kind.into()),
         }
     }
 }
@@ -118,35 +138,33 @@ pub struct PhoneTrack {
     pub label: String,
 }
 
-/// What the phone's page shows. Never a file path.
+/// What the app knows of the player. The core builds from it what the phone's page shows (never a
+/// file path) and decides which commands may act. `playback` is the TV's while casting.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
-pub struct PhoneState {
+pub struct PhoneInput {
     pub title: String,
-    pub media: bool,
-    pub can_seek: bool,
-    pub position: f64,
-    pub duration: f64,
-    pub paused: bool,
-    pub volume: f64,
-    pub muted: bool,
-    pub volume_enabled: bool,
-    pub volume_max: f64,
-    pub speed: f64,
-    pub speed_enabled: bool,
+    /// A file is open.
+    pub has_media: bool,
+    /// The file is still loading.
+    pub loading: bool,
+    pub profile: MediaProfile,
+    pub playback: PlaybackState,
+    /// The window controls a TV.
+    pub casting: bool,
+    pub passthrough: bool,
     pub fullscreen: bool,
-    pub can_fullscreen: bool,
-    pub previous: bool,
-    pub next: bool,
+    pub can_previous: bool,
+    pub can_next: bool,
     pub audio: Vec<PhoneTrack>,
     pub subtitles: Vec<PhoneTrack>,
-    pub audio_id: Option<i64>,
-    pub subtitle_id: Option<i64>,
-    pub skip: Option<PhoneSkip>,
+    pub skip: PhoneSkipShown,
+    /// A sheet waits for an answer on the window.
+    pub dialog_open: bool,
 }
 
-impl From<PhoneState> for RemoteState {
-    fn from(s: PhoneState) -> Self {
-        let tracks = |list: Vec<PhoneTrack>| {
+impl From<PhoneInput> for RemoteInput {
+    fn from(i: PhoneInput) -> Self {
+        let tracks = |list: Vec<PhoneTrack>| -> Vec<RemoteTrack> {
             list.into_iter()
                 .map(|t| RemoteTrack {
                     id: t.id,
@@ -154,28 +172,34 @@ impl From<PhoneState> for RemoteState {
                 })
                 .collect()
         };
-        RemoteState {
-            title: s.title,
-            media: s.media,
-            can_seek: s.can_seek,
-            position: s.position,
-            duration: s.duration,
-            paused: s.paused,
-            volume: s.volume,
-            muted: s.muted,
-            volume_enabled: s.volume_enabled,
-            volume_max: s.volume_max,
-            speed: s.speed,
-            speed_enabled: s.speed_enabled,
-            fullscreen: s.fullscreen,
-            can_fullscreen: s.can_fullscreen,
-            previous: s.previous,
-            next: s.next,
-            audio: tracks(s.audio),
-            subtitles: tracks(s.subtitles),
-            audio_id: s.audio_id,
-            subtitle_id: s.subtitle_id,
-            skip: s.skip.map(Into::into),
+        let playback = i.playback;
+        RemoteInput {
+            title: i.title,
+            has_media: i.has_media,
+            loading: i.loading,
+            profile: i.profile.into(),
+            playback: lc::PlaybackState {
+                position: playback.position,
+                duration: playback.duration,
+                paused: playback.paused,
+                volume: playback.volume,
+                muted: playback.muted,
+                speed: playback.speed,
+                audio_track: playback.audio_track,
+                subtitle_track: playback.subtitle_track,
+                ..lc::PlaybackState::default()
+            },
+            // The Mac's player state already is the TV's while casting.
+            tv: None,
+            casting: i.casting,
+            passthrough: i.passthrough,
+            fullscreen: i.fullscreen,
+            can_previous: i.can_previous,
+            can_next: i.can_next,
+            audio: tracks(i.audio),
+            subtitles: tracks(i.subtitles),
+            skip: i.skip.into(),
+            dialog_open: i.dialog_open,
         }
     }
 }
@@ -220,6 +244,8 @@ pub struct PhoneSession {
 pub struct PhoneRemote {
     observer: Arc<dyn PhoneRemoteObserver>,
     control: Mutex<Option<Arc<RemoteControl>>>,
+    /// The file (by the app's load number) the phones were shown last.
+    file: Mutex<FileWatch<i64>>,
 }
 
 #[uniffi::export]
@@ -229,6 +255,7 @@ impl PhoneRemote {
         Arc::new(PhoneRemote {
             observer,
             control: Mutex::new(None),
+            file: Mutex::new(FileWatch::default()),
         })
     }
 
@@ -241,20 +268,12 @@ impl PhoneRemote {
                 message: "the phone remote is already on".into(),
             });
         }
-        let found = (!this_mac_only)
-            .then(|| {
-                local_subnets()
-                    .into_iter()
-                    .find_map(|(address, prefix)| RemoteNetwork::new(address, prefix))
-            })
-            .flatten();
-        let (network, this_mac_only) = match found {
-            Some(network) => (network, false),
-            None => (
-                RemoteNetwork::new(Ipv4Addr::LOCALHOST, 8).expect("loopback is allowed"),
-                true,
-            ),
-        };
+        let network = RemoteNetwork::pick(if this_mac_only {
+            Vec::new()
+        } else {
+            local_networks()
+        });
+        let this_mac_only = network.is_this_computer_only();
         let words = page
             .words
             .into_iter()
@@ -283,6 +302,7 @@ impl PhoneRemote {
             code: control.code().to_owned(),
             this_mac_only,
         };
+        lock_unpoisoned(&self.file).forget();
         *self.control.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(control));
         Ok(session)
     }
@@ -295,6 +315,7 @@ impl PhoneRemote {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take();
+        lock_unpoisoned(&self.file).forget();
         drop(control);
     }
 
@@ -316,12 +337,35 @@ impl PhoneRemote {
             .unwrap_or_default()
     }
 
-    /// Sends the state to the phones (only when it changed). `revision` names the loaded file: a new one
-    /// drops the thumbnail of the old one.
-    pub fn publish(&self, state: PhoneState, revision: u64) {
+    /// Sends the state to the phones (only when it changed). `load` names the file that is open (the
+    /// app's own number for this load, `None` while none is): another one than the last call saw
+    /// drops the thumbnail of the old one. Returns the revision the phones know the file by.
+    pub fn publish(&self, input: PhoneInput, load: Option<i64>) -> u64 {
+        let revision = {
+            let mut file = lock_unpoisoned(&self.file);
+            file.observe(load);
+            file.revision()
+        };
         if let Some(control) = self.current() {
-            control.publish(state.into(), revision);
+            control.publish(RemoteInput::from(input).state(), revision);
         }
+        revision
+    }
+
+    /// What the app may do for `command` now, or `None` to drop it: nothing while a file loads, for a
+    /// file the phones did not see (`load` is the file that is open now), or behind a sheet except
+    /// play, pause, seek, volume and mute; the others are held to what the file can do. A volume or
+    /// seek comes back kept inside its range.
+    pub fn allow(
+        &self,
+        command: PhoneCommand,
+        input: PhoneInput,
+        load: Option<i64>,
+    ) -> Option<PhoneCommand> {
+        let current = lock_unpoisoned(&self.file).is_current(load);
+        RemoteInput::from(input)
+            .allow(command.into(), current)
+            .map(Into::into)
     }
 
     /// Whether a thumbnail for `revision` is still wanted (the session is on and the file did not change).
@@ -347,58 +391,6 @@ impl PhoneRemote {
             .unwrap_or_else(|e| e.into_inner())
             .clone()
     }
-}
-
-/// `(address, prefix length)` of every private IPv4 address of an up Ethernet or Wi-Fi interface (the
-/// same interfaces TV casting searches from), in the order the system lists them.
-pub(crate) fn local_subnets() -> Vec<(Ipv4Addr, u8)> {
-    let mut head: *mut libc::ifaddrs = std::ptr::null_mut();
-    // SAFETY: `head` is a valid out-pointer; the list it receives is freed below.
-    if unsafe { libc::getifaddrs(&mut head) } != 0 {
-        log::warn!("phone remote: cannot list the network interfaces");
-        return Vec::new();
-    }
-    let mut out = Vec::new();
-    let mut at = head;
-    while !at.is_null() {
-        // SAFETY: `at` is a node of the list `getifaddrs` returned, valid until `freeifaddrs`.
-        let entry = unsafe { &*at };
-        at = entry.ifa_next;
-        if entry.ifa_addr.is_null() || entry.ifa_netmask.is_null() {
-            continue;
-        }
-        let flags = entry.ifa_flags as libc::c_int;
-        if flags & libc::IFF_UP == 0 || flags & (libc::IFF_LOOPBACK | libc::IFF_POINTOPOINT) != 0 {
-            continue;
-        }
-        // SAFETY: `ifa_name` is a NUL-terminated string of the node.
-        let name = unsafe { std::ffi::CStr::from_ptr(entry.ifa_name) }.to_string_lossy();
-        if !is_ethernet_name(&name) {
-            continue;
-        }
-        // SAFETY: both pointers are not null; the family tells how to read the addresses.
-        let (address, mask) = unsafe {
-            if i32::from((*entry.ifa_addr).sa_family) != libc::AF_INET {
-                continue;
-            }
-            (
-                (*entry.ifa_addr.cast::<libc::sockaddr_in>())
-                    .sin_addr
-                    .s_addr,
-                (*entry.ifa_netmask.cast::<libc::sockaddr_in>())
-                    .sin_addr
-                    .s_addr,
-            )
-        };
-        let ip = Ipv4Addr::from(address.to_ne_bytes());
-        let prefix = u32::from_be(mask).leading_ones() as u8;
-        if ip.is_private() && !out.contains(&(ip, prefix)) {
-            out.push((ip, prefix));
-        }
-    }
-    // SAFETY: `head` came from `getifaddrs` and is not used after this.
-    unsafe { libc::freeifaddrs(head) };
-    out
 }
 
 #[cfg(test)]

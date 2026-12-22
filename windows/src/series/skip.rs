@@ -3,31 +3,10 @@
 use super::SkipShown;
 use crate::app::App;
 use crate::controls::osd::Osd;
-use crate::series::prompts::{PromptButton, is_end};
+use crate::series::prompts::PromptButton;
 use crate::strings::{self, Key};
-use lanterna_core::media::chapters::{ChapterKind, SkipSegment};
-
-/// Resolves end-prompt priority before offering or activating a skip: Next episode owns credits
-/// and preview chapters at the end of the video whenever it is shown or autoplay is eligible,
-/// including during the 500 ms chapter-detection lead and across multiple end-credits chapters.
-pub(crate) fn end_skip_yields_to_next(
-    segment: SkipSegment,
-    duration: f64,
-    next_shown: bool,
-    autoplay_eligible: bool,
-) -> bool {
-    if !is_end(segment.kind) {
-        return false;
-    }
-    if next_shown {
-        return true;
-    }
-    autoplay_eligible && duration.is_finite() && duration > 0.0 && segment.start >= duration / 2.0
-}
-
-pub(crate) fn undo_yields_to_next(kind: ChapterKind, next_shown: bool) -> bool {
-    is_end(kind) && next_shown
-}
+use lanterna_core::media::chapters::ChapterKind;
+use lanterna_core::media::skip::{end_skip_yields_to_next, undo_yields_to_next};
 
 fn skip_label(kind: ChapterKind) -> &'static str {
     strings::text(match kind {
@@ -178,41 +157,5 @@ mod tests {
             Some(strings::text(Key::SkippedIntro))
         );
         assert!(skip_button(SkipShown::Hidden, None).is_none());
-    }
-
-    #[test]
-    fn end_skip_yields_to_eligible_autoplay_before_countdown_shows() {
-        let credits = SkipSegment {
-            kind: ChapterKind::Credits,
-            start: 1300.0,
-            end: 1400.0,
-        };
-        let preview = SkipSegment {
-            kind: ChapterKind::Preview,
-            start: 1350.0,
-            end: 1400.0,
-        };
-        let intro = SkipSegment {
-            kind: ChapterKind::Intro,
-            start: 60.0,
-            end: 150.0,
-        };
-        let early_credits = SkipSegment {
-            kind: ChapterKind::Credits,
-            start: 90.0,
-            end: 180.0,
-        };
-        // Eligible autoplay suppresses credits and preview in the second half even before next_shown.
-        assert!(end_skip_yields_to_next(credits, 1400.0, false, true));
-        assert!(end_skip_yields_to_next(preview, 1400.0, false, true));
-        assert!(end_skip_yields_to_next(credits, 1400.0, true, true));
-        // Cancelling or disabling autoplay lets the end skip appear.
-        assert!(!end_skip_yields_to_next(credits, 1400.0, false, false));
-        assert!(!end_skip_yields_to_next(preview, 1400.0, false, false));
-        // Start skips and first-half credits songs do not yield before Next is shown.
-        assert!(!end_skip_yields_to_next(intro, 1400.0, true, true));
-        assert!(!end_skip_yields_to_next(early_credits, 1400.0, false, true));
-        assert!(undo_yields_to_next(ChapterKind::Credits, true));
-        assert!(!undo_yields_to_next(ChapterKind::Intro, true));
     }
 }

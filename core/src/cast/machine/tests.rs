@@ -245,3 +245,63 @@ fn lossy_hdr_conversions_warn_about_colors() {
     );
     assert_eq!(plan_notice(&[]), None);
 }
+
+#[test]
+fn a_stopped_tv_that_reports_zero_does_not_lose_the_position() {
+    let t = Instant::now();
+    let mut m = playing_machine(t);
+    m.on_tv(Tv::Position(Some(1200.0), Some(3600.0)), t);
+    m.on_tv(Tv::State(TransportState::Stopped), t);
+    assert!(!m.position_settled());
+    m.on_tv(Tv::Position(Some(0.0), None), t);
+    assert_eq!(
+        m.tick(t + STOP_DEBOUNCE),
+        vec![Effect::Leave(Leave::StoppedOnTv)]
+    );
+    assert_eq!(m.position(), 1200.0);
+}
+
+#[test]
+fn positions_from_before_the_jump_to_the_start_are_ignored() {
+    let t = Instant::now();
+    let mut m = Machine::new(1200.0, 3600.0);
+    m.on_tv(Tv::Position(Some(0.0), Some(3600.0)), t);
+    assert_eq!(m.position(), 1200.0, "still loading");
+    assert!(!m.ever_played());
+    m.on_tv(Tv::Loaded, t);
+    m.on_tv(Tv::Position(Some(1.0), None), t);
+    assert_eq!((m.position(), m.position_settled()), (1200.0, false));
+    m.on_tv(Tv::Position(Some(1198.0), None), t);
+    assert_eq!((m.position(), m.position_settled()), (1198.0, true));
+    // From here on the TV is believed, also when someone jumps back with its remote control.
+    m.on_tv(Tv::Position(Some(3.0), None), t);
+    assert_eq!(m.position(), 3.0);
+    // The same after another load.
+    m.set_position(600.0);
+    m.reload(t);
+    m.on_tv(Tv::Position(Some(0.0), None), t);
+    assert_eq!(m.position(), 600.0);
+}
+
+#[test]
+fn a_tv_that_cannot_jump_is_believed_after_a_while() {
+    let t = Instant::now();
+    let mut m = Machine::new(1200.0, 3600.0);
+    m.on_tv(Tv::Loaded, t);
+    m.on_tv(Tv::Position(Some(7.0), None), t + Duration::from_secs(7));
+    assert_eq!(m.position(), 1200.0);
+    m.on_tv(Tv::Position(Some(8.0), None), t + START_SETTLE);
+    assert_eq!(m.position(), 8.0);
+}
+
+#[test]
+fn a_jump_asked_for_while_loading_becomes_the_start_to_reach() {
+    let t = Instant::now();
+    let mut m = Machine::new(1200.0, 3600.0);
+    m.set_position(60.0);
+    m.on_tv(Tv::Loaded, t);
+    m.on_tv(Tv::Position(Some(0.0), None), t);
+    assert_eq!(m.position(), 60.0);
+    m.on_tv(Tv::Position(Some(61.0), None), t);
+    assert_eq!(m.position(), 61.0);
+}

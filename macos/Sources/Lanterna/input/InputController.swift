@@ -128,7 +128,7 @@ final class InputController {
             }
         case .volumeStep(let direction): stepVolume(by: direction)
         case .toggleMute:
-            if controls.passthroughBlocksMute() { break }
+            if controls.passthroughBlocksMute() || !controls.cast.commandsWork { break }
             let muted = !controls.state.muted
             player.setMuted(muted)
             controls.osd(muted ? Strings.muted : Strings.unmuted)
@@ -185,6 +185,7 @@ final class InputController {
     }
 
     private func seek(_ seconds: Double) {
+        guard controls.cast.commandsWork else { return }
         player()?.seekRelative(seconds)
         controls.osd(Strings.seekOffset(seconds))
     }
@@ -199,22 +200,19 @@ final class InputController {
 
     private func seekPercent(_ tenth: Int, _ player: PlayerController) {
         let duration = controls.state.duration
-        guard duration > 0 else { return }
+        guard duration > 0, controls.cast.commandsWork else { return }
         let target = Self.percentTarget(tenth: tenth, duration: duration)
         player.seek(to: target, precision: .exact)
         controls.osd(Strings.seekPercent(percent: tenth * 10, time: TimeFormat.clock(target)))
     }
 
-    /// Highest volume the keys reach, the same on every platform (the saved setting allows it too).
-    static let maxVolume = 130.0
-
-    /// The volume after `steps` steps of `step` percent, kept between 0 and `maxVolume`.
+    /// The volume after `steps` steps of `step` percent, kept between 0 and the limit of the target.
     static func steppedVolume(from base: Double, steps: Int, step: Double, casting: Bool = false) -> Double {
-        min(max(base + Double(steps) * step, 0), casting ? 100 : maxVolume)
+        min(max(base + Double(steps) * step, 0), volumeLimit(casting: casting))
     }
 
     private func stepVolume(by steps: Int) {
-        if controls.passthroughVolumeNotice() { return }
+        if controls.passthroughVolumeNotice() || !controls.cast.commandsWork { return }
         let base = requestedVolume.flatMap { Date().timeIntervalSince($0.at) < 0.5 ? $0.value : nil } ?? controls.state.volume
         let volume = Self.steppedVolume(from: base, steps: steps, step: volumeStep, casting: controls.cast.isActive)
         requestedVolume = (volume, Date())
@@ -451,7 +449,7 @@ final class InputController {
 
     private func seekWithScroll() {
         let duration = controls.state.duration
-        guard duration > 0, let player = player() else { return }
+        guard duration > 0, controls.cast.commandsWork, let player = player() else { return }
         let start = scrollStart ?? controls.state.position
         scrollStart = start
         let target = scroll.seekTarget(from: start, duration: duration)

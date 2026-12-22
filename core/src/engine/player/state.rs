@@ -46,6 +46,9 @@ pub(super) struct FileCtx {
     pub(super) eof_notified: bool,
     /// The file is parked on its last frame: no position is saved until it plays again.
     pub(super) at_end: bool,
+    /// Where a TV has got to in this file while the player waits, paused: the position to save. `None` once the
+    /// playback goes on here.
+    pub(super) elsewhere: Option<f64>,
     /// Media info gathered inside the `on_preloaded` hook, consumed at FILE_LOADED.
     pub(super) pending: Option<MediaInfo>,
     /// Tracks selected in the hook. mpv emits no `aid`/`sid` change when the value equals the
@@ -241,6 +244,8 @@ pub(super) struct Shared {
     pub(super) settings: Mutex<Settings>,
     pub(super) rules: ResumeRules,
     pub(super) state: Mutex<PlaybackState>,
+    /// The user's volume and the sleep timer's fade over it; the output volume is written to mpv.
+    pub(super) volume: Mutex<crate::media::volume_fade::VolumeFade>,
     /// Last applied primary inset position. Writes are serialized by the file lock.
     pub(super) subtitle_bottom: AtomicI64,
     /// No device took the audio bitstream of this load: its audio plays decoded (`bitstream.rs`).
@@ -255,6 +260,8 @@ pub(super) struct Shared {
     pub(super) wake: Arc<Mutex<bool>>,
     pub(super) wake_cv: Arc<Condvar>,
     pub(super) stop: AtomicBool,
+    /// A TV plays in place of this player: nothing starts here (see `Player::set_waiting`).
+    pub(super) waiting: AtomicBool,
     pub(super) v360: Mutex<V360>,
     /// Serialises changes of the 360 mode in mpv (hook thread and `set_projection`).
     pub(super) v360_apply: Mutex<()>,

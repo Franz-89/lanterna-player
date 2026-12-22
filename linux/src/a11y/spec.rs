@@ -334,12 +334,12 @@ pub(super) fn bar_spec(m: &Model, w: &Widget, bar: Rect, panel_open: bool) -> Sp
             let now = if v.muted {
                 0.0
             } else {
-                v.volume.clamp(0.0, volume_max(v.casting))
+                v.volume.clamp(0.0, lanterna_core::volume_limit(v.casting))
             };
             // No text: Orca already says the number as a percentage.
             Some(Range {
                 min: 0.0,
-                max: volume_max(v.casting),
+                max: lanterna_core::volume_limit(v.casting),
                 now,
                 text: None,
             })

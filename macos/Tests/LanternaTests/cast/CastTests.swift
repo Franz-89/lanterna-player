@@ -12,7 +12,7 @@ import Testing
     private func session(
         phase: CastPhase = .playing, position: Double = 30, duration: Double = 120, volume: Double = 40, muted: Bool = false
     ) -> CastSessionInfo {
-        CastSessionInfo(deviceName: "Salotto", phase: phase, position: position, duration: duration, volume: volume, muted: muted, leaving: false)
+        CastSessionInfo(deviceName: "Salotto", phase: phase, position: position, duration: duration, volume: volume, muted: muted, leaving: false, takesCommands: true)
     }
 
     private var local: PlaybackState {
@@ -78,7 +78,7 @@ import Testing
     }
 
     @Test func theStatusCapsuleIsCenteredAndKeepsClearOfTheMessageLine() {
-        #expect(CastStatusView.pillWidth(textWidth: 100, maxWidth: 520) == 100 + 2 * Theme.osdPadX + 4)
+        #expect(CastStatusView.pillWidth(textWidth: 100, maxWidth: 520) == 100 + 2 * Theme.osdPadX + Theme.osdPillSlack)
         #expect(CastStatusView.pillWidth(textWidth: 900, maxWidth: 520) == 520)
         #expect(CastStatusView.pillWidth(textWidth: 2000, maxWidth: 2000) == Theme.osdW)
         #expect(Theme.osdW == 760)

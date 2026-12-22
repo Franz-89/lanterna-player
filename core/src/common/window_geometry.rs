@@ -83,6 +83,25 @@ pub fn fit_fraction_size(
     (w.min(available.0.max(1)), h.min(available.1.max(1)))
 }
 
+/// Size that shows `video` at the largest scale that fits `fraction` of `area` in both directions,
+/// keeping the aspect ratio, in whole units and double precision (macOS points, which may be
+/// fractional). With `enlarge` false the video is only shrunk, never scaled above its own size.
+pub fn fit_fraction_exact(
+    video: (f64, f64),
+    area: (f64, f64),
+    fraction: f64,
+    enlarge: bool,
+) -> (f64, f64) {
+    let top = if enlarge { f64::INFINITY } else { 1.0 };
+    scaled_size(
+        video,
+        top,
+        (area.0 * fraction, area.1 * fraction),
+        (0.0, 0.0),
+        DeviceSnap::None,
+    )
+}
+
 /// Whether a scaled size is snapped to whole device pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum DeviceSnap {
@@ -256,6 +275,83 @@ pub fn pip_size(width: f64, aspect: f64, limits: &PipLimits) -> (f64, f64) {
 /// keeps the corner while the size changes.
 pub fn bottom_right_origin(work: &Rect, size: (f64, f64), margin: f64) -> (f64, f64) {
     (work.right - margin - size.0, work.bottom - margin - size.1)
+}
+
+/// The compact window is never taller than this share of the screen's height.
+pub const PIP_MAX_SCREEN_FRACTION: f64 = 0.8;
+
+/// The tallest the compact window gets on a screen `screen_height` high.
+pub fn pip_max_height(screen_height: f64) -> f64 {
+    screen_height * PIP_MAX_SCREEN_FRACTION
+}
+
+/// A window frame as its top left corner (`y` grows downwards) and its size.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Placed {
+    pub origin: (f64, f64),
+    pub size: (f64, f64),
+}
+
+/// Frame of the compact window on its first opening: as wide as `width` allows (never wider than
+/// `work` minus the margins, never below `min_width`), at most [`pip_max_height`] tall, with its
+/// bottom right corner `margin` inside the corner of `work`. Whole units, doubles (macOS points).
+pub fn pip_corner_frame(
+    work: &Rect,
+    aspect: f64,
+    width: f64,
+    margin: f64,
+    min_width: f64,
+) -> Placed {
+    let width = width.min((work.width() - 2.0 * margin).max(min_width));
+    let size = pip_size_exact(
+        width,
+        aspect,
+        min_width,
+        Some(pip_max_height(work.height())),
+    );
+    let origin = bottom_right_origin(work, size, margin);
+    placed_inside(origin, size, work)
+}
+
+/// Frame of the compact window after the video's shape changed: the same width (at most the width
+/// of `work`, at least `min_width`), the new height, the bottom right corner kept, then moved back
+/// inside `work` when it would leave it.
+pub fn pip_refit_frame(frame: &Placed, aspect: f64, work: &Rect, min_width: f64) -> Placed {
+    let width = frame.size.0.min(work.width());
+    let size = pip_size_exact(
+        width,
+        aspect,
+        min_width,
+        Some(pip_max_height(work.height())),
+    );
+    let right = frame.origin.0 + frame.size.0;
+    let bottom = frame.origin.1 + frame.size.1;
+    placed_inside((right - size.0, bottom - size.1), size, work)
+}
+
+/// [`pip_size`] in double precision, the form macOS uses (heights of at least 1).
+pub fn pip_size_exact(
+    width: f64,
+    aspect: f64,
+    min_width: f64,
+    max_height: Option<f64>,
+) -> (f64, f64) {
+    let limits = PipLimits {
+        precision: Precision::F64,
+        min_width,
+        min_height: 1.0,
+        max_height,
+    };
+    pip_size(width, aspect, &limits)
+}
+
+/// The frame of `size` whose top left corner is `origin`, moved (never resized) back inside `work`.
+fn placed_inside(origin: (f64, f64), size: (f64, f64), work: &Rect) -> Placed {
+    let center = (origin.0 + size.0 / 2.0, origin.1 + size.1 / 2.0);
+    Placed {
+        origin: place_around_center(center, size, work, WholePixels::Round),
+        size,
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

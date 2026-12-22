@@ -60,9 +60,12 @@ pub fn enable_result(
         return EnableResult::Done;
     }
     match outcome {
-        TOutcome::Declined | TOutcome::Failed(TFail::Download(_)) => EnableResult::Disable,
+        TOutcome::Declined | TOutcome::TooSlow | TOutcome::Failed(TFail::Download(_)) => {
+            EnableResult::Disable
+        }
         TOutcome::Cancelled if stopped => EnableResult::Disable,
-        TOutcome::Cancelled => EnableResult::Pending,
+        // Not ready is no refusal: the opt-in goes on and the window looks again.
+        TOutcome::Cancelled | TOutcome::NotReady => EnableResult::Pending,
         _ => EnableResult::Done,
     }
 }

@@ -1,6 +1,8 @@
 //! Generated and translated subtitles, the pure and std-only parts: the component catalog, the
 //! SRT model, the on-disk cache, the chunk planner and the clients of `whisper-server` and of the
-//! local chat server (`llama-server`). Starting processes and downloading belong to the app.
+//! local chat server (`llama-server`); and, with the `pinned-download` feature, the worker threads
+//! of the two runs ([`worker`], [`translate_worker`]) over what an application gives them
+//! ([`platform`]).
 
 pub mod auto_translate;
 pub mod cache;
@@ -8,20 +10,30 @@ pub mod catalog;
 pub mod coord;
 pub mod events;
 pub mod generation;
+pub mod hardware;
 pub mod http;
 pub mod install;
 pub mod lang;
 pub mod model_policy;
 pub mod planner;
+#[cfg(feature = "pinned-download")]
+pub mod platform;
 pub mod process;
-#[cfg(unix)]
+pub mod run;
 pub mod runtime;
+#[cfg(feature = "pinned-download")]
+mod server;
 pub mod sidecar;
 pub mod source;
 pub mod srt;
+pub mod texts;
 pub mod translate;
+#[cfg(feature = "pinned-download")]
+pub mod translate_worker;
 pub mod translation;
 pub mod whisper;
+#[cfg(feature = "pinned-download")]
+pub mod worker;
 
 use thiserror::Error;
 

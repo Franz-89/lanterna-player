@@ -5,18 +5,19 @@
 use lanterna_core::speech::model_policy::{self, TranslationPolicy};
 use lanterna_core::speech::{TranslationChoice, TranslationModel};
 
+#[cfg(test)]
+pub use lanterna_core::speech::model_policy::CpuReason;
 pub use lanterna_core::speech::model_policy::{
-    AUTO_ACCURATE_VRAM, CalibrationOutcome, Capacity, CpuFacts, CpuReason, CpuState,
-    DebugOverrides, LIGHT_MIN_VRAM, Placement, Plan, Why, apply, calibration_limit, capacity,
-    cpu_requirements, cpu_state, effective_cpu_check, effective_speech_choice,
-    speech_accurate_fits, to_save,
+    AUTO_ACCURATE_VRAM, Capacity, CpuFacts, CpuState, DebugOverrides, LIGHT_MIN_VRAM, Placement,
+    Plan, Why, capacity, cpu_requirements, cpu_state, effective_cpu_check, effective_speech_choice,
+    speech_accurate_fits,
 };
 
 #[cfg(test)]
 pub use lanterna_core::speech::model_policy::CALIBRATION_MAX_SECS;
 
 /// Windows runs the translation on the processor when the graphics card cannot hold the light model.
-const POLICY: TranslationPolicy = TranslationPolicy::CpuFallback;
+pub const POLICY: TranslationPolicy = TranslationPolicy::CpuFallback;
 
 /// Whether `model` can run on `cap` and where, or the real reason it cannot.
 pub fn availability(model: TranslationModel, cap: &Capacity) -> Result<Placement, Why> {

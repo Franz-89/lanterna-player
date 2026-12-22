@@ -394,31 +394,30 @@ pub fn translate_failure(e: &SpeechError) -> TranslateFail {
 }
 
 /// A failure that retrying cannot fix. The translation stops at once. An answer that cannot be
-/// understood is always final; an error status from the server is final only when it is one of
-/// `final_statuses` (a platform that has a server whose refusal means "stop" lists them).
-pub fn is_final(fail: TranslateFail, final_statuses: &[u16]) -> bool {
+/// understood is always final, and so is a server that refuses (401, 403) or does not know the model
+/// (404); a server that is busy or failing may answer the next request.
+pub fn is_final(fail: TranslateFail) -> bool {
     match fail {
         TranslateFail::Network | TranslateFail::Timeout => false,
-        TranslateFail::Server(code) => final_statuses.contains(&code),
+        TranslateFail::Server(code) => matches!(code, 401 | 403 | 404),
         TranslateFail::Other => true,
     }
 }
 
 /// What to say in the log about a failed request: the status and a fixed short reason, or the plain
 /// description of a transport error. Never the body of an answer, which may repeat what was sent.
-/// `reason_for` names the statuses the platform's server speaks about in its own words; the others
-/// get the common reason.
-pub fn describe_failure(
-    e: &SpeechError,
-    reason_for: impl Fn(u16) -> Option<&'static str>,
-) -> String {
+pub fn describe_failure(e: &SpeechError) -> String {
     match e {
         SpeechError::Status { code, .. } => {
-            let reason = reason_for(*code).unwrap_or(match code {
+            let reason = match code {
+                401 => "key refused",
+                403 => "forbidden",
+                404 => "model or address not found",
+                429 => "too many requests",
                 300..=399 => "redirect not followed",
                 500..=599 => "server error",
                 _ => "request refused",
-            });
+            };
             format!("status {code} ({reason})")
         }
         other => other.to_string(),

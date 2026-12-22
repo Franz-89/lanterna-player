@@ -7,72 +7,39 @@ use crate::dialogs::{self, Buttons};
 use crate::platform::power::Power;
 use crate::strings::{self, Key};
 use crate::video::engine::CoreEvent;
-use lanterna_core::media::sleep::{POWER_COUNTDOWN_SECS, SLEEP_MINUTES, SleepAction, SleepSetting};
+use lanterna_core::media::sleep::{
+    POWER_COUNTDOWN_SECS, PowerAnswer, PowerChoice, SleepAction, SleepSetting, power_goes_ahead,
+    read_power_answer,
+};
+use lanterna_core::media::volume_fade::{fade_allowed, gain_to_ask};
 use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use windows::Win32::Foundation::HWND;
 
-/// The settings the sleep key goes through, in order.
-pub(crate) const LADDER: [SleepSetting; 7] = [
-    SleepSetting::Off,
-    SleepSetting::Minutes(SLEEP_MINUTES[0]),
-    SleepSetting::Minutes(SLEEP_MINUTES[1]),
-    SleepSetting::Minutes(SLEEP_MINUTES[2]),
-    SleepSetting::Minutes(SLEEP_MINUTES[3]),
-    SleepSetting::EndOfFile,
-    SleepSetting::EndOfPlaylist,
-];
-
-/// The next setting of the sleep key: off, the minutes, the end of the file, the end of the
-/// playlist, off again.
-pub(crate) fn next_setting(current: SleepSetting) -> SleepSetting {
-    let at = LADDER.iter().position(|s| *s == current).unwrap_or(0);
-    LADDER[(at + 1) % LADDER.len()]
-}
-
 /// What the user sees about the timer in words: the menu label and the message of a change.
 pub(crate) fn setting_text(setting: SleepSetting, minutes_left: Option<u32>) -> String {
     match setting {
         SleepSetting::Off => strings::text(Key::OsdSleepOff).into(),
-        SleepSetting::Minutes(m) => strings::text_with(
+        SleepSetting::Minutes(_) => strings::text_with(
             Key::OsdSleepMinutes,
-            &[("minutes", &minutes_left.unwrap_or(m).to_string())],
+            &[(
+                "minutes",
+                &setting.label_minutes(minutes_left).unwrap_or(0).to_string(),
+            )],
         ),
         SleepSetting::EndOfFile => strings::text(Key::OsdSleepEndFile).into(),
         SleepSetting::EndOfPlaylist => strings::text(Key::OsdSleepEndPlaylist).into(),
     }
 }
 
-/// How the countdown dialog ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PowerAnswer {
-    /// "Do it now".
-    Now,
-    /// Cancel, Esc, or the dialog could not be shown: the PC stays on.
-    Cancelled,
-    /// The 30 s ran out and the app closed the dialog.
-    Expired,
-}
-
-/// Reads the dialog: `chosen` is the pressed button (0 Cancel, 1 Do it now) or `None` for Esc or a
-/// closed dialog; `withdrawn` is whether the app closed it at the deadline. Only an explicit
-/// "Do it now" or an unanswered deadline carries the action out.
-pub(crate) fn read_power_answer(chosen: Option<usize>, withdrawn: bool) -> PowerAnswer {
+/// Which button of the countdown dialog was pressed (0 Cancel, 1 Do it now); `None` for Esc or a
+/// dialog closed without one.
+pub(crate) fn power_choice(chosen: Option<usize>) -> PowerChoice {
     match chosen {
-        Some(1) => PowerAnswer::Now,
-        Some(_) => PowerAnswer::Cancelled,
-        None if withdrawn => PowerAnswer::Expired,
-        None => PowerAnswer::Cancelled,
-    }
-}
-
-/// Whether an answer carries the action out, given whether the deadline passed.
-pub(crate) fn power_goes_ahead(answer: PowerAnswer, deadline_passed: bool) -> bool {
-    match answer {
-        PowerAnswer::Now => true,
-        PowerAnswer::Cancelled => false,
-        PowerAnswer::Expired => deadline_passed,
+        Some(1) => PowerChoice::Now,
+        Some(_) => PowerChoice::Cancel,
+        None => PowerChoice::Closed,
     }
 }
 
@@ -81,11 +48,6 @@ pub(crate) fn power_goes_ahead(answer: PowerAnswer, deadline_passed: bool) -> bo
 /// places) is not: nobody opened anything.
 pub(crate) fn other_load(counting: Option<&str>, loaded: &str) -> bool {
     counting != Some(loaded)
-}
-
-/// Whether the volume may fade: not while casting, with passthrough audio or with nothing open.
-pub(crate) fn fade_allowed(casting: bool, passthrough: bool, open: bool) -> bool {
-    !casting && !passthrough && open
 }
 
 /// Carries out an action that stops the PC.
@@ -121,7 +83,7 @@ impl App {
     }
 
     pub(crate) fn cycle_sleep_timer(&mut self) {
-        let next = next_setting(self.series.sleep.setting());
+        let next = self.series.sleep.setting().next();
         self.set_sleep_timer(next);
     }
 
@@ -152,30 +114,29 @@ impl App {
         fired
     }
 
-    /// Sets the volume to `gain` times the user's own; 1 gives the user's volume back.
+    /// Asks the player for `gain` times the user's volume; 1 gives the user's volume back. A fade
+    /// that may not run any more (casting, passthrough, nothing open) ends too. The player keeps
+    /// the user's volume: a change made during the fade is taken at once.
     fn apply_fade(&mut self, gain: f64) {
-        if gain >= 1.0 {
-            self.restore_volume();
-            return;
-        }
-        if !fade_allowed(
+        let allowed = fade_allowed(
             self.cast_active(),
             self.passthrough_active(),
             self.has_media,
-        ) {
-            // A fade that was running gives the volume back.
-            self.restore_volume();
+        );
+        let gain = gain_to_ask(gain, allowed);
+        if gain >= 1.0 && !self.series.fading {
             return;
         }
-        let base = *self.series.fade.base.get_or_insert(self.st.volume);
-        let volume = base * gain;
+        self.series.fading = gain < 1.0;
+        // Another key than the user's volume: a queued user change is never replaced by a beat.
         self.engine
-            .run_keyed("volume", move |p| p.set_volume(volume));
+            .run_keyed("sleep fade", move |p| p.set_fade_gain(gain));
     }
 
     pub(crate) fn restore_volume(&mut self) {
-        if let Some(base) = self.series.fade.base.take() {
-            self.engine.run_keyed("volume", move |p| p.set_volume(base));
+        if std::mem::take(&mut self.series.fading) {
+            self.engine
+                .run_keyed("sleep fade", |p| p.set_fade_gain(1.0));
         }
     }
 
@@ -234,7 +195,7 @@ impl App {
                     log::warn!("cannot show the sleep countdown dialog: {e}");
                     Some(0)
                 });
-                let answer = read_power_answer(chosen, flag.load(Ordering::SeqCst));
+                let answer = read_power_answer(power_choice(chosen), flag.load(Ordering::SeqCst));
                 events.push(CoreEvent::PowerAnswer(id, answer));
             });
         if let Err(e) = spawned {

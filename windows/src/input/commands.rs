@@ -98,7 +98,7 @@ impl App {
                     return;
                 }
                 let dur = self.view_duration();
-                if dur > 0.0 {
+                if dur > 0.0 && self.commands_work() {
                     let target = dur * f64::from(n.min(9)) / 10.0;
                     if self.seek_to(target, SeekPrecision::Exact) {
                         self.osd(Osd::Message(strings::seek_percent(
@@ -138,7 +138,12 @@ impl App {
                 if !self.profile.volume {
                     return;
                 }
-                let v = input::stepped_volume(self.st.volume, d, self.settings.volume_step);
+                let v = lanterna_core::step_volume(
+                    self.st.volume,
+                    d,
+                    self.settings.volume_step,
+                    lanterna_core::volume_limit(self.cast_active()),
+                );
                 self.set_volume(v, d > 0);
             }
             Command::ToggleMute => {

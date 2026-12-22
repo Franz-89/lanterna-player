@@ -16,6 +16,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use lanterna_core::speech::lang;
+use lanterna_core::speech::translate_worker::{self, Source};
 use lanterna_core::{MediaInfo, Player, TrackKind};
 
 use crate::app::App;
@@ -23,9 +24,8 @@ use crate::menus::menu::{TranslateMenu, TranslateRun};
 use crate::speech::auto::FollowAction;
 use crate::speech::gpu::Hardware;
 use crate::speech::logic::{self, TranslateAvail};
-use crate::speech::translate::{self, Source};
-use crate::speech::worker::Handle;
-use crate::speech::{TFail, TOutcome, TPhase, TranslateEvent};
+use crate::speech::platform::{Handle, TranslationConfig, WindowsPlatform};
+use crate::speech::{SpeechEvent, TFail, TOutcome, TPhase, TranslateEvent};
 use crate::strings::{self, Key};
 use crate::video::engine::CoreEvent;
 
@@ -276,16 +276,14 @@ impl App {
             .position
             .store(self.st.position.to_bits(), Ordering::SeqCst);
 
-        let config = translate::Config {
+        let config = TranslationConfig {
             session,
-            owner: self.hwnd.0 as isize,
             silent,
             setup_only,
             choice: self.settings.translation_choice,
             hardware,
             cpu_check: self.translation_cpu_check().cloned(),
             force_calibration,
-            events: Arc::clone(&self.events),
             media: PathBuf::from(&path),
             duration,
             ffmpeg,
@@ -295,8 +293,7 @@ impl App {
             target: target.clone(),
             target_name: target_name.to_string(),
             position: Arc::clone(&self.translate.position),
-            stop: Arc::clone(&handle.stop),
-            slot: Arc::clone(&handle.slot),
+            handle: handle.clone(),
             save_next_to_video: self.settings.save_subtitles_next_to_video,
             feed: Arc::clone(&self.speech.feed),
         };
@@ -323,7 +320,7 @@ impl App {
             calibrating: false,
         });
         match source {
-            SubtitleSource::Generated(key) => self.translate_spawn(translate::Config {
+            SubtitleSource::Generated(key) => self.translate_spawn(TranslationConfig {
                 source: Source::Generated { key: key.clone() },
                 source_tag: key,
                 ..config
@@ -334,25 +331,29 @@ impl App {
     }
 
     /// An external or embedded track: ask the player which stream it is, then start.
-    fn translate_resolve_source(&mut self, config: translate::Config, id: i64) {
+    fn translate_resolve_source(&mut self, config: TranslationConfig, id: i64) {
         let session = config.session;
         // The config waits on the window thread for the answer of the player thread.
         self.translate.pending_source = Some(config);
-        let events = Arc::clone(&self.events);
+        let (events, file) = (Arc::clone(&self.events), crate::speech::file_session());
         self.engine
             .run("find the subtitle to translate", move |p: &Player| {
                 let found = resolve_source(p, id);
-                events.push(CoreEvent::Translate(TranslateEvent::Source {
-                    session,
-                    source: found,
-                }));
+                events.push(CoreEvent::Speech(SpeechEvent::Translate(
+                    TranslateEvent::Source {
+                        session,
+                        file,
+                        source: found,
+                    },
+                )));
                 Ok(())
             });
     }
 
-    fn translate_spawn(&mut self, config: translate::Config) {
+    fn translate_spawn(&mut self, config: TranslationConfig) {
         let session = config.session;
-        if let Err(e) = translate::spawn(config) {
+        let platform = WindowsPlatform::new(Arc::clone(&self.events), self.hwnd);
+        if let Err(e) = translate_worker::spawn(platform, config) {
             log::warn!("translate: cannot start the thread: {e}");
             self.translate.run = None;
             self.auto_finished(session, TOutcome::Failed(TFail::Unknown), false);
@@ -510,11 +511,13 @@ impl App {
             let select = select && !takeover.is_some_and(|flag| flag.load(Ordering::SeqCst));
             let added = p.replace_external_subtitle(&remove, &file, &title, select);
             let id = added.as_ref().ok().copied().flatten();
-            events.push(CoreEvent::Translate(TranslateEvent::TrackAdded {
-                path,
-                file: file_session,
-                id,
-            }));
+            events.push(CoreEvent::Speech(SpeechEvent::Translate(
+                TranslateEvent::TrackAdded {
+                    path,
+                    file: file_session,
+                    id,
+                },
+            )));
             added.map(|_| ())
         });
     }
@@ -549,14 +552,16 @@ impl App {
 
     pub(crate) fn on_translate_event(&mut self, event: TranslateEvent) {
         match event {
-            TranslateEvent::Source { session, source } if self.translate_run_is(session) => {
+            TranslateEvent::Source {
+                session, source, ..
+            } if self.translate_run_is(session) => {
                 let pending = self
                     .translate
                     .pending_source
                     .take()
                     .filter(|c| c.session == session);
                 match (source, pending) {
-                    (Ok((source, tag)), Some(config)) => self.translate_spawn(translate::Config {
+                    (Ok((source, tag)), Some(config)) => self.translate_spawn(TranslationConfig {
                         source: Source::Track(source),
                         source_tag: tag,
                         ..config
@@ -661,7 +666,7 @@ impl App {
             } => self.on_hardware(hardware, definitive),
             TranslateEvent::Readiness {
                 request,
-                model,
+                model: Some(model),
                 missing,
             } => self.auto_readiness(request, model, missing),
             TranslateEvent::Calibrating { session } if self.translate_run_is(session) => {

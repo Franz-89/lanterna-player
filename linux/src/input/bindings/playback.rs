@@ -1,6 +1,7 @@
 //! Keyboard rows of playback, seeking, volume and subtitles.
 
 use super::super::*;
+use lanterna_core::settings::choices::{DELAY_STEP_AUDIO_MS, DELAY_STEP_SUB_MS};
 
 use Command as C;
 use Key::Char as Ch;
@@ -276,14 +277,14 @@ pub(super) static ROWS: &[Binding] = &[
     row(
         Ch('g'),
         Shift,
-        C::AudioDelay(-50),
+        C::AudioDelay(-DELAY_STEP_AUDIO_MS),
         T::Volume,
         Text::ShortcutAudioDelay,
     ),
     row(
         Ch('h'),
         Shift,
-        C::AudioDelay(50),
+        C::AudioDelay(DELAY_STEP_AUDIO_MS),
         T::Volume,
         Text::ShortcutAudioDelay,
     ),
@@ -312,14 +313,14 @@ pub(super) static ROWS: &[Binding] = &[
     row(
         Ch('g'),
         Plain,
-        C::SubtitleDelay(-100),
+        C::SubtitleDelay(-DELAY_STEP_SUB_MS),
         T::Subtitles,
         Text::ShortcutSubDelay,
     ),
     row(
         Ch('h'),
         Plain,
-        C::SubtitleDelay(100),
+        C::SubtitleDelay(DELAY_STEP_SUB_MS),
         T::Subtitles,
         Text::ShortcutSubDelay,
     ),
