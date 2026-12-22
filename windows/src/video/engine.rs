@@ -15,7 +15,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use lanterna_core::library::playlist::{
-    OpenSelection, OpenSelectionPolicy, natural_cmp, prepare_open,
+    OpenSelection, OpenSelectionPolicy, OpenTarget, natural_cmp, prepare_open, split_addresses,
 };
 use lanterna_core::media::profile::WindowLayout;
 use lanterna_core::video360::insta360::full_resolution_offer;
@@ -661,12 +661,18 @@ fn open_selection(
     if lock(&shared.queue).closed {
         return Err(CoreError::Shutdown);
     }
-    if let [path] = paths.as_slice()
-        && let Some(address) = lanterna_core::media::address::from_path(path)
-    {
-        *lock(&shared.burst) = OpenBurst::default();
-        return player.open_address(address).map(|()| false);
+    let (target, notice) = split_addresses(paths);
+    if let Some(notice) = notice {
+        events.push(CoreEvent::Error(notice.to_string()));
     }
+    let paths = match target {
+        OpenTarget::Nothing => return Ok(false),
+        OpenTarget::Address(address) => {
+            *lock(&shared.burst) = OpenBurst::default();
+            return player.open(&address).map(|()| false);
+        }
+        OpenTarget::Files(paths) => paths,
+    };
     let usable = prepare_open(
         paths,
         OpenSelectionPolicy {

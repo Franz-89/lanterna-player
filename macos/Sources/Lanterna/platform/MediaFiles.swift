@@ -87,14 +87,15 @@ enum MediaFiles {
         }
     }
 
-    /// The request for the paths on the command line: an address as the first argument opens on its own; otherwise the
-    /// files (an address among them is left out) go through the same preparation as Finder and drops, so unsupported
-    /// ones are dropped and one file keeps its folder as the playlist.
+    /// The request for the paths on the command line, told apart by the core as on the other apps: files win over
+    /// addresses, else the first address opens on its own. The files go through the same preparation as Finder and
+    /// drops, so unsupported ones are dropped and one file keeps its folder as the playlist.
     static func request(fromArguments arguments: [String]) -> OpenRequest? {
-        guard let first = arguments.first else { return nil }
-        if SourceName.isAddress(first) { return .single(first) }
-        let files = arguments.filter { !SourceName.isAddress($0) }
-        switch prepareOpenFiles(paths: files) {
+        let split = splitOpenRequest(paths: arguments)
+        if let notice = split.notice { Log.error(notice) }
+        if let address = split.address { return .single(address) }
+        if split.files.isEmpty { return nil }
+        switch prepareOpenFiles(paths: split.files) {
         case .single(let path): return .single(path)
         case .playlist(let paths): return .playlist(paths)
         }

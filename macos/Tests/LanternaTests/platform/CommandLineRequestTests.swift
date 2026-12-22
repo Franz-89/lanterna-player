@@ -35,4 +35,9 @@ final class CommandLineRequestTests: XCTestCase {
         let paths = try makeFiles(["a.mkv", "b.mkv"])
         XCTAssertEqual(MediaFiles.request(fromArguments: [paths[0], "https://example.com/x.mp4", paths[1]]), .playlist(paths))
     }
+
+    func testFilesWinOverAnAddressThatComesFirst() throws {
+        let paths = try makeFiles(["a.mkv", "b.mkv"])
+        XCTAssertEqual(MediaFiles.request(fromArguments: ["https://example.com/x.mp4"] + paths), .playlist(paths))
+    }
 }
