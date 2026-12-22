@@ -394,7 +394,8 @@ final class SettingsGeometryTests: XCTestCase {
 
     func testAPointInARowIsThatRowInPanelSpace() throws {
         let (window, panel) = makeWindow()
-        // The next chevron of the audio language row.
+        // The next chevron of the audio language row, which starts below the visible part of the panel.
+        panel.model.scrollBy(100)
         let row = panel.model.rows.firstIndex { $0.id == .audioLanguage }!
         let chevron = panel.model.controlRect(row)
         let target = NSPoint(x: chevron.maxX - 20, y: chevron.midY)
@@ -454,7 +455,8 @@ final class SettingsAccessibilityAndClickTests: XCTestCase {
 
     func testClickingAChevronChangesTheValueAndNeverClosesThePanel() throws {
         let (window, panel, outcomes) = makePanel()
-        // The next chevron of the audio language row.
+        // The next chevron of the audio language row, which starts below the visible part of the panel.
+        panel.model.scrollBy(100)
         let row = panel.model.rows.firstIndex { $0.id == .audioLanguage }!
         let chevron = panel.model.controlRect(row)
         let point = NSPoint(x: panel.frame.minX + chevron.maxX - 20, y: window.contentView!.bounds.height - 12 - chevron.midY)
