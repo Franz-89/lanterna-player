@@ -172,7 +172,7 @@ impl App {
             return;
         };
         let path = info.path.clone();
-        let cache = self.speech.dirs.subtitles.join("sync");
+        let cache = self.speech.dirs().subtitles.join("sync");
         let stop = Arc::new(AtomicBool::new(false));
         self.subtitle_sync.job = Some(Job {
             stop: Arc::clone(&stop),
@@ -245,7 +245,7 @@ impl App {
     }
 
     pub(crate) fn undo_subtitle_sync(&mut self) {
-        self.auto_user_chose_subtitle();
+        self.speech_tell(crate::speech::Input::UserChoseSubtitle);
         let Some(load) = self.subtitle_load() else {
             return;
         };
@@ -282,7 +282,7 @@ impl App {
                 self.show_sync_progress(percent);
             }
             Event::Ready(stop, request, synced) if self.active_subtitle_sync(&stop) => {
-                self.auto_user_chose_subtitle();
+                self.speech_tell(crate::speech::Input::UserChoseSubtitle);
                 let events = Arc::clone(&self.events);
                 let title = strings::text(Key::SubtitleSyncTrack).to_string();
                 self.engine.run("apply synchronized subtitles", move |p| {

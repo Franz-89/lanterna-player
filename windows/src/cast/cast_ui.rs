@@ -308,9 +308,8 @@ impl App {
         self.restore_volume();
         // Casting and the speech work compete for the same disk, ffmpeg and graphics card: whatever generates
         // or translates subtitles stops (with its servers), and does not come back by itself.
-        self.speech_cancel(false);
+        self.speech_tell(crate::speech::Input::StopAll);
         self.cancel_subtitle_sync(false);
-        self.translate_cancel(false);
         self.cast.active = Some(active);
         // The picture stays where it is while the TV plays; the file is not unloaded.
         self.engine.run("pause for casting", |p| p.set_paused(true));
@@ -386,7 +385,7 @@ impl App {
         }
         self.sync_bar();
         if resume != Resume::NewFile {
-            self.auto_check();
+            self.speech_surroundings_changed();
         }
     }
 

@@ -9,7 +9,7 @@ use lanterna_core::speech::{TranslationChoice, TranslationModel};
 pub use lanterna_core::speech::model_policy::CpuReason;
 pub use lanterna_core::speech::model_policy::{
     AUTO_ACCURATE_VRAM, Capacity, CpuFacts, CpuState, DebugOverrides, LIGHT_MIN_VRAM, Placement,
-    Plan, Why, capacity, cpu_requirements, cpu_state, effective_cpu_check, effective_speech_choice,
+    Why, cpu_requirements, cpu_state, effective_cpu_check, effective_speech_choice,
     speech_accurate_fits,
 };
 
@@ -28,12 +28,6 @@ pub fn availability(model: TranslationModel, cap: &Capacity) -> Result<Placement
 /// `Auto` without modifying the saved setting.
 pub fn effective_choice(saved: TranslationChoice, cap: &Capacity) -> TranslationChoice {
     model_policy::effective_choice(saved, cap, POLICY)
-}
-
-/// Picks the translation model and placement for `choice` on `cap`, or `None` when local translation
-/// cannot run on this PC.
-pub fn choose(choice: TranslationChoice, cap: &Capacity) -> Option<Plan> {
-    model_policy::choose_translation(choice, cap, POLICY)
 }
 
 #[cfg(test)]

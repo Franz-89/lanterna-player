@@ -122,7 +122,8 @@ impl App {
         let text =
             if self.has_media && !self.loading && self.profile.subtitles && !self.win.is_pip() {
                 syncing.as_deref().or_else(|| {
-                    self.auto_working()
+                    self.speech
+                        .working()
                         .then(|| strings::text(Key::TranslateWorking))
                 })
             } else {

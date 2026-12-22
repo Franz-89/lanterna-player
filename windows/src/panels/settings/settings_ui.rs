@@ -94,7 +94,7 @@ impl App {
         }
         self.show_overlay(OverlayKind::Settings, |app| {
             SPACE.with(|c| c.borrow_mut().forget());
-            app.hardware_probe();
+            app.speech_tell(crate::speech::Input::HardwareWanted);
             let rows = app.settings_rows();
             app.with_ui(|ui| ui.open_settings(rows));
         });
@@ -134,18 +134,9 @@ impl App {
         self.sync_bar();
         self.animate(Target::Settings, 0.0, theme::SETTINGS_FADE);
         self.notify_overlay_closed();
-        self.auto_check();
+        self.speech_surroundings_changed();
         self.schedule_idle();
         self.flush();
-    }
-
-    pub(super) fn models_view(&self) -> settings_panel::ModelsView {
-        settings_panel::ModelsView::from_hardware(
-            self.auto.hardware.clone(),
-            crate::speech::gpu::available_ram(),
-            self.translation_cpu_check(),
-        )
-        .with_calibrating(self.translate.calibrating())
     }
 
     /// The rows of the panel for the current settings and the space the speech models use.
@@ -183,33 +174,28 @@ impl App {
             }
             Outcome::Changed(change) if change.row == RowId::SpeechSpace => {
                 SPACE.with(|c| c.borrow_mut().watch_from(Instant::now()));
-                self.speech_delete_models()
+                self.speech_tell(crate::speech::Input::DeleteModels)
             }
             Outcome::Changed(change) if change.row == RowId::UpdateCheck => self.update_check_now(),
             Outcome::Changed(change) if change.row == RowId::ProcessorCheck => {
-                self.translation_rerun_calibration()
+                self.speech_tell(crate::speech::Input::CheckProcessor)
             }
             Outcome::Changed(change) => {
                 if settings_panel::apply_change(&mut self.settings, change) {
-                    if change.row == RowId::SubtitleMode {
-                        self.auto_recheck_source();
-                    }
-                    if change.row == RowId::TranslationModel {
-                        self.auto_refresh_engine();
-                    }
                     if change.row == RowId::WindowSize {
                         self.refit_current_video();
                     }
-                    if change.row == RowId::TranslateAuto && self.settings.translate_auto {
-                        self.auto_enable_from_settings();
-                    } else {
-                        if change.row == RowId::TranslateAuto {
-                            self.auto_option_turned_off();
-                        }
-                        self.commit_settings(change.row != RowId::UiLanguage);
+                    self.commit_settings(change.row != RowId::UiLanguage);
+                    if change.row == RowId::TranslateAuto {
+                        self.speech_tell(crate::speech::Input::AutomaticOption(
+                            self.settings.translate_auto,
+                        ));
                     }
                     match change.row {
-                        RowId::UiLanguage => self.change_ui_language(),
+                        RowId::UiLanguage => {
+                            self.change_ui_language();
+                            self.speech_surroundings_changed();
+                        }
                         RowId::RememberRecent if !self.settings.remember_recent => {
                             self.clear_recent()
                         }
@@ -309,6 +295,7 @@ impl App {
         {
             log::warn!("cannot save settings: {e}");
         }
+        self.speech_surroundings_changed();
     }
 
     pub(crate) fn settings_hover(&mut self, x: i32, y: i32) {

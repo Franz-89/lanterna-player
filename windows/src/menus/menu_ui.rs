@@ -351,8 +351,8 @@ impl App {
                 self.commit_settings(true);
             }
             Action::ToggleKeepSubStyle => self.toggle_keep_sub_style(),
-            Action::SpeechToggle => self.speech_toggle(),
-            Action::TranslateToggle => self.translate_toggle(),
+            Action::SpeechToggle => self.speech_tell(crate::speech::Input::ToggleGeneration),
+            Action::TranslateToggle => self.speech_tell(crate::speech::Input::ToggleTranslation),
             Action::SpokenLanguage(language) => self.speech_set_language(language),
             Action::Repeat(mode) => self.set_repeat(mode),
             Action::PreviousFile => self.execute(Command::PreviousFile),

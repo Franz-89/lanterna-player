@@ -15,8 +15,8 @@ use lanterna_core::speech::hardware::Reading;
 use lanterna_core::speech::model_policy::TranslationPolicy;
 use lanterna_core::speech::platform::{Ask, Platform, Sentence, run_tar};
 use lanterna_core::speech::process::{ServerLaunch, TiedChild};
-use lanterna_core::speech::run::{self, AskKind, SpeechEvent};
-use lanterna_core::speech::{texts, translate_worker, worker};
+use lanterna_core::speech::run::{AskKind, SpeechEvent};
+use lanterna_core::speech::texts;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
@@ -43,10 +43,6 @@ impl WindowsPlatform {
         })
     }
 }
-
-pub type Handle = run::Handle<TiedChild<Job>>;
-pub type GenerationConfig = worker::Config<WindowsPlatform>;
-pub type TranslationConfig = translate_worker::Config<WindowsPlatform>;
 
 /// The MIT licence of llama.cpp (its release archives do not include it).
 const LLAMA_CPP_LICENCE: &str = include_str!("llama-cpp-LICENSE.txt");
