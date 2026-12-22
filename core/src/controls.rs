@@ -1,8 +1,35 @@
-//! Rules of the controls over the video that are the same on every platform.
+//! Rules of the controls over the video that are the same on every platform: which controls the bar shows and
+//! where ([`bar_layout`], [`BarSpace`]), which can be used and what they are called ([`BarFacts`]), the volume
+//! slider ([`VolumeTrack`], [`VolumeOpening`]), the tooltip ([`TooltipContent`]), the buttons above the bar
+//! ([`place_prompts`]), and when all of them hide by themselves ([`ControlsState`]). Plain arithmetic: the apps
+//! measure the texts, draw, animate and take the input.
 
 use std::time::Duration;
 
 use crate::media::profile::MediaProfile;
+
+mod facts;
+mod geometry;
+mod layout;
+mod place;
+mod prompts;
+mod sizes;
+mod text;
+mod tooltip;
+mod track;
+mod volume;
+mod widget;
+
+pub use facts::{BarFacts, text_ids};
+pub use geometry::Rect;
+pub use layout::{BarLayout, LayoutParams, bar_layout, nearest_usable, slider_hit_rect};
+pub use place::BarSpace;
+pub use prompts::{PROMPT_PAD_X, Placed, PromptText, place_prompts};
+pub use text::{rough_time_width, time_width, widest_times};
+pub use tooltip::{TooltipContent, TooltipLayout};
+pub use track::{fraction_at, track_segments};
+pub use volume::{VolumeOpening, VolumeStep, VolumeTrack};
+pub use widget::{BarMode, WidgetId};
 
 /// The shortest wait before asking again.
 const MINIMUM_WAIT: Duration = Duration::from_millis(30);

@@ -434,7 +434,7 @@ impl Scene {
         let slide = ui.bar_slide_dip();
         let body = Rect::new(r.x / s, r.y / s + slide, ui.bar.width, ui.bar.mode.height());
         let radius = match ui.bar.mode {
-            BarMode::Compact => 12.0,
+            BarMode::Compact => theme::AUDIO_BAR_RADIUS,
             BarMode::Pip | BarMode::Timeline | BarMode::Picture => body.h / 2.0,
         };
         self.bar.place(&self.gfx, s, body, radius, theme::GLASS)?;

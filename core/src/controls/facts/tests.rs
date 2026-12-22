@@ -1,0 +1,174 @@
+use super::*;
+use crate::media::formats::MediaKind;
+
+fn of(kind: MediaKind) -> BarFacts {
+    BarFacts {
+        has_media: true,
+        profile: MediaProfile::for_kind(kind),
+        has_duration: true,
+        ..BarFacts::default()
+    }
+}
+
+/// The names of the texts in place of the texts.
+fn names(id: &'static str) -> &'static str {
+    match id {
+        "bar_tooltip_with_key" => "{label} ({key})",
+        other => other,
+    }
+}
+
+#[test]
+fn the_bar_follows_what_the_menus_allow() {
+    let video = of(MediaKind::Video);
+    for id in [PlayPause, Seek, Elapsed, Total, Settings, Pip] {
+        assert!(video.usable(id), "{id:?}");
+        assert!(!BarFacts::default().usable(id), "{id:?}");
+    }
+    for id in [Previous, Next, Subtitles, Zoom, Motion, Slideshow, Info] {
+        assert!(!video.usable(id), "{id:?}");
+    }
+    let more = BarFacts {
+        has_previous: true,
+        has_next: true,
+        has_subtitles: true,
+        ..video
+    };
+    assert!(
+        [Previous, Next, Subtitles]
+            .iter()
+            .all(|id| more.usable(*id))
+    );
+    for id in [Mute, Volume, Cast, Fullscreen, Restore, Close] {
+        assert!(BarFacts::default().usable(id), "{id:?}");
+    }
+    assert!(!of(MediaKind::Audio).usable(Pip));
+}
+
+#[test]
+fn a_picture_turns_and_zooms_only_while_it_is_flat_and_settled() {
+    let picture = of(MediaKind::Image);
+    assert!([Zoom, Rotate, Info].iter().all(|id| picture.usable(*id)));
+    assert!(!picture.usable(Slideshow) && !picture.usable(Motion));
+    let sphere = BarFacts {
+        is_360: true,
+        ..picture
+    };
+    assert!(!sphere.usable(Zoom) && !sphere.usable(Rotate));
+    let loading = BarFacts {
+        loading: true,
+        ..picture
+    };
+    assert!(loading.usable(Zoom) && !loading.usable(Rotate));
+    for facts in [
+        BarFacts {
+            can_slideshow: true,
+            ..picture
+        },
+        BarFacts {
+            slideshow: true,
+            ..picture
+        },
+    ] {
+        assert!(facts.usable(Slideshow));
+        assert_eq!(facts.active(Slideshow), facts.slideshow);
+    }
+}
+
+#[test]
+fn a_file_without_a_length_shows_its_time_but_cannot_be_searched() {
+    let live = BarFacts {
+        has_duration: false,
+        show_remaining: true,
+        ..of(MediaKind::Video)
+    };
+    assert!(!live.enabled(Seek));
+    assert!(live.enabled(Total) && !live.usable(Total));
+    assert_eq!(live.name(Total, Platform::Windows), Some("acc_total"));
+}
+
+#[test]
+fn names_say_what_a_click_does() {
+    let playing = of(MediaKind::Video);
+    let name = |facts: BarFacts, id| facts.name(id, Platform::Linux).unwrap();
+    assert_eq!(name(playing, PlayPause), "acc_pause");
+    let paused = BarFacts {
+        paused: true,
+        ..playing
+    };
+    assert_eq!(name(paused, PlayPause), "acc_play");
+    let ended = BarFacts {
+        ended: true,
+        ..paused
+    };
+    assert_eq!(name(ended, PlayPause), "acc_replay");
+    assert_eq!(name(BarFacts::default(), PlayPause), "acc_play");
+    assert_eq!(name(playing, Subtitles), "subtitles_unavailable");
+    assert_eq!(name(playing, Total), "acc_total");
+    let remaining = BarFacts {
+        show_remaining: true,
+        ..playing
+    };
+    assert_eq!(name(remaining, Total), "acc_remaining");
+    // A switch says its state itself.
+    assert_eq!(name(playing, Slideshow), "slideshow");
+    assert_eq!(
+        playing.name(Slideshow, Platform::MacOs),
+        Some("slideshow_start")
+    );
+    for id in WidgetId::BAR {
+        for platform in Platform::ALL {
+            let name = playing.name(id, platform).unwrap();
+            assert!(text_ids().contains(&name), "{name}");
+        }
+    }
+    for id in [Skip, NextPlay, OpenFile, Recent(0)] {
+        assert_eq!(playing.name(id, Platform::Linux), None);
+    }
+}
+
+#[test]
+fn a_tooltip_names_the_key_that_does_the_same() {
+    let facts = BarFacts {
+        has_subtitles: true,
+        ..of(MediaKind::Video)
+    };
+    let tip = |facts: BarFacts, id, scope| facts.tooltip(id, Platform::Windows, scope, &names);
+    for (id, expected) in [
+        (PlayPause, "acc_pause (k)"),
+        (Previous, "acc_previous (p)"),
+        (Mute, "acc_mute (m)"),
+        (Subtitles, "acc_subtitles (c)"),
+        (Pip, "picture_in_picture (i)"),
+        (Fullscreen, "acc_fullscreen (f)"),
+        (Settings, "settings_title"),
+        (Cast, "acc_cast"),
+        (Total, "show_remaining_time"),
+        (Restore, "pip_restore"),
+    ] {
+        assert_eq!(tip(facts, id, KeyScope::Timed).as_deref(), Some(expected));
+    }
+    let none = BarFacts {
+        has_subtitles: false,
+        ..facts
+    };
+    assert_eq!(
+        tip(none, Subtitles, KeyScope::Timed).as_deref(),
+        Some("subtitles_unavailable")
+    );
+    assert_eq!(tip(facts, Seek, KeyScope::Timed), None);
+    assert_eq!(tip(facts, Volume, KeyScope::Timed), None);
+    let picture = BarFacts {
+        image_zoomed: true,
+        ..of(MediaKind::Image)
+    };
+    for (id, expected) in [
+        (Previous, "acc_previous (\u{2190})"),
+        (Zoom, "zoom_fit (z)"),
+        (Rotate, "rotate_clockwise (r)"),
+        (Slideshow, "slideshow_start (Space)"),
+    ] {
+        let tip = tip(picture, id, KeyScope::Image).unwrap();
+        assert_eq!(tip.replace("key_space", "Space"), expected);
+    }
+}

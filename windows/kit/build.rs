@@ -27,7 +27,7 @@ fn main() {
 fn generate_theme() {
     let path = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"))
         .join("../../shared/theme/theme.toml");
-    let out = theme_values::generate(&path);
+    let out = theme_values::generate(&path, &theme_values::SECTIONS);
     let path = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR")).join("theme.rs");
     fs::write(&path, out).unwrap_or_else(|e| panic!("cannot write {}: {e}", path.display()));
 }

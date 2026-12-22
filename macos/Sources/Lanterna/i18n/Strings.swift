@@ -208,7 +208,7 @@ enum Strings {
     static var subtitles: String { text(.accSubtitles) }
     static var fullscreen: String { text(.accFullscreen) }
     static var windowed: String { text(.accWindowed) }
-    static var remaining: String { text(.macRemaining) }
+    static var remaining: String { text(.accRemaining) }
     static var subtitlesActive: String { text(.macSubtitlesActive) }
     static var subtitlesInactive: String { text(.macSubtitlesInactive) }
     static var videoArea: String { text(.macVideoArea) }
