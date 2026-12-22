@@ -5,7 +5,7 @@ description: The GTK4 side of generated and translated subtitles - worker thread
 tags: [speech, linux, gtk, flatpak, whisper, llama]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T17:12:52+01:00
+timestamp: 2026-12-22T17:17:44+01:00
 covers: [linux/src/speech/**]
 src_hash: 7606291666bb
 ---

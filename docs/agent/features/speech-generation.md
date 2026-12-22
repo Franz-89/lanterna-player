@@ -5,7 +5,7 @@ description: The shared engine of the Generate subtitles feature - whisper-serve
 tags: [speech, whisper, subtitles, cache]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T18:32:55+01:00
+timestamp: 2026-12-22T16:38:53+01:00
 covers: [core/src/speech/whisper.rs, core/src/speech/whisper/**, core/src/speech/process.rs, core/src/speech/process/**, core/src/speech/runtime.rs, core/src/speech/runtime/**, core/src/speech/generation.rs, core/src/speech/generation/**, core/src/speech/planner.rs, core/src/speech/planner/**, core/src/speech/srt.rs, core/src/speech/srt/**, core/src/speech/cache.rs, core/src/speech/cache/**, core/src/speech/sidecar.rs, core/src/speech/sidecar/**, core/src/speech/coord.rs, core/src/speech/coord/**, core/src/speech/events.rs, core/src/speech/events/**, core/src/speech/source.rs, core/src/speech/source/**, core/src/speech/lang.rs, core/src/speech/lang/**, core/src/speech/mod.rs]
 src_hash: 9163ce62c815
 ---

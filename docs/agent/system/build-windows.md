@@ -5,7 +5,7 @@ description: How the Windows app builds and is checked: workspace crates, build.
 tags: [windows, build, cargo, tools]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T18:32:55+01:00
+timestamp: 2026-12-22T18:56:25+01:00
 covers: [windows/Cargo.toml, windows/build.rs, windows/lanterna.manifest, windows/lanterna.rc, windows/assets/**, windows/tools/**, windows/kit/Cargo.toml, windows/kit/build.rs, windows/kit/src/lib.rs, windows/kit/src/window.rs, windows/src/tests.rs, windows/.gitignore]
 src_hash: 0652d0ffebfd
 ---
