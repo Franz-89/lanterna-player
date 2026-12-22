@@ -7,7 +7,10 @@ use std::rc::Rc;
 use adw::prelude::*;
 use std::time::Duration;
 
-use lanterna_core::media::sleep::{POWER_COUNTDOWN_SECS, SLEEP_MINUTES, SleepAction, SleepSetting};
+use lanterna_core::media::sleep::{
+    POWER_COUNTDOWN_SECS, SleepAction, SleepSetting, power_goes_ahead, read_power_answer,
+};
+use lanterna_core::media::volume_fade::fade_allowed;
 
 use super::{PowerCountdown, SleepHold};
 use crate::app::state::{Inner, alive};
@@ -17,31 +20,16 @@ use crate::menus::SleepMenu;
 use crate::platform::power::Power;
 use crate::theme;
 
-/// The settings the sleep key goes through, in order.
-pub(crate) const LADDER: [SleepSetting; 7] = [
-    SleepSetting::Off,
-    SleepSetting::Minutes(SLEEP_MINUTES[0]),
-    SleepSetting::Minutes(SLEEP_MINUTES[1]),
-    SleepSetting::Minutes(SLEEP_MINUTES[2]),
-    SleepSetting::Minutes(SLEEP_MINUTES[3]),
-    SleepSetting::EndOfFile,
-    SleepSetting::EndOfPlaylist,
-];
-
-/// The next setting of the sleep key: off, the minutes, the end of the file, the end of the
-/// playlist, off again.
-pub(crate) fn next_setting(current: SleepSetting) -> SleepSetting {
-    let at = LADDER.iter().position(|s| *s == current).unwrap_or(0);
-    LADDER[(at + 1) % LADDER.len()]
-}
-
 /// What the user sees about the timer in words: the menu label and the message of a change.
 pub(crate) fn setting_text(setting: SleepSetting, minutes_left: Option<u32>) -> String {
     match setting {
         SleepSetting::Off => i18n::text(Key::OsdSleepOff).into(),
-        SleepSetting::Minutes(m) => i18n::text_with(
+        SleepSetting::Minutes(_) => i18n::text_with(
             Key::OsdSleepMinutes,
-            &[("minutes", &minutes_left.unwrap_or(m).to_string())],
+            &[(
+                "minutes",
+                &setting.label_minutes(minutes_left).unwrap_or(0).to_string(),
+            )],
         ),
         SleepSetting::EndOfFile => i18n::text(Key::OsdSleepEndFile).into(),
         SleepSetting::EndOfPlaylist => i18n::text(Key::OsdSleepEndPlaylist).into(),
@@ -70,37 +58,6 @@ pub(crate) fn action_label(action: SleepAction) -> &'static str {
     })
 }
 
-/// How the countdown dialog ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PowerAnswer {
-    /// "Do it now".
-    Now,
-    /// Cancel or Esc: the PC stays on.
-    Cancelled,
-    /// The 30 s ran out and the app closed the dialog.
-    Expired,
-}
-
-/// Reads the dialog: `withdrawn` is whether the app closed it at the deadline. Only an explicit
-/// "Do it now" or an unanswered deadline carries the action out.
-pub(crate) fn read_power_answer(choice: PowerChoice, withdrawn: bool) -> PowerAnswer {
-    match choice {
-        PowerChoice::Now => PowerAnswer::Now,
-        PowerChoice::Cancel => PowerAnswer::Cancelled,
-        PowerChoice::Closed if withdrawn => PowerAnswer::Expired,
-        PowerChoice::Closed => PowerAnswer::Cancelled,
-    }
-}
-
-/// Whether an answer carries the action out, given whether the deadline passed.
-pub(crate) fn power_goes_ahead(answer: PowerAnswer, deadline_passed: bool) -> bool {
-    match answer {
-        PowerAnswer::Now => true,
-        PowerAnswer::Cancelled => false,
-        PowerAnswer::Expired => deadline_passed,
-    }
-}
-
 /// Carries out an action that stops the PC, without blocking: `done` gets the result when the system has answered (at once for the
 /// actions that do not leave the app).
 pub(crate) fn run_power(
@@ -114,11 +71,6 @@ pub(crate) fn run_power(
         SleepAction::Pause | SleepAction::Close => done(Ok(())),
     }
 }
-
-/// The fade asks for volumes a user cannot tell apart from their own change within this much.
-const SAME_VOLUME: f64 = 0.6;
-/// How many of the volumes the fade sent are remembered.
-const SENT_KEPT: usize = 4;
 
 impl Inner {
     /// Asks the system, once and without blocking, which power actions it allows; the open
@@ -167,7 +119,7 @@ impl Inner {
     }
 
     pub(crate) fn cycle_sleep_timer(self: &Rc<Self>) {
-        let next = next_setting(self.series.borrow().sleep.setting());
+        let next = self.series.borrow().sleep.setting().next();
         self.set_sleep_timer(next);
     }
 
@@ -215,33 +167,24 @@ impl Inner {
 
     /// Sets the volume to `gain` times the user's own; 1 gives the user's volume back.
     fn apply_fade(self: &Rc<Self>, gain: f64) {
-        if gain >= 1.0 {
-            self.restore_volume();
-            return;
-        }
-        let fading = fade_allowed(
+        let allowed = fade_allowed(
             self.cast_active(),
             self.controller.state().audio_passthrough,
             self.s.borrow().wanted,
         );
-        if !fading {
-            // A fade that was running gives the volume back.
-            self.restore_volume();
-            return;
-        }
         let current = self.controller.state().volume;
-        let volume = { fade_step(&mut self.series.borrow_mut().fade, current, gain) };
-        // Not `Controller::set_volume`: the faded volume is never saved as the user's.
-        self.controller
-            .run("sleep fade", Some("volume"), move |p| p.set_volume(volume));
+        // A fade that may not run any more gives the volume back.
+        let volume = self.series.borrow_mut().fade.drive(gain, allowed, current);
+        if let Some(volume) = volume {
+            // Not `Controller::set_volume`: the faded volume is never saved as the user's.
+            self.controller
+                .run("sleep fade", Some("volume"), move |p| p.set_volume(volume));
+        }
     }
 
     pub(crate) fn restore_volume(self: &Rc<Self>) {
-        let base = {
-            let mut sr = self.series.borrow_mut();
-            sr.fade.sent.clear();
-            sr.fade.base.take()
-        };
+        let current = self.controller.state().volume;
+        let base = self.series.borrow_mut().fade.restore(current);
         if let Some(base) = base {
             self.controller
                 .run("sleep fade", Some("volume"), move |p| p.set_volume(base));
@@ -414,30 +357,6 @@ impl Inner {
             }),
         );
     }
-}
-
-/// One fade step: the volume to ask for, `gain` times the user's own. A current volume the fade did
-/// not ask for is the user's own change, whichever control made it: it becomes the one to give back.
-pub(crate) fn fade_step(fade: &mut super::Fade, current: f64, gain: f64) -> f64 {
-    let changed = fade
-        .sent
-        .iter()
-        .all(|sent| (sent - current).abs() > SAME_VOLUME);
-    if fade.base.is_none() || (changed && !fade.sent.is_empty()) {
-        fade.base = Some(current);
-        fade.sent.clear();
-    }
-    let volume = fade.base.unwrap_or(current) * gain;
-    fade.sent.push(volume);
-    if fade.sent.len() > SENT_KEPT {
-        fade.sent.remove(0);
-    }
-    volume
-}
-
-/// Whether the volume may fade: not while casting, with passthrough audio or with nothing open.
-pub(crate) fn fade_allowed(casting: bool, passthrough: bool, open: bool) -> bool {
-    !casting && !passthrough && open
 }
 
 /// How long past the deadline a countdown waits for its dialog to answer after the forced close.
