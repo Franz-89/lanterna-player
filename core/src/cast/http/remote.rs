@@ -15,7 +15,7 @@ mod rules;
 #[cfg(test)]
 mod tests;
 
-pub use rules::{FileWatch, RemoteInput, TvView, volume_limit};
+pub use rules::{FileWatch, RemoteInput, TvView};
 
 pub(super) const REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_STREAMS: usize = 4;

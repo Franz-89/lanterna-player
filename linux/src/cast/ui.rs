@@ -22,7 +22,7 @@ use crate::cast::{self, MediaKey, SleepGuard, message_text};
 use crate::controls::layout::WidgetId;
 use crate::i18n;
 use crate::i18n::Key;
-use crate::input::{self, Command};
+use crate::input::Command;
 use crate::menus::{CastDeviceItem, CastMenu, SubStyleMenu};
 use crate::{theme, window};
 

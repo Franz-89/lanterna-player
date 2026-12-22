@@ -47,6 +47,6 @@ GOTCHAS:
   - Media sessions: SMTC (Windows), Now Playing (macOS), MPRIS (Linux): same feature, other OS API.
   - Sleep inhibition: a playing video keeps the display awake on all three (Windows `Hold::Display` in windows/src/platform/sleep_guard.rs, macOS platform/SleepInhibitor.swift, Linux idle+suspend in linux/src/platform/inhibit.rs); a playing audio file holds only the system awake (display may sleep) on all three; paused holds nothing; casting holds the system awake on all three.
   - macOS-only strings `mac_*` (menu bar, Mac wording) and Linux-only keys (`menu_button`, `pip_keep_on_top_hint`, `seek_value`, `cast_no_ffmpeg`, `output_device_*`, `translation_local_unavailable`).
-  - OSD and notice pills are 760 wide at most on all three (`OSD_W`).
+  - OSD and notice pills are 760 wide at most on all three (`osd_w`).
 CHANGE: new user-visible feature → core first, then one app each; if one app lags, add its row here under open gaps, with the file to touch. Check parity by comparing the menus, key tables (windows/src/input/table.rs, macos KeyBindings.swift, linux/src/input/bindings.rs) and i18n key usage across the three apps. Manual checks that need a person and devices are in docs/user-checks.md.
 SEE: domain/glossary, domain/lifecycles, features/input-shortcuts, features/shortcuts-panel, features/menus, features/window-management, features/windows-updates, features/cast-ui-windows, features/video-render-windows, features/video-render-macos, features/video-render-linux

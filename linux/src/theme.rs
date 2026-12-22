@@ -55,26 +55,11 @@ pub const NOTICE_WARNING_MARK: Color = INK;
 // Windows and Linux only: not in the Mac theme.
 /// Space kept between subtitles and the top edge of the bar while it is shown.
 pub const SUBTITLE_BAR_GAP: f32 = 8.0;
-/// Minimum width of the flexible seek bar in the single-row control bar.
-pub const SEEK_MIN_W: f32 = 96.0;
-/// Minimum full-bar width (fits Play, Mute, expanded Volume, min Seek, CC, Gear and Fullscreen).
-pub const BAR_FULL_MIN_W: f32 = 424.0;
-/// Compact audio window widths, including the cover beside the single-row bar.
-pub const AUDIO_WINDOW_DEFAULT_W: u32 = 660;
-pub const AUDIO_WINDOW_MIN_W: u32 = 432;
 
 // ---- compact audio window (client area below the header bar, in logical pixels)
 // Linux and Mac (`Theme.audioBarRadius`, same 12) only: Windows has no such constant.
 /// Radius of the bar's glass in the compact audio window.
 pub const AUDIO_BAR_RADIUS: f32 = 12.0;
-
-// ---- OSD, glyph, tooltip, empty state
-pub const OSD_W: f32 = 760.0;
-
-// ---- 360 orientation sphere
-// Windows and Linux only: the Mac keeps these two numbers in `OrientGeometry` (view360/View360.swift).
-pub const ORIENT_SIZE: f32 = 64.0;
-pub const ORIENT_MARGIN: f32 = 16.0;
 
 // ---- settings panel
 // Linux only: Windows and Mac have no such constant.

@@ -2,23 +2,9 @@
 
 use lanterna_core::library::playlist::{OpenSelection, OpenSelectionPolicy, prepare_open};
 use lanterna_core::media::address;
-use lanterna_core::media::formats::is_media_file;
-use lanterna_core::video360::insta360::{full_resolution_for_lrv, lrv_original_of};
+use lanterna_core::video360::insta360::full_resolution_offer;
 
 use super::*;
-
-/// The entry of an explicit selection that is an Insta360 LRV preview whose complete original sits
-/// beside it, with that original's path: only the entry this request starts playing is eligible,
-/// the first media file. Reads the disk, so it runs on the command thread.
-pub(super) fn preview_to_ask_about(paths: &[PathBuf]) -> Option<(usize, PathBuf)> {
-    let single = paths.len() == 1;
-    let index = paths.iter().position(|p| single || is_media_file(p))?;
-    let preview = &paths[index];
-    // The name decides first: most files are not LRVs and need no disk access.
-    lrv_original_of(preview)?;
-    preview.is_file().then_some(())?;
-    Some((index, full_resolution_for_lrv(preview)?))
-}
 
 impl Controller {
     // ---- commands (queued; they never block the main loop)
@@ -136,7 +122,7 @@ impl Controller {
             );
             let selection = if may_ask {
                 let paths = selection.into_paths();
-                if let Some((index, original)) = preview_to_ask_about(&paths) {
+                if let Some((index, original)) = full_resolution_offer(&paths) {
                     bridge.push(Raw::FullResolution {
                         serial,
                         paths,

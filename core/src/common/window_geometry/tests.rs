@@ -374,6 +374,72 @@ fn pip_anchors_to_the_bottom_right_corner() {
     );
 }
 
+#[test]
+fn the_compact_window_is_at_most_eighty_percent_of_the_screen_height() {
+    assert_eq!(pip_max_height(1000.0), 800.0);
+    let work = Rect::new(0.0, 0.0, 1440.0, 875.0);
+    // A portrait video would be 711 tall at 400 wide: the cap is 700.
+    let frame = pip_corner_frame(&work, 9.0 / 16.0, 400.0, 16.0, 240.0);
+    assert_eq!(frame.size, (394.0, 700.0));
+    // Bottom right corner 16 inside the corner of the work area.
+    assert_eq!(
+        (frame.origin.0 + frame.size.0, frame.origin.1 + frame.size.1),
+        (1424.0, 859.0)
+    );
+}
+
+#[test]
+fn the_first_compact_frame_fits_a_narrow_work_area() {
+    let work = Rect::new(0.0, 0.0, 300.0, 800.0);
+    let frame = pip_corner_frame(&work, 16.0 / 9.0, 400.0, 16.0, 240.0);
+    assert_eq!(frame.size, (268.0, 151.0));
+    assert!(frame.origin.0 >= work.left && frame.origin.0 + frame.size.0 <= work.right);
+}
+
+#[test]
+fn a_refitted_compact_window_keeps_width_and_bottom_right_corner() {
+    let work = Rect::new(0.0, 0.0, 1920.0, 1040.0);
+    let placed = |x: f64, y: f64, w: f64, h: f64| Placed {
+        origin: (x, y),
+        size: (w, h),
+    };
+    let out = pip_refit_frame(
+        &placed(1504.0, 799.0, 400.0, 225.0),
+        4.0 / 3.0,
+        &work,
+        240.0,
+    );
+    assert_eq!((out.origin, out.size), ((1504.0, 724.0), (400.0, 300.0)));
+    // A frame that grows past the edge is moved back inside it.
+    let out = pip_refit_frame(&placed(1504.0, 900.0, 400.0, 100.0), 1.0, &work, 240.0);
+    assert!(out.origin.1 >= 0.0 && out.origin.1 + out.size.1 <= 1040.0);
+    // Wider than the screen it moved to: the width follows the screen.
+    let out = pip_refit_frame(&placed(0.0, 0.0, 2000.0, 1000.0), 16.0 / 9.0, &work, 240.0);
+    assert!(out.size.0 <= 1920.0 && out.origin.0 + out.size.0 <= 1920.0);
+}
+
+#[test]
+fn fractions_of_an_area_in_points() {
+    // Shrink-only: a 1280x720 stand-in shrinks to 90 % of a small area, never grows.
+    assert_eq!(
+        fit_fraction_exact((1280.0, 720.0), (800.0, 600.0), 0.9, false),
+        (720.0, 405.0)
+    );
+    assert_eq!(
+        fit_fraction_exact((640.0, 360.0), (3000.0, 2000.0), 0.9, false),
+        (640.0, 360.0)
+    );
+    // Fit: the largest picture of the video's shape inside the fraction.
+    assert_eq!(
+        fit_fraction_exact((1920.0, 1080.0), (1440.0, 875.5), 0.7, true),
+        (1008.0, 567.0)
+    );
+    assert_eq!(
+        fit_fraction_exact((100.0, 100.0), (400.0, 300.0), 1.0, true),
+        (300.0, 300.0)
+    );
+}
+
 // ---- remembered geometry ----
 
 fn geometry(x: i32, y: i32, width: u32, height: u32) -> WindowGeometry {

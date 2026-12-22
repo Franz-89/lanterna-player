@@ -126,3 +126,37 @@ enum AudioWidthStore {
         }
     }
 }
+
+/// The remembered audio window width as the app uses it: read from the file once, when the first audio file opens,
+/// then kept in memory; a new width is written on a background queue and flushed when the app ends.
+final class RememberedAudioWidth {
+    private let directory: URL
+    private var loaded = false
+    private var value: CGFloat?
+    private let writer: LatestWriter<CGFloat>
+
+    init(directory: URL) {
+        self.directory = directory
+        writer = LatestWriter<CGFloat>(label: "lanterna.audio-width") { width in
+            do { try AudioWidthStore.save(width, to: directory) } catch { Log.error("cannot save the audio width: \(error)") }
+        }
+    }
+
+    /// The width, `nil` when none is remembered.
+    func width() -> CGFloat? {
+        if !loaded {
+            value = AudioWidthStore.load(from: directory)
+            loaded = true
+        }
+        return value
+    }
+
+    func save(_ width: CGFloat) {
+        value = width
+        loaded = true
+        writer.submit(width)
+    }
+
+    /// Returns when the last width is on disk.
+    func flush() { writer.flush() }
+}

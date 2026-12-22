@@ -5,9 +5,9 @@ description: What Lanterna speaks to TVs: SSDP search, device description, SOAP 
 tags: [dlna, upnp, ssdp, soap, cast]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T19:30:33+01:00
+timestamp: 2026-12-22T19:46:44+01:00
 covers: [core/tests/fixtures/dlna/**, core/src/cast/dlna/**, core/src/common/http.rs, core/src/common/http/**]
-src_hash: e6efeedecd9e
+src_hash: 18d04b58e48a
 ---
 PURPOSE: Lanterna is a DLNA/UPnP AV control point: it finds MediaRenderers (smart TVs) on the LAN, tells one to play a URL served by Lanterna's own HTTP server, and polls its state. This card is the protocol contract; the feature flow is in the cast cards. Std-only code, no UPnP library.
 ENTRY: `core/src/cast/dlna/mod.rs` (module layers, error type `DlnaError`, UPnP error codes); `ssdp::discover`, `description::fetch`, `Renderer`, `CastSession`; host orchestration: `CastController` (core/src/cast/controller.rs)

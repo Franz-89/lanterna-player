@@ -5,6 +5,22 @@ use super::*;
 /// Maximum player volume in percent (allows boosting above 100 %).
 pub const VOLUME_MAX: f64 = 130.0;
 
+/// The volume of 100 %: the top of the range while the window controls a TV, and the mark where the
+/// boost above it starts.
+pub const VOLUME_NORMAL: f64 = 100.0;
+
+/// The largest volume the controls reach: [`VOLUME_MAX`] while playing here, [`VOLUME_NORMAL`] while the
+/// window controls a TV.
+pub fn volume_limit(casting: bool) -> f64 {
+    if casting { VOLUME_NORMAL } else { VOLUME_MAX }
+}
+
+/// The volume after `steps` steps of `step` percent from `current`, kept between 0 and `limit`
+/// (see [`volume_limit`]).
+pub fn step_volume(current: f64, steps: i32, step: u32, limit: f64) -> f64 {
+    (current + f64::from(steps) * f64::from(step)).clamp(0.0, limit)
+}
+
 /// A path that is not a regular file cannot be opened; the refusal leaves the playing file alone.
 fn require_file(path: &Path) -> Result<()> {
     if path.is_file() {
@@ -38,6 +54,33 @@ fn check_playable_file(path: &Path) -> Result<()> {
         )));
     }
     Ok(())
+}
+
+/// The first file of an AVCHD folder and its playlist, `None` for any other path.
+fn avchd_start(path: &Path) -> Option<(PathBuf, FolderPlaylist)> {
+    if !path.is_dir() {
+        return None;
+    }
+    let playlist = FolderPlaylist::for_avchd(path)?;
+    let first = playlist.current().map(Path::to_path_buf)?;
+    Some((first, playlist))
+}
+
+/// What [`Player::open`](super::Player::open) would refuse for `path`, found without opening anything:
+/// a path that is not a file (a folder is fine when it is an AVCHD recording, an address is fine), an
+/// unsupported camera RAW file, a tracker `.mod` file. Reads the file system. The apps ask before they
+/// stop the TV or the speech work for a new file, so a refused open changes nothing.
+pub fn check_open(path: &Path) -> Result<()> {
+    if address::from_path(path).is_some() || avchd_start(path).is_some() {
+        return Ok(());
+    }
+    check_playable_file(path)
+}
+
+/// What [`Player::open_files`](super::Player::open_files) would refuse for these paths, found
+/// without opening anything: no file of the selection can be played.
+pub fn check_open_files(paths: impl IntoIterator<Item = impl AsRef<Path>>) -> Result<()> {
+    first_playable(paths).map(|_| ())
 }
 
 /// The file a selection starts with and the playlist around it, or a refusal when it has none.
@@ -99,10 +142,7 @@ impl Player {
         if let Some(address) = address::from_path(path) {
             return s.load_address(address);
         }
-        if path.is_dir()
-            && let Some(playlist) = FolderPlaylist::for_avchd(path)
-            && let Some(first) = playlist.current().map(Path::to_path_buf)
-        {
+        if let Some((first, playlist)) = avchd_start(path) {
             let split = crate::media::split::for_file(&first);
             let plan = s.load_plan(&first, split);
             return s.load_planned(&first, Some(playlist), plan);
@@ -454,6 +494,17 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn volume_steps_stop_at_the_limit_of_the_target() {
+        assert_eq!(volume_limit(false), 130.0);
+        assert_eq!(volume_limit(true), 100.0);
+        assert_eq!(step_volume(100.0, 1, 5, volume_limit(false)), 105.0);
+        assert_eq!(step_volume(128.0, 1, 5, volume_limit(false)), 130.0);
+        assert_eq!(step_volume(98.0, 1, 5, volume_limit(true)), 100.0);
+        assert_eq!(step_volume(2.0, -1, 5, volume_limit(false)), 0.0);
+        assert_eq!(step_volume(50.0, -3, 2, volume_limit(false)), 44.0);
+    }
 
     #[test]
     fn an_intro_seek_requires_the_original_load_to_be_ready() {

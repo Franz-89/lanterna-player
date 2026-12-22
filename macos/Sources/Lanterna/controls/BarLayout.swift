@@ -237,8 +237,8 @@ enum BarLayout {
 /// `windows/src/controls/bottom_bar.rs`). Positions are fractions of the track.
 struct VolumeTrack {
     /// The slider's 100 % mark in its logical range 0...`maxVolume`.
-    static let normalVolume = 100.0
-    static let maxVolume = 130.0
+    static let normalVolume = volumeLimit(casting: true)
+    static let maxVolume = volumeLimit(casting: false)
     static let normalFraction = normalVolume / maxVolume
     /// Pointer snap radius around 100 %, in percentage points, while dragging.
     static let snap = 3.0

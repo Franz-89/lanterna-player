@@ -11,7 +11,7 @@ use lanterna_core::speech::catalog::{Component, TranslationModel, WhisperModel};
 use lanterna_core::speech::model_policy::Placement;
 
 pub use lanterna_core::speech::catalog::{
-    cleanup_legacy, legacy_translation_bytes, legacy_translation_files, megabytes, total_bytes,
+    cleanup_legacy, legacy_translation_files, megabytes, total_bytes,
 };
 pub use lanterna_core::speech::model_policy::{Gpu, pick_model};
 pub use lanterna_core::speech::process::{server_args, thread_count};

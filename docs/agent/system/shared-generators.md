@@ -5,7 +5,7 @@ description: The shared translation and theme files in shared/ and the build-tim
 tags: [i18n, theme, build, generators]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T15:21:21+01:00
+timestamp: 2026-12-22T18:34:45+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -23,7 +23,7 @@ DATA:
 - `theme.toml` sections (generated in this order): `colors` (RGBA floats 0-1, sRGB), `stops_white`, `stops_black` (four alphas, top to bottom), `sizes` (dip on Windows/Linux, points on macOS), `sizes_u32`, `window_ints`, `durations_ms`. Rust names are the key in upper case; Swift names are lowerCamelCase, except renames in `RENAMES` of `gen-theme.py` (`glass_light` → `glassWash`, `rim` → `rim`/`glassRim`, `shadow_pad` → `glassShadowReach`, ...).
 - `shared/build/theme_pins.rs`: unit test included by the theme modules of the Windows kit and of Linux; it pins each generated constant to the literal it replaced.
 CONTRACT:
-- Consumers: `windows/kit` (`i18n`, `theme` modules), `linux/src/i18n`, `linux/src/theme.rs`, `macos/Sources/Lanterna/i18n`, `theme`; the macOS FFI gets its few worker-thread texts from Swift (`set_texts` in `macos/ffi/src/strings.rs`).
+- Consumers: `windows/kit` (`i18n`, `theme` modules), `linux/src/i18n`, `linux/src/theme.rs`, `macos/Sources/Lanterna/i18n`, `theme`; the macOS FFI gets the texts it assembles sentences from (worker questions and the words of `common::messages`) from Swift (`set_texts` in `macos/ffi/src/strings.rs`); `gen-strings.py` also writes `KeyNames` (the TOML key of every `Key`) so Swift can hand them over by name.
 - Validation rejects: missing or extra keys vs Italian, other placeholders than Italian, U+FFFD (encoding damage), more `?` than Italian (lost non-ASCII), unknown theme section, bad key name, wrong value type, invalid SVG (missing viewBox, no initial M/m, unknown path command, coordinates outside `0..=24`).
 RULES:
 - Add every new text to all ten files of the right catalog in the same change; translations keep the `{placeholders}` of the Italian text unchanged.

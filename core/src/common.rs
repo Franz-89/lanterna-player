@@ -4,6 +4,8 @@ pub mod components;
 pub(crate) mod file_cache;
 /// The one address parser and plain-HTTP client of core.
 pub mod http;
+/// Interface texts assembled from values (times, speeds, sizes, labels).
+pub mod messages;
 /// The rule of a resumed download, shared by every downloader.
 pub mod resume;
 pub mod text;

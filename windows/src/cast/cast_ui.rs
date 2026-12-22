@@ -20,7 +20,7 @@ use crate::app::{App, TIMER_CAST_RECAST, TIMER_CAST_SEARCH, TIMER_CAST_TICK};
 use crate::controls::osd::Osd;
 
 use crate::cast::{LanUse, adapters, firewall_access, message_osd, phase_key};
-use crate::input::{self, Command};
+use crate::input::Command;
 use crate::media_session::smtc::MediaKey;
 use crate::menus::menu::{CastDeviceItem, CastMenu, SubStyleMenu};
 use crate::platform::sleep_guard::{Hold, SleepGuard};
@@ -388,7 +388,12 @@ impl App {
             Command::FrameOrMinute(d) => self.cast_seek_relative(f64::from(d) * 60.0),
             Command::VolumeStep(d) => {
                 let current = self.cast.mode.view().map_or(0.0, |v| v.volume);
-                self.cast_set_volume(input::stepped_volume(current, d, self.settings.volume_step));
+                self.cast_set_volume(lanterna_core::step_volume(
+                    current,
+                    d,
+                    self.settings.volume_step,
+                    lanterna_core::volume_limit(true),
+                ));
             }
             Command::ToggleMute => self.cast_toggle_mute(),
             // Speed, chapters and frame stepping do not exist on the TV.
