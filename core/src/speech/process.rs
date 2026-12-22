@@ -249,7 +249,12 @@ pub fn extract_chunk_cancellable(
                 return Err(ExtractError::Failed("ffmpeg timed out".into()));
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(10)),
-            Err(e) => return Err(ExtractError::Failed(e.to_string())),
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = reader.join();
+                return Err(ExtractError::Failed(e.to_string()));
+            }
         }
     };
     let wav = reader.join().unwrap_or_default();

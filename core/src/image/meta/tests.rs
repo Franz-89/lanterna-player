@@ -635,10 +635,7 @@ fn png_metadata_after_many_picture_data_chunks_is_found() {
         .map(|_| png_chunk(b"IDAT", &[0; 8]))
         .collect();
     chunks.push(png_chunk(b"eXIf", &tiff));
-    assert_eq!(
-        bytes_of(&blocks_of(&png(&chunks)).exif[0]),
-        tiff.as_slice()
-    );
+    assert_eq!(bytes_of(&blocks_of(&png(&chunks)).exif[0]), tiff.as_slice());
 }
 
 #[test]
