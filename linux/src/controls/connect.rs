@@ -148,6 +148,42 @@ impl Inner {
         });
         self.overlay.add_controller(drag);
 
+        // The middle button moves a 3D model (Shift and the left button do too).
+        let middle = gtk::GestureDrag::new();
+        middle.set_button(gdk::BUTTON_MIDDLE);
+        middle.set_propagation_phase(gtk::PropagationPhase::Capture);
+        middle.connect_drag_begin({
+            let weak = weak.clone();
+            move |_, x, y| alive(&weak, |i| i.on_model_middle_press(x as f32, y as f32))
+        });
+        middle.connect_drag_update({
+            let weak = weak.clone();
+            move |gesture, dx, dy| {
+                alive(&weak, |i| {
+                    if let Some((sx, sy)) = gesture.start_point() {
+                        i.model_drag_move(sx as f32 + dx as f32, sy as f32 + dy as f32)
+                    }
+                })
+            }
+        });
+        middle.connect_drag_end({
+            let weak = weak.clone();
+            move |_, _, _| {
+                alive(&weak, |i| {
+                    i.end_model_drag();
+                })
+            }
+        });
+        middle.connect_cancel({
+            let weak = weak.clone();
+            move |_, _| {
+                alive(&weak, |i| {
+                    i.end_model_drag();
+                })
+            }
+        });
+        self.overlay.add_controller(middle);
+
         // A single click on the video toggles pause once the double-click time has passed.
         let click = gtk::GestureClick::new();
         click.set_button(gdk::BUTTON_PRIMARY);

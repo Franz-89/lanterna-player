@@ -20,7 +20,7 @@ fn large() -> ShortcutsPanel {
     strings::set_language(strings::Lang::En);
     ShortcutsPanel::new(
         ShortcutsPanel::width_for(1920.0),
-        1080.0 - 2.0 * theme::SETTINGS_INSET,
+        1440.0 - 2.0 * theme::SETTINGS_INSET,
         &fake,
     )
 }
@@ -75,8 +75,9 @@ fn every_binding_shows_up_exactly_once() {
         .flat_map(|g| &g.entries)
         .map(|e| e.alternatives.len())
         .sum();
-    // The numpad zoom twins (2 in 360, 4 in Images), Ctrl+Numpad0 (1), and the ten numpad digits fold into their twins.
-    assert_eq!(chords, input::BINDINGS.len() - 17);
+    // The numpad zoom twins (2 in 360, 4 in Images, 4 in Models), Ctrl+Numpad0 (1 in Images, 1 in
+    // Models), and the ten numpad digits fold into their twins.
+    assert_eq!(chords, input::BINDINGS.len() - 22);
     let images = groups
         .iter()
         .find(|g| g.title == "Images")

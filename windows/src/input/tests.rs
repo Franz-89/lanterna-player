@@ -27,6 +27,7 @@ const CTRL: Mods = Mods {
 };
 const TIMED: KeyScope = KeyScope::Timed;
 const IMAGE: KeyScope = KeyScope::Image;
+const MODEL: KeyScope = KeyScope::Model;
 
 #[test]
 fn follows_the_specification_table() {
@@ -459,11 +460,10 @@ fn a_picture_shown_as_a_sphere_keeps_its_keys_and_turns_the_view() {
 fn every_table_row_maps_back_to_its_command() {
     for b in BINDINGS {
         let scopes: &[KeyScope] = match b.scope {
-            KeyScope::Any => &[TIMED, IMAGE],
+            KeyScope::Any => &[TIMED, IMAGE, MODEL],
             KeyScope::Timed => &[TIMED],
             KeyScope::Image => &[IMAGE],
-            // No row is bound to the model scope yet.
-            KeyScope::Model => &[],
+            KeyScope::Model => &[MODEL],
         };
         for &scope in scopes {
             let got = match b.key {
@@ -637,10 +637,22 @@ fn youtube_keys_map_without_conflicts() {
 
 #[test]
 fn the_wheel_zooms_a_360_video_except_over_the_volume_controls() {
-    assert_eq!(wheel_target(true, false, false, false), WheelTarget::Zoom);
-    assert_eq!(wheel_target(true, false, true, false), WheelTarget::Zoom);
-    assert_eq!(wheel_target(true, false, false, true), WheelTarget::Volume);
-    assert_eq!(wheel_target(true, false, true, true), WheelTarget::Zoom);
+    assert_eq!(
+        wheel_target(false, true, false, false, false),
+        WheelTarget::Zoom
+    );
+    assert_eq!(
+        wheel_target(false, true, false, true, false),
+        WheelTarget::Zoom
+    );
+    assert_eq!(
+        wheel_target(false, true, false, false, true),
+        WheelTarget::Volume
+    );
+    assert_eq!(
+        wheel_target(false, true, false, true, true),
+        WheelTarget::Zoom
+    );
 }
 
 #[test]
@@ -648,10 +660,27 @@ fn the_wheel_zooms_a_flat_image_for_both_plain_and_ctrl_and_is_volume_on_flat_vi
     for ctrl in [false, true] {
         for over in [false, true] {
             assert_eq!(
-                wheel_target(false, true, ctrl, over),
+                wheel_target(false, false, true, ctrl, over),
                 WheelTarget::ImageZoom
             );
-            assert_eq!(wheel_target(false, false, ctrl, over), WheelTarget::Volume);
+            assert_eq!(
+                wheel_target(false, false, false, ctrl, over),
+                WheelTarget::Volume
+            );
+        }
+    }
+}
+
+#[test]
+fn the_wheel_always_zooms_a_model_at_the_pointer() {
+    for is_360 in [false, true] {
+        for ctrl in [false, true] {
+            for over in [false, true] {
+                assert_eq!(
+                    wheel_target(true, is_360, false, ctrl, over),
+                    WheelTarget::Model
+                );
+            }
         }
     }
 }

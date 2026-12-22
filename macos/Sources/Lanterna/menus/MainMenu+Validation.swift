@@ -37,6 +37,8 @@ extension MainMenu {
         case .repeatAb:
             item.title = Strings.text(controls.abLoop.menuKey)
             item.state = controls.abLoop != .off ? .on : .off
+        case .modelAutoRotate: item.state = controls.modelState?.autoRotate == true ? .on : .off
+        case .modelWireframe: item.state = controls.modelState?.wireframe == true ? .on : .off
         case .motion:
             item.title = Strings.text(controls.state.motion ? .motionStop : .motionPlay)
         case .shuffle: item.state = controls.shuffled && context.playlistCount > 1 ? .on : .off
@@ -81,6 +83,7 @@ extension MainMenu {
         state.canMotion = controls.motionOffered
         state.motion = controls.state.motion
         state.imageView = controls.imageViewState
+        state.modelView = controls.modelState
         state.logColors = controls.logColors
         if let settings = player()?.settings {
             state.slideshowIntervalSecs = settings.slideshowIntervalSecs

@@ -133,7 +133,10 @@ impl Inner {
         let (busy, idle) = {
             let s = self.s.borrow();
             (
-                s.drag != Drag::None || s.pressed.is_some() || s.image_pan.is_some(),
+                s.drag != Drag::None
+                    || s.pressed.is_some()
+                    || s.image_pan.is_some()
+                    || s.model_drag.is_some(),
                 s.last_activity.elapsed(),
             )
         };

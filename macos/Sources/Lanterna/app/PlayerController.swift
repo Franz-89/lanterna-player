@@ -31,6 +31,9 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     var onHdrPicture: ((Bool) -> Void)?
     /// The track list of the loaded file changed (a subtitle track was added or removed).
     var onTracks: (([Track]) -> Void)?
+    /// A step to another file was refused because it is a 3D model the app cannot open: (line for the log, text for the
+    /// screen). The file that was open stays.
+    var onOpenRefused: ((String, String) -> Void)?
 
     /// Written on the main thread at shutdown and read on the command queue: always under `lock`.
     private(set) var player: Player? {
@@ -106,6 +109,7 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
         _ request: MediaFiles.OpenRequest,
         refused: @escaping @Sendable (String) -> Void,
         unsupportedRaw: (@Sendable (String) -> Void)? = nil,
+        modelRefused: (@Sendable (String, String) -> Void)? = nil,
         failed: @escaping @Sendable (String) -> Void
     ) {
         commands.async { [self] in
@@ -131,6 +135,12 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
                         }
                     } catch LanternaError.OpenRefused(let message) {
                         DispatchQueue.main.async { refused(message) }
+                    } catch let error where Self.modelRefusal(error) != nil {
+                        // A 3D model the app cannot open: the file that plays keeps playing, and the notice says why.
+                        let refusal = Self.modelRefusal(error)!
+                        DispatchQueue.main.async {
+                            if let modelRefused { modelRefused(refusal.log, refusal.notice) } else { refused(refusal.notice) }
+                        }
                     } catch {
                         DispatchQueue.main.async { failed("\(error)") }
                     }
@@ -220,9 +230,29 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
         cast?.leaveForNewFile()
         speech?.opening()
         subtitleSync?.tracksChanged()
-        run("change file") { player in
-            let changed = forward ? try player.nextInFolder() : try player.previousInFolder()
-            if changed, play { try player.setPaused(paused: false) }
+        run("change file") { [weak self] player in
+            do {
+                let changed = forward ? try player.nextInFolder() : try player.previousInFolder()
+                if changed, play { try player.setPaused(paused: false) }
+            } catch {
+                // A 3D model the app cannot open says why, as any file that is refused does.
+                if let refusal = Self.modelRefusal(error) {
+                    DispatchQueue.main.async { self?.onOpenRefused?(refusal.log, refusal.notice) }
+                }
+                throw error
+            }
+        }
+    }
+
+    /// What a refused 3D model says: the line for the log and the text for the screen. `nil` for any other error.
+    static func modelRefusal(_ error: Error) -> (log: String, notice: String)? {
+        switch error {
+        case LanternaError.UnsupportedModel(let feature):
+            return ("unsupported 3D model feature (\(feature))", Strings.modelUnsupported(feature))
+        case LanternaError.InvalidModel(let message):
+            return ("damaged 3D model: \(message)", Strings.text(.modelDamaged))
+        default:
+            return nil
         }
     }
     /// `(index, count)` of the current file in its folder (index from 0), if known.

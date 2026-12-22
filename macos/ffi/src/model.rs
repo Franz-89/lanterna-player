@@ -85,8 +85,7 @@ impl Player {
 
     /// Wheel notches, positive zooms in, towards the pointer `(x, y)`.
     pub fn model_zoom_steps(&self, steps: f64, x: f64, y: f64, width: f64, height: f64) {
-        self.inner
-            .model_zoom_steps(steps, (x, y), (width, height));
+        self.inner.model_zoom_steps(steps, (x, y), (width, height));
     }
 
     /// A pinch factor, above 1 zooms in, towards the pointer `(x, y)`.
@@ -129,5 +128,61 @@ impl Player {
         self.inner
             .model_frame(width, height, depth.into())
             .map(Into::into)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_depth_range_goes_both_ways() {
+        for (ffi, core) in [
+            (
+                DepthRange::MinusOneToOne,
+                lc::model3d::DepthRange::MinusOneToOne,
+            ),
+            (DepthRange::ZeroToOne, lc::model3d::DepthRange::ZeroToOne),
+        ] {
+            assert_eq!(lc::model3d::DepthRange::from(ffi), core);
+            assert_eq!(DepthRange::from(core), ffi);
+        }
+    }
+
+    #[test]
+    fn the_view_switches_are_copied() {
+        let state = ModelViewState::from(lc::ModelViewState {
+            wireframe: true,
+            auto_rotate: false,
+        });
+        assert_eq!(
+            state,
+            ModelViewState {
+                wireframe: true,
+                auto_rotate: false
+            }
+        );
+    }
+
+    #[test]
+    fn a_frame_keeps_its_matrices_in_order_and_its_sizes() {
+        let mut view = [0.0f32; 16];
+        let mut projection = [0.0f32; 16];
+        for i in 0..16 {
+            view[i] = i as f32;
+            projection[i] = 100.0 + i as f32;
+        }
+        let frame = ModelFrame::from(lc::model3d::ModelFrame {
+            view,
+            projection,
+            eye: [1.0, 2.0, 3.0],
+            light: [0.0, 0.0, 1.0],
+            wireframe: true,
+        });
+        assert_eq!(frame.view, view.to_vec());
+        assert_eq!(frame.projection, projection.to_vec());
+        assert_eq!(frame.eye, vec![1.0, 2.0, 3.0]);
+        assert_eq!(frame.light, vec![0.0, 0.0, 1.0]);
+        assert!(frame.wireframe);
     }
 }

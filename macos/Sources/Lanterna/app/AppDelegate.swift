@@ -279,6 +279,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         ready.controller.onUserSeek = { [weak self] in self?.recent.userSeeked() }
         ready.controller.onError = { [weak self] message in self?.report(message) }
+        ready.controller.onOpenRefused = { [weak self] message, notice in self?.openRefused(message, notice: notice) }
+        // A model that cannot be drawn says so in words, with the normal open error text; the window never stays black and mute.
+        ready.renderer.onModelFailure = { [weak self] message in
+            Log.error("3D model cannot be drawn: \(message)")
+            self?.controls.showError(Strings.cannotOpen)
+        }
         ready.controller.onAddressError = { [weak self] message in
             guard let self else { return }
             addressFailed = true
@@ -312,7 +318,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             addressFailed = false
             let profile = info.profile
             let previous = controls.hasMedia ? controls.profile : nil
+            let isModel = profile.renderer == .model
             renderer?.fileLoaded(hasVideo: profile.picture && info.videoWidth > 0, headroom: videoView.edrHeadroom)
+            // A model is drawn by the layer itself, as an SDR picture whatever HDR video came before it.
+            renderer?.modelShown(isModel)
+            window.modelOpen = isModel
             syncHdrScreen(for: info)
             // The low-resolution preview takes over from the original: only the picture changes.
             if controls.continuesSession(with: info) {
@@ -330,7 +340,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 profile.layout,
                 rememberedWidth: compact ? AudioWidthStore.load(from: URL(fileURLWithPath: defaultDirs().configDir, isDirectory: true)) : nil)
             // After leaving the compact window the previous video frame is back, so the size rule applies to it.
-            if !compact {
+            // A model keeps the window as it is (the full window the user has, or the full size after the compact audio
+            // window): no size is derived from it.
+            if !compact && !isModel {
                 let mode = controller?.settings?.windowSize ?? .original
                 let fromCompact = previous?.layout == .compact
                 // The labels are the core's: a picture replacing a picture keeps the window, and coming out of the compact
@@ -347,7 +359,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             let title = WindowTitle.make(mediaTitle: info.title, path: info.path)
             window.title = profile.session == .music ? Strings.audioWindowTitle(title: title, artist: info.artist) : title
-            showEmptyState(false, pictureless: !profile.picture)
+            showEmptyState(false, pictureless: !profile.picture && !isModel)
             controls.fileLoaded(info)
             loadCover(info)
             empty.stopThumbnails()
@@ -357,6 +369,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let error = ready.openError {
             if case LanternaError.UnsupportedRaw(let maker) = error {
                 openFailed("\(error)", notice: Strings.unsupportedRaw(maker))
+            } else if let refusal = PlayerController.modelRefusal(error) {
+                openFailed(refusal.log, notice: refusal.notice)
             } else {
                 openFailed("\(Strings.cannotOpen): \(error)")
             }

@@ -117,6 +117,8 @@ enum MenuAction: Equatable {
     case imageFit, imageActualSize, imageZoomIn, imageZoomOut
     /// Shows or hides the information panel of the picture.
     case showImageInfo
+    /// 3D models: back to the first view, the turntable, the wireframe.
+    case modelResetView, modelAutoRotate, modelWireframe
 }
 
 /// The intro marking, for its submenu.
@@ -234,6 +236,8 @@ struct MenuState {
     var motion = false
     var slideshowIntervalSecs: UInt32 = 5
     var imageView: ImageViewState?
+    /// The switches of the open 3D model; `nil` for anything else.
+    var modelView: ModelViewState?
 
     /// Which playback commands are available for this menu state.
     var capabilities: CommandCapabilities {

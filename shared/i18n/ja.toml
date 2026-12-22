@@ -649,9 +649,16 @@ show_remaining_time = "残り時間を表示"
 show_elapsed_time = "経過時間を表示"
 gear_back = "戻る"
 
+# 3D models
+model_wireframe = "ワイヤーフレーム"
+model_auto_rotate = "自動回転"
+model_unsupported = "この 3D モデルは {feature} を使用しているため、Lanterna ではまだ開けません。"
+model_damaged = "この 3D モデルは破損しているため、開けません。"
+model_missing_files = "このモデルの一部のファイルが不足しているため、色やテクスチャが正しく表示されない場合があります。"
+
 # Image viewing
 image_files = "画像"
-model_files = "3D models"
+model_files = "3D モデル"
 menu_zoom = "ズーム"
 zoom_fit = "全体表示"
 zoom_actual = "実際のサイズ"

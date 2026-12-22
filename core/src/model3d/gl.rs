@@ -31,11 +31,10 @@ use super::scene::Wrap;
 use super::shader::{self, FrameUniforms, MaterialUniforms, glsl_layout};
 use super::{BACKGROUND, DecodedTexture, Material, ModelFrame, Scene};
 
-mod plan;
 mod state;
 mod target;
 
-use plan::{DrawPlan, Run};
+use super::plan::{DrawPlan, Run};
 use state::{SavedState, set_clean};
 use target::{Target, drain_errors};
 
@@ -615,6 +614,23 @@ impl GlRenderer {
                 gl.depth_mask(true);
                 gl.disable(glow::BLEND);
             }
+        }
+    }
+
+    /// Frees the GPU buffers and textures of the model that was loaded (the renderer itself stays and
+    /// draws the empty view until the next [`set_scene`](Self::set_scene)).
+    ///
+    /// # Safety
+    /// The context given to [`new`](Self::new) must be current.
+    pub unsafe fn clear_scene(&mut self) {
+        if self.deleted {
+            return;
+        }
+        // SAFETY: the context is current (caller); the objects are ours.
+        unsafe {
+            let saved = SavedState::save(&self.gl, self.es);
+            self.release_scene();
+            saved.restore(&self.gl);
         }
     }
 

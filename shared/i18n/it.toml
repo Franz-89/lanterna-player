@@ -649,9 +649,16 @@ show_remaining_time = "Mostra il tempo rimanente"
 show_elapsed_time = "Mostra il tempo trascorso"
 gear_back = "Indietro"
 
+# 3D models
+model_wireframe = "Wireframe"
+model_auto_rotate = "Ruota automaticamente"
+model_unsupported = "Questo modello 3D usa {feature}, che Lanterna non può ancora aprire."
+model_damaged = "Questo modello 3D è danneggiato e non può essere aperto."
+model_missing_files = "Mancano alcuni file di questo modello; i colori o le texture potrebbero essere errati."
+
 # Image viewing
 image_files = "Immagini"
-model_files = "3D models"
+model_files = "Modelli 3D"
 menu_zoom = "Zoom"
 zoom_fit = "Adatta"
 zoom_actual = "Dimensioni reali"

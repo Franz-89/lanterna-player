@@ -17,6 +17,8 @@
 //! - Object `Player`: `Player(libmpvPath:dataDir:renderApi:mpvOptions:settings:listener:cacheDir:)` plus every
 //!   core command (`open`, `togglePause`, `seekAbsolute`, ..., `shutdown`) and the render methods
 //!   (`attachGlRenderer`, `renderFrame`, `reportSwap`, `detachRenderer`).
+//! - Object `ModelRenderer`: `ModelRenderer(host:)` (context current), `draw(player:fbo:width:height:now:)` draws the open 3D
+//!   model into a framebuffer, `clearScene()`, `release()`.
 //! - Object `ThumbnailGenerator`: `ThumbnailGenerator(libmpvPath:cacheDir:)`, `thumbnailAt(path:secs:)`, `coverArt(path:)`.
 //! - Callback interfaces implemented in Swift: `PlayerListener` and `RenderHost`.
 //! - Free functions: `loadSettings(dir:language:)`, `saveSettings(settings:dir:)`, `defaultDirs()`, `osLanguage()`,
@@ -39,6 +41,7 @@ mod listener;
 mod media;
 mod mirror;
 mod model;
+mod model_render;
 mod phone_remote;
 mod playback;
 mod player;
@@ -70,6 +73,7 @@ pub use intro::*;
 pub use listener::*;
 pub use media::*;
 pub use model::*;
+pub use model_render::*;
 pub use phone_remote::*;
 pub use playback::*;
 pub use player::*;

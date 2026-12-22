@@ -46,6 +46,8 @@ impl WheelSteps {
 /// What a turn of the wheel does when no panel takes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WheelTarget {
+    /// Zooms a 3D model at the pointer.
+    Model,
     /// Zooms the 360 view.
     Zoom,
     /// Zooms a flat picture at the pointer.
@@ -54,16 +56,20 @@ pub enum WheelTarget {
     Volume,
 }
 
-/// Where a wheel turn goes: on a flat picture (`image_zoom`) it zooms at the pointer, with or
+/// Where a wheel turn goes: on a 3D model (`model`) it zooms at the pointer, over the volume
+/// controls too; on a flat picture (`image_zoom`) it zooms at the pointer, with or
 /// without Ctrl; flat video, and the speaker button or volume slider, change the volume; elsewhere
 /// on a 360 video the wheel zooms, and Ctrl+wheel zooms even over those controls.
 pub fn wheel_target(
+    model: bool,
     is_360: bool,
     image_zoom: bool,
     ctrl: bool,
     over_volume_control: bool,
 ) -> WheelTarget {
-    if is_360 && (ctrl || !over_volume_control) {
+    if model {
+        WheelTarget::Model
+    } else if is_360 && (ctrl || !over_volume_control) {
         WheelTarget::Zoom
     } else if image_zoom {
         WheelTarget::ImageZoom

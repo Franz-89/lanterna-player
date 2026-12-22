@@ -112,6 +112,9 @@ impl App {
             .to_string(),
             WidgetId::Slideshow => strings::text(strings::Key::Slideshow).to_string(),
             WidgetId::Info => strings::text(strings::Key::ImageInfo).to_string(),
+            WidgetId::ResetView => strings::reset_view().to_string(),
+            WidgetId::Turntable => strings::text(strings::Key::ModelAutoRotate).to_string(),
+            WidgetId::Wireframe => strings::text(strings::Key::ModelWireframe).to_string(),
             WidgetId::Settings => strings::settings_title().to_string(),
             WidgetId::Pip => strings::picture_in_picture().to_string(),
             WidgetId::Cast => strings::text(strings::Key::AccCast).to_string(),
@@ -181,7 +184,12 @@ impl App {
         }
         if matches!(
             id,
-            WidgetId::Subtitles | WidgetId::Slideshow | WidgetId::Info | WidgetId::Motion
+            WidgetId::Subtitles
+                | WidgetId::Slideshow
+                | WidgetId::Info
+                | WidgetId::Motion
+                | WidgetId::Turntable
+                | WidgetId::Wireframe
         ) {
             info.toggle = Some(w.active);
         }
@@ -242,7 +250,12 @@ impl App {
             (!id.is_empty_state() && !id.is_prompt() && !self.controls_visible) || collapsed_volume;
         let toggle = matches!(
             id,
-            WidgetId::Subtitles | WidgetId::Slideshow | WidgetId::Info | WidgetId::Motion
+            WidgetId::Subtitles
+                | WidgetId::Slideshow
+                | WidgetId::Info
+                | WidgetId::Motion
+                | WidgetId::Turntable
+                | WidgetId::Wireframe
         )
         .then_some(w.active);
         let value = match id {

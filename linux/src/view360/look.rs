@@ -203,13 +203,16 @@ impl Inner {
     /// A touchpad pinch on a 360 video or a flat picture: `scale` is the pinch so far (1 at the start).
     pub(crate) fn on_pinch(self: &Rc<Self>, scale: f64) {
         let image = self.can_image_zoom_pan();
-        if !(image || self.is_360()) || scale <= 0.0 {
+        let model = self.model_open();
+        if !(image || model || self.is_360()) || scale <= 0.0 {
             return;
         }
         let last = std::mem::replace(&mut self.s.borrow_mut().pinch_last, scale);
         let factor = scale / last;
         if (factor - 1.0).abs() > 1e-3 {
-            if image {
+            if model {
+                self.model_zoom_pinch(factor);
+            } else if image {
                 self.zoom_image_by_pinch(factor);
             } else {
                 self.zoom_by(factor);

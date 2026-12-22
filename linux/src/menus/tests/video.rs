@@ -449,3 +449,114 @@ fn the_picture_information_entry_follows_zoom_is_never_checked_and_is_absent_for
     ));
     assert!(entry_for(&build(&state()), &Action::ShowImageInfo).is_none());
 }
+
+fn model_state() -> MenuState {
+    MenuState {
+        profile: MediaProfile::for_kind(MediaKind::Model),
+        has_previous: true,
+        has_next: true,
+        playlist_count: 3,
+        model: Some(ModelViewState {
+            wireframe: true,
+            auto_rotate: false,
+        }),
+        ..state()
+    }
+}
+
+#[test]
+fn a_model_menu_leads_the_playback_submenu_with_the_folder_and_the_model_group() {
+    i18n::set_language(i18n::Lang::En);
+    let e = build(&model_state());
+    let playback = items(&e[2]);
+    let actions: Vec<&Action> = playback
+        .iter()
+        .filter_map(|e| match e {
+            Entry::Item { action, .. } => Some(action),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        actions[..5],
+        [
+            &Action::PreviousFile,
+            &Action::NextFile,
+            &Action::ModelResetView,
+            &Action::ToggleModelAutoRotate,
+            &Action::ToggleModelWireframe,
+        ]
+    );
+    assert!(matches!(&playback[2], Entry::Separator));
+    assert!(matches!(&playback[6], Entry::Separator));
+    // The keys of the model scope.
+    assert!(matches!(
+        &playback[0],
+        Entry::Item { label, .. } if label.contains('\u{2190}')
+    ));
+    assert!(matches!(
+        &playback[3],
+        Entry::Item { label, .. } if label.contains("Ctrl+0")
+    ));
+    assert!(matches!(
+        &playback[4],
+        Entry::Item { label, .. } if label.contains("Space")
+    ));
+    assert!(matches!(
+        &playback[5],
+        Entry::Item { label, .. } if label.starts_with("Wireframe")
+    ));
+}
+
+#[test]
+fn the_model_switches_show_what_is_on_and_follow_the_open_model() {
+    i18n::set_language(i18n::Lang::En);
+    let e = build(&model_state());
+    assert!(matches!(
+        entry_for(&e, &Action::ToggleModelWireframe),
+        Some(Entry::Item {
+            checked: true,
+            enabled: true,
+            ..
+        })
+    ));
+    assert!(matches!(
+        entry_for(&e, &Action::ToggleModelAutoRotate),
+        Some(Entry::Item {
+            checked: false,
+            enabled: true,
+            ..
+        })
+    ));
+    assert!(enabled(&e, &Action::ModelResetView));
+    // Nothing open: the group is there and off.
+    let none = build(&MenuState {
+        model: None,
+        ..model_state()
+    });
+    for action in [
+        Action::ModelResetView,
+        Action::ToggleModelAutoRotate,
+        Action::ToggleModelWireframe,
+    ] {
+        assert!(!enabled(&none, &action), "{action:?}");
+    }
+}
+
+#[test]
+fn a_model_menu_has_no_entry_for_what_a_model_does_not_have() {
+    i18n::set_language(i18n::Lang::En);
+    let e = build(&model_state());
+    let playback = items(&e[2]);
+    assert!(!submenu_enabled(&e, i18n::menu_audio()));
+    assert!(!submenu_enabled(&e, i18n::menu_subtitles()));
+    assert!(!submenu_enabled(playback, i18n::menu_speed()));
+    assert!(!submenu_enabled(playback, i18n::menu_repeat()));
+    assert!(!enabled(&e, &Action::RepeatAb));
+    assert!(!enabled(&e, &Action::ShowStatistics));
+    assert!(!enabled(&e, &Action::Screenshot));
+    assert!(!enabled(&e, &Action::TogglePip));
+    assert!(!enabled(&e, &Action::LoadSubtitles));
+    // The folder and the playlist stay.
+    assert!(enabled(&e, &Action::PreviousFile));
+    assert!(enabled(&e, &Action::OpenPlaylist));
+}

@@ -58,23 +58,8 @@ impl App {
                 CoreEvent::ImageInfo(token, path, rows) => self.on_image_info(&token, &path, rows),
                 CoreEvent::OpenRefused(msg) => self.on_open_refused(&msg),
                 CoreEvent::UnsupportedRaw(maker) => self.on_unsupported_raw(&maker),
-                CoreEvent::FirstFrame => {
-                    if self.opts.measure {
-                        // SAFETY: plain timer call.
-                        unsafe {
-                            SetTimer(Some(self.hwnd), TIMER_MEASURE, 300, None);
-                        }
-                    } else {
-                        self.touch_first_recent();
-                        self.check_remembered_device();
-                        self.schedule_integrations(150);
-                        // SAFETY: plain timer call.
-                        unsafe {
-                            let _ = KillTimer(Some(self.hwnd), TIMER_UPDATE);
-                        }
-                        self.trigger_update_tasks(true);
-                    }
-                }
+                CoreEvent::ModelRefused(feature) => self.on_model_refused(feature.as_deref()),
+                CoreEvent::FirstFrame => self.on_first_frame(),
                 CoreEvent::Ready => {
                     self.engine_ready = true;
                     if !self.opts.starts_with_media && !self.opts.measure {
@@ -334,6 +319,7 @@ impl App {
         self.auto_check();
         self.set_layout(profile.layout, audio_width);
         self.sync_bar_set();
+        self.sync_model_mode(was_compact);
         self.sync_orient();
         if self.aspect != Aspect::Auto {
             // mpv would keep the forced ratio for the next file; the menu starts from "Automatico" again.
@@ -421,6 +407,34 @@ impl App {
         self.refuse_open(Osd::error(Key::ErrorOpen));
     }
 
+    /// The first picture of the session is on screen.
+    pub(crate) fn on_first_frame(&mut self) {
+        if self.opts.measure {
+            // SAFETY: plain timer call.
+            unsafe {
+                SetTimer(Some(self.hwnd), TIMER_MEASURE, 300, None);
+            }
+        } else {
+            self.touch_first_recent();
+            self.check_remembered_device();
+            self.schedule_integrations(150);
+            // SAFETY: plain timer call.
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), TIMER_UPDATE);
+            }
+            self.trigger_update_tasks(true);
+        }
+    }
+
+    fn on_model_refused(&mut self, feature: Option<&str>) {
+        log::warn!("3D model refused: {feature:?}");
+        let text = match feature {
+            Some(feature) => strings::text_with(Key::ModelUnsupported, &[("feature", feature)]),
+            None => strings::text(Key::ModelDamaged).to_string(),
+        };
+        self.refuse_open(Osd::error(Osd::Message(text)));
+    }
+
     fn on_unsupported_raw(&mut self, maker: &str) {
         log::warn!("unsupported RAW format ({maker})");
         self.refuse_open(Osd::error(Osd::UnsupportedRaw(maker.to_string())));
@@ -480,6 +494,7 @@ impl App {
             }
         }
         self.sync_bar_set();
+        self.sync_model_mode(false);
         self.projection = Projection::flat();
         self.end_look(false);
         self.cancel_view_motion();

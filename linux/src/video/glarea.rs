@@ -15,6 +15,7 @@ use gtk::glib::{self, SendWeakRef};
 use gtk::prelude::*;
 use lanterna_core::{Player, RenderHost, Still};
 
+use super::model::{Drawn, ModelPass, Wake, keep_ticking};
 use super::still::{self, Picture, Stills};
 use super::{Hooks, VideoFrame};
 use crate::video::gl;
@@ -36,6 +37,10 @@ struct Inner {
     gl: RefCell<Option<Gl>>,
     /// The second pass of 360 video, created with the GL entry points.
     sphere: RefCell<Option<SpherePass>>,
+    /// The renderer of 3D models, made when the first one is drawn.
+    model: RefCell<ModelPass>,
+    /// An animation of the model drives the redraws (see `keep_ticking`).
+    ticking: Rc<Cell<bool>>,
     attached: Cell<bool>,
     /// Set when the renderer goes away, for a thread that waits for a still.
     closed: RefCell<Arc<AtomicBool>>,
@@ -83,16 +88,20 @@ impl GlAreaView {
             .build();
         // Black until the first frame, so nothing flashes.
         area.add_css_class("lanterna-surface");
+        let redraw_pending = Arc::new(AtomicBool::new(false));
+        let wake = wake_redraw(area.downgrade().into(), redraw_pending.clone());
         let inner = Rc::new(Inner {
             area,
             frame: frame.downgrade(),
             player: RefCell::new(None),
             gl: RefCell::new(None),
             sphere: RefCell::new(None),
+            model: RefCell::new(ModelPass::new(wake)),
+            ticking: Rc::new(Cell::new(false)),
             attached: Cell::new(false),
             closed: RefCell::default(),
             surface: Cell::new((0, 0)),
-            redraw_pending: Arc::new(AtomicBool::new(false)),
+            redraw_pending,
             hooks,
         });
         let weak = Rc::downgrade(&inner);
@@ -224,6 +233,12 @@ impl Inner {
             self.area.make_current();
             pass.free();
         }
+        // A model animation stops with the context (a later draw starts it again).
+        self.ticking.set(false);
+        if self.model.borrow().has_renderer() {
+            self.area.make_current();
+            self.model.borrow_mut().free();
+        }
         *self.gl.borrow_mut() = None;
     }
 
@@ -263,6 +278,12 @@ impl Inner {
             }
             let (width, height) = (viewport[2], viewport[3]);
             self.surface.set((width, height));
+            // A 3D model is drawn by the core's own renderer: mpv holds no file.
+            if let Some(model) = player.model() {
+                self.render_model(gl, player, &model, framebuffer, (width, height));
+                return;
+            }
+            self.model.borrow_mut().clear_scene();
             let done = |new_frame: bool| {
                 if new_frame {
                     player.report_swap();
@@ -308,12 +329,66 @@ impl Inner {
                 Err(e) => eprintln!("lanterna: cannot draw the video: {e}"),
             }
         }
+        Self::clear(gl);
+    }
+
+    fn clear(gl: &Gl) {
         // SAFETY: the area's context is current; both calls take plain values.
         unsafe {
             (gl.clear_color)(0.0, 0.0, 0.0, 1.0);
             (gl.clear)(gl::COLOR_BUFFER_BIT);
         }
     }
+
+    /// Draws the open 3D model into GTK's framebuffer, which has its origin at the bottom left.
+    fn render_model(
+        &self,
+        gl: &Gl,
+        player: &Arc<Player>,
+        model: &lanterna_core::ModelView,
+        framebuffer: i32,
+        size: (i32, i32),
+    ) {
+        let drawn = self.model.borrow_mut().draw(
+            &gl.loader,
+            model,
+            u32::try_from(framebuffer).unwrap_or(0),
+            size,
+            false,
+        );
+        match drawn {
+            Drawn::Drew { first } => {
+                if first {
+                    (self.hooks.new_frame)();
+                }
+                keep_ticking(&self.area, &self.ticking, player, |area| {
+                    area.queue_render()
+                });
+            }
+            Drawn::Skipped => Self::clear(gl),
+            Drawn::Failed(message) => {
+                Self::clear(gl);
+                if let Some(message) = message {
+                    (self.hooks.model_error)(message);
+                }
+            }
+        }
+    }
+}
+
+/// A redraw request that any thread may make: a texture of a model was decoded.
+fn wake_redraw(area: SendWeakRef<gtk::GLArea>, redraw_pending: Arc<AtomicBool>) -> Wake {
+    Arc::new(move || {
+        if redraw_pending.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let area = area.clone();
+        glib::MainContext::default().invoke(move || {
+            if let Some(area) = area.upgrade() {
+                area.queue_render();
+            }
+        });
+    })
 }
 
 /// What mpv needs from GTK: GL function addresses, and a way to ask for a redraw.

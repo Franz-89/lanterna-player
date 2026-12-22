@@ -22,6 +22,7 @@ mod image_mode;
 mod input;
 mod media_session;
 mod menus;
+mod model_view;
 mod panels;
 mod phone_remote;
 mod pip;

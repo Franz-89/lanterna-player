@@ -25,6 +25,7 @@ RULES:
 - Policies: Windows min 200x150, no max, half-visible, shrink to the monitor work area; macOS min = window minimum, half-visible on `visibleFrame`s; Linux min MIN_CLIENT_*, max 16384, visibility Ignored.
 - Windows handles the audio client width minimum in `WM_GETMINMAXINFO` with `AUDIO_WINDOW_MIN_W` (432 DIP), including the compact cover and expanded volume slider.
 - Sizing never exceeds the work area and never goes below the minimum, aspect kept; the area wins when the minimum cannot fit.
+- A 3D model never sizes the window (features/model3d-app): macOS skips `fit` and `keepSize` and sets `PlayerWindow.modelOpen`, which drops the aspect lock of a video seen before.
 - A user move/resize/maximize marks the window user-shaped (Windows `WindowState.user_shaped`, macOS `userResized`, Linux `Sizing.user_shaped`): Custom then leaves it alone. A restored geometry counts as user-shaped.
 - Windows `WM_GETMINMAXINFO` min track size depends on mode: compact (PIP_MIN_W), audio framed (fixed height), else `min_outer_size`.
 GOTCHAS:

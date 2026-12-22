@@ -1063,6 +1063,7 @@ dependencies = [
  "lanterna-kit",
  "libloading",
  "log",
+ "naga",
  "serde_json",
  "tempfile",
  "windows",

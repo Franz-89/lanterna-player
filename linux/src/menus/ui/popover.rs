@@ -143,6 +143,10 @@ impl Inner {
             has_previous: self.can_step_file(false),
             has_next: self.can_step_file(true),
             slideshow: st.slideshow,
+            model: self
+                .controller
+                .player()
+                .and_then(|player| player.model_state()),
             can_motion: self.motion_offered(),
             motion: st.motion,
             slideshow_interval_secs: settings.slideshow_interval_secs,
@@ -215,6 +219,14 @@ impl Inner {
         set("rotate", NONE_I64.to_variant());
         set("image-zoom", String::new().to_variant());
         set("slideshow", state.slideshow.to_variant());
+        set(
+            "model-auto-rotate",
+            state.model.is_some_and(|m| m.auto_rotate).to_variant(),
+        );
+        set(
+            "model-wireframe",
+            state.model.is_some_and(|m| m.wireframe).to_variant(),
+        );
         set("log-colors", String::new().to_variant());
         set(
             "load-lut",

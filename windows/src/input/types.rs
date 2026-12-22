@@ -11,20 +11,25 @@ pub enum WheelTarget {
     Zoom,
     /// Zooms a flat image at the pointer.
     ImageZoom,
+    /// Zooms a 3D model at the pointer.
+    Model,
     /// Steps the volume.
     Volume,
 }
 
-/// Where a wheel turn goes: on a flat image (`zoom_pan && !is_360`), both plain and Ctrl+wheel
+/// Where a wheel turn goes: on a 3D model it always zooms at the pointer; on a flat image (`zoom_pan && !is_360`), both plain and Ctrl+wheel
 /// zoom at the pointer; on a 360 view, the wheel zooms except over the volume controls unless Ctrl
 /// is held; elsewhere it steps the volume.
 pub fn wheel_target(
+    model: bool,
     is_360: bool,
     image_zoom: bool,
     ctrl: bool,
     over_volume_control: bool,
 ) -> WheelTarget {
-    if is_360 && (ctrl || !over_volume_control) {
+    if model {
+        WheelTarget::Model
+    } else if is_360 && (ctrl || !over_volume_control) {
         WheelTarget::Zoom
     } else if image_zoom {
         WheelTarget::ImageZoom
@@ -118,6 +123,14 @@ pub enum Command {
     ShowImageInfo,
     /// R / Shift+R (flat image): rotate 90 degrees clockwise (+1) or counterclockwise (-1).
     RotateStep(i32),
+    /// Plus / Minus (3D model): zoom in (+1) or out (-1) around the centre.
+    ModelZoom(i32),
+    /// Ctrl+0 (3D model): back to the first view.
+    ModelResetView,
+    /// Space (3D model): the model turns by itself, or stops.
+    ToggleTurntable,
+    /// W (3D model): the edges instead of the faces, or back.
+    ToggleWireframe,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -138,13 +151,14 @@ pub enum Topic {
     Video,
     View360,
     Images,
+    Models,
     General,
     Focus,
 }
 
 impl Topic {
     /// Display order of the panel.
-    pub const ALL: [Topic; 10] = [
+    pub const ALL: [Topic; 11] = [
         Topic::Playback,
         Topic::Seeking,
         Topic::Volume,
@@ -153,6 +167,7 @@ impl Topic {
         Topic::Video,
         Topic::View360,
         Topic::Images,
+        Topic::Models,
         Topic::General,
         Topic::Focus,
     ];
@@ -167,6 +182,7 @@ impl Topic {
             Topic::Video => Text::MenuVideo,
             Topic::View360 => Text::Menu360,
             Topic::Images => Text::ImageFiles,
+            Topic::Models => Text::ModelFiles,
             Topic::General => Text::ShortcutsGeneral,
             Topic::Focus => Text::ShortcutsFocus,
         })

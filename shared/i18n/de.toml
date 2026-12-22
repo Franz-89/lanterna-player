@@ -649,9 +649,16 @@ show_remaining_time = "Restzeit anzeigen"
 show_elapsed_time = "Verstrichene Zeit anzeigen"
 gear_back = "Zurück"
 
+# 3D models
+model_wireframe = "Drahtgitter"
+model_auto_rotate = "Automatisch drehen"
+model_unsupported = "Dieses 3D-Modell verwendet {feature}, was Lanterna noch nicht öffnen kann."
+model_damaged = "Dieses 3D-Modell ist beschädigt und kann nicht geöffnet werden."
+model_missing_files = "Einige Dateien dieses Modells fehlen; Farben oder Texturen werden möglicherweise falsch dargestellt."
+
 # Image viewing
 image_files = "Bilder"
-model_files = "3D models"
+model_files = "3D-Modelle"
 menu_zoom = "Zoom"
 zoom_fit = "Einpassen"
 zoom_actual = "Originalgröße"

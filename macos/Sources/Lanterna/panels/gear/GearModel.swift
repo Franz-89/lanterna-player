@@ -259,7 +259,8 @@ struct GearPanelModel: PanelPointerModel {
             switch s.profile.bar {
             case .picture: return (nil, pictureRoot(s))
             // A model has no gear panel (`gear` is off in its profile).
-            case .timeline, .compact, .model: break
+            case .model: return (nil, [])
+            case .timeline, .compact: break
             }
             var rows = [
                 GearItem(

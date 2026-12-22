@@ -163,6 +163,8 @@ impl Controller {
             result.inspect_err(|e| {
                 if let Some(maker) = e.unsupported_raw_maker() {
                     bridge.push(Raw::UnsupportedCamera(maker.to_string()));
+                } else if let Some(refusal) = refusal_of(e) {
+                    bridge.push(refusal);
                 } else {
                     bridge.push(Raw::Error(format!(
                         "cannot open {}: {e}",
@@ -506,7 +508,9 @@ impl Controller {
                     Ok(())
                 }
                 Err(e) => {
-                    bridge.push(Raw::Error(format!("cannot open {}: {e}", path.display())));
+                    bridge.push(refusal_of(&e).unwrap_or_else(|| {
+                        Raw::Error(format!("cannot open {}: {e}", path.display()))
+                    }));
                     Err(e)
                 }
             }

@@ -84,6 +84,9 @@ extension MainMenu {
         case .imageActualSize: controls.setImageActualSize()
         case .imageZoomIn: controls.zoomImage(steps: 1)
         case .imageZoomOut: controls.zoomImage(steps: -1)
+        case .modelResetView: controls.resetModelView()
+        case .modelAutoRotate: controls.toggleTurntable()
+        case .modelWireframe: controls.toggleWireframe()
         }
     }
 
@@ -111,6 +114,9 @@ extension MainMenu {
     @objc func imageActualSize(_ sender: Any?) { controls.setImageActualSize() }
     @objc func imageZoomIn(_ sender: Any?) { controls.zoomImage(steps: 1) }
     @objc func imageZoomOut(_ sender: Any?) { controls.zoomImage(steps: -1) }
+    @objc func modelResetView(_ sender: Any?) { controls.resetModelView() }
+    @objc func modelAutoRotate(_ sender: Any?) { controls.toggleTurntable() }
+    @objc func modelWireframe(_ sender: Any?) { controls.toggleWireframe() }
     @objc func nextChapter(_ sender: Any?) { controls.jumpChapter(forward: true) }
     @objc func previousChapter(_ sender: Any?) { controls.jumpChapter(forward: false) }
     @objc func speedUp(_ sender: Any?) { setSpeed(controls.state.speed + 0.25) }

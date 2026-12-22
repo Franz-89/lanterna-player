@@ -99,6 +99,10 @@ pub struct BarView {
     /// The clip is playing.
     pub motion: bool,
     pub gear_open: bool,
+    /// A 3D model is open and drawn in wireframe.
+    pub model_wireframe: bool,
+    /// A 3D model is open and turns by itself.
+    pub model_turntable: bool,
     /// The information panel of the picture is open.
     pub image_info_open: bool,
     /// A TV is known: the cast button is shown.
@@ -125,6 +129,9 @@ pub enum BarMode {
     /// Floating picture controls: navigation, optional animation playback/timeline, zoom, rotate,
     /// slideshow, settings and fullscreen (`BarSet::Picture`).
     Picture,
+    /// Floating 3D model controls: navigation, reset view, turntable, wireframe and fullscreen
+    /// (`BarSet::Model`).
+    Model,
 }
 
 impl BarMode {
@@ -135,14 +142,13 @@ impl BarMode {
             BarSet::Timeline => BarMode::Timeline,
             BarSet::Compact => BarMode::Compact,
             BarSet::Picture => BarMode::Picture,
-            // Placeholder until the model bar exists: the picture bar (navigation, full screen, menu).
-            BarSet::Model => BarMode::Picture,
+            BarSet::Model => BarMode::Model,
         }
     }
 
     pub fn height(self) -> f32 {
         match self {
-            BarMode::Timeline | BarMode::Picture => theme::BAR_H,
+            BarMode::Timeline | BarMode::Picture | BarMode::Model => theme::BAR_H,
             BarMode::Pip => theme::PIP_BAR_H,
             BarMode::Compact => theme::AUDIO_BAR_H,
         }
@@ -150,7 +156,7 @@ impl BarMode {
 
     pub fn margin(self) -> f32 {
         match self {
-            BarMode::Timeline | BarMode::Picture => theme::BAR_MARGIN,
+            BarMode::Timeline | BarMode::Picture | BarMode::Model => theme::BAR_MARGIN,
             BarMode::Pip => theme::PIP_BAR_MARGIN,
             BarMode::Compact => theme::AUDIO_PAD,
         }
@@ -219,6 +225,9 @@ pub fn compute_layout_with_width(p: &LayoutParams) -> (f32, Vec<(WidgetId, Rect)
     use theme::*;
     if p.mode == BarMode::Picture {
         return compute_image_layout(p);
+    }
+    if p.mode == BarMode::Model {
+        return compute_model_layout(p);
     }
     let cy = p.mode.height() / 2.0;
     if p.mode == BarMode::Pip {
@@ -598,6 +607,61 @@ fn compute_image_layout(p: &LayoutParams) -> (f32, Vec<(WidgetId, Rect)>) {
     (bar_w, out)
 }
 
+/// The model bar: Previous, Next, then Reset view, Turntable, Wireframe and Fullscreen, as wide
+/// as its content. When it is narrow Wireframe goes first, then Turntable, then Reset view, then
+/// Previous and Next together; Fullscreen stays.
+fn compute_model_layout(p: &LayoutParams) -> (f32, Vec<(WidgetId, Rect)>) {
+    use theme::*;
+    let cy = p.mode.height() / 2.0;
+    let (pad, side, gap, group_gap) = (BAR_PAD, BUTTON_SIZE, BAR_BUTTON_GAP, 8.0);
+    // The groups, left to right, with the id of each button; `hide` is the order they go in.
+    let mut shown = [true; 4]; // skip pair, reset, turntable, wireframe
+    let width_of = |shown: &[bool; 4]| -> f32 {
+        let mut buttons = 1; // Fullscreen
+        let mut groups = 0;
+        if shown[0] {
+            buttons += 2;
+            groups += 1;
+        }
+        buttons += usize::from(shown[1]) + usize::from(shown[2]) + usize::from(shown[3]);
+        groups += usize::from(shown[1] || shown[2] || shown[3]);
+        // The last group is Fullscreen, set apart like the picture bar's.
+        let gaps = (buttons - 1) as f32 * gap;
+        let _ = groups;
+        pad * 2.0 + buttons as f32 * side + gaps
+    };
+    for hide in [3, 2, 1, 0] {
+        if width_of(&shown) <= p.width + 0.01 {
+            break;
+        }
+        shown[hide] = false;
+    }
+    let bar_w = width_of(&shown).min(p.width);
+    let box_at = |x: f32| Rect::new(x, cy - side / 2.0, side, side);
+    let mut out = Vec::new();
+    let mut x = pad;
+    let mut put = |id: WidgetId, x: &mut f32| {
+        out.push((id, box_at(*x)));
+        *x += side + gap;
+    };
+    if shown[0] {
+        put(WidgetId::Previous, &mut x);
+        put(WidgetId::Next, &mut x);
+    }
+    if shown[1] {
+        put(WidgetId::ResetView, &mut x);
+    }
+    if shown[2] {
+        put(WidgetId::Turntable, &mut x);
+    }
+    if shown[3] {
+        put(WidgetId::Wireframe, &mut x);
+    }
+    put(WidgetId::Fullscreen, &mut x);
+    let _ = group_gap;
+    (bar_w, out)
+}
+
 /// Width of the bar in dip for a client area `client_w` dip wide.
 pub fn bar_width(client_w: f32, mode: BarMode) -> f32 {
     let max = if mode == BarMode::Pip {
@@ -706,6 +770,18 @@ impl BottomBar {
             Widget::new(
                 WidgetId::Fullscreen,
                 icon(Icon::Fullscreen, theme::PANEL_ICON_SIZE),
+            ),
+            Widget::new(
+                WidgetId::ResetView,
+                icon(Icon::CenterFocusStrong, theme::PANEL_ICON_SIZE),
+            ),
+            Widget::new(
+                WidgetId::Turntable,
+                icon(Icon::Rotation3d, theme::PANEL_ICON_SIZE),
+            ),
+            Widget::new(
+                WidgetId::Wireframe,
+                icon(Icon::DeployedCode, theme::PANEL_ICON_SIZE),
             ),
             Widget::new(
                 WidgetId::Restore,
@@ -1122,6 +1198,15 @@ impl BottomBar {
                 icon: Icon::Info,
                 size: icon_s,
             };
+        });
+        set(self, WidgetId::ResetView, &|w| w.enabled = v.has_media);
+        set(self, WidgetId::Turntable, &|w| {
+            w.enabled = v.has_media;
+            w.active = v.model_turntable;
+        });
+        set(self, WidgetId::Wireframe, &|w| {
+            w.enabled = v.has_media;
+            w.active = v.model_wireframe;
         });
         set(self, WidgetId::Settings, &|w| {
             w.enabled = v.has_media;

@@ -215,6 +215,8 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         },
     );
     let scope = KeyScope::for_state(s.has_media, s.profile);
+    // Repeating and the statistics have no meaning for a 3D model.
+    let model = s.has_media && s.profile.keys == KeyScope::Model;
     let mut audio = audio_track_entries(s);
     audio.push(Entry::Separator);
     audio.extend(audio_delay_items(
@@ -319,7 +321,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         },
         Entry::Submenu {
             label: menu_keys(i18n::menu_repeat(), &[Command::CycleRepeat]),
-            enabled: s.has_media,
+            enabled: s.has_media && !model,
             items: REPEAT_MODES
                 .into_iter()
                 .map(|(mode, key)| radio(Action::Repeat(mode), i18n::text(key), s.repeat == mode))
@@ -380,7 +382,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         plain(
             Action::ShowStatistics,
             i18n::text(i18n::Key::StatisticsTitle),
-            s.has_media && !s.pip,
+            s.has_media && !s.pip && !model,
             Some("<Control>i"),
         ),
         Entry::Submenu {

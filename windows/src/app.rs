@@ -50,6 +50,8 @@ pub const WM_EXTERNAL_REQUEST: u32 = WM_APP + 4;
 /// The context menu was requested; it is shown from the message loop, outside any state borrow.
 pub const WM_MENU_REQUEST: u32 = WM_APP + 6;
 pub const WM_RECENT_THUMBS: u32 = WM_APP + 8;
+/// A texture of the 3D model on screen is decoded (from a worker thread).
+pub const WM_MODEL: u32 = WM_APP + 9;
 
 pub const TIMER_ANIM: usize = 1;
 pub const TIMER_IDLE: usize = 2;
@@ -234,6 +236,12 @@ pub struct App {
     pub(crate) pressed: Option<WidgetId>,
     pub(crate) drag: Drag,
     pub(crate) press: Option<VideoPress>,
+    /// The drag that orbits or pans the 3D model.
+    pub(crate) model_drag: Option<crate::model_view::input::ModelDrag>,
+    /// The last distance between two fingers of a pinch.
+    pub(crate) pinch_distance: Option<u64>,
+    /// The 3D model on screen.
+    pub(crate) model: crate::model_view::host::ModelHost,
     pub(crate) ignore_next_up: bool,
     /// Wheel movement not yet worth a volume step.
     pub(crate) wheel_rest: crate::platform::util::WheelRest,
@@ -297,6 +305,8 @@ pub const DEFER_EXTERNAL: u32 = 4;
 pub const DEFER_CLOSE: u32 = 8;
 /// A `WM_ENDSESSION` arrived while the state was borrowed (its flags are in `DEFERRED_END_SESSION`).
 pub const DEFER_END_SESSION: u32 = 16;
+/// A `WM_MODEL` wake-up arrived while the state was borrowed.
+pub const DEFER_MODEL: u32 = 32;
 
 /// Why [`with_app`] could not run its closure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -372,6 +382,9 @@ pub fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Result<R, Unavailable> {
             if flags & DEFER_END_SESSION != 0 {
                 let end = DEFERRED_END_SESSION.with(Cell::get);
                 app.end_session(end);
+            }
+            if flags & DEFER_MODEL != 0 {
+                app.on_model_wake();
             }
             if flags & DEFER_CLOSE != 0 {
                 app.close_requested();

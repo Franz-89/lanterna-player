@@ -96,6 +96,15 @@ pub(crate) fn tooltip_for_widget(
             Command::ToggleSlideshow,
         ),
         WidgetId::Info => label_with_key(i18n::text(Key::ImageInfo), Command::ShowImageInfo),
+        WidgetId::ResetView => label_with_key(i18n::text(Key::ResetView), Command::ModelResetView),
+        WidgetId::Turntable => label_with_key(
+            i18n::text(Key::ModelAutoRotate),
+            Command::ModelToggleAutoRotate,
+        ),
+        WidgetId::Wireframe => label_with_key(
+            i18n::text(Key::ModelWireframe),
+            Command::ModelToggleWireframe,
+        ),
         WidgetId::Restore => i18n::pip_restore().to_string(),
         WidgetId::Close => i18n::pip_close().to_string(),
         _ => return None,

@@ -15,6 +15,10 @@ pub(crate) enum Raw {
     Ended(EndReason),
     Error(String),
     UnsupportedCamera(String),
+    /// A 3D model needs a feature Lanterna cannot read yet: its name.
+    UnsupportedModel(String),
+    /// A 3D model is damaged or holds no triangles.
+    InvalidModel,
     Screenshot(bool),
     SubtitlesLoaded(bool),
     Projection(Box<Projection>),

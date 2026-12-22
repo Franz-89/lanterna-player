@@ -108,6 +108,8 @@ fn is_check(action: &Action) -> bool {
             | Action::ToggleShuffle
             | Action::ToggleFillScreen
             | Action::ToggleSlideshow
+            | Action::ToggleModelAutoRotate
+            | Action::ToggleModelWireframe
             | Action::PhoneRemote
             | Action::LoadLut
     )
@@ -379,6 +381,12 @@ impl Inner {
             ("shuffle", |i| i.toggle_shuffle()),
             ("fill-screen", |i| i.toggle_fill_screen()),
             ("slideshow", |i| i.toggle_slideshow()),
+            ("model-auto-rotate", |i| {
+                i.execute(Command::ModelToggleAutoRotate)
+            }),
+            ("model-wireframe", |i| {
+                i.execute(Command::ModelToggleWireframe)
+            }),
             ("phone-remote", |i| i.open_phone_remote()),
             ("load-lut", |i| i.load_lut_dialog()),
         ] {
@@ -424,6 +432,9 @@ impl Inner {
             actions.add_action(&action);
         };
         plain("reset-view", true, |i| i.reset_view());
+        plain("model-reset-view", true, |i| {
+            i.execute(Command::ModelResetView)
+        });
         plain("previous-file", true, |i| i.execute(Command::PreviousFile));
         plain("next-file", true, |i| i.execute(Command::NextFile));
         plain("image-zoom-in", true, |i| i.execute(Command::ImageZoom(1)));

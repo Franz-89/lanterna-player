@@ -85,6 +85,12 @@ pub enum Action {
     NextFile,
     ToggleSlideshow,
     ToggleMotion,
+    /// 3D model: back to the first view.
+    ModelReset,
+    /// 3D model: the slow turntable.
+    ToggleTurntable,
+    /// 3D model: the edges instead of the faces.
+    ToggleWireframe,
     SlideshowInterval(u32),
     ImageFit,
     ImageActualSize,
@@ -302,6 +308,10 @@ pub struct MenuState {
     pub can_motion: bool,
     /// The clip is playing.
     pub motion: bool,
+    /// A 3D model is drawn as edges.
+    pub model_wireframe: bool,
+    /// A 3D model turns by itself.
+    pub model_turntable: bool,
     pub image_view: Option<ImageViewState>,
     pub loaded_at: Option<Instant>,
     pub chapters: Vec<(usize, String, f64)>,

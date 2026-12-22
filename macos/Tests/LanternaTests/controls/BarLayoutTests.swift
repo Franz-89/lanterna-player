@@ -339,7 +339,8 @@ final class PipBarLayoutTests: XCTestCase {
         for fullScreen in [false, true] {
             XCTAssertEqual(BarMode.make(bar: .timeline, pip: false, fullScreen: fullScreen), .full)
             XCTAssertEqual(BarMode.make(bar: .picture, pip: false, fullScreen: fullScreen), .picture)
-            for bar in [BarSet.timeline, .compact, .picture] {
+            XCTAssertEqual(BarMode.make(bar: .model, pip: false, fullScreen: fullScreen), .model)
+            for bar in [BarSet.timeline, .compact, .picture, .model] {
                 XCTAssertEqual(BarMode.make(bar: bar, pip: true, fullScreen: fullScreen), .pip)
             }
         }
@@ -348,7 +349,7 @@ final class PipBarLayoutTests: XCTestCase {
     }
 
     func testEveryKindGetsTheBarOfItsProfile() {
-        let expected: [MediaKind: BarMode] = [.video: .full, .audio: .compact, .image: .picture]
+        let expected: [MediaKind: BarMode] = [.video: .full, .audio: .compact, .image: .picture, .model: .model]
         XCTAssertEqual(Set(expected.keys), Set(mediaKinds()), "a new kind needs its bar mode here")
         for kind in mediaKinds() {
             let profile = mediaProfile(kind: kind, duration: 0, image: nil)

@@ -1,12 +1,13 @@
 //! What to draw and in which order, worked out once when the scene arrives so a frame allocates
 //! nothing: opaque and masked parts grouped by material, blended parts kept apart to be sorted
-//! back to front by the position of their centre.
+//! back to front by the position of their centre. Both renderers (OpenGL in core, Direct3D in the
+//! Windows app) draw this plan, so the order cannot differ between them.
 
-use crate::model3d::{AlphaMode, Scene};
+use super::{AlphaMode, Scene};
 
 /// A range of the index buffer drawn with one material slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Run {
+pub struct Run {
     /// Index into the material block buffer: `scene.materials.len()` is the default material.
     pub slot: u32,
     pub first_index: u32,
@@ -14,13 +15,13 @@ pub(super) struct Run {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Blended {
+pub struct Blended {
     pub run: Run,
     pub center: [f32; 3],
 }
 
 #[derive(Debug, Default)]
-pub(super) struct DrawPlan {
+pub struct DrawPlan {
     /// Opaque and masked runs sorted by material, neighbours of one material merged.
     pub opaque: Vec<Run>,
     pub blended: Vec<Blended>,

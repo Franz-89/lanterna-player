@@ -6,6 +6,7 @@ enum BarTooltips {
     enum Kind: Equatable {
         case previous, playPause, next, mute, subtitles, settings, pip, cast, fullscreen, time, restore, close
         case zoom, rotate, slideshow, info, motion
+        case resetView, turntable, wireframe
     }
 
     /// The facts the wording depends on.
@@ -41,6 +42,9 @@ enum BarTooltips {
         case .slideshow: withKey(Strings.text(c.slideshowOn ? .slideshowStop : .slideshowStart), .toggleSlideshow)
         case .info: withKey(Strings.text(.imageInfo), .showImageInfo)
         case .motion: withKey(Strings.text(c.motionOn ? .motionStop : .motionPlay), .toggleMotion)
+        case .resetView: withKey(Strings.resetView, .modelResetView)
+        case .turntable: withKey(Strings.text(.modelAutoRotate), .toggleTurntable)
+        case .wireframe: withKey(Strings.text(.modelWireframe), .toggleWireframe)
         }
     }
 

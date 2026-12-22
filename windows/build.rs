@@ -1,19 +1,29 @@
-//! Embeds Windows resources and stages libmpv and its licences.
+//! Embeds Windows resources, stages libmpv and its licences, and compiles the 3D model shader.
 
 use std::path::PathBuf;
 use std::{env, fs};
+
+#[path = "../shared/build/model_shader.rs"]
+#[allow(
+    dead_code,
+    reason = "the GLSL half of the generator is only used by core's build script"
+)]
+mod model_shader;
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=lanterna.rc");
     println!("cargo:rerun-if-changed=lanterna.manifest");
     println!("cargo:rerun-if-changed=assets/lanterna.ico");
+    println!("cargo:rerun-if-changed=../core/shaders/model.wgsl");
+    println!("cargo:rerun-if-changed=../shared/build/model_shader.rs");
     let rc = write_version_rc();
     embed_resource::compile(rc, embed_resource::NONE)
         .manifest_required()
         .unwrap();
     copy_libmpv();
     copy_licences();
+    compile_model_shaders();
 }
 
 /// Copies `vendor/libmpv/libmpv-2.dll`, FFmpeg's DLLs (`avcodec-N.dll`, ...) and `ffmpeg.exe` into `target/<profile>/`,
@@ -199,4 +209,126 @@ END
     let out = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR")).join("lanterna_generated.rc");
     fs::write(&out, text).expect("write generated rc");
     out
+}
+
+// ------------------------------------------------------------------------------------------------
+// The 3D model shader. The HLSL comes from the one WGSL source (`shared/build/model_shader.rs`) and
+// is compiled to bytecode here, so the first model opens without compiling anything at run time.
+
+#[link(name = "d3dcompiler_47", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn D3DCompile(
+        src: *const u8,
+        src_len: usize,
+        source_name: *const u8,
+        defines: *const u8,
+        include: *const u8,
+        entry: *const u8,
+        target: *const u8,
+        flags1: u32,
+        flags2: u32,
+        code: *mut *mut Blob,
+        errors: *mut *mut Blob,
+    ) -> i32;
+}
+
+/// An `ID3DBlob`: an `IUnknown` with the size and the address of its bytes.
+#[repr(C)]
+struct Blob {
+    vtable: *const BlobVtable,
+}
+
+#[repr(C)]
+struct BlobVtable {
+    query_interface: usize,
+    add_ref: usize,
+    release: unsafe extern "system" fn(*mut Blob) -> u32,
+    get_buffer_pointer: unsafe extern "system" fn(*mut Blob) -> *const u8,
+    get_buffer_size: unsafe extern "system" fn(*mut Blob) -> usize,
+}
+
+impl Blob {
+    /// The bytes of the blob, copied; the blob is released.
+    ///
+    /// # Safety
+    /// `blob` is a live blob returned by `D3DCompile`.
+    unsafe fn take(blob: *mut Blob) -> Vec<u8> {
+        // SAFETY: the vtable of a live `ID3DBlob` has these entries in this order.
+        unsafe {
+            let vtable = &*(*blob).vtable;
+            let bytes = std::slice::from_raw_parts(
+                (vtable.get_buffer_pointer)(blob),
+                (vtable.get_buffer_size)(blob),
+            )
+            .to_vec();
+            (vtable.release)(blob);
+            bytes
+        }
+    }
+}
+
+const D3DCOMPILE_ENABLE_STRICTNESS: u32 = 1 << 11;
+const D3DCOMPILE_OPTIMIZATION_LEVEL3: u32 = 1 << 15;
+const D3DCOMPILE_WARNINGS_ARE_ERRORS: u32 = 1 << 18;
+
+/// Compiles one entry point of `hlsl`; a warning is an error. The failure message is the compiler's.
+fn compile_hlsl(hlsl: &str, entry: &str, target: &str) -> Result<Vec<u8>, String> {
+    let entry_c = format!("{entry}\0");
+    let target_c = format!("{target}\0");
+    let mut code: *mut Blob = std::ptr::null_mut();
+    let mut errors: *mut Blob = std::ptr::null_mut();
+    // SAFETY: every pointer is valid for the call; the blobs are taken exactly once.
+    let (hr, code, errors) = unsafe {
+        let hr = D3DCompile(
+            hlsl.as_ptr(),
+            hlsl.len(),
+            c"model.hlsl".as_ptr().cast(),
+            std::ptr::null(),
+            std::ptr::null(),
+            entry_c.as_ptr(),
+            target_c.as_ptr(),
+            D3DCOMPILE_ENABLE_STRICTNESS
+                | D3DCOMPILE_OPTIMIZATION_LEVEL3
+                | D3DCOMPILE_WARNINGS_ARE_ERRORS,
+            0,
+            &mut code,
+            &mut errors,
+        );
+        let errors = (!errors.is_null()).then(|| Blob::take(errors));
+        let code = (!code.is_null()).then(|| Blob::take(code));
+        (hr, code, errors)
+    };
+    match (hr, code) {
+        (hr, Some(code)) if hr >= 0 => Ok(code),
+        (hr, _) => Err(format!(
+            "D3DCompile {entry} ({target}) failed with 0x{:08X}:\n{}",
+            hr as u32,
+            errors.map_or_else(String::new, |e| String::from_utf8_lossy(&e).into_owned())
+        )),
+    }
+}
+
+fn compile_model_shaders() {
+    let source =
+        fs::read_to_string("../core/shaders/model.wgsl").expect("read core/shaders/model.wgsl");
+    let hlsl = match model_shader::generate(&source) {
+        Ok(shaders) => shaders.hlsl,
+        Err(message) => {
+            eprintln!("\nerror: the 3D model shader does not translate\n\n{message}\n");
+            std::process::exit(1);
+        }
+    };
+    let out = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
+    for (entry, target, file) in [
+        (model_shader::VERTEX_ENTRY, "vs_5_0", "model_vs.dxbc"),
+        (model_shader::FRAGMENT_ENTRY, "ps_5_0", "model_ps.dxbc"),
+    ] {
+        match compile_hlsl(&hlsl, entry, target) {
+            Ok(bytes) => fs::write(out.join(file), bytes).expect("write the shader bytecode"),
+            Err(message) => {
+                eprintln!("\nerror: the 3D model shader does not compile\n\n{message}\n");
+                std::process::exit(1);
+            }
+        }
+    }
 }

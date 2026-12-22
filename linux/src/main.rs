@@ -13,6 +13,7 @@ mod image_mode;
 mod input;
 mod media_session;
 mod menus;
+mod model_mode;
 mod panels;
 mod pip;
 mod platform;

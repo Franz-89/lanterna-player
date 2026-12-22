@@ -23,6 +23,14 @@ protocol VideoRenderer: AnyObject, Sendable {
     /// The player swapped the picture on screen for its HDR rendering (`shown`) or put the photo's own
     /// picture back, with no new file: the output follows the colours of the new picture. Main thread.
     func hdrPictureChanged(shown: Bool)
+    /// The open file is a 3D model (`shown`), or it is not any more. The layer draws a model itself, as an SDR
+    /// picture whatever came before it. Main thread.
+    func modelShown(_ shown: Bool)
+    /// Called on the main thread when a model cannot be shown, with the reason.
+    var onModelFailure: ((String) -> Void)? { get set }
+    /// Called on the main thread when the model starts or stops needing frames without input (inertia, the
+    /// turntable).
+    var onModelAnimating: ((Bool) -> Void)? { get set }
     /// Called on the main thread when the layer must be replaced by a new `makeLayer()` (the output switched
     /// between SDR and EDR, which use different pixel formats).
     var onLayerChange: (() -> Void)? { get set }

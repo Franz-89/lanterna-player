@@ -45,6 +45,7 @@ extension AppDelegate {
             unsupportedRaw: { [weak self] maker in
                 self?.openRefused("unsupported RAW format (\(maker))", notice: Strings.unsupportedRaw(maker))
             },
+            modelRefused: { [weak self] message, notice in self?.openRefused(message, notice: notice) },
             failed: { [weak self] message in self?.openFailed("\(Strings.cannotOpen): \(message)") })
     }
 

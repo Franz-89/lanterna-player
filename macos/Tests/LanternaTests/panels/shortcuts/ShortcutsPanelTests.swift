@@ -28,7 +28,7 @@ import XCTest
             guard case .keyMap(let action) = b.handler else { continue }
             let chars: String? = if case .char(let c) = b.chord.key { c } else { nil }
             // The row holds in every mode its scope covers.
-            for active in [KeyScope.timed, .image] where keyScopeMatches(binding: b.scope, active: active) {
+            for active in [KeyScope.timed, .image, .model] where keyScopeMatches(binding: b.scope, active: active) {
                 let found = KeyMap.action(
                     keyCode: b.chord.key.keyCode ?? 255, characters: chars, modifiers: b.chord.modifiers, scope: active)
                 #expect(found == action, "\(b.chord.caps(spoken: false)) should be \(action) in \(active)")
@@ -233,7 +233,8 @@ final class ShortcutsPanelLayoutTests: XCTestCase {
     override func tearDown() { Strings.setLanguage(.it) }
 
     func testAWideWindowFlowsIntoColumnsAndASmallOneScrolls() {
-        let large = panel(client: CGSize(width: 1920, height: 1080))
+        // Tall enough for the tallest of the three columns (the model keys made the table longer than a 1080 window).
+        let large = panel(client: CGSize(width: 1920, height: 1440))
         let small = panel(client: CGSize(width: 683, height: 384))
         XCTAssertGreaterThan(large.columns, small.columns)
         XCTAssertEqual(large.width, ShortcutsPanelModel.maxW)

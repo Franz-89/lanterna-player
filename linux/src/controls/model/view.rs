@@ -207,6 +207,29 @@ impl Bar {
                 size: icon_s,
             };
         });
+        set(self, WidgetId::ResetView, &|w| {
+            w.enabled = v.has_media && v.model.is_some();
+            w.kind = Kind::Icon {
+                icon: Icon::CenterFocusStrong,
+                size: icon_s,
+            };
+        });
+        set(self, WidgetId::Turntable, &|w| {
+            w.enabled = v.has_media && v.model.is_some();
+            w.active = v.model.is_some_and(|m| m.auto_rotate);
+            w.kind = Kind::Icon {
+                icon: Icon::Rotation3d,
+                size: icon_s,
+            };
+        });
+        set(self, WidgetId::Wireframe, &|w| {
+            w.enabled = v.has_media && v.model.is_some();
+            w.active = v.model.is_some_and(|m| m.wireframe);
+            w.kind = Kind::Icon {
+                icon: Icon::DeployedCode,
+                size: icon_s,
+            };
+        });
         set(self, WidgetId::Settings, &|w| {
             w.enabled = v.has_media;
             w.active = v.gear_open;

@@ -649,9 +649,16 @@ show_remaining_time = "显示剩余时间"
 show_elapsed_time = "显示已播放时间"
 gear_back = "返回"
 
+# 3D models
+model_wireframe = "线框"
+model_auto_rotate = "自动旋转"
+model_unsupported = "此 3D 模型使用了 {feature}，Lanterna 暂时无法打开。"
+model_damaged = "此 3D 模型已损坏，无法打开。"
+model_missing_files = "此模型缺少部分文件，颜色或纹理可能显示不正确。"
+
 # Image viewing
 image_files = "图像"
-model_files = "3D models"
+model_files = "3D 模型"
 menu_zoom = "缩放"
 zoom_fit = "适合窗口"
 zoom_actual = "实际大小"

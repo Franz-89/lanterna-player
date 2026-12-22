@@ -44,6 +44,6 @@ GOTCHAS:
 - Dropping `Player` must happen on the worker (`shutdown` sets the queue closed; the UI waits for `ShutdownDone`).
 - Core callbacks run on the core event thread: never touch UI from `UiListener`, only push events.
 - `CoreEvent::LogColors`, `LogColorsFailed` and `LogColorsGone` (`video/engine.rs`, handled in `video/core_events.rs`) carry the log colour state and its notices from the worker (features/log-video).
-- A 3D model opens without mpv drawing anything: the video window stays as it is until the host draws `Player::model_frame` (not built yet).
+- A 3D model opens without mpv drawing anything: the host hides the video container and draws `Player::model_frame` with its own Direct3D 11 renderer into a swap chain at the bottom of the DirectComposition tree (`windows/src/model_view/`, features/model3d-app).
 CHANGE: new player action → closure through `Engine::run*` from the App method; new core callback → `CoreEvent` variant in engine.rs, `UiListener` method, arm in `on_core_events`. Verify: `cargo test -p lanterna` (windows/src/video/engine/tests.rs covers burst/selection planning).
 SEE: features/playback-engine, features/network-playback, features/playback-statistics, features/video-render-macos, features/video-render-linux, features/video-360, features/screenshots, features/audio-mode, system/threading

@@ -47,4 +47,8 @@ struct BarModel: Equatable {
     /// Picture bar: the picture has a clip to play (a motion photo), and the clip plays.
     var canMotion = false
     var motionOn = false
+    /// 3D model bar: a model is open, the turntable turns it, and its wireframe is on.
+    var canModel = false
+    var turntableOn = false
+    var wireframeOn = false
 }

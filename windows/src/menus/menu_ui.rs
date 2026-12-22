@@ -176,6 +176,8 @@ impl App {
             slideshow: self.st.slideshow,
             can_motion: self.motion_offered(),
             motion: self.st.motion,
+            model_wireframe: self.model_state().is_some_and(|m| m.wireframe),
+            model_turntable: self.model_state().is_some_and(|m| m.auto_rotate),
             slideshow_interval_secs: self.settings.slideshow_interval_secs,
             image_view: self.image_view_state(),
             loaded_at: self.info.as_ref().map(|info| info.loaded_at),
@@ -359,6 +361,9 @@ impl App {
             Action::NextFile => self.execute(Command::NextFile),
             Action::ToggleSlideshow => self.execute(Command::ToggleSlideshow),
             Action::ToggleMotion => self.execute(Command::ToggleMotion),
+            Action::ModelReset => self.execute(Command::ModelResetView),
+            Action::ToggleTurntable => self.execute(Command::ToggleTurntable),
+            Action::ToggleWireframe => self.execute(Command::ToggleWireframe),
             Action::SlideshowInterval(secs) => {
                 if self.settings.slideshow_interval_secs != secs {
                     self.settings.slideshow_interval_secs = secs;

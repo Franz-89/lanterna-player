@@ -17,6 +17,7 @@ mod gltf;
 mod mesh;
 mod normals;
 mod obj;
+mod plan;
 mod ply;
 mod resource;
 mod scan;
@@ -32,6 +33,7 @@ pub use error::ModelError;
 pub use format::{EXTENSIONS, ModelFormat, format_of_path, sniff};
 pub use frame::{BACKGROUND, ModelFrame};
 pub use math::{DepthRange, Mat3, Mat4};
+pub use plan::{Blended, DrawPlan, Run};
 pub use scene::{
     AlphaMode, Bounds, Material, Part, Scene, Texture, TextureRef, TextureSource, TextureTransform,
     UpAxis, Vertex, Warning, Wrap,

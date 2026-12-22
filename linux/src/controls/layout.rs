@@ -7,10 +7,12 @@ use lanterna_core::media::profile::BarSet;
 
 mod audio;
 mod image;
+mod model;
 mod tooltip;
 
 pub use audio::*;
 use image::compute_image_layout;
+use model::compute_model_layout;
 pub use tooltip::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -76,6 +78,12 @@ pub enum WidgetId {
     Slideshow,
     /// Image mode: opens or closes the information panel of the picture.
     Info,
+    /// Model bar: the camera goes back to the fitted view.
+    ResetView,
+    /// Model bar: turns the slow turntable on or off.
+    Turntable,
+    /// Model bar: draws the edges of the triangles instead of the faces.
+    Wireframe,
     /// Picture-in-Picture: back to the normal window.
     Restore,
     /// Picture-in-Picture: close the window.
@@ -99,6 +107,8 @@ pub enum BarMode {
     /// A picture: navigation, the playback of an animation, zoom, rotation and slideshow
     /// (`BarSet::Picture`).
     Picture,
+    /// A 3D model: navigation, the model controls and full screen (`BarSet::Model`).
+    Model,
 }
 
 impl BarMode {
@@ -108,14 +118,13 @@ impl BarMode {
             BarSet::Timeline => BarMode::Timeline,
             BarSet::Compact => BarMode::Compact,
             BarSet::Picture => BarMode::Picture,
-            // Placeholder until the model bar exists: the picture bar (navigation, full screen, menu).
-            BarSet::Model => BarMode::Picture,
+            BarSet::Model => BarMode::Model,
         }
     }
 
     pub fn height(self) -> f32 {
         match self {
-            BarMode::Timeline | BarMode::Picture => theme::BAR_H,
+            BarMode::Timeline | BarMode::Picture | BarMode::Model => theme::BAR_H,
             BarMode::Pip => theme::PIP_BAR_H,
             BarMode::Compact => theme::AUDIO_BAR_H,
         }
@@ -369,12 +378,13 @@ pub fn compute_layout_params(p: &LayoutParams) -> Vec<(WidgetId, Rect)> {
 }
 
 /// The width of the bar and the rectangles of its controls. Only the image bar without a timeline
-/// is narrower than `p.width`: it is as wide as what it holds, and the caller centres it.
+/// and the model bar are narrower than `p.width`: they are as wide as what they hold, and the
+/// caller centres them.
 pub fn compute_layout_with_width(p: &LayoutParams) -> (f32, Vec<(WidgetId, Rect)>) {
-    if p.mode == BarMode::Picture {
-        compute_image_layout(p)
-    } else {
-        (p.width, compute_layout_params(p))
+    match p.mode {
+        BarMode::Picture => compute_image_layout(p),
+        BarMode::Model => compute_model_layout(p),
+        _ => (p.width, compute_layout_params(p)),
     }
 }
 

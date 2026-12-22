@@ -168,7 +168,9 @@ final class ControlsController: NSObject {
             center.addObserver(self, selector: #selector(windowGeometryChanged(_:)), name: name, object: window)
         }
         monitor = NSEvent.addLocalMonitorForEvents(
-            matching: [.mouseMoved, .leftMouseDown, .leftMouseDragged, .rightMouseDown, .scrollWheel, .keyDown]
+            matching: [
+                .mouseMoved, .leftMouseDown, .leftMouseDragged, .rightMouseDown, .otherMouseDown, .otherMouseDragged, .scrollWheel, .keyDown,
+            ]
         ) { [weak self] event in MonitorRouting.result(owner: self, event: event) { $0.handle($1) } }
     }
 
@@ -280,6 +282,7 @@ final class ControlsController: NSObject {
         updateTitleBar()
         if let resume = loaded.resumePosition, resume > 0 { osd(Strings.resume(resume)) }
         if let notice = Insta360Notice.text(for: loaded) { osd(notice, severity: .warning) }
+        announceModelWarnings(loaded)
         syncBar()
         activity()
     }

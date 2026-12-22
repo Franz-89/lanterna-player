@@ -95,6 +95,14 @@ pub(crate) fn tooltip_for_widget(id: WidgetId, state: TooltipState) -> Option<St
             Command::ToggleMotion,
         ),
         WidgetId::Info => with_key(strings::text(Key::ImageInfo), Command::ShowImageInfo),
+        WidgetId::ResetView => with_key(strings::reset_view(), Command::ModelResetView),
+        WidgetId::Turntable => with_key(
+            strings::text(Key::ModelAutoRotate),
+            Command::ToggleTurntable,
+        ),
+        WidgetId::Wireframe => {
+            with_key(strings::text(Key::ModelWireframe), Command::ToggleWireframe)
+        }
         WidgetId::Settings => strings::settings_title().to_string(),
         WidgetId::Pip => with_key(strings::picture_in_picture(), Command::TogglePip),
         WidgetId::Cast => strings::text(Key::AccCast).to_string(),

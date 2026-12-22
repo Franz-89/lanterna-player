@@ -79,6 +79,10 @@ pub enum Update {
     Error(String),
     /// An unsupported camera RAW file was opened; the playing file stays untouched.
     UnsupportedRaw(String),
+    /// A 3D model uses a feature Lanterna cannot read yet (its name); the playing file stays untouched.
+    UnsupportedModel(String),
+    /// A 3D model is damaged or holds no triangles; the playing file stays untouched.
+    InvalidModel,
     /// A screenshot was asked for: it was saved (true) or not.
     Screenshot(bool),
     /// A subtitle file was added: it was (true) or not.
@@ -478,6 +482,9 @@ impl Controller {
                 }
                 Raw::UnsupportedCamera(_) if self.closing.get() => {}
                 Raw::UnsupportedCamera(maker) => self.notify(&Update::UnsupportedRaw(maker)),
+                Raw::UnsupportedModel(_) | Raw::InvalidModel if self.closing.get() => {}
+                Raw::UnsupportedModel(feature) => self.notify(&Update::UnsupportedModel(feature)),
+                Raw::InvalidModel => self.notify(&Update::InvalidModel),
                 Raw::Screenshot(saved) => self.notify(&Update::Screenshot(saved)),
                 Raw::SubtitlesLoaded(ok) => self.notify(&Update::SubtitlesLoaded(ok)),
                 Raw::Projection(p) => self.notify(&Update::Projection(*p)),
@@ -658,9 +665,21 @@ fn switched(bridge: &Arc<Bridge>, moved: CoreResult<bool>) -> CoreResult<()> {
             Ok(())
         }
         Err(e) => {
-            bridge.push(Raw::NotOpened);
+            bridge.push(refusal_of(&e).unwrap_or(Raw::NotOpened));
             Err(e)
         }
+    }
+}
+
+/// What the interface is told when a 3D model is refused: the notice that says why. `None` for
+/// every other error.
+fn refusal_of(e: &lanterna_core::CoreError) -> Option<Raw> {
+    if let Some(feature) = e.unsupported_model_feature() {
+        Some(Raw::UnsupportedModel(feature.to_owned()))
+    } else if matches!(e, lanterna_core::CoreError::InvalidModel(_)) {
+        Some(Raw::InvalidModel)
+    } else {
+        None
     }
 }
 

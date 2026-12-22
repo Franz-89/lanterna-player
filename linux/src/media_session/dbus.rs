@@ -214,7 +214,7 @@ impl Inner {
             }
             Update::Error(_) | Update::Failed(_) => self.opening.set(false),
             // The refused file never replaced the playing one: its track comes back.
-            Update::UnsupportedRaw(_) => {
+            Update::UnsupportedRaw(_) | Update::UnsupportedModel(_) | Update::InvalidModel => {
                 self.opening.set(false);
                 if let Some(info) = self.controller.media() {
                     self.on_loaded(&info);
