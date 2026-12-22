@@ -193,6 +193,37 @@ fn dji_and_insta360_split_recordings_keep_the_merged_picture() {
     }
 }
 
+#[test]
+fn insta360_later_part_alone_plays_from_its_own_start() {
+    // A later part carries the first part's identify and a raised index; with its neighbours
+    // missing it plays by itself.
+    if !INSTA360.iter().all(|n| sample_or_skip(n, true)) {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let part = dir.path().join("VID_20990101_000003_00_002.insv");
+    std::fs::copy(
+        sample("split/insta360/VID_20990101_000003_00_002.insv", true),
+        &part,
+    )
+    .unwrap();
+    std::fs::copy(
+        sample("split/insta360/vid_20990101_000003_10_002.INSV", true),
+        dir.path().join("VID_20990101_000003_10_002.insv"),
+    )
+    .unwrap();
+    run_mpv(45, move |dll| {
+        let f = start(&dll, |cfg| cfg.settings.hardware_decoding = false);
+        f.player.set_paused(true).unwrap();
+        let info = open_path_and_wait(&f, &part);
+        assert_eq!(Path::new(&info.path), part);
+        assert_eq!(info.projection.kind, ProjectionKind::DualFisheye);
+        assert!((info.duration - 3.0).abs() < 0.14, "{info:?}");
+        assert!(f.player.state().position < 0.14);
+        f.player.shutdown();
+    });
+}
+
 const AVCHD: [&str; 6] = [
     "avchd/BDMV/PLAYLIST/00000.MPL",
     "avchd/BDMV/STREAM/00000.MTS",

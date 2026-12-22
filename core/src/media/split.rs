@@ -15,6 +15,15 @@ enum Group {
     Insta360(u32, String),
 }
 
+/// Where a file sits in its group: the file number orders the parts, and each next part must raise
+/// `index` by one of `steps`.
+#[derive(Debug, Clone, Copy)]
+struct Position {
+    number: u32,
+    index: u32,
+    steps: &'static [u32],
+}
+
 fn digits(text: &str, width: usize) -> bool {
     text.len() == width && text.bytes().all(|b| b.is_ascii_digit())
 }
@@ -65,13 +74,86 @@ fn is_insta_original(path: &Path) -> bool {
         && insta360::lrv_original_of(path).is_none()
 }
 
-fn part_key(path: &Path) -> Option<(Group, u32)> {
+/// The file number of an Insta360 name such as `VID_20231218_150323_00_022.insv`.
+fn insta_number(name: &str) -> Option<u32> {
+    let (stem, _) = name.rsplit_once('.')?;
+    let (_, number) = stem.rsplit_once('_')?;
+    digits(number, 3).then(|| number.parse().ok())?
+}
+
+/// The last component of a camera path (either separator), in lower case.
+fn camera_file_name(path: &str) -> String {
+    path.rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+}
+
+/// Keys an Insta360 original from its file name and trailer `file_group`.
+fn insta_part(name: &str, group: &insta360::FileGroupInfo) -> Option<(Group, Position)> {
+    let number = insta_number(name)?;
+    // The identify field is the camera path of the first part, which names the sequence. The
+    // first part may carry no identify (or name itself): it then keys on its own file name.
+    let first = group
+        .identify
+        .as_deref()
+        .map(camera_file_name)
+        .filter(|n| !n.is_empty());
+    let first = match first {
+        Some(first) => first,
+        None if group.index == 0 => name.to_ascii_lowercase(),
+        None => return None,
+    };
+    let position = Position {
+        number,
+        index: group.index,
+        steps: &[1, 2],
+    };
+    Some((Group::Insta360(group.kind, first), position))
+}
+
+fn part_key(path: &Path) -> Option<(Group, Position)> {
+    let name = path.file_name()?.to_str()?;
     if is_insta_original(path) {
         let group = insta360::read_trailer(path)?.file_group?;
-        // The trailer identifies the sequence. File-name indices can also count separate clips.
-        return Some((Group::Insta360(group.kind, group.identify?), group.index));
+        return insta_part(name, &group);
     }
-    named_part(path.file_name()?.to_str()?)
+    let (group, index) = named_part(name)?;
+    let position = Position {
+        number: index,
+        index,
+        steps: &[1],
+    };
+    Some((group, position))
+}
+
+/// Splits parts sorted by number into runs of consecutive numbers whose index rises by one
+/// constant step.
+fn contiguous_runs<T: Copy>(parts: &[(Position, T)]) -> Vec<Vec<T>> {
+    let mut runs: Vec<Vec<T>> = Vec::new();
+    let mut step = None;
+    let mut last: Option<Position> = None;
+    for &(position, item) in parts {
+        let delta = last.and_then(|prev| {
+            let delta = position.index.checked_sub(prev.index)?;
+            (prev.number.checked_add(1) == Some(position.number)
+                && prev.steps.contains(&delta)
+                && step.is_none_or(|s| s == delta))
+            .then_some(delta)
+        });
+        match (delta, runs.last_mut()) {
+            (Some(delta), Some(run)) => {
+                step = Some(delta);
+                run.push(item);
+            }
+            _ => {
+                step = None;
+                runs.push(vec![item]);
+            }
+        }
+        last = Some(position);
+    }
+    runs
 }
 
 #[derive(Debug, PartialEq)]
@@ -277,26 +359,23 @@ pub(crate) fn recordings(paths: &[PathBuf]) -> Vec<Recording> {
 fn recordings_matching(paths: &[PathBuf], wanted: Option<&Group>) -> Vec<Recording> {
     let mut groups = HashMap::<_, Vec<_>>::new();
     for path in paths {
-        if let Some((group, index)) = part_key(path)
+        if let Some((group, position)) = part_key(path)
             && wanted.is_none_or(|key| *key == group)
         {
-            groups.entry(group).or_default().push((index, path));
+            groups.entry(group).or_default().push((position, path));
         }
     }
 
     let mut recordings = Vec::new();
     for mut parts in groups.into_values() {
-        parts.sort_unstable_by_key(|(index, _)| *index);
+        parts.sort_unstable_by_key(|(position, _)| position.number);
         // Two files claiming the same part make the group ambiguous.
-        if parts.windows(2).any(|p| p[0].0 == p[1].0) {
+        if parts.windows(2).any(|p| p[0].0.number == p[1].0.number) {
             continue;
         }
-        for run in parts
-            .chunk_by(|a, b| a.0.checked_add(1) == Some(b.0))
-            .filter(|r| r.len() > 1)
-        {
+        for run in contiguous_runs(&parts).into_iter().filter(|r| r.len() > 1) {
             let mut parts = Vec::new();
-            for (_, path) in run {
+            for path in run {
                 let part = Part::read(path);
                 if part.as_ref().is_none_or(|p| {
                     parts
