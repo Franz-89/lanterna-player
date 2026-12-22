@@ -514,3 +514,79 @@ fn first_run_languages_follow_the_given_language() {
     let again = load_settings(d, Some("fr-FR".into())).unwrap();
     assert_eq!(again.audio_languages, s.audio_languages);
 }
+
+fn playing(path: &str, position: f64, duration: f64) -> PlaybackState {
+    PlaybackState {
+        path: Some(path.into()),
+        position,
+        duration,
+        paused: false,
+        volume: 100.0,
+        muted: false,
+        speed: 1.0,
+        audio_passthrough: false,
+        address_seekable: false,
+        address_preview: false,
+        audio_track: None,
+        subtitle_track: None,
+        secondary_subtitle_track: None,
+        eof_reached: false,
+        buffering: false,
+        buffered: 0.0,
+        slideshow: false,
+    }
+}
+
+#[test]
+fn recent_tracking_leaves_no_entry_for_a_picture() {
+    let t = RecentTracking::new();
+    let out = t.loaded(
+        "/p/photo.jpg".into(),
+        MediaKind::Image,
+        0.0,
+        None,
+        true,
+        1.0,
+    );
+    assert_eq!(out.current, None);
+    assert_eq!(out.previous, None);
+    assert_eq!(t.finish(), None);
+}
+
+#[test]
+fn a_picture_after_a_video_still_saves_the_videos_last_position() {
+    let t = RecentTracking::new();
+    let first = t.loaded("/p/a.mp4".into(), MediaKind::Video, 100.0, None, true, 0.0);
+    assert_eq!(first.current.map(|c| c.path), Some("/p/a.mp4".into()));
+    assert_eq!(t.track(playing("/p/a.mp4", 42.0, 100.0), 1.0), None);
+    let out = t.loaded(
+        "/p/photo.jpg".into(),
+        MediaKind::Image,
+        0.0,
+        None,
+        true,
+        2.0,
+    );
+    let previous = out.previous.expect("the video is saved");
+    assert_eq!(
+        (previous.path.as_str(), previous.position),
+        ("/p/a.mp4", 42.0)
+    );
+    assert_eq!(out.current, None);
+    // Nothing is tracked any more: the picture's state saves nothing, even after a long time.
+    assert_eq!(t.track(playing("/p/photo.jpg", 0.0, 0.0), 500.0), None);
+}
+
+#[test]
+fn recent_tracking_saves_every_thirty_seconds_and_continues_a_row() {
+    let t = RecentTracking::new();
+    t.continue_from("/p/a.mp4".into(), Some(30.0));
+    let out = t.loaded("/p/a.mp4".into(), MediaKind::Video, 100.0, None, true, 0.0);
+    assert_eq!(out.seek_to, Some(30.0));
+    assert_eq!(t.track(playing("/p/a.mp4", 31.0, 100.0), 29.0), None);
+    let due = t
+        .track(playing("/p/a.mp4", 60.0, 100.0), 31.0)
+        .expect("due");
+    assert_eq!(due.position, 60.0);
+    assert_eq!(t.finish().map(|p| p.position), Some(60.0));
+}

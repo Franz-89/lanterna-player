@@ -95,11 +95,12 @@ extension AppDelegate {
     }
 
     /// Adds the file to the recent list (File > Apri recenti, the Dock and Finder). Not before the first
-    /// frame: start-up does not wait for it. A `--measure` run leaves the list alone.
-    func noteRecent(_ path: String) {
+    /// frame: start-up does not wait for it. A `--measure` run leaves the list alone, and so does a picture: it leaves
+    /// no trace in the app's list, so none in the system's either. The decision is the media kind, not the extension.
+    func noteRecent(_ path: String, kind: MediaKind) {
         // The system's list is shared with Finder and keeps the whole item: an address (with its user name, password
         // and query) stays in the app's own list only.
-        guard !measure, !SourceName.isAddress(path), controller?.settings?.rememberRecent ?? true else { return }
+        guard !measure, kind != .image, !SourceName.isAddress(path), controller?.settings?.rememberRecent ?? true else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.systemRecents.note(URL(fileURLWithPath: path)) }
     }
 
