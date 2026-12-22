@@ -25,15 +25,7 @@ use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 /// How often the clock of this feature runs while a file or a timer needs it.
 const TICK_MS: u32 = 250;
 
-/// What the skip prompt shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SkipShown {
-    Hidden,
-    /// The button for a chapter of this kind.
-    Offer(ChapterKind),
-    /// The message and the undo button after an automatic skip.
-    Undo(ChapterKind),
-}
+pub(crate) use lanterna_core::media::skip::SkipShown;
 
 /// The countdown before suspend or shutdown.
 pub(crate) struct PowerCountdown {
