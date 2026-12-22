@@ -11,11 +11,17 @@ fn oriented_size((w, h): (f64, f64), rotate: u32) -> (f64, f64) {
     if rotate % 180 == 90 { (h, w) } else { (w, h) }
 }
 
+/// How far, as a fraction of the long side, the shape of a preview of a camera file may differ from
+/// the shape of the sensor's picture (the camera crops its previews a little differently).
+const PINNED_SLACK: f64 = 0.03;
+
 /// How many times the pixels of `logical` a picture of `size` has, when it is the same picture
-/// drawn with other pixels: the same shape, within one logical pixel of rounding.
-fn pixel_ratio(logical: (f64, f64), size: (f64, f64)) -> Option<f64> {
+/// drawn with other pixels: the same shape, within one logical pixel of rounding and `slack` (a
+/// fraction of the logical long side).
+fn pixel_ratio(logical: (f64, f64), size: (f64, f64), slack: f64) -> Option<f64> {
     let k = size.0.max(size.1) / logical.0.max(logical.1);
-    let same = |logical: f64, size: f64| (size / k - logical).abs() <= 1.0;
+    let tolerance = (slack * logical.0.max(logical.1)).max(1.0);
+    let same = |logical: f64, size: f64| (size / k - logical).abs() <= tolerance;
     (k.is_finite() && k > 0.0 && same(logical.0, size.0) && same(logical.1, size.1)).then_some(k)
 }
 
@@ -53,6 +59,10 @@ pub(super) struct ImageViewCtrl {
     pub(super) image_size: Option<(f64, f64)>,
     /// How many times the logical pixels the picture mpv shows has (`None`: as many).
     pub(super) rendering_ratio: Option<f64>,
+    /// The logical size was set by core from what the file holds (a camera file's sensor), not read
+    /// from the picture shown: a rendering of the same picture may differ a little in shape (a
+    /// preview is cropped by the camera) and is still taken for it.
+    pub(super) pinned: bool,
     pub(super) view: ImageView,
     /// Values currently applied to mpv's `file-local-options/video-zoom`, `video-pan-x`, `video-pan-y`.
     pub(super) applied: MpvImageProps,
@@ -83,6 +93,7 @@ impl ImageViewCtrl {
         self.first_frame = false;
         self.is_360 = is_360;
         self.rendering_ratio = None;
+        self.pinned = false;
         self.source_rotation = source_rotation % 360;
         if valid_positive(raw_size) {
             self.unrotated_size = Some(raw_size);
@@ -106,6 +117,7 @@ impl ImageViewCtrl {
         self.unrotated_size = None;
         self.image_size = None;
         self.rendering_ratio = None;
+        self.pinned = false;
         self.view.reset();
         self.applied = MpvImageProps::ZERO;
         self.dirty = false;
@@ -129,9 +141,10 @@ impl ImageViewCtrl {
             return false;
         }
         let oriented = oriented_size(unrotated, total_rotation);
+        let slack = if self.pinned { PINNED_SLACK } else { 0.0 };
         let ratio = self
             .image_size
-            .and_then(|logical| pixel_ratio(logical, oriented));
+            .and_then(|logical| pixel_ratio(logical, oriented, slack));
         self.rendering_ratio = ratio.filter(|k| (k - 1.0).abs() > 1e-9);
         if ratio.is_some() {
             return false;
@@ -630,6 +643,33 @@ mod tests {
         assert_eq!(iv.image_size, Some((3071.0, 4096.0)));
         assert_eq!(iv.rendering_ratio, Some(2.0));
         assert_eq!(iv.drawing_basis().map(|b| b.1), Some((6142, 8192)));
+    }
+
+    #[test]
+    fn a_pinned_size_takes_a_preview_cut_a_little_differently_for_the_same_picture() {
+        let mut iv = shown((6000.0, 4000.0));
+        // 640 x 424 is 3 hundredths off the shape of 6000 x 4000 in its short side.
+        assert!(iv.set_oriented_size((640.0, 424.0), 0));
+        assert_eq!(iv.image_size, Some((640.0, 424.0)));
+
+        let mut iv = shown((6000.0, 4000.0));
+        iv.pinned = true;
+        assert!(!iv.set_oriented_size((640.0, 424.0), 0));
+        assert_eq!(iv.image_size, Some((6000.0, 4000.0)));
+        assert!(
+            iv.rendering_ratio
+                .is_some_and(|k| (k - 640.0 / 6000.0).abs() < 1e-9)
+        );
+        // The sensor's own picture, rotated by the file's orientation, is the same one too.
+        assert!(!iv.set_oriented_size((4000.0, 6000.0), 90));
+        assert_eq!(iv.rendering_ratio, None);
+        // Another shape is not.
+        assert!(iv.set_oriented_size((640.0, 640.0), 0));
+        assert_eq!(iv.image_size, Some((640.0, 640.0)));
+        // A load starts without it.
+        iv.pinned = true;
+        iv.prepare_image(2, (30.0, 20.0), 0, false);
+        assert!(!iv.pinned);
     }
 
     #[test]

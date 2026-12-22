@@ -102,6 +102,7 @@ impl Shared {
             self.check_slideshow();
             self.check_sharper();
             self.check_prefetch();
+            self.check_development();
             self.start_level_track();
             let notice = lock(&self.projection_notice).take();
             if let Some((generation, p)) = notice

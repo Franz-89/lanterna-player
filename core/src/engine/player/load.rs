@@ -10,6 +10,9 @@ pub(super) struct LoadPlan {
     pub(super) image: Option<crate::image::Sniffed>,
     /// Cached PNG/ICO path when a sniffed image needed conversion before handing it to mpv.
     converted: Option<PathBuf>,
+    /// Size of the picture a camera file is developed to, set while a small preview of it is what
+    /// mpv gets: the logical size of the picture from the first frame.
+    sensor: Option<(u32, u32)>,
     /// Decode in software: the file is multilayer HEVC.
     software: bool,
 }
@@ -41,6 +44,7 @@ impl LoadPlan {
             joined: None,
             image: None,
             converted: None,
+            sensor: None,
             software: false,
         }
     }
@@ -157,23 +161,24 @@ impl Shared {
         split: Option<(split::Recording, f64)>,
     ) -> LoadPlan {
         if let Some(sniffed) = sniff_image(path) {
-            let (sniffed, converted) = if sniffed.format.needs_conversion() {
+            let (sniffed, converted, sensor) = if sniffed.format.needs_conversion() {
                 let cache = self.cache_dir.join("images");
                 match crate::image::prepare::prepare(path, sniffed, &cache) {
-                    Ok(prepared) => (prepared.sniffed, Some(prepared.file)),
+                    Ok(prepared) => (prepared.sniffed, Some(prepared.file), prepared.sensor),
                     Err(e) => {
                         log::warn!("cannot convert image: {e}");
-                        (sniffed, None)
+                        (sniffed, None, None)
                     }
                 }
             } else {
-                (sniffed, None)
+                (sniffed, None, None)
             };
             return LoadPlan {
                 insta: None,
                 joined: None,
                 image: Some(sniffed),
                 converted,
+                sensor,
                 software: false,
             };
         }
@@ -197,6 +202,7 @@ impl Shared {
                     }),
                     image: None,
                     converted: None,
+                    sensor: None,
                     software: false,
                 };
             }
@@ -212,6 +218,7 @@ impl Shared {
             joined: None,
             image: None,
             converted: None,
+            sensor: None,
             software,
         }
     }
@@ -245,6 +252,7 @@ impl Shared {
         let joined = plan.joined.as_ref();
         let image = plan.image;
         let converted = plan.converted.is_some();
+        let sensor = plan.sensor;
         let software = plan.software;
         let plan = &plan.insta;
         self.record_resume(f);
@@ -311,6 +319,8 @@ impl Shared {
         f.kind = None;
         f.image = image;
         f.converted_from = converted.then(|| target.to_string_lossy().into_owned());
+        f.sensor = sensor;
+        f.develop_pending = sensor.is_some();
         f.slideshow_shown = false;
         f.key = None;
         f.guard = None;
@@ -717,6 +727,11 @@ impl Shared {
         if let Some((w, h)) = preview.as_ref().and_then(|p| p.1).or(insta.size) {
             (info.video_width, info.video_height) = (w, h);
         }
+        // A small preview of a camera file stands for the picture that is developed: that one's size
+        // is the logical size from the first frame, so zoom and pan do not change when it comes.
+        if let Some((w, h)) = f.sensor {
+            (info.video_width, info.video_height) = (w, h);
+        }
         if is_image {
             {
                 let mut iv = lock(&self.image_view);
@@ -735,6 +750,7 @@ impl Shared {
                     info.video_rotation,
                     projection.is_360(),
                 );
+                iv.pinned = f.sensor.is_some();
             }
             let _apply = lock(&self.v360_apply);
             self.apply_image_props_locked();

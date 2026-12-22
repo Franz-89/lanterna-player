@@ -1,5 +1,6 @@
 //! Pictures made while the one on screen is shown: a sharper rendering of a drawing zoomed past
-//! its pixels, and the conversion of the next picture of a slideshow.
+//! its pixels, the development of a camera file shown through its preview, and the conversion of
+//! the next picture of a slideshow.
 //!
 //! Each job runs on a thread of its own that holds the player only weakly and is never joined:
 //! the player stopping or another file loading makes its result useless, and it is dropped when
@@ -7,9 +8,9 @@
 
 use super::load::sniff_image;
 use super::*;
-use crate::image::prepare::{Prepared, prepare, prepare_sharper};
+use crate::image::ImageFormat;
+use crate::image::prepare::{Prepared, prepare, prepare_developed, prepare_sharper};
 use crate::image::sharper::next_long_side;
-use crate::image::{ImageFormat, Sniffed};
 
 /// The view must stay as it is this long before a sharper rendering is looked at.
 const SETTLE: Duration = Duration::from_millis(200);
@@ -19,7 +20,7 @@ const SETTLE: Duration = Duration::from_millis(200);
 pub(super) struct Sharper {
     /// When the view is looked at (it changed, and has not changed since).
     pub(super) settle_at: Option<Instant>,
-    /// A worker draws (one at a time, whatever file it draws for).
+    /// A worker draws or develops (one at a time, whatever file it works for).
     drawing: bool,
     /// The file generation the three fields below are about.
     generation: u64,
@@ -141,28 +142,63 @@ impl Shared {
             sharper.asked_long = long;
             long
         };
-        self.draw_sharper(generation, source, sniffed, long);
+        let what = format!("draw the picture again with {long} pixels");
+        self.spawn_rendering(generation, what, move |cache| {
+            prepare_sharper(&source, sniffed, cache, long)
+        });
     }
 
-    fn draw_sharper(
+    /// Event thread: a camera file that is shown through a small preview is developed by a worker
+    /// as soon as it is on screen (and no other worker is busy), and the development replaces the
+    /// preview.
+    pub(super) fn check_development(self: &Arc<Self>) {
+        let (generation, source, sniffed) = {
+            let mut f = lock(&self.file);
+            if !f.develop_pending || !f.loaded || !f.is_image() {
+                return;
+            }
+            let (Some(sniffed), Some(source)) = (f.image, f.converted_from.as_deref()) else {
+                return;
+            };
+            let source = PathBuf::from(source);
+            {
+                let mut sharper = lock(&self.sharper);
+                let sharper = sharper.of(f.generation);
+                if sharper.drawing || sharper.failed {
+                    return;
+                }
+                sharper.drawing = true;
+            }
+            f.develop_pending = false;
+            (f.generation, source, sniffed)
+        };
+        self.spawn_rendering(generation, "develop the picture".into(), move |cache| {
+            prepare_developed(&source, sniffed, cache)
+        });
+    }
+
+    /// Makes a rendering of the picture on screen on a thread of its own, and puts it in place of
+    /// that picture when it is done. `what` says what the worker does, for the log. The caller has
+    /// set `drawing`.
+    fn spawn_rendering(
         self: &Arc<Self>,
         generation: u64,
-        source: PathBuf,
-        sniffed: Sniffed,
-        long: u32,
+        what: String,
+        make: impl FnOnce(&Path) -> Result<Prepared> + Send + 'static,
     ) {
         let cache = self.cache_dir.join("images");
         let player = Arc::downgrade(self);
+        let worker_what = what.clone();
         let spawned = std::thread::Builder::new()
-            .name("lanterna-image-sharper".into())
+            .name("lanterna-image-rendering".into())
             .spawn(move || {
-                let made = prepare_sharper(&source, sniffed, &cache, long);
+                let made = make(&cache);
                 if let Some(s) = player.upgrade() {
-                    s.sharper_done(generation, long, made);
+                    s.rendering_done(generation, &worker_what, made);
                 }
             });
         if let Err(e) = spawned {
-            log::warn!("cannot draw the picture again: {e}");
+            log::warn!("cannot {what}: {e}");
             let mut sharper = lock(&self.sharper);
             sharper.drawing = false;
             sharper.failed = true;
@@ -171,7 +207,7 @@ impl Shared {
 
     /// A worker ended: the rendering replaces the picture on screen unless another file loaded
     /// meanwhile. The view is looked at again, as it may have moved further in.
-    fn sharper_done(&self, generation: u64, long: u32, made: Result<Prepared>) {
+    fn rendering_done(&self, generation: u64, what: &str, made: Result<Prepared>) {
         let result = made.and_then(|made| self.swap_rendering(generation, &made.file));
         {
             let mut sharper = lock(&self.sharper);
@@ -180,7 +216,7 @@ impl Shared {
             match result {
                 Err(e) if sharper.generation == generation && !sharper.failed => {
                     sharper.failed = true;
-                    log::warn!("cannot draw the picture again with {long} pixels: {e}");
+                    log::warn!("cannot {what}: {e}");
                 }
                 _ => {}
             }

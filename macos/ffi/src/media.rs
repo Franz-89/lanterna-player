@@ -129,6 +129,7 @@ pub enum ImageFormat {
     JpegXl,
     Svg,
     Cur,
+    Raw,
 }
 
 mirror_enum!(
@@ -161,6 +162,7 @@ mirror_enum!(
     JpegXl,
     Svg,
     Cur,
+    Raw,
 );
 
 /// Image-specific facts about a loaded image file.

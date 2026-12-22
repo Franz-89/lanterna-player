@@ -922,7 +922,10 @@ fn a_zoomed_drawing_is_drawn_again_in_place_without_a_new_load() {
             Some(svg.as_path())
         );
         assert_eq!(f.rec.loaded.lock().unwrap()[0].tracks, info.tracks);
-        assert_eq!(mpv_f64(&f, "track-list/count"), 2.0);
+        // The rendering replaced is removed right after the new one is selected.
+        wait_for(5, "mpv holds the picture and one rendering", || {
+            mpv_f64(&f, "track-list/count") == 2.0
+        });
         assert!(f.player.statistics().unwrap().is_some());
         assert!(
             cached_pictures(&f)
@@ -937,7 +940,10 @@ fn a_zoomed_drawing_is_drawn_again_in_place_without_a_new_load() {
             shown_width(&f) == 16384.0
         });
         assert_eq!(f.player.image_view(), Some(view));
-        assert_eq!(mpv_f64(&f, "track-list/count"), 2.0);
+        // The rendering replaced is removed right after the new one is selected.
+        wait_for(5, "mpv holds the picture and one rendering", || {
+            mpv_f64(&f, "track-list/count") == 2.0
+        });
         assert_eq!(f.rec.loaded.lock().unwrap().len(), 1);
         assert_eq!(f.rec.tracks_changed.lock().unwrap().len(), tracks);
 
@@ -1017,6 +1023,73 @@ fn the_slideshow_has_the_next_drawing_in_the_cache_before_its_turn() {
         });
         assert_eq!(cached_pictures(&f).len(), 2);
         assert!(f.player.state().slideshow);
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn a_camera_file_shown_through_its_preview_is_developed_in_place_without_a_new_load() {
+    // Needs a folder of camera files (LANTERNA_RAW_SAMPLES) with one whose embedded picture is
+    // much smaller than its sensor.
+    let source = std::env::var_os("LANTERNA_RAW_SAMPLES")
+        .map(|dir| PathBuf::from(dir).join("PANA2370_1x1.RW2"))
+        .filter(|path| path.is_file());
+    let Some(source) = source else {
+        eprintln!("SKIPPED: LANTERNA_RAW_SAMPLES has no PANA2370_1x1.RW2");
+        return;
+    };
+    run_mpv(240, move |dll| {
+        let f = start(&dll, |_| {});
+        f.player.simulate_viewport(1000.0, 800.0);
+        let info = open_path_and_wait(&f, &source);
+        assert_eq!(info.kind, MediaKind::Image);
+        let details = info.image.as_ref().expect("image details");
+        assert_eq!(details.format, Some(ImageFormat::Raw));
+        assert!(details.converted);
+        assert_eq!(Path::new(&info.path), source.as_path());
+
+        // The size is the sensor's from the first frame, the picture mpv shows is the preview.
+        wait_for(20, "the preview on screen", || shown_width(&f) > 0.0);
+        assert!(shown_width(&f) < f64::from(info.video_width));
+        f.player.zoom_image(4.0, None).unwrap();
+        let view = f.player.image_view().unwrap();
+        assert!(!view.fit);
+        let paused = f.player.state().paused;
+        let tracks = f.rec.tracks_changed.lock().unwrap().len();
+
+        wait_for(
+            200,
+            "the development takes the place of the preview",
+            || shown_width(&f) == f64::from(info.video_width),
+        );
+        assert_eq!(f.player.image_view(), Some(view));
+        assert_eq!(f.rec.loaded.lock().unwrap().len(), 1);
+        assert!(f.rec.eof.lock().unwrap().is_empty());
+        assert_eq!(f.rec.tracks_changed.lock().unwrap().len(), tracks);
+        assert_eq!(f.player.state().paused, paused);
+        assert_eq!(
+            f.player.state().path.as_deref().map(Path::new),
+            Some(source.as_path())
+        );
+        assert_eq!(f.rec.loaded.lock().unwrap()[0].tracks, info.tracks);
+        // The rendering replaced is removed right after the new one is selected.
+        wait_for(5, "mpv holds the picture and one rendering", || {
+            mpv_f64(&f, "track-list/count") == 2.0
+        });
+        let cached = cached_pictures(&f);
+        assert!(
+            cached.iter().any(|p| p.ends_with("-full.png")),
+            "{cached:?}"
+        );
+        assert!(cached.iter().any(|p| p.contains("-preview-")), "{cached:?}");
+
+        // Opened again, the development is shown at once, with nothing to follow.
+        let again = open_path_and_wait(&f, &source);
+        wait_for(20, "the development on screen", || {
+            shown_width(&f) == f64::from(again.video_width)
+        });
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(mpv_f64(&f, "track-list/count"), 1.0);
         f.player.shutdown();
     });
 }

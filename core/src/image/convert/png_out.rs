@@ -29,6 +29,8 @@ pub(super) struct PngSpec<'a> {
     pub(super) color: png::ColorType,
     pub(super) depth: png::BitDepth,
     pub(super) profile: ColorProfile<'a>,
+    /// A TIFF payload written as the `eXIf` chunk (the orientation of the picture).
+    pub(super) exif: Option<&'a [u8]>,
     pub(super) animation: Option<Animation>,
 }
 
@@ -46,6 +48,7 @@ impl PngWriter {
         if let ColorProfile::Icc(icc) = spec.profile {
             info.icc_profile = Some(Cow::Borrowed(icc));
         }
+        info.exif_metadata = spec.exif.map(Cow::Borrowed);
 
         let mut encoder = png::Encoder::with_info(BufWriter::new(file), info)
             .map_err(|e| CoreError::Io(e.to_string()))?;
