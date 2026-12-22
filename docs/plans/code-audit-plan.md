@@ -62,7 +62,7 @@
 
 ### Step 13. Intro of a series
 
-- [ ] One intro session in core (X1 intro candidate)
+- [x] One intro session in core (X1 intro candidate)
 
 ### Step 14. Cast session
 
