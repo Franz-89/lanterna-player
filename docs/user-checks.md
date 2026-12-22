@@ -211,6 +211,15 @@ Use the network-enabled DLL set alongside the Windows executable. For a developm
 - [ ] On Linux, with a file that has two subtitle tracks: the Subtitles menu shows Delay, Appearance, Second subtitle and Sync with audio in that order; picking a second track shows both lines (the second above the control bar's lift), its Delay and Position submenus move it, and the choice comes back when the file is reopened; for a translated subtitle, "Also show the original" shows the source language; the gear's Subtitles page has the same Second subtitle row.
 - [ ] On Linux, with a video whose subtitles are late: Sync with audio shows "Syncing subtitles (N%)" in the pill above the bar (or as a notice when the bar is hidden), Cancel stops it, a finished run says how far the subtitles moved and selects "Synchronized subtitles", Undo synchronization brings the original back, and the subtitle file on disk is unchanged. Changing file, track or closing the window stops the work.
 
+## Pictures, log colours and screenshots on macOS and Linux
+
+- [ ] On a real Linux PC, zoom a photo and an SVG above 100 % and rotate a photo: no thin black or white lines across the picture. The test container shows them because it has no graphics card.
+- [ ] On the same PC, save a screenshot (Ctrl+S) of a 360° video, of a video with Video ▸ Log colors on and of a rotated photo: the file shows what is on screen, upright and complete. Repeat with `LANTERNA_VIDEO=offload`.
+- [ ] On a Mac with an HDR screen, play an HDR 360° video and press ⇧⌘S several times: the video does not stutter, nothing flashes, and the saved colours look right on a normal screen.
+- [ ] On macOS and Linux, use Video ▸ Log colors on a real S-Log3, V-Log, D-Log or Apple Log recording: the colours look natural, and the choice is still there when the file is opened again.
+- [ ] On the Mac, in Video ▸ Log colors ▸ load a LUT file and in the panel that loads subtitles, choose "All files" in the Format menu: files with any extension can be selected.
+- [ ] On the Mac, zoom a photo with a two-finger pinch and with the wheel: the point under the pointer stays still.
+
 ## Items still open in the plan that depend on you
 
 - [ ] Taskbar (phase 3, Windows): check the button icons in the preview and the progress on the Lanterna button. The taskbar is hidden on this PC; the ready-to-use script is `windows/tools/check-taskbar.ps1`.
