@@ -6,9 +6,15 @@ enum ChapterText {
     /// Whether a title says nothing: empty, a timestamp or a numbered label such as "Chapter 01".
     typealias GenericCheck = (String) -> Bool
 
-    /// The chapter containing `secs`, or `nil` before the first one.
+    /// The chapter under a hovered time (seek tooltip), or `nil` before the first one.
     static func index(at secs: Double, starts: [Double]) -> Int? {
         chapterIndexAt(starts: starts, secs: secs).map(Int.init)
+    }
+
+    /// The chapter marked as the current one in the menus and the gear panel: the same rule as the Windows and
+    /// Linux ones (a hair early counts, the first chapter before it starts); `nil` only without chapters.
+    static func playing(at position: Double, starts: [Double]) -> Int? {
+        chapterPlayingAt(starts: starts, position: position).map(Int.init)
     }
 
     /// "Chapter N" for a generic title, "Chapter N: Name" otherwise, matching the OSD of a chapter jump.
