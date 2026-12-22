@@ -19,6 +19,7 @@ mod tooltip;
 mod track;
 mod volume;
 mod widget;
+mod working;
 
 pub use facts::{BarFacts, text_ids};
 pub use geometry::Rect;
@@ -30,6 +31,7 @@ pub use tooltip::{TooltipContent, TooltipLayout};
 pub use track::{fraction_at, track_segments};
 pub use volume::{VolumeOpening, VolumeStep, VolumeTrack};
 pub use widget::{BarMode, WidgetId};
+pub use working::Working;
 
 /// The shortest wait before asking again.
 const MINIMUM_WAIT: Duration = Duration::from_millis(30);

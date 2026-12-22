@@ -335,25 +335,6 @@ pub(crate) fn render_png(dir: &str) {
 }
 
 #[test]
-fn the_working_indicator_fades_in_and_is_held_before_it_fades_out() {
-    let mut m = Model::default();
-    assert!(!m.set_working(None));
-    assert!(m.set_working(Some("Translating")));
-    assert!(
-        !m.set_working(Some("Translating")),
-        "same text, nothing to redraw"
-    );
-    // Cleared at once, it still stays for the minimum time.
-    assert!(m.set_working(None));
-    assert!(m.working.is_some());
-    let w = m.working.as_ref().unwrap();
-    assert!(w.fade_out_at.unwrap() >= w.fade_in_at + theme::WORKING_MIN_SHOW);
-    // Wanted again before it is gone: it stays.
-    assert!(m.set_working(Some("Translating")));
-    assert!(m.working.as_ref().unwrap().fade_out_at.is_none());
-}
-
-#[test]
 fn the_working_indicator_sits_above_the_subtitles_and_only_in_a_full_window() {
     let mut m = Model {
         wanted: true,

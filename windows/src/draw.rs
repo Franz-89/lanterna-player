@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use lanterna_core::RecentEntry;
+use lanterna_core::controls::Working;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 
@@ -22,7 +23,6 @@ use self::widgets::{Kind, Widget, WidgetId};
 use crate::audio_mode::ui_audio::AudioView;
 use crate::controls::bottom_bar::{BarMode, BarView, BottomBar};
 use crate::controls::thumb::Image;
-use crate::controls::ui_bar::Working;
 use crate::empty_state::empty;
 use crate::panels::about::about_panel::AboutPanel;
 use crate::panels::gear::gear_panel::GearPanel;
