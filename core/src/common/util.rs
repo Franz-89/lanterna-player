@@ -72,6 +72,19 @@ pub(crate) fn set_aside_bad(path: &Path) {
     }
 }
 
+/// A name for a temporary file next to `target`: `<target>.<pid>-<n>.tmp`, unique in the process, so two
+/// writers never share it. [`sweep_stale_tmp`] removes the ones a dead process left.
+pub(crate) fn temp_path(target: &Path) -> PathBuf {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let mut tmp = target.as_os_str().to_owned();
+    tmp.push(format!(
+        ".{}-{}.tmp",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    PathBuf::from(tmp)
+}
+
 /// How often the rename of [`write_atomic`] is tried when the target is busy.
 const RENAME_TRIES: u32 = 8;
 
@@ -80,17 +93,10 @@ const RENAME_TRIES: u32 = 8;
 /// tried a few times: a player may hold the file open without `FILE_SHARE_DELETE`, and so may a virus
 /// scanner, for a moment. The temporary file is removed when the write fails.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(format!(
-        ".{}-{}.tmp",
-        std::process::id(),
-        COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
-    let tmp = std::path::PathBuf::from(tmp);
+    let tmp = temp_path(path);
     let written = (|| -> std::io::Result<()> {
         let mut f = std::fs::File::create(&tmp)?;
         f.write_all(bytes)?;

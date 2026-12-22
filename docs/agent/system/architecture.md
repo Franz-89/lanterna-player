@@ -5,7 +5,7 @@ description: Shared Rust core plus three native apps (Windows, macOS, Linux): la
 tags: [architecture, core, windows, macos, linux]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T20:01:51+01:00
+timestamp: 2026-12-22T21:09:39+01:00
 covers: [core/src/lib.rs, core/src/error.rs, core/Cargo.toml, Cargo.toml, Cargo.lock]
 src_hash: 8fa67762d889
 ---

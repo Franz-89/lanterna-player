@@ -159,7 +159,7 @@ impl FfmpegReader {
         let mut child = cmd.spawn().map_err(|e| {
             io::Error::new(e.kind(), format!("cannot run {}: {e}", ffmpeg.display()))
         })?;
-        crate::cast::children::adopt(&child);
+        crate::common::process::children::adopt(&child);
         let stdout = child
             .stdout
             .take()

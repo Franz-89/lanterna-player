@@ -2,6 +2,9 @@
 
 use std::io::{BufRead, Seek, SeekFrom};
 
+use crate::common::binary::bytes::Endian;
+use crate::common::binary::jpeg::{self, Marker};
+
 /// Upper bound on TIFF IFD0 entries inspected while searching for the Orientation tag.
 const MAX_IFD_ENTRIES: usize = 256;
 /// Upper bound on JPEG marker segments walked before giving up.
@@ -50,27 +53,9 @@ pub(crate) fn find_tiff_orientation(raw: &[u8]) -> Option<u8> {
     if data.len() < 8 {
         return None;
     }
-    let big_endian = match &data[0..2] {
-        b"II" => false,
-        b"MM" => true,
-        _ => return None,
-    };
-    let read_u16 = |off: usize| -> Option<u16> {
-        let bytes: [u8; 2] = data.get(off..off.checked_add(2)?)?.try_into().ok()?;
-        Some(if big_endian {
-            u16::from_be_bytes(bytes)
-        } else {
-            u16::from_le_bytes(bytes)
-        })
-    };
-    let read_u32 = |off: usize| -> Option<u32> {
-        let bytes: [u8; 4] = data.get(off..off.checked_add(4)?)?.try_into().ok()?;
-        Some(if big_endian {
-            u32::from_be_bytes(bytes)
-        } else {
-            u32::from_le_bytes(bytes)
-        })
-    };
+    let order = Endian::of_tiff(data)?;
+    let read_u16 = |off: usize| order.u16(data, off);
+    let read_u32 = |off: usize| order.u32(data, off);
     if read_u16(2) != Some(42) {
         return None;
     }
@@ -128,23 +113,18 @@ pub(crate) fn jpeg_orientation<R: BufRead + Seek>(reader: &mut R) -> u8 {
                 break b[0];
             }
         };
-        // End of headers / stream or stuffed byte.
-        if marker == 0x00 || marker == 0xD9 || marker == 0xDA {
+        let mut head = [0xFF, marker, 0, 0];
+        if jpeg::has_length(marker) && reader.read_exact(&mut head[2..]).is_err() {
             return 1;
         }
-        // Standalone markers with no length field (TEM, RST0..RST7, SOI).
-        if marker == 0x01 || (0xD0..=0xD8).contains(&marker) {
-            continue;
-        }
-        let mut len_bytes = [0u8; 2];
-        if reader.read_exact(&mut len_bytes).is_err() {
-            return 1;
-        }
-        let seg_len = u16::from_be_bytes(len_bytes);
-        if seg_len < 2 {
-            return 1;
-        }
-        let payload_len = usize::from(seg_len - 2);
+        let payload = match jpeg::marker(&head) {
+            // End of headers / stream or stuffed byte, or a damaged segment.
+            Marker::Terminal(_) | Marker::Invalid => return 1,
+            // Standalone markers with no length field (TEM, RST0..RST7, SOI).
+            Marker::Standalone(_) | Marker::Fill => continue,
+            Marker::Segment { payload, .. } => payload,
+        };
+        let payload_len = payload as usize;
         if marker == 0xE1 && payload_len >= 14 {
             let to_read = payload_len.min(MAX_EXIF_BYTES);
             let mut buf = vec![0u8; to_read];

@@ -4,7 +4,8 @@
 use std::io::{Read, Seek};
 
 use super::exif::Root;
-use super::io::{Budget, be32};
+use super::io::Budget;
+use crate::common::binary::bytes::be32;
 
 mod bmff;
 mod jpeg;
@@ -119,10 +120,7 @@ fn is_tiff_start(h: &[u8]) -> bool {
 
 /// A Fujifilm RAW file keeps a JPEG whose offset and length are in its header.
 fn read_raf<R: Read + Seek>(r: &mut R, budget: &mut Budget, head: &[u8], out: &mut Blocks) {
-    let (Some(start), Some(len)) = (
-        head.get(RAF_JPEG..).and_then(be32),
-        head.get(RAF_JPEG + 4..).and_then(be32),
-    ) else {
+    let (Some(start), Some(len)) = (be32(head, RAF_JPEG), be32(head, RAF_JPEG + 4)) else {
         return;
     };
     if u64::from(start) + u64::from(len) <= budget.len() {

@@ -5,7 +5,7 @@ description: What differs between the Windows, macOS and Linux apps today, which
 tags: [parity, platforms]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T19:37:00+01:00
+timestamp: 2026-12-22T21:29:11+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -36,6 +36,7 @@ GOTCHAS:
   - Log colors (Video ▸ Log colors, features/log-video): all three apps have the menu and the shared core path. The hook runs in the render API renderer on macOS and Linux with a synthetic log clip; check it with a real log file. Screenshots include the conversion everywhere.
   - GoPro MAX `.360`: core (`render_api`), Linux (`SpherePass` + `shaders.rs`) and macOS (`SpherePass` + `View360.swift` + `GLVideoLayer.swift`) now implement the EAC cubemap view (the 3K mode and GPMF levelling are not implemented on any platform). The host GLSL shaders (macOS GLSL 150 and Linux GLSL 150 / GLES 3.00) were compiled and rendered offscreen on Windows against `core/shaders/equirect.glsl`; the Linux crate and Swift package were not compiled or run on real macOS/Linux machines here (check in CI and on-device).
 - Differences by design:
+  - When Lanterna is killed, the ffmpeg jobs it started end at once on Windows (job object) and Linux (parent-death signal); macOS has no such setting, so there they run to their end.
   - Updates: Windows only (windows/src/updates, features/windows-updates); macOS ships a dmg; the Linux Flatpak updates from Lanterna's signed Flatpak repository through Flatpak itself (system/build-linux); the auto-update setting and rows exist only on Windows.
   - Cast firewall and public-network prompts: Windows only (windows/src/cast/firewall.rs, Defender Firewall); macOS and Linux need none.
   - Casting an address: macOS and Linux disable the cast menu entry and button while an address plays (the TV cannot be given a stream the app does not serve, so it only fails); Windows still offers it.

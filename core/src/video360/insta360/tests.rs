@@ -535,6 +535,17 @@ fn mp4_without_audio_and_truncated_mp4_do_not_panic() {
 }
 
 #[test]
+fn a_sample_entry_that_runs_past_its_stsd_gives_no_picture_size() {
+    let mut b = mp4(&[trak(b"vide", b"avc1", 736, 368)]);
+    // The entry sits right after the `stsd` header (size, type, version, count): its size claims
+    // far more than the `stsd` holds, so the width and height it carries are not read.
+    let stsd = b.windows(4).position(|w| w == b"stsd").unwrap() - 4;
+    b[stsd + 16..stsd + 20].copy_from_slice(&5000u32.to_be_bytes());
+    let t = tracks_of(&b).expect("tracks");
+    assert!(t.video.is_empty());
+}
+
+#[test]
 fn inspect_classifies_files_on_disk() {
     let dir = std::env::temp_dir().join(format!("lanterna-insta360-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

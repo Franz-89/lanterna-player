@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 use std::io::{Read, Seek};
 
 use super::Blocks;
-use crate::image::meta::io::{Budget, MAX_BLOCK, be16, be32};
+use crate::common::binary::bytes::{be16, be32};
+use crate::common::binary::jpeg::{self, Marker};
+use crate::image::meta::io::{Budget, MAX_BLOCK};
 
 const EXIF_HEADER: &[u8] = b"Exif\0\0";
 const XMP_HEADER: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
@@ -41,52 +43,43 @@ pub(in crate::image::meta) fn read<R: Read + Seek>(
         let Some(head) = budget.read_at(r, pos, 4) else {
             break;
         };
-        if head[0] != 0xFF {
-            break;
-        }
-        match head[1] {
+        let (code, payload) = match jpeg::marker(&head) {
             // Fill byte before the marker.
-            0xFF => {
+            Marker::Fill => {
                 pos += 1;
                 continue;
             }
             // Markers without a length: TEM, RSTn, SOI.
-            0x01 | 0xD0..=0xD8 => {
+            Marker::Standalone(_) => {
                 pos += 2;
                 continue;
             }
-            // Stuffed byte, end of image, start of scan.
-            0x00 | 0xD9 | 0xDA => break,
-            _ => {}
-        }
-        let Some(segment) = be16(&head[2..]).filter(|n| *n >= 2) else {
-            break;
+            // Stuffed byte, end of image, start of scan; or a damaged segment.
+            Marker::Terminal(_) | Marker::Invalid => break,
+            Marker::Segment { code, payload } => (code, payload),
         };
-        let payload = u64::from(segment) - 2;
-        // A start of frame (not the table or arithmetic-conditioning markers that sit among them):
-        // precision, then height and width. The size of an embedded JPEG is not the file's.
+        // A start of frame: precision, then height and width. The size of an embedded JPEG is not the
+        // file's.
         if base == 0
             && out.size.is_none()
-            && matches!(head[1], 0xC0..=0xCF)
-            && !matches!(head[1], 0xC4 | 0xC8 | 0xCC)
+            && jpeg::is_frame(code)
             && let Some(frame) = budget.read_at(r, pos + 4, 5.min(payload))
-            && let (Some(h), Some(w)) =
-                (frame.get(1..).and_then(be16), frame.get(3..).and_then(be16))
+            && let (Some(h), Some(w)) = (be16(&frame, 1), be16(&frame, 3))
         {
             out.size = Some((u32::from(w), u32::from(h))).filter(|&(w, h)| w > 0 && h > 0);
         }
-        if head[1] == 0xE1
+        if code == 0xE1
             && let Some(data) = budget.read_at(r, pos + 4, payload)
         {
             take_app1(data, out, &mut extended);
         }
-        if head[1] == 0xE2
+        if code == 0xE2
             && let Some(data) = budget.read_at(r, pos + 4, payload)
             && APP2_NAMES.iter().any(|name| data.starts_with(name))
         {
             out.app2.push((pos + 4, data));
         }
-        pos += 2 + u64::from(segment);
+        pos += 4 + payload;
     }
     for (_, packet) in extended {
         if let Some(bytes) = assemble(packet) {
@@ -102,10 +95,7 @@ fn take_app1(data: Vec<u8>, out: &mut Blocks, extended: &mut BTreeMap<Guid, Exte
         out.xmp.push(xmp.to_vec());
     } else if let Some(rest) = data.strip_prefix(XMP_EXTENSION_HEADER)
         && let Some(guid) = rest.get(..GUID_LEN)
-        && let (Some(total), Some(offset)) = (
-            rest.get(GUID_LEN..).and_then(be32),
-            rest.get(GUID_LEN + 4..).and_then(be32),
-        )
+        && let (Some(total), Some(offset)) = (be32(rest, GUID_LEN), be32(rest, GUID_LEN + 4))
     {
         let guid: Guid = guid.try_into().expect("slice of GUID_LEN bytes");
         if !extended.contains_key(&guid) && extended.len() >= MAX_GUIDS {
