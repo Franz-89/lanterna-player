@@ -1,6 +1,7 @@
-//! Where a direction lands in a GoPro MAX frame and back: the reference of the cubemap rendering
-//! (`core/shaders/equirect.glsl` and the host sphere passes), and the single source of truth for
-//! the EAC strip constants and layout.
+//! The EAC strip constants and layout of a GoPro MAX frame (the single source of truth for them),
+//! and, in tests only, the CPU model of where a direction lands in the frame and back. The
+//! cubemap rendering in `core/shaders/equirect.glsl` and the host sphere passes is the production
+//! copy of that maths; the model checks it.
 //!
 //! The frame is the two video tracks side by side. World frame as in the 360 view: x right, y up,
 //! z forward (out of the front face).
@@ -69,6 +70,7 @@ impl EacLayout {
     }
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Face {
     Left,
@@ -79,12 +81,15 @@ pub enum Face {
     Up,
 }
 
+#[cfg(test)]
 type Vec3 = [f64; 3];
 
+#[cfg(test)]
 fn dot(a: Vec3, b: Vec3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
+#[cfg(test)]
 impl Face {
     pub const ALL: [Face; 6] = [
         Face::Left,
@@ -141,6 +146,7 @@ impl Face {
     }
 }
 
+#[cfg(test)]
 /// A place in a strip, in pixels: `col` across the strip (0 to its width), `row` down (0 to its height).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pixel {
@@ -149,6 +155,7 @@ pub struct Pixel {
     pub row: f64,
 }
 
+#[cfg(test)]
 /// Where a direction is read in the frame. Faces with two halves have the picture twice around the
 /// stitch line: `other` is the position in the other half, set only there (the shader blends them).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -158,11 +165,13 @@ pub struct Located {
     pub other: Option<Pixel>,
 }
 
+#[cfg(test)]
 /// Where `d` (any non-zero direction) is read: the face it points into.
 pub fn locate(layout: &EacLayout, d: Vec3) -> Located {
     locate_in(layout, Face::of(d), d).expect("the dominant face always sees the direction")
 }
 
+#[cfg(test)]
 /// Where `d` is read in `face`, `None` when it is outside what the face holds (more than its margin
 /// beyond the quarter turn, or behind it). The centre faces hold `layout.margin` pixels beyond their quarter turn.
 pub fn locate_in(layout: &EacLayout, face: Face, d: Vec3) -> Option<Located> {
@@ -202,6 +211,7 @@ pub fn locate_in(layout: &EacLayout, face: Face, d: Vec3) -> Option<Located> {
     (q.abs() <= reach).then_some(Located { face, pixel, other })
 }
 
+#[cfg(test)]
 /// The direction read at `pixel` (unit vector), `None` outside the strip's faces.
 pub fn direction(layout: &EacLayout, pixel: Pixel) -> Option<Vec3> {
     let width = f64::from(layout.width());
@@ -219,6 +229,7 @@ pub fn direction(layout: &EacLayout, pixel: Pixel) -> Option<Vec3> {
     direction_in(layout, face, pixel)
 }
 
+#[cfg(test)]
 /// The direction read at `pixel` taken as a position in `face`, which may sit on its edge (a pixel
 /// column belongs to the face on its left at the end of the face). `None` when the pixel is not
 /// on `face`'s strip or lies outside its columns.
