@@ -5,9 +5,9 @@ description: The short clip of a photo (Google, Samsung, HEIF, iPhone) - how it 
 tags: [core, windows, macos, linux, image, playback, playlist]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T13:38:09+01:00
+timestamp: 2026-12-22T14:18:01+01:00
 covers: [core/src/image/motion.rs, core/src/image/motion/**, core/src/common/xmp.rs, core/src/engine/player/motion.rs, core/src/engine/player/clip_steps.rs, core/tests/integration/motion.rs]
-src_hash: 76b7dccda689
+src_hash: 8226cbf029e2
 ---
 PURPOSE: play the clip that a phone stores with a photo, once and with sound, then show the photo again as it was.
 ENTRY: `find_motion(path, &ImageMeta)` (core/src/image/motion.rs); `Player::toggle_motion`, `play_motion`, `stop_motion`, `motion_available` (engine/player/motion.rs); `Shared::step_playlist` (engine/player/clip_steps.rs).
