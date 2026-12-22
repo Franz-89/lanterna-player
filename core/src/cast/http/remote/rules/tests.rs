@@ -126,7 +126,7 @@ fn behind_a_dialog_only_transport_and_sound_act() {
 }
 
 #[test]
-fn seek_to_needs_a_timeline_and_stays_inside_the_file() {
+fn seek_to_needs_a_timeline_and_stays_inside_a_known_length() {
     let input = video();
     assert_eq!(
         input.allow(RemoteCommand::SeekTo(500.0), true),
@@ -144,7 +144,10 @@ fn seek_to_needs_a_timeline_and_stays_inside_the_file() {
         },
         ..video()
     };
-    assert_eq!(unknown_length.allow(RemoteCommand::SeekTo(5.0), true), None);
+    assert_eq!(
+        unknown_length.allow(RemoteCommand::SeekTo(5.0), true),
+        Some(RemoteCommand::SeekTo(5.0))
+    );
 }
 
 #[test]

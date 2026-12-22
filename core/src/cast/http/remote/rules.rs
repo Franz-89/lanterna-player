@@ -167,8 +167,14 @@ impl RemoteInput {
             | RemoteCommand::CycleSubtitle => Some(command),
             RemoteCommand::SeekTo(secs) => {
                 let duration = self.transport().duration;
-                (profile.timeline && duration > 0.0)
-                    .then(|| RemoteCommand::SeekTo(secs.min(duration)))
+                // A length not known yet is no reason to refuse; with one, the seek stays inside.
+                profile.timeline.then(|| {
+                    RemoteCommand::SeekTo(if duration > 0.0 {
+                        secs.min(duration)
+                    } else {
+                        secs
+                    })
+                })
             }
             RemoteCommand::Volume(percent) => profile.volume.then(|| {
                 RemoteCommand::Volume(percent.clamp(0.0, volume_limit(self.casting)).round())
