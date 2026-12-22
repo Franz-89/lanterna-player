@@ -5,9 +5,9 @@ description: How hosts draw video through libmpv's OpenGL render API (macOS, Lin
 tags: [libmpv, render, opengl, video]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T08:34:43+01:00
+timestamp: 2026-12-22T10:01:25+01:00
 covers: [core/src/engine/mpv/render.rs, core/src/engine/player/render.rs, core/tests/rendering.rs, core/tests/integration/render.rs]
-src_hash: 6cad93050acd
+src_hash: 442eb7d49439
 ---
 PURPOSE: Two ways to put mpv's picture on screen. Windows gives mpv a child window (`wid`, `vo=gpu-next`). macOS and Linux cannot (mpv ignores `wid` on macOS; GTK cannot hand mpv a surface), so they own a GL surface and ask mpv to render into its framebuffer each frame (`PlayerConfig::render_api = true`, `vo=libmpv`). Core exposes that mode as a small, platform-neutral API.
 ENTRY: `Player::attach_gl_renderer`, `render_frame`, `render_still` (a screenshot, engine/player/still.rs), `report_swap`, `detach_renderer` (core/src/engine/player/render.rs); `GlRenderContext` (core/src/engine/mpv/render.rs); hosts: linux/src/video/glarea.rs, linux/src/video/offload.rs, macos/Sources/Lanterna/video/{GLRenderer,GLVideoLayer}.swift, macos/ffi/src/player.rs

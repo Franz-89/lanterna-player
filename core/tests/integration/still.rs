@@ -558,6 +558,170 @@ fn options_the_user_changes_during_a_still_are_kept() {
     });
 }
 
+/// A 24-bit BMP of `w` x `h` pixels with another colour in each quarter: red, green above blue, white.
+fn quarters(w: u32, h: u32) -> Vec<u8> {
+    let row = (w * 3).div_ceil(4) * 4;
+    let mut out = b"BM".to_vec();
+    for v in [
+        54 + row * h,
+        0,
+        54,
+        40,
+        w,
+        h,
+        1 | 24 << 16,
+        0,
+        row * h,
+        0,
+        0,
+        0,
+        0,
+    ] {
+        out.extend(v.to_le_bytes());
+    }
+    // Rows from the bottom, colours as blue, green, red.
+    for y in (0..h).rev() {
+        let start = out.len();
+        for x in 0..w {
+            out.extend(match (x < w / 2, y < h / 2) {
+                (true, true) => [0, 0, 255],
+                (false, true) => [0, 255, 0],
+                (true, false) => [255, 0, 0],
+                (false, false) => [255, 255, 255],
+            });
+        }
+        out.resize(start + row as usize, 0);
+    }
+    out
+}
+
+impl Stage {
+    /// Opens a picture file of 1600 x 800 pixels, turned a quarter to the right.
+    fn open_turned_picture(&self) {
+        let path = self.f.data.path().join("quarters.bmp");
+        std::fs::write(&path, quarters(1600, 800)).unwrap();
+        self.player().open(&path).unwrap();
+        self.run(Duration::from_millis(800));
+        self.player().set_rotation(90).unwrap();
+        self.run(Duration::from_millis(400));
+    }
+}
+
+#[test]
+fn a_turned_picture_is_saved_upright_and_keeps_its_zoom() {
+    run_mpv(120, |dll| {
+        let Some(_gl) = Context::new() else { return };
+        let stage = Stage::new(&dll);
+        stage.open_turned_picture();
+        stage.player().zoom_image(3.0, None).unwrap();
+        stage.player().pan_image(30.0, 200.0).unwrap();
+        stage.run(Duration::from_millis(400));
+        let (window, view) = (stage.window(), stage.player().image_view());
+        // As large as this it could not be panned in a window of the still's size.
+        assert!(view.unwrap().pannable, "{view:?}");
+        for _ in 0..5 {
+            let (asked, px) = stage.screenshot();
+            let (width, height) = (800, 1600);
+            assert_eq!(asked, Still::Frame { width, height });
+            let at = |x: usize, y: usize| &px[(y * 800 + x) * 4..][..3];
+            let near =
+                |got: &[u8], want: [u8; 3]| got.iter().zip(want).all(|(a, b)| a.abs_diff(b) < 12);
+            // Clockwise: the left half is at the top, the upper half on the right.
+            assert!(near(at(4, 4), [0, 0, 255]), "{:?}", at(4, 4));
+            assert!(near(at(790, 4), [255, 0, 0]), "{:?}", at(790, 4));
+            assert!(near(at(4, 1590), [255, 255, 255]), "{:?}", at(4, 1590));
+            assert!(near(at(790, 1590), [0, 255, 0]), "{:?}", at(790, 1590));
+            stage.run(Duration::from_millis(150));
+        }
+        assert_eq!(stage.player().image_view(), view);
+        let off = difference(&stage.window(), &window);
+        assert!(off < 0.01, "the window changed: {off:.3}");
+        stage.close();
+    });
+}
+
+#[test]
+fn a_zoom_of_a_picture_during_a_still_is_kept() {
+    run_mpv(120, |dll| {
+        let Some(_gl) = Context::new() else { return };
+        let stage = Stage::new(&dll);
+        stage.open_turned_picture();
+        let still = Still::Frame {
+            width: 200,
+            height: 400,
+        };
+        let number =
+            |name: &str| -> f64 { stage.player().mpv_property(name).unwrap().parse().unwrap() };
+        for round in 0..40u32 {
+            // The view thread hands the zoom to mpv at any moment of the stills.
+            let factor = if round % 2 == 0 { 5.0 } else { 0.4 };
+            let player = stage.player().clone();
+            let user = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_micros(u64::from(round) * 700));
+                player.zoom_image(factor, None).unwrap();
+            });
+            for _ in 0..12 {
+                pixels_of(200, 400, |fbo| {
+                    stage.player().render_still(still, fbo, 200, 400).unwrap();
+                });
+            }
+            user.join().unwrap();
+            stage.run(Duration::from_millis(60));
+            // The picture fits the window at 480 / 1600.
+            let scale = stage.player().image_view().unwrap().scale;
+            let (zoom, wanted) = (number("video-zoom"), (scale / 0.3).log2());
+            assert!(
+                (zoom - wanted).abs() < 1e-3,
+                "round {round}: {zoom} {wanted}"
+            );
+        }
+        stage.close();
+    });
+}
+
+/// A slideshow opens the next picture whenever it likes.
+#[test]
+fn the_values_of_a_still_do_not_reach_the_next_picture() {
+    run_mpv(120, |dll| {
+        let Some(_gl) = Context::new() else { return };
+        let stage = Stage::new(&dll);
+        stage.open_turned_picture();
+        let still = Still::Frame {
+            width: 200,
+            height: 400,
+        };
+        let next = stage.f.data.path().join("next.bmp");
+        std::fs::write(&next, quarters(1600, 1200)).unwrap();
+        let first = stage.f.data.path().join("quarters.bmp");
+        for round in 0..16 {
+            stage.player().zoom_image(5.0, None).unwrap();
+            stage.run(Duration::from_millis(100));
+            let file = if round % 2 == 0 { &next } else { &first };
+            stage.player().open(file).unwrap();
+            for _ in 0..12 {
+                pixels_of(200, 400, |fbo| {
+                    stage.player().render_still(still, fbo, 200, 400).unwrap();
+                });
+            }
+            stage.run(Duration::from_millis(400));
+            assert!(stage.player().image_view().unwrap().fit);
+            let zoom: f64 = stage
+                .player()
+                .mpv_property("video-zoom")
+                .unwrap()
+                .parse()
+                .unwrap();
+            // Both pictures are larger than the window: mpv's own fit.
+            let wanted = 0.0;
+            assert!(
+                (zoom - wanted).abs() < 1e-3,
+                "round {round}: {zoom} {wanted}"
+            );
+        }
+        stage.close();
+    });
+}
+
 #[test]
 fn a_sphere_without_a_picture_is_not_saved() {
     if !sample_or_skip("360-equirect-mono-audio.mp4", true) {

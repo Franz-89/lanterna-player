@@ -39,6 +39,13 @@ const SCREEN_COLOURS: [(&str, &str); 4] = [
     ("dither-depth", "auto"),
 ];
 
+/// The options of the place of a picture file: they belong to the file, which has no crop.
+const PICTURE_PLACE: [(&str, &str); 3] = [
+    ("file-local-options/video-zoom", "0"),
+    ("file-local-options/video-pan-x", "0"),
+    ("file-local-options/video-pan-y", "0"),
+];
+
 /// How long a change of the log colours may take to reach the picture: at the end of a file mpv decodes the
 /// frame again, which takes some tenths of a second.
 const LOG_COLORS_PATIENCE: Duration = Duration::from_secs(2);
@@ -55,7 +62,38 @@ pub(super) fn is_still_option(name: &str) -> bool {
 /// also when what it was made for fails.
 struct Held<'a> {
     mpv: &'a Mpv,
-    before: Vec<(&'static str, String)>,
+    before: Vec<(&'static str, Value)>,
+}
+
+/// What an option had. As text mpv rounds a zoom or a pan to six decimals: the picture on screen could come
+/// back a pixel further on.
+enum Value {
+    Number(f64),
+    Text(String),
+}
+
+impl Value {
+    fn read(mpv: &Mpv, name: &str) -> Result<Value> {
+        if name.contains("video-zoom") || name.contains("video-pan-") {
+            mpv.get_property_f64(name).map(Value::Number)
+        } else {
+            mpv.get_property_string(name).map(Value::Text)
+        }
+    }
+
+    fn is(&self, text: &str) -> bool {
+        match self {
+            Value::Number(number) => text.parse() == Ok(*number),
+            Value::Text(before) => before == text,
+        }
+    }
+
+    fn write(&self, mpv: &Mpv, name: &str) -> Result<()> {
+        match self {
+            Value::Number(number) => mpv.set_property_f64(name, *number),
+            Value::Text(text) => mpv.set_property_string(name, text),
+        }
+    }
 }
 
 impl<'a> Held<'a> {
@@ -66,10 +104,10 @@ impl<'a> Held<'a> {
         };
         for &(name, value) in options {
             // An option this libmpv does not have has nothing to hide.
-            let Ok(before) = mpv.get_property_string(name) else {
+            let Ok(before) = Value::read(mpv, name) else {
                 continue;
             };
-            if before == value {
+            if before.is(value) {
                 continue;
             }
             match mpv.set_property_string(name, value) {
@@ -84,8 +122,8 @@ impl<'a> Held<'a> {
 impl Drop for Held<'_> {
     fn drop(&mut self) {
         for (name, value) in self.before.drain(..).rev() {
-            if let Err(e) = self.mpv.set_property_string(name, &value) {
-                log::warn!("cannot set {name} back to {value} after the screenshot: {e}");
+            if let Err(e) = value.write(self.mpv, name) {
+                log::warn!("cannot set {name} back after the screenshot: {e}");
             }
         }
     }
@@ -156,9 +194,8 @@ impl Shared {
             return Ok(Capture::Host(Still::View));
         }
         let from_decoder = rotate == 0 && lock(&self.log).choice.is_off();
-        // A picture file stays with mpv: its zoom follows the size mpv draws at, which a still changes.
-        let video = lock(&self.file).kind == Some(MediaKind::Video);
-        if !self.render_api || !video || from_decoder {
+        let audio = lock(&self.file).kind == Some(MediaKind::Audio);
+        if !self.render_api || audio || from_decoder {
             return Ok(Capture::Mpv("video"));
         }
         let (width, height) = self.upright_frame(rotate)?;
@@ -222,17 +259,20 @@ impl Player {
     /// this thread to take a frame. Another thread therefore changes them, while this one takes the frames.
     pub fn render_still(&self, still: Still, fbo: i32, width: i32, height: i32) -> Result<()> {
         let s = self.alive()?;
-        let place: &[_] = match still {
-            Still::View => &[],
-            Still::Frame { .. } => &view360::FORCED_OPTIONS,
-        };
+        let picture = lock(&s.image_view).is_image;
         std::thread::scope(|scope| {
             let (changed, ready) = channel::<()>();
             let (finish, drawn) = channel::<()>();
             let options = scope.spawn(move || {
                 let _options = lock(&s.still_options);
-                let _held = [&NO_SUBTITLES[..], &SCREEN_COLOURS, place]
-                    .map(|options| Held::new(&s.mpv, options));
+                let _held =
+                    [&NO_SUBTITLES[..], &SCREEN_COLOURS].map(|options| Held::new(&s.mpv, options));
+                let _place = match still {
+                    Still::View => None,
+                    Still::Frame { .. } if picture => Some(Held::new(&s.mpv, &PICTURE_PLACE)),
+                    Still::Frame { .. } => Some(Held::new(&s.mpv, &view360::FORCED_OPTIONS)),
+                };
+                s.still_drawn.store(true, Ordering::SeqCst);
                 let _ = changed.send(());
                 // Until the picture is drawn, or the drawing side is gone.
                 let _ = drawn.recv();
@@ -251,7 +291,7 @@ impl Player {
 
     fn draw_still(&self, still: Still, fbo: i32, width: i32, height: i32) -> Result<()> {
         let draw = |width, height| -> Result<()> {
-            if self.render_frame(fbo, width, height, false)? {
+            if self.draw_frame(fbo, width, height, false)? {
                 self.report_swap();
             }
             Ok(())
@@ -266,6 +306,23 @@ impl Player {
 }
 
 impl Shared {
+    /// A file starts (hook `on_preloaded`). mpv may have changed files in the middle of a still (a
+    /// slideshow), and the still then put the place of the old picture back onto the new file. Its lock is
+    /// free only when it is done, so this comes last.
+    pub(super) fn clear_place_after_still(&self, is_image: bool) {
+        let _options = lock(&self.still_options);
+        if !self.still_drawn.swap(false, Ordering::SeqCst) {
+            return;
+        }
+        // The crop chosen for videos does not reach a picture.
+        let crop = is_image.then_some(("file-local-options/panscan", "0"));
+        for (name, value) in PICTURE_PLACE.into_iter().chain(crop) {
+            if let Err(e) = self.mpv.set_property_string(name, value) {
+                log::warn!("cannot set {name}={value} for the new file: {e}");
+            }
+        }
+    }
+
     /// Takes the frame mpv may be waiting to have drawn, else rests for a moment. GL thread.
     fn take_frame(&self) {
         if let Some(ctx) = lock(&self.render).as_ref()

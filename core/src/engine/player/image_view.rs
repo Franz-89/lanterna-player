@@ -308,6 +308,10 @@ impl Shared {
         let Some(h) = value.get("h").and_then(MpvNode::as_f64) else {
             return;
         };
+        let (w, h) = match *lock(&self.surface) {
+            Some((w, h)) => (f64::from(w), f64::from(h)),
+            None => (w, h),
+        };
         self.set_viewport(w, h);
     }
 

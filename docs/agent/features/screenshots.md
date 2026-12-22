@@ -5,9 +5,9 @@ description: Saving the current picture as a PNG in Pictures/Lanterna: who draws
 tags: [screenshot, core, platform]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T09:39:37+01:00
+timestamp: 2026-12-22T10:01:25+01:00
 covers: [windows/src/video/screenshot.rs, core/src/engine/player/still.rs, core/tests/integration/still.rs, macos/ffi/src/still.rs]
-src_hash: 4f7e136b8afa
+src_hash: 6dc81720fc2d
 ---
 PURPOSE: let the user keep a still of the video (key, menu). One naming rule and one save command for all apps; each app only chooses the folder, the title and how it tells the result.
 ENTRY: core `Player::screenshot(path)` (engine/player/still.rs) → mpv `screenshot-to-file`, or `RenderHost::save_still` where the host draws; `Player::render_still` for that host; core `media::formats::screenshot_path`, `screenshot_name`, `screenshot_base` (features/media-formats). Windows: windows/src/video/screenshot.rs `App::screenshot`. macOS: macos/Sources/Lanterna/menus/MainMenu+Actions.swift `takeScreenshot`, `ScreenshotName` (platform/MediaFiles.swift), `PlayerController.screenshot(to:done:)` (app/PlayerController+Commands.swift). Linux: linux/src/input/commands/screenshot.rs `screenshot`, `screenshots_dir`; `Controller::screenshot` (app/controller/commands.rs). Stills drawn by the host: macos/Sources/Lanterna/video/GLRenderer+Still.swift, StillPicture.swift; linux/src/video/still.rs.
@@ -18,7 +18,7 @@ FLOW:
 4. The save runs off the UI thread: Windows `Engine::run_notify`, Linux `Controller::screenshot` (creates the folder, then `Player::screenshot`), macOS `perform` on the player queue.  The folder is created before the core call (Windows and Linux inside the job, macOS before it).
 5. The core picks who draws (`Shared::capture`):
    - 360 view active (`V360.active`): Windows mpv's `window` capture; macOS and Linux (`render_api`) the host, `Still::View`, at the size of its surface.
-   - macOS and Linux, a video with log colours on or turned by 90/180/270 degrees: the host, `Still::Frame`, at `video-out-params/dw` x `dh` with the rotation applied.
+   - macOS and Linux, a video with log colours on, a video or picture turned by 90/180/270 degrees (its own orientation and the user's, once): the host, `Still::Frame`, at `video-out-params/dw` x `dh` with the rotation applied.
    - Everything else: mpv's `video` capture at source size.
 6. Host still: `save_still(still, path)` runs on the caller's thread and posts to the GL (main) thread, which draws into a framebuffer of its own with `render_still` (plus the sphere pass for a view), reads the pixels back and redraws its surface; the PNG is encoded on the caller's thread.
 7. Result → OSD: saved or failed (`ScreenshotSaved`/`ScreenshotFailed` keys; Linux `Update::Screenshot(bool)`).
@@ -40,7 +40,8 @@ RULES:
   - Notice: Windows and Linux OSD with `Key`/i18n, macOS `Strings.screenshotSaved`/`screenshotFailed`.
   - macOS has no bare PrintScreen binding (⇧⌘S by design; Ctrl+S would read as Save).
 GOTCHAS:
-- mpv's `video` capture under the render API is made from the decoded frame in software: no hook shader, no sphere, no rotation. Picture files always use it, so a picture the user turned is saved unturned on macOS and Linux (a still would change the size their zoom follows).
+- mpv's `video` capture under the render API is made from the decoded frame in software: no hook shader, no sphere, no rotation. mpv on Windows (`gpu-next`) saves the turned picture.
+- A still of a picture file: its zoom and pan are held as numbers (as text mpv rounds them, and the picture on screen moved by a pixel); mpv reports a still's size as `osd-dimensions`, so the picture's viewport comes from the last ordinary `render_frame` (`Shared::surface`); a slideshow can change files in the middle, so `on_preloaded` clears the place after a still (`clear_place_after_still`).
 - Host stills are 8-bit PNGs; mpv writes 16 bits for a 10-bit source.
 - Linux: GTK sets the GL viewport only when the area is resized and the redraw reads its size from it, so `offscreen` puts the viewport back. macOS: the sphere pass's texture is marked empty after a still, or the layer would show it without subtitles.
 - A host still larger than `GL_MAX_TEXTURE_SIZE` is shrunk in proportion.

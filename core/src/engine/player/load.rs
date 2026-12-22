@@ -696,6 +696,7 @@ impl Shared {
                 detected.filter(|d| d.kind != ProjectionKind::Eac)
             });
         }
+        self.clear_place_after_still(is_image);
         let projection = self.apply_projection(keeps_view);
         let mut info = read_media_info(
             &self.mpv,
