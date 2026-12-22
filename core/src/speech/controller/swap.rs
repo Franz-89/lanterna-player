@@ -4,10 +4,10 @@
 
 use std::path::{Path, PathBuf};
 
-/// What the player is asked to do: `remove` goes, `add` comes in its place.
+/// What the player is asked to do: the tracks of the files `remove` go, `add` comes in their place.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct SwapFiles {
-    pub remove: Option<PathBuf>,
+    pub remove: Vec<PathBuf>,
     pub add: PathBuf,
     /// The track gets selected (else it stays selected only if it was).
     pub select: bool,
@@ -23,6 +23,10 @@ pub(super) struct Swap<E> {
     shown: Option<(PathBuf, E)>,
     /// The one on its way into the player.
     in_flight: Option<(PathBuf, E)>,
+    /// The one on its way selects the track.
+    selecting: bool,
+    /// Files of swaps nobody will hear of (see [`Swap::interrupt`]): the player may have them.
+    unheard: Vec<PathBuf>,
     /// The number the player gave the track.
     id: Option<i64>,
     /// The text changed while a swap was on its way, or while no swap could be made.
@@ -37,6 +41,8 @@ impl<E> Default for Swap<E> {
             wanted: None,
             shown: None,
             in_flight: None,
+            selecting: false,
+            unheard: Vec::new(),
             id: None,
             again: false,
             select: false,
@@ -63,10 +69,13 @@ impl<E: Clone> Swap<E> {
         self.in_flight = Some((add.clone(), entry));
         self.again = false;
         self.select = false;
+        self.selecting = select && self.shown.is_none();
+        let shown = self.shown.iter().map(|(srt, _)| srt);
+        let unheard = self.unheard.iter().filter(|srt| **srt != add);
         Some(SwapFiles {
-            remove: self.shown.as_ref().map(|(srt, _)| srt.clone()),
+            remove: shown.chain(unheard).cloned().collect(),
             add,
-            select: select && self.shown.is_none(),
+            select: self.selecting,
         })
     }
 
@@ -81,14 +90,27 @@ impl<E: Clone> Swap<E> {
             return None;
         }
         self.shown = Some(added);
+        self.unheard.clear();
         self.again.then(|| self.start(false)).flatten()
     }
 
-    /// A file is being opened: the answer of the swap on its way will not count.
+    /// A file is being opened: the answer of the swap on its way will not count, whether the player
+    /// makes it or not. [`Swap::resume`] asks for the same again.
     pub fn interrupt(&mut self) {
-        if self.in_flight.take().is_some() {
+        if let Some((srt, _)) = self.in_flight.take() {
             self.again = true;
+            self.select |= self.selecting;
+            let shown = self.shown.as_ref().is_some_and(|(shown, _)| *shown == srt);
+            if !shown && !self.unheard.contains(&srt) {
+                self.unheard.push(srt);
+            }
         }
+    }
+
+    /// The user chose a subtitle: what is made later does not select the track.
+    pub fn leave_unselected(&mut self) {
+        self.select = false;
+        self.selecting = false;
     }
 
     /// The file that was to be opened was refused and the one before plays on: what could not be shown

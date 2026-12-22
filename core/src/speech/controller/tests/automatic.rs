@@ -7,6 +7,7 @@ const READY: Local = Local {
     ready: true,
     calibrates: false,
     definitive: true,
+    passing: false,
 };
 const MISSING: Local = Local {
     ready: false,
@@ -15,6 +16,12 @@ const MISSING: Local = Local {
 const UNAVAILABLE: Local = Local {
     unavailable: true,
     ..MISSING
+};
+
+/// No model fits now, because little memory is free.
+const NO_MEMORY: Local = Local {
+    passing: true,
+    ..UNAVAILABLE
 };
 
 impl Bench {
@@ -401,6 +408,92 @@ fn nothing_starts_by_itself_while_the_models_may_be_deleted() {
         b.event(SpeechEvent::DeleteAnswer(false)),
         ["find source of 1 for 1"]
     );
+}
+
+#[test]
+fn an_open_that_is_refused_does_not_keep_the_translation_from_being_shown() {
+    let selected = [r#"add t.srt as Translated("it"), selected"#];
+    // The text comes after the refusal, and before it.
+    for early in [false, true] {
+        let mut b = Bench::translating();
+        assert_eq!(b.opening(), ["show subtitles", "working false"]);
+        if early {
+            assert_eq!(b.t_text(1), [""; 0]);
+        }
+        let refused = b.does(Input::OpenRefused { loading: false });
+        let shown = if early { refused } else { b.t_text(1) };
+        assert!(
+            shown.contains(&selected[0].to_string()),
+            "{early}: {shown:?}"
+        );
+    }
+    // Not against the user, who picked a subtitle meanwhile.
+    let mut b = Bench::translating();
+    b.opening();
+    b.does(Input::UserChoseSubtitle);
+    b.does(Input::OpenRefused { loading: false });
+    assert_eq!(b.t_text(1), [r#"add t.srt as Translated("it")"#]);
+}
+
+#[test]
+fn an_automatic_run_that_waited_for_its_source_starts_after_a_refused_open() {
+    let mut b = Bench::wanted(true);
+    b.engine(READY);
+    assert_eq!(b.opening(), [""; 0]);
+    assert_eq!(
+        b.does(Input::OpenRefused { loading: false }),
+        ["find source of 1 for 1"]
+    );
+    assert_eq!(b.sourced(1), ["translate 1 silent"]);
+}
+
+#[test]
+fn a_run_stopped_right_after_the_opt_in_takes_the_option_back() {
+    let mut b = Bench::playing();
+    b.selects(Some(1));
+    b.saved(None);
+    // The switch is told before the setting that goes with it.
+    assert_eq!(
+        b.does(Input::AutomaticOption(true)).last().unwrap(),
+        "probe"
+    );
+    assert_eq!(b.engine(READY), ["find source of 1 for 1"]);
+    b.sourced(1);
+    let words = b.does(Input::ToggleTranslation);
+    assert!(words.contains(&OPTION_OFF[0].to_string()), "{words:?}");
+    assert!(!b.settings.translate_auto);
+}
+
+#[test]
+fn little_free_memory_is_looked_at_again_while_the_file_plays() {
+    let mut b = Bench::wanted(true);
+    assert_eq!(b.engine(NO_MEMORY), [""; 0]);
+    let at = |b: &mut Bench, position| {
+        b.position = position;
+        b.plays()
+    };
+    assert_eq!(at(&mut b, 2.0), [""; 0], "not at every report");
+    assert_eq!(at(&mut b, 6.0), ["probe"]);
+    assert_eq!(at(&mut b, 20.0), [""; 0], "it has not answered");
+    assert_eq!(b.engine(NO_MEMORY), [""; 0]);
+    assert_eq!(at(&mut b, 26.0), ["probe"]);
+    assert_eq!(b.engine(READY), ["find source of 1 for 1"]);
+    // A card that is missing for good is not looked for again.
+    let mut b = Bench::wanted(true);
+    b.engine(UNAVAILABLE);
+    assert_eq!(at(&mut b, 60.0), [""; 0]);
+}
+
+#[test]
+fn a_run_that_found_no_memory_starts_again_when_there_is_some() {
+    let mut b = Bench::wanted(true);
+    b.engine(READY);
+    b.sourced(1);
+    // It went between the look and the start. Nobody is told, and nothing starts at once.
+    assert_eq!(b.t_finished(1, TOutcome::NotReady), [""; 0]);
+    b.position = 6.0;
+    assert_eq!(b.plays(), ["probe"]);
+    assert_eq!(b.engine(READY), ["find source of 1 for 2"]);
 }
 
 // ----- the saved translation

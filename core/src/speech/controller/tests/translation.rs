@@ -146,13 +146,25 @@ fn a_source_that_cannot_be_found_is_a_failure() {
 }
 
 #[test]
-fn a_run_that_waits_for_its_source_does_not_survive_another_open() {
+fn a_run_goes_on_when_another_file_is_asked_for_and_refused() {
+    // One that waits for its source asks again: the answer to the first question counts for nothing.
     let mut b = Bench::asked();
-    assert_eq!(b.opening(), ["stop translation"]);
+    assert_eq!(b.opening(), [""; 0]);
+    let late = TranslateEvent::Source {
+        session: 1,
+        file: b.file - 1,
+        source: Err("the player dropped the command".into()),
+    };
+    assert_eq!(b.translate(late), [""; 0]);
+    assert_eq!(b.does(Input::OpenRefused { loading: true }), [""; 0]);
     assert_eq!(
         b.does(Input::OpenRefused { loading: false }),
-        ["find saved of 1"]
+        ["find source of 1 for 1"]
     );
+    assert_eq!(b.sourced(1), ["translate 1"]);
+    let mut b = Bench::asked();
+    b.opening();
+    assert_eq!(b.loaded("/films/b.mkv"), ["stop translation"]);
     // One at work does, and what it made meanwhile is shown.
     let mut b = Bench::asked();
     b.sourced(1);
@@ -289,5 +301,55 @@ fn a_choice_made_while_a_swap_waits_is_not_undone_by_it() {
     assert!(
         *select && unless.is_none(),
         "asked for by hand: it is shown"
+    );
+}
+
+impl Bench {
+    /// The run 1 gives its text as the file `srt`.
+    fn t_text_in(&mut self, srt: &str) -> Vec<String> {
+        let srt = srt.into();
+        self.translate(TranslateEvent::Track { session: 1, srt })
+    }
+}
+
+#[test]
+fn the_first_text_is_still_selected_when_an_open_that_is_refused_interrupts_it() {
+    let refused = Input::OpenRefused { loading: false };
+    let mut b = Bench::asked();
+    b.sourced(1);
+    assert_eq!(b.t_text(1), [format!("{ADD}, selected")]);
+    b.opening();
+    assert_eq!(b.does(refused), [format!("{ADD}, selected")]);
+    // The user picks a subtitle meanwhile: that stays.
+    let mut b = Bench::asked();
+    b.sourced(1);
+    b.t_text(1);
+    b.opening();
+    b.does(Input::UserChoseSubtitle);
+    assert_eq!(b.does(Input::OpenRefused { loading: false })[0], ADD);
+}
+
+#[test]
+fn a_swap_that_ran_unheard_leaves_no_second_track() {
+    let add = |srt| format!(r#"add {srt} as Translated("it")"#);
+    let mut b = Bench::asked();
+    b.sourced(1);
+    b.t_text_in("/s/t.srt");
+    b.t_added(Some(8));
+    assert_eq!(
+        b.t_text_in("/s/u.srt"),
+        [format!("remove t.srt, {}", add("u.srt"))]
+    );
+    // The player may have done it when the next file is asked for: nobody hears of it.
+    b.opening();
+    assert_eq!(b.t_text_in("/s/v.srt"), [""; 0]);
+    assert_eq!(
+        b.does(Input::OpenRefused { loading: false }),
+        [format!("remove t.srt and u.srt, {}", add("v.srt"))]
+    );
+    b.t_added(Some(9));
+    assert_eq!(
+        b.t_text_in("/s/w.srt"),
+        [format!("remove v.srt, {}", add("w.srt"))]
     );
 }

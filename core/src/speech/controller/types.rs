@@ -78,7 +78,9 @@ pub enum Input<'a> {
     StopAll,
     /// The user picks a subtitle, or none. Reported before the player does it.
     UserChoseSubtitle,
-    /// The option of the automatic translation was turned on or off by the user.
+    /// The option of the automatic translation was turned on or off by the user. Reported before the
+    /// surroundings with the changed setting: a run that starts first is not one of the opt-in, and
+    /// stopping it would leave the option on.
     AutomaticOption(bool),
     /// The processor is to be measured again.
     CheckProcessor,
@@ -202,7 +204,7 @@ pub enum PlayerWork {
     Swap {
         file: u64,
         title: TrackTitle,
-        remove: Option<PathBuf>,
+        remove: Vec<PathBuf>,
         add: PathBuf,
         select: bool,
         /// When the user chose a subtitle before this runs, nothing is selected.
@@ -213,6 +215,7 @@ pub enum PlayerWork {
     FindSource {
         file: u64,
         session: u64,
+        path: String,
         track: i64,
     },
     /// The same for a lookup, which follows at once; `lookup.source_tag` is still empty.

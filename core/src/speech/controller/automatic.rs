@@ -21,7 +21,12 @@ pub(super) struct Engine {
     probing: bool,
     /// What the last look found; `None` until it answers or after something changed.
     local: Option<Local>,
+    /// The playback position of that look.
+    looked_at: f64,
 }
+
+/// How far the playback goes on before little free memory is looked at again, in seconds.
+const LOOK_AGAIN_SECS: f64 = 5.0;
 
 impl Engine {
     /// A model, a file, a verdict or the choice changed: what is known no longer counts.
@@ -32,11 +37,12 @@ impl Engine {
     }
 
     /// The number of a new look, unless one is under way or not needed.
-    fn look(&mut self) -> Option<u64> {
+    fn look(&mut self, position: f64) -> Option<u64> {
         if self.local.is_some() || self.probing {
             return None;
         }
         self.probing = true;
+        self.looked_at = position;
         Some(self.request)
     }
 
@@ -45,6 +51,31 @@ impl Engine {
             self.probing = false;
             self.local = Some(local);
         }
+    }
+
+    /// A run found too little free memory, or a part gone, that the look had seen: as if the look had
+    /// said so.
+    fn not_now(&mut self, position: f64) {
+        self.refresh();
+        self.looked_at = position;
+        self.local = Some(Local {
+            unavailable: true,
+            ready: false,
+            calibrates: false,
+            definitive: true,
+            passing: true,
+        });
+    }
+
+    /// What kept it from running may be gone by now: it is to be looked at again. True once for each
+    /// stretch of playback, as the memory can be read only by the look itself.
+    pub fn may_be_back(&mut self, position: f64) -> bool {
+        let passing = self.local.is_some_and(|l| l.unavailable && l.passing);
+        let back = passing && (position - self.looked_at).abs() >= LOOK_AGAIN_SECS;
+        if back {
+            self.refresh();
+        }
+        back
     }
 
     #[cfg(test)]
@@ -101,6 +132,9 @@ pub(super) struct Automatic {
     reached_translation: bool,
     /// The original subtitles are hidden until the translation shows.
     waiting: bool,
+    /// They came back only because another file was asked for: if that is refused, the translation is
+    /// shown as if they had stayed hidden.
+    interrupted: bool,
     user_chose: UserChose,
     covered: Vec<(f64, f64)>,
     request: u64,
@@ -119,6 +153,7 @@ impl Automatic {
         self.user_chose = UserChose::default();
         self.covered.clear();
         self.reached_translation = false;
+        self.interrupted = false;
         self.lookup = CacheLookup::default();
         self.look_again();
         self.engine.refresh();
@@ -129,6 +164,11 @@ impl Automatic {
         self.request += 1;
         self.lookup.recheck();
         self.resume = None;
+    }
+
+    /// Another file is asked for.
+    pub fn interrupt(&mut self) {
+        self.interrupted |= self.waiting;
     }
 
     pub fn lookup_abandoned(&mut self, request: u64) {
@@ -183,14 +223,15 @@ impl Automatic {
 
     /// The run `session` has text: whether its track is selected. Only the text of a worker says that
     /// an opt-in succeeded; an answer of the player can also belong to a saved partial translation.
-    pub fn track_produced(&mut self, session: u64, loading: bool) -> bool {
+    pub fn track_produced(&mut self, session: u64) -> bool {
         let Some((_, opt_in)) = self.run.filter(|(s, _)| *s == session) else {
             return true;
         };
         if opt_in == Some(self.opt_in) {
             self.enabling = false;
         }
-        !loading && select_produced(self.file, self.waiting, self.reached_translation)
+        let waited = self.waiting || self.interrupted;
+        select_produced(self.file, waited, self.reached_translation)
     }
 }
 
@@ -288,6 +329,8 @@ impl Controller {
     /// compared with it.
     pub(super) fn user_chose_subtitle(&mut self, a: &mut Actions) {
         self.withdraw_question(true, a);
+        self.generated.leave_unselected();
+        self.translated.leave_unselected();
         self.user_took_over(false, a);
         self.now.choosing = true;
     }
@@ -316,7 +359,7 @@ impl Controller {
     // ----- the engine
 
     pub(super) fn probe_engine(&mut self, a: &mut Actions) {
-        if let Some(request) = self.auto.engine.look() {
+        if let Some(request) = self.auto.engine.look(self.now.position) {
             a.push(Action::Work(Work::ProbeEngine {
                 request,
                 choice: self.settings.translation_choice,
@@ -518,7 +561,12 @@ impl Controller {
         if select && !complete && needs_translation(&self.need(&target, true)) {
             self.auto.resume = Some(original.clone());
         }
-        self.show_translated(srt, Translated { target, original }, select, a);
+        let entry = Translated {
+            target,
+            original,
+            by_hand: false,
+        };
+        self.show_translated(srt, entry, select, a);
     }
 
     // ----- the run
@@ -558,6 +606,7 @@ impl Controller {
         let opt_in = self.auto.enabling.then_some(self.auto.opt_in);
         self.auto.run = Some((session, opt_in));
         self.auto.covered.clear();
+        self.auto.interrupted = false;
         if !setup_only {
             self.auto.file.started = true;
             self.auto.resume = None;
@@ -645,7 +694,11 @@ impl Controller {
             EnableResult::Done => self.auto.enabling &= !owner,
         }
         // What the last look said about the engine is not true, or not any more.
-        if matches!(outcome, TOutcome::NotReady | TOutcome::TooSlow)
+        if outcome == TOutcome::NotReady && silent && opt_in.is_none() {
+            // Nobody asked for this one, and nobody was told: it starts again when the engine can.
+            self.auto.file.started = false;
+            self.auto.engine.not_now(self.now.position);
+        } else if matches!(outcome, TOutcome::NotReady | TOutcome::TooSlow)
             || (outcome == TOutcome::Complete && !self.auto.engine.ready())
         {
             self.auto.engine.refresh();

@@ -17,6 +17,7 @@ use super::catalog::{
 };
 use super::coord::Feed;
 use super::generation::StartFailure;
+use super::hardware::read_patiently;
 use super::model_policy::{
     CalibrationOutcome, CpuState, DebugOverrides, Hardware, Placement, Plan, Why, availability,
     calibration_limit, capacity, choose_translation, to_save,
@@ -272,7 +273,10 @@ impl<P: Platform> Run<'_, P> {
             return TOutcome::Declined;
         };
         // Read here, not by the window: it may load the graphics driver.
-        let hardware = self.platform.hardware().hardware;
+        let hardware = read_patiently(|| self.platform.hardware()).hardware;
+        if self.stopped() {
+            return TOutcome::Cancelled;
+        }
         let saved_check = cfg.cpu_check.as_ref().filter(|_| !cfg.force_calibration);
         let capacity = capacity(&hardware, self.platform.available_ram(), saved_check);
         let Some(plan) = choose_translation(cfg.choice, &capacity, P::TRANSLATION_POLICY) else {

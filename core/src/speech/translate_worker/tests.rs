@@ -776,3 +776,12 @@ fn a_run_deletes_the_old_model_after_its_download_and_keeps_it_when_that_fails()
         assert_eq!(changes(&fake), if kept { 0 } else { 2 });
     }
 }
+
+#[test]
+fn a_card_that_cannot_be_listed_at_first_is_waited_for() {
+    let mut fake = Fake::new(italian);
+    // Without the card there is nothing to translate with here.
+    fake.ram = 0;
+    fake.unlisted = 4.into();
+    assert_eq!(outcome_of(&fake), TOutcome::Complete);
+}

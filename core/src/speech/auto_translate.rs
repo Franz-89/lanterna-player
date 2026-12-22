@@ -20,6 +20,8 @@ pub struct Local {
     pub calibrates: bool,
     /// The graphics card is known for sure: without it "unavailable" may be wrong.
     pub definitive: bool,
+    /// What makes it unavailable may be gone in a moment (little free memory).
+    pub passing: bool,
 }
 
 /// A trimmed subtitle language tag, if it names a known language.

@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::speech::CpuCheck;
-use crate::speech::model_policy::Gpu;
+use crate::speech::model_policy::{GIB, Gpu};
 use crate::speech::platform::fake::{Behaviour, Fake, Reply, hardware};
 use crate::speech::run::{Lookup, Source, TPhase};
 use crate::speech::runtime::{Engine, Resolution};
@@ -185,6 +185,11 @@ fn what_this_computer_can_do_comes_from_its_hardware_its_engine_and_its_files() 
     let exe = PathBuf::from("/engine/server");
     fake.engine = Resolution::Found(Engine { exe, gpu: false });
     assert!(look(&fake, &Verdicts::default()).calibrates);
+    // Little free memory may pass, a slow processor does not.
+    fake.ram = 0;
+    let local = look(&fake, &Verdicts::default());
+    assert!(local.unavailable && local.passing);
+    fake.ram = 8 * GIB;
     let slow = Verdicts {
         saved: Some(CpuCheck {
             cpu: "Test CPU".into(),
@@ -195,7 +200,7 @@ fn what_this_computer_can_do_comes_from_its_hardware_its_engine_and_its_files() 
         session: None,
     };
     let local = look(&fake, &slow);
-    assert!(local.unavailable && !local.calibrates);
+    assert!(local.unavailable && !local.calibrates && !local.passing);
 }
 
 #[test]
@@ -204,7 +209,7 @@ fn a_command_the_player_drops_is_answered() {
     let swap = |title| PlayerWork::Swap {
         file: 9,
         title,
-        remove: None,
+        remove: Vec::new(),
         add: "/s/a.srt".into(),
         select: true,
         unless: None,
@@ -214,6 +219,7 @@ fn a_command_the_player_drops_is_answered() {
     drop(driver.job(PlayerWork::FindSource {
         file: 9,
         session: 2,
+        path: "/films/a.mkv".into(),
         track: 1,
     }));
     drop(driver.job(PlayerWork::FindSaved {

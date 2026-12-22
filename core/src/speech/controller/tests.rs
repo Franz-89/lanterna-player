@@ -91,14 +91,18 @@ fn word(action: &Action) -> String {
                 add,
                 select,
                 ..
-            } => format!(
-                "{}add {} as {title:?}{}",
-                remove
-                    .as_ref()
-                    .map_or(String::new(), |p| format!("remove {}, ", file(p))),
-                file(add),
-                if *select { ", selected" } else { "" },
-            ),
+            } => {
+                let gone: Vec<String> = remove.iter().map(file).collect();
+                format!(
+                    "{}add {} as {title:?}{}",
+                    match gone.is_empty() {
+                        true => String::new(),
+                        false => format!("remove {}, ", gone.join(" and ")),
+                    },
+                    file(add),
+                    if *select { ", selected" } else { "" },
+                )
+            }
             PlayerWork::FindSource { session, track, .. } => {
                 format!("find source of {track} for {session}")
             }

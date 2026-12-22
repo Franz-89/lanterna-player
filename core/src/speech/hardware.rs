@@ -106,10 +106,21 @@ fn effective(read: &Hardware) -> Arc<Hardware> {
     Arc::new(apply(&DebugOverrides::from_env(), read))
 }
 
+/// How often a card that cannot be listed for now is asked for again in the background, and how long
+/// after each time.
+const READ_ATTEMPTS: usize = 6;
+const READ_PAUSE: Duration = Duration::from_millis(if cfg!(test) { 1 } else { 1500 });
+
+/// The answer of `read`, waited for while the graphics card cannot be listed: before anything is
+/// decided from the hardware. For a thread that may take its time.
+pub fn read_patiently(read: impl FnMut() -> Reading) -> Reading {
+    read_until_definitive(READ_ATTEMPTS, READ_PAUSE, read)
+}
+
 /// Calls `read` until its answer is definitive, at most `attempts` times with `pause` between them,
 /// and returns the last answer: a failure that may pass is settled in the background before anyone
 /// decides that this computer has no graphics card.
-pub fn read_until_definitive(
+fn read_until_definitive(
     attempts: usize,
     pause: Duration,
     mut read: impl FnMut() -> Reading,

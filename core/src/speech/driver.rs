@@ -6,20 +6,20 @@
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
 
 use super::auto_translate::Local;
 use super::cache::lookup_translation;
-use super::catalog::{TranslationChoice, missing_components, remove_all};
+use super::catalog::{TranslationChoice, TranslationModel, missing_components, remove_all};
 use super::controller::{
     GenerationRequest, PlayerWork, TrackTitle, TranslationLookup, TranslationRequest, Verdicts,
     Work,
 };
 use super::coord::Feed;
 use super::events::file_session;
-use super::hardware::read_until_definitive;
+use super::hardware::read_patiently;
 use super::model_policy::{
-    CpuState, DebugOverrides, Placement, capacity, choose_translation, effective_cpu_check,
+    CpuState, DebugOverrides, Placement, Why, availability, capacity, choose_translation,
+    effective_cpu_check,
 };
 use super::platform::{EnginePlan, Platform};
 use super::run::{Dirs, Fail, Handle, Outcome, SpeechEvent, TFail, TOutcome, TranslateEvent};
@@ -27,11 +27,6 @@ use super::runtime::RuntimeKind;
 use super::source::resolve_track_source;
 use super::{translate_worker, worker};
 use crate::Player;
-
-/// A card that cannot be listed for now is asked for again this often, in the background, before it
-/// counts as not known.
-const READ_ATTEMPTS: usize = 6;
-const READ_PAUSE: Duration = Duration::from_millis(1500);
 
 pub struct Driver<P: Platform> {
     platform: Arc<P>,
@@ -92,8 +87,7 @@ impl<P: Platform> Driver<P> {
             Work::ReadHardware => {
                 let platform = Arc::clone(&self.platform);
                 let read = move || {
-                    let reading =
-                        read_until_definitive(READ_ATTEMPTS, READ_PAUSE, || platform.hardware());
+                    let reading = read_patiently(|| platform.hardware());
                     platform.send(SpeechEvent::Translate(TranslateEvent::Hardware {
                         hardware: reading.hardware,
                         definitive: reading.definitive,
@@ -118,6 +112,7 @@ impl<P: Platform> Driver<P> {
                     ready: false,
                     calibrates: false,
                     definitive: false,
+                    passing: false,
                 };
                 self.answer("engine", answer(unknown), move |platform| {
                     answer(local_engine(platform, &models, choice, &verdicts))
@@ -298,7 +293,7 @@ fn local_engine<P: Platform>(
     choice: TranslationChoice,
     verdicts: &Verdicts,
 ) -> Local {
-    let reading = read_until_definitive(READ_ATTEMPTS, READ_PAUSE, || platform.hardware());
+    let reading = read_patiently(|| platform.hardware());
     let verdict = in_force(verdicts);
     let capacity = capacity(
         &reading.hardware,
@@ -306,7 +301,9 @@ fn local_engine<P: Platform>(
         verdict.as_ref(),
     );
     let engine = EnginePlan::of(platform.engine(RuntimeKind::Llama, models), models);
-    let plan = choose_translation(choice, &capacity, P::TRANSLATION_POLICY);
+    let policy = P::TRANSLATION_POLICY;
+    let plan = choose_translation(choice, &capacity, policy);
+    let why = availability(TranslationModel::Light, &capacity, policy).err();
     let definitive = reading.definitive;
     let (Some(engine), Some(plan)) = (engine, plan) else {
         return Local {
@@ -314,6 +311,7 @@ fn local_engine<P: Platform>(
             ready: false,
             calibrates: false,
             definitive,
+            passing: plan.is_none() && why.is_some_and(Why::is_temporary),
         };
     };
     let missing = missing_components(models, engine.download, plan.model.component());
@@ -323,6 +321,7 @@ fn local_engine<P: Platform>(
         ready: missing.is_empty(),
         calibrates: on_cpu && capacity.cpu == CpuState::Untested,
         definitive,
+        passing: false,
     }
 }
 
@@ -348,6 +347,10 @@ impl<P: Platform> PlayerJob<P> {
             {
                 // Another file was asked for since: an answer would not count.
             }
+            // The player went to another file by itself, and will say so: the number of the track is
+            // one of that file.
+            PlayerWork::FindSource { path, .. } if !player.plays(&path) => {}
+            PlayerWork::FindSaved { lookup, .. } if !player.plays(&lookup.path) => {}
             PlayerWork::Swap {
                 file,
                 title: what,
@@ -372,6 +375,7 @@ impl<P: Platform> PlayerJob<P> {
                 file,
                 session,
                 track,
+                ..
             } => {
                 let source = resolve_track_source(player, track);
                 self.platform

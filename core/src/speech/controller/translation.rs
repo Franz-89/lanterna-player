@@ -54,10 +54,6 @@ impl Follow {
 }
 
 impl Translation {
-    pub fn waits_for_source(&self) -> bool {
-        self.waiting
-    }
-
     pub fn setup_only(&self) -> bool {
         self.how.source.is_none()
     }
@@ -145,11 +141,7 @@ impl Controller {
         });
         match source {
             // An external or embedded track: the player says which stream it is, then it starts.
-            Some(Shown::Track(track)) => a.push(Action::Player(PlayerWork::FindSource {
-                file: self.file,
-                session,
-                track,
-            })),
+            Some(Shown::Track(_)) => self.find_source(a),
             // The generated track is followed as it grows. What tells the translations of a file apart
             // is the cache entry of the text itself, so that another spoken language or audio track
             // makes another translation.
@@ -160,6 +152,22 @@ impl Controller {
             None => self.launch(Source::Generated { key: String::new() }, String::new(), a),
         }
         Some(session)
+    }
+
+    /// Asks the player which stream the subtitle of the run is, if the run still waits to know. The
+    /// question goes with a file load, so it is asked again when another file was asked for in vain.
+    pub(super) fn find_source(&self, a: &mut Actions) {
+        let (Some(run), Some(media)) = (&self.translation, &self.media) else {
+            return;
+        };
+        if let (true, Some(Shown::Track(track))) = (run.waiting, &run.how.source) {
+            a.push(Action::Player(PlayerWork::FindSource {
+                file: self.file,
+                session: run.session,
+                path: media.path.clone(),
+                track: *track,
+            }));
+        }
     }
 
     /// Starts the thread of the translation in progress.
@@ -264,6 +272,8 @@ impl Controller {
             | TranslateEvent::Calibrating { session }
             | TranslateEvent::Calibrated { session, .. }
                 if current != Some(session) => {}
+            // Of a question that is asked again for the load that is current.
+            TranslateEvent::Source { file, .. } if file != self.file => {}
             TranslateEvent::Source { source, .. } => match source {
                 Ok((source, tag)) => self.launch(Source::Track(source), tag, a),
                 Err(why) => {
@@ -294,13 +304,23 @@ impl Controller {
                 return Told::Progress;
             }
             TranslateEvent::Track { session, srt } => {
-                let select = self.auto.track_produced(session, self.loading);
+                let select = self.auto.track_produced(session);
+                let by_hand = !self.auto.runs(session);
                 let Some(run) = &self.translation else {
                     return Told::Change;
                 };
                 if let Some(original) = run.how.source.clone() {
                     let target = run.target.clone();
-                    self.show_translated(srt, Translated { target, original }, select, a);
+                    self.show_translated(
+                        srt,
+                        Translated {
+                            target,
+                            original,
+                            by_hand,
+                        },
+                        select,
+                        a,
+                    );
                 }
             }
             TranslateEvent::Finished { outcome, .. } => self.translation_finished(outcome, a),
@@ -419,10 +439,7 @@ impl Controller {
     pub(super) fn swap_translated(&self, files: SwapFiles, a: &mut Actions) {
         let target = self.translated.latest().map(|e| e.target.clone());
         // A choice made by hand meanwhile wins over the selection of an automatic run.
-        let automatic = self
-            .translation
-            .as_ref()
-            .is_none_or(|run| self.auto.runs(run.session));
+        let automatic = self.translated.latest().is_some_and(|e| !e.by_hand);
         let unless = (files.select && automatic).then(|| self.auto.user_chose());
         let title = TrackTitle::Translated(target.unwrap_or_default());
         a.push(self.swap(title, files, unless));

@@ -62,6 +62,8 @@ struct Generated {
 struct Translated {
     target: String,
     original: Shown,
+    /// The user asked for it, so no earlier choice speaks against showing it.
+    by_hand: bool,
 }
 
 /// The deletion of the models.
@@ -168,7 +170,11 @@ impl Controller {
         match input {
             Input::Playback(playback) => {
                 self.now.position = playback.position;
+                let look = self.auto.engine.may_be_back(playback.position);
                 if !self.notices(&playback) {
+                    if look {
+                        self.check(a);
+                    }
                     self.sync_working(a);
                     return actions;
                 }
@@ -286,18 +292,12 @@ impl Controller {
         self.file = file;
         self.loading = true;
         self.withdraw_question(false, a);
+        self.auto.interrupt();
         self.show_original(a);
         // The answers under way are for the load before and will not count.
         self.generated.interrupt();
         self.translated.interrupt();
         self.look_up |= self.looking_up.take().is_some();
-        if self
-            .translation
-            .as_ref()
-            .is_some_and(|t| t.waits_for_source())
-        {
-            self.end_translation(false, a);
-        }
         self.auto.look_again();
     }
 
@@ -307,6 +307,7 @@ impl Controller {
         if loading {
             return;
         }
+        self.find_source(a);
         if let Some(files) = self.generated.resume() {
             self.swap_generated(files, a);
         }
