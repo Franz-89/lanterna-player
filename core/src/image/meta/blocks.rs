@@ -36,6 +36,10 @@ pub(super) struct Blocks {
     pub(super) xmp: Vec<Vec<u8>>,
     /// The size of the picture in pixels, where the container's header says it (JPEG and PNG).
     pub(super) size: Option<(u32, u32)>,
+    /// The APP2 segments of a JPEG that are named for something the HDR code reads (the index of
+    /// its pictures, the colour profile, the gain map's own numbers): where each payload starts in
+    /// the file, and the payload.
+    pub(super) app2: Vec<(u64, Vec<u8>)>,
 }
 
 impl Blocks {
@@ -91,6 +95,16 @@ pub(super) fn read_blocks<R: Read + Seek>(r: &mut R, budget: &mut Budget) -> Blo
         read_raf(r, budget, &head, &mut out);
     }
     out
+}
+
+/// Reads the segments of the JPEG that starts at byte `base` of `r` (a picture inside a file).
+pub(super) fn read_jpeg<R: Read + Seek>(
+    r: &mut R,
+    budget: &mut Budget,
+    base: u64,
+    out: &mut Blocks,
+) {
+    jpeg::read(r, budget, base, out);
 }
 
 /// The headers of TIFF, of the Olympus (`IIRO`, `IIRS`, `MMOR`) and the Panasonic (`IIU\0`) files.

@@ -1,0 +1,94 @@
+//! Where the gain map of a JPEG photo is, and what it is applied with.
+
+use std::fs::File;
+use std::path::{Path, PathBuf};
+
+use super::colour::{join_profile, matrix_to_bt2020};
+use super::params::{GainMapParams, ISO_NAMESPACE, from_apple, from_hdrgm, from_iso};
+use super::{GainMapSource, mpf};
+use crate::common::xmp::items_after_primary;
+use crate::image::format::{ImageFormat, format_of_path};
+use crate::image::meta::{Budget, ImageMeta, JpegParts, read_jpeg_parts};
+
+/// Pictures looked at as the gain map: a phone's file holds one.
+const MAX_CANDIDATES: usize = 4;
+/// Semantic of the gain map in the directory of Google's container.
+const GAIN_MAP_SEMANTIC: &str = "GainMap";
+
+/// The gain map of the JPEG at `path`, whose metadata is `meta` (read once by the caller). `None`
+/// for a photo without one, one whose base is the HDR picture, and anything unreadable or
+/// inconsistent. Every read is bounded. Never panics.
+pub fn find_gain_map(path: &Path, meta: &ImageMeta) -> Option<GainMapSource> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| find(path, meta))).unwrap_or(None)
+}
+
+fn find(path: &Path, meta: &ImageMeta) -> Option<GainMapSource> {
+    if format_of_path(path)? != ImageFormat::Jpeg {
+        return None;
+    }
+    let mut file = File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let mut budget = Budget::new(len);
+    let primary = read_jpeg_parts(&mut file, &mut budget, 0);
+    let mut candidates: Vec<(u64, u64)> = primary
+        .app2
+        .iter()
+        .filter(|(_, data)| data.starts_with(b"MPF\0"))
+        .flat_map(|(at, data)| mpf::pictures(data, *at))
+        .collect();
+    for packet in &meta.xmp {
+        candidates.extend(
+            items_after_primary(packet, len)
+                .into_iter()
+                .filter(|(semantic, ..)| *semantic == Some(GAIN_MAP_SEMANTIC))
+                .map(|(_, start, len)| (start, len)),
+        );
+    }
+    let mut seen = Vec::new();
+    for (start, size) in candidates {
+        let inside = start > 0 && size > 0 && start.checked_add(size).is_some_and(|e| e <= len);
+        if !inside || seen.contains(&start) || seen.len() >= MAX_CANDIDATES {
+            continue;
+        }
+        seen.push(start);
+        let starts_a_jpeg = budget
+            .read_at(&mut file, start, 3)
+            .is_some_and(|head| head == [0xFF, 0xD8, 0xFF]);
+        if !starts_a_jpeg {
+            continue;
+        }
+        let parts = read_jpeg_parts(&mut file, &mut budget, start);
+        let Some(params) = params_of(&parts, meta) else {
+            continue;
+        };
+        // A picture that is the HDR one already needs nothing from its map.
+        if params.base_is_hdr {
+            return None;
+        }
+        let icc = join_profile(
+            primary
+                .app2
+                .iter()
+                .map(|(_, data)| data.as_slice())
+                .filter(|data| data.starts_with(b"ICC_PROFILE\0")),
+        );
+        return Some(GainMapSource {
+            path: PathBuf::from(path),
+            offset: start,
+            len: size,
+            params,
+            to_bt2020: matrix_to_bt2020(icc.as_deref()),
+        });
+    }
+    None
+}
+
+/// The numbers the gain map picture `parts` holds, from the first place that has them.
+fn params_of(parts: &JpegParts, meta: &ImageMeta) -> Option<GainMapParams> {
+    parts
+        .app2
+        .iter()
+        .find_map(|(_, data)| from_iso(data.strip_prefix(ISO_NAMESPACE)?))
+        .or_else(|| from_hdrgm(&parts.xmp))
+        .or_else(|| from_apple(&parts.xmp, meta.apple_headroom))
+}

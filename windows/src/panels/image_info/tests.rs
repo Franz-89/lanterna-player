@@ -112,6 +112,7 @@ fn the_panel_is_offered_for_every_picture_and_for_nothing_else() {
             loop_count: Some(0),
             converted: false,
             motion: false,
+            hdr: false,
         }),
     );
     assert!(offered(true, animation));

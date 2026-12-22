@@ -323,6 +323,7 @@ impl App {
         let insta360_notice = insta360_notice(&info);
         self.profile = MediaProfile::for_info(&info);
         self.info = Some(info);
+        self.sync_hdr_screen();
         self.image_info_loaded();
         self.subtitle_sync.prefs = Default::default();
         self.read_subtitle_preferences();

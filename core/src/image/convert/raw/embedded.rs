@@ -3,7 +3,7 @@
 use std::io::{self, Write};
 use std::ops::Range;
 
-use crate::image::orientation::find_tiff_orientation;
+use crate::image::orientation::{exif_tiff, find_tiff_orientation};
 
 /// Marker segments (and scan headers) one picture may have before it is taken for damaged.
 const MAX_SEGMENTS: usize = 512;
@@ -148,15 +148,6 @@ fn end_of_scan(bytes: &[u8], mut at: usize) -> Option<usize> {
             _ => return Some(at),
         }
     }
-}
-
-/// The TIFF payload of an EXIF block that holds only `orientation`.
-pub(super) fn exif_tiff(orientation: u8) -> [u8; 26] {
-    let mut tiff = [0u8; 26];
-    tiff[..8].copy_from_slice(b"MM\0\x2A\0\0\0\x08");
-    // One entry: tag 0x0112, type SHORT, count 1, the value in the first two bytes.
-    tiff[8..22].copy_from_slice(&[0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, orientation, 0, 0]);
-    tiff
 }
 
 /// Writes the picture `found` in `bytes`. With `orientation`, an EXIF block that holds it goes

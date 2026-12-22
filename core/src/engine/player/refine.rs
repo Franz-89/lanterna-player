@@ -8,9 +8,9 @@
 
 use super::load::sniff_image;
 use super::*;
-use crate::image::ImageFormat;
-use crate::image::prepare::{Prepared, prepare, prepare_developed, prepare_sharper};
+use crate::image::prepare::{Prepared, prepare, prepare_developed, prepare_hdr, prepare_sharper};
 use crate::image::sharper::next_long_side;
+use crate::image::{HdrScreen, ImageFormat, find_gain_map};
 
 /// The view must stay as it is this long before a sharper rendering is looked at.
 const SETTLE: Duration = Duration::from_millis(200);
@@ -21,19 +21,21 @@ pub(super) struct Sharper {
     /// When the view is looked at (it changed, and has not changed since).
     pub(super) settle_at: Option<Instant>,
     /// A worker draws or develops (one at a time, whatever file it works for).
-    drawing: bool,
+    pub(super) drawing: bool,
     /// The file generation the three fields below are about.
     generation: u64,
     /// The longest side asked for since that file loaded: never asked again, nor asked smaller.
     asked_long: u32,
     /// A rendering failed: no other is tried for this file.
-    failed: bool,
+    pub(super) failed: bool,
     /// The video track of mpv that holds the rendering added last.
-    track: Option<i64>,
+    pub(super) track: Option<i64>,
+    /// The video track the picture had before the first rendering was added.
+    pub(super) original: Option<i64>,
 }
 
 impl Sharper {
-    fn of(&mut self, generation: u64) -> &mut Self {
+    pub(super) fn of(&mut self, generation: u64) -> &mut Self {
         if self.generation != generation {
             *self = Self {
                 settle_at: self.settle_at,
@@ -143,9 +145,12 @@ impl Shared {
             long
         };
         let what = format!("draw the picture again with {long} pixels");
-        self.spawn_rendering(generation, what, move |cache| {
-            prepare_sharper(&source, sniffed, cache, long)
-        });
+        self.spawn_rendering(
+            generation,
+            what,
+            |_| true,
+            move |cache| prepare_sharper(&source, sniffed, cache, long),
+        );
     }
 
     /// Event thread: a camera file that is shown through a small preview is developed by a worker
@@ -172,18 +177,22 @@ impl Shared {
             f.develop_pending = false;
             (f.generation, source, sniffed)
         };
-        self.spawn_rendering(generation, "develop the picture".into(), move |cache| {
-            prepare_developed(&source, sniffed, cache)
-        });
+        self.spawn_rendering(
+            generation,
+            "develop the picture".into(),
+            |_| true,
+            move |cache| prepare_developed(&source, sniffed, cache),
+        );
     }
 
     /// Makes a rendering of the picture on screen on a thread of its own, and puts it in place of
-    /// that picture when it is done. `what` says what the worker does, for the log. The caller has
-    /// set `drawing`.
-    fn spawn_rendering(
+    /// that picture when it is done and `wanted` still says so. `what` says what the worker does,
+    /// for the log. The caller has set `drawing`.
+    pub(super) fn spawn_rendering(
         self: &Arc<Self>,
         generation: u64,
         what: String,
+        wanted: impl FnOnce(&Shared) -> bool + Send + 'static,
         make: impl FnOnce(&Path) -> Result<Prepared> + Send + 'static,
     ) {
         let cache = self.cache_dir.join("images");
@@ -194,7 +203,7 @@ impl Shared {
             .spawn(move || {
                 let made = make(&cache);
                 if let Some(s) = player.upgrade() {
-                    s.rendering_done(generation, &worker_what, made);
+                    s.rendering_done(generation, &worker_what, made, wanted);
                 }
             });
         if let Err(e) = spawned {
@@ -207,8 +216,20 @@ impl Shared {
 
     /// A worker ended: the rendering replaces the picture on screen unless another file loaded
     /// meanwhile. The view is looked at again, as it may have moved further in.
-    fn rendering_done(&self, generation: u64, what: &str, made: Result<Prepared>) {
-        let result = made.and_then(|made| self.swap_rendering(generation, &made.file));
+    fn rendering_done(
+        &self,
+        generation: u64,
+        what: &str,
+        made: Result<Prepared>,
+        wanted: impl FnOnce(&Shared) -> bool,
+    ) {
+        let result = made.and_then(|made| {
+            if wanted(self) {
+                self.swap_rendering(generation, &made.file)
+            } else {
+                Ok(())
+            }
+        });
         {
             let mut sharper = lock(&self.sharper);
             sharper.drawing = false;
@@ -254,6 +275,11 @@ impl Shared {
                 return Ok(());
             }
         }
+        let before = self
+            .mpv
+            .get_property_string("vid")
+            .ok()
+            .and_then(|vid| vid.parse::<i64>().ok());
         self.mpv
             .command(&["video-add", path_str(file)?, "select"])
             .map_err(|e| CoreError::Io(e.to_string()))?;
@@ -262,7 +288,15 @@ impl Shared {
             .get_property_string("vid")
             .ok()
             .and_then(|vid| vid.parse::<i64>().ok());
-        let older = std::mem::replace(&mut lock(&self.sharper).of(generation).track, added);
+        let older = {
+            let mut sharper = lock(&self.sharper);
+            let sharper = sharper.of(generation);
+            if sharper.track.is_none() {
+                sharper.original = before;
+            }
+            std::mem::replace(&mut sharper.track, added)
+        };
+        self.hdr_swapped_in(generation);
         if let Some(older) = older
             && let Err(e) = self.mpv.command(&["video-remove", &older.to_string()])
         {
@@ -295,11 +329,12 @@ impl Shared {
             prefetch.start(generation, next.clone());
         }
         let cache = self.cache_dir.join("images");
+        let screen = super::hdr::screen_of(self);
         let player = Arc::downgrade(self);
         let spawned = std::thread::Builder::new()
             .name("lanterna-image-prefetch".into())
             .spawn(move || {
-                let done = catch_unwind(AssertUnwindSafe(|| convert_ahead(&next, &cache)));
+                let done = catch_unwind(AssertUnwindSafe(|| convert_ahead(&next, &cache, screen)));
                 match done {
                     Ok(Err(e)) => log::warn!("cannot convert {} ahead: {e}", next.display()),
                     Err(_) => log::error!("panic converting {} ahead", next.display()),
@@ -327,12 +362,18 @@ impl Shared {
     }
 }
 
-/// Converts `path` into the cache when it opens as a picture mpv cannot read.
-fn convert_ahead(path: &Path, cache: &Path) -> Result<()> {
-    if let Some(sniffed) = sniff_image(path)
-        && sniffed.format.needs_conversion()
-    {
+/// Converts `path` into the cache when it opens as a picture mpv cannot read, and makes the HDR
+/// rendering of a photo with a gain map when there is a screen for it.
+fn convert_ahead(path: &Path, cache: &Path, screen: Option<HdrScreen>) -> Result<()> {
+    let Some(sniffed) = sniff_image(path) else {
+        return Ok(());
+    };
+    if sniffed.format.needs_conversion() {
         prepare(path, sniffed, cache)?;
+    } else if let Some(screen) = screen
+        && let Some(gain_map) = find_gain_map(path, &crate::image::meta::read(path))
+    {
+        prepare_hdr(&gain_map, sniffed, cache, screen)?;
     }
     Ok(())
 }

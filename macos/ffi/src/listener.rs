@@ -26,6 +26,11 @@ pub trait PlayerListener: Send + Sync {
     /// The log colour conversion remembered for the file could not be applied when it opened: the file plays
     /// without it. `file` is the name of the `.cube` file, `reason` says why in English.
     fn on_log_colors_unavailable(&self, file: String, reason: String);
+    /// The picture on screen was swapped for its HDR rendering (`true`: BT.2020 PQ now) or for the
+    /// photo's own picture (`false`) without a new file loading: read the colours of the picture
+    /// (`video-out-params/gamma`) to pick the output. Another file loading starts as the photo's own
+    /// picture, with no call.
+    fn on_hdr_picture_changed(&self, shown: bool);
 }
 
 /// What the app provides to the OpenGL render API. Implemented in Swift.
@@ -74,6 +79,9 @@ impl lc::PlayerListener for ListenerAdapter {
     }
     fn on_log_colors_unavailable(&self, file: String, reason: String) {
         self.0.on_log_colors_unavailable(file, reason);
+    }
+    fn on_hdr_picture_changed(&self, shown: bool) {
+        self.0.on_hdr_picture_changed(shown);
     }
 }
 

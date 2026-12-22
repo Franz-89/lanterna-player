@@ -18,6 +18,11 @@ protocol VideoRenderer: AnyObject, Sendable {
     func logColorsChanged()
     /// The EDR headroom of the screen showing the video changed (1 = no EDR). Main thread.
     func screenChanged(headroom: CGFloat)
+    /// Whether the layer can show EDR at all (a 16-bit float pixel format exists). Main thread.
+    var canShowEDR: Bool { get }
+    /// The player swapped the picture on screen for its HDR rendering (`shown`) or put the photo's own
+    /// picture back, with no new file: the output follows the colours of the new picture. Main thread.
+    func hdrPictureChanged(shown: Bool)
     /// Called on the main thread when the layer must be replaced by a new `makeLayer()` (the output switched
     /// between SDR and EDR, which use different pixel formats).
     var onLayerChange: (() -> Void)? { get set }

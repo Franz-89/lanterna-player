@@ -27,6 +27,8 @@ pub(super) struct FileCtx {
     pub(super) motion_play: Option<super::motion::Playing>,
     /// The tracks the clip was added as, kept so that it can play again.
     pub(super) motion_tracks: Option<super::motion::ClipTracks>,
+    /// The gain map of the loaded photo, when it has one the host's screen could use.
+    pub(super) gain_map: Option<crate::image::hdr::GainMapSource>,
     /// A better rendering that came while the clip played: shown when the picture is back.
     pub(super) rendering_waiting: Option<PathBuf>,
     /// Original file path when mpv was given a converted copy instead of the source file.
@@ -274,6 +276,8 @@ pub(super) struct Shared {
     pub(super) sharper: Mutex<super::refine::Sharper>,
     /// The conversion of the next slideshow picture ahead of its turn (see `refine.rs`). A leaf lock.
     pub(super) prefetch: Mutex<super::refine::Prefetch>,
+    /// The HDR screen and the HDR rendering of the photo on screen (see `hdr.rs`). A leaf lock.
+    pub(super) hdr: Mutex<super::hdr::HdrCtl>,
     /// Set when an API call mutated `PlaybackState` and the event thread must notify the listener.
     pub(super) state_dirty: AtomicBool,
     /// The profile data folder (where the generated hooks are kept).

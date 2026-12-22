@@ -281,6 +281,7 @@ impl App {
         self.dirty_empty = true;
         self.dirty_settings = true;
         self.needs_commit = true;
+        self.sync_hdr_screen();
         self.flush();
     }
 

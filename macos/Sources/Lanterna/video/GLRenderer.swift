@@ -48,6 +48,8 @@ final class GLRenderer: NSObject, RenderHost, VideoRenderer, @unchecked Sendable
     private var hasVideo = false
     /// EDR headroom of the video's screen.
     private var headroom: CGFloat = 1
+    /// Counts the HDR picture changes (and file loads): a pending one that is not the latest is dropped.
+    private var hdrChange = 0
     /// Reads mpv's video parameters and sets its options away from the main thread and from mpv's callbacks.
     private let colourQueue = DispatchQueue(label: "lanterna.colour", qos: .userInteractive)
     var onLayerChange: (() -> Void)?
@@ -117,6 +119,7 @@ final class GLRenderer: NSObject, RenderHost, VideoRenderer, @unchecked Sendable
             self.headroom = headroom
             self.hasVideo = hasVideo
             gamma = nil
+            hdrChange += 1
             // Without an EDR screen nothing changes whatever the video is: no check (a later move to an EDR
             // screen checks then).
             guard hasVideo, headroom > 1 || output.isEDR else { colour = .decided; return false }
@@ -148,6 +151,41 @@ final class GLRenderer: NSObject, RenderHost, VideoRenderer, @unchecked Sendable
         let settled = frameLock.withLock { hasVideo && colour == .decided }
         guard settled else { return }
         colourQueue.async { [weak self] in self?.checkColour() }
+    }
+
+    var canShowEDR: Bool { floatPixelFormat != nil }
+
+    /// The player swapped the picture for its HDR rendering or back. The output follows the transfer curve of
+    /// the new picture. Going back to the photo's own picture waits `HDRPolicy.captureGrace` first, so that a
+    /// screenshot (which does that for a moment) does not rebuild the layer twice.
+    func hdrPictureChanged(shown: Bool) {
+        let change = frameLock.withLock {
+            hdrChange += 1
+            return hdrChange
+        }
+        let delay = shown ? 0 : HDRPolicy.captureGrace
+        colourQueue.asyncAfter(deadline: .now() + delay) { [weak self] in
+            self?.followHDRPicture(shown: shown, change: change)
+        }
+    }
+
+    /// Colour queue: waits until mpv reports the transfer curve of the new picture (`video-out-params` is
+    /// unavailable or still the old picture's for a moment after the track changes), then picks the output.
+    /// A later change or a new file ends it; if the curve never shows what the player announced (a log
+    /// conversion retags the picture), it reads once more and takes what it gets.
+    private func followHDRPicture(shown: Bool, change: Int) {
+        for _ in 0..<40 {
+            let ready = frameLock.withLock { hdrChange == change && hasVideo && colour == .decided }
+            guard player != nil, frameLock.withLock({ hdrChange == change }) else { return }
+            if ready, let value = try? player?.mpvProperty(name: "video-out-params/gamma"), !value.isEmpty,
+               HDRPolicy.isHDR(gamma: value) == shown {
+                decide(gamma: value)
+                return
+            }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        guard frameLock.withLock({ hdrChange == change && hasVideo && colour == .decided }) else { return }
+        checkColour()
     }
 
     /// Colour queue: reads the transfer curve of the picture the output receives, after the video filters

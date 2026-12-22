@@ -104,6 +104,8 @@ pub(super) struct Parsed {
     pub(super) xmp: Option<Vec<u8>>,
     /// The content identifier of an iPhone's MakerNote.
     pub(super) content_id: Option<String>,
+    /// The headroom of the HDR gain map an iPhone's MakerNote gives.
+    pub(super) apple_headroom: Option<f64>,
 }
 
 struct Entry {
@@ -121,8 +123,9 @@ struct Stamps {
     offset_original: Option<String>,
     offset_digitized: Option<String>,
     offset: Option<String>,
-    /// Read from the EXIF IFD with the stamps, though it is no stamp.
+    /// Read from the EXIF IFD with the stamps, though they are no stamps.
     content_id: Option<String>,
+    apple_headroom: Option<f64>,
 }
 
 struct Tiff<'a, R> {
@@ -200,6 +203,7 @@ pub(super) fn parse<R: Read + Seek>(
     }
     out.exif.taken = stamps.taken();
     out.content_id = stamps.content_id.take();
+    out.apple_headroom = stamps.apple_headroom;
     Some(out)
 }
 
@@ -313,7 +317,7 @@ impl<R: Read + Seek> Tiff<'_, R> {
                 TAG_FOCAL => out.focal_mm = self.positive(e),
                 TAG_FOCAL_35 => out.focal_35mm = self.uint(e).filter(|v| *v > 0),
                 TAG_LENS => out.lens = self.text(e),
-                TAG_MAKER_NOTE => stamps.content_id = self.content_identifier(e),
+                TAG_MAKER_NOTE => self.maker_note(e, stamps),
                 TAG_ISO => out.iso = self.uint(e).filter(|v| *v > 0 && *v < 65_535),
                 // The ISO tag holds 65535 when the real value is too large for it.
                 TAG_ISO_SPEED | TAG_EXPOSURE_INDEX => {
@@ -325,10 +329,14 @@ impl<R: Read + Seek> Tiff<'_, R> {
         out.iso = out.iso.or(iso_fallback);
     }
 
-    /// The identifier in the MakerNote of an iPhone; other makers' notes are not read further.
-    fn content_identifier(&mut self, e: &Entry) -> Option<String> {
-        let note = self.value(e, MAX_MAKER_NOTE)?;
-        super::apple::content_identifier(&note)
+    /// The identifier and the HDR headroom in the MakerNote of an iPhone; other makers' notes are
+    /// not read further.
+    fn maker_note(&mut self, e: &Entry, stamps: &mut Stamps) {
+        let Some(note) = self.value(e, MAX_MAKER_NOTE) else {
+            return;
+        };
+        stamps.content_id = super::apple::content_identifier(&note);
+        stamps.apple_headroom = super::apple::hdr_headroom(&note);
     }
 
     fn positive(&mut self, e: &Entry) -> Option<f64> {
