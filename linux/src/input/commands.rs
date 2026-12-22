@@ -17,6 +17,10 @@ use crate::i18n;
 use crate::input::{self, Command, Key, KeyScope, Mods};
 use crate::theme;
 
+mod focus;
+mod screenshot;
+mod tracks;
+
 /// A GDK key as the toolkit-independent one of the input map; None for keys it does not know.
 pub(crate) fn to_key(key: gdk::Key, keycode: u32) -> Option<Key> {
     Some(match key {
@@ -479,19 +483,10 @@ impl Inner {
         if starts.is_empty() {
             return;
         }
-        let current = starts
-            .iter()
-            .rposition(|&start| start <= position + 0.05)
-            .unwrap_or(0);
-        let target = if delta > 0 {
-            if current + 1 >= starts.len() {
-                return;
-            }
-            current + 1
-        } else if position - starts[current] > 3.0 {
-            current
-        } else {
-            current.saturating_sub(1)
+        let Some(target) =
+            lanterna_core::media::chapters::step_target(&starts, position, delta > 0)
+        else {
+            return;
         };
         if delta > 0 {
             self.controller.next_chapter();
@@ -535,140 +530,4 @@ impl Inner {
             self.controller.previous_in_folder();
         }
     }
-
-    /// Off, then each subtitle track in turn, then off again.
-    fn cycle_subtitles(self: &Rc<Self>) {
-        let subs = self.tracks_of(TrackKind::Subtitle);
-        if subs.is_empty() {
-            self.osd(|| i18n::no_subtitles().to_owned(), theme::OSD_HOLD);
-            return;
-        }
-        let current = self.controller.state().subtitle_track;
-        self.cancel_subtitle_sync(false);
-        self.s.borrow_mut().last_secondary_subtitle = None;
-        self.auto_user_chose_subtitle();
-        let ids: Vec<i64> = subs.iter().map(|t| t.id).collect();
-        let next =
-            next_track_id(&ids, current, true).and_then(|id| subs.iter().find(|t| t.id == id));
-        let render: Box<dyn Fn() -> String> = match next {
-            Some(t) => {
-                self.controller.select_subtitle(Some(t.id));
-                self.s.borrow_mut().last_subtitle = Some(t.id);
-                Box::new(crate::tracks::subtitles::track_osd(i18n::subtitle_track, t))
-            }
-            None => {
-                if current.is_some() {
-                    self.s.borrow_mut().last_subtitle = current;
-                }
-                self.controller.select_subtitle(None);
-                Box::new(|| i18n::subtitles_off().to_owned())
-            }
-        };
-        self.cast_tracks_changed();
-        self.osd(render, theme::OSD_HOLD);
-        self.sync_bar();
-    }
-
-    fn cycle_audio(self: &Rc<Self>) {
-        let audio = self.tracks_of(TrackKind::Audio);
-        if audio.is_empty() {
-            self.osd(|| i18n::no_audio_tracks().to_owned(), theme::OSD_HOLD);
-            return;
-        }
-        let ids: Vec<i64> = audio.iter().map(|t| t.id).collect();
-        let next = next_track_id(&ids, self.controller.state().audio_track, false);
-        let t = next
-            .and_then(|id| audio.iter().find(|t| t.id == id))
-            .unwrap_or(&audio[0]);
-        self.cancel_subtitle_sync(false);
-        self.controller.select_audio(t.id);
-        self.cast_tracks_changed();
-        self.osd(
-            crate::tracks::subtitles::track_osd(i18n::audio_track, t),
-            theme::OSD_HOLD,
-        );
-    }
-
-    /// Saves the current frame to Pictures/Lanterna; the OSD tells how it went when the player answers.
-    fn screenshot(self: &Rc<Self>) {
-        let Some(dir) = screenshots_dir() else {
-            self.osd_error(|| i18n::screenshot_failed().to_owned());
-            return;
-        };
-        let title = self.s.borrow().media_path.as_ref().map(|p| {
-            let name = lanterna_core::media::address::display_name(p);
-            std::path::Path::new(&name)
-                .file_stem()
-                .map_or(name.clone(), |s| s.to_string_lossy().into_owned())
-        });
-        let stamp = glib::DateTime::now_local()
-            .ok()
-            .and_then(|t| t.format("%Y-%m-%d %H-%M-%S").ok())
-            .map(|s| s.to_string())
-            .unwrap_or_else(|| "now".to_string());
-        // Two shots in one second get two names; the core keeps the name apart from the other.
-        let path = screenshot_path(
-            &dir,
-            title.as_deref().unwrap_or_default(),
-            i18n::app_name(),
-            &stamp,
-        );
-        self.controller.screenshot(path);
-    }
-
-    // ------------------------------------------------------------------ keyboard focus
-
-    /// Takes the focus ring off the control that has it.
-    pub(crate) fn focus_clear(self: &Rc<Self>) {
-        let Some(id) = self.s.borrow_mut().focus.take() else {
-            return;
-        };
-        self.layer.with(|m| {
-            if let Some(w) = m.bar.widget_mut(id) {
-                w.focused = false;
-            }
-        });
-        self.layer.queue_draw();
-        self.sync_volume_expand();
-    }
-
-    /// Tab and Shift+Tab: the focus ring moves along the controls of the bar.
-    fn move_focus(self: &Rc<Self>, backwards: bool) {
-        // Keyboard navigation: the controls are described to a screen reader from now on.
-        self.layer.start_a11y();
-        let order = self.layer.read(|m| m.bar.focus_order());
-        if order.is_empty() {
-            return;
-        }
-        let current = self
-            .s
-            .borrow()
-            .focus
-            .and_then(|f| order.iter().position(|id| *id == f));
-        let next = match (current, backwards) {
-            (None, false) => 0,
-            (None, true) => order.len() - 1,
-            (Some(i), false) => (i + 1) % order.len(),
-            (Some(i), true) => (i + order.len() - 1) % order.len(),
-        };
-        self.focus_clear();
-        self.s.borrow_mut().focus = Some(order[next]);
-        self.layer.with(|m| {
-            if let Some(w) = m.bar.widget_mut(order[next]) {
-                w.focused = true;
-            }
-        });
-        self.layer.queue_draw();
-        self.sync_volume_expand();
-    }
-}
-
-/// Pictures/Lanterna in the user's pictures folder (the XDG one, else `~/Pictures`).
-fn screenshots_dir() -> Option<PathBuf> {
-    let pictures = glib::user_special_dir(glib::UserDirectory::Pictures).or_else(|| {
-        glib::home_dir()
-            .exists()
-            .then(|| glib::home_dir().join("Pictures"))
-    })?;
-    Some(pictures.join(i18n::app_name()))
 }

@@ -4,15 +4,11 @@ import Testing
 @testable import Lanterna
 
 @Suite struct ImageRulesTests {
-    @Test func aWheelNotchZoomsByOneStepOfTwentyPercentAndASmoothScrollInProportion() {
-        #expect(abs(ImageRules.wheelFactor(notches: 1) - 1.2) < 1e-9)
-        #expect(abs(ImageRules.wheelFactor(notches: -1) - 1 / 1.2) < 1e-9)
-        #expect(ImageRules.wheelFactor(notches: 0) == 1)
+    @Test func aSmoothScrollZoomsInProportionToTheNotchTheCoreDefines() {
+        #expect(abs(imageWheelZoomFactor(notches: 1) - 1.2) < 1e-9)
         // Half a notch of travel zooms by the square root of a notch.
         #expect(abs(ImageRules.wheelFactor(points: ImageRules.pointsPerNotch / 2) - 1.2.squareRoot()) < 1e-9)
         #expect(ImageRules.wheelFactor(points: -ImageRules.pointsPerNotch) < 1)
-        #expect(abs(ImageRules.keyFactor(steps: 2) - 1.5625) < 1e-9)
-        #expect(abs(ImageRules.keyFactor(steps: -1) - 0.8) < 1e-9)
     }
 
     @Test func thePointerReachesTheCoreInPhysicalPixelsFromTheTopLeft() {
@@ -34,12 +30,20 @@ import Testing
         #expect(ImageRules.zoomText(ImageViewState(scale: 0.001, fit: false, pannable: false)) == "1%")
     }
 
-    @Test func aPictureAfterAPictureKeepsTheWindowButEveryOtherOpeningSizesIt() {
-        #expect(!ImageRules.shouldFitWindow(opening: .image, previous: .image))
-        #expect(ImageRules.shouldFitWindow(opening: .image, previous: nil))
-        #expect(ImageRules.shouldFitWindow(opening: .image, previous: .video))
-        #expect(ImageRules.shouldFitWindow(opening: .image, previous: .audio))
-        #expect(ImageRules.shouldFitWindow(opening: .video, previous: .image))
+    @Test func theAppAsksTheCoreWhetherANewFileSizesTheWindow() {
+        let all: [WindowSize] = [.half, .original, .double, .custom]
+        for mode in all {
+            #expect(!shouldFitWindow(enteringImage: true, wasImage: true, fromAudio: false, windowSize: mode, userShaped: false))
+        }
+        #expect(shouldFitWindow(enteringImage: true, wasImage: false, fromAudio: false, windowSize: .original, userShaped: true))
+        #expect(!shouldFitWindow(enteringImage: false, wasImage: false, fromAudio: false, windowSize: .custom, userShaped: true))
+        #expect(shouldFitWindow(enteringImage: false, wasImage: false, fromAudio: true, windowSize: .custom, userShaped: true))
+    }
+
+    @Test func actualSizeFromAMenuReachesOneToOneFromWhateverTheZoomIs() {
+        #expect(imageActualSizeStep(state: ImageViewState(scale: 0.4, fit: true, pannable: false)) == .toggle)
+        #expect(imageActualSizeStep(state: ImageViewState(scale: 2, fit: false, pannable: true)) == .zoom(factor: 0.5))
+        #expect(imageActualSizeStep(state: ImageViewState(scale: 1.001, fit: false, pannable: false)) == .keep)
     }
 }
 

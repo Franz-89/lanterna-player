@@ -35,12 +35,22 @@ extension ControlsController {
     }
 
     /// The zoom keys: `steps` presses around the middle.
-    func zoomImage(steps: Int) { zoomImage(by: ImageRules.keyFactor(steps: steps)) }
+    func zoomImage(steps: Int) { zoomImage(by: imageKeyZoomFactor(steps: Int32(steps))) }
 
     func toggleImageActualSize(at point: ImagePoint? = nil) {
         guard canZoomImage else { return }
         player?.toggleImageActualSize(at: point)
         imageViewChanged()
+    }
+
+    /// Actual size chosen from a menu: 1:1 whatever the zoom is now (a picture already there stays).
+    func setImageActualSize() {
+        guard canZoomImage, let view = imageViewState else { return }
+        switch imageActualSizeStep(state: view) {
+        case .toggle: toggleImageActualSize()
+        case .zoom(let factor): zoomImage(by: factor)
+        case .keep: break
+        }
     }
 
     func resetImageView() {
@@ -66,7 +76,7 @@ extension ControlsController {
     /// R / ⇧R and the menus: a quarter turn clockwise (+1) or counterclockwise (−1) from the rotation now.
     func rotateImage(by quarters: Int) {
         guard canRotate else { return }
-        rotateVideo(((rotation + 90 * quarters) % 360 + 360) % 360)
+        rotateVideo(Int(imageRotationAfter(current: UInt32(clamping: rotation), steps: Int32(quarters))))
     }
 
     func toggleSlideshow() {

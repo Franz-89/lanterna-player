@@ -28,6 +28,8 @@ enum MenuCommand: CaseIterable {
     case phoneRemote
     /// Playback > "Series intro": the marks are enabled one by one.
     case introMenu
+    /// Playback > "Chapters": the list of the chapters of the file.
+    case chaptersMenu
     /// Video > "Riempi lo schermo" (Z) and the "Ruota" submenu.
     case fillScreen, rotateMenu
     /// Video > "Log colors".
@@ -118,7 +120,7 @@ enum MenuRules {
         case .playlist: return caps.playlist
         case .nextFile: return c.hasMedia && c.hasNextFile
         case .previousFile: return c.hasMedia && c.hasPreviousFile
-        case .nextChapter, .previousChapter: return c.hasMedia && c.chapterCount > 0
+        case .nextChapter, .previousChapter, .chaptersMenu: return c.hasMedia && c.chapterCount > 0
         case .speedReset: return c.hasMedia && c.profile.speed && abs(c.speed - 1) > 0.001
         case .audioTracks: return c.hasMedia && c.audioTrackCount > 0
         }

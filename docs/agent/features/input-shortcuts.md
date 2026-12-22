@@ -5,9 +5,9 @@ description: Turns keyboard, mouse, wheel, touchpad gestures and file drops into
 tags: [input, keyboard, shortcuts, mouse]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T00:57:28+01:00
+timestamp: 2026-12-22T08:52:12+01:00
 covers: [windows/src/input.rs, windows/src/input/**, macos/Sources/Lanterna/input/**, macos/Tests/LanternaTests/input/**, linux/src/input.rs, linux/src/input/**]
-src_hash: 2054cc81bedb
+src_hash: f5dc1059d9cf
 ---
 PURPOSE: one player, one set of keys. Every platform maps the same physical keys to the same player actions (Space/K pause, arrows seek and volume, J/L ±10 s, M, [ ], N/P, S/A, F, I, R...), with the platform's primary modifier for app-level chords (Ctrl on Windows and Linux, ⌘ on macOS). The table is the single source for the keys, the menu key hints and the shortcuts panel, so they cannot drift.
 ENTRY:
@@ -16,7 +16,7 @@ ENTRY:
 - Linux: `Inner::on_key` → `input::map_key` → `Inner::execute` (linux/src/input/commands.rs); `on_wheel`. Gesture/scroll/drop controllers are attached in linux/src/controls/connect.rs (`GestureClick`, `GestureDrag`, `EventControllerScroll`, `GestureZoom`, `DropTarget`).
 FLOW:
 1. Raw key → toolkit-independent key (Windows `VIRTUAL_KEY`/char, macOS `keyCode`+`charactersIgnoringModifiers`, Linux `to_key` maps `gdk::Key` to `input::Key`; non-Latin layouts fall back to the Latin key on the same hardware key via `latin_for`).
-2. Table lookup. Windows: `BINDINGS` rows (windows/src/input/table.rs: key, `Modifier`, `When`, `KeyScope` (videos or images, features/image-mode), `Command`, `Topic`, text). Linux: `BINDINGS` in linux/src/input/bindings.rs, same row shape. macOS: `KeyBindings.all` (KeyBindings.swift), each row has a `Handler`: `.keyMap(KeyAction)`, `.menu(MenuCommand)` (the menu bar owns the key) or `.system` (Quit, Hide).
+2. Table lookup. Windows: `BINDINGS` rows (windows/src/input/table.rs: key, `Modifier`, `When`, `KeyScope` (videos or images, features/image-mode), `Command`, `Topic`, text). Linux: `BINDINGS` in linux/src/input/bindings.rs, joined from the topic files in linux/src/input/bindings/ (picture rows in images.rs), same row shape. macOS: `KeyBindings.all` (KeyBindings.swift), each row has a `Handler`: `.keyMap(KeyAction)`, `.menu(MenuCommand)` (the menu bar owns the key) or `.system` (Quit, Hide).
 3. Command run: `execute` / `perform` shows the same OSD text on every platform; commands that need media are ignored while nothing is open except a short list (`works_without_media` on Linux, the `matches!` in Windows `execute`).
 4. Held keys: only continuous commands repeat (seek, volume, frame/minute, 360 look/zoom, delays); speed, pause, etc. fire once per press (`repeats`, `KeyAction.repeats`).
 5. Pointer: single click on video toggles pause after the double-click interval passes without a second click; double click toggles fullscreen; drag on the bare video moves the window (not on 360 video, where it looks around). Wheel = volume step (`settings.volume_step`) on flat video, zoom on an image (features/image-mode); on a 360 video the wheel (macOS two-finger scroll) zooms instead, except over the speaker button and volume slider (pure `wheel_target` / `WheelTarget.of`: Zoom or Volume), where it stays the volume unless Ctrl (⌘) is held. Open panels scroll first. One accumulator serves both uses.
@@ -49,6 +49,6 @@ GOTCHAS:
 - macOS Shift+X (`KeyAction.markIntro`, needs a file; first press marks the start, second the end) is a `.keyMap` row of `KeyBindings`. macOS X (`KeyAction.skipChapter`, needs a file) and T (`.cycleSleepTimer`) are handled before the player guard in `InputController`; both are rows of `KeyBindings`.
 - `set_volume_by_key` and `set_speed` are `pub(crate)`: the phone remote runs its volume and speed commands through them, like the keys.
 - macOS ⌘V (`KeyAction.pasteAddress`) plays the copied address from the window or the start screen and is handled before the has-media check; a text field is first responder for its own paste, so the key never reaches the map there. ⌘L (Address…) and ⌘I (Statistics) are `.menu` rows of `KeyBindings`.
-CHANGE: add/rename a key → edit the table row (windows/src/input/table.rs, linux/src/input/bindings.rs, macos KeyBindings.swift + `KeyMap`), add the `Command`/`KeyAction` handler in `execute`/`perform`, mirror it on the other two platforms, run input tests (windows/src/input/tests.rs, linux/src/input/tests.rs, macos InputTests.swift).
+CHANGE: add/rename a key → edit the table row (windows/src/input/table.rs, linux/src/input/bindings.rs and bindings/, macos KeyBindings.swift + `KeyMap`), add the `Command`/`KeyAction` handler in `execute`/`perform`, mirror it on the other two platforms, run input tests (windows/src/input/tests.rs, linux/src/input/tests.rs, macos InputTests.swift).
 SEE: features/series-playback, features/shortcuts-panel, features/menus, features/controls-bottom-bar, features/video-360, features/osd, features/window-management, features/playlist
 - macOS: Tab/Shift+Tab, Space and Return over the bar are `KeyBinding.Handler.barFocus` rows (listed in the Focus group of the shortcuts panel); they are read by the controls' key monitor (`ControlsController.handleBarKey`), not by `KeyMap`, because Space and Return keep meaning pause and full screen while nothing is focused. `KeyName.tab` is new.

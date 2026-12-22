@@ -63,9 +63,10 @@ final class PlayerWindow: NSWindow {
     /// Fixes the window's aspect ratio to the video's and sizes the window for it. With a fixed size
     /// setting (Metà, Originale, Doppia) every video is sized and the window keeps its centre (or is centred
     /// on the screen before any position is known); with Personalizzata only the first video fits ~70 % of the
-    /// screen's visible frame, and only if the user has not resized the window. Audio files, zoomed,
+    /// screen's visible frame, and only if the user has not resized the window (a file that follows audio is always sized,
+    /// as the compact window was not the user's shape). Audio files, zoomed,
     /// fullscreen and compact windows are never resized by this.
-    func fit(toVideo size: NSSize, mode: WindowSize, isAudio: Bool) {
+    func fit(toVideo size: NSSize, mode: WindowSize, isAudio: Bool, afterAudio: Bool = false) {
         guard size.width > 0, size.height > 0 else { return }
         videoSize = size
         applyAspect()
@@ -91,9 +92,9 @@ final class PlayerWindow: NSWindow {
             frame = WindowSizing.frame(around: center, outer: outer, in: area)
             sizedForVideo = true
         } else {
-            guard !sizedForVideo else { return }
+            guard afterAudio || !sizedForVideo else { return }
             sizedForVideo = true
-            guard !userResized else { return }
+            guard afterAudio || !userResized else { return }
             var center = NSPoint(x: area.midX, y: area.midY)
             if let restored = restoredFrame {
                 // Same place and size as last time; a video of another shape is fitted inside that size.

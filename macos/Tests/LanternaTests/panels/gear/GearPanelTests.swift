@@ -205,6 +205,36 @@ import Testing
         #expect(p.view == .root)
     }
 
+    @Test func theSubtitlesRowAndTheOffChoiceFollowTheTracksThatAreOn() {
+        var s = state(audio: 1, subtitles: 2)
+        s.secondary.current = 12
+        #expect(panel(s).items[1].valueText == "Sub 2", "only the second subtitle is on")
+        s.subtitleCurrent = 11
+        #expect(panel(s).items[1].valueText == "Sub 1")
+        s.subtitleCurrent = nil
+        s.secondary.current = nil
+        var off = GearPanelModel.build(.subtitles, s).items
+        #expect(off.first?.checkedState == true)
+        s.hasMedia = false
+        off = GearPanelModel.build(.subtitles, s).items
+        #expect(off.first?.checkedState == true, "Off is checked whenever no track is selected")
+        s.hasMedia = true
+        s.subtitleCurrent = 11
+        #expect(GearPanelModel.build(.subtitles, s).items.first?.checkedState == false)
+    }
+
+    @Test func the360PageHasTheFourModesAndResetViewOnlyFor360Files() {
+        var s = state(audio: 1, subtitles: 1)
+        s.profile = mediaProfile(kind: .image, duration: 0, image: nil)
+        let flat = GearPanelModel.build(.view360, s).items
+        #expect(flat.count == 4)
+        s.is360 = true
+        let sphere = GearPanelModel.build(.view360, s).items
+        #expect(sphere.count == 6, "the four modes, a divider and Reset view")
+        #expect(sphere.last?.label == Strings.resetView)
+        #expect(!sphere.contains { $0.label == Strings.levelHorizon })
+    }
+
     @Test func chaptersAreOffWhileCasting() {
         var s = state(audio: 1, subtitles: 1)
         s.chapters = [Chapter(title: "A", start: 0)]

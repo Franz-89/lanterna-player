@@ -5,12 +5,12 @@ description: Remembered playback positions and per-file preferences (resume.json
 tags: [resume, recent, library]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T02:06:08+01:00
-covers: [core/src/library.rs, core/src/library/resume.rs, core/src/library/resume/**, core/src/library/recent.rs, core/src/library/recent/**, core/src/library/recent_tracker.rs, core/src/library/recent_tracker/**, macos/ffi/src/recent.rs, core/tests/integration/resume.rs]
-src_hash: e9e8a84b24d3
+timestamp: 2026-12-22T08:19:15+01:00
+covers: [core/src/library.rs, core/src/library/resume.rs, core/src/library/resume/**, core/src/library/recent.rs, core/src/library/recent/**, core/src/library/recent_tracker.rs, core/src/library/recent_tracker/**, macos/ffi/src/recent.rs, macos/ffi/src/recent_tracking.rs, core/tests/integration/resume.rs, macos/Tests/LanternaTests/recent/**]
+src_hash: 37ca781befcb
 ---
 PURPOSE: playback continues where the user left off, per-file choices (delays, tracks, subtitle position and synchronization, rotation, speed) come back, and the start screen and File menu list recent files with "Continue watching" rows. Two JSON files in the data folder, shared by the three apps.
-ENTRY: core `ResumeStore` (`core/src/library/resume.rs`, owned by the `Player`), `RecentList` / `RecentTracker` (`recent.rs`, `recent_tracker.rs`); macOS FFI object `RecentHistory` (`macos/ffi/src/recent.rs`); app side in `windows/src/empty_state/recent_ui.rs`, `linux/src/empty_state/recent.rs`, `macos/Sources/Lanterna/empty_state/RecentTracker.swift`.
+ENTRY: core `ResumeStore` (`core/src/library/resume.rs`, owned by the `Player`), `RecentList` / `RecentTracker` (`recent.rs`, `recent_tracker.rs`); macOS FFI objects `RecentHistory` (`macos/ffi/src/recent.rs`, the stored list) and `RecentTracking` (`macos/ffi/src/recent_tracking.rs`, the core tracker); app side in `windows/src/empty_state/recent_ui.rs`, `linux/src/empty_state/recent.rs`, `macos/Sources/Lanterna/empty_state/RecentTracker.swift`.
 FLOW:
 1. Load: `Player::new` → `ResumeStore::load(data_dir)`. Open: `resume_start` and `set_start` (`core/src/engine/player/load.rs`) apply the saved position when `remember_position` is on and the rules pass. Split recordings use the first file of their contiguous run as the resume and recent identity. An explicitly opened later part starts at its offset in the recording.
 2. While playing: `record_resume` (`engine/player/events.rs`) → `ResumeStore::set` (in memory, key = exact HTTP(S) address or `file_key`: FNV-1a of absolute path|size|mtime); `flush_resume` writes when dirty. At end of file `clear_position` drops the position but keeps the file's preferences.
@@ -31,7 +31,7 @@ RULES:
 - Paths that are not valid text are left out of `recent.json` instead of failing the save.
 - Comparison of recent files is canonical and case-insensitive on Windows (`same_recent_file`). Address identity is literal and case-sensitive, without filesystem lookups.
 GOTCHAS:
-- macOS does not use the core `RecentTracker`: `RecentTracker.swift` is a Swift port of the Windows one (same save interval and rules), using `RecentHistory` for storage; change both when the rules change.
+- macOS uses the core tracker through `RecentTracking`; `RecentTracker.swift` only owns the background queue, the 1 s wait before the first save, the quit wait and `onChange`. `RecentTracking::loaded_file` is `loaded` from the few facts the FFI passes (path, kind, duration, resume position). The system's recent documents (`noteRecent`) skip pictures by media kind and addresses.
 - A "Continue watching" open that the core did not resume must seek itself (`Loaded::seek_to`); `cancel_continue` when something else is opened.
 - Resume positions and recent progress are separate stores: resume key changes if the file's size or mtime changes.
 CHANGE: rule change → `ResumeRules` / `ContinuePolicy` in core, FFI wrapper in `macos/ffi/src/functions.rs`, then check the three app callers; new per-file preference → `FilePrefs` + `ResumeEntry` + `normalized` and FFI record if surfaced by the Mac app. Verify `cargo test -p lanterna-core library::` and `core/tests/integration/resume.rs` (needs libmpv).
