@@ -56,7 +56,7 @@ fn the_centre_of_each_face_is_where_the_layout_says() {
         (Face::Up, [0.0, 1.0, 0.0], 1, 3408.0 - 32.0),
     ];
     for (face, d, strip, col) in want {
-        let at = locate(&l, d);
+        let at = locate(&l, d).expect("a face sees it");
         assert_eq!(at.face, face);
         assert_eq!(at.pixel.strip, strip);
         assert!(
@@ -79,7 +79,7 @@ fn the_centre_of_each_face_is_where_the_layout_says() {
 fn the_picture_directions_follow_the_world_axes() {
     let l = layout();
     // Moving right in the front face (column up) turns towards +x; up in the picture is +y.
-    let c = locate(&l, [0.0, 0.0, 1.0]).pixel;
+    let c = locate(&l, [0.0, 0.0, 1.0]).unwrap().pixel;
     let right = direction(
         &l,
         Pixel {
@@ -100,7 +100,7 @@ fn the_picture_directions_follow_the_world_axes() {
     assert!(above[1] > 0.0 && above[0].abs() < 1e-9);
     // Along the second strip the column grows from the nadir over the back to the zenith, and the
     // row decreases towards +x.
-    let b = locate(&l, [0.0, 0.0, -1.0]).pixel;
+    let b = locate(&l, [0.0, 0.0, -1.0]).unwrap().pixel;
     let towards_up = direction(
         &l,
         Pixel {
@@ -125,7 +125,7 @@ fn the_picture_directions_follow_the_world_axes() {
 fn every_direction_round_trips_through_its_pixel() {
     let l = layout();
     for d in directions(20_000) {
-        let at = locate(&l, d);
+        let at = locate(&l, d).expect("a face sees it");
         for pixel in [Some(at.pixel), at.other].into_iter().flatten() {
             assert!((0.0..4096.0).contains(&pixel.col), "{d:?} {pixel:?}");
             assert!((0.0..1344.0).contains(&pixel.row), "{d:?} {pixel:?}");
@@ -143,7 +143,7 @@ fn the_two_halves_of_a_stitched_face_hold_the_same_picture() {
     let l = layout();
     let mut seen = 0;
     for d in directions(20_000) {
-        let at = locate(&l, d);
+        let at = locate(&l, d).expect("a face sees it");
         if let Some(other) = at.other {
             seen += 1;
             assert_eq!(other.strip, at.pixel.strip);
@@ -581,4 +581,11 @@ fn equirect_shader_literals_match_gopro_geometry() {
             "missing {expected} in eac_face:\n{face_fn}"
         );
     }
+}
+
+#[test]
+fn a_zero_or_not_finite_direction_is_not_located() {
+    let l = EacLayout::max_5k();
+    assert!(locate(&l, [0.0; 3]).is_none());
+    assert!(locate(&l, [f64::NAN, 0.0, 1.0]).is_none());
 }
