@@ -19,15 +19,18 @@ fn entries_show_version_and_licence() {
     let c = comps();
     assert_eq!(c[1].detail(&t), "0.17.5 \u{b7} ISC");
     assert_eq!(c[1].spoken(&t), "libass, 0.17.5, ISC");
-    let bare = Component {
+    let component = |version: &str, licence: &str| Component {
         name: "x".into(),
-        version: String::new(),
-        licence: String::new(),
+        version: version.into(),
+        licence: licence.into(),
     };
-    assert_eq!(
-        (bare.detail(&t), bare.spoken(&t)),
-        (String::new(), "x".into())
-    );
+    let spoken = |version: &str, licence: &str| component(version, licence).spoken(&t);
+    assert_eq!(component("", "").detail(&t), "");
+    assert_eq!(spoken("1.3", ""), "x, 1.3");
+    assert_eq!(spoken("", "MIT"), "x, MIT");
+    assert_eq!(spoken("", ""), "x", "no comma after a bare name");
+    // What looks like a separator inside the data stays.
+    assert_eq!(spoken("1", "A \u{b7} B"), "x, 1, A \u{b7} B");
 }
 
 #[test]

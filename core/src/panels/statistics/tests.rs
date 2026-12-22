@@ -1,6 +1,6 @@
 use super::*;
 use crate::panels::settings::{PanelKind, PanelTexts, SettingsPanel};
-use crate::panels::tests::t;
+use crate::panels::tests::{setting, t};
 
 fn snapshot() -> PlaybackStatistics {
     PlaybackStatistics {
@@ -28,6 +28,7 @@ fn panel(rows: Vec<Row>, height: f32) -> SettingsPanel {
     let texts = PanelTexts {
         text: t,
         note_height: std::rc::Rc::new(|_, _| 16.0),
+        setting: setting(),
     };
     SettingsPanel::new(PanelKind::Statistics, rows, height, texts)
 }

@@ -14,9 +14,12 @@ use crate::theme::{
     SETTINGS_W,
 };
 
+mod heights;
 mod models;
 mod rows;
 
+use heights::NoteHeights;
+pub use heights::NoteSetting;
 pub use models::{ModelFacts, ModelsView, ProcessorCheck, graphics_card, translation_detail};
 pub use rows::{SettingsFacts, UpdateCheckStatus, Updates, apply_change, settings_rows};
 
@@ -305,6 +308,8 @@ pub type NoteHeight = dyn Fn(&str, f32) -> f32;
 pub struct PanelTexts {
     pub text: TextOf,
     pub note_height: Rc<NoteHeight>,
+    /// The language and the scale the texts are measured in now.
+    pub setting: Rc<dyn Fn() -> NoteSetting>,
 }
 
 /// Heights that depend on the texts of a row.
@@ -321,6 +326,7 @@ pub struct SettingsPanel {
     /// The QR code the remote panel draws in its first row.
     pub remote_qr: Option<Box<qr::Matrix>>,
     texts: PanelTexts,
+    heights: NoteHeights,
     rows: Vec<Row>,
     /// Measured when the rows come, so that a hit test or a repaint never needs the fonts.
     sizes: Vec<RowSize>,
@@ -351,6 +357,7 @@ impl SettingsPanel {
             kind,
             remote_qr: None,
             texts,
+            heights: NoteHeights::default(),
             rows: Vec::new(),
             sizes: Vec::new(),
             footnote_h: 0.0,
@@ -371,12 +378,17 @@ impl SettingsPanel {
 
     fn install(&mut self, rows: Vec<Row>) {
         // Never less than a line, and a little room before what follows.
-        let measure =
-            |text: &str| ((self.texts.note_height)(text, inner_width()) + 2.0).max(NOTE_MIN_H);
+        let (width, setting) = (inner_width(), (self.texts.setting)());
+        let note_height = &self.texts.note_height;
+        let heights = &mut self.heights;
+        let mut measure = |text: &str| {
+            let height = heights.get(text, width, setting, || note_height(text, width));
+            (height + 2.0).max(NOTE_MIN_H)
+        };
         self.sizes = rows
             .iter()
             .map(|row| {
-                let hint = row.hint_text().map_or(0.0, measure);
+                let hint = row.hint_text().map_or(0.0, &mut measure);
                 let value = match &row.control {
                     _ if row.id == RowId::RemoteQr => QR_HEIGHT,
                     Control::Info { value } if !value.is_empty() => measure(value),

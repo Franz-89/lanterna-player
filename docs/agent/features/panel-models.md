@@ -5,15 +5,15 @@ description: Core's models of the panels over the video (settings, statistics, p
 tags: [panels, settings, core]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T00:21:05+01:00
+timestamp: 2026-12-23T00:35:20+01:00
 covers: [core/src/panels.rs, core/src/panels/**, macos/ffi/src/panel_rows.rs, macos/ffi/src/panel_rows/**]
-src_hash: 7388f5a1f606
+src_hash: ba408e866867
 ---
 PURPOSE: what a panel lists, where every part sits, what is under the pointer, how the keyboard walks through it and how it scrolls are one model in core. Windows and Linux only measure texts, paint and act on the outcomes; the Mac takes the rows from here and keeps its own Swift panels.
 ENTRY: `core/src/panels.rs` (`Scroll`, `PanelKey`, `close_rect`, `viewport_height`, `scroll_thumb`, `text_ids`) and one module for each panel: `about::AboutPanel`, `shortcuts::ShortcutsPanel`, `playlist::PlaylistPanel`, `gear::GearPanel`, `settings::SettingsPanel`. Rows: `settings::settings_rows`, `statistics::statistics_rows`, `image_info::image_info_rows`, `remote::remote_rows`. Bridge: `macos/ffi/src/panel_rows.rs`.
 FLOW:
 1. The app builds the rows in the interface language: `settings_rows(&Settings, &SettingsFacts, text)`; `SettingsFacts` carries the disk space of the speech models, the `ModelFacts` (on Windows and Linux from `ModelsView::from_hardware(..).facts(text)`, on the Mac from its `HardwareState`), the update rows (`None` when the system updates the app) and whether files can be written beside the videos.
-2. `SettingsPanel::new(PanelKind, rows, height, PanelTexts)` measures the wrapped hints, values and the footnote once with `PanelTexts::note_height`; `set_rows` measures again, keeps the scroll, and keeps the focus, the hover and a held press on the same `RowId`.
+2. `SettingsPanel::new(PanelKind, rows, height, PanelTexts)` measures the wrapped hints, values and the footnote with `PanelTexts::note_height`; `set_rows` measures only the texts it has not seen (`NoteHeights` keeps up to 512 heights by text, width, language and scale while the panel is open), keeps the scroll, and keeps the focus, the hover and a held press on the same `RowId`.
 3. Pointer and keys → `hit` / `click` / `key` / `scroll_key` → an `Outcome`; `Outcome::Changed(Change)` → `apply_change(&mut Settings, change)` → true when something changed. Buttons (`SpeechSpace`, `ProcessorCheck`, `StatisticsCopy`, `RemoteStop`...) change no setting: the app handles them first.
 4. The gear panel takes the platform and a text function and builds its pages with `menu::gear_page` (features/menus); `gear_rect` and `gear_max_height` place it above the bar.
 DATA: no persistence. `RowId` has fixed numbers: UI Automation ids stay the same when the order changes; 17 and 18 belonged to rows that are gone.

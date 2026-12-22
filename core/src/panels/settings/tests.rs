@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::cast::Quality;
-use crate::panels::tests::{fill, set_language, t, t_in};
+use crate::panels::tests::{fill, set_language, setting, t, t_in};
 use crate::settings::WindowSize;
 use crate::settings::ui_language::UI_LANGUAGES;
 use crate::speech::model_policy::{
@@ -29,6 +29,7 @@ fn texts() -> PanelTexts {
     PanelTexts {
         text: t,
         note_height: Rc::new(note_height),
+        setting: setting(),
     }
 }
 
@@ -1495,6 +1496,7 @@ fn only_the_settings_end_with_a_footnote_and_a_long_one_gets_its_room() {
     let tall = PanelTexts {
         text: t,
         note_height: Rc::new(|_, _| 68.0),
+        setting: setting(),
     };
     let long = SettingsPanel::new(PanelKind::Settings, rows(), 600.0, tall);
     assert_eq!(long.footnote_rect().h, 70.0);
@@ -1521,4 +1523,40 @@ fn a_sandbox_that_cannot_write_beside_the_videos_says_so() {
     assert!(row_for(&rows, RowId::SaveSubtitles).is_info());
     let updates = [RowId::AutoUpdate, RowId::UpdateCheck];
     assert!(!rows.iter().any(|r| updates.contains(&r.id)));
+}
+
+#[test]
+fn new_rows_measure_only_the_texts_that_are_new() {
+    let count = Rc::new(std::cell::Cell::new(0));
+    let counter = Rc::clone(&count);
+    let texts = PanelTexts {
+        note_height: Rc::new(move |text, width| {
+            counter.set(counter.get() + 1);
+            note_height(text, width)
+        }),
+        ..texts()
+    };
+    set_language("en");
+    let rows = || rows_for(&Settings::default(), true);
+    let mut p = SettingsPanel::new(PanelKind::Settings, rows(), 700.0, texts.clone());
+    assert!(count.replace(0) > 10, "every hint and the footnote, once");
+    p.set_rows(rows());
+    assert_eq!(count.get(), 0, "nothing new to measure");
+    set_language("de");
+    p.set_rows(rows());
+    assert!(count.replace(0) > 10, "another language is measured again");
+
+    // The statistics, read once a second: only the value that changed is measured.
+    let facts = |sync: &str| {
+        vec![
+            Row::info(RowId::StatisticsFps, "fps", "24.000 fps".into()),
+            Row::info(RowId::StatisticsAvSync, "sync", sync.into()),
+        ]
+    };
+    let mut p = SettingsPanel::new(PanelKind::Statistics, facts("+1.0 ms"), 700.0, texts);
+    assert_eq!(count.replace(0), 2);
+    p.set_rows(facts("+2.0 ms"));
+    assert_eq!(count.replace(0), 1);
+    p.set_rows(facts("+1.0 ms"));
+    assert_eq!(count.get(), 0);
 }

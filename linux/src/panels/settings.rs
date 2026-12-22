@@ -10,6 +10,7 @@ pub use lanterna_core::panels::PanelKey;
 pub use lanterna_core::panels::settings::*;
 
 use crate::draw::paint::{self, Font};
+use crate::i18n;
 use crate::input::text_of;
 
 pub(crate) mod draw;
@@ -25,6 +26,11 @@ pub fn rows_panel(
 ) -> SettingsPanel {
     // The panel belongs to the widget: a strong reference would keep both alive.
     let widget: glib::WeakRef<gtk::Widget> = widget.upcast_ref().downgrade();
+    let screen = widget.clone();
+    let setting = move || NoteSetting {
+        language: i18n::language().code(),
+        scale: screen.upgrade().map_or(1.0, |w| w.scale_factor() as f32),
+    };
     let note_height = move |text: &str, width: f32| {
         widget.upgrade().map_or(0.0, |widget| {
             paint::wrapped_height(&widget, text, Font::NOTE, width)
@@ -33,6 +39,7 @@ pub fn rows_panel(
     let texts = PanelTexts {
         text: text_of,
         note_height: Rc::new(note_height),
+        setting: Rc::new(setting),
     };
     SettingsPanel::new(kind, rows, height, texts)
 }
@@ -43,6 +50,10 @@ pub fn test_panel(kind: PanelKind, rows: Vec<Row>, height: f32) -> SettingsPanel
     let texts = PanelTexts {
         text: text_of,
         note_height: Rc::new(|text, _| 16.0 * text.lines().count() as f32),
+        setting: Rc::new(|| NoteSetting {
+            language: i18n::language().code(),
+            scale: 1.0,
+        }),
     };
     SettingsPanel::new(kind, rows, height, texts)
 }

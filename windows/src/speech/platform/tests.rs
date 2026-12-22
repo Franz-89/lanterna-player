@@ -69,3 +69,32 @@ fn an_ffmpeg_that_is_missing_is_an_answer() {
     let missing = platform().extract_chunk(&request, &AtomicBool::new(false));
     assert!(matches!(missing, Err(ExtractError::Failed(text)) if text.contains("cannot run")));
 }
+
+/// This system lets the light translation model run on the processor; the accurate one always needs a card.
+#[test]
+fn the_translation_falls_back_to_the_processor() {
+    use lanterna_core::speech::model_policy::{
+        Capacity, CpuState, Gpu, Placement, Plan, choose_translation,
+    };
+    use lanterna_core::speech::{TranslationChoice, TranslationModel};
+    let policy = <WindowsPlatform as Platform>::TRANSLATION_POLICY;
+    let no_card = |cpu| Capacity {
+        gpu: Gpu::None,
+        vram: 0,
+        cpu,
+    };
+    for choice in [TranslationChoice::Auto, TranslationChoice::Accurate] {
+        assert_eq!(
+            choose_translation(choice, &no_card(CpuState::Passed), policy),
+            Some(Plan {
+                model: TranslationModel::Light,
+                placement: Placement::Cpu
+            })
+        );
+    }
+    let slow = no_card(CpuState::TooSlow);
+    assert_eq!(
+        choose_translation(TranslationChoice::Auto, &slow, policy),
+        None
+    );
+}

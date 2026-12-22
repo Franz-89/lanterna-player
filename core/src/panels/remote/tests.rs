@@ -1,11 +1,12 @@
 use super::*;
 use crate::panels::settings::{PanelKind, PanelTexts, SettingsPanel, Stop};
-use crate::panels::tests::t;
+use crate::panels::tests::{setting, t};
 
 fn panel() -> SettingsPanel {
     let texts = PanelTexts {
         text: t,
         note_height: std::rc::Rc::new(|_, _| 16.0),
+        setting: setting(),
     };
     let rows = remote_rows("http://192.168.1.5:4000/r/abc/", "abc", &[], &t);
     SettingsPanel::new(PanelKind::Remote, rows, 700.0, texts)

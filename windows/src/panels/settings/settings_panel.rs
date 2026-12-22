@@ -20,6 +20,11 @@ pub fn rows_panel(kind: PanelKind, rows: Vec<Row>, height: f32) -> SettingsPanel
     let texts = PanelTexts {
         text: text_of,
         note_height: std::rc::Rc::new(note_height),
+        setting: std::rc::Rc::new(|| NoteSetting {
+            language: strings::language().code(),
+            // DirectWrite measures in dip, whatever the scale of the screen.
+            scale: 1.0,
+        }),
     };
     SettingsPanel::new(kind, rows, height, texts)
 }

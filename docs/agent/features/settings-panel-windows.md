@@ -5,9 +5,9 @@ description: Windows settings overlay panel, its rows and changes, and the playb
 tags: [settings, windows, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-23T00:21:05+01:00
+timestamp: 2026-12-23T00:35:20+01:00
 covers: [windows/src/panels/settings/**, windows/src/panels/settings.rs]
-src_hash: 1a0f8693dc6c
+src_hash: c873f4dda963
 ---
 PURPOSE: the in-window settings panel (overlay on the right edge, Ctrl+,) where Windows users edit `Settings`; every change applies at once and is saved. Windows-specific rows include updates and audio passthrough under Audio.
 ENTRY: `Ui::toggle_settings` / `open_settings` in `windows/src/panels/settings/settings_ui.rs`; model, rows and `apply_change` are core's (`panels::settings`, features/panel-models); `settings_panel.rs` measures the texts and draws.
@@ -26,7 +26,7 @@ RULES:
 - Interface-language row: option 0 = automatic (`ui_language = None`), then one option per bundled language shown by its own name.
 - `SaveSubtitles` (id 110) is a switch under `TranslateAuto` for `save_subtitles_next_to_video`; it needs no side effect beyond `commit_settings`.
 - `AutoUpdate` stores `Some(bool)`; `UpdateCheck` ignores the 24 h wait and the automatic setting. Updates exist on Windows only.
-- Heights of wrapped notes are measured with DirectWrite (`note_height`) when the rows are set, not when they are drawn.
+- Heights of wrapped notes are measured with DirectWrite (`note_height`) when the rows are set, not when they are drawn; core keeps the ones it has (features/panel-models).
 - No save when `opts.measure` (benchmark runs must not touch the user's settings).
 GOTCHAS:
 - Playback rows `RowId::SkipIntro` (segmented Ask/Automatic/Never, `SKIP_MODES`) and `RowId::AutoNextEpisode` (switch) follow the settings keys of features/series-playback; ids 100 and 101.

@@ -43,6 +43,14 @@ pub(super) fn t_in(code: &str, id: &str) -> &'static str {
         .unwrap_or_else(|| panic!("no text called {id}"))
 }
 
+/// The language and scale the models under test measure their texts in.
+pub(super) fn setting() -> std::rc::Rc<dyn Fn() -> settings::NoteSetting> {
+    std::rc::Rc::new(|| settings::NoteSetting {
+        language: LANGUAGE.get(),
+        scale: 1.0,
+    })
+}
+
 /// The text of a catalog entry, for the models under test.
 pub(super) fn t(id: &'static str) -> &'static str {
     t_in(LANGUAGE.get(), id)
