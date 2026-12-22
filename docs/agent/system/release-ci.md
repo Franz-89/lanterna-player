@@ -5,14 +5,14 @@ description: GitHub workflows (CI, DCO, Linux, release, pages, whisper-runtime),
 tags: [ci, release, github-actions, libmpv, whisper]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T15:52:23+01:00
+timestamp: 2026-12-22T16:07:04+01:00
 covers: [.github/workflows/ci.yml, .github/workflows/dco.yml, .github/workflows/linux.yml, .github/workflows/release.yml, .github/workflows/whisper-runtime.yml, .github/ISSUE_TEMPLATE/**, .github/PULL_REQUEST_TEMPLATE.md, libmpv/**, tools/whisper-runtime/**, tools/check-versions.sh, tools/gen-rust-notices.py, tools/test_gen_rust_notices.py, CONTRIBUTING.md]
-src_hash: 1eca085dc635
+src_hash: fcefd325c7ea
 ---
 PURPOSE: Every PR is built and tested on the three platforms; a merge to `main` with a new version creates the GitHub release as a draft (Windows installer, macOS DMG and library sources, two signed Flatpak bundles), which the owner signs and publishes with `windows/installer/sign-release.ps1`; service builds publish the libmpv bundle and the speech engines the apps download. This card is the map of those pipelines.
 ENTRY: `.github/workflows/ci.yml`, `dco.yml`, `linux.yml`, `release.yml`, `pages.yml`, `whisper-runtime.yml`; `windows/installer/sign-release.ps1`; `libmpv/build-libmpv.sh`; `CONTRIBUTING.md`
 FLOW:
-1. PR or push to `initial-development`/`main` → `ci.yml` (concurrency cancels older runs): jobs `agent-cards`, `versions` (same version in every manifest) and `site` (the bundle the site deploy would publish has every file the pages load); job `windows` (`windows-2025`: fetch libmpv asset, fmt, clippy `-D warnings`, tests), job `macos` (`xcode-27`: restore or build libmpv with `macos/tools/build-deps.sh`, fmt, clippy, `cargo test` in `macos/ffi`, `brew install glslang`, generators, `swift test --skip FileAssociationTests`), job `linux` (`ubuntu-latest` with a Fedora container for GTK: build, clippy, test, core tests, fmt). Nothing is signed or packaged here.
+1. PR or push to `initial-development`/`main`/`linux-development` → `ci.yml` (concurrency cancels older runs): jobs `agent-cards`, `versions` (same version in every manifest) and `site` (the bundle the site deploy would publish has every file the pages load); job `windows` (`windows-2025`: fetch libmpv asset, fmt, clippy `-D warnings`, tests), job `macos` (`xcode-27`: restore or build libmpv with `macos/tools/build-deps.sh`, fmt, clippy, `cargo test` in `macos/ffi`, `brew install glslang`, generators, `swift test --skip FileAssociationTests`), job `linux` (`ubuntu-latest` with a Fedora container for GTK: build, clippy, test, core tests, fmt). Nothing is signed or packaged here.
 2. PR by anyone but the repository owner → `dco.yml`: every non-merge commit needs `Signed-off-by: Name <email>`.
 3. `linux.yml` (push/PR on `main` and `linux-development` touching `linux/`, `core/`, `shared/i18n|theme|build`): the Flatpak x86_64 build only; the native build, clippy and tests are the `linux` job of `ci.yml`.
 4. `pages.yml`: deploys `site/` to GitHub Pages (push to `main`/`initial-development`) with, under `/flatpak`, the signed Flatpak repository rebuilt from the latest published release; a published release triggers it too (features/website-video).
