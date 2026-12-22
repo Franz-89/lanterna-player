@@ -76,6 +76,33 @@ fn a_picture_turns_and_zooms_only_while_it_is_flat_and_settled() {
 }
 
 #[test]
+fn an_animation_gets_what_its_length_asks_for() {
+    use crate::{ImageDetails, ImageFormat};
+
+    let shown = |duration: f64, frames: Option<u32>| {
+        let details = ImageDetails {
+            format: Some(ImageFormat::Gif),
+            animated: frames.is_some(),
+            frame_count: frames,
+            loop_count: Some(0),
+            converted: false,
+            motion: false,
+            hdr: false,
+        };
+        let facts = BarFacts {
+            profile: MediaProfile::for_parts(MediaKind::Image, duration, Some(&details)),
+            ..of(MediaKind::Image)
+        };
+        let params = facts.layout_params(BarMode::Picture, 960.0, 0.0, (48.0, 56.0));
+        let layout = super::super::bar_layout(&params);
+        [PlayPause, Seek].map(|id| layout.rect(id).is_some())
+    };
+    assert_eq!(shown(0.0, None), [false, false]);
+    assert_eq!(shown(0.0, Some(5)), [true, false]);
+    assert_eq!(shown(15.0, Some(150)), [true, true]);
+}
+
+#[test]
 fn a_file_without_a_length_shows_its_time_but_cannot_be_searched() {
     let live = BarFacts {
         has_duration: false,

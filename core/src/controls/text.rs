@@ -22,7 +22,7 @@ fn sum_width(text: &str, wide: f32, other: f32) -> f32 {
 /// The widest texts the two times of a file show, elapsed and total: their digits are all zeros, and the total
 /// has the sign of the remaining time, so that the row keeps its place while they run and when they switch.
 pub fn widest_times(duration: f64, text: Texts) -> (String, String) {
-    if duration.is_nan() || duration <= 0.0 {
+    if !duration.is_finite() || duration <= 0.0 {
         return ("0:00".into(), "0:00".into());
     }
     let zeros: String = format_clock_compact(duration)

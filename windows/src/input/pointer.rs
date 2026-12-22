@@ -300,14 +300,14 @@ impl App {
         match target {
             WheelTarget::ImageZoom => self.zoom_image_by_wheel(delta, at),
             WheelTarget::Zoom => {
-                let steps = self.wheel_rest.push(delta);
+                let steps = self.wheel_rest.push(f64::from(delta));
                 if steps != 0 {
                     // Wheel up (positive) zooms in.
                     self.zoom_view(f64::from(steps));
                 }
             }
             WheelTarget::Volume => {
-                let steps = self.wheel_rest.push(delta);
+                let steps = self.wheel_rest.push(f64::from(delta));
                 if steps != 0 {
                     self.execute(Command::VolumeStep(steps));
                 }
