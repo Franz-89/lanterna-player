@@ -237,6 +237,7 @@ impl Shared {
             (iv.generation, applied, desired)
         };
         let (generation, mut applied, desired) = pending;
+        let options = lock(&self.still_options);
         let set = |name: &str, prev: &mut f64, next: f64| {
             if (*prev - next).abs() > 1e-9 {
                 match self.mpv.set_property_f64(name, next) {
@@ -260,6 +261,7 @@ impl Shared {
             &mut applied.video_pan_y,
             desired.video_pan_y,
         );
+        drop(options);
         let mut iv = lock(&self.image_view);
         if iv.generation == generation {
             iv.applied = applied;
@@ -279,6 +281,7 @@ impl Shared {
             (iv.is_image, applied)
         };
         if was_image {
+            let _options = lock(&self.still_options);
             if applied.video_zoom.abs() > 1e-9 {
                 let _ = self
                     .mpv
@@ -317,6 +320,10 @@ impl Shared {
         };
         let Some(h) = value.get("h").and_then(MpvNode::as_f64) else {
             return;
+        };
+        let (w, h) = match *lock(&self.surface) {
+            Some((w, h)) => (f64::from(w), f64::from(h)),
+            None => (w, h),
         };
         self.set_viewport(w, h);
     }

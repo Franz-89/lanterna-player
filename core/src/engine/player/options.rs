@@ -50,8 +50,9 @@ impl Player {
 
     /// Hides the original subtitles while their translation is on its way, or shows them again.
     pub fn set_subtitle_visibility(&self, visible: bool) -> Result<()> {
-        self.alive()?
-            .mpv
+        let s = self.alive()?;
+        let _options = s.lock_to_set("sub-visibility");
+        s.mpv
             .set_property_string("sub-visibility", if visible { "yes" } else { "no" })
     }
 
@@ -108,6 +109,7 @@ impl Player {
         let s = self.alive()?;
         let _apply = lock(&s.v360_apply);
         let fill = enabled && !lock(&s.v360).projection.is_360();
+        let _options = lock(&s.still_options);
         s.mpv.set_property_f64("panscan", f64::from(fill))
     }
 
@@ -399,7 +401,9 @@ impl Player {
     /// shell's display (the macOS shell switches the colour output for HDR video on an EDR screen);
     /// player behaviour belongs in the typed methods above.
     pub fn set_mpv_property(&self, name: &str, value: &str) -> Result<()> {
-        self.alive()?.mpv.set_property_string(name, value)
+        let s = self.alive()?;
+        let _options = still::is_still_option(name).then(|| s.lock_to_set(name));
+        s.mpv.set_property_string(name, value)
     }
 
     /// What the loaded file looks like to the casting table, read from mpv's properties.

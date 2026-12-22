@@ -655,8 +655,11 @@ impl Shared {
         } else {
             let key = source_key(Path::new(&path)).ok();
             let prefs = self.file_preferences(key.as_deref());
-            if let Err(e) = self.mpv.set_property_string("sub-visibility", "yes") {
-                log::warn!("cannot restore subtitle visibility: {e}");
+            {
+                let _options = self.lock_to_set("sub-visibility");
+                if let Err(e) = self.mpv.set_property_string("sub-visibility", "yes") {
+                    log::warn!("cannot restore subtitle visibility: {e}");
+                }
             }
             self.apply_file_preferences(prefs);
             if !f.carry_speed {
@@ -703,6 +706,7 @@ impl Shared {
                 detected.filter(|d| d.kind != ProjectionKind::Eac)
             });
         }
+        self.clear_place_after_still(is_image);
         let projection = self.apply_projection(keeps_view);
         let mut info = read_media_info(
             &self.mpv,

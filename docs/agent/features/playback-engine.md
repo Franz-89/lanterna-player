@@ -5,14 +5,14 @@ description: Player facade over libmpv in core: load, transport, options, state 
 tags: [core, playback, mpv]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T10:19:53+01:00
+timestamp: 2026-12-22T10:55:42+01:00
 covers: [core/src/engine.rs, core/src/engine/player.rs, core/src/engine/player/bitstream.rs, core/src/engine/player/load.rs, core/src/engine/player/transport.rs, core/src/engine/player/options.rs, core/src/engine/player/types.rs, core/src/engine/player/media_info.rs, core/src/engine/player/speed_watch.rs, core/src/engine/player/level.rs, core/src/engine/player/dialogue.rs, core/src/engine/player/view.rs, core/src/engine/player/subtitle_style.rs, core/src/engine/player/tests.rs, core/src/common/time_format.rs, core/src/common/time_format/**, core/tests/integration/playback.rs, core/tests/integration/passthrough.rs, core/tests/integration/spatial.rs]
-src_hash: 0f85a6b7dad2
+src_hash: 016b7e988d2c
 ---
 PURPOSE: one UI-agnostic `Player` that all three apps drive. It owns one libmpv handle, one event thread, playback state, per-file track/option choice, resume, network source identity, the folder playlist and the 360 view. Apps only draw and marshal callbacks; they never talk to libmpv directly.
 ENTRY: `core/src/engine/player.rs` Player::new(PlayerConfig, Arc<dyn PlayerListener>) → Arc<Player>; Player::shutdown (also on Drop)
 - `replace_external_subtitle` also drops external subtitle tracks whose file has the same bytes as the one it adds (`sidecar::identical_copies`, features/speech-generation).
-- Public API by file: transport.rs (open, open_address, open_files, set_selection, pause, seek, frame step, volume, speed, chapters, folder navigation, screenshot, save_resume_now), statistics.rs (on-demand diagnostics), options.rs (audio/subtitle selection and delay, rotation, fill screen, A-B loop, aspect, subtitle files, update_settings, raw mpv_property/mpv_command, audio_devices, cast_media), view.rs (projection and 360 view), render.rs (GL render API, see integrations/libmpv-render), types.rs (config, state, MediaInfo, listener traits).
+- Public API by file: transport.rs (open, open_address, open_files, set_selection, pause, seek, frame step, volume, speed, chapters, folder navigation, save_resume_now), still.rs (screenshot, see features/screenshots), statistics.rs (on-demand diagnostics), options.rs (audio/subtitle selection and delay, rotation, fill screen, A-B loop, aspect, subtitle files, update_settings, raw mpv_property/mpv_command, audio_devices, cast_media), view.rs (projection and 360 view), render.rs (GL render API, see integrations/libmpv-render), types.rs (config, state, MediaInfo, listener traits).
 - Event thread body (`Shared::run`) lives in events.rs, shared state in state.rs: both owned by system/threading.
 FLOW:
 1. Player::new loads libmpv from `PlayerConfig::libmpv_path` (MpvLib::load), creates `data_dir` and `data_dir/shader-cache`, builds the option list, creates `Mpv`, adds the dialogue filter if enabled, observes properties (time-pos, duration, pause, volume, mute, speed, aid, sid, eof-reached, paused-for-cache, path, demuxer-cache-time, track-list, audio channel counts), registers the `on_preloaded` hook, then spawns threads `lanterna-events` and `lanterna-view`.

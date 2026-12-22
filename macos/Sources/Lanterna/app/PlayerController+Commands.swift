@@ -156,6 +156,8 @@ extension PlayerController {
             guard player.fileGeneration() == generation else { return }
             let reason = player.setLogColors(generation: generation, id: id)
             let now = player.logColors()
+            // The renderer then reads the transfer curve of the new picture: before that it is still the old one.
+            player.waitForLogColors()
             DispatchQueue.main.async { done(reason, now) }
         }
     }

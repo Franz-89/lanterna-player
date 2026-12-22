@@ -218,6 +218,9 @@ pub(super) struct Shared {
     /// changes without a new frame (the continuous level while paused). `None` once detached.
     pub(super) render_host: Mutex<Option<Arc<dyn RenderHost>>>,
     pub(super) render_api: bool,
+    /// The size of the last ordinary draw of a `render_api` host. mpv reports the size of every draw,
+    /// also of a screenshot's.
+    pub(super) surface: Mutex<Option<(i32, i32)>>,
     pub(super) mpv: Mpv,
     pub(super) listener: Arc<dyn PlayerListener>,
     pub(super) settings: Mutex<Settings>,
@@ -240,6 +243,11 @@ pub(super) struct Shared {
     pub(super) v360: Mutex<V360>,
     /// Serialises changes of the 360 mode in mpv (hook thread and `set_projection`).
     pub(super) v360_apply: Mutex<()>,
+    /// Held while one of the options a screenshot changes for a moment (`still::is_still_option`) is read
+    /// to be put back, or set. Nothing else is locked under it.
+    pub(super) still_options: Mutex<still::SubtitleWrites>,
+    /// A still was drawn since the last file started.
+    pub(super) still_drawn: AtomicBool,
     /// Path of the installed shader, in the form mpv takes.
     pub(super) shader_path: String,
     /// The view changed: the view thread must push it to mpv.
