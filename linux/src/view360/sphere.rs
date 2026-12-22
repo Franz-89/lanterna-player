@@ -1,7 +1,7 @@
 //! The second pass of 360 video. The libmpv OpenGL render API uses mpv's old renderer, which cannot
-//! run the core's equirect user shader, so the host projects: mpv renders the flat picture into an
+//! run the core's mpv user shader, so the host projects: mpv renders the flat picture into an
 //! offscreen texture at the video's size, and this pass draws it into the target framebuffer through
-//! a GLSL port of `core/shaders/equirect.glsl` (same ray construction, coverage, stereo and
+//! the projection shader of core (`video360::shader`, the same maths as the Windows user shader: ray construction, coverage, stereo and
 //! filtering: Catmull-Rom when magnified, an n x n ray grid when minified; only the first eye of a
 //! stereo file is shown; a dual-fisheye picture, two lens circles side by side as Insta360 cameras
 //! record them, is blended from both lenses). Both video paths (GtkGLArea and offload) use it while the projection is
@@ -388,8 +388,8 @@ impl SpherePass {
 
     fn build(&mut self) -> bool {
         let (vs, fs) = (
-            self.compile(VERTEX_SHADER, VERTEX_SOURCE),
-            self.compile(FRAGMENT_SHADER, FRAGMENT_SOURCE),
+            self.compile(VERTEX_SHADER, &vertex_source(self.es)),
+            self.compile(FRAGMENT_SHADER, fragment_source(self.es)),
         );
         let f = &self.f;
         let (Some(vs), Some(fs)) = (vs, fs) else {
@@ -428,13 +428,8 @@ impl SpherePass {
         true
     }
 
-    fn compile(&self, kind: u32, body: &str) -> Option<u32> {
-        let header = if self.es {
-            "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\n"
-        } else {
-            "#version 150\n"
-        };
-        let source = std::ffi::CString::new(format!("{header}{body}")).ok()?;
+    fn compile(&self, kind: u32, text: &str) -> Option<u32> {
+        let source = std::ffi::CString::new(text).ok()?;
         let f = &self.f;
         // SAFETY: the context is current; `source` outlives the calls.
         unsafe {

@@ -93,7 +93,7 @@
 
 ### Step 20. One projection shader
 
-- [ ] One source for the 360 shader (C4-3)
+- [x] One source for the 360 shader (C4-3)
 
 ### Step 21. Wrap-up
 

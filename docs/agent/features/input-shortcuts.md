@@ -5,9 +5,9 @@ description: Turns keyboard, mouse, wheel, touchpad gestures and file drops into
 tags: [input, keyboard, shortcuts, mouse]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T21:05:16+01:00
+timestamp: 2026-12-22T21:11:42+01:00
 covers: [core/src/input.rs, core/src/input/**, macos/ffi/src/input.rs, macos/ffi/src/input/**, windows/src/input.rs, windows/src/input/**, macos/Sources/Lanterna/input/**, macos/Tests/LanternaTests/input/**, linux/src/input.rs, linux/src/input/**]
-src_hash: a054e26d9557
+src_hash: 395e95c23020
 ---
 PURPOSE: one player, one set of keys. Core holds what can be asked (`Command`), the rule that says what a command does now, and one keyboard table for the three platforms; the shortcuts panel, the menu key hints and the tooltips read the same rows, so they cannot name a key that does not work. An app only translates the key events of its toolkit and runs the commands.
 ENTRY:

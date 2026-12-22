@@ -1,6 +1,6 @@
 //! 360 degree rendering: the view state, its limits and the GPU shader that draws it.
 //!
-//! The picture is drawn by `shaders/equirect.glsl`, an mpv/libplacebo user shader (hook `MAIN`) that
+//! The picture is drawn by the mpv target of [`super::shader`] (installed as `equirect.glsl`), an mpv/libplacebo user shader (hook `MAIN`) that
 //! maps the equirectangular frame (or, in its `eq_mode` 1, a dual-fisheye frame: two lens circles side
 //! by side, see [`crate::video360::projection::DualFisheye`]) to a perspective view of the size of the output. It never touches
 //! the CPU and works with hardware decoding. Its parameters are `DYNAMIC`, so moving the view only
@@ -158,8 +158,8 @@ fn offset_of(p: &Projection, centre: f64, limit: f64) -> f64 {
     }
 }
 
-/// The shader, built into the crate.
-pub(crate) const SHADER_SOURCE: &str = include_str!("../../shaders/equirect.glsl");
+/// The mpv user shader, built into the crate.
+pub(crate) const SHADER_SOURCE: &str = super::shader::MPV;
 
 /// Writes the shader under `<data_dir>/shaders` (only when missing or different) and returns the
 /// path in the form mpv takes (forward slashes).
