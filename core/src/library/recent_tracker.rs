@@ -8,6 +8,7 @@ use std::time::Duration;
 use crate::library::recent::same_recent_file;
 use crate::media::address;
 use crate::media::formats::MediaKind;
+use crate::media::profile::MediaProfile;
 use crate::{MediaInfo, PlaybackState};
 
 /// How often the list is saved while a file plays, so a crash does not lose the session.
@@ -153,7 +154,7 @@ impl RecentTracker {
         now: Duration,
     ) -> Loaded {
         let previous = self.finish();
-        if kind == MediaKind::Image {
+        if !MediaProfile::for_kind(kind).history {
             self.resume = None;
             return Loaded {
                 seek_to: None,

@@ -331,8 +331,8 @@ fn the_seek_knob_clears_its_neighbours_at_both_extremes() {
         theme::AUDIO_CLIENT_H as f32,
     );
     for (mode, min, pad) in [
-        (BarMode::Full, theme::BAR_FULL_MIN_W, theme::BAR_PAD),
-        (BarMode::Audio, audio_min, 6.0),
+        (BarMode::Timeline, theme::BAR_FULL_MIN_W, theme::BAR_PAD),
+        (BarMode::Compact, audio_min, 6.0),
     ] {
         for width in min as u32..=theme::BAR_MAX_W as u32 {
             for expand in [0.0, 0.1, 0.5, 1.0] {
@@ -507,7 +507,7 @@ fn hit_testing_picks_enabled_interactive_widgets_only() {
 #[test]
 fn audio_bar_shows_the_player_controls_only() {
     let mut bar = Bar::new();
-    bar.set_audio(true);
+    bar.set_bar(BarSet::Compact);
     bar.set_width(layout::audio_bar_width(
         theme::AUDIO_WINDOW_DEFAULT_W as f32,
         theme::AUDIO_CLIENT_H as f32,
@@ -537,7 +537,7 @@ fn audio_bar_shows_the_player_controls_only() {
     ] {
         assert!(!bar.widget(id).unwrap().visible, "{id:?}");
     }
-    bar.set_audio(false);
+    bar.set_bar(BarSet::Timeline);
     bar.set_width(900.0);
     assert!(bar.widget(WidgetId::Fullscreen).unwrap().visible);
 }
@@ -561,7 +561,7 @@ fn a_focused_control_that_becomes_disabled_cannot_be_focused() {
 fn the_information_button_is_for_pictures_and_lit_while_its_panel_is_open() {
     let mut bar = Bar::new();
     bar.set_width(900.0);
-    bar.set_image(true);
+    bar.set_bar(BarSet::Picture);
     let mut v = BarView {
         has_media: true,
         profile: MediaProfile::for_kind(MediaKind::Image),
@@ -581,7 +581,7 @@ fn the_information_button_is_for_pictures_and_lit_while_its_panel_is_open() {
     bar.apply_view(&v);
     assert!(bar.widget(WidgetId::Info).unwrap().active);
     // A video has no information button, and it would be off there anyway.
-    bar.set_image(false);
+    bar.set_bar(BarSet::Timeline);
     v.profile = MediaProfile::for_kind(MediaKind::Video);
     bar.apply_view(&v);
     let info = bar.widget(WidgetId::Info).unwrap();
@@ -592,7 +592,7 @@ fn the_information_button_is_for_pictures_and_lit_while_its_panel_is_open() {
 fn the_motion_button_shows_only_with_a_clip_before_the_slideshow_and_is_lit_while_it_plays() {
     let mut bar = Bar::new();
     bar.set_width(900.0);
-    bar.set_image(true);
+    bar.set_bar(BarSet::Picture);
     let mut v = BarView {
         has_media: true,
         profile: MediaProfile::for_kind(MediaKind::Image),
@@ -630,4 +630,18 @@ fn the_motion_button_shows_only_with_a_clip_before_the_slideshow_and_is_lit_whil
     assert!(!bar.widget(WidgetId::Motion).unwrap().visible);
     assert_eq!(bar.width, without);
     assert!(!bar.can_focus(WidgetId::Motion));
+}
+
+#[test]
+fn the_bar_takes_the_set_of_the_file_and_picture_in_picture_goes_over_it() {
+    let mut bar = Bar::new();
+    assert_eq!(bar.mode(), BarMode::Timeline);
+    assert!(bar.set_bar(BarSet::Compact));
+    assert!(!bar.set_bar(BarSet::Compact));
+    assert_eq!(bar.mode(), BarMode::Compact);
+    bar.set_pip(true);
+    assert_eq!(bar.mode(), BarMode::Pip);
+    bar.set_pip(false);
+    assert!(bar.set_bar(BarSet::Picture));
+    assert_eq!(bar.mode(), BarMode::Picture);
 }

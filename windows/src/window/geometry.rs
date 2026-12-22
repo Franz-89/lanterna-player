@@ -6,6 +6,7 @@ use crate::platform::util::wide;
 use crate::strings;
 use crate::theme;
 use crate::window;
+use lanterna_core::media::profile::SessionKind;
 use lanterna_core::settings::WindowSize;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -19,7 +20,7 @@ impl App {
         if unsafe { IsIconic(self.hwnd) }.as_bool() {
             return;
         }
-        if self.win.audio {
+        if self.win.is_compact() {
             if self.win.audio_size_pending {
                 crate::audio_mode::frame::fit_to_audio(self.hwnd, &mut self.win);
             }
@@ -58,7 +59,7 @@ impl App {
             self.video_fit_pending = None;
             return;
         }
-        if self.win.audio {
+        if self.win.is_compact() {
             return;
         }
         let Some(info) = &self.info else { return };
@@ -83,8 +84,8 @@ impl App {
 
     pub(crate) fn after_geometry_change(&mut self) {
         let (scale, client) = (self.scale, self.client());
-        if self.win.audio {
-            self.sync_audio_layout();
+        if self.win.is_compact() {
+            self.sync_layout();
         }
         if let Some(ui) = self.ui.as_mut() {
             self.needs_commit = true;
@@ -123,7 +124,7 @@ impl App {
 
     pub fn on_dpi_changed(&mut self, dpi: u32, suggested: RECT) {
         self.scale = self.opts.dpi_override.unwrap_or(dpi) as f32 / 96.0;
-        let height = if self.win.audio && !self.win.fullscreen && window::normal(self.hwnd) {
+        let height = if self.win.is_compact() && !self.win.fullscreen && window::normal(self.hwnd) {
             crate::audio_mode::frame::audio_outer_size(dpi, theme::AUDIO_WINDOW_MIN_W).1
         } else {
             suggested.bottom - suggested.top
@@ -145,7 +146,7 @@ impl App {
     }
 
     pub fn on_enter_size_move(&mut self) {
-        if self.win.audio {
+        if self.win.is_compact() {
             // A maximized window dragged out to restore it is not a width the user chose.
             self.audio_resize_start = window::normal(self.hwnd).then(|| self.audio_width_dip());
         } else {
@@ -170,7 +171,7 @@ impl App {
 
     pub fn toggle_fullscreen(&mut self) {
         window::toggle_fullscreen(self.hwnd, &mut self.win);
-        if self.win.audio {
+        if self.win.is_compact() {
             self.after_geometry_change();
         }
         self.sync_bar();
@@ -178,7 +179,7 @@ impl App {
     }
 
     pub(crate) fn set_window_title(&self) {
-        let title = if self.win.audio {
+        let title = if self.profile.session == SessionKind::Music {
             strings::audio_window_title(
                 &self.title,
                 self.info.as_ref().and_then(|i| i.artist.as_deref()),

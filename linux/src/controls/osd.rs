@@ -75,8 +75,8 @@ impl Inner {
     }
 
     pub(crate) fn pop_glyph(self: &Rc<Self>, playing: bool) {
-        // The audio window has no picture to flash it over.
-        if self.is_audio() {
+        // A file without a picture has nothing to flash it over.
+        if !self.profile().picture {
             return;
         }
         self.layer.with(|m| {

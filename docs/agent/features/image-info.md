@@ -5,9 +5,9 @@ description: What a picture file says about itself (EXIF, XMP), the rows built f
 tags: [image, exif, xmp, metadata, panel, windows, macos, linux]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T13:38:09+01:00
+timestamp: 2026-12-22T15:57:43+01:00
 covers: [core/src/image/info.rs, core/src/image/meta.rs, core/src/image/meta/**, core/src/engine/player/image_info.rs, windows/src/panels/image_info.rs, windows/src/panels/image_info/**, macos/Sources/Lanterna/panels/image_info/**, macos/Tests/LanternaTests/panels/image_info/**, linux/src/panels/image_info.rs, linux/src/panels/image_info/**]
-src_hash: fef08fd0a443
+src_hash: 7968aa7a06fa
 ---
 PURPOSE: read the metadata of a picture without decoding it, say it in rows an app only has to label, and show them in a panel.
 ENTRY: `Player::image_info` (core/src/engine/player/image_info.rs) → `Option<Vec<InfoRow>>`. `image::meta::read(path)` → `ImageMeta { exif, xmp, size, content_id }` (size from JPEG and PNG headers only, `content_id` from an iPhone's MakerNote, features/motion-photos), for any code that needs the XMP packets.
@@ -24,7 +24,7 @@ RULES:
 - Every read goes through `Budget` (core/src/image/meta/io.rs): 16 MiB a block, 64 MiB and 4096 items a call. `read` never fails; a damaged file gives what came before the damage.
 - An SVG has no size row: the pixels are those of our rendering.
 - Call it on a worker: it reads the disk.
-- Offered when media is open and `MediaProfile::zoom_pan`. The button is lit while the panel is open; the menu entry is never checked.
+- Offered when media is open and `MediaProfile::image_pipeline`. The button is lit while the panel is open; the menu entry is never checked.
 - A read is dropped unless the panel is the one it was asked for and its file is still open: token and path on Windows, token and `loaded_at` on Linux, run and `loadID` on macOS.
 - Left and Right are not taken by the panel: they step to another picture. The other panel keys work as in Statistics.
 GOTCHAS:

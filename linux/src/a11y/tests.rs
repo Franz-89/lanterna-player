@@ -233,7 +233,8 @@ fn the_audio_window_names_its_title_details_and_player_controls() {
         details: "Artist \u{b7} Album".into(),
         cover: None,
     });
-    m.bar.set_audio(true);
+    m.bar
+        .set_bar(lanterna_core::media::profile::BarSet::Compact);
     m.bar.set_width(layout::audio_bar_width(440.0, 160.0));
     let specs = describe(&m, 440.0, 207.0);
     let title = find(&specs, Key::AudioTitle);
@@ -785,7 +786,8 @@ fn the_phone_remote_panel_describes_its_qr_code_with_the_link() {
 #[test]
 fn the_information_button_is_a_switch_named_after_its_panel_and_on_while_it_is_open() {
     let mut m = playing();
-    m.bar.set_image(true);
+    m.bar
+        .set_bar(lanterna_core::media::profile::BarSet::Picture);
     let mut view = BarView {
         has_media: true,
         profile: lanterna_core::MediaProfile::for_kind(lanterna_core::MediaKind::Image),
@@ -808,7 +810,8 @@ fn the_information_button_is_a_switch_named_after_its_panel_and_on_while_it_is_o
 fn the_motion_button_is_a_switch_named_after_what_it_does_and_on_while_the_clip_plays() {
     i18n::set_language(i18n::Lang::En);
     let mut m = playing();
-    m.bar.set_image(true);
+    m.bar
+        .set_bar(lanterna_core::media::profile::BarSet::Picture);
     let mut view = BarView {
         has_media: true,
         profile: lanterna_core::MediaProfile::for_kind(lanterna_core::MediaKind::Image),

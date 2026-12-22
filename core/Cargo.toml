@@ -29,6 +29,8 @@ rawler = "0.8"
 # Decodes the embedded picture of a camera file, to match the tones of the developed one to it.
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 rayon = "1"
+# glTF JSON types and the `.glb` container only: buffers and images are resolved by core, so no `import` feature.
+gltf = { version = "1.4", default-features = false, features = ["names", "KHR_texture_transform", "KHR_materials_unlit"] }
 
 # The free space of a volume (`statvfs`) and whether a process runs (`kill` with signal 0), through a safe wrapper.
 [target.'cfg(unix)'.dependencies]

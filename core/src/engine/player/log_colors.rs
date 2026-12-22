@@ -201,10 +201,10 @@ impl Shared {
     /// table cannot be used: the file plays without it.
     pub(super) fn restore_log_colors(
         &self,
-        kind: MediaKind,
+        profile: MediaProfile,
         key: Option<&str>,
     ) -> Option<(String, String)> {
-        let stored = if kind == MediaKind::Video {
+        let stored = if profile.log_colors {
             key.and_then(|k| lock(&self.resume).log_colors(k))
                 .and_then(|id| LogColors::from_id(&id))
         } else {
@@ -264,7 +264,7 @@ impl Player {
             return LogColors::Off;
         };
         let f = lock(&s.file);
-        if !f.loaded || f.kind != Some(MediaKind::Video) {
+        if !f.loaded || !f.profile().is_some_and(|p| p.log_colors) {
             return LogColors::Off;
         }
         lock(&s.log).choice.clone()
@@ -305,7 +305,7 @@ impl Player {
         if s.stop.load(Ordering::SeqCst) {
             return Err(CoreError::Shutdown);
         }
-        if !f.loaded || f.kind != Some(MediaKind::Video) {
+        if !f.loaded || !f.profile().is_some_and(|p| p.log_colors) {
             return Ok(());
         }
         let current = match load {

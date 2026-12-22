@@ -14,6 +14,7 @@ use crate::panels::about::licences::Licences;
 use crate::theme;
 use adw::prelude::*;
 use gtk::{gdk, glib};
+use lanterna_core::media::profile::WindowLayout;
 use lanterna_core::{MediaProfile, Projection, ProjectionOverride, ViewState};
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
@@ -81,8 +82,9 @@ pub(crate) struct State {
     /// The open file, for the previews; None for a file without video.
     pub(crate) media_path: Option<std::path::PathBuf>,
     pub(crate) has_video: bool,
-    /// The open file is audio: the compact player window.
-    pub(crate) audio: bool,
+    /// The layout the controls and the window were set up for (`profile.layout` of the loaded file;
+    /// Full while empty). Set when the window enters or leaves the compact player.
+    pub(crate) layout: WindowLayout,
     /// What the kind of the open file allows; default while empty.
     pub(crate) profile: MediaProfile,
     pub(crate) thumb_aspect: f32,
@@ -319,7 +321,7 @@ impl Controls {
                 chapter_titles: Vec::new(),
                 media_path: None,
                 has_video: false,
-                audio: false,
+                layout: WindowLayout::Full,
                 profile: MediaProfile::default(),
                 thumb_aspect: 16.0 / 9.0,
                 thumbs: None,

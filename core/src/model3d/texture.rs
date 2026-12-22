@@ -1,0 +1,254 @@
+//! Decoding of texture images, kept out of `load` so the mesh can be shown first.
+
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::{Condvar, Mutex};
+
+use rayon::prelude::*;
+
+use super::error::ModelError;
+use super::resource::{self, TEXTURE_LIMIT};
+use super::scene::{Texture, TextureSource};
+
+const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
+
+/// Images with more pixels than an 8192 x 8192 one are refused before they are decoded: a few
+/// bytes of header can promise gigabytes of pixels.
+const MAX_PIXELS: u64 = 8192 * 8192;
+/// What a decoder may allocate for itself besides the output.
+const DECODER_BYTES: usize = 128 << 20;
+
+/// Bytes the textures being decoded at one moment may take (the finished pixels and what the
+/// decoder needs besides); one image alone may exceed it.
+const IN_FLIGHT_BYTES: usize = 1 << 30;
+/// Bytes of pixels `decode_all` keeps in total; textures past it are refused.
+const TOTAL_BYTES: usize = 3 << 30;
+
+/// A texture as 8-bit RGBA, rows top to bottom.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DecodedTexture {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// Decodes a PNG or JPEG texture. The format comes from the bytes, not from the extension or the
+/// mime type, which files get wrong. Images above 8192 x 8192 pixels are refused.
+pub fn decode_texture(source: &TextureSource) -> Result<DecodedTexture, ModelError> {
+    match source {
+        TextureSource::File(path) => decode_bytes(&resource::read(path, TEXTURE_LIMIT)?),
+        TextureSource::Embedded { bytes, .. } => decode_bytes(bytes),
+    }
+}
+
+/// Decodes all textures on all cores; the results are in the order of `textures`.
+///
+/// Big images wait for each other: no more than [`IN_FLIGHT_BYTES`] are being decoded at once, and
+/// the pixels of all results together stay under [`TOTAL_BYTES`] (a texture past that is an error).
+pub fn decode_all(textures: &[Texture]) -> Vec<Result<DecodedTexture, ModelError>> {
+    let budget = Budget::default();
+    let kept = AtomicUsize::new(0);
+    textures
+        .par_iter()
+        .map(|t| decode_budgeted(&t.source, &budget, &kept))
+        .collect()
+}
+
+/// Bytes of decoding work in flight, with the threads that wait for room.
+#[derive(Default)]
+struct Budget {
+    used: Mutex<usize>,
+    freed: Condvar,
+}
+
+impl Budget {
+    fn acquire(&self, bytes: usize) {
+        let mut used = self.used.lock().unwrap_or_else(|e| e.into_inner());
+        // An image bigger than the whole budget still runs, alone.
+        while *used > 0 && *used + bytes > IN_FLIGHT_BYTES {
+            used = self.freed.wait(used).unwrap_or_else(|e| e.into_inner());
+        }
+        *used += bytes;
+    }
+
+    fn release(&self, bytes: usize) {
+        *self.used.lock().unwrap_or_else(|e| e.into_inner()) -= bytes;
+        self.freed.notify_all();
+    }
+}
+
+fn decode_budgeted(
+    source: &TextureSource,
+    budget: &Budget,
+    kept: &AtomicUsize,
+) -> Result<DecodedTexture, ModelError> {
+    let file;
+    let bytes: &[u8] = match source {
+        TextureSource::File(path) => {
+            file = resource::read(path, TEXTURE_LIMIT)?;
+            &file
+        }
+        TextureSource::Embedded { bytes, .. } => bytes,
+    };
+    // The header says what the pixels will take; a header that cannot be read is the decoder's error.
+    let pixels = header_pixels(bytes).unwrap_or(0);
+    let output = pixels.saturating_mul(4);
+    if kept.fetch_add(output, Relaxed).saturating_add(output) > TOTAL_BYTES {
+        kept.fetch_sub(output, Relaxed);
+        return Err(bad_texture("the textures together are too large"));
+    }
+    budget.acquire(output);
+    let decoded = decode_bytes(bytes);
+    budget.release(output);
+    if decoded.is_err() {
+        kept.fetch_sub(output, Relaxed);
+    }
+    decoded
+}
+
+/// The pixel count a PNG or JPEG header states.
+fn header_pixels(bytes: &[u8]) -> Option<usize> {
+    let (w, h) = if bytes.starts_with(PNG_MAGIC) {
+        let ihdr = bytes.get(12..24)?;
+        if &ihdr[..4] != b"IHDR" {
+            return None;
+        }
+        let be = |b: &[u8]| u32::from_be_bytes([b[0], b[1], b[2], b[3]]);
+        (be(&ihdr[4..8]), be(&ihdr[8..12]))
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        use ::image::ImageDecoder;
+        ::image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(bytes))
+            .ok()?
+            .dimensions()
+    } else {
+        return None;
+    };
+    let pixels = u64::from(w) * u64::from(h);
+    (pixels <= MAX_PIXELS).then_some(pixels as usize)
+}
+
+fn decode_bytes(bytes: &[u8]) -> Result<DecodedTexture, ModelError> {
+    if bytes.starts_with(PNG_MAGIC) {
+        decode_png(bytes)
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        decode_jpeg(bytes)
+    } else if bytes.len() > 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Err(ModelError::Unsupported("WebP textures".into()))
+    } else if bytes.starts_with(b"\xABKTX 20\xBB\r\n\x1A\n") {
+        Err(ModelError::Unsupported("KTX2 textures".into()))
+    } else {
+        Err(ModelError::Unsupported("this texture image format".into()))
+    }
+}
+
+fn bad_texture(e: impl std::fmt::Display) -> ModelError {
+    ModelError::Malformed(format!("texture image: {e}"))
+}
+
+/// The pixel count of an image of this size, or an error when it is empty or too large.
+fn check_size(width: u32, height: u32) -> Result<usize, ModelError> {
+    let pixels = u64::from(width) * u64::from(height);
+    if pixels == 0 {
+        return Err(bad_texture("it is empty"));
+    }
+    if pixels > MAX_PIXELS {
+        return Err(bad_texture(format!(
+            "{width} x {height} pixels is more than 8192 x 8192"
+        )));
+    }
+    Ok(pixels as usize)
+}
+
+fn decode_png(bytes: &[u8]) -> Result<DecodedTexture, ModelError> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    decoder.set_limits(png::Limits {
+        bytes: DECODER_BYTES,
+    });
+    let mut reader = decoder.read_info().map_err(bad_texture)?;
+    let (width, height) = reader.info().size();
+    let pixels = check_size(width, height)?;
+    // One buffer of the final size: the frame is written at its start and spread to RGBA in place.
+    let frame = reader
+        .output_buffer_size()
+        .ok_or_else(|| bad_texture("too large"))?;
+    let mut rgba = vec![0u8; frame.max(pixels * 4)];
+    let info = reader.next_frame(&mut rgba[..frame]).map_err(bad_texture)?;
+    let channels = match info.color_type {
+        png::ColorType::Grayscale => 1,
+        png::ColorType::GrayscaleAlpha => 2,
+        png::ColorType::Rgb => 3,
+        png::ColorType::Rgba => 4,
+        png::ColorType::Indexed => return Err(bad_texture("palette was not expanded")),
+    };
+    let pixels = info.width as usize * info.height as usize;
+    if info.buffer_size() < pixels * channels {
+        return Err(bad_texture("the frame is shorter than its size"));
+    }
+    rgba.truncate(pixels * 4);
+    spread_to_rgba(&mut rgba, pixels, channels);
+    Ok(DecodedTexture {
+        width: info.width,
+        height: info.height,
+        rgba,
+    })
+}
+
+/// Turns `pixels` pixels of `channels` bytes each, at the start of `rgba`, into RGBA. It works from
+/// the last pixel backwards: a pixel is read before its place (or one after it) is written.
+fn spread_to_rgba(rgba: &mut [u8], pixels: usize, channels: usize) {
+    match channels {
+        1 => {
+            for i in (0..pixels).rev() {
+                let g = rgba[i];
+                rgba[i * 4..i * 4 + 4].copy_from_slice(&[g, g, g, 255]);
+            }
+        }
+        2 => {
+            for i in (0..pixels).rev() {
+                let (g, a) = (rgba[i * 2], rgba[i * 2 + 1]);
+                rgba[i * 4..i * 4 + 4].copy_from_slice(&[g, g, g, a]);
+            }
+        }
+        3 => {
+            for i in (0..pixels).rev() {
+                let (r, g, b) = (rgba[i * 3], rgba[i * 3 + 1], rgba[i * 3 + 2]);
+                rgba[i * 4..i * 4 + 4].copy_from_slice(&[r, g, b, 255]);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Decodes into one buffer of the final size: the decoder writes 1, 2, 3 or 4 bytes per pixel at
+/// its start and they are spread to RGBA from the last pixel backwards, in place.
+fn decode_jpeg(bytes: &[u8]) -> Result<DecodedTexture, ModelError> {
+    use ::image::{ColorType, ImageDecoder, Limits, codecs::jpeg::JpegDecoder};
+    let mut decoder = JpegDecoder::new(std::io::Cursor::new(bytes)).map_err(bad_texture)?;
+    let (width, height) = decoder.dimensions();
+    let pixels = check_size(width, height)?;
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(8192 * 8192);
+    limits.max_image_height = Some(8192 * 8192);
+    limits.max_alloc = Some(DECODER_BYTES as u64 + MAX_PIXELS * 4);
+    decoder.set_limits(limits).map_err(bad_texture)?;
+    let channels = match decoder.color_type() {
+        ColorType::L8 => 1,
+        ColorType::La8 => 2,
+        ColorType::Rgb8 => 3,
+        ColorType::Rgba8 => 4,
+        other => return Err(bad_texture(format!("unsupported colour type {other:?}"))),
+    };
+    let mut rgba = vec![0u8; pixels * 4];
+    decoder
+        .read_image(&mut rgba[..pixels * channels])
+        .map_err(bad_texture)?;
+    spread_to_rgba(&mut rgba, pixels, channels);
+    Ok(DecodedTexture {
+        width,
+        height,
+        rgba,
+    })
+}
+
+#[cfg(test)]
+mod tests;
