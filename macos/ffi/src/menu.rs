@@ -10,6 +10,7 @@ use crate::cast::CastDeviceItem;
 use crate::input::KeyChord;
 use crate::media::{Chapter, ImageViewState, MediaProfile};
 use crate::mirror::mirror_enum;
+use crate::model::ModelViewState;
 use crate::playback::AudioDevice;
 use crate::series::{SleepAction, SleepSetting};
 use crate::settings::{Repeat, SubtitleSize};
@@ -138,6 +139,9 @@ pub enum MenuAction {
     ImageZoomOut,
     ShowStatistics,
     ShowImageInfo,
+    ModelResetView,
+    ToggleTurntable,
+    ToggleWireframe,
     Aspect(AspectChoice),
     ToggleFillScreen,
     Rotate(u32),
@@ -214,6 +218,9 @@ impl From<core::Action> for MenuAction {
             A::ImageZoomOut => MenuAction::ImageZoomOut,
             A::ShowStatistics => MenuAction::ShowStatistics,
             A::ShowImageInfo => MenuAction::ShowImageInfo,
+            A::ModelResetView => MenuAction::ModelResetView,
+            A::ToggleTurntable => MenuAction::ToggleTurntable,
+            A::ToggleWireframe => MenuAction::ToggleWireframe,
             A::Aspect(v) => MenuAction::Aspect(v.into()),
             A::ToggleFillScreen => MenuAction::ToggleFillScreen,
             A::Rotate(v) => MenuAction::Rotate(v),
@@ -419,6 +426,8 @@ pub struct MenuFacts {
     pub has_next: bool,
     pub slideshow: bool,
     pub can_motion: bool,
+    /// The switches of the open 3D model.
+    pub model: Option<ModelViewState>,
     pub can_repeat_ab: bool,
     pub chapter_count: u32,
     pub audio_count: u32,
@@ -442,6 +451,7 @@ impl From<MenuFacts> for core::MenuFacts {
             has_next: f.has_next,
             slideshow: f.slideshow,
             can_motion: f.can_motion,
+            model: f.model.map(Into::into),
             can_repeat_ab: f.can_repeat_ab,
             chapter_count: f.chapter_count as usize,
             audio_count: f.audio_count as usize,
@@ -491,6 +501,7 @@ availability!(
     phone_remote,
     statistics,
     image_info,
+    model,
     zoom,
     aspect,
     fill_screen,
@@ -532,6 +543,8 @@ pub struct MenuState {
     pub slideshow: bool,
     /// The picture has a clip to play, and the clip plays.
     pub can_motion: bool,
+    /// The switches of the open 3D model.
+    pub model: Option<ModelViewState>,
     pub motion: bool,
     pub can_repeat_ab: bool,
     /// The sound goes to a receiver, which has the volume.
@@ -597,6 +610,7 @@ pub fn empty_menu_state() -> MenuState {
         has_next: false,
         slideshow: false,
         can_motion: false,
+        model: None,
         motion: false,
         can_repeat_ab: false,
         passthrough: false,
@@ -765,6 +779,7 @@ impl From<MenuState> for core::MenuState {
             has_next: s.has_next,
             slideshow: s.slideshow,
             can_motion: s.can_motion,
+            model: s.model.map(Into::into),
             can_repeat_ab: s.can_repeat_ab,
             chapter_count: chapters.len(),
             audio_count: s.audio.len(),

@@ -71,6 +71,13 @@ The picture rules are shared (`docs/core-spec.md`). On Linux:
 - JPEG XR is not offered (the extensions exist only on Windows).
 - The `.desktop` file and the AppStream metadata list the MIME type of every picture extension (JPEG for `insp`, `mpo` and `jps`; `image/x-*` raw types for camera files). The list only offers Lanterna in "Open With": the file declares no default handler, so the user's choice is never changed. Extensions without a shared MIME type (`pam`, `jls`, `dpx`, `dcs`, `rwl`) are opened from "Open with" by name only.
 
+## 3D models
+
+The 3D model rules are shared (`docs/core-spec.md`). On Linux:
+
+- Drawn with OpenGL or OpenGL ES, in the surface that shows the video.
+- The `.desktop` file and the AppStream metadata list the MIME types of OBJ, STL, glTF and GLB, only to offer Lanterna in "Open With". PLY has no shared MIME type and is opened from "Open with" by name only.
+
 ## Rejected approaches
 
 - **mpv's own Wayland output (`vo=dmabuf-wayland`).** It is the fastest, but GTK has no way to hand mpv a subsurface, so it cannot be used inside a GTK window.

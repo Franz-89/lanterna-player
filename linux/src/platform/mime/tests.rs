@@ -1,6 +1,8 @@
 use std::collections::BTreeSet;
 
-use lanterna_core::media::formats::{AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS};
+use lanterna_core::media::formats::{
+    AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, MODEL_EXTENSIONS, VIDEO_EXTENSIONS,
+};
 
 use super::*;
 
@@ -42,6 +44,7 @@ fn every_extension_of_the_core_has_a_type_or_is_named_without_one() {
         .iter()
         .chain(AUDIO_EXTENSIONS)
         .chain(IMAGE_EXTENSIONS)
+        .chain(MODEL_EXTENSIONS)
     {
         let mapped = MIME_BY_EXTENSION.iter().filter(|(e, _)| e == ext).count();
         let unmapped = NO_MIME_TYPE.contains(ext);
@@ -58,6 +61,7 @@ fn the_table_names_only_extensions_the_core_plays() {
         .iter()
         .chain(AUDIO_EXTENSIONS)
         .chain(IMAGE_EXTENSIONS)
+        .chain(MODEL_EXTENSIONS)
         .copied()
         .collect();
     for (ext, types) in MIME_BY_EXTENSION {
@@ -74,7 +78,7 @@ fn types_are_well_formed() {
     for t in table_types() {
         let (kind, sub) = t.split_once('/').expect(t);
         assert!(
-            ["video", "audio", "application", "image"].contains(&kind),
+            ["video", "audio", "application", "image", "model"].contains(&kind),
             "{t}"
         );
         assert!(!sub.is_empty() && !t.contains([';', ' ']), "{t}");

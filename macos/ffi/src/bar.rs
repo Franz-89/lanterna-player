@@ -7,6 +7,7 @@ use lanterna_core::input::Platform::MacOs;
 
 use crate::media::{BarSet, KeyScope, MediaProfile};
 use crate::mirror::mirror_enum;
+use crate::model::ModelViewState;
 use crate::strings::by_id;
 
 /// A control of the bar.
@@ -26,6 +27,9 @@ pub enum BarControl {
     Motion,
     Slideshow,
     Info,
+    ResetView,
+    Turntable,
+    Wireframe,
     Settings,
     Pip,
     Cast,
@@ -53,7 +57,8 @@ macro_rules! bar_controls {
 
 bar_controls!(
     Previous, PlayPause, Next, Mute, Volume, Elapsed, Seek, Total, Subtitles, Zoom, Rotate, Motion,
-    Slideshow, Info, Settings, Pip, Cast, Fullscreen, Restore, Close,
+    Slideshow, Info, ResetView, Turntable, Wireframe, Settings, Pip, Cast, Fullscreen, Restore,
+    Close,
 );
 
 /// Which bar the window shows.
@@ -63,9 +68,10 @@ pub enum BarMode {
     Pip,
     Compact,
     Picture,
+    Model,
 }
 
-mirror_enum!(core::BarMode, BarMode; Timeline, Pip, Compact, Picture);
+mirror_enum!(core::BarMode, BarMode; Timeline, Pip, Compact, Picture, Model);
 
 /// The bar for a file that asks for `bar`. `framed` is true while the compact window has its compact size.
 #[uniffi::export]
@@ -123,7 +129,7 @@ pub struct BarControlFrame {
 /// The controls a bar shows, left to right. A slider has the rectangle of its track.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct BarLayout {
-    /// A picture without a timeline has a bar as wide as its buttons.
+    /// A picture without a timeline and a 3D model have a bar as wide as their buttons.
     pub width: f64,
     pub controls: Vec<BarControlFrame>,
 }
@@ -222,6 +228,8 @@ pub struct BarFacts {
     pub can_motion: bool,
     pub motion: bool,
     pub image_info_open: bool,
+    /// The switches of the open 3D model.
+    pub model: Option<ModelViewState>,
     pub gear_open: bool,
     pub cast_available: bool,
     pub casting: bool,
@@ -250,6 +258,7 @@ impl From<BarFacts> for core::BarFacts {
             can_motion: f.can_motion,
             motion: f.motion,
             image_info_open: f.image_info_open,
+            model: f.model.map(Into::into),
             gear_open: f.gear_open,
             cast_available: f.cast_available,
             casting: f.casting,

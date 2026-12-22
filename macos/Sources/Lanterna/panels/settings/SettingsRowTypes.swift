@@ -20,6 +20,7 @@ enum SettingsRowID: CaseIterable {
     /// The rows of the picture information panel, read only: one for each `InfoField`.
     case imageInfoName, imageInfoFormat, imageInfoSize, imageInfoFileSize, imageInfoFrames, imageInfoTaken
     case imageInfoCamera, imageInfoLens, imageInfoExposure, imageInfoFocal, imageInfoLocation
+    case imageInfoTriangles, imageInfoVertices, imageInfoParts, imageInfoTextures, imageInfoMissing
 
     /// The rows of the settings, which the Statistics, phone remote and picture information panels do not show.
     static var settingsRows: [SettingsRowID] { allCases.filter { !$0.isStatistics && !$0.isRemote && !$0.isImageInfo } }
@@ -27,7 +28,8 @@ enum SettingsRowID: CaseIterable {
     var isImageInfo: Bool {
         switch self {
         case .imageInfoName, .imageInfoFormat, .imageInfoSize, .imageInfoFileSize, .imageInfoFrames, .imageInfoTaken,
-             .imageInfoCamera, .imageInfoLens, .imageInfoExposure, .imageInfoFocal, .imageInfoLocation:
+             .imageInfoCamera, .imageInfoLens, .imageInfoExposure, .imageInfoFocal, .imageInfoLocation,
+             .imageInfoTriangles, .imageInfoVertices, .imageInfoParts, .imageInfoTextures, .imageInfoMissing:
             true
         default:
             false

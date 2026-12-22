@@ -5,9 +5,9 @@ description: The keyboard shortcuts help panel (F1) generated from the shortcut 
 tags: [panel, shortcuts, help]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T19:58:15+01:00
+timestamp: 2026-12-23T00:52:51+01:00
 covers: [windows/src/panels/shortcuts.rs, windows/src/panels/shortcuts/**, macos/Sources/Lanterna/panels/shortcuts/**, macos/Tests/LanternaTests/panels/shortcuts/**, linux/src/panels/shortcuts.rs, linux/src/panels/shortcuts/**]
-src_hash: f7e807f54bde
+src_hash: 32d735c71469
 ---
 PURPOSE: show the user every keyboard shortcut, grouped by topic, in a wide overlay panel (F1 toggles it). The list is core's `input::shortcut_groups` over the keyboard table, so the panel never lists a key that does not work.
 ENTRY:
@@ -29,8 +29,9 @@ RULES:
   - Windows: draws through the shared overlay machinery (windows/src/panels/overlay_input.rs handles pointer and nav keys); UIA tree in windows/src/a11y/bridge/shortcuts.rs. Includes the Focus topic and the address, paste and statistics chords.
   - macOS: native AppKit view (`ShortcutsPanelView` over `PaintedPanelContentView`), glass layer with a second tint coat; also opened from Help > "Scorciatoie da tastiera". Accessibility children are built per entry from `ShortcutEntry.spoken`.
   - Linux: port of the Windows model with the same layout numbers, drawn with GTK snapshot widgets in the side slot; also opened by Ctrl+? (the GNOME key).
+- The panel lists what acts on what is open (`shortcut_groups(platform, text, model_open)`): with a 3D model open only the rows of every scope and of `KeyScope::Model` whose command does something to a model (`Command::resolve`), the look rows under the Models topic; otherwise every row but the model's. A topic without lines is left out. The panel is built for the kind open when it opens (Windows `shortcuts_for_model`, Linux `ShortcutsPanel::model_open`, macOS `SettingsController.modelOpen`) and closes when the open file changes between a model and another kind, or fails and leaves the window empty.
 GOTCHAS:
-- Panel tests assert one group per `Topic` and that chord count equals table length minus merged rows; adding a duplicate-looking row changes the counts.
+- Panel tests assert one group per `Topic` (without Models, which needs a model) and that chord count equals table length minus merged rows; adding a duplicate-looking row changes the counts.
 - Layout numbers are duplicated across the three ports (cap height 22, entry height 30, gaps); change them in all three.
 CHANGE: new shortcut → add the table row (see input card), a description text key in shared i18n, nothing in the panel; new layout rule → edit all three models and their tests (windows `shortcuts_panel/tests.rs`, linux `shortcuts/tests.rs`, macos ShortcutsPanelTests.swift).
 SEE: features/input-shortcuts, features/panels-scaffold, features/accessibility, features/i18n

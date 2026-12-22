@@ -175,6 +175,9 @@ pub struct Ui {
     /// The 360 orient while the video is a sphere (and not in Picture-in-Picture).
     pub(crate) orient: Option<OrientView>,
     pub(crate) orient_hot: bool,
+    /// The swap chain of the 3D model on screen, with a number that changes with every chain: the
+    /// compositor shows it below every control.
+    pub(crate) model_chain: Option<(windows::Win32::Graphics::Dxgi::IDXGISwapChain1, u64)>,
     /// The skip and next-episode buttons over the video.
     pub(crate) prompts: Prompts,
     // App::flush holds a shared reference while it batches these invalidations.
@@ -216,6 +219,7 @@ impl Ui {
             settings: None,
             orient: None,
             orient_hot: false,
+            model_chain: None,
             prompts: Prompts::default(),
             orient_dirty: Cell::new(true),
             bar_dirty: Cell::new(true),
@@ -225,6 +229,15 @@ impl Ui {
         };
         ui.layout();
         Ok(ui)
+    }
+
+    /// Shows `chain` (a 3D model) below the controls, or nothing. The next commit attaches it.
+    pub fn set_model_chain(
+        &mut self,
+        chain: Option<windows::Win32::Graphics::Dxgi::IDXGISwapChain1>,
+    ) {
+        let version = self.model_chain.as_ref().map_or(0, |(_, v)| *v) + 1;
+        self.model_chain = chain.map(|c| (c, version));
     }
 
     pub fn client_dip(&self) -> (f32, f32) {

@@ -18,6 +18,7 @@ use crate::view360::orient_sphere;
 use lanterna_core::controls::TooltipContent;
 use lanterna_kit::notice::{self, Severity};
 use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::DirectComposition::IDCompositionVisual;
 
 /// The background owns the transform, the foreground owns the changing pixels.
 struct Glass {
@@ -195,6 +196,14 @@ pub(crate) struct Scene {
     next: Panel,
     next_paint: Option<PromptPaint>,
     audio: Option<AudioLayer>,
+    /// The 3D model: a visual under everything else that shows the swap chain of the renderer.
+    model: Option<ModelLayer>,
+}
+
+/// The visual of a 3D model and the number of the swap chain it shows.
+struct ModelLayer {
+    visual: IDCompositionVisual,
+    version: u64,
 }
 
 impl Scene {
@@ -233,11 +242,13 @@ impl Scene {
             next: Panel::new(&gfx, &gfx.root)?,
             next_paint: None,
             audio: None,
+            model: None,
             gfx,
         })
     }
 
     pub fn present(&mut self, ui: &Ui) -> Result<()> {
+        self.model(ui)?;
         self.empty_state(ui)?;
         if ui.audio.is_some() || self.audio.is_some() {
             self.audio(ui)?;
@@ -262,6 +273,39 @@ impl Scene {
         self.bar_widgets.painted.clear();
         self.skip_paint = None;
         self.next_paint = None;
+        Ok(())
+    }
+
+    /// Puts the swap chain of the open 3D model at the bottom of the tree, or takes it away.
+    fn model(&mut self, ui: &Ui) -> Result<()> {
+        match (&ui.model_chain, &self.model) {
+            (Some((_, version)), Some(layer)) if layer.version == *version => {}
+            (Some((chain, version)), _) => {
+                // SAFETY: the visual and the root share the composition device; with a null
+                // reference and TRUE the visual goes to the bottom, under every panel.
+                unsafe {
+                    if let Some(old) = self.model.take() {
+                        self.gfx.root.RemoveVisual(&old.visual)?;
+                    }
+                    let visual = self.gfx.dcomp.CreateVisual()?;
+                    visual.SetContent(chain)?;
+                    self.gfx
+                        .root
+                        .AddVisual(&visual, true, None::<&IDCompositionVisual>)?;
+                    self.model = Some(ModelLayer {
+                        visual,
+                        version: *version,
+                    });
+                }
+            }
+            (None, Some(_)) => {
+                if let Some(old) = self.model.take() {
+                    // SAFETY: this visual belongs to the root.
+                    unsafe { self.gfx.root.RemoveVisual(&old.visual)? };
+                }
+            }
+            (None, None) => {}
+        }
         Ok(())
     }
 
@@ -393,8 +437,10 @@ impl Scene {
     fn controls(&mut self, ui: &Ui) -> Result<()> {
         let s = ui.scale;
         let t = ui.controls_t;
-        let show_title = matches!(ui.bar.mode, BarMode::Timeline | BarMode::Picture)
-            && ui.audio.is_none()
+        let show_title = matches!(
+            ui.bar.mode,
+            BarMode::Timeline | BarMode::Picture | BarMode::Model
+        ) && ui.audio.is_none()
             && !ui.title.is_empty();
         self.top.set_opacity(if show_title { t } else { 0.0 })?;
         let dim = if ui.gear_ref().is_some() {
@@ -442,7 +488,7 @@ impl Scene {
         );
         let radius = match ui.bar.mode {
             BarMode::Compact => theme::AUDIO_BAR_RADIUS,
-            BarMode::Pip | BarMode::Timeline | BarMode::Picture => body.h / 2.0,
+            BarMode::Pip | BarMode::Timeline | BarMode::Picture | BarMode::Model => body.h / 2.0,
         };
         self.bar.place(&self.gfx, s, body, radius, theme::GLASS)?;
         if ui.bar_dirty.get() {

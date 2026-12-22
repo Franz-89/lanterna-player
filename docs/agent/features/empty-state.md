@@ -5,9 +5,9 @@ description: The screen shown while no file is open: lantern, open prompt and th
 tags: [empty-state, recent, ui]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T21:15:04+01:00
+timestamp: 2026-12-23T00:52:51+01:00
 covers: [windows/src/empty_state/**, windows/src/empty_state.rs, macos/Sources/Lanterna/empty_state/**, linux/src/empty_state/**, linux/src/empty_state.rs, core/src/common/start_screen.rs, core/src/common/start_screen/**, macos/ffi/src/start_screen.rs]
-src_hash: 316096b971bd
+src_hash: 53151c2bc1d1
 ---
 PURPOSE: what the window shows before a file plays: the lantern, the app name, a hint and an "open file" button; once files were watched, up to five "Continue watching" rows (thumbnail, name, progress) that reopen a file where it was left. Also holds, per app, the progress tracking of the open file; the thread that keeps `recent.json` current is the core's (resume-recent).
 ENTRY: Windows `empty::layout_recent`, `recent_ui::History` + `App::{refresh_recent, open_recent, clear_recent, track_recent_progress}` (`windows/src/empty_state/`); Linux `widget.rs` widget + `recent.rs` (re-exports the core worker) + `ui.rs` (`set_empty`, `sync_recent_view`); macOS `EmptyStateView`, `RecentTracker`, `RecentRowsView`, `RecentThumbnails`, `RecentFiles` (`macos/Sources/Lanterna/empty_state/`).
@@ -30,5 +30,6 @@ GOTCHAS:
 - Three implementations of the same rules: change layout constants and recent rules in all of them (Windows is the model; Linux and Mac say "port of").
 - macOS `RecentRules` (in `panels/settings/PlaybackPrefs.swift`) holds the limits and constants used by the view; it calls FFI for finished/continue logic.
 - Row thumbnails use the shared background generator of `ThumbnailService` on Mac (see thumbnails): created on first use, shut down 30 s after the last request, so playback carries no extra mpv for long.
+- A recent row of a 3D model asks for a thumbnail like any other file (`Artwork::Frame`); the generator draws it on the CPU (features/thumbnails), so no app special-cases the kind.
 CHANGE: row look/layout → `windows/src/empty_state/empty.rs` first, then `linux/src/empty_state/widget/layout.rs` and Mac `EmptyStateView`/`RecentRowsView`; list rules → core `recent.rs`. Verify `cargo test` in `windows/` and `linux/` (`empty_state` tests), Swift tests for `RecentRules`.
 SEE: features/network-playback, features/resume-recent, features/thumbnails, features/settings-panel-macos, features/drawing-primitives, features/menus, features/i18n

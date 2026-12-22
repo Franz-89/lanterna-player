@@ -93,6 +93,7 @@ impl App {
             || self.focus.is_some()
             || self.look.is_some()
             || self.image_pan.is_some()
+            || self.model_drag.is_some()
             || self.orient_pressed;
         ControlsState {
             visible: self.controls_visible,

@@ -7,6 +7,8 @@ final class VideoView: NSView {
     private var videoLayer: (any VideoLayer)?
     private var renderer: (any VideoRenderer)?
     private var screenObservers: [Any] = []
+    /// Redraws the model while it moves by itself (inertia, the turntable); exists only then.
+    private var modelLink: CADisplayLink?
 
     private var pendingOnDraw: ((Bool) -> Void)?
     /// Called on the main thread after the renderer was told that the screen or its settings changed.
@@ -69,16 +71,28 @@ final class VideoView: NSView {
         screenObservers = [
             NotificationCenter.default.addObserver(forName: NSWindow.didChangeScreenNotification, object: window, queue: .main, using: update),
             NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main, using: update),
+            // A moving model waits while the window is hidden and goes on when it shows again.
+            NotificationCenter.default.addObserver(
+                forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
+            ) { [weak self] _ in
+                guard let self, let link = modelLink, window.occlusionState.contains(.visible) else { return }
+                link.isPaused = false
+                videoLayer?.setNeedsDisplay()
+            },
         ]
     }
 
-    deinit { screenObservers.forEach(NotificationCenter.default.removeObserver) }
+    deinit {
+        screenObservers.forEach(NotificationCenter.default.removeObserver)
+        modelLink?.invalidate()
+    }
 
     /// Starts showing the renderer's frames. Until then the view is just black.
     func show(renderer: any VideoRenderer) {
         guard videoLayer == nil, let container = layer else { return }
         self.renderer = renderer
         renderer.onLayerChange = { [weak self] in self?.replaceLayer() }
+        renderer.onModelAnimating = { [weak self] on in self?.setModelAnimating(on) }
         renderer.screenChanged(headroom: edrHeadroom)
         let video = renderer.makeLayer()
         video.contentsScale = window?.backingScaleFactor ?? 2
@@ -87,6 +101,28 @@ final class VideoView: NSView {
         container.addSublayer(video)
         videoLayer = video
         video.setNeedsDisplay()
+    }
+
+    /// Starts or stops the display link that redraws a moving model. Nothing runs while the model is still.
+    private func setModelAnimating(_ on: Bool) {
+        guard on else {
+            modelLink?.invalidate()
+            modelLink = nil
+            return
+        }
+        guard modelLink == nil, window != nil else { return }
+        let link = displayLink(target: self, selector: #selector(modelTick(_:)))
+        link.add(to: .main, forMode: .common)
+        modelLink = link
+    }
+
+    @objc private func modelTick(_ link: CADisplayLink) {
+        // A hidden window draws nothing, and the link sleeps until it shows again (see `viewDidMoveToWindow`).
+        guard window?.occlusionState.contains(.visible) ?? false else {
+            link.isPaused = true
+            return
+        }
+        videoLayer?.setNeedsDisplay()
     }
 
     /// Swaps in a new layer from the renderer (its pixel format follows the SDR or EDR output) in one

@@ -13,6 +13,7 @@ mod gopro_max;
 mod hdr;
 mod image;
 mod insta360;
+mod model;
 mod motion;
 mod panorama;
 mod passthrough;

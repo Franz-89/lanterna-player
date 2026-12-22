@@ -151,6 +151,9 @@ impl App {
             proj_choice: None,
             look: None,
             image_pan: None,
+            model_drag: None,
+            pinch_distance: None,
+            model: Default::default(),
             inertia: None,
             inertia_t: Instant::now(),
             view_reset: None,
@@ -255,6 +258,8 @@ impl App {
         if self.empty_visible() {
             self.sync_recent_view();
         }
+        // The new layer shows the 3D model that is open again.
+        self.model_attach_chain();
         // Restore the bar model before after_geometry_change() reconciles keyboard focus.
         self.sync_bar();
         self.after_geometry_change();

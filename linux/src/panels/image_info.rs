@@ -20,9 +20,9 @@ use crate::panels::panel::Panel;
 use crate::panels::settings::{PanelKind, SettingsPanel};
 use crate::panels::statistics::read_is_current;
 
-/// The panel needs a picture of the engine's own pipeline, the one that has image details.
+/// The panel needs a kind of file that has details to show: a picture or a 3D model.
 fn offered(has_media: bool, profile: MediaProfile) -> bool {
-    has_media && profile.image_pipeline
+    has_media && profile.info
 }
 
 impl Inner {

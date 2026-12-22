@@ -6,7 +6,7 @@ use crate::media::profile::MediaProfile;
 use crate::media::sleep::{SleepAction, SleepSetting};
 use crate::media::tracks::PREFERRED_LANGUAGES;
 use crate::speech::source::TranslateAvail;
-use crate::{AbLoop, ImageViewState};
+use crate::{AbLoop, ImageViewState, ModelViewState};
 
 /// The names of the texts are the texts, with the placeholders where a test needs to see the value.
 fn names(id: &'static str) -> &'static str {
@@ -946,4 +946,91 @@ fn every_gear_page_goes_back_and_gives_way_when_it_is_empty() {
         p
     });
     assert!(intervals.contains(&("7 s".into(), true, "true".into())));
+}
+
+fn model() -> MenuState {
+    let mut s = state(MediaKind::Model);
+    s.facts.has_previous = true;
+    s.facts.has_next = true;
+    s.facts.model = Some(ModelViewState {
+        wireframe: false,
+        auto_rotate: true,
+    });
+    s
+}
+
+#[test]
+fn a_model_has_a_menu_of_its_own() {
+    let playback = ["acc_previous", "acc_next", "-", "playlist_title"];
+    let view = [
+        "reset_view",
+        "model_auto_rotate",
+        "model_wireframe",
+        "image_info",
+    ];
+    let last = [
+        "menu_open",
+        "menu_open_recent",
+        "menu_settings",
+        "menu_about",
+    ];
+    for platform in Platform::ALL {
+        let menu = context_menu(&model(), platform, &names);
+        let mac = platform == Platform::MacOs;
+        let linux = platform == Platform::Linux;
+        let title = if mac {
+            "mac_playback_menu"
+        } else {
+            "menu_playback"
+        };
+        let mut wanted = vec![title, "model_files", "-"];
+        if !linux {
+            wanted.extend(["always_on_top", "-"]);
+        }
+        wanted.extend(last);
+        if mac {
+            let recent = wanted
+                .iter()
+                .position(|l| *l == "menu_open_recent")
+                .unwrap();
+            wanted[recent] = "mac_open_recent";
+        }
+        assert_eq!(labels(&menu), wanted, "{platform:?}");
+        let files = labels(submenu(&menu, title));
+        assert_eq!(files[..4], playback);
+        // Nothing else on Linux leads to these two.
+        assert_eq!(files.len() == 6, linux);
+        assert_eq!(labels(submenu(&menu, "model_files")), view);
+        let on: Vec<_> = [
+            Action::ModelResetView,
+            Action::ToggleTurntable,
+            Action::ToggleWireframe,
+            Action::ShowImageInfo,
+            Action::OpenPlaylist,
+            Action::PreviousFile,
+        ]
+        .iter()
+        .map(|a| item(&menu, a).map(|i| (i.0, i.1)).unwrap())
+        .collect();
+        assert_eq!(on[1], (true, true));
+        assert!(on.iter().all(|i| i.1) && !on[2].0);
+    }
+    let menu = menu(&model());
+    let key = |a: &Action| item(&menu, a).unwrap().2;
+    assert_eq!(key(&Action::ToggleWireframe), "W");
+    assert_eq!(key(&Action::ShowImageInfo), "I");
+}
+
+#[test]
+fn a_model_plays_nothing_and_has_no_gear() {
+    let s = model();
+    let can = can(s.facts);
+    assert!(can.model && can.image_info && can.shuffle);
+    assert!(!can.repeat && !can.statistics && !can.sound_menus && !can.speed && !can.cast);
+    assert!(!facts_of_video().model);
+    assert!(page(GearPage::Root, &s).is_empty());
+}
+
+fn facts_of_video() -> Availability {
+    can(facts(MediaKind::Video))
 }

@@ -5,9 +5,9 @@ description: Saving the current picture as a PNG in Pictures/Lanterna: who draws
 tags: [screenshot, core, platform]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T22:33:49+01:00
+timestamp: 2026-12-23T00:52:51+01:00
 covers: [windows/src/video/screenshot.rs, core/src/engine/player/still.rs, core/tests/integration/still.rs, macos/ffi/src/still.rs]
-src_hash: c8f129a9cd27
+src_hash: d15c793c9000
 ---
 PURPOSE: let the user keep a still of the video (key, menu). One naming rule and one save command for all apps; each app only chooses the folder, the title and how it tells the result.
 ENTRY: core `Player::screenshot(path)` (engine/player/still.rs) → mpv `screenshot-to-file`, or `RenderHost::save_still` where the host draws; `Player::render_still` for that host; core `media::formats::screenshot_path`, `screenshot_name`, `screenshot_base` (features/media-formats). Windows: windows/src/video/screenshot.rs `App::screenshot`. macOS: macos/Sources/Lanterna/menus/MainMenu+Actions.swift `takeScreenshot`, `ScreenshotName` (platform/MediaFiles.swift), `PlayerController.screenshot(to:done:)` (app/PlayerController+Commands.swift). Linux: linux/src/input/commands/screenshot.rs `screenshot`, `screenshots_dir`; `Controller::screenshot` (app/controller/commands.rs). Stills drawn by the host: macos/Sources/Lanterna/video/GLRenderer+Still.swift, StillPicture.swift; linux/src/video/still.rs.
@@ -47,5 +47,6 @@ GOTCHAS:
 - Linux: GTK sets the GL viewport only when the area is resized and the redraw reads its size from it, so `offscreen` puts the viewport back. macOS: the sphere pass's texture is marked empty after a still, or the layer would show it without subtitles.
 - A host still larger than `GL_MAX_TEXTURE_SIZE` is shrunk in proportion.
 - The Windows folder lookup can fail (known folder missing): the app shows the failed notice without calling the core.
+- `Player::screenshot` and `render_still` return `Unsupported` while a 3D model is open.
 CHANGE: new naming or limits → `screenshot_base`/`screenshot_path` in core/src/media/formats.rs + tests/formats; new platform glue copies the Windows/Linux pattern (folder, timestamp, core path, run off UI thread, OSD). New kind of picture only the renderer draws → `Shared::capture`. Verify: `cargo test -p lanterna-core formats`, `cargo test -p lanterna-core --test integration still:: -- --test-threads=1` (macOS, offscreen OpenGL), `swift test --filter StillTests`.
 SEE: features/media-formats, features/playback-engine, features/menus, features/input-shortcuts, features/osd, features/audio-mode, features/video-360, features/log-video, integrations/libmpv-render, features/hdr-photos

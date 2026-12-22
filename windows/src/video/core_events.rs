@@ -59,23 +59,8 @@ impl App {
                 CoreEvent::OpenNotice(text) => self.osd(Osd::warning(Osd::Message(text))),
                 CoreEvent::OpenRefused(msg) => self.on_open_refused(&msg),
                 CoreEvent::UnsupportedRaw(maker) => self.on_unsupported_raw(&maker),
-                CoreEvent::FirstFrame => {
-                    if self.opts.measure {
-                        // SAFETY: plain timer call.
-                        unsafe {
-                            SetTimer(Some(self.hwnd), TIMER_MEASURE, 300, None);
-                        }
-                    } else {
-                        self.touch_first_recent();
-                        self.check_remembered_device();
-                        self.schedule_integrations(150);
-                        // SAFETY: plain timer call.
-                        unsafe {
-                            let _ = KillTimer(Some(self.hwnd), TIMER_UPDATE);
-                        }
-                        self.trigger_update_tasks(true);
-                    }
-                }
+                CoreEvent::ModelRefused(feature) => self.on_model_refused(feature.as_deref()),
+                CoreEvent::FirstFrame => self.on_first_frame(),
                 CoreEvent::Ready => {
                     self.engine_ready = true;
                     if !self.opts.starts_with_media && !self.opts.measure {
@@ -322,8 +307,14 @@ impl App {
         let cover_path = (covers && lanterna_core::media::address::parse(&info.path).is_err())
             .then(|| PathBuf::from(&info.path));
         let insta360_notice = insta360_notice(&info);
+        // The shortcuts panel lists what acts on the open kind of file: it closes when that changes.
+        let model_changed = (self.profile.keys == lanterna_core::media::profile::KeyScope::Model)
+            != (profile.keys == lanterna_core::media::profile::KeyScope::Model);
         self.profile = profile;
         self.info = Some(info);
+        if model_changed && self.shortcuts_open {
+            self.close_settings();
+        }
         self.sync_hdr_screen();
         self.image_info_loaded();
         self.subtitle_sync.prefs = Default::default();
@@ -331,6 +322,7 @@ impl App {
         self.series_loaded();
         self.set_layout(profile.layout, audio_width);
         self.sync_bar_set();
+        self.sync_model_mode(was_compact);
         self.sync_orient();
         if self.aspect != Aspect::Auto {
             // mpv would keep the forced ratio for the next file; the menu starts from "Automatico" again.
@@ -418,6 +410,34 @@ impl App {
         self.refuse_open(Osd::error(Key::ErrorOpen));
     }
 
+    /// The first picture of the session is on screen.
+    pub(crate) fn on_first_frame(&mut self) {
+        if self.opts.measure {
+            // SAFETY: plain timer call.
+            unsafe {
+                SetTimer(Some(self.hwnd), TIMER_MEASURE, 300, None);
+            }
+        } else {
+            self.touch_first_recent();
+            self.check_remembered_device();
+            self.schedule_integrations(150);
+            // SAFETY: plain timer call.
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), TIMER_UPDATE);
+            }
+            self.trigger_update_tasks(true);
+        }
+    }
+
+    fn on_model_refused(&mut self, feature: Option<&str>) {
+        log::warn!("3D model refused: {feature:?}");
+        let text = match feature {
+            Some(feature) => strings::text_with(Key::ModelUnsupported, &[("feature", feature)]),
+            None => strings::text(Key::ModelDamaged).to_string(),
+        };
+        self.refuse_open(Osd::error(Osd::Message(text)));
+    }
+
     fn on_unsupported_raw(&mut self, maker: &str) {
         log::warn!("unsupported RAW format ({maker})");
         self.refuse_open(Osd::error(Osd::UnsupportedRaw(maker.to_string())));
@@ -451,6 +471,12 @@ impl App {
         if self.playlist_open || self.info_panel_open() || self.gear_open {
             self.close_settings();
         }
+        // The shortcuts of a 3D model do not fit the empty window.
+        if self.shortcuts_open
+            && self.profile.keys == lanterna_core::media::profile::KeyScope::Model
+        {
+            self.close_settings();
+        }
         self.file_prefs = lanterna_core::FilePrefs::default();
         self.log_colors = Default::default();
         self.profile = MediaProfile::default();
@@ -476,6 +502,7 @@ impl App {
             }
         }
         self.sync_bar_set();
+        self.sync_model_mode(false);
         self.projection = Projection::flat();
         self.end_look(false);
         self.cancel_view_motion();

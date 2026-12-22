@@ -36,6 +36,7 @@ impl Inner {
                 self.menus_file_changed();
                 self.statistics_file_changed();
                 self.image_info_file_changed();
+                self.shortcuts_file_changed();
             }
             Update::Statistics {
                 token,
@@ -141,6 +142,18 @@ impl Inner {
                 let maker = maker.clone();
                 self.handle_open_refusal("an unsupported RAW file was opened", move || {
                     i18n::error_unsupported_raw(&maker)
+                });
+            }
+            // A 3D model that Lanterna cannot read: said the way any refused file is.
+            Update::UnsupportedModel(feature) => {
+                let feature = feature.clone();
+                self.handle_open_refusal("an unsupported 3D model was opened", move || {
+                    i18n::text_with(Key::ModelUnsupported, &[("feature", &feature)])
+                });
+            }
+            Update::InvalidModel => {
+                self.handle_open_refusal("a damaged 3D model was opened", || {
+                    i18n::text(Key::ModelDamaged).to_owned()
                 });
             }
             // A network source started and failed: nothing plays any more.
@@ -281,6 +294,13 @@ impl Inner {
         self.redraw();
         self.schedule_idle();
         self.request_cover(info);
+        if info
+            .model
+            .as_ref()
+            .is_some_and(crate::model_mode::lacks_files)
+        {
+            self.osd_key(Key::ModelMissingFiles, theme::OSD_HOLD);
+        }
         if let Some((key, file)) = insta360_notice(info) {
             self.osd_warning(move || match &file {
                 Some(file) => i18n::text_with(key, &[("file", file)]),

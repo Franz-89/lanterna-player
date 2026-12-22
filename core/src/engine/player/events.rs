@@ -120,6 +120,8 @@ impl Shared {
                 ev => self.handle(ev, &mut dirty),
             }
         }
+        // After the mpv events that were waiting: a model that opened replaced their file.
+        dirty |= self.check_model_loaded();
         if dirty
             || self.state_dirty.swap(false, Ordering::SeqCst)
             || lock(&self.position_pace).flush_due(Instant::now())
@@ -169,7 +171,30 @@ impl Shared {
         }
     }
 
+    /// One mpv event. Events about the file a 3D model replaced are dropped; one that was being handled
+    /// while the model opened may have written the state of that file, which is put back afterwards.
     fn handle(&self, ev: MpvEvent, dirty: &mut bool) {
+        let epoch = self.model_epoch.load(Ordering::SeqCst);
+        self.handle_event(ev, dirty);
+        if self.model_epoch.load(Ordering::SeqCst) != epoch {
+            self.reassert_model_state();
+            *dirty = true;
+        }
+    }
+
+    fn handle_event(&self, ev: MpvEvent, dirty: &mut bool) {
+        // Kept also while a clip plays or a 3D model is open: the next file starts from what the output is then.
+        if let MpvEvent::PropertyChange { name, value, .. } = &ev
+            && name == "audio-out-params/format"
+        {
+            let passthrough = bitstream_output(value.as_str()) && !self.output_is_null();
+            self.output_is_bitstream
+                .store(passthrough, Ordering::SeqCst);
+        }
+        // While a 3D model is open the events of mpv are about a file that is gone.
+        if super::model_view::ignored_while_model_open(&ev) && self.model_open() {
+            return;
+        }
         match ev {
             MpvEvent::StartFile => {
                 self.reset_bitstream();
@@ -326,12 +351,6 @@ impl Shared {
     }
 
     fn on_property(&self, name: &str, value: &MpvNode) -> bool {
-        // Kept also while a clip plays: the next file starts from what the output is then.
-        if name == "audio-out-params/format" {
-            let passthrough = bitstream_output(value.as_str()) && !self.output_is_null();
-            self.output_is_bitstream
-                .store(passthrough, Ordering::SeqCst);
-        }
         if self.motion_event(name, value) {
             return false;
         }
@@ -465,6 +484,10 @@ impl Shared {
     }
 
     fn on_end_file(&self, reason: EndFileReason, error: Option<String>, dirty: &mut bool) {
+        // The end of a file a 3D model replaced is not the model's.
+        if self.model_open() {
+            return;
+        }
         match reason {
             EndFileReason::Eof => self.on_eof(),
             EndFileReason::Error => {
@@ -512,6 +535,10 @@ impl Shared {
         let loaded_at = Instant::now();
         let info = {
             let mut f = lock(&self.file);
+            // A file that a 3D model replaced meanwhile is not announced.
+            if self.model_open() {
+                return;
+            }
             let Some(PendingLoad {
                 mut info,
                 address_seekable,

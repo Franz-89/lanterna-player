@@ -226,8 +226,8 @@ impl Model {
     pub fn bar_rect(&self, w: f32, h: f32) -> Rect {
         let (mode, space) = self.bar_room(w, h);
         let room = space.bar_width(mode);
-        // The picture bar without a timeline is only as wide as its controls.
-        let width = if mode == BarMode::Picture {
+        // The picture bar without a timeline and the model bar are only as wide as their controls.
+        let width = if matches!(mode, BarMode::Picture | BarMode::Model) {
             self.bar.width().min(room)
         } else {
             room

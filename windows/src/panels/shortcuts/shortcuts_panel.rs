@@ -18,9 +18,10 @@ use lanterna_core::input::{
     Platform, ShortcutEntry as Entry, ShortcutGroup as Group, shortcut_groups,
 };
 
-/// The shortcuts of the core's keyboard table by topic, in the language of the interface.
-fn groups() -> Vec<Group> {
-    shortcut_groups(Platform::Windows, &text_of)
+/// The shortcuts of the core's keyboard table by topic, in the language of the interface: the ones that act on what
+/// is open.
+fn groups(model_open: bool) -> Vec<Group> {
+    shortcut_groups(Platform::Windows, &text_of, model_open)
 }
 
 /// A clickable part of the panel.
@@ -197,8 +198,8 @@ impl ShortcutsPanel {
         (client_w - 2.0 * theme::SETTINGS_INSET).clamp(0.0, MAX_W)
     }
 
-    pub fn new(width: f32, height: f32, measure: Measure) -> ShortcutsPanel {
-        Self::with_groups(groups(), width, height, measure)
+    pub fn new(width: f32, height: f32, measure: Measure, model_open: bool) -> ShortcutsPanel {
+        Self::with_groups(groups(model_open), width, height, measure)
     }
 
     pub fn with_groups(

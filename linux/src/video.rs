@@ -12,6 +12,7 @@
 mod dmabuf;
 pub(crate) mod gl;
 mod glarea;
+mod model;
 mod offload;
 mod still;
 
@@ -32,6 +33,8 @@ use glarea::GlAreaView;
 use offload::OffloadView;
 use still::Picture;
 
+/// Told in words when the renderer of a 3D model fails.
+type OnModelError = Rc<dyn Fn(String)>;
 /// Draws a still for a screenshot (see `still`).
 type OnStill = Rc<dyn Fn(Still) -> Result<Picture, String>>;
 
@@ -48,6 +51,8 @@ pub(crate) struct Hooks {
     pub video_size: Rc<Cell<(u32, u32)>>,
     /// Counts the opened files: a 360 pass that failed tries again for each new one.
     pub generation: Rc<Cell<u32>>,
+    /// The renderer of a 3D model failed, with the reason.
+    pub model_error: OnModelError,
 }
 
 /// The video widget and the path that currently draws into it.
@@ -70,6 +75,8 @@ struct Inner {
     restore_video: RefCell<Option<String>>,
     video_size: Rc<Cell<(u32, u32)>>,
     generation: Rc<Cell<u32>>,
+    /// Told when the renderer of a 3D model fails.
+    on_model_error: RefCell<Option<OnModelError>>,
 }
 
 enum Backend {
@@ -98,6 +105,7 @@ impl VideoView {
             restore_video: RefCell::new(None),
             video_size: Rc::new(Cell::new((0, 0))),
             generation: Rc::new(Cell::new(0)),
+            on_model_error: RefCell::new(None),
         });
         if std::env::var("LANTERNA_VIDEO").is_ok_and(|v| v == "offload") {
             inner.use_offload();
@@ -121,6 +129,9 @@ impl VideoView {
         self.inner
             .generation
             .set(self.inner.generation.get().wrapping_add(1));
+        // The last picture of a 3D model must not stay on screen when a file without a video
+        // frame (music) replaces it: mpv asks for no draw then.
+        self.redraw();
     }
 
     /// Draws again now with the player's current view (a 360 view turned while no new frame comes).
@@ -142,6 +153,11 @@ impl VideoView {
         }
     }
 
+    /// Sets what runs, on the main loop, when the renderer of a 3D model fails.
+    pub fn set_model_error_handler(&self, handler: impl Fn(String) + 'static) {
+        *self.inner.on_model_error.borrow_mut() = Some(Rc::new(handler));
+    }
+
     /// Detaches the renderer, with its GL context current. Safe to call more than once.
     pub fn release(&self) {
         match &*self.inner.backend.borrow() {
@@ -154,7 +170,8 @@ impl VideoView {
 
 impl Inner {
     fn hooks(self: &Rc<Self>) -> Hooks {
-        let (frame, attached, failure) = (
+        let (frame, attached, failure, model_error) = (
+            Rc::downgrade(self),
             Rc::downgrade(self),
             Rc::downgrade(self),
             Rc::downgrade(self),
@@ -177,6 +194,14 @@ impl Inner {
             }),
             video_size: self.video_size.clone(),
             generation: self.generation.clone(),
+            model_error: Rc::new(move |message| {
+                if let Some(inner) = model_error.upgrade() {
+                    let handler = inner.on_model_error.borrow().clone();
+                    if let Some(handler) = handler {
+                        handler(message);
+                    }
+                }
+            }),
         }
     }
 

@@ -52,7 +52,7 @@ fn the_menu_bar_keys_belong_to_the_menu_bar() {
 #[test]
 fn the_panel_and_the_tooltips_speak_the_language_of_the_interface() {
     set_language(Lang::En);
-    let groups = shortcut_groups();
+    let groups = shortcut_groups(false);
     assert_eq!(groups[0].title, "Playback");
     assert_eq!(groups[0].entries[0].spoken, "Space or K: Play / pause");
     let tip = tooltip_key(Command::ToggleSlideshow, KeyScope::Image);

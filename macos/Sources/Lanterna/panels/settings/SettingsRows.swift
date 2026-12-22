@@ -258,7 +258,8 @@ enum SettingsRows {
         case .remoteQr, .remoteAddress, .remoteCode, .remoteStop: break
         // The picture information is only shown.
         case .imageInfoName, .imageInfoFormat, .imageInfoSize, .imageInfoFileSize, .imageInfoFrames, .imageInfoTaken,
-             .imageInfoCamera, .imageInfoLens, .imageInfoExposure, .imageInfoFocal, .imageInfoLocation:
+             .imageInfoCamera, .imageInfoLens, .imageInfoExposure, .imageInfoFocal, .imageInfoLocation,
+             .imageInfoTriangles, .imageInfoVertices, .imageInfoParts, .imageInfoTextures, .imageInfoMissing:
             break
         }
         return s != before

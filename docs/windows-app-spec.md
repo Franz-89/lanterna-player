@@ -85,6 +85,13 @@ An incomplete original leaves the preview as the default without a prompt. Slow-
 - **Seek and gear input.** Both seek endpoints leave room for the hover knob and normal inner padding. A seek drag holds its track geometry while inline volume animation waits. Gear fades at its anchored position and closes on file load or when opening the context menu. Right, Enter and Space activate choices. Dismissal restores focus to the gear button, with a ring for keyboard navigation. UI Automation keeps submenu owners addressable and announces value, checked and expansion changes.
 - **Tooltips & keys.** Bar buttons and `Elapsed`/`Total` show `"Name (key)"` (or state-dependent labels for time) after a `400` ms hover delay with shortcut badges read from core's keyboard table (`400` ms delay does not delay the immediate `Seek` preview). Keyboard bindings include `C` (toggle subtitles), `0`–`9` on top row or numpad (jump to `0%`–`90%`), `,` / `.` (character-mapped frame step when paused), and `<` / `>` (character-mapped `SpeedStep` down/up across keyboard layouts), alongside existing `K`, `J`, `L`, `M`, `F`, `I`, `[`/`]` and arrow keys. All bar controls participate in UI Automation (including collapsed `Volume` marked offscreen) in left-to-right visual Tab order, with UIA `SetFocus` and structure/property change notifications.
 
+## 3D models
+
+The 3D model rules are shared (`docs/core-spec.md`). On Windows:
+
+- Drawn with Direct3D 11, in its own surface below the controls: no OpenGL driver is needed.
+- Setup registers `Lanterna.ModelFile` for every 3D extension: icon of the app, "Open with" and the Default apps page, never a default.
+
 ## Rejected approaches
 
 - **Prototyping the stack first, then keeping only the winner.** Video hosting, overlay composition, input routing through the disabled container, cursor hiding and fullscreen were validated with throwaway prototypes before the production code was written; the prototypes were removed.

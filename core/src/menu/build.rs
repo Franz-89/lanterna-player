@@ -2,15 +2,15 @@
 
 use super::text::{Ctx, ab_menu_id, sleep_action_id};
 use super::{Action, Aspect, CastMenu, Entry, MenuState, PROJECTIONS, REPEAT_MODES, tracks};
-use crate::AbLoop;
 use crate::common::messages;
 use crate::image::{ActualSizeStep, actual_size_step};
 use crate::input::{Command, Platform, Texts};
 use crate::media::commands::{ROTATIONS, SPEEDS};
 use crate::media::log_video::{LogColors, LogProfile};
-use crate::media::profile::{BarSet, KeyScope};
+use crate::media::profile::{BarSet, KeyScope, Renderer};
 use crate::media::sleep::{LADDER, SleepAction};
 use crate::settings::choices::RECENT_MENU_LIMIT;
+use crate::{AbLoop, ModelViewState};
 
 /// A list of the context menu that a menu bar shows as a menu of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,6 +67,9 @@ pub fn cast_menu(cast_state: &CastMenu, platform: Platform, text: Texts) -> Vec<
 pub fn context_menu(s: &MenuState, platform: Platform, text: Texts) -> Vec<Entry> {
     let c = &Ctx::new(s, platform, text);
     let can = c.can;
+    if s.facts.has_media && s.facts.profile.renderer == Renderer::Model {
+        return model_menu(c);
+    }
     let mut audio = tracks::audio_tracks(c);
     audio.push(Entry::Separator);
     audio.extend(tracks::audio_options(c));
@@ -89,15 +92,7 @@ pub fn context_menu(s: &MenuState, platform: Platform, text: Texts) -> Vec<Entry
         ),
         Entry::Separator,
     ];
-    // Nothing on Linux lets an app keep its window above the others.
-    if platform != Platform::Linux {
-        menu.push(Entry::check(
-            Action::ToggleTopmost,
-            c.text("always_on_top"),
-            s.topmost || s.facts.pip,
-            can.always_on_top,
-        ));
-    }
+    menu.extend(topmost(c));
     menu.extend([
         Entry::check(
             Action::TogglePip,
@@ -108,6 +103,27 @@ pub fn context_menu(s: &MenuState, platform: Platform, text: Texts) -> Vec<Entry
         .with_keys(c.keys(&[Command::TogglePip])),
         Entry::submenu(c.text("menu_cast"), can.cast, cast(c, &s.cast)),
         Entry::Separator,
+    ]);
+    menu.extend(app_entries(c));
+    menu
+}
+
+/// The window above the others. Nothing on Linux lets an app keep it there.
+fn topmost(c: &Ctx) -> Option<Entry> {
+    (c.platform != Platform::Linux).then(|| {
+        Entry::check(
+            Action::ToggleTopmost,
+            c.text("always_on_top"),
+            c.s.topmost || c.s.facts.pip,
+            c.can.always_on_top,
+        )
+    })
+}
+
+/// What closes every menu: opening something, the settings and About.
+fn app_entries(c: &Ctx) -> Vec<Entry> {
+    let (s, can) = (c.s, c.can);
+    vec![
         Entry::submenu(
             c.text("menu_open"),
             true,
@@ -126,8 +142,112 @@ pub fn context_menu(s: &MenuState, platform: Platform, text: Texts) -> Vec<Entry
         Entry::plain(Action::OpenSettings, c.text("menu_settings"), can.panels)
             .with_keys(c.keys(&[Command::OpenSettings])),
         Entry::plain(Action::OpenAbout, c.text("menu_about"), can.panels),
-    ]);
+    ]
+}
+
+/// The menu of a 3D model: its files and its view. It has no sound, subtitles, speed or picture settings, and no TV
+/// takes it.
+fn model_menu(c: &Ctx) -> Vec<Entry> {
+    let (s, can) = (c.s, c.can);
+    let mut files = vec![
+        previous_file(c),
+        next_file(c),
+        Entry::Separator,
+        playlist_entry(c),
+    ];
+    if c.platform == Platform::Linux {
+        files.extend([shuffle(c), phone_remote(c)]);
+    }
+    let view = s.facts.model.unwrap_or(ModelViewState {
+        wireframe: false,
+        auto_rotate: false,
+    });
+    let mut menu = vec![
+        Entry::submenu(
+            c.text_on("menu_playback", Some("mac_playback_menu"), None),
+            true,
+            files,
+        ),
+        Entry::submenu(
+            c.text("model_files"),
+            true,
+            vec![
+                Entry::plain(Action::ModelResetView, c.text("reset_view"), can.model)
+                    .with_keys(c.keys(&[Command::ModelResetView])),
+                Entry::check(
+                    Action::ToggleTurntable,
+                    c.text("model_auto_rotate"),
+                    view.auto_rotate,
+                    can.model,
+                )
+                .with_keys(c.keys(&[Command::ToggleTurntable])),
+                Entry::check(
+                    Action::ToggleWireframe,
+                    c.text("model_wireframe"),
+                    view.wireframe,
+                    can.model,
+                )
+                .with_keys(c.keys(&[Command::ToggleWireframe])),
+                image_info(c),
+            ],
+        ),
+        Entry::Separator,
+    ];
+    if let Some(topmost) = topmost(c) {
+        menu.extend([topmost, Entry::Separator]);
+    }
+    menu.extend(app_entries(c));
     menu
+}
+
+fn previous_file(c: &Ctx) -> Entry {
+    Entry::plain(
+        Action::PreviousFile,
+        c.text("acc_previous"),
+        c.can.previous_file,
+    )
+    .with_keys(c.keys(&[Command::PreviousFile]))
+}
+
+fn next_file(c: &Ctx) -> Entry {
+    Entry::plain(Action::NextFile, c.text("acc_next"), c.can.next_file)
+        .with_keys(c.keys(&[Command::NextFile]))
+}
+
+fn shuffle(c: &Ctx) -> Entry {
+    Entry::check(
+        Action::ToggleShuffle,
+        c.text("menu_shuffle"),
+        c.s.shuffled && c.s.facts.playlist_count > 1,
+        c.can.shuffle,
+    )
+}
+
+fn playlist_entry(c: &Ctx) -> Entry {
+    Entry::plain(
+        Action::OpenPlaylist,
+        c.text("playlist_title"),
+        c.can.playlist,
+    )
+    .with_keys(c.keys(&[Command::ShowPlaylist]))
+}
+
+fn phone_remote(c: &Ctx) -> Entry {
+    Entry::check(
+        Action::PhoneRemote,
+        c.text("remote_menu"),
+        c.s.remote_on,
+        c.can.phone_remote,
+    )
+}
+
+fn image_info(c: &Ctx) -> Entry {
+    Entry::plain(
+        Action::ShowImageInfo,
+        c.text("image_info"),
+        c.can.image_info,
+    )
+    .with_keys(c.keys(&[Command::ShowImageInfo]))
 }
 
 fn playback(c: &Ctx) -> Vec<Entry> {
@@ -135,7 +255,7 @@ fn playback(c: &Ctx) -> Vec<Entry> {
     // The playback menu of a picture is its own; the bar tells which one the file has.
     let mut items = match s.facts.profile.bar {
         BarSet::Picture => picture_playback(c),
-        BarSet::Timeline | BarSet::Compact => Vec::new(),
+        BarSet::Timeline | BarSet::Compact | BarSet::Model => Vec::new(),
     };
     items.extend([
         Entry::submenu(c.text("menu_speed"), can.speed, speeds(c)),
@@ -148,14 +268,8 @@ fn playback(c: &Ctx) -> Vec<Entry> {
             can.repeat_ab,
         )
         .with_keys(c.keys(&[Command::RepeatAb])),
-        Entry::check(
-            Action::ToggleShuffle,
-            c.text("menu_shuffle"),
-            s.shuffled && s.facts.playlist_count > 1,
-            can.shuffle,
-        ),
-        Entry::plain(Action::OpenPlaylist, c.text("playlist_title"), can.playlist)
-            .with_keys(c.keys(&[Command::ShowPlaylist])),
+        shuffle(c),
+        playlist_entry(c),
     ]);
     if can.intro {
         items.push(Entry::submenu(c.text("menu_intro"), true, intro(c)));
@@ -166,12 +280,7 @@ fn playback(c: &Ctx) -> Vec<Entry> {
                 .with_keys(c.keys(&[Command::CycleSleepTimer])),
         );
     }
-    items.push(Entry::check(
-        Action::PhoneRemote,
-        c.text("remote_menu"),
-        s.remote_on,
-        can.phone_remote,
-    ));
+    items.push(phone_remote(c));
     if !s.chapters.is_empty() {
         items.push(Entry::submenu(
             c.text("acc_chapters"),
@@ -186,14 +295,8 @@ fn playback(c: &Ctx) -> Vec<Entry> {
 fn picture_playback(c: &Ctx) -> Vec<Entry> {
     let (s, can) = (c.s, c.can);
     let mut items = vec![
-        Entry::plain(
-            Action::PreviousFile,
-            c.text("acc_previous"),
-            can.previous_file,
-        )
-        .with_keys(c.keys(&[Command::PreviousFile])),
-        Entry::plain(Action::NextFile, c.text("acc_next"), can.next_file)
-            .with_keys(c.keys(&[Command::NextFile])),
+        previous_file(c),
+        next_file(c),
         Entry::check(
             Action::ToggleSlideshow,
             c.text("slideshow"),
@@ -233,10 +336,7 @@ fn video(c: &Ctx) -> Vec<Entry> {
         items.push(Entry::submenu(c.text("menu_zoom"), can.zoom, zoom(c)));
     }
     if profile.image_pipeline {
-        items.push(
-            Entry::plain(Action::ShowImageInfo, c.text("image_info"), can.image_info)
-                .with_keys(c.keys(&[Command::ShowImageInfo])),
-        );
+        items.push(image_info(c));
     }
     // R turns a picture, and in its 360 view (where Rotate is off) it resets the view instead.
     let turn_keys = if c.scope == KeyScope::Image && !s.facts.is_360 {

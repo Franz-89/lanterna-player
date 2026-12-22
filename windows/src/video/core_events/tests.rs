@@ -21,6 +21,7 @@ fn insta360_notices_are_warnings_and_the_missing_twin_comes_first() {
         insta360_missing_lens: false,
         insta360_preview: false,
         image: None,
+        model: None,
         loaded_at: Instant::now(),
     };
     assert!(insta360_notice(&info).is_none());

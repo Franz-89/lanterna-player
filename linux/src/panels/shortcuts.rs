@@ -31,9 +31,10 @@ pub enum Outcome {
     Close,
 }
 
-/// The shortcuts of the core's keyboard table by topic, in the language of the interface.
-fn groups() -> Vec<Group> {
-    shortcut_groups(Platform::Linux, &text_of)
+/// The shortcuts of the core's keyboard table by topic, in the language of the interface: the ones that act on what
+/// is open.
+fn groups(model_open: bool) -> Vec<Group> {
+    shortcut_groups(Platform::Linux, &text_of, model_open)
 }
 
 /// What assistive technology sees: a heading or a shortcut, with its place on screen.
@@ -46,6 +47,8 @@ pub struct Item {
 }
 
 pub struct ShortcutsPanel {
+    /// Whether the list is the one of a 3D model: it goes when the open file changes that.
+    pub model_open: bool,
     pub groups: Vec<Group>,
     pub width: f32,
     pub height: f32,
@@ -64,8 +67,10 @@ impl ShortcutsPanel {
         (client_w - 2.0 * theme::SETTINGS_INSET).clamp(0.0, MAX_W)
     }
 
-    pub fn new(width: f32, height: f32, measure: Measure) -> ShortcutsPanel {
-        Self::with_groups(groups(), width, height, measure)
+    pub fn new(width: f32, height: f32, measure: Measure, model_open: bool) -> ShortcutsPanel {
+        let mut panel = Self::with_groups(groups(model_open), width, height, measure);
+        panel.model_open = model_open;
+        panel
     }
 
     pub fn with_groups(
@@ -86,6 +91,7 @@ impl ShortcutsPanel {
                 .or_insert_with(|| measure(&e.description, Face::Desc));
         }
         let mut p = ShortcutsPanel {
+            model_open: false,
             groups,
             width,
             height,

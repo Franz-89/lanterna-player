@@ -1915,34 +1915,35 @@ Still to do, found during this work:
 
 ### 10.C Core: models as a media kind (after 7.J)
 
-- [ ] `MediaKind::Model`, `MODEL_EXTENSIONS`, profile row, sniffing at load
-- [ ] Loading without mpv (`renderer == Model`), loaded event, close, playlist group, recent list
-- [ ] UniFFI: kind, profile, scene and camera for Swift
+- [x] `MediaKind::Model`, `MODEL_EXTENSIONS`, profile row, sniffing at load
+- [x] Loading without mpv (`renderer == Model`), loaded event, close, playlist group, recent list
+- [x] UniFFI: kind, profile, scene and camera for Swift
 
 ### 10.D Linux
 
-- [ ] GL renderer in core (`model3d/gl`), `core/shaders/model.wgsl`; drawn in the existing `GtkGLArea`
-- [ ] Model mode: bar, keys, orbit with drag, zoom with wheel and pinch, pan, reset, wireframe, auto-rotate
-- [ ] Open dialog filter, drops, i18n strings
+- [x] GL renderer in core (`model3d/gl`), `core/shaders/model.wgsl`; drawn in the existing `GtkGLArea`
+- [x] Model mode: bar, keys, orbit with drag, zoom with wheel and pinch, pan, reset, wireframe, auto-rotate
+- [x] Open dialog filter, drops, i18n strings
 
 ### 10.E macOS
 
-- [ ] The core GL renderer in the existing `CAOpenGLLayer`; model mode, trackpad gestures, open panel types
+- [x] The core GL renderer in the existing `CAOpenGLLayer`; model mode, trackpad gestures, open panel types
 
 ### 10.F Windows
 
-- [ ] D3D11 renderer in a DirectComposition visual at the bottom of the tree (above mpv's child window, below the controls); HLSL generated from `model.wgsl` and compiled at build time
-- [ ] Model mode, keys, pointer and wheel; open dialog filter
+- [x] D3D11 renderer in a DirectComposition visual at the bottom of the tree (above mpv's child window, below the controls); HLSL generated from `model.wgsl` and compiled at build time
+- [x] Model mode, keys, pointer and wheel; open dialog filter
 
 ### 10.G Information and thumbnails
 
-- [ ] Information panel rows for models (format, triangles, vertices, parts, size, warnings), reusing the picture information panel
-- [ ] Thumbnails of models for the recent list
+- [x] Information panel rows for models (format, triangles, vertices, parts, size, warnings), reusing the picture information panel
+- [x] Thumbnails of models for the recent list
 
 ### 10.H File associations and release (after 7.L)
 
-- [ ] `Lanterna.ModelFile` ProgID, `Info.plist` document types, Linux MIME types, `.desktop` and metainfo, consistency tests
-- [ ] Release notes, website, user checks in `docs/user-checks.md`
+- [x] `Lanterna.ModelFile` ProgID, `Info.plist` document types, Linux MIME types, `.desktop` and metainfo, consistency tests
+- [x] User checks in `docs/user-checks.md`
+- [ ] Release notes and website, with the release that ships the viewer
 
 ### 10.I Compressed and less common formats (later)
 

@@ -197,9 +197,17 @@ final class NowPlaying: NSObject {
         pendingArtwork = nil
         // A frame of the file itself, as the seek bar's preview makes it: a cover is made elsewhere, a picture is its own.
         let profile = info.profile
-        guard profile.artwork == .frame, profile.seekPreview, info.videoWidth > 0, info.videoHeight > 0,
-            let secs = NowPlayingModel.artworkSeconds(duration: info.duration)
-        else { return }
+        // A 3D model has no timeline: its one still is made at 0.
+        guard profile.artwork == .frame else { return }
+        let seconds: Double?
+        if profile.renderer == .model {
+            seconds = 0
+        } else if profile.seekPreview, info.videoWidth > 0, info.videoHeight > 0 {
+            seconds = NowPlayingModel.artworkSeconds(duration: info.duration)
+        } else {
+            seconds = nil
+        }
+        guard let secs = seconds else { return }
         artworkGeneration += 1
         let generation = artworkGeneration
         let path = info.path

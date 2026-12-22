@@ -23,3 +23,14 @@ The image viewer opens still pictures and animations in the player window, with 
 ## File associations
 
 Every app registers Lanterna for the video, audio and picture extensions of the core lists so that it is offered in "Open with" and in the system's default-apps list. Lanterna never makes itself the default for a type and never changes the user's choice. SVG, SVGZ and PSD, which another program normally edits, are in "Open with" only on Windows.
+
+## 3D models
+
+The format list is `MODEL_EXTENSIONS` in `core/src/media/formats.rs`; what only one app does is in its own spec.
+
+- Opens OBJ, STL, PLY, glTF and GLB, to look at only: nothing in the file is ever changed.
+- A model never goes through mpv: it is read in core and drawn on the graphics card, and it opens in a few milliseconds when it is small. Nothing is drawn while nothing moves.
+- Mouse, keys and buttons are the same on the three apps: turn, move, zoom at the pointer, first view, turntable, wireframe, full screen, previous and next file.
+- Information shows format, triangles, vertices, parts, textures, file size and the files that are missing. A model that misses its materials or textures still opens.
+- Point clouds, and glTF files that require Draco, meshopt or another extension Lanterna does not know, are refused with a notice that names the reason; what was playing goes on. Animations are ignored: the model shows still. KTX2 and WebP textures are not read.
+- **Associations.** Every system offers Lanterna for the 3D formats and never makes it the default.

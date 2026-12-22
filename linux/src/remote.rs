@@ -26,6 +26,7 @@ use lanterna_core::cast::http::LanHttp;
 use lanterna_core::cast::http::remote::{
     FileWatch, RemoteCommand, RemoteControl, RemoteInput, RemoteNetwork, RemoteTrack, TvView, qr,
 };
+use lanterna_core::media::profile::Renderer;
 use lanterna_core::{MediaProfile, TrackKind};
 
 use crate::app::state::Inner;
@@ -234,8 +235,9 @@ impl Inner {
             let needs_thumbnail = new_file || !r.thumbnail_requested;
             let thumbnail = match &media {
                 Some(info) if needs_thumbnail && preview && !clients.is_empty() => {
-                    let secs = MediaProfile::for_info(info)
-                        .seek_preview
+                    // A frame of a video, the one still of a 3D model (duration 0), or the cover (audio): pictures show none.
+                    let profile = MediaProfile::for_info(info);
+                    let secs = (profile.seek_preview || profile.renderer == Renderer::Model)
                         .then(|| (info.duration * 0.1).max(0.0));
                     Some((
                         PathBuf::from(&info.path),

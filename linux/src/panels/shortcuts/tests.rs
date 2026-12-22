@@ -13,6 +13,7 @@ fn small() -> ShortcutsPanel {
         ShortcutsPanel::width_for(683.0),
         384.0 - 2.0 * theme::SETTINGS_INSET,
         &fake,
+        false,
     )
 }
 
@@ -22,6 +23,7 @@ fn large() -> ShortcutsPanel {
         ShortcutsPanel::width_for(1920.0),
         1080.0 - 2.0 * theme::SETTINGS_INSET,
         &fake,
+        false,
     )
 }
 
@@ -36,8 +38,9 @@ fn entry<'a>(groups: &'a [Group], description: &str) -> &'a Entry {
 #[test]
 fn the_table_becomes_groups_and_lines() {
     i18n::set_language(i18n::Lang::En);
-    let groups = groups();
-    assert_eq!(groups.len(), Topic::ALL.len());
+    let groups = groups(false);
+    // The keys of a 3D model are listed only while one is open.
+    assert_eq!(groups.len(), Topic::ALL.len() - 1);
     assert_eq!(groups[0].title, "Playback");
     let play = entry(&groups, "Play / pause");
     assert_eq!(
@@ -134,11 +137,11 @@ fn the_height_decides_the_scroll() {
 #[test]
 fn narrower_widths_use_fewer_columns() {
     i18n::set_language(i18n::Lang::En);
-    let wide = ShortcutsPanel::new(1000.0, 800.0, &fake);
-    let narrow = ShortcutsPanel::new(400.0, 800.0, &fake);
+    let wide = ShortcutsPanel::new(1000.0, 800.0, &fake, false);
+    let narrow = ShortcutsPanel::new(400.0, 800.0, &fake, false);
     assert_eq!(wide.columns(), 3);
     assert_eq!(narrow.columns(), 1);
-    let mut p = ShortcutsPanel::new(1000.0, 800.0, &fake);
+    let mut p = ShortcutsPanel::new(1000.0, 800.0, &fake, false);
     p.set_size(400.0, 800.0);
     assert_eq!(p.columns(), 1);
 }
@@ -197,7 +200,7 @@ fn items_follow_the_scroll_and_read_in_order() {
     assert_eq!(p.items()[1].rect.y, before - 100.0);
     assert_eq!(
         items.iter().filter(|i| i.is_title).count(),
-        Topic::ALL.len()
+        Topic::ALL.len() - 1
     );
     assert!(
         items
@@ -210,7 +213,7 @@ fn items_follow_the_scroll_and_read_in_order() {
 #[test]
 fn keys_sit_right_of_the_description_and_long_lists_drop_below() {
     i18n::set_language(i18n::Lang::En);
-    let groups = groups();
+    let groups = groups(false);
     let col = 293.0;
     let play = layout_entry(entry(&groups, "Play / pause"), col, &fake);
     assert_eq!(play.height, ENTRY_H);
@@ -266,7 +269,7 @@ fn wide_descriptions_widen_the_columns() {
             fake(t, f)
         }
     };
-    let p = ShortcutsPanel::new(1000.0, 800.0, &long);
+    let p = ShortcutsPanel::new(1000.0, 800.0, &long, false);
     assert_eq!(
         p.columns(),
         2,
@@ -305,7 +308,7 @@ pub(crate) fn render_png(dir: &str) {
             Face::Cap => crate::draw::paint::text_width(&widget, t, Font::BUTTON),
             Face::Desc => crate::draw::paint::text_width(&widget, t, Font::NOTE),
         };
-        let panel = ShortcutsPanel::new(at.w, at.h, &measure);
+        let panel = ShortcutsPanel::new(at.w, at.h, &measure, false);
         let snap = gtk::Snapshot::new();
         let backdrop = gtk::gdk::RGBA::new(0.35, 0.45, 0.55, 1.0);
         snap.append_color(&backdrop, &gtk::graphene::Rect::new(0.0, 0.0, w, h));
@@ -320,4 +323,15 @@ pub(crate) fn render_png(dir: &str) {
             &format!("{dir}/shortcuts-{}x{}.png", w as i32, h as i32),
         );
     }
+}
+
+#[test]
+fn a_model_has_a_shorter_list_with_its_own_keys() {
+    i18n::set_language(i18n::Lang::En);
+    let groups = groups(true);
+    let titles: Vec<&str> = groups.iter().map(|g| g.title.as_str()).collect();
+    assert!(titles.contains(&i18n::text(i18n::Key::ModelFiles)));
+    assert!(!titles.contains(&"Seeking"));
+    let panel = ShortcutsPanel::new(1000.0, 800.0, &fake, true);
+    assert!(panel.model_open);
 }

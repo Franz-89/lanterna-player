@@ -12,7 +12,7 @@ extension MainMenu {
             hasMedia: controls.hasMedia, loading: player()?.loading ?? false, profile: controls.profile, is360: controls.look.is360,
             canLevel: controls.look.canLevel, pip: window.isPip, casting: controls.cast.isActive, address: playsAddress,
             playlistCount: playlistCount, hasPrevious: controls.canStep(forward: false), hasNext: controls.canStep(forward: true),
-            slideshow: controls.state.slideshow, canMotion: controls.motionOffered, canRepeatAb: controls.canRepeatAb,
+            slideshow: controls.state.slideshow, canMotion: controls.motionOffered, model: controls.modelState, canRepeatAb: controls.canRepeatAb,
             chapterCount: UInt32(clamping: info?.chapters.count ?? 0),
             audioCount: UInt32(clamping: info?.tracks.filter { $0.kind == .audio }.count ?? 0),
             passthrough: controls.passthroughActive, muted: controls.state.muted)
@@ -35,6 +35,8 @@ extension MainMenu {
         case .repeatAb:
             item.title = controls.abLoop.menuTitle
             item.state = controls.abLoop != .off ? .on : .off
+        case .modelAutoRotate: item.state = controls.modelState?.autoRotate == true ? .on : .off
+        case .modelWireframe: item.state = controls.modelState?.wireframe == true ? .on : .off
         case .motion:
             item.title = Strings.text(controls.state.motion ? .motionStop : .motionPlay)
         case .shuffle: item.state = controls.shuffled && playlistCount > 1 ? .on : .off
@@ -83,6 +85,7 @@ extension MainMenu {
         state.canMotion = controls.motionOffered
         state.motion = controls.state.motion
         state.imageView = controls.imageViewState
+        state.model = controls.modelState
         state.logColors = controls.logColors
         if let settings = player()?.settings {
             state.slideshowIntervalSecs = settings.slideshowIntervalSecs

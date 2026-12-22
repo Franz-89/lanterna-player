@@ -7,7 +7,9 @@ use super::registry::PRODUCT_KEY;
 use super::registry::Removal;
 use super::registry::UNINSTALL_KEY;
 use super::registry::Value;
-use lanterna_core::media::formats::{AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS};
+use lanterna_core::media::formats::{
+    AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, MODEL_EXTENSIONS, VIDEO_EXTENSIONS,
+};
 use lanterna_kit::strings::{Key, Lang, text_in};
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -308,6 +310,7 @@ fn registry_plan_matches_inno_and_uninstall_metadata() {
         file_type_video: "Video".into(),
         file_type_audio: "Audio".into(),
         file_type_image: "Image".into(),
+        file_type_model: "Model".into(),
         app_description: "Player".into(),
         ..InstallOptions::default()
     };
@@ -342,42 +345,44 @@ fn registry_plan_matches_inno_and_uninstall_metadata() {
         name: "Language".into(),
         value: Value::String("ja".into()),
     });
-    // The picture class is newer than the frozen Inno script, so its entries are listed here.
+    // The picture and 3D model classes are newer than the frozen Inno script, so its entries are listed here.
     let string = |key: String, name: &str, data: &str| Entry {
         key,
         name: name.into(),
         value: Value::String(data.into()),
     };
-    let class = r"Software\Classes\Lanterna.ImageFile";
     let command = format!(r#""{}\lanterna.exe" "%1""#, dir.display());
     let icon = format!(r#""{}\lanterna.exe",0"#, dir.display());
-    for (key, name, data) in [
-        (class, "", "Image"),
-        (class, "FriendlyTypeName", "Image"),
-        (&format!(r"{class}\DefaultIcon"), "", &icon),
-        (
-            &format!(r"{class}\shell\open"),
-            "FriendlyAppName",
-            "Lanterna",
-        ),
-        (&format!(r"{class}\shell\open\command"), "", &command),
-    ] {
-        assert!(expected.insert(string(key.into(), name, data)));
-    }
-    for ext in IMAGE_EXTENSIONS {
-        let open_with = format!(r"Software\Classes\.{ext}\OpenWithProgids");
-        let supported = r"Software\Classes\Applications\lanterna.exe\SupportedTypes";
-        let associations = r"Software\Lanterna\Capabilities\FileAssociations";
-        assert!(expected.insert(string(open_with, "Lanterna.ImageFile", "")));
-        assert!(expected.insert(string(supported.into(), &format!(".{ext}"), "")));
-        // Pictures another program edits are only in "Open with", not on the Default apps page.
-        if !registry::OPEN_WITH_ONLY_EXTENSIONS.contains(ext) {
-            let entry = string(
-                associations.into(),
-                &format!(".{ext}"),
-                "Lanterna.ImageFile",
-            );
-            assert!(expected.insert(entry));
+    let newer = [
+        ("Lanterna.ImageFile", "Image", IMAGE_EXTENSIONS),
+        ("Lanterna.ModelFile", "Model", MODEL_EXTENSIONS),
+    ];
+    for (id, label, extensions) in newer {
+        let class = &format!(r"Software\Classes\{id}");
+        for (key, name, data) in [
+            (class, "", label),
+            (class, "FriendlyTypeName", label),
+            (&format!(r"{class}\DefaultIcon"), "", &icon),
+            (
+                &format!(r"{class}\shell\open"),
+                "FriendlyAppName",
+                "Lanterna",
+            ),
+            (&format!(r"{class}\shell\open\command"), "", &command),
+        ] {
+            assert!(expected.insert(string(key.into(), name, data)));
+        }
+        for ext in extensions {
+            let open_with = format!(r"Software\Classes\.{ext}\OpenWithProgids");
+            let supported = r"Software\Classes\Applications\lanterna.exe\SupportedTypes";
+            let associations = r"Software\Lanterna\Capabilities\FileAssociations";
+            assert!(expected.insert(string(open_with, id, "")));
+            assert!(expected.insert(string(supported.into(), &format!(".{ext}"), "")));
+            // Pictures another program edits are only in "Open with", not on the Default apps page.
+            if !registry::OPEN_WITH_ONLY_EXTENSIONS.contains(ext) {
+                let entry = string(associations.into(), &format!(".{ext}"), id);
+                assert!(expected.insert(entry));
+            }
         }
     }
     let uninstall = format!(r#""{}\lanterna-uninstall.exe""#, dir.display());
@@ -440,12 +445,17 @@ fn uninstall_plan_matches_inno_ownership_flags() {
     }
     expected.insert(Removal::Value(PRODUCT_KEY.into(), "Language".into()));
     expected.insert(Removal::Tree(UNINSTALL_KEY.into()));
-    expected.insert(Removal::Tree(r"Software\Classes\Lanterna.ImageFile".into()));
-    for ext in IMAGE_EXTENSIONS {
-        expected.insert(Removal::Value(
-            format!(r"Software\Classes\.{ext}\OpenWithProgids"),
-            "Lanterna.ImageFile".into(),
-        ));
+    for (id, extensions) in [
+        ("Lanterna.ImageFile", IMAGE_EXTENSIONS),
+        ("Lanterna.ModelFile", MODEL_EXTENSIONS),
+    ] {
+        expected.insert(Removal::Tree(format!(r"Software\Classes\{id}")));
+        for ext in extensions {
+            expected.insert(Removal::Value(
+                format!(r"Software\Classes\.{ext}\OpenWithProgids"),
+                id.into(),
+            ));
+        }
     }
     let mut actual = registry::uninstall_plan();
     // Beyond Inno's rules: the empty extension keys install may have created are removed too.
@@ -473,6 +483,7 @@ fn file_classes_never_share_an_extension_and_open_with_only_formats_are_pictures
         .iter()
         .chain(AUDIO_EXTENSIONS)
         .chain(IMAGE_EXTENSIONS)
+        .chain(MODEL_EXTENSIONS)
     {
         assert!(seen.insert(*ext), "{ext} is listed in two classes");
     }
@@ -482,7 +493,7 @@ fn file_classes_never_share_an_extension_and_open_with_only_formats_are_pictures
 }
 
 #[test]
-fn picture_registration_only_offers_lanterna() {
+fn picture_and_model_registration_only_offers_lanterna() {
     let plan = registry::install_plan(
         Path::new(r"C:\Test\Lanterna"),
         &InstallOptions::default(),
@@ -503,6 +514,8 @@ fn picture_registration_only_offers_lanterna() {
     };
     assert!(associations(".jpg"));
     assert!(associations(".heic"));
+    assert!(associations(".obj"));
+    assert!(associations(".glb"));
     assert!(!associations(".svg"));
     assert!(!associations(".psd"));
     assert!(plan.iter().any(|entry| entry.name == ".svg"));
@@ -615,6 +628,10 @@ fn registry_texts_follow_the_association_language() {
     assert_eq!(
         english.file_type_image,
         text_in(Lang::En, Key::FileTypeImage)
+    );
+    assert_eq!(
+        english.file_type_model,
+        text_in(Lang::En, Key::FileTypeModel)
     );
     assert_ne!(english.app_description, italian.install.app_description);
     // The saved installer language stays as it was while the app language decides the texts.

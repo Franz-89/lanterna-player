@@ -64,6 +64,7 @@ extension ControlsController {
             reschedule()
         }
         created.onPlayPlaylistItem = { [weak self] index, path in self?.playPlaylistItem(index: index, path: path) }
+        created.modelOpen = { [weak self] in self?.isModelScope ?? false }
         created.onLanguageChanged = { [weak self] in self?.onLanguageChanged?() }
         created.onRemoteLanguageChanged = { [weak self] in self?.createdPhoneRemote?.languageChanged() }
         created.onSettingChanged = { [weak self] row in

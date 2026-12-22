@@ -238,6 +238,8 @@ fn root(c: &Ctx) -> Vec<GearRow> {
     // The root of a picture is its own; the bar tells which one the file has.
     match s.facts.profile.bar {
         BarSet::Picture => return picture_root(c),
+        // Its profile has no gear.
+        BarSet::Model => return Vec::new(),
         BarSet::Timeline | BarSet::Compact => {}
     }
     let mut items = vec![

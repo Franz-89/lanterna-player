@@ -1,10 +1,10 @@
 import AppKit
 import LanternaCore
 
-/// The "Information" panel of a picture: the rows `Player.imageInfo()` reads from the file, in the overlay the
-/// settings and the Statistics share. Port of `windows/src/panels/image_info.rs`. Main thread only; the file is read
-/// on the command queue (`PlayerController.readImageInfo`), never from here, and the panel has no timer: it reads
-/// when it opens and when another picture loads.
+/// The "Information" panel of a picture or a 3D model: the rows `Player.imageInfo()` reads from the file, in the
+/// overlay the settings and the Statistics share. Port of `windows/src/panels/image_info.rs`. Main thread only; the
+/// file is read on the command queue (`PlayerController.readImageInfo`), never from here, and the panel has no
+/// timer: it reads when it opens and when another picture or model loads.
 final class ImageInfoPanel {
     private unowned let controls: ControlsController
     /// Changes whenever the panel opens or closes or another picture is read: a reading that comes back for an older
@@ -17,9 +17,9 @@ final class ImageInfoPanel {
 
     init(controls: ControlsController) { self.controls = controls }
 
-    /// The panel needs a picture: `imagePipeline` is the profile field that says one is open (still, animation or
-    /// converted).
-    static func offered(hasMedia: Bool, profile: MediaProfile) -> Bool { hasMedia && profile.imagePipeline }
+    /// The panel needs a picture or a 3D model: `info` is the profile field that says the open file has something to
+    /// show.
+    static func offered(hasMedia: Bool, profile: MediaProfile) -> Bool { hasMedia && profile.info }
 
     /// A reading is shown only for the opening of the panel and the load it was asked for, while the panel is open.
     static func accepts(askedRun: Int, run: Int, askedLoad: Int, load: Int?, isOpen: Bool) -> Bool {
@@ -82,8 +82,8 @@ final class ImageInfoPanel {
         controls.settingsPanel?.showImageInfo(rows: new)
     }
 
-    /// Another file loaded: another picture keeps the panel open with the rows of the old one until the new ones
-    /// arrive (no flash of dashes); anything that is not a picture closes it.
+    /// Another file loaded: another picture or model keeps the panel open with the rows of the old one until the new
+    /// ones arrive (no flash of dashes); anything that is not offered (a video, a song) closes it.
     func fileChanged() {
         guard isOpen else { return }
         if Self.offered(hasMedia: controls.hasMedia, profile: controls.profile) {

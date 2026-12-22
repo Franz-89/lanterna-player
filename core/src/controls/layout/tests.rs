@@ -1,9 +1,10 @@
 use super::*;
 
-const MODES: [BarMode; 4] = [
+const MODES: [BarMode; 5] = [
     BarMode::Timeline,
     BarMode::Compact,
     BarMode::Picture,
+    BarMode::Model,
     BarMode::Pip,
 ];
 
@@ -13,6 +14,7 @@ fn least(mode: BarMode) -> f32 {
         BarMode::Timeline => BAR_FULL_MIN_W,
         BarMode::Compact => 254.0,
         BarMode::Picture => 312.0,
+        BarMode::Model => 60.0,
         BarMode::Pip => 128.0,
     }
 }
@@ -251,6 +253,39 @@ fn a_picture_without_a_timeline_gets_a_bar_as_wide_as_its_buttons() {
     assert_eq!(motion.width, layout.width + 38.0 + 42.0);
     // What stays however narrow it gets.
     assert_eq!(ids(&at(still, 100.0)), [Slideshow, Settings, Fullscreen]);
+}
+
+#[test]
+fn a_model_has_its_files_its_view_and_full_screen_in_a_bar_of_their_width() {
+    let model = LayoutParams {
+        mode: BarMode::Model,
+        ..LayoutParams::default()
+    };
+    let wide = at(model, 900.0);
+    assert_eq!(wide.width, 294.0);
+    let lefts: Vec<_> = wide.controls.iter().map(|(id, r)| (*id, r.x)).collect();
+    assert_eq!(
+        lefts,
+        [
+            (Previous, 12.0),
+            (Next, 50.0),
+            (ResetView, 94.0),
+            (Turntable, 132.0),
+            (Wireframe, 170.0),
+            (Info, 208.0),
+            (Fullscreen, 246.0),
+        ]
+    );
+    assert_eq!(
+        leaving(model, 900),
+        [
+            (294, vec![Info]),
+            (256, vec![Wireframe]),
+            (218, vec![Turntable]),
+            (180, vec![ResetView]),
+            (142, vec![Previous, Next]),
+        ]
+    );
 }
 
 #[test]

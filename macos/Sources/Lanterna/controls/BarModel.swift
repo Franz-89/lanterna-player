@@ -47,6 +47,8 @@ struct BarModel: Equatable {
     /// Picture bar: the picture has a clip to play (a motion photo), and the clip plays.
     var canMotion = false
     var motionOn = false
+    /// The bar of a 3D model: the switches of the open one.
+    var modelView: ModelViewState?
 
     /// What the core reads: which controls can be used, which are on, their names and tooltips.
     var facts: BarFacts {
@@ -54,7 +56,7 @@ struct BarModel: Equatable {
             hasMedia: hasMedia, loading: loading, profile: profile, is360: is360, hasDuration: duration > 0, paused: paused,
             ended: ended, muted: muted, hasPrevious: hasPrevious, hasNext: hasNext, hasSubtitles: hasSubtitles,
             subtitlesOn: subtitlesOn, imageZoomed: zoomed, canSlideshow: canSlideshow, slideshow: slideshowOn,
-            canMotion: canMotion, motion: motionOn, imageInfoOpen: infoOpen, gearOpen: gearOpen,
+            canMotion: canMotion, motion: motionOn, imageInfoOpen: infoOpen, model: modelView, gearOpen: gearOpen,
             castAvailable: castAvailable, casting: casting, fullscreen: fullscreen, showRemaining: showRemaining)
     }
 }
