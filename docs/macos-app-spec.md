@@ -39,7 +39,7 @@ The picture rules are shared (`docs/core-spec.md`). On the Mac:
 
 - Pinch with the trackpad zooms at the pointer. Menu items show no key for Space, Z and R: they would clash with menu key equivalents.
 - HDR photos use the EDR layer: a gain-map photo is rendered for the headroom of the screen it is on, and goes back to SDR for captures.
-- `Info.plist` lists an `Image` document type (viewer, rank `Alternate`) with `public.image`, `public.camera-raw-image` and the UTI of each extension of `IMAGE_EXTENSIONS`, declared here for those the system lacks; Lanterna is offered in Open With and never becomes the default. The test in `EmptyOpenMenuTests.swift` keeps it in step with the core list.
+- `Info.plist` lists an `Image` document type (viewer, rank `Alternate`) with `public.image`, `public.camera-raw-image`, the system's types for the common pictures and a type declared here for each extension of `IMAGE_EXTENSIONS` the system lacks. System RAW types such as DNG are not named: the general RAW type covers them, and naming one would take the default from Preview; Lanterna is offered in Open With and never becomes the default. The test in `EmptyOpenMenuTests.swift` keeps it in step with the core list.
 
 ## Rejected approaches
 
