@@ -1,7 +1,7 @@
 //! The parts of the speech child processes that every application shares: the slot that holds the
 //! one running recognition server, a free loopback port, and the cancellable extraction of an
-//! audio chunk with ffmpeg. How a child is started, kept from outliving Lanterna and killed is the
-//! application's: it comes in through [`ManagedChild`] and the `spawn` argument of
+//! audio chunk with ffmpeg. How a child is kept from outliving Lanterna is the application's: it
+//! gives a [`TiedChild`] whatever ties the process to the app, and the `spawn` argument of
 //! [`extract_chunk_cancellable`].
 
 use std::ffi::OsString;
@@ -120,6 +120,97 @@ pub trait ManagedChild: Send + 'static {
     /// Kills the process; when [`ManagedChild::WAITS_FOR_EXIT`] is false the wait for it happens on
     /// a thread of its own, so the caller never blocks.
     fn kill(self);
+}
+
+/// How a server is started: its program, arguments, environment and where its output goes.
+pub struct ServerLaunch<'a> {
+    pub exe: &'a Path,
+    pub args: &'a [OsString],
+    /// Sets the variable when `Some` and removes it from the child's environment when `None`.
+    pub envs: &'a [(OsString, Option<OsString>)],
+    /// The file the output goes to; `None` drops it (an unread pipe would stall the server).
+    pub log: Option<&'a Path>,
+}
+
+impl ServerLaunch<'_> {
+    /// The command, ready to spawn once the application has added what its system needs. It runs in
+    /// the program's own folder, so that the libraries beside it are found.
+    pub fn command(&self) -> Command {
+        let mut cmd = Command::new(self.exe);
+        cmd.args(self.args).stdin(Stdio::null());
+        for (key, value) in self.envs {
+            match value {
+                Some(value) => cmd.env(key, value),
+                None => cmd.env_remove(key),
+            };
+        }
+        if let Some(dir) = self.exe.parent().filter(|d| !d.as_os_str().is_empty()) {
+            cmd.current_dir(dir);
+        }
+        let log = self
+            .log
+            .and_then(|path| std::fs::File::create(path).ok())
+            .and_then(|out| out.try_clone().ok().map(|err| (out, err)));
+        match log {
+            Some((out, err)) => cmd.stdout(Stdio::from(out)).stderr(Stdio::from(err)),
+            None => cmd.stdout(Stdio::null()).stderr(Stdio::null()),
+        };
+        cmd
+    }
+}
+
+/// A running server process and what ties it to the application (`tie`: a job object on Windows,
+/// nothing where the system or a watchdog does it). Dropping it kills the process and waits for it.
+pub struct TiedChild<T: Send + 'static = ()> {
+    child: Child,
+    tie: Option<T>,
+}
+
+impl<T: Send + 'static> TiedChild<T> {
+    pub fn new(child: Child, tie: T) -> TiedChild<T> {
+        TiedChild {
+            child,
+            tie: Some(tie),
+        }
+    }
+
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+}
+
+impl<T: Send + 'static> Drop for TiedChild<T> {
+    /// Always waits for the exit, so that a slot that has been emptied (by a cancellation on another
+    /// thread) never still has a child holding the model file.
+    fn drop(&mut self) {
+        // The tie goes first: a job object ends every process of the server, not only the first.
+        drop(self.tie.take());
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl<T: Send + 'static> ManagedChild for TiedChild<T> {
+    // Killed on a thread of its own: the window's thread never waits for a child that is slow to die.
+    const WAITS_FOR_EXIT: bool = false;
+
+    fn exited(&mut self) -> bool {
+        !matches!(self.child.try_wait(), Ok(None))
+    }
+
+    /// Kills the process now and waits for it on a thread of its own, so the caller never blocks on
+    /// a child that is slow to die (stuck in uninterruptible I/O). The thread only collects the exit
+    /// status.
+    fn kill(mut self) {
+        let _ = self.child.kill();
+        let spawned = std::thread::Builder::new()
+            .name("lanterna-speech-reaper".into())
+            .spawn(move || drop(self));
+        if let Err(e) = spawned {
+            // The closure (and the server in it) was dropped on this thread: it waited there.
+            log::warn!("speech: cannot start the reaper thread: {e}");
+        }
+    }
 }
 
 /// Where the running server of a session lives, so that another thread can kill it: killing it
