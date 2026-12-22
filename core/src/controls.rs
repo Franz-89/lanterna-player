@@ -24,7 +24,7 @@ pub use facts::{BarFacts, text_ids};
 pub use geometry::Rect;
 pub use layout::{BarLayout, LayoutParams, bar_layout, nearest_usable, slider_hit_rect};
 pub use place::BarSpace;
-pub use prompts::{PROMPT_PAD_X, Placed, PromptText, place_prompts};
+pub use prompts::{Placed, PromptText, place_prompts};
 pub use text::{rough_time_width, time_width, widest_times};
 pub use tooltip::{TooltipContent, TooltipLayout};
 pub use track::{fraction_at, track_segments};

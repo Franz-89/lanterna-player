@@ -12,8 +12,6 @@ use super::WidgetId::{self, *};
 use super::sizes::*;
 use super::{BarMode, Rect};
 
-/// The narrowest a volume slider is drawn while it opens.
-const VOLUME_MIN_W: f32 = 8.0;
 /// A bar that misses its width by a rounding error still fits.
 const ROUNDING: f32 = 0.01;
 /// How far the pointer area of a slider reaches past each end of its track, for the knob.
@@ -293,7 +291,7 @@ pub fn bar_layout(p: &LayoutParams) -> BarLayout {
         x += metrics.gap(left, Some(id));
         let w = row.width(id);
         // A slider that has only just started to open pushes the others but is too short to be drawn.
-        if id != Volume || w >= VOLUME_MIN_W {
+        if id != Volume || w >= BAR_VOLUME_MIN_W {
             controls.push((id, boxed(x, w, height(id))));
         }
         x += w;

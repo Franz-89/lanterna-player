@@ -4,7 +4,7 @@ use crate::draw::gfx::{Canvas, Result};
 use crate::draw::widgets::{Kind, Widget, WidgetId};
 use crate::platform::util::Rect;
 use crate::theme;
-use lanterna_core::controls::{PROMPT_PAD_X, PromptText, place_prompts};
+use lanterna_core::controls::{PromptText, place_prompts};
 use lanterna_core::media::chapters::ChapterKind;
 use lanterna_core::media::next_episode::COUNTDOWN_MS;
 use std::time::Instant;
@@ -107,7 +107,7 @@ impl PromptButton {
             c.rim(face, radius)?;
             c.text(
                 self.label,
-                r.inflate(-PROMPT_PAD_X, 0.0),
+                r.inflate(-theme::PROMPT_PAD_X, 0.0),
                 &c.fonts.button,
                 theme::INK,
             );
@@ -118,7 +118,7 @@ impl PromptButton {
         }
         if let Some(message) = self.message.as_deref() {
             lanterna_kit::controls::draw_honey_face(c, r, w.hot, w.pressed)?;
-            let text = r.inflate(-PROMPT_PAD_X, 0.0);
+            let text = r.inflate(-theme::PROMPT_PAD_X, 0.0);
             c.text(
                 self.label,
                 Rect {

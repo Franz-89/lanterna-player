@@ -107,6 +107,8 @@ bar_button_gap = 2.0
 # Between the groups of the bar, and between the speaker and the volume slider that opens beside it.
 bar_group_gap = 8.0
 bar_volume_gap = 4.0
+# The narrowest that slider is drawn while it opens.
+bar_volume_min_w = 8.0
 bar_icon_size = 24.0
 bar_volume_w = 64.0
 bar_knob_rest_r = 6.0
@@ -124,6 +126,8 @@ panel_icon_size = 20.0
 bar_slide = 11.0
 icon_size = 16.0
 play_icon_size = 20.0
+# From the text to the ends of the buttons above the bar (skip, next episode).
+prompt_pad_x = 16.0
 # ---- top bar
 top_h = 96.0
 top_pad_x = 24.0

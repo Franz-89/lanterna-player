@@ -38,6 +38,8 @@ impl Inner {
             WidgetId::Restore => self.leave_pip(),
             WidgetId::Close => self.window.close(),
             WidgetId::Seek | WidgetId::Volume => {}
+            // The empty window has widgets of its own.
+            WidgetId::OpenFile | WidgetId::Recent(_) => {}
         }
     }
 }

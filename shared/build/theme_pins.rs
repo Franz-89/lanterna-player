@@ -106,6 +106,8 @@ fn shared_values_equal_the_literals_they_replaced() {
     assert_eq!(BAR_BUTTON_GAP, 2.0);
     assert_eq!(BAR_GROUP_GAP, 8.0);
     assert_eq!(BAR_VOLUME_GAP, 4.0);
+    assert_eq!(BAR_VOLUME_MIN_W, 8.0);
+    assert_eq!(PROMPT_PAD_X, 16.0);
     assert_eq!(BAR_ICON_SIZE, 24.0);
     assert_eq!(BAR_VOLUME_W, 64.0);
     assert_eq!(BAR_KNOB_REST_R, 6.0);

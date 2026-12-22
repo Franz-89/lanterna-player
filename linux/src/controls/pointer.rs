@@ -5,11 +5,11 @@ use crate::app::state::Inner;
 use crate::app::state::alive;
 use crate::controls::layout;
 use crate::controls::layout::WidgetId;
-use crate::controls::volume::VolumeTrack;
 use crate::draw::anim::Target;
 use crate::{i18n, theme};
 use adw::prelude::*;
 use gtk::glib;
+use lanterna_core::controls::VolumeTrack;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -336,10 +336,13 @@ impl Inner {
                     self.scrub_seek(t);
                 }
             }
-            Drag::Volume if self.cast_active() => self.cast_set_volume((frac * 100.0).round()),
+            Drag::Volume if self.cast_active() => {
+                let v = VolumeTrack::new(rect.w, true).volume(frac as f32, dragging);
+                self.cast_set_volume(v);
+            }
             Drag::Volume => {
                 // Two parts: normal volume, then the boost to 130 % after the gap at 100 %.
-                let v = VolumeTrack::new(rect.w).volume(frac as f32, dragging);
+                let v = VolumeTrack::new(rect.w, false).volume(frac as f32, dragging);
                 self.controller.set_volume(v);
                 // Dragging the slider unmutes, like the keys and the wheel (all three apps).
                 if v > 0.0 && self.controller.state().muted {

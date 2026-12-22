@@ -6,8 +6,6 @@ use super::sizes::*;
 use super::text::rough_width;
 
 const GAP_ABOVE_BAR: f32 = 14.0;
-/// From the text to the ends of a button.
-pub const PROMPT_PAD_X: f32 = 16.0;
 const MIN_W: f32 = 112.0;
 /// The least space between the two buttons.
 const BETWEEN: f32 = 10.0;

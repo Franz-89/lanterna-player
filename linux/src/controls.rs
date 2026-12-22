@@ -19,4 +19,3 @@ pub(crate) mod tooltip;
 pub(crate) mod updates;
 pub(crate) mod video_area;
 pub(crate) mod visibility;
-pub(crate) mod volume;

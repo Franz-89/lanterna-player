@@ -1,14 +1,11 @@
-//! Keyboard mapping and wheel steps: GTK keys become keys of the core's keyboard table
+//! Keyboard mapping: GTK keys become keys of the core's keyboard table
 //! ([`lanterna_core::input`]), which says what each one does. The mapping here is pure: no GTK types.
 
 use crate::i18n;
 use lanterna_core::input::{self as core, Platform};
 
-mod wheel;
-
 pub(crate) use lanterna_core::input::{Command, Key, Mods};
 pub(crate) use lanterna_core::media::profile::KeyScope;
-pub(crate) use wheel::*;
 
 /// Maps a key press to a command for the media mode `scope`. `focus_active` is true while a
 /// control has the keyboard focus.
@@ -19,11 +16,6 @@ pub fn map_key(key: Key, mods: Mods, focus_active: bool, scope: KeyScope) -> Opt
 /// The text of the catalog entry `id`, for the core.
 pub fn text_of(id: &'static str) -> &'static str {
     i18n::text_named(id).unwrap_or(id)
-}
-
-/// The key in the tooltip of a bar button.
-pub fn tooltip_key(cmd: Command, scope: KeyScope) -> Option<String> {
-    core::tooltip_key(Platform::Linux, cmd, scope, &text_of)
 }
 
 /// The Latin character a key stands for when the layout is not Latin (Russian, Greek...): the

@@ -134,21 +134,6 @@ text_functions! {
     about_open_notices => AboutOpenNotices,
     about_tagline => AboutTagline,
     about_version => AboutVersion,
-    acc_elapsed => AccElapsed,
-    acc_fullscreen => AccFullscreen,
-    acc_mute => AccMute,
-    acc_next => AccNext,
-    acc_pause => AccPause,
-    acc_play => AccPlay,
-    acc_previous => AccPrevious,
-    acc_replay => AccReplay,
-    acc_seek => AccSeek,
-    acc_subtitles => AccSubtitles,
-    acc_cast => AccCast,
-    acc_total => AccTotal,
-    acc_unmute => AccUnmute,
-    acc_volume => AccVolume,
-    acc_windowed => AccWindowed,
     all_files => AllFiles,
     app_name => AppName,
     compass_north => CompassNorth,
@@ -182,10 +167,7 @@ text_functions! {
     osd_360_off => Osd360Off,
     osd_360_on => Osd360On,
     osd_360_unsupported => Osd360Unsupported,
-    picture_in_picture => PictureInPicture,
-    pip_close => PipClose,
     pip_keep_on_top_hint => PipKeepOnTopHint,
-    pip_restore => PipRestore,
     reset_view => ResetView,
     screenshot_failed => ScreenshotFailed,
     screenshot_saved => ScreenshotSaved,
@@ -207,7 +189,6 @@ text_functions! {
     settings_close => SettingsClose,
     settings_footnote => SettingsFootnote,
     settings_title => SettingsTitle,
-    subtitles_unavailable => SubtitlesUnavailable,
     shortcuts_close => ShortcutsClose,
     shortcuts_title => ShortcutsTitle,
     subtitle_files => SubtitleFiles,
@@ -270,11 +251,6 @@ pub fn seek_percent(percent: u8, time: &str) -> String {
 /// The remaining time as the bar shows it: a minus sign, then `m:ss`.
 pub fn remaining_time(secs: f64) -> String {
     messages::remaining_time(&word, secs)
-}
-
-/// The remaining-time text of an already formatted `time`.
-pub fn remaining_time_text(time: &str) -> String {
-    format_text(Key::RemainingTime, &[("time", time)])
 }
 
 /// A signed delay with the language's millisecond unit: "+100 ms", "\u{2212}50 ms", "0 ms".
