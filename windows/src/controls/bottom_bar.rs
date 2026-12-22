@@ -889,7 +889,9 @@ impl BottomBar {
         measured_elapsed_w: Option<f32>,
         measured_total_w: Option<f32>,
     ) -> bool {
-        let before = self.widgets.clone();
+        // Whether a widget changed, found widget by widget while applying: a copy of every widget
+        // (with its labels and tick lists) per state tick would cost more than it tells.
+        let changed = std::cell::Cell::new(false);
         let dur = v.duration.max(0.0);
         let zeros = if dur > 0.0 {
             fmt_bar_time(dur)
@@ -928,6 +930,7 @@ impl BottomBar {
             self.elapsed_w = next_elapsed_w;
             self.total_w = next_total_w;
             self.relayout();
+            changed.set(true);
         }
         let frac = |t: f64| {
             if dur > 0.0 {
@@ -938,7 +941,11 @@ impl BottomBar {
         };
         let set = |bar: &mut BottomBar, id: WidgetId, f: &dyn Fn(&mut Widget)| {
             if let Some(w) = bar.widget_mut(id) {
+                let old = w.clone();
                 f(w);
+                if *w != old {
+                    changed.set(true);
+                }
             }
         };
         let play_icon_s = if self.mode == BarMode::Audio {
@@ -1014,7 +1021,11 @@ impl BottomBar {
                 if (buffered - s.buffered).abs() >= min_step || buffered <= s.value {
                     s.buffered = buffered.max(s.value);
                 }
-                s.ticks = v.chapters.iter().map(|c| frac(*c)).collect();
+                let same_ticks = s.ticks.len() == v.chapters.len()
+                    && s.ticks.iter().zip(&v.chapters).all(|(t, c)| *t == frac(*c));
+                if !same_ticks {
+                    s.ticks = v.chapters.iter().map(|c| frac(*c)).collect();
+                }
                 s.loop_points = match v.ab_loop {
                     AbLoop::Off => None,
                     AbLoop::Point(a) => Some((frac(a), None)),
@@ -1137,7 +1148,7 @@ impl BottomBar {
                 size: icon_s,
             };
         });
-        before != self.widgets
+        changed.get()
     }
 
     pub fn draw(&self, c: &Canvas) -> Result<()> {

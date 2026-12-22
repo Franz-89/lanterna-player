@@ -5,9 +5,9 @@ description: How the Windows app shows video: mpv draws into a child window, and
 tags: [windows, video, mpv]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T13:38:09+01:00
+timestamp: 2026-12-22T15:59:51+01:00
 covers: [windows/src/video.rs, windows/src/video/engine.rs, windows/src/video/core_events.rs, windows/src/video/engine/**, windows/src/video/core_events/**]
-src_hash: 228fb03de0e2
+src_hash: 6f1f9b243a6c
 ---
 PURPOSE: Windows shows video through mpv's own window (`wid`), and keeps the UI thread free of libmpv: all player calls run on one worker thread, all core callbacks come back as queued events handled on the UI thread.
 ENTRY: windows/src/video/engine.rs `start` (worker spawn), `Engine::run`, `Engine::run_keyed`, `Engine::run_notify`, `Engine::open`; `Events::push`/`drain`; windows/src/video/core_events.rs `App::on_core_events`; window setup in windows/src/window.rs `create_windows`; boot in windows/src/main.rs `run`.
@@ -15,7 +15,7 @@ FLOW:
 1. Process start: `engine::start(libmpv, events)` spawns the worker, which maps libmpv into the process (`LIBMPV` static, ~30 ms) while the UI creates its windows.
 2. main.rs `window::create_windows` makes the main window and a child "container" (class `LanternaVideo`, black, `WS_DISABLED`). The container handle is sent as `BootParams.wid`.
 3. Worker builds `PlayerConfig` with `wid`, `gpu-api=d3d11`, `audio-fallback-to-null=yes` plus CLI `--mpv` options, creates `Player` with `UiListener`, opens the files from the command line, publishes the player and pushes `CoreEvent::Ready`. Then it pops jobs from the queue until `shutdown`, stops the player and posts `ShutdownDone`.
-4. UI thread → `Engine::run*(closure)`: job queue under a mutex + condvar. A keyed job (`run_keyed`, e.g. seek while scrubbing) replaces a not-yet-started job with the same key.
+4. UI thread → `Engine::run*(closure)`: job queue under a mutex + condvar. A keyed job (`run_keyed`, e.g. seek while scrubbing) replaces a not-yet-started job with the same key. A job that panics is logged and the worker goes on, so shutdown (which saves the resume position) still runs.
 5. Core thread → `UiListener` → `Events::push(CoreEvent)`; first push posts `WM_CORE` to the main window; wndproc calls `App::on_core_events`, which drains and dispatches (`on_state`, `on_loaded`, `on_ended`, `on_error`, ...).
 6. Explicit open that starts with an eligible Insta360 LRV → `CoreEvent::Insta360FullResolution` → UI starts the confirmation worker. The engine waits (polling the queue's `closed` flag every 50 ms) for the choice or shutdown, then opens the chosen path through the same playlist selection; on shutdown it sets the dialog's stop flag, which withdraws the dialog.
 DATA:

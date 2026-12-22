@@ -61,6 +61,9 @@ pub(crate) struct IntroState {
     mark: Option<Arc<IntroMark>>,
     /// What searches found so far, by episode identity and mark id.
     results: HashMap<(EpisodeIdentity, String), Option<Found>>,
+    /// The identity (path, size, change time) a worker read for each file it searched. Reading it
+    /// takes a disk access, so the window thread only looks it up here and never reads it.
+    identities: HashMap<PathBuf, EpisodeIdentity>,
     /// Marking and then searching the folder: stopped when the folder changes or the mark is cleared.
     scan: Option<Arc<AtomicBool>>,
     /// Looking for the intro in the open file.
@@ -141,7 +144,7 @@ impl IntroState {
 
     fn known_result(&self, path: &Path) -> Option<Option<Found>> {
         let mark = self.mark.as_ref()?;
-        self.result_for(EpisodeIdentity::read(path).ok()?, &mark.id)
+        self.result_for(self.identities.get(path)?.clone(), &mark.id)
     }
 
     pub(super) fn result_for(
@@ -150,6 +153,11 @@ impl IntroState {
         mark_id: &str,
     ) -> Option<Option<Found>> {
         self.results.get(&(episode, mark_id.to_owned())).copied()
+    }
+
+    /// Remembers the identity a worker read for `path`.
+    pub(super) fn record_identity(&mut self, path: &Path, episode: &EpisodeIdentity) {
+        self.identities.insert(path.to_path_buf(), episode.clone());
     }
 
     pub(super) fn record_result(
@@ -501,6 +509,7 @@ impl App {
                     mark.hash_count()
                 );
                 self.series.intro.results.clear();
+                self.series.intro.record_identity(&path, &episode);
                 self.series
                     .intro
                     .record_result(episode, &mark.id, Some(found));
@@ -544,10 +553,11 @@ impl App {
                     return;
                 }
                 log::info!("intro: {} -> {found:?}", path.display());
+                // The worker checked that the file still had this identity when it finished.
                 let apply = found.is_some()
                     && self.intro_file() == Some(path.as_path())
-                    && self.series.intro.applied.is_none()
-                    && EpisodeIdentity::read(&path).as_ref() == Ok(&episode);
+                    && self.series.intro.applied.is_none();
+                self.series.intro.record_identity(&path, &episode);
                 self.series.intro.record_result(episode, &mark.id, found);
                 if apply && let Some(found) = found {
                     self.intro_apply(found);
