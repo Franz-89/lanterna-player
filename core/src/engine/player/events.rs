@@ -90,47 +90,53 @@ impl Shared {
             if self.stop.load(Ordering::SeqCst) {
                 break;
             }
-            let mut dirty = false;
-            loop {
-                match self.mpv.wait_event(Duration::ZERO) {
-                    MpvEvent::None => break,
-                    MpvEvent::Shutdown => {
-                        self.stop_and_save();
-                        break;
-                    }
-                    ev => self.handle(ev, &mut dirty),
+            // A panic in one turn must not end the thread: no event would reach the apps again.
+            guarded("the event loop", || self.turn(&mut last_save));
+        }
+    }
+
+    /// One pass over what mpv reported and what the player has scheduled.
+    fn turn(self: &Arc<Self>, last_save: &mut Instant) {
+        let mut dirty = false;
+        loop {
+            match self.mpv.wait_event(Duration::ZERO) {
+                MpvEvent::None => break,
+                MpvEvent::Shutdown => {
+                    self.stop_and_save();
+                    break;
                 }
+                ev => self.handle(ev, &mut dirty),
             }
-            if dirty
-                || self.state_dirty.swap(false, Ordering::SeqCst)
-                || lock(&self.position_pace).flush_due(Instant::now())
-            {
-                self.notify_state();
-            }
-            self.check_slideshow();
-            self.check_sharper();
-            self.check_prefetch();
-            self.check_development();
-            self.check_hdr();
-            self.check_hdr_notice();
-            self.start_level_track();
-            let notice = lock(&self.projection_notice).take();
-            if let Some((generation, p)) = notice
-                && generation == lock(&self.file).generation
-            {
-                self.call_listener("on_projection_changed", |l| l.on_projection_changed(p));
-            }
-            self.expire_guard();
-            self.watch_speed();
-            self.check_bitstream();
-            if last_save.elapsed() >= SAVE_INTERVAL {
-                last_save = Instant::now();
-                let paused = lock(&self.state).paused;
-                if paused {
-                    self.flush_resume();
-                } else {
-                    self.save_resume();
-                }
+        }
+        if dirty
+            || self.state_dirty.swap(false, Ordering::SeqCst)
+            || lock(&self.position_pace).flush_due(Instant::now())
+        {
+            self.notify_state();
+        }
+        self.check_slideshow();
+        self.check_sharper();
+        self.check_prefetch();
+        self.check_development();
+        self.check_hdr();
+        self.check_hdr_notice();
+        self.start_level_track();
+        let notice = lock(&self.projection_notice).take();
+        if let Some((generation, p)) = notice
+            && generation == lock(&self.file).generation
+        {
+            self.call_listener("on_projection_changed", |l| l.on_projection_changed(p));
+        }
+        self.expire_guard();
+        self.watch_speed();
+        self.check_bitstream();
+        if last_save.elapsed() >= SAVE_INTERVAL {
+            *last_save = Instant::now();
+            let paused = lock(&self.state).paused;
+            if paused {
+                self.flush_resume();
+            } else {
+                self.save_resume();
             }
         }
     }

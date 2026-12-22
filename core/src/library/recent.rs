@@ -1,6 +1,6 @@
 //! Recently opened media, stored in `<data dir>/recent.json` alongside the resume table.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -237,17 +237,19 @@ impl RecentList {
         }
         let mut merged = self.entries.clone();
         if let StateFile::Bytes(bytes) = read_state_file(&self.path) {
-            let mut have: HashSet<OsString> = merged.iter().map(|e| recent_key(&e.path)).collect();
+            // Each path is resolved once: resolving can block on a network share.
+            let mut place: HashMap<OsString, usize> = HashMap::new();
+            for (i, e) in merged.iter().enumerate() {
+                place.entry(recent_key(&e.path)).or_insert(i);
+            }
             for theirs in parse_entries(&bytes).0 {
                 let key = recent_key(&theirs.path);
-                if have.contains(&key) {
-                    if let Some(ours) = merged.iter_mut().find(|e| recent_key(&e.path) == key)
-                        && ours.opened_at < theirs.opened_at
-                    {
-                        *ours = theirs;
+                if let Some(&i) = place.get(&key) {
+                    if merged[i].opened_at < theirs.opened_at {
+                        merged[i] = theirs;
                     }
                 } else if !self.known_keys.contains(&key) {
-                    have.insert(key);
+                    place.insert(key, merged.len());
                     merged.push(theirs);
                 }
             }

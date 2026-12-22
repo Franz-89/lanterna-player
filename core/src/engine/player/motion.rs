@@ -10,6 +10,9 @@ use super::*;
 /// How long the way back waits for mpv to leave the end of the clip.
 const LEAVE_END_TIMEOUT: Duration = Duration::from_millis(500);
 
+/// The clock of the picture counts as back at its start below this many seconds.
+const CLOCK_BACK: f64 = 0.1;
+
 /// What a playing clip changed in mpv, to put back.
 #[derive(Debug)]
 pub(super) struct Playing {
@@ -169,8 +172,13 @@ impl Shared {
             log::warn!("cannot put the clock of the picture back at 0: {e}");
         }
         // The file must have left its end before it may end: `keep-open` is what keeps it there.
+        // The seek is asked, not done: the clock of the picture is back at its start only when mpv
+        // has made it, and the state must not say the picture is back before.
         let left = Instant::now() + LEAVE_END_TIMEOUT;
-        while mpv.get_property_bool("eof-reached").unwrap_or(false) && Instant::now() < left {
+        while (mpv.get_property_bool("eof-reached").unwrap_or(false)
+            || mpv.get_property_f64("time-pos").unwrap_or(0.0) > CLOCK_BACK)
+            && Instant::now() < left
+        {
             std::thread::sleep(Duration::from_millis(5));
         }
         if let Err(e) = mpv.set_property_string("file-local-options/keep-open", &playing.keep_open)
@@ -182,20 +190,20 @@ impl Shared {
     /// Event thread: a property the clip changes changed. True when the clip is what changed it,
     /// and the state of the file must be left alone; the end of the clip brings the picture back.
     pub(super) fn motion_event(&self, name: &str, value: &MpvNode) -> bool {
-        if !matches!(
-            name,
-            "pause"
-                | "eof-reached"
-                | "aid"
-                | "paused-for-cache"
-                | "demuxer-cache-time"
-                | "audio-out-params/format"
-        ) {
+        if !is_clip_property(name) {
             return false;
         }
         let mut f = lock(&self.file);
         if f.motion_play.is_none() {
-            return false;
+            // A clip played on this file: the event may be one it caused that arrived after it was
+            // stopped (stopped soon after it started, or started again at once), with a value mpv
+            // has left since. A newer event carries the value of now, so the old one is dropped;
+            // the file lock keeps a clip from starting between the look and the answer.
+            return f.motion_tracks.is_some()
+                && self
+                    .mpv
+                    .get_property_node(name)
+                    .is_ok_and(|now| now != *value);
         }
         if name == "eof-reached" && matches!(value, MpvNode::Flag(true)) {
             self.stop_motion_locked(&mut f);
@@ -207,6 +215,19 @@ impl Shared {
     pub(super) fn motion_plays(&self) -> bool {
         lock(&self.file).motion_play.is_some()
     }
+}
+
+/// The properties a clip changes: while it plays they are its own.
+fn is_clip_property(name: &str) -> bool {
+    matches!(
+        name,
+        "pause"
+            | "eof-reached"
+            | "aid"
+            | "paused-for-cache"
+            | "demuxer-cache-time"
+            | "audio-out-params/format"
+    )
 }
 
 impl Player {
