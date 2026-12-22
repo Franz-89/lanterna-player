@@ -201,9 +201,19 @@ function renderPlayer() {
   if (pipEl) pipEl.hidden = !state.pip;
 }
 
+// The tour MP4 is attached once: when the player is first on screen, or at once when any input
+// asks to play it (Save-Data connections wait for that).
+let tourLoaded = false;
+function loadTour() {
+  if (tourLoaded || !videoEl) return;
+  tourLoaded = true;
+  videoEl.src = window.innerWidth < 900 ? 'media/tour-720.mp4' : 'media/tour-1080.mp4';
+}
+
 function togglePlay(fromUser = true) {
   if (!videoEl) return;
   if (videoEl.paused || videoEl.ended) {
+    loadTour();
     const p = videoEl.play();
     if (p && typeof p.catch === 'function') p.catch(() => renderPlayer());
     if (fromUser) {
@@ -312,20 +322,27 @@ function frameStep(dir) {
 if (videoEl) {
   videoEl.muted = true;
   videoEl.volume = state.volume / 100;
-  // Paint the poster before starting the MP4. A play gesture can start it sooner.
-  let loaded = false;
-  function loadTour() {
-    if (loaded) return;
-    loaded = true;
-    videoEl.autoplay = !motionPreference.matches;
-    videoEl.src = window.innerWidth < 900 ? 'media/tour-720.mp4' : 'media/tour-1080.mp4';
-    if (videoEl.autoplay) videoEl.play().catch(renderPlayer);
+  // Paint the poster first. The MP4 is fetched only once the player is on screen, never on
+  // Save-Data connections until something asks to play it, and it pauses while off screen.
+  const saveData = Boolean(navigator.connection && navigator.connection.saveData);
+  let autoPaused = false;
+  function autoplayTour() {
+    loadTour();
+    if (!motionPreference.matches) videoEl.play().catch(renderPlayer);
   }
-  requestAnimationFrame(() => requestAnimationFrame(loadTour));
-  winEl.addEventListener('pointerdown', loadTour, { once: true });
+  if ('IntersectionObserver' in window) {
+    new IntersectionObserver(entries => {
+      const visible = entries[entries.length - 1].isIntersecting;
+      if (visible && !tourLoaded) { if (!saveData) autoplayTour(); }
+      else if (visible && autoPaused && !motionPreference.matches) videoEl.play().catch(renderPlayer);
+      else if (!visible && tourLoaded && !videoEl.paused) { autoPaused = true; videoEl.pause(); }
+    }).observe(winEl);
+  } else if (!saveData) {
+    requestAnimationFrame(() => requestAnimationFrame(autoplayTour));
+  }
+  videoEl.addEventListener('play', () => { autoPaused = false; });
   motionPreference.addEventListener('change', () => {
     if (motionPreference.matches) {
-      videoEl.autoplay = false;
       videoEl.pause();
     }
   });
@@ -457,18 +474,33 @@ renderPlayer();
 
 /* ------------------------------------------------ 3. Keyboard deck & global page shortcuts (QA #2) */
 const controlsSection = document.getElementById('controls');
-const heroSection = document.getElementById('top');
 const keyButtons = [...document.querySelectorAll('.kbd-key[data-key]')];
 
-function isSectionVisibleOrFocused(el) {
-  if (!el) return false;
-  if (document.activeElement && el.contains(document.activeElement)) return true;
-  const r = el.getBoundingClientRect();
-  return r.bottom > 80 && r.top < window.innerHeight - 80;
+// The shortcuts belong to the player window and the keyboard section. They act while focus is
+// inside one of them, after a pointer press inside one of them, or in fullscreen; anywhere else
+// the page scrolls and the browser keeps its own shortcuts.
+let pointerInPlayer = false;
+function inPlayerArea(node) {
+  return Boolean(node && node.nodeType === 1 && ((winEl && winEl.contains(node)) || (controlsSection && controlsSection.contains(node))));
+}
+// A press inside the player arms the shortcuts; moving focus out, scrolling the page with the
+// wheel or touch, or the player leaving the screen disarms them, so PageDown and the arrows
+// scroll again.
+document.addEventListener('pointerdown', e => { pointerInPlayer = inPlayerArea(e.target); }, true);
+document.addEventListener('focusin', e => { if (!inPlayerArea(e.target)) pointerInPlayer = false; });
+document.addEventListener('wheel', () => { pointerInPlayer = false; }, { passive: true });
+document.addEventListener('touchmove', () => { pointerInPlayer = false; }, { passive: true });
+if ('IntersectionObserver' in window) {
+  const onScreen = new Set();
+  const areaObserver = new IntersectionObserver(entries => {
+    entries.forEach(en => (en.isIntersecting ? onScreen.add(en.target) : onScreen.delete(en.target)));
+    if (!onScreen.size) pointerInPlayer = false;
+  });
+  [winEl, controlsSection].forEach(el => el && areaObserver.observe(el));
 }
 
 function isPlayerContextActive() {
-  return isFullscreenActive() || isSectionVisibleOrFocused(heroSection) || isSectionVisibleOrFocused(controlsSection);
+  return isFullscreenActive() || inPlayerArea(document.activeElement) || pointerInPlayer;
 }
 
 function hitKeycap(code) {

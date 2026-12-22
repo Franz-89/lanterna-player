@@ -14,3 +14,7 @@ translation_local_unavailable = "このバージョンでは、このコンピ�
 # Reasons shown by the session while it keeps the computer awake
 inhibit_playing = "動画を再生中"
 inhibit_casting = "テレビにキャスト中"
+
+# Subtitles saved next to the video (the Flatpak cannot write there)
+setting_save_subtitles_sandboxed = "ここでは利用できません。Flatpakは動画と同じ場所に書き込めません。"
+osd_subtitles_not_saved = "字幕を動画と同じ場所に保存できませんでした。フォルダーは読み取り専用です。"

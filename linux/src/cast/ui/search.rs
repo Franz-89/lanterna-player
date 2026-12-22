@@ -131,12 +131,9 @@ impl Inner {
         ));
     }
 
-    /// Rebuilds the menus that list the TVs (the context menu only when it is not open).
+    /// Rebuilds the list of TVs; the main menu is built when it opens.
     pub(crate) fn refresh_cast_menus(self: &Rc<Self>) {
         self.refresh_cast_menu();
-        if !self.s.borrow().popover_open {
-            self.refresh_menu();
-        }
     }
 
     // ------------------------------------------------------------------ status

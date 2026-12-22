@@ -304,6 +304,13 @@ impl Player {
         self.inner.shown_projection().into()
     }
 
+    /// `shown_projection()` when the picture drawn now is a sphere, else `None`. A flat video is the common case of
+    /// the per-frame check and then crosses the bridge as a plain "nothing", without the whole record.
+    pub fn shown_sphere(&self) -> Option<Projection> {
+        let shown = self.inner.shown_projection();
+        shown.is_360().then(|| shown.into())
+    }
+
     /// Forces 360 on or off for the current file; `None` follows the file again. The listener's
     /// `on_projection_changed` reports the result.
     pub fn set_projection(&self, choice: Option<ProjectionOverride>) -> Res<()> {

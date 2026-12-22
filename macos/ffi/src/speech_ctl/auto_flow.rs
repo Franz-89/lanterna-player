@@ -500,10 +500,11 @@ impl Shared {
         self.host.settings_changed();
     }
 
-    fn auto_available(&self, inner: &Inner, st: &lc::PlaybackState) -> bool {
+    /// `cast` is asked of the host by the caller, before the state is locked.
+    fn auto_available(&self, inner: &Inner, st: &lc::PlaybackState, cast: bool) -> bool {
         auto::available(
             inner.media.is_some(),
-            self.host.cast_active(),
+            cast,
             inner.media.as_ref().map(|m| m.path.as_str()),
             st.path.as_deref(),
         )
@@ -511,9 +512,8 @@ impl Shared {
 
     /// Decides what to do now: nothing, ask, or start a translation. Called at every change that can matter.
     pub(super) fn check(&self) {
-        let st = self.player.state();
-        let settings = self.settings();
-        let cast = self.host.cast_active();
+        // The cheap guards come first: a file with nothing to decide must not pay for the settings of the
+        // app (a copy through the host) at every playback tick.
         {
             let inner = lock(&self.inner);
             let auto = &inner.auto;
@@ -528,11 +528,14 @@ impl Shared {
                 return;
             }
         }
+        let st = self.player.state();
+        let settings = self.settings();
+        let cast = self.host.cast_active();
         let target = self.translation_target();
         let step = {
             let mut guard = lock(&self.inner);
             let inner = &mut *guard;
-            let available = self.auto_available(inner, &st);
+            let available = self.auto_available(inner, &st, cast);
             let enabling = auto::may_setup(inner.auto.enabling, cast);
             if !available && !enabling {
                 return;
@@ -862,7 +865,7 @@ impl Shared {
             if setup_only {
                 auto::may_setup(inner.auto.enabling, cast)
             } else {
-                self.auto_available(&inner, &st)
+                self.auto_available(&inner, &st, cast)
             }
         };
         if lock(&self.inner).auto.loading || !allowed {

@@ -6,6 +6,7 @@ pub(crate) mod logging;
 pub(crate) mod mime;
 pub(crate) mod portal;
 pub(crate) mod power;
+pub(crate) mod sandbox;
 #[cfg(test)]
 pub(crate) mod test_support;
 pub(crate) mod timing;

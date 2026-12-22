@@ -31,7 +31,7 @@ fn unpacking_puts_the_files_in_the_target_once_the_marker_is_there() {
     let target = dir.path().join("whisper-runtime");
     std::fs::create_dir_all(&target).unwrap();
     std::fs::write(target.join("old.txt"), b"old").unwrap();
-    unpack(&zip, &target, "whisper-server.exe").unwrap();
+    unpack(&zip, &target, "whisper-server.exe", None).unwrap();
     assert_eq!(std::fs::read(target.join("whisper.dll")).unwrap(), b"dll");
     assert!(target.join("whisper-server.exe").is_file());
     assert!(
@@ -64,13 +64,13 @@ fn a_zip_without_the_marker_or_a_broken_one_leaves_no_folder() {
     let zip = make_zip(dir.path(), &[("other.txt", b"x")]);
     let target = dir.path().join("engine");
     assert!(
-        unpack(&zip, &target, "whisper-server.exe")
+        unpack(&zip, &target, "whisper-server.exe", None)
             .unwrap_err()
             .contains("not in the archive")
     );
     assert!(!target.exists() && !dir.path().join("engine.unpacking").exists());
     std::fs::write(&zip, b"this is not a zip").unwrap();
-    assert!(unpack(&zip, &target, "whisper-server.exe").is_err());
+    assert!(unpack(&zip, &target, "whisper-server.exe", None).is_err());
     assert!(!target.exists() && !dir.path().join("engine.unpacking").exists());
 }
 

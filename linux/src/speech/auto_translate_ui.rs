@@ -85,6 +85,9 @@ pub(crate) struct AutoUi {
     session_check: Option<CpuCheck>,
     /// The hardware is being read.
     hardware_reading: bool,
+    /// How often this opt-in met a start that found the computer not ready: it looks again once,
+    /// not forever.
+    not_ready: u8,
 }
 
 impl AutoUi {
@@ -104,6 +107,13 @@ impl AutoUi {
     fn opt_in_begins(&mut self) {
         self.opt_in += 1;
         self.enabling = true;
+        self.not_ready = 0;
+    }
+
+    /// A start of the opt-in found the computer not ready: true when it already did once before.
+    fn not_ready_again(&mut self) -> bool {
+        self.not_ready = self.not_ready.saturating_add(1);
+        self.not_ready > 1
     }
 
     /// The opt-in is over, whatever the reason; a run of an earlier one no longer owns it.
@@ -491,6 +501,8 @@ impl Inner {
             auto.reached_translation = false;
             (owned, auto.shutting_down)
         };
+        let not_ready_twice =
+            outcome == TOutcome::NotReady && self.auto.borrow_mut().not_ready_again();
         // A short translation can finish before the player acknowledges its first swap.
         if !matches!(outcome, TOutcome::Complete | TOutcome::UpTo) || !self.translation_present() {
             self.auto_show_subtitles();
@@ -498,6 +510,10 @@ impl Inner {
         // Only the opt-in this run was started under can be decided by its outcome.
         match auto::enable_result(owns_opt_in, outcome, stopped, shutting_down) {
             auto::EnableResult::Disable => self.auto_disable(),
+            // Looked at twice and still not ready: the opt-in gives up cleanly.
+            auto::EnableResult::Pending if not_ready_twice => {
+                self.auto.borrow_mut().enabling = false
+            }
             auto::EnableResult::Pending => {}
             auto::EnableResult::Done if owns_opt_in => self.auto.borrow_mut().enabling = false,
             auto::EnableResult::Done => {}
@@ -508,8 +524,15 @@ impl Inner {
         if !owns_opt_in && auto::too_slow_turns_option_off(outcome, option_on, shutting_down) {
             self.auto_disable();
         }
-        if outcome == TOutcome::Complete {
-            self.auto_refresh_engine();
+        match outcome {
+            // What was found missing may be there now (or the memory free again): the engine is
+            // looked at once more, and the opt-in goes on with the answer.
+            TOutcome::NotReady => {
+                self.auto_refresh_engine();
+                self.auto_probe();
+            }
+            TOutcome::Complete | TOutcome::TooSlow => self.auto_refresh_engine(),
+            _ => {}
         }
         self.sync_working();
         std::mem::take(&mut self.auto.borrow_mut().setup_only)

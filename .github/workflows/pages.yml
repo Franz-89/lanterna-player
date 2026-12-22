@@ -15,6 +15,7 @@ on:
     branches: [main, initial-development]
     paths:
       - "site/**"
+      - "tools/site_bundle.py"
       - ".github/workflows/pages.yml"
       - "linux/flatpak/build-repo.sh"
       - "linux/flatpak/lanterna-repo.gpg"
@@ -91,7 +92,10 @@ jobs:
       - name: Build the site with the signed Flatpak repository
         shell: bash
         run: |
-          cp -r site _site
+          # Only the files the three pages load: site/ also holds the design kit's demo pages,
+          # unused modules and tool state, which are not published.
+          python3 tools/site_bundle.py build site _site
+          python3 tools/site_bundle.py check site _site
           status=0
           bash linux/flatpak/build-repo.sh --bundles bundles --out _site/flatpak \
             --url "$FLATPAK_BASE_URL" --key-id "$FLATPAK_GPG_FPR" \

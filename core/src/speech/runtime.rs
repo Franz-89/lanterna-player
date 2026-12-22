@@ -89,6 +89,7 @@ pub fn resolve(src: &Sources) -> Resolution {
         .component
         .filter(|c| !src.flatpak && c.installed(src.models))
     {
+        component.adopt_unrecorded(src.models);
         return Resolution::Found(Engine {
             exe: component.main_file(src.models),
             gpu: true,

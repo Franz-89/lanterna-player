@@ -263,6 +263,12 @@ impl App {
             if self.loading || !self.has_media {
                 continue;
             }
+            // The phone saw the file of the last state it was sent: a command made for an earlier
+            // load never acts on the next one.
+            let current = self.info.as_ref().map(|i| i.loaded_at);
+            if !command_is_for_current_file(self.remote.media, current) {
+                continue;
+            }
             match command {
                 RemoteCommand::PlayPause => self.execute(Command::TogglePause),
                 RemoteCommand::SeekRelative(v) => self.execute(Command::SeekSecs(v)),
@@ -300,5 +306,26 @@ impl App {
             }
         }
         self.poll_phone_remote();
+    }
+}
+
+/// A phone command acts only when the phone saw the file that is loaded now: `shown` is the load of
+/// the last state published to it, `current` the load now.
+fn command_is_for_current_file(shown: Option<Instant>, current: Option<Instant>) -> bool {
+    shown.is_some() && shown == current
+}
+
+#[cfg(test)]
+mod command_tests {
+    use super::*;
+
+    #[test]
+    fn a_command_for_an_earlier_file_is_dropped() {
+        let first = Instant::now();
+        let second = first + std::time::Duration::from_secs(1);
+        assert!(command_is_for_current_file(Some(first), Some(first)));
+        assert!(!command_is_for_current_file(Some(first), Some(second)));
+        assert!(!command_is_for_current_file(None, Some(second)));
+        assert!(!command_is_for_current_file(None, None));
     }
 }

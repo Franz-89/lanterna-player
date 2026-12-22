@@ -901,7 +901,9 @@ impl BottomBar {
         measured_elapsed_w: Option<f32>,
         measured_total_w: Option<f32>,
     ) -> bool {
-        let before = self.widgets.clone();
+        // Whether a widget changed, found widget by widget while applying: a copy of every widget
+        // (with its labels and tick lists) per state tick would cost more than it tells.
+        let changed = std::cell::Cell::new(false);
         let dur = v.duration.max(0.0);
         let zeros = if dur > 0.0 {
             fmt_bar_time(dur)
@@ -940,6 +942,7 @@ impl BottomBar {
             self.elapsed_w = next_elapsed_w;
             self.total_w = next_total_w;
             self.relayout();
+            changed.set(true);
         }
         let frac = |t: f64| {
             if dur > 0.0 {
@@ -950,7 +953,11 @@ impl BottomBar {
         };
         let set = |bar: &mut BottomBar, id: WidgetId, f: &dyn Fn(&mut Widget)| {
             if let Some(w) = bar.widget_mut(id) {
+                let old = w.clone();
                 f(w);
+                if *w != old {
+                    changed.set(true);
+                }
             }
         };
         let play_icon_s = if self.mode == BarMode::Compact {
@@ -991,29 +998,37 @@ impl BottomBar {
             };
         });
         let clickable_time = v.has_media && dur > 0.0;
-        set(self, WidgetId::Elapsed, &|w| {
-            w.enabled = v.has_media;
-            w.clickable = clickable_time;
-            w.kind = Kind::Label {
-                text: fmt_bar_time(v.position),
-                right_aligned: false,
-            };
-        });
+        // The labels and the seek slider own heap data: they are compared with what is shown
+        // before anything is written, so an unchanged tick copies and allocates nothing for them.
+        let set_label = |bar: &mut BottomBar, id: WidgetId, text: String| {
+            if let Some(w) = bar.widget_mut(id) {
+                let same = w.enabled == v.has_media
+                    && w.clickable == clickable_time
+                    && matches!(&w.kind, Kind::Label { text: shown, right_aligned: false } if *shown == text);
+                if !same {
+                    w.enabled = v.has_media;
+                    w.clickable = clickable_time;
+                    w.kind = Kind::Label {
+                        text,
+                        right_aligned: false,
+                    };
+                    changed.set(true);
+                }
+            }
+        };
+        set_label(self, WidgetId::Elapsed, fmt_bar_time(v.position));
         let total_text = if v.show_remaining && dur > 0.0 {
             strings::remaining_time(dur - v.position)
         } else {
             fmt_bar_time(dur)
         };
-        set(self, WidgetId::Total, &|w| {
-            w.enabled = v.has_media;
-            w.clickable = clickable_time;
-            w.kind = Kind::Label {
-                text: total_text.clone(),
-                right_aligned: false,
-            };
-        });
-        set(self, WidgetId::Seek, &|w| {
-            w.enabled = v.has_media && dur > 0.0;
+        set_label(self, WidgetId::Total, total_text);
+        if let Some(w) = self.widget_mut(WidgetId::Seek) {
+            let enabled = v.has_media && dur > 0.0;
+            if w.enabled != enabled {
+                w.enabled = enabled;
+                changed.set(true);
+            }
             // time-pos arrives many times a second: move the knob and the buffered fill only by a
             // visible amount (a quarter dip, under half a pixel up to 200% scale), so an unchanged
             // picture costs no redraw. Matters in the audio window, where the bar never hides.
@@ -1021,19 +1036,31 @@ impl BottomBar {
             if let Some(s) = w.slider_mut() {
                 let (value, buffered) = (frac(v.position), frac(v.buffered));
                 if (value - s.value).abs() >= min_step || value == 0.0 || value == 1.0 {
+                    changed.set(changed.get() || s.value != value);
                     s.value = value;
                 }
                 if (buffered - s.buffered).abs() >= min_step || buffered <= s.value {
-                    s.buffered = buffered.max(s.value);
+                    let next = buffered.max(s.value);
+                    changed.set(changed.get() || s.buffered != next);
+                    s.buffered = next;
                 }
-                s.ticks = v.chapters.iter().map(|c| frac(*c)).collect();
-                s.loop_points = match v.ab_loop {
+                let same_ticks = s.ticks.len() == v.chapters.len()
+                    && s.ticks.iter().zip(&v.chapters).all(|(t, c)| *t == frac(*c));
+                if !same_ticks {
+                    s.ticks = v.chapters.iter().map(|c| frac(*c)).collect();
+                    changed.set(true);
+                }
+                let loop_points = match v.ab_loop {
                     AbLoop::Off => None,
                     AbLoop::Point(a) => Some((frac(a), None)),
                     AbLoop::Range(a, b) => Some((frac(a), Some(frac(b)))),
                 };
+                if s.loop_points != loop_points {
+                    s.loop_points = loop_points;
+                    changed.set(true);
+                }
             }
-        });
+        }
         let silent = v.muted || v.volume <= 0.5;
         set(self, WidgetId::Mute, &|w| {
             let ic = if silent {
@@ -1048,24 +1075,27 @@ impl BottomBar {
                 size: icon_s,
             };
         });
-        set(self, WidgetId::Volume, &|w| {
-            if let Some(s) = w.slider_mut() {
-                let max = if v.casting {
-                    f64::from(NORMAL_VOLUME)
-                } else {
-                    VOLUME_MAX
-                };
-                s.value = if v.muted {
-                    0.0
-                } else {
-                    (v.volume / max).clamp(0.0, 1.0) as f32
-                };
+        if let Some(w) = self.widget_mut(WidgetId::Volume)
+            && let Some(s) = w.slider_mut()
+        {
+            let max = if v.casting {
+                f64::from(NORMAL_VOLUME)
+            } else {
+                VOLUME_MAX
+            };
+            let value = if v.muted {
+                0.0
+            } else {
+                (v.volume / max).clamp(0.0, 1.0) as f32
+            };
+            let marks: &[f32] = if v.casting { &[] } else { &[NORMAL_FRACTION] };
+            if s.value != value || s.ticks != marks {
+                s.value = value;
                 s.ticks.clear();
-                if !v.casting {
-                    s.ticks.push(NORMAL_FRACTION);
-                }
+                s.ticks.extend_from_slice(marks);
+                changed.set(true);
             }
-        });
+        }
         set(self, WidgetId::Subtitles, &|w| {
             w.enabled = v.has_media && v.has_subtitles;
             w.active = v.has_subtitles && v.subtitles_on;
@@ -1149,7 +1179,7 @@ impl BottomBar {
                 size: icon_s,
             };
         });
-        before != self.widgets
+        changed.get()
     }
 
     pub fn draw(&self, c: &Canvas) -> Result<()> {

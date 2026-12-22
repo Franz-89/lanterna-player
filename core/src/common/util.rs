@@ -234,6 +234,24 @@ pub fn decode_hex_32(hex: &str) -> Option<[u8; 32]> {
     Some(out)
 }
 
+/// A zero-filled buffer of `len` bytes whose pages the system gives lazily (a header that promises
+/// gigabytes costs nothing until they are written), or `None` when the system refuses the size
+/// instead of the process aborting.
+#[allow(unsafe_code)]
+pub fn zeroed_bytes(len: usize) -> Option<Vec<u8>> {
+    if len == 0 {
+        return Some(Vec::new());
+    }
+    let layout = std::alloc::Layout::array::<u8>(len).ok()?;
+    // SAFETY: `layout` has a non-zero size. The pointer comes from the global allocator with the
+    // layout of `len` bytes of `u8` (alignment 1), is checked for null, and its bytes are zeroed,
+    // so a `Vec<u8>` of length and capacity `len` owns it and frees it with the same layout.
+    unsafe {
+        let ptr = std::alloc::alloc_zeroed(layout);
+        (!ptr.is_null()).then(|| Vec::from_raw_parts(ptr, len, len))
+    }
+}
+
 /// The bytes a normal user can still write on the volume that holds `path` (or, when `path` is
 /// not there yet, its nearest existing parent). `None` when the system does not say.
 pub fn free_space(path: &Path) -> Option<u64> {
@@ -252,6 +270,17 @@ fn free_space_of(dir: &Path) -> Option<u64> {
 #[cfg(not(unix))]
 fn free_space_of(_: &Path) -> Option<u64> {
     None
+}
+
+#[cfg(test)]
+mod zeroed_tests {
+    #[test]
+    fn a_zeroed_buffer_is_zero_and_an_absurd_size_is_refused() {
+        let v = super::zeroed_bytes(1000).unwrap();
+        assert_eq!((v.len(), v.iter().all(|&b| b == 0)), (1000, true));
+        assert!(super::zeroed_bytes(0).unwrap().is_empty());
+        assert!(super::zeroed_bytes(usize::MAX).is_none());
+    }
 }
 
 #[cfg(test)]
