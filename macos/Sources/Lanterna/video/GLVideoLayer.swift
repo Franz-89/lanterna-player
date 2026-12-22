@@ -85,11 +85,7 @@ final class GLVideoLayer: CAOpenGLLayer {
                     glClearColor(0, 0, 0, 1)
                     glClear(GLbitfield(GL_COLOR_BUFFER_BIT))
                 } else {
-                    pass.draw(
-                        .init(
-                            view: player.view(), stereo: projection.stereo, coverageH: projection.coverageH, coverageV: projection.coverageV,
-                            lenses: projection.lenses, eac: projection.eac, level: renderer.levelHorizon),
-                        width: width, height: height)
+                    pass.draw(.init(player: player, projection: projection, level: renderer.levelHorizon), width: width, height: height)
                 }
             } else {
                 // Always renders: the layer's buffer is fresh on every draw, so mpv redraws its last frame

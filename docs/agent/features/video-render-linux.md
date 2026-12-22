@@ -5,9 +5,9 @@ description: Linux video output in GTK4: GtkGLArea default path, optional Waylan
 tags: [linux, video, gtk, wayland]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T23:20:55+01:00
+timestamp: 2026-12-22T08:21:40+01:00
 covers: [linux/src/video/**, linux/src/video.rs]
-src_hash: c3369d749e91
+src_hash: faf424eacecb
 ---
 PURPOSE: show libmpv frames in a GTK4 window with the render API, by default through a `GtkGLArea`, optionally as dmabuf textures GTK can hand to a Wayland compositor without a copy.
 ENTRY: linux/src/video.rs `VideoView::new`, `set_player`, `release`, `redraw`, `new_file`, `set_video_size`; backends `glarea::GlAreaView`, `offload::OffloadView`; GL lookup linux/src/video/gl.rs; player created in linux/src/app/startup.rs `create_player` (`render_api = true`).
@@ -17,6 +17,7 @@ FLOW:
 3. Offload: `setup` checks the display is Wayland, makes an own GL context from the window surface, allocates a ring of GBM buffers (`dmabuf/gbm.rs`), imports them as EGL images/GL textures (`dmabuf/egl.rs`), tests the chain once with a black buffer; mpv draws into the next free target (`dmabuf/targets.rs`), GTK shows it as `GdkDmabufTexture` in a `GtkPicture` inside `GtkGraphicsOffload`.
 4. Any offload failure (setup or after frames) is reported once from the main loop → `Inner::fall_back` prints `video offload unavailable (...)`, switches to GLArea, keeps file and position; the video track is re-selected (`restore_video`) because freeing mpv's renderer turns video off.
 5. `Hooks` give the backends: `new_frame`, `attached` (player may open files; `attached_once` stops a re-attach from re-opening), `failure`, `video_size` (offscreen size for the 360 pass), `generation` (a failed 360 pass retries for each new file).
+6. Screenshots the app draws (`still.rs`, features/screenshots): both backends register a handler on `VideoFrame` (`set_still_handler`) that makes their context current and draws off screen.
 DATA: `Backend` enum (None, GlArea, Offload); `VideoFrame` custom widget wraps the child and sizes it.
 CONTRACT: core `Player::attach_gl_renderer`, `render_frame`, `report_swap` (features/playback-engine); `gl.rs` answers mpv's GL symbol lookups from the same API as GTK's context (GLX on X11 when GTK uses it, EGL otherwise).
 RULES:

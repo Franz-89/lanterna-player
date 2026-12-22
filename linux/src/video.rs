@@ -13,6 +13,7 @@ mod dmabuf;
 pub(crate) mod gl;
 mod glarea;
 mod offload;
+mod still;
 
 /// Draws the Insta360 samples as 360 views into PNG files (see `app::tests::render_png`).
 #[cfg(test)]
@@ -25,10 +26,14 @@ use std::sync::Arc;
 use gtk::glib;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
-use lanterna_core::Player;
+use lanterna_core::{Player, Still};
 
 use glarea::GlAreaView;
 use offload::OffloadView;
+use still::Picture;
+
+/// Draws a still for a screenshot (see `still`).
+type OnStill = Rc<dyn Fn(Still) -> Result<Picture, String>>;
 
 /// What a video path tells the view.
 #[derive(Clone)]
@@ -188,8 +193,8 @@ impl Inner {
     }
 
     fn use_glarea(self: &Rc<Self>) {
-        let view = GlAreaView::new(self.hooks());
         self.frame.set_handlers(None, None);
+        let view = GlAreaView::new(&self.frame, self.hooks());
         self.frame.set_child(Some(view.widget().upcast_ref()));
         if let Some(player) = self.player.borrow().clone() {
             view.set_player(player);
@@ -238,6 +243,8 @@ mod imp {
         pub on_resize: RefCell<Option<Rc<dyn Fn()>>>,
         /// Asked to draw now (see [`super::VideoFrame::request_redraw`]).
         pub on_redraw: RefCell<Option<Rc<dyn Fn()>>>,
+        /// Asked to draw a still for a screenshot.
+        pub on_still: RefCell<Option<OnStill>>,
     }
 
     #[glib::object_subclass]
@@ -310,6 +317,16 @@ impl VideoFrame {
     fn set_handlers(&self, on_resize: Option<Rc<dyn Fn()>>, on_redraw: Option<Rc<dyn Fn()>>) {
         *self.imp().on_resize.borrow_mut() = on_resize;
         *self.imp().on_redraw.borrow_mut() = on_redraw;
+    }
+
+    fn set_still_handler(&self, on_still: Option<OnStill>) {
+        *self.imp().on_still.borrow_mut() = on_still;
+    }
+
+    /// Has the current path draw `still`, now.
+    fn draw_still(&self, still: Still) -> Result<Picture, String> {
+        let on_still = self.imp().on_still.borrow().clone();
+        on_still.ok_or("no video path")?(still)
     }
 
     /// Runs the current path's redraw handler (the offload path draws outside GTK's frame cycle).

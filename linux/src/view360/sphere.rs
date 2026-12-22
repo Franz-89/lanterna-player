@@ -7,6 +7,7 @@
 //! record them, is blended from both lenses). Both video paths (GtkGLArea and offload) use it while the projection is
 //! 360; flat video keeps its single pass. Every method needs the GL context of the target current.
 
+use lanterna_core::video360::offscreen::texture_size;
 use lanterna_core::video360::projection::{IDENTITY, Rotation};
 use lanterna_core::{DualFisheye, EacLayout, Player, Projection, ProjectionKind, ViewState};
 
@@ -194,33 +195,19 @@ impl SpherePass {
         self.texture != 0
     }
 
-    /// The texture size for a video of `video` pixels: its size, shrunk to fit `limit`.
-    fn texture_size(video: (u32, u32), limit: i32) -> (i32, i32) {
-        let (w, h) = (video.0.max(1) as i32, video.1.max(1) as i32);
-        let cap = limit.max(1);
-        if w <= cap && h <= cap {
-            return (w, h);
-        }
-        let k = f64::from(cap) / f64::from(w.max(h));
-        (
-            ((f64::from(w) * k).round() as i32).max(1),
-            ((f64::from(h) * k).round() as i32).max(1),
-        )
-    }
-
-    /// Draws the current frame of `player` into framebuffer `target` (`width` x `height` pixels) as
-    /// the perspective view. mpv draws the flat picture into the offscreen texture first. `flip` is
-    /// true for a target whose first row is the top of the picture (a dmabuf). Returns whether mpv
-    /// reported a new frame.
-    pub fn render(
+    /// Draws the current frame into framebuffer `target` (`width` x `height` pixels) as the
+    /// perspective view. `flat` has mpv draw the flat picture first, into the offscreen framebuffer it
+    /// is given with its size. `flip` is true for a target whose first row is the top of the picture
+    /// (a dmabuf). Returns what `flat` returned.
+    pub fn render<T>(
         &mut self,
-        player: &Player,
         (view, projection, level): (ViewState, Projection, Rotation),
         video: (u32, u32),
         target: i32,
         (width, height): (i32, i32),
         flip: bool,
-    ) -> Result<bool, String> {
+        flat: impl FnOnce(i32, i32, i32) -> lanterna_core::Result<T>,
+    ) -> Result<T, String> {
         if self.broken {
             return Err("the 360 pass is not available".into());
         }
@@ -239,17 +226,17 @@ impl SpherePass {
                 video
             }
         });
-        let wanted = Self::texture_size(video, limit);
+        let (w, h) = texture_size(video, limit.max(1) as u32);
+        let wanted = (w as i32, h as i32);
         if wanted != self.size || self.texture == 0 {
             self.resize(wanted)?;
         }
         // mpv draws the flat picture, not flipped (its first row is the top of the picture, which
         // is v = 0 of the texture and of the shader's coordinates).
-        let new_frame = player
-            .render_frame(self.fbo as i32, self.size.0, self.size.1, false)
+        let drawn = flat(self.fbo as i32, self.size.0, self.size.1)
             .map_err(|e| format!("cannot draw the video: {e}"))?;
         self.draw(&view, &projection, level, target, (width, height), flip);
-        Ok(new_frame)
+        Ok(drawn)
     }
 
     fn draw(

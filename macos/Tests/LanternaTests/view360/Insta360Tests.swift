@@ -77,7 +77,7 @@ import Testing
         let fallback = CGSize(width: 5248, height: 2624)
         #expect(SpherePass.sourceSize(projection: p, fallback: fallback) == CGSize(width: 8192, height: 1344))
         #expect(SpherePass.sourceSize(projection: Look360Defaults.flat, fallback: fallback) == fallback)
-        #expect(SpherePass.textureSize(video: CGSize(width: 8192, height: 1344), limit: 4096) == (4096, 672))
+        #expect(textureSize(width: 8192, height: 1344, limit: 4096) == TextureSize(width: 4096, height: 672))
     }
 
     @Test func lensDistortionIsPaddedToFiveCoefficients() {

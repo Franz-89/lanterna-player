@@ -5,7 +5,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::mpsc::{Receiver, channel};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{JoinHandle, ThreadId};
 use std::time::{Duration, Instant};
 
@@ -37,6 +37,7 @@ use crate::video360::view360::ViewState;
 use crate::video360::view360::{self, FORCED_OPTIONS, shader_opts};
 use options::{bitstream_output, spdif_codecs};
 pub use statistics::PlaybackStatistics;
+pub use still::Still;
 pub use subtitles::{SECONDARY_SUBTITLE_MAX_POSITION, SECONDARY_SUBTITLE_POSITION};
 pub use transport::VOLUME_MAX;
 
@@ -64,6 +65,7 @@ mod render;
 mod speed_watch;
 mod state;
 mod statistics;
+mod still;
 mod subtitle_style;
 mod subtitles;
 mod transport;
@@ -304,6 +306,7 @@ impl Player {
             render: Mutex::new(None),
             render_host: Mutex::new(None),
             render_api: config.render_api,
+            surface: Mutex::new(None),
             mpv,
             listener,
             settings: Mutex::new(config.settings),
@@ -330,6 +333,8 @@ impl Player {
                 dynamic: None,
             }),
             v360_apply: Mutex::new(()),
+            still_options: Mutex::default(),
+            still_drawn: AtomicBool::new(false),
             shader_path,
             view_dirty: Mutex::new(false),
             view_cv: Condvar::new(),
