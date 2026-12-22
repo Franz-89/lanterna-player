@@ -129,43 +129,10 @@ pub fn insta360_twin_of(path: String) -> Option<String> {
     lc::video360::insta360::twin_of(Path::new(&path)).map(|p| p.to_string_lossy().into_owned())
 }
 
-/// Two-letter language code of the operating system.
-#[uniffi::export]
-pub fn os_language() -> String {
-    lc::os_language()
-}
-
-/// Extensions treated as video, lowercase without the dot.
-#[uniffi::export]
-pub fn video_extensions() -> Vec<String> {
-    lc::media::formats::VIDEO_EXTENSIONS
-        .iter()
-        .map(|e| e.to_string())
-        .collect()
-}
-
 /// Extensions of subtitle files, lowercase without the dot (the list every app's picker offers).
 #[uniffi::export]
 pub fn subtitle_extensions() -> Vec<String> {
     lc::media::formats::SUBTITLE_EXTENSIONS
-        .iter()
-        .map(|e| e.to_string())
-        .collect()
-}
-
-/// Extensions treated as audio, lowercase without the dot.
-#[uniffi::export]
-pub fn audio_extensions() -> Vec<String> {
-    lc::media::formats::AUDIO_EXTENSIONS
-        .iter()
-        .map(|e| e.to_string())
-        .collect()
-}
-
-/// Extensions treated as images, lowercase without the dot.
-#[uniffi::export]
-pub fn image_extensions() -> Vec<String> {
-    lc::media::formats::IMAGE_EXTENSIONS
         .iter()
         .map(|e| e.to_string())
         .collect()
@@ -223,12 +190,6 @@ pub fn keep_awake(
 ) -> Option<KeepAwake> {
     lc::media::profile::keep_awake(has_media, profile.into(), paused, eof_reached, slideshow)
         .map(Into::into)
-}
-
-/// Whether the path has a video or audio extension.
-#[uniffi::export]
-pub fn is_media_file(path: String) -> bool {
-    lc::media::formats::is_media_file(Path::new(&path))
 }
 
 /// Whether the picture carries a levelling the "Level horizon" setting can apply (the camera's motion data of a
@@ -431,12 +392,6 @@ pub fn screenshot_file_path(
 #[uniffi::export]
 pub fn resume_end_margin() -> f64 {
     lc::ResumeRules::default().end_margin
-}
-
-/// Whether two paths name the same file the way the recent list compares them.
-#[uniffi::export]
-pub fn same_recent_file(a: String, b: String) -> bool {
-    lc::library::recent::same_recent_file(Path::new(&a), Path::new(&b))
 }
 
 /// The repeat mode the repeat command switches to: off, the file, the folder, off again.

@@ -29,11 +29,6 @@ pub enum SleepAction {
 
 impl SleepAction {
     pub const ALL: [SleepAction; 4] = [Self::Pause, Self::Close, Self::Suspend, Self::Shutdown];
-
-    /// The actions that stop the PC and so get the countdown.
-    pub fn needs_countdown(self) -> bool {
-        matches!(self, Self::Suspend | Self::Shutdown)
-    }
 }
 
 /// What the timer waits for.

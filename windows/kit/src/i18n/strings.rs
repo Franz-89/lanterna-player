@@ -277,10 +277,6 @@ pub fn menu_shortcut(label: &str, shortcut: &str) -> String {
     )
 }
 
-pub fn bar_tooltip_with_key(label: &str, key: &str) -> String {
-    format_text(Key::BarTooltipWithKey, &[("label", label), ("key", key)])
-}
-
 pub fn seek_percent(percent: u8, time: &str) -> String {
     messages::seek_percent(&word, percent, time)
 }

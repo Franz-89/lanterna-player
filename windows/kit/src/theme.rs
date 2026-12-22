@@ -59,10 +59,6 @@ pub const SUBTITLE_BAR_GAP: f32 = 8.0;
 // Windows and Mac (`Theme.osdTopBelowTitle`, same 54) only: the Linux theme has no such constant.
 pub const OSD_BELOW_TITLE_TOP: f32 = 54.0;
 
-// ---- settings panel
-// Differs on the Mac: `Theme.chevronSize` is 12 there (an SF Symbol, not the Segoe glyph).
-pub const CHEVRON_SIZE: f32 = 13.0;
-
 // ---- timing
 // Windows only: not in the Linux or Mac theme.
 pub const OSD_HOLD_UPDATE: Duration = Duration::from_millis(4000);

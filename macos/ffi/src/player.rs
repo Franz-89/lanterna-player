@@ -389,11 +389,6 @@ impl Player {
         Ok(self.inner.toggle_motion()?)
     }
 
-    /// Whether the loaded picture has a clip `toggle_motion` can show now (not in a 360 view).
-    pub fn motion_available(&self) -> bool {
-        self.inner.motion_available()
-    }
-
     /// Tells the player whether the screen the picture is shown on shows HDR (`None` when it does not).
     /// A photo with a gain map (`ImageDetails.hdr`) is then shown in HDR once its own picture is on
     /// screen, and `PlayerListener.on_hdr_picture_changed` tells when it takes the picture's place or

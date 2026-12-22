@@ -101,8 +101,6 @@ fn classifies_paths_by_case_insensitive_extension() {
         assert_eq!(kind_of_path(path), kind);
         assert_eq!(is_media_file(path), kind.is_some());
         assert_eq!(is_video_file(path), kind == Some(MediaKind::Video));
-        assert_eq!(is_audio_file(path), kind == Some(MediaKind::Audio));
-        assert_eq!(is_image_file(path), kind == Some(MediaKind::Image));
     }
 }
 

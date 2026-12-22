@@ -5,7 +5,7 @@
 //! `shared/theme/theme.toml` by `build.rs` and included below under the names they always had. What stays
 //! here exists only on Linux (and Windows), or has another value on the Mac.
 //!
-//! Most of these are consumed by the overlay widgets of later steps.
+//! The generated list is the one of all three apps, so each app leaves part of it unused.
 #![allow(dead_code)]
 
 use std::time::Duration;
@@ -75,10 +75,8 @@ pub const VIEW_RESET_ANIM: Duration = Duration::from_millis(250);
 /// Linux only: the least time between two keyframe seeks while the seek bar is dragged.
 pub const SCRUB_INTERVAL: Duration = Duration::from_millis(50);
 
-// ---- fonts (first available family wins)
+// ---- fonts
 // Windows and Linux only: the Mac uses the system font and SF Symbols (`FONT_COMPASS` is a literal 11 in `Theme.compassFont`).
-pub const UI_FONTS: &[&str] = &["Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI"];
-pub const ICON_FONTS: &[&str] = &["Segoe Fluent Icons", "Segoe MDL2 Assets"];
 pub const FONT_COMPASS: f32 = 11.0;
 
 /// Window and video surface background: black from the very first frame, so nothing flashes.

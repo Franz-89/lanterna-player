@@ -59,11 +59,7 @@ fn end_of_playlist_waits_for_the_last_file() {
 }
 
 #[test]
-fn only_suspend_and_shutdown_get_a_countdown() {
-    assert!(!SleepAction::Pause.needs_countdown());
-    assert!(!SleepAction::Close.needs_countdown());
-    assert!(SleepAction::Suspend.needs_countdown());
-    assert!(SleepAction::Shutdown.needs_countdown());
+fn the_default_sleep_action_pauses() {
     assert_eq!(SleepAction::default(), SleepAction::Pause);
 }
 
