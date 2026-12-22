@@ -5,7 +5,7 @@ description: Which files Lanterna treats as video, audio or subtitles by extensi
 tags: [core, media, formats]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T13:38:09+01:00
+timestamp: 2026-12-22T14:03:46+01:00
 covers: [core/src/media.rs, core/src/media/formats.rs, core/src/media/formats/**, core/src/media/commands.rs, core/src/media/profile.rs, core/src/common.rs, core/src/common/text.rs, macos/Sources/Lanterna/platform/MediaFiles.swift]
 src_hash: 38b1d55c42da
 ---
@@ -32,9 +32,9 @@ RULES:
 - Extensions are stored lowercase without the dot; comparison ignores ASCII case.
 - `MediaProfile` = one row per kind with the abilities that depend on the kind (subtitles, seek preview, screenshot, PiP, frame step, click to pause, aspect, fill, rotate, 360, log colors, speech, series, auto-hide). Apps store the profile of the loaded file (`for_info`) and gate a feature on its field, never on the kind. The audio flag of each app only means "compact audio layout" (features/audio-mode). `Default` (empty window) rules nothing out: `has_media` does.
 - `capabilities` = profile field && `has_media`; `log_colors` needs media, settled (not loading) and a video profile; `fill_screen` and `rotate` also need flat (not 360) and settled (not loading) media; `shuffle` needs >1 playlist entry; `playlist` is off in PiP.
-- Linux desktop file MimeType lists mime types, not extensions, and has no entry for insv/osv/lrv: those files do not offer Lanterna from the Linux file manager (macOS registers insv and osv document types in Info.plist; Windows associates every extension of both lists).
+- Linux desktop file MimeType lists mime types, not extensions: insv, osv, lrv and 360 are offered through the shared video/mp4 type, and extensions without a shared type do not offer Lanterna from the file manager (macOS registers insv and osv document types in Info.plist; Windows associates every extension of the three lists). Pictures: the table also maps every `IMAGE_EXTENSIONS` entry, and all three platforms only offer Lanterna for them, never as the default.
 GOTCHAS:
-- A new extension must also be mapped on Linux (`.desktop` MimeType) and macOS (Info.plist `CFBundleDocumentTypes`) by hand; only Windows follows the core lists automatically.
+- A new extension must also be mapped on Linux (`linux/src/platform/mime.rs`, `.desktop` MimeType, metainfo) and macOS (Info.plist `CFBundleDocumentTypes`) by hand; only Windows follows the core lists automatically. The Linux and macOS tests fail when a list drifts.
 - A file mpv cannot play but whose extension is listed opens, then fails at load (`OpenRefused`/error event); a playable file with an unlisted extension is not selectable in pickers or playlists.
 - `common.rs` re-exports helpers for several features (`write_atomic`, `sweep_stale_tmp`, download, resume rule, window geometry); only `text` is owned by this card.
 CHANGE: new extension → formats.rs lists (+ tests in formats/tests.rs) → Linux `.desktop`, macOS `Info.plist` if the type should be offered by the OS. New menu rule → commands.rs `CommandContext`/`CommandCapabilities`, then each app's menu build. New ability that depends on the kind → a `MediaProfile` field. Verify: `cargo test -p lanterna-core media::`.

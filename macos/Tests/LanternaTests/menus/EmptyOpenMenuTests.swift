@@ -159,9 +159,17 @@ import Testing
             let identifier = try #require(declared[ext] ?? UTType(filenameExtension: ext)?.identifier, "no UTI for .\(ext)")
             #expect(listed.contains(identifier), ".\(ext) (\(identifier)) missing from CFBundleDocumentTypes")
         }
+        // Pictures: the type is listed itself, or the system's type for the extension conforms to a listed one
+        // (`public.image`, `public.camera-raw-image`), which Launch Services honours.
+        let listedTypes = listed.compactMap { UTType($0) }
+        for ext in MediaFiles.imageExtensions {
+            let identifier = try #require(declared[ext] ?? UTType(filenameExtension: ext)?.identifier, "no UTI for .\(ext)")
+            let conforming = UTType(identifier).map { type in listedTypes.contains { type.conforms(to: $0) } } ?? false
+            #expect(listed.contains(identifier) || conforming, ".\(ext) (\(identifier)) missing from CFBundleDocumentTypes")
+        }
     }
 
-    /// The Mac lists must stay equal (same order) to the core's `VIDEO_EXTENSIONS` and `AUDIO_EXTENSIONS`, which
+    /// The Mac lists must stay equal (same order) to the core's `VIDEO_EXTENSIONS`, `AUDIO_EXTENSIONS` and `IMAGE_EXTENSIONS`, which
     /// the Windows app and the folder playlist use, so the two cannot drift apart again.
     @Test func extensionsMatchCoreLists() throws {
         let coreURL = URL(fileURLWithPath: #filePath)
@@ -172,11 +180,14 @@ import Testing
             let start = try #require(source.range(of: "\(name): &[&str] ="))
             let rest = source[start.upperBound...]
             let end = try #require(rest.range(of: "];"))
-            return rest[..<end.lowerBound].split(separator: "\"").enumerated().filter { $0.offset % 2 == 1 }.map { String($0.element) }
+            // Extensions only some platforms decode (`#[cfg(windows)]`) are not in the Mac list.
+            let body = rest[..<end.lowerBound].split(separator: "\n").filter { !$0.contains("#[cfg(") }.joined(separator: "\n")
+            return body.split(separator: "\"").enumerated().filter { $0.offset % 2 == 1 }.map { String($0.element) }
         }
         #expect(!(try list("VIDEO_EXTENSIONS")).isEmpty)
         #expect(MediaFiles.videoExtensions == (try list("VIDEO_EXTENSIONS")))
         #expect(MediaFiles.audioExtensions == (try list("AUDIO_EXTENSIONS")))
+        #expect(MediaFiles.imageExtensions == (try list("IMAGE_EXTENSIONS")))
     }
 
     /// The audio document type exists, is a viewer like the video one, and every audio extension reaches it.
@@ -187,5 +198,17 @@ import Testing
         #expect(audio["CFBundleTypeRole"] as? String == video["CFBundleTypeRole"] as? String)
         #expect(audio["LSHandlerRank"] as? String == video["LSHandlerRank"] as? String)
         #expect((audio["LSItemContentTypes"] as? [String])?.contains("public.audio") == true)
+    }
+
+    /// Pictures are only offered: a viewer with the `Alternate` rank never becomes the default for a type, and
+    /// the document type reaches every picture through `public.image` and `public.camera-raw-image`.
+    @Test func imageDocumentTypeOnlyOffersTheApp() throws {
+        let (_, docTypes) = try infoPlistDocumentTypes()
+        let image = try #require(docTypes.first { $0["CFBundleTypeName"] as? String == "Image" })
+        #expect(image["CFBundleTypeRole"] as? String == "Viewer")
+        #expect(image["LSHandlerRank"] as? String == "Alternate")
+        let types = image["LSItemContentTypes"] as? [String] ?? []
+        #expect(types.contains("public.image") && types.contains("public.camera-raw-image"))
+        #expect(docTypes.allSatisfy { $0["LSHandlerRank"] as? String == "Alternate" })
     }
 }

@@ -1,0 +1,25 @@
+# Lanterna core: shared product rules
+
+The rules every app follows because they live in `lanterna-core` (`core/`). Per-app specs: [Windows](windows-app-spec.md), [macOS](macos-app-spec.md), [Linux](linux-app-spec.md). Checks for a person: [user-checks.md](user-checks.md). Code-level detail: `docs/agent/`.
+
+## Pictures
+
+The image viewer opens still pictures and animations in the player window, with the controls of a photo instead of those of a video. The format list is `IMAGE_EXTENSIONS` in `core/src/media/formats.rs`; content decides the format, the extension only when a format has no signature.
+
+- **Opening.** Any route that opens a video opens a picture: Open, drag and drop, command line, "Open with", recent files of the folder. A file mpv cannot show gets the usual error notice. Camera RAW shows its embedded JPEG first and the developed picture replaces it without a jump; JPEG XL, SVG, cursors and JPEG XR are converted once and cached.
+- **Mixed folders.** Opening a photo lists the photos and videos of its folder in natural order; opening a video lists only the videos, a song only the audio. A photo's motion clip is not an entry of its own. Dropping several files makes one playlist of them; with audio among them the pictures are left out, since they are usually album covers.
+- **Keys.** Left and Right: previous and next. Space: slideshow. Z: fit or actual size. + and -: zoom by 1.25. Ctrl+0 (Command+0 on macOS): fit. R and Shift+R: rotate a quarter turn. I: information panel. L: motion clip. Double click: full screen. The wheel zooms by 1.2 per notch at the pointer; a drag moves an enlarged picture, otherwise the window.
+- **Bar.** Previous, Next, Play/Pause (animations only), time and seek (animations longer than 10 seconds), Zoom, Rotate, Motion (only with a clip), Slideshow, Info, Settings, Full screen. Narrow windows hide items in a fixed order.
+- **Zoom.** A picture is shown fitted: big ones shrink, small ones are never enlarged. Zooming out ends at fit; the maximum is at least 8 times. Every load and every rotation starts at fit.
+- **Slideshow.** A picture stays for the interval (setting, 1 to 3600 seconds, default 5), at least one pass of its animation. A video in the folder plays to its end. At the end of the list the slideshow wraps when repeat is on, otherwise stops. Zoom, pan and rotation restart the wait. Next and Previous keep it running.
+- **360 photos.** A picture with panorama metadata opens as a 360 view with the keys and gestures of 360 video; Zoom and Rotate of the bar are off there.
+- **Motion photos.** A phone photo with a clip (Google, Samsung, iPhone Live Photo with its `.mov`, HEIF and AVIF) offers Motion: it plays the clip once with sound and shows the photo again.
+- **HDR photos.** A photo with a gain map is shown in HDR on a screen that reports headroom; on any other screen, and in screenshots and copies, it is the SDR picture.
+- **Information panel.** Name, format, dimensions, file size, frames, date taken, camera, lens, exposure, focal length, and whether the photo has a place. Coordinates are never shown. The panel reads the metadata without decoding the picture.
+- **Remembered state.** Nothing is remembered for a picture: no resume position, recent entry, rotation or zoom.
+- **Power.** A still picture lets the display sleep; a slideshow, a playing animation or a motion clip keeps it awake like a video.
+- **Not supported.** Casting a picture to a TV; JPEG XR outside Windows; reading a gain map inside HEIC; HDR output on Linux; editing or saving pictures.
+
+## File associations
+
+Every app registers Lanterna for the video, audio and picture extensions of the core lists so that it is offered in "Open with" and in the system's default-apps list. Lanterna never makes itself the default for a type and never changes the user's choice. SVG, SVGZ and PSD, which another program normally edits, are in "Open with" only on Windows.

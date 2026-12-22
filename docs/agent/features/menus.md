@@ -5,9 +5,9 @@ description: Context menu and application menus built from one plain-data model 
 tags: [menus, context-menu, menu-bar]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T12:37:03+01:00
+timestamp: 2026-12-22T14:03:46+01:00
 covers: [windows/src/menus.rs, windows/src/menus/**, macos/Sources/Lanterna/menus/**, macos/Tests/LanternaTests/menus/**, linux/src/menus.rs, linux/src/menus/**]
-src_hash: b7cba8c00c96
+src_hash: c18e28b927b7
 ---
 PURPOSE: every player action reachable by mouse or keyboard menu: tracks, subtitles, playback speed/repeat, video (aspect, rotate, 360), cast, speech, open/recent, settings, About, Picture-in-Picture. One model describes the entries as plain data, so structure, order, checks and enabled state are unit tested without a toolkit; each platform only renders it natively.
 ENTRY:
@@ -38,6 +38,7 @@ RULES:
   - Linux: `GtkPopoverMenu` from a fresh `GMenu` per opening, shared by the context menu and the title-bar menu button. No "Always on top" (Wayland has no such request; the app tells the user when PiP starts). Accelerator strings are hints only; keys are handled by the window controller, which is suspended while a popover is open.
 - Linux: Playback ends with a Sleep timer submenu (`menus::sleep_entries`; radios for the setting and the action, `player.sleep-setting` / `player.sleep-action`, label shows minutes left and the T key); Suspend and Shut down are left out when `MenuState.sleep.can_*` is false. A Series intro submenu (`intro_submenu`, `MenuState.intro: IntroMenu`; actions `player.mark-intro-start` / `mark-intro-end` / `clear-intro`) sits before it: start is enabled for a fingerprintable file, end only after a start in the same file (its label carries the start time), Forget while a mark, a scan or a pending start exists.
 GOTCHAS:
+- macos/Tests/LanternaTests/menus/EmptyOpenMenuTests.swift also holds `FileAssociationTests`: `Info.plist` document types must reach every video, audio and picture extension, be viewers with rank `Alternate`, and the Mac lists must equal the core's (system/build-macos).
 - Windows Playback groups "Series intro" (`intro_submenu`: mark start, mark end with the start time, forget) and "Sleep timer" (`sleep_submenu`: duration and action radios, remaining time while running) ahead of the phone remote entry.
 - `Action::DelayValue` / `.delayValue` is a display-only disabled line.
 - Linux `popover.rs` rebuilds the model on `watch_popover` open and `relabel_menus` on language change; stateful radio/check items are `GAction`s whose state is refreshed (`checked_targets`).
