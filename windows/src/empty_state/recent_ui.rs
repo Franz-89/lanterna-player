@@ -2,11 +2,10 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::{self, Sender};
-use std::time::{Duration, Instant};
 
-use lanterna_core::library::recent_tracker::{Progress, RecentTracker};
-use lanterna_core::{MediaInfo, PlaybackState, RecentEntry, RecentList};
+use lanterna_core::library::recent_tracker::RecentTracker;
+use lanterna_core::library::recent_worker::{Request, Worker, now};
+use lanterna_core::{MediaInfo, PlaybackState, RecentEntry};
 
 use crate::app::{App, WM_RECENT_THUMBS};
 use crate::controls::osd::Osd;
@@ -16,69 +15,28 @@ use crate::draw::widgets::WidgetId;
 use crate::empty_state::empty::resume_position;
 use crate::video::engine::{CoreEvent, Events};
 
-enum Request {
-    Refresh(u64),
-    Touch(Progress, u64),
-    Clear(u64),
-    Stop,
-}
-
 #[derive(Default)]
 pub(crate) struct History {
     pub entries: Vec<RecentEntry>,
     generation: u64,
-    worker: Option<Sender<Request>>,
+    worker: Option<Worker>,
     tracker: RecentTracker,
     pending_first_touch: bool,
     thumbs: Option<ThumbWorker>,
 }
 
-/// Monotonic time for the tracker: the time since the first call.
-fn recent_now() -> Duration {
-    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-    START.get_or_init(Instant::now).elapsed()
-}
-
-fn start_history(dir: PathBuf, events: Arc<Events>) -> Option<Sender<Request>> {
-    let (tx, rx) = mpsc::channel();
-    let worker = std::thread::Builder::new()
-        .name("lanterna-recent".into())
-        .spawn(move || {
-            let mut list = RecentList::load(&dir);
-            while let Ok(request) = rx.recv() {
-                let (generation, changed) = match request {
-                    Request::Refresh(generation) => {
-                        // The list itself is not trimmed: files on a drive that is away stay in it.
-                        (generation, false)
-                    }
-                    Request::Touch(progress, generation) => {
-                        let path = std::path::absolute(&progress.path).unwrap_or(progress.path);
-                        list.touch(&path, progress.position, progress.duration);
-                        (generation, true)
-                    }
-                    Request::Clear(generation) => {
-                        list.clear();
-                        (generation, true)
-                    }
-                    Request::Stop => break,
-                };
-                if changed && let Err(e) = list.save() {
-                    log::warn!("cannot save recent files: {e}");
-                }
-                events.push(CoreEvent::Recent {
-                    generation,
-                    entries: list.existing_entries(),
-                });
-            }
-            events.push(CoreEvent::RecentStopped);
-        });
-    match worker {
-        Ok(_) => Some(tx),
-        Err(e) => {
-            log::warn!("cannot start recent-files thread: {e}");
-            None
-        }
-    }
+fn start_history(dir: PathBuf, events: Arc<Events>) -> Option<Worker> {
+    let listed = Arc::clone(&events);
+    Worker::start(
+        dir,
+        move |generation, entries| {
+            listed.push(CoreEvent::Recent {
+                generation,
+                entries,
+            })
+        },
+        move || events.push(CoreEvent::RecentStopped),
+    )
 }
 
 /// The rows of Continue watching: unfinished files, newest first. Finished ones stay in Open recent.
@@ -97,8 +55,8 @@ impl App {
         if self.recent.worker.is_none() {
             self.recent.worker = start_history(self.data_dir.clone(), Arc::clone(&self.events));
         }
-        if let Some(tx) = &self.recent.worker {
-            let _ = tx.send(request);
+        if let Some(worker) = &self.recent.worker {
+            worker.send(request);
         }
     }
 
@@ -196,7 +154,7 @@ impl App {
         if !self.settings.remember_recent {
             return;
         }
-        if let Some(progress) = self.recent.tracker.track(state, recent_now()) {
+        if let Some(progress) = self.recent.tracker.track(state, now()) {
             self.send_recent(Request::Touch(progress, self.recent.generation));
         }
     }
@@ -219,7 +177,7 @@ impl App {
         self.stop_recent_thumbs();
         self.record_recent_progress();
         let remember = self.settings.remember_recent && !self.opts.measure;
-        let loaded = self.recent.tracker.loaded(info, remember, recent_now());
+        let loaded = self.recent.tracker.loaded(info, remember, now());
         if let Some(pos) = loaded.seek_to {
             self.engine
                 .run("continue watching", move |p| p.seek_absolute(pos));
@@ -265,6 +223,6 @@ impl App {
         self.recent
             .worker
             .take()
-            .is_some_and(|tx| tx.send(Request::Stop).is_ok())
+            .is_some_and(|worker| worker.stop().is_some())
     }
 }

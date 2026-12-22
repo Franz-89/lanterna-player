@@ -152,19 +152,17 @@ impl Shared {
             };
             let spoken = self.settings().speech_language;
             let file = speech::file_session();
-            let (events, dirs) = (Arc::clone(&self.events), self.dirs.clone());
+            let (events, subtitles) = (Arc::clone(&self.events), self.dirs.subtitles.clone());
             let spawned = std::thread::Builder::new()
                 .name("lanterna-speech-cache".into())
                 .spawn(move || {
-                    worker::check_cache(
-                        &events,
-                        &dirs,
-                        Path::new(&path),
-                        &path,
+                    let lookup = worker::Lookup {
+                        path,
                         file,
-                        index,
-                        spoken.as_deref(),
-                    );
+                        audio_index: index,
+                        spoken,
+                    };
+                    events.push(worker::look_up(&subtitles, lookup));
                 });
             if let Err(e) = spawned {
                 log::warn!("speech: cannot look for generated subtitles: {e}");

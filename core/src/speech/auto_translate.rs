@@ -7,6 +7,18 @@
 use super::lang::is_same_language;
 use super::planner::GAP_EPS;
 
+/// What the local translation engine looks like on this computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Local {
+    /// It cannot translate here at all (no engine to be had, or no model fits the hardware).
+    pub unavailable: bool,
+    /// It can start without a download: the engine and the model are installed and, on the
+    /// processor, the processor check did not fail.
+    pub ready: bool,
+    /// The next run checks the processor first (processor path, no verdict yet).
+    pub calibrates: bool,
+}
+
 /// A trimmed subtitle language tag, if it names a known language.
 pub fn known_language(tag: Option<&str>) -> Option<&str> {
     let tag = tag?.trim();

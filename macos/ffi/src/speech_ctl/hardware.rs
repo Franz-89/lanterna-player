@@ -50,32 +50,32 @@ pub struct HardwareState {
 
 fn state_for(hw: &Hardware) -> HardwareState {
     let cap = Capacity {
-        gpu: hw.gpu,
-        vram: hw.vram,
+        gpu: hw.gpu.kind,
+        vram: hw.gpu.vram,
     };
     let light = models::availability(TranslationModel::Light, &cap);
     let accurate = models::availability(TranslationModel::Accurate, &cap);
     HardwareState {
-        chip: if hw.gpu == Gpu::Discrete {
-            hw.name.clone()
+        chip: if hw.gpu.kind == Gpu::Discrete {
+            hw.gpu.name.clone()
         } else {
             String::new()
         },
-        memory_gb: ((hw.ram_total as f64) / (GIB as f64)).round() as u32,
-        has_gpu: hw.gpu == Gpu::Discrete,
+        memory_gb: ((hw.cpu.ram_total as f64) / (GIB as f64)).round() as u32,
+        has_gpu: hw.gpu.kind == Gpu::Discrete,
         accurate_may_slow_down: light.is_ok()
             && accurate.is_ok()
-            && hw.vram < models::AUTO_ACCURATE_VRAM,
+            && hw.gpu.vram < models::AUTO_ACCURATE_VRAM,
         light: light.into(),
         accurate: accurate.into(),
-        speech_accurate_fits: models::speech_accurate_fits(hw.gpu, hw.vram),
+        speech_accurate_fits: models::speech_accurate_fits(hw.gpu.kind, hw.gpu.vram),
     }
 }
 
 /// This Mac, as the settings panel shows it. Read once per session.
 #[uniffi::export]
 pub fn hardware_state() -> HardwareState {
-    state_for(gpu::hardware())
+    state_for(&gpu::hardware())
 }
 
 #[cfg(test)]

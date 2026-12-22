@@ -15,6 +15,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use lanterna_core as lc;
+use lanterna_core::speech::cache::lookup_translation;
+use lanterna_core::speech::translate_worker;
 
 use super::{Inner, Shared, SpeechMessage, lc_track, lock, resolve_track_source, subtitle_source};
 use crate::speech::auto::{
@@ -64,10 +66,10 @@ pub(super) struct AutoState {
     pub(super) session: Option<u64>,
     setup_only: bool,
     covered: Vec<(f64, f64)>,
-    probe: u64,
+    pub(super) probe: u64,
     probing: bool,
     /// The engine's files are missing (known after the probe).
-    missing: Option<bool>,
+    pub(super) missing: Option<bool>,
     request: u64,
     lookup: CacheLookup<(Option<SubtitleSource>, String)>,
     /// The source of a partial translation that is shown: the rest is translated from it.
@@ -75,6 +77,8 @@ pub(super) struct AutoState {
     /// Counts file loads: a question or a lookup belongs to one of them.
     file_gen: u64,
     question: Option<OpenQuestion>,
+    /// Starts of this opt-in that found the engine not ready after all: it is looked at again once.
+    not_ready: u8,
     pub(super) loading: bool,
     pub(super) shutting_down: bool,
     settings_open: bool,
@@ -83,6 +87,18 @@ pub(super) struct AutoState {
 }
 
 impl AutoState {
+    /// The user opted in (the settings switch or the question).
+    fn opt_in_begins(&mut self) {
+        self.enabling = true;
+        self.not_ready = 0;
+    }
+
+    /// A start was not ready: true when that already happened once in this opt-in, which then gives up.
+    fn not_ready_again(&mut self) -> bool {
+        self.not_ready = self.not_ready.saturating_add(1);
+        self.not_ready > 1
+    }
+
     /// Only a worker's Track event confirms that setup succeeded. A player
     /// acknowledgement can also belong to a cached partial translation.
     fn track_produced(&mut self, session: u64) -> bool {
@@ -386,7 +402,7 @@ impl Shared {
         self.update_settings(settings);
         {
             let mut inner = lock(&self.inner);
-            inner.auto.enabling = true;
+            inner.auto.opt_in_begins();
             inner.auto.file.asked = true;
         }
         self.check();
@@ -450,9 +466,11 @@ impl Shared {
             .name("lanterna-translate-probe".into())
             .spawn(move || {
                 // A Mac that cannot translate locally has nothing to look for: it is never ready.
-                let missing = model.is_none_or(|model| translate::local_missing(&root, model));
+                let missing =
+                    model.is_none_or(|model| translate_worker::parts_missing(&root, model));
                 events.push(SpeechEvent::Translate(TranslateEvent::Readiness {
                     request,
+                    model,
                     missing,
                 }));
             });
@@ -704,7 +722,7 @@ impl Shared {
                     SubtitleSource::Setup => None,
                 };
                 let hit = tag.and_then(|tag| {
-                    translate::check_cache(&dirs, Path::new(&path), &target, &tag, duration)
+                    lookup_translation(&dirs.subtitles, Path::new(&path), &target, &tag, duration)
                 });
                 let complete = hit.as_ref().is_some_and(|(_, complete)| *complete);
                 let srt = hit.map(|(srt, _)| srt);
@@ -971,10 +989,19 @@ impl Shared {
         }
         match auto::enable_result(enabling, outcome, stopped, shutting_down) {
             auto::EnableResult::Disable => self.auto_disable(),
+            // Looked at twice and still not ready: the opt-in gives up cleanly.
+            auto::EnableResult::Pending
+                if outcome == TOutcome::NotReady && lock(&self.inner).auto.not_ready_again() =>
+            {
+                lock(&self.inner).auto.enabling = false
+            }
             auto::EnableResult::Pending => {}
             auto::EnableResult::Done => lock(&self.inner).auto.enabling = false,
         }
-        if missing == Some(true) && outcome == TOutcome::Complete {
+        // After a start that was not ready, what the last look said is wrong: without another one the same
+        // start would follow at every change of the playback.
+        if (missing == Some(true) && outcome == TOutcome::Complete) || outcome == TOutcome::NotReady
+        {
             self.auto_downloaded();
         }
         std::mem::take(&mut lock(&self.inner).auto.setup_only)

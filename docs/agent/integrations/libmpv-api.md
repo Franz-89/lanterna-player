@@ -5,7 +5,7 @@ description: How core loads and drives libmpv through its C client API: dynamic 
 tags: [libmpv, ffi, unsafe, mpv]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T21:15:44+01:00
+timestamp: 2026-12-22T21:22:53+01:00
 covers: [core/src/engine/mpv.rs, core/src/engine/mpv/node.rs, core/src/engine/mpv/tests.rs, core/tests/common/mpv.rs]
 src_hash: 72d2c5ac6ed4
 ---
@@ -29,7 +29,7 @@ CONTRACT:
 RULES:
 - A synchronous command or property call waits for mpv's playback thread, which is busy for about 100 ms after FILE_LOADED (decoders, audio output): read in the `on_preloaded` hook or observe instead. `blocking_calls_since_event` counts such calls of the current thread since `wait_event` last returned, for tests.
 - `secondary-sid` is observed as a string like `sid`. Secondary delay, scale, visibility and position use mpv's file-local options.
-- `unsafe` is allowed only in `core/src/engine/mpv.rs` (`#![allow(unsafe_code)]`, `core` denies it elsewhere); every `unsafe` block carries a `// SAFETY:` comment.
+- The libmpv `unsafe` is all in `core/src/engine/mpv.rs` (`#![allow(unsafe_code)]`; `core` denies it by default, system/architecture lists the exceptions); every `unsafe` block carries a `// SAFETY:` comment.
 - Every function pointer is used only while its `MpvLib` is alive: each `Mpv` holds an `Arc<MpvLib>`.
 - `mpv_wait_event` is never called concurrently on one handle; the client API is otherwise thread-safe. Strings given to libmpv are NUL-terminated `CString`s (an interior NUL → `InvalidArgument`); strings from libmpv are copied immediately.
 - The wakeup callback and every callback into Rust run under `catch_unwind`: a panic must not unwind into C.

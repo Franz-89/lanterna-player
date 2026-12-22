@@ -2,15 +2,9 @@
 
 use super::*;
 
-// right under it, then the heading and the rows.
-pub(super) const TITLE_H: f32 = 38.0;
-pub(super) const BUTTON_Y: f32 = 46.0;
-pub(super) const BUTTON_H: f32 = 36.0;
-pub(super) const HEADING_Y: f32 = 106.0;
-pub(super) const HEADING_H: f32 = 21.0;
-pub(super) const ROWS_Y: f32 = 134.0;
-pub(super) const ROW_PITCH: f32 = 46.0;
-pub(super) const BOTTOM_PAD: f32 = 6.0;
+pub(super) use lanterna_core::common::start_screen::{
+    BUTTON_H, BUTTON_Y, HEADING_H, HEADING_Y, ROW_PITCH, ROWS_Y, TITLE_H,
+};
 
 /// The focused part (0 is the button, `n` is row `n - 1`) kept inside the `rows` shown now: a
 /// window that shrank after the focus moved must not leave it on a row that is gone.
@@ -20,12 +14,7 @@ pub fn clamp_focus(item: usize, rows: usize) -> usize {
 
 /// How many of `entries` rows fit in a window of this size; 0 shows the plain start screen.
 pub fn visible_rows(client: (f32, f32), entries: usize) -> usize {
-    let room = client.1 - 16.0 - ROWS_Y - BOTTOM_PAD;
-    if room < ROW_PITCH {
-        0
-    } else {
-        entries.min((room / ROW_PITCH) as usize)
-    }
+    lanterna_core::common::start_screen::visible_rows(client.1, entries)
 }
 
 /// Where everything of the start screen with Continue watching sits in a window of `w` x `h`.
@@ -44,7 +33,7 @@ pub fn recent_layout(w: f32, h: f32, entries: usize) -> Option<RecentLayout> {
         return None;
     }
     let width = theme::EMPTY_W.min((w - 20.0).max(1.0));
-    let height = ROWS_Y + entries as f32 * ROW_PITCH + BOTTOM_PAD;
+    let height = lanterna_core::common::start_screen::block_height(entries);
     let (x, y) = (((w - width) / 2.0).round(), ((h - height) / 2.0).round());
     let button_w = theme::EMPTY_BUTTON_W.min(width);
     Some(RecentLayout {
@@ -119,7 +108,7 @@ pub fn osd_top(h: f32, header_visible: bool, rows: usize) -> f32 {
     let above = if rows == 0 {
         (h - theme::EMPTY_H) / 2.0 + theme::LANTERN_TOP
     } else {
-        ((h - (ROWS_Y + rows as f32 * ROW_PITCH + BOTTOM_PAD)) / 2.0).round()
+        ((h - lanterna_core::common::start_screen::block_height(rows)) / 2.0).round()
     };
     normal.min(above - theme::OSD_PILL_H - 8.0).max(6.0)
 }

@@ -2,7 +2,7 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use lanterna_core::engine::mpv::{Mpv, MpvLib};
 use lanterna_core::{CastServer, ServerConfig};
@@ -55,7 +55,7 @@ pub fn serve_folder(folder: &Path, ranges: bool) -> String {
     base
 }
 
-fn answer(mut stream: TcpStream, folder: &PathBuf, ranges: bool) -> std::io::Result<()> {
+fn answer(mut stream: TcpStream, folder: &Path, ranges: bool) -> std::io::Result<()> {
     let mut lines = BufReader::new(stream.try_clone()?).lines();
     let request = lines.next().unwrap_or_else(|| Ok(String::new()))?;
     let mut range = None;

@@ -29,12 +29,12 @@ use crate::panels::settings::ModelsView;
 use crate::speech::auto::{
     self, AutoAction, CacheLookup, FileState, FollowAction, Inputs, Local, Need,
 };
-use crate::speech::{
-    Events, SpeechEvent, TOutcome, TPhase, TranslateEvent, gpu, logic, models, translate,
-};
+use crate::speech::{Events, SpeechEvent, TOutcome, TPhase, TranslateEvent, gpu, logic, models};
 use lanterna_core::Settings;
 use lanterna_core::speech::CpuCheck;
-use lanterna_core::speech::runtime::{self, RuntimeKind};
+use lanterna_core::speech::cache::lookup_translation;
+use lanterna_core::speech::platform::EnginePlan;
+use lanterna_core::speech::runtime::RuntimeKind;
 
 mod check;
 mod indicator;
@@ -269,14 +269,10 @@ impl Inner {
         };
         std::thread::spawn(move || {
             // Reading the hardware loads the graphics driver: here, not on the window thread.
-            let raw = gpu::hardware();
-            let hardware = models::apply(&models::DebugOverrides::from_env(), &raw);
+            let hardware = gpu::hardware();
             let cap = models::capacity(&hardware, gpu::available_ram(), check.as_ref());
-            let plan = translate::local_plan(
-                runtime::resolve_runtime_here(&models_dir, RuntimeKind::Llama),
-                &models_dir,
-            );
-            let local = auto::local_state(&cap, choice, &plan, &models_dir);
+            let engine = EnginePlan::find(RuntimeKind::Llama, &models_dir);
+            let local = auto::local_state(&cap, choice, engine.as_ref(), &models_dir);
             events.push(SpeechEvent::Translate(TranslateEvent::Local {
                 request,
                 local,
@@ -329,12 +325,8 @@ impl Inner {
 
     pub(crate) fn models_view_for(&self, settings: &Settings) -> ModelsView {
         let check = self.translation_check(settings);
-        ModelsView::from_hardware(
-            models::effective_hardware(),
-            gpu::available_ram(),
-            check.as_ref(),
-        )
-        .with_calibrating(self.translate.borrow().calibrating())
+        ModelsView::from_hardware(gpu::known(), gpu::available_ram(), check.as_ref())
+            .with_calibrating(self.translate.borrow().calibrating())
     }
 
     /// Reads the hardware off the window thread when that has not been done; the window hears of it
@@ -352,8 +344,10 @@ impl Inner {
         }
         let events = Arc::clone(&self.speech.borrow().events);
         std::thread::spawn(move || {
-            let _ = gpu::hardware();
-            events.push(SpeechEvent::Translate(TranslateEvent::Hardware));
+            events.push(SpeechEvent::Translate(TranslateEvent::Hardware {
+                hardware: gpu::hardware(),
+                definitive: true,
+            }));
         });
     }
 

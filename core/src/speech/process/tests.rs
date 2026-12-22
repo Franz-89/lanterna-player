@@ -463,3 +463,99 @@ fn a_port_counts_as_ours_only_when_the_child_lives_and_something_holds_it() {
     drop(impostor);
     assert!(!confirm_port_is_ours(taken, || false, settle));
 }
+
+/// Whether the process `pid` exists (a killed one does until it is waited for).
+#[cfg(unix)]
+fn alive(pid: u32) -> bool {
+    let pid = rustix::process::Pid::from_raw(pid as i32).unwrap();
+    rustix::process::test_kill_process(pid).is_ok()
+}
+
+#[cfg(unix)]
+fn sleeper<T: Send + 'static>(secs: &str, tie: T) -> TiedChild<T> {
+    let args = [secs.into()];
+    let launch = ServerLaunch {
+        exe: Path::new("/bin/sleep"),
+        args: &args,
+        envs: &[],
+        log: None,
+    };
+    TiedChild::new(launch.command().spawn().unwrap(), tie)
+}
+
+#[cfg(unix)]
+#[test]
+fn killing_the_slot_ends_the_server_without_waiting_and_a_dead_one_is_noticed() {
+    let slot = ServerSlot::default();
+    assert!(slot.exited(), "an empty slot counts as gone");
+    let server = sleeper("30", ());
+    let pid = server.pid();
+    slot.set(server);
+    assert!(slot.is_running() && !slot.exited() && alive(pid));
+    let began = Instant::now();
+    slot.kill();
+    assert!(began.elapsed() < Duration::from_secs(1) && !slot.is_running());
+    // It is waited for on a thread of its own, so it takes a moment.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while alive(pid) {
+        assert!(Instant::now() < deadline, "killed and waited for");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // A server that ends by itself is seen as gone.
+    slot.set(sleeper("0", ()));
+    while !slot.exited() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn stopping_a_server_waits_for_its_end_and_lets_its_tie_go() {
+    struct Tie(std::sync::Arc<AtomicBool>);
+    impl Drop for Tie {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+    let released = std::sync::Arc::new(AtomicBool::new(false));
+    let slot = ServerSlot::default();
+    let server = sleeper("30", Tie(std::sync::Arc::clone(&released)));
+    let pid = server.pid();
+    slot.set(server);
+    slot.stop_and_wait();
+    assert!(!alive(pid) && released.load(Ordering::SeqCst));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_server_runs_in_its_folder_with_its_environment_and_its_log() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let (exe, log) = (dir.path().join("server"), dir.path().join("server.log"));
+    // Written by another process: an executable this one had open could be inherited by a child
+    // forked meanwhile and refuse to run.
+    let script = "#!/bin/sh\necho \"$1 $SET ${HOME:-none}\"; echo err >&2; ls\n";
+    let written = Command::new("sh")
+        .args(["-c", "printf '%s' \"$1\" > \"$2\"", "sh", script])
+        .arg(&exe)
+        .status()
+        .unwrap();
+    assert!(written.success());
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let args = ["one".into()];
+    let envs = [("SET".into(), Some("two".into())), ("HOME".into(), None)];
+    let launch = ServerLaunch {
+        exe: &exe,
+        args: &args,
+        envs: &envs,
+        log: Some(&log),
+    };
+    assert!(launch.command().status().unwrap().success());
+    let text = std::fs::read_to_string(&log).unwrap();
+    assert!(text.starts_with("one two none\n"), "{text}");
+    assert!(
+        text.contains("err") && text.contains("server.log"),
+        "{text}"
+    );
+}

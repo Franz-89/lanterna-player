@@ -1,0 +1,41 @@
+//! The vertical layout of the start screen with the recent files, the same on all three apps
+//! (`core::common::start_screen`).
+
+use lanterna_core::common::start_screen as core;
+
+/// The fixed distances of the start screen's block, in points from its top.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct StartScreenMetrics {
+    pub title_h: f32,
+    pub button_y: f32,
+    pub button_h: f32,
+    pub heading_y: f32,
+    pub heading_h: f32,
+    pub rows_y: f32,
+    pub row_pitch: f32,
+}
+
+#[uniffi::export]
+pub fn start_screen_metrics() -> StartScreenMetrics {
+    StartScreenMetrics {
+        title_h: core::TITLE_H,
+        button_y: core::BUTTON_Y,
+        button_h: core::BUTTON_H,
+        heading_y: core::HEADING_Y,
+        heading_h: core::HEADING_H,
+        rows_y: core::ROWS_Y,
+        row_pitch: core::ROW_PITCH,
+    }
+}
+
+/// How many of `entries` rows fit in a window `client_height` tall; 0 shows the plain start screen.
+#[uniffi::export]
+pub fn start_screen_visible_rows(client_height: f32, entries: u32) -> u32 {
+    core::visible_rows(client_height, entries as usize) as u32
+}
+
+/// Height of the block for `rows` rows already limited by `start_screen_visible_rows`.
+#[uniffi::export]
+pub fn start_screen_block_height(rows: u32) -> f32 {
+    core::block_height(rows as usize)
+}
