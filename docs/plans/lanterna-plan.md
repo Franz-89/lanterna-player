@@ -121,7 +121,7 @@
 - [x] Core: update the track list after loading an external subtitle (`on_tracks_changed`)
 - [x] Core: tracks selected in mpv's `on_preloaded` hook, resume with `start=` on load (no subsequent jump), immediate notification to the interface
 - [x] Core: subtitles above the control bar (`Player::set_subtitle_bottom_inset`, the Windows function: moves mpv's `sub-pos`; ASS signs positioned with `\pos` stay in place; the Mac-only function `set_subtitle_bottom_reserve` was removed in step 27)
-- [ ] Subtitles above the bar: call `Player::set_subtitle_bottom_inset(inset_px, altezza_finestra_px)` when the bar appears or disappears (following its animation) and on resize; inset = bar height + bottom margin + a small gap, in backing pixels, `nil` when hidden
+- [x] Subtitles above the bar: call `Player::set_subtitle_bottom_inset(inset_px, altezza_finestra_px)` when the bar appears or disappears (following its animation) and on resize; inset = bar height + bottom margin + a small gap, in backing pixels, `nil` when hidden
 - [x] App name in the "in riproduzione" panel (AppUserModelID `Lanterna.Player` in the program and shortcut)
 - [x] Reduced the 4K HDR delay relative to the prototype from ~43 to ~12 ms
 - [x] Startup difference relative to the prototype: with LGPL libmpv the app is at 180 ms (1080p) and 185 ms (4K HDR) versus 172 and 178 for the prototype; the 7–10 ms comes from the window adapting to the video size (without adaptation 164 versus 168), not from the interface. Left as is: it is a feature
@@ -969,8 +969,8 @@
 - [x] Text in the ten languages (Codex), `docs/windows-app-spec.md`, `docs/user-checks.md`
   - Done on 2026-12-21 (Windows parts A–C): single-row `60` DIP bar (after the user reviewed the two-row layout), Material Symbols Rounded paths generated in Rust at build time, transport cluster (`Previous` · `PlayPause` · `Next`), collapsible volume, clickable `Elapsed`/`Total` ("0:07" / "0:50" / "−0:43"), centered flexible `Seek` (min `96` DIP) with YouTube-style preview (thumbnail, chapter name underneath, hovered time below it), `CC` toggling both subtitle channels, `320` DIP glass gear panel with Speed, Subtitles, Audio, Chapters (load-guarded seek) and Sleep timer, `PiP` button, and keys by character. The thumbnail toolbar under the taskbar preview does not show on this PC with this build nor with the previous one: a separate, older issue to look into (the new taskbar icons are therefore not seen yet).
 - [ ] Verification: tests and clippy; startup unchanged; screenshots before and after, next to YouTube, at 1920×1080, 1366×768 and 200%, narrow window, fullscreen, audio window; 3.O usability test plus: from a playing video, find subtitles, speed, volume, Picture-in-Picture and fullscreen at the first try, where they are on YouTube
-- [ ] macOS: same layout and icons (Mac-native frame and menus, same values inside the window, as in 4.D)
-- [ ] Linux: same layout and icons
+- [x] macOS: same layout and icons (Mac-native frame and menus, same values inside the window, as in 4.D)
+- [x] Linux: same layout and icons
 - [ ] Website (screenshots, demo window) and release notes
 
 ### 3.AC AI subtitles saved next to the video
