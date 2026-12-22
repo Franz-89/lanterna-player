@@ -185,6 +185,14 @@ jobs:
             exit 1
           fi
 
+      - name: Core library tests
+        # The shared core is also compiled for macOS here, so a Unix-only API in its tests or code fails this job.
+        run: |
+          if ! cargo test -p lanterna-core --lib --color never -- --test-threads=1; then
+            echo "::error::Tests failed in core"
+            exit 1
+          fi
+
       - name: Install the GLSL validator
         # The 360 shader tests compile the sphere shaders with glslangValidator and fail without it on CI.
         run: brew install glslang

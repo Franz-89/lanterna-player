@@ -12,7 +12,7 @@
 //!   video `Projection`, `ProjectionKind`, `StereoLayout`, `ProjectionSource`, `ProjectionOverride`,
 //!   `ViewState`, and for two-lens cameras `DualFisheye`, `FisheyeLens`.
 //! - Error: `LanternaError` (thrown by every fallible call).
-//! - Object `Player`: `Player(libmpvPath:dataDir:renderApi:mpvOptions:settings:listener:)` plus every
+//! - Object `Player`: `Player(libmpvPath:dataDir:renderApi:mpvOptions:settings:listener:cacheDir:)` plus every
 //!   core command (`open`, `togglePause`, `seekAbsolute`, ..., `shutdown`) and the render methods
 //!   (`attachGlRenderer`, `renderFrame`, `reportSwap`, `detachRenderer`).
 //! - Object `ThumbnailGenerator`: `ThumbnailGenerator(libmpvPath:cacheDir:)`, `thumbnailAt(path:secs:)`, `coverArt(path:)`.

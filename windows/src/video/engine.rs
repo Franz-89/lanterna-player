@@ -282,6 +282,7 @@ pub struct BootParams {
     pub settings: Settings,
     pub config_dir: PathBuf,
     pub data_dir: PathBuf,
+    pub cache_dir: PathBuf,
     pub files: Vec<PathBuf>,
     pub mpv_options: Vec<(String, String)>,
 }
@@ -431,6 +432,7 @@ fn worker_main(
     shared.live.store(true, Ordering::SeqCst);
 
     let mut config = PlayerConfig::new(libmpv.clone(), params.data_dir);
+    config.cache_dir = params.cache_dir;
     config.wid = Some(params.wid);
     config.settings = params.settings;
     // Keep an audio chain available for reloading if the selected device is unplugged.

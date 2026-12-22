@@ -338,6 +338,7 @@ impl Player {
             slideshow: Mutex::new(crate::image::Slideshow::new(slideshow_interval)),
             state_dirty: AtomicBool::new(false),
             data_dir: config.data_dir.clone(),
+            cache_dir: config.cache_dir.clone(),
             log: Mutex::new(LogApplied::default()),
             shader_list: Mutex::new(()),
         });

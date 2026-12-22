@@ -21,6 +21,10 @@ sha2 = { version = "0.11", optional = true }
 # TLS with `ring` and the bundled web roots: ureq's own `rustls` feature would pull aws-lc (a C++/CMake build).
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"], optional = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
+flate2 = "1"
+jxl = "0.8"
+png = "0.18"
+resvg = { version = "0.51", default-features = false, features = ["text", "system-fonts", "raster-images"] }
 
 # The free space of a volume (`statvfs`) and whether a process runs (`kill` with signal 0), through a safe wrapper.
 [target.'cfg(unix)'.dependencies]

@@ -1,8 +1,10 @@
-//! Image format classification, content sniffing, EXIF orientation and mpv load options.
+//! Image format classification, content sniffing, EXIF orientation, conversion and mpv load options.
 
+pub(crate) mod convert;
 pub mod format;
 pub mod orientation;
 pub mod playback;
+pub(crate) mod prepare;
 pub mod slideshow;
 pub mod sniff;
 pub mod steps;
