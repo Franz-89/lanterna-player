@@ -682,4 +682,94 @@ fn the_bar_mode_follows_the_bar_of_the_profile() {
     assert_eq!(mode_of(MediaKind::Video), BarMode::Timeline);
     assert_eq!(mode_of(MediaKind::Audio), BarMode::Compact);
     assert_eq!(mode_of(MediaKind::Image), BarMode::Picture);
+    assert_eq!(mode_of(MediaKind::Model), BarMode::Model);
+}
+
+fn model_params(width: f32) -> LayoutParams {
+    LayoutParams {
+        width,
+        mode: BarMode::Model,
+        ..LayoutParams::default()
+    }
+}
+
+#[test]
+fn the_model_bar_is_as_wide_as_its_controls_and_has_no_time_or_play_button() {
+    let (bar_w, l) = compute_layout_with_width(&model_params(theme::BAR_MAX_W));
+    assert!(bar_w < theme::BAR_MAX_W);
+    let mut ordered = l.clone();
+    ordered.sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
+    let ids: Vec<_> = ordered.iter().map(|(id, _)| *id).collect();
+    assert_eq!(
+        ids,
+        vec![
+            WidgetId::Previous,
+            WidgetId::Next,
+            WidgetId::ResetView,
+            WidgetId::Turntable,
+            WidgetId::Wireframe,
+            WidgetId::Info,
+            WidgetId::Fullscreen,
+        ]
+    );
+    for id in [
+        WidgetId::PlayPause,
+        WidgetId::Elapsed,
+        WidgetId::Seek,
+        WidgetId::Total,
+        WidgetId::Settings,
+        WidgetId::Zoom,
+    ] {
+        assert!(!has(&l, id), "{id:?}");
+    }
+    assert_row_fits(bar_w, l.iter());
+    // The content is padded the same on both sides.
+    let first = l.iter().map(|(_, r)| r.x).fold(f32::MAX, f32::min);
+    let last = l.iter().map(|(_, r)| r.right()).fold(0.0, f32::max);
+    assert!((first - (bar_w - last)).abs() < 0.01);
+}
+
+#[test]
+fn a_narrow_model_bar_drops_information_wireframe_turntable_reset_view_then_previous_and_next() {
+    let optional = [
+        WidgetId::Info,
+        WidgetId::Wireframe,
+        WidgetId::Turntable,
+        WidgetId::ResetView,
+        WidgetId::Previous,
+    ];
+    let mut order: Vec<Vec<WidgetId>> = Vec::new();
+    let mut width = theme::BAR_MAX_W;
+    while width >= 2.0 * theme::BAR_PAD + theme::BUTTON_SIZE {
+        let (bar_w, l) = compute_layout_with_width(&model_params(width));
+        assert_row_fits(bar_w, l.iter());
+        // Full screen stays, and Next goes with Previous.
+        assert!(has(&l, WidgetId::Fullscreen), "{width}");
+        assert_eq!(has(&l, WidgetId::Previous), has(&l, WidgetId::Next));
+        let kept: Vec<WidgetId> = optional.iter().copied().filter(|id| has(&l, *id)).collect();
+        if order.last() != Some(&kept) {
+            order.push(kept);
+        }
+        width -= 1.0;
+    }
+    // Each step removes the next control of the order and never brings one back.
+    assert_eq!(order.len(), optional.len() + 1, "{order:?}");
+    assert_eq!(order[0], optional);
+    for (i, step) in order.iter().enumerate().skip(1) {
+        assert_eq!(step.as_slice(), &optional[i..], "step {i}");
+    }
+}
+
+#[test]
+fn the_model_bar_keeps_its_height_and_centres_in_the_row() {
+    let (_, l) = compute_layout_with_width(&model_params(theme::BAR_MAX_W));
+    let cy = BarMode::Model.height() / 2.0;
+    for (id, r) in &l {
+        assert!((r.y + r.h / 2.0 - cy).abs() < 0.01, "{id:?}");
+        assert_eq!(
+            (r.w, r.h),
+            (theme::BUTTON_SIZE, theme::BUTTON_SIZE),
+            "{id:?}"
+        );
+    }
 }

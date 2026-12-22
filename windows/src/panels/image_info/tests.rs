@@ -76,6 +76,48 @@ fn rows_follow_cores_order_with_their_labels_and_values() {
 }
 
 #[test]
+fn the_rows_of_a_model_are_labelled() {
+    strings::set_language(strings::Lang::En);
+    let rows = rows::image_info_rows(&[
+        text(InfoField::Triangles, "12345"),
+        text(InfoField::Vertices, "6789"),
+        text(InfoField::Parts, "3"),
+        text(InfoField::Textures, "2"),
+        text(InfoField::MissingFiles, "a.mtl"),
+    ]);
+    let ids: Vec<RowId> = rows.iter().map(|r| r.id).collect();
+    assert_eq!(
+        ids,
+        [
+            RowId::ImageInfoTriangles,
+            RowId::ImageInfoVertices,
+            RowId::ImageInfoParts,
+            RowId::ImageInfoTextures,
+            RowId::ImageInfoMissing,
+        ]
+    );
+    let labels: Vec<&str> = rows.iter().map(|r| r.label).collect();
+    assert_eq!(
+        labels,
+        [
+            "Triangles",
+            "Vertices",
+            "Parts",
+            "Textures",
+            "Missing files"
+        ]
+    );
+}
+
+#[test]
+fn the_panel_is_offered_for_a_model_and_a_picture_not_for_a_video() {
+    use lanterna_core::MediaProfile;
+    let of = |kind| offered(true, MediaProfile::for_kind(kind));
+    assert!(of(MediaKind::Model) && of(MediaKind::Image));
+    assert!(!of(MediaKind::Video) && !of(MediaKind::Audio));
+}
+
+#[test]
 fn fields_core_does_not_know_have_no_row_and_the_panel_is_read_only() {
     strings::set_language(strings::Lang::En);
     let rows = rows::image_info_rows(&[

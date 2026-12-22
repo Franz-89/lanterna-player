@@ -31,6 +31,8 @@ image = { version = "0.25", default-features = false, features = ["jpeg"] }
 rayon = "1"
 # glTF JSON types and the `.glb` container only: buffers and images are resolved by core, so no `import` feature.
 gltf = { version = "1.4", default-features = false, features = ["names", "KHR_texture_transform", "KHR_materials_unlit"] }
+# OpenGL entry points of the 3D model renderer, loaded through the host's `get_proc_address`.
+glow = { version = "0.18", default-features = false }
 
 # The free space of a volume (`statvfs`) and whether a process runs (`kill` with signal 0), through a safe wrapper.
 [target.'cfg(unix)'.dependencies]
@@ -42,6 +44,10 @@ libc = "0.2"
 [target.'cfg(windows)'.dependencies.windows]
 version = "0.101"
 features = ["Win32_Foundation", "Win32_Graphics_Imaging", "Win32_System_Com", "Win32_System_Com_StructuredStorage"]
+
+# The 3D model shader is written once in WGSL and translated to GLSL and HLSL by build.rs.
+[build-dependencies]
+naga = { version = "31", default-features = false, features = ["wgsl-in", "glsl-out", "hlsl-out"] }
 
 [features]
 pinned-download = ["dep:sha2"]
@@ -60,7 +66,7 @@ features = ["https-download"]
 
 [target.'cfg(windows)'.dev-dependencies.windows]
 version = "0.101"
-features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"]
+features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_Graphics_OpenGL", "Win32_System_LibraryLoader"]
 
 [target.'cfg(windows)'.dev-dependencies.lanterna-core]
 path = "."

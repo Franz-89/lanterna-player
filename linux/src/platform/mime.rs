@@ -163,6 +163,11 @@ pub const MIME_BY_EXTENSION: &[(&str, &[&str])] = &[
     ("3fr", &["image/tiff"]),
     ("fff", &["image/tiff"]),
     ("x3f", &["image/x-sigma-x3f"]),
+    // 3D models. The older types that share `*.obj` (object code, TGIF drawings) are not claimed.
+    ("obj", &["model/obj"]),
+    ("stl", &["model/stl"]),
+    ("gltf", &["model/gltf+json"]),
+    ("glb", &["model/gltf-binary"]),
 ];
 
 /// Extensions the core opens for which shared-mime-info has no type (raw or rare containers): the
@@ -171,7 +176,8 @@ pub const NO_MIME_TYPE: &[&str] = &[
     "m2v", "m1v", "m2p", "tod", "tp", "trp", "evo", "wtv", "dvr-ms", "ivf", "nut", "y4m", "amv",
     "dav", "nuv", "gxf", "vro", "w64", "caf", "eac3", "ec3", "thd", "mlp", "mpa", "mp1", "bwf",
     "vqf", // Pictures without a shared-mime-info type.
-    "pam", "jls", "dpx", "dcs", "rwl",
+    "pam", "jls", "dpx", "dcs", "rwl", // 3D models.
+    "ply",
 ];
 
 #[cfg(test)]

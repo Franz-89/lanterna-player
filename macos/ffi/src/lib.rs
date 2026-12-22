@@ -6,7 +6,8 @@
 //! Swift-facing API (names are the Swift names):
 //!
 //! - Records and enums: `PlaybackState`, `MediaInfo`, `MediaKind`, `ImageFormat`, `ImageDetails`,
-//!   `ImagePoint`, `ImageViewState`, `MediaProfile`, `KeyScope`, `KeepAwake`, `WindowLayout`, `BarSet`, `Artwork`, `SessionKind`,
+//!   `ImagePoint`, `ImageViewState`, `MediaProfile`, `KeyScope`, `KeepAwake`, `WindowLayout`, `BarSet`, `Renderer`, `Artwork`, `SessionKind`,
+//!   `ModelDetails`, `ModelFormat`, `ModelWarning`, `ModelViewState`, `ModelFrame`, `DepthRange`,
 //!   `ResumePolicy`, `KindFormats`, `CommandContext`,
 //!   `CommandCapabilities`, `Track`, `TrackKind`, `Chapter`, `EndReason`,
 //!   `SeekPrecision`, `Settings`, `SubtitleMode`, `WindowSize`, `WindowGeometry`, `Dirs`, `MpvOption`, and for 360
@@ -16,6 +17,8 @@
 //! - Object `Player`: `Player(libmpvPath:dataDir:renderApi:mpvOptions:settings:listener:cacheDir:)` plus every
 //!   core command (`open`, `togglePause`, `seekAbsolute`, ..., `shutdown`) and the render methods
 //!   (`attachGlRenderer`, `renderFrame`, `reportSwap`, `detachRenderer`).
+//! - Object `ModelRenderer`: `ModelRenderer(host:)` (context current), `draw(player:fbo:width:height:now:)` draws the open 3D
+//!   model into a framebuffer, `clearScene()`, `release()`.
 //! - Object `ThumbnailGenerator`: `ThumbnailGenerator(libmpvPath:cacheDir:)`, `thumbnailAt(path:secs:)`, `coverArt(path:)`.
 //! - Callback interfaces implemented in Swift: `PlayerListener` and `RenderHost`.
 //! - Free functions: `loadSettings(dir:language:)`, `saveSettings(settings:dir:)`, `defaultDirs()`, `osLanguage()`,
@@ -40,6 +43,8 @@ mod look;
 mod media;
 mod messages;
 mod mirror;
+mod model;
+mod model_render;
 mod phone_remote;
 mod playback;
 mod player;
@@ -74,6 +79,8 @@ pub use intro::*;
 pub use listener::*;
 pub use media::*;
 pub use messages::*;
+pub use model::*;
+pub use model_render::*;
 pub use phone_remote::*;
 pub use playback::*;
 pub use player::*;

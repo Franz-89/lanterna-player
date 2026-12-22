@@ -12,6 +12,7 @@ fn small() -> ShortcutsPanel {
         ShortcutsPanel::width_for(683.0),
         384.0 - 2.0 * theme::SETTINGS_INSET,
         &fake,
+        false,
     )
 }
 
@@ -21,6 +22,7 @@ fn large() -> ShortcutsPanel {
         ShortcutsPanel::width_for(1920.0),
         1080.0 - 2.0 * theme::SETTINGS_INSET,
         &fake,
+        false,
     )
 }
 
@@ -35,8 +37,9 @@ fn entry<'a>(groups: &'a [Group], description: &str) -> &'a Entry {
 #[test]
 fn the_table_becomes_groups_and_lines() {
     i18n::set_language(i18n::Lang::En);
-    let groups = groups_from(input::BINDINGS);
-    assert_eq!(groups.len(), Topic::ALL.len());
+    let groups = groups_from(input::BINDINGS, false);
+    // A video lists no 3D models topic.
+    assert_eq!(groups.len(), Topic::ALL.len() - 1);
     assert_eq!(groups[0].title, "Playback");
     let play = entry(&groups, "Play / pause");
     assert_eq!(
@@ -72,20 +75,74 @@ fn the_table_becomes_groups_and_lines() {
 #[test]
 fn every_binding_shows_up_exactly_once() {
     i18n::set_language(i18n::Lang::En);
-    let groups = groups_from(input::BINDINGS);
+    let groups = groups_from(input::BINDINGS, false);
     let chords: usize = groups
         .iter()
         .flat_map(|g| &g.entries)
         .map(|e| e.alternatives.len())
         .sum();
-    // Only keys on the same physical key are folded: + and =, - and _ (with and without Ctrl, in
-    // both the 360 and the picture topics), ? and /.
-    assert_eq!(chords, input::BINDINGS.len() - 7);
+    // Only keys on the same physical key are folded (+ and =, - and _, ? and /): a chord is one
+    // distinct set of caps for a description in a topic. The rows of the 3D model topic are not
+    // listed for a video.
+    let listed: Vec<&Binding> = input::BINDINGS
+        .iter()
+        .filter(|b| b.scope.listed(false))
+        .collect();
+    let mut distinct = Vec::new();
+    for b in &listed {
+        let chord = (b.topic, b.text, input::caps(b, false));
+        if !distinct.contains(&chord) {
+            distinct.push(chord);
+        }
+    }
+    assert_eq!(chords, distinct.len());
     assert!(
         groups
             .iter()
             .all(|g| !g.title.is_empty() && g.entries.iter().all(|e| !e.description.is_empty()))
     );
+}
+
+#[test]
+fn a_video_lists_no_model_topic_and_a_model_lists_its_own_keys() {
+    i18n::set_language(i18n::Lang::En);
+    let video = groups_from(input::BINDINGS, false);
+    assert!(video.iter().all(|g| g.title != Topic::Model.title()));
+    assert!(video.iter().any(|g| g.title == Topic::View360.title()));
+    let has = |groups: &[Group], d: &str| {
+        groups
+            .iter()
+            .flat_map(|g| &g.entries)
+            .any(|e| e.description == d)
+    };
+    assert!(has(&video, "Play / pause"));
+    let model = groups_from(input::BINDINGS, true);
+    assert!(has(&model, "Information"));
+    assert!(!has(&model, "Play / pause"));
+    assert!(!has(&model, "Image information"));
+    assert!(model.iter().all(|g| g.title != Topic::View360.title()));
+    let own = model
+        .iter()
+        .find(|g| g.title == Topic::Model.title())
+        .expect("the 3D models topic");
+    assert!(own.entries.iter().any(|e| e.description == "Turn the view"));
+    assert!(own.entries.iter().any(|e| e.description == "Information"));
+}
+
+#[test]
+fn the_panel_fits_a_1080p_window_for_a_video_and_for_a_model() {
+    i18n::set_language(i18n::Lang::En);
+    for model_open in [false, true] {
+        let p = ShortcutsPanel::new(
+            ShortcutsPanel::width_for(1920.0),
+            1080.0 - 2.0 * theme::SETTINGS_INSET,
+            &fake,
+            model_open,
+        );
+        assert!(p.columns() >= 3, "{model_open}: {}", p.columns());
+        assert_eq!(p.max_scroll(), 0.0, "{model_open}: {}", p.content_height());
+        assert_eq!(p.model_open, model_open);
+    }
 }
 
 #[test]
@@ -152,11 +209,11 @@ fn the_height_decides_the_scroll() {
 #[test]
 fn narrower_widths_use_fewer_columns() {
     i18n::set_language(i18n::Lang::En);
-    let wide = ShortcutsPanel::new(1000.0, 800.0, &fake);
-    let narrow = ShortcutsPanel::new(400.0, 800.0, &fake);
+    let wide = ShortcutsPanel::new(1000.0, 800.0, &fake, false);
+    let narrow = ShortcutsPanel::new(400.0, 800.0, &fake, false);
     assert_eq!(wide.columns(), 3);
     assert_eq!(narrow.columns(), 1);
-    let mut p = ShortcutsPanel::new(1000.0, 800.0, &fake);
+    let mut p = ShortcutsPanel::new(1000.0, 800.0, &fake, false);
     p.set_size(400.0, 800.0);
     assert_eq!(p.columns(), 1);
 }
@@ -215,7 +272,7 @@ fn items_follow_the_scroll_and_read_in_order() {
     assert_eq!(p.items()[1].rect.y, before - 100.0);
     assert_eq!(
         items.iter().filter(|i| i.is_title).count(),
-        Topic::ALL.len()
+        Topic::ALL.len() - 1
     );
     assert!(
         items
@@ -228,7 +285,7 @@ fn items_follow_the_scroll_and_read_in_order() {
 #[test]
 fn keys_sit_right_of_the_description_and_long_lists_drop_below() {
     i18n::set_language(i18n::Lang::En);
-    let groups = groups_from(input::BINDINGS);
+    let groups = groups_from(input::BINDINGS, false);
     let col = 293.0;
     let play = layout_entry(entry(&groups, "Play / pause"), col, &fake);
     assert_eq!(play.height, ENTRY_H);
@@ -284,7 +341,7 @@ fn wide_descriptions_widen_the_columns() {
             fake(t, f)
         }
     };
-    let p = ShortcutsPanel::new(1000.0, 800.0, &long);
+    let p = ShortcutsPanel::new(1000.0, 800.0, &long, false);
     assert_eq!(
         p.columns(),
         2,
@@ -304,9 +361,15 @@ fn partitioning_balances_columns() {
 fn every_key_of_the_table_appears_in_the_panel() {
     i18n::set_language(i18n::Lang::En);
     let panel = small();
+    // The rows of the model scope are listed while a model is open, all the others for a video.
+    let model_groups = groups_from(input::BINDINGS, true);
     for b in input::BINDINGS {
-        let group = panel
-            .groups
+        let groups = if b.scope == input::KeyScope::Model {
+            &model_groups
+        } else {
+            &panel.groups
+        };
+        let group = groups
             .iter()
             .find(|g| g.title == b.topic.title())
             .unwrap_or_else(|| panic!("no group for {b:?}"));
@@ -340,7 +403,7 @@ pub(crate) fn render_png(dir: &str) {
             Face::Cap => crate::draw::paint::text_width(&widget, t, Font::BUTTON),
             Face::Desc => crate::draw::paint::text_width(&widget, t, Font::NOTE),
         };
-        let panel = ShortcutsPanel::new(at.w, at.h, &measure);
+        let panel = ShortcutsPanel::new(at.w, at.h, &measure, false);
         let snap = gtk::Snapshot::new();
         let backdrop = gtk::gdk::RGBA::new(0.35, 0.45, 0.55, 1.0);
         snap.append_color(&backdrop, &gtk::graphene::Rect::new(0.0, 0.0, w, h));

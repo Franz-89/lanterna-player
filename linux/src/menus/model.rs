@@ -237,6 +237,12 @@ pub enum Action {
     NextFile,
     /// Starts the slideshow, or stops the one that runs.
     ToggleSlideshow,
+    /// The camera of the open 3D model goes back to the fitted view.
+    ModelResetView,
+    /// The turntable of the open 3D model on or off.
+    ToggleModelAutoRotate,
+    /// The wireframe of the open 3D model on or off.
+    ToggleModelWireframe,
     /// Plays the clip of the motion photo, or brings the picture back.
     ToggleMotion,
     /// Opens the information panel of the picture, or closes it.
@@ -442,6 +448,8 @@ pub struct MenuState {
     pub has_next: bool,
     /// The slideshow runs.
     pub slideshow: bool,
+    /// The switches of the open 3D model, `None` for any other file.
+    pub model: Option<ModelViewState>,
     /// The picture has a clip to play (and is not shown as a sphere).
     pub can_motion: bool,
     /// The clip plays.

@@ -4,7 +4,9 @@
 use super::format::ImageFormat;
 use super::meta::{Exif, Taken};
 
-/// What a row tells; this is also the order of the rows.
+/// What a row tells; this is also the order of the rows of a picture. The rows of a 3D model
+/// (`FileName`, `Format`, then the fields from `Triangles` on) come in the order of
+/// `Player::image_info`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InfoField {
     FileName,
@@ -18,6 +20,16 @@ pub enum InfoField {
     Exposure,
     Focal,
     Location,
+    /// A 3D model: triangles.
+    Triangles,
+    /// A 3D model: vertices.
+    Vertices,
+    /// A 3D model: parts drawn with one material each.
+    Parts,
+    /// A 3D model: texture images.
+    Textures,
+    /// A 3D model: material libraries and textures the file names that are not on disk.
+    MissingFiles,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,7 +115,7 @@ fn size_text((width, height): (u32, u32)) -> Option<String> {
 }
 
 /// `3.2 MB`: units of 1024, one decimal; a size under a kilobyte in bytes.
-fn file_size_text(bytes: u64) -> String {
+pub(crate) fn file_size_text(bytes: u64) -> String {
     const UNITS: [&str; 3] = ["KB", "MB", "GB"];
     if bytes < 1024 {
         return format!("{bytes} B");

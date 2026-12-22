@@ -70,6 +70,7 @@ extension ControlsController {
             self?.series.settingsChanged()
             self?.onSettingChanged?(row)
         }
+        created.modelOpen = { [weak self] in self?.isModelScope ?? false }
         created.speechRows = { [weak self] in
             self?.speech.spaceUsed ?? 0
         }

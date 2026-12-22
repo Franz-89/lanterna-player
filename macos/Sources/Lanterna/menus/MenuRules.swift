@@ -43,6 +43,8 @@ enum MenuCommand: CaseIterable {
     case imageInfo
     /// Playback > "Play motion": the clip of a motion photo.
     case motion
+    /// Video > "3D models": back to the first view, the turntable and the wireframe.
+    case modelResetView, modelAutoRotate, modelWireframe
 
     /// Commands whose menu key is a bare key (arrows, Space, brackets...). They would swallow typing in
     /// another window's field, so they only work while the player window is the key window.
@@ -98,7 +100,9 @@ enum MenuRules {
             loading: c.loading, pip: c.pip, playlistCount: UInt32(clamping: c.playlistCount)))
         switch command {
         case .alwaysOnTop, .phoneRemote: return !c.pip
-        case .statistics: return c.hasMedia && !c.pip
+        // The statistics are mpv's: a 3D model has none.
+        case .statistics: return c.hasMedia && !c.pip && c.profile.renderer != .model
+        case .modelResetView, .modelAutoRotate, .modelWireframe: return c.hasMedia && c.profile.renderer == .model
         // The volume is the receiver's while the audio goes out as a bitstream.
         case .volumeUp, .volumeDown: return c.hasMedia && c.profile.volume && !c.passthrough
         // A mute that is on can be turned off whatever the audio output.

@@ -114,6 +114,16 @@ impl Inner {
             let from_video = s.wanted && id.is_none() && !in_bar && !on_header && can_drag;
             s.window_drag_from = from_video.then_some((x, y));
         }
+        // A 3D model: the drag turns it (with Shift it moves it) and never moves the window.
+        if id.is_none() && !in_bar && !on_header {
+            let shift = gesture
+                .current_event_state()
+                .contains(gtk::gdk::ModifierType::SHIFT_MASK);
+            if self.begin_model_drag((x, y), false, false, shift) {
+                self.s.borrow_mut().window_drag_from = None;
+                return;
+            }
+        }
         if id.is_none() && !in_bar && !on_header && self.orient_hit(x, y) {
             // The orientation sphere: a click there resets the view; it never starts a drag.
             {
@@ -172,6 +182,10 @@ impl Inner {
             self.image_pan_move(x, y);
             return;
         }
+        if self.s.borrow().model_drag.is_some() {
+            self.model_drag_move(x, y);
+            return;
+        }
         self.maybe_move_window(gesture, x, y);
         let (pressed, drag) = {
             let s = self.s.borrow();
@@ -197,6 +211,7 @@ impl Inner {
         self.panel_cancel();
         self.end_look(false);
         self.end_image_pan();
+        self.end_model_drag();
         {
             let mut s = self.s.borrow_mut();
             s.window_drag_from = None;
@@ -252,6 +267,10 @@ impl Inner {
             return;
         }
         if self.end_image_pan() {
+            self.activity();
+            return;
+        }
+        if self.end_model_drag() {
             self.activity();
             return;
         }

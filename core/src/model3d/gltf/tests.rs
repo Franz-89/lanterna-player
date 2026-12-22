@@ -653,9 +653,11 @@ fn materials_carry_their_factors_alpha_mode_and_texture_transform() {
             {"alphaMode": "MASK"},
             {},
             {"pbrMetallicRoughness": {"baseColorTexture": {"index": 0, "texCoord": 1}}},
+            {"emissiveFactor": [1, 1, 1], "emissiveTexture": {"index": 0}},
         ],
     });
     let s = parse(&d.gltf(rest)).unwrap();
+    assert_eq!(s.materials[5].emissive, [0.0; 3], "needs its texture");
     let m = &s.materials[0];
     assert_eq!(m.name, "paint");
     assert_eq!(m.alpha, AlphaMode::Mask(0.3));
@@ -710,11 +712,11 @@ fn compressed_and_unknown_required_extensions_are_refused_by_name() {
             &["KHR_draco_mesh_compression"],
             &["KHR_draco_mesh_compression"]
         )),
-        "Draco compression"
+        "Draco"
     );
     assert_eq!(
         name(with_extensions(&["EXT_meshopt_compression"], &[])),
-        "meshopt compression"
+        "meshopt"
     );
     assert_eq!(
         name(with_extensions(&["VENDOR_magic"], &[])),

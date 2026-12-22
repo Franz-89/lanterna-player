@@ -104,6 +104,8 @@ private final class ThumbnailSource: @unchecked Sendable {
 
     func image(at secs: Double) throws -> CGImage {
         guard let path else { throw ThumbnailFailure.failed }
+        // No image output in this libmpv: the preview of a video cannot exist, so do not ask again at every hover.
+        if ThumbnailService.shared.framesUnavailable(.seekPreview) { throw ThumbnailFailure.unsupported }
         let file: String
         do {
             file = try ThumbnailService.shared.with(.seekPreview) { try $0.thumbnailAt(path: path, secs: secs) }

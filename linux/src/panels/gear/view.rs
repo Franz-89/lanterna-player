@@ -210,6 +210,8 @@ pub(super) fn build_view(view: GearView, g: &GearState) -> (Option<String>, Vec<
                 });
                 (None, items)
             }
+            // A model has no gear panel (`gear` is off in its profile).
+            BarSet::Model => (None, Vec::new()),
             BarSet::Timeline | BarSet::Compact => {
                 let mut items = vec![
                     GearItem {

@@ -18,6 +18,8 @@ const AUDIO_CLASS: &str = "Software\\Classes\\Lanterna.AudioFile";
 
 const IMAGE_CLASS: &str = "Software\\Classes\\Lanterna.ImageFile";
 
+const MODEL_CLASS: &str = "Software\\Classes\\Lanterna.ModelFile";
+
 const CAPABILITIES_KEY: &str = "Software\\Lanterna\\Capabilities";
 
 struct RegistryKey(HKEY);
@@ -81,11 +83,13 @@ fn association_values(lang: Lang) -> Vec<(&'static str, Vec<(&'static str, &'sta
     let video = strings::text_in(lang, Key::FileTypeVideo);
     let audio = strings::text_in(lang, Key::FileTypeAudio);
     let image = strings::text_in(lang, Key::FileTypeImage);
+    let model = strings::text_in(lang, Key::FileTypeModel);
     let description = strings::text_in(lang, Key::AppDescription);
     vec![
         (VIDEO_CLASS, vec![("", video), ("FriendlyTypeName", video)]),
         (AUDIO_CLASS, vec![("", audio), ("FriendlyTypeName", audio)]),
         (IMAGE_CLASS, vec![("", image), ("FriendlyTypeName", image)]),
+        (MODEL_CLASS, vec![("", model), ("FriendlyTypeName", model)]),
         (
             CAPABILITIES_KEY,
             vec![("ApplicationDescription", description)],

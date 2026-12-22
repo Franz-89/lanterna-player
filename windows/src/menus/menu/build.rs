@@ -877,6 +877,9 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             playlist_count: s.playlist_count,
         },
     );
+    if s.profile.bar == BarSet::Model {
+        return build_model(s, scope, can.playlist);
+    }
     let aspects = Aspect::ALL
         .iter()
         .map(|a| radio(Action::Aspect(*a), a.label(), s.aspect == *a))
@@ -929,7 +932,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             }
             playback.push(Entry::Separator);
         }
-        BarSet::Timeline | BarSet::Compact => {}
+        BarSet::Timeline | BarSet::Compact | BarSet::Model => {}
     }
     playback.extend([
         speed_submenu(s),
@@ -1098,6 +1101,122 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             enabled: s.has_media && s.profile.cast,
             items: build_cast(&s.cast),
         },
+        Entry::Separator,
+        Entry::Submenu {
+            label: strings::text(Key::MenuOpen).into(),
+            enabled: true,
+            items: vec![
+                plain(
+                    Action::OpenFile,
+                    menu_keys(strings::menu_open_file(), &[Command::OpenFile], scope),
+                    false,
+                    true,
+                ),
+                plain(
+                    Action::OpenAddress,
+                    menu_keys(
+                        strings::text(Key::MenuAddress),
+                        &[Command::OpenAddress],
+                        scope,
+                    ),
+                    false,
+                    true,
+                ),
+            ],
+        },
+        recent_menu(s),
+        plain(
+            Action::OpenSettings,
+            menu_keys(strings::menu_settings(), &[Command::OpenSettings], scope),
+            false,
+            true,
+        ),
+        plain(Action::OpenAbout, strings::menu_about(), false, true),
+    ]
+}
+
+/// The menu of a 3D model: the playback menu has the files and the playlist, a group of its own has
+/// the view; there is no sound, subtitle, speed, aspect, screenshot or TV entry.
+fn build_model(s: &MenuState, scope: KeyScope, playlist: bool) -> Vec<Entry> {
+    vec![
+        Entry::Submenu {
+            label: strings::menu_playback().into(),
+            enabled: s.has_media,
+            items: vec![
+                plain(
+                    Action::PreviousFile,
+                    menu_keys(strings::acc_previous(), &[Command::PreviousFile], scope),
+                    false,
+                    s.has_previous,
+                ),
+                plain(
+                    Action::NextFile,
+                    menu_keys(strings::acc_next(), &[Command::NextFile], scope),
+                    false,
+                    s.has_next,
+                ),
+                Entry::Separator,
+                plain(
+                    Action::OpenPlaylist,
+                    menu_keys(
+                        strings::text(Key::PlaylistTitle),
+                        &[Command::ShowPlaylist],
+                        scope,
+                    ),
+                    false,
+                    playlist,
+                ),
+            ],
+        },
+        Entry::Submenu {
+            label: strings::text(Key::ModelFiles).into(),
+            enabled: s.has_media,
+            items: vec![
+                plain(
+                    Action::ModelReset,
+                    menu_keys(strings::reset_view(), &[Command::ModelResetView], scope),
+                    false,
+                    s.has_media,
+                ),
+                plain(
+                    Action::ToggleTurntable,
+                    menu_keys(
+                        strings::text(Key::ModelAutoRotate),
+                        &[Command::ToggleTurntable],
+                        scope,
+                    ),
+                    s.model_turntable,
+                    s.has_media,
+                ),
+                plain(
+                    Action::ToggleWireframe,
+                    menu_keys(
+                        strings::text(Key::ModelWireframe),
+                        &[Command::ToggleWireframe],
+                        scope,
+                    ),
+                    s.model_wireframe,
+                    s.has_media,
+                ),
+                plain(
+                    Action::ShowImageInfo,
+                    menu_keys(
+                        strings::text(Key::ImageInfo),
+                        &[Command::ShowImageInfo],
+                        scope,
+                    ),
+                    false,
+                    s.has_media && !s.pip,
+                ),
+            ],
+        },
+        Entry::Separator,
+        plain(
+            Action::ToggleTopmost,
+            strings::always_on_top(),
+            s.topmost,
+            true,
+        ),
         Entry::Separator,
         Entry::Submenu {
             label: strings::text(Key::MenuOpen).into(),

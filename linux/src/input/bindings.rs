@@ -5,10 +5,17 @@ use super::*;
 
 mod general;
 mod images;
+mod model;
 mod playback;
 mod window;
 
-const PARTS: [&[Binding]; 4] = [playback::ROWS, window::ROWS, images::ROWS, general::ROWS];
+const PARTS: [&[Binding]; 5] = [
+    playback::ROWS,
+    window::ROWS,
+    images::ROWS,
+    model::ROWS,
+    general::ROWS,
+];
 
 const LEN: usize = {
     let mut n = 0;

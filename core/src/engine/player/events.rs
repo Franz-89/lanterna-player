@@ -120,6 +120,8 @@ impl Shared {
                 ev => self.handle(ev, &mut dirty),
             }
         }
+        // After the mpv events that were waiting: a model that opened replaced their file.
+        dirty |= self.check_model_loaded();
         if dirty
             || self.state_dirty.swap(false, Ordering::SeqCst)
             || lock(&self.position_pace).flush_due(Instant::now())
@@ -169,7 +171,22 @@ impl Shared {
         }
     }
 
+    /// One mpv event. Events about the file a 3D model replaced are dropped; one that was being handled
+    /// while the model opened may have written the state of that file, which is put back afterwards.
     fn handle(&self, ev: MpvEvent, dirty: &mut bool) {
+        let epoch = self.model_epoch.load(Ordering::SeqCst);
+        self.handle_event(ev, dirty);
+        if self.model_epoch.load(Ordering::SeqCst) != epoch {
+            self.reassert_model_state();
+            *dirty = true;
+        }
+    }
+
+    fn handle_event(&self, ev: MpvEvent, dirty: &mut bool) {
+        // While a 3D model is open the events of mpv are about a file that is gone.
+        if super::model_view::ignored_while_model_open(&ev) && self.model_open() {
+            return;
+        }
         match ev {
             MpvEvent::StartFile => {
                 self.reset_bitstream();
@@ -459,6 +476,10 @@ impl Shared {
     }
 
     fn on_end_file(&self, reason: EndFileReason, error: Option<String>, dirty: &mut bool) {
+        // The end of a file a 3D model replaced is not the model's.
+        if self.model_open() {
+            return;
+        }
         match reason {
             EndFileReason::Eof => self.on_eof(),
             EndFileReason::Error => {
@@ -498,10 +519,15 @@ impl Shared {
     }
 
     /// FILE_LOADED publishes the information prepared by the hook unless another load superseded it.
+    /// From here mpv prepares the decoders and the output: a property read can wait for them (80 ms on a
+    /// 4K file), so whatever the hook can read is read there, and what is left is for rare files only.
     fn on_file_loaded(&self) {
         let loaded_at = Instant::now();
         let info = {
             let mut f = lock(&self.file);
+            if self.model_open() {
+                return;
+            }
             let Some(mut info) = f.pending.take() else {
                 return;
             };
@@ -549,23 +575,19 @@ impl Shared {
             if wake_image {
                 self.wake_view();
             }
-            let speed = self.mpv.get_property_f64("speed").unwrap_or(1.0);
             let address_seekable =
                 f.address.is_some() && address::seekable(&self.mpv, info.duration);
             let address_preview =
                 address_seekable && address::preview_allowed(&self.mpv, info.duration);
-            let output = self.mpv.get_property_string("audio-out-params/format").ok();
-            let passthrough = bitstream_output(output.as_deref()) && !self.output_is_null();
-            log::debug!(
-                "playback loaded: address={} seekable={} speed={speed}x audio_passthrough={passthrough}",
-                f.address.is_some(),
-                address_seekable
-            );
             let mut st = lock(&self.state);
-            st.speed = speed;
+            log::debug!(
+                "playback loaded: address={} seekable={address_seekable} speed={}x audio_passthrough={}",
+                f.address.is_some(),
+                st.speed,
+                st.audio_passthrough
+            );
             st.address_seekable = address_seekable;
             st.address_preview = address_preview;
-            st.audio_passthrough = passthrough;
             if info.path.is_empty() {
                 info.path = st.path.clone().unwrap_or_default();
                 if MediaProfile::for_kind(info.kind).resume != ResumePolicy::Never {
@@ -607,11 +629,14 @@ impl Shared {
                 .as_mut()
                 .and_then(|p| p.carried.take())
                 .or_else(|| f.returned.as_mut().and_then(|r| r.carried.take()));
+            let tracks_carried = carried.is_some();
             if let Some(carried) = carried {
                 carried.apply(&self.mpv);
             }
-            if let Some(key) = f.key.as_deref() {
-                let (primary, secondary) = self.restore_subtitles(key, &f);
+            // Without anything to restore the tracks are the ones chosen in the hook.
+            if let Some(key) = f.key.as_deref()
+                && let Some((primary, secondary)) = self.restore_subtitles(key, &f, tracks_carried)
+            {
                 let mut st = lock(&self.state);
                 st.subtitle_track = primary;
                 st.secondary_subtitle_track = secondary;
@@ -619,9 +644,10 @@ impl Shared {
             (info, f.generation, f.log_notice.take())
         };
         let (info, generation, log_notice) = info;
-        // The picture exists now, so its declared range is known.
-        self.sync_log_range();
         self.call_listener("on_file_loaded", |l| l.on_file_loaded(info));
+        // The picture exists now, so its declared range is known. It reads the decoder's format, so it can
+        // wait for it: only after the listener.
+        self.sync_log_range();
         if let Some((file, reason)) = log_notice {
             self.call_listener("on_log_colors_unavailable", |l| {
                 l.on_log_colors_unavailable(file, reason)

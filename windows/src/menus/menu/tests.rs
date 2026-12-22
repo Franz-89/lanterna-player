@@ -1454,3 +1454,104 @@ fn the_motion_entry_follows_slideshow_only_for_a_picture_with_a_clip() {
     let at = |a: Action| with.iter().position(|x| *x == a).unwrap();
     assert_eq!(at(Action::ToggleMotion), at(Action::ToggleSlideshow) + 1);
 }
+
+fn model_state() -> MenuState {
+    MenuState {
+        has_media: true,
+        has_previous: true,
+        has_next: true,
+        profile: MediaProfile::for_kind(MediaKind::Model),
+        ..MenuState::default()
+    }
+}
+
+fn flat_actions(entries: Vec<Entry>) -> Vec<Action> {
+    entries
+        .into_iter()
+        .flat_map(|e| match e {
+            Entry::Submenu { items, .. } => items,
+            other => vec![other],
+        })
+        .filter_map(|e| match e {
+            Entry::Item { action, .. } => Some(action),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_menu_of_a_model_has_the_files_and_the_view_and_nothing_of_sound_or_video() {
+    let actions = flat_actions(build(&model_state()));
+    for wanted in [
+        Action::PreviousFile,
+        Action::NextFile,
+        Action::OpenPlaylist,
+        Action::ModelReset,
+        Action::ToggleTurntable,
+        Action::ToggleWireframe,
+        Action::ShowImageInfo,
+        Action::OpenFile,
+        Action::OpenSettings,
+    ] {
+        assert!(actions.contains(&wanted), "{wanted:?} missing");
+    }
+    for unwanted in [
+        Action::Screenshot,
+        Action::ToggleFillScreen,
+        Action::TogglePip,
+        Action::RepeatAb,
+        Action::ShowStatistics,
+        Action::ToggleSlideshow,
+        Action::PhoneRemote,
+    ] {
+        assert!(!actions.contains(&unwanted), "{unwanted:?} present");
+    }
+    assert!(!actions.iter().any(|a| matches!(
+        a,
+        Action::Audio(_) | Action::Subtitle(_) | Action::Aspect(_)
+    )));
+    // No submenu of sound, subtitles, speed, repeat, TV or video either.
+    let labels: Vec<String> = build(&model_state())
+        .into_iter()
+        .filter_map(|e| match e {
+            Entry::Submenu { label, .. } => Some(label),
+            _ => None,
+        })
+        .collect();
+    for gone in [Key::MenuCast, Key::MenuVideo] {
+        assert!(!labels.iter().any(|l| l == strings::text(gone)), "{gone:?}");
+    }
+    assert!(labels.iter().any(|l| l == strings::text(Key::ModelFiles)));
+}
+
+#[test]
+fn the_view_entries_of_a_model_are_checked_when_on() {
+    let on = MenuState {
+        model_wireframe: true,
+        model_turntable: true,
+        ..model_state()
+    };
+    let checked = |s: &MenuState| -> Vec<Action> {
+        build(s)
+            .into_iter()
+            .flat_map(|e| match e {
+                Entry::Submenu { items, .. } => items,
+                other => vec![other],
+            })
+            .filter_map(|e| match e {
+                Entry::Item {
+                    action,
+                    checked: true,
+                    ..
+                } => Some(action),
+                _ => None,
+            })
+            .collect()
+    };
+    let got = checked(&on);
+    assert!(got.contains(&Action::ToggleWireframe));
+    assert!(got.contains(&Action::ToggleTurntable));
+    let off = checked(&model_state());
+    assert!(!off.contains(&Action::ToggleWireframe));
+    assert!(!off.contains(&Action::ToggleTurntable));
+}

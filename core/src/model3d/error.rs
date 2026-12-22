@@ -9,7 +9,7 @@ pub enum ModelError {
     #[error("cannot read the model: {0}")]
     Io(#[from] io::Error),
     /// The file uses a feature the loaders do not implement; the text names it (for example
-    /// "Draco compression" or "point clouds").
+    /// "Draco" or "point clouds").
     #[error("unsupported: {0}")]
     Unsupported(String),
     /// The file is damaged or not what its format says; the text says where when known.

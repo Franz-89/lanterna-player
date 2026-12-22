@@ -71,9 +71,11 @@ pub enum MediaKind {
     Video,
     Audio,
     Image,
+    /// A 3D model: core loads it and the app draws it, mpv never sees it.
+    Model,
 }
 
-mirror_enum!(lc::MediaKind, MediaKind; Video, Audio, Image);
+mirror_enum!(lc::MediaKind, MediaKind; Video, Audio, Image, Model);
 
 /// How much of the screen the window takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -95,14 +97,27 @@ pub enum BarSet {
     Compact,
     /// The picture bar.
     Picture,
+    /// The bar of a 3D model: navigation and the model controls.
+    Model,
 }
 
-mirror_enum!(lc::media::profile::BarSet, BarSet; Timeline, Compact, Picture);
+mirror_enum!(lc::media::profile::BarSet, BarSet; Timeline, Compact, Picture, Model);
+
+/// Which engine opens and draws a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Renderer {
+    /// libmpv loads and draws it.
+    Mpv,
+    /// Core loads it and the app draws it (`Player.model*`).
+    Model,
+}
+
+mirror_enum!(lc::media::profile::Renderer, Renderer; Mpv, Model);
 
 /// The picture that stands for a file in recents, the media session, the remote and the cast.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum Artwork {
-    /// A frame of the file itself.
+    /// A frame of the file itself (for a 3D model, the still view core draws).
     Frame,
     /// The cover art of the file or its folder.
     Cover,
@@ -162,9 +177,11 @@ pub enum KeyScope {
     Timed,
     /// Flat images.
     Image,
+    /// 3D models.
+    Model,
 }
 
-mirror_enum!(lc::media::profile::KeyScope, KeyScope; Any, Timed, Image);
+mirror_enum!(lc::media::profile::KeyScope, KeyScope; Any, Timed, Image, Model);
 
 /// What power hold playback needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -334,6 +351,72 @@ impl From<ImageDetails> for lc::ImageDetails {
     }
 }
 
+/// The format of a 3D model file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ModelFormat {
+    Obj,
+    Stl,
+    Ply,
+    Gltf,
+    Glb,
+}
+
+mirror_enum!(lc::model3d::ModelFormat, ModelFormat; Obj, Stl, Ply, Gltf, Glb);
+
+/// Something that did not stop a 3D model from opening.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum ModelWarning {
+    /// A material library or texture the file names does not exist.
+    MissingFile { path: String },
+    /// A glTF extension that is ignored.
+    IgnoredExtension { name: String },
+    /// Parts of the file that were left out (for example degenerate faces).
+    Skipped { what: String, count: u64 },
+}
+
+impl From<lc::model3d::Warning> for ModelWarning {
+    fn from(w: lc::model3d::Warning) -> Self {
+        use lc::model3d::Warning as W;
+        match w {
+            W::MissingFile(path) => ModelWarning::MissingFile {
+                path: path.to_string_lossy().into_owned(),
+            },
+            W::IgnoredExtension(name) => ModelWarning::IgnoredExtension { name },
+            W::Skipped { what, count } => ModelWarning::Skipped {
+                what,
+                count: count as u64,
+            },
+        }
+    }
+}
+
+/// Facts about a loaded 3D model.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ModelDetails {
+    pub format: ModelFormat,
+    pub triangles: u64,
+    pub vertices: u64,
+    pub parts: u32,
+    pub textures: u32,
+    /// Size of the file in bytes.
+    pub file_size: u64,
+    pub warnings: Vec<ModelWarning>,
+}
+
+impl From<lc::ModelDetails> for ModelDetails {
+    fn from(d: lc::ModelDetails) -> Self {
+        ModelDetails {
+            format: d.format.into(),
+            triangles: d.triangles,
+            vertices: d.vertices,
+            parts: d.parts,
+            textures: d.textures,
+            file_size: d.file_size,
+            warnings: d.warnings.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
 /// What the player offers for each kind of file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct MediaProfile {
@@ -363,7 +446,9 @@ pub struct MediaProfile {
     pub intro_menu: bool,
     pub picture: bool,
     pub image_pipeline: bool,
+    pub info: bool,
     pub layout: WindowLayout,
+    pub renderer: Renderer,
     pub bar: BarSet,
     pub keys: KeyScope,
     pub artwork: Artwork,
@@ -404,7 +489,9 @@ impl From<lc::MediaProfile> for MediaProfile {
             intro_menu: p.intro_menu,
             picture: p.picture,
             image_pipeline: p.image_pipeline,
+            info: p.info,
             layout: p.layout.into(),
+            renderer: p.renderer.into(),
             bar: p.bar.into(),
             keys: p.keys.into(),
             artwork: p.artwork.into(),
@@ -447,7 +534,9 @@ impl From<MediaProfile> for lc::MediaProfile {
             intro_menu: p.intro_menu,
             picture: p.picture,
             image_pipeline: p.image_pipeline,
+            info: p.info,
             layout: p.layout.into(),
+            renderer: p.renderer.into(),
             bar: p.bar.into(),
             keys: p.keys.into(),
             artwork: p.artwork.into(),
@@ -547,6 +636,9 @@ pub struct MediaInfo {
     /// Image-specific facts when `kind` is `Image`, `None` for video and audio.
     #[uniffi(default = None)]
     pub image: Option<ImageDetails>,
+    /// Model-specific facts when `kind` is `Model`, `None` for everything else.
+    #[uniffi(default = None)]
+    pub model: Option<ModelDetails>,
 }
 
 impl From<lc::MediaInfo> for MediaInfo {
@@ -569,6 +661,7 @@ impl From<lc::MediaInfo> for MediaInfo {
             insta360_preview: m.insta360_preview,
             video_rotation: m.video_rotation,
             image: m.image.map(Into::into),
+            model: m.model.map(Into::into),
         }
     }
 }

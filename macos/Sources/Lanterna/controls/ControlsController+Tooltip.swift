@@ -71,6 +71,9 @@ extension ControlsController {
         case bar.slideshow: .slideshow
         case bar.motion: .motion
         case bar.info: .info
+        case bar.resetView: .resetView
+        case bar.turntable: .turntable
+        case bar.wireframe: .wireframe
         default: nil
         }
     }

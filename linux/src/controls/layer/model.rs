@@ -213,8 +213,12 @@ impl Model {
             }
             None => {
                 let r = layout::bar_rect(w, h, self.reserve_t(), self.pip);
-                // The picture bar without a timeline is only as wide as its controls: centred.
-                let own = if self.bar.mode() == layout::BarMode::Picture {
+                // The picture bar without a timeline and the model bar are only as wide as their
+                // controls: centred.
+                let own = if matches!(
+                    self.bar.mode(),
+                    layout::BarMode::Picture | layout::BarMode::Model
+                ) {
                     self.bar.width.min(r.w)
                 } else {
                     r.w

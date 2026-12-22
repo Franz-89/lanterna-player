@@ -171,6 +171,8 @@ pub(crate) struct State {
     pub(crate) look: Option<lanterna_core::video360::look::LookDrag>,
     /// A drag that moves an enlarged picture: where the pointer was last.
     pub(crate) image_pan: Option<(f32, f32)>,
+    /// A drag that turns or moves a 3D model.
+    pub(crate) model_drag: Option<crate::model_mode::ModelDrag>,
     /// Whether the slideshow ran at the last state report (a change is told on screen).
     pub(crate) last_slideshow: bool,
     /// The view keeps turning after a drag was released.
@@ -355,6 +357,7 @@ impl Controls {
                 pip_hint_shown: false,
                 look: None,
                 image_pan: None,
+                model_drag: None,
                 last_slideshow: false,
                 inertia: None,
                 inertia_t: Instant::now(),
@@ -392,6 +395,7 @@ impl Controls {
         inner.install_menus();
         inner.install_cast();
         inner.install_remote();
+        inner.install_model_mode();
         inner.install_speech();
         inner.install_credentials_cleanup();
         let weak = Rc::downgrade(&inner);

@@ -396,7 +396,12 @@ fn bar_set_shown_follows_core() {
 fn open_dialog_formats_and_grouping_follow_core() {
     assert_eq!(
         media_kinds(),
-        [MediaKind::Video, MediaKind::Audio, MediaKind::Image]
+        [
+            MediaKind::Video,
+            MediaKind::Audio,
+            MediaKind::Image,
+            MediaKind::Model
+        ]
     );
     let formats = openable_formats();
     assert_eq!(formats.len(), media_kinds().len());

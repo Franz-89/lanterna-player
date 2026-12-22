@@ -130,9 +130,10 @@ final class ControlsView: NSView {
         layoutChildren()
     }
 
-    /// The picture bar changed what it holds (a timeline came or went): it takes the width its controls need.
+    /// The picture bar or the model bar changed what it holds (a timeline came or went): it takes the width its controls
+    /// need.
     func refreshBarWidth() {
-        if barMode == .picture, bottomBar.frame != barFrame() { layoutChildren() }
+        if barMode == .picture || barMode == .model, bottomBar.frame != barFrame() { layoutChildren() }
     }
 
     /// The interface language changed: the accessibility names of the controls are set again.
@@ -167,6 +168,8 @@ final class ControlsView: NSView {
         var width = SettingsLayout.barWidth(client: bounds.width, progress: layoutProgress)
         // A picture without a timeline gets a bar as wide as its controls, in the middle.
         if bottomBar.mode == .picture { width = bottomBar.imageBarWidth(available: width).rounded(.up) }
+        // A model's bar is always as wide as its controls.
+        if bottomBar.mode == .model { width = bottomBar.modelBarWidth(available: width).rounded(.up) }
         return CGRect(
             x: max(((contentWidth - width) / 2).rounded(), 0), y: bounds.height - Theme.barMargin - Theme.barH,
             width: width, height: Theme.barH)

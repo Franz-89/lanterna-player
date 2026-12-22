@@ -45,17 +45,31 @@ pub struct Group {
 }
 
 /// Groups the table by topic, in display order. Bindings of a topic that do the same thing (same
-/// description) share one entry: "Space / K". Topics without bindings are left out.
-pub fn groups_from(bindings: &[Binding]) -> Vec<Group> {
+/// description) share one entry: "Space / K". Only the bindings that can act on what is open are listed
+/// (`KeyScope::listed`: while a 3D model is open the `Any` and `Model` ones, otherwise all but the
+/// `Model` ones, without the ones a model ignores). Topics without bindings are left out.
+pub fn groups_from(bindings: &[Binding], model_open: bool) -> Vec<Group> {
     struct Building {
         text: i18n::Key,
         shown: Vec<Vec<String>>,
         spoken: Vec<String>,
     }
+    // The keys that turn the view orbit a model: they are listed with the model's own.
+    let topic_of = |b: &Binding| {
+        if model_open && b.topic == Topic::View360 {
+            Topic::Model
+        } else {
+            b.topic
+        }
+    };
     let mut out = Vec::new();
     for topic in Topic::ALL {
         let mut building: Vec<Building> = Vec::new();
-        for b in bindings.iter().filter(|b| b.topic == topic) {
+        for b in bindings.iter().filter(|b| {
+            topic_of(b) == topic
+                && b.scope.listed(model_open)
+                && !(model_open && b.command.is_inert_for_model())
+        }) {
             let at = building
                 .iter()
                 .position(|e| e.text == b.text)
@@ -117,6 +131,8 @@ pub struct ShortcutsPanel {
     pub hot: Option<Part>,
     pub pressed: Option<Part>,
     pub focus_visible: bool,
+    /// Whether the list is the one of a 3D model: it goes when the open file changes that.
+    pub model_open: bool,
     layout: Layout,
     /// Widths measured once when the panel is built, so that a resize never needs a device.
     widths: HashMap<(Face, String), f32>,
@@ -128,8 +144,11 @@ impl ShortcutsPanel {
         (client_w - 2.0 * theme::SETTINGS_INSET).clamp(0.0, MAX_W)
     }
 
-    pub fn new(width: f32, height: f32, measure: Measure) -> ShortcutsPanel {
-        Self::with_groups(groups_from(input::BINDINGS), width, height, measure)
+    pub fn new(width: f32, height: f32, measure: Measure, model_open: bool) -> ShortcutsPanel {
+        let groups = groups_from(input::BINDINGS, model_open);
+        let mut p = Self::with_groups(groups, width, height, measure);
+        p.model_open = model_open;
+        p
     }
 
     pub fn with_groups(
@@ -157,6 +176,7 @@ impl ShortcutsPanel {
             hot: None,
             pressed: None,
             focus_visible: false,
+            model_open: false,
             layout: Layout::default(),
             widths,
         };

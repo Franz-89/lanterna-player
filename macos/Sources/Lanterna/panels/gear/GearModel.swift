@@ -258,6 +258,8 @@ struct GearPanelModel: PanelPointerModel {
             // The root of a picture is its own panel; the bar tells which one the file has.
             switch s.profile.bar {
             case .picture: return (nil, pictureRoot(s))
+            // A model has no gear panel (`gear` is off in its profile).
+            case .model: return (nil, [])
             case .timeline, .compact: break
             }
             var rows = [

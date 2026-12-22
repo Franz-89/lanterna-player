@@ -37,6 +37,12 @@ impl ThumbnailGenerator {
             .map(|p| path_string(&p)))
     }
 
+    /// True once the headless mpv failed to start for good (a libmpv without the image output): frames
+    /// of videos and covers cannot be made, pictures of 3D models are not affected.
+    pub fn unavailable(&self) -> bool {
+        self.inner.unavailable()
+    }
+
     pub fn shutdown(&self) {
         self.inner.shutdown();
     }

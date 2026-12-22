@@ -117,6 +117,10 @@ impl Shared {
 
     fn seek_command_for(&self, args: &[&str], loaded_at: Option<Instant>) -> Result<()> {
         let mut file = lock(&self.file);
+        // Nothing to seek in a 3D model.
+        if self.model_open() {
+            return Ok(());
+        }
         if let Some(expected) = loaded_at {
             if file.is_loaded_at(expected) {
                 // Submit while loads are excluded. The event loop handles the command reply.
@@ -144,12 +148,12 @@ impl Player {
         }
         if let Some((first, playlist)) = avchd_start(path) {
             let split = crate::media::split::for_file(&first);
-            let plan = s.load_plan(&first, split);
+            let plan = s.load_plan(&first, split)?;
             return s.load_planned(&first, Some(playlist), plan);
         }
         check_playable_file(path)?;
         let (playlist, split) = FolderPlaylist::for_open(path);
-        let plan = s.load_plan(path, split);
+        let plan = s.load_plan(path, split)?;
         s.load_planned(path, Some(playlist), plan)
     }
 
@@ -161,8 +165,31 @@ impl Player {
     /// Replaces the playlist with the supported files in the selection and opens the first one.
     pub fn open_files(&self, paths: impl IntoIterator<Item = impl AsRef<Path>>) -> Result<()> {
         let s = self.alive()?;
-        let (path, playlist) = first_playable(paths)?;
-        s.load(&path, Some(playlist))
+        let mut paths: Vec<PathBuf> = paths
+            .into_iter()
+            .map(|p| p.as_ref().to_path_buf())
+            .collect();
+        // A model that cannot be read is skipped like a camera RAW file when another file of the
+        // selection can open; the error is the model's when none can.
+        let mut refused = None;
+        loop {
+            let (path, playlist) = match first_playable(&paths) {
+                Ok(first) => first,
+                Err(e) => return Err(refused.unwrap_or(e)),
+            };
+            match s.load(&path, Some(playlist)) {
+                Err(e)
+                    if e.is_open_refused()
+                        && crate::media::formats::is_model_file(&path)
+                        && paths.len() > 1 =>
+                {
+                    paths.retain(|p| *p != path);
+                    refused.get_or_insert(e);
+                }
+                Err(e) => return Err(refused.unwrap_or(e)),
+                Ok(()) => return Ok(()),
+            }
+        }
     }
 
     /// Replaces the playlist with an ordered selection without reloading: the file that is playing
@@ -212,7 +239,9 @@ impl Player {
 
     /// Pauses or resumes. Resuming on the last frame of a finished file plays it again from the start.
     pub fn toggle_pause(&self) -> Result<()> {
-        let s = self.alive()?;
+        let Some(s) = self.playing()? else {
+            return Ok(());
+        };
         let paused = s.mpv.get_property_bool("pause").unwrap_or(false);
         if paused && (s.waiting.load(Ordering::SeqCst) || self.restart_if_finished()?) {
             return Ok(());
@@ -222,7 +251,10 @@ impl Player {
 
     /// Pauses or resumes. Resuming on the last frame of a finished file plays it again from the start.
     pub fn set_paused(&self, paused: bool) -> Result<()> {
-        let s = self.alive()?;
+        // A pause set while a 3D model is open would stay for the next video.
+        let Some(s) = self.playing()? else {
+            return Ok(());
+        };
         if !paused && (s.waiting.load(Ordering::SeqCst) || self.restart_if_finished()?) {
             return Ok(());
         }
@@ -330,7 +362,7 @@ impl Player {
             return Err(CoreError::Io(format!("not a file: {}", path.display())));
         }
         // Reads the files, so it runs without the lock; the checks are repeated once it is taken.
-        let plan = s.load_plan(path, crate::media::split::for_file(path));
+        let plan = s.load_plan(path, crate::media::split::for_file(path))?;
         {
             let mut f = lock(&s.file);
             if stale(&f) {
@@ -434,6 +466,8 @@ impl Player {
         let target = s.step_playlist(forward);
         match target {
             Some(p) => {
+                // A file that cannot open (a model that cannot be read, like a picture that cannot be
+                // decoded) leaves the playlist index on it: the next step goes past it.
                 s.load(&p, None)?;
                 Ok(true)
             }

@@ -33,7 +33,8 @@ extension ControlsController {
             canZoom: imageView != nil, zoomed: imageView.map { !$0.fit } ?? false,
             canRotate: canRotate, canSlideshow: canSlideshow, slideshowOn: state.slideshow,
             canInfo: ImageInfoPanel.offered(hasMedia: hasMedia, profile: profile), infoOpen: settingsPanel?.imageInfoOpen ?? false,
-            canMotion: motionOffered, motionOn: state.motion))
+            canMotion: motionOffered, motionOn: state.motion,
+            canModel: modelState != nil, turntableOn: modelState?.autoRotate ?? false, wireframeOn: modelState?.wireframe ?? false))
         view.refreshBarWidth()
         reconcileBarFocus()
         refreshBarTooltip()
@@ -68,6 +69,9 @@ extension ControlsController {
         bar.onSlideshow = { [weak self] in self?.toggleSlideshow() }
         bar.onMotion = { [weak self] in self?.toggleMotion() }
         bar.onInfo = { [weak self] in self?.toggleImageInfo() }
+        bar.onResetView = { [weak self] in self?.resetModelView() }
+        bar.onTurntable = { [weak self] in self?.toggleTurntable() }
+        bar.onWireframe = { [weak self] in self?.toggleWireframe() }
         bar.onRestore = { [weak self] in self?.window.leavePip() }
         bar.onClose = { [weak self] in self?.window.performClose(nil) }
 

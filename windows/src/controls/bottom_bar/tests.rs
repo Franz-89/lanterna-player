@@ -1153,4 +1153,88 @@ fn the_bar_mode_follows_the_bar_set_of_the_profile() {
     assert_eq!(mode(MediaKind::Video), BarMode::Timeline);
     assert_eq!(mode(MediaKind::Audio), BarMode::Compact);
     assert_eq!(mode(MediaKind::Image), BarMode::Picture);
+    assert_eq!(mode(MediaKind::Model), BarMode::Model);
+    assert_eq!(BarMode::of(BarSet::Model, false), BarMode::Model);
+}
+
+#[test]
+fn the_model_bar_is_as_wide_as_its_content_and_lists_the_buttons_in_order() {
+    let (bar_w, l) = compute_layout_with_width(&LayoutParams {
+        width: 900.0,
+        mode: BarMode::Model,
+        play_pause: false,
+        timeline: false,
+        ..LayoutParams::default()
+    });
+    let ids: Vec<WidgetId> = l.iter().map(|(id, _)| *id).collect();
+    assert_eq!(
+        ids,
+        [
+            WidgetId::Previous,
+            WidgetId::Next,
+            WidgetId::ResetView,
+            WidgetId::Turntable,
+            WidgetId::Wireframe,
+            WidgetId::Info,
+            WidgetId::Fullscreen,
+        ]
+    );
+    // Content only: the bar is not stretched to the room it was given.
+    assert!(bar_w < 450.0, "{bar_w}");
+    assert_row_fits(bar_w, l.iter());
+    let xs: Vec<f32> = l.iter().map(|(_, r)| r.x).collect();
+    assert!(xs.windows(2).all(|p| p[0] < p[1]), "{xs:?}");
+}
+
+#[test]
+fn a_narrow_model_bar_hides_info_wireframe_turntable_reset_then_previous_and_next() {
+    let watched = [
+        WidgetId::Info,
+        WidgetId::Wireframe,
+        WidgetId::Turntable,
+        WidgetId::ResetView,
+        WidgetId::Previous,
+    ];
+    let mut dropped_order: Vec<WidgetId> = Vec::new();
+    for w in (60..=400).rev() {
+        let width = w as f32;
+        let (bar_w, l) = compute_layout_with_width(&LayoutParams {
+            width,
+            mode: BarMode::Model,
+            play_pause: false,
+            timeline: false,
+            ..LayoutParams::default()
+        });
+        assert!(bar_w <= width + 0.01, "{bar_w} > {width}");
+        assert_eq!(
+            rect_of(&l, WidgetId::Previous).is_some(),
+            rect_of(&l, WidgetId::Next).is_some(),
+            "Previous and Next hide together at width {width}"
+        );
+        assert!(
+            rect_of(&l, WidgetId::Fullscreen).is_some(),
+            "Fullscreen dropped at width {width}"
+        );
+        for &id in &watched {
+            if rect_of(&l, id).is_none() && !dropped_order.contains(&id) {
+                dropped_order.push(id);
+            }
+        }
+    }
+    assert_eq!(dropped_order, watched);
+}
+
+#[test]
+fn the_model_toggles_look_on_when_the_model_says_so() {
+    let mut bar = BottomBar::new();
+    bar.set_mode(BarMode::Model);
+    bar.apply_view(&BarView {
+        has_media: true,
+        model_wireframe: true,
+        model_turntable: false,
+        ..BarView::default()
+    });
+    assert!(bar.widget(WidgetId::Wireframe).unwrap().active);
+    assert!(!bar.widget(WidgetId::Turntable).unwrap().active);
+    assert!(bar.widget(WidgetId::ResetView).unwrap().enabled);
 }

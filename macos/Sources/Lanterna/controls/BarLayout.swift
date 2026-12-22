@@ -6,6 +6,8 @@ enum BarItem: CaseIterable {
     case previous, playPause, next, mute, volume, elapsed, seek, total, subtitles, settings, pip, cast, fullscreen
     /// The controls only the picture bar has.
     case zoom, rotate, slideshow, info, motion
+    /// The controls only the bar of a 3D model has (`model_mode/BarLayout+Model.swift`).
+    case resetView, turntable, wireframe
 }
 
 /// The controls of the compact bar of Picture-in-Picture, left to right.
@@ -14,11 +16,13 @@ enum PipBarItem: CaseIterable {
 }
 
 /// Which bar is shown: the full one, the compact one of Picture-in-Picture, the single-row one beside the
-/// cover in the compact window, or the one of a picture.
+/// cover in the compact window, the one of a picture, or the one of a 3D model.
 enum BarMode: Equatable {
     case full, pip, compact
     /// The bar of a picture: full height, with the controls of image mode.
     case picture
+    /// The bar of a 3D model: full height, as wide as its controls.
+    case model
 
     /// The bar that goes with what is shown. Picture-in-Picture is a state of the app and wins; otherwise the
     /// file's own `bar` decides. The compact set sits beside the cover, which only the small window has: in full
@@ -29,19 +33,20 @@ enum BarMode: Equatable {
         case .timeline: return .full
         case .compact: return .compact
         case .picture: return .picture
+        case .model: return .model
         }
     }
 
     var height: CGFloat {
         switch self {
-        case .full, .picture: Theme.barH
+        case .full, .picture, .model: Theme.barH
         case .pip: Theme.pipBarH
         case .compact: Theme.audioBarH
         }
     }
     var margin: CGFloat {
         switch self {
-        case .full, .picture: Theme.barMargin
+        case .full, .picture, .model: Theme.barMargin
         case .pip: Theme.pipBarMargin
         case .compact: Theme.audioPad
         }
@@ -101,6 +106,7 @@ enum BarLayout {
     /// together, the elapsed time. The slider rectangles are the tracks (not the taller hit areas).
     static func frames(_ p: BarLayoutParams) -> [BarItem: CGRect] {
         if p.mode == .picture { return imageLayout(p).frames }
+        if p.mode == .model { return modelLayout(p).frames }
         let cy = p.mode.height / 2
         let compact = p.mode == .compact
         let pad = compact ? Theme.audioBarPad : Theme.barPad

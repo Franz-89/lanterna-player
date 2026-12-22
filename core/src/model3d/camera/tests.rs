@@ -38,33 +38,55 @@ fn unproject_on_target_plane(c: &OrbitCamera, px: (f64, f64)) -> Vec3 {
 }
 
 #[test]
-fn fit_keeps_the_whole_sphere_in_view_for_several_aspects() {
+fn fit_frames_the_eight_corners_tightly_for_several_aspects() {
     for aspect in [0.3, 0.75, 1.0, 1.78, 3.0] {
         let b = bounds([-2.0, 0.0, -1.0], [4.0, 3.0, 5.0]);
         let c = OrbitCamera::new(&b, UpAxis::Y, aspect);
-        let center = Vec3::from_f32(b.center());
-        let r = f64::from(b.radius());
         let vp = multiply(
             &c.projection_matrix(aspect, DepthRange::MinusOneToOne),
             &c.view_matrix(),
         );
-        // Sample points on the sphere; each must be inside the clip volume.
-        for dir in [
-            Vec3::new(1.0, 0.0, 0.0),
-            Vec3::new(-1.0, 0.0, 0.0),
-            Vec3::new(0.0, 1.0, 0.0),
-            Vec3::new(0.0, -1.0, 0.0),
-            Vec3::new(0.0, 0.0, 1.0),
-            Vec3::new(0.0, 0.0, -1.0),
-            Vec3::new(1.0, 1.0, 1.0).normalized(),
-        ] {
-            let q = transform_point(&vp, center + dir * r).unwrap();
-            assert!(
-                q.x.abs() <= 1.0 && q.y.abs() <= 1.0 && q.z.abs() <= 1.0,
-                "aspect {aspect}: {q:?}"
-            );
+        let mut widest: f64 = 0.0;
+        for x in [b.min[0], b.max[0]] {
+            for y in [b.min[1], b.max[1]] {
+                for z in [b.min[2], b.max[2]] {
+                    let q = transform_point(&vp, Vec3::from_f32([x, y, z])).unwrap();
+                    assert!(
+                        q.x.abs() <= 1.0 && q.y.abs() <= 1.0 && q.z.abs() <= 1.0,
+                        "aspect {aspect}: {q:?}"
+                    );
+                    widest = widest.max(q.x.abs()).max(q.y.abs());
+                }
+            }
         }
+        // The binding corner sits at 1 / FIT_MARGIN of the half viewport: an 8 % margin.
+        assert!(
+            (widest - 1.0 / FIT_MARGIN).abs() < 0.01,
+            "aspect {aspect}: {widest}"
+        );
     }
+}
+
+#[test]
+fn a_flat_wide_model_fills_the_window_better_than_its_sphere_would() {
+    // 4 x 0.2 x 1: the box is far smaller than its bounding sphere in height.
+    let b = bounds([-2.0, 0.0, -0.5], [2.0, 0.2, 0.5]);
+    let c = OrbitCamera::new(&b, UpAxis::Y, 16.0 / 9.0);
+    let sphere = f64::from(b.radius())
+        / (c.fov_y / 2.0)
+            .sin()
+            .min(((c.fov_y / 2.0).tan() * 16.0 / 9.0).atan().sin())
+        * FIT_MARGIN;
+    assert!(c.distance() < 0.85 * sphere, "{} vs {sphere}", c.distance());
+}
+
+#[test]
+fn refit_follows_the_box_after_a_resize() {
+    let b = bounds([-2.0, 0.0, -1.0], [4.0, 3.0, 5.0]);
+    let mut c = OrbitCamera::new(&b, UpAxis::Y, 1.78);
+    c.refit(0.5);
+    let expected = OrbitCamera::new(&b, UpAxis::Y, 0.5).distance();
+    assert!((c.distance() - expected).abs() < 1e-9);
 }
 
 #[test]

@@ -92,7 +92,7 @@ struct KeyChord: Equatable, Sendable {
 
 /// The heading a binding is listed under in the shortcuts panel.
 enum KeyTopic: CaseIterable, Sendable {
-    case playback, seeking, volume, subtitles, window, video, view360, images, general, focus
+    case playback, seeking, volume, subtitles, window, video, view360, images, models, general, focus
 
     /// Display order of the panel is the declaration order.
     var title: String {
@@ -105,6 +105,7 @@ enum KeyTopic: CaseIterable, Sendable {
         case .video: Strings.text(.menuVideo)
         case .view360: Strings.text(.menu360)
         case .images: Strings.text(.imageFiles)
+        case .models: Strings.text(.modelFiles)
         case .general: Strings.text(.shortcutsGeneral)
         case .focus: Strings.text(.shortcutsFocus)
         }
@@ -236,8 +237,19 @@ enum KeyBindings {
         row(.char("0", .command), .keyMap(.imageResetView), .images, .shortcutZoomFit),
         row(.char("r"), .keyMap(.rotateStep(1)), .images, .rotateClockwise),
         row(KeyChord(modifiers: .shift, key: .char("r")), .keyMap(.rotateStep(-1)), .images, .rotateCounterclockwise),
-        row(.char("i"), .keyMap(.showImageInfo), .images, .shortcutImageInfo),
+        row(.char("i"), .keyMap(.showImageInfo), .images, .shortcutImageInfo, scope: .image),
         row(.char("l"), .keyMap(.toggleMotion), .images, .shortcutMotion),
+        // 3D models (⌥ + arrows turn the model too: they are listed with the 360 keys)
+        row(.plain(.left), .keyMap(.previousFile), .models, .accPrevious, scope: .model),
+        row(.plain(.right), .keyMap(.nextFile), .models, .accNext, scope: .model),
+        row(.plain(.space), .keyMap(.toggleTurntable), .models, .modelAutoRotate),
+        row(.char("w"), .keyMap(.toggleWireframe), .models, .modelWireframe),
+        row(.char("i"), .keyMap(.showImageInfo), .models, .imageInfo, scope: .model),
+        row(.char("+"), .keyMap(.modelZoom(steps: 1)), .models, .shortcutZoomIn),
+        row(.char("+", .command), .keyMap(.modelZoom(steps: 1)), .models, .shortcutZoomIn),
+        row(.char("-"), .keyMap(.modelZoom(steps: -1)), .models, .shortcutZoomOut),
+        row(.char("-", .command), .keyMap(.modelZoom(steps: -1)), .models, .shortcutZoomOut),
+        row(.char("0", .command), .keyMap(.modelResetView), .models, .resetView),
         // General
         row(.char("o", .command), .menu(.open), .general, .openFile),
         row(.char("l", .command), .menu(.openAddress), .general, .menuAddress),

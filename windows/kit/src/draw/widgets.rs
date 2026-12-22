@@ -26,6 +26,12 @@ pub enum WidgetId {
     Slideshow,
     /// Image mode: opens or closes the information panel of the picture.
     Info,
+    /// Model mode: back to the first view.
+    ResetView,
+    /// Model mode: turns the model by itself.
+    Turntable,
+    /// Model mode: draws the edges instead of the faces.
+    Wireframe,
     Settings,
     Pip,
     /// Opens the list of TVs (shown only when one is known).

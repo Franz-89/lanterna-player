@@ -148,6 +148,71 @@ pub(super) fn zoom_submenu(s: &MenuState, scope: KeyScope) -> Entry {
     }
 }
 
+/// What the Playback submenu starts with for a 3D model: the folder, then the model's own group
+/// (the view and the two switches).
+pub(super) fn model_playback(s: &MenuState, scope: KeyScope) -> Vec<Entry> {
+    let on = s.has_media && s.model.is_some();
+    let (wireframe, auto_rotate) = s
+        .model
+        .map_or((false, false), |m| (m.wireframe, m.auto_rotate));
+    vec![
+        plain(
+            Action::PreviousFile,
+            menu_keys_in(i18n::acc_previous(), &[Command::PreviousFile], scope),
+            s.has_previous,
+            None,
+        ),
+        plain(
+            Action::NextFile,
+            menu_keys_in(i18n::acc_next(), &[Command::NextFile], scope),
+            s.has_next,
+            None,
+        ),
+        Entry::Separator,
+        plain(
+            Action::ModelResetView,
+            menu_keys_in(i18n::reset_view(), &[Command::ModelResetView], scope),
+            on,
+            None,
+        ),
+        toggle(
+            Action::ToggleModelAutoRotate,
+            menu_keys_in(
+                i18n::text(Key::ModelAutoRotate),
+                &[Command::ModelToggleAutoRotate],
+                scope,
+            ),
+            auto_rotate,
+            on,
+            None,
+        ),
+        toggle(
+            Action::ToggleModelWireframe,
+            menu_keys_in(
+                i18n::text(Key::ModelWireframe),
+                &[Command::ModelToggleWireframe],
+                scope,
+            ),
+            wireframe,
+            on,
+            None,
+        ),
+        // The information panel of the model, with the key where it acts (I is Picture-in-Picture
+        // in the other scopes).
+        plain(
+            Action::ShowImageInfo,
+            if scope == KeyScope::Model {
+                menu_keys_in(i18n::text(Key::ImageInfo), &[Command::ShowImageInfo], scope)
+            } else {
+                i18n::text(Key::ImageInfo).to_owned()
+            },
+            s.has_media && s.profile.info && !s.pip,
+            None,
+        ),
+        Entry::Separator,
+    ]
+}
+
 /// What the Playback submenu starts with for a picture: the folder, the slideshow and the motion
 /// of a photo.
 pub(super) fn picture_playback(s: &MenuState, scope: KeyScope) -> Vec<Entry> {

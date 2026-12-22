@@ -70,6 +70,9 @@ pub(super) fn route(action: &Action) -> (&'static str, Option<glib::Variant>) {
         Action::NextFile => ("player.next-file", None),
         Action::ToggleSlideshow => ("player.slideshow", None),
         Action::ToggleMotion => ("player.motion", None),
+        Action::ModelResetView => ("player.model-reset-view", None),
+        Action::ToggleModelAutoRotate => ("player.model-auto-rotate", None),
+        Action::ToggleModelWireframe => ("player.model-wireframe", None),
         Action::ShowImageInfo => ("player.image-info", None),
         Action::SlideshowInterval(secs) => (
             "player.slideshow-interval",

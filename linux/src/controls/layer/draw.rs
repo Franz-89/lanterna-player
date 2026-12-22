@@ -156,7 +156,12 @@ pub(super) fn draw_widget(p: &Painter, w: &Widget) {
                 theme::ICON_DISABLED
             } else if matches!(
                 w.id,
-                WidgetId::Cast | WidgetId::Slideshow | WidgetId::Info | WidgetId::Motion
+                WidgetId::Cast
+                    | WidgetId::Slideshow
+                    | WidgetId::Info
+                    | WidgetId::Motion
+                    | WidgetId::Turntable
+                    | WidgetId::Wireframe
             ) && w.active
             {
                 theme::WARM
@@ -176,7 +181,12 @@ pub(super) fn draw_widget(p: &Painter, w: &Widget) {
             // the clip plays.
             if matches!(
                 w.id,
-                WidgetId::Subtitles | WidgetId::Slideshow | WidgetId::Info | WidgetId::Motion
+                WidgetId::Subtitles
+                    | WidgetId::Slideshow
+                    | WidgetId::Info
+                    | WidgetId::Motion
+                    | WidgetId::Turntable
+                    | WidgetId::Wireframe
             ) && w.active
             {
                 p.fill_rrect(

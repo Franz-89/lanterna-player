@@ -41,6 +41,13 @@ The picture rules are shared (`docs/core-spec.md`). On the Mac:
 - HDR photos use the EDR layer: a gain-map photo is rendered for the headroom of the screen it is on, and goes back to SDR for captures.
 - `Info.plist` lists an `Image` document type (viewer, rank `Alternate`) with `public.image`, `public.camera-raw-image`, the system's types for the common pictures and a type declared here for each extension of `IMAGE_EXTENSIONS` the system lacks. System RAW types such as DNG are not named: the general RAW type covers them, and naming one would take the default from Preview; Lanterna is offered in Open With and never becomes the default. The test in `EmptyOpenMenuTests.swift` keeps it in step with the core list.
 
+## 3D models
+
+The 3D model rules are shared (`docs/core-spec.md`). On the Mac:
+
+- Drawn with OpenGL, in the layer that shows the video.
+- `Info.plist` lists a `3D model` document type (viewer, rank `Alternate`) with the general 3D type and the two glTF types. The exact OBJ, STL and PLY types are not named, because on macOS 15 and older that would take the default from Preview. Lanterna is offered in Open With and never becomes the default; it is also listed for USDZ and Alembic files, which it cannot open.
+
 ## Rejected approaches
 
 - **mpv's own output into our `NSView` (`wid` with `vo=gpu-next` and MoltenVK).** It would have left the core unchanged, but mpv on macOS ignores `wid` and opens its own window; the render API passed the blur, live resize, native fullscreen and input checks.

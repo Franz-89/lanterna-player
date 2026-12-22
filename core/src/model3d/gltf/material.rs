@@ -159,7 +159,12 @@ pub(super) fn convert(ctx: &Ctx, base_dir: Option<&Path>, out: &mut MeshBuild) {
             unlit: m.extensions.as_ref().is_some_and(|e| e.unlit.is_some()),
             metallic: pbr.metallic_factor.0,
             roughness: pbr.roughness_factor.0,
-            emissive: m.emissive_factor.0,
+            // The factor scales the emissive texture, which is not read: alone it would light the
+            // whole surface instead of the parts the texture picks.
+            emissive: match m.emissive_texture {
+                Some(_) => [0.0; 3],
+                None => m.emissive_factor.0,
+            },
         });
     }
     let Skips {

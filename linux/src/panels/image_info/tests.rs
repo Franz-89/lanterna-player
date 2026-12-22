@@ -76,6 +76,54 @@ fn rows_follow_cores_order_with_their_labels_and_values() {
 }
 
 #[test]
+fn the_model_rows_are_labelled_in_core_order() {
+    i18n::set_language(i18n::Lang::En);
+    let core = [
+        text(InfoField::FileName, "chair.glb"),
+        text(InfoField::Format, "glTF binary"),
+        text(InfoField::Triangles, "1,200"),
+        text(InfoField::Vertices, "700"),
+        text(InfoField::Parts, "3"),
+        text(InfoField::Textures, "2"),
+        text(InfoField::FileSize, "1.2 MB"),
+        text(InfoField::MissingFiles, "a.png"),
+    ];
+    let rows = rows::image_info_rows(&core);
+    let ids: Vec<RowId> = rows.iter().map(|r| r.id).collect();
+    assert_eq!(
+        ids,
+        [
+            RowId::ImageInfoName,
+            RowId::ImageInfoFormat,
+            RowId::ImageInfoTriangles,
+            RowId::ImageInfoVertices,
+            RowId::ImageInfoParts,
+            RowId::ImageInfoTextures,
+            RowId::ImageInfoFileSize,
+            RowId::ImageInfoMissingFiles,
+        ]
+    );
+    let labels: Vec<&str> = rows.iter().map(|r| r.label).collect();
+    assert_eq!(
+        labels,
+        [
+            "Name",
+            "Format",
+            "Triangles",
+            "Vertices",
+            "Parts",
+            "Textures",
+            "File size",
+            "Missing files",
+        ]
+    );
+    assert!(
+        rows.iter()
+            .all(|r| matches!(r.control, Control::Info { .. }))
+    );
+}
+
+#[test]
 fn only_the_rows_core_sends_are_shown_and_all_of_them_only_inform() {
     i18n::set_language(i18n::Lang::En);
     let rows = rows::image_info_rows(&[
@@ -88,8 +136,9 @@ fn only_the_rows_core_sends_are_shown_and_all_of_them_only_inform() {
 }
 
 #[test]
-fn the_panel_is_offered_for_a_picture_and_not_for_a_video_or_nothing() {
+fn the_panel_is_offered_for_a_picture_or_a_model_and_not_for_a_video_or_nothing() {
     assert!(offered(true, MediaProfile::for_kind(MediaKind::Image)));
+    assert!(offered(true, MediaProfile::for_kind(MediaKind::Model)));
     for kind in [MediaKind::Video, MediaKind::Audio] {
         assert!(!offered(true, MediaProfile::for_kind(kind)), "{kind:?}");
     }

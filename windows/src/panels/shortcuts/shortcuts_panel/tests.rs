@@ -13,15 +13,22 @@ fn small() -> ShortcutsPanel {
         ShortcutsPanel::width_for(683.0),
         384.0 - 2.0 * theme::SETTINGS_INSET,
         &fake,
+        false,
     )
 }
 
 fn large() -> ShortcutsPanel {
+    large_for(false)
+}
+
+/// A 1920 x 1080 window at 100 %.
+fn large_for(model_open: bool) -> ShortcutsPanel {
     strings::set_language(strings::Lang::En);
     ShortcutsPanel::new(
         ShortcutsPanel::width_for(1920.0),
         1080.0 - 2.0 * theme::SETTINGS_INSET,
         &fake,
+        model_open,
     )
 }
 
@@ -36,8 +43,9 @@ fn entry<'a>(groups: &'a [Group], description: &str) -> &'a Entry {
 #[test]
 fn the_table_becomes_groups_and_lines() {
     strings::set_language(strings::Lang::En);
-    let groups = groups_from(input::BINDINGS);
-    assert_eq!(groups.len(), Topic::ALL.len());
+    let groups = groups_from(input::BINDINGS, false);
+    // A video lists no 3D models topic.
+    assert_eq!(groups.len(), Topic::ALL.len() - 1);
     assert_eq!(groups[0].title, "Playback");
     let play = entry(&groups, "Play / pause");
     assert_eq!(
@@ -69,14 +77,19 @@ fn the_table_becomes_groups_and_lines() {
 #[test]
 fn every_binding_shows_up_exactly_once() {
     strings::set_language(strings::Lang::En);
-    let groups = groups_from(input::BINDINGS);
+    let groups = groups_from(input::BINDINGS, false);
     let chords: usize = groups
         .iter()
         .flat_map(|g| &g.entries)
         .map(|e| e.alternatives.len())
         .sum();
-    // The numpad zoom twins (2 in 360, 4 in Images), Ctrl+Numpad0 (1), and the ten numpad digits fold into their twins.
-    assert_eq!(chords, input::BINDINGS.len() - 17);
+    // The Model rows are not listed. The numpad zoom twins (2 in 360, 4 in Images), Ctrl+Numpad0 (1 in
+    // Images), and the ten numpad digits fold into their twins.
+    let model_rows = input::BINDINGS
+        .iter()
+        .filter(|b| b.scope == lanterna_core::media::profile::KeyScope::Model)
+        .count();
+    assert_eq!(chords, input::BINDINGS.len() - model_rows - 17);
     let images = groups
         .iter()
         .find(|g| g.title == "Images")
@@ -123,10 +136,56 @@ fn a_small_window_scrolls_in_two_columns() {
 
 #[test]
 fn a_large_window_fits_without_scrolling() {
-    let p = large();
-    assert!(p.columns() >= 3, "{}", p.columns());
-    assert_eq!(p.max_scroll(), 0.0, "{}", p.content_height());
-    assert!(p.width <= MAX_W);
+    for model_open in [false, true] {
+        let p = large_for(model_open);
+        assert!(p.columns() >= 3, "{}", p.columns());
+        assert_eq!(
+            p.max_scroll(),
+            0.0,
+            "model open: {model_open}, {}",
+            p.content_height()
+        );
+        assert!(p.width <= MAX_W);
+    }
+}
+
+#[test]
+fn a_model_lists_its_own_keys_and_a_video_none_of_them() {
+    strings::set_language(strings::Lang::En);
+    let titles = |model_open| -> Vec<String> {
+        groups_from(input::BINDINGS, model_open)
+            .into_iter()
+            .map(|g| g.title)
+            .collect()
+    };
+    let (video, model) = (titles(false), titles(true));
+    assert!(!video.contains(&"3D models".to_string()));
+    assert!(model.contains(&"3D models".to_string()));
+    let in_models = groups_from(input::BINDINGS, true)
+        .into_iter()
+        .find(|g| g.title == "3D models")
+        .unwrap();
+    assert!(
+        in_models
+            .entries
+            .iter()
+            .any(|e| e.description == "Turn the view"),
+        "the look keys orbit a model"
+    );
+    assert!(!model.contains(&"Images".to_string()));
+    let groups = groups_from(input::BINDINGS, true);
+    assert!(
+        groups
+            .iter()
+            .flat_map(|g| &g.entries)
+            .all(|e| e.description != "Play / pause" && e.description != "Start / stop slideshow")
+    );
+    assert!(
+        groups
+            .iter()
+            .flat_map(|g| &g.entries)
+            .any(|e| e.description == "Information")
+    );
 }
 
 #[test]
@@ -170,11 +229,11 @@ fn the_height_decides_the_scroll() {
 #[test]
 fn narrower_widths_use_fewer_columns() {
     strings::set_language(strings::Lang::En);
-    let wide = ShortcutsPanel::new(1000.0, 800.0, &fake);
-    let narrow = ShortcutsPanel::new(400.0, 800.0, &fake);
+    let wide = ShortcutsPanel::new(1000.0, 800.0, &fake, false);
+    let narrow = ShortcutsPanel::new(400.0, 800.0, &fake, false);
     assert_eq!(wide.columns(), 3);
     assert_eq!(narrow.columns(), 1);
-    let mut p = ShortcutsPanel::new(1000.0, 800.0, &fake);
+    let mut p = ShortcutsPanel::new(1000.0, 800.0, &fake, false);
     p.set_size(400.0, 800.0);
     assert_eq!(p.columns(), 1);
 }
@@ -233,7 +292,7 @@ fn items_follow_the_scroll_and_read_in_order() {
     assert_eq!(p.items()[1].rect.y, before - 100.0);
     assert_eq!(
         items.iter().filter(|i| i.is_title).count(),
-        Topic::ALL.len()
+        Topic::ALL.len() - 1
     );
     assert!(
         items
@@ -246,7 +305,7 @@ fn items_follow_the_scroll_and_read_in_order() {
 #[test]
 fn keys_sit_right_of_the_description_and_long_lists_drop_below() {
     strings::set_language(strings::Lang::En);
-    let groups = groups_from(input::BINDINGS);
+    let groups = groups_from(input::BINDINGS, false);
     let col = 293.0;
     let play = layout_entry(entry(&groups, "Play / pause"), col, &fake);
     assert_eq!(play.height, ENTRY_H);
@@ -302,7 +361,7 @@ fn wide_descriptions_widen_the_columns() {
             fake(t, f)
         }
     };
-    let p = ShortcutsPanel::new(1000.0, 800.0, &long);
+    let p = ShortcutsPanel::new(1000.0, 800.0, &long, false);
     assert_eq!(
         p.columns(),
         2,

@@ -24,10 +24,11 @@ import Testing
         #expect(MediaFiles.pick(from: []) == nil)
     }
 
-    @Test func panelFiltersAreTheFiveOfWindows() {
+    @Test func panelFiltersAreThoseOfWindows() {
         let filters = MediaFiles.filters()
-        #expect(filters.map(\.title) == ["Tutti i file multimediali", "Video", "Audio", "Immagini", "Tutti i file"])
-        let (media, video, audio, image, all) = (filters[0], filters[1], filters[2], filters[3], filters[4])
+        #expect(filters.map(\.title) == ["Tutti i file multimediali", "Video", "Audio", "Immagini", "Modelli 3D", "Tutti i file"])
+        let (media, video, audio, image, model, all) = (
+            filters[0], filters[1], filters[2], filters[3], filters[4], filters[5])
         #expect(all.contentTypes.isEmpty)
         #expect(video.contentTypes.contains(.movie))
         #expect(!video.contentTypes.contains(.audio))
@@ -35,6 +36,8 @@ import Testing
         #expect(media.contentTypes.contains(.movie) && media.contentTypes.contains(.audio))
         #expect(media.contentTypes.contains(.image) && image.contentTypes.contains(.image))
         #expect(!image.contentTypes.contains(.movie))
+        #expect(media.contentTypes.contains(.threeDContent) && model.contentTypes.contains(.threeDContent))
+        #expect(!model.contentTypes.contains(.image))
     }
 
     /// The menu is made by looping over the core's `openableFormats()`: one entry per kind in its order, named by the
@@ -212,10 +215,10 @@ import Testing
     }
 
     /// The kinds whose every extension Info.plist names, and the ones it only offers to open through a general type
-    /// (pictures: `public.image`, never the default app). A new kind is in neither list until someone decides about
+    /// or as an alternative (pictures: `public.image`; 3D models: `public.3d-content`; never the default app). A new kind is in neither list until someone decides about
     /// its document type, so this fails and says so.
     private let associatedKinds: Set<MediaKind> = [.video, .audio]
-    private let offeredKinds: Set<MediaKind> = [.image]
+    private let offeredKinds: Set<MediaKind> = [.image, .model]
 
     private func extensions(of kind: MediaKind) -> [String] {
         openableFormats().first { $0.kind == kind }?.extensions ?? []
@@ -233,7 +236,7 @@ import Testing
     }
 
     /// The Mac lists (the core's, through `openableFormats()`) must stay equal (same order) to the core's
-    /// `VIDEO_EXTENSIONS`, `AUDIO_EXTENSIONS` and `IMAGE_EXTENSIONS`, which the Windows app and the folder playlist use, so the two cannot
+    /// `VIDEO_EXTENSIONS`, `AUDIO_EXTENSIONS` and `IMAGE_EXTENSIONS` (the 3D list lives with its readers), which the Windows app and the folder playlist use, so the two cannot
     /// drift apart again.
     @Test func extensionsMatchCoreLists() throws {
         let coreURL = URL(fileURLWithPath: #filePath)
@@ -274,5 +277,17 @@ import Testing
         let types = image["LSItemContentTypes"] as? [String] ?? []
         #expect(types.contains("public.image") && types.contains("public.camera-raw-image"))
         #expect(docTypes.allSatisfy { $0["LSHandlerRank"] as? String == "Alternate" })
+    }
+
+    /// 3D models are only offered. OBJ, STL and PLY are reached through the general `public.3d-content`: Preview
+    /// names only that one up to macOS 15, so naming their exact types would take the default from it. It names
+    /// the glTF types itself where it reads them.
+    @Test func modelDocumentTypeLeavesTheDefaultToPreview() throws {
+        let (_, docTypes) = try infoPlistDocumentTypes()
+        let model = try #require(docTypes.first { $0["CFBundleTypeName"] as? String == "3D model" })
+        #expect(model["CFBundleTypeRole"] as? String == "Viewer")
+        #expect(model["LSHandlerRank"] as? String == "Alternate")
+        let types = model["LSItemContentTypes"] as? [String] ?? []
+        #expect(Set(types) == [UTType.threeDContent.identifier, "org.khronos.gltf", "org.khronos.glb"])
     }
 }
