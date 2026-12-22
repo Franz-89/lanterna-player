@@ -5,6 +5,7 @@ use crate::theme;
 use crate::window::Initial;
 use crate::window::{monitor_size, normal_size};
 use adw::prelude::*;
+use lanterna_core::common::audio_window::{fit_width, load_width, save_width};
 use lanterna_core::media::profile::WindowLayout;
 
 // ---------------------------------------------------------------------------------- audio window
@@ -50,7 +51,6 @@ thread_local! {
 
 /// Smallest height the header bar has (libadwaita); used until the real one is measured.
 pub const HEADER_MIN_H: i32 = 47;
-const AUDIO_WIDTH_FILE: &str = "audio-width";
 
 /// The window is the compact audio one (not necessarily at its compact size: it may be full screen).
 pub fn is_compact() -> bool {
@@ -60,9 +60,12 @@ pub fn is_compact() -> bool {
 /// Width the compact window opens with: the remembered one (never below the minimum, never wider
 /// than `max`, the monitor) or the default.
 pub fn audio_width(remembered: Option<u32>, max: Option<i32>) -> u32 {
-    let wanted = remembered.unwrap_or(theme::AUDIO_WINDOW_DEFAULT_W);
-    let max = max.map_or(u32::MAX, |m| m.max(0) as u32);
-    wanted.min(max).max(theme::AUDIO_WINDOW_MIN_W)
+    fit_width(
+        remembered,
+        theme::AUDIO_WINDOW_DEFAULT_W,
+        theme::AUDIO_WINDOW_MIN_W,
+        max.map(|m| m.max(0) as u32),
+    )
 }
 
 /// Window size of the compact window of `width`, under a header bar `top` tall.
@@ -70,27 +73,9 @@ pub fn audio_window_size(width: u32, top: i32) -> (i32, i32) {
     (width as i32, top + theme::AUDIO_CLIENT_H as i32)
 }
 
-/// Reads the remembered width of the compact window (a text file next to the settings).
-pub fn load_audio_width(dir: &std::path::Path) -> Option<u32> {
-    std::fs::read_to_string(dir.join(AUDIO_WIDTH_FILE))
-        .ok()?
-        .trim()
-        .parse::<u32>()
-        .ok()
-        .filter(|w| *w >= theme::AUDIO_WINDOW_MIN_W)
-}
-
-/// Remembers the width of the compact window.
-pub fn save_audio_width(dir: &std::path::Path, width: u32) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    let temp = dir.join("audio-width.tmp");
-    std::fs::write(&temp, width.to_string())?;
-    std::fs::rename(temp, dir.join(AUDIO_WIDTH_FILE))
-}
-
 /// Tells where the compact window's width is remembered, and reads it. Called once at start.
 pub fn set_audio_dir(dir: &std::path::Path) -> Option<u32> {
-    let width = load_audio_width(dir);
+    let width = load_width(dir, theme::AUDIO_WINDOW_MIN_W);
     AUDIO.with(|a| {
         let mut a = a.borrow_mut();
         a.dir = Some(dir.to_path_buf());
@@ -108,7 +93,7 @@ pub fn persist_audio_width() {
         (a.dir.clone(), a.width.filter(|w| Some(*w) != a.stored))
     });
     if let (Some(dir), Some(width)) = (dir, width) {
-        match save_audio_width(&dir, width) {
+        match save_width(&dir, width) {
             Ok(()) => AUDIO.with(|a| a.borrow_mut().stored = Some(width)),
             Err(e) => eprintln!("lanterna: cannot remember the audio window width: {e}"),
         }

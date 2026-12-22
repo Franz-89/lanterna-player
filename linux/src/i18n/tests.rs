@@ -127,27 +127,8 @@ fn system_languages_are_tried_in_order_and_unsupported_ones_skipped() {
 }
 
 #[test]
-fn environment_locales_become_language_tags() {
-    let from = system_languages_from;
-    assert_eq!(from(None, None, None, Some("fr_FR.UTF-8")), ["fr-FR"]);
-    assert_eq!(from(None, None, None, Some("sr_RS@latin")), ["sr-RS"]);
-    assert_eq!(from(None, None, None, Some("pt_BR.utf8@euro")), ["pt-BR"]);
-    // LANGUAGE is a colon-separated list that comes first.
-    assert_eq!(
-        from(Some("de:fr_FR.UTF-8"), None, None, Some("it_IT.UTF-8")),
-        ["de", "fr-FR", "it-IT"]
-    );
-    // LC_ALL beats LC_MESSAGES, which beats LANG; empty values are skipped.
-    assert_eq!(
-        from(None, Some("ja_JP"), Some("ko_KR"), Some("de")),
-        ["ja-JP"]
-    );
-    assert_eq!(from(None, Some(""), Some("ko_KR"), Some("de")), ["ko-KR"]);
-    assert_eq!(from(None, None, None, Some("de")), ["de"]);
-    // The C locale and an empty environment say nothing.
-    assert!(from(None, None, None, Some("C")).is_empty());
-    assert!(from(Some(""), None, None, Some("POSIX")).is_empty());
-    assert!(from(None, None, None, None).is_empty());
+fn environment_locales_choose_a_bundled_language() {
+    use lanterna_core::settings::ui_language::system_languages_from as from;
     let chosen = |tags: Vec<String>| choose_language(None, &tags).0;
     assert_eq!(
         chosen(from(None, None, None, Some("zh_CN.UTF-8"))),
@@ -162,29 +143,6 @@ fn environment_locales_become_language_tags() {
         Lang::Ru
     );
     assert_eq!(chosen(from(None, None, None, Some("C"))), Lang::En);
-}
-
-#[test]
-fn language_list_follows_glibc_rules() {
-    let from = system_languages_from;
-    // A C or POSIX effective locale ignores LANGUAGE, whichever variable sets it.
-    assert!(from(Some("de"), None, None, Some("C")).is_empty());
-    assert!(from(Some("de"), None, None, Some("POSIX")).is_empty());
-    assert!(from(Some("de"), Some("C"), None, Some("it_IT.UTF-8")).is_empty());
-    assert!(from(Some("de"), None, Some("C"), Some("it_IT.UTF-8")).is_empty());
-    // Nothing set is the C locale too.
-    assert!(from(Some("de"), None, None, None).is_empty());
-    // A C.UTF-8 locale is a real one: LANGUAGE still applies.
-    assert_eq!(from(Some("de"), None, None, Some("C.UTF-8")), ["de"]);
-    // The first C or POSIX entry ends the list.
-    assert_eq!(
-        from(Some("de:C:fr"), None, None, Some("it_IT")),
-        ["de", "it-IT"]
-    );
-    assert_eq!(from(Some("POSIX:fr"), None, None, Some("it_IT")), ["it-IT"]);
-    // A later variable does not rescue an effective C locale.
-    assert!(from(Some("fr"), Some("POSIX"), None, Some("de_DE")).is_empty());
-    let chosen = |tags: Vec<String>| choose_language(None, &tags).0;
     assert_eq!(chosen(from(Some("fr"), None, None, Some("C"))), Lang::En);
 }
 

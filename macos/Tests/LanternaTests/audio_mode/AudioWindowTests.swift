@@ -94,19 +94,19 @@ final class AudioWindowTests: XCTestCase {
         XCTAssertNil(AudioGeometry.widthToRemember(layoutWidth: 100, fullScreen: false, zoomed: false))
     }
 
-    func testWidthFileRoundTripsAndRejectsJunk() throws {
+    func testWidthFileRoundTripsThroughTheCore() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lanterna-audio-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         XCTAssertNil(AudioWidthStore.load(from: dir))
+        try "100".write(to: dir.appendingPathComponent("audio-width"), atomically: true, encoding: .utf8)
+        XCTAssertEqual(AudioWidthStore.load(from: dir), Theme.audioWindowMinW, "raised to the minimum")
         try AudioWidthStore.save(512, to: dir)
         XCTAssertEqual(AudioWidthStore.load(from: dir), 512)
         try AudioWidthStore.save(600, to: dir)
         XCTAssertEqual(AudioWidthStore.load(from: dir), 600)
-        try "abc".write(to: dir.appendingPathComponent(AudioWidthStore.fileName), atomically: true, encoding: .utf8)
+        try "abc".write(to: dir.appendingPathComponent("audio-width"), atomically: true, encoding: .utf8)
         XCTAssertNil(AudioWidthStore.load(from: dir))
-        try "100".write(to: dir.appendingPathComponent(AudioWidthStore.fileName), atomically: true, encoding: .utf8)
-        XCTAssertNil(AudioWidthStore.load(from: dir), "under the minimum")
     }
 
     // MARK: Text, controls, Now Playing

@@ -1,0 +1,20 @@
+use super::*;
+
+#[test]
+fn rows_that_fit_follow_the_height() {
+    assert_eq!(visible_rows(330.0, 5), 3);
+    assert_eq!(visible_rows(330.0, 2), 2);
+    assert_eq!(visible_rows(120.0, 5), 0);
+    assert_eq!(visible_rows(800.0, 5), 5);
+}
+
+#[test]
+fn the_block_always_fits_the_window_it_was_limited_for() {
+    for height in [200.0, 330.0, 480.0, 1000.0] {
+        let rows = visible_rows(height, 10);
+        if rows > 0 {
+            assert!(block_height(rows) <= height - WINDOW_MARGIN);
+        }
+    }
+    assert_eq!(block_height(3), 134.0 + 3.0 * 46.0 + 6.0);
+}

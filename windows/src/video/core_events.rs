@@ -56,6 +56,7 @@ impl App {
                 CoreEvent::AddressPicked(picked) => self.on_address_picked(picked),
                 CoreEvent::Statistics(poll, stats) => self.on_statistics(&poll, stats.as_deref()),
                 CoreEvent::ImageInfo(token, path, rows) => self.on_image_info(&token, &path, rows),
+                CoreEvent::OpenNotice(text) => self.osd(Osd::warning(Osd::Message(text))),
                 CoreEvent::OpenRefused(msg) => self.on_open_refused(&msg),
                 CoreEvent::UnsupportedRaw(maker) => self.on_unsupported_raw(&maker),
                 CoreEvent::FirstFrame => {
