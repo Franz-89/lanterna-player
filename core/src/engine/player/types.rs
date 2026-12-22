@@ -183,4 +183,8 @@ pub trait PlayerListener: Send + Sync {
     /// An Insta360 file plays slowly on this PC and has no LRV preview to fall back to: it keeps
     /// playing in full quality. Optional.
     fn on_slow_playback(&self) {}
+    /// The `.cube` file remembered for the file that just loaded cannot be used (it is gone or not a
+    /// valid table), so the file plays without log colours: the file's name and the reason, in
+    /// English. The choice stays remembered. Optional.
+    fn on_log_colors_unavailable(&self, _file: String, _reason: String) {}
 }

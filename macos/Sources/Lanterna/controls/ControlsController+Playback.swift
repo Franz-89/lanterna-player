@@ -72,6 +72,26 @@ extension ControlsController {
         }
     }
 
+    /// The log colour conversions apply to any video, flat or 360.
+    var canLogColors: Bool { hasMedia && profile.logColors }
+
+    /// The Log colors submenu: converts the recording with `id` (`off`, a format id or `lut:<path>`).
+    /// `generation` is the load the choice was made for (a file panel returns later): `nil` is the open one.
+    func setLogColors(_ id: String, generation: UInt64? = nil) {
+        guard canLogColors, let generation = generation ?? player?.fileGeneration else { return }
+        let name = id.hasPrefix("lut:") ? URL(fileURLWithPath: String(id.dropFirst(4))).lastPathComponent : ""
+        let load = loadID
+        player?.setLogColors(id, generation: generation) { [weak self] reason, now in
+            guard let self, self.loadID == load else { return }
+            if let reason {
+                self.osd(Strings.format(.logColorsLutError, ["file": name, "reason": reason]), severity: .error)
+            } else {
+                self.logColors = now
+                self.onLogColorsChanged?()
+            }
+        }
+    }
+
     /// B and the menu item: sets A, then B (the stretch loops, drawn on the seek bar), then clears.
     func cycleAbLoop() {
         guard canRepeatAb, let info else { return }

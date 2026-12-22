@@ -71,6 +71,7 @@ extension MainMenu {
         state.shuffled = controls.shuffled
         state.fillScreen = controls.fillScreen
         state.rotation = controls.rotation
+        state.logColors = controls.logColors
         if let settings = player()?.settings {
             state.subtitleSize = settings.subtitleScale
             state.subtitleBackground = settings.subtitleBackground
@@ -111,6 +112,8 @@ extension MainMenu {
             entries = MenuModel.repeatModes(menuState())
         } else if menu === rotateMenu {
             entries = MenuModel.rotations(menuState())
+        } else if menu === logColorsMenu {
+            entries = MenuModel.logColors(menuState())
         } else if menu === subtitleMenu {
             entries = MenuModel.subtitles(menuState())
         } else if menu === speedMenu {

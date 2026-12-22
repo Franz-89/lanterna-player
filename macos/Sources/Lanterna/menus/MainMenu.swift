@@ -34,6 +34,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
     var speedMenu = NSMenu()
     var repeatMenu = NSMenu()
     var rotateMenu = NSMenu()
+    var logColorsMenu = NSMenu()
     /// The Audio menu of the menu bar: its options after the tracks are made when it opens.
     var audioTopMenu: NSMenu?
     var aspectMenu = NSMenu()
@@ -71,6 +72,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
         speedMenu = NSMenu(title: Strings.speedMenu)
         repeatMenu = NSMenu(title: Strings.text(.menuRepeat))
         rotateMenu = NSMenu(title: Strings.text(.menuRotate))
+        logColorsMenu = NSMenu(title: Strings.text(.menuLogColors))
         aspectMenu = NSMenu(title: Strings.aspectMenu)
         projectionMenu = NSMenu(title: Strings.menu360)
         recentMenu = NSMenu(title: Strings.openRecent)
@@ -149,6 +151,7 @@ final class MainMenu: NSObject, NSMenuItemValidation, NSMenuDelegate {
             menu.addItem(lazySubmenu(Strings.aspectMenu, aspectMenu, command: .aspectMenu))
             add(menu, Strings.text(.menuFillScreen), #selector(toggleFillScreen(_:)), command: .fillScreen)
             menu.addItem(lazySubmenu(Strings.text(.menuRotate), rotateMenu, command: .rotateMenu))
+            menu.addItem(lazySubmenu(Strings.text(.menuLogColors), logColorsMenu, command: .logColorsMenu))
             menu.addItem(lazySubmenu(Strings.menu360, projectionMenu, command: .projectionMenu))
         })
         let windowMenu = submenu(Strings.windowMenu) { menu in

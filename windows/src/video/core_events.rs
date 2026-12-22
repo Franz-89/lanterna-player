@@ -103,6 +103,23 @@ impl App {
                         self.osd(Osd::Delay { audio, ms });
                     }
                 }
+                CoreEvent::LogColors { path, choice } => {
+                    if self.info.as_ref().is_some_and(|info| info.path == path) {
+                        self.log_colors = choice;
+                    }
+                }
+                CoreEvent::LogColorsFailed { file, reason } => {
+                    self.osd(Osd::error(Osd::Message(strings::text_with(
+                        Key::LogColorsLutError,
+                        &[("file", &file), ("reason", &reason)],
+                    ))))
+                }
+                CoreEvent::LogColorsGone { file, reason } => {
+                    self.osd(Osd::warning(Osd::Message(strings::text_with(
+                        Key::LogColorsLutMissing,
+                        &[("file", &file), ("reason", &reason)],
+                    ))))
+                }
                 CoreEvent::Rotated {
                     path,
                     degrees,
@@ -242,6 +259,7 @@ impl App {
         self.last_subtitle_track = None;
         self.last_secondary_subtitle_track = None;
         self.file_prefs = lanterna_core::FilePrefs::default();
+        self.log_colors = Default::default();
         self.read_file_preferences(info.path.clone());
         self.recent_loaded(&info);
         self.cast_file_loaded(&info.path);
@@ -408,6 +426,7 @@ impl App {
             self.close_settings();
         }
         self.file_prefs = lanterna_core::FilePrefs::default();
+        self.log_colors = Default::default();
         self.profile = MediaProfile::default();
         if self.win.audio {
             self.clear_cover();

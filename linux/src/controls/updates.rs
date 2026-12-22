@@ -175,6 +175,21 @@ impl Inner {
             }
             Update::Recent => self.sync_recent_view(),
             Update::Rotated { degrees, effective } => self.on_rotated(*degrees, *effective),
+            Update::LogColors => self.refresh_menu_if_closed(),
+            Update::LogColorsFailed { file, reason } => {
+                let text = i18n::text_with(
+                    Key::LogColorsLutError,
+                    &[("file", file.as_str()), ("reason", reason.as_str())],
+                );
+                self.osd_error(move || text.clone());
+            }
+            Update::LogColorsGone { file, reason } => {
+                let text = i18n::text_with(
+                    Key::LogColorsLutMissing,
+                    &[("file", file.as_str()), ("reason", reason.as_str())],
+                );
+                self.osd_warning(move || text.clone());
+            }
             Update::AbLoopRefused => self.ab_loop_refused(),
             Update::Playlist => self.sync_playlist(),
             Update::Settings => self.series_settings_changed(),

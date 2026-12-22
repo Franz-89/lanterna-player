@@ -5,9 +5,9 @@ description: Which files Lanterna treats as video, audio or subtitles by extensi
 tags: [core, media, formats]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T00:07:14+01:00
+timestamp: 2026-12-22T02:06:08+01:00
 covers: [core/src/media.rs, core/src/media/formats.rs, core/src/media/formats/**, core/src/media/commands.rs, core/src/media/profile.rs, core/src/common.rs, core/src/common/text.rs, macos/Sources/Lanterna/platform/MediaFiles.swift]
-src_hash: 55e25f989d2c
+src_hash: 6f9351395527
 ---
 PURPOSE: one list of media extensions for all apps (open dialogs, drag and drop, folder playlists, file associations), one `MediaKind` rule, and the platform-independent rules for what the playback menu offers. Keeps the three apps from drifting.
 ENTRY: core/src/media/formats.rs `kind_of_path`, `is_media_file`, `is_video_file`, `is_audio_file`, `is_image_file`, `VIDEO_EXTENSIONS`, `AUDIO_EXTENSIONS`, `IMAGE_EXTENSIONS`, `SUBTITLE_EXTENSIONS`; core/src/media/commands.rs `capabilities`; core/src/media/profile.rs `MediaProfile`; macos/Sources/Lanterna/platform/MediaFiles.swift `MediaFiles`.
@@ -30,12 +30,12 @@ CONTRACT:
 RULES:
 - Local file filtering is by extension. Direct HTTP(S) addresses are demuxed by mpv without an extension gate. Adding a format = adding the lowercase extension to the right list; every app and the installer pick it up from there.
 - Extensions are stored lowercase without the dot; comparison ignores ASCII case.
-- `MediaProfile` = one row per kind with the abilities that depend on the kind (subtitles, seek preview, screenshot, PiP, frame step, click to pause, aspect, fill, rotate, 360, speech, series, auto-hide). Apps store the profile of the loaded file (`for_info`) and gate a feature on its field, never on the kind. The audio flag of each app only means "compact audio layout" (features/audio-mode). `Default` (empty window) rules nothing out: `has_media` does.
-- `capabilities` = profile field && `has_media`; `fill_screen` and `rotate` also need flat (not 360) and settled (not loading) media; `shuffle` needs >1 playlist entry; `playlist` is off in PiP.
+- `MediaProfile` = one row per kind with the abilities that depend on the kind (subtitles, seek preview, screenshot, PiP, frame step, click to pause, aspect, fill, rotate, 360, log colors, speech, series, auto-hide). Apps store the profile of the loaded file (`for_info`) and gate a feature on its field, never on the kind. The audio flag of each app only means "compact audio layout" (features/audio-mode). `Default` (empty window) rules nothing out: `has_media` does.
+- `capabilities` = profile field && `has_media`; `log_colors` needs media, settled (not loading) and a video profile; `fill_screen` and `rotate` also need flat (not 360) and settled (not loading) media; `shuffle` needs >1 playlist entry; `playlist` is off in PiP.
 - Linux desktop file MimeType lists mime types, not extensions, and has no entry for insv/osv/lrv: those files do not offer Lanterna from the Linux file manager (macOS registers insv and osv document types in Info.plist; Windows associates every extension of both lists).
 GOTCHAS:
 - A new extension must also be mapped on Linux (`.desktop` MimeType) and macOS (Info.plist `CFBundleDocumentTypes`) by hand; only Windows follows the core lists automatically.
 - A file mpv cannot play but whose extension is listed opens, then fails at load (`OpenRefused`/error event); a playable file with an unlisted extension is not selectable in pickers or playlists.
 - `common.rs` re-exports helpers for several features (`write_atomic`, `sweep_stale_tmp`, download, resume rule, window geometry); only `text` is owned by this card.
 CHANGE: new extension → formats.rs lists (+ tests in formats/tests.rs) → Linux `.desktop`, macOS `Info.plist` if the type should be offered by the OS. New menu rule → commands.rs `CommandContext`/`CommandCapabilities`, then each app's menu build. New ability that depends on the kind → a `MediaProfile` field. Verify: `cargo test -p lanterna-core media::`.
-SEE: features/network-playback, features/camera-formats, features/playlist, features/menus, features/screenshots, features/tracks-subtitles, features/i18n, integrations/uniffi-bridge, features/playback-engine
+SEE: features/log-video, features/network-playback, features/camera-formats, features/playlist, features/menus, features/screenshots, features/tracks-subtitles, features/i18n, integrations/uniffi-bridge, features/playback-engine

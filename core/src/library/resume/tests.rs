@@ -343,3 +343,64 @@ fn file_key_changes_with_content_size() {
     assert_ne!(k1, crate::common::util::file_key(&p).unwrap());
     assert!(crate::common::util::file_key(&dir.path().join("missing.mkv")).is_err());
 }
+
+#[test]
+fn a_log_colour_choice_is_remembered_per_file_and_survives_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = ResumeStore::load(dir.path());
+    s.set_log_colors("a", Some("slog3".into()));
+    s.set_log_colors("b", Some("lut:C:\\looks\\day one.cube".into()));
+    assert_eq!(s.log_colors("a").as_deref(), Some("slog3"));
+    assert_eq!(s.log_colors("c"), None);
+    s.save().unwrap();
+    let s = ResumeStore::load(dir.path());
+    assert_eq!(s.log_colors("a").as_deref(), Some("slog3"));
+    assert_eq!(
+        s.log_colors("b").as_deref(),
+        Some("lut:C:\\looks\\day one.cube")
+    );
+    // Only the choice is stored: no position, so nothing resumes.
+    assert_eq!(s.get("a").unwrap().duration, 0.0);
+    assert_eq!(s.resume_position("a", &ResumeRules::default()), None);
+}
+
+#[test]
+fn a_choice_alone_keeps_the_entry_and_forgetting_it_drops_the_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = ResumeStore::load(dir.path());
+    s.set_log_colors("a", Some("vlog".into()));
+    // Other preferences and positions coming and going do not touch it.
+    s.set_preferences_for_key(
+        "a",
+        FilePrefs {
+            speed: Some(2.0),
+            ..FilePrefs::default()
+        },
+    );
+    s.set_preferences_for_key("a", FilePrefs::default());
+    assert_eq!(s.log_colors("a").as_deref(), Some("vlog"));
+    s.set("a", 100.0, 3600.0);
+    s.clear_position("a");
+    assert_eq!(s.log_colors("a").as_deref(), Some("vlog"));
+    s.set_log_colors("a", None);
+    assert!(s.get("a").is_none(), "nothing left to remember");
+    // Forgetting where there is a position keeps the position.
+    s.set("b", 100.0, 3600.0);
+    s.set_log_colors("b", Some("dlog".into()));
+    s.set_log_colors("b", None);
+    assert_eq!(s.get("b").unwrap().position, 100.0);
+    assert_eq!(s.log_colors("b"), None);
+}
+
+#[test]
+fn an_unknown_choice_written_by_another_version_loads_as_text() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join(RESUME_FILE),
+        r#"{"entries":{"k":{"position":0.0,"duration":0.0,"updated_at":1,"log_colors":"future-log-9"}}}"#,
+    )
+    .unwrap();
+    let s = ResumeStore::load(dir.path());
+    assert_eq!(s.log_colors("k").as_deref(), Some("future-log-9"));
+    assert!(crate::media::log_video::LogColors::from_id("future-log-9").is_none());
+}

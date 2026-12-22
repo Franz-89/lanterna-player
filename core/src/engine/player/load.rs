@@ -595,6 +595,7 @@ impl Shared {
             }
             (key, prefs, choice)
         };
+        f.log_notice = self.restore_log_colors(kind, key.as_deref());
         // The preview (or the original loaded again after its preview failed) looks the way the
         // file before it does now, from its first frame: the view and the projection choice are the
         // live ones, with any turn or choice made while it loaded.

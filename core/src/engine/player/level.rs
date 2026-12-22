@@ -293,8 +293,11 @@ impl Shared {
             .mpv
             .set_property_string("glsl-shader-opts", opts)
             .and_then(|()| {
-                self.mpv
-                    .command(&["change-list", "glsl-shaders", "append", &self.shader_path])
+                self.edit_shader_list(|list| {
+                    list.retain(|entry| *entry != self.shader_path);
+                    // Last: the log conversion, when there is one, runs first.
+                    list.push(self.shader_path.clone());
+                })
             });
         match result {
             Ok(()) => {
@@ -311,8 +314,7 @@ impl Shared {
 
     fn deactivate_360(&self) {
         if let Err(e) =
-            self.mpv
-                .command(&["change-list", "glsl-shaders", "remove", &self.shader_path])
+            self.edit_shader_list(|list| list.retain(|entry| *entry != self.shader_path))
         {
             log::warn!("cannot remove the 360 shader: {e}");
         }

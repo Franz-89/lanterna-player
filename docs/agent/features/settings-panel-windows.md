@@ -5,9 +5,9 @@ description: Windows settings overlay panel, its rows and changes, and the playb
 tags: [settings, windows, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T23:20:55+01:00
+timestamp: 2026-12-22T02:28:36+01:00
 covers: [windows/src/panels/settings/**, windows/src/panels/settings.rs]
-src_hash: ffa408f044b5
+src_hash: 4d96f06f9040
 ---
 PURPOSE: the in-window settings panel (overlay on the right edge, Ctrl+,) where Windows users edit `Settings`; every change applies at once and is saved. Windows-specific rows include updates and audio passthrough under Audio.
 ENTRY: `Ui::toggle_settings` / `open_settings` in `windows/src/panels/settings/settings_ui.rs`; panel model `settings_panel::SettingsPanel` in `settings_panel.rs`; rows built by `rows::*`, applied by `settings_panel::apply_change`.
@@ -34,5 +34,6 @@ GOTCHAS:
 - Rebuilding rows on every speech-model progress event must not walk the models folder: `SPACE` cache re-measures when the panel opens, after 3 s, and for 120 s after a delete.
 - `refresh_settings_rows` checks the active overlay kind before changing rows.
 - `ui_settings.rs` is the compositor side (rect, hit test, px conversion), not logic.
+- `App::set_log_colors` and `read_file_preferences` (`panels/settings/preferences.rs`) set and read back the log colour choice of the open file on the engine worker.
 CHANGE: new row → `RowId` + `rows.rs` (build + `apply_change`) + `values.rs` if it has choices + strings in `shared/i18n` (all 10 languages) + a case in `settings_panel/tests.rs`; add the setting in core first (see settings-core). Verify `cargo test -p lanterna settings_panel` in `windows/`.
 SEE: features/series-playback, features/playback-statistics, features/settings-core, features/i18n, features/theme, features/panels-scaffold, features/windows-updates, features/speech-ui-windows

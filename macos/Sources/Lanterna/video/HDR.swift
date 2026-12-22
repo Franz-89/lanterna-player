@@ -14,7 +14,7 @@ enum HDRPolicy {
     /// Brightness of SDR white on an EDR screen: macOS maps 100 nits of a PQ picture to 1.0.
     static let sdrWhiteNits = 100.0
 
-    /// Whether mpv's `video-params/gamma` names an HDR transfer curve (PQ for HDR10 and Dolby Vision
+    /// Whether mpv's `video-out-params/gamma` names an HDR transfer curve (PQ for HDR10 and Dolby Vision
     /// profiles mpv can play, HLG for broadcast HDR).
     static func isHDR(gamma: String?) -> Bool {
         gamma == "pq" || gamma == "hlg"

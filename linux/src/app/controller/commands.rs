@@ -397,6 +397,38 @@ impl Controller {
         });
     }
 
+    /// Converts the log recording that reported `loaded_at` to Rec.709 with `choice` (or stops converting)
+    /// and remembers it for the file; [`Update::LogColors`] follows, or [`Update::LogColorsFailed`] and
+    /// nothing changes. A choice for a file that is not the open one any more is dropped by the core.
+    pub fn set_log_colors(
+        &self,
+        loaded_at: std::time::Instant,
+        choice: lanterna_core::media::log_video::LogColors,
+    ) {
+        let Some(path) = self.media.borrow().as_ref().map(|m| m.path.clone()) else {
+            return;
+        };
+        let bridge = self.bridge.clone();
+        self.run("log colors", None, move |p| {
+            let file = choice
+                .lut_path()
+                .and_then(|lut| lut.file_name())
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            match p.set_log_colors_for_load(loaded_at, choice) {
+                Ok(()) => bridge.push(Raw::LogColors {
+                    path,
+                    choice: p.log_colors(),
+                }),
+                Err(error) => bridge.push(Raw::LogColorsFailed {
+                    file,
+                    reason: error.to_string(),
+                }),
+            }
+            Ok(())
+        });
+    }
+
     /// Loops the open file `path` over `range` (seconds), or stops looping. A file that is no
     /// longer the open one is left alone and reported as [`Update::AbLoopRefused`].
     pub fn set_ab_loop(&self, path: String, range: Option<(f64, f64)>) {

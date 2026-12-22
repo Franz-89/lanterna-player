@@ -76,7 +76,9 @@ import Testing
         let menu = MenuModel.contextMenu(playing { $0.profile = mediaProfile(kind: .audio, duration: 0, image: nil) })
         let video = submenu(menu, Strings.videoMenu)
         #expect(video?.enabled == false)
-        #expect(video?.items.count == 7)
+        #expect(video?.items.count == 8)
+        // Log colors is part of the Video menu and is off for audio.
+        #expect(submenu(video?.items ?? [], Strings.text(.menuLogColors))?.enabled == false)
         #expect(submenu(menu, Strings.playbackMenu)?.enabled == true)
     }
 

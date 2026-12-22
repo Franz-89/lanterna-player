@@ -5,7 +5,7 @@ description: What differs between the Windows, macOS and Linux apps today, which
 tags: [parity, platforms]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T00:47:40+01:00
+timestamp: 2026-12-22T02:06:08+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -28,6 +28,7 @@ GOTCHAS:
   - Passthrough: macOS and Linux both have the setting row and receiver-volume feedback. macOS has no volume media keys; Linux also locks the MPRIS volume while the output is negotiated.
   - Playlist steps carry the active speed. Reopening a file on its own restores its remembered speed. A new file opened from outside the playlist starts at 1×. Core shares these rules. Linux was checked live; macOS live UI verification is open.
   - All three open local file selections and build sibling playlists. Dropped folders are skipped. 360 look by pointer position and Google Cast are outside the current feature set.
+  - Log colors (Video ▸ Log colors, features/log-video): all three apps have the menu and the shared core path. The hook shader path of the render API renderer (macOS, Linux) was only tried through `vo=gpu` on Windows; the Swift and GTK code was not compiled or run where it was written. Check it on a Mac and on Linux with a real log file. Screenshots on macOS and Linux save the unconverted picture; on Windows they include the conversion.
 - Differences by design:
   - Updates: Windows only (windows/src/updates, features/windows-updates); macOS ships a dmg; the Linux Flatpak updates from Lanterna's signed Flatpak repository through Flatpak itself (system/build-linux); the auto-update setting and rows exist only on Windows.
   - Cast firewall and public-network prompts: Windows only (windows/src/cast/firewall.rs, Defender Firewall); macOS and Linux need none.

@@ -71,6 +71,9 @@ pub(super) struct FileCtx {
     pub(super) level_request: Option<(u64, PathBuf)>,
     /// Whether a device takes the audio bitstream of this load (see `bitstream.rs`).
     pub(super) bitstream: super::bitstream::BitstreamWatch,
+    /// A remembered colour table that could not be used at load (file name, reason), told to the
+    /// listener once the file is loaded.
+    pub(super) log_notice: Option<(String, String)>,
 }
 
 impl FileCtx {
@@ -225,6 +228,12 @@ pub(super) struct Shared {
     pub(super) projection_notice: Mutex<Option<(u64, Projection)>>,
     /// The thread building the continuous level of the current file, if any (one at a time).
     pub(super) level_loader: Mutex<Option<LevelLoader>>,
+    /// The profile data folder (where the generated hooks are kept).
+    pub(super) data_dir: PathBuf,
+    /// The log-colour conversion that is in mpv now.
+    pub(super) log: Mutex<LogApplied>,
+    /// Held while mpv's `glsl-shaders` list is read and written back: the log hook and the 360 shader share it.
+    pub(super) shader_list: Mutex<()>,
 }
 
 impl FileCtx {

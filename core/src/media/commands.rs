@@ -44,6 +44,8 @@ pub struct CommandCapabilities {
     pub fill_screen: bool,
     /// The picture can be turned: flat and settled only.
     pub rotate: bool,
+    /// A log recording can be converted to Rec.709: video only.
+    pub log_colors: bool,
     /// The playlist can be shuffled.
     pub shuffle: bool,
     /// The playlist can be opened.
@@ -63,6 +65,7 @@ pub fn capabilities(context: &CommandContext) -> CommandCapabilities {
         screenshot: c.has_media && p.screenshot,
         fill_screen: flat && p.fill_screen,
         rotate: flat && p.rotate,
+        log_colors: c.has_media && !c.loading && p.log_colors,
         shuffle: c.has_media && !c.loading && c.playlist_count > 1,
         playlist: c.has_media && !c.loading && c.playlist_count > 0 && !c.pip,
     }
@@ -78,6 +81,24 @@ mod tests {
             has_media: true,
             playlist_count: 3,
             ..CommandContext::default()
+        }
+    }
+
+    #[test]
+    fn log_colours_are_for_video_only() {
+        let mut c = ctx();
+        c.profile = MediaProfile::for_kind(MediaKind::Video);
+        assert!(capabilities(&c).log_colors);
+        c.is_360 = true;
+        assert!(capabilities(&c).log_colors, "a sphere takes them too");
+        c.loading = true;
+        assert!(!capabilities(&c).log_colors);
+        for kind in [MediaKind::Audio, MediaKind::Image] {
+            let c = CommandContext {
+                profile: MediaProfile::for_kind(kind),
+                ..ctx()
+            };
+            assert!(!capabilities(&c).log_colors, "{kind:?}");
         }
     }
 
