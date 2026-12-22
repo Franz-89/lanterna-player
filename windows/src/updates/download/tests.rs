@@ -244,3 +244,39 @@ fn content_lengths_above_four_gigabytes_are_parsed() {
     assert_eq!(parse_content_length(" 11 "), Some(11));
     assert_eq!(parse_content_length("abc"), None);
 }
+
+#[test]
+fn a_location_of_three_thousand_characters_is_read_whole() {
+    use std::io::Write;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}/file.bin",
+        listener.local_addr().unwrap().port()
+    );
+    let location = format!("https://127.0.0.1:1/{}", "a".repeat(3000));
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0u8; 2048];
+        let _ = std::io::Read::read(&mut stream, &mut request);
+        let head = format!(
+            "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        let _ = stream.write_all(head.as_bytes());
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let got = fetch_verified(
+        &url,
+        "test",
+        &dir.path().join("a.bin"),
+        11,
+        HELLO_SHA,
+        &mut |_| true,
+    );
+    server.join().unwrap();
+    // The redirect was read and followed (to an address nobody serves): the failure is the
+    // connection to it, not a missing location.
+    match got {
+        Err(FetchError::Network(m)) => assert!(!m.contains("without a location"), "{m}"),
+        other => panic!("{other:?}"),
+    }
+}

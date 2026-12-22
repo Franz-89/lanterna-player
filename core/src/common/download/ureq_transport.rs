@@ -7,7 +7,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::{
-    FetchError, MAX_REDIRECTS, STALL, Sink, Transport, fetch_verified_with, redirect_target,
+    FetchError, MAX_REDIRECTS, STALL, Sink, Transport, check_url, fetch_verified_with,
+    redirect_target,
 };
 
 /// Fetches an address with `ureq`.
@@ -29,6 +30,7 @@ impl UreqTransport {
 
 impl Transport for UreqTransport {
     fn get(&self, url: &str, range_from: Option<u64>, sink: &mut dyn Sink) -> Result<(), String> {
+        check_url(url)?;
         // `ring` has no post-quantum key exchange (rustls marks it deprecated for that); the
         // alternative, aws-lc, needs a C++ toolchain, and the hash of the file is checked anyway.
         #[allow(deprecated, reason = "ring is the provider that builds without CMake")]

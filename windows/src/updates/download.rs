@@ -34,6 +34,8 @@ pub use lanterna_kit::platform::hex::encode_hex;
 /// Each connect, send and receive step may take this long: a connection that sends no byte for it
 /// ends the call.
 const HTTP_TIMEOUT_MS: i32 = 15_000;
+/// The longest header value read, in bytes.
+const MAX_HEADER_BYTES: usize = 64 * 1024;
 
 struct WinHttpHandle(*mut c_void);
 
@@ -59,9 +61,26 @@ fn parse_content_length(value: &str) -> Option<u64> {
 /// # Safety
 /// `req` must be a valid WinHTTP request handle whose response was received.
 unsafe fn query_header_text(req: *mut c_void, info: u32) -> Option<String> {
-    let mut buf = [0u16; 512];
-    let mut len = std::mem::size_of_val(&buf) as u32;
-    // SAFETY: the buffer and its byte length are valid for the call (the caller vouches for `req`).
+    // Signed addresses of release assets and model hosts run to a few hundred characters: ask for
+    // the length first, then read into a buffer of that size.
+    let mut len = 0u32;
+    // SAFETY: a null buffer with a zero length only asks for the size (the caller vouches for `req`).
+    let _ = unsafe {
+        WinHttpQueryHeaders(
+            req,
+            info,
+            PCWSTR::null(),
+            None,
+            &mut len,
+            std::ptr::null_mut(),
+        )
+    };
+    if len == 0 || len as usize > MAX_HEADER_BYTES {
+        return None;
+    }
+    let mut buf = vec![0u16; (len as usize).div_ceil(2)];
+    let mut len = (buf.len() * 2) as u32;
+    // SAFETY: the buffer and its byte length are valid for the call.
     unsafe {
         WinHttpQueryHeaders(
             req,
