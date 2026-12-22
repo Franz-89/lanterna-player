@@ -132,7 +132,7 @@ pub(super) struct Automatic {
     reached_translation: bool,
     /// The original subtitles are hidden until the translation shows.
     waiting: bool,
-    /// They came back only because another file was asked for: if that is refused, the translation is
+    /// They are not hidden only because another file was asked for: if that is refused, the translation is
     /// shown as if they had stayed hidden.
     interrupted: bool,
     user_chose: UserChose,
@@ -195,6 +195,12 @@ impl Automatic {
     #[cfg(test)]
     pub fn request(&self) -> u64 {
         self.request
+    }
+
+    /// Nothing is waited for but an answer of the user.
+    #[cfg(test)]
+    pub fn at_rest(&self) -> bool {
+        !self.lookup.pending() && !self.engine.probing && self.run.is_none() && !self.waiting
     }
 
     #[cfg(test)]
@@ -566,6 +572,10 @@ impl Controller {
             original,
             by_hand: false,
         };
+        let select = match select {
+            true => Select::New,
+            false => Select::No,
+        };
         self.show_translated(srt, entry, select, a);
     }
 
@@ -623,7 +633,12 @@ impl Controller {
             return;
         }
         self.auto.reached_translation = true;
-        if !self.loading && !self.auto.file.took_over && !self.translated.present() {
+        if self.auto.file.took_over || self.translated.present() {
+            return;
+        }
+        if self.loading {
+            self.auto.interrupted = true;
+        } else {
             self.auto.waiting = true;
             a.push(Action::Player(PlayerWork::ShowSubtitles(false)));
         }

@@ -28,7 +28,7 @@ use crate::settings::{Settings, SubtitleMode};
 use crate::{Track, TrackKind};
 use automatic::Automatic;
 use generation::Generation;
-use swap::{Swap, SwapFiles};
+use swap::{Select, Swap, SwapFiles};
 use translation::{Follow, Translation};
 
 mod automatic;
@@ -210,7 +210,7 @@ impl Controller {
                 if self.generation.is_some() {
                     self.stop_generation(true, a);
                 } else {
-                    self.start_generation(a);
+                    self.start_generation(Select::Yes, a);
                 }
             }
             Input::ToggleTranslation => self.toggle_translation(a),
@@ -301,12 +301,13 @@ impl Controller {
         self.auto.look_again();
     }
 
-    /// The request is over and the file that was playing goes on: so does whatever ran for it.
+    /// The request is over and the file that was playing goes on: so does whatever ran for it. A
+    /// request that was refused before it was told interrupted nothing.
     fn open_refused(&mut self, loading: bool, a: &mut Actions) {
-        self.loading = loading;
-        if loading {
+        if !self.loading || loading {
             return;
         }
+        self.loading = false;
         self.find_source(a);
         if let Some(files) = self.generated.resume() {
             self.swap_generated(files, a);
@@ -450,8 +451,12 @@ impl Controller {
                 {
                     // Shown when nothing generates, or when the run that moved to this audio has not
                     // shown its text yet.
-                    let select = self.now.subtitle.is_none()
-                        && self.settings.subtitle_mode != SubtitleMode::Off;
+                    let select = match self.now.subtitle.is_none()
+                        && self.settings.subtitle_mode != SubtitleMode::Off
+                    {
+                        true => Select::New,
+                        false => Select::No,
+                    };
                     let stream = audio_index;
                     self.show_generated(srt, Generated { language, stream }, select, a);
                 }
@@ -478,8 +483,10 @@ impl Controller {
                 return Told::Progress;
             }
             SpeechEvent::Track { srt, language, .. } => {
-                if let Some(stream) = self.generation.as_ref().map(|r| r.audio_index) {
-                    self.show_generated(srt, Generated { language, stream }, true, a);
+                if let Some(run) = self.generation.as_mut() {
+                    let stream = run.audio_index;
+                    let select = std::mem::replace(&mut run.select, Select::New);
+                    self.show_generated(srt, Generated { language, stream }, select, a);
                     self.text_grew(a);
                 }
             }

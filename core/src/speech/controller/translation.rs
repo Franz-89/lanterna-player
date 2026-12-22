@@ -19,6 +19,8 @@ pub(super) struct Translation {
     target: String,
     /// The player has not said yet which stream the subtitle is.
     waiting: bool,
+    /// How its next text is selected.
+    select: Select,
 }
 
 /// How a translation is started.
@@ -75,11 +77,11 @@ impl Controller {
         let Some(source) = self.shown() else {
             return;
         };
-        self.start_by_hand(source, self.target(), a);
+        self.start_by_hand(source, self.target(), Select::Yes, a);
     }
 
     /// The user asks for a translation: the offer to translate is moot.
-    fn start_by_hand(&mut self, source: Shown, target: String, a: &mut Actions) {
+    fn start_by_hand(&mut self, source: Shown, target: String, select: Select, a: &mut Actions) {
         self.withdraw_question(false, a);
         let how = Start {
             source: Some(source),
@@ -88,6 +90,9 @@ impl Controller {
             measure: false,
         };
         self.begin_translation(how, target, a);
+        if let Some(run) = self.translation.as_mut() {
+            run.select = select;
+        }
     }
 
     /// The button of the processor check. It needs no file.
@@ -138,6 +143,7 @@ impl Controller {
             how,
             target,
             waiting: matches!(source, Some(Shown::Track(_))),
+            select: Select::New,
         });
         match source {
             // An external or embedded track: the player says which stream it is, then it starts.
@@ -241,7 +247,7 @@ impl Controller {
         };
         let source = Shown::Generated(follow.key.clone());
         if !follow.automatic {
-            self.start_by_hand(source, follow.target, a);
+            self.start_by_hand(source, follow.target, Select::New, a);
         } else if self.still_wanted() {
             if self.auto.engine.ready() {
                 self.start_automatic(Some(source), follow.target, a);
@@ -272,8 +278,9 @@ impl Controller {
             | TranslateEvent::Calibrating { session }
             | TranslateEvent::Calibrated { session, .. }
                 if current != Some(session) => {}
-            // Of a question that is asked again for the load that is current.
-            TranslateEvent::Source { file, .. } if file != self.file => {}
+            // Of a question that is asked again for the load that is current, or answered already.
+            TranslateEvent::Source { file, .. }
+                if file != self.file || !self.translation.as_ref().is_some_and(|t| t.waiting) => {}
             TranslateEvent::Source { source, .. } => match source {
                 Ok((source, tag)) => self.launch(Source::Track(source), tag, a),
                 Err(why) => {
@@ -306,8 +313,12 @@ impl Controller {
             TranslateEvent::Track { session, srt } => {
                 let select = self.auto.track_produced(session);
                 let by_hand = !self.auto.runs(session);
-                let Some(run) = &self.translation else {
+                let Some(run) = self.translation.as_mut() else {
                     return Told::Change;
+                };
+                let select = match select {
+                    true => std::mem::replace(&mut run.select, Select::New),
+                    false => Select::No,
                 };
                 if let Some(original) = run.how.source.clone() {
                     let target = run.target.clone();
@@ -428,7 +439,7 @@ impl Controller {
         &mut self,
         srt: PathBuf,
         entry: Translated,
-        select: bool,
+        select: Select,
         a: &mut Actions,
     ) {
         if let Some(files) = self.translated.show(srt, entry, select, self.loading) {

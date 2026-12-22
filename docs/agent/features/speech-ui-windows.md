@@ -5,9 +5,9 @@ description: The Win32 side of generated and translated subtitles - the platform
 tags: [speech, windows, whisper, llama, translation]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T21:37:55+01:00
+timestamp: 2026-12-22T22:08:25+01:00
 covers: [windows/src/speech/**]
-src_hash: b8f3c80a40f4
+src_hash: 441b382eb312
 ---
 PURPOSE: give the shared speech runs (features/speech-generation, features/speech-translation) what they need from Windows and show them: the track in mpv and the menu, settings and OSD states. On Windows (and Linux) translation may run on the processor after a calibration; macOS has no processor path.
 ENTRY: `windows/src/speech/mod.rs` (module root, `resolve_dirs`); `platform.rs` (`WindowsPlatform`: the core trait `Platform`); `speech_ui.rs` (`SpeechUi`: core `Controller` + `Driver`; `impl App`, quick UI-thread code), `speech_ui/words.rs` (notices as `Osd`, track titles)
@@ -16,7 +16,7 @@ ENTRY: `windows/src/speech/mod.rs` (module root, `resolve_dirs`); `platform.rs` 
 - texts: `platform.rs` and `translate/text.rs` call core `speech::texts` with `strings::word`
 - hardware: `gpu::read()`; processes: `procs::start_in_job`; the events of the threads arrive as `CoreEvent::Speech`
 FLOW:
-1. What to do is decided by features/speech-controller; the window reports and carries out. `speech_state` runs for every playback report and right after a track is picked, so a command that follows sees the choice, and looks at the settings only when more than the position changed.
+1. What to do is decided by features/speech-controller; the window reports and carries out. `speech_state` runs for every playback report, and before "Generate" and "Translate" (`speech_toggle`), so that they work on a track picked a moment ago, and looks at the settings only when more than the position changed.
 2. A run asks with a native dialog on its own thread (`dialogs::ask_unless_stopped`, owned by the main window), downloads through WinHTTP (`updates::download::fetch_verified`, SHA-256), unpacks the engine with `tar.exe` (writes the llama.cpp licence file itself, the archive lacks it) and starts the servers in a job object. The offer to translate and the deletion are asked on a thread of their own (`speech_dialog`); a flag closes the offer (`SpeechUi::offer`).
 3. Commands for the player go through `Engine::run` (`speech_on_player`); the title of a track is worded before.
 4. The "Translating subtitles..." pill is computed when the window draws (`sync_working` in controls/bar.rs) from `SpeechUi::working`.

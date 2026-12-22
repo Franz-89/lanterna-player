@@ -77,6 +77,22 @@ impl App {
         self.speech_do(actions);
     }
 
+    /// "Generate subtitles", "Translate" or their stop. The tracks the window shows may be picks that
+    /// the player has not made yet: the controller works on those. It is not told at the pick itself,
+    /// because an older report of the player may still come and look like a switch back.
+    pub(crate) fn speech_toggle(&mut self, input: Input) {
+        let running = |app: &App| match input {
+            Input::ToggleGeneration => app.speech.controller.generation().is_some(),
+            _ => app.speech.controller.translation().is_some(),
+        };
+        let before = running(self);
+        self.speech_state();
+        // The pick alone may have done it: the generation follows the audio.
+        if running(self) == before {
+            self.speech_tell(input);
+        }
+    }
+
     /// The user turned the option of the automatic translation on or off. The controller hears of the
     /// setting from this, not before it: a run it starts belongs to the opt-in.
     pub(crate) fn speech_automatic_option(&mut self, on: bool) {

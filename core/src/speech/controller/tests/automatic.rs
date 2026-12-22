@@ -436,6 +436,17 @@ fn an_open_that_is_refused_does_not_keep_the_translation_from_being_shown() {
 }
 
 #[test]
+fn a_translation_that_begins_while_a_file_is_asked_for_in_vain_is_shown() {
+    let mut b = Bench::wanted(true);
+    b.engine(READY);
+    b.sourced(1);
+    b.opening();
+    assert_eq!(b.t_phase(1, TPhase::Translating), [""; 0]);
+    b.does(Input::OpenRefused { loading: false });
+    assert_eq!(b.t_text(1), [r#"add t.srt as Translated("it"), selected"#]);
+}
+
+#[test]
 fn an_automatic_run_that_waited_for_its_source_starts_after_a_refused_open() {
     let mut b = Bench::wanted(true);
     b.engine(READY);

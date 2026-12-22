@@ -6,7 +6,7 @@
 //! see. The processor facts are read apart, so a missing loader still leaves the processor path.
 
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::model_policy::{CpuInfo, DebugOverrides, GpuInfo, Hardware, apply};
 use vulkan::{LOADER, VulkanProbe, probe_vulkan};
@@ -112,9 +112,10 @@ const READ_ATTEMPTS: usize = 6;
 const READ_PAUSE: Duration = Duration::from_millis(if cfg!(test) { 1 } else { 1500 });
 
 /// The answer of `read`, waited for while the graphics card cannot be listed: before anything is
-/// decided from the hardware. For a thread that may take its time.
-pub fn read_patiently(read: impl FnMut() -> Reading) -> Reading {
-    read_until_definitive(READ_ATTEMPTS, READ_PAUSE, read)
+/// decided from the hardware. For a thread that may take its time; one whose work is `stopped` gets
+/// the answer there is.
+pub fn read_patiently(stopped: impl Fn() -> bool, read: impl FnMut() -> Reading) -> Reading {
+    read_until_definitive(READ_ATTEMPTS, READ_PAUSE, stopped, read)
 }
 
 /// Calls `read` until its answer is definitive, at most `attempts` times with `pause` between them,
@@ -123,14 +124,23 @@ pub fn read_patiently(read: impl FnMut() -> Reading) -> Reading {
 fn read_until_definitive(
     attempts: usize,
     pause: Duration,
+    stopped: impl Fn() -> bool,
     mut read: impl FnMut() -> Reading,
 ) -> Reading {
+    /// How soon a stop is noticed.
+    const STEP: Duration = Duration::from_millis(100);
     let mut answer = read();
     for _ in 1..attempts {
         if answer.definitive {
             break;
         }
-        std::thread::sleep(pause);
+        let until = Instant::now() + pause;
+        while !stopped() && Instant::now() < until {
+            std::thread::sleep(STEP.min(until.saturating_duration_since(Instant::now())));
+        }
+        if stopped() {
+            break;
+        }
         answer = read();
     }
     answer

@@ -13,6 +13,18 @@ pub(super) struct SwapFiles {
     pub select: bool,
 }
 
+/// Whether a text that goes into the player is selected for the viewer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub(super) enum Select {
+    #[default]
+    No,
+    /// Only when the player has no such track yet: when it grows later, the choice made meanwhile
+    /// (another track, or none) stays.
+    New,
+    /// In any case: the viewer asked for it.
+    Yes,
+}
+
 /// The track, where `E` tells what its text is (the language and the audio stream it was generated
 /// from, or the language it was translated into and the source).
 #[derive(Debug, Clone)]
@@ -31,8 +43,8 @@ pub(super) struct Swap<E> {
     id: Option<i64>,
     /// The text changed while a swap was on its way, or while no swap could be made.
     again: bool,
-    /// A swap that is asked for selects the track (kept while no swap can be made).
-    select: bool,
+    /// What the next swap is to select, while it cannot be made.
+    select: Select,
 }
 
 impl<E> Default for Swap<E> {
@@ -45,31 +57,39 @@ impl<E> Default for Swap<E> {
             unheard: Vec::new(),
             id: None,
             again: false,
-            select: false,
+            select: Select::No,
         }
     }
 }
 
 impl<E: Clone> Swap<E> {
     /// The track should show `srt`. `held`: no swap can be made now (a file is being opened), it is
-    /// made by [`Swap::resume`]. Only the first time the track goes into the player is it selected for
-    /// the viewer: when it grows later, the choice made meanwhile (another track, or none) stays.
-    pub fn show(&mut self, srt: PathBuf, entry: E, select: bool, held: bool) -> Option<SwapFiles> {
+    /// made by [`Swap::resume`].
+    pub fn show(
+        &mut self,
+        srt: PathBuf,
+        entry: E,
+        select: Select,
+        held: bool,
+    ) -> Option<SwapFiles> {
         self.wanted = Some((srt, entry));
+        self.select = self.select.max(select);
         if held || self.in_flight.is_some() {
             self.again = true;
-            self.select |= select && held;
             return None;
         }
-        self.start(select)
+        self.start()
     }
 
-    fn start(&mut self, select: bool) -> Option<SwapFiles> {
+    fn start(&mut self) -> Option<SwapFiles> {
         let (add, entry) = self.wanted.clone()?;
         self.in_flight = Some((add.clone(), entry));
         self.again = false;
-        self.select = false;
-        self.selecting = select && self.shown.is_none();
+        self.selecting = match std::mem::take(&mut self.select) {
+            Select::No => false,
+            Select::New => self.shown.is_none(),
+            Select::Yes => true,
+        };
         let shown = self.shown.iter().map(|(srt, _)| srt);
         let unheard = self.unheard.iter().filter(|srt| **srt != add);
         Some(SwapFiles {
@@ -85,13 +105,13 @@ impl<E: Clone> Swap<E> {
         let added = self.in_flight.take()?;
         self.id = id;
         if id.is_none() {
-            // The next text of the run makes another try.
-            self.again = false;
-            return None;
+            // The next text of the run makes another try, or the one that came meanwhile.
+            self.keep_selecting();
+        } else {
+            self.shown = Some(added);
+            self.unheard.clear();
         }
-        self.shown = Some(added);
-        self.unheard.clear();
-        self.again.then(|| self.start(false)).flatten()
+        self.again.then(|| self.start()).flatten()
     }
 
     /// A file is being opened: the answer of the swap on its way will not count, whether the player
@@ -99,7 +119,7 @@ impl<E: Clone> Swap<E> {
     pub fn interrupt(&mut self) {
         if let Some((srt, _)) = self.in_flight.take() {
             self.again = true;
-            self.select |= self.selecting;
+            self.keep_selecting();
             let shown = self.shown.as_ref().is_some_and(|(shown, _)| *shown == srt);
             if !shown && !self.unheard.contains(&srt) {
                 self.unheard.push(srt);
@@ -107,17 +127,23 @@ impl<E: Clone> Swap<E> {
         }
     }
 
+    /// The swap under way did not do it: the next one selects the track, if this one was to.
+    fn keep_selecting(&mut self) {
+        if std::mem::take(&mut self.selecting) {
+            self.select = Select::Yes;
+        }
+    }
+
     /// The user chose a subtitle: what is made later does not select the track.
     pub fn leave_unselected(&mut self) {
-        self.select = false;
+        self.select = Select::No;
         self.selecting = false;
     }
 
     /// The file that was to be opened was refused and the one before plays on: what could not be shown
     /// meanwhile is shown now.
     pub fn resume(&mut self) -> Option<SwapFiles> {
-        let select = self.select;
-        self.again.then(|| self.start(select)).flatten()
+        self.again.then(|| self.start()).flatten()
     }
 
     pub fn adding(&self) -> bool {

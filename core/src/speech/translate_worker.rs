@@ -273,7 +273,7 @@ impl<P: Platform> Run<'_, P> {
             return TOutcome::Declined;
         };
         // Read here, not by the window: it may load the graphics driver.
-        let hardware = read_patiently(|| self.platform.hardware()).hardware;
+        let hardware = read_patiently(|| self.stopped(), || self.platform.hardware()).hardware;
         if self.stopped() {
             return TOutcome::Cancelled;
         }

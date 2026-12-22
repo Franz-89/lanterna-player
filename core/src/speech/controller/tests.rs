@@ -12,6 +12,7 @@ use crate::speech::source::TrackSource;
 use crate::speech::{TranslationChoice, TranslationModel};
 
 mod automatic;
+mod random;
 mod translation;
 
 const FILM: &str = "/films/a.mkv";
@@ -549,14 +550,15 @@ fn a_track_that_grows_is_replaced_one_swap_at_a_time() {
 fn a_track_that_cannot_be_added_leaves_the_next_text_to_try() {
     let mut b = Bench::playing();
     b.does(Input::ToggleGeneration);
-    b.text(1, "/s/g0.srt");
-    b.text(1, "/s/g0.srt");
+    let add = [r#"add g0.srt as Generated(Some("en")), selected"#];
+    assert_eq!(b.text(1, "/s/g0.srt"), add);
     assert_eq!(b.added(None), [""; 0]);
     assert!(!b.c.generated.present());
-    assert_eq!(
-        b.text(1, "/s/g0.srt"),
-        [r#"add g0.srt as Generated(Some("en")), selected"#]
-    );
+    assert_eq!(b.text(1, "/s/g0.srt"), add);
+    // One that came while the player tried may be the last: it is tried at once.
+    assert_eq!(b.text(1, "/s/g0.srt"), [""; 0]);
+    assert_eq!(b.added(None), add);
+    assert_eq!(b.added(None), [""; 0]);
 }
 
 #[test]
