@@ -104,7 +104,7 @@ pub fn unpack(
     marker: &str,
     stamp: Option<&str>,
 ) -> Result<(), String> {
-    unpack_into(archive, target, marker, stamp, true, |archive, staging| {
+    unpack_into(archive, target, marker, stamp, |archive, staging| {
         let status = Command::new("tar")
             .arg("-xzf")
             .arg(archive)

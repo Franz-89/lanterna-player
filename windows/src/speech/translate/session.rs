@@ -186,14 +186,6 @@ impl<S: FnMut(&Config, Plan) -> Result<Started, TOutcome>> TranslationRuntime fo
     fn request_failed(&mut self) {
         self.backend.forget_if_exited(&self.cfg.slot);
     }
-
-    fn is_final(&self, fail: TranslateFail) -> bool {
-        logic::is_final(fail)
-    }
-
-    fn describe_failure(&self, e: &SpeechError) -> String {
-        logic::describe_failure(e)
-    }
 }
 
 /// What the loop reports, as the event of this run.

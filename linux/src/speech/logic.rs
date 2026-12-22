@@ -43,19 +43,13 @@ pub fn missing_translation_components(
 
 /// A failure that retrying cannot fix: an answer that cannot be understood. The translation stops at once.
 pub fn is_final(fail: TranslateFail) -> bool {
-    lanterna_core::speech::translate::is_final(fail, &[401, 403, 404])
+    lanterna_core::speech::translate::is_final(fail)
 }
 
 /// What to say in the log about a failed request: the status and a fixed short reason, or the plain
 /// description of a transport error. Never the body of an answer, which may repeat what was sent.
 pub fn describe_failure(e: &lanterna_core::speech::SpeechError) -> String {
-    lanterna_core::speech::translate::describe_failure(e, |code| match code {
-        401 => Some("key refused"),
-        403 => Some("forbidden"),
-        404 => Some("model or address not found"),
-        402 | 429 => Some("no credit or too many requests"),
-        _ => None,
-    })
+    lanterna_core::speech::translate::describe_failure(e)
 }
 
 /// The models cannot be deleted while work is using them: a download, a recognizer that is starting

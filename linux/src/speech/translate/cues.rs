@@ -72,14 +72,6 @@ impl TranslationRuntime for Runtime<'_> {
             self.backend.forget_server();
         }
     }
-
-    fn is_final(&self, fail: TranslateFail) -> bool {
-        logic::is_final(fail)
-    }
-
-    fn describe_failure(&self, e: &SpeechError) -> String {
-        logic::describe_failure(e)
-    }
 }
 
 /// What the loop reports, as the event of this run.

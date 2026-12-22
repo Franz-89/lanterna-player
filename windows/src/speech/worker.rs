@@ -308,11 +308,11 @@ fn start_server_once(
         })?;
         cfg.slot.set(server);
         await_ready(
+            "whisper-server",
             &cfg.stop,
             SERVER_READY_TIMEOUT,
             || wait_ready(port, Duration::from_millis(500)).is_ok(),
             || cfg.slot.exited(),
-            false,
         )
         .map_err(PortStartError::Failed)?;
         // Whatever answered the health check must be the child we started.

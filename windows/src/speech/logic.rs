@@ -52,13 +52,13 @@ pub fn is_local_file(path: &str) -> bool {
 /// A failure that retrying cannot fix. The translation stops at once: an answer that cannot be
 /// understood, or a server that refuses (401, 403) or does not know the model (404).
 pub fn is_final(fail: TranslateFail) -> bool {
-    lanterna_core::speech::translate::is_final(fail, &[401, 403, 404])
+    lanterna_core::speech::translate::is_final(fail)
 }
 
 /// What to say in the log about a failed request: the status and a fixed short reason, or the plain
 /// description of a transport error. Never the body of an answer, which may repeat what was sent.
 pub fn describe_failure(e: &lanterna_core::speech::SpeechError) -> String {
-    lanterna_core::speech::translate::describe_failure(e, |_| None)
+    lanterna_core::speech::translate::describe_failure(e)
 }
 
 /// The models cannot be deleted while work is using them: a download, a recognizer that is starting

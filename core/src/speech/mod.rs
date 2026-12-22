@@ -15,7 +15,6 @@ pub mod lang;
 pub mod model_policy;
 pub mod planner;
 pub mod process;
-#[cfg(unix)]
 pub mod runtime;
 pub mod sidecar;
 pub mod source;

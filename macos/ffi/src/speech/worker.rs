@@ -323,11 +323,11 @@ fn start_server_on(
     })?;
     cfg.slot.set(server);
     await_ready(
+        "whisper-server",
         &cfg.stop,
         SERVER_READY_TIMEOUT,
         || wait_ready(port, Duration::from_millis(500)).is_ok(),
         || cfg.slot.exited(),
-        true,
     )
     .map_err(PortStartError::Failed)?;
     // The answer may come from another process that took the port first.
