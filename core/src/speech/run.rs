@@ -256,6 +256,8 @@ pub enum SpeechEvent {
         session: u64,
         question: Question,
     },
+    /// The question before the models are deleted was answered.
+    DeleteAnswer(bool),
     /// The delete dialog closed: `None` the user said no, else whether the models are gone.
     ModelsDeleted(Option<bool>),
     /// The translation reports.
@@ -355,9 +357,37 @@ pub enum TranslateEvent {
         never: bool,
         withdrawn: bool,
     },
+    /// The question `id` about automatic translation was closed: `yes`, and `never` for the "don't ask
+    /// again" box. One the application took back is answered too, with "no".
+    Answered {
+        id: u64,
+        yes: bool,
+        never: bool,
+    },
     /// The keys of the retired online services were removed from the system's keyring: the setting
     /// remembers it so that it is not tried again.
     CredentialsCleaned,
+}
+
+/// Where the lines to translate come from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    /// The generated subtitles of this cache entry: they grow while the translation follows them.
+    Generated { key: String },
+    /// A subtitle track, read once.
+    Track(TrackSource),
+}
+
+/// A lookup for generated subtitles of the file that was just opened.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lookup {
+    /// The file as the player names it.
+    pub path: String,
+    /// The number of the file load the lookup is for.
+    pub file: u64,
+    pub audio_index: u32,
+    /// The spoken language the user fixed, if any.
+    pub spoken: Option<String>,
 }
 
 /// The queue between the speech threads and the window (see [`EventQueue`]).

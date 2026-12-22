@@ -11,6 +11,7 @@ use crate::speech::catalog::{
 use crate::speech::model_policy::{CpuReason, GIB, Gpu};
 use crate::speech::platform::fake::{Behaviour, Fake, Reply, hardware};
 use crate::speech::runtime::Resolution;
+use crate::speech::source::TrackSource;
 use crate::speech::translate::TranslateFail;
 use crate::speech::{Cue, SubtitleCache, cache_key_for_file};
 
@@ -51,7 +52,6 @@ fn config(fake: &Fake, source: Source, duration: f64) -> Config<Fake> {
         silent: false,
         setup_only: false,
         choice: TranslationChoice::Auto,
-        hardware: Arc::clone(&fake.hardware),
         cpu_check: None,
         force_calibration: false,
         media: fake.film(),
@@ -558,6 +558,7 @@ fn finish(fake: &Fake, cfg: &Config<Fake>, limit: Limit) -> TOutcome {
     let mut server = Server {
         run: &run,
         exe: Path::new("llama-server"),
+        hardware: &fake.hardware,
         plan: Plan {
             model: TranslationModel::Light,
             placement: Placement::Cpu,

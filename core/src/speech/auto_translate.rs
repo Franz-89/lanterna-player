@@ -6,6 +6,7 @@
 
 use super::lang::is_same_language;
 use super::planner::GAP_EPS;
+use super::run::{TFail, TOutcome};
 
 /// What the local translation engine looks like on this computer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,6 +18,8 @@ pub struct Local {
     pub ready: bool,
     /// The next run checks the processor first (processor path, no verdict yet).
     pub calibrates: bool,
+    /// The graphics card is known for sure: without it "unavailable" may be wrong.
+    pub definitive: bool,
 }
 
 /// A trimmed subtitle language tag, if it names a known language.
@@ -199,11 +202,32 @@ pub enum EnableResult {
     Done,
 }
 
+/// How the end of a run decides about the opt-in it was started under (`owner`); `stopped`: the user
+/// stopped it.
+pub fn enable_result(owner: bool, outcome: TOutcome, stopped: bool) -> EnableResult {
+    match outcome {
+        _ if !owner => EnableResult::Done,
+        TOutcome::Declined | TOutcome::TooSlow | TOutcome::Failed(TFail::Download(_)) => {
+            EnableResult::Disable
+        }
+        TOutcome::Cancelled if stopped => EnableResult::Disable,
+        // Not ready is no refusal: the opt-in goes on and the window looks again.
+        TOutcome::Cancelled | TOutcome::NotReady => EnableResult::Pending,
+        _ => EnableResult::Done,
+    }
+}
+
+/// Whether the end of a run that no opt-in owns turns the option off: a too slow processor found by
+/// the check of the option already on. Debug overrides play no part: this always happens.
+pub fn too_slow_turns_option_off(outcome: TOutcome, option_on: bool) -> bool {
+    outcome == TOutcome::TooSlow && option_on
+}
+
 pub fn retry_cache_hit(loading: bool, running: bool, same_target: bool) -> bool {
     loading || running || !same_target
 }
 
-#[derive(Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 enum LookupStatus {
     #[default]
     Unchecked,
@@ -213,6 +237,7 @@ enum LookupStatus {
 }
 
 /// A cache check and its retry budget for the current source and target of a file load.
+#[derive(Debug)]
 pub struct CacheLookup<K> {
     key: Option<K>,
     status: LookupStatus,

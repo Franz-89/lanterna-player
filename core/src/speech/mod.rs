@@ -7,7 +7,10 @@
 pub mod auto_translate;
 pub mod cache;
 pub mod catalog;
+pub mod controller;
 pub mod coord;
+#[cfg(feature = "pinned-download")]
+pub mod driver;
 pub mod events;
 pub mod generation;
 pub mod hardware;

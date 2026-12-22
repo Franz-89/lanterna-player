@@ -3,13 +3,14 @@
 
 use std::io;
 use std::os::unix::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::Arc;
 
 use lanterna_core::common::download::{FetchError, fetch_verified};
 use lanterna_core::speech::catalog::Component;
-use lanterna_core::speech::model_policy::{Hardware, TranslationPolicy};
+use lanterna_core::speech::hardware::Reading;
+use lanterna_core::speech::model_policy::TranslationPolicy;
 use lanterna_core::speech::platform::{Platform, Sentence};
 use lanterna_core::speech::process::{ServerLaunch, TiedChild};
 use lanterna_core::speech::run::{self, SpeechEvent};
@@ -101,8 +102,12 @@ impl Platform for LinuxPlatform {
         command.spawn()
     }
 
-    fn hardware(&self) -> Arc<Hardware> {
-        gpu::hardware()
+    fn hardware(&self) -> Reading {
+        gpu::read()
+    }
+
+    fn ffmpeg(&self) -> Option<PathBuf> {
+        crate::cast::find_ffmpeg()
     }
 
     fn available_ram(&self) -> u64 {

@@ -4,14 +4,15 @@
 
 use std::io;
 use std::os::windows::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use lanterna_core::common::download::FetchError;
 use lanterna_core::speech::catalog::{Component, ComponentKind};
-use lanterna_core::speech::model_policy::{Hardware, TranslationPolicy};
+use lanterna_core::speech::hardware::Reading;
+use lanterna_core::speech::model_policy::TranslationPolicy;
 use lanterna_core::speech::platform::{Ask, Platform, Sentence, run_tar};
 use lanterna_core::speech::process::{ServerLaunch, TiedChild};
 use lanterna_core::speech::run::{self, AskKind, SpeechEvent};
@@ -131,8 +132,12 @@ impl Platform for WindowsPlatform {
         command.creation_flags(CREATE_NO_WINDOW.0).spawn()
     }
 
-    fn hardware(&self) -> Arc<Hardware> {
-        gpu::read().hardware
+    fn hardware(&self) -> Reading {
+        gpu::read()
+    }
+
+    fn ffmpeg(&self) -> Option<PathBuf> {
+        super::procs::bundled_ffmpeg()
     }
 
     fn available_ram(&self) -> u64 {

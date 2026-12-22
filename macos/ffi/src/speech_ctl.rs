@@ -29,7 +29,6 @@ pub use hardware::*;
 pub use types::*;
 
 use crate::speech::auto::FollowAction;
-use crate::speech::gpu;
 use crate::speech::logic::{self, TranslateAvail};
 use crate::speech::platform::{GenerationConfig, Handle, MacPlatform, TranslationConfig};
 use crate::speech::translate;

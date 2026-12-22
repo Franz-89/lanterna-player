@@ -131,7 +131,7 @@ impl Inner {
         let announce = how.announce;
         let setup_only = source == SubtitleSource::Setup;
         // The card decides the model: until it has been read the start waits for it.
-        let Some(hardware) = gpu::known() else {
+        let Some(_) = gpu::known() else {
             self.translate.borrow_mut().after_hardware = Some(LaunchRequest {
                 target,
                 source,
@@ -182,7 +182,6 @@ impl Inner {
                 setup_only,
                 silent: how.silent,
                 choice: settings.translation_choice,
-                hardware,
                 cpu_check: self.translation_check(&settings),
                 force_calibration: how.force_calibration,
             };

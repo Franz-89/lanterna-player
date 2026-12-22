@@ -186,7 +186,6 @@ impl Shared {
                     ffmpeg,
                     dirs: self.dirs.clone(),
                     choice,
-                    hardware: gpu::hardware(),
                     cpu_check: None,
                     force_calibration: false,
                     source: Source::Generated { key: String::new() },

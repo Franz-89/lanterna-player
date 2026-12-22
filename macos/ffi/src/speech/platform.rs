@@ -2,13 +2,14 @@
 //! that they end with Lanterna, the facts of the chip, the interface texts and the `ureq` downloads.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::Arc;
 
 use lanterna_core::common::download::{FetchError, fetch_verified};
 use lanterna_core::speech::catalog::Component;
-use lanterna_core::speech::model_policy::{Hardware, TranslationPolicy};
+use lanterna_core::speech::hardware::Reading;
+use lanterna_core::speech::model_policy::TranslationPolicy;
 use lanterna_core::speech::platform::{Platform, Sentence};
 use lanterna_core::speech::process::{ServerLaunch, TiedChild};
 use lanterna_core::speech::run::{self, SpeechEvent};
@@ -94,8 +95,15 @@ impl Platform for MacPlatform {
         command.spawn()
     }
 
-    fn hardware(&self) -> Arc<Hardware> {
-        gpu::hardware()
+    fn hardware(&self) -> Reading {
+        Reading {
+            hardware: gpu::hardware(),
+            definitive: true,
+        }
+    }
+
+    fn ffmpeg(&self) -> Option<PathBuf> {
+        None
     }
 
     /// Only the processor path of the translation asks, and the Mac has none.

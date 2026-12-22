@@ -250,7 +250,7 @@ impl App {
             None if setup_only => (String::new(), 0.0),
             None => return,
         };
-        let Some(hardware) = self.auto.hardware.clone() else {
+        let Some(_) = self.auto.hardware else {
             self.hardware_probe();
             self.translate.queue_for_hardware(PendingRequest {
                 path,
@@ -281,7 +281,6 @@ impl App {
             silent,
             setup_only,
             choice: self.settings.translation_choice,
-            hardware,
             cpu_check: self.translation_cpu_check().cloned(),
             force_calibration,
             media: PathBuf::from(&path),

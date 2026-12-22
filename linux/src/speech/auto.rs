@@ -66,6 +66,7 @@ pub fn local_state(
         unavailable: true,
         ready: false,
         calibrates: false,
+        definitive: true,
     };
     let Some(engine) = engine else {
         return nothing;
@@ -78,6 +79,7 @@ pub fn local_state(
         unavailable: false,
         ready: engine_ready(Some(chosen), missing, cap.cpu),
         calibrates: calibrates_first(Some(chosen), cap.cpu),
+        definitive: true,
     }
 }
 

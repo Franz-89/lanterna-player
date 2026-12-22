@@ -18,6 +18,7 @@ use super::generation::{
 use super::model_policy::{Gpu, Hardware, Placement, effective_speech_choice, pick_model};
 use super::platform::{Ask, EnginePlan, Platform, Sentence, download};
 use super::process::{ChunkRequest, ExtractError, server_args, server_env, thread_count};
+pub use super::run::Lookup;
 use super::run::{AskKind, Dirs, Fail, Handle, Outcome, Phase, SpeechEvent, guarded};
 use super::runtime::RuntimeKind;
 use super::server::{self, ServerStart};
@@ -99,7 +100,7 @@ fn run<P: Platform>(platform: &P, cfg: &Config<P>) -> Outcome {
     let Some(engine) = EnginePlan::of(found, models) else {
         return Outcome::Failed(Fail::Unavailable);
     };
-    let hardware = platform.hardware();
+    let hardware = platform.hardware().hardware;
     // An engine that cannot use the graphics card works as if there were none.
     let gpu = if engine.gpu {
         hardware.gpu.kind
@@ -282,17 +283,6 @@ impl<P: Platform> GenerationRuntime for Runtime<'_, P> {
             &self.cfg.handle.stop,
         )
     }
-}
-
-/// A lookup for generated subtitles of the file that was just opened.
-pub struct Lookup {
-    /// The file as the player names it.
-    pub path: String,
-    /// The number of the file load the lookup is for.
-    pub file: u64,
-    pub audio_index: u32,
-    /// The spoken language the user fixed, if any.
-    pub spoken: Option<String>,
 }
 
 /// Looks in the folder `subtitles` for generated subtitles from before. It always answers, with an

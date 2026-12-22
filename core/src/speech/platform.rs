@@ -12,8 +12,9 @@ use std::time::Duration;
 
 use super::catalog::Component;
 use super::events::{ReplySender, await_reply};
+use super::hardware::Reading;
 use super::install::{self, InstallBackend, InstallError, InstallRequest, Part, unpack_into};
-use super::model_policy::{Capacity, Hardware, TranslationPolicy, Why};
+use super::model_policy::{Capacity, TranslationPolicy, Why};
 use super::process::{
     ChunkRequest, ExtractError, ManagedChild, ServerLaunch, extract_chunk_cancellable,
 };
@@ -108,7 +109,10 @@ pub trait Platform: Send + Sync + 'static {
     }
 
     /// The graphics card and the processor. May load the graphics driver and take a while.
-    fn hardware(&self) -> Arc<Hardware>;
+    fn hardware(&self) -> Reading;
+
+    /// The `ffmpeg` to use; `None` when there is none.
+    fn ffmpeg(&self) -> Option<PathBuf>;
 
     /// The memory the system can give a program now, in bytes.
     fn available_ram(&self) -> u64;
