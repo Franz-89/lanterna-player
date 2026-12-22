@@ -101,12 +101,17 @@ pub(crate) fn power_goes_ahead(answer: PowerAnswer, deadline_passed: bool) -> bo
     }
 }
 
-/// Carries out an action that stops the PC.
-pub(crate) fn run_power(power: &dyn Power, action: SleepAction) -> io::Result<()> {
+/// Carries out an action that stops the PC, without blocking: `done` gets the result when the system has answered (at once for the
+/// actions that do not leave the app).
+pub(crate) fn run_power(
+    power: &dyn Power,
+    action: SleepAction,
+    done: Box<dyn FnOnce(io::Result<()>)>,
+) {
     match action {
-        SleepAction::Suspend => power.suspend(),
-        SleepAction::Shutdown => power.shutdown(),
-        SleepAction::Pause | SleepAction::Close => Ok(()),
+        SleepAction::Suspend => power.suspend(done),
+        SleepAction::Shutdown => power.shutdown(done),
+        SleepAction::Pause | SleepAction::Close => done(Ok(())),
     }
 }
 
@@ -127,7 +132,6 @@ impl Inner {
                 if i.panel_open() {
                     i.refresh_gear();
                 }
-                i.refresh_menu_if_closed();
             });
         }));
     }
@@ -179,7 +183,6 @@ impl Inner {
     /// The menu and the gear panel show the timer: they read it again.
     fn sleep_changed(self: &Rc<Self>) {
         self.refresh_gear();
-        self.refresh_menu_if_closed();
     }
 
     /// Returns whether the timer ran out in this beat.
@@ -396,10 +399,20 @@ impl Inner {
         log::info!("sleep timer: {:?}", countdown.action);
         self.controller.checkpoint(None);
         let power = Rc::clone(&self.series.borrow().power);
-        if let Err(e) = run_power(power.as_ref(), countdown.action) {
-            log::warn!("cannot {:?}: {e}", countdown.action);
-            self.osd_error(|| i18n::text(Key::ErrorPower).to_owned());
-        }
+        let action = countdown.action;
+        let weak = Rc::downgrade(self);
+        run_power(
+            power.as_ref(),
+            action,
+            Box::new(move |result| {
+                if let Err(e) = result {
+                    log::warn!("cannot {action:?}: {e}");
+                    alive(&weak, |i| {
+                        i.osd_error(|| i18n::text(Key::ErrorPower).to_owned())
+                    });
+                }
+            }),
+        );
     }
 }
 

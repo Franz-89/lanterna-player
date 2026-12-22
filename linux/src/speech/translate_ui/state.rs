@@ -30,7 +30,6 @@ impl Inner {
             };
             self.osd(move || i18n::text(key).to_string(), theme::OSD_HOLD);
         }
-        self.refresh_menu_if_closed();
     }
 
     /// A file is being opened: the swap on its way is forgotten (its answer would be discarded).

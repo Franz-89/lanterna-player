@@ -430,7 +430,9 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             ),
         );
     }
-    let has_video_menu = can.aspect
+    // Statistics sit in this menu, so it stays reachable for music, where the rest is off.
+    let has_video_menu = (s.has_media && !s.pip)
+        || can.aspect
         || can.fill_screen
         || can.rotate
         || can.view360

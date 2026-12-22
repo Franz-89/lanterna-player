@@ -127,39 +127,85 @@ impl Controller {
         self.notify(&Update::Repeat(mode));
     }
 
-    /// The output devices mpv lists now, as `(name, description)`.
-    pub fn audio_devices(&self) -> Vec<(String, String)> {
-        self.player()
-            .and_then(|p| p.audio_devices().ok())
-            .unwrap_or_default()
+    /// Reads mpv properties on the player queue and calls `done` on the main loop with the values
+    /// in the order of `names` (`None`: mpv could not tell yet). A read is a round trip to mpv's
+    /// play loop and can wait while it is busy, so the main loop never makes one itself.
+    pub fn read_properties(
+        &self,
+        names: &'static [&'static str],
+        done: impl FnOnce(Vec<Option<String>>) + 'static,
+    ) {
+        if self.worker.borrow().is_none() {
+            return done(vec![None; names.len()]);
+        }
+        let token = self.next_property_read.get();
+        self.next_property_read.set(token + 1);
+        self.property_reads
+            .borrow_mut()
+            .insert(token, Box::new(done));
+        let bridge = self.bridge.clone();
+        self.on_player("read properties", move |p| {
+            let values = names.iter().map(|n| p.mpv_property(n).ok()).collect();
+            bridge.push(Raw::Properties { token, values });
+        });
     }
 
-    /// Checks, off the main thread and only when a device is remembered, that it is still there.
-    pub fn check_audio_device(&self) {
-        let Some(name) = self
-            .settings
-            .borrow()
-            .audio_device
-            .clone()
-            .filter(|name| name != "auto")
-        else {
-            self.device_fallback.set(false);
-            return;
-        };
+    /// The output devices mpv listed the last time they were read, as `(name, description)`.
+    /// The list is read on the player queue ([`Controller::refresh_audio_devices`]): asking mpv
+    /// for it can wait for its play loop, so the main thread never does.
+    pub fn audio_devices(&self) -> Vec<(String, String)> {
+        self.audio_devices.borrow().clone()
+    }
+
+    /// Reads the output devices off the main thread; the answer replaces the list of
+    /// [`Controller::audio_devices`] and also settles the remembered device (see
+    /// [`Controller::check_audio_device`]).
+    pub fn refresh_audio_devices(&self) {
         if !self.persist {
             return;
         }
         let bridge = self.bridge.clone();
-        self.run("check audio device", None, move |p| {
+        self.run("read audio devices", None, move |p| {
             // A failed or empty list is a transient answer: it never counts as "missing".
             if let Ok(list) = p.audio_devices()
                 && !list.is_empty()
             {
-                let present = list.iter().any(|(n, _)| *n == name);
-                bridge.push(Raw::AudioDevice { name, present });
+                bridge.push(Raw::AudioDevices(list));
             }
             Ok(())
         });
+    }
+
+    /// Checks, off the main thread and only when a device is remembered, that it is still there.
+    pub fn check_audio_device(&self) {
+        let remembered = self
+            .settings
+            .borrow()
+            .audio_device
+            .as_deref()
+            .is_some_and(|name| name != "auto");
+        if !remembered {
+            self.device_fallback.set(false);
+            return;
+        }
+        self.refresh_audio_devices();
+    }
+
+    /// A non-empty device list arrived: it is kept for the menus, and the remembered device is
+    /// looked for in it.
+    pub(crate) fn on_audio_devices(&self, list: Vec<(String, String)>) {
+        if self.closing.get() {
+            return;
+        }
+        let remembered = self.settings.borrow().audio_device.clone();
+        let present = remembered
+            .as_deref()
+            .filter(|name| *name != "auto")
+            .map(|name| list.iter().any(|(n, _)| n == name));
+        *self.audio_devices.borrow_mut() = list;
+        if let (Some(name), Some(present)) = (remembered, present) {
+            self.on_audio_device(&name, present);
+        }
     }
 
     /// The remembered device stays in the settings: while it is absent playback uses the default

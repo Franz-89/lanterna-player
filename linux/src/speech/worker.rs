@@ -82,7 +82,15 @@ pub fn spawn(cfg: Config) -> std::io::Result<()> {
     std::thread::Builder::new()
         .name("lanterna-speech".into())
         .spawn(move || {
-            let outcome = run_to_end(&cfg);
+            // A panic must still end the run: the window waits for this event.
+            let outcome =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_to_end(&cfg)))
+                    .unwrap_or_else(|_| {
+                        log::error!("speech: run {} panicked", cfg.session);
+                        cfg.slot.kill();
+                        cfg.feed.ended(cfg.feed_run);
+                        Outcome::Failed(Fail::Unknown)
+                    });
             cfg.events.push(SpeechEvent::Finished {
                 session: cfg.session,
                 outcome,

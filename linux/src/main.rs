@@ -119,7 +119,7 @@ fn main() -> glib::ExitCode {
         .collect();
     let has_file = !given.is_empty();
     // In the Flatpak a file from "Open with" arrives as a document portal path: use the real one.
-    let files: Vec<PathBuf> = given.into_iter().flatten().map(portal::host_path).collect();
+    let files: Vec<PathBuf> = portal::host_paths(given.into_iter().flatten().collect());
 
     // The player thread starts here and creates the player once the window has painted.
     let (settings, config_dir, invalid_file) = controller::load_settings();
@@ -361,17 +361,31 @@ fn show(
                 let video = (info.video_width, info.video_height);
                 let is_360 = info.projection.is_360();
                 let coded = window_video_size(video, info.video_rotation, None, is_360);
-                let displayed = displayed_size(&size_controller);
                 sizing.begin_file(info.kind == MediaKind::Image, info.kind == MediaKind::Audio);
-                sizing.load(
-                    &window,
-                    window_video_size(video, info.video_rotation, displayed, is_360),
-                    size_controller.settings().window_size,
-                );
-                if displayed.is_none() && coded.0 > 0 && coded.1 > 0 && !is_360 {
-                    // mpv knows the displayed picture only once the decoder is set up, a moment
-                    // after the file loads: size the window again then, before the first frame.
-                    watch_displayed_size(&size_controller, &window, &sizing, info.path.clone());
+                sizing.load(&window, coded, size_controller.settings().window_size);
+                if !is_360 {
+                    // mpv knows the displayed picture (pixel aspect ratio applied) only once the
+                    // decoder is set up, a moment after the file loads: it is asked off the main
+                    // loop, and the window is sized again when it differs from the coded size.
+                    let (window, sizing, controller) =
+                        (window.clone(), sizing.clone(), size_controller.clone());
+                    let rotation = info.video_rotation;
+                    let tries = if coded.0 > 0 && coded.1 > 0 {
+                        DISPLAYED_POLLS
+                    } else {
+                        1
+                    };
+                    displayed_size_soon(
+                        &size_controller,
+                        info.path.clone(),
+                        tries,
+                        Rc::new(move |size| {
+                            let shown = window_video_size(video, rotation, Some(size), false);
+                            if shown != coded {
+                                sizing.load(&window, shown, controller.settings().window_size);
+                            }
+                        }),
+                    );
                 }
                 let title = window::media_title(info);
                 window.set_title(Some(&if info.kind == MediaKind::Audio {
@@ -396,16 +410,31 @@ fn show(
             Update::Rotated { effective, .. } => {
                 // The picture changed shape: the window follows, from the size mpv reports for it
                 // or, while it does not, from the size of the file turned by the new rotation.
-                let displayed = displayed_size(&size_controller);
-                let shown = size_controller.media().map_or((0, 0), |info| {
-                    window_video_size(
-                        (info.video_width, info.video_height),
-                        *effective,
-                        displayed,
-                        info.projection.is_360(),
-                    )
-                });
-                sizing.rotated(&window, shown, size_controller.settings().window_size);
+                let Some(info) = size_controller.media() else {
+                    return;
+                };
+                let (video, effective, is_360) = (
+                    (info.video_width, info.video_height),
+                    *effective,
+                    info.projection.is_360(),
+                );
+                let coded = window_video_size(video, effective, None, is_360);
+                sizing.rotated(&window, coded, size_controller.settings().window_size);
+                if !is_360 {
+                    let (window, sizing, controller) =
+                        (window.clone(), sizing.clone(), size_controller.clone());
+                    displayed_size_soon(
+                        &size_controller,
+                        info.path.clone(),
+                        1,
+                        Rc::new(move |size| {
+                            let shown = window_video_size(video, effective, Some(size), false);
+                            if shown != coded {
+                                sizing.rotated(&window, shown, controller.settings().window_size);
+                            }
+                        }),
+                    );
+                }
             }
             Update::Failed(message) | Update::Error(message) => {
                 eprintln!("lanterna: {message}");
@@ -454,44 +483,35 @@ fn open_forwarded(controller: &Rc<Controller>, files: &[gio::File]) {
     controller.open_paths(local);
 }
 
-/// The picture the window should fit: mpv's displayed size (pixel aspect ratio applied) turned by
-/// the rotation of the file plus the user's. `None` while mpv does not know it yet.
-fn displayed_size(controller: &Controller) -> Option<(u32, u32)> {
-    let player = controller.player()?;
-    let read = |name: &str| player.mpv_property(name).ok();
-    let rotation = controller.media().map_or(0, |info| info.video_rotation);
-    parse_displayed(
-        read("video-params/dw").as_deref(),
-        read("video-params/dh").as_deref(),
-        Some(&rotation.to_string()),
-    )
-}
-
 /// How often and how long to wait for mpv to know the displayed size of a new file.
 const DISPLAYED_POLL: Duration = Duration::from_millis(25);
 const DISPLAYED_POLLS: u32 = 60;
 
-/// Waits for the displayed size of the file at `path` and sizes the window again with it.
-fn watch_displayed_size(
+/// Asks, off the main loop, for the displayed size of the file at `path` (mpv's size with the
+/// pixel aspect ratio applied, turned by the file's rotation and the user's) until mpv knows it,
+/// at most `tries` times, one answer at a time; then `found` runs with it. Nothing runs when
+/// another file took over or mpv never says.
+fn displayed_size_soon(
     controller: &Rc<Controller>,
-    window: &adw::ApplicationWindow,
-    sizing: &Rc<window::Sizing>,
     path: String,
+    tries: u32,
+    found: Rc<dyn Fn((u32, u32))>,
 ) {
-    let (controller, window, sizing) = (controller.clone(), window.clone(), sizing.clone());
-    let mut polls = 0;
-    glib::timeout_add_local(DISPLAYED_POLL, move || {
-        polls += 1;
-        // Another file took over, or mpv never says.
-        if controller.media().is_none_or(|m| m.path != path) || polls > DISPLAYED_POLLS {
-            return glib::ControlFlow::Break;
-        }
-        match displayed_size(&controller) {
-            Some(size) => {
-                sizing.load(&window, size, controller.settings().window_size);
-                glib::ControlFlow::Break
+    let asked = controller.clone();
+    controller.read_properties(&["video-params/dw", "video-params/dh"], move |values| {
+        let Some(info) = asked.media().filter(|m| m.path == path) else {
+            return;
+        };
+        let rotation = info.video_rotation.to_string();
+        let value = |i: usize| values.get(i).and_then(|v| v.as_deref());
+        match parse_displayed(value(0), value(1), Some(&rotation)) {
+            Some(size) => found(size),
+            None if tries > 1 => {
+                glib::timeout_add_local_once(DISPLAYED_POLL, move || {
+                    displayed_size_soon(&asked, path, tries - 1, found)
+                });
             }
-            None => glib::ControlFlow::Continue,
+            None => {}
         }
     });
 }

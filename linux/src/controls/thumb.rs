@@ -373,6 +373,10 @@ fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path) {
             }
         };
         if generator.is_none() {
+            // A start that failed is not tried again for every request (and not reported again).
+            if shared.failed.load(Ordering::SeqCst) {
+                continue;
+            }
             generator = MpvLib::load(libmpv)
                 .and_then(|lib| ThumbnailGenerator::new(lib, cache_dir))
                 .map(Arc::new)

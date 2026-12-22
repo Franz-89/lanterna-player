@@ -428,7 +428,6 @@ impl Inner {
                         self.translate.borrow_mut().run = None;
                         self.auto_finished(session, TOutcome::Failed(TFail::Source), false);
                         self.osd_error(|| i18n::text(Key::TranslationErrorSource).to_string());
-                        self.refresh_menu_if_closed();
                     }
                     _ => {}
                 }
@@ -446,7 +445,6 @@ impl Inner {
                     self.auto_refresh_engine();
                 }
                 self.auto_phase(session, phase);
-                self.refresh_menu_if_closed();
             }
             TranslateEvent::Progress { session, percent } if self.translate_run_is(session) => {
                 let phase = self.translate.borrow_mut().run.as_mut().map(|run| {
@@ -464,7 +462,6 @@ impl Inner {
                         theme::OSD_HOLD,
                     );
                 }
-                self.refresh_menu_if_closed();
             }
             TranslateEvent::Track { session, srt } if self.translate_run_is(session) => {
                 let select = self.auto_track_produced(session);
@@ -500,7 +497,6 @@ impl Inner {
                     | TOutcome::NotReady
                     | TOutcome::TooSlow => {}
                 }
-                self.refresh_menu_if_closed();
             }
             // A late answer for a file that is not the loaded one any more.
             TranslateEvent::TrackAdded { file, .. } if file != speech::file_session() => {}
@@ -526,7 +522,6 @@ impl Inner {
                     self.translate_show_track(srt, false);
                 }
                 self.auto_check();
-                self.refresh_menu_if_closed();
             }
             TranslateEvent::Covered { session, ranges } => self.auto_covered(session, ranges),
             TranslateEvent::LookupAbandoned { request } => self.auto_lookup_abandoned(request),

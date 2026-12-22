@@ -52,7 +52,6 @@ impl Inner {
             } => self.on_image_info(token, *loaded_at, rows.as_deref()),
             Update::SubtitlePrefs => {
                 self.refresh_gear();
-                self.refresh_menu_if_closed();
             }
             Update::SubtitleSync(event) => self.on_subtitle_sync_event(event.clone()),
             Update::Intro(event) => self.on_intro_event(event.clone()),
@@ -168,13 +167,8 @@ impl Inner {
             Update::SubtitlesLoaded(false) => {
                 self.osd_error(|| i18n::subtitles_failed().to_owned())
             }
-            // A menu that is open keeps what it shows; the next one starts from the new list.
-            Update::Tracks => {
-                self.refresh_gear();
-                if !self.s.borrow().popover_open {
-                    self.refresh_menu();
-                }
-            }
+            // The menu is built when it opens, so it needs no refresh here.
+            Update::Tracks => self.refresh_gear(),
             Update::Delay { audio, ms } => self.delay_notice(*audio, *ms),
             Update::Repeat(mode) => {
                 // Repeating the folder makes the previous and next buttons usable at its ends.
@@ -190,7 +184,6 @@ impl Inner {
             }
             Update::Recent => self.sync_recent_view(),
             Update::Rotated { degrees, effective } => self.on_rotated(*degrees, *effective),
-            Update::LogColors => self.refresh_menu_if_closed(),
             Update::LogColorsFailed { file, reason } => {
                 let reason = lut_reason(reason);
                 let text = i18n::text_with(
@@ -311,9 +304,6 @@ impl Inner {
         self.watch_preview_size(info.path.clone());
         self.sync_orient();
         self.sync_render();
-        if !self.s.borrow().popover_open {
-            self.refresh_menu();
-        }
         self.redraw();
         self.osd_warning(|| i18n::text(Key::OsdInsta360Preview).to_owned());
     }
@@ -322,36 +312,47 @@ impl Inner {
     /// 360 pass needs the size the preview decodes at, or it would draw every frame scaled up to
     /// the original's. mpv knows it a moment after the load: asked every 25 ms, for 1.5 s at most.
     fn watch_preview_size(self: &Rc<Self>, path: String) {
+        self.ask_preview_size(path, 60);
+    }
+
+    /// One look at the size the preview decodes at, off the main loop; another one in 25 ms while
+    /// mpv does not know it and `left` allows.
+    fn ask_preview_size(self: &Rc<Self>, path: String, left: u32) {
         let weak = Rc::downgrade(self);
-        let mut polls = 0;
-        glib::timeout_add_local(Duration::from_millis(25), move || {
-            let Some(i) = weak.upgrade() else {
-                return glib::ControlFlow::Break;
-            };
-            polls += 1;
-            let still_preview = i
-                .controller
-                .media()
-                .is_some_and(|m| m.insta360_preview && m.path == path);
-            if !still_preview || polls > 60 {
-                return glib::ControlFlow::Break;
-            }
-            let read = |name: &str| {
-                i.controller
-                    .player()
-                    .and_then(|p| p.mpv_property(name).ok())
-                    .and_then(|v| v.parse::<u32>().ok())
-                    .filter(|&n| n > 0)
-            };
-            let (Some(w), Some(h)) = (read("video-params/w"), read("video-params/h")) else {
-                return glib::ControlFlow::Continue;
-            };
-            log::debug!("the preview decodes at {w}x{h}");
-            i.s.borrow_mut().video_size = (w, h);
-            i.sync_render();
-            i.redraw();
-            glib::ControlFlow::Break
-        });
+        self.controller
+            .read_properties(&["video-params/w", "video-params/h"], move |values| {
+                let Some(i) = weak.upgrade() else {
+                    return;
+                };
+                let still_preview = i
+                    .controller
+                    .media()
+                    .is_some_and(|m| m.insta360_preview && m.path == path);
+                if !still_preview {
+                    return;
+                }
+                let number = |at: usize| {
+                    values
+                        .get(at)
+                        .and_then(|v| v.as_deref())
+                        .and_then(|v| v.parse::<u32>().ok())
+                        .filter(|&n| n > 0)
+                };
+                let (Some(w), Some(h)) = (number(0), number(1)) else {
+                    if left > 1 {
+                        glib::timeout_add_local_once(Duration::from_millis(25), move || {
+                            if let Some(i) = weak.upgrade() {
+                                i.ask_preview_size(path, left - 1);
+                            }
+                        });
+                    }
+                    return;
+                };
+                log::debug!("the preview decodes at {w}x{h}");
+                i.s.borrow_mut().video_size = (w, h);
+                i.sync_render();
+                i.redraw();
+            });
     }
 
     fn on_state(self: &Rc<Self>) {
