@@ -5,7 +5,7 @@ description: What differs between the Windows, macOS and Linux apps today, which
 tags: [parity, platforms]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T19:03:12+01:00
+timestamp: 2026-12-22T15:50:52+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---

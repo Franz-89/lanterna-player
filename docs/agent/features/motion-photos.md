@@ -5,7 +5,7 @@ description: The short clip of a photo (Google, Samsung, HEIF, iPhone) - how it 
 tags: [core, windows, macos, linux, image, playback, playlist]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T19:03:12+01:00
+timestamp: 2026-12-22T18:13:02+01:00
 covers: [core/src/image/motion.rs, core/src/image/motion/**, core/src/common/xmp.rs, core/src/engine/player/motion.rs, core/src/engine/player/clip_steps.rs, core/tests/integration/motion.rs]
 src_hash: 20f12dd61846
 ---
