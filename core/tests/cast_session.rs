@@ -1,0 +1,287 @@
+//! The cast mode with its real workers against the fake renderer of `common`: what the TV is told, and in which
+//! order, when the user is quick.
+
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use lanterna_core::cast::discovery::{CastDevice, describe_device};
+use lanterna_core::cast::http::LanHttp;
+use lanterna_core::cast::machine::Phase;
+use lanterna_core::cast::session::{
+    Cast, CastEvent, Failure, Here, Input, Left, Local, LocalPlayer, Message, Outcome, Request,
+    Resume, STOP_WAIT,
+};
+use lanterna_core::cast::{CastMedia, CastPrefs, Container, Hdr, VideoCodec, VideoStream};
+
+mod common;
+use common::*;
+
+const SINK: &str = "http-get:*:video/mp4:*,http-get:*:audio/mp4:*";
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// A player that only remembers where the TV is said to be.
+struct Waiting {
+    load: Instant,
+    elsewhere: Mutex<Option<f64>>,
+}
+
+impl LocalPlayer for Waiting {
+    fn cast_media(&self) -> lanterna_core::Result<CastMedia> {
+        Ok(CastMedia {
+            container: Container::Mp4,
+            duration: Some(180.0),
+            video: Some(VideoStream {
+                ff_index: Some(0),
+                codec: VideoCodec::H264,
+                profile: None,
+                bit_depth: 8,
+                width: 1280,
+                height: 720,
+                fps: Some(30.0),
+                hdr: Hdr::Sdr,
+            }),
+            audio: Vec::new(),
+            subtitles: Vec::new(),
+        })
+    }
+    fn loaded_at(&self) -> Option<Instant> {
+        Some(self.load)
+    }
+    fn set_position_elsewhere(&self, loaded_at: Instant, secs: f64) {
+        assert_eq!(loaded_at, self.load);
+        *self.elsewhere.lock().unwrap() = Some(secs);
+    }
+}
+
+/// An app: it owns the cast mode and takes the reports from a queue.
+struct App {
+    cast: Cast,
+    events: Receiver<CastEvent>,
+    player: Arc<Waiting>,
+    lan: Arc<LanHttp>,
+    file: PathBuf,
+    here: Vec<Here>,
+    _dir: tempfile::TempDir,
+}
+
+impl App {
+    fn new() -> App {
+        let (tx, events) = channel();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("example.mp4");
+        std::fs::write(&file, b"example video").unwrap();
+        App {
+            cast: Cast::new(Arc::new(move |event| {
+                let _ = tx.send(event);
+            })),
+            events,
+            player: Arc::new(Waiting {
+                load: Instant::now(),
+                elsewhere: Mutex::new(None),
+            }),
+            lan: Arc::new(LanHttp::default()),
+            file,
+            here: Vec::new(),
+            _dir: dir,
+        }
+    }
+
+    fn request(&self, tv: &Fake) -> Request {
+        Request {
+            device: device(tv),
+            path: self.file.clone(),
+            title: "Example".into(),
+            player: Some(self.player.clone()),
+            ffmpeg: None,
+            prefs: CastPrefs::default(),
+            local: Local {
+                position: 25.0,
+                duration: 180.0,
+                volume: 70.0,
+                paused: false,
+            },
+            lan: Arc::clone(&self.lan),
+            preflight: None,
+        }
+    }
+
+    fn start(&mut self, tv: &Fake) {
+        let outcome = self.cast.start(self.request(tv)).expect("no cast runs");
+        self.take(outcome);
+    }
+
+    fn take(&mut self, outcome: Outcome) {
+        self.here.extend(outcome.here);
+    }
+
+    /// Handles the reports until `done`.
+    fn until(&mut self, what: &str, done: impl Fn(&App) -> bool) {
+        let end = Instant::now() + PATIENCE;
+        while !done(self) {
+            assert!(
+                Instant::now() < end,
+                "timed out waiting for {what}: {:?} {:?}",
+                self.cast.view(),
+                self.here
+            );
+            if let Ok(CastEvent::Session { id, report }) =
+                self.events.recv_timeout(Duration::from_millis(20))
+            {
+                let outcome = self.cast.report(id, report, false);
+                self.take(outcome);
+            }
+        }
+    }
+
+    fn until_playing(&mut self) {
+        self.until("playing", |app| {
+            app.cast
+                .view()
+                .is_some_and(|v| v.phase == Phase::Playing && v.volume == 20.0)
+        });
+    }
+
+    fn left(&self) -> Option<Left> {
+        self.here.iter().find_map(|h| match h {
+            Here::Left(left) => Some(*left),
+            _ => None,
+        })
+    }
+}
+
+fn device(tv: &Fake) -> CastDevice {
+    describe_device(renderer(tv).info().clone(), "127.0.0.1".parse().unwrap())
+}
+
+fn transport(tv: &Fake) -> String {
+    tv.state.lock().unwrap().transport.clone()
+}
+
+#[test]
+fn a_cast_plays_is_controlled_and_goes_back_to_the_player() {
+    let tv = Fake::start_with_sink(SINK);
+    let mut app = App::new();
+    app.start(&tv);
+    assert_eq!(app.here, [Here::Pause]);
+    app.until_playing();
+    app.until("the start position", |app| {
+        *app.player.elsewhere.lock().unwrap() == Some(25.0)
+    });
+    let outcome = app.cast.input(Input::SeekTo(40.0));
+    assert!(outcome.changed);
+    assert_eq!(app.cast.view().unwrap().position, 40.0);
+    assert_eq!(*app.player.elsewhere.lock().unwrap(), Some(40.0));
+    app.until("the jump", |_| tv.state.lock().unwrap().rel_secs == 40);
+
+    // The TV is slow to stop: nothing resumes here before it is silent.
+    tv.state.lock().unwrap().stop_delay = Duration::from_millis(500);
+    app.cast.input(Input::Stop);
+    assert!(app.cast.view().unwrap().leaving);
+    app.until("the end", |app| app.left().is_some());
+    assert_eq!(transport(&tv), "STOPPED");
+    assert_eq!(
+        app.left(),
+        Some(Left {
+            resume: Resume::Play(40.0),
+            message: None
+        })
+    );
+    assert!(!app.cast.is_casting());
+}
+
+#[test]
+fn a_stop_while_connecting_never_makes_the_tv_play_and_the_next_start_works() {
+    let (first, second) = (Fake::start_with_sink(SINK), Fake::start_with_sink(SINK));
+    let mut app = App::new();
+    app.start(&first);
+    let again = app.request(&second);
+    assert!(app.cast.start(again).is_none(), "one cast at a time");
+    app.cast.input(Input::Stop);
+    app.until("the end", |app| app.left().is_some());
+    assert_eq!(
+        app.left().unwrap().resume,
+        Resume::AsBefore { paused: false }
+    );
+    app.here.clear();
+    app.start(&second);
+    app.until_playing();
+    assert_ne!(transport(&first), "PLAYING", "{:?}", first.actions());
+    assert_eq!(app.left(), None, "the first session's reports are ignored");
+    app.cast.quit();
+    assert!(app.cast.stops().wait(STOP_WAIT));
+}
+
+#[test]
+fn a_new_file_waits_for_the_tv_and_a_cast_of_it_to_the_same_tv_is_not_stopped() {
+    let tv = Fake::start_with_sink(SINK);
+    let mut app = App::new();
+    app.start(&tv);
+    app.until_playing();
+    tv.state.lock().unwrap().stop_delay = Duration::from_millis(300);
+    let same = app.file.clone();
+    assert_eq!(app.cast.file_loaded(&same), Outcome::default());
+    let outcome = app.cast.file_loaded(&same.with_extension("mkv"));
+    app.take(outcome);
+    assert_eq!(app.left().unwrap().resume, Resume::NewFile { paused: true });
+    // The stop of the old session is on its way; the new session's load must come after it.
+    app.start(&tv);
+    app.until_playing();
+    let actions = tv.actions();
+    let last = |name: &str| actions.iter().rposition(|a| a == name).unwrap();
+    assert!(last("Stop") < last("Play"), "{actions:?}");
+    app.cast.quit();
+    assert!(app.cast.stops().wait(STOP_WAIT));
+    assert_eq!(transport(&tv), "STOPPED");
+}
+
+#[test]
+fn closing_while_the_tv_loads_leaves_it_stopped() {
+    let tv = Fake::start_with_sink(SINK);
+    *tv.play_delay.lock().unwrap() = Duration::from_millis(400);
+    let mut app = App::new();
+    app.start(&tv);
+    app.until("the load", |_| tv.actions().iter().any(|a| a == "Play"));
+    app.cast.quit();
+    assert!(app.cast.is_closed());
+    assert!(app.cast.stops().wait(STOP_WAIT));
+    assert_eq!(transport(&tv), "STOPPED", "{:?}", tv.actions());
+    let again = app.request(&tv);
+    assert!(app.cast.start(again).is_none());
+}
+
+#[test]
+fn the_step_before_the_start_can_end_it() {
+    let tv = Fake::start_with_sink(SINK);
+    let mut app = App::new();
+    let mut request = app.request(&tv);
+    request.preflight = Some(Box::new(|_| Err(Failure::FirewallDeclined)));
+    let outcome = app.cast.start(request).unwrap();
+    app.take(outcome);
+    app.until("the end", |app| app.left().is_some());
+    assert_eq!(
+        app.left(),
+        Some(Left {
+            resume: Resume::AsBefore { paused: false },
+            message: Some(Message::Failed(Failure::FirewallDeclined)),
+        })
+    );
+    assert!(tv.actions().is_empty(), "the TV was never asked anything");
+}
+
+#[test]
+fn a_tv_that_refuses_the_file_ends_the_cast() {
+    let tv = Fake::start_with_sink(SINK);
+    tv.fault("SetAVTransportURI", 714, "Illegal MIME-type");
+    let mut app = App::new();
+    app.start(&tv);
+    app.until("the end", |app| app.left().is_some());
+    assert_eq!(
+        app.left(),
+        Some(Left {
+            resume: Resume::Pause(25.0),
+            message: Some(Message::Failed(Failure::Other)),
+        })
+    );
+}

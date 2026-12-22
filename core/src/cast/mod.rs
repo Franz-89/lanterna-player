@@ -15,6 +15,7 @@ pub mod jobs;
 pub mod machine;
 pub mod media;
 pub mod plan;
+pub mod session;
 pub mod transcode;
 
 pub use controller::{CastController, CastListener, CastSource, ControllerConfig, FfmpegObserver};

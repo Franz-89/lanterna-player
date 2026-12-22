@@ -1,0 +1,328 @@
+//! The cast mode of an app window, the same on every platform: the list of TVs, the start on worker threads,
+//! what the user and the TV do to a running cast, and how the player here goes on when it ends.
+//!
+//! [`Cast`] holds it. The app turns what happens into calls on it and carries out the [`Here`] actions that
+//! come back; it keeps the texts, the menus, the timers and whatever comes before the start ([`Preflight`]).
+//! The decisions are in [`State`], which has no side effects.
+//!
+//! Workers report through the [`Sink`] as [`CastEvent`]s, which the app hands to [`Cast::report`] on the
+//! thread (or under the lock) that owns the `Cast`. No method of `Cast` calls the sink itself.
+
+pub mod control;
+mod events;
+mod start;
+mod state;
+mod stops;
+mod tools;
+mod tvs;
+
+pub use events::{CastEvent, Failure, Report, Sink};
+pub use start::{LocalPlayer, Preflight};
+pub use state::{Action, Here, Input, Left, Local, Message, Moment, Resume, State, TvAction, View};
+pub use stops::{STOP_WAIT, Stops};
+pub use tools::{Abilities, CastTools};
+pub use tvs::{ListedTv, Tvs};
+
+use super::discovery::CastDevice;
+use super::http::LanHttp;
+use super::jobs::{self, Recasts, controller_of, take_controller};
+use super::{CastController, CastPrefs};
+use start::CastJob;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+/// What to cast, and from where.
+pub struct Request {
+    pub device: CastDevice,
+    pub path: PathBuf,
+    /// Shown on the TV.
+    pub title: String,
+    pub player: Option<Arc<dyn LocalPlayer>>,
+    /// `None` when there is none: a file the TV plays as it is can still be cast.
+    pub ffmpeg: Option<PathBuf>,
+    pub prefs: CastPrefs,
+    pub local: Local,
+    /// The listener shared with the phone remote.
+    pub lan: Arc<LanHttp>,
+    pub preflight: Option<Preflight>,
+}
+
+/// What came of a call.
+#[derive(Debug, Default, PartialEq)]
+pub struct Outcome {
+    /// To carry out in this order.
+    pub here: Vec<Here>,
+    /// What the window shows of the TV has changed.
+    pub changed: bool,
+}
+
+/// The connection of the running session.
+struct Link {
+    job: CastJob,
+    recasts: Arc<Recasts<CastJob>>,
+    /// The load being cast, as the player here knows it.
+    loaded_at: Option<Instant>,
+}
+
+pub struct Cast {
+    pub tvs: Tvs,
+    state: State,
+    link: Option<Link>,
+    tools: Arc<CastTools>,
+    stops: Stops,
+    sink: Sink,
+}
+
+impl Cast {
+    pub fn new(sink: Sink) -> Cast {
+        Cast {
+            tvs: Tvs::default(),
+            state: State::default(),
+            link: None,
+            tools: Arc::default(),
+            stops: Stops::default(),
+            sink,
+        }
+    }
+
+    pub fn is_casting(&self) -> bool {
+        self.state.is_casting()
+    }
+
+    /// The app is closing: nothing starts any more.
+    pub fn is_closed(&self) -> bool {
+        self.state.is_closed()
+    }
+
+    pub fn view(&self) -> Option<View> {
+        self.state.view()
+    }
+
+    /// The TV being cast to.
+    pub fn device(&self) -> Option<&CastDevice> {
+        self.link.as_ref().map(|l| &l.job.device)
+    }
+
+    /// See [`CastTools::cannot_burn_subtitles`].
+    pub fn cannot_burn_subtitles(&self) -> bool {
+        self.tools.cannot_burn_subtitles()
+    }
+
+    /// The stops under way, to wait for them without holding the `Cast`.
+    pub fn stops(&self) -> Stops {
+        self.stops.clone()
+    }
+
+    /// Searches for TVs; see [`Tvs::search`].
+    pub fn search(
+        &mut self,
+        known: Vec<crate::settings::KnownTv>,
+        probe_without_addresses: bool,
+        from: impl FnOnce() -> Vec<std::net::Ipv4Addr> + Send + 'static,
+    ) -> bool {
+        self.tvs
+            .search(known, probe_without_addresses, from, Arc::clone(&self.sink))
+    }
+
+    /// Starts casting. `None` when a cast is running (also one that is stopping) or the app is closing.
+    pub fn start(&mut self, request: Request) -> Option<Outcome> {
+        let actions = self
+            .state
+            .apply(Input::Start(request.local), &self.moment(false));
+        let (id, start_at) = actions.iter().find_map(|a| match a {
+            Action::Tv(TvAction::Cast { id, start_at }) => Some((*id, *start_at)),
+            _ => None,
+        })?;
+        log::info!(
+            "cast: starting on {} ({}) at {start_at:.1} s",
+            request.device.name,
+            request.device.ip
+        );
+        let recasts = Recasts::new();
+        let job = CastJob {
+            id,
+            device: request.device,
+            path: request.path,
+            title: request.title,
+            player: request.player,
+            ffmpeg: request.ffmpeg,
+            prefs: request.prefs,
+            start_at,
+            lan: request.lan,
+            tools: Arc::clone(&self.tools),
+            stops: self.stops.clone(),
+            sink: Arc::clone(&self.sink),
+            slot: Arc::new(Mutex::new(None)),
+            cancel: Arc::new(AtomicBool::new(false)),
+        };
+        self.link = Some(Link {
+            loaded_at: job.player.as_ref().and_then(|p| p.loaded_at()),
+            job: job.clone(),
+            recasts: Arc::clone(&recasts),
+        });
+        let mut here: Vec<Here> = actions.into_iter().filter_map(here_of).collect();
+        if !start::spawn_start(job, recasts, request.preflight) {
+            let failed = Report::Failed(Failure::Other);
+            here.extend(self.run(Input::Report { id, report: failed }, false).here);
+        }
+        Some(Outcome {
+            here,
+            changed: true,
+        })
+    }
+
+    /// Hands over what a worker of session `id` reported. `opening`: see [`Moment::opening`].
+    pub fn report(&mut self, id: u64, report: Report, opening: bool) -> Outcome {
+        self.run(Input::Report { id, report }, opening)
+    }
+
+    /// About once a second while casting: hints and the detection of a stop. `opening`: see [`Moment::opening`].
+    pub fn tick(&mut self, opening: bool) -> Outcome {
+        self.run(Input::Tick, opening)
+    }
+
+    /// A command of the user, [`Input::Stop`] and [`Input::NewFile`] included.
+    pub fn input(&mut self, input: Input) -> Outcome {
+        self.run(input, false)
+    }
+
+    /// A file finished loading here: when it is not the one being cast, the cast is over.
+    pub fn file_loaded(&mut self, path: &Path) -> Outcome {
+        match &self.link {
+            Some(link) if link.job.path != path => self.input(Input::NewFile),
+            _ => Outcome::default(),
+        }
+    }
+
+    /// The user chose other tracks: the TV loads the file again from where it is. Several quick choices should
+    /// come as one call.
+    pub fn tracks_changed(&mut self, prefs: CastPrefs) -> Outcome {
+        if let Some(link) = &mut self.link {
+            link.job.prefs = prefs;
+        }
+        self.input(Input::TracksChanged)
+    }
+
+    /// The app is closing: tells the TV to stop, on a worker. Then wait for [`Cast::stops`], not longer than
+    /// [`STOP_WAIT`], before the process ends.
+    pub fn quit(&mut self) {
+        self.input(Input::Quit);
+    }
+
+    fn moment(&self, opening: bool) -> Moment {
+        Moment {
+            now: Instant::now(),
+            connected: self.controller().is_some(),
+            opening,
+        }
+    }
+
+    fn controller(&self) -> Option<Arc<CastController>> {
+        controller_of(&self.link.as_ref()?.job.slot)
+    }
+
+    fn run(&mut self, input: Input, opening: bool) -> Outcome {
+        let before = self.view();
+        let mut here = Vec::new();
+        let mut next = Some(input);
+        while let Some(input) = next.take() {
+            let moment = self.moment(opening);
+            for action in self.state.apply(input, &moment) {
+                match action {
+                    Action::Here(action) => here.push(action),
+                    Action::Tv(action) => next = self.tell_tv(action).or(next),
+                }
+            }
+        }
+        for action in &here {
+            if let Here::Left(left) = action {
+                log::info!("cast: left the cast mode ({:?})", left.resume);
+            }
+        }
+        if self.is_casting() {
+            self.save_position();
+        } else {
+            self.link = None;
+        }
+        Outcome {
+            here,
+            changed: before != self.view(),
+        }
+    }
+
+    /// The position to save for the file is the TV's, whatever ends the app or the cast.
+    fn save_position(&self) {
+        if let Some(link) = &self.link
+            && let (Some(player), Some(load)) = (&link.job.player, link.loaded_at)
+            && let Some(position) = self.state.position_on_tv()
+        {
+            player.set_position_elsewhere(load, position);
+        }
+    }
+
+    /// Carries out an action for the TV. Returns what to feed back when a worker could not start.
+    fn tell_tv(&mut self, action: TvAction) -> Option<Input> {
+        let link = self.link.as_mut()?;
+        let id = link.job.id;
+        let failed = |report| Some(Input::Report { id, report });
+        let controller = controller_of(&link.job.slot);
+        match (action, controller) {
+            // `start` does it.
+            (TvAction::Cast { .. }, _) => None,
+            (TvAction::CastAgain { start_at }, _) => {
+                log::info!("cast: tracks changed, casting again from {start_at:.1} s");
+                link.job.start_at = start_at;
+                if link.recasts.request(link.job.clone()) {
+                    None
+                } else {
+                    failed(Report::Failed(Failure::Other))
+                }
+            }
+            (TvAction::Stop { report }, _) => {
+                link.job.cancel.store(true, Ordering::SeqCst);
+                let sink = Arc::clone(&self.sink);
+                let stopping = jobs::stop_in_background(
+                    take_controller(&link.job.slot),
+                    self.stops.ticket(),
+                    move |position| {
+                        if report {
+                            let report = Report::Stopped { position };
+                            sink(CastEvent::Session { id, report });
+                        }
+                    },
+                );
+                if report && !stopping {
+                    failed(Report::NotStopped)
+                } else {
+                    None
+                }
+            }
+            (_, None) => None,
+            (TvAction::Play, Some(tv)) => {
+                tv.play();
+                None
+            }
+            (TvAction::Pause, Some(tv)) => {
+                tv.pause();
+                None
+            }
+            (TvAction::Seek(secs), Some(tv)) => {
+                tv.seek(secs);
+                None
+            }
+            (TvAction::Volume(volume), Some(tv)) => {
+                tv.set_volume(volume);
+                None
+            }
+        }
+    }
+}
+
+fn here_of(action: Action) -> Option<Here> {
+    match action {
+        Action::Here(action) => Some(action),
+        Action::Tv(_) => None,
+    }
+}
