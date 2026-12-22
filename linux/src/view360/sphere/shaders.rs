@@ -17,14 +17,13 @@ const GLES_VERSION: &str =
 
 /// The vertex shader for desktop GL 3.2 core, or for GLES 3.0 when `es`.
 pub(super) fn vertex_source(es: bool) -> String {
-    format!("{}{VERTEX_BODY}", if es { GLES_VERSION } else { GL_VERSION })
+    format!(
+        "{}{VERTEX_BODY}",
+        if es { GLES_VERSION } else { GL_VERSION }
+    )
 }
 
 /// The fragment shader for desktop GL 3.2 core, or for GLES 3.0 when `es`.
 pub(super) fn fragment_source(es: bool) -> &'static str {
-    if es {
-        GLES_WITH_FLIP
-    } else {
-        GL_WITH_FLIP
-    }
+    if es { GLES_WITH_FLIP } else { GL_WITH_FLIP }
 }
