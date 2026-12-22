@@ -86,6 +86,11 @@ pub(crate) fn sniff_reader<R: BufRead + Seek>(
         let riff_size = u32::from_le_bytes([h[4], h[5], h[6], h[7]]);
         return Some(sniff_webp(reader, riff_size));
     }
+    // Camera RAW: the extension names one and the start fits the makers' files. Checked before the
+    // generic TIFF and `ftyp` ones, which would take it for a TIFF or a HEIF.
+    if ext_format == Some(ImageFormat::Raw) && is_raw_start(h) {
+        return Some(Sniffed::still(ImageFormat::Raw, 1));
+    }
     // ISO BMFF (`ftyp`): AVIF / HEIF, or a non-image container (MP4, MOV, M4A) which returns None.
     if h.len() >= 12 && &h[4..8] == b"ftyp" {
         return sniff_ftyp(reader, h);
@@ -175,6 +180,22 @@ pub(crate) fn sniff_reader<R: BufRead + Seek>(
         return Some(Sniffed::still(format, 1));
     }
     None
+}
+
+/// Whether `h`, the first bytes of a file, starts like a camera RAW file: a TIFF (most makers and
+/// DNG), the Olympus, Panasonic, Fujifilm, Canon (CRW and CR3), Minolta and Sigma headers.
+fn is_raw_start(h: &[u8]) -> bool {
+    h.starts_with(b"II\x2A\x00")
+        || h.starts_with(b"MM\x00\x2A")
+        || h.starts_with(b"IIRO")
+        || h.starts_with(b"IIRS")
+        || h.starts_with(b"MMOR")
+        || h.starts_with(b"IIU\x00")
+        || h.starts_with(b"FUJIFILMCCD-RAW")
+        || h.starts_with(b"\x00MRM")
+        || h.starts_with(b"FOVb")
+        || (h.starts_with(b"II") && h.get(6..14) == Some(b"HEAPCCDR"))
+        || (h.get(4..8) == Some(b"ftyp") && h.get(8..12) == Some(b"crx "))
 }
 
 fn is_bmp_header(h: &[u8]) -> bool {

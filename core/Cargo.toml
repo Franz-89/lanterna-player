@@ -25,6 +25,10 @@ flate2 = "1"
 jxl = "0.8"
 png = "0.18"
 resvg = { version = "0.51", default-features = false, features = ["text", "system-fonts", "raster-images"] }
+rawler = "0.8"
+# Decodes the embedded picture of a camera file, to match the tones of the developed one to it.
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+rayon = "1"
 
 # The free space of a volume (`statvfs`) and whether a process runs (`kill` with signal 0), through a safe wrapper.
 [target.'cfg(unix)'.dependencies]

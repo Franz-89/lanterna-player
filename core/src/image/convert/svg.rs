@@ -64,6 +64,7 @@ pub(super) fn convert(source: &Path, out: &Path, long_side: Option<u32>) -> Resu
             color: png::ColorType::Rgba,
             depth: png::BitDepth::Eight,
             profile: ColorProfile::None,
+            exif: None,
             animation: None,
         },
     )?;
@@ -262,6 +263,7 @@ mod tests {
                     color: png::ColorType::Rgba,
                     depth: png::BitDepth::Eight,
                     profile: ColorProfile::None,
+                    exif: None,
                     animation: None,
                 },
             )

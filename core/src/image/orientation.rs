@@ -30,14 +30,20 @@ pub fn rotation(orientation: u8) -> u32 {
 /// Parses the EXIF Orientation tag (`0x0112`) from a raw TIFF payload (with an optional leading
 /// `Exif\0\0` header). Returns `1` when absent or malformed.
 pub(crate) fn parse_tiff_orientation(raw: &[u8]) -> u8 {
+    find_tiff_orientation(raw).unwrap_or(1)
+}
+
+/// The EXIF Orientation (`1..=8`) a raw TIFF payload (with an optional leading `Exif\0\0` header)
+/// holds: `None` when it has none or a malformed one.
+pub(crate) fn find_tiff_orientation(raw: &[u8]) -> Option<u8> {
     let data = raw.strip_prefix(b"Exif\0\0").unwrap_or(raw);
     if data.len() < 8 {
-        return 1;
+        return None;
     }
     let big_endian = match &data[0..2] {
         b"II" => false,
         b"MM" => true,
-        _ => return 1,
+        _ => return None,
     };
     let read_u16 = |off: usize| -> Option<u16> {
         let bytes: [u8; 2] = data.get(off..off.checked_add(2)?)?.try_into().ok()?;
@@ -56,14 +62,10 @@ pub(crate) fn parse_tiff_orientation(raw: &[u8]) -> u8 {
         })
     };
     if read_u16(2) != Some(42) {
-        return 1;
+        return None;
     }
-    let Some(ifd0) = read_u32(4).and_then(|o| usize::try_from(o).ok()) else {
-        return 1;
-    };
-    let Some(entry_count) = read_u16(ifd0) else {
-        return 1;
-    };
+    let ifd0 = read_u32(4).and_then(|o| usize::try_from(o).ok())?;
+    let entry_count = read_u16(ifd0)?;
     let count = usize::from(entry_count).min(MAX_IFD_ENTRIES);
     for i in 0..count {
         let Some(entry) = ifd0
@@ -83,12 +85,12 @@ pub(crate) fn parse_tiff_orientation(raw: &[u8]) -> u8 {
                 && let Some(val) = read_u16(entry + 8)
                 && (1..=8).contains(&val)
             {
-                return val as u8;
+                return Some(val as u8);
             }
-            return 1;
+            return None;
         }
     }
-    1
+    None
 }
 
 /// Reads the EXIF orientation from a JPEG stream positioned at the start of the file.
@@ -215,6 +217,20 @@ mod tests {
                 1
             );
         }
+    }
+
+    #[test]
+    fn tells_an_absent_orientation_from_a_first_one() {
+        assert_eq!(
+            find_tiff_orientation(&tiff_with_orientation(true, 1)),
+            Some(1)
+        );
+        assert_eq!(
+            find_tiff_orientation(&tiff_with_orientation(false, 9)),
+            None
+        );
+        assert_eq!(find_tiff_orientation(b"II*\0\x08\0\0\0\0\0\0\0\0\0"), None);
+        assert_eq!(find_tiff_orientation(b""), None);
     }
 
     #[test]

@@ -23,6 +23,10 @@ pub(super) struct FileCtx {
     pub(super) image: Option<crate::image::Sniffed>,
     /// Original file path when mpv was given a converted copy instead of the source file.
     pub(super) converted_from: Option<String>,
+    /// Size of the picture a camera file is developed to while a small preview of it is shown.
+    pub(super) sensor: Option<(u32, u32)>,
+    /// A worker still has to develop the camera file shown through its preview.
+    pub(super) develop_pending: bool,
     /// The slideshow timer was already armed for the loaded image on its first `PlaybackRestart`.
     pub(super) slideshow_shown: bool,
     /// Start target just applied; saves are skipped until playback reaches it.

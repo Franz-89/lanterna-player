@@ -332,6 +332,46 @@ fn a_long_gif_is_read_once() {
 }
 
 #[test]
+fn camera_files_are_known_by_extension_and_start_before_the_tiff_and_ftyp_checks() {
+    let raw = |orientation| Some(Sniffed::still(orientation, 1));
+    let tiff = tiff_orientation(1);
+    for name in ["a.nef", "A.DNG", "b.cr2", "c.ARW", "d.pef", "e.3fr"] {
+        assert_eq!(sniff_bytes(&tiff, name), raw(ImageFormat::Raw), "{name}");
+    }
+    // The same bytes under a TIFF name stay a TIFF.
+    assert_eq!(sniff_bytes(&tiff, "a.tif"), raw(ImageFormat::Tiff));
+    assert_eq!(sniff_bytes(&tiff, "a.tiff"), raw(ImageFormat::Tiff));
+    for (head, name) in [
+        (&b"IIRO\x08\0\0\0"[..], "a.orf"),
+        (b"IIRS\x08\0\0\0", "a.orf"),
+        (b"MMOR\0\0\0\x08", "a.orf"),
+        (b"IIU\x00\x18\0\0\0", "a.rw2"),
+        (b"FUJIFILMCCD-RAW 0201", "a.raf"),
+        (b"\x00MRM\0\0\0\x10", "a.mrw"),
+        (b"FOVb\x00\x00\x03\x00", "a.x3f"),
+        (b"II\x1a\0\0\0HEAPCCDR\x02\x00", "a.crw"),
+        (&ftyp_box(b"crx ", &[b"crx ", b"isom"]), "a.cr3"),
+    ] {
+        assert_eq!(sniff_bytes(head, name), raw(ImageFormat::Raw), "{name}");
+    }
+    // A camera name over something else keeps the content's format.
+    assert_eq!(
+        sniff_bytes(&[0xFF, 0xD8, 0xFF, 0xE0, 0, 4, 0, 0], "a.nef"),
+        raw(ImageFormat::Jpeg)
+    );
+    assert_eq!(
+        sniff_bytes(&ftyp_box(b"heic", &[b"mif1"]), "a.cr3"),
+        raw(ImageFormat::Heif)
+    );
+    assert_eq!(
+        sniff_bytes(b"not a camera file at all, sorry", "a.nef"),
+        None
+    );
+    // The camera headers under another name are not claimed by the extension rule.
+    assert_eq!(sniff_bytes(b"FUJIFILMCCD-RAW 0201", "a.bin"), None);
+}
+
+#[test]
 fn jxl_cur_and_svg_signatures_and_disambiguation() {
     // JPEG XL: naked codestream and ISO BMFF container.
     assert_eq!(

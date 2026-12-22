@@ -145,6 +145,7 @@ pub(super) fn convert(source: &Path, out: &Path) -> Result<()> {
             color: png_color,
             depth: png_depth,
             profile,
+            exif: None,
             animation,
         },
     )?;

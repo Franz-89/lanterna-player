@@ -34,7 +34,9 @@ pub const IMAGE_EXTENSIONS: &[&str] = &[
     "jpg", "jpeg", "jpe", "jfif", "mpo", "jps", "png", "apng", "gif", "webp", "avif", "heic",
     "heif", "hif", "bmp", "dib", "tif", "tiff", "ico", "tga", "qoi", "pbm", "pgm", "ppm", "pnm",
     "pam", "pfm", "exr", "hdr", "dds", "psd", "jp2", "j2k", "pcx", "sgi", "rgb", "ras", "xbm",
-    "jls", "dpx", "xwd", "jxl", "svg", "svgz", "cur",
+    "jls", "dpx", "xwd", "jxl", "svg", "svgz", "cur", "cr2", "cr3", "crw", "nef", "nrw", "arw",
+    "srf", "sr2", "raf", "rw2", "rwl", "orf", "dng", "pef", "srw", "erf", "kdc", "dcr", "dcs",
+    "mrw", "mef", "mos", "iiq", "3fr", "fff", "x3f",
 ];
 
 /// Extensions of the subtitle files the apps offer in their "load subtitles" picker, lowercase without the dot.

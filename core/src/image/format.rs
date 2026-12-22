@@ -32,6 +32,8 @@ pub enum ImageFormat {
     JpegXl,
     Svg,
     Cur,
+    /// A camera file (CR2, NEF, ARW, DNG...): shown through the picture it embeds or developed.
+    Raw,
 }
 
 impl ImageFormat {
@@ -51,9 +53,10 @@ impl ImageFormat {
         )
     }
 
-    /// Formats libmpv cannot open directly and that core converts to a cached PNG or ICO before loading.
+    /// Formats libmpv cannot open directly and that core converts to a cached PNG, JPEG or ICO before
+    /// loading.
     pub const fn needs_conversion(self) -> bool {
-        matches!(self, Self::JpegXl | Self::Svg | Self::Cur)
+        matches!(self, Self::JpegXl | Self::Svg | Self::Cur | Self::Raw)
     }
 }
 
@@ -88,6 +91,9 @@ pub fn format_of_path(path: &Path) -> Option<ImageFormat> {
         "jxl" => ImageFormat::JpegXl,
         "svg" | "svgz" => ImageFormat::Svg,
         "cur" => ImageFormat::Cur,
+        "cr2" | "cr3" | "crw" | "nef" | "nrw" | "arw" | "srf" | "sr2" | "raf" | "rw2" | "rwl"
+        | "orf" | "dng" | "pef" | "srw" | "erf" | "kdc" | "dcr" | "dcs" | "mrw" | "mef" | "mos"
+        | "iiq" | "3fr" | "fff" | "x3f" => ImageFormat::Raw,
         _ => return None,
     };
     Some(format)
@@ -123,13 +129,23 @@ mod tests {
         );
         assert_eq!(format_of_path(Path::new("a.SVGZ")), Some(ImageFormat::Svg));
         assert_eq!(format_of_path(Path::new("a.CUR")), Some(ImageFormat::Cur));
+        assert_eq!(format_of_path(Path::new("a.NEF")), Some(ImageFormat::Raw));
+        assert_eq!(format_of_path(Path::new("a.dng")), Some(ImageFormat::Raw));
+        assert_eq!(format_of_path(Path::new("a.tif")), Some(ImageFormat::Tiff));
+        assert_eq!(format_of_path(Path::new("a.ari")), None);
+        assert_eq!(format_of_path(Path::new("a.raw")), None);
         assert_eq!(format_of_path(Path::new("a.mp4")), None);
         assert_eq!(format_of_path(Path::new("noext")), None);
     }
 
     #[test]
     fn converted_formats_do_not_fall_back_on_extension() {
-        for fmt in [ImageFormat::JpegXl, ImageFormat::Svg, ImageFormat::Cur] {
+        for fmt in [
+            ImageFormat::JpegXl,
+            ImageFormat::Svg,
+            ImageFormat::Cur,
+            ImageFormat::Raw,
+        ] {
             assert!(fmt.needs_conversion());
             assert!(!fmt.allows_extension_fallback());
         }

@@ -1,4 +1,4 @@
-//! Image conversion for formats libmpv cannot open directly (JPEG XL, SVG, CUR).
+//! Image conversion for formats libmpv cannot open directly (JPEG XL, SVG, CUR, camera RAW).
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
@@ -10,7 +10,10 @@ use super::format::ImageFormat;
 mod cur;
 mod jxl;
 mod png_out;
+mod raw;
 mod svg;
+
+pub(crate) use raw::Made;
 
 /// Maximum input file size for JPEG XL and CUR conversions (512 MiB).
 pub(super) const MAX_SOURCE_BYTES: u64 = 512 * 1024 * 1024;
@@ -30,14 +33,34 @@ pub(crate) fn convert(
     out: &Path,
     long_side: Option<u32>,
 ) -> Result<()> {
-    match catch_unwind(AssertUnwindSafe(|| match format {
+    guarded(|| match format {
         ImageFormat::JpegXl => jxl::convert(source, out),
         ImageFormat::Svg => svg::convert(source, out, long_side),
         ImageFormat::Cur => cur::convert(source, out),
+        ImageFormat::Raw => Err(CoreError::Unsupported(
+            "a camera file is made by `raw_first` and `raw_full`".into(),
+        )),
         _ => Err(CoreError::Unsupported(
             "image format does not need conversion".into(),
         )),
-    })) {
+    })
+}
+
+/// Writes into `out` the first picture of the camera file `source` (see [`Made`]): its embedded
+/// picture, or its development when it has none worth showing. Any decoder panic is an error.
+pub(crate) fn raw_first(source: &Path, out: &Path) -> Result<Made> {
+    guarded(|| raw::first(source, out))
+}
+
+/// Writes into `out` the development of the camera file `source`, toned to the picture it embeds.
+/// Any decoder panic is an error.
+pub(crate) fn raw_full(source: &Path, out: &Path) -> Result<()> {
+    guarded(|| raw::full(source, out))
+}
+
+/// Runs `work`, turning a decoder panic into an error.
+fn guarded<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
+    match catch_unwind(AssertUnwindSafe(work)) {
         Ok(result) => result,
         Err(_) => Err(CoreError::Io("image decoder panicked".into())),
     }
