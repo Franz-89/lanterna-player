@@ -5,9 +5,9 @@ description: macOS video output: libmpv render API into a CAOpenGLLayer, EDR/HDR
 tags: [macos, video, hdr, opengl]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T09:39:37+01:00
+timestamp: 2026-12-22T13:38:09+01:00
 covers: [macos/Sources/Lanterna/video/**, macos/Tests/LanternaTests/video/**]
-src_hash: abf2d8c3ee31
+src_hash: 7c423af6e89f
 ---
 PURPOSE: draw mpv frames on macOS with the render API (no mpv window), keep HDR videos in extended dynamic range (EDR) on capable screens, and supply cover art for audio files and artwork for Now Playing.
 ENTRY: macos/Sources/Lanterna/video/VideoRenderer.swift `makeVideoRenderer` (called in app/Startup.swift off the main thread); GLRenderer (`LanternaGLRenderer`), GLVideoLayer, VideoView (created in app/AppDelegate.swift), CoverArtLoader (AppDelegate `covers`), ArtworkGenerator.shared, LibMpv.path.
@@ -29,10 +29,11 @@ RULES:
 - `VideoView` and `VideoAreaView` take no pointer events (`hitTest` nil). `VideoAreaView` only gives VoiceOver one group element named after the file.
 - `CoverArtLoader`: embedded picture, else `cover|folder|front|albumart` image next to the file (core ThumbnailGenerator.coverArt), decoded ≤ 1600 px with orientation; generation counter drops stale answers.
 - `ArtworkGenerator`: one shared `ThumbnailGenerator` (one libmpv instance), `MissCache` (256) remembers files without picture.
+- A photo's picture can turn HDR or back with no file load: `hdrPictureChanged(shown:)` waits for the new transfer curve, then `decide`; leaving HDR waits `HDRPolicy.captureGrace` (features/hdr-photos).
 GOTCHAS:
 - Apple marks OpenGL as obsolete, but mpv's render API on macOS uses it.
 - Context is made from the 8-bit pixel format; the EDR layer asks for the float format, so one context serves both.
 - mpv's video thread waits for each frame to be rendered; property reads on it can stall up to mpv's 200 ms timeout if frames are held back.
 - Tests: macos/Tests/LanternaTests/video (HDRTests for `HDRPolicy`, ArtworkGeneratorTests for `MissCache`).
 CHANGE: HDR policy → HDR.swift + HDRTests; new render behaviour → GLVideoLayer.draw/GLRenderer; cover sources → core thumbnails `coverArt`. Verify: `swift test` in macos/ (needs the Rust FFI build).
-SEE: features/playback-engine, features/video-render-windows, features/video-render-linux, features/video-360, features/audio-mode, features/thumbnails, features/media-session, integrations/libmpv-render, integrations/uniffi-bridge
+SEE: features/playback-engine, features/video-render-windows, features/video-render-linux, features/video-360, features/audio-mode, features/thumbnails, features/media-session, integrations/libmpv-render, integrations/uniffi-bridge, features/hdr-photos

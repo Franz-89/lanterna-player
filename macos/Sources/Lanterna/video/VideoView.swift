@@ -9,6 +9,8 @@ final class VideoView: NSView {
     private var screenObservers: [Any] = []
 
     private var pendingOnDraw: ((Bool) -> Void)?
+    /// Called on the main thread after the renderer was told that the screen or its settings changed.
+    var onScreenChange: (() -> Void)?
 
     var onDraw: ((Bool) -> Void)? {
         get { pendingOnDraw }
@@ -62,6 +64,7 @@ final class VideoView: NSView {
         let update: (Notification) -> Void = { [weak self] _ in
             guard let self else { return }
             renderer?.screenChanged(headroom: edrHeadroom)
+            onScreenChange?()
         }
         screenObservers = [
             NotificationCenter.default.addObserver(forName: NSWindow.didChangeScreenNotification, object: window, queue: .main, using: update),

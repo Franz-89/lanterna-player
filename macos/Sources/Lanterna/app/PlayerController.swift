@@ -27,6 +27,8 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     var onSlow: (() -> Void)?
     /// The log colour conversion remembered for the file could not be applied: (file name, reason).
     var onLogColorsGone: ((String, String) -> Void)?
+    /// The player swapped the picture for its HDR rendering (true) or back to the photo's own (false).
+    var onHdrPicture: ((Bool) -> Void)?
     /// The track list of the loaded file changed (a subtitle track was added or removed).
     var onTracks: (([Track]) -> Void)?
 
@@ -165,6 +167,12 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
         }
     }
 
+    /// Tells the player the screen a photo with a gain map is shown on (`nil`: it shows no HDR). The newest
+    /// one wins while the command queue is busy.
+    func setHdrScreen(_ screen: HdrScreen?) {
+        runKeyed("hdr screen") { try $0.setHdrScreen(screen: screen) }
+    }
+
     func togglePause() {
         if let casting { return casting.togglePause() }
         run("toggle pause") { try $0.togglePause() }
@@ -282,6 +290,10 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
 
     func onLogColorsUnavailable(file: String, reason: String) {
         DispatchQueue.main.async { [self] in onLogColorsGone?(file, reason) }
+    }
+
+    func onHdrPictureChanged(shown: Bool) {
+        DispatchQueue.main.async { [self] in onHdrPicture?(shown) }
     }
 
     func onTracksChanged(tracks: [Track]) {

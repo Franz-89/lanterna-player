@@ -2,45 +2,53 @@
 
 use std::borrow::Cow;
 use std::fs::File;
-use std::io::BufWriter;
+use std::io::{BufWriter, Write};
 use std::path::Path;
 
 use crate::error::{CoreError, Result};
 
 /// Colour profile metadata to embed in the PNG header.
-pub(super) enum ColorProfile<'a> {
+pub(in crate::image) enum ColorProfile<'a> {
     None,
     /// Coding-independent code points: `[primaries, transfer, matrix, full_range]`.
     Cicp([u8; 4]),
+    /// Code points, and the light levels of the picture in nits (`cLLI`): the brightest pixel and
+    /// the average of the brightest channel of each pixel. A player that knows the picture fits
+    /// the screen does not tone map it.
+    Hdr {
+        cicp: [u8; 4],
+        max_cll: f32,
+        max_fall: f32,
+    },
     /// Raw ICC profile bytes written as a compressed `iCCP` chunk.
     Icc(&'a [u8]),
 }
 
 /// Animation parameters for an APNG output.
-pub(super) struct Animation {
-    pub(super) frames: u32,
-    pub(super) loops: u32,
+pub(in crate::image) struct Animation {
+    pub(in crate::image) frames: u32,
+    pub(in crate::image) loops: u32,
 }
 
 /// Specification of a PNG or APNG file to write.
-pub(super) struct PngSpec<'a> {
-    pub(super) width: u32,
-    pub(super) height: u32,
-    pub(super) color: png::ColorType,
-    pub(super) depth: png::BitDepth,
-    pub(super) profile: ColorProfile<'a>,
+pub(in crate::image) struct PngSpec<'a> {
+    pub(in crate::image) width: u32,
+    pub(in crate::image) height: u32,
+    pub(in crate::image) color: png::ColorType,
+    pub(in crate::image) depth: png::BitDepth,
+    pub(in crate::image) profile: ColorProfile<'a>,
     /// A TIFF payload written as the `eXIf` chunk (the orientation of the picture).
-    pub(super) exif: Option<&'a [u8]>,
-    pub(super) animation: Option<Animation>,
+    pub(in crate::image) exif: Option<&'a [u8]>,
+    pub(in crate::image) animation: Option<Animation>,
 }
 
 /// Streams one or more full-canvas frames to a PNG file.
-pub(super) struct PngWriter {
+pub(in crate::image) struct PngWriter {
     writer: png::Writer<BufWriter<File>>,
 }
 
 impl PngWriter {
-    pub(super) fn create(out: &Path, spec: PngSpec<'_>) -> Result<Self> {
+    pub(in crate::image) fn create(out: &Path, spec: PngSpec<'_>) -> Result<Self> {
         let file = File::create(out)?;
         let mut info = png::Info::with_size(spec.width, spec.height);
         info.color_type = spec.color;
@@ -70,16 +78,34 @@ impl PngWriter {
             .write_header()
             .map_err(|e| CoreError::Io(e.to_string()))?;
 
-        if let ColorProfile::Cicp(cicp) = spec.profile {
+        let (cicp, light) = match spec.profile {
+            ColorProfile::Cicp(cicp) => (Some(cicp), None),
+            ColorProfile::Hdr {
+                cicp,
+                max_cll,
+                max_fall,
+            } => (Some(cicp), Some((max_cll, max_fall))),
+            _ => (None, None),
+        };
+        if let Some(cicp) = cicp {
             writer
                 .write_chunk(png::chunk::cICP, &cicp)
+                .map_err(|e| CoreError::Io(e.to_string()))?;
+        }
+        if let Some((max_cll, max_fall)) = light {
+            writer
+                .write_chunk(png::chunk::cLLI, &light_levels(max_cll, max_fall))
                 .map_err(|e| CoreError::Io(e.to_string()))?;
         }
 
         Ok(Self { writer })
     }
 
-    pub(super) fn write_frame(&mut self, pixels: &[u8], delay: Option<(u16, u16)>) -> Result<()> {
+    pub(in crate::image) fn write_frame(
+        &mut self,
+        pixels: &[u8],
+        delay: Option<(u16, u16)>,
+    ) -> Result<()> {
         if let Some((num, den)) = delay {
             self.writer
                 .set_frame_delay(num, den)
@@ -90,9 +116,37 @@ impl PngWriter {
             .map_err(|e| CoreError::Io(e.to_string()))
     }
 
-    pub(super) fn finish(self) -> Result<()> {
+    /// Writes the image data of the one frame as the caller produces it: `fill` writes the rows
+    /// (top first, as `write_frame` takes them) to the stream it is given, so the picture never has
+    /// to be in memory whole.
+    pub(in crate::image) fn write_streamed(
+        &mut self,
+        fill: impl FnOnce(&mut (dyn Write + Send)) -> Result<()>,
+    ) -> Result<()> {
+        let mut stream = self
+            .writer
+            .stream_writer()
+            .map_err(|e| CoreError::Io(e.to_string()))?;
+        fill(&mut stream)?;
+        stream.finish().map_err(|e| CoreError::Io(e.to_string()))
+    }
+
+    pub(in crate::image) fn finish(self) -> Result<()> {
         self.writer
             .finish()
             .map_err(|e| CoreError::Io(e.to_string()))
     }
+}
+
+/// The payload of a `cLLI` chunk: both levels in units of 0.0001 nits.
+fn light_levels(max_cll: f32, max_fall: f32) -> [u8; 8] {
+    let units = |nits: f32| {
+        (f64::from(nits.max(0.0)) * 10_000.0)
+            .round()
+            .min(f64::from(u32::MAX)) as u32
+    };
+    let mut out = [0u8; 8];
+    out[..4].copy_from_slice(&units(max_cll).to_be_bytes());
+    out[4..].copy_from_slice(&units(max_fall).to_be_bytes());
+    out
 }

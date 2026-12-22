@@ -25,6 +25,7 @@ final class StillTests: XCTestCase {
         func onProjectionChanged(projection: Projection) {}
         func onSlowPlayback() {}
         func onLogColorsUnavailable(file: String, reason: String) {}
+        func onHdrPictureChanged(shown: Bool) {}
     }
 
     private static let size = (width: 640, height: 400)

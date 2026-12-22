@@ -322,6 +322,7 @@ impl Shared {
         f.kind = None;
         f.image = image;
         f.motion = None;
+        f.gain_map = None;
         f.motion_tracks = None;
         f.converted_from = converted.then(|| target.to_string_lossy().into_owned());
         f.sensor = sensor;
@@ -612,6 +613,10 @@ impl Shared {
         f.motion = detection
             .motion
             .filter(|_| f.image.is_some_and(|s| !s.animated));
+        f.gain_map = detection.gain_map.filter(|_| {
+            f.image
+                .is_some_and(|s| !s.animated && s.format == crate::image::ImageFormat::Jpeg)
+        });
         let kind = media_kind_from_tracks(&tracks, sniffed.as_ref());
         let is_image = kind == MediaKind::Image;
         f.kind = Some(kind);
@@ -729,6 +734,7 @@ impl Shared {
                 sniffed: sniffed.as_ref(),
                 converted: f.converted_from.is_some(),
                 motion: f.motion.is_some(),
+                hdr: f.gain_map.is_some(),
                 selected_vid,
             },
         );
