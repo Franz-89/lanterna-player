@@ -5,9 +5,9 @@ description: The cast mode of an app window in core (Cast and its pure reducer, 
 tags: [cast, controller, state-machine]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T19:59:35+01:00
-covers: [core/src/cast/session.rs, core/src/cast/session/**, core/src/cast/interfaces.rs, core/src/cast/interfaces/**, core/tests/cast_session.rs, core/src/cast/controller.rs, core/src/cast/controller/**, core/src/cast/machine.rs, core/src/cast/machine/**, core/src/cast/jobs.rs, core/src/cast/jobs/**, core/src/cast/children.rs, core/src/cast/children/**, core/tests/cast_controller.rs, core/tests/dlna.rs, core/examples/dlna_cast.rs, core/src/cast/mod.rs]
-src_hash: 8acd53c7aa1c
+timestamp: 2026-12-22T20:55:27+01:00
+covers: [core/src/cast/session.rs, core/src/cast/session/**, core/src/cast/interfaces.rs, core/src/cast/interfaces/**, core/tests/cast_session.rs, core/src/cast/controller.rs, core/src/cast/controller/**, core/src/cast/machine.rs, core/src/cast/machine/**, core/src/cast/jobs.rs, core/src/cast/jobs/**, core/tests/cast_controller.rs, core/tests/dlna.rs, core/examples/dlna_cast.rs, core/src/cast/mod.rs]
+src_hash: 45db45abb263
 ---
 PURPOSE: cast the open file to one DLNA TV and turn the window into its remote control. Core holds everything that is the same on Windows, macOS and Linux; the apps keep texts, menus, timers, the event queue and the step before a start (Windows firewall).
 ENTRY: core/src/cast/mod.rs (re-exports `CastController`, `CastListener`, `CastSource`, `ControllerConfig`, `FfmpegObserver`)
@@ -37,7 +37,7 @@ RULES:
 - Commands before the connection or while leaving change nothing, and the apps show nothing for them (`Cast::takes_commands`). A jump while a load is on its way goes out after it (`Report::Started`).
 - Without ffmpeg only a file the TV plays as it is can be cast: a remux or a conversion fails with `CastError::NoFfmpeg` before the TV is told anything (`ControllerConfig::has_ffmpeg`). Seek stays in `[0, duration - 1]`; volume is a whole number 0 to 100; mute is volume 0, gives back at least 10, and any volume above 0 ends it.
 - `Sink` is never called from inside a method of `Cast` (macOS holds a lock there): a worker that cannot start is fed back as a report.
-- `run_pipe_cancellable` shares the launch and child-adoption path with subtitle sync and drains its audio through a streaming reader. `run_stderr_cancellable` shares that process path for the intro stream probe and reads diagnostics even when ffmpeg exits unsuccessfully. Capture caps are 64 KiB for command diagnostics and 1 MiB for the probe. Excess stderr is drained.
+- The ffmpeg runner is `common::process` (features/binary-readers): casting, subtitle extraction, subtitle sync, the intro probe and the speech chunks all use it, so every child goes through the same launch and child-adoption path. `cast::controller::watch_for_request` (the wait for the TV's first request) stays here.
 - Cast mode is one TV, one file; a new file ends the cast (apps call their leave-for-new-file).
 - A stop that is not the end counts only after `STOP_DEBOUNCE` (seeks pass through Stopped); while `reloading` a Stopped is the load's own.
 - Stop/cast race: `epoch` + `gate` mutex. A cast prepares subtitles outside the gate and checks the epoch before installing HTTP resources and loading the TV under the gate. Disconnect releases the TV lease, so a superseded cast cannot clear another controller's resources.

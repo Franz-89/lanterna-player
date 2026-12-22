@@ -5,9 +5,9 @@ description: Split recordings from GoPro, DJI and Insta360, dual-fisheye camera 
 tags: [insta360, dji, 360, horizon, formats]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T18:40:55+01:00
+timestamp: 2026-12-22T20:55:41+01:00
 covers: [core/src/media/avchd.rs, core/src/media/avchd/**, core/src/media/split.rs, core/src/media/split/**, core/src/video360/insta360.rs, core/src/video360/insta360/**, core/src/video360/dji.rs, core/src/video360/dji/**, core/src/video360/gopro.rs, core/src/video360/gopro/**, core/src/video360/horizon.rs, core/src/video360/horizon/**, core/src/video360/projection/fisheye.rs, core/src/video360/projection/motion.rs, core/src/video360/test_support.rs, core/tests/integration/insta360.rs, core/tests/integration/gopro_max.rs, tools/make-max-sample.py, core/tests/integration/split.rs, tools/inject-insta360.py, tools/inject-spherical.py]
-src_hash: 4627fb574085
+src_hash: a550e273f198
 ---
 PURPOSE: 360 cameras do not write a standard 360 video. Insta360 files are two fisheye pictures that need stitching, DJI files likewise, and neither says "equirectangular". This card says what each format holds, what Lanterna reads, and how it turns it into the 360 view (rendering: features/video-360). Consecutive parts of the same recording play on one timeline. Feeds the website's camera and levelling copy.
 ENTRY: core/src/video360/projection/detection.rs `detect` → `detect_insta360`; core/src/video360/insta360/open.rs `plan` (called by `Shared::load_plan` in engine/player/load.rs); `insta360::inspect`, `read_trailer`, `read_up`, `read_motion`; `projection::level_track`; `dji::read_calibration`, `dji::read_motion`; `horizon::fuse`.
