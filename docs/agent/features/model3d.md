@@ -5,9 +5,9 @@ description: Core module that loads STL, PLY, OBJ and glTF files into one GPU-re
 tags: [model3d, stl, ply, normals, textures, bench, resource, robustness]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T16:59:29+01:00
+timestamp: 2026-12-22T17:27:47+01:00
 covers: [core/src/model3d.rs, core/src/model3d/color.rs, core/src/model3d/error.rs, core/src/model3d/format.rs, core/src/model3d/format/**, core/src/model3d/gltf.rs, core/src/model3d/gltf/**, core/src/model3d/mesh.rs, core/src/model3d/normals.rs, core/src/model3d/normals/**, core/src/model3d/obj.rs, core/src/model3d/obj/**, core/src/model3d/ply.rs, core/src/model3d/ply/**, core/src/model3d/resource.rs, core/src/model3d/resource/**, core/src/model3d/robustness.rs, core/src/model3d/scan.rs, core/src/model3d/scan/**, core/src/model3d/scene.rs, core/src/model3d/stl.rs, core/src/model3d/stl/**, core/src/model3d/testing.rs, core/src/model3d/tests.rs, core/src/model3d/texture.rs, core/src/model3d/texture/**, core/tests/model3d_bench.rs]
-src_hash: 4fe303f9941d
+src_hash: 0b71d5e34932
 ---
 PURPOSE: Open a 3D model as fast as a picture: read the file once, parse on all cores, hand the renderer one interleaved vertex buffer and one u32 index buffer it can upload as is. View only, no mpv.
 ENTRY: `model3d::load(path)` and `model3d::load_bytes(bytes, format, base_dir)` → `core/src/model3d.rs`; `model3d::decode_texture` / `decode_all` → `core/src/model3d/texture.rs`; `lanterna_core::model3d` is not re-exported at the crate root.

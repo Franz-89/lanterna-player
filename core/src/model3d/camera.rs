@@ -193,12 +193,22 @@ impl OrbitCamera {
 
     /// Frames the model for a viewport of `aspect` (width / height) after it changed shape: the fitted
     /// view and so the reset target change, and a camera that still stands at the fitted view follows
-    /// it. A camera the user moved stays where it is.
+    /// it. A camera the user moved keeps its direction and target and its distance changes by the same
+    /// ratio as the fitted one, so the model keeps its relative size in the new shape and is not cut.
     pub fn refit(&mut self, aspect: f64) {
         let old = self.home;
         self.home.distance = self.fitted_distance(aspect);
         if self.pose == old && self.reset.is_none() && self.inertia.is_none() {
             self.pose = self.home;
+            return;
+        }
+        let ratio = self.home.distance / old.distance;
+        if ratio.is_finite() && ratio > 0.0 {
+            let (min, max) = self.distance_limits();
+            self.pose.distance = (self.pose.distance * ratio).clamp(min, max);
+            if let Some(r) = &mut self.reset {
+                r.from.distance *= ratio;
+            }
         }
     }
 
@@ -222,6 +232,11 @@ impl OrbitCamera {
 
     pub fn distance(&self) -> f64 {
         self.pose.distance
+    }
+
+    /// The distance of the fitted view, where a reset ends.
+    pub fn home_distance(&self) -> f64 {
+        self.home.distance
     }
 
     fn up(&self) -> Vec3 {

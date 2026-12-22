@@ -37,7 +37,7 @@ pub use scene::{
     UpAxis, Vertex, Warning, Wrap,
 };
 pub use texture::{DecodedTexture, decode_all, decode_texture};
-pub use texture_stream::{StreamedTexture, TextureStream};
+pub use texture_stream::{StreamedTexture, TextureStream, fit_to_limit};
 
 /// Reads and parses a model file. The format comes from the content, with the extension as the
 /// tie-breaker for the text formats; relative files (textures, a `.bin`) resolve against the

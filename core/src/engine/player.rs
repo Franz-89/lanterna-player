@@ -3,7 +3,7 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{JoinHandle, ThreadId};
@@ -356,6 +356,8 @@ impl Player {
             wake: Arc::new(Mutex::new(false)),
             wake_cv: Arc::new(Condvar::new()),
             stop: AtomicBool::new(false),
+            model: Mutex::new(None),
+            model_epoch: AtomicU64::new(0),
             v360: Mutex::new(V360 {
                 override_: None,
                 detected: None,

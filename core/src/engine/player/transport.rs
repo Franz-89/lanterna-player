@@ -75,7 +75,7 @@ impl Shared {
     fn seek_command_for(&self, args: &[&str], loaded_at: Option<Instant>) -> Result<()> {
         let mut file = lock(&self.file);
         // Nothing to seek in a 3D model.
-        if file.model.is_some() {
+        if self.model_open() {
             return Ok(());
         }
         if let Some(expected) = loaded_at {
@@ -123,8 +123,31 @@ impl Player {
     /// Replaces the playlist with the supported files in the selection and opens the first one.
     pub fn open_files(&self, paths: impl IntoIterator<Item = impl AsRef<Path>>) -> Result<()> {
         let s = self.alive()?;
-        let (path, playlist) = first_playable(paths)?;
-        s.load(&path, Some(playlist))
+        let mut paths: Vec<PathBuf> = paths
+            .into_iter()
+            .map(|p| p.as_ref().to_path_buf())
+            .collect();
+        // A model that cannot be read is skipped like a camera RAW file when another file of the
+        // selection can open; the error is the model's when none can.
+        let mut refused = None;
+        loop {
+            let (path, playlist) = match first_playable(&paths) {
+                Ok(first) => first,
+                Err(e) => return Err(refused.unwrap_or(e)),
+            };
+            match s.load(&path, Some(playlist)) {
+                Err(e)
+                    if e.is_open_refused()
+                        && crate::media::formats::is_model_file(&path)
+                        && paths.len() > 1 =>
+                {
+                    paths.retain(|p| *p != path);
+                    refused.get_or_insert(e);
+                }
+                Err(e) => return Err(refused.unwrap_or(e)),
+                Ok(()) => return Ok(()),
+            }
+        }
     }
 
     /// Replaces the playlist with an ordered selection without reloading: the file that is playing
@@ -384,6 +407,8 @@ impl Player {
         let target = s.step_playlist(forward);
         match target {
             Some(p) => {
+                // A file that cannot open (a model that cannot be read, like a picture that cannot be
+                // decoded) leaves the playlist index on it: the next step goes past it.
                 s.load(&p, None)?;
                 Ok(true)
             }

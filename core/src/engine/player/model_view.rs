@@ -44,13 +44,10 @@ pub struct ModelView {
     ctl: Mutex<ViewCtl>,
 }
 
-/// A viewport the maths can use: positive and finite, else a square of 1.
-fn sane_viewport((w, h): (f64, f64)) -> (f64, f64) {
-    if w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0 {
-        (w, h)
-    } else {
-        (1.0, 1.0)
-    }
+/// A viewport the maths can use: positive and finite sides. Input in any other (a window that is being
+/// created or hidden) is ignored.
+fn sane_viewport((w, h): (f64, f64)) -> Option<(f64, f64)> {
+    (w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0).then_some((w, h))
 }
 
 impl ModelView {
@@ -97,13 +94,17 @@ impl ModelView {
     /// `now` seconds on the host's clock (the same clock as [`ModelView::release`] and
     /// [`ModelView::tick`]).
     pub fn orbit(&self, dx: f64, dy: f64, viewport: (f64, f64), now: f64) {
-        let (w, h) = sane_viewport(viewport);
+        let Some((w, h)) = sane_viewport(viewport) else {
+            return;
+        };
         self.change(|c| c.camera.orbit_drag_at(dx, dy, w, h, now));
     }
 
     /// Moves the model in the view plane so the point under the pointer follows it.
     pub fn pan(&self, dx: f64, dy: f64, viewport: (f64, f64)) {
-        let viewport = sane_viewport(viewport);
+        let Some(viewport) = sane_viewport(viewport) else {
+            return;
+        };
         self.change(|c| c.camera.pan_drag(dx, dy, viewport));
     }
 
@@ -114,7 +115,9 @@ impl ModelView {
 
     /// Zooms by wheel notches (positive in) towards `pointer`, pixels from the top left of the viewport.
     pub fn zoom_steps(&self, steps: f64, pointer: (f64, f64), viewport: (f64, f64)) {
-        let viewport = sane_viewport(viewport);
+        let Some(viewport) = sane_viewport(viewport) else {
+            return;
+        };
         self.change(|c| c.camera.zoom_at(steps, pointer, viewport));
     }
 
@@ -178,7 +181,8 @@ impl ModelView {
     /// What a renderer needs to draw the model in a viewport of `width` x `height` pixels: the view and
     /// projection (in the depth range of the renderer's API), the eye, the light and the wireframe switch.
     pub fn frame(&self, width: f64, height: f64, depth: DepthRange) -> ModelFrame {
-        let (width, height) = sane_viewport((width, height));
+        // Only drawing falls back to a square of 1: a frame is always asked for.
+        let (width, height) = sane_viewport((width, height)).unwrap_or((1.0, 1.0));
         let aspect = width / height;
         let mut c = lock(&self.ctl);
         let fit = aspect.min(1.0);
@@ -222,9 +226,39 @@ fn light_of(view: &crate::model3d::Mat4) -> [f32; 3] {
 }
 
 impl Shared {
-    /// A 3D model is open: mpv holds no file.
+    /// A 3D model is open: mpv holds no file. Reads the model's own slot, never `file`.
     pub(super) fn model_open(&self) -> bool {
-        lock(&self.file).model.is_some()
+        lock(&self.model).is_some()
+    }
+
+    /// The one place that opens or closes the model slot. The caller holds the `file` lock (`_file`), so
+    /// the slot changes together with the rest of the load.
+    pub(super) fn set_model(&self, _file: &mut FileCtx, model: Option<Arc<ModelView>>) {
+        *lock(&self.model) = model;
+        self.model_epoch.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// An mpv event that was being handled while a model opened may have written the state of the file
+    /// the model replaced: put the model's state back. Event thread.
+    pub(super) fn reassert_model_state(&self) {
+        let _file = lock(&self.file);
+        if !self.model_open() {
+            return;
+        }
+        let mut st = lock(&self.state);
+        st.position = 0.0;
+        st.duration = 0.0;
+        st.eof_reached = false;
+        st.buffering = false;
+        st.buffered = 0.0;
+        st.address_seekable = false;
+        st.address_preview = false;
+        st.audio_passthrough = false;
+        st.audio_track = None;
+        st.subtitle_track = None;
+        st.secondary_subtitle_track = None;
+        st.motion = false;
+        st.slideshow = false;
     }
 
     /// Makes a parsed model the open file, under the file lock. mpv is stopped (it keeps no file of
@@ -257,7 +291,8 @@ impl Shared {
         self.cancel_level_track();
         let identity = path.to_string_lossy().into_owned();
         f.generation += 1;
-        f.reset_for_model(model.view);
+        self.set_model(f, Some(model.view));
+        f.reset_for_model();
         if let Some(mut playlist) = playlist {
             playlist.set_current_path(path);
             playlist.set_repeat(f.repeat);
@@ -296,7 +331,7 @@ impl Shared {
         }
         let info = model_media_info(identity, model.details);
         f.kind = Some(info.kind);
-        f.pending = Some(info);
+        f.model_pending = Some(info);
         self.notify_state_async();
         self.repaint();
         Ok(())
@@ -308,10 +343,10 @@ impl Shared {
     pub(super) fn check_model_loaded(&self) -> bool {
         let info = {
             let mut f = lock(&self.file);
-            if f.model.is_none() {
+            if !self.model_open() {
                 return false;
             }
-            let Some(mut info) = f.pending.take() else {
+            let Some(mut info) = f.model_pending.take() else {
                 return false;
             };
             info.loaded_at = Instant::now();
@@ -325,8 +360,7 @@ impl Shared {
 
 impl FileCtx {
     /// A model is the open file: nothing of the file before it, or of mpv's loading of it, is left.
-    pub(super) fn reset_for_model(&mut self, view: Arc<ModelView>) {
-        self.model = Some(view);
+    pub(super) fn reset_for_model(&mut self) {
         self.address = None;
         self.joined_path = None;
         self.joined_start = None;
@@ -356,6 +390,7 @@ impl FileCtx {
         self.key = None;
         self.guard = None;
         self.pending = None;
+        self.model_pending = None;
         self.chosen = None;
         self.tracks = Vec::new();
         self.observed_tracks = None;
@@ -398,7 +433,15 @@ impl Player {
         if self.shared.stop.load(Ordering::SeqCst) {
             return None;
         }
-        lock(&self.shared.file).model.clone()
+        lock(&self.shared.model).clone()
+    }
+
+    /// Runs `f` while this thread holds the lock of the open file, as a load does. For tests that check
+    /// that the model's own calls never wait for it.
+    #[doc(hidden)]
+    pub fn with_file_locked<R>(&self, f: impl FnOnce() -> R) -> R {
+        let _file = lock(&self.shared.file);
+        f()
     }
 
     /// Runs `f` on the open model and asks the host to draw again. Does nothing when none is open.

@@ -42,8 +42,32 @@ pub(super) struct SavedState {
     color_mask: [bool; 4],
     clear_color: [f32; 4],
     clear_depth: f32,
-    polygon_mode: Option<i32>,
+    /// Front and back polygon mode (two values; desktop only).
+    polygon_mode: Option<[i32; 2]>,
+    blend_equation: [i32; 2],
+    depth_range: [f32; 2],
+    /// The sampler object bound on unit 0 (where sampler objects exist: GL 3.3, ES 3.0).
+    sampler0: Option<glow::Sampler>,
+    samplers: bool,
+    multisample: bool,
+    /// `CLEAN_CAPS` in order, then `CLEAN_CAPS_DESKTOP` (read as off on ES).
+    caps: [bool; CLEAN_CAPS.len() + CLEAN_CAPS_DESKTOP.len()],
 }
+
+/// Switches the draw needs off, whatever the host left on.
+const CLEAN_CAPS: [u32; 3] = [
+    glow::RASTERIZER_DISCARD,
+    glow::SAMPLE_ALPHA_TO_COVERAGE,
+    glow::SAMPLE_COVERAGE,
+];
+/// Desktop only: logic ops, primitive restart and the sRGB conversion of writes (the picture is
+/// already encoded). `MULTISAMPLE` is the one the draw needs on.
+const CLEAN_CAPS_DESKTOP: [u32; 3] = [
+    glow::COLOR_LOGIC_OP,
+    glow::PRIMITIVE_RESTART,
+    glow::FRAMEBUFFER_SRGB,
+];
+const MULTISAMPLE: u32 = 0x809D;
 
 const UNPACK_PARAMETERS: [u32; 4] = [
     glow::UNPACK_ALIGNMENT,
@@ -78,6 +102,8 @@ impl SavedState {
             blend_func[3] = gl.get_parameter_i32(glow::BLEND_DST_ALPHA);
             let mut clear_color = [0.0; 4];
             gl.get_parameter_f32_slice(glow::COLOR_CLEAR_VALUE, &mut clear_color);
+            let mut depth_range = [0.0; 2];
+            gl.get_parameter_f32_slice(glow::DEPTH_RANGE, &mut depth_range);
             let mut offset = [0.0; 2];
             offset[0] = gl.get_parameter_f32(glow::POLYGON_OFFSET_FACTOR);
             offset[1] = gl.get_parameter_f32(glow::POLYGON_OFFSET_UNITS);
@@ -94,7 +120,39 @@ impl SavedState {
             gl.active_texture(glow::TEXTURE0);
             let texture0 = gl.get_parameter_texture(glow::TEXTURE_BINDING_2D);
             gl.active_texture(active_texture);
+            let samplers = es || (gl.version().major, gl.version().minor) >= (3, 3);
+            let sampler0 = if samplers {
+                gl.active_texture(glow::TEXTURE0);
+                let s = gl.get_parameter_sampler(glow::SAMPLER_BINDING);
+                gl.active_texture(active_texture);
+                s
+            } else {
+                None
+            };
+            let mut caps = [false; CLEAN_CAPS.len() + CLEAN_CAPS_DESKTOP.len()];
+            for (i, cap) in CLEAN_CAPS.iter().enumerate() {
+                caps[i] = gl.is_enabled(*cap);
+            }
+            if !es {
+                for (i, cap) in CLEAN_CAPS_DESKTOP.iter().enumerate() {
+                    caps[CLEAN_CAPS.len() + i] = gl.is_enabled(*cap);
+                }
+            }
+            let polygon_mode = (!es).then(|| {
+                let mut mode = [0; 2];
+                gl.get_parameter_i32_slice(glow::POLYGON_MODE, &mut mode);
+                mode
+            });
             Self {
+                blend_equation: [
+                    gl.get_parameter_i32(glow::BLEND_EQUATION_RGB),
+                    gl.get_parameter_i32(glow::BLEND_EQUATION_ALPHA),
+                ],
+                depth_range,
+                sampler0,
+                samplers,
+                caps,
+                multisample: !es && gl.is_enabled(MULTISAMPLE),
                 draw_fbo: gl.get_parameter_framebuffer(glow::DRAW_FRAMEBUFFER_BINDING),
                 read_fbo: gl.get_parameter_framebuffer(glow::READ_FRAMEBUFFER_BINDING),
                 renderbuffer: gl.get_parameter_renderbuffer(glow::RENDERBUFFER_BINDING),
@@ -122,7 +180,7 @@ impl SavedState {
                 color_mask: gl.get_parameter_bool_array::<4>(glow::COLOR_WRITEMASK),
                 clear_color,
                 clear_depth: gl.get_parameter_f32(glow::DEPTH_CLEAR_VALUE),
-                polygon_mode: (!es).then(|| gl.get_parameter_i32(glow::POLYGON_MODE)),
+                polygon_mode,
             }
         }
     }
@@ -203,9 +261,58 @@ impl SavedState {
             let c = self.clear_color;
             gl.clear_color(c[0], c[1], c[2], c[3]);
             gl.clear_depth_f32(self.clear_depth);
-            if let Some(mode) = self.polygon_mode {
-                gl.polygon_mode(glow::FRONT_AND_BACK, mode as u32);
+            if let Some([front, _]) = self.polygon_mode {
+                // GL answers with two values (front, back); a core profile has one mode for both
+                // faces and some drivers leave the second one 0, so only the first is written back.
+                gl.polygon_mode(glow::FRONT_AND_BACK, front as u32);
+                enable(MULTISAMPLE, self.multisample);
             }
+            gl.blend_equation_separate(
+                self.blend_equation[0] as u32,
+                self.blend_equation[1] as u32,
+            );
+            gl.depth_range_f32(self.depth_range[0], self.depth_range[1]);
+            for (i, cap) in CLEAN_CAPS.iter().enumerate() {
+                enable(*cap, self.caps[i]);
+            }
+            if self.polygon_mode.is_some() {
+                for (i, cap) in CLEAN_CAPS_DESKTOP.iter().enumerate() {
+                    enable(*cap, self.caps[CLEAN_CAPS.len() + i]);
+                }
+            }
+            if self.samplers {
+                gl.active_texture(glow::TEXTURE0);
+                gl.bind_sampler(0, self.sampler0);
+                gl.active_texture(self.active_texture);
+            }
+        }
+    }
+}
+
+/// Puts the switches a draw relies on into a known state (the saved copy brings them back).
+///
+/// # Safety
+/// The context must be current.
+pub(super) unsafe fn set_clean(gl: &glow::Context, es: bool) {
+    // SAFETY: plain state calls on the current context.
+    unsafe {
+        for cap in CLEAN_CAPS {
+            gl.disable(cap);
+        }
+        gl.blend_equation_separate(glow::FUNC_ADD, glow::FUNC_ADD);
+        gl.depth_range_f32(0.0, 1.0);
+        if !es {
+            for cap in CLEAN_CAPS_DESKTOP {
+                gl.disable(cap);
+            }
+            gl.enable(MULTISAMPLE);
+            gl.polygon_mode(glow::FRONT_AND_BACK, glow::FILL);
+        }
+        if es || (gl.version().major, gl.version().minor) >= (3, 3) {
+            let active = gl.get_parameter_i32(glow::ACTIVE_TEXTURE) as u32;
+            gl.active_texture(glow::TEXTURE0);
+            gl.bind_sampler(0, None);
+            gl.active_texture(active);
         }
     }
 }

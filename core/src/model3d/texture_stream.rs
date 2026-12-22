@@ -33,6 +33,9 @@ struct Shared {
     room: Condvar,
     cancelled: AtomicBool,
     next: AtomicUsize,
+    /// Held while `wake` runs; `cancel` takes it, so no `wake` is running or can start once
+    /// `cancel` has returned.
+    wake_gate: Mutex<()>,
 }
 
 #[derive(Default)]
@@ -54,9 +57,13 @@ pub struct TextureStream {
 }
 
 impl TextureStream {
-    /// Starts decoding `textures` in order. `wake` is called from a worker thread whenever a texture
-    /// has been queued (and once more when the last worker is done): ask the host for a redraw there,
-    /// do not touch GL.
+    /// Starts decoding `textures` in order. `wake` is called from a worker thread once for every
+    /// texture queued and once more when the last worker is done: ask the host for a redraw there
+    /// (an idle callback, a `setNeedsDisplay`), do not touch GL, and do not call this stream's
+    /// `cancel` or `drop` from it (that would wait for itself). After [`cancel`](Self::cancel) or
+    /// the drop has returned `wake` is never running and never starts again, so it may hold the
+    /// host's objects. The redraw that follows must call [`poll`](Self::poll) until it returns
+    /// `None`: one redraw may serve several wakes.
     pub fn start(textures: &[Texture], wake: impl Fn() + Send + Sync + 'static) -> Self {
         let textures: Arc<[Texture]> = textures.into();
         let wake: Wake = Arc::new(wake);
@@ -69,6 +76,7 @@ impl TextureStream {
             room: Condvar::new(),
             cancelled: AtomicBool::new(false),
             next: AtomicUsize::new(0),
+            wake_gate: Mutex::new(()),
         });
         let workers = (0..count)
             .filter_map(|n| {
@@ -120,6 +128,8 @@ impl TextureStream {
         q.bytes = 0;
         drop(q);
         self.shared.room.notify_all();
+        // Waits for a `wake` that is running now; the ones after it see the flag and stay quiet.
+        drop(lock(&self.shared.wake_gate));
     }
 }
 
@@ -169,14 +179,69 @@ fn work(shared: &Shared, textures: &[Texture], wake: &(dyn Fn() + Send + Sync)) 
         q.bytes += bytes;
         q.items.push_back(item);
         drop(q);
-        wake();
+        wake_unless_cancelled(shared, wake);
     }
     let mut q = lock(&shared.queue);
     q.running -= 1;
     let last = q.running == 0;
     drop(q);
-    if last && !shared.cancelled.load(Ordering::Acquire) {
+    if last {
+        wake_unless_cancelled(shared, wake);
+    }
+}
+
+fn wake_unless_cancelled(shared: &Shared, wake: &(dyn Fn() + Send + Sync)) {
+    let _gate = lock(&shared.wake_gate);
+    if !shared.cancelled.load(Ordering::Acquire) {
         wake();
+    }
+}
+
+/// The texture shrunk by box halving (each side halved, 2 x 2 texels averaged, until both sides are
+/// at most `max_side`), or `None` when it fits already. Both renderers use it for the textures a GPU
+/// cannot take (`GL_MAX_TEXTURE_SIZE`, `D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION`): a shrunk texture
+/// shows, a refused one would leave the part white. Averages the encoded sRGB bytes, which is
+/// close enough for a level that is only a fallback.
+pub fn fit_to_limit(texture: &DecodedTexture, max_side: u32) -> Option<DecodedTexture> {
+    let max_side = max_side.max(1);
+    if texture.width <= max_side && texture.height <= max_side {
+        return None;
+    }
+    if texture.rgba.len() as u64 != u64::from(texture.width) * u64::from(texture.height) * 4 {
+        return None;
+    }
+    let mut current: Option<DecodedTexture> = None;
+    loop {
+        let src = current.as_ref().unwrap_or(texture);
+        if src.width <= max_side && src.height <= max_side {
+            return current;
+        }
+        let (w, h) = ((src.width / 2).max(1), (src.height / 2).max(1));
+        let mut out = vec![0u8; w as usize * h as usize * 4];
+        for y in 0..h {
+            for x in 0..w {
+                // An odd last row or column has one texel in that direction (a side of 1 stays 1).
+                let xs = [(x * 2).min(src.width - 1), (x * 2 + 1).min(src.width - 1)];
+                let ys = [(y * 2).min(src.height - 1), (y * 2 + 1).min(src.height - 1)];
+                for c in 0..4 {
+                    let sum: u32 = ys
+                        .iter()
+                        .flat_map(|&yy| xs.iter().map(move |&xx| (xx, yy)))
+                        .map(|(xx, yy)| {
+                            u32::from(
+                                src.rgba[(yy as usize * src.width as usize + xx as usize) * 4 + c],
+                            )
+                        })
+                        .sum();
+                    out[(y as usize * w as usize + x as usize) * 4 + c] = ((sum + 2) / 4) as u8;
+                }
+            }
+        }
+        current = Some(DecodedTexture {
+            width: w,
+            height: h,
+            rgba: out,
+        });
     }
 }
 
@@ -276,6 +341,32 @@ mod tests {
         }
         assert!(stream.is_done());
         assert!(stream.poll().is_none());
+    }
+
+    #[test]
+    fn a_texture_over_the_limit_is_halved_until_it_fits() {
+        let texture = DecodedTexture {
+            width: 9,
+            height: 4,
+            rgba: (0..9 * 4 * 4).map(|i| (i % 251) as u8).collect(),
+        };
+        assert!(fit_to_limit(&texture, 16).is_none());
+        let small = fit_to_limit(&texture, 2).unwrap();
+        assert_eq!((small.width, small.height), (2, 1));
+        assert_eq!(small.rgba.len(), 8);
+        // A flat colour stays flat through the averaging.
+        let flat = DecodedTexture {
+            width: 8,
+            height: 8,
+            rgba: vec![200; 8 * 8 * 4],
+        };
+        assert!(
+            fit_to_limit(&flat, 1)
+                .unwrap()
+                .rgba
+                .iter()
+                .all(|&b| b == 200)
+        );
     }
 
     #[test]

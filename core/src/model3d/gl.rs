@@ -36,7 +36,7 @@ mod state;
 mod target;
 
 use plan::{DrawPlan, Run};
-use state::SavedState;
+use state::{SavedState, set_clean};
 use target::{Target, drain_errors};
 
 /// Bytes of a vertex of the scene, and of an index.
@@ -66,7 +66,15 @@ struct Uploaded {
     /// GL textures by scene texture index; `None` until `set_texture`.
     textures: Vec<Option<glow::Texture>>,
     /// Edges of the triangles as line indices, built the first time wireframe is drawn on ES.
-    edges: Option<(glow::Buffer, i32)>,
+    edges: Edges,
+}
+
+/// The line indices of the wireframe on ES, built the first time they are needed.
+enum Edges {
+    Unbuilt,
+    /// Building failed: not tried again for this scene.
+    Failed,
+    Ready(glow::Buffer, i32),
 }
 
 pub struct GlRenderer {
@@ -80,6 +88,9 @@ pub struct GlRenderer {
     max_texture_size: i32,
     anisotropy: Option<f32>,
     uniform_alignment: i32,
+    copy_program: glow::Program,
+    copy_sampler: Option<glow::UniformLocation>,
+    copy_vao: glow::VertexArray,
     scene: Option<Uploaded>,
     target: Option<Target>,
     deleted: bool,
@@ -144,6 +155,9 @@ impl GlRenderer {
             max_texture_size: parts.max_texture_size,
             anisotropy: parts.anisotropy,
             uniform_alignment: parts.uniform_alignment,
+            copy_program: parts.copy_program,
+            copy_sampler: parts.copy_sampler,
+            copy_vao: parts.copy_vao,
             scene: None,
             target: None,
             deleted: false,
@@ -234,7 +248,11 @@ impl GlRenderer {
             let align = self.uniform_alignment as usize;
             let stride_bytes = used.div_ceil(align) * align;
             let slots = scene.materials.len() + 1;
-            let mut blocks = vec![0u8; slots * stride_bytes];
+            let total = slots
+                .checked_mul(stride_bytes)
+                .filter(|&t| t <= i32::MAX as usize)
+                .ok_or("the materials do not fit a GPU buffer")?;
+            let mut blocks = vec![0u8; total];
             let default = Material::default();
             for (slot, chunk) in blocks.chunks_exact_mut(stride_bytes).enumerate() {
                 let material = scene.materials.get(slot).unwrap_or(&default);
@@ -269,7 +287,7 @@ impl GlRenderer {
                     .map(|t| (t.wrap_s, t.wrap_t))
                     .collect(),
                 textures: vec![None; scene.textures.len()],
-                edges: None,
+                edges: Edges::Unbuilt,
             })
         })();
         if result.is_err() {
@@ -303,12 +321,10 @@ impl GlRenderer {
                 "texture {index}: the pixels do not match {w} x {h}"
             ));
         }
-        let max = self.max_texture_size as usize;
-        if w > max || h > max {
-            return Err(format!(
-                "texture {index}: {w} x {h} is more than the GPU takes ({max})"
-            ));
-        }
+        // A texture the GPU cannot take is shrunk, not left out.
+        let shrunk = super::fit_to_limit(texture, self.max_texture_size as u32);
+        let texture = shrunk.as_ref().unwrap_or(texture);
+        let (w, h) = (texture.width as usize, texture.height as usize);
         let Some(up) = self.scene.as_mut() else {
             return Err("set_texture needs a scene".into());
         };
@@ -431,9 +447,19 @@ impl GlRenderer {
         // SAFETY: the context is current (caller).
         unsafe {
             let saved = SavedState::save(&self.gl, self.es);
+            // Errors the host left pending are not ours; ours must not reach the host.
+            drain_errors(&self.gl);
+            set_clean(&self.gl, self.es);
             let result = self.draw_inner(frame, fbo, w, h, flip);
+            let error = self.gl.get_error();
+            drain_errors(&self.gl);
             saved.restore(&self.gl);
-            result
+            match result {
+                Ok(()) if error != glow::NO_ERROR => {
+                    Err(format!("OpenGL error {error:#x} while drawing the model"))
+                }
+                other => other,
+            }
         }
     }
 
@@ -476,12 +502,14 @@ impl GlRenderer {
 
             self.draw_scene(frame, flip);
 
+            // Resolve the samples into a plain RGBA8 texture (same format and size on both sides, so
+            // the blit is valid everywhere), then draw that into the host's framebuffer with a
+            // triangle: the host's format may be float, 10 bit, sRGB or multisampled, none of which
+            // a blit is allowed to resolve into on every driver.
             let gl = &self.gl;
-            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(target_fbo));
-            gl.bind_framebuffer(
-                glow::DRAW_FRAMEBUFFER,
-                std::num::NonZeroU32::new(fbo).map(glow::NativeFramebuffer),
-            );
+            let target = self.target.as_ref().ok_or("no framebuffer")?;
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(target.fbo));
+            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(target.resolve_fbo));
             gl.blit_framebuffer(
                 0,
                 0,
@@ -494,6 +522,22 @@ impl GlRenderer {
                 glow::COLOR_BUFFER_BIT,
                 glow::NEAREST,
             );
+            gl.bind_framebuffer(
+                glow::FRAMEBUFFER,
+                std::num::NonZeroU32::new(fbo).map(glow::NativeFramebuffer),
+            );
+            gl.viewport(0, 0, width, height);
+            gl.disable(glow::DEPTH_TEST);
+            gl.depth_mask(false);
+            gl.color_mask(true, true, true, true);
+            gl.use_program(Some(self.copy_program));
+            gl.active_texture(glow::TEXTURE0);
+            gl.bind_texture(glow::TEXTURE_2D, Some(target.resolve_texture));
+            if let Some(location) = self.copy_sampler.as_ref() {
+                gl.uniform_1_i32(Some(location), 0);
+            }
+            gl.bind_vertex_array(Some(self.copy_vao));
+            gl.draw_arrays(glow::TRIANGLES, 0, 3);
         }
         Ok(())
     }
@@ -532,10 +576,13 @@ impl GlRenderer {
                 gl.bind_buffer(glow::UNIFORM_BUFFER, Some(self.frame_buffer));
                 gl.buffer_sub_data_u8_slice(glow::UNIFORM_BUFFER, 0, edges.as_bytes());
                 if self.es {
-                    if up.edges.is_none() {
-                        up.edges = build_edges(gl, up).ok();
+                    if matches!(up.edges, Edges::Unbuilt) {
+                        up.edges = match build_edges(gl, up) {
+                            Ok((buffer, count)) => Edges::Ready(buffer, count),
+                            Err(_) => Edges::Failed,
+                        };
                     }
-                    if let Some((buffer, count)) = up.edges {
+                    if let Edges::Ready(buffer, count) = up.edges {
                         gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(buffer));
                         gl.draw_elements(glow::LINES, count, glow::UNSIGNED_INT, 0);
                         gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(up.index_buffer));
@@ -587,6 +634,8 @@ impl GlRenderer {
                 t.delete(&self.gl);
             }
             self.gl.delete_program(self.program);
+            self.gl.delete_program(self.copy_program);
+            self.gl.delete_vertex_array(self.copy_vao);
             self.gl.delete_vertex_array(self.vao);
             self.gl.delete_buffer(self.frame_buffer);
             self.gl.delete_texture(self.white);
@@ -605,7 +654,7 @@ impl GlRenderer {
             for b in [up.vertex_buffer, up.index_buffer, up.material_buffer] {
                 gl.delete_buffer(b);
             }
-            if let Some((b, _)) = up.edges {
+            if let Edges::Ready(b, _) = up.edges {
                 gl.delete_buffer(b);
             }
             for t in up.textures.into_iter().flatten() {
@@ -699,6 +748,10 @@ unsafe fn build_edges(gl: &glow::Context, up: &Uploaded) -> Result<(glow::Buffer
     // SAFETY: the context is current; the index buffer is ours, bound while the mapping is read.
     unsafe {
         let bytes = up.index_count as usize * INDEX_BYTES;
+        // Six indices per triangle: twice the index buffer, which must still fit the 2 GiB limit.
+        if bytes.checked_mul(2).is_none_or(|b| b > i32::MAX as usize) {
+            return Err("the edges would not fit a GPU buffer".into());
+        }
         gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(up.index_buffer));
         let pointer = gl.map_buffer_range(
             glow::ELEMENT_ARRAY_BUFFER,
@@ -715,6 +768,10 @@ unsafe fn build_edges(gl: &glow::Context, up: &Uploaded) -> Result<(glow::Buffer
             lines.extend_from_slice(&[t[0], t[1], t[1], t[2], t[2], t[0]]);
         }
         gl.unmap_buffer(glow::ELEMENT_ARRAY_BUFFER);
+        // `glUnmapBuffer` can say the contents were lost (it returns false); glow hides the value,
+        // but the copy above was already taken, and a lost mapping raises no error here, so a bad
+        // read shows as an error at the next check.
+        check_memory(gl, "the index read-back")?;
         let buffer = gl.create_buffer()?;
         gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(buffer));
         gl.buffer_data_u8_slice(
@@ -769,15 +826,62 @@ struct Parts {
     max_texture_size: i32,
     anisotropy: Option<f32>,
     uniform_alignment: i32,
+    copy_program: glow::Program,
+    copy_sampler: Option<glow::UniformLocation>,
+    copy_vao: glow::VertexArray,
+}
+
+/// The objects made so far, to delete when a later step fails.
+#[derive(Default)]
+struct Made {
+    programs: Vec<glow::Program>,
+    vaos: Vec<glow::VertexArray>,
+    buffers: Vec<glow::Buffer>,
+    textures: Vec<glow::Texture>,
+}
+
+impl Made {
+    unsafe fn delete(self, gl: &glow::Context) {
+        // SAFETY: the context is current; the objects were created by the caller and are unused.
+        unsafe {
+            self.programs.into_iter().for_each(|o| gl.delete_program(o));
+            self.vaos
+                .into_iter()
+                .for_each(|o| gl.delete_vertex_array(o));
+            self.buffers.into_iter().for_each(|o| gl.delete_buffer(o));
+            self.textures.into_iter().for_each(|o| gl.delete_texture(o));
+        }
+    }
 }
 
 impl Parts {
     unsafe fn create(gl: &glow::Context, es: bool) -> Result<Self, String> {
+        let mut made = Made::default();
+        // SAFETY: the context is current (caller).
+        let result = unsafe { Self::create_into(gl, es, &mut made) };
+        if result.is_err() {
+            // SAFETY: as above.
+            unsafe { made.delete(gl) };
+        }
+        result
+    }
+
+    unsafe fn create_into(gl: &glow::Context, es: bool, made: &mut Made) -> Result<Self, String> {
         // SAFETY: the context is current (caller).
         unsafe {
             let (program, sampler) = build_program(gl, es)?;
+            made.programs.push(program);
+            let sampler = sampler.ok_or("the model shader has no texture sampler")?;
+            let (copy_program, copy_sampler) = build_copy_program(gl, es)?;
+            made.programs.push(copy_program);
+            let copy_sampler = copy_sampler.ok_or("the copy shader has no texture sampler")?;
             let vao = gl.create_vertex_array()?;
+            made.vaos.push(vao);
+            // A vertex array with no attribute: the copy triangle comes from `gl_VertexID`.
+            let copy_vao = gl.create_vertex_array()?;
+            made.vaos.push(copy_vao);
             let frame_buffer = gl.create_buffer()?;
+            made.buffers.push(frame_buffer);
             gl.bind_buffer(glow::UNIFORM_BUFFER, Some(frame_buffer));
             gl.buffer_data_size(
                 glow::UNIFORM_BUFFER,
@@ -785,6 +889,7 @@ impl Parts {
                 glow::DYNAMIC_DRAW,
             );
             let white = gl.create_texture()?;
+            made.textures.push(white);
             gl.active_texture(glow::TEXTURE0);
             gl.bind_texture(glow::TEXTURE_2D, Some(white));
             gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
@@ -822,7 +927,7 @@ impl Parts {
             drain_errors(gl);
             Ok(Self {
                 program,
-                sampler,
+                sampler: Some(sampler),
                 vao,
                 frame_buffer,
                 white,
@@ -831,8 +936,56 @@ impl Parts {
                 uniform_alignment: gl
                     .get_parameter_i32(glow::UNIFORM_BUFFER_OFFSET_ALIGNMENT)
                     .max(1),
+                copy_program,
+                copy_sampler: Some(copy_sampler),
+                copy_vao,
             })
         }
+    }
+}
+
+/// The picture is drawn into the host's framebuffer by a triangle that reads the resolved texel for
+/// texel, so any target format works.
+const COPY_VERTEX_150: &str = "#version 150 core
+void main() {
+    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+";
+const COPY_FRAGMENT_150: &str = "#version 150 core
+uniform sampler2D picture;
+out vec4 color;
+void main() { color = texelFetch(picture, ivec2(gl_FragCoord.xy), 0); }
+";
+const COPY_VERTEX_ES: &str = "#version 300 es
+void main() {
+    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+";
+const COPY_FRAGMENT_ES: &str = "#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+uniform sampler2D picture;
+layout(location = 0) out vec4 color;
+void main() { color = texelFetch(picture, ivec2(gl_FragCoord.xy), 0); }
+";
+
+unsafe fn build_copy_program(
+    gl: &glow::Context,
+    es: bool,
+) -> Result<(glow::Program, Option<glow::UniformLocation>), String> {
+    let (vertex, fragment) = if es {
+        (COPY_VERTEX_ES, COPY_FRAGMENT_ES)
+    } else {
+        (COPY_VERTEX_150, COPY_FRAGMENT_150)
+    };
+    // SAFETY: the context is current (caller).
+    unsafe {
+        let program = compile_program(gl, vertex, fragment, &[], &[])?;
+        let sampler = gl.get_uniform_location(program, "picture");
+        Ok((program, sampler))
     }
 }
 
@@ -859,6 +1012,23 @@ unsafe fn build_program(
             glsl_layout::GLSL150_SAMPLER,
         )
     };
+    // SAFETY: the context is current (caller); the program is created and owned here.
+    unsafe {
+        let program = compile_program(gl, vertex, fragment, attributes, blocks)?;
+        let sampler = gl.get_uniform_location(program, sampler);
+        Ok((program, sampler))
+    }
+}
+
+/// Compiles, links and binds a program. A uniform block that is named but not found is an error: the
+/// frame and material data would silently stay unbound.
+unsafe fn compile_program(
+    gl: &glow::Context,
+    vertex: &str,
+    fragment: &str,
+    attributes: &[(&str, u32)],
+    blocks: &[(&str, u32)],
+) -> Result<glow::Program, String> {
     // SAFETY: the context is current (caller); the objects are created and owned here.
     unsafe {
         let program = gl.create_program()?;
@@ -906,16 +1076,21 @@ unsafe fn build_program(
             gl.detach_shader(program, s);
             gl.delete_shader(s);
         }
+        if result.is_ok() {
+            for (name, group) in blocks {
+                match gl.get_uniform_block_index(program, name) {
+                    Some(index) => gl.uniform_block_binding(program, index, *group),
+                    None => {
+                        result = Err(format!("the model shader has no uniform block {name}"));
+                        break;
+                    }
+                }
+            }
+        }
         if let Err(e) = result {
             gl.delete_program(program);
             return Err(e);
         }
-        for (name, group) in blocks {
-            if let Some(index) = gl.get_uniform_block_index(program, name) {
-                gl.uniform_block_binding(program, index, *group);
-            }
-        }
-        let sampler = gl.get_uniform_location(program, sampler);
-        Ok((program, sampler))
+        Ok(program)
     }
 }

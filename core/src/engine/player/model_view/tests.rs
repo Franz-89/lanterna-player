@@ -131,6 +131,58 @@ fn nonsense_viewports_and_pointers_never_break_the_camera() {
 }
 
 #[test]
+fn a_viewport_that_is_not_one_ignores_drag_pan_and_zoom() {
+    let v = view();
+    v.frame(800.0, 600.0, DepthRange::MinusOneToOne);
+    v.tick(0.0);
+    let (yaw0, dist0) = {
+        let c = lock(&v.ctl);
+        (c.camera.yaw_degrees(), c.camera.distance())
+    };
+    for bad in [
+        (0.0, 600.0),
+        (800.0, 0.0),
+        (f64::NAN, 600.0),
+        (800.0, f64::INFINITY),
+        (-1.0, -1.0),
+    ] {
+        v.orbit(30.0, 10.0, bad, 1.0);
+        v.pan(30.0, 10.0, bad);
+        v.zoom_steps(3.0, (10.0, 10.0), bad);
+        v.zoom_factor(2.0, (10.0, 10.0), bad);
+    }
+    let c = lock(&v.ctl);
+    assert_eq!((c.camera.yaw_degrees(), c.camera.distance()), (yaw0, dist0));
+}
+
+#[test]
+fn a_zoomed_and_turned_camera_keeps_its_relative_size_when_the_window_changes_shape() {
+    let v = view();
+    v.frame(800.0, 800.0, DepthRange::MinusOneToOne);
+    v.key_orbit(2.0, 1.0);
+    v.zoom_steps(2.0, (400.0, 400.0), (800.0, 800.0));
+    let (before, home_before, yaw0, pitch0) = {
+        let c = lock(&v.ctl);
+        (
+            c.camera.distance(),
+            c.camera.home_distance(),
+            c.camera.yaw_degrees(),
+            c.camera.pitch_degrees(),
+        )
+    };
+    // A narrow window needs a farther camera to fit the width.
+    v.frame(300.0, 900.0, DepthRange::MinusOneToOne);
+    let c = lock(&v.ctl);
+    let ratio = c.camera.home_distance() / home_before;
+    assert!(ratio > 1.5, "{ratio}");
+    assert!((c.camera.distance() / before - ratio).abs() < 1e-9);
+    assert_eq!(
+        (c.camera.yaw_degrees(), c.camera.pitch_degrees()),
+        (yaw0, pitch0)
+    );
+}
+
+#[test]
 fn the_light_follows_the_camera_from_over_the_shoulder() {
     let v = view();
     let back_of = |f: &ModelFrame| {

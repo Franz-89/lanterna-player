@@ -19,9 +19,9 @@ pub(super) struct FileCtx {
     /// The load point published in `MediaInfo` for file-specific commands.
     pub(super) loaded_at: Option<Instant>,
     pub(super) kind: Option<MediaKind>,
-    /// The 3D model that is the open file. While it is set mpv holds no file and its events are ignored
-    /// (`model_view.rs`); loading a file into mpv clears it.
-    pub(super) model: Option<Arc<ModelView>>,
+    /// What the listener is told when the open 3D model has loaded. Kept apart from `pending` so that no
+    /// mpv event can ever take it.
+    pub(super) model_pending: Option<MediaInfo>,
     /// Image facts sniffed before loading (`None` for video, audio and addresses).
     pub(super) image: Option<crate::image::Sniffed>,
     /// Where the clip of the loaded picture is, when it is a motion photo.
@@ -258,6 +258,13 @@ pub(super) struct Shared {
     pub(super) wake: Arc<Mutex<bool>>,
     pub(super) wake_cv: Arc<Condvar>,
     pub(super) stop: AtomicBool,
+    /// The 3D model that is the open file (`model_view.rs`). Its own leaf lock, never held while taking
+    /// another, so a host that draws every frame never waits for a load that holds `file`. Set and cleared
+    /// only by `Shared::set_model`, under the `file` lock of the load. While it is set mpv holds no file and
+    /// its events are ignored.
+    pub(super) model: Mutex<Option<Arc<ModelView>>>,
+    /// Counts the changes of `model`: an mpv event that was being handled while it changed is repaired.
+    pub(super) model_epoch: AtomicU64,
     pub(super) v360: Mutex<V360>,
     /// Serialises changes of the 360 mode in mpv (hook thread and `set_projection`).
     pub(super) v360_apply: Mutex<()>,

@@ -147,7 +147,18 @@ impl Shared {
         }
     }
 
+    /// One mpv event. Events about the file a 3D model replaced are dropped; one that was being handled
+    /// while the model opened may have written the state of that file, which is put back afterwards.
     fn handle(&self, ev: MpvEvent, dirty: &mut bool) {
+        let epoch = self.model_epoch.load(Ordering::SeqCst);
+        self.handle_event(ev, dirty);
+        if self.model_epoch.load(Ordering::SeqCst) != epoch {
+            self.reassert_model_state();
+            *dirty = true;
+        }
+    }
+
+    fn handle_event(&self, ev: MpvEvent, dirty: &mut bool) {
         // While a 3D model is open the events of mpv are about a file that is gone.
         if super::model_view::ignored_while_model_open(&ev) && self.model_open() {
             return;
@@ -434,6 +445,10 @@ impl Shared {
     }
 
     fn on_end_file(&self, reason: EndFileReason, error: Option<String>, dirty: &mut bool) {
+        // The end of a file a 3D model replaced is not the model's.
+        if self.model_open() {
+            return;
+        }
         match reason {
             EndFileReason::Eof => self.on_eof(),
             EndFileReason::Error => {
@@ -477,6 +492,9 @@ impl Shared {
         let loaded_at = Instant::now();
         let info = {
             let mut f = lock(&self.file);
+            if self.model_open() {
+                return;
+            }
             let Some(mut info) = f.pending.take() else {
                 return;
             };

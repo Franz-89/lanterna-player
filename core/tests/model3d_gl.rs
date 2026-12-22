@@ -164,6 +164,24 @@ struct Canvas {
 
 impl Canvas {
     fn new(gl: &glow::Context, width: u32, height: u32) -> Self {
+        Self::with_format(
+            gl,
+            width,
+            height,
+            glow::RGBA8,
+            glow::RGBA,
+            glow::UNSIGNED_BYTE,
+        )
+    }
+
+    fn with_format(
+        gl: &glow::Context,
+        width: u32,
+        height: u32,
+        internal: u32,
+        format: u32,
+        ty: u32,
+    ) -> Self {
         // SAFETY: the context is current.
         unsafe {
             let texture = gl.create_texture().unwrap();
@@ -171,12 +189,12 @@ impl Canvas {
             gl.tex_image_2d(
                 glow::TEXTURE_2D,
                 0,
-                glow::RGBA8 as i32,
+                internal as i32,
                 width as i32,
                 height as i32,
                 0,
-                glow::RGBA,
-                glow::UNSIGNED_BYTE,
+                format,
+                ty,
                 glow::PixelUnpackData::Slice(None),
             );
             let fbo = gl.create_framebuffer().unwrap();
@@ -335,7 +353,66 @@ macro_rules! context_or_skip {
 #[test]
 fn a_coloured_triangle_lands_where_it_should_and_the_state_is_put_back() {
     let context = context_or_skip!();
-    check_triangle(&context);
+    check_triangle(&context, false);
+}
+
+#[test]
+fn a_float_or_ten_bit_host_framebuffer_takes_the_picture() {
+    let context = context_or_skip!();
+    let gl = &context.gl;
+    let (w, h) = (64u32, 48u32);
+    // SAFETY: the context is current on this thread for the whole test.
+    unsafe {
+        let mut renderer = GlRenderer::new(context.proc()).expect("renderer");
+        let scene = scene_of(
+            vec![
+                vertex([0.0, 1.2, 0.0], [255, 0, 0, 255]),
+                vertex([-1.0, 0.1, 0.0], [255, 0, 0, 255]),
+                vertex([1.0, 0.1, 0.0], [255, 0, 0, 255]),
+            ],
+            vec![0, 1, 2],
+            vec![],
+        );
+        renderer.set_scene(&scene).unwrap();
+        for (name, internal, ty) in [
+            ("RGBA16F", glow::RGBA16F, glow::HALF_FLOAT),
+            (
+                "RGB10_A2",
+                glow::RGB10_A2,
+                glow::UNSIGNED_INT_2_10_10_10_REV,
+            ),
+            ("SRGB8_ALPHA8", glow::SRGB8_ALPHA8, glow::UNSIGNED_BYTE),
+        ] {
+            let canvas = Canvas::with_format(gl, w, h, internal, glow::RGBA, ty);
+            renderer
+                .draw(
+                    &front_frame(f64::from(w) / f64::from(h), false),
+                    canvas.id(),
+                    w,
+                    h,
+                )
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(gl.get_error(), glow::NO_ERROR, "{name}");
+            let pixels = canvas.read(gl);
+            let upper = pixel(&pixels, w, w / 2, h * 2 / 3);
+            let lower = pixel(&pixels, w, w / 2, h / 8);
+            // The sRGB target decodes the bytes on read; only the unencoded ones are compared.
+            if internal != glow::SRGB8_ALPHA8 {
+                assert!(upper[0] > 100 && upper[1] < 90, "{name}: upper {upper:?}");
+                assert!(
+                    near(lower, background_bytes(), 3),
+                    "{name}: lower {lower:?}"
+                );
+            } else {
+                assert!(
+                    upper[0] > lower[0],
+                    "{name}: upper {upper:?} lower {lower:?}"
+                );
+            }
+            canvas.delete(gl);
+        }
+        renderer.delete();
+    }
 }
 
 #[test]
@@ -347,7 +424,7 @@ fn the_same_on_an_opengl_es_context() {
             return;
         }
     };
-    check_triangle(&context);
+    check_triangle(&context, true);
     check_wireframe(&context);
 }
 
@@ -394,7 +471,7 @@ fn check_wireframe(context: &Context) {
     canvas.delete(gl);
 }
 
-fn check_triangle(context: &Context) {
+fn check_triangle(context: &Context, es: bool) {
     let gl = &context.gl;
     let (w, h) = (64u32, 48u32);
     let canvas = Canvas::new(gl, w, h);
@@ -426,7 +503,19 @@ fn check_triangle(context: &Context) {
         gl.clear_color(0.25, 0.5, 0.75, 1.0);
         gl.color_mask(true, false, true, true);
         gl.use_program(None);
-        let before = snapshot(gl);
+        // Switches a draw must not trip over, and must put back.
+        gl.enable(glow::RASTERIZER_DISCARD);
+        gl.enable(glow::SAMPLE_ALPHA_TO_COVERAGE);
+        gl.enable(glow::SAMPLE_COVERAGE);
+        gl.blend_equation_separate(glow::FUNC_REVERSE_SUBTRACT, glow::FUNC_SUBTRACT);
+        gl.depth_range_f32(0.3, 0.4);
+        if !es {
+            gl.enable(glow::COLOR_LOGIC_OP);
+            gl.enable(glow::PRIMITIVE_RESTART);
+            gl.enable(glow::FRAMEBUFFER_SRGB);
+            gl.polygon_mode(glow::FRONT_AND_BACK, glow::LINE);
+        }
+        let before = snapshot(gl, es);
 
         renderer
             .draw(
@@ -436,7 +525,7 @@ fn check_triangle(context: &Context) {
                 h,
             )
             .expect("draw");
-        assert_eq!(snapshot(gl), before, "the draw changed the GL state");
+        assert_eq!(snapshot(gl, es), before, "the draw changed the GL state");
         assert_eq!(gl.get_error(), glow::NO_ERROR);
 
         let pixels = canvas.read(gl);
@@ -478,7 +567,7 @@ fn check_triangle(context: &Context) {
 }
 
 /// The values a draw must leave alone.
-fn snapshot(gl: &glow::Context) -> Vec<i32> {
+fn snapshot(gl: &glow::Context, es: bool) -> Vec<i32> {
     // SAFETY: the context is current.
     unsafe {
         let mut v = Vec::new();
@@ -524,7 +613,30 @@ fn snapshot(gl: &glow::Context) -> Vec<i32> {
         gl.get_parameter_f32_slice(glow::COLOR_CLEAR_VALUE, &mut c);
         v.extend(c.map(|x| (x * 1000.0) as i32));
         v.push(i32::from(gl.get_parameter_bool(glow::DEPTH_WRITEMASK)));
-        v.push(gl.get_parameter_i32(glow::POLYGON_MODE));
+        if !es {
+            let mut mode = [0; 2];
+            gl.get_parameter_i32_slice(glow::POLYGON_MODE, &mut mode);
+            v.extend(mode);
+            for cap in [
+                glow::COLOR_LOGIC_OP,
+                glow::PRIMITIVE_RESTART,
+                glow::FRAMEBUFFER_SRGB,
+            ] {
+                v.push(i32::from(gl.is_enabled(cap)));
+            }
+        }
+        for cap in [
+            glow::RASTERIZER_DISCARD,
+            glow::SAMPLE_ALPHA_TO_COVERAGE,
+            glow::SAMPLE_COVERAGE,
+        ] {
+            v.push(i32::from(gl.is_enabled(cap)));
+        }
+        v.push(gl.get_parameter_i32(glow::BLEND_EQUATION_RGB));
+        v.push(gl.get_parameter_i32(glow::BLEND_EQUATION_ALPHA));
+        let mut range = [0.0f32; 2];
+        gl.get_parameter_f32_slice(glow::DEPTH_RANGE, &mut range);
+        v.extend(range.map(|x| (x * 1000.0) as i32));
         for i in 0..2 {
             v.push(gl.get_parameter_indexed_i32(glow::UNIFORM_BUFFER_BINDING, i));
         }
@@ -581,6 +693,34 @@ fn a_back_facing_triangle_is_not_black_and_blending_mixes_with_the_background() 
         renderer.delete();
     }
     canvas.delete(gl);
+}
+
+#[test]
+fn a_texture_bigger_than_the_gpu_takes_is_shrunk_not_refused() {
+    let context = context_or_skip!();
+    // SAFETY: the context is current on this thread for the whole test.
+    unsafe {
+        let mut renderer = GlRenderer::new(context.proc()).expect("renderer");
+        let mut scene = scene_of(vec![vertex([0.0; 3], [255; 4])], vec![0, 0, 0], vec![]);
+        scene.textures.push(model3d::Texture {
+            source: model3d::TextureSource::Embedded {
+                bytes: Vec::new().into(),
+                mime: None,
+            },
+            wrap_s: model3d::Wrap::Repeat,
+            wrap_t: model3d::Wrap::Repeat,
+        });
+        renderer.set_scene(&scene).unwrap();
+        let limit = context.gl.get_parameter_i32(glow::MAX_TEXTURE_SIZE) as u32;
+        let wide = DecodedTexture {
+            width: limit * 2,
+            height: 2,
+            rgba: vec![128; (limit * 2 * 2 * 4) as usize],
+        };
+        renderer.set_texture(0, &wide).expect("shrunk to fit");
+        assert_eq!(context.gl.get_error(), glow::NO_ERROR);
+        renderer.delete();
+    }
 }
 
 #[test]

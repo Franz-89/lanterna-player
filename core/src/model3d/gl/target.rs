@@ -7,6 +7,9 @@ pub(super) struct Target {
     pub fbo: glow::Framebuffer,
     color: glow::Renderbuffer,
     depth: glow::Renderbuffer,
+    /// Single-sampled RGBA8 the picture is resolved into; the host's framebuffer is drawn from it.
+    pub resolve_fbo: glow::Framebuffer,
+    pub resolve_texture: glow::Texture,
     pub width: i32,
     pub height: i32,
     /// 0 when not multisampled.
@@ -36,10 +39,23 @@ impl Target {
                 gl.delete_framebuffer(fbo);
                 gl.delete_renderbuffer(color);
             })?;
+            let resolve_fbo = gl.create_framebuffer().inspect_err(|_| {
+                gl.delete_framebuffer(fbo);
+                gl.delete_renderbuffer(color);
+                gl.delete_renderbuffer(depth);
+            })?;
+            let resolve_texture = gl.create_texture().inspect_err(|_| {
+                gl.delete_framebuffer(fbo);
+                gl.delete_renderbuffer(color);
+                gl.delete_renderbuffer(depth);
+                gl.delete_framebuffer(resolve_fbo);
+            })?;
             let mut target = Self {
                 fbo,
                 color,
                 depth,
+                resolve_fbo,
+                resolve_texture,
                 width,
                 height,
                 samples: 0,
@@ -49,7 +65,7 @@ impl Target {
                 if samples > max_samples {
                     continue;
                 }
-                if target.attach(gl, samples) {
+                if target.attach(gl, samples) && target.attach_resolve(gl) {
                     target.samples = samples;
                     return Ok(target);
                 }
@@ -99,6 +115,58 @@ impl Target {
         }
     }
 
+    unsafe fn attach_resolve(&self, gl: &glow::Context) -> bool {
+        // SAFETY: current context, our own objects.
+        unsafe {
+            gl.active_texture(glow::TEXTURE0);
+            gl.bind_texture(glow::TEXTURE_2D, Some(self.resolve_texture));
+            gl.tex_image_2d(
+                glow::TEXTURE_2D,
+                0,
+                glow::RGBA8 as i32,
+                self.width,
+                self.height,
+                0,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                glow::PixelUnpackData::Slice(None),
+            );
+            gl.tex_parameter_i32(
+                glow::TEXTURE_2D,
+                glow::TEXTURE_MIN_FILTER,
+                glow::NEAREST as i32,
+            );
+            gl.tex_parameter_i32(
+                glow::TEXTURE_2D,
+                glow::TEXTURE_MAG_FILTER,
+                glow::NEAREST as i32,
+            );
+            gl.tex_parameter_i32(
+                glow::TEXTURE_2D,
+                glow::TEXTURE_WRAP_S,
+                glow::CLAMP_TO_EDGE as i32,
+            );
+            gl.tex_parameter_i32(
+                glow::TEXTURE_2D,
+                glow::TEXTURE_WRAP_T,
+                glow::CLAMP_TO_EDGE as i32,
+            );
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.resolve_fbo));
+            gl.framebuffer_texture_2d(
+                glow::FRAMEBUFFER,
+                glow::COLOR_ATTACHMENT0,
+                glow::TEXTURE_2D,
+                Some(self.resolve_texture),
+                0,
+            );
+            let complete =
+                gl.check_framebuffer_status(glow::FRAMEBUFFER) == glow::FRAMEBUFFER_COMPLETE;
+            let clean = gl.get_error() == glow::NO_ERROR;
+            drain_errors(gl);
+            complete && clean
+        }
+    }
+
     /// # Safety
     /// The context must be current and the objects not in use.
     pub unsafe fn delete(&self, gl: &glow::Context) {
@@ -107,6 +175,8 @@ impl Target {
             gl.delete_framebuffer(self.fbo);
             gl.delete_renderbuffer(self.color);
             gl.delete_renderbuffer(self.depth);
+            gl.delete_framebuffer(self.resolve_fbo);
+            gl.delete_texture(self.resolve_texture);
         }
     }
 }

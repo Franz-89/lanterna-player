@@ -352,3 +352,130 @@ fn commands_for_the_playing_file_do_nothing_while_a_model_is_open() {
         f.player.shutdown();
     });
 }
+
+/// A mono 8-bit WAV of `secs` seconds of silence: a real file mpv plays to its end.
+fn wav(secs: u32) -> Vec<u8> {
+    let data = 8000 * secs;
+    let mut out = Vec::new();
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    out.extend_from_slice(&1u16.to_le_bytes()); // mono
+    out.extend_from_slice(&8000u32.to_le_bytes());
+    out.extend_from_slice(&8000u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&8u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data.to_le_bytes());
+    out.resize(out.len() + data as usize, 0x80);
+    out
+}
+
+#[test]
+fn a_file_played_to_its_end_then_a_model_then_a_file_plays_and_is_not_paused() {
+    run_mpv(120, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        let short = dir.path().join("short.wav");
+        std::fs::write(&short, wav(1)).unwrap();
+        let long = dir.path().join("long.wav");
+        std::fs::write(&long, wav(8)).unwrap();
+        let obj = write(dir.path(), "t.obj", TRIANGLE);
+        let f = start(&dll, |_| {});
+        f.player.open(&short).unwrap();
+        wait_for(20, "the clip ends", || {
+            let st = f.player.state();
+            st.eof_reached && st.paused
+        });
+
+        open_model(&f, &obj);
+        let before = loaded_count(&f);
+        f.player.open(&long).unwrap();
+        wait_for(20, "the next clip loads", || loaded_count(&f) > before);
+        wait_for(10, "it plays", || {
+            let st = f.player.state();
+            !st.paused && st.position > 0.3
+        });
+        assert!(f.player.model().is_none());
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn the_models_own_calls_never_wait_for_the_file_lock() {
+    run_mpv(60, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        let obj = write(dir.path(), "triangle.obj", TRIANGLE);
+        let f = start(&dll, |_| {});
+        open_model(&f, &obj);
+        let (held_tx, held_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let player = f.player.clone();
+        let holder = std::thread::spawn(move || {
+            player.with_file_locked(|| {
+                held_tx.send(()).unwrap();
+                let _ = release_rx.recv();
+            });
+        });
+        held_rx.recv().unwrap();
+        let p = &f.player;
+        assert!(
+            p.model_frame(640.0, 480.0, DepthRange::MinusOneToOne)
+                .is_some()
+        );
+        assert!(p.model().is_some());
+        let _ = p.model_tick(0.0);
+        let _ = p.model_is_animating();
+        p.model_set_wireframe(true);
+        assert_eq!(p.model_state().map(|s| s.wireframe), Some(true));
+        release_tx.send(()).unwrap();
+        holder.join().unwrap();
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn a_selection_starting_with_an_unreadable_model_opens_the_next_file_or_reports_the_model() {
+    run_mpv(60, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        let broken = write(dir.path(), "a.obj", "# nothing\n");
+        let good = write(dir.path(), "b.obj", TRIANGLE);
+        let f = start(&dll, |_| {});
+        f.player.open_files([&broken, &good]).unwrap();
+        wait_for(20, "the readable model opens", || loaded_count(&f) == 1);
+        assert!(f.rec.loaded.lock().unwrap()[0].path.ends_with("b.obj"));
+
+        let also_broken = write(dir.path(), "c.obj", "# nothing either\n");
+        let err = f
+            .player
+            .open_files([&broken, &also_broken])
+            .expect_err("none opens");
+        assert!(matches!(err, CoreError::InvalidModel(_)), "{err}");
+        assert!(
+            f.player
+                .state()
+                .path
+                .as_deref()
+                .is_some_and(|p| p.ends_with("b.obj"))
+        );
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn a_projection_choice_while_a_model_is_open_is_not_kept_for_the_next_file() {
+    run_mpv(60, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        let obj = write(dir.path(), "triangle.obj", TRIANGLE);
+        let f = start(&dll, |_| {});
+        open_model(&f, &obj);
+        f.player
+            .set_projection(Some(lanterna_core::ProjectionOverride::Equirectangular {
+                stereo: lanterna_core::StereoLayout::Mono,
+            }))
+            .unwrap();
+        assert!(!f.player.projection().is_360());
+        f.player.shutdown();
+    });
+}

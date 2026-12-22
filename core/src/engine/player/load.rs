@@ -85,7 +85,7 @@ impl Shared {
     pub(super) fn cast_media(&self) -> Result<crate::cast::CastMedia> {
         let (cached, loaded) = {
             let f = lock(&self.file);
-            if f.model.is_some() {
+            if self.model_open() {
                 return Err(CoreError::Unsupported("casting a 3D model".into()));
             }
             if f.is_image() {
@@ -153,6 +153,14 @@ impl Shared {
     pub(super) fn load(&self, path: &Path, playlist: Option<FolderPlaylist>) -> Result<()> {
         let plan = self.load_plan(path, split::for_file(path))?;
         self.load_planned(path, playlist, plan)
+    }
+
+    /// A file that opens after the end of another (`keep-open` paused mpv there) or after a 3D model plays
+    /// from the start, not paused.
+    fn unpause_for_new_file(&self, needed: bool) {
+        if needed && let Err(e) = self.mpv.set_property_bool("pause", false) {
+            log::warn!("cannot play the file opened after the end of another: {e}");
+        }
     }
 
     pub(super) fn load_planned(
@@ -301,8 +309,10 @@ impl Shared {
         let plan = &plan.insta;
         self.record_resume(f);
         // `keep-open` pauses mpv at the end of a file and the pause would outlive it.
-        let paused_by_end =
-            !same_recording && self.mpv.get_property_bool("eof-reached").unwrap_or(false);
+        // The same goes for the pause a 3D model left behind: with a model open mpv is idle, and a pause
+        // set (or kept from the end of the video before it) would hold the next file.
+        let paused_by_end = !same_recording
+            && (self.model_open() || self.mpv.get_property_bool("eof-reached").unwrap_or(false));
         let previous = f.insta;
         let new = InstaFile::from_plan(plan.as_ref());
         f.insta = new;
@@ -334,10 +344,8 @@ impl Shared {
             return Err(CoreError::OpenRefused(e.to_string()));
         }
         // mpv has the new file: a model that was open is closed (a refused load leaves it open).
-        f.model = None;
-        if paused_by_end && let Err(e) = self.mpv.set_property_bool("pause", false) {
-            log::warn!("cannot play the file opened after the end of another: {e}");
-        }
+        self.set_model(f, None);
+        self.unpause_for_new_file(paused_by_end);
         // Only a file that did load supersedes the playing one's level track; a failed load keeps it.
         self.cancel_level_track();
         f.generation += 1;
@@ -614,7 +622,7 @@ impl Shared {
         let (generation, detect) = {
             let mut f = lock(&self.file);
             // A 3D model is open: this hook belongs to the file it replaced.
-            if f.model.is_some() {
+            if self.model_open() {
                 return;
             }
             // A replace can remove the playing entry before its queued hook arrives.
