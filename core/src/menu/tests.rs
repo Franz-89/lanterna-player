@@ -640,7 +640,7 @@ fn the_cast_list_offers_the_tvs_or_the_way_to_stop() {
     assert!(
         matches!(&entries[0], Entry::Item { action: Action::CastTo(7), detail: Some(d), .. } if d == "LG")
     );
-    assert_eq!(item(&entries, &Action::CastSearch).unwrap().1, false);
+    assert!(!item(&entries, &Action::CastSearch).unwrap().1);
     c.casting = true;
     assert_eq!(label(&list(&c)[0]), "menu_cast_stop");
 }

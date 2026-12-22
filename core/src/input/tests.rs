@@ -393,24 +393,15 @@ fn a_line_of_the_panel_shows_symbols_and_speaks_words() {
 
 #[test]
 fn hints_name_the_key_of_the_open_kind_of_file() {
-    let hint = |commands: &[Command], scope| menu_hint(Platform::Linux, commands, scope, &english);
+    let hint = |command, scope| {
+        chord_of(Platform::Linux, command, scope).map(|c| c.label(Platform::Linux, &english))
+    };
     let tip = |command, scope| tooltip_key(Platform::Windows, command, scope, &english);
     let (timed, image) = (KeyScope::Timed, KeyScope::Image);
-    assert_eq!(
-        hint(&[Command::CycleRepeat], timed).as_deref(),
-        Some("Ctrl+R")
-    );
-    assert_eq!(
-        hint(
-            &[Command::SubtitleDelay(-100), Command::SubtitleDelay(100)],
-            timed
-        )
-        .as_deref(),
-        Some("G / H")
-    );
-    assert_eq!(hint(&[Command::PreviousFile], image).as_deref(), Some("←"));
-    assert_eq!(hint(&[Command::PreviousFile], timed).as_deref(), Some("P"));
-    assert_eq!(hint(&[Command::CloseWindow], timed), None);
+    assert_eq!(hint(Command::CycleRepeat, timed).as_deref(), Some("Ctrl+R"));
+    assert_eq!(hint(Command::PreviousFile, image).as_deref(), Some("←"));
+    assert_eq!(hint(Command::PreviousFile, timed).as_deref(), Some("P"));
+    assert_eq!(hint(Command::CloseWindow, timed), None);
     assert_eq!(tip(Command::ToggleFullscreen, timed).as_deref(), Some("f"));
     assert_eq!(tip(Command::TogglePause, timed).as_deref(), Some("k"));
     assert_eq!(tip(Command::PreviousFile, image).as_deref(), Some("←"));

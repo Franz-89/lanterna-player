@@ -5,23 +5,6 @@ import LanternaCore
 // `ffmpeg` is. The Windows counterparts are `cast_status_text`, `cast_menu_state`, `view_duration` and
 // `bar_view` in `windows/src/cast/cast_ui.rs` and `app.rs`.
 
-/// What the cast list needs to know (`CastMenu` on Windows).
-struct CastMenuState: Equatable {
-    var devices: [CastDeviceItem] = []
-    var casting = false
-    var searching = false
-}
-
-/// The "keep the subtitle style" entry of the Subtitles menu (`SubStyleMenu` on Windows).
-struct SubStyleMenuState: Equatable {
-    /// The selected subtitles are ASS/SSA and a TV is (or can be) cast to: the entry is shown.
-    var shown = false
-    /// The choice, kept for the session.
-    var on = false
-    /// No video encoder exists: the entry is greyed and says so.
-    var noEncoder = false
-}
-
 enum CastModel {
     /// The playback state the window shows: while casting, the TV's position, duration, pause and volume
     /// (the local player is paused and silent behind it).
@@ -56,11 +39,6 @@ enum CastModel {
     static func statusText(_ session: CastSessionInfo?) -> String {
         guard let session else { return "" }
         return Strings.format(.castStatus, ["name": session.deviceName, "state": phaseText(session.phase)])
-    }
-
-    /// A TV in the list: "Salotto", or "Salotto (OLED55C31LA)" when the model says more.
-    static func deviceTitle(_ device: CastDeviceItem) -> String {
-        device.model.isEmpty ? device.name : "\(device.name) (\(device.model))"
     }
 
     /// What a notice says, how serious it is and how long it stays (`nil`: the severity's own time).

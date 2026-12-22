@@ -1,8 +1,10 @@
 //! The words of the menus and the keys beside them.
 
 use super::{Aspect, Availability, MenuState, PROJECTIONS, REPEAT_MODES, SUBTITLE_SIZES};
+use crate::AbLoop;
 use crate::common::messages::{self, Word};
 use crate::common::text::{TemplateMode, format_template};
+use crate::common::time_format::{format_clock, format_clock_compact};
 use crate::input::{Chord, Command, Platform, Texts, chord_of, menu_bar_chord};
 use crate::media::profile::KeyScope;
 use crate::media::sleep::{SleepAction, SleepSetting};
@@ -75,8 +77,17 @@ impl<'a> Ctx<'a> {
         sleep_choice(self.text, setting)
     }
 
-    pub fn sleep_state(&self, setting: SleepSetting, minutes_left: Option<u32>) -> String {
-        sleep_state(self.text, setting, minutes_left)
+    pub fn sleep_menu_title(&self) -> String {
+        let sleep = self.s.sleep;
+        sleep_menu_title(self.text, sleep.setting, sleep.minutes_left)
+    }
+
+    /// A time as the app writes it elsewhere: the Mac leaves the leading zero out.
+    pub fn clock(&self, seconds: f64) -> String {
+        match self.platform {
+            Platform::MacOs => format_clock_compact(seconds),
+            Platform::Windows | Platform::Linux => format_clock(seconds),
+        }
     }
 
     pub fn chapter_label(&self, index: usize) -> String {
@@ -110,6 +121,26 @@ pub fn sleep_state(text: Texts, setting: SleepSetting, minutes_left: Option<u32>
         }
         SleepSetting::EndOfFile => text("osd_sleep_end_file").to_string(),
         SleepSetting::EndOfPlaylist => text("osd_sleep_end_playlist").to_string(),
+    }
+}
+
+/// The title of the sleep menu: its name, and what the timer is set to once it is on.
+pub fn sleep_menu_title(text: Texts, setting: SleepSetting, minutes_left: Option<u32>) -> String {
+    match setting {
+        SleepSetting::Off => text("menu_sleep_timer").to_string(),
+        setting => {
+            let state = sleep_state(text, setting, minutes_left);
+            fill(text, "menu_sleep_timer_on", "value", &state)
+        }
+    }
+}
+
+/// The name of the label of the A-B entry: what the next press does.
+pub const fn ab_menu_id(state: AbLoop) -> &'static str {
+    match state {
+        AbLoop::Off => "menu_repeat_ab",
+        AbLoop::Point(_) => "menu_set_point_b",
+        AbLoop::Range(_, _) => "menu_clear_ab",
     }
 }
 

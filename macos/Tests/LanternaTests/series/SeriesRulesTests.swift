@@ -6,7 +6,7 @@ import Testing
 
 @Suite struct SeriesRulesTests {
     @Test func theMessageOfAMinutesTimerShowsWhatIsLeft() {
-        let text = SeriesRules.sleepStateText(.minutes(minutes: 30), minutesLeft: 12)
+        let text = Strings.sleepState(.minutes(minutes: 30), minutesLeft: 12)
         #expect(text.contains("12"))
         #expect(!text.contains("30"))
     }

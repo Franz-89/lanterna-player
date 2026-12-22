@@ -510,7 +510,7 @@ final class SeriesIntegrationTests: XCTestCase {
             state: { [unowned self] in
                 var state = MenuState()
                 state.hasMedia = true
-                state.loadID = controls.loadID
+                state.loadId = controls.loadID.map(Int64.init)
                 return state
             }, run: { _ in })
         controls.bar.settings.onClick?()
@@ -571,24 +571,25 @@ final class SeriesIntegrationTests: XCTestCase {
     func testTheMenuAndTheGearPanelListTheTimerAndRunItsChoices() {
         var state = MenuState()
         state.hasMedia = true
-        state.loadID = controls.loadID
+        state.loadId = controls.loadID.map(Int64.init)
         state.sleep = SleepMenuState(setting: .minutes(minutes: 30), minutesLeft: 12, action: .suspend)
-        let entries = MenuModel.sleep(state)
+        let entries = MenuModel.part(.sleep, state)
         XCTAssertEqual(entries.count, 7 + 1 + 4)
         let checked = entries.compactMap { entry -> MenuAction? in
-            if case .item(let action, _, true, _, _) = entry { action } else { nil }
+            if case .item(let action, _, _, _, _, true, _) = entry { action } else { nil }
         }
         XCTAssertEqual(checked, [.sleepSetting(.minutes(minutes: 30)), .sleepAction(.suspend)])
-        XCTAssertTrue(MenuModel.sleepTitle(state.sleep).contains("12"))
-        XCTAssertTrue(MenuModel.playbackExtras(state).contains { $0.title == MenuModel.sleepTitle(state.sleep) })
+        let title = sleepMenuTitle(setting: state.sleep.setting, minutesLeft: state.sleep.minutesLeft)
+        XCTAssertTrue(title.contains("12"))
+        XCTAssertTrue(MenuModel.playback(state).contains { $0.title == title })
         var model = GearPanelModel(state: state, maxHeight: 400, focusVisible: false)
-        let row = model.items.firstIndex { $0.subpanelTarget == .sleep }
+        let row = model.items.firstIndex { $0.target == .sleep }
         XCTAssertNotNil(row)
         XCTAssertEqual(model.items[row!].valueText, Strings.format(.sleepMinutes, ["minutes": "12"]))
         _ = model.click(.item(row!), state)
         XCTAssertEqual(model.view, .sleep)
         XCTAssertEqual(model.items.filter { !$0.isDivider }.count, 11)
-        let pick = model.items.firstIndex { $0.kind == .action(action: .sleepSetting(.endOfFile), radio: true, checked: false) }!
+        let pick = model.items.firstIndex { $0.kind == .action(action: .sleepSetting(.endOfFile), kind: .radio, checked: false) }!
         XCTAssertEqual(model.click(.item(pick), state), .pick(.sleepSetting(.endOfFile)))
         // The action chosen is remembered in the settings.
         series.setSleepAction(.shutdown)

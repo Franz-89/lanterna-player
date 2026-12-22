@@ -109,10 +109,10 @@ extension ControlsController {
     private func situation() -> AutoHide.Situation {
         let pointer = view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
         return AutoHide.Situation(
-            controlsVisible: view.isShown, hasMedia: hasMedia, paused: profile.playPause && state.paused, endOfFile: state.eofReached,
+            controlsVisible: view.isShown, hasMedia: hasMedia, paused: state.paused, endOfFile: state.eofReached,
             settingsOpen: settingsOpen || gearOpen, menuOpen: menuOpen, pointerOnControls: pointerInsideWindow && (window.isPip || view.isOverBar(pointer) || view.isOverCompass(pointer)),
             assistiveTechnology: NSWorkspace.shared.isVoiceOverEnabled,
-            dragging: bar.seek.isDragging || bar.volume.isDragging || bar.isVolumeOpen, autoHide: profile.autoHide,
+            dragging: bar.seek.isDragging || bar.volume.isDragging || bar.isVolumeOpen, profile: profile,
             idle: Date().timeIntervalSince(lastActivity))
     }
 

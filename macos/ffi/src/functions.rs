@@ -223,33 +223,6 @@ pub fn keep_awake(
         .map(Into::into)
 }
 
-/// Which playback commands a menu offers for `context`.
-#[uniffi::export]
-pub fn command_capabilities(context: CommandContext) -> CommandCapabilities {
-    lc::media::commands::capabilities(&context.into()).into()
-}
-
-/// A log recording format the player converts, for the Log colors menu.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct LogColorFormat {
-    /// The text `Player::set_log_colors` takes.
-    pub id: String,
-    /// The name in the menu, the same in every language.
-    pub label: String,
-}
-
-/// The log recording formats, in menu order.
-#[uniffi::export]
-pub fn log_color_formats() -> Vec<LogColorFormat> {
-    lc::media::log_video::LogProfile::ALL
-        .into_iter()
-        .map(|p| LogColorFormat {
-            id: p.id().into(),
-            label: p.label().into(),
-        })
-        .collect()
-}
-
 /// Whether the path has a video or audio extension.
 #[uniffi::export]
 pub fn is_media_file(path: String) -> bool {
@@ -388,18 +361,6 @@ pub fn offered_translation_models() -> Vec<TranslationChoice> {
     lc::settings::choices::TRANSLATION_MODELS
         .map(Into::into)
         .to_vec()
-}
-
-/// The playback speeds the menus offer, in order.
-#[uniffi::export]
-pub fn offered_speeds() -> Vec<f64> {
-    lc::media::commands::SPEEDS.to_vec()
-}
-
-/// The rotations the Rotate menu offers, in degrees clockwise.
-#[uniffi::export]
-pub fn offered_rotations() -> Vec<u32> {
-    lc::media::commands::ROTATIONS.to_vec()
 }
 
 /// ISO 639-1 codes of the languages offered for the preferred audio and subtitle languages, in list order.

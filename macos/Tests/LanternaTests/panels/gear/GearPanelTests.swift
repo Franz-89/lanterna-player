@@ -11,7 +11,7 @@ import Testing
         s.audio = (0..<audio).map { TrackItem(id: Int64($0 + 1), label: "Audio \($0 + 1)") }
         s.audioCurrent = audio > 0 ? 1 : nil
         s.subtitles = (0..<subtitles).map { TrackItem(id: Int64(11 + $0), label: "Sub \($0 + 1)") }
-        s.loadID = 1
+        s.loadId = 1
         return s
     }
 
@@ -29,7 +29,7 @@ import Testing
         #expect(one.items[1].label == Strings.subtitlesMenu)
         #expect(one.items[1].valueText == Strings.subtitlesNone)
         #expect(one.items[2].label == Strings.text(.menuSleepTimer))
-        #expect(one.items[2].subpanelTarget == .sleep)
+        #expect(one.items[2].target == .sleep)
 
         var s = state(audio: 2, subtitles: 2)
         s.speed = 1.25
@@ -54,7 +54,7 @@ import Testing
 
         #expect(r1 == .navigated)
         #expect(p.view == .speed)
-        #expect(p.items.count == MenuModel.speeds.count)
+        #expect(p.items.count == 6)
         let checked = p.items.filter { $0.checkedState == true }
         #expect(checked.count == 1)
         #expect(checked[0].label == Strings.speedLabel(1.5))
@@ -73,8 +73,8 @@ import Testing
         #expect(p.items[0].checkedState == false)
         #expect(p.items[1].checkedState == true)
         #expect(p.items[3].isDivider)
-        #expect(p.items[4].kind == .action(action: .loadSubtitles, radio: false, checked: false))
-        #expect(p.items[5].subpanelTarget == .secondarySubtitles)
+        #expect(p.items[4].kind == .action(action: .loadSubtitles, kind: .plain, checked: false))
+        #expect(p.items[5].target == .secondarySubtitles)
         #expect(p.items[4].checkedState == nil)
 
         let r4 = p.key(.back, s)
@@ -128,7 +128,7 @@ import Testing
         #expect(r10 == .navigated)
         #expect(!p.focusVisible)
         #expect(p.view == .speed)
-        let index = MenuModel.speeds.firstIndex { abs($0 - 1.25) < 0.005 }!
+        let index = p.items.firstIndex { $0.kind == .action(action: .speed(1.25), kind: .radio, checked: false) }!
         let r11 = p.click(.item(index), s)
         #expect(r11 == .pick(.speed(1.25)))
     }
@@ -173,12 +173,12 @@ import Testing
 
     @Test func chaptersRowAppearsWithChaptersAndOpensTheCheckedPage() {
         var s = state(audio: 1, subtitles: 1)
-        #expect(!panel(s).items.contains { $0.subpanelTarget == .chapters })
+        #expect(!panel(s).items.contains { $0.target == .chapters })
 
         s.chapters = [Chapter(title: "Chapter 01", start: 0), Chapter(title: "  Titoli di testa  ", start: 12), Chapter(title: "00:05:00", start: 300)]
         s.chapterCurrent = 0
         var p = panel(s, keyboard: true)
-        let row = p.items.firstIndex { $0.subpanelTarget == .chapters }!
+        let row = p.items.firstIndex { $0.target == .chapters }!
         #expect(p.items[row].label == Strings.text(.accChapters))
         #expect(p.items[row].valueText == Strings.chapter(index: 0, title: ""))
 
@@ -213,23 +213,23 @@ import Testing
         #expect(panel(s).items[1].valueText == "Sub 1")
         s.subtitleCurrent = nil
         s.secondary.current = nil
-        var off = GearPanelModel.build(.subtitles, s).items
+        var off = GearPanelModel.build(.subtitles, s).rows
         #expect(off.first?.checkedState == true)
         s.hasMedia = false
-        off = GearPanelModel.build(.subtitles, s).items
+        off = GearPanelModel.build(.subtitles, s).rows
         #expect(off.first?.checkedState == true, "Off is checked whenever no track is selected")
         s.hasMedia = true
         s.subtitleCurrent = 11
-        #expect(GearPanelModel.build(.subtitles, s).items.first?.checkedState == false)
+        #expect(GearPanelModel.build(.subtitles, s).rows.first?.checkedState == false)
     }
 
     @Test func the360PageHasTheFourModesAndResetViewOnlyFor360Files() {
         var s = state(audio: 1, subtitles: 1)
         s.profile = mediaProfile(kind: .image, duration: 0, image: nil)
-        let flat = GearPanelModel.build(.view360, s).items
+        let flat = GearPanelModel.build(.view360, s).rows
         #expect(flat.count == 4)
         s.is360 = true
-        let sphere = GearPanelModel.build(.view360, s).items
+        let sphere = GearPanelModel.build(.view360, s).rows
         #expect(sphere.count == 6, "the four modes, a divider and Reset view")
         #expect(sphere.last?.label == Strings.resetView)
         #expect(!sphere.contains { $0.label == Strings.levelHorizon })
@@ -240,7 +240,7 @@ import Testing
         s.chapters = [Chapter(title: "A", start: 0)]
         s.cast.casting = true
         let p = panel(s)
-        let row = p.items.first { $0.subpanelTarget == .chapters }
+        let row = p.items.first { $0.target == .chapters }
         #expect(row?.enabled == false)
     }
 

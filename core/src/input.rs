@@ -4,7 +4,7 @@
 //! - [`Command`] is everything a key (and, for some, a button or the phone) can ask, and
 //!   [`Command::resolve`] turns it into what is done in the present [`Situation`], or into nothing.
 //! - [`ROWS`] is the keyboard table of all platforms. [`command_for_key`] looks a key up in it; the
-//!   shortcuts panel ([`shortcut_groups`]), the key hints of menus ([`menu_hint`]) and of tooltips
+//!   shortcuts panel ([`shortcut_groups`]), the key hints of menus ([`chord_of`]) and of tooltips
 //!   ([`tooltip_key`]) read the same rows, so none of them can name a key that does not work.
 //! - [`volume_key`], [`step_speed`], [`percent_target`] and [`wheel_target`] are the arithmetic and the rules
 //!   behind some commands and the wheel.
@@ -21,8 +21,8 @@ mod table;
 pub use command::{Command, Situation};
 pub use keys::{Chord, Key, Mods, Texts};
 pub use lookup::{
-    ShortcutEntry, ShortcutGroup, chord_of, command_for_key, menu_bar_chord, menu_hint,
-    shortcut_groups, text_ids, tooltip_key,
+    ShortcutEntry, ShortcutGroup, chord_of, command_for_key, menu_bar_chord, shortcut_groups,
+    text_ids, tooltip_key,
 };
 pub use steps::{VolumeControl, WheelTarget, percent_target, step_speed, volume_key, wheel_target};
 pub use table::{MacOwner, Platforms, ROWS, Row, Topic, When};

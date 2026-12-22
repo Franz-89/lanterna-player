@@ -4,30 +4,30 @@ use crate::app::App;
 use crate::app::{Drag, TIMER_IDLE};
 use crate::draw::anim::Target;
 use crate::theme;
+use lanterna_core::controls::{AutoHide, ControlsState};
 use std::time::{Duration, Instant};
-use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
+use windows::Win32::UI::WindowsAndMessaging::{
+    KillTimer, SPI_GETSCREENREADER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetTimer,
+    SystemParametersInfoW,
+};
+use windows::core::BOOL;
 
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct AutoHideState {
-    pub auto_hide: bool,
-    pub controls_visible: bool,
-    pub has_media: bool,
-    pub paused: bool,
-    pub eof_reached: bool,
-    pub settings_open: bool,
-    pub menu_open: bool,
-    pub volume_expanded: bool,
-}
+/// How often to look again while the controls are in use: a pointer that leaves them sends nothing.
+const IN_USE_CHECK: Duration = Duration::from_millis(500);
 
-pub(crate) fn can_auto_hide_with(s: AutoHideState) -> bool {
-    s.auto_hide
-        && s.controls_visible
-        && s.has_media
-        && !s.paused
-        && !s.eof_reached
-        && !s.settings_open
-        && !s.menu_open
-        && !s.volume_expanded
+/// Whether a screen reader says that it runs. NVDA and JAWS do; Narrator does not, and nothing documented tells.
+fn screen_reader_runs() -> bool {
+    let mut on = BOOL::default();
+    // SAFETY: the parameter is a BOOL that outlives the call.
+    let asked = unsafe {
+        SystemParametersInfoW(
+            SPI_GETSCREENREADER,
+            0,
+            Some((&raw mut on).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS::default(),
+        )
+    };
+    asked.is_ok() && on.as_bool()
 }
 
 impl App {
@@ -84,17 +84,28 @@ impl App {
         self.schedule_idle();
     }
 
-    fn can_auto_hide(&self) -> bool {
-        can_auto_hide_with(AutoHideState {
-            auto_hide: self.profile.auto_hide,
-            controls_visible: self.controls_visible,
+    /// What the controls do now, by the rule of the core.
+    fn auto_hide(&self) -> AutoHide {
+        let in_use = self.volume_expanded()
+            || self.pointer_on_controls()
+            || self.drag != Drag::None
+            || self.pressed.is_some()
+            || self.focus.is_some()
+            || self.look.is_some()
+            || self.image_pan.is_some()
+            || self.orient_pressed;
+        ControlsState {
+            visible: self.controls_visible,
             has_media: self.has_media,
-            paused: self.profile.play_pause && self.st.paused,
-            eof_reached: self.st.eof_reached,
-            settings_open: self.settings_open,
-            menu_open: self.menu_open,
-            volume_expanded: self.volume_expanded(),
-        })
+            profile: self.profile,
+            paused: self.st.paused,
+            ended: self.st.eof_reached,
+            something_open: self.settings_open || self.menu_open,
+            screen_reader: screen_reader_runs(),
+            in_use,
+            idle: self.last_activity.elapsed(),
+        }
+        .auto_hide(theme::HIDE_AFTER)
     }
 
     fn pointer_on_controls(&self) -> bool {
@@ -110,18 +121,16 @@ impl App {
         if !self.profile.auto_hide {
             return;
         }
+        let wait = match self.auto_hide() {
+            AutoHide::Stay => None,
+            AutoHide::InUse => Some(IN_USE_CHECK),
+            AutoHide::After(wait) => Some(wait),
+            AutoHide::Hide => Some(Duration::from_millis(30)),
+        };
         // SAFETY: plain timer calls on our own window.
         unsafe {
-            if self.can_auto_hide() {
-                let remaining = theme::HIDE_AFTER
-                    .saturating_sub(self.last_activity.elapsed())
-                    .max(Duration::from_millis(30));
-                SetTimer(
-                    Some(self.hwnd),
-                    TIMER_IDLE,
-                    remaining.as_millis() as u32,
-                    None,
-                );
+            if let Some(wait) = wait {
+                SetTimer(Some(self.hwnd), TIMER_IDLE, wait.as_millis() as u32, None);
             } else {
                 let _ = KillTimer(Some(self.hwnd), TIMER_IDLE);
             }
@@ -129,31 +138,8 @@ impl App {
     }
 
     pub fn on_idle_timer(&mut self) {
-        if !self.can_auto_hide() {
+        if self.auto_hide() != AutoHide::Hide {
             self.schedule_idle();
-            return;
-        }
-        let busy = self.pointer_on_controls()
-            || self.drag != Drag::None
-            || self.pressed.is_some()
-            || self.focus.is_some()
-            || self.look.is_some()
-            || self.image_pan.is_some()
-            || self.orient_pressed;
-        if busy || self.last_activity.elapsed() < theme::HIDE_AFTER {
-            // Check again later; a pointer resting on the controls keeps them.
-            let wait = if busy {
-                500
-            } else {
-                theme::HIDE_AFTER
-                    .saturating_sub(self.last_activity.elapsed())
-                    .as_millis()
-                    .max(30) as u32
-            };
-            // SAFETY: plain timer call.
-            unsafe {
-                SetTimer(Some(self.hwnd), TIMER_IDLE, wait, None);
-            }
             return;
         }
         self.hide_controls();
@@ -176,16 +162,18 @@ mod tests {
         let can_hide = |b: &BottomBar, s: VolumeExpandState| {
             let expanded =
                 is_volume_expanded(b.volume_expand_t(), s.expand_wanted, s.collapse_armed);
-            can_auto_hide_with(AutoHideState {
-                auto_hide: true,
-                controls_visible: true,
+            let state = ControlsState {
+                visible: true,
                 has_media: true,
+                profile: lanterna_core::MediaProfile::default(),
                 paused: false,
-                eof_reached: false,
-                settings_open: false,
-                menu_open: false,
-                volume_expanded: expanded,
-            })
+                ended: false,
+                something_open: false,
+                screen_reader: false,
+                in_use: expanded,
+                idle: theme::HIDE_AFTER,
+            };
+            state.auto_hide(theme::HIDE_AFTER) == AutoHide::Hide
         };
 
         let mut state = VolumeExpandState {
@@ -217,16 +205,5 @@ mod tests {
         assert!(bar.set_volume_expand(0.0));
         assert_eq!(bar.volume_expand_t(), 0.0);
         assert!(can_hide(&bar, state));
-
-        assert!(!can_auto_hide_with(AutoHideState {
-            auto_hide: false,
-            controls_visible: true,
-            has_media: true,
-            paused: false,
-            eof_reached: false,
-            settings_open: false,
-            menu_open: false,
-            volume_expanded: false,
-        }));
     }
 }

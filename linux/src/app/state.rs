@@ -222,6 +222,7 @@ pub(crate) struct Inner {
     pub(crate) auto: RefCell<crate::speech::auto_translate_ui::AutoUi>,
     /// The audio alignment of the subtitles that runs, if one does.
     pub(crate) sync: RefCell<crate::tracks::sync::SubtitleSyncUi>,
+    pub(crate) screen_reader: crate::platform::screen_reader::ScreenReader,
     /// Skip button, next episode and sleep timer.
     pub(crate) series: RefCell<crate::series::Series>,
     /// The phone remote session, off until the user opens it.
@@ -282,6 +283,7 @@ impl Controls {
         video: crate::video::VideoView,
     ) -> Controls {
         let inner = Rc::new(Inner {
+            screen_reader: crate::platform::screen_reader::ScreenReader::start(),
             video,
             layer: parts.layer,
             window: window.clone(),

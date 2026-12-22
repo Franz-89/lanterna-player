@@ -46,7 +46,7 @@ import Testing
             var s = MenuState()
             s.hasMedia = true
             edit(&s)
-            for case .item(let action, _, let checked, let enabled, _) in MenuModel.projection(s) where action == .toggleLevelHorizon {
+            for case .item(let action, _, _, _, _, let checked, let enabled) in MenuModel.part(.projection, s) where action == .toggleLevelHorizon {
                 return (checked, enabled)
             }
             return nil

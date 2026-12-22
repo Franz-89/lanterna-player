@@ -16,7 +16,7 @@ extension SeriesController {
         ensureTimer()
         // The end-of-file setting stops automatic advance: the button and the key follow it.
         settingsChanged()
-        controls.osd(SeriesRules.sleepStateText(setting, minutesLeft: nil))
+        controls.osd(Strings.sleepState(setting, minutesLeft: nil))
     }
 
     /// The T key: off, the minutes, the end of the file, the end of the playlist, off again.
@@ -150,13 +150,6 @@ extension SeriesController {
         current.dialog?.close()
         controls.osd(Strings.text(.osdSleepCancelled))
     }
-}
-
-/// What the menus and the gear panel need of the timer.
-struct SleepMenuState: Equatable {
-    var setting = SleepSetting.off
-    var minutesLeft: UInt32?
-    var action = SleepAction.pause
 }
 
 /// The countdown dialog as a sheet of the player window: "Cancel" is the first button and answers Esc, "Do it

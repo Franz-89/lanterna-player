@@ -109,8 +109,8 @@ import Testing
 
     @Test func theCastListShowsTheTvsWithTheirModelThenTheSearch() {
         let entries = MenuModel.cast(CastMenuState(devices: [device(7, "Salotto", "OLED55C31LA"), device(9, "Camera")]))
-        #expect(titles(entries) == ["Salotto (OLED55C31LA)", "Camera", "-", Strings.text(.menuCastSearch)])
-        guard case .item(.castTo(7), _, _, true, _) = entries[0], case .item(.castSearch, _, _, true, _) = entries[3] else {
+        #expect(entries.map(\.shownTitle) == ["Salotto  (OLED55C31LA)", "Camera", "", Strings.text(.menuCastSearch)])
+        guard case .item(.castTo(7), _, _, _, _, _, true) = entries[0], case .item(.castSearch, _, _, _, _, _, true) = entries[3] else {
             Issue.record("unexpected entries \(entries)")
             return
         }
@@ -119,17 +119,17 @@ import Testing
     @Test func theCastListSaysWhenNothingWasFoundOrItIsSearching() {
         let none = MenuModel.cast(CastMenuState())
         #expect(titles(none) == [Strings.text(.menuCastNone), "-", Strings.text(.menuCastSearch)])
-        guard case .item(_, _, _, false, _) = none[0] else { Issue.record("not disabled"); return }
+        guard case .item(_, _, _, _, _, _, false) = none[0] else { Issue.record("not disabled"); return }
         let searching = MenuModel.cast(CastMenuState(searching: true))
-        guard case .item(.castSearch, let title, _, false, _)? = searching.last else { Issue.record("no search entry"); return }
+        guard case .item(.castSearch, let title, _, _, _, _, false)? = searching.last else { Issue.record("no search entry"); return }
         #expect(title == Strings.text(.menuCastSearching))
     }
 
     @Test func whileCastingTheListOffersToStop() {
         let entries = MenuModel.cast(CastMenuState(devices: [device(1, "TV")], casting: true))
-        guard case .item(.castStop, let title, _, true, _) = entries[0] else { Issue.record("no stop entry"); return }
+        guard case .item(.castStop, let title, _, _, _, _, true) = entries[0] else { Issue.record("no stop entry"); return }
         #expect(title == Strings.text(.menuCastStop))
-        #expect(!entries.contains { if case .item(.castTo, _, _, _, _) = $0 { true } else { false } })
+        #expect(!entries.contains { if case .item(.castTo, _, _, _, _, _, _) = $0 { true } else { false } })
     }
 
     @Test func theContextMenuHasTheCastListAfterPictureInPictureAndNeedsAFile() {
@@ -144,8 +144,8 @@ import Testing
         #expect(titles(items).first == "TV")
         state.hasMedia = false
         guard case .submenu(_, false, _) = MenuModel.contextMenu(state)[cast] else { Issue.record("enabled without a file"); return }
-        #expect(MenuRules.isEnabled(.castMenu, MenuContext(hasMedia: true)))
-        #expect(!MenuRules.isEnabled(.castMenu, MenuContext(hasMedia: false)))
+        #expect(MenuRules.isEnabled(.castMenu, MenuFacts(hasMedia: true)))
+        #expect(!MenuRules.isEnabled(.castMenu, MenuFacts(hasMedia: false)))
     }
 
     @Test func theSubtitleStyleEntryAppearsOnlyWhenShownAndSaysWhenThereIsNoEncoder() {
@@ -153,18 +153,18 @@ import Testing
             var s = MenuState()
             s.hasMedia = true
             s.subStyle = style
-            for case .submenu(let title, _, let items) in MenuModel.subtitles(s) where title == Strings.text(.subtitleAppearance) {
-                return items.first { if case .item(.toggleKeepSubStyle, _, _, _, _) = $0 { true } else { false } }
+            for case .submenu(let title, _, let items) in MenuModel.part(.subtitles, s) where title == Strings.text(.subtitleAppearance) {
+                return items.first { if case .item(.toggleKeepSubStyle, _, _, _, _, _, _) = $0 { true } else { false } }
             }
             return nil
         }
         #expect(entry(SubStyleMenuState()) == nil)
-        guard case .item(_, let title, let checked, let enabled, _)? = entry(SubStyleMenuState(shown: true, on: true)) else {
+        guard case .item(_, let title, _, _, _, let checked, let enabled)? = entry(SubStyleMenuState(shown: true, on: true)) else {
             Issue.record("no entry")
             return
         }
         #expect(title == Strings.text(.menuKeepSubStyle) && checked && enabled)
-        guard case .item(_, let blocked, false, false, _)? = entry(SubStyleMenuState(shown: true, on: true, noEncoder: true)) else {
+        guard case .item(_, let blocked, _, _, _, false, false)? = entry(SubStyleMenuState(shown: true, on: true, noEncoder: true)) else {
             Issue.record("no blocked entry")
             return
         }

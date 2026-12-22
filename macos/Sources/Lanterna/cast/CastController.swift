@@ -263,8 +263,8 @@ final class CastController: NSObject, CastObserver, @unchecked Sendable {
         for entry in MenuModel.cast(menuState) {
             switch entry {
             case .separator: menu.addItem(.separator())
-            case .item(let action, let title, _, let enabled, _):
-                let item = NSMenuItem(title: title, action: #selector(pick(_:)), keyEquivalent: "")
+            case .item(let action, _, _, _, _, _, let enabled):
+                let item = NSMenuItem(title: entry.shownTitle, action: #selector(pick(_:)), keyEquivalent: "")
                 item.target = self
                 item.isEnabled = enabled
                 item.representedObject = CastPick(action: action)

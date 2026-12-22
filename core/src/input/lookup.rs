@@ -63,22 +63,6 @@ fn row_of(
     find(&|row| row.scope == scope).or_else(|| find(&|row| row.scope.matches(scope)))
 }
 
-/// The keys a menu names beside an entry that does what `commands` do: `Ctrl+R`, or `G / H` for the two ways
-/// of one entry. `None` when none of them has a key in `scope`.
-pub fn menu_hint(
-    platform: Platform,
-    commands: &[Command],
-    scope: KeyScope,
-    text: Texts,
-) -> Option<String> {
-    let keys: Vec<String> = commands
-        .iter()
-        .filter_map(|command| chord_of(platform, *command, scope))
-        .map(|chord| chord.label(platform, text))
-        .collect();
-    (!keys.is_empty()).then(|| keys.join(" / "))
-}
-
 /// The key in the tooltip of a button that does what `command` does: a plain letter when it has one, in lower
 /// case, else its first key.
 pub fn tooltip_key(

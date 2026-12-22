@@ -252,91 +252,12 @@ import Testing
         s.profile = mediaProfile(kind: .image, duration: 0, image: nil)
         s.hasPrevious = true
         s.hasNext = true
-        s.canSlideshow = true
         edit(&s)
         return s
     }
 
-    private func submenu(_ entries: [MenuEntry], _ title: String) -> (enabled: Bool, items: [MenuEntry])? {
-        for case .submenu(let t, let enabled, let items) in entries where t == title { return (enabled, items) }
-        return nil
-    }
-
-    private func actions(_ entries: [MenuEntry]) -> [MenuAction] {
-        entries.compactMap { if case .item(let action, _, _, _, _) = $0 { action } else { nil } }
-    }
-
-    @Test func aPictureMenuHasNavigationSlideshowZoomRotate360AndScreenshot() {
-        let menu = MenuModel.contextMenu(picture())
-        let playback = submenu(menu, Strings.playbackMenu)
-        #expect(Array(actions(playback?.items ?? []).prefix(3)) == [.previousFile, .nextFile, .toggleSlideshow])
-        let video = submenu(menu, Strings.videoMenu)
-        #expect(video?.enabled == true)
-        let zoom = submenu(video?.items ?? [], Strings.text(.menuZoom))
-        #expect(actions(zoom?.items ?? []) == [.imageFit, .imageActualSize, .imageZoomIn, .imageZoomOut])
-        #expect(zoom?.enabled == true)
-        #expect(submenu(video?.items ?? [], Strings.text(.menuRotate))?.enabled == true)
-        #expect(submenu(video?.items ?? [], Strings.menu360)?.enabled == true)
-        let videoActions = actions(video?.items ?? [])
-        #expect(videoActions.contains(.screenshot))
-    }
-
-    @Test func audioSubtitlesSpeedAndCastAreOffOnAPicture() {
-        let menu = MenuModel.contextMenu(picture())
-        #expect(submenu(menu, Strings.audioTracks)?.enabled == false)
-        #expect(submenu(menu, Strings.subtitlesMenu)?.enabled == false)
-        #expect(submenu(submenu(menu, Strings.playbackMenu)?.items ?? [], Strings.speedMenu)?.enabled == false)
-        #expect(submenu(menu, Strings.text(.menuCast))?.enabled == false)
-    }
-
-    @Test func aVideoMenuHasNoPictureEntries() {
-        var s = MenuState()
-        s.hasMedia = true
-        let menu = MenuModel.contextMenu(s)
-        #expect(submenu(menu, Strings.audioTracks)?.enabled == true)
-        let video = submenu(menu, Strings.videoMenu)
-        #expect(submenu(video?.items ?? [], Strings.text(.menuZoom)) == nil)
-        let playbackActions = actions(submenu(menu, Strings.playbackMenu)?.items ?? [])
-        #expect(!playbackActions.contains(.toggleSlideshow))
-    }
-
-    @Test func theSlideshowEntryNeedsMoreThanOnePictureAndShowsWhenItRuns() {
-        func entry(_ s: MenuState) -> (checked: Bool, enabled: Bool)? {
-            for case .item(.toggleSlideshow, _, let checked, let enabled, _) in submenu(MenuModel.contextMenu(s), Strings.playbackMenu)?.items ?? [] {
-                return (checked, enabled)
-            }
-            return nil
-        }
-        #expect(entry(picture())?.enabled == true)
-        #expect(entry(picture { $0.canSlideshow = false })?.enabled == false)
-        #expect(entry(picture { $0.slideshow = true })?.checked == true)
-    }
-
-    @Test func theMotionEntryFollowsTheSlideshowOnlyForAPictureWithAClip() {
-        func playback(_ s: MenuState) -> [MenuEntry] { submenu(MenuModel.contextMenu(s), Strings.playbackMenu)?.items ?? [] }
-        #expect(!actions(playback(picture())).contains(.toggleMotion))
-        #expect(!actions(playback(picture { $0.motion = true })).contains(.toggleMotion))
-        let items = playback(picture { $0.canMotion = true })
-        let order = actions(items)
-        #expect(order.firstIndex(of: .toggleMotion) == order.firstIndex(of: .toggleSlideshow).map { $0 + 1 })
-        guard case .item(_, let title, let checked, let enabled, let key)? = items.first(where: {
-            if case .item(.toggleMotion, _, _, _, _) = $0 { true } else { false }
-        }) else {
-            Issue.record("no motion entry")
-            return
-        }
-        #expect(title == Strings.text(.motionPlay) && !checked && enabled && key == nil)
-        for case .item(.toggleMotion, let playing, let on, _, _) in playback(picture { $0.canMotion = true; $0.motion = true }) {
-            #expect(playing == Strings.text(.motionStop) && !on)
-        }
-        // No picture open: nothing to offer.
-        var empty = picture { $0.canMotion = true }
-        empty.hasMedia = false
-        #expect(!actions(playback(empty)).contains(.toggleMotion))
-    }
-
     @Test func theMotionCommandOfTheMenuBarNeedsAPictureWithAClipAndHasNoKey() {
-        var c = MenuContext()
+        var c = MenuFacts()
         c.profile = mediaProfile(kind: .image, duration: 0, image: nil)
         c.canMotion = true
         #expect(!MenuRules.isEnabled(.motion, c))
@@ -348,39 +269,8 @@ import Testing
         #expect(!MenuCommand.motion.usesBareKey)
     }
 
-    @Test func theInformationEntryFollowsZoomIsNeverCheckedAndShowsNoKey() {
-        let entries = submenu(MenuModel.contextMenu(picture()), Strings.videoMenu)?.items ?? []
-        let zoomAt = entries.firstIndex { if case .submenu(let title, _, _) = $0 { title == Strings.text(.menuZoom) } else { false } }
-        guard let zoomAt, entries.indices.contains(zoomAt + 1),
-            case .item(let action, let title, let checked, let enabled, let key) = entries[zoomAt + 1]
-        else {
-            Issue.record("no entry after the zoom submenu")
-            return
-        }
-        #expect(action == .showImageInfo && title == Strings.text(.imageInfo))
-        #expect(!checked && enabled)
-        // The plain key would clash with a menu key equivalent, so the menus show none.
-        #expect(key == nil)
-    }
-
-    @Test func theInformationEntryIsOnlyForAPictureAndNotInPictureInPicture() {
-        func entry(_ s: MenuState) -> Bool? {
-            for case .item(.showImageInfo, _, _, let enabled, _) in submenu(MenuModel.contextMenu(s), Strings.videoMenu)?.items ?? [] {
-                return enabled
-            }
-            return nil
-        }
-        #expect(entry(picture()) == true)
-        #expect(entry(picture { $0.pip = true }) == false)
-        #expect(entry(picture { $0.is360 = true }) == true)
-        var video = MenuState()
-        video.hasMedia = true
-        #expect(entry(video) == nil)
-        #expect(entry(MenuState()) == nil)
-    }
-
     @Test func theInformationCommandOfTheMenuBarNeedsAPictureAndHasNoKey() {
-        var c = MenuContext()
+        var c = MenuFacts()
         #expect(!MenuRules.isEnabled(.imageInfo, c))
         c.hasMedia = true
         for kind in [MediaKind.video, .audio] {
@@ -397,30 +287,19 @@ import Testing
         #expect(!MenuCommand.imageInfo.usesBareKey)
     }
 
-    @Test func theZoomSubmenuChecksFitOrActualSize() {
-        func checks(_ view: ImageViewState?) -> [Bool] {
-            let video = submenu(MenuModel.contextMenu(picture { $0.imageView = view }), Strings.videoMenu)
-            let zoom = submenu(video?.items ?? [], Strings.text(.menuZoom))
-            return (zoom?.items ?? []).prefix(2).compactMap { if case .item(_, _, let checked, _, _) = $0 { checked } else { nil } }
-        }
-        #expect(checks(ImageViewState(scale: 0.5, fit: true, pannable: false)) == [true, false])
-        #expect(checks(ImageViewState(scale: 1, fit: false, pannable: true)) == [false, true])
-        #expect(checks(ImageViewState(scale: 2, fit: false, pannable: true)) == [false, false])
-    }
-
     @Test func theMenuBarKeysThatDoNotApplyToAPictureAreOff() {
-        var c = MenuContext()
+        var c = MenuFacts()
         c.hasMedia = true
         c.profile = mediaProfile(kind: .image, duration: 0, image: nil)
         for command in [MenuCommand.playPause, .seekForward, .seekBack, .volumeUp, .volumeDown, .mute, .speedUp, .speedDown, .speedMenu, .sleepMenu, .introMenu] {
             #expect(!MenuRules.isEnabled(command, c), "\(command)")
         }
-        c.canSlideshow = true
+        c.playlistCount = 2
         #expect(MenuRules.isEnabled(.slideshow, c))
         for command in [MenuCommand.zoomMenu, .zoomFit, .zoomActual, .zoomIn, .zoomOut] { #expect(MenuRules.isEnabled(command, c), "\(command)") }
         c.is360 = true
         #expect(!MenuRules.isEnabled(.zoomIn, c))
-        var video = MenuContext()
+        var video = MenuFacts()
         video.hasMedia = true
         for command in [MenuCommand.playPause, .seekForward, .volumeUp, .speedUp, .sleepMenu] { #expect(MenuRules.isEnabled(command, video), "\(command)") }
         #expect(!MenuRules.isEnabled(.zoomIn, video))
@@ -428,14 +307,14 @@ import Testing
 
     @Test func theGearOfAPictureHoldsRotationThe360ModeAndTheIntervalOnly() {
         var s = picture { $0.slideshowIntervalSecs = 10; $0.rotation = 90 }
-        var targets = GearPanelModel.build(.root, s).items.compactMap(\.subpanelTarget)
+        var targets = GearPanelModel.build(.root, s).rows.compactMap(\.target)
         #expect(targets == [.rotate, .view360, .slideshowInterval])
-        #expect(GearPanelModel.build(.root, s).items.compactMap(\.valueText).first == "90°")
-        #expect(GearPanelModel.build(.root, s).items.last?.valueText == Strings.seekStep(10))
+        #expect(GearPanelModel.build(.root, s).rows.compactMap(\.valueText).first == "90°")
+        #expect(GearPanelModel.build(.root, s).rows.last?.valueText == Strings.seekStep(10))
         s.profile.view360 = false
-        targets = GearPanelModel.build(.root, s).items.compactMap(\.subpanelTarget)
+        targets = GearPanelModel.build(.root, s).rows.compactMap(\.target)
         #expect(targets == [.rotate, .slideshowInterval])
-        let interval = GearPanelModel.build(.slideshowInterval, s).items
+        let interval = GearPanelModel.build(.slideshowInterval, s).rows
         #expect(interval.count == 7)
         #expect(interval.compactMap(\.checkedState).filter { $0 }.count == 1)
         #expect(interval.first { $0.checkedState == true }?.label == Strings.seekStep(10))

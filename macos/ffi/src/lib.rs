@@ -7,8 +7,8 @@
 //!
 //! - Records and enums: `PlaybackState`, `MediaInfo`, `MediaKind`, `ImageFormat`, `ImageDetails`,
 //!   `ImagePoint`, `ImageViewState`, `MediaProfile`, `KeyScope`, `KeepAwake`, `WindowLayout`, `BarSet`, `Artwork`, `SessionKind`,
-//!   `ResumePolicy`, `KindFormats`, `CommandContext`,
-//!   `CommandCapabilities`, `Command`, `CommandSituation`, `ShortcutKey`, `KeyMods`, `KeyChord`, `Track`, `TrackKind`, `Chapter`, `EndReason`,
+//!   `ResumePolicy`, `KindFormats`, `MenuState`, `MenuFacts`,
+//!   `MenuAvailability`, `MenuEntry`, `MenuAction`, `GearRow`, `Command`, `CommandSituation`, `ShortcutKey`, `KeyMods`, `KeyChord`, `Track`, `TrackKind`, `Chapter`, `EndReason`,
 //!   `SeekPrecision`, `Settings`, `SubtitleMode`, `WindowSize`, `WindowGeometry`, `Dirs`, `MpvOption`, and for 360
 //!   video `Projection`, `ProjectionKind`, `StereoLayout`, `ProjectionSource`, `ProjectionOverride`,
 //!   `ViewState`, and for two-lens cameras `DualFisheye`, `FisheyeLens`.
@@ -23,14 +23,16 @@
 //!   `mediaKinds()`, `openableFormats()`, `barSetShown(bar:framed:)`,
 //!   `mediaProfile(kind:duration:image:)`, `defaultMediaProfile()`, `keyScopeForState(hasMedia:profile:)`,
 //!   `keepAwake(hasMedia:profile:paused:eofReached:slideshow:)`,
-//!   `commandCapabilities(context:)`, `commandForKey(key:mods:scope:)`, `resolveCommand(command:situation:)`,
-//!   `menuBarChord(command:)`, `shortcutGroups()`,
+//!   `commandForKey(key:mods:scope:)`, `resolveCommand(command:situation:)`,
+//!   `menuBarChord(command:)`, `shortcutGroups()`, `contextMenuEntries(state:)`, `menuPartEntries(part:state:)`,
+//!   `menuAvailability(facts:)`, `gearContent(page:state:)`,
 //!   `isMediaFile(path:)`, `insta360TwinOf(path:)`, `nextTrackId(ids:current:allowOff:)`, `preferredLanguages()`,
 //!   `preferredLanguageOptions(current:)`, `applyPreferredLanguage(list:index:)`, `screenshotFileName(title:fallback:timestamp:)`.
 
 mod about;
 mod address;
 mod chapters;
+mod controls;
 mod error;
 mod functions;
 mod image_rules;
@@ -39,6 +41,7 @@ mod intro;
 mod listener;
 mod look;
 mod media;
+mod menu;
 mod messages;
 mod mirror;
 mod phone_remote;
@@ -66,6 +69,7 @@ mod subtitles;
 pub use about::*;
 pub use address::*;
 pub use cast::*;
+pub use controls::*;
 pub use error::*;
 pub use functions::*;
 pub use image_rules::*;
@@ -73,6 +77,7 @@ pub use input::*;
 pub use intro::*;
 pub use listener::*;
 pub use media::*;
+pub use menu::*;
 pub use messages::*;
 pub use phone_remote::*;
 pub use playback::*;

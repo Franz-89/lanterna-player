@@ -1,4 +1,5 @@
 import Foundation
+import LanternaCore
 
 /// What the bottom bar shows; built by the controls controller from the playback state
 /// (`BarView` in `windows/src/controls/bottom_bar.rs`).

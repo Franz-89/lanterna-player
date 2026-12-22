@@ -265,7 +265,7 @@ final class AutoHideTests: XCTestCase {
     func testAsksAgainWhenTheWaitIsNotOver() {
         XCTAssertEqual(AutoHide.decide(playing(idle: 0.5)), .check(after: 1.5))
         guard case .check(let after) = AutoHide.decide(playing(idle: 1.999)) else { return XCTFail("expected a check") }
-        XCTAssertEqual(after, AutoHide.minimumWait, accuracy: 1e-9)
+        XCTAssertEqual(after, 0.03, accuracy: 1e-9)
     }
 
     func testNeverHidesWhenSomethingKeepsTheControls() {

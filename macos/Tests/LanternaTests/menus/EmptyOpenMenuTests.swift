@@ -83,33 +83,36 @@ import Testing
 }
 
 @Suite struct MenuRulesTests {
-    private func enabled(_ c: MenuCommand, _ ctx: MenuContext) -> Bool { MenuRules.isEnabled(c, ctx) }
+    private func enabled(_ c: MenuCommand, _ ctx: MenuFacts) -> Bool { MenuRules.isEnabled(c, ctx) }
 
     @Test func withoutMediaOnlyTheFileAndWindowItemsWork() {
-        let ctx = MenuContext()
+        let ctx = MenuFacts()
         let on = MenuCommand.allCases.filter { enabled($0, ctx) }
-        #expect(Set(on) == [.about, .open, .openAddress, .close, .fullscreen, .alwaysOnTop, .recentMenu, .settings, .shortcuts, .sleepMenu, .introMenu, .phoneRemote])
+        #expect(Set(on) == [.about, .open, .openAddress, .close, .fullscreen, .alwaysOnTop, .recentMenu, .settings, .shortcuts, .sleepMenu, .introMenu, .phoneRemote, .volumeUp, .volumeDown, .mute])
     }
 
     @Test func pictureInPictureNeedsAFileAndFreezesAlwaysOnTop() {
-        #expect(!enabled(.pictureInPicture, MenuContext()))
-        #expect(enabled(.pictureInPicture, MenuContext(hasMedia: true)))
-        #expect(enabled(.alwaysOnTop, MenuContext()))
-        #expect(!enabled(.alwaysOnTop, MenuContext(hasMedia: true, pip: true)))
+        #expect(!enabled(.pictureInPicture, MenuFacts()))
+        #expect(enabled(.pictureInPicture, MenuFacts(hasMedia: true)))
+        #expect(enabled(.alwaysOnTop, MenuFacts()))
+        #expect(!enabled(.alwaysOnTop, MenuFacts(hasMedia: true, pip: true)))
     }
 
     @Test func playbackItemsFollowTheMedia() {
-        var ctx = MenuContext(hasMedia: true)
+        var ctx = MenuFacts(hasMedia: true)
         #expect(enabled(.playPause, ctx) && enabled(.screenshot, ctx) && enabled(.mute, ctx))
         #expect(!enabled(.nextFile, ctx) && !enabled(.previousFile, ctx))
         #expect(!enabled(.nextChapter, ctx) && !enabled(.audioTracks, ctx) && !enabled(.speedReset, ctx))
-        ctx.hasNextFile = true; ctx.chapterCount = 3; ctx.audioTrackCount = 2; ctx.speed = 1.5
-        #expect(enabled(.nextFile, ctx) && enabled(.nextChapter, ctx) && enabled(.audioTracks, ctx) && enabled(.speedReset, ctx))
+        ctx.hasNext = true; ctx.chapterCount = 3; ctx.audioCount = 2
+        #expect(enabled(.nextFile, ctx) && enabled(.nextChapter, ctx) && enabled(.audioTracks, ctx))
+        #expect(MenuRules.isEnabled(.speedReset, ctx, speed: 1.5))
+        ctx.casting = true
+        #expect(!enabled(.nextChapter, ctx) && enabled(.chaptersMenu, ctx) && !enabled(.speedUp, ctx), "a TV has no speed and no chapters")
         #expect(!enabled(.previousFile, ctx))
     }
 
     @Test func audioFilesTurnOffWhatNeedsAPicture() {
-        let ctx = MenuContext(hasMedia: true, is360: true, profile: mediaProfile(kind: .audio, duration: 0, image: nil))
+        let ctx = MenuFacts(hasMedia: true, is360: true, profile: mediaProfile(kind: .audio, duration: 0, image: nil))
         for command in [MenuCommand.loadSubtitles, .screenshot, .pictureInPicture, .aspectMenu, .projectionMenu, .projectionMode, .resetView, .fillScreen, .rotateMenu] {
             #expect(!enabled(command, ctx), "\(command) must be off for audio")
         }
@@ -121,37 +124,38 @@ import Testing
         var custom = mediaProfile(kind: .audio, duration: 0, image: nil)
         custom.screenshot = true
         custom.rotate = true
-        let partial = MenuContext(hasMedia: true, profile: custom)
+        let partial = MenuFacts(hasMedia: true, profile: custom)
         #expect(enabled(.screenshot, partial) && enabled(.rotateMenu, partial))
         #expect(!enabled(.loadSubtitles, partial) && !enabled(.pictureInPicture, partial) && !enabled(.aspectMenu, partial) && !enabled(.fillScreen, partial))
     }
 
     @Test func aMuteThatIsOnCanBeTurnedOffWhilePassthroughHasTheVolume() {
-        var ctx = MenuContext(hasMedia: true, passthrough: true)
+        var ctx = MenuFacts(hasMedia: true, passthrough: true)
         #expect(!enabled(.mute, ctx) && !enabled(.volumeUp, ctx) && !enabled(.volumeDown, ctx))
         ctx.muted = true
         #expect(enabled(.mute, ctx), "turning mute off is always allowed")
         #expect(!enabled(.volumeUp, ctx) && !enabled(.volumeDown, ctx))
-        #expect(enabled(.mute, MenuContext(hasMedia: true)))
+        #expect(enabled(.mute, MenuFacts(hasMedia: true)))
     }
 
     @Test func castingNeedsAFileThatIsNotAnAddress() {
-        var ctx = MenuContext(hasMedia: true)
+        var ctx = MenuFacts(hasMedia: true)
         #expect(enabled(.castMenu, ctx))
         ctx.address = true
         #expect(!enabled(.castMenu, ctx))
-        #expect(!enabled(.castMenu, MenuContext()))
+        #expect(!enabled(.castMenu, MenuFacts()))
     }
 
-    @Test func settingsAreAlwaysAvailable() {
-        #expect(enabled(.settings, MenuContext(hasMedia: true)))
-        #expect(enabled(.settings, MenuContext()))
+    @Test func thePanelsAreOffInTheCompactWindow() {
+        #expect(enabled(.settings, MenuFacts(hasMedia: true)))
+        #expect(enabled(.settings, MenuFacts()))
+        #expect(!enabled(.settings, MenuFacts(hasMedia: true, pip: true)) && !enabled(.about, MenuFacts(hasMedia: true, pip: true)))
     }
 
     @Test func bareKeyItemsNeedThePlayerWindow() {
-        let ctx = MenuContext(hasMedia: true, playerWindowIsKey: false)
-        #expect(!enabled(.playPause, ctx) && !enabled(.volumeUp, ctx))
-        #expect(enabled(.screenshot, ctx) && enabled(.open, ctx))
+        func behind(_ command: MenuCommand) -> Bool { MenuRules.isEnabled(command, MenuFacts(hasMedia: true), playerWindowIsKey: false) }
+        #expect(!behind(.playPause) && !behind(.volumeUp))
+        #expect(behind(.screenshot) && behind(.open))
     }
 }
 

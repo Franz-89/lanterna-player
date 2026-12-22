@@ -211,7 +211,7 @@ impl Player {
     }
 
     /// The log colour conversion of the loaded file as text: `off`, the id of a format from
-    /// `log_color_formats()`, or `lut:` followed by the path of a `.cube` file.
+    /// the core's `LogProfile`, or `lut:` followed by the path of a `.cube` file.
     pub fn log_colors(&self) -> String {
         self.inner.log_colors().id()
     }

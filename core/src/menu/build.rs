@@ -1,16 +1,15 @@
 //! The context menu and its parts.
 
-use super::text::{Ctx, sleep_action_id};
+use super::text::{Ctx, ab_menu_id, sleep_action_id};
 use super::{Action, Aspect, CastMenu, Entry, MenuState, PROJECTIONS, REPEAT_MODES, tracks};
 use crate::AbLoop;
 use crate::common::messages;
-use crate::common::time_format::format_clock;
 use crate::image::{ActualSizeStep, actual_size_step};
 use crate::input::{Command, Platform, Texts};
 use crate::media::commands::{ROTATIONS, SPEEDS};
 use crate::media::log_video::{LogColors, LogProfile};
 use crate::media::profile::{BarSet, KeyScope};
-use crate::media::sleep::{LADDER, SleepAction, SleepSetting};
+use crate::media::sleep::{LADDER, SleepAction};
 use crate::settings::choices::RECENT_MENU_LIMIT;
 
 /// A list of the context menu that a menu bar shows as a menu of its own.
@@ -138,18 +137,13 @@ fn playback(c: &Ctx) -> Vec<Entry> {
         BarSet::Picture => picture_playback(c),
         BarSet::Timeline | BarSet::Compact => Vec::new(),
     };
-    let ab_label = match s.ab_loop {
-        AbLoop::Off => "menu_repeat_ab",
-        AbLoop::Point(_) => "menu_set_point_b",
-        AbLoop::Range(_, _) => "menu_clear_ab",
-    };
     items.extend([
         Entry::submenu(c.text("menu_speed"), can.speed, speeds(c)),
         Entry::submenu(c.text("menu_repeat"), can.repeat, repeat_modes(c))
             .with_keys(c.keys(&[Command::CycleRepeat])),
         Entry::check(
             Action::RepeatAb,
-            c.text(ab_label),
+            c.text(ab_menu_id(s.ab_loop)),
             s.ab_loop != AbLoop::Off,
             can.repeat_ab,
         )
@@ -167,16 +161,9 @@ fn playback(c: &Ctx) -> Vec<Entry> {
         items.push(Entry::submenu(c.text("menu_intro"), true, intro(c)));
     }
     if can.sleep_timer {
-        let title = match s.sleep.setting {
-            SleepSetting::Off => c.text("menu_sleep_timer"),
-            setting => c.fill(
-                "menu_sleep_timer_on",
-                "value",
-                &c.sleep_state(setting, s.sleep.minutes_left),
-            ),
-        };
         items.push(
-            Entry::submenu(title, true, sleep(c)).with_keys(c.keys(&[Command::CycleSleepTimer])),
+            Entry::submenu(c.sleep_menu_title(), true, sleep(c))
+                .with_keys(c.keys(&[Command::CycleSleepTimer])),
         );
     }
     items.push(Entry::check(
@@ -315,7 +302,7 @@ pub(super) fn chapters(c: &Ctx, times: bool) -> Vec<Entry> {
             )
             .when(!c.s.facts.casting);
             if times {
-                entry.with_detail(format_clock(chapter.start))
+                entry.with_detail(c.clock(chapter.start))
             } else {
                 entry
             }
@@ -327,7 +314,7 @@ pub(super) fn chapters(c: &Ctx, times: bool) -> Vec<Entry> {
 fn intro(c: &Ctx) -> Vec<Entry> {
     let intro = c.s.intro;
     let end = match intro.start_at {
-        Some(at) => c.fill("intro_mark_end_from", "time", &format_clock(at)),
+        Some(at) => c.fill("intro_mark_end_from", "time", &c.clock(at)),
         None => c.text("intro_mark_end"),
     };
     vec![

@@ -239,6 +239,24 @@ impl From<ProjectionOverride> for lc::ProjectionOverride {
     }
 }
 
+impl From<lc::ProjectionOverride> for ProjectionOverride {
+    fn from(o: lc::ProjectionOverride) -> Self {
+        match o {
+            lc::ProjectionOverride::Flat => ProjectionOverride::Flat,
+            lc::ProjectionOverride::Equirectangular { stereo } => {
+                ProjectionOverride::Equirectangular {
+                    stereo: stereo.into(),
+                }
+            }
+            lc::ProjectionOverride::Equirectangular180 { stereo } => {
+                ProjectionOverride::Equirectangular180 {
+                    stereo: stereo.into(),
+                }
+            }
+        }
+    }
+}
+
 /// Where the 360 view is looking. Degrees; `fov` is the horizontal field of view (30 to 120).
 #[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
 pub struct ViewState {

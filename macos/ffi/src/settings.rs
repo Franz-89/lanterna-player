@@ -78,15 +78,7 @@ pub enum Repeat {
     Folder,
 }
 
-impl From<Repeat> for lc::Repeat {
-    fn from(r: Repeat) -> Self {
-        match r {
-            Repeat::Off => lc::Repeat::Off,
-            Repeat::File => lc::Repeat::File,
-            Repeat::Folder => lc::Repeat::Folder,
-        }
-    }
-}
+mirror_enum!(lc::Repeat, Repeat; Off, File, Folder);
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct Settings {
