@@ -64,11 +64,13 @@ enum KeyAction: Equatable {
     case imageResetView
     /// R / ⇧R (images): a quarter turn clockwise (+1) or counterclockwise (−1).
     case rotateStep(Int)
+    /// I (images): opens or closes the information panel of the picture.
+    case showImageInfo
 
     /// The mode the key acts in: images have their own keys, video and the empty window the timed ones.
     var scope: KeyScope {
         switch self {
-        case .toggleSlideshow, .imageToggleActualSize, .imageZoom, .imageResetView, .rotateStep: .image
+        case .toggleSlideshow, .imageToggleActualSize, .imageZoom, .imageResetView, .rotateStep, .showImageInfo: .image
         case .togglePause, .toggleFullscreen, .leaveFullscreen, .frameOrMinute, .frameStep, .nextFile, .previousFile,
              .pasteAddress, .showContextMenu: .any
         default: .timed
@@ -113,8 +115,8 @@ enum KeyMap {
         return found
     }
 
-    /// The keys of images: previous and next picture, the slideshow, zoom and rotation. They shadow the keys of the
-    /// same name in video (arrows, Space, Z, R, + and −).
+    /// The keys of images: previous and next picture, the slideshow, zoom, rotation and the information. They shadow
+    /// the keys of the same name in video (arrows, Space, Z, R, I, + and −).
     private static func imageAction(keyCode: UInt16, characters: String?, modifiers mods: NSEvent.ModifierFlags) -> KeyAction? {
         let plain = mods.isEmpty, shift = mods == [.shift]
         if plain {
@@ -137,6 +139,7 @@ enum KeyMap {
         switch key {
         case "z": return plain ? .imageToggleActualSize : nil
         case "r": return .rotateStep(plain ? 1 : -1)
+        case "i": return plain ? .showImageInfo : nil
         default: return nil
         }
     }

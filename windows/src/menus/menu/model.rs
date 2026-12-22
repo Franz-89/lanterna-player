@@ -111,6 +111,7 @@ pub enum Action {
     OpenFile,
     OpenAddress,
     ShowStatistics,
+    ShowImageInfo,
     PhoneRemote,
     VolumePassthrough,
     OpenRecent(PathBuf),

@@ -5,9 +5,9 @@ description: What the window does while a photo or an animation is open - image 
 tags: [windows, macos, linux, image, ui, input]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T08:52:12+01:00
+timestamp: 2026-12-22T10:55:02+01:00
 covers: [macos/ffi/src/image_rules.rs, macos/ffi/src/image_rules/**, windows/src/image_mode.rs, windows/src/image_mode/**, macos/Sources/Lanterna/image_mode/**, macos/Tests/LanternaTests/image_mode/**, linux/src/image_mode.rs, linux/src/image_mode/**]
-src_hash: 0a669b0aaadf
+src_hash: 994f2d7e7526
 ---
 PURPOSE: give photos their own controls in the same window, with the code beside the video code and every zoom, timing and stepping rule left in core (features/image-formats).
 ENTRY: Windows `App::set_image_mode` (windows/src/image_mode/mode.rs), called on load and close; gestures and commands in image_mode/view.rs; bar switch `Ui::set_image_mode` in image_mode/ui_image.rs.
@@ -17,8 +17,8 @@ FLOW:
 1. `on_loaded` → `set_audio_mode` → `set_image_mode(kind == Image)`: leaves PiP, `WindowState::image`, bar to `BarMode::Image` or `Full`.
 2. Wheel, drag, key, bar button or menu → `App::zoom_image*`, `image_pan_move`, `toggle_image_actual_size`, `rotate_image_step`, `toggle_slideshow` → `Player` → OSD from `image_view()` → `sync_bar`.
 3. `PlaybackState::slideshow` changes → OSD started/stopped, button state, sleep guard.
-CONTRACT: bar (`compute_image_layout` in windows/src/controls/bottom_bar.rs, `BarLayout.imageLayout` on macOS, `compute_image_layout` in linux/src/controls/layout/image.rs): Previous, Next, PlayPause (animations), Elapsed + Seek + Total (timeline only), Zoom, Rotate, Slideshow, Settings, Fullscreen. Without timeline bar is as wide as its content. Hiding order when narrow: Total, Elapsed, Rotate, Zoom, Previous with Next.
-- Keys (`KeyScope::Image`; Ctrl is Command on macOS): Left/Right previous/next, Space slideshow, Z fit/actual size, +/- (also with Ctrl) zoom 1.25, Ctrl+0 fit, R / Shift+R rotate. K, comma, period and Shift+arrows act on animations.
+CONTRACT: bar (`compute_image_layout` in windows/src/controls/bottom_bar.rs, `BarLayout.imageLayout` on macOS, `compute_image_layout` in linux/src/controls/layout/image.rs): Previous, Next, PlayPause (animations), Elapsed + Seek + Total (timeline only), Zoom, Rotate, Slideshow, Info, Settings, Fullscreen. Without timeline bar is as wide as its content. Hiding order when narrow: Total, Elapsed, Info, Rotate, Zoom, Previous with Next.
+- Keys (`KeyScope::Image`; Ctrl is Command on macOS): Left/Right previous/next, Space slideshow, Z fit/actual size, +/- (also with Ctrl) zoom 1.25, Ctrl+0 fit, R / Shift+R rotate, I information panel (features/image-info). K, comma, period and Shift+arrows act on animations.
 - Wheel 1.2 per notch at pointer (`core/src/image/steps.rs`, covered by features/image-formats: `key_zoom_factor`, `wheel_zoom_factor`, `zoom_percent`, `rotation_after`, `actual_size_step` with the 0.005 tolerance; Swift gets them as `imageKeyZoomFactor` etc.). The menu's Actual size goes to 1:1 and stays there (`ActualSizeStep`) on all three apps. Drag moves an enlarged picture, else the window. Double click = fullscreen.
 RULES:
 - `KeyScope` (core/src/media/profile.rs): `Any`, `Timed` (video, audio, 360 view, nothing open), `Image` (`zoom_pan` and no 360 view). One key may appear once per scope.

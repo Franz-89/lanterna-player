@@ -331,7 +331,6 @@ fn image_scope_maps_every_image_binding_and_silences_timed_only_keys() {
         (key('H'), SHIFT),
         (key('B'), NONE),
         (key('D'), NONE),
-        (key('I'), NONE),
         (VK_BACK, NONE),
         (VK_PRIOR, NONE),
         (VK_NEXT, NONE),
@@ -602,4 +601,34 @@ fn the_wheel_zooms_a_flat_image_for_both_plain_and_ctrl_and_is_volume_on_flat_vi
             assert_eq!(wheel_target(false, false, ctrl, over), WheelTarget::Volume);
         }
     }
+}
+
+#[test]
+fn i_opens_the_picture_information_only_in_the_image_scope() {
+    assert_eq!(
+        map_key(key('I'), NONE, false, IMAGE),
+        Some(Command::ShowImageInfo)
+    );
+    // The video scope keeps I for picture-in-picture; Ctrl+I stays statistics in both.
+    assert_eq!(
+        map_key(key('I'), NONE, false, TIMED),
+        Some(Command::TogglePip)
+    );
+    for scope in [TIMED, IMAGE] {
+        assert_eq!(
+            map_key(key('I'), CTRL, false, scope),
+            Some(Command::ShowStatistics)
+        );
+    }
+}
+
+#[test]
+fn the_shortcuts_panel_lists_the_picture_information_under_images() {
+    strings::set_language(strings::Lang::En);
+    let row = BINDINGS
+        .iter()
+        .find(|b| b.command == Command::ShowImageInfo)
+        .expect("a binding");
+    assert_eq!(row.topic, Topic::Images);
+    assert_eq!(strings::text(row.text), "Image information");
 }

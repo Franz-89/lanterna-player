@@ -412,6 +412,22 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
     ];
     if s.profile.zoom_pan {
         video_items.insert(1, zoom_submenu(s, scope));
+        // Right after Zoom, with the other picture entries. The key is shown only where it acts:
+        // a 360 picture is in the timed scope, where I is Picture-in-Picture.
+        let info_label = if scope == KeyScope::Image {
+            menu_keys_in(i18n::text(Key::ImageInfo), &[Command::ShowImageInfo], scope)
+        } else {
+            i18n::text(Key::ImageInfo).to_owned()
+        };
+        video_items.insert(
+            2,
+            plain(
+                Action::ShowImageInfo,
+                info_label,
+                s.has_media && !s.pip,
+                None,
+            ),
+        );
     }
     let has_video_menu = can.aspect
         || can.fill_screen

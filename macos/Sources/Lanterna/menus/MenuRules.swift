@@ -39,6 +39,8 @@ enum MenuCommand: CaseIterable {
     case projectionMenu, projectionMode, resetView
     /// Playback > "Slideshow", and Video > "Zoom" with its four entries (pictures).
     case slideshow, zoomMenu, zoomFit, zoomActual, zoomIn, zoomOut
+    /// Video > "Information": the information panel of the picture.
+    case imageInfo
 
     /// Commands whose menu key is a bare key (arrows, Space, brackets...). They would swallow typing in
     /// another window's field, so they only work while the player window is the key window.
@@ -102,6 +104,7 @@ enum MenuRules {
         case .sleepMenu, .introMenu: return !(c.hasMedia && c.profile.slideshow)
         case .slideshow: return c.hasMedia && c.canSlideshow
         case .zoomMenu, .zoomFit, .zoomActual, .zoomIn, .zoomOut: return c.hasMedia && c.profile.zoomPan && !c.is360
+        case .imageInfo: return ImageInfoPanel.offered(hasMedia: c.hasMedia, profile: c.profile) && !c.pip
         case .playPause: return c.hasMedia && c.profile.playPause
         case .seekForward, .seekBack: return c.hasMedia && c.profile.timeline
         case .speedUp, .speedDown, .speedMenu: return c.hasMedia && c.profile.speed

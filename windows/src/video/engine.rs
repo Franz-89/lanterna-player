@@ -46,6 +46,12 @@ pub enum CoreEvent {
     Error(String),
     AddressError(String),
     AddressPicked(windows::core::Result<Option<String>>),
+    /// The rows of the information panel, read for the picture at the path.
+    ImageInfo(
+        Arc<AtomicBool>,
+        String,
+        Option<Vec<lanterna_core::image::InfoRow>>,
+    ),
     Statistics(
         Arc<AtomicBool>,
         Option<Box<lanterna_core::engine::player::PlaybackStatistics>>,

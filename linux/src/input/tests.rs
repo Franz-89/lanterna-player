@@ -214,6 +214,30 @@ fn i_toggles_picture_in_picture() {
 }
 
 #[test]
+fn i_opens_the_picture_information_only_in_the_picture_scope() {
+    assert_eq!(
+        map_image_key(c('i'), NONE, false),
+        Some(Command::ShowImageInfo)
+    );
+    // The other scopes keep I for picture-in-picture; Ctrl+I stays the statistics in both.
+    assert_eq!(map_key(c('i'), NONE, false), Some(Command::TogglePip));
+    for map in [map_key, map_image_key] {
+        assert_eq!(map(c('i'), CTRL, false), Some(Command::ShowStatistics));
+    }
+}
+
+#[test]
+fn the_shortcuts_list_the_picture_information_under_images() {
+    i18n::set_language(i18n::Lang::En);
+    let row = BINDINGS
+        .iter()
+        .find(|b| b.command == Command::ShowImageInfo)
+        .expect("a binding");
+    assert_eq!(row.topic, Topic::Images);
+    assert_eq!(i18n::text(row.text), "Image information");
+}
+
+#[test]
 fn only_seeking_and_volume_repeat() {
     for cmd in [
         Command::SeekStep(1),
@@ -601,7 +625,6 @@ fn keys_that_mean_nothing_for_a_picture_map_to_nothing() {
         c('b'),
         c('x'),
         c('t'),
-        c('i'),
         c('['),
         c('1'),
         Key::Up,
@@ -658,6 +681,10 @@ fn tooltips_name_the_key_of_the_scope() {
     assert_eq!(
         tooltip_key(Command::RotateStep(1), KeyScope::Image).as_deref(),
         Some("r")
+    );
+    assert_eq!(
+        tooltip_key(Command::ShowImageInfo, KeyScope::Image).as_deref(),
+        Some("i")
     );
     // A picture-only command has no key in the video scope.
     assert_eq!(tooltip_key(Command::ToggleSlideshow, KeyScope::Timed), None);

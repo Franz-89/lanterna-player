@@ -684,6 +684,14 @@ pub static BINDINGS: &[Binding] = &[
         Text::ShortcutZoomToggle,
     ),
     row(
+        letter('I'),
+        Plain,
+        Image,
+        C::ShowImageInfo,
+        T::Images,
+        Text::ShortcutImageInfo,
+    ),
+    row(
         VK_OEM_PLUS,
         Ctrl,
         Image,

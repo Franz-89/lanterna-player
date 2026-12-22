@@ -43,6 +43,10 @@ fn picture_buttons_name_what_they_do_with_the_key_of_the_picture_scope() {
         image_tip(WidgetId::Slideshow, |v| v.slideshow = true).as_deref(),
         Some("Stop slideshow (Space)")
     );
+    assert_eq!(
+        image_tip(WidgetId::Info, |_| {}).as_deref(),
+        Some("Information (i)")
+    );
     // The arrows move through the folder in the picture scope.
     assert_eq!(
         image_tip(WidgetId::Previous, |_| {}).as_deref(),

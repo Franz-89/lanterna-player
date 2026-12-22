@@ -409,6 +409,7 @@ impl App {
             Action::OpenFile => self.execute(Command::OpenFile),
             Action::OpenAddress => self.execute(Command::OpenAddress),
             Action::ShowStatistics => self.execute(Command::ShowStatistics),
+            Action::ShowImageInfo => self.execute(Command::ShowImageInfo),
             Action::PhoneRemote => self.open_phone_remote(),
             Action::VolumePassthrough => {}
             Action::OpenRecent(path) if self.settings.remember_recent => self.open_path(path),

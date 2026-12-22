@@ -44,15 +44,8 @@ fn yes_no(value: bool) -> &'static str {
 /// row per fact. Without a snapshot every fact is a dash and the button is off.
 pub fn statistics_rows(stats: Option<&PlaybackStatistics>) -> Vec<Row> {
     let get = |read: fn(&PlaybackStatistics) -> Option<String>| stats.and_then(read);
-    let row = |id, label: Key, value: Option<String>| Row {
-        id,
-        label: i18n::text(label),
-        hint: None,
-        detail: None,
-        disabled: Vec::new(),
-        control: Control::Info {
-            value: value.unwrap_or_else(|| DASH.into()),
-        },
+    let row = |id, label: Key, value: Option<String>| {
+        Row::info(id, i18n::text(label), value.unwrap_or_else(|| DASH.into()))
     };
     vec![
         Row {
@@ -179,10 +172,10 @@ pub fn report(rows: &[Row]) -> String {
     report
 }
 
-/// Whether a snapshot read for the load that began at `read_for` belongs to the open file, the
-/// one that began at `open`. Compared by load, not by path: the same file opened again is
-/// another load.
-pub fn snapshot_is_current(read_for: Option<Instant>, open: Option<Instant>) -> bool {
+/// Whether a read (the statistics, the information of a picture) made for the load that began at
+/// `read_for` belongs to the open file, the one that began at `open`. Compared by load, not by
+/// path: the same file opened again is another load.
+pub fn read_is_current(read_for: Option<Instant>, open: Option<Instant>) -> bool {
     read_for.is_some() && read_for == open
 }
 
@@ -258,7 +251,7 @@ impl Inner {
             return;
         }
         let open = self.controller.media().map(|m| m.loaded_at);
-        let current = snapshot.filter(|_| snapshot_is_current(loaded_at, open));
+        let current = snapshot.filter(|_| read_is_current(loaded_at, open));
         self.set_statistics_rows(current);
     }
 

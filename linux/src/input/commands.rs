@@ -385,6 +385,7 @@ impl Inner {
             Command::ImageZoom(steps) => self.zoom_image_by_key(steps),
             Command::ImageResetView => self.reset_image_view(),
             Command::RotateStep(steps) => self.rotate_image_step(steps),
+            Command::ShowImageInfo => self.toggle_image_info(),
             Command::MoveFocus { backwards } => self.move_focus(backwards),
             Command::ActivateFocused => {
                 let focus = self.s.borrow().focus;
@@ -457,6 +458,7 @@ impl Inner {
                 p.zoom_pan
             }
             Command::RotateStep(_) => p.rotate,
+            Command::ShowImageInfo => p.zoom_pan,
             _ => true,
         }
     }

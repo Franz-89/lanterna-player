@@ -80,6 +80,21 @@ import Testing
         #expect(action(255, "0", .command, .timed) == nil)
     }
 
+    @Test func iOpensThePictureInformationOnlyInTheImageScope() {
+        #expect(action(255, "i", [], .image) == .showImageInfo)
+        // In video the same key is Picture-in-Picture; ⌘I is the statistics, a menu key that the key map leaves alone.
+        #expect(action(255, "i", [], .timed) == .togglePip)
+        for scope in [KeyScope.image, .timed] {
+            #expect(action(255, "i", .command, scope) == nil)
+            #expect(action(255, "i", .shift, scope) == nil)
+        }
+        #expect(KeyAction.showImageInfo.scope == .image)
+        #expect(!KeyAction.showImageInfo.repeats)
+        let row = KeyBindings.all.first { $0.text == .shortcutImageInfo }
+        #expect(row?.topic == .images && row?.scope == .image)
+        #expect(row?.chord == KeyChord.char("i"))
+    }
+
     @Test func keysThatMeanNothingOnAPictureDoNothing() {
         for (code, chars) in [(UInt16(125), nil), (126, nil), (255, "m"), (255, "j"), (255, "s"), (255, "a"), (255, "b"), (255, "5"), (255, ">")]
             as [(UInt16, String?)]
@@ -108,7 +123,7 @@ import Testing
 
     @Test func noKeyIsBoundTwiceInOneModeAndEveryImageRowIsInTheImagesTopic() {
         let images = KeyBindings.all.filter { $0.topic == .images }
-        #expect(images.count == 11)
+        #expect(images.count == 12)
         #expect(images.allSatisfy { $0.scope == .image })
         #expect(KeyBindings.all.contains { $0.text == .shortcutSlideshow })
         #expect(KeyTopic.images.title == Strings.text(.imageFiles))
@@ -129,7 +144,7 @@ import Testing
 
     private func contentWidth(playPause: Bool) -> CGFloat {
         let lw = 2 * Theme.buttonSize + Theme.barButtonGap + (playPause ? Theme.barButtonGap + Theme.playSize : 0)
-        let rw = 5 * Theme.buttonSize + 4 * Theme.barButtonGap
+        let rw = 6 * Theme.buttonSize + 5 * Theme.barButtonGap
         return Theme.barPad + lw + Theme.barGroupGap + rw + Theme.barPad
     }
 
@@ -140,25 +155,25 @@ import Testing
             #expect(layout.frames[.seek] == nil && layout.frames[.elapsed] == nil && layout.frames[.total] == nil)
             #expect(layout.frames[.mute] == nil && layout.frames[.volume] == nil && layout.frames[.subtitles] == nil)
             #expect((layout.frames[.playPause] != nil) == playPause)
-            for item in [BarItem.previous, .next, .zoom, .rotate, .slideshow, .settings, .fullscreen] {
+            for item in [BarItem.previous, .next, .zoom, .rotate, .slideshow, .info, .settings, .fullscreen] {
                 #expect(layout.frames[item] != nil, "\(item)")
             }
             for rect in layout.frames.values { #expect(rect.minX >= 0 && rect.maxX <= layout.width + 0.01) }
         }
     }
 
-    @Test func theOrderOfThePictureControlsIsPreviousNextPlayPauseThenZoomRotateSlideshowSettingsFullscreen() {
+    @Test func theOrderOfThePictureControlsIsPreviousNextPlayPauseThenZoomRotateSlideshowInfoSettingsFullscreen() {
         let order = BarLayout.imageLayout(params(960, playPause: true)).frames.sorted { $0.value.minX < $1.value.minX }.map(\.key)
-        #expect(order == [.previous, .next, .playPause, .zoom, .rotate, .slideshow, .settings, .fullscreen])
+        #expect(order == [.previous, .next, .playPause, .zoom, .rotate, .slideshow, .info, .settings, .fullscreen])
     }
 
-    @Test func aNarrowBarHidesTotalElapsedRotateZoomThenPreviousAndNext() {
+    @Test func aNarrowBarHidesTotalElapsedInfoRotateZoomThenPreviousAndNext() {
         let full = BarLayout.imageLayout(params(Theme.barMaxW, playPause: true, timeline: true))
-        for item in [BarItem.elapsed, .seek, .total, .previous, .next, .playPause, .zoom, .rotate, .slideshow, .settings, .fullscreen] {
+        for item in [BarItem.elapsed, .seek, .total, .previous, .next, .playPause, .zoom, .rotate, .slideshow, .info, .settings, .fullscreen] {
             #expect(full.frames[item] != nil, "\(item)")
         }
         #expect(full.width == Theme.barMaxW)
-        let watched: [BarItem] = [.total, .elapsed, .rotate, .zoom, .previous]
+        let watched: [BarItem] = [.total, .elapsed, .info, .rotate, .zoom, .previous]
         var dropped: [BarItem] = []
         for w in stride(from: Int(Theme.barMaxW), through: 200, by: -1) {
             let layout = BarLayout.imageLayout(params(CGFloat(w), playPause: true, timeline: true))
@@ -167,6 +182,21 @@ import Testing
             for item in [BarItem.slideshow, .settings, .fullscreen] { #expect(layout.frames[item] != nil, "\(item) at \(w)") }
         }
         #expect(dropped == watched)
+    }
+
+    @Test func withoutATimelineANarrowBarLosesTheInformationButtonFirst() {
+        let width = contentWidth(playPause: true)
+        let exact = BarLayout.imageLayout(params(width, playPause: true))
+        #expect(exact.frames[.info] != nil && exact.frames[.rotate] != nil)
+        let narrower = BarLayout.imageLayout(params(width - 1, playPause: true))
+        #expect(narrower.frames[.info] == nil)
+        for item in [BarItem.rotate, .zoom, .previous, .next, .slideshow, .settings, .fullscreen] {
+            #expect(narrower.frames[item] != nil, "\(item)")
+        }
+    }
+
+    @Test func theInformationButtonIsOnlyOnThePictureBar() {
+        #expect(BarLayout.frames(BarLayoutParams(width: 960, mode: .full))[.info] == nil)
     }
 
     @Test func theBarModeHasTheFullBarsHeight() {
@@ -241,6 +271,55 @@ import Testing
         #expect(entry(picture())?.enabled == true)
         #expect(entry(picture { $0.canSlideshow = false })?.enabled == false)
         #expect(entry(picture { $0.slideshow = true })?.checked == true)
+    }
+
+    @Test func theInformationEntryFollowsZoomIsNeverCheckedAndShowsNoKey() {
+        let entries = submenu(MenuModel.contextMenu(picture()), Strings.videoMenu)?.items ?? []
+        let zoomAt = entries.firstIndex { if case .submenu(let title, _, _) = $0 { title == Strings.text(.menuZoom) } else { false } }
+        guard let zoomAt, entries.indices.contains(zoomAt + 1),
+            case .item(let action, let title, let checked, let enabled, let key) = entries[zoomAt + 1]
+        else {
+            Issue.record("no entry after the zoom submenu")
+            return
+        }
+        #expect(action == .showImageInfo && title == Strings.text(.imageInfo))
+        #expect(!checked && enabled)
+        // The plain key would clash with a menu key equivalent, so the menus show none.
+        #expect(key == nil)
+    }
+
+    @Test func theInformationEntryIsOnlyForAPictureAndNotInPictureInPicture() {
+        func entry(_ s: MenuState) -> Bool? {
+            for case .item(.showImageInfo, _, _, let enabled, _) in submenu(MenuModel.contextMenu(s), Strings.videoMenu)?.items ?? [] {
+                return enabled
+            }
+            return nil
+        }
+        #expect(entry(picture()) == true)
+        #expect(entry(picture { $0.pip = true }) == false)
+        #expect(entry(picture { $0.is360 = true }) == true)
+        var video = MenuState()
+        video.hasMedia = true
+        #expect(entry(video) == nil)
+        #expect(entry(MenuState()) == nil)
+    }
+
+    @Test func theInformationCommandOfTheMenuBarNeedsAPictureAndHasNoKey() {
+        var c = MenuContext()
+        #expect(!MenuRules.isEnabled(.imageInfo, c))
+        c.hasMedia = true
+        for kind in [MediaKind.video, .audio] {
+            c.profile = mediaProfile(kind: kind, duration: 100, image: nil)
+            #expect(!MenuRules.isEnabled(.imageInfo, c), "\(kind)")
+        }
+        c.profile = mediaProfile(kind: .image, duration: 0, image: nil)
+        #expect(MenuRules.isEnabled(.imageInfo, c))
+        c.is360 = true
+        #expect(MenuRules.isEnabled(.imageInfo, c))
+        c.pip = true
+        #expect(!MenuRules.isEnabled(.imageInfo, c))
+        #expect(MenuKey.of(.imageInfo) == nil)
+        #expect(!MenuCommand.imageInfo.usesBareKey)
     }
 
     @Test func theZoomSubmenuChecksFitOrActualSize() {

@@ -781,3 +781,25 @@ fn the_phone_remote_panel_describes_its_qr_code_with_the_link() {
         Some("192.168.1.9")
     );
 }
+
+#[test]
+fn the_information_button_is_a_switch_named_after_its_panel_and_on_while_it_is_open() {
+    let mut m = playing();
+    m.bar.set_image(true);
+    let mut view = BarView {
+        has_media: true,
+        profile: lanterna_core::MediaProfile::for_kind(lanterna_core::MediaKind::Image),
+        ..BarView::default()
+    };
+    m.bar.apply_view(&view);
+    let specs = describe(&m, 1280.0, 720.0);
+    let info = find(&specs, Key::Bar(WidgetId::Info));
+    assert_eq!(info.role, Role::Switch);
+    assert_eq!(info.name, i18n::text(i18n::Key::ImageInfo));
+    assert_eq!(info.checked, Some(false));
+    assert!(info.enabled && info.focusable);
+    view.image_info_open = true;
+    m.bar.apply_view(&view);
+    let specs = describe(&m, 1280.0, 720.0);
+    assert_eq!(find(&specs, Key::Bar(WidgetId::Info)).checked, Some(true));
+}

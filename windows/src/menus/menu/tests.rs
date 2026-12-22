@@ -1381,3 +1381,43 @@ fn image_menu_has_navigation_slideshow_zoom_rotate_360_screenshot_and_disables_s
         Entry::Submenu { enabled: false, .. }
     ));
 }
+
+#[test]
+fn picture_information_entry_is_offered_for_a_picture_and_not_for_a_video() {
+    strings::set_language(strings::Lang::En);
+    let mut s = MenuState {
+        has_media: true,
+        profile: MediaProfile::for_kind(MediaKind::Image),
+        ..MenuState::default()
+    };
+    let menu = build(&s);
+    assert!(matches!(
+        item_with(items(&menu, 3), Action::ShowImageInfo),
+        Entry::Item { enabled: true, checked: false, label, .. } if label == "Information\tI"
+    ));
+    // It sits right after Zoom, with the other picture entries.
+    let video = items(&menu, 3);
+    let at = |pred: &dyn Fn(&Entry) -> bool| video.iter().position(pred).unwrap();
+    let zoom =
+        at(&|e| matches!(e, Entry::Submenu { label, .. } if label == strings::text(Key::MenuZoom)));
+    let info = at(&|e| {
+        matches!(
+            e,
+            Entry::Item {
+                action: Action::ShowImageInfo,
+                ..
+            }
+        )
+    });
+    assert_eq!(info, zoom + 1);
+
+    s.profile = MediaProfile::for_kind(MediaKind::Video);
+    let menu = build(&s);
+    assert!(!items(&menu, 3).iter().any(|e| matches!(
+        e,
+        Entry::Item {
+            action: Action::ShowImageInfo,
+            ..
+        }
+    )));
+}

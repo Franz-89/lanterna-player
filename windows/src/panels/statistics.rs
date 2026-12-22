@@ -9,9 +9,8 @@ use lanterna_core::engine::player::PlaybackStatistics;
 
 use crate::app::{App, TIMER_STATISTICS};
 use crate::controls::osd::Osd;
-use crate::draw::SettingsUi;
 use crate::panels::overlay::OverlayKind;
-use crate::panels::settings::settings_panel::{Control, Row, RowId, SettingsPanel};
+use crate::panels::settings::settings_panel::{Control, Row, RowId};
 use crate::platform::clipboard;
 use crate::strings::{self, Key};
 use crate::video::engine::CoreEvent;
@@ -23,12 +22,7 @@ impl App {
         } else if self.has_media && !self.win.is_pip() && self.ui.is_some() {
             self.show_overlay(OverlayKind::Statistics, |app| {
                 app.statistics_poll = Some(Arc::new(AtomicBool::new(true)));
-                app.with_ui(|ui| {
-                    let height = ui.settings_rect_px().h / ui.scale;
-                    let mut panel = SettingsPanel::new(statistics_rows(None), height);
-                    panel.title = Key::StatisticsTitle;
-                    ui.replace_overlay(|_, t| SettingsUi::bare(panel, t))
-                });
+                app.install_rows_panel(statistics_rows(None), Key::StatisticsTitle);
                 app.poll_statistics();
                 // SAFETY: timer for this live main window, removed when the overlay closes.
                 unsafe { SetTimer(Some(app.hwnd), TIMER_STATISTICS, 1000, None) };
@@ -112,14 +106,12 @@ fn statistics_rows(stats: Option<&PlaybackStatistics>) -> Vec<Row> {
             Key::SettingNo
         })
     };
-    let row = |id, label, value: Option<String>| Row {
-        id,
-        label: strings::text(label),
-        hint: None,
-        detail: None,
-        control: Control::Info {
-            value: value.unwrap_or_else(|| "\u{2014}".into()),
-        },
+    let row = |id, label, value: Option<String>| {
+        Row::info(
+            id,
+            strings::text(label),
+            value.unwrap_or_else(|| "\u{2014}".into()),
+        )
     };
     vec![
         Row {

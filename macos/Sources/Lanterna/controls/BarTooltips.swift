@@ -5,7 +5,7 @@ import Foundation
 enum BarTooltips {
     enum Kind: Equatable {
         case previous, playPause, next, mute, subtitles, settings, pip, cast, fullscreen, time, restore, close
-        case zoom, rotate, slideshow
+        case zoom, rotate, slideshow, info
     }
 
     /// The facts the wording depends on.
@@ -38,6 +38,7 @@ enum BarTooltips {
         case .zoom: withKey(Strings.text(c.zoomed ? .zoomFit : .zoomActual), .imageToggleActualSize)
         case .rotate: withKey(Strings.text(.rotateClockwise), .rotateStep(1))
         case .slideshow: withKey(Strings.text(c.slideshowOn ? .slideshowStop : .slideshowStart), .toggleSlideshow)
+        case .info: withKey(Strings.text(.imageInfo), .showImageInfo)
         }
     }
 

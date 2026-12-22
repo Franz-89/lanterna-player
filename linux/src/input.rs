@@ -138,6 +138,8 @@ pub enum Command {
     ImageResetView,
     /// R and Shift+R (pictures): turn a quarter clockwise (+1) or back (-1).
     RotateStep(i32),
+    /// I (pictures): the information panel of the picture (toggles).
+    ShowImageInfo,
 }
 
 impl Command {
@@ -173,7 +175,8 @@ impl Command {
             | Command::ImageToggleActualSize
             | Command::ImageZoom(_)
             | Command::ImageResetView
-            | Command::RotateStep(_) => KeyScope::Image,
+            | Command::RotateStep(_)
+            | Command::ShowImageInfo => KeyScope::Image,
             _ => KeyScope::Any,
         }
     }

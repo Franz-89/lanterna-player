@@ -95,6 +95,13 @@ pub(crate) enum Raw {
         loaded_at: Option<Instant>,
         snapshot: Option<Box<PlaybackStatistics>>,
     },
+    /// The rows of the picture information panel read for the poll `token`, for the load that
+    /// began at `loaded_at`.
+    ImageInfo {
+        token: Arc<AtomicBool>,
+        loaded_at: Option<Instant>,
+        rows: Option<Vec<InfoRow>>,
+    },
 }
 
 /// Queue shared between the core's threads and the main loop.

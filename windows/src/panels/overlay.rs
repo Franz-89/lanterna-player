@@ -4,7 +4,8 @@ use crate::app::App;
 use crate::draw::anim::Target;
 use crate::draw::gfx::Result;
 use crate::draw::{SettingsUi, Ui};
-use crate::panels::settings::settings_panel::SettingsPanel;
+use crate::panels::settings::settings_panel::{Row, SettingsPanel};
+use crate::strings::Key;
 use crate::theme;
 
 /// The panel the overlay shows.
@@ -16,6 +17,7 @@ pub(crate) enum OverlayKind {
     Playlist,
     Gear,
     Statistics,
+    ImageInfo,
     PhoneRemote,
 }
 
@@ -59,6 +61,7 @@ impl App {
     pub(crate) fn show_overlay(&mut self, kind: OverlayKind, open: impl FnOnce(&mut App)) {
         self.release_gear_capture();
         self.stop_statistics_poll();
+        self.stop_image_info();
         self.remote.panel_open = kind == OverlayKind::PhoneRemote;
         self.settings_open = true;
         self.about_open = kind == OverlayKind::About;
@@ -100,5 +103,18 @@ impl App {
                 crate::a11y::uia::raise_focus_changed(self.hwnd, crate::a11y::uia::ElemId::Root)
             }
         }
+    }
+}
+
+impl App {
+    /// Puts a panel of `rows` titled `title` in the overlay slot. Runs inside the `open` step of
+    /// `show_overlay`, for the panels that only list rows.
+    pub(crate) fn install_rows_panel(&mut self, rows: Vec<Row>, title: Key) {
+        self.with_ui(|ui| {
+            let height = ui.settings_rect_px().h / ui.scale;
+            let mut panel = SettingsPanel::new(rows, height);
+            panel.title = title;
+            ui.replace_overlay(|_, t| SettingsUi::bare(panel, t))
+        });
     }
 }

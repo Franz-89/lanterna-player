@@ -151,6 +151,7 @@ final class InputController {
         case .imageZoom(let steps): controls.zoomImage(steps: steps)
         case .imageResetView: controls.resetImageView()
         case .rotateStep(let quarters): controls.rotateImage(by: quarters)
+        case .showImageInfo: controls.toggleImageInfo()
         case .toggleFullscreen, .leaveFullscreen, .togglePip, .skipChapter, .markIntro, .cycleSleepTimer, .pasteAddress, .showContextMenu, .look, .zoomView, .resetView: break
         }
         return true

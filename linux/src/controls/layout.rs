@@ -71,6 +71,8 @@ pub enum WidgetId {
     Rotate,
     /// Image mode: starts or stops the slideshow.
     Slideshow,
+    /// Image mode: opens or closes the information panel of the picture.
+    Info,
     /// Picture-in-Picture: back to the normal window.
     Restore,
     /// Picture-in-Picture: close the window.

@@ -237,6 +237,8 @@ pub enum Action {
     NextFile,
     /// Starts the slideshow, or stops the one that runs.
     ToggleSlideshow,
+    /// Opens the information panel of the picture, or closes it.
+    ShowImageInfo,
     /// How long a picture stays on screen during the slideshow, in seconds.
     SlideshowInterval(u32),
     /// The picture fills the window again.

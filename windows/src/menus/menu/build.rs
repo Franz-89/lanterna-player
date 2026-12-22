@@ -968,6 +968,16 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
     )];
     if s.profile.zoom_pan {
         video_items.push(zoom_submenu(s, scope));
+        video_items.push(plain(
+            Action::ShowImageInfo,
+            menu_keys(
+                strings::text(Key::ImageInfo),
+                &[Command::ShowImageInfo],
+                scope,
+            ),
+            false,
+            s.has_media && !s.pip,
+        ));
     }
     let rotate_label = if scope == KeyScope::Image {
         menu_keys(

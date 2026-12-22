@@ -1,6 +1,7 @@
 //! Overlay panels: settings, about, shortcuts and playlist.
 pub mod about;
 pub mod gear;
+pub(crate) mod image_info;
 pub(crate) mod overlay;
 pub(crate) mod overlay_draw;
 pub(crate) mod overlay_input;

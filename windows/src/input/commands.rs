@@ -207,6 +207,7 @@ impl App {
             Command::OpenAddress => self.prompt_address(),
             Command::PasteAddress => self.paste_address(),
             Command::ShowStatistics => self.toggle_statistics(),
+            Command::ShowImageInfo => self.toggle_image_info(),
             Command::OpenFile => dialogs::pick_file(self.hwnd, WM_FILE_PICKED, PickKind::Media),
             Command::Screenshot => self.screenshot(),
             Command::Quit => self.request_close(),

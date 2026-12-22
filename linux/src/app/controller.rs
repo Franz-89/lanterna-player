@@ -26,7 +26,7 @@ use gtk::glib;
 use lanterna_core::engine::player::PlaybackStatistics;
 use lanterna_core::library::resume::SubtitlePrefs;
 use lanterna_core::{
-    EndReason, FilePrefs, MediaInfo, PlaybackState, Player, PlayerListener, Projection,
+    EndReason, FilePrefs, InfoRow, MediaInfo, PlaybackState, Player, PlayerListener, Projection,
     ProjectionOverride, RecentEntry, Repeat, Result as CoreResult, SeekPrecision, Settings, Track,
     VOLUME_MAX, WindowGeometry, default_dirs,
 };
@@ -151,6 +151,13 @@ pub enum Update {
         token: Arc<AtomicBool>,
         loaded_at: Option<Instant>,
         snapshot: Option<Box<PlaybackStatistics>>,
+    },
+    /// The rows for the open picture information panel's `token`: the load they were read for and
+    /// the rows (none when no picture was loaded, or another file loaded during the read).
+    ImageInfo {
+        token: Arc<AtomicBool>,
+        loaded_at: Option<Instant>,
+        rows: Option<Vec<InfoRow>>,
     },
 }
 
@@ -572,6 +579,16 @@ impl Controller {
                     snapshot,
                 }),
                 Raw::Statistics { .. } => {}
+                Raw::ImageInfo {
+                    token,
+                    loaded_at,
+                    rows,
+                } if !self.closing.get() => self.notify(&Update::ImageInfo {
+                    token,
+                    loaded_at,
+                    rows,
+                }),
+                Raw::ImageInfo { .. } => {}
                 Raw::Recent {
                     generation,
                     entries,

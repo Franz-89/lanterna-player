@@ -25,9 +25,12 @@ struct SettingsPanelModel {
     var isStatistics = false
     /// The panel shows the phone remote control: its own title and no footnote.
     var isRemote = false
+    /// The panel shows the information of the open picture: its own title and no footnote.
+    var isImageInfo = false
     /// The title at the top of the panel.
     var title: String {
         if isRemote { return Strings.text(.remoteTitle) }
+        if isImageInfo { return Strings.text(.imageInfo) }
         return isStatistics ? Strings.text(.statisticsTitle) : Strings.settingsTitle
     }
 
@@ -55,7 +58,7 @@ struct SettingsPanelModel {
     var contentHeight: CGFloat { rowTop(rows.count) + (hasFootnote ? Self.footnoteH : Self.statisticsBottomH) }
 
     /// Only the settings end with a footnote.
-    var hasFootnote: Bool { !isStatistics && !isRemote }
+    var hasFootnote: Bool { !isStatistics && !isRemote && !isImageInfo }
 
     var maxScroll: CGFloat { max(contentHeight - height, 0) }
 

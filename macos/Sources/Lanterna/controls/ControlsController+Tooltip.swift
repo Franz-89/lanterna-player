@@ -69,6 +69,7 @@ extension ControlsController {
         case bar.zoom: .zoom
         case bar.rotate: .rotate
         case bar.slideshow: .slideshow
+        case bar.info: .info
         default: nil
         }
     }

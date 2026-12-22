@@ -52,6 +52,17 @@ impl SettingsPanel {
         }
     }
 
+    /// The information panel of a picture: read-only rows and no footnote. Its rows are all
+    /// information, so the keyboard starts on the close button.
+    pub fn image_info(rows: Vec<Row>, height: f32) -> SettingsPanel {
+        SettingsPanel {
+            kind: PanelKind::ImageInfo,
+            footnote_h: 0.0,
+            focus: Stop::Close,
+            ..SettingsPanel::new(rows, height)
+        }
+    }
+
     /// The phone remote panel: read-only and action rows with the QR code, no footnote, opening
     /// on the pairing link row (never on the button that turns the remote off).
     pub fn remote(
@@ -120,7 +131,7 @@ impl SettingsPanel {
             PanelKind::Settings => {
                 self.row_top(self.rows.len()) + FOOTNOTE_GAP + self.footnote_h + FOOTNOTE_BOTTOM
             }
-            PanelKind::Statistics | PanelKind::Remote => {
+            PanelKind::Statistics | PanelKind::ImageInfo | PanelKind::Remote => {
                 self.row_top(self.rows.len()) + FOOTNOTE_BOTTOM
             }
         }

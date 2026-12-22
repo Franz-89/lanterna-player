@@ -146,6 +146,15 @@ final class AddressIntegrationTests: XCTestCase {
         XCTAssertEqual(panel.panel?.content.model.rows.map(\.id), rows.map(\.id), "the panel still shows the statistics")
     }
 
+    func testThePictureInformationDoesNothingOnAVideo() throws {
+        app.delegate.open(.single(clips.first))
+        XCTAssertTrue(waitForFile(clips.first))
+        app.controls.toggleImageInfo()
+        XCTAssertFalse(app.controls.imageInfoPanel.isOpen)
+        XCTAssertFalse(app.controls.settingsOpen)
+        XCTAssertFalse(app.controls.bar.info.isEnabled)
+    }
+
     func testTheCastButtonAndMenuAreOffForAnAddress() throws {
         let address = server.url("clip.mp4")
         app.delegate.openAddress(address)

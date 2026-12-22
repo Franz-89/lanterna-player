@@ -54,6 +54,16 @@ extension PlayerController {
         }
     }
 
+    /// Reads the information of the open picture from its file on the command queue (the disk can be slow); `done`
+    /// runs on the main thread with `nil` when no picture is loaded or the file changed during the reading. A request
+    /// replaces one that has not started yet.
+    func readImageInfo(done: @escaping ([InfoRow]?) -> Void) {
+        runKeyed("image info") { player in
+            let rows = try player.imageInfo()
+            DispatchQueue.main.async { done(rows) }
+        }
+    }
+
     func readFilePreferences(path: String, done: @escaping (FilePrefs) -> Void) {
         run("read preferences") { player in
             guard player.state().path == path else { return }

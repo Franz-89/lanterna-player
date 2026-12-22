@@ -364,3 +364,33 @@ fn the_interval_choices_check_the_current_one_and_keep_an_unlisted_one() {
     assert_eq!(unlisted.len(), 8);
     assert_eq!(unlisted[4], (Action::SlideshowInterval(15), true));
 }
+
+#[test]
+fn the_picture_information_entry_follows_zoom_is_never_checked_and_is_absent_for_a_video() {
+    i18n::set_language(i18n::Lang::En);
+    let mut s = picture_state();
+    let e = build(&s);
+    let video = items(&e[3]);
+    let zoom = video
+        .iter()
+        .position(
+            |e| matches!(e, Entry::Submenu { label, .. } if label == i18n::text(Key::MenuZoom)),
+        )
+        .unwrap();
+    assert!(matches!(
+        &video[zoom + 1],
+        Entry::Item { action: Action::ShowImageInfo, label, enabled: true, checked: false, radio: false, .. }
+            if label.starts_with(i18n::text(Key::ImageInfo)) && label.contains("(I)")
+    ));
+    // Picture-in-Picture has no room for a panel.
+    s.pip = true;
+    assert!(!enabled(&build(&s), &Action::ShowImageInfo));
+    // A 360 picture is in the timed scope, where I is something else: no key in the label.
+    s.pip = false;
+    s.is_360 = true;
+    assert!(matches!(
+        entry_for(&build(&s), &Action::ShowImageInfo),
+        Some(Entry::Item { label, enabled: true, .. }) if label == i18n::text(Key::ImageInfo)
+    ));
+    assert!(entry_for(&build(&state()), &Action::ShowImageInfo).is_none());
+}
