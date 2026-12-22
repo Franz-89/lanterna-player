@@ -358,7 +358,7 @@ final class InputController {
     private func scrollImage(_ event: NSEvent, up: CGFloat) {
         guard up != 0, event.momentumPhase.isEmpty else { return }
         let factor = event.hasPreciseScrollingDeltas
-            ? ImageRules.wheelFactor(points: up) : ImageRules.wheelFactor(notches: up > 0 ? 1 : -1)
+            ? ImageRules.wheelFactor(points: up) : imageWheelZoomFactor(notches: up > 0 ? 1 : -1)
         controls.zoomImage(by: factor, at: imagePoint(event.locationInWindow))
     }
 

@@ -210,6 +210,7 @@ fn media_profiles_and_command_capabilities_follow_core() {
             animated: true,
             frame_count: Some(10),
             loop_count: Some(0),
+            converted: false,
         }),
     );
     assert_eq!(default_media_profile(), video);

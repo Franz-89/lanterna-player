@@ -56,9 +56,12 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
         let dirs = defaultDirs()
         let loaded = try AppSettingsFile.load(dirs: dirs)
         settings = loaded
+        let cacheBase = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        let cacheDir = cacheBase.appendingPathComponent("Lanterna", isDirectory: true)
         player = try Player(
             libmpvPath: LibMpv.path, dataDir: dirs.dataDir, renderApi: true,
-            mpvOptions: [], settings: loaded, listener: self)
+            mpvOptions: [], settings: loaded, listener: self, cacheDir: cacheDir.path)
     }
 
     #if DEBUG

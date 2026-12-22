@@ -148,3 +148,11 @@ fn saves_size_without_a_position() {
     );
     assert_eq!(geometry_to_save((0, -5), true).width, 1);
 }
+
+#[test]
+fn a_fit_forced_after_audio_stays_forced_while_it_waits_for_the_normal_window() {
+    // Asked forced, deferred, then re-applied by the plain `apply`: still forced.
+    assert!(sizing::forced_fit(false, true));
+    assert!(sizing::forced_fit(true, false));
+    assert!(!sizing::forced_fit(false, false));
+}

@@ -759,3 +759,97 @@ fn an_empty_or_foreign_file_named_as_an_image_reports_an_error() {
         f.player.shutdown();
     });
 }
+
+fn image_fixture(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/image")
+        .join(name)
+}
+
+#[test]
+fn converted_svg_jxl_and_cur_open_with_original_identity_and_details() {
+    run_mpv(60, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        let svg = write_file(
+            dir.path(),
+            "icon.svg",
+            br#"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="16"><rect width="32" height="16" fill="red"/></svg>"#,
+        );
+        let still_jxl = dir.path().join("still.jxl");
+        let anim_jxl = dir.path().join("animated.jxl");
+        let cur = dir.path().join("pointer.cur");
+        std::fs::copy(image_fixture("still.jxl"), &still_jxl).unwrap();
+        std::fs::copy(image_fixture("animated.jxl"), &anim_jxl).unwrap();
+        std::fs::copy(image_fixture("pointer.cur"), &cur).unwrap();
+
+        let f = start(&dll, |_| {});
+        let cases = [
+            (&svg, ImageFormat::Svg, false, "icon.svg"),
+            (&still_jxl, ImageFormat::JpegXl, false, "still.jxl"),
+            (&anim_jxl, ImageFormat::JpegXl, true, "animated.jxl"),
+            (&cur, ImageFormat::Cur, false, "pointer.cur"),
+        ];
+        for (path, expected_format, expected_animated, expected_name) in cases {
+            let info = open_path_and_wait(&f, path);
+            assert_eq!(info.kind, MediaKind::Image, "{expected_name}");
+            assert_eq!(Path::new(&info.path), path.as_path(), "{expected_name}");
+            assert_eq!(info.title.as_deref(), Some(expected_name));
+            assert_eq!(
+                f.player.state().path.as_deref().map(Path::new),
+                Some(path.as_path()),
+                "{expected_name}"
+            );
+            let playlist = f.player.playlist().expect("folder playlist");
+            assert_eq!(
+                playlist.items()[playlist.index()].as_path(),
+                path.as_path(),
+                "{expected_name}"
+            );
+            let details = info.image.as_ref().expect("image details");
+            assert_eq!(details.format, Some(expected_format), "{expected_name}");
+            assert!(details.converted, "{expected_name}");
+            assert_eq!(details.animated, expected_animated, "{expected_name}");
+        }
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn truncated_jxl_reports_error_and_video_after_converted_image_keeps_own_path() {
+    if !sample_or_skip("h264-1080p.mp4", true) {
+        return;
+    }
+    run_mpv(60, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        let raw = std::fs::read(image_fixture("still.jxl")).unwrap();
+        let broken = write_file(dir.path(), "broken.jxl", &raw[..raw.len().min(64)]);
+        let svg = write_file(
+            dir.path(),
+            "box.svg",
+            br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="blue"/></svg>"#,
+        );
+
+        let f = start(&dll, |_| {});
+        f.player.open(&broken).unwrap();
+        wait_for(20, "error reported for truncated jxl", || {
+            !f.rec.errors.lock().unwrap().is_empty()
+                && f.rec.eof.lock().unwrap().contains(&EndReason::Error)
+        });
+
+        // Open a valid converted SVG, then a video: the video must report its own path, not the SVG's.
+        let img = open_path_and_wait(&f, &svg);
+        assert!(img.image.as_ref().unwrap().converted);
+        assert_eq!(Path::new(&img.path), svg.as_path());
+
+        let video = open_and_wait(&f, "h264-1080p.mp4");
+        assert_eq!(video.kind, MediaKind::Video);
+        assert!(video.image.is_none());
+        let expected_video = crate::common::paths::sample("h264-1080p.mp4", true);
+        assert_eq!(Path::new(&video.path), expected_video.as_path());
+        assert_eq!(
+            f.player.state().path.as_deref().map(Path::new),
+            Some(expected_video.as_path())
+        );
+        f.player.shutdown();
+    });
+}

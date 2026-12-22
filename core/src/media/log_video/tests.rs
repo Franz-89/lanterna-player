@@ -620,14 +620,11 @@ fn a_line_of_a_million_words_is_refused_without_collecting_them() {
 fn a_named_pipe_is_not_read() {
     let dir = tempfile::tempdir().unwrap();
     let fifo = dir.path().join("table.cube");
-    rustix::fs::mknodat(
-        rustix::fs::CWD,
-        &fifo,
-        rustix::fs::FileType::Fifo,
-        rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
-        0,
-    )
-    .unwrap();
+    let made = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap();
+    assert!(made.success());
     assert!(cube::read_file(&fifo).unwrap_err().0.contains("not a file"));
 }
 

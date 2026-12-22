@@ -14,6 +14,8 @@ const MAX_BLOCKS: usize = 65_536;
 const MAX_GIF_BYTES: u64 = 64 * 1024 * 1024;
 /// Maximum bytes read from an ISO BMFF `ftyp` box.
 const MAX_FTYP_BYTES: usize = 4096;
+/// Maximum bytes scanned when sniffing an SVG document.
+const MAX_SVG_SNIFF_BYTES: usize = 4096;
 
 /// Facts gathered from inspecting the bytes of an image file.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -105,6 +107,27 @@ pub(crate) fn sniff_reader<R: BufRead + Seek>(
     {
         return Some(Sniffed::still(ImageFormat::Ico, 1));
     }
+    // CUR (type 2) with 1..=256 entries and reserved byte 0 in the first directory entry
+    // (a TGA with image type 2 can share the first four bytes).
+    if h.len() >= 10
+        && h[0..4] == [0x00, 0x00, 0x02, 0x00]
+        && (1..=256).contains(&u16::from_le_bytes([h[4], h[5]]))
+        && h[9] == 0
+    {
+        return Some(Sniffed::still(ImageFormat::Cur, 1));
+    }
+    // JPEG XL (naked codestream or ISO BMFF container)
+    if h.starts_with(&[0xFF, 0x0A])
+        || h.starts_with(&[
+            0x00, 0x00, 0x00, 0x0C, 0x4A, 0x58, 0x4C, 0x20, 0x0D, 0x0A, 0x87, 0x0A,
+        ])
+    {
+        return Some(Sniffed::still(ImageFormat::JpegXl, 1));
+    }
+    // Gzipped SVG (only when the extension is .svg or .svgz)
+    if h.starts_with(&[0x1F, 0x8B]) && ext_format == Some(ImageFormat::Svg) {
+        return Some(Sniffed::still(ImageFormat::Svg, 1));
+    }
     // QOI
     if h.starts_with(b"qoif") {
         return Some(Sniffed::still(ImageFormat::Qoi, 1));
@@ -140,6 +163,10 @@ pub(crate) fn sniff_reader<R: BufRead + Seek>(
     if h.starts_with(b"SDPX") || h.starts_with(b"XPDS") {
         return Some(Sniffed::still(ImageFormat::Dpx, 1));
     }
+    // Uncompressed SVG document
+    if looks_like_xml_start(h) && is_svg_document(h, reader) {
+        return Some(Sniffed::still(ImageFormat::Svg, 1));
+    }
 
     // Formats without a reliable signature fall back on the file extension.
     if let Some(format) = ext_format
@@ -157,6 +184,93 @@ fn is_bmp_header(h: &[u8]) -> bool {
     let file_size = u32::from_le_bytes([h[2], h[3], h[4], h[5]]);
     let dib_size = u32::from_le_bytes([h[14], h[15], h[16], h[17]]);
     file_size >= 14 && matches!(dib_size, 12 | 16 | 40 | 52 | 56 | 64 | 108 | 124)
+}
+
+fn looks_like_xml_start(h: &[u8]) -> bool {
+    let rest = h.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(h);
+    let trimmed = rest
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .map(|i| &rest[i..]);
+    matches!(trimmed, None | Some([b'<', ..]))
+}
+
+fn is_svg_document<R: Read>(head: &[u8], reader: &mut R) -> bool {
+    let mut buf = [0u8; MAX_SVG_SNIFF_BYTES];
+    let head_len = head.len().min(MAX_SVG_SNIFF_BYTES);
+    buf[..head_len].copy_from_slice(&head[..head_len]);
+    let extra = if head_len < MAX_SVG_SNIFF_BYTES {
+        read_up_to(reader, &mut buf[head_len..])
+    } else {
+        0
+    };
+    let slice = &buf[..head_len + extra];
+    let text = match std::str::from_utf8(slice) {
+        Ok(s) => s,
+        // A multi-byte UTF-8 character cut at the 4 KB boundary is still valid text.
+        Err(e) if e.error_len().is_none() => match std::str::from_utf8(&slice[..e.valid_up_to()]) {
+            Ok(s) => s,
+            Err(_) => return false,
+        },
+        Err(_) => return false,
+    };
+    let trimmed = text.strip_prefix('\u{FEFF}').unwrap_or(text).trim_start();
+    if !trimmed.starts_with('<') || starts_with_html(trimmed) {
+        return false;
+    }
+    has_svg_element(trimmed)
+}
+
+fn strip_ascii_prefix<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = s.get(..prefix.len())?;
+    head.eq_ignore_ascii_case(prefix)
+        .then(|| &s[prefix.len()..])
+}
+
+fn starts_with_html(s: &str) -> bool {
+    if let Some(rest) = strip_ascii_prefix(s, "<html") {
+        return rest.is_empty()
+            || rest.starts_with(|c: char| c.is_ascii_whitespace() || c == '>' || c == '/');
+    }
+    if let Some(rest) = strip_ascii_prefix(s, "<!doctype") {
+        let after = rest.trim_start();
+        if let Some(tail) = strip_ascii_prefix(after, "html") {
+            return tail.is_empty()
+                || tail.starts_with(|c: char| c.is_ascii_whitespace() || c == '>');
+        }
+    }
+    false
+}
+
+fn has_svg_element(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while let Some(rel) = bytes[i..].iter().position(|&b| b == b'<') {
+        let start = i + rel + 1;
+        i = start;
+        let rest = &s[start..];
+        if let Some(after) = rest.strip_prefix("svg") {
+            if is_tag_delimiter(after) {
+                return true;
+            }
+        } else if let Some(colon) = rest.find(':') {
+            let prefix = &rest[..colon];
+            if !prefix.is_empty()
+                && prefix
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+                && let Some(after) = rest[colon + 1..].strip_prefix("svg")
+                && is_tag_delimiter(after)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn is_tag_delimiter(after: &str) -> bool {
+    after.starts_with(|c: char| c.is_ascii_whitespace() || c == '>' || c == '/')
 }
 
 fn read_up_to<R: Read>(reader: &mut R, buf: &mut [u8]) -> usize {

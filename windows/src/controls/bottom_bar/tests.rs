@@ -797,6 +797,7 @@ fn image_bar_layout_follows_profile_for_still_short_and_long_animations() {
             animated: true,
             frame_count: Some(5),
             loop_count: Some(0),
+            converted: false,
         }),
     );
     let long_anim = MediaProfile::for_parts(
@@ -807,6 +808,7 @@ fn image_bar_layout_follows_profile_for_still_short_and_long_animations() {
             animated: true,
             frame_count: Some(150),
             loop_count: Some(0),
+            converted: false,
         }),
     );
 
