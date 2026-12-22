@@ -59,7 +59,7 @@ final class CastStatusView: NSView {
 
     /// The capsule's width for a text `textWidth` wide: the message capsule's, in the same room.
     static func pillWidth(textWidth: CGFloat, maxWidth: CGFloat) -> CGFloat {
-        max(min(textWidth + 2 * Theme.osdPadX + 4, Theme.osdW, maxWidth), 1)
+        max(min(textWidth + 2 * Theme.osdPadX + Theme.osdPillSlack, Theme.osdW, maxWidth), 1)
     }
 
     /// Where the capsule's top edge sits in a video area `height` tall: centred, but below the message line where

@@ -133,8 +133,8 @@ struct SeenVector: Equatable {
 /// world axes as the viewer sees them. The world is turned by the current view, so the centre of the disc is
 /// where the video looks.
 enum OrientGeometry {
-    static let size: CGFloat = 64
-    static let margin: CGFloat = 16
+    static let size = Theme.orientSize
+    static let margin = Theme.orientMargin
     static let axisX: [Double] = [1, 0, 0]
     static let axisY: [Double] = [0, 1, 0]
     static let axisZ: [Double] = [0, 0, 1]
