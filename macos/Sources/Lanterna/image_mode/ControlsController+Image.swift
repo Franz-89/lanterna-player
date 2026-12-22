@@ -1,7 +1,7 @@
 import AppKit
 import LanternaCore
 
-/// Image mode: the commands behind the bar's zoom, rotate and slideshow buttons, the image keys, the wheel and
+/// Image mode: the commands behind the bar's zoom, rotate, motion and slideshow buttons, the image keys, the wheel and
 /// the menus. Every one of them acts on a flat picture only; the core holds the zoom, pan and slideshow.
 extension ControlsController {
     /// The mode the keyboard shortcuts act in for what is open now.
@@ -28,6 +28,9 @@ extension ControlsController {
 
     /// The zoom button and keys: a flat picture.
     var canZoomImage: Bool { isFlatPicture }
+
+    /// The motion button, key and menu entry: a flat picture that has a clip to play.
+    var motionOffered: Bool { isFlatPicture && info?.image?.motion == true }
 
     // MARK: Zoom
 
@@ -86,6 +89,13 @@ extension ControlsController {
     func toggleSlideshow() {
         guard canSlideshow else { return }
         player?.setSlideshowRunning(!state.slideshow)
+    }
+
+    /// L, the bar's motion button and the menus: plays the clip of the photo in place of the picture, or brings the
+    /// picture back. The state report says which happened.
+    func toggleMotion() {
+        guard motionOffered else { return }
+        player?.toggleMotion()
     }
 
     /// The report that the slideshow started or stopped, as a message.

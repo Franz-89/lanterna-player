@@ -203,14 +203,19 @@ enum MenuModel {
         RepeatModes.all.map { choice(.repeatMode($0.mode), Strings.text($0.key), checked: s.repeatMode == $0.mode, enabled: s.hasMedia) }
     }
 
-    /// Previous, next and the slideshow, first in the Playback menu of a picture.
+    /// Previous, next, the slideshow and (a picture with a clip) the motion, first in the Playback menu of a picture.
     static func imagePlayback(_ s: MenuState) -> [MenuEntry] {
-        [
+        var entries = [
             choice(.previousFile, Strings.previousFile, checked: false, enabled: s.hasPrevious),
             choice(.nextFile, Strings.nextFile, checked: false, enabled: s.hasNext),
             choice(.toggleSlideshow, Strings.text(.slideshow), checked: s.slideshow, enabled: s.hasMedia && s.canSlideshow),
-            .separator,
         ]
+        if s.hasMedia && s.canMotion {
+            // Like the slideshow it shows no key: a plain letter would clash with a menu key equivalent. The title says
+            // what the entry does now, so it carries no check.
+            entries.append(choice(.toggleMotion, Strings.text(s.motion ? .motionStop : .motionPlay), checked: false))
+        }
+        return entries + [.separator]
     }
 
     /// The zoom of a flat picture: fit, actual size, and a step in and out.

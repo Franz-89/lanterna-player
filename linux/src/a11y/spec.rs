@@ -262,6 +262,12 @@ pub(super) fn bar_name(m: &Model, w: &Widget) -> String {
         })
         .to_string(),
         WidgetId::Rotate => i18n::text(i18n::Key::RotateClockwise).to_string(),
+        WidgetId::Motion => i18n::text(if v.motion {
+            i18n::Key::MotionStop
+        } else {
+            i18n::Key::MotionPlay
+        })
+        .to_string(),
         WidgetId::Slideshow => i18n::text(i18n::Key::Slideshow).to_string(),
         WidgetId::Info => i18n::text(i18n::Key::ImageInfo).to_string(),
         WidgetId::Skip | WidgetId::NextPlay => match &w.kind {
@@ -281,8 +287,11 @@ pub(super) fn bar_spec(m: &Model, w: &Widget, bar: Rect, panel_open: bool) -> Sp
     };
     let at = Rect::new(bar.x + w.rect.x, bar.y + w.rect.y, w.rect.w, w.rect.h);
     // The slideshow is a switch: on while it runs. The information button is one too: on while
-    // its panel is open.
-    let toggle = matches!(w.id, WidgetId::Slideshow | WidgetId::Info);
+    // its panel is open, and the motion one while the clip plays.
+    let toggle = matches!(
+        w.id,
+        WidgetId::Slideshow | WidgetId::Info | WidgetId::Motion
+    );
     let role = if toggle { Role::Switch } else { role };
     let mut s = Spec::new(Key::Bar(w.id), None, role, bar_name(m, w), at);
     if toggle {

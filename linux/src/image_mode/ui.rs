@@ -194,6 +194,25 @@ impl Inner {
         self.controller.set_slideshow(on);
     }
 
+    /// The picture has a clip to play and is not shown as a sphere: the button, the menu entry and
+    /// L are offered.
+    pub(crate) fn motion_offered(&self) -> bool {
+        let picture = {
+            let s = self.s.borrow();
+            s.wanted && s.profile.zoom_pan
+        };
+        picture && !self.is_360() && self.controller.has_motion()
+    }
+
+    /// L and the bar's button: plays the clip of the photo, or brings the picture back, on the
+    /// player's queue like every other command.
+    pub(crate) fn toggle_motion(self: &Rc<Self>) {
+        if !self.motion_offered() {
+            return;
+        }
+        self.controller.toggle_motion();
+    }
+
     /// The slideshow started or stopped by itself or by a command: say so.
     pub(crate) fn slideshow_changed(self: &Rc<Self>, running: bool) {
         self.osd_key(

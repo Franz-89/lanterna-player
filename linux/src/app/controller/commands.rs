@@ -401,6 +401,12 @@ impl Controller {
         self.run("slideshow", None, move |p| p.set_slideshow(on).map(|_| ()));
     }
 
+    /// Plays the clip of the open motion photo, or brings the picture back; the state comes back
+    /// with the playback state.
+    pub fn toggle_motion(&self) {
+        self.run("motion", None, |p| p.toggle_motion().map(|_| ()));
+    }
+
     /// Turns the open file to `degrees` (0, 90, 180 or 270) on top of its own rotation and
     /// remembers it for the file; [`Update::Rotated`] follows. Nothing happens when the file is
     /// already turned that far, is a sphere, or is not the open one any more.

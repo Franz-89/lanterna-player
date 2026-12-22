@@ -247,6 +247,7 @@ impl App {
             }
             Command::ResetView => self.reset_view(),
             Command::ToggleSlideshow => self.toggle_slideshow(),
+            Command::ToggleMotion => self.toggle_motion(),
             Command::ImageToggleActualSize => self.toggle_image_actual_size(None),
             Command::ImageZoom(steps) => self.zoom_image_by_key(steps),
             Command::ImageResetView => self.reset_image_view(),

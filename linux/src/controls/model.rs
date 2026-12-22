@@ -53,6 +53,10 @@ pub struct BarView {
     pub slideshow: bool,
     /// The playlist has more than one file, so a slideshow can start.
     pub can_slideshow: bool,
+    /// The picture has a clip to play (and is not shown as a sphere): the motion button is shown.
+    pub can_motion: bool,
+    /// The clip plays in place of the picture.
+    pub motion: bool,
     /// The settings are open: the gear shows it.
     pub gear_open: bool,
     /// The information panel of the picture is open: its button shows it.
@@ -171,6 +175,8 @@ pub struct Bar {
     pip_allowed: bool,
     /// The cast button takes part in the layout.
     pub cast: bool,
+    /// The motion button takes part in the layout of a picture.
+    motion: bool,
     play_pause: bool,
     timeline: bool,
     volume_expand_t: f32,
@@ -233,6 +239,10 @@ impl Bar {
             ),
             Widget::new(WidgetId::Zoom, icon(Icon::ZoomIn, PANEL_ICON_SIZE)),
             Widget::new(WidgetId::Rotate, icon(Icon::RotateRight, PANEL_ICON_SIZE)),
+            Widget::new(
+                WidgetId::Motion,
+                icon(Icon::MotionPhotosOn, PANEL_ICON_SIZE),
+            ),
             Widget::new(WidgetId::Slideshow, icon(Icon::Slideshow, PANEL_ICON_SIZE)),
             Widget::new(WidgetId::Info, icon(Icon::Info, PANEL_ICON_SIZE)),
             Widget::new(WidgetId::Settings, icon(Icon::Settings, PANEL_ICON_SIZE)),
@@ -262,6 +272,7 @@ impl Bar {
             image: false,
             pip_allowed: true,
             cast: false,
+            motion: false,
             play_pause: true,
             timeline: true,
             volume_expand_t: 0.0,
@@ -351,6 +362,7 @@ impl Bar {
             mode: self.mode(),
             pip_allowed: self.pip_allowed,
             cast: self.cast,
+            motion: self.motion,
             play_pause: self.play_pause,
             timeline: self.timeline,
             volume_expand_t: self.volume_expand_t,

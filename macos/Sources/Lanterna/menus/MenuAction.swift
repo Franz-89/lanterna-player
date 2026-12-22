@@ -110,6 +110,8 @@ enum MenuAction: Equatable {
     /// What the sleep timer does when it ends.
     case sleepAction(SleepAction)
     case previousFile, nextFile, toggleSlideshow
+    /// Plays the clip of a motion photo, or brings the picture back.
+    case toggleMotion
     /// The seconds each picture shows in a slideshow.
     case slideshowInterval(UInt32)
     case imageFit, imageActualSize, imageZoomIn, imageZoomOut
@@ -227,6 +229,9 @@ struct MenuState {
     var hasNext = false
     var slideshow = false
     var canSlideshow = false
+    /// The flat picture has a clip to play, and the clip plays.
+    var canMotion = false
+    var motion = false
     var slideshowIntervalSecs: UInt32 = 5
     var imageView: ImageViewState?
 

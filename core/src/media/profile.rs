@@ -279,6 +279,7 @@ mod tests {
                 frame_count: animated.then_some(10),
                 loop_count: animated.then_some(0),
                 converted: false,
+                motion: false,
             }),
             loaded_at: Instant::now(),
         }
@@ -370,6 +371,7 @@ mod tests {
                 frame_count: Some(10),
                 loop_count: Some(0),
                 converted: false,
+                motion: false,
             }),
         );
 
@@ -410,6 +412,7 @@ mod tests {
                 frame_count: Some(4),
                 loop_count: Some(0),
                 converted: false,
+                motion: false,
             }),
         );
 

@@ -5,12 +5,12 @@ description: What a picture file says about itself (EXIF, XMP), the rows built f
 tags: [image, exif, xmp, metadata, panel, windows, macos, linux]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T11:45:25+01:00
+timestamp: 2026-12-22T12:37:03+01:00
 covers: [core/src/image/info.rs, core/src/image/meta.rs, core/src/image/meta/**, core/src/engine/player/image_info.rs, windows/src/panels/image_info.rs, windows/src/panels/image_info/**, macos/Sources/Lanterna/panels/image_info/**, macos/Tests/LanternaTests/panels/image_info/**, linux/src/panels/image_info.rs, linux/src/panels/image_info/**]
-src_hash: 5b3bd61bd248
+src_hash: 98ec20f6bf47
 ---
 PURPOSE: read the metadata of a picture without decoding it, say it in rows an app only has to label, and show them in a panel.
-ENTRY: `Player::image_info` (core/src/engine/player/image_info.rs) → `Option<Vec<InfoRow>>`. `image::meta::read(path)` → `ImageMeta { exif, xmp, size }` (size from JPEG and PNG headers only), for any code that needs the XMP packets.
+ENTRY: `Player::image_info` (core/src/engine/player/image_info.rs) → `Option<Vec<InfoRow>>`. `image::meta::read(path)` → `ImageMeta { exif, xmp, size, content_id }` (size from JPEG and PNG headers only, `content_id` from an iPhone's MakerNote, features/motion-photos), for any code that needs the XMP packets.
 - Panel: I (`KeyScope::Image`), bar button Info, Video menu after Zoom → `App::toggle_image_info` (Windows), `Inner::toggle_image_info` (Linux), `ImageInfoPanel.toggle` (macOS).
 FLOW:
 1. `image_info` takes identity, generation and shown size under the file lock, then reads the original file (never the converted copy) unlocked; a load that was replaced meanwhile gives `None`.

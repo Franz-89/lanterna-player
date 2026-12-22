@@ -115,6 +115,7 @@ impl ElemId {
                 WidgetId::Rotate => 120,
                 WidgetId::Slideshow => 121,
                 WidgetId::Info => 122,
+                WidgetId::Motion => 123,
                 WidgetId::Recent(i) => 8000 + i32::from(i),
             },
             ElemId::Orient => 150,

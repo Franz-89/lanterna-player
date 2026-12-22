@@ -1615,9 +1615,11 @@
 
 ### 7.J Motion photos and Live Photos
 
-- [ ] `image/motion/`: `MotionSource { Embedded { offset, len }, Sidecar(PathBuf) }`, `find_motion(path, &ImageMeta)` for Google, Samsung and the brands found in 7.0; Live Photo pairing by content identifier; tests
-- [ ] Playlist hides the `.MOV` of a Live Photo behind its photo (setting)
-- [ ] Motion badge, button and key on the three platforms; playback through the player and back to the photo; commit
+- [x] `image/motion/`: `MotionSource { Embedded { offset, len }, Sidecar(PathBuf) }`, `find_motion(path, &ImageMeta)` for Google, Samsung and the brands found in 7.0; Live Photo pairing by content identifier; tests
+- [x] Next, previous and slideshow skip the `.MOV` of a Live Photo; the playlist panel still lists it, so no setting is needed
+- [x] Button (its presence is the badge), key L and menu entry on the three platforms; the clip plays once with sound, then the photo comes back
+- [x] Checked in the Windows app with a photo in Google's format: play, end, stop, zoom, rotation, step to another file
+- [ ] Verification with real motion photos (Google, Samsung) and a real Live Photo, sound included
 
 ### 7.K HDR photos
 

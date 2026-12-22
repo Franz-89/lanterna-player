@@ -325,6 +325,7 @@ impl App {
             WidgetId::Zoom => self.execute(Command::ImageToggleActualSize),
             WidgetId::Rotate => self.execute(Command::RotateStep(1)),
             WidgetId::Slideshow => self.execute(Command::ToggleSlideshow),
+            WidgetId::Motion => self.execute(Command::ToggleMotion),
             WidgetId::Info => self.execute(Command::ShowImageInfo),
             WidgetId::Settings => self.toggle_gear(self.focus == Some(WidgetId::Settings)),
             WidgetId::Pip => self.execute(Command::TogglePip),

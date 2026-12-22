@@ -30,6 +30,7 @@ impl Inner {
             }
             WidgetId::Zoom => self.execute(Command::ImageToggleActualSize),
             WidgetId::Rotate => self.execute(Command::RotateStep(1)),
+            WidgetId::Motion => self.execute(Command::ToggleMotion),
             WidgetId::Slideshow => self.execute(Command::ToggleSlideshow),
             WidgetId::Info => self.execute(Command::ShowImageInfo),
             WidgetId::Skip => self.skip_now(),

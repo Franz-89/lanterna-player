@@ -382,16 +382,16 @@ pub(crate) fn parse_xmp_uuid(payload: &[u8]) -> Option<Projection> {
 
 /// Parses a Google Spherical Video V1 XMP packet.
 pub(crate) fn parse_xmp(xml: &str) -> Option<Projection> {
-    if !xmp::value(xml, "GSpherical:Spherical")?.eq_ignore_ascii_case("true") {
+    if !crate::common::xmp::value(xml, "GSpherical:Spherical")?.eq_ignore_ascii_case("true") {
         return None;
     }
-    let kind = match xmp::value(xml, "GSpherical:ProjectionType") {
+    let kind = match crate::common::xmp::value(xml, "GSpherical:ProjectionType") {
         Some(t) if t.eq_ignore_ascii_case("equirectangular") => ProjectionKind::Equirectangular,
         Some(t) if t.eq_ignore_ascii_case("cubemap") => ProjectionKind::Cubemap,
         Some(_) => ProjectionKind::Mesh,
         None => ProjectionKind::Equirectangular, // V1 files are equirectangular
     };
-    let stereo = match xmp::value(xml, "GSpherical:StereoMode")
+    let stereo = match crate::common::xmp::value(xml, "GSpherical:StereoMode")
         .map(str::to_ascii_lowercase)
         .as_deref()
     {
@@ -399,7 +399,7 @@ pub(crate) fn parse_xmp(xml: &str) -> Option<Projection> {
         Some("left-right") => StereoLayout::LeftRight,
         _ => StereoLayout::Mono,
     };
-    let num = |name: &str| xmp::value(xml, name).and_then(|v| v.parse::<f64>().ok());
+    let num = |name: &str| crate::common::xmp::value(xml, name).and_then(|v| v.parse::<f64>().ok());
     let pose = (
         num("GSpherical:InitialViewHeadingDegrees").unwrap_or(0.0),
         num("GSpherical:InitialViewPitchDegrees").unwrap_or(0.0),

@@ -21,6 +21,8 @@ pub enum WidgetId {
     /// Image mode: rotates 90 degrees clockwise.
     Rotate,
     /// Image mode: starts or stops the slideshow.
+    /// Image mode: plays or stops the motion of a photo (shown only when it has one).
+    Motion,
     Slideshow,
     /// Image mode: opens or closes the information panel of the picture.
     Info,

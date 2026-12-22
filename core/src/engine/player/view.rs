@@ -22,6 +22,8 @@ impl Player {
     /// is called (on the event thread) when the result differs.
     pub fn set_projection(&self, choice: Option<ProjectionOverride>) -> Result<()> {
         let s = self.alive()?;
+        // A clip of a motion photo on screen is not a picture to turn into a sphere.
+        s.stop_motion_locked(&mut lock(&s.file));
         let before = lock(&s.v360).projection;
         lock(&s.v360).override_ = choice;
         let now = s.apply_projection(false);

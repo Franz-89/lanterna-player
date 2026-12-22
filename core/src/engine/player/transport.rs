@@ -368,14 +368,10 @@ impl Player {
 
     fn step_folder(&self, forward: bool) -> Result<bool> {
         let s = self.alive()?;
-        let target = {
-            let mut f = lock(&s.file);
-            let Some(pl) = f.playlist.as_mut() else {
-                return Ok(false);
-            };
-            let next = if forward { pl.next() } else { pl.previous() };
-            next.map(Path::to_path_buf)
-        };
+        if lock(&s.file).playlist.is_none() {
+            return Ok(false);
+        }
+        let target = s.step_playlist(forward);
         match target {
             Some(p) => {
                 s.load(&p, None)?;

@@ -694,6 +694,14 @@ pub static BINDINGS: &[Binding] = &[
         Text::ShortcutImageInfo,
     ),
     row(
+        letter('L'),
+        Plain,
+        Image,
+        C::ToggleMotion,
+        T::Images,
+        Text::ShortcutMotion,
+    ),
+    row(
         VK_OEM_PLUS,
         Ctrl,
         Image,
