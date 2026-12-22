@@ -50,7 +50,7 @@ fn a_pair_merges_both_files_with_the_audio_of_the_first() {
     assert_eq!(p.main, PathBuf::from("D:/cam/VID_1_00_001.insv"));
     assert_eq!(
         p.options,
-        "external-files-append=%24%D:/cam/VID_1_10_001.insv,lavfi-complex=%38%[vid1][vid2]hstack[vo];[aid1]anull[ao],hwdec=%27%d3d12va-copy,auto-copy-safe"
+        "external-files-append=%24%D:/cam/VID_1_10_001.insv,lavfi-complex=%22%[vid1][vid2]hstack[vo],hwdec=%27%d3d12va-copy,auto-copy-safe"
     );
     assert_eq!(
         (p.missing_twin, p.merged, p.merged_size),
@@ -73,7 +73,7 @@ fn opening_the_second_file_of_a_pair_loads_the_first_with_the_opened_one_as_twin
         p.options
             .starts_with("external-files-append=%24%D:/cam/VID_1_10_001.insv,")
     );
-    assert!(p.options.contains("[aid1]anull[ao]"), "{}", p.options);
+    assert!(!p.options.contains("aid"), "{}", p.options);
     // Only the file that was not opened is read again.
     assert_eq!(read, vec![PathBuf::from("D:/cam/VID_1_00_001.insv")]);
 }
@@ -130,7 +130,7 @@ fn two_tracks_in_one_file_are_merged_without_external_files() {
     assert_eq!(p.main, PathBuf::from("D:/cam/VID_2_00_005.insv"));
     assert_eq!(
         p.options,
-        "lavfi-complex=%38%[vid1][vid2]hstack[vo];[aid1]anull[ao],hwdec=%27%d3d12va-copy,auto-copy-safe"
+        "lavfi-complex=%22%[vid1][vid2]hstack[vo],hwdec=%27%d3d12va-copy,auto-copy-safe"
     );
     assert_eq!(p.merged_size, Some((7680, 3840)));
 }
@@ -148,7 +148,7 @@ fn a_missing_twin_pads_the_picture_so_the_second_lens_area_is_black() {
     .unwrap();
     assert_eq!(
         p.options,
-        "lavfi-complex=%37%[vid1]pad=iw*2:ih[vo];[aid1]anull[ao],hwdec=%27%d3d12va-copy,auto-copy-safe"
+        "lavfi-complex=%21%[vid1]pad=iw*2:ih[vo],hwdec=%27%d3d12va-copy,auto-copy-safe"
     );
     assert!(p.missing_twin && p.merged);
     assert_eq!(p.merged_size, Some((5760, 2880)));
@@ -174,7 +174,7 @@ fn a_side_by_side_preview_needs_no_options() {
 
 #[test]
 fn a_pair_whose_other_file_cannot_be_used_falls_back_to_one_lens_and_a_black_half() {
-    let pad = "lavfi-complex=%37%[vid1]pad=iw*2:ih[vo];[aid1]anull[ao],hwdec=%27%d3d12va-copy,auto-copy-safe";
+    let pad = "lavfi-complex=%21%[vid1]pad=iw*2:ih[vo],hwdec=%27%d3d12va-copy,auto-copy-safe";
     let i = info(pair(true), vec![track(2880, 2880)], true);
     for other in [
         Some(info(pair(true), vec![track(3072, 3072)], true)),
@@ -252,7 +252,7 @@ fn an_opened_second_lens_file_with_an_unusable_pair_plays_the_00_file_and_its_au
     )
     .unwrap();
     assert_eq!(p.main, PathBuf::from("D:/cam/VID_1_00_001.insv"));
-    assert!(p.options.contains("[aid1]anull[ao]") && p.missing_twin);
+    assert!(!p.options.contains("aid") && p.missing_twin);
     assert_eq!(
         p.merged_size,
         Some((6144, 3072)),

@@ -14,7 +14,16 @@
 //   eq_stereo 0 mono, 1 top-bottom, 2 left-right (only the first eye, top or left, is sampled)
 //   eq_cov_h / eq_cov_v  angular coverage of the source picture (360 x 180 for a full sphere,
 //                        180 x 180 for VR180); outside it the view is black
-//   eq_mode   0 equirectangular source, 1 dual fisheye (two circles side by side, Insta360)
+//   eq_mode   0 equirectangular source, 1 dual fisheye (two circles side by side, Insta360),
+//             2 equi-angular cubemap (GoPro MAX: two strips of three faces side by side)
+//
+// Equi-angular cubemap (eq_mode 2): the frame is two strips side by side, each as high as the frame
+// (H) and (3 H + 64) wide: the left strip holds the left, front and right faces, the right strip the
+// down, back and up faces turned a quarter. The face core is H - 32 pixels for 90 degrees with the angle
+// linear in pixels. The centre face is core + 32 wide (a margin of 16 each side), the outer faces are
+// core + 64 wide and each is two halves, one per lens, that repeat 64 pixels around the stitch line
+// through the face centre; the halves are blended inside that repetition. No parameters besides the
+// frame size. See core/src/video360/gopro.rs.
 //
 // Dual fisheye (eq_mode 1), per lens N = 1 (left half of the frame) and 2 (right half):
 //   eq_lN_u / eq_lN_v  centre of the circle, normalised over the whole frame
@@ -83,10 +92,10 @@
 180.0
 
 //!PARAM eq_mode
-//!DESC 360: source projection (0 equirectangular, 1 dual fisheye)
+//!DESC 360: source projection (0 equirectangular, 1 dual fisheye, 2 equi-angular cubemap)
 //!TYPE DYNAMIC int
 //!MINIMUM 0
-//!MAXIMUM 1
+//!MAXIMUM 2
 0
 
 //!PARAM eq_l1_u
@@ -324,7 +333,7 @@
 //!BIND HOOKED
 //!WIDTH OUTPUT.w
 //!HEIGHT OUTPUT.h
-//!DESC 360: equirectangular or dual fisheye to perspective
+//!DESC 360: equirectangular, dual fisheye or cubemap to perspective
 
 const float PI = 3.14159265358979;
 
@@ -510,12 +519,93 @@ vec4 hook_dual(vec2 pos, vec2 px, float aspect) {
     return vec4(sum.rgb / float(n * n), 1.0);
 }
 
+// ---- equi-angular cubemap (eq_mode 2) ----
+
+// A cube face of a strip: its frame (axis a out of the face, r to the right of the strip, u up in
+// the strip) and where it sits in the frame.
+struct EacFace {
+    vec3 a;
+    vec3 r;
+    vec3 u;
+    float strip;   // 0: first video track, 1: second
+    float x0;      // first column in the strip
+    float w;       // width in the strip
+    bool seam;     // two halves around a stitch line in the middle
+};
+
+EacFace eac_face(vec3 d, float core) {
+    float outer = core + 64.0, centre = core + 32.0;
+    vec3 ad = abs(d);
+    if (ad.z >= ad.x && ad.z >= ad.y) {
+        if (d.z > 0.0) return EacFace(vec3(0, 0, 1), vec3(1, 0, 0), vec3(0, 1, 0), 0.0, outer, centre, false);
+        return EacFace(vec3(0, 0, -1), vec3(0, 1, 0), vec3(1, 0, 0), 1.0, outer, centre, false);
+    }
+    if (ad.x >= ad.y) {
+        if (d.x > 0.0) return EacFace(vec3(1, 0, 0), vec3(0, 0, -1), vec3(0, 1, 0), 0.0, outer + centre, outer, true);
+        return EacFace(vec3(-1, 0, 0), vec3(0, 0, 1), vec3(0, 1, 0), 0.0, 0.0, outer, true);
+    }
+    if (d.y > 0.0) return EacFace(vec3(0, 1, 0), vec3(0, 0, 1), vec3(1, 0, 0), 1.0, outer + centre, outer, true);
+    return EacFace(vec3(0, -1, 0), vec3(0, 0, -1), vec3(1, 0, 0), 1.0, 0.0, outer, true);
+}
+
+// One lookup in a strip: column `col`, row `row` (pixels), kept inside the columns lo..hi of the strip.
+vec4 eac_tap(float strip, float col, float row, float lo, float hi, bool cubic) {
+    float sw = HOOKED_size.x * 0.5;
+    vec2 uv = vec2(strip * sw + col, row) / HOOKED_size;
+    vec2 l = vec2(strip * sw + lo, 0.0) / HOOKED_size;
+    vec2 h = vec2(strip * sw + hi, HOOKED_size.y) / HOOKED_size;
+    return cubic ? fetch_cubic_rect(uv, l, h) : fetch_rect(uv, l, h);
+}
+
+// Colour of world direction d (+z = the front face).
+vec4 eac_sample(vec3 d, bool cubic) {
+    float core = HOOKED_size.y - 32.0;
+    EacFace f = eac_face(d, core);
+    float c = dot(d, f.a);
+    float p = atan(dot(d, f.r) / c) * 4.0 / PI;
+    float q = atan(dot(d, f.u) / c) * 4.0 / PI;
+    float row = HOOKED_size.y * 0.5 - q * core * 0.5;
+    if (!f.seam) {
+        float col = f.x0 + f.w * 0.5 + p * core * 0.5;
+        return eac_tap(f.strip, col, row, f.x0, f.x0 + f.w, cubic);
+    }
+    // Position along the face without the repeated 64 pixels; the left half holds it as it is, the
+    // right half 64 pixels further on. The halves are blended where both hold the picture.
+    float u = (p + 1.0) * core * 0.5;
+    float mid = f.x0 + f.w * 0.5;
+    float wr = smoothstep(core * 0.5 - 32.0, core * 0.5 + 32.0, u);
+    vec4 col = vec4(0.0);
+    if (wr < 1.0) col += eac_tap(f.strip, f.x0 + u, row, f.x0, mid, cubic) * (1.0 - wr);
+    if (wr > 0.0) col += eac_tap(f.strip, f.x0 + u + 64.0, row, mid, f.x0 + f.w, cubic) * wr;
+    return col;
+}
+
+vec4 hook_eac(vec2 pos, vec2 px, float aspect) {
+    vec3 r0 = ray(pos, aspect);
+    float ang = max(acos(clamp(dot(r0, ray(pos + vec2(px.x, 0.0), aspect)), -1.0, 1.0)),
+                    acos(clamp(dot(r0, ray(pos + vec2(0.0, px.y), aspect)), -1.0, 1.0)));
+    // Source texels per radian: the face core spans a quarter turn; the corners of a face are
+    // up to 1.5 times denser along some directions.
+    float s = ang * (HOOKED_size.y - 32.0) * 2.0 / PI * 1.5;
+    if (s <= 1.0) return vec4(max(eac_sample(r0, true).rgb, 0.0), 1.0);
+    int n = int(clamp(ceil(s), 2.0, 4.0));
+    vec4 sum = vec4(0.0);
+    for (int j = 0; j < n; j++) {
+        for (int i = 0; i < n; i++) {
+            vec2 o = (vec2(float(i), float(j)) + 0.5) / float(n) - 0.5;
+            sum += eac_sample(ray(pos + o * px, aspect), false);
+        }
+    }
+    return vec4(sum.rgb / float(n * n), 1.0);
+}
+
 vec4 hook() {
     vec2 ts = target_size;
     float aspect = ts.x / ts.y;
     vec2 pos = HOOKED_pos;
     vec2 px = 1.0 / ts;
     if (eq_mode == 1) return hook_dual(pos, px, aspect);
+    if (eq_mode == 2) return hook_eac(pos, px, aspect);
 
     // Size of one output pixel on the source, in source texels: from the angle between neighbouring
     // rays, across (longitude, latitude) of the source picture.

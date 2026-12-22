@@ -656,7 +656,8 @@
   - decided: split recordings, AVCHD + `.mod` + RAW notice, GoPro MAX `.360`, Log video + iPhone spatial video; `.braw` playback excluded
 - [x] Recordings split into chapters (GoPro `GX01xxxx`/`GX02xxxx`, DJI `_001`/`_002`, Insta360): recognize them in the folder and play them as one video with a single timeline (mpv EDL)
   - Verified with synthetic libmpv fixtures for GoPro, explicitly numbered DJI and paired Insta360 using trailer group IDs, including starts and seeks across the shared timeline. Joined 360 recordings use fixed levelling from the first part where supported.
-- [ ] GoPro MAX `.360`: two tracks in EAC projection (equi-angular cubemap), EAC shader with the same track stitching as 3.S; orientation from the GPMF track (to verify)
+- [x] GoPro MAX `.360`: two tracks in EAC projection (equi-angular cubemap), EAC shader with the same track stitching as 3.S; orientation from the GPMF track (to verify)
+  - Verified on the real 5.6K file (Windows): faces, stitch lines and borders render straight, real time with 0 dropped frames. Not done: GPMF levelling, 3K mode, macOS and Linux cubemap pass.
 - [ ] Log video (DJI D-Log and D-Log M, Sony S-Log, Panasonic V-Log, Apple Log): option to correct colors to Rec.709 with a LUT; manufacturer LUT licenses to verify
 - [x] AVCHD: open the `BDMV` folder and join split clips; add `.mod`
 - Motion photos (iPhone Live Photo, Samsung and Google photos with embedded video) moved to phase 7 (image viewer).
