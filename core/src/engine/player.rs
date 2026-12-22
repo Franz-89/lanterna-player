@@ -326,6 +326,7 @@ impl Player {
                 override_: None,
                 detected: None,
                 picture: false,
+                redraw_slope: 0,
                 projection: Projection::flat(),
                 view: ViewState::default(),
                 active: false,

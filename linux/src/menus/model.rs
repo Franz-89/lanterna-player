@@ -410,7 +410,8 @@ pub struct MenuState {
     pub is_360: bool,
     /// The setting that levels the horizon of Insta360 videos.
     pub level_horizon: bool,
-    /// The current video carries the motion data that levels it.
+    /// The current picture carries what levels it: the motion data of a dual-fisheye video or the
+    /// pose of an equirectangular picture (`Projection::can_level`).
     pub can_level: bool,
     /// The compact Picture-in-Picture window is on: no panels there.
     pub pip: bool,

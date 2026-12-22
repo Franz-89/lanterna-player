@@ -340,6 +340,14 @@ fn the_zoom_submenu_checks_fit_or_actual_size_and_the_rotation_shows_its_key() {
         .find(|e| matches!(e, Entry::Submenu { label, .. } if label == i18n::text(Key::MenuZoom)))
         .unwrap();
     assert!(matches!(zoom, Entry::Submenu { enabled: false, .. }));
+    // R resets the view there, so Rotate is off and shows no key.
+    let rotate = items(&e[3])
+        .iter()
+        .find(|e| matches!(e, Entry::Submenu { label, .. } if label.starts_with(i18n::text(Key::MenuRotate))))
+        .unwrap();
+    assert!(
+        matches!(rotate, Entry::Submenu { label, enabled: false, .. } if label == i18n::text(Key::MenuRotate))
+    );
 }
 
 #[test]
@@ -385,12 +393,12 @@ fn the_picture_information_entry_follows_zoom_is_never_checked_and_is_absent_for
     // Picture-in-Picture has no room for a panel.
     s.pip = true;
     assert!(!enabled(&build(&s), &Action::ShowImageInfo));
-    // A 360 picture is in the timed scope, where I is something else: no key in the label.
+    // A picture shown as 360 keeps the keys of a picture.
     s.pip = false;
     s.is_360 = true;
     assert!(matches!(
         entry_for(&build(&s), &Action::ShowImageInfo),
-        Some(Entry::Item { label, enabled: true, .. }) if label == i18n::text(Key::ImageInfo)
+        Some(Entry::Item { label, enabled: true, .. }) if label.contains("(I)")
     ));
     assert!(entry_for(&build(&state()), &Action::ShowImageInfo).is_none());
 }

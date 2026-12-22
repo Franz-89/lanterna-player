@@ -99,10 +99,10 @@ gl_functions! {
     draw_arrays = "glDrawArrays": fn(u32, i32, i32);
 }
 
-const UNIFORMS: [&std::ffi::CStr; 24] = [
+const UNIFORMS: [&std::ffi::CStr; 26] = [
     c"uTex", c"uSize", c"uTarget", c"uYaw", c"uPitch", c"uRoll", c"uFov", c"uCovH", c"uCovV",
     c"uStereo", c"uFlip", c"uMode", c"uL1Geo", c"uL1Rot", c"uL2Geo", c"uL2Rot", c"uLv0", c"uLv1",
-    c"uLv2", c"uL1Ka", c"uL1K5", c"uL2Ka", c"uL2K5", c"uEac",
+    c"uLv2", c"uL1Ka", c"uL1K5", c"uL2Ka", c"uL2K5", c"uEac", c"uOffH", c"uOffV",
 ];
 
 /// The view, the projection and the rotation that levels the picture (the identity when it is not
@@ -113,6 +113,20 @@ pub fn active(player: &Player) -> Option<(ViewState, Projection, Rotation)> {
     projection
         .is_360()
         .then(|| (view, projection, level.unwrap_or(IDENTITY)))
+}
+
+/// Where the middle of the picture lies on the sphere, (right, up) in degrees, as the core hands it
+/// to its shader: only an equirectangular picture is placed (a dual fisheye or a cubemap covers the
+/// sphere by itself), so every other kind, and a value that is not finite, gives 0.
+fn picture_offset(p: &Projection) -> (f32, f32) {
+    let place = |degrees: f64, limit: f64| {
+        if p.kind == ProjectionKind::Equirectangular && degrees.is_finite() {
+            degrees.clamp(-limit, limit) as f32
+        } else {
+            0.0
+        }
+    };
+    (place(p.center_h, 180.0), place(p.center_v, 90.0))
 }
 
 pub struct SpherePass {
@@ -265,6 +279,7 @@ impl SpherePass {
             _ => 0,
         };
         let eac = projection.eac.unwrap_or_else(EacLayout::max_5k);
+        let offset = picture_offset(projection);
         // SAFETY: the context is current; every object is ours and every pointer valid.
         unsafe {
             (f.bind_framebuffer)(FRAMEBUFFER, target as u32);
@@ -284,6 +299,8 @@ impl SpherePass {
             (f.uniform1f)(u(6), view.fov as f32);
             (f.uniform1f)(u(7), projection.coverage_h as f32);
             (f.uniform1f)(u(8), projection.coverage_v as f32);
+            (f.uniform1f)(u(24), offset.0);
+            (f.uniform1f)(u(25), offset.1);
             (f.uniform1i)(u(9), stereo);
             (f.uniform1i)(u(10), i32::from(flip));
             (f.uniform1i)(u(11), mode);

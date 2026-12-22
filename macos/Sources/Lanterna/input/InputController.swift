@@ -98,6 +98,14 @@ final class InputController {
         guard controls.hasMedia, let player = player() else { return false }
         if action.scope == .image, !controls.isImageScope { return false }
         guard Self.profileAllows(action, controls.profile) else { return false }
+        // A picture shown as a 360 view keeps the keys of a picture; the ones that would zoom or fit it act on the view.
+        if controls.look.is360, let instead = action.viewInstead {
+            switch instead {
+            case .zoom(let steps): controls.look.zoom(notches: Double(steps))
+            case .reset: controls.look.resetView()
+            }
+            return true
+        }
         if action.needs360 {
             guard controls.look.is360 else { return false }
             switch action {
@@ -463,12 +471,12 @@ final class InputController {
     // MARK: Pinch
 
     func magnify(_ event: NSEvent) {
-        // On a picture the pinch zooms around the pointer.
-        if controls.isImageScope {
+        // On a flat picture the pinch zooms around the pointer.
+        if controls.isFlatPicture {
             controls.zoomImage(by: 1 + Double(event.magnification), at: imagePoint(event.locationInWindow))
             return
         }
-        // On 360 video the pinch zooms; fullscreen stays on the button, ⌃⌘F and the menu.
+        // On a 360 video or picture the pinch zooms; fullscreen stays on the button, ⌃⌘F and the menu.
         if controls.hasMedia, controls.look.is360 {
             controls.look.zoom(factor: 1 + Double(event.magnification))
             return

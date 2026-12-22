@@ -135,6 +135,38 @@ import Testing
         #expect(WheelTarget.of(is360: false, command: false, overVolumeControl: false) == .volume)
         #expect(WheelTarget.of(is360: true, command: false, overVolumeControl: false) == .zoom)
     }
+
+    @Test func aPictureShownAs360ZoomsTheViewWithTheWheel() {
+        #expect(WheelTarget.of(is360: true, command: false, overVolumeControl: false, isImage: true) == .zoom)
+        #expect(WheelTarget.of(is360: true, command: true, overVolumeControl: true, isImage: true) == .zoom)
+    }
+
+    @Test func aPictureStaysInTheImageScopeWhateverItsView() {
+        let still = mediaProfile(kind: .image, duration: 0, image: nil)
+        let video = mediaProfile(kind: .video, duration: 100, image: nil)
+        #expect(keyScopeForState(hasMedia: true, profile: still) == .image)
+        #expect(keyScopeForState(hasMedia: false, profile: still) == .timed)
+        #expect(keyScopeForState(hasMedia: true, profile: video) == .timed)
+    }
+
+    @Test func aPictureShownAs360KeepsItsKeysAndTurnsTheView() {
+        // The look keys work in the scope of a picture as in that of a video.
+        for scope in [KeyScope.timed, .image] {
+            #expect(action(KeyMap.left, nil, .option, scope) == .look(yaw: -1, pitch: 0))
+            #expect(action(KeyMap.up, nil, .option, scope) == .look(yaw: 0, pitch: 1))
+        }
+        #expect(KeyAction.look(yaw: 1, pitch: 0).scope == .any)
+        // The keys of a picture are the same; the zoom and fit ones act on the view while it is a sphere.
+        #expect(action(255, "+", .command, .image)?.viewInstead == .zoom(steps: 1))
+        #expect(action(255, "-", [], .image)?.viewInstead == .zoom(steps: -1))
+        for (chars, mods) in [("z", NSEvent.ModifierFlags()), ("0", .command), ("r", []), ("r", .shift)] {
+            #expect(action(255, chars, mods, .image)?.viewInstead == .reset, "\(chars)")
+        }
+        // Left, Right, Space and I work as on any picture, and so do the animation keys.
+        for key in [KeyAction.previousFile, .nextFile, .toggleSlideshow, .showImageInfo, .togglePause, .frameStep(forward: true), .togglePip] {
+            #expect(key.viewInstead == nil, "\(key)")
+        }
+    }
 }
 
 @Suite struct ImageBarTests {

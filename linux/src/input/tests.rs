@@ -657,10 +657,61 @@ fn the_scope_follows_the_open_file() {
     use lanterna_core::{MediaKind, MediaProfile};
     let image = MediaProfile::for_kind(MediaKind::Image);
     let video = MediaProfile::for_kind(MediaKind::Video);
-    assert_eq!(KeyScope::for_state(true, image, false), KeyScope::Image);
-    assert_eq!(KeyScope::for_state(true, image, true), KeyScope::Timed);
-    assert_eq!(KeyScope::for_state(true, video, false), KeyScope::Timed);
-    assert_eq!(KeyScope::for_state(false, image, false), KeyScope::Timed);
+    assert_eq!(KeyScope::for_state(true, image), KeyScope::Image);
+    assert_eq!(KeyScope::for_state(true, video), KeyScope::Timed);
+    assert_eq!(KeyScope::for_state(false, image), KeyScope::Timed);
+}
+
+#[test]
+fn a_picture_shown_as_a_sphere_keeps_its_keys_and_turns_the_view() {
+    // The look keys work in the scope of a picture as in that of a video.
+    for scope in [KeyScope::Timed, KeyScope::Image] {
+        assert_eq!(
+            super::map_key(Key::Left, CTRL, false, scope),
+            Some(Command::LookStep { yaw: -1, pitch: 0 })
+        );
+        assert_eq!(
+            super::map_key(Key::Up, CTRL, false, scope),
+            Some(Command::LookStep { yaw: 0, pitch: 1 })
+        );
+    }
+    // Ctrl +/- are the zoom of the scope; a picture's one zooms the view when it is a sphere.
+    assert_eq!(
+        map_image_key(c('+'), CTRL, false),
+        Some(Command::ImageZoom(1))
+    );
+    assert_eq!(
+        view_instead(Command::ImageZoom(-1)),
+        Some(ViewInstead::Zoom(-1))
+    );
+    // Fit, Actual size and the turns go back to the first view.
+    assert_eq!(
+        map_image_key(c('z'), NONE, false),
+        Some(Command::ImageToggleActualSize)
+    );
+    for cmd in [
+        Command::ImageToggleActualSize,
+        Command::ImageResetView,
+        Command::RotateStep(1),
+        Command::RotateStep(-1),
+    ] {
+        assert_eq!(view_instead(cmd), Some(ViewInstead::Reset), "{cmd:?}");
+    }
+    // The keys that are not about the view stay what they are, and so does every video key.
+    for cmd in [
+        Command::PreviousFile,
+        Command::NextFile,
+        Command::ToggleSlideshow,
+        Command::ShowImageInfo,
+        Command::ResetView,
+        Command::ZoomView(1),
+    ] {
+        assert_eq!(view_instead(cmd), None, "{cmd:?}");
+    }
+    assert_eq!(
+        map_image_key(c('i'), NONE, false),
+        Some(Command::ShowImageInfo)
+    );
 }
 
 #[test]

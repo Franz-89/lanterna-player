@@ -21,6 +21,7 @@ fn levelled_view(track: Option<(u64, Arc<UpTrack>)>) -> V360 {
         override_: None,
         detected: Some(projection),
         picture: false,
+        redraw_slope: 0,
         projection,
         view: ViewState::initial(&projection),
         active: true,

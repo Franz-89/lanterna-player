@@ -266,7 +266,7 @@ impl App {
     /// A picture shown as a 360 view keeps the keys of a picture, and the commands that would zoom
     /// or fit the flat picture act on the view instead ([`view_instead`]). True when `cmd` was one.
     fn on_view_instead(&mut self, cmd: Command) -> bool {
-        if !self.is_360() {
+        if !self.is_360() || !self.profile.zoom_pan {
             return false;
         }
         match view_instead(cmd) {

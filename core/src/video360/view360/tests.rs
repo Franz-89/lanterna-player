@@ -324,9 +324,7 @@ fn the_shader_places_the_picture_and_levels_it_in_mode_0() {
     );
     // Both parameters exist, within the ranges the options keep them in.
     for (name, limit) in [("eq_off_h", "180"), ("eq_off_v", "90")] {
-        let at = SHADER_SOURCE
-            .find(&format!("//!PARAM {name}\n"))
-            .expect(name);
+        let at = SHADER_SOURCE.find(&format!("//!PARAM {name}")).expect(name);
         let decl = &SHADER_SOURCE[at..at + 180];
         assert!(
             decl.contains(&format!("//!MINIMUM -{limit}"))

@@ -14,6 +14,9 @@ uniform sampler2D uTex;
 uniform vec2 uSize;
 uniform vec2 uTarget;
 uniform float uYaw, uPitch, uRoll, uFov, uCovH, uCovV;
+// Where the middle of an equirectangular picture lies on the sphere, to the right and up, degrees
+// (a crop of a panorama is not centred; 0 otherwise). The coverage is measured around it.
+uniform float uOffH, uOffV;
 uniform int uStereo;
 uniform int uFlip;
 // Dual fisheye (uMode 1): per lens, centre u, v over the whole frame, radius at the half field of
@@ -31,7 +34,8 @@ uniform vec3 uL1Rot, uL2Rot;
 uniform vec4 uL1Ka, uL2Ka;
 uniform float uL1K5, uL2K5;
 // Levelling: the rows of the rotation from the levelled world to the camera (from its
-// accelerometer), applied before looking up the lenses; the identity when off.
+// accelerometer), applied before looking up the lenses; the identity when off. For an
+// equirectangular picture it is the pose of the picture, applied before the picture is looked up.
 uniform vec3 uLv0, uLv1, uLv2;
 // Equi-angular cubemap (uMode 2, GoPro MAX): core, margin, overlap, strip height in source pixels.
 uniform vec4 uEac;
@@ -54,9 +58,12 @@ vec3 ray(vec2 pos, float aspect) {
     return normalize(d);
 }
 
+// The longitude is measured from the middle of the picture and wrapped to (-pi, pi], so a crop
+// reaches round the back of the sphere.
 vec3 to_uv(vec3 d) {
-    float lon = atan(d.x, d.z);
-    float lat = asin(clamp(d.y, -1.0, 1.0));
+    float lon = atan(d.x, d.z) - radians(uOffH);
+    lon -= 2.0 * PI * ceil((lon - PI) / (2.0 * PI));
+    float lat = asin(clamp(d.y, -1.0, 1.0)) - radians(uOffV);
     vec2 uv = vec2(0.5 + lon / radians(uCovH), 0.5 - lat / radians(uCovV));
     float inside = (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) ? 1.0 : -1.0;
     return vec3(uv, inside);
@@ -298,9 +305,11 @@ void main() {
     if (uMode == 1) { fragColor = main_dual(pos, px, aspect); return; }
     if (uMode == 2) { fragColor = main_eac(pos, px, aspect); return; }
 
-    vec3 d0 = ray(pos, aspect);
-    float ang = max(acos(clamp(dot(d0, ray(pos + vec2(px.x, 0.0), aspect)), -1.0, 1.0)),
-                    acos(clamp(dot(d0, ray(pos + vec2(0.0, px.y), aspect)), -1.0, 1.0)));
+    // The footprint angle comes from the unrotated rays: the pose keeps the angles between them.
+    vec3 r0 = ray(pos, aspect);
+    vec3 d0 = level(r0);
+    float ang = max(acos(clamp(dot(r0, ray(pos + vec2(px.x, 0.0), aspect)), -1.0, 1.0)),
+                    acos(clamp(dot(r0, ray(pos + vec2(0.0, px.y), aspect)), -1.0, 1.0)));
     vec2 es = eye_scale();
     vec2 texels = uSize * es;
     float su = ang * (texels.x / radians(uCovH)) / max(sqrt(1.0 - d0.y * d0.y), 0.05);
@@ -319,7 +328,7 @@ void main() {
     for (int j = 0; j < n; j++) {
         for (int i = 0; i < n; i++) {
             vec2 o = (vec2(float(i), float(j)) + 0.5) / float(n) - 0.5;
-            vec3 uv = to_uv(ray(pos + o * px, aspect));
+            vec3 uv = to_uv(level(ray(pos + o * px, aspect)));
             if (uv.z > 0.0) sum += fetch(uv.xy);
             cnt += 1.0;
         }

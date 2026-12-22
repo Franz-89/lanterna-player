@@ -5,12 +5,12 @@ description: What a picture file says about itself (EXIF, XMP), the rows built f
 tags: [image, exif, xmp, metadata, panel, windows, macos, linux]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T11:16:46+01:00
+timestamp: 2026-12-22T11:45:25+01:00
 covers: [core/src/image/info.rs, core/src/image/meta.rs, core/src/image/meta/**, core/src/engine/player/image_info.rs, windows/src/panels/image_info.rs, windows/src/panels/image_info/**, macos/Sources/Lanterna/panels/image_info/**, macos/Tests/LanternaTests/panels/image_info/**, linux/src/panels/image_info.rs, linux/src/panels/image_info/**]
-src_hash: 0d4c18718228
+src_hash: 5b3bd61bd248
 ---
 PURPOSE: read the metadata of a picture without decoding it, say it in rows an app only has to label, and show them in a panel.
-ENTRY: `Player::image_info` (core/src/engine/player/image_info.rs) → `Option<Vec<InfoRow>>`. `image::meta::read(path)` → `ImageMeta { exif, xmp }`, for any code that needs the XMP packets.
+ENTRY: `Player::image_info` (core/src/engine/player/image_info.rs) → `Option<Vec<InfoRow>>`. `image::meta::read(path)` → `ImageMeta { exif, xmp, size }` (size from JPEG and PNG headers only), for any code that needs the XMP packets.
 - Panel: I (`KeyScope::Image`), bar button Info, Video menu after Zoom → `App::toggle_image_info` (Windows), `Inner::toggle_image_info` (Linux), `ImageInfoPanel.toggle` (macOS).
 FLOW:
 1. `image_info` takes identity, generation and shown size under the file lock, then reads the original file (never the converted copy) unlocked; a load that was replaced meanwhile gives `None`.
@@ -28,7 +28,6 @@ RULES:
 - A read is dropped unless the panel is the one it was asked for and its file is still open: token and path on Windows, token and `loaded_at` on Linux, run and `loadID` on macOS.
 - Left and Right are not taken by the panel: they step to another picture. The other panel keys work as in Statistics.
 GOTCHAS:
-- A picture shown as 360 has the button and the menu entry but not the key: its scope is `Timed`, where I is picture-in-picture.
 - `orientation.rs` keeps its own short IFD walk for the check at load; it does not use this reader.
 - Compressed JPEG XL metadata (`brob`) is skipped.
 CHANGE: new row → `InfoField`, `info_rows`, the UniFFI mirror, a label in every app. New container → a reader in `meta/blocks/`. Verify: `cargo test -p lanterna-core --lib image::meta`, `image::info`.

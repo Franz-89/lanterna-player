@@ -213,7 +213,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             playlist_count: s.playlist_count,
         },
     );
-    let scope = KeyScope::for_state(s.has_media, s.profile, s.is_360);
+    let scope = KeyScope::for_state(s.has_media, s.profile);
     let mut audio = audio_track_entries(s);
     audio.push(Entry::Separator);
     audio.extend(audio_delay_items(
@@ -363,7 +363,8 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             items: chapter_entries(s),
         });
     }
-    let rotate_label = if scope == KeyScope::Image {
+    // R turns the picture; in the 360 view (where Rotate is off) it resets the view instead.
+    let rotate_label = if scope == KeyScope::Image && !s.is_360 {
         menu_keys_in(
             i18n::text(i18n::Key::MenuRotate),
             &[Command::RotateStep(1)],
@@ -413,7 +414,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
     if s.profile.zoom_pan {
         video_items.insert(1, zoom_submenu(s, scope));
         // Right after Zoom, with the other picture entries. The key is shown only where it acts:
-        // a 360 picture is in the timed scope, where I is Picture-in-Picture.
+        // I is Picture-in-Picture outside the picture scope.
         let info_label = if scope == KeyScope::Image {
             menu_keys_in(i18n::text(Key::ImageInfo), &[Command::ShowImageInfo], scope)
         } else {

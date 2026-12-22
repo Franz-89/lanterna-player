@@ -133,8 +133,7 @@ impl Inner {
             image_zoomed: self.image_view_state().is_some_and(|v| !v.fit),
             slideshow: st.slideshow,
         };
-        let scope =
-            input::KeyScope::for_state(self.s.borrow().wanted, self.profile(), self.is_360());
+        let scope = input::KeyScope::for_state(self.s.borrow().wanted, self.profile());
         tooltip_for_widget(id, &view, &|cmd| input::tooltip_key(cmd, scope))
     }
 
