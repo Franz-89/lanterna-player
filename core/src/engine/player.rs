@@ -42,8 +42,9 @@ use crate::video360::view360::{self, FORCED_OPTIONS, shader_opts};
 use options::{bitstream_output, spdif_codecs};
 pub use statistics::PlaybackStatistics;
 pub use still::Still;
+pub use subtitle_style::subtitle_pos_for_inset;
 pub use subtitles::{SECONDARY_SUBTITLE_MAX_POSITION, SECONDARY_SUBTITLE_POSITION};
-pub use transport::VOLUME_MAX;
+pub use transport::{VOLUME_MAX, VOLUME_NORMAL, step_volume, volume_limit};
 
 const HOOK_PRELOADED: &str = "on_preloaded";
 const HOOK_ID: u64 = 1000;

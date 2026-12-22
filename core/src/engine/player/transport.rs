@@ -5,6 +5,22 @@ use super::*;
 /// Maximum player volume in percent (allows boosting above 100 %).
 pub const VOLUME_MAX: f64 = 130.0;
 
+/// The volume of 100 %: the top of the range while the window controls a TV, and the mark where the
+/// boost above it starts.
+pub const VOLUME_NORMAL: f64 = 100.0;
+
+/// The largest volume the controls reach: [`VOLUME_MAX`] while playing here, [`VOLUME_NORMAL`] while the
+/// window controls a TV.
+pub fn volume_limit(casting: bool) -> f64 {
+    if casting { VOLUME_NORMAL } else { VOLUME_MAX }
+}
+
+/// The volume after `steps` steps of `step` percent from `current`, kept between 0 and `limit`
+/// (see [`volume_limit`]).
+pub fn step_volume(current: f64, steps: i32, step: u32, limit: f64) -> f64 {
+    (current + f64::from(steps) * f64::from(step)).clamp(0.0, limit)
+}
+
 /// A path that is not a regular file cannot be opened; the refusal leaves the playing file alone.
 fn require_file(path: &Path) -> Result<()> {
     if path.is_file() {
@@ -409,6 +425,17 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn volume_steps_stop_at_the_limit_of_the_target() {
+        assert_eq!(volume_limit(false), 130.0);
+        assert_eq!(volume_limit(true), 100.0);
+        assert_eq!(step_volume(100.0, 1, 5, volume_limit(false)), 105.0);
+        assert_eq!(step_volume(128.0, 1, 5, volume_limit(false)), 130.0);
+        assert_eq!(step_volume(98.0, 1, 5, volume_limit(true)), 100.0);
+        assert_eq!(step_volume(2.0, -1, 5, volume_limit(false)), 0.0);
+        assert_eq!(step_volume(50.0, -3, 2, volume_limit(false)), 44.0);
+    }
 
     #[test]
     fn an_intro_seek_requires_the_original_load_to_be_ready() {
