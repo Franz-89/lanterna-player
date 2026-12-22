@@ -5,7 +5,7 @@ description: Seek-bar preview thumbnails and audio cover art made by a second he
 tags: [thumbnails, cache, controls]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T15:50:42+01:00
+timestamp: 2026-12-22T16:05:41+01:00
 covers: [core/src/common/file_cache.rs, core/src/common/file_cache/**, core/src/media/thumbnails.rs, core/src/media/thumbnails/**, macos/ffi/src/thumbnail.rs, windows/src/controls/thumb.rs, linux/src/controls/thumb/**, linux/src/controls/thumb.rs]
 src_hash: 2660945f8423
 ---
@@ -28,6 +28,7 @@ RULES:
 - A generator is created lazily on the first request (Linux: a session that never hovers the bar pays nothing; Mac recent rows drop theirs when a file starts playing).
 - Network seek thumbnails require a finite, fully seekable and non-adaptive source. The thumbnail mpv uses the same address load options and 15 s network I/O timeout as the main player. Address jobs disable nested references so no playlist expansion can leave events queued for the next job. Windows skips recent-row thumbnails and audio cover requests for addresses.
 - Windows seek, cover and recent-row requests share the latest local work slot.
+- macOS `ThumbnailService` (macos/Sources/Lanterna/video/ThumbnailService.swift) owns the app's generators: `.seekPreview` (seek-bar hover, kept for the run so a hover never waits for a libmpv start or behind another job) and `.background` (Now Playing artwork and covers, phone-remote picture, "Continue watching" rows; created on first use, shut down after 30 s without a request). Both use one cache folder and are shut down in `AppDelegate.shutdownPlayer`, which does not wait for a thumbnail being made; a closed or unavailable service is never remembered as "no thumbnail" for a file.
 - Windows phone remote uses the same generator and cache at 10% of duration or asks for the audio cover. The worker sends bounded image bytes to the session matching the load revision, with local preview requests taking priority.
 - Seek previews are keyframe-accurate (`hr-seek=no`), 0.15-0.5 s each.
 GOTCHAS:

@@ -25,7 +25,6 @@ impl Shared {
                 if announce {
                     self.message(SpeechMessage::Starting);
                 }
-                self.menu_changed();
             }
             SpeechEvent::Progress { session, percent } if self.run_is(session) => {
                 let phase = lock(&self.inner).run.as_mut().map(|run| {
@@ -40,7 +39,6 @@ impl Shared {
                         SpeechMessage::DownloadingModel { percent }
                     });
                 }
-                self.menu_changed();
             }
             SpeechEvent::Track {
                 session,
@@ -68,7 +66,6 @@ impl Shared {
                     }
                     Outcome::Cancelled | Outcome::Declined => {}
                 }
-                self.menu_changed();
             }
             SpeechEvent::Ask { session, question } => {
                 let current = if question.translation {
@@ -170,7 +167,6 @@ impl Shared {
                 if let Some(Some((srt, language, stream))) = again {
                     self.show_track(srt, language, stream, false);
                 }
-                self.menu_changed();
                 self.auto_check();
             }
             SpeechEvent::ModelsDeleted(result) => {
@@ -206,6 +202,11 @@ impl Shared {
     }
 
     pub(super) fn on_translate_event(&self, event: TranslateEvent) {
+        // Late events (a cached track, the readiness of the engine) are not tied to a session: after the window
+        // closed they would still start work on the player.
+        if lock(&self.inner).auto.shutting_down {
+            return;
+        }
         match event {
             TranslateEvent::Source {
                 session,
@@ -231,25 +232,28 @@ impl Shared {
                         lock(&self.inner).t_run = None;
                         self.auto_finished(session, TOutcome::Failed(TFail::Source), false);
                         self.error(SpeechMessage::TranslateSourceFailed);
-                        self.menu_changed();
                     }
                     _ => {}
                 }
             }
             TranslateEvent::Phase { session, phase } if self.t_run_is(session) => {
-                if let Some(run) = lock(&self.inner).t_run.as_mut() {
-                    if phase == TPhase::Preparing || phase == TPhase::Downloading {
-                        run.percent = 0;
-                    }
-                    let downloaded =
-                        run.phase == TPhase::Downloading && phase != TPhase::Downloading;
-                    run.phase = phase;
-                    if downloaded {
-                        self.auto_downloaded();
-                    }
+                // The state is released before `auto_downloaded`, which locks it again.
+                let downloaded = {
+                    let mut inner = lock(&self.inner);
+                    inner.t_run.as_mut().is_some_and(|run| {
+                        if phase == TPhase::Preparing || phase == TPhase::Downloading {
+                            run.percent = 0;
+                        }
+                        let downloaded =
+                            run.phase == TPhase::Downloading && phase != TPhase::Downloading;
+                        run.phase = phase;
+                        downloaded
+                    })
+                };
+                if downloaded {
+                    self.auto_downloaded();
                 }
                 self.auto_phase(session, phase);
-                self.menu_changed();
             }
             TranslateEvent::Progress { session, percent } if self.t_run_is(session) => {
                 let phase = lock(&self.inner).t_run.as_mut().map(|run| {
@@ -261,7 +265,6 @@ impl Shared {
                         percent: percent.into(),
                     });
                 }
-                self.menu_changed();
             }
             TranslateEvent::Track { session, srt } if self.t_run_is(session) => {
                 let select = self.auto_track_produced(session);
@@ -286,7 +289,6 @@ impl Shared {
                     TOutcome::Failed(fail) => self.error(failure_message(fail)),
                     TOutcome::Cancelled | TOutcome::Declined => {}
                 }
-                self.menu_changed();
             }
             TranslateEvent::TrackAdded { file, .. } if file != speech::file_session() => {}
             TranslateEvent::TrackAdded { path, id, .. } => {
@@ -310,7 +312,6 @@ impl Shared {
                     self.translate_show_track(srt, false);
                 }
                 self.auto_track_added(id);
-                self.menu_changed();
                 self.check();
             }
             TranslateEvent::Readiness { request, missing } => self.auto_readiness(request, missing),
@@ -326,3 +327,6 @@ impl Shared {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

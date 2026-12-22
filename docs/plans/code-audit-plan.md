@@ -12,7 +12,7 @@
 
 ### Step 1. macOS speech bridge
 
-- [ ] Fix the self-deadlock when a translation leaves the download phase, with a regression test (M2-1), and the smaller faults next to it (M2-3 to M2-7, M2-9, M9-2, M9-7, M9-9, M9-10, M9-11)
+- [x] Fix the self-deadlock when a translation leaves the download phase, with a regression test (M2-1), and the smaller faults next to it (M2-3 to M2-7, M2-9, M9-2, M9-7, M9-9, M9-10, M9-11)
 
 ### Step 2. Build, CI and website delivery
 
@@ -28,7 +28,7 @@
 
 ### Step 5. macOS app
 
-- [ ] Speed label in the interface language, menu rules while loading, held End key, volume step, gear and bar work per tick, thumbnail generators, stale media-panel buttons (M1-5 to M1-11, X2-3, X2-4 for macOS, X2-9, M9-3 to M9-6, M9-8, M9-12)
+- [x] Speed label in the interface language, menu rules while loading, held End key, volume step, gear and bar work per tick, thumbnail generators, stale media-panel buttons (M1-5 to M1-11, X2-3, X2-4 for macOS, X2-9, M9-3 to M9-6, M9-8, M9-12)
 
 ### Step 6. Windows app
 

@@ -139,7 +139,7 @@ struct Shared {
     swap: Mutex<()>,
     /// One step of the automatic translation at a time: its decisions read and then act on the player.
     auto_gate: Mutex<()>,
-    me: Mutex<Option<std::sync::Weak<Shared>>>,
+    me: std::sync::Weak<Shared>,
 }
 
 /// The speech features of one window.
@@ -220,7 +220,7 @@ impl SpeechController {
     ) -> Arc<SpeechController> {
         crate::strings::set_texts(texts);
         let events = Events::new();
-        let shared = Arc::new(Shared {
+        let shared = Arc::new_cyclic(|me| Shared {
             player: Arc::clone(&player.inner),
             host,
             events: Arc::clone(&events),
@@ -238,14 +238,12 @@ impl SpeechController {
             next_question: AtomicU64::new(1),
             swap: Mutex::new(()),
             auto_gate: Mutex::new(()),
-            me: Mutex::new(None),
+            me: me.clone(),
         });
-        *lock(&shared.me) = Some(Arc::downgrade(&shared));
         // The events of the worker threads are handled on a thread of their own, in order.
         let (wake, woken) = channel::<()>();
-        let wake = Mutex::new(wake);
         events.set_waker(move || {
-            let _ = lock(&wake).send(());
+            let _ = wake.send(());
         });
         let weak = Arc::downgrade(&shared);
         let spawned = std::thread::Builder::new()
@@ -254,7 +252,14 @@ impl SpeechController {
                 while woken.recv().is_ok() {
                     let Some(shared) = weak.upgrade() else { return };
                     for event in shared.events.take() {
-                        shared.on_event(event);
+                        // A panic in one event must not end the handling of all the later ones.
+                        let handled =
+                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                shared.on_event(event);
+                            }));
+                        if handled.is_err() {
+                            log::error!("speech: an event handler panicked");
+                        }
                     }
                 }
             });
@@ -291,7 +296,6 @@ impl SpeechController {
         }
         self.shared.state_changed();
         self.shared.auto_check();
-        self.shared.host.menu_changed();
     }
 
     /// The playback state changed (position, audio track, subtitle track).

@@ -5,9 +5,9 @@ description: The Rust crate lanterna-ffi that exposes core to the Swift app thro
 tags: [uniffi, ffi, swift, macos]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T13:39:51+01:00
+timestamp: 2026-12-22T16:05:58+01:00
 covers: [macos/ffi/src/subtitles.rs, macos/ffi/tests/series_intro.rs, macos/ffi/src/lib.rs, macos/ffi/src/error.rs, macos/ffi/src/listener.rs, macos/ffi/src/mirror.rs, macos/ffi/src/sync.rs, macos/ffi/src/player.rs, macos/ffi/src/playback.rs, macos/ffi/src/media.rs, macos/ffi/src/functions.rs, macos/ffi/src/functions/**, macos/ffi/src/strings.rs, macos/ffi/src/strings/**, macos/ffi/src/cast.rs, macos/ffi/src/cast/**, macos/ffi/tests/**, macos/ffi/tools/**, macos/ffi/src/chapters.rs]
-src_hash: 3b62f6c9eeaa
+src_hash: e5b905d5f2ef
 ---
 PURPOSE: Only macOS reaches core through a language bridge (Windows and Linux are Rust and call core directly). `lanterna-ffi` wraps core with UniFFI proc macros (no UDL) so Swift sees plain records, enums, objects and callback protocols, while core stays free of UniFFI. Everything Swift can call is listed here.
 ENTRY: `macos/ffi/src/lib.rs` (module list, `uniffi::setup_scaffolding!()`, re-exports); Swift side: generated `lanterna_ffi.swift` imported as module `LanternaCore` (never committed, see system/build-macos)
@@ -23,7 +23,7 @@ DATA:
 - Errors: `LanternaError` mirrors `CoreError` variant for variant, with `message` fields.
 - Free functions (`functions.rs`): `media_profile`, `default_media_profile`, `command_capabilities` (what a kind of file offers and which menu entries are on; features/media-formats), `full_resolution_for_lrv` (the complete original of an Insta360 preview, for the open question), `chapter_index_at`, `chapter_playing_at`, `chapter_step_target`, `chapter_shown_title` (chapters.rs: the chapter a time is in, where a chapter jump goes, the title worth showing), settings load/save (`load_settings(dir, language)`, `save_settings`), `clean_saved_keys` (one-time Keychain cleanup, blocks, call off the main thread), `default_dirs`, `os_language`, `initial_view`, `insta360_twin_of`, extension lists (`video_extensions`, `subtitle_extensions`, `audio_extensions`), `media_kind_of_path`, `is_media_file`, `next_track_id`, preferred-language helpers, screenshot names/paths, resume/recent helpers (`resume_end_margin`, `recent_continue_*`), `repeat_next`, `can_step_in_folder`, `prepare_open_files`.
 - Cast (`cast/`): `CastCoordinator` owns the TV list, start-up of encoders and `CastController` on worker threads, remote-control commands and shutdown; the cast-mode state machine is core's (`lc::cast::machine`), `machine.rs` only maps phases and notices; `devices.rs` picks search addresses from `getifaddrs` (up, non-loopback, non-point-to-point, `enN` names, private IPv4); every event is applied under one lock and delivered as a `CastSnapshot` to the observer.
-- `strings.rs`: Rust-side worker texts (download confirmation, translation unavailable reasons) come from Swift via `set_texts` (keys listed in `Key`/`KEY_NAMES`); a missing text shows its key.
+- `strings.rs`: Rust-side worker texts (download confirmation, translation unavailable reasons) come from Swift via `set_texts` (keys listed in `Key`/`KEY_NAMES`); a missing text shows its key. A text equal to the one already held is reused, so repeated calls do not leak.
 CONTRACT:
 - `uniffi = "=0.33.0"` exact; bindgen and library must match; the Swift package links the one static library copy the bindings were generated from (checksums are verified at launch).
 - Names: Rust snake_case becomes Swift camelCase; `u64` indices, `Option<T>` as optionals, `Vec` as arrays, `HashMap<String,String>` as dictionaries.

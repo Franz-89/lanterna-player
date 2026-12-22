@@ -122,14 +122,7 @@ impl Shared {
             )
         };
         let feed_run = config.feed_run;
-        if let Err(e) = worker::spawn(config) {
-            log::warn!("speech: cannot start the thread: {e}");
-            self.feed.ended(feed_run);
-            self.error(SpeechMessage::Failed {
-                fail: SpeechFail::Unknown,
-            });
-            return;
-        }
+        // Registered before the thread starts: the first event of a quick run finds its session.
         lock(&self.inner).run = Some(Run {
             session,
             audio_index,
@@ -137,8 +130,16 @@ impl Shared {
             percent: 0,
             handle,
         });
+        if let Err(e) = worker::spawn(config) {
+            log::warn!("speech: cannot start the thread: {e}");
+            lock(&self.inner).run = None;
+            self.feed.ended(feed_run);
+            self.error(SpeechMessage::Failed {
+                fail: SpeechFail::Unknown,
+            });
+            return;
+        }
         self.message(SpeechMessage::Starting);
-        self.menu_changed();
     }
 
     /// Ends the run. `notice` shows that it was stopped.
@@ -155,7 +156,6 @@ impl Shared {
             };
             self.message(message);
         }
-        self.menu_changed();
     }
 
     pub(super) fn run_is(&self, session: u64) -> bool {
@@ -286,13 +286,19 @@ impl Shared {
         takeover: Option<Arc<AtomicBool>>,
         answer: impl FnOnce(u64, Option<i64>) -> SpeechEvent + Send + 'static,
     ) {
-        let Some(me) = lock(&self.me).clone().and_then(|w| w.upgrade()) else {
+        let Some(me) = self.me.upgrade() else {
             return;
         };
         let file_session = speech::file_session();
+        // The answer is also needed when the thread cannot start: the track must not stay "adding".
+        let answer = Arc::new(Mutex::new(Some(answer)));
+        let thread_answer = Arc::clone(&answer);
         let spawned = std::thread::Builder::new()
             .name("lanterna-speech-swap".into())
             .spawn(move || {
+                let Some(answer) = lock(&thread_answer).take() else {
+                    return;
+                };
                 let _one_at_a_time = lock(&me.swap);
                 if speech::file_session() != file_session {
                     return;
@@ -312,6 +318,9 @@ impl Shared {
             });
         if let Err(e) = spawned {
             log::warn!("speech: cannot start the track swap: {e}");
+            if let Some(answer) = lock(&answer).take() {
+                self.events.push(answer(file_session, None));
+            }
         }
     }
 }

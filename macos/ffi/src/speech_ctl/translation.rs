@@ -156,7 +156,8 @@ impl Shared {
         if self.deleting_notice() {
             return None;
         }
-        let choice = self.settings().translation_choice;
+        let settings = self.settings();
+        let choice = settings.translation_choice;
         let setup_only = source == SubtitleSource::Setup;
         let (path, duration) = match lock(&self.inner).media.as_ref() {
             Some(media) => (media.path.clone(), media.duration),
@@ -167,6 +168,7 @@ impl Shared {
         let target_name = lang::english_name(&target)?;
         let handle = Handle::new();
         let st = self.player.state();
+        let save_next_to_video = settings.save_subtitles_next_to_video;
         let (session, config) = {
             let mut inner = lock(&self.inner);
             let session = inner.t_next;
@@ -193,13 +195,17 @@ impl Shared {
                     position: Arc::clone(&self.t_position),
                     stop: Arc::clone(&handle.stop),
                     slot: Arc::clone(&handle.slot),
-                    save_next_to_video: self.settings().save_subtitles_next_to_video,
+                    save_next_to_video,
                     feed: Arc::clone(&self.feed),
                 },
             )
         };
         {
             let mut inner = lock(&self.inner);
+            // Two starts at once (the user's and the automatic one) leave one run, not an orphan.
+            if inner.t_run.is_some() {
+                return None;
+            }
             if !setup_only {
                 inner.t_target = Some(target);
                 inner.t_original = Some(source.clone());
@@ -220,7 +226,6 @@ impl Shared {
         if announce {
             self.message(SpeechMessage::TranslateStarting);
         }
-        self.menu_changed();
         match source {
             SubtitleSource::Generated(key) => self.translate_spawn(translate::Config {
                 source: Source::Generated { key: key.clone() },
@@ -243,7 +248,7 @@ impl Shared {
         let path = config.media.to_string_lossy().into_owned();
         let file_session = speech::file_session();
         lock(&self.inner).t_pending = Some(config);
-        let Some(me) = lock(&self.me).clone().and_then(|w| w.upgrade()) else {
+        let Some(me) = self.me.upgrade() else {
             return;
         };
         let spawned = std::thread::Builder::new()
@@ -275,7 +280,6 @@ impl Shared {
             lock(&self.inner).t_run = None;
             self.auto_finished(session, TOutcome::Failed(TFail::Unknown), false);
             self.error(SpeechMessage::TranslateUnknown);
-            self.menu_changed();
         }
     }
 
@@ -306,7 +310,6 @@ impl Shared {
             };
             self.message(message);
         }
-        self.menu_changed();
         self.sync_working();
     }
 
@@ -330,7 +333,11 @@ impl Shared {
             return;
         };
         let mut remove: Vec<String> = Vec::new();
-        let (title, select) = {
+        // The host is asked before the state is locked.
+        let title = self
+            .host
+            .track_title(true, lock(&self.inner).t_target.clone());
+        let select = {
             let mut inner = lock(&self.inner);
             let select = select
                 && !inner
@@ -360,7 +367,7 @@ impl Shared {
                     ..TrackState::default()
                 });
             }
-            (self.host.track_title(true, inner.t_target.clone()), select)
+            select
         };
         let takeover = {
             let inner = lock(&self.inner);

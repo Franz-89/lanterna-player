@@ -314,35 +314,19 @@ private final class Watcher: PhoneRemoteObserver, @unchecked Sendable {
     }
 }
 
-/// Makes the picture the phones show: the frame a tenth into a video, the cover of an audio file. Touched only from
-/// the thumbnail queue.
+/// Makes the picture the phones show: the frame a tenth into a video, the cover of an audio file, with the background
+/// generator of `ThumbnailService`.
 private final class PictureSource: @unchecked Sendable {
-    private var generator: ThumbnailGenerator?
-    private var failed = false
-
     func image(of path: String, audio: Bool, at secs: Double) -> String? {
-        if failed { return nil }
-        if generator == nil {
-            do {
-                generator = try ThumbnailGenerator(libmpvPath: LibMpv.path, cacheDir: Self.cacheDir.path)
-            } catch {
-                Log.error("thumbnails unavailable for the phone remote: \(error)")
-                failed = true
-                return nil
-            }
-        }
-        guard let generator else { return nil }
         do {
-            return audio ? try generator.coverArt(path: path) : try generator.thumbnailAt(path: path, secs: secs)
+            return try ThumbnailService.shared.with(.background) {
+                audio ? try $0.coverArt(path: path) : try $0.thumbnailAt(path: path, secs: secs)
+            }
+        } catch is ThumbnailService.Unavailable {
+            return nil
         } catch {
             Log.error("phone remote thumbnail: \(error)")
             return nil
         }
-    }
-
-    static var cacheDir: URL {
-        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        return base.appendingPathComponent("Lanterna/thumbnails", isDirectory: true)
     }
 }
