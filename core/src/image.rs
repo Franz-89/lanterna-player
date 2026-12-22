@@ -5,6 +5,7 @@ pub mod format;
 pub mod orientation;
 pub mod playback;
 pub(crate) mod prepare;
+pub(crate) mod sharper;
 pub mod slideshow;
 pub mod sniff;
 pub mod steps;

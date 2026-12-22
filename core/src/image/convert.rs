@@ -22,11 +22,17 @@ pub(super) const MAX_SIDE: u32 = 65_535;
 pub(super) const MAX_PIXELS: u64 = 400_000_000;
 
 /// Converts `source` of `format` into `out` (a PNG/APNG or ICO file libmpv can open).
-/// Any decoder panic is caught and returned as an error.
-pub(crate) fn convert(source: &Path, format: ImageFormat, out: &Path) -> Result<()> {
+/// `long_side` is the wanted length of the longer side of a drawing (other formats keep their own
+/// size). Any decoder panic is caught and returned as an error.
+pub(crate) fn convert(
+    source: &Path,
+    format: ImageFormat,
+    out: &Path,
+    long_side: Option<u32>,
+) -> Result<()> {
     match catch_unwind(AssertUnwindSafe(|| match format {
         ImageFormat::JpegXl => jxl::convert(source, out),
-        ImageFormat::Svg => svg::convert(source, out),
+        ImageFormat::Svg => svg::convert(source, out, long_side),
         ImageFormat::Cur => cur::convert(source, out),
         _ => Err(CoreError::Unsupported(
             "image format does not need conversion".into(),

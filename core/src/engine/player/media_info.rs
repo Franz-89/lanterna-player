@@ -3,10 +3,14 @@
 use super::*;
 
 /// With both lenses merged the audio is the first file's; the other file's audio (an external
-/// track) is not offered.
-pub(super) fn visible_tracks(mut tracks: Vec<Track>, insta: InstaFile) -> Vec<Track> {
+/// track) is not offered. A picture has no external video track of its own: those are the
+/// renderings added by the player to show the same picture sharper.
+pub(super) fn visible_tracks(mut tracks: Vec<Track>, insta: InstaFile, image: bool) -> Vec<Track> {
     if insta.merged {
         tracks.retain(|t| !(t.external && t.kind == TrackKind::Audio));
+    }
+    if image {
+        tracks.retain(|t| !(t.external && t.kind == TrackKind::Video));
     }
     tracks
 }

@@ -853,3 +853,170 @@ fn truncated_jxl_reports_error_and_video_after_converted_image_keeps_own_path() 
         f.player.shutdown();
     });
 }
+
+const WIDE_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="8"><rect width="64" height="8" fill="red"/></svg>"#;
+
+/// Width in pixels of the picture mpv shows now (the video track in use).
+fn shown_width(f: &Fixture) -> f64 {
+    mpv_f64(f, "current-tracks/video/demux-w")
+}
+
+/// Names of the files the image cache holds, as `<folder>/<file>`.
+fn cached_pictures(f: &Fixture) -> Vec<String> {
+    let mut found = Vec::new();
+    for folder in std::fs::read_dir(f.data.path().join("images"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        for file in std::fs::read_dir(folder.path())
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            found.push(format!(
+                "{}/{}",
+                folder.file_name().to_string_lossy(),
+                file.file_name().to_string_lossy()
+            ));
+        }
+    }
+    found
+}
+
+#[test]
+fn a_zoomed_drawing_is_drawn_again_in_place_without_a_new_load() {
+    run_mpv(60, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        let svg = write_file(dir.path(), "wide.svg", WIDE_SVG.as_bytes());
+        let f = start(&dll, |_| {});
+        f.player.simulate_viewport(1000.0, 800.0);
+        let info = open_path_and_wait(&f, &svg);
+        assert_eq!((info.video_width, info.video_height), (4096, 512));
+        assert_eq!(shown_width(&f), 4096.0);
+
+        // 8 times Fit covers 8000 screen pixels: the drawing is drawn again with 8192.
+        f.player.zoom_image(8.0, None).unwrap();
+        let view = f.player.image_view().unwrap();
+        assert!(!view.fit && view.scale > 1.9);
+        wait_mpv_f64(&f, "video-zoom", 3.0);
+        let paused = f.player.state().paused;
+        let tracks = f.rec.tracks_changed.lock().unwrap().len();
+        wait_for(20, "the drawing is drawn again with 8192 pixels", || {
+            shown_width(&f) == 8192.0
+        });
+        wait_mpv_f64(&f, "video-params/dw", 8192.0);
+
+        // The picture stays where it was: same view, same zoom and pan in mpv, no load, no change
+        // of tracks or state for the apps.
+        assert_eq!(f.player.image_view(), Some(view));
+        wait_mpv_f64(&f, "video-zoom", 3.0);
+        wait_mpv_f64(&f, "video-pan-x", 0.0);
+        wait_mpv_f64(&f, "video-pan-y", 0.0);
+        assert_eq!(f.rec.loaded.lock().unwrap().len(), 1);
+        assert!(f.rec.eof.lock().unwrap().is_empty());
+        assert_eq!(f.rec.tracks_changed.lock().unwrap().len(), tracks);
+        assert_eq!(f.player.state().paused, paused);
+        assert_eq!(
+            f.player.state().path.as_deref().map(Path::new),
+            Some(svg.as_path())
+        );
+        assert_eq!(f.rec.loaded.lock().unwrap()[0].tracks, info.tracks);
+        assert_eq!(mpv_f64(&f, "track-list/count"), 2.0);
+        assert!(f.player.statistics().unwrap().is_some());
+        assert!(
+            cached_pictures(&f)
+                .iter()
+                .any(|p| p.ends_with("picture-1-8192.png"))
+        );
+
+        // Further in: drawn again with 16384, and the 8192 one is gone from mpv.
+        f.player.zoom_image(2.0, None).unwrap();
+        let view = f.player.image_view().unwrap();
+        wait_for(30, "the drawing is drawn again with 16384 pixels", || {
+            shown_width(&f) == 16384.0
+        });
+        assert_eq!(f.player.image_view(), Some(view));
+        assert_eq!(mpv_f64(&f, "track-list/count"), 2.0);
+        assert_eq!(f.rec.loaded.lock().unwrap().len(), 1);
+        assert_eq!(f.rec.tracks_changed.lock().unwrap().len(), tracks);
+
+        // Zooming out never goes back to a smaller picture.
+        f.player.reset_image_view().unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(shown_width(&f), 16384.0);
+        f.player.shutdown();
+    });
+}
+
+/// A drawing with many pixels to draw: 8192 x 2048 once zoomed.
+const TALL_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="16"><rect width="64" height="16" fill="red"/></svg>"#;
+
+#[test]
+fn a_file_opened_right_after_a_zoom_gets_no_late_swap() {
+    run_mpv(60, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        let svg = write_file(dir.path(), "a.svg", TALL_SVG.as_bytes());
+        let other = write_file(dir.path(), "b.png", &make_png(16, 16, [0x10, 0x90, 0x30]));
+        let f = start(&dll, |_| {});
+        f.player.simulate_viewport(1000.0, 800.0);
+        open_path_and_wait(&f, &svg);
+        f.player.zoom_image(8.0, None).unwrap();
+        // The view has settled and the drawing is on its way (or done) when the other file opens.
+        std::thread::sleep(Duration::from_millis(260));
+        let info = open_path_and_wait(&f, &other);
+        assert_eq!((info.video_width, info.video_height), (16, 16));
+        let loaded = f.rec.loaded.lock().unwrap().len();
+        // The drawing ends (its file is in the cache), and a late swap would show soon after.
+        wait_for(60, "the drawing is made", || {
+            cached_pictures(&f)
+                .iter()
+                .any(|p| p.ends_with("picture-1-8192.png"))
+        });
+        let began = Instant::now();
+        while began.elapsed() < Duration::from_millis(400) {
+            assert_eq!(shown_width(&f), 16.0, "a late swap reached another file");
+            assert_eq!(mpv_f64(&f, "track-list/count"), 1.0);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(f.rec.loaded.lock().unwrap().len(), loaded);
+        assert_eq!(f.player.image_view().map(|v| v.fit), Some(true));
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn the_slideshow_has_the_next_drawing_in_the_cache_before_its_turn() {
+    run_mpv(60, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        let first = write_file(dir.path(), "1.svg", WIDE_SVG.as_bytes());
+        let second = write_file(
+            dir.path(),
+            "2.svg",
+            WIDE_SVG.replace("red", "blue").as_bytes(),
+        );
+        let f = start(&dll, |cfg| cfg.settings.slideshow_interval_secs = 1);
+        f.player.open_files([&first, &second]).unwrap();
+        wait_for(20, "first drawing loaded", || {
+            f.rec.loaded.lock().unwrap().len() == 1
+        });
+        assert_eq!(cached_pictures(&f).len(), 1);
+        assert!(f.player.set_slideshow(true).unwrap());
+
+        wait_for(10, "the second drawing is converted", || {
+            cached_pictures(&f).len() == 2
+        });
+        assert_eq!(
+            f.rec.loaded.lock().unwrap().len(),
+            1,
+            "the second drawing was not shown yet"
+        );
+        wait_for(15, "the slideshow shows the second drawing", || {
+            let loaded = f.rec.loaded.lock().unwrap();
+            loaded.len() == 2 && Path::new(&loaded[1].path) == second
+        });
+        assert_eq!(cached_pictures(&f).len(), 2);
+        assert!(f.player.state().slideshow);
+        f.player.shutdown();
+    });
+}

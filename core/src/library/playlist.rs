@@ -586,6 +586,19 @@ impl FolderPlaylist {
         }
     }
 
+    /// The entry [`next`](Self::next) moves to, without moving. `None` where `next` stops, and
+    /// where a shuffled folder wraps: it draws a new order only when it gets there.
+    pub fn peek_next(&self) -> Option<&Path> {
+        let index = if self.index + 1 < self.items.len() {
+            self.index + 1
+        } else if self.repeat == Repeat::Folder && self.shuffle.is_none() {
+            0
+        } else {
+            return None;
+        };
+        self.items.get(index).map(PathBuf::as_path)
+    }
+
     /// Moves to the previous file, wrapping at the start in [`Repeat::Folder`] mode.
     pub fn previous(&mut self) -> Option<&Path> {
         if self.index > 0 {

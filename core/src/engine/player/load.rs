@@ -14,6 +14,20 @@ pub(super) struct LoadPlan {
     software: bool,
 }
 
+/// What `path` is when it opens as a picture: not an address, not named as a video or audio file,
+/// and its content says it is one.
+pub(super) fn sniff_image(path: &Path) -> Option<crate::image::Sniffed> {
+    if address::from_path(path).is_some()
+        || matches!(
+            crate::media::formats::kind_of_path(path),
+            Some(MediaKind::Video | MediaKind::Audio)
+        )
+    {
+        return None;
+    }
+    crate::image::sniff(path)
+}
+
 struct Joined {
     first: PathBuf,
     edl: String,
@@ -142,13 +156,7 @@ impl Shared {
         path: &Path,
         split: Option<(split::Recording, f64)>,
     ) -> LoadPlan {
-        if address::from_path(path).is_none()
-            && !matches!(
-                crate::media::formats::kind_of_path(path),
-                Some(MediaKind::Video | MediaKind::Audio)
-            )
-            && let Some(sniffed) = crate::image::sniff(path)
-        {
+        if let Some(sniffed) = sniff_image(path) {
             let (sniffed, converted) = if sniffed.format.needs_conversion() {
                 let cache = self.cache_dir.join("images");
                 match crate::image::prepare::prepare(path, sniffed, &cache) {
@@ -582,7 +590,7 @@ impl Shared {
                 log::warn!("cannot set hwdec={value}: {e}");
             }
         }
-        let tracks = visible_tracks(parse_tracks(&list), insta);
+        let tracks = visible_tracks(parse_tracks(&list), insta, f.image.is_some());
         let sniffed = f.image;
         let kind = media_kind_from_tracks(&tracks, sniffed.as_ref());
         let is_image = kind == MediaKind::Image;

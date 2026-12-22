@@ -250,6 +250,10 @@ pub(super) struct Shared {
     pub(super) image_view: Mutex<super::image_view::ImageViewCtrl>,
     /// Image slideshow state machine, ticked by the event thread.
     pub(super) slideshow: Mutex<crate::image::Slideshow>,
+    /// Sharper renderings of the drawing on screen (see `refine.rs`). A leaf lock.
+    pub(super) sharper: Mutex<super::refine::Sharper>,
+    /// The conversion of the next slideshow picture ahead of its turn (see `refine.rs`). A leaf lock.
+    pub(super) prefetch: Mutex<super::refine::Prefetch>,
     /// Set when an API call mutated `PlaybackState` and the event thread must notify the listener.
     pub(super) state_dirty: AtomicBool,
     /// The profile data folder (where the generated hooks are kept).
