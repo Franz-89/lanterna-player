@@ -298,7 +298,7 @@ struct GearPanelModel: PanelPointerModel {
         case .rotate:
             return (Strings.text(.menuRotate), rows(of: MenuModel.rotations(s)))
         case .view360:
-            return (Strings.menu360, rows(of: MenuModel.projection(s)))
+            return (Strings.menu360, rows(of: MenuModel.projection(s, forGear: true)))
         case .slideshowInterval:
             return (Strings.text(.settingSlideshowInterval), rows(of: MenuModel.slideshowInterval(s)))
         case .sleep:
@@ -356,7 +356,7 @@ struct GearPanelModel: PanelPointerModel {
     }
 
     private static func subtitleSummary(_ s: MenuState) -> String {
-        s.subtitleCurrent.flatMap { id in s.subtitles.first { $0.id == id }?.label } ?? Strings.subtitlesNone
+        (s.subtitleCurrent ?? s.secondary.current).flatMap { id in s.subtitles.first { $0.id == id }?.label } ?? Strings.subtitlesNone
     }
 
     private static func secondarySummary(_ s: MenuState) -> String {

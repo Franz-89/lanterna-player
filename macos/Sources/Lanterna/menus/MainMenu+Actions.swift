@@ -163,11 +163,13 @@ extension MainMenu {
         guard let generation = player()?.fileGeneration else { return }
         let panel = NSOpenPanel()
         panel.message = Strings.text(.loadLutTitle)
-        panel.allowedContentTypes = [UTType(filenameExtension: "cube")].compactMap { $0 }
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
+        let chooser = FileTypePopUp.attach(
+            to: panel, kindTitle: Strings.text(.lutFiles), types: [UTType(filenameExtension: "cube")].compactMap { $0 })
         // Not modal: playback keeps running while the panel is open.
         panel.begin { [weak self] response in
+            _ = chooser
             guard response == .OK, let url = panel.url else { return }
             self?.controls.setLogColors("lut:" + url.path, generation: generation)
         }
@@ -177,11 +179,14 @@ extension MainMenu {
         controls.dismissTransient()
         let panel = NSOpenPanel()
         panel.message = Strings.loadSubtitlesMessage
-        panel.allowedContentTypes = SubtitleFiles.extensions.compactMap { UTType(filenameExtension: $0) }
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
+        let chooser = FileTypePopUp.attach(
+            to: panel, kindTitle: Strings.text(.subtitleFiles),
+            types: SubtitleFiles.extensions.compactMap { UTType(filenameExtension: $0) })
         // Not modal: playback keeps running while the panel is open.
         panel.begin { [weak self] response in
+            _ = chooser
             guard response == .OK, let url = panel.url else { return }
             self?.player()?.addSubtitleFile(url.path) { error in
                 if let error { Log.error("subtitles: \(error)") }

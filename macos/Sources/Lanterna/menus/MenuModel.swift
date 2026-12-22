@@ -53,17 +53,19 @@ enum MenuModel {
     /// Off and the subtitle tracks.
     static func subtitleTracks(_ s: MenuState) -> [MenuEntry] {
         let subtitles = s.capabilities.subtitles
-        var entries = [choice(.subtitle(nil), Strings.subtitlesNone, checked: s.hasMedia && s.subtitleCurrent == nil, enabled: subtitles)]
+        var entries = [choice(.subtitle(nil), Strings.subtitlesNone, checked: s.subtitleCurrent == nil, enabled: subtitles)]
         entries += s.subtitles.map { choice(.subtitle($0.id), $0.label, checked: s.subtitleCurrent == $0.id) }
         return entries
     }
 
     /// The chapters of the open file; they cannot be jumped to while a TV plays.
-    static func chapters(_ s: MenuState) -> [MenuEntry] {
+    /// With `timestamps` each title is followed by where the chapter starts (the menus; the gear panel has no room).
+    static func chapters(_ s: MenuState, timestamps: Bool = false) -> [MenuEntry] {
         guard s.loadID != nil else { return [] }
         return s.chapters.enumerated().map { index, chapter in
-            choice(.chapter(index), ChapterText.osdText(index: index, title: chapter.title), checked: s.chapterCurrent == index,
-                   enabled: !s.cast.casting)
+            let title = ChapterText.osdText(index: index, title: chapter.title)
+            return choice(.chapter(index), timestamps ? "\(title)  (\(TimeFormat.clock(chapter.start)))" : title,
+                          checked: s.chapterCurrent == index, enabled: !s.cast.casting)
         }
     }
 
@@ -311,7 +313,7 @@ enum MenuModel {
         var entries = [choice(.logColors("off"), Strings.text(.logColorsOff), checked: s.logColors == "off", enabled: enabled)]
         entries += logColorFormats().map { choice(.logColors($0.id), $0.label, checked: s.logColors == $0.id, enabled: enabled) }
         entries.append(.separator)
-        entries.append(choice(.loadLut, Strings.text(.menuLogColorsLut), checked: false, enabled: enabled))
+        entries.append(choice(.loadLut, Strings.text(.menuLogColorsLut), checked: s.logColors.hasPrefix("lut:"), enabled: enabled))
         return entries
     }
 
@@ -323,7 +325,9 @@ enum MenuModel {
         AspectChoice.allCases.map { choice(.aspect($0), $0.label, checked: s.aspect == $0) }
     }
 
-    static func projection(_ s: MenuState) -> [MenuEntry] {
+    /// The 360 modes. The menus add the level-horizon choice and Reset view; the gear panel shows only the four modes
+    /// and, for a 360 file, Reset view.
+    static func projection(_ s: MenuState, forGear: Bool = false) -> [MenuEntry] {
         let mono = StereoLayout.mono
         let modes: [(String, ProjectionOverride?)] = [
             (Strings.projectionAuto, nil),
@@ -333,6 +337,10 @@ enum MenuModel {
         ]
         let view360 = s.capabilities.view360
         var entries = modes.map { choice(.projection($0.1), $0.0, checked: s.projection == $0.1, enabled: view360) }
+        if forGear {
+            if s.is360 { entries += [.separator, choice(.resetView, Strings.resetView, checked: false)] }
+            return entries
+        }
         entries.append(.separator)
         entries.append(choice(.toggleLevelHorizon, Strings.levelHorizon, checked: s.levelHorizon, enabled: view360 && s.is360 && s.canLevel))
         entries.append(choice(.resetView, Strings.resetView, checked: false, enabled: view360 && s.is360, key: MenuKey.of(.resetView)))
@@ -378,6 +386,9 @@ enum MenuModel {
             .submenu(title: Strings.speedMenu, enabled: s.hasMedia && s.profile.speed, items: speed(s)),
             .submenu(title: Strings.text(.menuRepeat), enabled: s.hasMedia, items: repeatModes(s)),
         ] + playbackExtras(s)
+        if !s.chapters.isEmpty, s.loadID != nil {
+            playback.append(.submenu(title: Strings.text(.accChapters), enabled: true, items: chapters(s, timestamps: true)))
+        }
         var video: [MenuEntry] = [
             choice(.showStatistics, Strings.text(.statisticsTitle), checked: false, enabled: s.hasMedia && !s.pip, key: MenuKey.of(.statistics)),
         ]

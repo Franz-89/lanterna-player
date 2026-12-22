@@ -41,6 +41,34 @@ import Testing
         ])
     }
 
+    @Test func playbackListsTheChaptersWithTheirTimesAndChecksTheCurrentOne() {
+        let chapters = [Chapter(title: "Chapter 01", start: 0), Chapter(title: "Titoli", start: 75), Chapter(title: "", start: 3661)]
+        let menu = MenuModel.contextMenu(playing { $0.chapters = chapters; $0.chapterCurrent = 1; $0.loadID = 4 })
+        let list = submenu(submenu(menu, Strings.playbackMenu)?.items ?? [], Strings.text(.accChapters))
+        #expect(list?.enabled == true)
+        #expect(list?.items.map { $0.title ?? "-" } == [
+            "\(Strings.chapter(index: 0, title: ""))  (0:00)", "\(Strings.chapter(index: 1, title: "Titoli"))  (1:15)",
+            "\(Strings.chapter(index: 2, title: ""))  (1:01:01)",
+        ])
+        #expect(checked(list?.items ?? []) == ["\(Strings.chapter(index: 1, title: "Titoli"))  (1:15)"])
+        // No chapters, no list.
+        let plain = MenuModel.contextMenu(playing { $0.loadID = 4 })
+        #expect(submenu(submenu(plain, Strings.playbackMenu)?.items ?? [], Strings.text(.accChapters)) == nil)
+        // While a TV plays the list stays but cannot be used.
+        let cast = MenuModel.contextMenu(playing { $0.chapters = chapters; $0.loadID = 4; $0.cast.casting = true })
+        let items = submenu(submenu(cast, Strings.playbackMenu)?.items ?? [], Strings.text(.accChapters))?.items ?? []
+        #expect(!items.isEmpty && items.allSatisfy { if case .item(_, _, _, false, _) = $0 { true } else { false } })
+    }
+
+    @Test func theChaptersSubmenuOfTheMenuBarFollowsTheChapters() {
+        var c = MenuContext()
+        #expect(!MenuRules.isEnabled(.chaptersMenu, c))
+        c.hasMedia = true
+        #expect(!MenuRules.isEnabled(.chaptersMenu, c))
+        c.chapterCount = 2
+        #expect(MenuRules.isEnabled(.chaptersMenu, c))
+    }
+
     @Test func theIntroSubmenuMarksTheEndOnlyAfterAStartAndForgetsOnlyAMark() {
         func intro(_ edit: (inout IntroMenuState) -> Void) -> [MenuEntry] {
             let menu = MenuModel.contextMenu(playing { edit(&$0.intro) })
@@ -150,7 +178,7 @@ import Testing
         func entry(_ s: MenuState, _ action: MenuAction) -> MenuEntry? {
             MenuModel.subtitles(s).first { if case .item(let a, _, _, _, _) = $0 { a == action } else { false } }
         }
-        #expect(entry(MenuState(), .subtitle(nil)) == .item(action: .subtitle(nil), title: "Disattivati", checked: false, enabled: false, key: nil))
+        #expect(entry(MenuState(), .subtitle(nil)) == .item(action: .subtitle(nil), title: "Disattivati", checked: true, enabled: false, key: nil))
         #expect(entry(MenuState(), .loadSubtitles) == .item(action: .loadSubtitles, title: "Carica sottotitoli…", checked: false, enabled: false, key: nil))
         guard case .item(_, _, _, let enabled, _)? = entry(playing(), .loadSubtitles) else { Issue.record("no load entry"); return }
         #expect(enabled)

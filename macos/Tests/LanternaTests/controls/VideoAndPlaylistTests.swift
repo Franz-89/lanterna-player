@@ -162,7 +162,11 @@ final class LoopOnTheSeekBarTests: XCTestCase {
         // Off, the formats of the core, a separator, the file picker.
         #expect(entries.count == logColorFormats().count + 3)
         #expect(entries.compactMap { if case .item(_, let t, true, _, _) = $0 { t } else { nil } } == ["Panasonic V-Log"])
-        guard case .item(.loadLut, _, _, true, _) = entries.last! else { Issue.record("no LUT entry"); return }
+        guard case .item(.loadLut, _, false, true, _) = entries.last! else { Issue.record("no LUT entry"); return }
+        // The file picker is checked while a table of the user is on.
+        guard case .item(.loadLut, _, true, true, _) = MenuModel.logColors(state { $0.logColors = "lut:/tmp/a.cube" }).last! else {
+            Issue.record("the LUT entry is not checked"); return
+        }
         let audio = state { $0.profile = mediaProfile(kind: .audio, duration: 0, image: nil) }
         guard case .item(_, _, _, false, _) = MenuModel.logColors(audio)[0] else { Issue.record("still enabled"); return }
     }

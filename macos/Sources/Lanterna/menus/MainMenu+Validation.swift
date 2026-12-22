@@ -118,6 +118,8 @@ extension MainMenu {
             entries = MenuModel.repeatModes(menuState())
         } else if menu === rotateMenu {
             entries = MenuModel.rotations(menuState())
+        } else if menu === chaptersMenu {
+            entries = MenuModel.chapters(menuState(), timestamps: true)
         } else if menu === logColorsMenu {
             entries = MenuModel.logColors(menuState())
         } else if menu === subtitleMenu {
