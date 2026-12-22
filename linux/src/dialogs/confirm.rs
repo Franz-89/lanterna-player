@@ -92,16 +92,7 @@ pub fn ask_full_resolution(
     dialog
 }
 
-/// How the question before suspending or shutting down was answered.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PowerChoice {
-    /// "Do it now".
-    Now,
-    /// The Cancel button.
-    Cancel,
-    /// Esc, or the dialog was closed by the application.
-    Closed,
-}
+pub use lanterna_core::media::sleep::PowerChoice;
 
 /// Asks `text` over `parent`'s window with Cancel as the default answer and "Do it now" as the
 /// second one. The returned dialog may be closed by the application (`force_close`) when time runs

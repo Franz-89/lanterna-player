@@ -19,6 +19,7 @@ pub mod runtime;
 pub mod sidecar;
 pub mod source;
 pub mod srt;
+pub mod texts;
 pub mod translate;
 pub mod translation;
 pub mod whisper;

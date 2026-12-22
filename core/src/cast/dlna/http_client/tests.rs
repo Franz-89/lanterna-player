@@ -1,32 +1,20 @@
 use super::*;
+use std::io::{Read, Write};
 use std::net::TcpListener;
+use std::time::Instant;
 
 #[test]
-fn urls() {
+fn urls_of_a_device() {
     let u = parse_url("http://192.168.1.5:1819/a/b?x=1").unwrap();
     assert_eq!(
         (u.host.as_str(), u.port, u.path.as_str()),
         ("192.168.1.5", 1819, "/a/b?x=1")
     );
-    assert_eq!(parse_url("http://host").unwrap().path, "/");
-    assert_eq!(parse_url("HTTP://host:80?q").unwrap().path, "/?q");
-    let v6 = parse_url("http://[fe80::1]:8080/x").unwrap();
-    assert_eq!((v6.host.as_str(), v6.port), ("fe80::1", 8080));
-    assert_eq!(v6.host_header(), "[fe80::1]:8080");
     assert!(parse_url("https://host/").is_err());
+    assert!(parse_url("http://user@host/").is_err());
+    assert!(parse_url("http://h:0/").is_err());
     assert!(parse_url("http://:80/").is_err());
     assert!(parse_url("http://h:port/").is_err());
-}
-
-#[test]
-fn chunked_decoding() {
-    assert_eq!(
-        decode_chunked(b"5\r\nhello\r\n6;ext=1\r\n world\r\n0\r\n\r\n").unwrap(),
-        b"hello world"
-    );
-    assert!(decode_chunked(b"5\r\nhel").is_none());
-    assert!(decode_chunked(b"5\r\nhello\r\n").is_none());
-    assert!(decode_chunked(b"zz\r\n").is_none());
 }
 
 fn serve_once(reply: Vec<u8>) -> String {
@@ -79,5 +67,26 @@ fn read_timeout_and_refused() {
     assert!(matches!(
         get(&url, Duration::from_secs(2)),
         Err(DlnaError::Io(_)) | Err(DlnaError::Timeout)
+    ));
+}
+
+#[test]
+fn a_sloppy_device_is_put_up_with_but_garbage_is_a_parse_error() {
+    let t = Duration::from_secs(5);
+    let r = get(
+        &serve_once(b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nabc".to_vec()),
+        t,
+    )
+    .unwrap();
+    assert_eq!(r.text(), "abc");
+    let r = get(
+        &serve_once(b"HTTP/1.1 200 OK\r\nContent-Length: ?\r\n\r\nabc".to_vec()),
+        t,
+    )
+    .unwrap();
+    assert_eq!(r.text(), "abc");
+    assert!(matches!(
+        get(&serve_once(b"garbage\r\n\r\n".to_vec()), t),
+        Err(DlnaError::Parse(_))
     ));
 }

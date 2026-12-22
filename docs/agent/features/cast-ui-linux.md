@@ -5,9 +5,9 @@ description: The GTK4 side of casting to a TV - interface filter, ffmpeg lookup,
 tags: [cast, linux, gtk, flatpak]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T17:08:44+01:00
+timestamp: 2026-12-22T19:29:12+01:00
 covers: [linux/src/cast/**, linux/src/cast.rs]
-src_hash: 30c67150c35f
+src_hash: 7a5a78a65a53
 ---
 PURPOSE: connect the shared cast core to the GTK app, without the firewall step Windows has: search from the right interfaces, find an ffmpeg, run start/stop on workers and make the window a remote while a TV plays.
 ENTRY: `linux/src/cast.rs` (module root: `discovery`, `events`, `machine`, `media_keys`, `network`, `sleep_guard`, `state`); `linux/src/cast/ui.rs` and `cast/ui/{search,start,stop,events,commands,bar}.rs` (`impl Inner`, the UI side)

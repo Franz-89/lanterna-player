@@ -3,11 +3,15 @@ import LanternaCore
 
 extension SeriesController {
     var nextAutoplaySettingsEnabled: Bool {
-        autoNextEnabled && sleepTimer.setting() != .endOfFile && controls.repeatMode != .file && controls.abLoop == .off
+        autoplaySettingsEnabled(
+            autoNext: autoNextEnabled, sleep: sleepTimer.setting(), repeatFile: controls.repeatMode == .file,
+            abLoopSet: controls.abLoop != .off)
     }
 
     var autoplayEligible: Bool {
-        nextAutoplaySettingsEnabled && next.hasTrigger() && next.isCandidate() && !next.isCancelled()
+        LanternaCore.autoplayEligible(
+            settingsEnabled: nextAutoplaySettingsEnabled, hasTrigger: next.hasTrigger(), candidate: next.isCandidate(),
+            cancelled: next.isCancelled())
     }
 
     /// Returns true when the countdown ran out and playback went on to the next file.
@@ -50,9 +54,10 @@ extension SeriesController {
     /// when no control has the focus. Returns whether the key was taken.
     func handleKey(_ event: NSEvent) -> Bool {
         let active = !controls.settingsOpen && !controls.menuOpen && !controls.gearOpen && !controls.view.nextPrompt.isHidden
-        switch SeriesRules.nextPromptKey(
-            keyCode: event.keyCode, modifiers: event.modifierFlags, isRepeat: event.isARepeat, hasFocus: controls.hasKeyboardFocus,
-            promptActive: active)
+        let key = SeriesRules.nextKey(keyCode: event.keyCode)
+        let modified = SeriesRules.isModified(event.modifierFlags)
+        switch nextPromptKey(
+            key: key, modified: modified, repeat: event.isARepeat, hasFocus: controls.hasKeyboardFocus, promptActive: active)
         {
         case .cancel:
             nextCancel()
@@ -101,7 +106,7 @@ extension SeriesController {
     }
 
     /// A file reached its end: what the playlist should do.
-    func fileEnded() -> SeriesRules.FileEnd {
+    func fileEnded() -> FileEnd {
         let last = isLastFile
         if sleepTimer.fileEnded(isLastFile: last) {
             sleepFire()
@@ -117,11 +122,12 @@ extension SeriesController {
             showNext(nil)
             return .stop
         }
-        let pipEligible = autoplayEligible
         let finished = next.fileEnded()
-        let decision = SeriesRules.fileEnd(
-            sleepStopped: sleepStopped, overlayHeld: false, nextFinishedAtEnd: finished, nextCancelled: next.isCancelled(),
-            sleepPlaysThrough: sleepTimer.playsThrough(), isLast: last, pip: controls.window.isPip, pipEligible: pipEligible)
+        let decision = decideFileEnd(
+            facts: FileEndFacts(
+                sleepStopped: sleepStopped, overlayHeld: false, nextFinishedAtEnd: finished, nextCancelled: next.isCancelled(),
+                sleepPlaysThrough: sleepTimer.playsThrough(), isLast: last, inPip: controls.window.isPip,
+                autoplayEligible: autoplayEligible, nextStarted: false))
         if finished {
             nextCounting = false
             showNext(nil)

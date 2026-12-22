@@ -130,10 +130,10 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     ) {
         beginOpening()
         commands.async { [self] in
-            if let reason = MediaFiles.refusal(for: request) {
+            if let error = MediaFiles.refusal(for: request) {
                 DispatchQueue.main.async { [self] in
                     endOpening()
-                    refused(reason)
+                    report(error, refused: refused, unsupportedRaw: unsupportedRaw, failed: failed)
                 }
                 return
             }
@@ -149,24 +149,27 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
                         case .single(let path): try player.open(path: path)
                         case .playlist(let paths): try player.openFiles(paths: paths)
                         }
-                    } catch LanternaError.UnsupportedRaw(let maker) {
-                        DispatchQueue.main.async { [self] in
-                            endOpening()
-                            if let unsupportedRaw { unsupportedRaw(maker) } else { refused(Strings.unsupportedRaw(maker)) }
-                        }
-                    } catch LanternaError.OpenRefused(let message) {
-                        DispatchQueue.main.async { [self] in
-                            endOpening()
-                            refused(message)
-                        }
                     } catch {
                         DispatchQueue.main.async { [self] in
                             endOpening()
-                            failed("\(error)")
+                            report(error, refused: refused, unsupportedRaw: unsupportedRaw, failed: failed)
                         }
                     }
                 }
             }
+        }
+    }
+
+    /// Tells the caller why an open did not start: a refusal (nothing changed), an unsupported camera RAW file,
+    /// or a failure. Main thread.
+    private func report(
+        _ error: Error, refused: (String) -> Void, unsupportedRaw: ((String) -> Void)?, failed: (String) -> Void
+    ) {
+        switch error {
+        case LanternaError.UnsupportedRaw(let maker):
+            if let unsupportedRaw { unsupportedRaw(maker) } else { refused(Strings.unsupportedRaw(maker)) }
+        case LanternaError.OpenRefused(let message): refused(message)
+        default: failed("\(error)")
         }
     }
 
@@ -220,10 +223,7 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
         if let casting { return casting.setMuted(muted) }
         run("mute") { try $0.setMuted(muted: muted) }
     }
-    /// Told of every volume the user chooses (keys, slider, wheel, menu, gear, media keys), before it is applied.
-    var userVolume: ((Double) -> Void)?
     func setVolume(_ volume: Double) {
-        userVolume?(volume)
         if let casting { return casting.setVolume(volume) }
         runKeyed("volume") { try $0.setVolume(volume: volume) }
     }

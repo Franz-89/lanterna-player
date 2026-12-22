@@ -16,11 +16,13 @@ use crate::empty_state::empty::recent_name;
 use crate::input::{Command, KeyScope, menu_keys};
 use crate::panels::settings::preferences::AbLoop;
 use crate::panels::settings::settings_panel::slideshow_interval_values;
-use crate::series::sleep::{LADDER, setting_text};
+use crate::series::sleep::setting_text;
 use crate::strings::{self, Key};
 use lanterna_core::engine::player::{SECONDARY_SUBTITLE_MAX_POSITION, SECONDARY_SUBTITLE_POSITION};
 use lanterna_core::media::profile::BarSet;
+use lanterna_core::media::sleep::LADDER;
 use lanterna_core::media::sleep::{SleepAction, SleepSetting};
+use lanterna_core::settings::choices::{DELAY_STEP_AUDIO_MS, DELAY_STEP_SUB_MS};
 use lanterna_core::{ProjectionOverride, StereoLayout};
 
 /// The choices of the 360 submenu, in display order.
@@ -244,7 +246,10 @@ pub fn delay_millis(seconds: f64) -> i64 {
 fn audio_delay_items(delay: f64, enabled: bool, scope: KeyScope) -> [Entry; 2] {
     let ms = delay_millis(delay);
     let value = strings::text_with(Key::MenuDelay, &[("value", &strings::delay_ms(ms))]);
-    let keys = [Command::AudioDelay(-50), Command::AudioDelay(50)];
+    let keys = [
+        Command::AudioDelay(-DELAY_STEP_AUDIO_MS),
+        Command::AudioDelay(DELAY_STEP_AUDIO_MS),
+    ];
     [
         plain(
             Action::DelayValue,
@@ -276,12 +281,15 @@ fn subtitle_delay(delay: f64, secondary: bool, enabled: bool, scope: KeyScope) -
         (
             menu_keys(
                 &label,
-                &[Command::SubtitleDelay(-100), Command::SubtitleDelay(100)],
+                &[
+                    Command::SubtitleDelay(-DELAY_STEP_SUB_MS),
+                    Command::SubtitleDelay(DELAY_STEP_SUB_MS),
+                ],
                 scope,
             ),
             "100",
-            Action::SubtitleDelay(-100),
-            Action::SubtitleDelay(100),
+            Action::SubtitleDelay(-DELAY_STEP_SUB_MS),
+            Action::SubtitleDelay(DELAY_STEP_SUB_MS),
             Action::ResetSubtitleDelay,
         )
     };
@@ -491,14 +499,19 @@ pub(crate) fn recent_menu(s: &MenuState) -> Entry {
     let enabled = s.remember_recent && !s.recent.is_empty();
     let mut items = Vec::new();
     if enabled {
-        items.extend(s.recent.iter().take(10).map(|path| {
-            plain(
-                Action::OpenRecent(path.clone()),
-                recent_name(path),
-                false,
-                true,
-            )
-        }));
+        items.extend(
+            s.recent
+                .iter()
+                .take(lanterna_core::settings::choices::RECENT_MENU_LIMIT)
+                .map(|path| {
+                    plain(
+                        Action::OpenRecent(path.clone()),
+                        recent_name(path),
+                        false,
+                        true,
+                    )
+                }),
+        );
         items.push(Entry::Separator);
     }
     items.push(plain(

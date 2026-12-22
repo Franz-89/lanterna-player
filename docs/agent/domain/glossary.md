@@ -5,7 +5,7 @@ description: Lanterna terms (OSD, pill, offload, speech, horizon levelling, insv
 tags: [glossary, domain]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:57:15+01:00
+timestamp: 2026-12-22T18:34:45+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -20,7 +20,7 @@ RULES:
 - playback state → snapshot (position, duration, paused, volume, tracks, buffering) sent to the listener on each change → `PlaybackState`
 - render API → libmpv mode where the app owns the GL context and mpv draws into it (macOS, Linux); Windows instead gives mpv a native window (`wid`) → `GlRenderContext`, `RenderHost`, windows/src/video/engine.rs
 - OSD → on-screen display: the short message drawn over the video (volume, seek offset, track name, "Updated to X") → windows `Osd` in windows/src/controls/osd.rs, macos OSDView.swift, linux controls/osd.rs
-- pill → the rounded capsule shape of OSD, notices and cast status; widest `OSD_W` = 760 on every platform → linux `theme::OSD_W`, macos `Theme.osdW`
+- pill → the rounded capsule shape of OSD, notices and cast status; widest `osd_w` = 760 on every platform (`shared/theme/theme.toml`) → `theme::OSD_W` (Windows, Linux), macos `Theme.osdW`
 - notice → a pill with a severity (info, warning, error) for something that worked partly or failed → linux `Severity`, macos NoticeSeverity.swift
 - bottom bar → the control strip over the video (seek bar, buttons) that shows on pointer movement → windows/src/controls/bottom_bar.rs, macos BottomBarView.swift
 - offload (Linux video) → `LANTERNA_VIDEO=offload`: mpv draws into dmabuf textures GTK hands to the compositor as a separate layer; default is `glarea` → linux/src/video.rs

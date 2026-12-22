@@ -12,10 +12,6 @@ const GAP_ABOVE_BAR: f32 = 14.0;
 const BUTTON_H: f32 = theme::SETTINGS_CONTROL_H;
 const PAD_X: f32 = 16.0;
 
-pub(super) fn is_end(kind: ChapterKind) -> bool {
-    matches!(kind, ChapterKind::Credits | ChapterKind::Preview)
-}
-
 pub(super) fn countdown_progress(remaining_ms: u64) -> f32 {
     1.0 - remaining_ms.min(COUNTDOWN_MS) as f32 / COUNTDOWN_MS as f32
 }
@@ -58,7 +54,7 @@ pub(crate) struct PromptButton {
 
 impl PromptButton {
     pub fn skip(kind: ChapterKind, label: &'static str, message: Option<String>) -> Self {
-        Self::new(WidgetId::Skip, label, message, is_end(kind))
+        Self::new(WidgetId::Skip, label, message, kind.is_end())
     }
 
     pub fn next(label: &'static str, description: String, countdown: CountdownClock) -> Self {

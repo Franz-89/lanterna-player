@@ -37,7 +37,7 @@ import Testing
         s.subtitleCurrent = 12
         let two = panel(s)
         #expect(two.items.count == 4)
-        #expect(two.items[0].valueText == MenuModel.speedLabel(1.25))
+        #expect(two.items[0].valueText == Strings.speedLabel(1.25))
         #expect(two.items[1].valueText == "Sub 2")
         #expect(two.items[2].label == Strings.audioTracks)
         #expect(two.items[2].valueText == "Audio 2")
@@ -57,7 +57,7 @@ import Testing
         #expect(p.items.count == MenuModel.speeds.count)
         let checked = p.items.filter { $0.checkedState == true }
         #expect(checked.count == 1)
-        #expect(checked[0].label == MenuModel.speedLabel(1.5))
+        #expect(checked[0].label == Strings.speedLabel(1.5))
 
         let r2 = p.key(.left, s)
 
@@ -146,7 +146,7 @@ import Testing
         s.speed = 2
         let r13 = p.refresh(s)
         #expect(r13 == .updated)
-        #expect(p.items[0].valueText == MenuModel.speedLabel(2))
+        #expect(p.items[0].valueText == Strings.speedLabel(2))
 
         p.openSubpanel(.audio, s)
         #expect(p.view == .audio)

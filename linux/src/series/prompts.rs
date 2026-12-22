@@ -19,11 +19,6 @@ pub const BUTTON_H: f32 = theme::SETTINGS_CONTROL_H;
 const PAD_X: f32 = 16.0;
 const MIN_W: f32 = 112.0;
 
-/// Whether a chapter kind sits at the end of an episode (its button goes to the right).
-pub fn is_end(kind: ChapterKind) -> bool {
-    matches!(kind, ChapterKind::Credits | ChapterKind::Preview)
-}
-
 /// How much of the button the countdown has filled, 0 at the start and 1 at the end.
 pub fn countdown_progress(remaining_ms: u64) -> f32 {
     1.0 - remaining_ms.min(COUNTDOWN_MS) as f32 / COUNTDOWN_MS as f32
@@ -82,7 +77,7 @@ impl Prompt {
         Self {
             label: label.to_owned(),
             message,
-            end: is_end(kind),
+            end: kind.is_end(),
             ..Self::default()
         }
     }

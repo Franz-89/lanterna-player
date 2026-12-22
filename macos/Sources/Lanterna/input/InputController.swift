@@ -205,12 +205,9 @@ final class InputController {
         controls.osd(Strings.seekPercent(percent: tenth * 10, time: TimeFormat.clock(target)))
     }
 
-    /// Highest volume the keys reach, the same on every platform (the saved setting allows it too).
-    static let maxVolume = 130.0
-
-    /// The volume after `steps` steps of `step` percent, kept between 0 and `maxVolume`.
+    /// The volume after `steps` steps of `step` percent, kept between 0 and the limit of the target.
     static func steppedVolume(from base: Double, steps: Int, step: Double, casting: Bool = false) -> Double {
-        min(max(base + Double(steps) * step, 0), casting ? 100 : maxVolume)
+        min(max(base + Double(steps) * step, 0), volumeLimit(casting: casting))
     }
 
     private func stepVolume(by steps: Int) {

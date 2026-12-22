@@ -5,9 +5,9 @@ description: What Lanterna speaks to TVs: SSDP search, device description, SOAP 
 tags: [dlna, upnp, ssdp, soap, cast]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T20:05:24+01:00
-covers: [core/tests/fixtures/dlna/**, core/src/cast/dlna/**]
-src_hash: b54bffd2fe94
+timestamp: 2026-12-22T18:33:04+01:00
+covers: [core/tests/fixtures/dlna/**, core/src/cast/dlna/**, core/src/common/http.rs, core/src/common/http/**]
+src_hash: fd394286a460
 ---
 PURPOSE: Lanterna is a DLNA/UPnP AV control point: it finds MediaRenderers (smart TVs) on the LAN, tells one to play a URL served by Lanterna's own HTTP server, and polls its state. This card is the protocol contract; the feature flow is in the cast cards. Std-only code, no UPnP library.
 ENTRY: `core/src/cast/dlna/mod.rs` (module layers, error type `DlnaError`, UPnP error codes); `ssdp::discover`, `description::fetch`, `Renderer`, `CastSession`; host orchestration: `CastController` (core/src/cast/controller.rs)
@@ -22,7 +22,7 @@ DATA:
 - DIDL-Lite (`didl::build`): one `item id=1 parentID=0 restricted=1` with `dc:title`, `upnp:class` (`object.item.videoItem` or `object.item.audioItem.musicTrack`), optional `upnp:albumArtURI`, `res protocolInfo="http-get:*:<mime>:<features>"` with `duration` (`H:MM:SS.mmm`) and `size`; a subtitle is added twice: an extra `res protocolInfo="http-get:*:text/srt:*"` and `sec:CaptionInfoEx sec:type="srt"`. The metadata is passed unescaped to the SOAP layer, which escapes it, so it is escaped twice on the wire as UPnP wants.
 - Times: `format_rel_time` whole seconds `H:MM:SS`; `parse_time` accepts `H:MM:SS[.fff]` and `.F0/F1`, rejects empty, negative, `NOT_IMPLEMENTED`.
 - SOAP: envelope `s:Envelope/s:Body/u:<Action xmlns:u=service_type>`; response arguments returned as a map; a `Fault` becomes `DlnaError::Upnp{code,description}` (701 transition not available, 710 seek mode not supported, 716 resource not found); HTTP errors without a fault are `Http{status}`.
-- HTTP client (`http_client.rs`): minimal blocking HTTP/1.1, `Connection: close`, no TLS, no redirects, body <= 16 MiB, head <= 64 KiB, connect cap 5 s.
+- HTTP client (`http_client.rs`): GET and POST over core's shared client (`core/src/common/http.rs`, also used by the speech engines): blocking HTTP/1.1, `Connection: close`, no TLS, no redirects, body <= 16 MiB, head <= 64 KiB, connect cap 5 s, one deadline for the whole exchange with the name lookup in it. It reads header names in any case, bare line feeds, chunked bodies (decoded once while read) and bodies without a length; joined folded header lines; this caller is lenient (`Limits::lenient`): a body shorter than its `Content-Length` is returned as it came and a `Content-Length` that is not a number means read to the end (the speech client stays exact). A line break or control character in a header or the request target is refused. Device addresses with a user name or port 0 are refused.
 - Fixtures (`core/tests/fixtures/dlna/`): `description.xml` (an LG webOS renderer), `transport_info.xml`, `position_info.xml`, `protocol_info.xml`; included by the unit tests of `description` and `soap`.
 CONTRACT: consumers are `CastController`/`CastSession` in core, the Windows/Linux cast UI (direct) and macOS (through macos/ffi `CastCoordinator`); the HTTP server only serves peers in `allowed_peers` (the TV's IP).
 RULES:

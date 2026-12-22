@@ -29,11 +29,11 @@ impl Inner {
                 }
             }
             WidgetId::Volume if self.cast_active() => {
-                self.cast_set_volume(value.clamp(0.0, super::volume_max(true)))
+                self.cast_set_volume(value.clamp(0.0, lanterna_core::volume_limit(true)))
             }
             WidgetId::Volume if self.passthrough_volume_notice() => return false,
             WidgetId::Volume => {
-                let v = value.clamp(0.0, super::volume_max(false)).round();
+                let v = value.clamp(0.0, lanterna_core::volume_limit(false)).round();
                 self.controller.set_volume(v);
                 // Like the keys and the wheel: a volume above zero unmutes.
                 if v > 0.0 && self.controller.state().muted {
