@@ -1,4 +1,5 @@
 mod cast;
+mod chapters;
 mod timers;
 mod tracks;
 mod video;
@@ -469,9 +470,9 @@ fn menu_without_media_disables_what_needs_a_file() {
         speed: 1.0,
         ..MenuState::default()
     });
-    for e in &entries[2..4] {
-        assert!(matches!(e, Entry::Submenu { enabled: false, .. }));
-    }
+    assert!(matches!(&entries[3], Entry::Submenu { enabled: false, .. }));
+    // Playback holds preferences that can be set before a file is open, as on Windows.
+    assert!(matches!(&entries[2], Entry::Submenu { enabled: true, .. }));
     // Audio and subtitles keep their settings reachable without a file, as on Windows.
     for e in &entries[..2] {
         assert!(matches!(e, Entry::Submenu { enabled: true, .. }));

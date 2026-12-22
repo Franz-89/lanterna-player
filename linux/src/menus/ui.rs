@@ -109,6 +109,7 @@ fn is_check(action: &Action) -> bool {
             | Action::ToggleFillScreen
             | Action::ToggleSlideshow
             | Action::PhoneRemote
+            | Action::LoadLut
     )
 }
 
@@ -379,6 +380,7 @@ impl Inner {
             ("fill-screen", |i| i.toggle_fill_screen()),
             ("slideshow", |i| i.toggle_slideshow()),
             ("phone-remote", |i| i.open_phone_remote()),
+            ("load-lut", |i| i.load_lut_dialog()),
         ] {
             let action = gio::SimpleAction::new_stateful(name, None, &false.to_variant());
             let weak = weak.clone();
@@ -392,6 +394,16 @@ impl Inner {
             });
             actions.add_action(&action);
         }
+        stateful(
+            "chapter",
+            glib::VariantTy::INT64,
+            NONE_I64.to_variant(),
+            Box::new(|i, p| {
+                p.get::<i64>()
+                    .and_then(|index| usize::try_from(index).ok())
+                    .is_some_and(|index| i.pick_chapter(index))
+            }),
+        );
         let open_recent = gio::SimpleAction::new("open-recent", Some(glib::VariantTy::BYTE_STRING));
         open_recent.connect_activate({
             let weak = weak.clone();
@@ -422,7 +434,6 @@ impl Inner {
         plain("open-address", true, |i| i.address_dialog());
         plain("statistics", true, |i| i.toggle_statistics());
         plain("load-subtitles", true, |i| i.load_subtitles_dialog());
-        plain("load-lut", true, |i| i.load_lut_dialog());
         plain("settings", true, |i| i.open_settings());
         plain("about", true, |i| i.open_about());
         plain("pip", true, |i| i.toggle_pip());

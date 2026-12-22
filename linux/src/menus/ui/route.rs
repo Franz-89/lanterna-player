@@ -80,6 +80,7 @@ pub(super) fn route(action: &Action) -> (&'static str, Option<glib::Variant>) {
         Action::Rotate(degrees) => ("player.rotate", Some(i64::from(*degrees).to_variant())),
         Action::LogColors(choice) => ("player.log-colors", Some(choice.id().to_variant())),
         Action::LoadLut => ("player.load-lut", None),
+        Action::Chapter(index) => ("player.chapter", Some((*index as i64).to_variant())),
         Action::OutputDevice(name) => (
             "player.audio-device",
             Some(name.clone().unwrap_or_default().to_variant()),

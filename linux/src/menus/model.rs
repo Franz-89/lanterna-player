@@ -190,6 +190,8 @@ pub enum Action {
     LogColors(lanterna_core::media::log_video::LogColors),
     /// Asks for a `.cube` file for the log conversion.
     LoadLut,
+    /// Jumps to the start of the chapter at this index.
+    Chapter(usize),
     /// `None` follows the system default output.
     OutputDevice(Option<String>),
     ToggleClearerDialogue,
@@ -441,6 +443,10 @@ pub struct MenuState {
     pub image_view: Option<lanterna_core::ImageViewState>,
     /// The log conversion of the open file.
     pub log_colors: lanterna_core::media::log_video::LogColors,
+    /// Index, title and start (seconds) of each chapter of the file.
+    pub chapters: Vec<(usize, String, f64)>,
+    /// The chapter the position is in.
+    pub chapter_current: Option<usize>,
     pub audio_devices: Vec<AudioDevice>,
     /// The remembered output device (`None`: the system default).
     pub audio_device: Option<String>,

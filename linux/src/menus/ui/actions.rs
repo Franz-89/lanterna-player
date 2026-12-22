@@ -89,4 +89,29 @@ impl Inner {
             i18n::subtitles_failed,
         );
     }
+
+    /// Index, title and start of each chapter of the open file.
+    pub(crate) fn menu_chapters(&self) -> Vec<(usize, String, f64)> {
+        let s = self.s.borrow();
+        s.chapters
+            .iter()
+            .enumerate()
+            .map(|(i, start)| {
+                (
+                    i,
+                    s.chapter_titles.get(i).cloned().unwrap_or_default(),
+                    *start,
+                )
+            })
+            .collect()
+    }
+
+    /// Jumps to a chapter; false when the file no longer has it (the menu was built for another).
+    pub(crate) fn pick_chapter(self: &Rc<Self>, index: usize) -> bool {
+        if index >= self.s.borrow().chapters.len() {
+            return false;
+        }
+        self.seek_to_chapter(index);
+        true
+    }
 }

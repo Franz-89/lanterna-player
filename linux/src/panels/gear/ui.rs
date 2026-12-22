@@ -87,7 +87,7 @@ impl Inner {
     }
 
     /// The chapter at `position`, when the file has any.
-    fn gear_chapter(&self, position: f64) -> Option<usize> {
+    pub(crate) fn gear_chapter(&self, position: f64) -> Option<usize> {
         let s = self.s.borrow();
         if s.chapters.is_empty() {
             return None;
@@ -118,19 +118,8 @@ impl Inner {
             .cast_bar_overrides()
             .map_or(st.position, |tv| tv.position);
         let chapter_current = self.gear_chapter(position);
+        let chapters = self.menu_chapters();
         let s = self.s.borrow();
-        let chapters = s
-            .chapters
-            .iter()
-            .enumerate()
-            .map(|(i, start)| {
-                (
-                    i,
-                    s.chapter_titles.get(i).cloned().unwrap_or_default(),
-                    *start,
-                )
-            })
-            .collect();
         GearState {
             menu: MenuState {
                 has_media: s.wanted,
@@ -294,7 +283,7 @@ impl Inner {
     }
 
     /// Jumps to the start of chapter `index` and says which one it is.
-    fn seek_to_chapter(self: &Rc<Self>, index: usize) {
+    pub(crate) fn seek_to_chapter(self: &Rc<Self>, index: usize) {
         if self.cast_active() {
             return;
         }

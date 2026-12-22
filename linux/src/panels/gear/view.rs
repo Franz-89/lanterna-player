@@ -86,14 +86,6 @@ pub(super) fn audio_summary(s: &MenuState) -> String {
         .unwrap_or_default()
 }
 
-/// "Chapter N" for a generic title, "Chapter N: title" for a meaningful one.
-pub(crate) fn chapter_label(index: usize, title: &str) -> String {
-    i18n::chapter(
-        index,
-        lanterna_core::media::chapters::shown_title(title).unwrap_or(""),
-    )
-}
-
 /// What the timer is set to, for the row of the root page.
 pub(super) fn sleep_summary(sleep: &crate::menus::SleepMenu) -> String {
     match sleep.setting {
@@ -108,7 +100,7 @@ pub(super) fn sleep_summary(sleep: &crate::menus::SleepMenu) -> String {
 pub(super) fn chapter_summary(s: &GearState) -> String {
     s.chapter_current
         .and_then(|idx| s.chapters.iter().find(|(i, _, _)| *i == idx))
-        .map(|(i, title, _)| chapter_label(*i, title))
+        .map(|(i, title, _)| menus::chapter_label(*i, title))
         .unwrap_or_default()
 }
 
@@ -119,7 +111,7 @@ pub(super) fn chapter_entries(s: &GearState) -> Vec<GearItem> {
     s.chapters
         .iter()
         .map(|(index, title, _)| GearItem {
-            label: chapter_label(*index, title),
+            label: menus::chapter_label(*index, title),
             enabled: !s.casting,
             kind: ItemKind::Action {
                 action: GearAction::Chapter {

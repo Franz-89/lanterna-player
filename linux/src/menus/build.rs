@@ -2,11 +2,13 @@
 
 use super::*;
 
+mod chapters;
 mod picture;
 mod speech;
 mod timers;
 mod tracks;
 
+pub(crate) use chapters::*;
 pub(crate) use picture::*;
 pub(crate) use speech::*;
 pub(crate) use timers::*;
@@ -354,6 +356,13 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         !s.pip,
         None,
     ));
+    if !s.chapters.is_empty() {
+        playback.push(Entry::Submenu {
+            label: i18n::text(Key::AccChapters).into(),
+            enabled: true,
+            items: chapter_entries(s),
+        });
+    }
     let rotate_label = if scope == KeyScope::Image {
         menu_keys_in(
             i18n::text(i18n::Key::MenuRotate),
@@ -425,7 +434,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         },
         Entry::Submenu {
             label: i18n::menu_playback().into(),
-            enabled: s.has_media,
+            enabled: s.has_media || !s.pip,
             items: playback,
         },
         Entry::Submenu {
@@ -493,9 +502,10 @@ fn log_colors_submenu(s: &MenuState, enabled: bool) -> Entry {
         )
     }));
     items.push(Entry::Separator);
-    items.push(plain(
+    items.push(toggle(
         Action::LoadLut,
         i18n::text(i18n::Key::MenuLogColorsLut),
+        s.log_colors.lut_path().is_some(),
         enabled,
         None,
     ));
