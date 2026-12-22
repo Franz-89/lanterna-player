@@ -5,123 +5,25 @@ import Testing
 @testable import Lanterna
 
 @Suite struct SeriesRulesTests {
-    private func segment(_ kind: ChapterKind, _ start: Double, _ end: Double) -> SkipSegment {
-        SkipSegment(kind: kind, start: start, end: end)
-    }
-
-    @Test func endSkipYieldsToEligibleAutoplayBeforeTheCountdownShows() {
-        let credits = segment(.credits, 1300, 1400)
-        let preview = segment(.preview, 1350, 1400)
-        let intro = segment(.intro, 60, 150)
-        let earlyCredits = segment(.credits, 90, 180)
-        #expect(SeriesRules.endSkipYieldsToNext(segment: credits, duration: 1400, nextShown: false, autoplayEligible: true))
-        #expect(SeriesRules.endSkipYieldsToNext(segment: preview, duration: 1400, nextShown: false, autoplayEligible: true))
-        #expect(SeriesRules.endSkipYieldsToNext(segment: credits, duration: 1400, nextShown: true, autoplayEligible: true))
-        // Cancelling or disabling autoplay lets the end skip appear.
-        #expect(!SeriesRules.endSkipYieldsToNext(segment: credits, duration: 1400, nextShown: false, autoplayEligible: false))
-        #expect(!SeriesRules.endSkipYieldsToNext(segment: preview, duration: 1400, nextShown: false, autoplayEligible: false))
-        // Start skips and a credits song in the first half do not yield before the countdown shows.
-        #expect(!SeriesRules.endSkipYieldsToNext(segment: intro, duration: 1400, nextShown: true, autoplayEligible: true))
-        #expect(!SeriesRules.endSkipYieldsToNext(segment: earlyCredits, duration: 1400, nextShown: false, autoplayEligible: true))
-        #expect(SeriesRules.undoYieldsToNext(kind: .credits, nextShown: true))
-        #expect(!SeriesRules.undoYieldsToNext(kind: .intro, nextShown: true))
-    }
-
-    @Test func theNextEpisodeButtonTakesOnlyFreshUnmodifiedPresses() {
-        func key(_ code: UInt16, _ mods: NSEvent.ModifierFlags = [], repeating: Bool = false, focus: Bool = false, active: Bool = true)
-            -> SeriesRules.PromptKey?
-        {
-            SeriesRules.nextPromptKey(keyCode: code, modifiers: mods, isRepeat: repeating, hasFocus: focus, promptActive: active)
-        }
-        #expect(key(KeyMap.escape) == .cancel)
-        // Esc cancels even while another control holds the focus.
-        #expect(key(KeyMap.escape, focus: true) == .cancel)
-        #expect(key(KeyMap.escape, repeating: true) == nil)
-        #expect(key(KeyMap.escape, .control) == nil)
-        #expect(key(KeyMap.escape, .option) == nil)
-        #expect(key(KeyMap.returnKey) == .playNow)
-        #expect(key(KeyMap.keypadEnter) == .playNow)
-        // ⌥↩ and ⇧↩ stay what they are; a focused control keeps Return.
-        #expect(key(KeyMap.returnKey, .option) == nil)
-        #expect(key(KeyMap.returnKey, .shift) == nil)
-        #expect(key(KeyMap.returnKey, repeating: true) == nil)
-        #expect(key(KeyMap.returnKey, focus: true) == nil)
-        #expect(key(KeyMap.escape, active: false) == nil)
-    }
-
-    @Test func theEndOfAFileFollowsTheCountdownTheTimerAndTheCancel() {
-        func end(_ stopped: Bool = false, held: Bool = false, finished: Bool = false, cancelled: Bool = false, through: Bool = false, last: Bool = false)
-            -> SeriesRules.FileEnd
-        {
-            SeriesRules.fileEnd(
-                sleepStopped: stopped, overlayHeld: held, nextFinishedAtEnd: finished, nextCancelled: cancelled,
-                sleepPlaysThrough: through, isLast: last)
-        }
-        // A cancelled countdown stops even with the timer set to the end of the playlist.
-        #expect(end(cancelled: true, through: true) == .stop)
-        #expect(end(held: true, finished: true, through: true) == .stop)
-        #expect(end(through: true) == .advanced)
-        #expect(end(finished: true) == .advanced)
-        #expect(end() == .carryOn)
-        #expect(end(through: true, last: true) == .carryOn)
-        #expect(end(true) == .stop)
-    }
-
-    @Test func inPictureInPictureTheNextEpisodeStartsAtTheRealEndWhenTheCountdownWouldHaveBeenAllowed() {
-        func end(
-            pip: Bool = true, eligible: Bool = true, stopped: Bool = false, held: Bool = false, cancelled: Bool = false,
-            finished: Bool = false, last: Bool = false
-        ) -> SeriesRules.FileEnd {
-            SeriesRules.fileEnd(
-                sleepStopped: stopped, overlayHeld: held, nextFinishedAtEnd: finished, nextCancelled: cancelled, sleepPlaysThrough: false,
-                isLast: last, pip: pip, pipEligible: eligible)
-        }
-        #expect(end() == .advanced)
-        // Not in picture-in-picture nothing changes: no countdown seen, nothing starts by itself.
-        #expect(end(pip: false) == .carryOn)
-        // Cancelled with Esc, setting off / repeat / A-B / end-of-file timer / not an episode / last one (not eligible).
-        #expect(end(cancelled: true) == .stop)
-        #expect(end(eligible: false) == .carryOn)
-        #expect(end(eligible: false, last: true) == .carryOn)
-        // The sleep timer that just fired, and a panel (or a cast) holding the prompts, win.
-        #expect(end(stopped: true) == .stop)
-        #expect(end(held: true) == .stop)
-        // A countdown that was already running when picture-in-picture began still starts once.
-        #expect(end(eligible: false, finished: true) == .advanced)
-    }
-
-    @Test func theSleepKeyWalksTheLadderAndComesBackToOff() {
-        var setting = SleepSetting.off
-        var seen: [SleepSetting] = []
-        for _ in SeriesRules.sleepLadder {
-            setting = SeriesRules.nextSleepSetting(after: setting)
-            seen.append(setting)
-        }
-        #expect(seen.first == .minutes(minutes: 15))
-        #expect(seen.last == .off)
-        #expect(seen.contains(.endOfFile))
-        #expect(seen.contains(.endOfPlaylist))
-        // A value that is not on the ladder restarts it.
-        #expect(SeriesRules.nextSleepSetting(after: .minutes(minutes: 7)) == .minutes(minutes: 15))
-    }
-
     @Test func theMessageOfAMinutesTimerShowsWhatIsLeft() {
         let text = SeriesRules.sleepStateText(.minutes(minutes: 30), minutesLeft: 12)
         #expect(text.contains("12"))
         #expect(!text.contains("30"))
     }
 
-    @Test func onlyThePressedButtonOrAnUnansweredDeadlineGoesAhead() {
-        #expect(SeriesRules.powerAnswer(chosen: 1, withdrawn: false) == .now)
-        #expect(SeriesRules.powerAnswer(chosen: 0, withdrawn: false) == .cancelled)
-        #expect(SeriesRules.powerAnswer(chosen: nil, withdrawn: false) == .cancelled)
-        #expect(SeriesRules.powerAnswer(chosen: nil, withdrawn: true) == .expired)
-        // A Cancel that arrives with the deadline still cancels.
-        #expect(SeriesRules.powerAnswer(chosen: 0, withdrawn: true) == .cancelled)
-        #expect(SeriesRules.powerGoesAhead(.now, deadlinePassed: false))
-        #expect(SeriesRules.powerGoesAhead(.expired, deadlinePassed: true))
-        #expect(!SeriesRules.powerGoesAhead(.expired, deadlinePassed: false))
-        #expect(!SeriesRules.powerGoesAhead(.cancelled, deadlinePassed: true))
+    @Test func onlyEscapeAndTheReturnKeysReachTheNextEpisodeButton() {
+        #expect(SeriesRules.nextKey(keyCode: KeyMap.escape) == .escape)
+        #expect(SeriesRules.nextKey(keyCode: KeyMap.returnKey) == .enter)
+        #expect(SeriesRules.nextKey(keyCode: KeyMap.keypadEnter) == .enter)
+        #expect(SeriesRules.nextKey(keyCode: 0) == nil)
+    }
+
+    @Test func aCommandControlOptionOrShiftIsAModifiedPress() {
+        #expect(!SeriesRules.isModified([]))
+        #expect(!SeriesRules.isModified([.capsLock, .numericPad]))
+        for flag: NSEvent.ModifierFlags in [.command, .control, .option, .shift] {
+            #expect(SeriesRules.isModified(flag))
+        }
     }
 
     @Test func theKeysAreInTheTableAndTheMap() {

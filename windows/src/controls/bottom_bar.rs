@@ -1078,11 +1078,7 @@ impl BottomBar {
         if let Some(w) = self.widget_mut(WidgetId::Volume)
             && let Some(s) = w.slider_mut()
         {
-            let max = if v.casting {
-                f64::from(NORMAL_VOLUME)
-            } else {
-                VOLUME_MAX
-            };
+            let max = lanterna_core::volume_limit(v.casting);
             let value = if v.muted {
                 0.0
             } else {

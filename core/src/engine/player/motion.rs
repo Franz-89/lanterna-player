@@ -127,7 +127,8 @@ impl Shared {
             Some(audio) => mpv.set_property_i64("aid", audio)?,
             None => mpv.set_property_string("aid", "no")?,
         }
-        mpv.set_property_bool("pause", false)?;
+        // A TV that is not silent yet keeps the player paused: the clip must not sound over it.
+        mpv.set_property_bool("pause", self.waiting.load(Ordering::SeqCst))?;
         Ok(tracks)
     }
 
@@ -153,7 +154,8 @@ impl Shared {
         }
     }
 
-    /// The picture on screen, its clock at 0, nothing paused, and the options as they were.
+    /// The picture on screen, its clock at 0, nothing paused (unless a TV holds the player back), and the
+    /// options as they were.
     fn restore_playing(&self, playing: &Playing) {
         let mpv = &self.mpv;
         let steps: [(&str, Result<()>); 3] = [
@@ -162,7 +164,10 @@ impl Shared {
                 mpv.set_property_i64("vid", playing.picture_vid),
             ),
             ("the audio", mpv.set_property_string("aid", &playing.audio)),
-            ("the pause", mpv.set_property_bool("pause", false)),
+            (
+                "the pause",
+                mpv.set_property_bool("pause", self.waiting.load(Ordering::SeqCst)),
+            ),
         ];
         for (what, result) in steps {
             if let Err(e) = result {

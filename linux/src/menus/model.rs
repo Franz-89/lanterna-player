@@ -110,7 +110,7 @@ pub fn sleep_setting_key(setting: SleepSetting) -> String {
 }
 
 pub fn sleep_setting_from_key(key: &str) -> Option<SleepSetting> {
-    crate::series::sleep::LADDER
+    lanterna_core::media::sleep::LADDER
         .into_iter()
         .find(|setting| sleep_setting_key(*setting) == key)
 }

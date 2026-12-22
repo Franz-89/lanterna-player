@@ -2,8 +2,10 @@
 
 use crate::speech::gpu::Hardware;
 use crate::speech::logic::Gpu;
-use crate::speech::models::{self, CpuFacts, CpuReason, CpuState, Placement, Why};
+use crate::speech::models::{self, CpuFacts, CpuState, Placement, Why};
 use crate::strings::{self, Key};
+use lanterna_core::common::messages;
+use lanterna_core::speech::texts;
 use lanterna_core::speech::{CpuCheck, TranslationModel};
 use std::sync::Arc;
 
@@ -103,39 +105,12 @@ impl ModelsView {
     }
 }
 
-pub(crate) fn format_gib_localized(gib: f32) -> String {
-    let raw = if (gib - gib.round()).abs() < 0.05 {
-        format!("{}", gib.round() as u32)
-    } else {
-        format!("{gib:.1}")
-    };
-    raw.replace('.', strings::text(Key::DecimalSeparator))
-}
-
 pub(crate) fn format_secs_localized(secs: f64) -> String {
-    let rounded = (secs * 10.0).round() / 10.0;
-    let raw = if (rounded - rounded.round()).abs() < 0.05 {
-        format!("{}", rounded.round() as u64)
-    } else {
-        format!("{rounded:.1}")
-    };
-    raw.replace('.', strings::text(Key::DecimalSeparator))
+    messages::format_secs(&strings::word, secs)
 }
 
 fn why_reason_text(why: Why) -> String {
-    match why {
-        Why::NeedsGpu { gib_needed } => {
-            let size = format_gib_localized(gib_needed);
-            strings::text_with(Key::TranslationNeedsGpu, &[("size", &size)])
-        }
-        Why::Cpu(CpuReason::NoAvx2) => strings::text(Key::TranslationCpuNoAvx2).to_string(),
-        Why::Cpu(CpuReason::FewProcessors) => {
-            strings::text(Key::TranslationCpuFewProcessors).to_string()
-        }
-        Why::Cpu(CpuReason::LittleRam) => strings::text(Key::TranslationCpuLittleRam).to_string(),
-        Why::Cpu(CpuReason::LowFreeRam) => strings::text(Key::TranslationCpuLowFreeRam).to_string(),
-        Why::TooSlow => strings::text(Key::TranslationTooSlowReason).to_string(),
-    }
+    texts::why_reason(&strings::word, why)
 }
 
 pub(crate) fn translation_model_detail(

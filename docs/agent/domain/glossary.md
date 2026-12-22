@@ -5,7 +5,7 @@ description: Lanterna terms (OSD, pill, offload, speech, horizon levelling, insv
 tags: [glossary, domain]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:57:15+01:00
+timestamp: 2026-12-22T19:03:16+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -20,7 +20,7 @@ RULES:
 - playback state → snapshot (position, duration, paused, volume, tracks, buffering) sent to the listener on each change → `PlaybackState`
 - render API → libmpv mode where the app owns the GL context and mpv draws into it (macOS, Linux); Windows instead gives mpv a native window (`wid`) → `GlRenderContext`, `RenderHost`, windows/src/video/engine.rs
 - OSD → on-screen display: the short message drawn over the video (volume, seek offset, track name, "Updated to X") → windows `Osd` in windows/src/controls/osd.rs, macos OSDView.swift, linux controls/osd.rs
-- pill → the rounded capsule shape of OSD, notices and cast status; widest `OSD_W` = 760 on every platform → linux `theme::OSD_W`, macos `Theme.osdW`
+- pill → the rounded capsule shape of OSD, notices and cast status; widest `osd_w` = 760 on every platform (`shared/theme/theme.toml`) → `theme::OSD_W` (Windows, Linux), macos `Theme.osdW`
 - notice → a pill with a severity (info, warning, error) for something that worked partly or failed → linux `Severity`, macos NoticeSeverity.swift
 - bottom bar → the control strip over the video (seek bar, buttons) that shows on pointer movement → windows/src/controls/bottom_bar.rs, macos BottomBarView.swift
 - offload (Linux video) → `LANTERNA_VIDEO=offload`: mpv draws into dmabuf textures GTK hands to the compositor as a separate layer; default is `glarea` → linux/src/video.rs
@@ -45,12 +45,18 @@ RULES:
 - merged Insta360 file → a recording stored as `_00_` and `_10_` files (or two tracks) that plays as one → core/src/video360/insta360/naming.rs, core/src/video360/insta360/open.rs
 - LRV preview → the low-resolution file used instead of the original when the PC cannot play it in real time → core/src/engine/player/speed_watch.rs
 - osv → DJI Osmo 360 video; treated as video, thumbnails get their own version tag → core/src/video360/dji.rs
+- image mode → the window's state while a picture is open: photo bar, photo keys, zoom and pan → features/image-mode
+- motion photo → a photo with a short clip inside (or a `.mov` beside it) that plays once with sound → core/src/image/motion.rs
+- gain map → the second picture of an HDR photo that says how much brighter each part is than the SDR one → core/src/image/hdr/find.rs
+- insp → Insta360 photo, a JPEG; opens as a picture, as a 360 view when it carries panorama data → core/src/media/formats.rs `IMAGE_EXTENSIONS`
+- ImageFile (ProgID) → `Lanterna.ImageFile`, the Windows file class of the picture extensions; offered, never default → windows/setup/src/registry.rs
 - horizon levelling → turning the 360 picture so the horizon stays level, from the camera's motion samples fused into an up direction per moment → core/src/video360/horizon.rs `UpTrack`, `level_rotation`
 - PiP → picture-in-picture: small always-visible player window (key I) → features/pip
 - audio mode → compact window for music with cover art instead of video → features/audio-mode
 - cast → sending the file to a TV (DLNA/UPnP renderer); Google Cast is not built → core/src/cast/
 - renderer → the TV as a DLNA device → core/src/cast/dlna/renderer.rs `TransportState`
 - plan (cast) → decision to send the file as is, remux or transcode, with the reasons → core/src/cast/plan.rs `Reason`
+- cast session → one cast from the start to the local playback going on: decisions in `State`, workers and TV commands in `Cast` → core/src/cast/session.rs
 - cast machine → pure state machine for what TV reports mean for the window → core/src/cast/machine.rs `Machine`
 - data dir → per-user folder with settings.toml, resume.json, recent list, subtitle cache, updates → `PlayerConfig::new(libmpv_path, data_dir)`
 - profile dir → `--profile-dir`: Windows developer switch that moves the data dir; marks a sandbox run that must not update → windows/src/main.rs

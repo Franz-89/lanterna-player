@@ -7,6 +7,7 @@ use crate::draw::Ui;
 use crate::panels::settings::preferences::AbLoop;
 use crate::strings::{self, Key};
 use lanterna_core::TrackKind;
+use lanterna_core::cast::machine::Phase;
 use windows::Win32::UI::WindowsAndMessaging::{IsIconic, KillTimer, SetTimer};
 
 /// What the bar shows of the playback: the local player, or the TV while casting. The bar and
@@ -22,23 +23,21 @@ pub(crate) struct Playback {
 impl App {
     pub(crate) fn playback_view(&self) -> Playback {
         // While casting the bar shows the TV: its position, state and volume.
-        let tv = self.cast.active.as_ref();
+        let tv = self.cast.mode.view();
         let local_pos = self
             .scrub
             .or_else(|| self.seek_shown.map(|(t, _)| t))
             .unwrap_or(self.st.position);
         let position = match tv {
-            Some(a) => self.scrub.unwrap_or(a.machine.position()),
+            Some(a) => self.scrub.unwrap_or(a.position),
             None => local_pos,
         };
         Playback {
             position,
             duration: self.view_duration(),
-            paused: tv.map_or(self.st.paused, |a| {
-                a.machine.phase() == crate::cast::Phase::Paused
-            }),
+            paused: tv.map_or(self.st.paused, |a| a.phase == Phase::Paused),
             volume: tv.map_or(self.st.volume, |a| a.volume),
-            muted: tv.map_or(self.st.muted, |a| a.muted_from.is_some()),
+            muted: tv.map_or(self.st.muted, |a| a.muted),
         }
     }
 
@@ -49,7 +48,7 @@ impl App {
     }
 
     fn bar_view(&self) -> BarView {
-        let tv = self.cast.active.as_ref();
+        let tv = self.cast.mode.view();
         let playback = self.playback_view();
         let has_subtitles = self
             .info

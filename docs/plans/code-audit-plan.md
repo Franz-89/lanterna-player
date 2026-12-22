@@ -38,39 +38,39 @@
 
 ### Step 7. Series rules
 
-- [ ] End of file ladder, skip and next prompts, sleep ladder, power answers, fade of the volume (X1-8, X1-9, W2-4, M1-3, L2-1)
+- [x] End of file ladder, skip and next prompts, sleep ladder, power answers, fade of the volume (X1-8, X1-9, W2-4, M1-3, L2-1)
 
 ### Step 8. Phone remote
 
-- [ ] Remote state, command gate, subnet choice (X1-7, C1-3, L1-6)
+- [x] Remote state, command gate, subnet choice (X1-7, C1-3, L1-6)
 
 ### Step 9. Texts, setting values, theme leftovers
 
-- [ ] Shared formatters, value tables, volume limit, subtitle inset, leftover constants (X2-4, X2-5, X2-8, X2-11, X2-12, L2-5, L9-6)
+- [x] Shared formatters, value tables, volume limit, subtitle inset, leftover constants (X2-4, X2-5, X2-8, X2-11, X2-12, L2-5, L9-6)
 
 ### Step 10. Geometry on macOS
 
-- [ ] Window sizing, PiP and 360 look from core instead of the Swift copies (M1-1, M1-2, X2-7)
+- [x] Window sizing, PiP and 360 look from core instead of the Swift copies (M1-1, M1-2, X2-7)
 
 ### Step 11. Downloads and HTTP
 
-- [ ] One pinned download with a transport per platform, one HTTP client and address parser in core (C1-1, C4-1, W2-1)
+- [x] One pinned download with a transport per platform, one HTTP client and address parser in core (C1-1, C4-1, W2-1)
 
 ### Step 12. Small shared jobs
 
-- [ ] Subtitle sync job, recent files worker, audio window width, thumbnail worker, open rules, interface enumeration (W1-3, L1-5, L1-7 to L1-10, M2-8, X2-13)
+- [x] Subtitle sync job, recent files worker, audio window width, thumbnail worker, open rules (W1-3, L1-5, L1-7 to L1-10); interface enumeration is in step 14 (M2-8)
 
 ### Step 13. Intro of a series
 
-- [ ] One intro session in core (X1 intro candidate)
+- [x] One intro session in core (X1 intro candidate)
 
 ### Step 14. Cast session
 
-- [ ] Session reducer, TV control rules, job start in core (X1 cast candidate, L2-10)
+- [x] Session reducer, TV control rules, job start in core (X1 cast candidate, L2-10)
 
 ### Step 15. Speech types and workers
 
-- [ ] Shared outcome types, worker and translation runs over a small platform trait (M2-2, C4-2, W2-5, L2-6)
+- [x] Shared outcome types, worker and translation runs over a small platform trait (M2-2, C4-2, W2-5, L2-6)
 
 ### Step 16. Speech controller
 

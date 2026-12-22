@@ -18,6 +18,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let covers = CoverArtLoader()
     private let startup: Startup
     var pendingFile: MediaFiles.OpenRequest?
+    /// What was left out of the command-line request, said on screen once the window is up.
+    var startupNotice: String?
+    /// The width of the audio window the user chose last time, kept next to the settings.
+    let audioWidth = RememberedAudioWidth(directory: URL(fileURLWithPath: defaultDirs().configDir, isDirectory: true))
     /// The address sheet is on screen.
     var addressSheetOpen = false
     /// Counts the requests to open something: an answer or a lookup that belongs to an older one is dropped.
@@ -89,7 +93,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 _ = cleanSavedKeys(dir: defaultDirs().configDir)
             }
         }
-        sessionEnd = SessionEnd { [weak self] in self?.shutdownPlayer() }
+        sessionEnd = SessionEnd { [weak self] in
+            self?.shutdownPlayer()
+            self?.flushFiles()
+        }
         sessionEnd?.install()
         #if DEBUG
         // `--debug-settings`: opens the settings panel once the window is up.
@@ -137,6 +144,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         sleepInhibitor.release()
         nowPlaying?.shutdown()
         shutdownPlayer()
+        flushFiles()
+    }
+
+    /// The settings and the audio width are written in the background; the last change must be on disk before the app ends.
+    func flushFiles() {
+        AppSettingsFile.flush()
+        audioWidth.flush()
     }
 
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? { nowPlaying?.dockMenu() }
@@ -171,13 +185,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         controls = ControlsController(window: window)
         controls.view.frame = root.bounds
         root.addSubview(controls.view)
-        window.onAudioWidthChosen = { width in
-            do {
-                try AudioWidthStore.save(width, to: URL(fileURLWithPath: defaultDirs().configDir, isDirectory: true))
-            } catch {
-                Log.error("cannot save the audio width: \(error)")
-            }
-        }
+        window.onAudioWidthChosen = { [audioWidth] width in audioWidth.save(width) }
         controls.onSettingsProgress = { [weak self] progress in self?.empty.alphaValue = SettingsLayout.emptyDim(progress: progress) }
         controls.onLanguageChanged = { [weak self] in self?.languageChanged() }
         controls.onSettingChanged = { [weak self] row in self?.settingChanged(row) }
@@ -257,8 +265,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 if addressFailed { addressFailed = false } else { openFailed(Strings.cannotOpen) }
             case .eof:
                 // The next episode, or a sleep timer waiting for the end, may take the end of the file first.
-                let end = controls.hasMedia && !controls.cast.isActive ? controls.series.fileEnded() : .carryOn
-                if end != .carryOn { return }
+                let end = controls.hasMedia && !controls.cast.isActive ? controls.series.fileEnded() : .continue
+                if end != .continue { return }
                 // "Repeat folder": after the last file the first one starts again (the playlist wraps).
                 if controls.repeatMode == .folder, controls.hasMedia, controls.canStep(forward: true) {
                     controls.stepFile(forward: true, play: true)
@@ -334,7 +342,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let compact = profile.layout == .compact
             window.setLayout(
                 profile.layout,
-                rememberedWidth: compact ? AudioWidthStore.load(from: URL(fileURLWithPath: defaultDirs().configDir, isDirectory: true)) : nil)
+                rememberedWidth: compact ? audioWidth.width() : nil)
             // After leaving the compact window the previous video frame is back, so the size rule applies to it.
             if !compact {
                 let mode = controller?.settings?.windowSize ?? .original
@@ -367,6 +375,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
         if let file = pendingFile { open(file) }
+        if let notice = startupNotice {
+            startupNotice = nil
+            controls.osd(notice, severity: .warning)
+        }
         if !measure { recent.refresh() }
     }
 
@@ -404,6 +416,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Keeps the window frame and the volume for the next launch (a `--measure` run leaves them alone).
     private func remember() {
         guard !measure, let settings = controller?.settings else { return }
-        WindowMemory.save(settings: settings, volume: controls?.series.rememberedVolume(controller?.currentState()?.volume) ?? controller?.currentState()?.volume, window: window.rememberedGeometry)
+        WindowMemory.save(settings: settings, volume: controller?.currentState()?.volume, window: window.rememberedGeometry)
     }
 }

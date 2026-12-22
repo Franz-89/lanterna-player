@@ -1020,6 +1020,7 @@ dependencies = [
  "image",
  "jxl",
  "lanterna-core",
+ "libc",
  "libloading",
  "log",
  "png",

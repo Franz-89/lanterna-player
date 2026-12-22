@@ -6,30 +6,19 @@
 use std::path::Path;
 
 use lanterna_core::speech::TranslationChoice;
+use lanterna_core::speech::catalog::missing_components;
+use lanterna_core::speech::platform::EnginePlan;
 
-use super::logic::{self, is_local_file};
+use super::logic::is_local_file;
 use super::models::{self, Capacity, CpuState, Placement, Plan};
-use super::translate::LocalPlan;
 use super::{TFail, TOutcome, TPhase};
 
 use lanterna_core::speech::auto_translate as shared;
 pub use lanterna_core::speech::auto_translate::{
-    Answer, AutoAction, CacheLookup, EnableResult, FileState, FollowAction, Inputs, Need, answer,
-    decide, feedback_active, follow_action, may_setup, need_with_cache, needs_translation,
+    Answer, AutoAction, CacheLookup, EnableResult, FileState, FollowAction, Inputs, Local, Need,
+    answer, decide, feedback_active, follow_action, may_setup, need_with_cache, needs_translation,
     position_covered, retry_cache_hit, select_cached, select_produced, takes_over,
 };
-
-/// What the local translation engine looks like on this computer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Local {
-    /// It cannot translate here at all (no engine to be had, or no model fits the hardware).
-    pub unavailable: bool,
-    /// It can start without a download: the engine and the model are installed and, on the
-    /// processor, the processor check did not fail.
-    pub ready: bool,
-    /// The next run checks the processor first (processor path, no verdict yet).
-    pub calibrates: bool,
-}
 
 /// Whether the local translation engine can start without a download prompt: a plan exists, its
 /// model and engine are installed, and on the processor path the verdict is passed or not yet known
@@ -70,7 +59,7 @@ pub fn too_slow_turns_option_off(outcome: TOutcome, option_on: bool, shutting_do
 pub fn local_state(
     cap: &Capacity,
     choice: TranslationChoice,
-    plan: &LocalPlan,
+    engine: Option<&EnginePlan>,
     models: &Path,
 ) -> Local {
     let nothing = Local {
@@ -78,14 +67,13 @@ pub fn local_state(
         ready: false,
         calibrates: false,
     };
-    let LocalPlan::Ready { download, .. } = plan else {
+    let Some(engine) = engine else {
         return nothing;
     };
     let Some(chosen) = models::choose(choice, cap) else {
         return nothing;
     };
-    let missing =
-        !logic::missing_translation_components(models, *download, chosen.model).is_empty();
+    let missing = !missing_components(models, engine.download, chosen.model.component()).is_empty();
     Local {
         unavailable: false,
         ready: engine_ready(Some(chosen), missing, cap.cpu),

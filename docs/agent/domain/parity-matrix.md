@@ -5,7 +5,7 @@ description: What differs between the Windows, macOS and Linux apps today, which
 tags: [parity, platforms]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T15:50:52+01:00
+timestamp: 2026-12-22T19:37:00+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -19,11 +19,12 @@ RULES:
 GOTCHAS:
 - Phone remote differences: Linux asks the same OK/Cancel question as Windows before every start, but has no public-network detection (nothing on Linux reports it; a blocking firewall zone is the user's). Windows has no guard for commands behind a dialog; Linux (and macOS) let only play/pause, seek, volume and mute act behind one and drop the rest; on Linux the Insta360 full-resolution question counts as a file loading, so there every phone command waits for the answer.
 - Open gaps (fix on the named platform):
+  - File associations for pictures: all three offer Lanterna and never make it the default. Windows registers `Lanterna.ImageFile` for every extension of `IMAGE_EXTENSIONS` (SVG, SVGZ and PSD in "Open with" only, not on the Default apps page); macOS lists an `Image` document type with rank `Alternate` for all of them (no per-format difference); Linux lists MIME types, so `pam`, `jls`, `dpx`, `dcs` and `rwl` (no shared MIME type) and the JPEG XR extensions (Windows-only constant) are not offered by the file manager.
   - Image mode (features/image-mode) is on all three. JPEG XR opens on Windows only: it is the format of Windows HDR screenshots and the system decodes it; elsewhere it would take one more C library (jxrlib) for files that hardly exist there. By design: macOS menu items show no key for Space, Z and R (they would clash with menu key equivalents), and pinch zooms a picture on macOS and Linux only. The zoom factors, zoom message, rotation step, actual-size step and the window-size rule (including after audio and a Custom window shaped by the user) are core's and equal on all three apps; a 360 file opens a window of its panorama's shape on all three. macOS and Linux live checks are open. Linux under software GL (llvmpipe) shows black grid lines on a photo zoomed to a non-integer scale because mpv's default Lanczos scaler misrenders there (plain mpv does the same; other scalers are clean), not an app defect.
-  - Open dialog: Linux takes one file (`pick_file` in linux/src/dialogs/ui.rs calls `FileDialog::open`); Windows and macOS take several and make a playlist.
   - Phone remote control: all three have the menu entry, panel, session and commands. macOS and Linux ask for consent before each start as Windows does, but have no public-network detection and no firewall flow. Behind a dialog or sheet macOS and Linux act only on play/pause, seek, volume and mute from the phone; Windows has no such guard. The macOS context menu holds the entry only while a file is open, because that menu's Playback submenu is off without one.
   - Series playback and "Mark the intro" (Playback ▸ Series intro, Shift+X; the intro found by sound in the other episodes of the folder) are on all three apps. The intro fingerprint (`media::intro`) is core. macOS shows the clock as `1:05` in "Mark intro end here (started at 1:05)" where Windows writes `01:05`, and its menu bar copy of the start entry carries no ⇧X hint.
   - macOS has no processor-check or CPU-limit rows in Settings: translation needs an Apple chip (`noAppleChip` in macos panels/settings/SettingsRows.swift); Windows and Linux show the processor check.
+  - A graphics card the Vulkan driver cannot list for now: Windows tells "not known yet" from "none" and reads again; Linux takes it as none for the session (its window has no such state).
   - Saving generated subtitles next to the video: Windows and macOS write the file beside the video. The Linux Flatpak sees the user's folders read-only (`--filesystem=host:ro`), so there the Settings row is an info row saying it is unavailable and a run whose folder cannot be written tells the user once; outside the Flatpak (or with a write grant) Linux saves as the others do. By design: the sandbox is not widened to write access.
   - Taskbar/Dock progress on the app icon: Windows only (windows/src/platform/taskbar.rs, ITaskbarList3); macOS has a Dock menu but no Dock tile progress, Linux has no launcher progress.
   - HDR output is explicit only on macOS (EDR in macos/Sources/Lanterna/video/GLRenderer.swift, HDR.swift); Windows and Linux play HDR with mpv defaults and no tone-mapping options. HDR photos (gain maps, features/hdr-photos) show in HDR on Windows and macOS; Linux has no HDR output and keeps the SDR picture.
@@ -47,6 +48,6 @@ GOTCHAS:
   - Media sessions: SMTC (Windows), Now Playing (macOS), MPRIS (Linux): same feature, other OS API.
   - Sleep inhibition: a playing video keeps the display awake on all three (Windows `Hold::Display` in windows/src/platform/sleep_guard.rs, macOS platform/SleepInhibitor.swift, Linux idle+suspend in linux/src/platform/inhibit.rs); a playing audio file holds only the system awake (display may sleep) on all three; paused holds nothing; casting holds the system awake on all three.
   - macOS-only strings `mac_*` (menu bar, Mac wording) and Linux-only keys (`menu_button`, `pip_keep_on_top_hint`, `seek_value`, `cast_no_ffmpeg`, `output_device_*`, `translation_local_unavailable`).
-  - OSD and notice pills are 760 wide at most on all three (`OSD_W`).
+  - OSD and notice pills are 760 wide at most on all three (`osd_w`).
 CHANGE: new user-visible feature → core first, then one app each; if one app lags, add its row here under open gaps, with the file to touch. Check parity by comparing the menus, key tables (windows/src/input/table.rs, macos KeyBindings.swift, linux/src/input/bindings.rs) and i18n key usage across the three apps. Manual checks that need a person and devices are in docs/user-checks.md.
 SEE: domain/glossary, domain/lifecycles, features/input-shortcuts, features/shortcuts-panel, features/menus, features/window-management, features/windows-updates, features/cast-ui-windows, features/video-render-windows, features/video-render-macos, features/video-render-linux

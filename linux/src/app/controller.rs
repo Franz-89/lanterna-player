@@ -225,55 +225,14 @@ struct RecentState {
     worker: Option<recent::Worker>,
 }
 
-/// Two-letter-ish language of the session for first-run defaults, from the usual locale variables.
-fn session_language() -> Option<String> {
-    ["LC_ALL", "LC_MESSAGES", "LANG"]
-        .iter()
-        .filter_map(|k| std::env::var(k).ok())
-        .find(|v| !v.is_empty())
-}
-
-/// Reads the settings without touching the disk: a missing file gives the defaults for the session
-/// language, an unreadable one too (reported by the flag, so the first save can set it aside as
-/// the core does). The file is only written by [`Controller::save_on_close`] and the volume save,
-/// so `--measure` runs and a second launch that only forwards its file never create or rewrite it.
+/// Reads the settings without touching the disk, so `--measure` runs and a second launch that only
+/// forwards its file never create or rewrite them (only the leftovers of a cut-short save are removed). The flag says the file is not valid: the first
+/// save sets it aside. The file is written by [`Controller::save_on_close`] and the volume save.
 pub fn load_settings() -> (Settings, PathBuf, bool) {
     let config_dir = default_dirs().config_dir;
-    let language = session_language();
-    let path = config_dir.join("settings.toml");
-    match std::fs::read_to_string(&path) {
-        Ok(text) => match Settings::parse_lenient(&text, language.as_deref()) {
-            Ok((settings, dropped)) => {
-                if !dropped.is_empty() {
-                    eprintln!(
-                        "lanterna: ignored settings in {}: {}",
-                        path.display(),
-                        dropped.join(", ")
-                    );
-                }
-                // The file stays valid: a save writes the dropped values back, like the core.
-                (settings, config_dir, false)
-            }
-            Err(e) => {
-                eprintln!("lanterna: invalid settings file {}: {e}", path.display());
-                (
-                    Settings::for_language(language.as_deref()),
-                    config_dir,
-                    true,
-                )
-            }
-        },
-        Err(e) => {
-            if e.kind() != std::io::ErrorKind::NotFound {
-                eprintln!("lanterna: cannot read {}: {e}", path.display());
-            }
-            (
-                Settings::for_language(language.as_deref()),
-                config_dir,
-                false,
-            )
-        }
-    }
+    Settings::sweep_stale_tmp(&config_dir);
+    let (settings, invalid_file) = Settings::load_without_writing(&config_dir, None);
+    (settings, config_dir, invalid_file)
 }
 
 impl Controller {

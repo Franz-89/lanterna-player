@@ -48,7 +48,8 @@ struct SystemRecentStore: RecentStore {
 }
 
 enum RecentFiles {
-    static let limit = 10
+    /// Files the Recent menu lists (the core's number).
+    static let limit = Int(offeredRecentMenuLimit())
 
     /// The entries of the menu: the store's order (newest first), without files that no longer exist.
     /// A network address has no file to look for: it stays until the list forgets it.

@@ -6,12 +6,13 @@ use crate::app::state::alive;
 use crate::controls::layer::Tooltip;
 use crate::controls::layout;
 use crate::controls::layout::WidgetId;
-use crate::controls::thumb::{ThumbRequest, ThumbResult, ThumbWorker, bucket_of};
+use crate::controls::thumb::{ThumbRequest, ThumbResult, ThumbWorker};
 use crate::platform::util;
 use crate::{i18n, theme};
 use adw::prelude::*;
 use gtk::glib;
 use lanterna_core::media::address;
+use lanterna_core::media::thumbnails::bucket_of;
 use std::path::Path;
 use std::rc::Rc;
 

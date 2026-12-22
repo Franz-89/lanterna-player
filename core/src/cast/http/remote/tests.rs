@@ -84,3 +84,47 @@ fn qr_holds_the_longest_pairing_link_and_nothing_longer() {
     assert!(qr::encode(&"a".repeat(78)).is_some());
     assert!(qr::encode(&"a".repeat(79)).is_none());
 }
+
+#[test]
+fn the_picked_subnet_is_the_first_the_core_accepts_else_this_computer() {
+    let address = |a, b, c, d| Ipv4Addr::new(a, b, c, d);
+    let picked = RemoteNetwork::pick([
+        (address(8, 8, 8, 8), 24),
+        (address(192, 168, 1, 5), 4),
+        (address(192, 168, 1, 7), 24),
+        (address(10, 0, 0, 2), 8),
+    ]);
+    assert_eq!(picked.address(), address(192, 168, 1, 7));
+    assert!(!picked.is_this_computer_only());
+    for none in [vec![], vec![(address(8, 8, 8, 8), 24)]] {
+        let picked = RemoteNetwork::pick(none);
+        assert_eq!(picked.address(), Ipv4Addr::LOCALHOST);
+        assert!(picked.is_this_computer_only());
+        assert!(picked.allows(Ipv4Addr::LOCALHOST.into(), Ipv4Addr::LOCALHOST.into()));
+    }
+}
+
+#[test]
+fn a_command_names_the_file_the_phone_saw_when_the_page_knows_it() {
+    use super::page::parse_command;
+    assert_eq!(
+        parse_command(br#"{"command":"seek_to","value":5,"file":3}"#),
+        Some((RemoteCommand::SeekTo(5.0), Some(3)))
+    );
+    assert_eq!(
+        parse_command(br#"{"command":"play_pause"}"#),
+        Some((RemoteCommand::PlayPause, None))
+    );
+    assert_eq!(
+        parse_command(br#"{"command":"mute","file":null}"#),
+        Some((RemoteCommand::Mute, None))
+    );
+    for bad in [
+        &br#"{"command":"mute","file":"3"}"#[..],
+        br#"{"command":"mute","file":-1}"#,
+        br#"{"command":"mute","other":1}"#,
+        br#"[1]"#,
+    ] {
+        assert_eq!(parse_command(bad), None, "{}", String::from_utf8_lossy(bad));
+    }
+}

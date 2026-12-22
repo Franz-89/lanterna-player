@@ -5,7 +5,7 @@ use super::*;
 /// The choices of the "Sleep timer" submenu: what to wait for, then what to do at the end. An
 /// action the system says it cannot do is not offered.
 pub(crate) fn sleep_entries(sleep: &SleepMenu) -> Vec<Entry> {
-    let mut items: Vec<Entry> = crate::series::sleep::LADDER
+    let mut items: Vec<Entry> = lanterna_core::media::sleep::LADDER
         .iter()
         .map(|setting| {
             radio(

@@ -61,8 +61,15 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     /// entries that need a settled file, like the other apps do.
     var loading: Bool { lock.withLock { gate.isLoading } }
 
-    private func beginOpening() { lock.withLock { gate.began() } }
-    private func endOpening() { lock.withLock { gate.settled() } }
+    private func beginOpening() { changeGate { $0.began() } }
+    private func endOpening() { changeGate { $0.settled() } }
+    private func changeGate(_ change: (inout OpenGate) -> Void) {
+        let loading = lock.withLock {
+            change(&gate)
+            return gate.isLoading
+        }
+        cast?.openingChanged(loading)
+    }
 
     /// Creates the player in render-API mode. Throws when libmpv or the data folder cannot be used.
     init() throws {
@@ -132,16 +139,16 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     ) {
         beginOpening()
         commands.async { [self] in
-            if let reason = MediaFiles.refusal(for: request) {
+            if let error = MediaFiles.refusal(for: request) {
                 DispatchQueue.main.async { [self] in
                     endOpening()
-                    refused(reason)
+                    report(error, refused: refused, unsupportedRaw: unsupportedRaw, failed: failed)
                 }
                 return
             }
             DispatchQueue.main.async { [self] in
-                // Another file: the TV stops and the new file plays here.
-                cast?.leaveForNewFile()
+                // A TV keeps playing until the new file has loaded (`ControlsController.fileLoaded`), so a refused
+                // open does not end the cast.
                 speech?.opening()
                 subtitleSync?.tracksChanged()
                 commands.async { [self] in
@@ -151,24 +158,27 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
                         case .single(let path): try player.open(path: path)
                         case .playlist(let paths): try player.openFiles(paths: paths)
                         }
-                    } catch LanternaError.UnsupportedRaw(let maker) {
-                        DispatchQueue.main.async { [self] in
-                            endOpening()
-                            if let unsupportedRaw { unsupportedRaw(maker) } else { refused(Strings.unsupportedRaw(maker)) }
-                        }
-                    } catch LanternaError.OpenRefused(let message) {
-                        DispatchQueue.main.async { [self] in
-                            endOpening()
-                            refused(message)
-                        }
                     } catch {
                         DispatchQueue.main.async { [self] in
                             endOpening()
-                            failed("\(error)")
+                            report(error, refused: refused, unsupportedRaw: unsupportedRaw, failed: failed)
                         }
                     }
                 }
             }
+        }
+    }
+
+    /// Tells the caller why an open did not start: a refusal (nothing changed), an unsupported camera RAW file,
+    /// or a failure. Main thread.
+    private func report(
+        _ error: Error, refused: (String) -> Void, unsupportedRaw: ((String) -> Void)?, failed: (String) -> Void
+    ) {
+        switch error {
+        case LanternaError.UnsupportedRaw(let maker):
+            if let unsupportedRaw { unsupportedRaw(maker) } else { refused(Strings.unsupportedRaw(maker)) }
+        case LanternaError.OpenRefused(let message): refused(message)
+        default: failed("\(error)")
         }
     }
 
@@ -222,10 +232,7 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
         if let casting { return casting.setMuted(muted) }
         run("mute") { try $0.setMuted(muted: muted) }
     }
-    /// Told of every volume the user chooses (keys, slider, wheel, menu, gear, media keys), before it is applied.
-    var userVolume: ((Double) -> Void)?
     func setVolume(_ volume: Double) {
-        userVolume?(volume)
         if let casting { return casting.setVolume(volume) }
         runKeyed("volume") { try $0.setVolume(volume: volume) }
     }
@@ -250,7 +257,6 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     /// folder) must carry on.
     func stepFile(forward: Bool, play: Bool = false) {
         onStartingFile?()
-        cast?.leaveForNewFile()
         speech?.opening()
         subtitleSync?.tracksChanged()
         run("change file") { player in
@@ -295,7 +301,7 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
         Timing.markLoaded()
         Timing.mark("fileLoaded")
         DispatchQueue.main.async { [self] in
-            lock.withLock { gate.loaded() }
+            changeGate { $0.loaded() }
             if let handler = onFileLoaded {
                 handler(info)
             } else {

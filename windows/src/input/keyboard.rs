@@ -54,14 +54,14 @@ fn volume_focus_key(
                 let clamped = target.min(max);
                 return Some((clamped, clamped > 0.0));
             }
-            VK_PRIOR => return Some((input::stepped_volume(current, 1, 10).min(max), true)),
-            VK_NEXT => return Some((input::stepped_volume(current, -1, 10).min(max), false)),
+            VK_PRIOR => return Some((lanterna_core::step_volume(current, 1, 10, max), true)),
+            VK_NEXT => return Some((lanterna_core::step_volume(current, -1, 10, max), false)),
             _ => {}
         }
     }
     match key {
-        VK_LEFT | VK_DOWN => Some((input::stepped_volume(current, -1, 5).min(max), false)),
-        VK_RIGHT | VK_UP => Some((input::stepped_volume(current, 1, 5).min(max), true)),
+        VK_LEFT | VK_DOWN => Some((lanterna_core::step_volume(current, -1, 5, max), false)),
+        VK_RIGHT | VK_UP => Some((lanterna_core::step_volume(current, 1, 5, max), true)),
         _ => None,
     }
 }
@@ -129,11 +129,7 @@ impl App {
         self.cancel_view_motion();
         // While speaker or volume slider has keyboard focus, arrows (and Home/End/PageUp/PageDown on the slider) step the volume.
         if let Some(id) = self.focus {
-            let max = if self.cast_active() {
-                100.0
-            } else {
-                lanterna_core::VOLUME_MAX
-            };
+            let max = lanterna_core::volume_limit(self.cast_active());
             let current = self.playback_view().volume;
             if let Some((v, unmute)) = volume_focus_key(id, vk, mods, repeat, current, max) {
                 self.activity();

@@ -5,18 +5,18 @@ description: Seek-bar preview thumbnails and audio cover art made by a second he
 tags: [thumbnails, cache, controls]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T17:17:44+01:00
-covers: [core/src/common/file_cache.rs, core/src/common/file_cache/**, core/src/media/thumbnails.rs, core/src/media/thumbnails/**, macos/ffi/src/thumbnail.rs, windows/src/controls/thumb.rs, linux/src/controls/thumb/**, linux/src/controls/thumb.rs]
-src_hash: f962e462c754
+timestamp: 2026-12-22T19:49:02+01:00
+covers: [core/src/common/file_cache.rs, core/src/common/file_cache/**, core/src/media/thumbnails.rs, core/src/media/thumbnails/**, macos/ffi/src/thumbnail.rs, windows/src/controls/thumb.rs, linux/src/controls/thumb/**, linux/src/controls/thumb.rs, core/src/common/latest.rs, core/src/common/latest/**]
+src_hash: 421ab88a3994
 ---
 PURPOSE: hovering the seek bar shows the frame at that time; the start screen's "Continue watching" rows, the audio window and OS now-playing artwork show a picture of the file. One generator in core serves every app, so frames are cached on disk and reused across sessions.
 ENTRY: `ThumbnailGenerator::{new, thumbnail_at, cover_art, shutdown}` (`core/src/media/thumbnails.rs`); macOS FFI object of the same name (`macos/ffi/src/thumbnail.rs`); app workers `ThumbWorker` in `windows/src/controls/thumb.rs` and `linux/src/controls/thumb.rs`; Mac callers `macos/Sources/Lanterna/controls/SeekPreview.swift` (+ `ThumbnailLoader.swift`), `empty_state/RecentThumbnails.swift`, `video/ArtworkGenerator.swift`.
 FLOW:
 1. `new(lib, cache_dir)`: creates `<cache>/.work-<pid>-<n>`, starts a headless mpv (`vo=image`, JPEG quality 80, `vf=scale=320:-2`, `frames=1`, `hr-seek=no`, `ao=null`, `hwdec=no`) and one worker thread `lanterna-thumbs`. Missing image VO → `CoreError::Unsupported`.
 2. The worker first runs `cache::tidy(cache_dir)` (before any job), then loops over jobs.
-3. `thumbnail_at(path, secs)`: invalid or negative time → error; time floored to a bucket of `BUCKET_SECS` = 5 s on the playback timeline. `Recording::part_at` converts a joined recording's bucket to its on-disk primary part and local seek time. Output `<cache>/<source file_key or address hash>/<local time><version tag>.jpg`; an existing file is returned without a job.
+3. `thumbnail_at(path, secs)`: invalid or negative time → error; time floored to a bucket of `BUCKET_SECS` = 5 s on the playback timeline (`bucket_of(secs)` is the one bucket rule; Linux asks by bucket with it). `Recording::part_at` converts a joined recording's bucket to its on-disk primary part and local seek time. Output `<cache>/<source file_key or address hash>/<local time><version tag>.jpg`; an existing file is returned without a job.
 4. A job plays one frame (`loadfile … start=<local time>`), applying the camera filter to the selected part. The VO writes a JPEG into the work dir (highest-numbered file wins), which is moved to the cache name. Wait limits: job 15 s, caller 30 s.
-5. A new request for the same file cancels older queued ones (`CoreError::Cancelled`). Windows keeps the latest local request and one latest phone request in the same worker.
+5. A new request for the same file cancels older queued ones (`CoreError::Cancelled`). Windows and Linux keep the newest request in core's `Latest<T>` slot (`common/latest.rs`: `put`, `take`, `cancel`, generation); Windows also keeps one latest phone request in the same worker.
 6. `cover_art(path)`: embedded cover, else sibling `cover|folder|front|albumart` + `.jpg/.jpeg/.png`; cached as `cover.jpg`; `None` for video and for audio without cover; a file whose profile `artwork` is not `Cover` goes to the video path.
 7. Insta360/DJI files get a front-lens 16:9 crop filter (`thumbnail_version_tag`: `-i360v1`, `-osvv3` for `.osv`) so pictures made by older filters are not served; bump the tag whenever the filter changes.
 DATA: cache folder per platform: Windows `%LOCALAPPDATA%\Lanterna\thumbnails` (data dir fallback), macOS `~/Library/Caches/Lanterna/thumbnails`, Linux `<data dir>/thumbnails`. One folder per media file named by `file_key` (16 hex digits), plus `.work-*` scratch folders.
@@ -38,7 +38,7 @@ GOTCHAS:
 - Each caller using its own generator on the same cache dir is safe: file names are per bucket and moves are atomic renames; scratch dirs are per instance.
 - A late end-of-file or frame of an abandoned file must not leak into the next job: the worker stops the file and waits up to 2 s for its `EndFile`.
 - `linux/src/controls/thumb.rs`: after the generator failed to start the worker answers nothing and does not load libmpv again (`unavailable()`).
-- `linux/src/controls/thumb.rs` also holds the `Latest<T>` slot and a 48-texture LRU (`ThumbCache`) keyed by bucket.
+- `linux/src/controls/thumb.rs` also holds a 48-texture LRU (`ThumbCache`) keyed by bucket.
 - `ThumbWorker::request_remote` makes the frame or cover the phone remote shows; the newest request wins and the core drops it if the file or the session changed (`RemoteThumbnail::is_current`).
 CHANGE: new mpv option or filter → `ThumbnailGenerator::new` / worker; cache limits → `cache.rs` constants and `cache/tests.rs`; new consumer → own generator + decode on a background thread. Verify `cargo test -p lanterna-core media::thumbnails` (integration needs libmpv).
 SEE: features/network-playback, features/controls-bottom-bar, features/empty-state, features/audio-mode, features/media-session, features/camera-formats, integrations/libmpv-api

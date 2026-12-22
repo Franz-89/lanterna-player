@@ -5,15 +5,15 @@ description: Open-file pickers and the dark two-button confirmation dialogs on e
 tags: [dialogs, open, confirm]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T17:17:08+01:00
+timestamp: 2026-12-22T20:12:19+01:00
 covers: [windows/src/dialogs/**, windows/src/dialogs.rs, macos/Sources/Lanterna/dialogs/**, linux/src/dialogs/**, linux/src/dialogs.rs]
-src_hash: c3f7bc5c4732
+src_hash: 4eaf699bacf4
 ---
 PURPOSE: let the user pick media (several files make one playlist) or a subtitle file, enter a direct HTTP(S) address on Windows and Linux, and answer a yes/no style question in the app's own dark look instead of a light system message box. Questions come from other features (speech download, model deletion, translation offer, cast firewall).
-ENTRY: Windows `dialogs::{pick_file, take_picked, ask, ask_with_check, ask_unless_stopped}` (`windows/src/dialogs.rs`, `dialogs/picker.rs`, `dialogs/confirm/show.rs`); Linux `Inner::{open_dialog, pick_file}` (`linux/src/dialogs/ui.rs`), `confirm::{ask, ask_linked, ask_with_check}`; macOS `AppDelegate.chooseFile` (`macos/Sources/Lanterna/app/AppDelegate+Open.swift`), `ConfirmDialog` (`macos/Sources/Lanterna/dialogs/ConfirmDialog.swift`).
+ENTRY: Windows `dialogs::{pick_file, take_picked, ask, ask_with_check, ask_unless_stopped}` (`windows/src/dialogs.rs`, `dialogs/picker.rs`, `dialogs/confirm/show.rs`); Linux `Inner::{open_dialog (several files), pick_file (one file: subtitles, LUT)}` (`linux/src/dialogs/ui.rs`), `confirm::{ask, ask_linked, ask_with_check}`; macOS `AppDelegate.chooseFile` (`macos/Sources/Lanterna/app/AppDelegate+Open.swift`), `ConfirmDialog` (`macos/Sources/Lanterna/dialogs/ConfirmDialog.swift`).
 FLOW:
 1. Open (Windows): `pick_file(hwnd, message, PickKind::{Media, Subtitles})` spawns thread `lanterna-open-dialog` (COM apartment, `IFileOpenDialog`, multi-select, file-system paths only), stores the choice in `PICKED`, posts `message`; the UI thread calls `on_file_picked` → `take_picked` → `open_paths` (media) or `load_subtitles` (first file only). Paths are kept as the file system holds them (NTFS allows unpaired surrogates).
-2. Open (Linux): `gtk::FileDialog` built by `open::dialog()` from `open::type_filters()` ("All media files" = the union first, then one filter per `formats::openable()` entry, its label found with `i18n::text_named(label_key)`, then "All files"; the same lists as the folder playlist), modal to the window; `dialog_open` flag blocks a second one; a non-local result (sftp://, trash://) shows the `not_local` error, cancel does nothing. Drops: `open::` picks every video/audio file (several become a playlist) else the first file.
+2. Open (Linux): `gtk::FileDialog` built by `open::dialog()` from `open::type_filters()` ("All media files" = the union first, then one filter per `formats::openable()` entry, its label found with `i18n::text_named(label_key)`, then "All files"; the same lists as the folder playlist), modal to the window and opened with `open_multiple` (several files make one playlist, as on Windows and macOS); `dialog_open` flag blocks a second one; a non-local result (sftp://, trash://) shows the error and the local ones still open, cancel does nothing. Drops: `open::` picks every video/audio file (several become a playlist) else the first file.
 3. Open (macOS): non-modal `NSOpenPanel` (playback keeps running), multi-select, no directories, accessory `FilterPopUp` (`MediaFiles.filters()`: all media, one entry per kind of `openableFormats()` in its order, every file); the subtitle and LUT panels of the menus carry a `FileTypePopUp` (the wanted kind, then All files); `MediaFiles.request(from:)` turns URLs into an open request.
 4. Confirm: caller passes text and `Buttons`; the dialog returns the answer (agree = first, default button).
 5. Windows `confirm::show*` builds a modal child-window dialog owned by the caller's window with its own message loop on the calling thread (real child controls, so focus, hit testing and screen readers work; composition layer paints it); `ask` blocks, so call it from a worker thread. On failure it falls back to the system task dialog `system_ask` with the same words.
@@ -28,7 +28,7 @@ RULES:
 - Windows `open_paths_from` marks loading and dismisses the gear before requesting the new file.
 - Explicit file opens cancel the current subtitle sync run as the new load begins.
 - Never show a light system message box: Windows draws its own, Linux forces the dark `AdwAlertDialog`, macOS forces the dark appearance on `NSAlert`.
-- Linux has no firewall prompt; its questions are speech-component download, speech-model deletion and the translation notices (`ask_linked` adds a link to the text).
+- Linux has no firewall prompt; its questions are speech-component download, speech-model deletion and the translation notices.
 - The Windows firewall/cast prompts and speech/translation questions are asked through `dialogs::ask*`; keep one wording across platforms.
 - Linux Address (`Inner::address_dialog`, `dialogs/address.rs`) is an `adw::AlertDialog` with an entry that takes the focus and activates Open; a guard keeps one dialog open.
 - File pickers accept local files. Windows Address submits HTTP(S) separately via `App::on_address_picked`. Typed and pasted addresses share the 8 KiB validation limit. Cancel and Esc keep playback untouched.

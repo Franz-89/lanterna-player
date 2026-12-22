@@ -131,7 +131,7 @@ impl Inner {
             let current = self
                 .cast_bar_overrides()
                 .map_or_else(|| self.controller.state().volume, |t| t.volume);
-            let max = crate::a11y::volume_max(casting);
+            let max = lanterna_core::volume_limit(casting);
             if let Some((v, unmute)) =
                 input::volume_focus_key(id, k, mods_of(state), repeat, current, max)
             {
@@ -298,7 +298,7 @@ impl Inner {
             }
             Command::SeekPercent(n) => {
                 let duration = self.view_duration();
-                if duration > 0.0 {
+                if duration > 0.0 && self.commands_work() {
                     let n = n.min(9);
                     let target = duration * f64::from(n) / 10.0;
                     if self.cast_active() {
@@ -337,7 +337,12 @@ impl Inner {
             Command::CycleSleepTimer => self.cycle_sleep_timer(),
             Command::VolumeStep(_) if self.passthrough_volume_notice() => {}
             Command::VolumeStep(d) => {
-                let v = input::stepped_volume(st.volume, d, settings.volume_step);
+                let v = lanterna_core::step_volume(
+                    st.volume,
+                    d,
+                    settings.volume_step,
+                    lanterna_core::volume_limit(self.cast_active()),
+                );
                 self.controller.set_volume(v);
                 // Like Windows: the keys and the wheel unmute, dragging the slider does not.
                 if d > 0 && st.muted && v > 0.0 {

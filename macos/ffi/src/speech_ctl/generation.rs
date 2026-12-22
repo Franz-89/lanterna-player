@@ -101,9 +101,8 @@ impl Shared {
             let feed_run = self.feed.started();
             (
                 session,
-                worker::Config {
+                GenerationConfig {
                     session,
-                    events: Arc::clone(&self.events),
                     media: PathBuf::from(&path),
                     duration,
                     audio_index,
@@ -113,15 +112,13 @@ impl Shared {
                     turbo_rtf: settings.speech_turbo_rtf,
                     language: settings.speech_language.clone(),
                     position: Arc::clone(&self.position),
-                    stop: Arc::clone(&handle.stop),
-                    slot: Arc::clone(&handle.slot),
+                    handle: handle.clone(),
                     save_next_to_video: settings.save_subtitles_next_to_video,
                     feed: Arc::clone(&self.feed),
                     feed_run,
                 },
             )
         };
-        let feed_run = config.feed_run;
         // Registered before the thread starts: the first event of a quick run finds its session.
         lock(&self.inner).run = Some(Run {
             session,
@@ -130,10 +127,9 @@ impl Shared {
             percent: 0,
             handle,
         });
-        if let Err(e) = worker::spawn(config) {
+        if let Err(e) = worker::spawn(MacPlatform::new(Arc::clone(&self.events)), config) {
             log::warn!("speech: cannot start the thread: {e}");
             lock(&self.inner).run = None;
-            self.feed.ended(feed_run);
             self.error(SpeechMessage::Failed {
                 fail: SpeechFail::Unknown,
             });

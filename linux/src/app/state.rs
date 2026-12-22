@@ -168,7 +168,7 @@ pub(crate) struct State {
     /// The 360 mode chosen from the menu for the open file (`None`: automatic).
     pub(crate) proj_choice: Option<ProjectionOverride>,
     /// A drag on the video that turns a 360 view.
-    pub(crate) look: Option<crate::view360::look::LookDrag>,
+    pub(crate) look: Option<lanterna_core::video360::look::LookDrag>,
     /// A drag that moves an enlarged picture: where the pointer was last.
     pub(crate) image_pan: Option<(f32, f32)>,
     /// Whether the slideshow ran at the last state report (a change is told on screen).
@@ -212,8 +212,6 @@ pub(crate) struct Inner {
     pub(crate) s: RefCell<State>,
     /// The TVs found and the cast mode.
     pub(crate) cast: RefCell<crate::cast::CastState>,
-    /// What the cast worker threads report, for the main loop.
-    pub(crate) cast_events: std::sync::Arc<crate::cast::Events>,
     /// The generated subtitles: the run, the track and what the worker threads report.
     pub(crate) speech: RefCell<crate::speech::speech_ui::SpeechUi>,
     /// The translation of subtitles: the run and the translated track.
@@ -291,7 +289,6 @@ impl Controls {
             controller: controller.clone(),
             menus: std::cell::OnceCell::new(),
             cast: RefCell::new(crate::cast::CastState::new()),
-            cast_events: crate::cast::Events::new(),
             speech: RefCell::new(crate::speech::speech_ui::SpeechUi::new(
                 crate::speech::Dirs::resolve(),
             )),

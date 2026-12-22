@@ -8,20 +8,17 @@ import LanternaCore
 /// Subtitle and audio delays: millisecond steps, the signed text shown in the menus and the pill.
 enum DelayFormat {
     /// Step of the G / H keys.
-    static let subtitleStep = 100
+    static let subtitleStep = Int(subtitleDelayStep())
     /// Step of the ⇧G / ⇧H keys (headphones and Bluetooth speakers).
-    static let audioStep = 50
+    static let audioStep = Int(audioDelayStep())
 
     static func millis(_ seconds: Double) -> Int { Int((seconds * 1000).rounded()) }
 
-    /// "+300", "−50" (with the real minus sign) or "0".
-    static func signed(_ ms: Int) -> String {
-        if ms < 0 { return "\u{2212}\(-ms)" }
-        return ms == 0 ? "0" : "+\(ms)"
-    }
-
     /// "+300 ms", with the unit of the interface language.
-    static func text(_ ms: Int) -> String { Strings.format(.delayMs, ["value": signed(ms)]) }
+    static func text(_ ms: Int) -> String {
+        Strings.handOverTexts()
+        return delayText(ms: Int64(ms))
+    }
 
     /// "Ritardo: +300 ms", the line of the Audio and Subtitles menus.
     static func menuLabel(_ seconds: Double) -> String { Strings.format(.menuDelay, ["value": text(millis(seconds))]) }
@@ -54,21 +51,16 @@ enum RepeatModes {
 
 /// The recent files as the start screen and the menu use them (`windows/src/empty_state/empty.rs`).
 enum RecentRules {
-    /// Rows of "Continue watching".
-    static let continueLimit = 5
-    /// Files of the menu.
-    static let menuLimit = 10
-
     // Vertical layout in points of the start screen with rows: the name, the open button right under it, the
-    // heading, then the rows.
-    static let titleH: CGFloat = 38
-    static let buttonY: CGFloat = 46
-    static let buttonH: CGFloat = 36
-    static let headingY: CGFloat = 106
-    static let headingH: CGFloat = 21
-    static let rowsY: CGFloat = 134
-    static let rowPitch: CGFloat = 46
-    static let bottomPad: CGFloat = 6
+    // heading, then the rows. The distances are the core's, the same on all three apps.
+    private static let metrics = startScreenMetrics()
+    static let titleH = CGFloat(metrics.titleH)
+    static let buttonY = CGFloat(metrics.buttonY)
+    static let buttonH = CGFloat(metrics.buttonH)
+    static let headingY = CGFloat(metrics.headingY)
+    static let headingH = CGFloat(metrics.headingH)
+    static let rowsY = CGFloat(metrics.rowsY)
+    static let rowPitch = CGFloat(metrics.rowPitch)
 
     static func name(_ entry: RecentEntry) -> String { SourceName.display(entry.path) }
 
@@ -95,21 +87,20 @@ enum RecentRules {
 
     /// How many of `entries` rows fit in a window this big; 0 shows the plain start screen.
     static func visibleRows(client: CGSize, entries: Int) -> Int {
-        let room = client.height - 16 - rowsY - bottomPad
-        return room < rowPitch ? 0 : min(entries, Int(room / rowPitch))
+        Int(startScreenVisibleRows(clientHeight: Float(client.height), entries: UInt32(entries)))
     }
 
     /// Size of the start screen for `rows` rows already limited by `visibleRows`.
     static func size(client: CGSize, rows: Int) -> CGSize {
         if rows == 0 { return CGSize(width: Theme.emptyW, height: Theme.emptyH) }
-        return CGSize(width: min(Theme.emptyW, max(client.width - 20, 1)), height: rowsY + CGFloat(rows) * rowPitch + bottomPad)
+        return CGSize(width: min(Theme.emptyW, max(client.width - 20, 1)), height: CGFloat(startScreenBlockHeight(rows: UInt32(rows))))
     }
 
-    /// The entries of the menu: newest first, files that still exist only, at most `menuLimit`.
-    static func menuFiles(_ entries: [RecentEntry]) -> [RecentEntry] { Array(entries.prefix(menuLimit)) }
+    /// The entries of the menu: newest first, files that still exist only, at most `RecentFiles.limit`.
+    static func menuFiles(_ entries: [RecentEntry]) -> [RecentEntry] { Array(entries.prefix(RecentFiles.limit)) }
 }
 
-/// The rotations the Rotate submenu offers, in degrees clockwise on top of the file's own.
+/// The rotations the Rotate submenu offers (the core's list), in degrees clockwise on top of the file's own.
 enum VideoRotations {
-    static let all = [0, 90, 180, 270]
+    static let all = offeredRotations().map { Int($0) }
 }

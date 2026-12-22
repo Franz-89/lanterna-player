@@ -1,6 +1,7 @@
 //! Audio and subtitle tracks, their delays and the playback speed.
 
 use super::*;
+use lanterna_core::settings::choices::{DELAY_STEP_AUDIO_MS, DELAY_STEP_SUB_MS};
 
 use lanterna_core::engine::player::{SECONDARY_SUBTITLE_MAX_POSITION, SECONDARY_SUBTITLE_POSITION};
 
@@ -10,7 +11,10 @@ pub(crate) fn audio_delay_items(delay: f64, enabled: bool) -> [Entry; 2] {
         Key::MenuDelay,
         &[("value", &i18n::delay_ms(delay_millis(delay)))],
     );
-    let keys = [Command::AudioDelay(-50), Command::AudioDelay(50)];
+    let keys = [
+        Command::AudioDelay(-DELAY_STEP_AUDIO_MS),
+        Command::AudioDelay(DELAY_STEP_AUDIO_MS),
+    ];
     [
         plain(Action::DelayValue, menu_keys(&value, &keys), false, None),
         plain(
@@ -39,11 +43,14 @@ pub(crate) fn subtitle_delay(delay: f64, secondary: bool, enabled: bool) -> Entr
         (
             menu_keys(
                 &label,
-                &[Command::SubtitleDelay(-100), Command::SubtitleDelay(100)],
+                &[
+                    Command::SubtitleDelay(-DELAY_STEP_SUB_MS),
+                    Command::SubtitleDelay(DELAY_STEP_SUB_MS),
+                ],
             ),
             "100",
-            Action::SubtitleDelay(-100),
-            Action::SubtitleDelay(100),
+            Action::SubtitleDelay(-DELAY_STEP_SUB_MS),
+            Action::SubtitleDelay(DELAY_STEP_SUB_MS),
             Action::ResetSubtitleDelay,
         )
     };

@@ -28,6 +28,7 @@ use crate::media::formats::MediaKind;
 use crate::media::profile::{MediaProfile, ResumePolicy};
 pub use crate::media::tracks::{Track, TrackKind};
 use crate::media::tracks::{TrackChoice, TrackPrefs, choose_tracks_with_file_prefs};
+use crate::media::volume_fade::VolumeFade;
 use crate::settings::Settings;
 use crate::video360::gopro::open as gopro_open;
 use crate::video360::horizon::UpTrack;
@@ -41,8 +42,11 @@ use crate::video360::view360::{self, FORCED_OPTIONS, shader_opts};
 use options::{bitstream_output, spdif_codecs};
 pub use statistics::PlaybackStatistics;
 pub use still::Still;
+pub use subtitle_style::subtitle_pos_for_inset;
 pub use subtitles::{SECONDARY_SUBTITLE_MAX_POSITION, SECONDARY_SUBTITLE_POSITION};
-pub use transport::VOLUME_MAX;
+pub use transport::{
+    VOLUME_MAX, VOLUME_NORMAL, check_open, check_open_files, step_volume, volume_limit,
+};
 
 const HOOK_PRELOADED: &str = "on_preloaded";
 const HOOK_ID: u64 = 1000;
@@ -329,8 +333,9 @@ impl Player {
             log::debug!("cannot request mpv log messages: {e}");
         }
 
+        let volume = config.settings.volume;
         let state = PlaybackState {
-            volume: f64::from(config.settings.volume),
+            volume: f64::from(volume),
             speed: 1.0,
             ..PlaybackState::default()
         };
@@ -345,6 +350,7 @@ impl Player {
             listener,
             settings: Mutex::new(config.settings),
             rules: config.resume_rules,
+            volume: Mutex::new(VolumeFade::new(f64::from(volume))),
             state: Mutex::new(state),
             subtitle_bottom: AtomicI64::new(-1),
             bitstream_declined: AtomicBool::new(false),
@@ -355,6 +361,7 @@ impl Player {
             wake: Arc::new(Mutex::new(false)),
             wake_cv: Arc::new(Condvar::new()),
             stop: AtomicBool::new(false),
+            waiting: AtomicBool::new(false),
             v360: Mutex::new(V360 {
                 override_: None,
                 detected: None,

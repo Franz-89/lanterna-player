@@ -32,14 +32,37 @@ final class ControlsController: NSObject {
     }()
     /// Skippable chapters, the next-episode button and the sleep timer: made when the first file loads.
     private(set) lazy var series = SeriesController(controls: self)
-    var info: MediaInfo?
-    var folder: (index: Int, count: Int)?
+    /// The open file's description. What the bar derives from it (chapter starts, whether it has subtitles) is worked
+    /// out when it changes, not on every state report.
+    var info: MediaInfo? {
+        didSet {
+            chapterStarts = info?.chapters.map(\.start) ?? []
+            hasSubtitleTracks = info?.tracks.contains { $0.kind == .subtitle } ?? false
+        }
+    }
+    private(set) var chapterStarts: [Double] = []
+    private(set) var hasSubtitleTracks = false
+    var folder: (index: Int, count: Int)? { didSet { refreshStepAvailability() } }
+    /// Whether the previous and the next file can be stepped to (the core's rule, asked when its inputs change).
+    private(set) var canStepBack = false
+    private(set) var canStepForward = false
     private(set) var hasMedia = false
+    private func refreshStepAvailability() {
+        guard let folder else {
+            canStepBack = false
+            canStepForward = false
+            return
+        }
+        let (index, count) = (UInt32(folder.index), UInt32(folder.count))
+        canStepBack = canStepInFolder(index: index, count: count, forward: false, repeat: repeatMode)
+        canStepForward = canStepInFolder(index: index, count: count, forward: true, repeat: repeatMode)
+    }
+
     /// Identifies the load of the open file; `nil` without media. A panel opened for one file is stale after another loads.
     private(set) var loadID: Int?
     private var loadCount = 0
     /// The repeat mode (it stays across files, like the player's).
-    var repeatMode = Repeat.off
+    var repeatMode = Repeat.off { didSet { refreshStepAvailability() } }
     /// The A-B repeat of the current file (cleared when another file starts).
     var abLoop = AbLoop.off
     /// The playlist plays in shuffled order (read back from the core when the playlist changes).
@@ -180,7 +203,6 @@ final class ControlsController: NSObject {
     /// Starts following the player. State that arrived before the controls existed is picked up here.
     func connect(player: PlayerController) {
         self.player = player
-        player.userVolume = { [weak self] in self?.series.userSetVolume($0) }
         if let current = player.currentState() { localState = current }
         player.onState = { [weak self] new in self?.stateChanged(new) }
         player.refreshAudioDevices()
@@ -220,6 +242,7 @@ final class ControlsController: NSObject {
         // The same recording now plays as its low-resolution preview: nothing of the session changes.
         if continuesSession(with: loaded) {
             info = loaded
+            cast.fileLoaded(path: loaded.path)
             look.previewReplaced(loaded)
             if loaded.insta360Preview { osd(Strings.insta360Preview, severity: .warning) }
             return

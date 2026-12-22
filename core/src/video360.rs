@@ -7,6 +7,7 @@ pub mod horizon;
 pub mod insta360;
 pub mod look;
 pub mod offscreen;
+pub mod orient;
 pub mod projection;
 pub mod view360;
 

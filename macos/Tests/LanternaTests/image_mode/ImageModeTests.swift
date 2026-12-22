@@ -474,7 +474,7 @@ import Testing
     }
 
     @Test func theIntervalChoicesAreTheSevenPresetsWithAnUnlistedValueInItsPlace() {
-        #expect(MenuModel.slideshowIntervalChoices(current: 5) == [2, 3, 5, 10, 20, 30, 60])
-        #expect(MenuModel.slideshowIntervalChoices(current: 15) == [2, 3, 5, 10, 15, 20, 30, 60])
+        #expect(offeredSlideshowIntervals(current: 5) == [2, 3, 5, 10, 20, 30, 60])
+        #expect(offeredSlideshowIntervals(current: 15) == [2, 3, 5, 10, 15, 20, 30, 60])
     }
 }

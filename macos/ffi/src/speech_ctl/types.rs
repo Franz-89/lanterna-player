@@ -100,7 +100,8 @@ impl From<AskKind> for SpeechAnswers {
     fn from(k: AskKind) -> Self {
         match k {
             AskKind::Download => SpeechAnswers::Download,
-            AskKind::Ok => SpeechAnswers::Ok,
+            // The Mac never asks to delete a slow model: it has no processor check.
+            AskKind::Ok | AskKind::DeleteKeep => SpeechAnswers::Ok,
         }
     }
 }

@@ -2,7 +2,7 @@
 use std::io;
 use std::path::Path;
 
-use lanterna_core::media::formats::{AUDIO_EXTENSIONS, VIDEO_EXTENSIONS};
+use lanterna_core::media::formats::{AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS};
 use windows::Win32::Foundation::{ERROR_MORE_DATA, WIN32_ERROR};
 use windows::Win32::System::Registry::*;
 use windows::core::PCWSTR;
@@ -19,6 +19,11 @@ const CAPABILITIES: &str = r"Software\Lanterna\Capabilities";
 const REGISTERED: &str = r"Software\RegisteredApplications";
 const VIDEO: &str = "Lanterna.VideoFile";
 const AUDIO: &str = "Lanterna.AudioFile";
+const IMAGE: &str = "Lanterna.ImageFile";
+
+/// Picture formats that another program normally edits. Lanterna is listed in their "Open with"
+/// menu only; it is not offered on the Default apps page for them.
+pub const OPEN_WITH_ONLY_EXTENSIONS: &[&str] = &["svg", "svgz", "psd"];
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Value {
@@ -41,9 +46,13 @@ pub enum Removal {
 }
 
 fn extensions() -> impl Iterator<Item = (String, &'static str)> {
-    [(VIDEO, VIDEO_EXTENSIONS), (AUDIO, AUDIO_EXTENSIONS)]
-        .into_iter()
-        .flat_map(|(id, list)| list.iter().map(move |ext| (format!(".{ext}"), id)))
+    [
+        (VIDEO, VIDEO_EXTENSIONS),
+        (AUDIO, AUDIO_EXTENSIONS),
+        (IMAGE, IMAGE_EXTENSIONS),
+    ]
+    .into_iter()
+    .flat_map(|(id, list)| list.iter().map(move |ext| (format!(".{ext}"), id)))
 }
 
 fn open_with(ext: &str) -> String {
@@ -73,6 +82,7 @@ pub fn install_plan(
     for (id, description) in [
         (VIDEO, &options.file_type_video),
         (AUDIO, &options.file_type_audio),
+        (IMAGE, &options.file_type_image),
     ] {
         let key = format!(r"{CLASSES}\{id}");
         string(&key, "", description);
@@ -87,7 +97,9 @@ pub fn install_plan(
     for (ext, id) in extensions() {
         string(&open_with(&ext), id, "");
         string(&format!(r"{APPLICATION}\SupportedTypes"), &ext, "");
-        string(&format!(r"{CAPABILITIES}\FileAssociations"), &ext, id);
+        if id != IMAGE || !OPEN_WITH_ONLY_EXTENSIONS.contains(&&ext[1..]) {
+            string(&format!(r"{CAPABILITIES}\FileAssociations"), &ext, id);
+        }
     }
     string(PRODUCT_KEY, "Language", &options.language);
     string(CAPABILITIES, "ApplicationName", "Lanterna");
@@ -137,6 +149,7 @@ pub fn uninstall_plan() -> Vec<Removal> {
     removals.extend([
         Removal::Tree(format!(r"{CLASSES}\{VIDEO}")),
         Removal::Tree(format!(r"{CLASSES}\{AUDIO}")),
+        Removal::Tree(format!(r"{CLASSES}\{IMAGE}")),
         Removal::Tree(APPLICATION.into()),
         Removal::Tree(CAPABILITIES.into()),
         Removal::Value(PRODUCT_KEY.into(), "AutoUpdate".into()),

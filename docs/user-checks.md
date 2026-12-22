@@ -220,6 +220,19 @@ Use the network-enabled DLL set alongside the Windows executable. For a developm
 - [ ] On the Mac, in Video ▸ Log colors ▸ load a LUT file and in the panel that loads subtitles, choose "All files" in the Format menu: files with any extension can be selected.
 - [ ] On the Mac, zoom a photo with a two-finger pinch and with the wheel: the point under the pointer stays still.
 
+## Pictures: associations, HDR, motion, 360 and touch
+
+- [ ] Windows, after installing: right-click a `.jpg`, a `.heic`, a `.cr2`, a `.jxl` and an `.svg` in Explorer: "Open with" lists Lanterna with its icon. Settings ▸ Apps ▸ Default apps ▸ Lanterna lists the picture types, except SVG and PSD. The default for pictures is still the program it was before; uninstalling removes the entries.
+- [ ] macOS: Get Info on a `.png`, a `.heic`, a `.nef` and an Insta360 `.insp` ▸ Open with: Lanterna is listed; the default stays the one it was.
+- [ ] Linux (Flatpak and a native desktop): right-click a `.jpg`, a `.webp`, a `.avif` and a `.dng` in the file manager: "Open With" lists Lanterna and the default application is unchanged.
+- [ ] On each system, open a folder with a video, a song and three pictures from one picture: Left and Right walk through the pictures and the video, not the song; Space starts a slideshow that plays the video to its end. Opened from the video, the list has only the video.
+- [ ] On a PC or Mac with an HDR screen (HDR turned on), open a phone photo with a gain map: it is brighter in the highlights than on an ordinary screen. Move the window to an ordinary screen: it goes back to SDR without a flash. A screenshot of it is the SDR picture.
+- [ ] Open a Google, Samsung and iPhone motion photo (with its `.mov` beside it): the Motion button appears, the clip plays once with sound, and the photo comes back as it was. L does the same. Next and Previous do not stop on the `.mov`.
+- [ ] Open a 360 photo and an `.insp`: the picture is a 360 view; drag, keys and wheel look around, and Zoom and Rotate of the bar are off.
+- [ ] On copies: turn a JPEG with R, wait a second and open it in another program: it is turned. Do the same with a read-only copy: a notice says that the rotation was not saved and the file is unchanged. Turn an iPhone photo and a HEIC four times: the picture never disappears.
+- [ ] I opens the information panel with the format, size, camera and exposure; a photo with a place says only that it has one, never the coordinates.
+- [ ] Touch and gestures: pinch a photo on a Mac trackpad and on a Linux touch screen or touchpad: the point under the fingers stays still. On Windows a touch screen has no pinch; the wheel and the bar buttons zoom.
+
 ## Items still open in the plan that depend on you
 
 - [ ] Taskbar (phase 3, Windows): check the button icons in the preview and the progress on the Lanterna button. The taskbar is hidden on this PC; the ready-to-use script is `windows/tools/check-taskbar.ps1`.

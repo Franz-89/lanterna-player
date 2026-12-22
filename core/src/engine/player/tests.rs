@@ -774,3 +774,44 @@ fn on_uses_the_coverage_the_place_and_the_pose_of_the_picture() {
         );
     }
 }
+
+#[test]
+fn an_open_is_checked_without_opening_anything() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("clip.mkv");
+    std::fs::write(&file, []).unwrap();
+    let refused = |r: Result<()>| match r {
+        Err(CoreError::OpenRefused(message)) => Some(message),
+        _ => None,
+    };
+    assert!(check_open(&file).is_ok());
+    // A folder that is not AVCHD, and a path that vanished, are refused with the reason `open` gives.
+    assert!(
+        refused(check_open(dir.path()))
+            .unwrap()
+            .starts_with("not a file")
+    );
+    assert!(
+        refused(check_open(&dir.path().join("gone.mkv")))
+            .unwrap()
+            .starts_with("not a file")
+    );
+    // A network address has no file to check.
+    assert!(check_open(Path::new("https://host/clip.mp4")).is_ok());
+    // A selection starts with its first file: if that one is gone, the open is refused.
+    assert!(check_open_files([file.clone(), dir.path().join("gone.mkv")]).is_ok());
+    assert!(
+        refused(check_open_files([
+            dir.path().join("gone.mkv"),
+            file.clone()
+        ]))
+        .is_some()
+    );
+    let notes = dir.path().join("notes.txt");
+    std::fs::write(&notes, []).unwrap();
+    assert_eq!(
+        refused(check_open_files([notes])).as_deref(),
+        Some("no supported media files")
+    );
+    assert!(check_open_files(Vec::<PathBuf>::new()).is_err());
+}
