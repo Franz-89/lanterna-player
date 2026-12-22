@@ -147,3 +147,45 @@ impl App {
         self.flush();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lanterna_core::controls::{VolumeOpening, VolumeStep};
+
+    /// The controls may hide now, with only the volume slider deciding whether they are in use.
+    fn can_hide(opening: &VolumeOpening, open: f32) -> bool {
+        let state = ControlsState {
+            visible: true,
+            has_media: true,
+            profile: lanterna_core::MediaProfile::default(),
+            paused: false,
+            ended: false,
+            something_open: false,
+            screen_reader: false,
+            in_use: opening.is_open(open),
+            idle: theme::HIDE_AFTER,
+        };
+        state.auto_hide(theme::HIDE_AFTER) == AutoHide::Hide
+    }
+
+    #[test]
+    fn the_controls_stay_while_the_volume_slider_is_open_and_hide_again_at_exactly_zero() {
+        let mut opening = VolumeOpening::default();
+        assert!(can_hide(&opening, 0.0));
+
+        // The pointer comes and leaves before the slider has any width: it is forgotten and the controls hide.
+        assert_eq!(opening.follow(true, true, 0.0), VolumeStep::Open);
+        assert!(!can_hide(&opening, 0.0));
+        assert_eq!(opening.follow(false, true, 0.0), VolumeStep::Cancel);
+        assert!(can_hide(&opening, 0.0));
+
+        // The slider opens and the pointer leaves: the controls stay until it is closed all the way.
+        opening.follow(true, true, 0.0);
+        assert_eq!(opening.follow(false, true, 0.5), VolumeStep::CloseLater);
+        assert!(!can_hide(&opening, 0.5));
+        assert!(opening.closes());
+        assert!(!can_hide(&opening, 5e-5));
+        assert!(can_hide(&opening, 0.0));
+    }
+}

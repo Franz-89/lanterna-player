@@ -30,16 +30,14 @@ pub fn generate(path: &Path, sections: &[&str]) -> String {
 
 /// Stops the build unless `section` of the file at `path` has every key of `keys`: the code that includes the
 /// generated constants names them, and a missing one would otherwise show up as an unknown name in Rust code.
+/// Only the build script of core asks; the other two include this file too and do not use it.
+#[allow(dead_code, reason = "Used by the build script of core only")]
 pub fn require(path: &Path, section: &str, keys: &[&str]) {
+    let source = path.display().to_string();
     let input =
         fs::read_to_string(path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
-    require_from(&input, &path.display().to_string(), section, keys);
-}
-
-/// Same as `require`, for a text already read; `source` names it in error messages.
-pub fn require_from(input: &str, source: &str, section: &str, keys: &[&str]) {
     let table: toml::Table =
-        toml::from_str(input).unwrap_or_else(|e| panic!("{source}: invalid TOML: {e}"));
+        toml::from_str(&input).unwrap_or_else(|e| panic!("{source}: invalid TOML: {e}"));
     let entries = table
         .get(section)
         .unwrap_or_else(|| panic!("{source}: missing section [{section}]"))
