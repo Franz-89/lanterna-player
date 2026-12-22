@@ -140,35 +140,47 @@ impl Placement {
     }
 }
 
+/// Where the meshes of the default scene are placed.
+pub(super) struct Placements {
+    /// Every placement of a mesh that has something to draw, in file order.
+    pub list: Vec<Placement>,
+    /// How many times each mesh is placed, with or without geometry: the primitives that are
+    /// skipped are counted from this, once per mesh.
+    pub uses: Vec<usize>,
+}
+
 /// Every placement of a mesh in the default scene: the scene named by the file, else the first,
 /// else every node nobody is a child of. A file with meshes and no nodes places each mesh as is.
 ///
 /// `cost[mesh]` is the `[vertices, indices]` one placement of a mesh adds. The walk stops with an
 /// error as soon as the placements add more than `limit`, so a tree that repeats a big mesh a
-/// million times never gets as far as allocating anything.
+/// million times never gets as far as allocating anything. A placement of a mesh with nothing to
+/// draw is only counted in `uses`.
 pub(super) fn placements(
     root: &json::Root,
     cost: &[[usize; 2]],
     limit: [usize; 2],
-) -> Result<Vec<Placement>, ModelError> {
+) -> Result<Placements, ModelError> {
     let mut total = [0usize; 2];
+    let mut uses = vec![0usize; root.meshes.len()];
     let mut out: Vec<Placement> = Vec::new();
     let mut place = |mesh: usize, m: Mat4, out: &mut Vec<Placement>| {
+        uses[mesh] += 1;
         let c = cost.get(mesh).copied().unwrap_or([0; 2]);
         if c[0] > 0 {
             total = [total[0].saturating_add(c[0]), total[1].saturating_add(c[1])];
             if total[0] > limit[0] || total[1] > limit[1] || out.len() >= MAX_PLACEMENTS {
                 return Err(bad("the model has too many vertices"));
             }
+            out.push(Placement::new(mesh, m));
         }
-        out.push(Placement::new(mesh, m));
         Ok(())
     };
     if root.nodes.is_empty() {
         for i in 0..root.meshes.len() {
             place(i, IDENTITY, &mut out)?;
         }
-        return Ok(out);
+        return Ok(Placements { list: out, uses });
     }
     let roots: Vec<usize> = match root
         .scene
@@ -213,5 +225,5 @@ pub(super) fn placements(
             stack.push((child.value(), world));
         }
     }
-    Ok(out)
+    Ok(Placements { list: out, uses })
 }

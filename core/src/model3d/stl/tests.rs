@@ -108,3 +108,19 @@ fn a_large_binary_file_decodes_in_parallel_in_order() {
         }
     }
 }
+
+#[test]
+fn binary_file_with_a_solid_header_and_trailing_bytes_is_binary() {
+    let mut bytes = binary_stl(b"solid exported by a tool", &cube());
+    bytes.extend_from_slice(&[0; 7]);
+    assert!(!is_exact_binary(&bytes));
+    check_cube(&load(&bytes).unwrap());
+}
+
+#[test]
+fn ascii_file_with_a_count_like_header_stays_ascii() {
+    // Text whose bytes 80..84 happen to state zero triangles still has its facets.
+    let mut text = ascii_stl(&cube());
+    text.insert_str(6, &" ".repeat(90));
+    check_cube(&load(text.as_bytes()).unwrap());
+}

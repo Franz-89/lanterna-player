@@ -1,5 +1,8 @@
 //! Decoding of texture images, kept out of `load` so the mesh can be shown first.
 
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::{Condvar, Mutex};
+
 use rayon::prelude::*;
 
 use super::error::ModelError;
@@ -13,6 +16,12 @@ const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
 const MAX_PIXELS: u64 = 8192 * 8192;
 /// What a decoder may allocate for itself besides the output.
 const DECODER_BYTES: usize = 128 << 20;
+
+/// Bytes the textures being decoded at one moment may take (the finished pixels and what the
+/// decoder needs besides); one image alone may exceed it.
+const IN_FLIGHT_BYTES: usize = 1 << 30;
+/// Bytes of pixels `decode_all` keeps in total; textures past it are refused.
+const TOTAL_BYTES: usize = 3 << 30;
 
 /// A texture as 8-bit RGBA, rows top to bottom.
 #[derive(Clone, Debug, PartialEq)]
@@ -32,11 +41,89 @@ pub fn decode_texture(source: &TextureSource) -> Result<DecodedTexture, ModelErr
 }
 
 /// Decodes all textures on all cores; the results are in the order of `textures`.
+///
+/// Big images wait for each other: no more than [`IN_FLIGHT_BYTES`] are being decoded at once, and
+/// the pixels of all results together stay under [`TOTAL_BYTES`] (a texture past that is an error).
 pub fn decode_all(textures: &[Texture]) -> Vec<Result<DecodedTexture, ModelError>> {
+    let budget = Budget::default();
+    let kept = AtomicUsize::new(0);
     textures
         .par_iter()
-        .map(|t| decode_texture(&t.source))
+        .map(|t| decode_budgeted(&t.source, &budget, &kept))
         .collect()
+}
+
+/// Bytes of decoding work in flight, with the threads that wait for room.
+#[derive(Default)]
+struct Budget {
+    used: Mutex<usize>,
+    freed: Condvar,
+}
+
+impl Budget {
+    fn acquire(&self, bytes: usize) {
+        let mut used = self.used.lock().unwrap_or_else(|e| e.into_inner());
+        // An image bigger than the whole budget still runs, alone.
+        while *used > 0 && *used + bytes > IN_FLIGHT_BYTES {
+            used = self.freed.wait(used).unwrap_or_else(|e| e.into_inner());
+        }
+        *used += bytes;
+    }
+
+    fn release(&self, bytes: usize) {
+        *self.used.lock().unwrap_or_else(|e| e.into_inner()) -= bytes;
+        self.freed.notify_all();
+    }
+}
+
+fn decode_budgeted(
+    source: &TextureSource,
+    budget: &Budget,
+    kept: &AtomicUsize,
+) -> Result<DecodedTexture, ModelError> {
+    let file;
+    let bytes: &[u8] = match source {
+        TextureSource::File(path) => {
+            file = resource::read(path, TEXTURE_LIMIT)?;
+            &file
+        }
+        TextureSource::Embedded { bytes, .. } => bytes,
+    };
+    // The header says what the pixels will take; a header that cannot be read is the decoder's error.
+    let pixels = header_pixels(bytes).unwrap_or(0);
+    let output = pixels.saturating_mul(4);
+    if kept.fetch_add(output, Relaxed).saturating_add(output) > TOTAL_BYTES {
+        kept.fetch_sub(output, Relaxed);
+        return Err(bad_texture("the textures together are too large"));
+    }
+    budget.acquire(output);
+    let decoded = decode_bytes(bytes);
+    budget.release(output);
+    if decoded.is_err() {
+        kept.fetch_sub(output, Relaxed);
+    }
+    decoded
+}
+
+/// The pixel count a PNG or JPEG header states.
+fn header_pixels(bytes: &[u8]) -> Option<usize> {
+    let (w, h) = if bytes.starts_with(PNG_MAGIC) {
+        let ihdr = bytes.get(12..24)?;
+        if &ihdr[..4] != b"IHDR" {
+            return None;
+        }
+        let be = |b: &[u8]| u32::from_be_bytes([b[0], b[1], b[2], b[3]]);
+        (be(&ihdr[4..8]), be(&ihdr[8..12]))
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        use ::image::ImageDecoder;
+        ::image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(bytes))
+            .ok()?
+            .dimensions()
+    } else {
+        return None;
+    };
+    let pixels = u64::from(w) * u64::from(h);
+    (pixels <= MAX_PIXELS).then_some(pixels as usize)
 }
 
 fn decode_bytes(bytes: &[u8]) -> Result<DecodedTexture, ModelError> {
@@ -80,37 +167,56 @@ fn decode_png(bytes: &[u8]) -> Result<DecodedTexture, ModelError> {
     let mut reader = decoder.read_info().map_err(bad_texture)?;
     let (width, height) = reader.info().size();
     let pixels = check_size(width, height)?;
-    let mut buf = vec![
-        0;
-        reader
-            .output_buffer_size()
-            .ok_or_else(|| bad_texture("too large"))?
-    ];
-    let info = reader.next_frame(&mut buf).map_err(bad_texture)?;
-    buf.truncate(info.buffer_size());
-    let rgba = match info.color_type {
-        png::ColorType::Rgba => buf,
-        png::ColorType::Rgb => {
-            let mut out = Vec::with_capacity(pixels * 4);
-            for p in buf.as_chunks::<3>().0 {
-                out.extend_from_slice(&[p[0], p[1], p[2], 255]);
-            }
-            out
-        }
-        png::ColorType::Grayscale => buf.iter().flat_map(|&g| [g, g, g, 255]).collect(),
-        png::ColorType::GrayscaleAlpha => buf
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .flat_map(|p| [p[0], p[0], p[0], p[1]])
-            .collect(),
+    // One buffer of the final size: the frame is written at its start and spread to RGBA in place.
+    let frame = reader
+        .output_buffer_size()
+        .ok_or_else(|| bad_texture("too large"))?;
+    let mut rgba = vec![0u8; frame.max(pixels * 4)];
+    let info = reader.next_frame(&mut rgba[..frame]).map_err(bad_texture)?;
+    let channels = match info.color_type {
+        png::ColorType::Grayscale => 1,
+        png::ColorType::GrayscaleAlpha => 2,
+        png::ColorType::Rgb => 3,
+        png::ColorType::Rgba => 4,
         png::ColorType::Indexed => return Err(bad_texture("palette was not expanded")),
     };
+    let pixels = info.width as usize * info.height as usize;
+    if info.buffer_size() < pixels * channels {
+        return Err(bad_texture("the frame is shorter than its size"));
+    }
+    rgba.truncate(pixels * 4);
+    spread_to_rgba(&mut rgba, pixels, channels);
     Ok(DecodedTexture {
         width: info.width,
         height: info.height,
         rgba,
     })
+}
+
+/// Turns `pixels` pixels of `channels` bytes each, at the start of `rgba`, into RGBA. It works from
+/// the last pixel backwards: a pixel is read before its place (or one after it) is written.
+fn spread_to_rgba(rgba: &mut [u8], pixels: usize, channels: usize) {
+    match channels {
+        1 => {
+            for i in (0..pixels).rev() {
+                let g = rgba[i];
+                rgba[i * 4..i * 4 + 4].copy_from_slice(&[g, g, g, 255]);
+            }
+        }
+        2 => {
+            for i in (0..pixels).rev() {
+                let (g, a) = (rgba[i * 2], rgba[i * 2 + 1]);
+                rgba[i * 4..i * 4 + 4].copy_from_slice(&[g, g, g, a]);
+            }
+        }
+        3 => {
+            for i in (0..pixels).rev() {
+                let (r, g, b) = (rgba[i * 3], rgba[i * 3 + 1], rgba[i * 3 + 2]);
+                rgba[i * 4..i * 4 + 4].copy_from_slice(&[r, g, b, 255]);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Decodes into one buffer of the final size: the decoder writes 1, 2, 3 or 4 bytes per pixel at
@@ -136,28 +242,7 @@ fn decode_jpeg(bytes: &[u8]) -> Result<DecodedTexture, ModelError> {
     decoder
         .read_image(&mut rgba[..pixels * channels])
         .map_err(bad_texture)?;
-    // From the last pixel: a pixel is read before its place (or one after it) is written.
-    match channels {
-        1 => {
-            for i in (0..pixels).rev() {
-                let g = rgba[i];
-                rgba[i * 4..i * 4 + 4].copy_from_slice(&[g, g, g, 255]);
-            }
-        }
-        2 => {
-            for i in (0..pixels).rev() {
-                let (g, a) = (rgba[i * 2], rgba[i * 2 + 1]);
-                rgba[i * 4..i * 4 + 4].copy_from_slice(&[g, g, g, a]);
-            }
-        }
-        3 => {
-            for i in (0..pixels).rev() {
-                let (r, g, b) = (rgba[i * 3], rgba[i * 3 + 1], rgba[i * 3 + 2]);
-                rgba[i * 4..i * 4 + 4].copy_from_slice(&[r, g, b, 255]);
-            }
-        }
-        _ => {}
-    }
+    spread_to_rgba(&mut rgba, pixels, channels);
     Ok(DecodedTexture {
         width,
         height,

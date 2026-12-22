@@ -937,3 +937,80 @@ fn a_buffer_file_that_is_a_directory_is_an_error() {
     std::fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
     assert!(matches!(load(&path), Err(ModelError::Malformed(_))));
 }
+
+#[test]
+fn a_million_placements_of_a_mesh_with_nothing_to_draw_are_cheap_and_counted_once_per_placement() {
+    // Mesh 0 holds a triangle, mesh 1 only a line list; the line mesh is placed 300 000 times.
+    let mut d = Doc::default();
+    let p = d.floats(&TRI, "VEC3");
+    let count = 300_000;
+    let mut nodes = vec![json!({"mesh": 0})];
+    nodes.extend((0..count).map(|_| json!({"mesh": 1})));
+    let rest = json!({
+        "meshes": [
+            {"primitives": [{"attributes": {"POSITION": p}}]},
+            {"primitives": [{"attributes": {"POSITION": p}, "mode": 1}, {"attributes": {}}]},
+        ],
+        "nodes": nodes,
+        "scenes": [{"nodes": (0..=count).collect::<Vec<_>>()}],
+    });
+    let started = std::time::Instant::now();
+    let scene = parse(&d.gltf(rest)).unwrap();
+    assert!(started.elapsed().as_secs() < 10, "{:?}", started.elapsed());
+    assert_eq!(scene.triangle_count(), 1);
+    assert!(scene.warnings.iter().any(|w| matches!(
+        w,
+        Warning::Skipped { what, count: c } if what.contains("line") && *c == count
+    )));
+    assert!(scene.warnings.iter().any(|w| matches!(
+        w,
+        Warning::Skipped { what, count: c } if what.contains("without positions") && *c == count
+    )));
+}
+
+fn buffer_root(buffers: Value) -> ::gltf::json::Root {
+    let doc = json!({"asset": {"version": "2.0"}, "buffers": buffers});
+    ::gltf::json::Root::from_slice(&serde_json::to_vec(&doc).unwrap()).unwrap()
+}
+
+#[test]
+fn buffers_that_name_the_same_data_are_read_once_and_the_total_is_bounded() {
+    let uri = format!(
+        "data:application/octet-stream;base64,{}",
+        base64(&[7u8; 100])
+    );
+    let root = buffer_root(json!([
+        {"byteLength": 100, "uri": uri},
+        {"byteLength": 100, "uri": uri},
+        {"byteLength": 100, "uri": uri},
+    ]));
+    // Three buffers, one copy: 100 bytes fit a budget of 100.
+    let buffers = super::load_buffers(&root, None, None, 100).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&buffers[0], &buffers[2]));
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.bin"), [1u8; 100]).unwrap();
+    let root = buffer_root(json!([
+        {"byteLength": 100, "uri": "a.bin"},
+        {"byteLength": 100, "uri": "./a.bin"},
+    ]));
+    let buffers = super::load_buffers(&root, None, Some(dir.path()), 150).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&buffers[0], &buffers[1]));
+
+    // Different data past the total is refused, data URIs and files alike.
+    let other = format!(
+        "data:application/octet-stream;base64,{}",
+        base64(&[9u8; 100])
+    );
+    let root = buffer_root(json!([
+        {"byteLength": 100, "uri": uri},
+        {"byteLength": 100, "uri": other},
+    ]));
+    assert!(super::load_buffers(&root, None, None, 150).is_err());
+    std::fs::write(dir.path().join("b.bin"), [2u8; 100]).unwrap();
+    let root = buffer_root(json!([
+        {"byteLength": 100, "uri": "a.bin"},
+        {"byteLength": 100, "uri": "b.bin"},
+    ]));
+    assert!(super::load_buffers(&root, None, Some(dir.path()), 150).is_err());
+}

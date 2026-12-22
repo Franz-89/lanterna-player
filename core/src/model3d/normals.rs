@@ -4,6 +4,8 @@
 //! threads: groups and their corners are always visited in index order.
 
 use std::collections::HashMap;
+#[cfg(test)]
+use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 
 use rayon::prelude::*;
@@ -14,8 +16,9 @@ use super::scene::Vertex;
 /// Faces that meet at an angle above this keep a sharp edge.
 pub(crate) const DEFAULT_CREASE_DEG: f32 = 40.0;
 
-/// Groups with more corners than this skip the crease test (all faces average): the test is
-/// quadratic in the group size, and such a point is a degenerate fan.
+/// Groups with more corners than this skip the crease test (all faces average, one sum for the
+/// whole group): the test is quadratic in the group size, and such a point is a degenerate fan or
+/// the apex of a huge cone, shaded smooth.
 const MAX_CREASE_GROUP: usize = 256;
 /// Groups of up to this size look for an equal vertex in a list; bigger ones use a map.
 const LINEAR_SEARCH_MAX: usize = 16;
@@ -23,6 +26,12 @@ const LINEAR_SEARCH_MAX: usize = 16;
 const GROUPS_PER_TASK: usize = 2048;
 /// Corners deduplicated together by [`weld_soup`]: the local table stays in the cache.
 const SOUP_CHUNK: usize = 1 << 14;
+/// Longest probe sequence of the chunk table of [`weld_soup`] before it gives up on hashing.
+const CHUNK_PROBES: usize = 256;
+
+/// How many times the sort replaced the hash table (tests only).
+#[cfg(test)]
+pub(crate) static SORT_FALLBACKS: AtomicUsize = AtomicUsize::new(0);
 
 type Vec3 = [f32; 3];
 
@@ -82,7 +91,13 @@ fn generate_with(
             pos(indices[3 * t + 1]),
             pos(indices[3 * t + 2]),
         );
-        cross(sub(b, a), sub(c, a))
+        let area = cross(sub(b, a), sub(c, a));
+        // A NaN or infinite vertex gives no face normal; it must not poison its neighbours.
+        if area.iter().all(|x| x.is_finite()) {
+            area
+        } else {
+            [0.0; 3]
+        }
     });
 
     // The corners of each welded position, side by side: `start[g]..start[g + 1]`.
@@ -113,7 +128,7 @@ fn generate_with(
         a.uv == b.uv && a.color == b.color
     };
     let tasks = n.div_ceil(GROUPS_PER_TASK);
-    let done: Vec<TaskOut> = par_map(tasks, parallel, |task| {
+    let mut done: Vec<TaskOut> = par_map(tasks, parallel, |task| {
         let first = task * GROUPS_PER_TASK;
         let last = (first + GROUPS_PER_TASK).min(n);
         let slot0 = start[first] as usize;
@@ -140,24 +155,35 @@ fn generate_with(
                     s.store(c, Relaxed);
                 }
             }
-            near.clear();
-            near.extend(corner.iter().map(|&c| {
-                let area = faces[c as usize / 3];
-                (area, normalized(area).unwrap_or([0.0; 3]))
-            }));
             normal.clear();
-            let skip_test = k > MAX_CREASE_GROUP;
-            for &(_, own) in &near {
-                let all = skip_test || own == [0.0; 3];
-                let mut sum = [0.0f32; 3];
-                for &(area, unit) in &near {
-                    if all || dot(own, unit) >= threshold {
-                        for (s, a) in sum.iter_mut().zip(area) {
-                            *s += a;
-                        }
+            if k > MAX_CREASE_GROUP {
+                // A degenerate fan: every corner averages every face, so the sum is made once.
+                let mut sum = [0.0f64; 3];
+                for &c in &corner {
+                    for (s, a) in sum.iter_mut().zip(faces[c as usize / 3]) {
+                        *s += f64::from(a);
                     }
                 }
-                normal.push(normalized(sum).unwrap_or([0.0, 0.0, 1.0]));
+                let n = normalized_f64(sum).unwrap_or([0.0, 0.0, 1.0]);
+                normal.resize(k, n);
+            } else {
+                near.clear();
+                near.extend(corner.iter().map(|&c| {
+                    let area = faces[c as usize / 3];
+                    (area, normalized(area).unwrap_or([0.0; 3]))
+                }));
+                for &(_, own) in &near {
+                    let all = own == [0.0; 3];
+                    let mut sum = [0.0f32; 3];
+                    for &(area, unit) in &near {
+                        if all || dot(own, unit) >= threshold {
+                            for (s, a) in sum.iter_mut().zip(area) {
+                                *s += a;
+                            }
+                        }
+                    }
+                    normal.push(normalized(sum).unwrap_or([0.0, 0.0, 1.0]));
+                }
             }
             // Corners with the same normal, uv and colour share a vertex.
             let vertex_of = |i: usize| {
@@ -183,7 +209,7 @@ fn generate_with(
                     out.class.push(class0 + class as u32);
                 }
             } else {
-                let mut seen: HashMap<Key, u32> = HashMap::with_capacity(k);
+                let mut seen: HashMap<Key, u32> = HashMap::with_capacity(k.min(4096));
                 for i in 0..k {
                     let key = Key::of(&vertices[vertex_of(i) as usize], normal[i]);
                     let class = *seen.entry(key).or_insert_with(|| {
@@ -197,6 +223,7 @@ fn generate_with(
         out
     });
 
+    drop(faces);
     // Output vertices follow the order of their group; every task numbers its own from zero.
     let mut first_of = Vec::with_capacity(tasks + 1);
     let mut total = 0usize;
@@ -213,6 +240,9 @@ fn generate_with(
             ..vertices[source as usize]
         }
     });
+    for d in &mut done {
+        d.made = Vec::new();
+    }
     let new_indices = par_map(corners, parallel, |c| {
         let g = group(indices[c]) as usize;
         let (a, b) = (start[g] as usize, start[g + 1] as usize);
@@ -248,6 +278,7 @@ where
             let p = position(first + i);
             let key = position_key(p);
             let mut slot = position_hash(key) as usize & mask;
+            let mut probes = 0;
             loop {
                 let e = table[slot] as usize;
                 if e == 0 {
@@ -259,6 +290,11 @@ where
                 if position_key(found[e - 1]) == key {
                     *id = e as u32 - 1;
                     break;
+                }
+                probes += 1;
+                if probes > CHUNK_PROBES {
+                    // Keys crafted to share a slot: take the sort, whose cost cannot be steered.
+                    return dedupe_sorted(ids, |i| position(first + i));
                 }
                 slot = (slot + 1) & mask;
             }
@@ -356,10 +392,37 @@ fn dot(a: Vec3, b: Vec3) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-/// The vector scaled to length 1; `None` for a zero or non-finite one.
+/// The vector scaled to length 1; `None` for a zero or non-finite one. It is scaled by its largest
+/// component first, so lengths that would overflow or underflow when squared still work.
 fn normalized(v: Vec3) -> Option<Vec3> {
-    let len = dot(v, v).sqrt();
-    (len > 1e-30 && len.is_finite()).then(|| [v[0] / len, v[1] / len, v[2] / len])
+    if !v.iter().all(|x| x.is_finite()) {
+        return None;
+    }
+    let m = v[0].abs().max(v[1].abs()).max(v[2].abs());
+    if m <= 1e-37 {
+        return None;
+    }
+    let s = [v[0] / m, v[1] / m, v[2] / m];
+    let len = dot(s, s).sqrt();
+    Some([s[0] / len, s[1] / len, s[2] / len])
+}
+
+/// [`normalized`] for a sum accumulated in `f64`.
+fn normalized_f64(v: [f64; 3]) -> Option<Vec3> {
+    if !v.iter().all(|x| x.is_finite()) {
+        return None;
+    }
+    let m = v[0].abs().max(v[1].abs()).max(v[2].abs());
+    if m <= 1e-37 {
+        return None;
+    }
+    let s = [v[0] / m, v[1] / m, v[2] / m];
+    let len = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt();
+    Some([
+        (s[0] / len) as f32,
+        (s[1] / len) as f32,
+        (s[2] / len) as f32,
+    ])
 }
 
 /// The bit pattern of a position, with -0 equal to +0.
@@ -373,13 +436,40 @@ fn position_hash(key: [u32; 3]) -> u64 {
     h ^ (h >> 31)
 }
 
+/// True when positions repeat among the first vertices (a soup shares every position between
+/// several triangles that sit next to each other).
+fn repeats_early(vertices: &[Vertex]) -> bool {
+    const SAMPLE: usize = 4096;
+    let sample = &vertices[..vertices.len().min(SAMPLE)];
+    let mut table = vec![[u32::MAX; 3]; 2 * SAMPLE];
+    let mut distinct = 0usize;
+    for v in sample {
+        let key = position_key(v.position);
+        let mut slot = position_hash(key) as usize & (table.len() - 1);
+        while table[slot] != [u32::MAX; 3] && table[slot] != key {
+            slot = (slot + 1) & (table.len() - 1);
+        }
+        if table[slot] != key {
+            table[slot] = key;
+            distinct += 1;
+        }
+    }
+    distinct * 4 <= sample.len() * 3
+}
+
 /// For every vertex, the lowest index of a vertex at the same position.
 ///
 /// `soup` says the mesh has about one vertex per triangle corner (most positions repeat), which
 /// allows a small table.
 fn weld(vertices: &[Vertex], parallel: bool, soup: bool) -> Vec<u32> {
     let n = vertices.len();
-    let slots = if soup { n / 2 } else { n * 2 };
+    // A mesh whose first vertices are all different is no soup, whatever its vertex count says: a
+    // small table would only fail and be thrown away.
+    let slots = if soup && repeats_early(vertices) {
+        n / 2
+    } else {
+        n * 2
+    };
     weld_by(n, parallel, slots, &|v| position_key(vertices[v].position))
 }
 
@@ -388,18 +478,68 @@ fn weld(vertices: &[Vertex], parallel: bool, soup: bool) -> Vec<u32> {
 /// A shared open-addressing table: every item claims a slot or lowers the item stored in the slot
 /// of its key, then looks its key up again, so the answer does not depend on the order the threads
 /// ran in. `slots` is the size to start with; a table that proves too small is replaced by one
-/// four times bigger.
+/// four times bigger, up to twice the item count. Past that (keys that crowd into the same slots on
+/// purpose) the items are sorted instead, which costs the same for any input and gives the same
+/// answer.
 fn weld_by<K>(n: usize, parallel: bool, slots: usize, key_of: &K) -> Vec<u32>
 where
     K: Fn(usize) -> [u32; 3] + Sync,
 {
+    let cap = n.saturating_mul(2).next_power_of_two().max(16);
     let mut size = slots.next_power_of_two().max(16);
-    loop {
+    while size <= cap {
         if let Some(rep) = weld_with(n, parallel, size, key_of) {
             return rep;
         }
         size *= 4;
     }
+    weld_sorted(n, parallel, key_of)
+}
+
+/// [`weld_by`] by sorting the items by key and index: the first of every run of equal keys is the
+/// lowest index.
+fn weld_sorted<K>(n: usize, parallel: bool, key_of: &K) -> Vec<u32>
+where
+    K: Fn(usize) -> [u32; 3] + Sync,
+{
+    #[cfg(test)]
+    SORT_FALLBACKS.fetch_add(1, Relaxed);
+    let mut order: Vec<([u32; 3], u32)> = par_map(n, parallel, |i| (key_of(i), i as u32));
+    if parallel {
+        order.par_sort_unstable();
+    } else {
+        order.sort_unstable();
+    }
+    let mut rep = vec![0u32; n];
+    let mut leader = 0u32;
+    for (j, &(key, i)) in order.iter().enumerate() {
+        if j == 0 || order[j - 1].0 != key {
+            leader = i;
+        }
+        rep[i as usize] = leader;
+    }
+    rep
+}
+
+/// [`weld_sorted`] for the corners of one chunk of a soup: the ids (numbered in order of first
+/// appearance) are written to `ids` and the distinct positions returned.
+fn dedupe_sorted<P>(ids: &mut [u32], position: P) -> Vec<Vec3>
+where
+    P: Fn(usize) -> Vec3,
+{
+    let points: Vec<Vec3> = (0..ids.len()).map(&position).collect();
+    let rep = weld_sorted(points.len(), false, &|i| position_key(points[i]));
+    let mut found: Vec<Vec3> = Vec::new();
+    for i in 0..ids.len() {
+        // The lowest index of a position is never above its own, so it is numbered already.
+        ids[i] = if rep[i] as usize == i {
+            found.push(points[i]);
+            found.len() as u32 - 1
+        } else {
+            ids[rep[i] as usize]
+        };
+    }
+    found
 }
 
 /// Longest run of occupied slots tolerated before the table counts as too small.

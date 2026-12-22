@@ -23,9 +23,28 @@ fn binary_triangle_count(bytes: &[u8]) -> Option<u64> {
 }
 
 /// Binary unless the text starts with `solid`; a binary file may carry padding after its triangles.
+/// A `solid` file with no `facet` near its start whose triangle count fits in its size (header
+/// text in a binary file, plus trailing bytes) is binary too.
 fn is_binary(bytes: &[u8]) -> bool {
-    is_exact_binary(bytes)
-        || (!bytes.trim_ascii_start().starts_with(b"solid") && bytes.len() >= COUNT_END)
+    if is_exact_binary(bytes) {
+        return true;
+    }
+    if bytes.len() < COUNT_END {
+        return false;
+    }
+    if !bytes.trim_ascii_start().starts_with(b"solid") {
+        return true;
+    }
+    let fits = binary_triangle_count(bytes)
+        .is_some_and(|n| COUNT_END as u64 + 50 * n <= bytes.len() as u64);
+    fits && !has_facet_keyword(&bytes[..bytes.len().min(FACET_SEARCH_BYTES)])
+}
+
+/// How far into a file the word `facet` is looked for: an ASCII STL has one right after its name.
+const FACET_SEARCH_BYTES: usize = 4096;
+
+fn has_facet_keyword(bytes: &[u8]) -> bool {
+    bytes.windows(5).any(|w| w.eq_ignore_ascii_case(b"facet"))
 }
 
 pub(super) fn load(bytes: &[u8]) -> Result<Scene, ModelError> {

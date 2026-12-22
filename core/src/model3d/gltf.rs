@@ -20,7 +20,9 @@ mod uri;
 mod tests;
 
 use std::borrow::Cow;
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use ::gltf::json::accessor::ComponentType;
 use ::gltf::json::mesh::{Mode, Semantic};
@@ -48,8 +50,8 @@ const SUPPORTED_EXTENSIONS: [&str; 3] = [
 
 /// A scene (every placement of every mesh counted) bigger than this many vertices or indices is
 /// refused, before anything is allocated. The index buffer is 32 bit.
-const MAX_VERTICES: usize = 1 << 25;
-const MAX_INDICES: usize = 1 << 26;
+const MAX_VERTICES: usize = 1 << 24;
+const MAX_INDICES: usize = 1 << 25;
 /// An accessor with no buffer view holds only zeros and its sparse values; its count is not backed
 /// by file bytes, so it is limited on its own.
 const MAX_UNBACKED_COUNT: usize = 1 << 20;
@@ -78,11 +80,13 @@ pub(super) fn load(bytes: &[u8], base_dir: Option<&Path>) -> Result<Scene, Model
     check_extensions(&root, &mut build.warnings)?;
 
     let ctx = Ctx {
-        buffers: load_buffers(&root, bin, base_dir)?,
+        buffers: load_buffers(&root, bin, base_dir, BUFFERS_TOTAL)?,
         root: &root,
     };
     geometry(&ctx, &mut build)?;
     material::convert(&ctx, base_dir, &mut build);
+    // The buffers are copied into the scene; generating normals needs the memory.
+    drop(ctx);
     build.finish()
 }
 
@@ -124,34 +128,69 @@ fn check_extensions(root: &json::Root, warnings: &mut Vec<Warning>) -> Result<()
     Ok(())
 }
 
+/// Bytes all buffers of one file may take together, whatever number of them there are.
+const BUFFERS_TOTAL: u64 = BUFFER_LIMIT;
+
 fn load_buffers<'a>(
     root: &json::Root,
     mut bin: Option<Cow<'a, [u8]>>,
     base_dir: Option<&Path>,
-) -> Result<Vec<Cow<'a, [u8]>>, ModelError> {
-    let mut buffers = Vec::with_capacity(root.buffers.len());
+    total: u64,
+) -> Result<Vec<Arc<Cow<'a, [u8]>>>, ModelError> {
+    let mut buffers: Vec<Arc<Cow<[u8]>>> = Vec::with_capacity(root.buffers.len());
+    // Buffers that point at the same file or carry the same data URI are read once.
+    let mut by_file: HashMap<PathBuf, Arc<Cow<[u8]>>> = HashMap::new();
+    let mut by_data: HashMap<&str, Arc<Cow<[u8]>>> = HashMap::new();
+    let mut taken = 0u64;
     for (i, b) in root.buffers.iter().enumerate() {
-        let data: Cow<[u8]> = match &b.uri {
-            None => bin
-                .take()
-                .ok_or_else(|| bad(format!("buffer {i} has no URI and there is no BIN chunk")))?,
+        let want = usize::try_from(b.byte_length.0).unwrap_or(usize::MAX);
+        let over = || bad(format!("the buffers together are more than {total} bytes"));
+        let data: Arc<Cow<[u8]>> = match &b.uri {
+            None => {
+                Arc::new(bin.take().ok_or_else(|| {
+                    bad(format!("buffer {i} has no URI and there is no BIN chunk"))
+                })?)
+            }
             Some(u) => {
-                match uri::parse(u, base_dir).map_err(|e| bad(format!("buffer {i}: {e}")))? {
-                    Uri::Data { bytes, .. } => Cow::Owned(bytes),
-                    Uri::File(path) => {
-                        Cow::Owned(resource::read(&path, BUFFER_LIMIT).map_err(|e| {
-                            bad(format!("cannot read buffer file {}: {e}", path.display()))
-                        })?)
-                    }
-                    Uri::Unsupported => {
-                        return Err(ModelError::Unsupported(
-                            "buffers that are not data URIs or relative files".into(),
-                        ));
+                if let Some(same) = by_data.get(u.as_str()) {
+                    Arc::clone(same)
+                } else {
+                    match uri::parse(u, base_dir).map_err(|e| bad(format!("buffer {i}: {e}")))? {
+                        Uri::Data { bytes, .. } => {
+                            taken = taken.saturating_add(bytes.len() as u64);
+                            if taken > total {
+                                return Err(over());
+                            }
+                            let data = Arc::new(Cow::Owned(bytes));
+                            by_data.insert(u.as_str(), Arc::clone(&data));
+                            data
+                        }
+                        Uri::File(path) => match by_file.get(&path) {
+                            Some(same) => Arc::clone(same),
+                            None => {
+                                let left = total.saturating_sub(taken);
+                                let bytes =
+                                    resource::read(&path, left.min(BUFFER_LIMIT)).map_err(|e| {
+                                        bad(format!(
+                                            "cannot read buffer file {}: {e}",
+                                            path.display()
+                                        ))
+                                    })?;
+                                taken += bytes.len() as u64;
+                                let data = Arc::new(Cow::Owned(bytes));
+                                by_file.insert(path, Arc::clone(&data));
+                                data
+                            }
+                        },
+                        Uri::Unsupported => {
+                            return Err(ModelError::Unsupported(
+                                "buffers that are not data URIs or relative files".into(),
+                            ));
+                        }
                     }
                 }
             }
         };
-        let want = usize::try_from(b.byte_length.0).unwrap_or(usize::MAX);
         if data.len() < want {
             return Err(bad(format!("buffer {i} is shorter than its byteLength")));
         }
@@ -160,10 +199,25 @@ fn load_buffers<'a>(
     Ok(buffers)
 }
 
-/// One primitive placed once: where its data is and where its output goes.
+/// One primitive placed once: the primitive and where it goes.
 struct Job<'a> {
     place: &'a Placement,
+    prim: &'a Prim<'a>,
+}
+
+impl<'a> std::ops::Deref for Job<'a> {
+    type Target = Prim<'a>;
+
+    fn deref(&self) -> &Prim<'a> {
+        self.prim
+    }
+}
+
+/// A primitive that has something to draw: where its data is. Read once per mesh, however often
+/// the mesh is placed.
+struct Prim<'a> {
     mode: Mode,
+    material: Option<u32>,
     pos: Acc<'a>,
     normal: Option<Acc<'a>>,
     uv: Option<Acc<'a>>,
@@ -240,11 +294,14 @@ fn geometry(ctx: &Ctx, build: &mut MeshBuild) -> Result<(), ModelError> {
             .transpose()
     };
 
-    let mut jobs: Vec<(Job, Option<u32>)> = Vec::new();
+    // Every mesh that is placed is read once; its placements share the result.
+    let mut prims: Vec<Vec<Prim>> = (0..root.meshes.len()).map(|_| Vec::new()).collect();
     let (mut not_triangles, mut no_positions, mut no_data) = (0usize, 0usize, 0usize);
-    let (mut vtotal, mut itotal) = (0usize, 0usize);
-    for place in &placements {
-        for prim in &root.meshes[place.mesh].primitives {
+    for (mesh, &uses) in placements.uses.iter().enumerate() {
+        if uses == 0 {
+            continue;
+        }
+        for prim in &root.meshes[mesh].primitives {
             let mode = match prim.mode {
                 Checked::Valid(m) => m,
                 Checked::Invalid => return Err(bad("a primitive has an unknown mode")),
@@ -253,28 +310,23 @@ fn geometry(ctx: &Ctx, build: &mut MeshBuild) -> Result<(), ModelError> {
                 mode,
                 Mode::Points | Mode::Lines | Mode::LineLoop | Mode::LineStrip
             ) {
-                not_triangles += 1;
+                not_triangles += uses;
                 continue;
             }
             let Some(pos) = attribute(prim, Semantic::Positions)? else {
-                no_positions += 1;
+                no_positions += uses;
                 continue;
             };
             let indices = prim.indices.map(|i| ctx.accessor(i)).transpose()?;
             // Positions and indices are what sizes are taken from: they must be backed by data.
             if !backed(&pos) || indices.as_ref().is_some_and(|a| !backed(a)) {
-                no_data += 1;
+                no_data += uses;
                 continue;
             }
             let vcount = pos.count;
             let icount = triangle_indices(mode, indices.as_ref().map_or(vcount, |a| a.count));
             if vcount == 0 || icount == 0 {
                 continue;
-            }
-            vtotal += vcount;
-            itotal += icount;
-            if vtotal > MAX_VERTICES || itotal > MAX_INDICES {
-                return Err(bad("the model has too many vertices"));
             }
             let mut color = attribute(prim, Semantic::Colors(0))?;
             if let Some(c) = &mut color
@@ -287,20 +339,29 @@ fn geometry(ctx: &Ctx, build: &mut MeshBuild) -> Result<(), ModelError> {
                 .material
                 .map(|m| m.value() as u32)
                 .filter(|&m| (m as usize) < root.materials.len());
-            jobs.push((
-                Job {
-                    place,
-                    mode,
-                    pos,
-                    normal: attribute(prim, Semantic::Normals)?,
-                    uv: attribute(prim, Semantic::TexCoords(0))?,
-                    color,
-                    indices,
-                    vcount,
-                    icount,
-                },
+            prims[mesh].push(Prim {
+                mode,
                 material,
-            ));
+                pos,
+                normal: attribute(prim, Semantic::Normals)?,
+                uv: attribute(prim, Semantic::TexCoords(0))?,
+                color,
+                indices,
+                vcount,
+                icount,
+            });
+        }
+    }
+    let mut jobs: Vec<Job> = Vec::new();
+    let (mut vtotal, mut itotal) = (0usize, 0usize);
+    for place in &placements.list {
+        for prim in &prims[place.mesh] {
+            vtotal += prim.vcount;
+            itotal += prim.icount;
+            if vtotal > MAX_VERTICES || itotal > MAX_INDICES {
+                return Err(bad("the model has too many vertices"));
+            }
+            jobs.push(Job { place, prim });
         }
     }
     for (count, what) in [
@@ -331,7 +392,7 @@ fn geometry(ctx: &Ctx, build: &mut MeshBuild) -> Result<(), ModelError> {
     let mut work: Vec<(&Job, u32, &mut [Vertex], &mut [u32])> = Vec::with_capacity(jobs.len());
     let (mut v_rest, mut i_rest) = (&mut vertices[..], &mut indices[..]);
     let mut vbase = 0u32;
-    for (job, _) in &jobs {
+    for job in &jobs {
         let (v, vr) = v_rest.split_at_mut(job.vcount);
         let (i, ir) = i_rest.split_at_mut(job.icount);
         (v_rest, i_rest) = (vr, ir);
@@ -348,19 +409,19 @@ fn geometry(ctx: &Ctx, build: &mut MeshBuild) -> Result<(), ModelError> {
     }
 
     let mut first_index = 0u32;
-    for (job, material) in &jobs {
-        let count = job.icount as u32;
+    for job in &jobs {
+        let (count, material) = (job.icount as u32, job.material);
         match build.parts.last_mut() {
-            Some(last) if last.material == *material => last.index_count += count,
+            Some(last) if last.material == material => last.index_count += count,
             _ => build.parts.push(Part {
                 first_index,
                 index_count: count,
-                material: *material,
+                material,
             }),
         }
         first_index += count;
     }
-    build.has_normals = jobs.iter().all(|(j, _)| j.normal.is_some());
+    build.has_normals = jobs.iter().all(|j| j.normal.is_some());
     build.vertices = vertices;
     build.indices = indices;
     Ok(())

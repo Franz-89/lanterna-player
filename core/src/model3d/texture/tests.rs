@@ -167,3 +167,44 @@ fn a_texture_file_that_is_not_a_regular_file_is_an_io_error() {
         Err(ModelError::Io(_))
     ));
 }
+
+#[test]
+fn grayscale_png_and_a_bigger_image_spread_in_place() {
+    let decoded = decode_texture(&embedded(
+        png(png::ColorType::Grayscale, 3, 2, &[0, 1, 2, 3, 4, 5]),
+        None,
+    ))
+    .unwrap();
+    assert_eq!(decoded.rgba.len(), 24);
+    assert_eq!(&decoded.rgba[20..], [5, 5, 5, 255]);
+    assert_eq!(&decoded.rgba[4..8], [1, 1, 1, 255]);
+    let data: Vec<u8> = (0..64 * 64 * 3).map(|i| (i % 251) as u8).collect();
+    let decoded = decode_texture(&embedded(png(png::ColorType::Rgb, 64, 64, &data), None)).unwrap();
+    for (i, px) in decoded.rgba.chunks(4).enumerate() {
+        assert_eq!(px[..3], data[i * 3..i * 3 + 3]);
+        assert_eq!(px[3], 255);
+    }
+}
+
+#[test]
+fn decode_all_refuses_textures_past_the_total_budget_and_waits_for_room() {
+    let budget = Budget::default();
+    let kept = AtomicUsize::new(TOTAL_BYTES - 8);
+    let one = embedded(png(png::ColorType::Rgb, 2, 2, &[0; 12]), None);
+    // 16 bytes of pixels do not fit in the 8 that are left.
+    assert!(decode_budgeted(&one, &budget, &kept).is_err());
+    assert_eq!(
+        kept.load(Relaxed),
+        TOTAL_BYTES - 8,
+        "a refusal gives its share back"
+    );
+    // Many small ones at once all finish.
+    let textures: Vec<Texture> = (0..64)
+        .map(|_| Texture {
+            source: embedded(png(png::ColorType::Rgb, 4, 4, &[9; 48]), None),
+            wrap_s: Wrap::Repeat,
+            wrap_t: Wrap::Repeat,
+        })
+        .collect();
+    assert!(decode_all(&textures).iter().all(Result::is_ok));
+}

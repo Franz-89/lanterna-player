@@ -414,7 +414,8 @@ fn is_blank(line: &[u8]) -> bool {
 /// Byte range of each of the next `count` non-blank lines from `pos`, and where the next element
 /// starts. `count` must not be more than the bytes that remain (see [`fits`]).
 fn lines(data: &[u8], mut pos: usize, count: usize) -> Option<(Vec<(usize, usize)>, usize)> {
-    let mut out = Vec::with_capacity(count.min(data.len().saturating_sub(pos)));
+    // A line is at least a character and a newline, and real ones are longer: start small and grow.
+    let mut out = Vec::with_capacity(count.min(data.len().saturating_sub(pos) / 4 + 1));
     while out.len() < count {
         if pos >= data.len() {
             return None;
@@ -563,14 +564,22 @@ pub(super) fn load(bytes: &[u8]) -> Result<Scene, ModelError> {
                 }
                 vec![Ok(all)]
             };
-            let mut all = Vec::with_capacity(element.count);
+            // Reserve for what was really parsed, after every chunk is known to be good.
+            let parsed = parsed.into_iter().collect::<Result<Vec<_>, _>>()?;
+            let mut all = Vec::with_capacity(parsed.iter().map(Vec::len).sum());
             for chunk in parsed {
-                all.extend(chunk?);
+                all.extend(chunk);
             }
             vertices = Some((all, plan.has_normals));
         } else if let Some(list) = face_list {
             has_faces = has_faces || element.count > 0;
-            faces.indices.reserve(element.count.saturating_mul(3));
+            // Real faces take a byte or more per index: never reserve past the bytes that remain.
+            let remaining = bytes
+                .len()
+                .saturating_sub(if ascii { ascii_pos } else { bin.pos });
+            faces
+                .indices
+                .reserve(element.count.saturating_mul(3).min(remaining));
             let mut scratch = Vec::new();
             if ascii {
                 let (ranges, next) =

@@ -10,6 +10,9 @@ use std::sync::OnceLock;
 
 /// sRGB-encoded value (0..1) to linear.
 pub(crate) fn srgb_to_linear(c: f32) -> f32 {
+    if c.is_nan() {
+        return 0.0;
+    }
     let c = c.clamp(0.0, 1.0);
     if c <= 0.04045 {
         c / 12.92
@@ -61,6 +64,7 @@ mod tests {
         assert_eq!(linear_to_srgb_u8(0.0), 0);
         assert_eq!(linear_to_srgb_u8(1.0), 255);
         assert_eq!(linear_to_srgb_u8(f32::NAN), 0);
+        assert_eq!(srgb_to_linear(f32::NAN), 0.0);
         assert_eq!(linear_to_srgb_u8(7.0), 255);
         assert!((srgb_to_linear(0.5) - 0.214_041).abs() < 1e-5);
         for byte in 0..=255u8 {

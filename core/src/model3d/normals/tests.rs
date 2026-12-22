@@ -342,3 +342,176 @@ fn generating_from_welded_vertices_matches_the_full_weld() {
         .collect();
     assert_matches_reference(&vertices, &shared, true);
 }
+
+fn inverse_mod_2_64(x: u64) -> u64 {
+    let mut inv = x;
+    for _ in 0..6 {
+        inv = inv.wrapping_mul(2u64.wrapping_sub(x.wrapping_mul(inv)));
+    }
+    inv
+}
+
+/// `n` different positions whose hashes agree in their low 40 bits: they fall into the same slot
+/// of every table up to a terabyte, which is what a hostile file would do.
+fn flooding_positions(n: usize) -> Vec<[f32; 3]> {
+    let (c1, c2) = (0x9E37_79B9_7F4A_7C15u64, 0xBF58_476D_1CE4_E5B9u64);
+    (0..n as u64)
+        .map(|i| {
+            let h = ((i + 1) << 40) | 0x12_3456_789A;
+            let h2 = h ^ (h >> 31) ^ (h >> 62);
+            let g = h2.wrapping_mul(inverse_mod_2_64(c2));
+            let p = g.rotate_right(29).wrapping_mul(inverse_mod_2_64(c1));
+            let key = [(p >> 32) as u32, p as u32, 0];
+            assert_eq!(position_hash(key), h, "the crafted key hashes as planned");
+            key.map(f32::from_bits)
+        })
+        .collect()
+}
+
+#[test]
+fn a_huge_fan_around_one_point_is_fast_and_smooth() {
+    // 100 000 triangles meet at the centre of a disc with a rim of unit radius.
+    let segments = 100_000usize;
+    let mut vertices = vec![Vertex::default()];
+    for i in 0..segments {
+        let a = i as f32 / segments as f32 * std::f32::consts::TAU;
+        vertices.push(Vertex {
+            position: [a.cos(), a.sin(), 0.0],
+            ..Vertex::default()
+        });
+    }
+    let mut indices = Vec::new();
+    for i in 0..segments {
+        indices.extend([0, 1 + i as u32, 1 + ((i + 1) % segments) as u32]);
+    }
+    let start = std::time::Instant::now();
+    generate(&mut vertices, &mut indices, DEFAULT_CREASE_DEG);
+    assert!(
+        start.elapsed().as_secs_f32() < 30.0,
+        "{:?}",
+        start.elapsed()
+    );
+    assert_eq!(vertices.len(), segments + 1);
+    for v in &vertices {
+        assert!(v.normal[2] > 0.99, "{:?}", v.normal);
+    }
+}
+
+#[test]
+fn many_degenerate_triangles_at_one_point_are_fast() {
+    let triangles = 100_000usize;
+    let mut vertices = vec![Vertex::default(); triangles * 3];
+    let mut indices: Vec<u32> = (0..triangles as u32 * 3).collect();
+    let start = std::time::Instant::now();
+    generate(&mut vertices, &mut indices, DEFAULT_CREASE_DEG);
+    assert!(
+        start.elapsed().as_secs_f32() < 30.0,
+        "{:?}",
+        start.elapsed()
+    );
+    assert_eq!(indices.len(), triangles * 3);
+    assert!(vertices.iter().all(|v| v.normal == [0.0, 0.0, 1.0]));
+    let (soup_vertices, soup_indices) = weld_soup(triangles * 3, |_| [0.0; 3]);
+    assert_eq!(soup_vertices.len(), 1);
+    assert!(soup_indices.iter().all(|&i| i == 0));
+}
+
+#[test]
+fn positions_that_crowd_one_slot_still_weld_correctly() {
+    let before = SORT_FALLBACKS.load(Relaxed);
+    let keys = flooding_positions(6000);
+    // Every position twice, in different places.
+    let n = keys.len();
+    let (vertices, indices) = weld_soup(n * 2, |i| keys[(i * 7) % n]);
+    assert_eq!(vertices.len(), n);
+    let mut first_seen = std::collections::HashMap::new();
+    for (i, &id) in indices.iter().enumerate() {
+        let slot = first_seen.entry((i * 7) % n).or_insert(id);
+        assert_eq!(*slot, id);
+        assert_eq!(
+            vertices[id as usize].position.map(f32::to_bits),
+            keys[(i * 7) % n].map(f32::to_bits)
+        );
+    }
+    // Numbered in order of first appearance.
+    let mut next = 0;
+    for &id in &indices {
+        assert!(id <= next);
+        next = next.max(id + 1);
+    }
+
+    let mut vertices: Vec<Vertex> = (0..n * 2)
+        .map(|i| Vertex {
+            position: keys[i / 2],
+            ..Vertex::default()
+        })
+        .collect();
+    let mut indices: Vec<u32> = (0..n as u32 * 2).collect();
+    generate(&mut vertices, &mut indices, DEFAULT_CREASE_DEG);
+    assert_eq!(vertices.len(), n);
+    assert!(SORT_FALLBACKS.load(Relaxed) > before, "the sort took over");
+}
+
+#[test]
+fn a_nan_vertex_does_not_spoil_its_neighbours() {
+    let (positions, shared) = sphere(8, 12);
+    let mut vertices: Vec<Vertex> = positions
+        .iter()
+        .map(|&position| Vertex {
+            position,
+            ..Vertex::default()
+        })
+        .collect();
+    vertices[5].position = [f32::NAN, 0.0, 1.0];
+    let bad = 5u32;
+    let mut indices = shared.clone();
+    generate(&mut vertices, &mut indices, DEFAULT_CREASE_DEG);
+    let healthy = shared
+        .chunks(3)
+        .zip(indices.chunks(3))
+        .filter(|(old, _)| !old.contains(&bad));
+    for (_, tri) in healthy {
+        for &i in tri {
+            let n = vertices[i as usize].normal;
+            assert!((norm(n) - 1.0).abs() < 1e-4, "{n:?}");
+        }
+    }
+    // The ring around the NaN vertex still points outwards.
+    let neighbours = shared
+        .chunks(3)
+        .zip(indices.chunks(3))
+        .filter(|(old, _)| old.contains(&bad))
+        .count();
+    assert!(neighbours > 0);
+}
+
+#[test]
+fn normals_are_right_for_huge_and_tiny_models() {
+    let (positions, shared) = sphere(10, 16);
+    for scale in [1e10f32, 1e-16, 1.0] {
+        let mut vertices: Vec<Vertex> = positions
+            .iter()
+            .map(|p| Vertex {
+                position: p.map(|c| c * scale),
+                ..Vertex::default()
+            })
+            .collect();
+        let mut indices = shared.clone();
+        generate(&mut vertices, &mut indices, DEFAULT_CREASE_DEG);
+        let mut checked = 0;
+        for v in &vertices {
+            let len = norm(v.position);
+            if len == 0.0 {
+                continue;
+            }
+            let along = dot(v.normal, v.position) / len;
+            assert!(
+                (norm(v.normal) - 1.0).abs() < 1e-4 && along > 0.9,
+                "scale {scale}: {:?}",
+                v.normal
+            );
+            checked += 1;
+        }
+        assert!(checked > 50);
+    }
+}

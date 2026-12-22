@@ -2,6 +2,7 @@
 //! normalised integers, `byteStride` and sparse substitution.
 
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use ::gltf::json::accessor::{ComponentType, Type};
 use ::gltf::json::validation::Checked;
@@ -21,7 +22,8 @@ pub(super) fn bad(message: impl Into<String>) -> ModelError {
 /// The document and the bytes of its buffers.
 pub(super) struct Ctx<'a> {
     pub root: &'a json::Root,
-    pub buffers: Vec<Cow<'a, [u8]>>,
+    /// One entry per buffer of the file; buffers that name the same data share it.
+    pub buffers: Vec<Arc<Cow<'a, [u8]>>>,
 }
 
 /// A validated accessor: `data` starts at the first element and ends at the end of the last one.
