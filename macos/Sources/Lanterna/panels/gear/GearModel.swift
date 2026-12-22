@@ -4,6 +4,8 @@ import LanternaCore
 /// The pages of the gear panel: the root list and the sub-pages it opens in place.
 enum GearView: Equatable {
     case root, speed, subtitles, secondarySubtitles, audio, chapters, sleep
+    /// The pages of a picture: its rotation, its 360 mode and the slideshow interval.
+    case rotate, view360, slideshowInterval
 
     /// The page Back and Esc return to.
     var parent: GearView? {
@@ -36,6 +38,10 @@ enum GearItemKey: Hashable {
     case chapter(Int)
     case sleepSetting(SleepSetting)
     case sleepAction(SleepAction)
+    case rotate(Int)
+    case projection(String)
+    case resetView
+    case slideshowInterval(UInt32)
 }
 
 struct GearItem: Equatable {
@@ -80,6 +86,10 @@ struct GearItem: Equatable {
             case .chapter(let index): return .chapter(index)
             case .sleepSetting(let setting): return .sleepSetting(setting)
             case .sleepAction(let action): return .sleepAction(action)
+            case .rotate(let degrees): return .rotate(degrees)
+            case .projection(let choice): return .projection(String(describing: choice))
+            case .resetView: return .resetView
+            case .slideshowInterval(let secs): return .slideshowInterval(secs)
             default: return nil
             }
         }
@@ -245,9 +255,10 @@ struct GearPanelModel: PanelPointerModel {
         let subtitles = s.capabilities.subtitles
         switch view {
         case .root:
+            if s.profile.slideshow { return (nil, pictureRoot(s)) }
             var rows = [
                 GearItem(
-                    label: Strings.speedMenu, enabled: s.hasMedia,
+                    label: Strings.speedMenu, enabled: s.hasMedia && s.profile.speed,
                     kind: .subpanel(target: .speed, icon: .speed, value: MenuModel.speedLabel(s.speed))),
                 GearItem(
                     label: Strings.subtitlesMenu, enabled: subtitles,
@@ -284,8 +295,43 @@ struct GearPanelModel: PanelPointerModel {
             return (Strings.audioTracks, rows(of: MenuModel.audioTracks(s)))
         case .chapters:
             return (Strings.text(.accChapters), rows(of: MenuModel.chapters(s)))
+        case .rotate:
+            return (Strings.text(.menuRotate), rows(of: MenuModel.rotations(s)))
+        case .view360:
+            return (Strings.menu360, rows(of: MenuModel.projection(s)))
+        case .slideshowInterval:
+            return (Strings.text(.settingSlideshowInterval), rows(of: MenuModel.slideshowInterval(s)))
         case .sleep:
             return (Strings.text(.menuSleepTimer), rows(of: MenuModel.sleep(s)))
+        }
+    }
+
+    /// The rows of the root page for a picture: its rotation, its 360 mode (when it can have one) and the slideshow
+    /// interval. A picture has no speed, subtitles, audio or chapters.
+    private static func pictureRoot(_ s: MenuState) -> [GearItem] {
+        let caps = s.capabilities
+        var rows = [
+            GearItem(
+                label: Strings.text(.menuRotate), enabled: caps.rotate,
+                kind: .subpanel(target: .rotate, icon: .rotateRight, value: "\(s.rotation)°")),
+        ]
+        if s.profile.view360 {
+            rows.append(GearItem(
+                label: Strings.menu360, enabled: caps.view360,
+                kind: .subpanel(target: .view360, icon: .view360, value: projectionSummary(s))))
+        }
+        rows.append(GearItem(
+            label: Strings.text(.settingSlideshowInterval), enabled: true,
+            kind: .subpanel(target: .slideshowInterval, icon: .timer, value: Strings.seekStep(s.slideshowIntervalSecs))))
+        return rows
+    }
+
+    private static func projectionSummary(_ s: MenuState) -> String {
+        switch s.projection {
+        case nil: Strings.projectionAuto
+        case .equirectangular?: Strings.projectionOn
+        case .equirectangular180?: Strings.projectionOn180
+        case .flat?: Strings.projectionOff
         }
     }
 
@@ -333,6 +379,14 @@ struct GearPanelModel: PanelPointerModel {
     mutating func refresh(_ state: MenuState) -> GearRefresh {
         if view == .audio, state.audio.count <= 1 {
             switchView(.root, state, focusChild: .audio)
+            return .structureChanged
+        }
+        if view == .rotate, !state.capabilities.rotate {
+            switchView(.root, state, focusChild: .rotate)
+            return .structureChanged
+        }
+        if view == .view360, !state.capabilities.view360 {
+            switchView(.root, state, focusChild: .view360)
             return .structureChanged
         }
         if view == .chapters, state.chapters.isEmpty || state.loadID == nil {

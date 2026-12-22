@@ -53,9 +53,9 @@ extension ControlsController {
                 return true
             }
             guard event.keyCode == 49 else { return false }
-            // Space toggles pause.
+            // Space toggles pause (the slideshow on a picture; a still has nothing to pause).
             if event.isARepeat { return true }
-            player?.togglePause()
+            if isImageScope { toggleSlideshow() } else if profile.playPause { player?.togglePause() }
             activity()
             return true
         case KeyMap.escape:
@@ -107,7 +107,7 @@ extension ControlsController {
     private func situation() -> AutoHide.Situation {
         let pointer = view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
         return AutoHide.Situation(
-            controlsVisible: view.isShown, hasMedia: hasMedia, paused: state.paused, endOfFile: state.eofReached,
+            controlsVisible: view.isShown, hasMedia: hasMedia, paused: profile.playPause && state.paused, endOfFile: state.eofReached,
             settingsOpen: settingsOpen || gearOpen, menuOpen: menuOpen, pointerOnControls: pointerInsideWindow && (window.isPip || view.isOverBar(pointer) || view.isOverCompass(pointer)),
             assistiveTechnology: NSWorkspace.shared.isVoiceOverEnabled,
             dragging: bar.seek.isDragging || bar.volume.isDragging || bar.isVolumeOpen, autoHide: profile.autoHide,

@@ -1,4 +1,5 @@
 import AppKit
+import LanternaCore
 
 /// What a key press asks the player to do. The table is `KeyBindings.swift`.
 enum KeyAction: Equatable {
@@ -53,6 +54,26 @@ enum KeyAction: Equatable {
     case pasteAddress
     /// ⇧F10, the Menu key, ⌃↩ : the context menu, at the focused control or the middle of the video.
     case showContextMenu
+    /// Space (images): starts or stops the slideshow.
+    case toggleSlideshow
+    /// Z (images): fit the window, or the picture's own size.
+    case imageToggleActualSize
+    /// + / − and ⌘+ / ⌘− (images): zoom in (+1) or out (−1) by one step around the middle.
+    case imageZoom(steps: Int)
+    /// ⌘0 (images): back to fit.
+    case imageResetView
+    /// R / ⇧R (images): a quarter turn clockwise (+1) or counterclockwise (−1).
+    case rotateStep(Int)
+
+    /// The mode the key acts in: images have their own keys, video and the empty window the timed ones.
+    var scope: KeyScope {
+        switch self {
+        case .toggleSlideshow, .imageToggleActualSize, .imageZoom, .imageResetView, .rotateStep: .image
+        case .togglePause, .toggleFullscreen, .leaveFullscreen, .frameOrMinute, .frameStep, .nextFile, .previousFile,
+             .pasteAddress, .showContextMenu: .any
+        default: .timed
+        }
+    }
 
     /// Whether the action belongs to 360 video: elsewhere the key is left alone.
     var needs360: Bool {
@@ -65,7 +86,7 @@ enum KeyAction: Equatable {
     /// Whether holding the key repeats the action (seeking and volume do; toggles do not).
     var repeats: Bool {
         switch self {
-        case .seekStep, .seekSeconds, .frameOrMinute, .frameStep, .volumeStep, .look, .zoomView, .subtitleDelay, .audioDelay: true
+        case .seekStep, .seekSeconds, .frameOrMinute, .frameStep, .volumeStep, .look, .zoomView, .subtitleDelay, .audioDelay, .imageZoom: true
         default: false
         }
     }
@@ -77,12 +98,52 @@ enum KeyMap {
     /// F10 and the Menu key of a PC keyboard (`kVK_F10`, `kVK_ContextualMenu`).
     static let f10: UInt16 = 109, contextMenu: UInt16 = 110
     static let left: UInt16 = 123, right: UInt16 = 124, down: UInt16 = 125, up: UInt16 = 126
+    static let space: UInt16 = 49
 
     /// `characters` is `charactersIgnoringModifiers`. Keys with ⌘, ⌃ or ⌥ are never ours (menu shortcuts
     /// and system ones) except ⌘V (the copied address) and the 360 keys: ⌥ + arrows and ⌘+ / ⌘− (⌃ + arrows belong to Mission
     /// Control's spaces); ⇧ only changes the arrows.
-    static func action(keyCode: UInt16, characters: String?, modifiers: NSEvent.ModifierFlags) -> KeyAction? {
+    static func action(
+        keyCode: UInt16, characters: String?, modifiers: NSEvent.ModifierFlags, scope: KeyScope = .timed
+    ) -> KeyAction? {
         let mods = modifiers.intersection([.command, .control, .option, .shift])
+        let found = (scope == .image ? imageAction(keyCode: keyCode, characters: characters, modifiers: mods) : nil)
+            ?? commonAction(keyCode: keyCode, characters: characters, modifiers: mods)
+        guard let found, keyScopeMatches(binding: found.scope, active: scope) else { return nil }
+        return found
+    }
+
+    /// The keys of images: previous and next picture, the slideshow, zoom and rotation. They shadow the keys of the
+    /// same name in video (arrows, Space, Z, R, + and −).
+    private static func imageAction(keyCode: UInt16, characters: String?, modifiers mods: NSEvent.ModifierFlags) -> KeyAction? {
+        let plain = mods.isEmpty, shift = mods == [.shift]
+        if plain {
+            switch keyCode {
+            case left: return .previousFile
+            case right: return .nextFile
+            case space: return .toggleSlideshow
+            default: break
+            }
+        }
+        guard let key = characters?.lowercased(), key.count == 1 else { return nil }
+        if mods == [.command] && key == "0" { return .imageResetView }
+        guard plain || shift || mods == [.command] || mods == [.command, .shift] else { return nil }
+        switch key {
+        case "+", "=": return .imageZoom(steps: 1)
+        case "-", "_": return .imageZoom(steps: -1)
+        default: break
+        }
+        guard plain || shift else { return nil }
+        switch key {
+        case "z": return plain ? .imageToggleActualSize : nil
+        case "r": return .rotateStep(plain ? 1 : -1)
+        default: return nil
+        }
+    }
+
+    private static func commonAction(
+        keyCode: UInt16, characters: String?, modifiers mods: NSEvent.ModifierFlags
+    ) -> KeyAction? {
         if let action = view360Action(keyCode: keyCode, characters: characters, modifiers: mods) { return action }
         if mods == [.command], characters?.lowercased() == "v" { return .pasteAddress }
         // ⌃↩ is the system's own shortcut for the context menu on macOS 15 and later; bound here so that it works
@@ -281,10 +342,13 @@ enum MonitorRouting {
 /// What a turn of the wheel or a two-finger scroll does when no panel takes it.
 enum WheelTarget: Equatable {
     case zoom, volume
+    /// A flat picture: the wheel zooms around the pointer.
+    case imageZoom
 
     /// Flat video, and the speaker button or volume slider, change the volume; elsewhere on a 360
     /// video the scroll zooms, and ⌘+scroll zooms even over those controls.
-    static func of(is360: Bool, command: Bool, overVolumeControl: Bool) -> WheelTarget {
-        is360 && (command || !overVolumeControl) ? .zoom : .volume
+    static func of(is360: Bool, command: Bool, overVolumeControl: Bool, isImage: Bool = false) -> WheelTarget {
+        if isImage { return .imageZoom }
+        return is360 && (command || !overVolumeControl) ? .zoom : .volume
     }
 }

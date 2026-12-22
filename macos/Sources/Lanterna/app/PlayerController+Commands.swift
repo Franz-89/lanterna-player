@@ -152,10 +152,12 @@ extension PlayerController {
 
     /// Adds a rotation to the file's own and remembers it. `done` runs on the main thread with the rotation the
     /// picture has now (the file's own plus `degrees`), unless another file plays by then or the rotation is the same.
-    func rotate(to degrees: UInt32, path: String, done: @escaping (UInt32) -> Void) {
+    /// A picture has no saved preferences to compare with, so `skipsSame: false` turns it whatever the core holds (the
+    /// caller compares).
+    func rotate(to degrees: UInt32, path: String, skipsSame: Bool = true, done: @escaping (UInt32) -> Void) {
         run("video rotation") { player in
             guard player.state().path == path, !player.projection().isSphere,
-                (player.filePreferences().rotation ?? 0) != degrees else { return }
+                !skipsSame || (player.filePreferences().rotation ?? 0) != degrees else { return }
             try player.setRotation(degrees: degrees)
             let effective = (try player.sourceRotation() + degrees) % 360
             DispatchQueue.main.async { done(effective) }

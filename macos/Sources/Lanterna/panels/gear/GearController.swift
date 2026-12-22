@@ -1,4 +1,5 @@
 import AppKit
+import LanternaCore
 
 /// Where the gear panel gets what it lists and how a choice is run: the menu bar owns both (the same entries and
 /// actions as its menus).
@@ -36,6 +37,9 @@ final class GearController: NSObject {
         var chapter: Int?
         var casting: Bool
         var tracks: Int
+        var rotation: Int
+        var projection: ProjectionOverride?
+        var slideshowInterval: UInt32
     }
 
     init(window: PlayerWindow, source: @escaping () -> GearSource?, barFrame: @escaping () -> CGRect, loadID: @escaping () -> Int?) {
@@ -92,7 +96,8 @@ final class GearController: NSObject {
         Status(
             speed: s.speed, audio: s.audioCurrent, subtitle: s.subtitleCurrent, secondary: s.secondary.current,
             original: s.secondary.original, chapter: s.chapterCurrent, casting: s.cast.casting,
-            tracks: s.audio.count + s.subtitles.count)
+            tracks: s.audio.count + s.subtitles.count, rotation: s.rotation, projection: s.projection,
+            slideshowInterval: s.slideshowIntervalSecs)
     }
 
     /// Something the panel lists may have changed (the player's state or the track list): the rows are rebuilt when

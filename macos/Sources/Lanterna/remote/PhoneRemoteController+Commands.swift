@@ -33,9 +33,9 @@ extension PhoneRemoteController {
         case .seekRelative(let secs): _ = input?.perform(.seekSeconds(secs))
         case .seekTo(let secs):
             let duration = controls.state.duration
-            if duration > 0 { controls.scrub(to: min(max(secs / duration, 0), 1), release: true) }
+            if controls.profile.timeline, duration > 0 { controls.scrub(to: min(max(secs / duration, 0), 1), release: true) }
         case .volume(let percent):
-            controls.setVolume(min(max(percent / controls.volumeRange, 0), 1))
+            if controls.profile.volume { controls.setVolume(min(max(percent / controls.volumeRange, 0), 1)) }
         case .mute: _ = input?.perform(.toggleMute)
         case .previous:
             controls.stepFile(forward: false, expecting: load)
@@ -50,7 +50,7 @@ extension PhoneRemoteController {
         case .subtitle(let id):
             if id.map({ hasTrack($0, .subtitle) }) ?? true { controls.gearSource?.run(.subtitle(id)) }
         case .speed(let value):
-            if !controls.cast.isActive { controls.gearSource?.run(.speed(value)) }
+            if !controls.cast.isActive, controls.profile.speed { controls.gearSource?.run(.speed(value)) }
         case .fullscreen:
             if !controls.isAudio { controls.window.toggleFullScreen(nil) }
         case .skip:

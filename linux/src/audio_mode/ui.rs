@@ -39,6 +39,7 @@ impl Inner {
         } else {
             self.leave_audio();
         }
+        self.set_image_mode(info.kind == MediaKind::Image);
     }
 
     fn enter_audio(self: &Rc<Self>, info: &MediaInfo) {

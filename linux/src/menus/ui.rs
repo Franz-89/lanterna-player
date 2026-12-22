@@ -105,6 +105,17 @@ fn route(action: &Action) -> (&'static str, Option<glib::Variant>) {
             Some(menus::sleep_action_key(*action).to_variant()),
         ),
         Action::ToggleFillScreen => ("player.fill-screen", None),
+        Action::PreviousFile => ("player.previous-file", None),
+        Action::NextFile => ("player.next-file", None),
+        Action::ToggleSlideshow => ("player.slideshow", None),
+        Action::SlideshowInterval(secs) => (
+            "player.slideshow-interval",
+            Some(i64::from(*secs).to_variant()),
+        ),
+        Action::ImageFit => ("player.image-zoom", Some("fit".to_variant())),
+        Action::ImageActualSize => ("player.image-zoom", Some("actual".to_variant())),
+        Action::ImageZoomIn => ("player.image-zoom-in", None),
+        Action::ImageZoomOut => ("player.image-zoom-out", None),
         Action::Rotate(degrees) => ("player.rotate", Some(i64::from(*degrees).to_variant())),
         Action::LogColors(choice) => ("player.log-colors", Some(choice.id().to_variant())),
         Action::LoadLut => ("player.load-lut", None),
@@ -193,6 +204,7 @@ fn is_check(action: &Action) -> bool {
             | Action::RepeatAb
             | Action::ToggleShuffle
             | Action::ToggleFillScreen
+            | Action::ToggleSlideshow
             | Action::PhoneRemote
     )
 }
@@ -325,6 +337,22 @@ impl Inner {
             }),
         );
         stateful(
+            "image-zoom",
+            glib::VariantTy::STRING,
+            String::new().to_variant(),
+            Box::new(|i, p| match p.get::<String>().as_deref() {
+                Some("fit") => {
+                    i.reset_image_view();
+                    true
+                }
+                Some("actual") => {
+                    i.set_image_actual_size();
+                    true
+                }
+                _ => false,
+            }),
+        );
+        stateful(
             "sub-size",
             glib::VariantTy::STRING,
             String::new().to_variant(),
@@ -446,6 +474,7 @@ impl Inner {
             ("repeat-ab", |i| i.cycle_ab_loop()),
             ("shuffle", |i| i.toggle_shuffle()),
             ("fill-screen", |i| i.toggle_fill_screen()),
+            ("slideshow", |i| i.toggle_slideshow()),
             ("phone-remote", |i| i.open_phone_remote()),
         ] {
             let action = gio::SimpleAction::new_stateful(name, None, &false.to_variant());
@@ -480,6 +509,12 @@ impl Inner {
             actions.add_action(&action);
         };
         plain("reset-view", true, |i| i.reset_view());
+        plain("previous-file", true, |i| i.execute(Command::PreviousFile));
+        plain("next-file", true, |i| i.execute(Command::NextFile));
+        plain("image-zoom-in", true, |i| i.execute(Command::ImageZoom(1)));
+        plain("image-zoom-out", true, |i| {
+            i.execute(Command::ImageZoom(-1))
+        });
         plain("open", true, |i| i.open_dialog());
         plain("open-address", true, |i| i.address_dialog());
         plain("statistics", true, |i| i.toggle_statistics());
@@ -513,6 +548,11 @@ impl Inner {
             actions.add_action(&action);
         };
         stepped("sub-delay", |i, ms| i.change_delay(false, Some(ms)));
+        stepped("slideshow-interval", |i, secs| {
+            if let Ok(secs) = u32::try_from(secs) {
+                i.set_slideshow_interval(secs);
+            }
+        });
         stepped("secondary-delay", |i, ms| {
             i.controller
                 .change_secondary_delay((ms != NONE_I64).then_some(ms))

@@ -1,4 +1,5 @@
 import AppKit
+import LanternaCore
 
 /// A key of a shortcut, as the keyboard shortcuts panel names it and as AppKit needs it for a menu item.
 enum KeyName: Equatable, Sendable {
@@ -18,6 +19,7 @@ enum KeyName: Equatable, Sendable {
         case .down: KeyMap.down
         case .returnKey: KeyMap.returnKey
         case .escape: KeyMap.escape
+        case .space: KeyMap.space
         case .tab: 48
         case .contextMenu: KeyMap.contextMenu
         case .function(10): KeyMap.f10
@@ -90,7 +92,7 @@ struct KeyChord: Equatable, Sendable {
 
 /// The heading a binding is listed under in the shortcuts panel.
 enum KeyTopic: CaseIterable, Sendable {
-    case playback, seeking, volume, subtitles, window, video, view360, general, focus
+    case playback, seeking, volume, subtitles, window, video, view360, images, general, focus
 
     /// Display order of the panel is the declaration order.
     var title: String {
@@ -102,6 +104,7 @@ enum KeyTopic: CaseIterable, Sendable {
         case .window: Strings.text(.shortcutsWindow)
         case .video: Strings.text(.menuVideo)
         case .view360: Strings.text(.menu360)
+        case .images: Strings.text(.imageFiles)
         case .general: Strings.text(.shortcutsGeneral)
         case .focus: Strings.text(.shortcutsFocus)
         }
@@ -123,6 +126,8 @@ struct KeyBinding: Sendable {
     var chord: KeyChord
     var handler: Handler
     var topic: KeyTopic
+    /// The mode the shortcut acts in: the same key can serve video and pictures.
+    var scope: KeyScope
     /// What the shortcut does. Bindings of a topic with the same text share a line of the panel.
     var text: Key
 }
@@ -130,8 +135,18 @@ struct KeyBinding: Sendable {
 /// The keyboard table: the single source of the shortcuts panel and of the key equivalents of the menu bar;
 /// the keys `KeyMap` reads are checked against it by a test, so the panel cannot go stale.
 enum KeyBindings {
-    private static func row(_ chord: KeyChord, _ handler: KeyBinding.Handler, _ topic: KeyTopic, _ text: Key) -> KeyBinding {
-        KeyBinding(chord: chord, handler: handler, topic: topic, text: text)
+    /// `scope` is only given when it differs from what the action or menu command says (the arrows are the picture's
+    /// previous and next, though P and N work everywhere).
+    private static func row(
+        _ chord: KeyChord, _ handler: KeyBinding.Handler, _ topic: KeyTopic, _ text: Key, scope override: KeyScope? = nil
+    ) -> KeyBinding {
+        let scope: KeyScope
+        switch handler {
+        case .keyMap(let action): scope = action.scope
+        case .menu(let command): scope = command.keyScope
+        case .barFocus, .system: scope = .any
+        }
+        return KeyBinding(chord: chord, handler: handler, topic: topic, scope: override ?? scope, text: text)
     }
 
     static let all: [KeyBinding] = [
@@ -209,6 +224,18 @@ enum KeyBindings {
         row(.char("-", .command), .keyMap(.zoomView(steps: -1)), .view360, .shortcutZoomOut),
         row(.char("r"), .menu(.resetView), .view360, .resetView),
         row(.char("r"), .keyMap(.resetView), .view360, .resetView),
+        // Images
+        row(.plain(.left), .keyMap(.previousFile), .images, .accPrevious, scope: .image),
+        row(.plain(.right), .keyMap(.nextFile), .images, .accNext, scope: .image),
+        row(.plain(.space), .keyMap(.toggleSlideshow), .images, .shortcutSlideshow),
+        row(.char("z"), .keyMap(.imageToggleActualSize), .images, .shortcutZoomToggle),
+        row(.char("+"), .keyMap(.imageZoom(steps: 1)), .images, .shortcutZoomIn),
+        row(.char("+", .command), .keyMap(.imageZoom(steps: 1)), .images, .shortcutZoomIn),
+        row(.char("-"), .keyMap(.imageZoom(steps: -1)), .images, .shortcutZoomOut),
+        row(.char("-", .command), .keyMap(.imageZoom(steps: -1)), .images, .shortcutZoomOut),
+        row(.char("0", .command), .keyMap(.imageResetView), .images, .shortcutZoomFit),
+        row(.char("r"), .keyMap(.rotateStep(1)), .images, .rotateClockwise),
+        row(KeyChord(modifiers: .shift, key: .char("r")), .keyMap(.rotateStep(-1)), .images, .rotateCounterclockwise),
         // General
         row(.char("o", .command), .menu(.open), .general, .openFile),
         row(.char("l", .command), .menu(.openAddress), .general, .menuAddress),
@@ -236,5 +263,19 @@ enum KeyBindings {
             if case .menu(let c) = binding.handler, c == command { return binding.chord }
         }
         return nil
+    }
+}
+
+extension MenuCommand {
+    /// The mode the key of a menu command acts in: playback, seeking, volume and speed are for video and audio; the
+    /// rest (opening, settings, window, repeat, previous and next file) work everywhere.
+    var keyScope: KeyScope {
+        switch self {
+        case .playPause, .seekForward, .seekBack, .nextChapter, .previousChapter, .speedUp, .speedDown, .speedReset,
+             .volumeUp, .volumeDown, .repeatAb, .fillScreen, .resetView, .pictureInPicture:
+            .timed
+        default:
+            .any
+        }
     }
 }

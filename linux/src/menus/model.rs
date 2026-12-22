@@ -231,6 +231,18 @@ pub enum Action {
     MarkIntroStart,
     /// Marks where it ends and starts looking for it in the other episodes.
     MarkIntroEnd,
+    PreviousFile,
+    NextFile,
+    /// Starts the slideshow, or stops the one that runs.
+    ToggleSlideshow,
+    /// How long a picture stays on screen during the slideshow, in seconds.
+    SlideshowInterval(u32),
+    /// The picture fills the window again.
+    ImageFit,
+    /// The picture at its actual size (one picture pixel per screen pixel).
+    ImageActualSize,
+    ImageZoomIn,
+    ImageZoomOut,
     /// Forgets the intro of the series.
     ClearIntro,
     /// Sets the sleep timer.
@@ -418,6 +430,15 @@ pub struct MenuState {
     pub fill_screen: bool,
     /// The user's rotation of the open file, in degrees (0 when none).
     pub rotation: u32,
+    /// There is a file before and after the open one in its folder.
+    pub has_previous: bool,
+    pub has_next: bool,
+    /// The slideshow runs.
+    pub slideshow: bool,
+    /// How long a picture stays during the slideshow, in seconds.
+    pub slideshow_interval_secs: u32,
+    /// The zoom of the open flat picture (`None` for anything else).
+    pub image_view: Option<lanterna_core::ImageViewState>,
     /// The log conversion of the open file.
     pub log_colors: lanterna_core::media::log_video::LogColors,
     pub audio_devices: Vec<AudioDevice>,

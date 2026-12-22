@@ -1,4 +1,5 @@
 import Foundation
+import LanternaCore
 import MediaPlayer
 
 /// What the system integrations (Now Playing, the Dock menu) need to know about playback.
@@ -18,8 +19,12 @@ struct MediaSnapshot: Equatable {
     var speed = 1.0
     var hasPrevious = false
     var hasNext = false
+    /// What the open file offers: a picture has no play/pause and, unless it is an animation, no time.
+    var profile = defaultMediaProfile()
+    /// The slideshow of pictures runs.
+    var slideshow = false
 
-    var playing: Bool { hasMedia && !paused && !ended }
+    var playing: Bool { hasMedia && profile.playPause && !paused && !ended }
 
     /// The title shown for a file: its media title, else the file name.
     static func title(mediaTitle: String?, path: String) -> String {
@@ -34,14 +39,17 @@ enum NowPlayingModel {
         guard s.hasMedia else { return nil }
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: s.title,
-            MPNowPlayingInfoPropertyElapsedPlaybackTime: max(0, s.position),
-            MPNowPlayingInfoPropertyPlaybackRate: s.playing ? s.speed : 0.0,
-            MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
             MPNowPlayingInfoPropertyMediaType: (s.isAudio ? MPNowPlayingInfoMediaType.audio : .video).rawValue,
         ]
+        // A still picture has no time and nothing to play or pause.
+        if s.profile.timeline {
+            info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = max(0, s.position)
+            info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = 1.0
+        }
+        if s.profile.playPause { info[MPNowPlayingInfoPropertyPlaybackRate] = s.playing ? s.speed : 0.0 }
         if let artist = s.artist, !artist.isEmpty { info[MPMediaItemPropertyArtist] = artist }
         if let album = s.album, !album.isEmpty { info[MPMediaItemPropertyAlbumTitle] = album }
-        if s.duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = s.duration }
+        if s.profile.timeline, s.duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = s.duration }
         return info
     }
 
@@ -64,6 +72,7 @@ enum NowPlayingModel {
     /// Whether the elapsed time must be sent again: the first time, on play/pause or speed changes,
     /// on a seek, and as a heartbeat while playing. Not on every position update.
     static func timelineDue(last: Sent?, now: Date, state s: MediaSnapshot) -> Bool {
+        guard s.profile.timeline else { return last == nil && s.hasMedia }
         guard s.hasMedia else { return false }
         guard let last else { return true }
         let elapsed = now.timeIntervalSince(last.at)
@@ -109,9 +118,9 @@ enum DockMenuModel {
         guard s.hasMedia else { return [] }
         return [
             DockItem(title: s.title, action: nil, enabled: false),
-            DockItem(title: s.playing ? Strings.pause : Strings.play, action: .togglePause, enabled: true),
+            s.profile.playPause ? DockItem(title: s.playing ? Strings.pause : Strings.play, action: .togglePause, enabled: true) : nil,
             DockItem(title: Strings.nextFile, action: .nextFile, enabled: s.hasNext),
             DockItem(title: Strings.previousFile, action: .previousFile, enabled: s.hasPrevious),
-        ]
+        ].compactMap { $0 }
     }
 }

@@ -48,7 +48,8 @@ extension ControlsController {
         BarTooltips.Context(
             paused: state.paused, ended: state.eofReached && !cast.isActive, muted: state.muted,
             hasSubtitles: info?.tracks.contains { $0.kind == .subtitle } ?? false,
-            fullscreen: window.styleMask.contains(.fullScreen), showRemaining: showRemaining)
+            fullscreen: window.styleMask.contains(.fullScreen), showRemaining: showRemaining,
+            zoomed: imageZoomed, slideshowOn: state.slideshow)
     }
 
     private func tooltipKind(of control: NSView) -> BarTooltips.Kind? {
@@ -65,6 +66,9 @@ extension ControlsController {
         case bar.elapsed, bar.total: (control as? HoverControl)?.isClickable == true ? .time : nil
         case bar.restore: .restore
         case bar.close: .close
+        case bar.zoom: .zoom
+        case bar.rotate: .rotate
+        case bar.slideshow: .slideshow
         default: nil
         }
     }

@@ -255,6 +255,14 @@ pub(super) fn bar_name(m: &Model, w: &Widget) -> String {
             i18n::acc_fullscreen()
         }
         .to_string(),
+        WidgetId::Zoom => i18n::text(if v.image_zoomed {
+            i18n::Key::ZoomFit
+        } else {
+            i18n::Key::ZoomActual
+        })
+        .to_string(),
+        WidgetId::Rotate => i18n::text(i18n::Key::RotateClockwise).to_string(),
+        WidgetId::Slideshow => i18n::text(i18n::Key::Slideshow).to_string(),
         WidgetId::Skip | WidgetId::NextPlay => match &w.kind {
             Kind::Prompt(Some(prompt)) => prompt.label.clone(),
             _ => String::new(),
@@ -271,7 +279,16 @@ pub(super) fn bar_spec(m: &Model, w: &Widget, bar: Rect, panel_open: bool) -> Sp
         _ => Role::Button,
     };
     let at = Rect::new(bar.x + w.rect.x, bar.y + w.rect.y, w.rect.w, w.rect.h);
+    // The slideshow is a switch: on while it runs.
+    let role = if w.id == WidgetId::Slideshow {
+        Role::Switch
+    } else {
+        role
+    };
     let mut s = Spec::new(Key::Bar(w.id), None, role, bar_name(m, w), at);
+    if w.id == WidgetId::Slideshow {
+        s.checked = Some(w.active);
+    }
     s.enabled = w.enabled;
     s.focusable = w.is_interactive();
     // The receiver sets the volume: the speaker and the slider are off, and say why.

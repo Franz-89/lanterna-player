@@ -78,7 +78,7 @@ impl Inner {
         s.controls_visible
             && s.wanted
             && s.profile.auto_hide
-            && !st.paused
+            && !(s.profile.play_pause && st.paused)
             && !st.eof_reached
             && !s.popover_open
             && !s.panel_open
@@ -133,7 +133,7 @@ impl Inner {
         let (busy, idle) = {
             let s = self.s.borrow();
             (
-                s.drag != Drag::None || s.pressed.is_some(),
+                s.drag != Drag::None || s.pressed.is_some() || s.image_pan.is_some(),
                 s.last_activity.elapsed(),
             )
         };

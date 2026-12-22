@@ -182,6 +182,37 @@ pub fn default_media_profile() -> MediaProfile {
     lc::MediaProfile::default().into()
 }
 
+/// The scope the keyboard shortcuts act in for the open file: `Image` for a flat picture, `Timed` otherwise.
+#[uniffi::export]
+pub fn key_scope_for_state(has_media: bool, profile: MediaProfile, is_360: bool) -> KeyScope {
+    lc::media::profile::KeyScope::for_state(has_media, profile.into(), is_360).into()
+}
+
+/// Whether a shortcut bound in `binding` acts while `active` is the current scope.
+#[uniffi::export]
+pub fn key_scope_matches(binding: KeyScope, active: KeyScope) -> bool {
+    lc::media::profile::KeyScope::from(binding).matches(active.into())
+}
+
+/// Whether shortcuts bound in `a` and `b` can both act at the same time.
+#[uniffi::export]
+pub fn key_scope_overlaps(a: KeyScope, b: KeyScope) -> bool {
+    lc::media::profile::KeyScope::from(a).overlaps(b.into())
+}
+
+/// What power hold the current playback needs; `None` lets the Mac and the display sleep.
+#[uniffi::export]
+pub fn keep_awake(
+    has_media: bool,
+    profile: MediaProfile,
+    paused: bool,
+    eof_reached: bool,
+    slideshow: bool,
+) -> Option<KeepAwake> {
+    lc::media::profile::keep_awake(has_media, profile.into(), paused, eof_reached, slideshow)
+        .map(Into::into)
+}
+
 /// Which playback commands a menu offers for `context`.
 #[uniffi::export]
 pub fn command_capabilities(context: CommandContext) -> CommandCapabilities {

@@ -13,6 +13,7 @@ pub fn rows_with(s: &Settings, speech_bytes: u64, models_view: &ModelsView) -> V
     let (ui, ui_i) = ui_language_options(s.ui_language.as_deref());
     let (audio, audio_i) = language_options(s.audio_languages.first().map(String::as_str));
     let (subs, subs_i) = language_options(s.subtitle_languages.first().map(String::as_str));
+    let (slideshow_intervals, slideshow_i) = slideshow_interval_options(s.slideshow_interval_secs);
     let segmented =
         |options: Vec<String>, selected: usize| Control::Segmented { options, selected };
     let (speech_selected, speech_disabled, speech_detail) = match &models_view.hardware {
@@ -153,6 +154,17 @@ pub fn rows_with(s: &Settings, speech_bytes: u64, models_view: &ModelsView) -> V
             hint: Some(i18n::text(i18n::Key::SettingAutoNextHint)),
             control: Control::Switch {
                 on: s.auto_next_episode,
+            },
+        },
+        Row {
+            id: RowId::SlideshowInterval,
+            detail: None,
+            disabled: Vec::new(),
+            label: i18n::text(i18n::Key::SettingSlideshowInterval),
+            hint: None,
+            control: Control::Stepper {
+                options: slideshow_intervals,
+                selected: slideshow_i,
             },
         },
         Row {

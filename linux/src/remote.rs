@@ -356,10 +356,19 @@ impl Inner {
                 state.muted = st.muted;
             }
         }
-        state.can_seek = shown && state.duration > 0.0;
-        state.volume_enabled = !self.passthrough_active();
+        // A still picture has no time, no play or pause, no sound and no speed.
+        let profile = self.profile();
+        if !profile.play_pause {
+            state.paused = true;
+        }
+        if !profile.timeline {
+            state.position = 0.0;
+            state.duration = 0.0;
+        }
+        state.can_seek = shown && profile.timeline && state.duration > 0.0;
+        state.volume_enabled = profile.volume && !self.passthrough_active();
         state.volume_max = crate::a11y::volume_max(casting);
-        state.speed_enabled = !casting;
+        state.speed_enabled = profile.speed && !casting;
         state.fullscreen = self.window.is_fullscreen();
         state.can_fullscreen = shown && !self.is_audio();
         state.previous = shown && self.can_step_file(false);
@@ -428,8 +437,8 @@ impl Inner {
         match command {
             RemoteCommand::PlayPause => self.execute(Command::TogglePause),
             RemoteCommand::SeekRelative(secs) => self.execute(Command::SeekSecs(secs)),
-            RemoteCommand::SeekTo(secs) => self.phone_seek_to(secs),
-            RemoteCommand::Volume(v) => {
+            RemoteCommand::SeekTo(secs) if self.profile().timeline => self.phone_seek_to(secs),
+            RemoteCommand::Volume(v) if self.profile().volume => {
                 let v = v.clamp(0.0, crate::a11y::volume_max(casting)).round();
                 self.set_volume_by_key(v, true, casting);
             }
@@ -444,12 +453,16 @@ impl Inner {
             RemoteCommand::Subtitle(id) => {
                 self.pick_subtitle(id);
             }
-            RemoteCommand::Speed(v) if !casting => self.set_speed(v),
+            RemoteCommand::Speed(v) if !casting && self.profile().speed => self.set_speed(v),
             RemoteCommand::Fullscreen if !self.is_audio() => {
                 self.execute(Command::ToggleFullscreen)
             }
             RemoteCommand::Skip if self.phone_skip().is_some() => self.execute(Command::SkipIntro),
-            RemoteCommand::Speed(_) | RemoteCommand::Fullscreen | RemoteCommand::Skip => {}
+            RemoteCommand::SeekTo(_)
+            | RemoteCommand::Volume(_)
+            | RemoteCommand::Speed(_)
+            | RemoteCommand::Fullscreen
+            | RemoteCommand::Skip => {}
         }
         self.sync_bar();
     }

@@ -47,6 +47,10 @@ final class ControlsView: NSView {
     private(set) var isAudio = false
     /// Audio in the small window: the bar sits beside the cover (fullscreen keeps the normal bar).
     private(set) var isAudioCompact = false
+    /// A picture is open: the bar has the picture controls (zoom, rotate, slideshow) and no volume.
+    private(set) var isImageBar = false
+    /// The bar that goes with what is shown.
+    var barMode: BarMode { isPip ? .pip : isAudioCompact ? .audio : isImageBar ? .image : .full }
     /// How far below the window's top the audio layout area starts: the title bar's height.
     private var audioInset: CGFloat = 0
 
@@ -97,7 +101,7 @@ final class ControlsView: NSView {
         guard on != isPip else { return }
         isPip = on
         topBar.isHidden = on || isAudio
-        bottomBar.setMode(on ? .pip : isAudioCompact ? .audio : .full)
+        bottomBar.setMode(barMode)
         if on || isAudio { compass.alphaValue = 0 } else if isShown { compass.alphaValue = 1 }
         layoutChildren()
     }
@@ -111,8 +115,21 @@ final class ControlsView: NSView {
         audioInset = on ? topInset : 0
         audio.isHidden = !on
         topBar.isHidden = on || isPip
-        bottomBar.setMode(isPip ? .pip : isAudioCompact ? .audio : .full)
+        bottomBar.setMode(barMode)
         if on { compass.alphaValue = 0 } else if isShown && !isPip { compass.alphaValue = 1 }
+        layoutChildren()
+    }
+
+    /// The picture bar changed what it holds (a timeline came or went): it takes the width its controls need.
+    func refreshBarWidth() {
+        if isImageBar, bottomBar.frame != barFrame() { layoutChildren() }
+    }
+
+    /// Switches the bar between the one of a picture and the one of a video.
+    func setImageBar(_ on: Bool) {
+        guard on != isImageBar else { return }
+        isImageBar = on
+        bottomBar.setMode(barMode)
         layoutChildren()
     }
 
@@ -145,7 +162,9 @@ final class ControlsView: NSView {
             return AudioGeometry.barFrame(client: CGSize(width: bounds.width, height: bounds.height - audioInset))
                 .offsetBy(dx: 0, dy: audioInset)
         }
-        let width = SettingsLayout.barWidth(client: bounds.width, progress: layoutProgress)
+        var width = SettingsLayout.barWidth(client: bounds.width, progress: layoutProgress)
+        // A picture without a timeline gets a bar as wide as its controls, in the middle.
+        if bottomBar.mode == .image { width = bottomBar.imageBarWidth(available: width).rounded(.up) }
         return CGRect(
             x: max(((contentWidth - width) / 2).rounded(), 0), y: bounds.height - Theme.barMargin - Theme.barH,
             width: width, height: Theme.barH)

@@ -270,3 +270,37 @@ fn media_profiles_and_command_capabilities_follow_core() {
     let pip_caps = command_capabilities(CommandContext { pip: true, ..ctx });
     assert!(!pip_caps.playlist && pip_caps.shuffle);
 }
+
+#[test]
+fn key_scope_and_keep_awake_follow_core() {
+    let video = media_profile(MediaKind::Video, 0.0, None);
+    let still = media_profile(MediaKind::Image, 0.0, None);
+    assert_eq!(key_scope_for_state(true, still, false), KeyScope::Image);
+    assert_eq!(key_scope_for_state(true, still, true), KeyScope::Timed);
+    assert_eq!(key_scope_for_state(false, still, false), KeyScope::Timed);
+    assert_eq!(key_scope_for_state(true, video, false), KeyScope::Timed);
+
+    assert!(key_scope_matches(KeyScope::Any, KeyScope::Image));
+    assert!(key_scope_matches(KeyScope::Image, KeyScope::Image));
+    assert!(!key_scope_matches(KeyScope::Image, KeyScope::Timed));
+    assert!(key_scope_overlaps(KeyScope::Any, KeyScope::Timed));
+    assert!(!key_scope_overlaps(KeyScope::Timed, KeyScope::Image));
+
+    // A still lets the Mac sleep unless a slideshow runs; a video keeps the display on while it plays.
+    assert_eq!(keep_awake(true, still, false, false, false), None);
+    assert_eq!(
+        keep_awake(true, still, false, false, true),
+        Some(KeepAwake::Display)
+    );
+    assert_eq!(
+        keep_awake(true, video, false, false, false),
+        Some(KeepAwake::Display)
+    );
+    assert_eq!(keep_awake(true, video, true, false, false), None);
+    assert_eq!(keep_awake(false, video, false, false, false), None);
+    let audio = media_profile(MediaKind::Audio, 0.0, None);
+    assert_eq!(
+        keep_awake(true, audio, false, false, false),
+        Some(KeepAwake::System)
+    );
+}

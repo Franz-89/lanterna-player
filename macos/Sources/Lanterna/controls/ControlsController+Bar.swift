@@ -8,6 +8,8 @@ extension ControlsController {
 
     func syncBar() {
         view.setCastStatus(CastModel.statusText(cast.session))
+        view.setImageBar(hasImageBar)
+        let imageView = imageViewState
         bar.apply(BarModel(
             hasMedia: hasMedia,
             position: scrub ?? settling?.target ?? state.position,
@@ -27,7 +29,11 @@ extension ControlsController {
             fullscreen: window.styleMask.contains(.fullScreen),
             showRemaining: showRemaining,
             volumeBlocked: passthroughActive,
-            chapters: info?.chapters.map(\.start) ?? [], abLoop: abLoop))
+            chapters: info?.chapters.map(\.start) ?? [], abLoop: abLoop,
+            hasPlayPause: profile.playPause, hasTimeline: profile.timeline,
+            canZoom: imageView != nil, zoomed: imageView.map { !$0.fit } ?? false,
+            canRotate: canRotate, canSlideshow: canSlideshow, slideshowOn: state.slideshow))
+        view.refreshBarWidth()
         reconcileBarFocus()
         refreshBarTooltip()
         refreshGear()
@@ -56,6 +62,9 @@ extension ControlsController {
         bar.onVolumeClosed = { [weak self] in self?.activity() }
         bar.onCast = { [weak self] anchor in self?.showCastMenu(from: anchor) }
         bar.onFullscreen = { [weak self] in self?.window.toggleFullScreen(nil) }
+        bar.onZoom = { [weak self] in self?.toggleImageActualSize() }
+        bar.onRotate = { [weak self] in self?.rotateImage(by: 1) }
+        bar.onSlideshow = { [weak self] in self?.toggleSlideshow() }
         bar.onRestore = { [weak self] in self?.window.leavePip() }
         bar.onClose = { [weak self] in self?.window.performClose(nil) }
 

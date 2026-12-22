@@ -201,19 +201,61 @@ enum MenuModel {
         RepeatModes.all.map { choice(.repeatMode($0.mode), Strings.text($0.key), checked: s.repeatMode == $0.mode, enabled: s.hasMedia) }
     }
 
+    /// Previous, next and the slideshow, first in the Playback menu of a picture.
+    static func imagePlayback(_ s: MenuState) -> [MenuEntry] {
+        [
+            choice(.previousFile, Strings.previousFile, checked: false, enabled: s.hasPrevious),
+            choice(.nextFile, Strings.nextFile, checked: false, enabled: s.hasNext),
+            choice(.toggleSlideshow, Strings.text(.slideshow), checked: s.slideshow, enabled: s.hasMedia && s.canSlideshow),
+            .separator,
+        ]
+    }
+
+    /// The zoom of a flat picture: fit, actual size, and a step in and out.
+    static func zoom(_ s: MenuState) -> MenuEntry {
+        let enabled = s.hasMedia && s.profile.zoomPan && !s.is360
+        let isFit = s.imageView?.fit ?? true
+        let isActual = s.imageView.map { !$0.fit && abs($0.scale - 1) < 0.005 } ?? false
+        return .submenu(title: Strings.text(.menuZoom), enabled: enabled, items: [
+            choice(.imageFit, Strings.text(.zoomFit), checked: isFit, enabled: enabled),
+            choice(.imageActualSize, Strings.text(.zoomActual), checked: isActual, enabled: enabled),
+            .separator,
+            choice(.imageZoomIn, Strings.text(.shortcutZoomIn), checked: false, enabled: enabled),
+            choice(.imageZoomOut, Strings.text(.shortcutZoomOut), checked: false, enabled: enabled),
+        ])
+    }
+
+    /// The seconds a picture stays in a slideshow, for the gear panel.
+    static let slideshowIntervals: [UInt32] = [2, 3, 5, 10, 20, 30, 60]
+
+    /// The interval choices, with `current` added in its place when it is not one of them.
+    static func slideshowIntervalChoices(current: UInt32) -> [UInt32] {
+        slideshowIntervals.contains(current) ? slideshowIntervals : (slideshowIntervals + [current]).sorted()
+    }
+
+    static func slideshowInterval(_ s: MenuState) -> [MenuEntry] {
+        slideshowIntervalChoices(current: s.slideshowIntervalSecs).map {
+            choice(.slideshowInterval($0), Strings.seekStep($0), checked: $0 == s.slideshowIntervalSecs)
+        }
+    }
+
     /// Playback: the A-B repeat, shuffle and the playlist, after the speed and repeat submenus.
     static func playbackExtras(_ s: MenuState) -> [MenuEntry] {
         let caps = s.capabilities
-        return [
+        var entries: [MenuEntry] = [
             choice(.repeatAb, Strings.text(s.abLoop.menuKey), checked: s.abLoop != .off, enabled: s.canRepeatAb, key: MenuKey.of(.repeatAb)),
             choice(.toggleShuffle, Strings.text(.menuShuffle), checked: s.shuffled && s.playlistCount > 1,
                    enabled: caps.shuffle),
             choice(.openPlaylist, Strings.text(.playlistTitle), checked: false,
                    enabled: caps.playlist, key: MenuKey.of(.playlist)),
-            .submenu(title: Strings.text(.menuIntro), enabled: true, items: intro(s)),
-            .submenu(title: sleepTitle(s.sleep), enabled: true, items: sleep(s)),
-            choice(.phoneRemote, Strings.text(.remoteMenu), checked: s.remoteOn, enabled: !s.pip),
         ]
+        // A picture has no series to mark and no sleep timer.
+        if !s.profile.slideshow {
+            entries.append(.submenu(title: Strings.text(.menuIntro), enabled: true, items: intro(s)))
+            entries.append(.submenu(title: sleepTitle(s.sleep), enabled: true, items: sleep(s)))
+        }
+        entries.append(choice(.phoneRemote, Strings.text(.remoteMenu), checked: s.remoteOn, enabled: !s.pip))
+        return entries
     }
 
     /// Series intro: mark where the opening starts and ends in this episode, or forget the mark of the series. The
@@ -328,25 +370,32 @@ enum MenuModel {
     static func contextMenu(_ s: MenuState) -> [MenuEntry] {
         let caps = s.capabilities
         let videoMenuEnabled = caps.aspect || caps.fillScreen || caps.rotate || caps.view360 || caps.logColors || caps.screenshot
+        // A picture has no audio, subtitles, speed, sleep timer or series; the menus that hold preferences stay for
+        // the empty window and for music.
+        let hasSound = !s.hasMedia || s.profile.volume
+        var playback: [MenuEntry] = s.profile.slideshow ? imagePlayback(s) : []
+        playback += [
+            .submenu(title: Strings.speedMenu, enabled: s.hasMedia && s.profile.speed, items: speed(s)),
+            .submenu(title: Strings.text(.menuRepeat), enabled: s.hasMedia, items: repeatModes(s)),
+        ] + playbackExtras(s)
+        var video: [MenuEntry] = [
+            choice(.showStatistics, Strings.text(.statisticsTitle), checked: false, enabled: s.hasMedia && !s.pip, key: MenuKey.of(.statistics)),
+        ]
+        if s.profile.zoomPan { video.append(zoom(s)) }
+        video += [.submenu(title: Strings.aspectMenu, enabled: caps.aspect, items: aspect(s))] + pictureOptions(s) + [
+            .submenu(title: Strings.menu360, enabled: caps.view360, items: projection(s)),
+            .separator,
+            choice(.screenshot, Strings.screenshot, checked: false, enabled: caps.screenshot, key: MenuKey.of(.screenshot)),
+        ]
         return [
-            .submenu(title: Strings.audioTracks, enabled: true, items: audio(s)),
-            .submenu(title: Strings.subtitlesMenu, enabled: true, items: subtitles(s)),
-            .submenu(title: Strings.playbackMenu, enabled: s.hasMedia, items: [
-                .submenu(title: Strings.speedMenu, enabled: s.hasMedia, items: speed(s)),
-                .submenu(title: Strings.text(.menuRepeat), enabled: s.hasMedia, items: repeatModes(s)),
-            ] + playbackExtras(s)),
-            .submenu(title: Strings.videoMenu, enabled: videoMenuEnabled, items: [
-                choice(.showStatistics, Strings.text(.statisticsTitle), checked: false, enabled: s.hasMedia && !s.pip, key: MenuKey.of(.statistics)),
-                .submenu(title: Strings.aspectMenu, enabled: caps.aspect, items: aspect(s)),
-            ] + pictureOptions(s) + [
-                .submenu(title: Strings.menu360, enabled: caps.view360, items: projection(s)),
-                .separator,
-                choice(.screenshot, Strings.screenshot, checked: false, enabled: caps.screenshot, key: MenuKey.of(.screenshot)),
-            ]),
+            .submenu(title: Strings.audioTracks, enabled: hasSound, items: audio(s)),
+            .submenu(title: Strings.subtitlesMenu, enabled: hasSound, items: subtitles(s)),
+            .submenu(title: Strings.playbackMenu, enabled: s.hasMedia, items: playback),
+            .submenu(title: Strings.videoMenu, enabled: videoMenuEnabled, items: video),
             .separator,
             choice(.toggleTopmost, Strings.alwaysOnTop, checked: s.topmost || s.pip, enabled: !s.pip),
             choice(.togglePip, Strings.pictureInPicture, checked: s.pip, enabled: caps.pip, key: MenuKey.of(.pictureInPicture)),
-            .submenu(title: Strings.text(.menuCast), enabled: s.hasMedia, items: cast(s.cast)),
+            .submenu(title: Strings.text(.menuCast), enabled: s.hasMedia && s.profile.cast, items: cast(s.cast)),
             .separator,
             .submenu(title: Strings.text(.menuOpen), enabled: true, items: [
                 choice(.openFile, Strings.text(.menuOpenFile), checked: false, key: MenuKey.of(.open)),

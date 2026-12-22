@@ -430,3 +430,111 @@ fn the_sleep_page_lists_the_choices_and_picks_one() {
     assert_eq!(p.key(GearKey::Escape, &s), Outcome::Navigated);
     assert_eq!(p.view, GearView::Root);
 }
+
+fn picture_state() -> GearState {
+    GearState {
+        menu: MenuState {
+            has_media: true,
+            profile: lanterna_core::MediaProfile::for_kind(lanterna_core::MediaKind::Image),
+            slideshow_interval_secs: 10,
+            rotation: 90,
+            ..MenuState::default()
+        },
+        ..GearState::default()
+    }
+}
+
+#[test]
+fn a_picture_gear_shows_only_rotate_360_and_the_slideshow_interval() {
+    i18n::set_language(Lang::En);
+    let mut s = picture_state();
+    let mut p = GearPanel::new(&s, 500.0, None, true);
+    let targets: Vec<_> = p
+        .items
+        .iter()
+        .filter_map(GearItem::subpanel_target)
+        .collect();
+    assert_eq!(
+        targets,
+        [
+            GearView::Rotate,
+            GearView::View360,
+            GearView::SlideshowInterval
+        ]
+    );
+    assert_eq!(p.items.len(), 3);
+    assert_eq!(p.items[0].value_text(), Some("90\u{b0}"));
+    assert_eq!(p.items[1].value_text(), Some("Automatic"));
+    assert_eq!(p.items[2].value_text(), Some("10 s"));
+
+    // Into Rotate, and pick 180 degrees.
+    assert_eq!(p.click(Part::Item(0), &s), Outcome::Navigated);
+    assert_eq!(p.view, GearView::Rotate);
+    assert_eq!(p.items.len(), 4);
+    assert_eq!(p.items[1].checked_state(), Some(true));
+    assert_eq!(
+        p.click(Part::Item(2), &s),
+        Outcome::Pick(GearAction::Rotate(180))
+    );
+
+    // Back, and into the interval: the current one is checked.
+    assert_eq!(p.key(GearKey::Back, &s), Outcome::Navigated);
+    assert_eq!(p.click(Part::Item(2), &s), Outcome::Navigated);
+    assert_eq!(p.view, GearView::SlideshowInterval);
+    assert_eq!(p.items.len(), 7);
+    assert_eq!(p.items[3].checked_state(), Some(true));
+    assert_eq!(
+        p.click(Part::Item(5), &s),
+        Outcome::Pick(GearAction::SlideshowInterval(30))
+    );
+
+    // A kind without a 360 view has no such row.
+    s.menu.profile.view360 = false;
+    let p = GearPanel::new(&s, 500.0, None, false);
+    let targets: Vec<_> = p
+        .items
+        .iter()
+        .filter_map(GearItem::subpanel_target)
+        .collect();
+    assert_eq!(targets, [GearView::Rotate, GearView::SlideshowInterval]);
+}
+
+#[test]
+fn a_picture_interval_off_the_list_is_shown_and_kept_in_order() {
+    i18n::set_language(Lang::En);
+    let mut s = picture_state();
+    s.menu.slideshow_interval_secs = 15;
+    let mut p = GearPanel::new(&s, 500.0, None, false);
+    assert_eq!(p.items[2].value_text(), Some("15 s"));
+    assert_eq!(p.click(Part::Item(2), &s), Outcome::Navigated);
+    let labels: Vec<_> = p.items.iter().map(|i| i.label.as_str()).collect();
+    assert_eq!(
+        labels,
+        ["2 s", "3 s", "5 s", "10 s", "15 s", "20 s", "30 s", "60 s"]
+    );
+    assert_eq!(p.items[4].checked_state(), Some(true));
+}
+
+#[test]
+fn the_360_page_of_a_picture_offers_the_modes_and_resets_a_sphere() {
+    i18n::set_language(Lang::En);
+    let mut s = picture_state();
+    let mut p = GearPanel::new(&s, 500.0, None, false);
+    assert_eq!(p.click(Part::Item(1), &s), Outcome::Navigated);
+    assert_eq!(p.view, GearView::View360);
+    // Four modes, no reset while it is flat.
+    assert_eq!(p.items.len(), 4);
+    assert_eq!(p.items[0].checked_state(), Some(true));
+    assert_eq!(
+        p.click(Part::Item(3), &s),
+        Outcome::Pick(GearAction::Projection(Some(ProjectionOverride::Flat)))
+    );
+    s.menu.is_360 = true;
+    let p = {
+        let mut p = GearPanel::new(&s, 500.0, None, false);
+        p.click(Part::Item(1), &s);
+        p
+    };
+    assert_eq!(p.items.len(), 6);
+    assert!(p.items[4].is_divider());
+}

@@ -18,7 +18,7 @@ extension MainMenu {
             playerWindowIsKey: NSApp.keyWindow === window,
             pip: window.isPip, profile: controls.profile, canRepeatAb: controls.canRepeatAb, playlistCount: controls.folder?.count ?? 0,
             passthrough: controls.passthroughActive, muted: controls.state.muted,
-            address: SourceName.isAddress(controls.state.path ?? ""))
+            address: SourceName.isAddress(controls.state.path ?? ""), canSlideshow: controls.canSlideshow)
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
@@ -71,8 +71,14 @@ extension MainMenu {
         state.shuffled = controls.shuffled
         state.fillScreen = controls.fillScreen
         state.rotation = controls.rotation
+        state.hasPrevious = controls.canStep(forward: false)
+        state.hasNext = controls.canStep(forward: true)
+        state.slideshow = controls.state.slideshow
+        state.canSlideshow = controls.canSlideshow
+        state.imageView = controls.imageViewState
         state.logColors = controls.logColors
         if let settings = player()?.settings {
+            state.slideshowIntervalSecs = settings.slideshowIntervalSecs
             state.subtitleSize = settings.subtitleScale
             state.subtitleBackground = settings.subtitleBackground
             state.audioDevice = settings.audioDevice

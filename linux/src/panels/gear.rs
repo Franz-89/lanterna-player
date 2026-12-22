@@ -5,7 +5,8 @@
 
 use std::ops::Range;
 
-use lanterna_core::media::commands::{CommandContext, capabilities};
+use lanterna_core::ProjectionOverride;
+use lanterna_core::media::commands::{CommandCapabilities, CommandContext, capabilities};
 use lanterna_core::media::sleep::{SleepAction, SleepSetting};
 
 use super::about::Scroll;
@@ -36,15 +37,26 @@ pub enum GearView {
     Chapters,
     /// The sleep timer: what to wait for and what to do at the end.
     Sleep,
+    /// The turn of a picture.
+    Rotate,
+    /// The 360 mode of a picture.
+    View360,
+    /// How long a picture stays during the slideshow.
+    SlideshowInterval,
 }
 
 impl GearView {
     pub fn parent(self) -> Option<Self> {
         match self {
             Self::Root => None,
-            Self::Speed | Self::Subtitles | Self::Audio | Self::Chapters | Self::Sleep => {
-                Some(Self::Root)
-            }
+            Self::Speed
+            | Self::Subtitles
+            | Self::Audio
+            | Self::Chapters
+            | Self::Sleep
+            | Self::Rotate
+            | Self::View360
+            | Self::SlideshowInterval => Some(Self::Root),
             Self::SecondarySubtitles => Some(Self::Subtitles),
         }
     }
@@ -71,6 +83,14 @@ pub enum GearAction {
     SleepSetting(SleepSetting),
     /// What the sleep timer does when it ends.
     SleepAction(SleepAction),
+    /// Turns the picture to this many degrees clockwise.
+    Rotate(u32),
+    /// The 360 mode of the open file: `None` follows the file.
+    Projection(Option<ProjectionOverride>),
+    /// Back to the initial 360 view.
+    ResetView,
+    /// The seconds a picture stays during the slideshow.
+    SlideshowInterval(u32),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -158,6 +178,10 @@ enum ItemKey {
     Chapter(usize),
     SleepSetting(SleepSetting),
     SleepAction(SleepAction),
+    Rotate(u32),
+    Projection(u8),
+    ResetView,
+    SlideshowInterval(u32),
 }
 
 impl GearItem {
@@ -174,6 +198,15 @@ impl GearItem {
                 GearAction::Chapter { index, .. } => ItemKey::Chapter(*index),
                 GearAction::SleepSetting(setting) => ItemKey::SleepSetting(*setting),
                 GearAction::SleepAction(action) => ItemKey::SleepAction(*action),
+                GearAction::Rotate(degrees) => ItemKey::Rotate(*degrees),
+                GearAction::Projection(choice) => ItemKey::Projection(match choice {
+                    None => 0,
+                    Some(ProjectionOverride::Equirectangular { .. }) => 1,
+                    Some(ProjectionOverride::Equirectangular180 { .. }) => 2,
+                    Some(ProjectionOverride::Flat) => 3,
+                }),
+                GearAction::ResetView => ItemKey::ResetView,
+                GearAction::SlideshowInterval(secs) => ItemKey::SlideshowInterval(*secs),
             },
             ItemKind::Divider => return None,
         })
@@ -313,6 +346,15 @@ impl GearPanel {
                 state,
                 Some(GearView::SecondarySubtitles),
             );
+            return RefreshResult::StructureChanged;
+        }
+        let can = gear_capabilities(&state.menu);
+        if self.view == GearView::Rotate && !can.rotate {
+            self.switch_view(GearView::Root, state, Some(GearView::Rotate));
+            return RefreshResult::StructureChanged;
+        }
+        if self.view == GearView::View360 && !can.view360 {
+            self.switch_view(GearView::Root, state, Some(GearView::View360));
             return RefreshResult::StructureChanged;
         }
         let (title, items) = build_view(self.view, state);
@@ -671,8 +713,8 @@ impl GearPanel {
     }
 }
 
-/// The file allows subtitles.
-fn can_subtitles(s: &MenuState) -> bool {
+/// What the open file allows.
+fn gear_capabilities(s: &MenuState) -> CommandCapabilities {
     capabilities(&CommandContext {
         has_media: s.has_media,
         profile: s.profile,
@@ -681,7 +723,55 @@ fn can_subtitles(s: &MenuState) -> bool {
         pip: s.pip,
         playlist_count: s.playlist_count,
     })
-    .subtitles
+}
+
+/// The file allows subtitles.
+fn can_subtitles(s: &MenuState) -> bool {
+    gear_capabilities(s).subtitles
+}
+
+/// The name of the 360 mode the file is shown in.
+fn projection_summary(s: &MenuState) -> String {
+    menus::projection_choices()
+        .into_iter()
+        .find(|(choice, _, _)| *choice == s.projection)
+        .map_or_else(
+            || i18n::projection_auto().to_owned(),
+            |(_, _, label)| label.to_owned(),
+        )
+}
+
+/// The rows of the 360 page: the modes, and the way back to the first view while it is a sphere.
+fn view360_entries(s: &MenuState) -> Vec<GearItem> {
+    let mut items: Vec<GearItem> = menus::projection_choices()
+        .into_iter()
+        .map(|(choice, _, label)| GearItem {
+            label: label.to_owned(),
+            enabled: true,
+            kind: ItemKind::Action {
+                action: GearAction::Projection(choice),
+                radio: true,
+                checked: s.projection == choice,
+            },
+        })
+        .collect();
+    if s.is_360 {
+        items.push(GearItem {
+            label: String::new(),
+            enabled: false,
+            kind: ItemKind::Divider,
+        });
+        items.push(GearItem {
+            label: i18n::reset_view().to_owned(),
+            enabled: true,
+            kind: ItemKind::Action {
+                action: GearAction::ResetView,
+                radio: false,
+                checked: false,
+            },
+        });
+    }
+    items
 }
 
 fn subtitle_summary(s: &MenuState) -> String {
@@ -782,6 +872,8 @@ fn items_from_entries(entries: Vec<Entry>) -> Vec<GearItem> {
                     Action::ShowOriginalSubtitle(id) => GearAction::ShowOriginal(id),
                     Action::SleepSetting(setting) => GearAction::SleepSetting(setting),
                     Action::SleepAction(action) => GearAction::SleepAction(action),
+                    Action::Rotate(degrees) => GearAction::Rotate(degrees),
+                    Action::SlideshowInterval(secs) => GearAction::SlideshowInterval(secs),
                     _ => return None,
                 };
                 Some(GearItem {
@@ -804,11 +896,44 @@ fn build_view(view: GearView, g: &GearState) -> (Option<String>, Vec<GearItem>) 
     let s = &g.menu;
     let subtitles = can_subtitles(s);
     match view {
+        GearView::Root if s.profile.slideshow => {
+            let can = gear_capabilities(s);
+            let mut items = vec![GearItem {
+                label: i18n::text(Key::MenuRotate).to_string(),
+                enabled: can.rotate,
+                kind: ItemKind::Subpanel {
+                    target: GearView::Rotate,
+                    icon: Some(Icon::RotateRight),
+                    value: format!("{}\u{b0}", s.rotation),
+                },
+            }];
+            if s.profile.view360 {
+                items.push(GearItem {
+                    label: i18n::menu_360().to_string(),
+                    enabled: can.view360,
+                    kind: ItemKind::Subpanel {
+                        target: GearView::View360,
+                        icon: Some(Icon::View360),
+                        value: projection_summary(s),
+                    },
+                });
+            }
+            items.push(GearItem {
+                label: i18n::text(Key::SettingSlideshowInterval).to_string(),
+                enabled: true,
+                kind: ItemKind::Subpanel {
+                    target: GearView::SlideshowInterval,
+                    icon: Some(Icon::Timer),
+                    value: i18n::seek_step(s.slideshow_interval_secs),
+                },
+            });
+            (None, items)
+        }
         GearView::Root => {
             let mut items = vec![
                 GearItem {
                     label: i18n::menu_speed().to_string(),
-                    enabled: s.has_media,
+                    enabled: s.has_media && s.profile.speed,
                     kind: ItemKind::Subpanel {
                         target: GearView::Speed,
                         icon: Some(Icon::Speed),
@@ -858,6 +983,15 @@ fn build_view(view: GearView, g: &GearState) -> (Option<String>, Vec<GearItem>) 
             });
             (None, items)
         }
+        GearView::Rotate => (
+            Some(i18n::text(Key::MenuRotate).to_string()),
+            items_from_entries(menus::rotation_entries(s, gear_capabilities(s).rotate)),
+        ),
+        GearView::View360 => (Some(i18n::menu_360().to_string()), view360_entries(s)),
+        GearView::SlideshowInterval => (
+            Some(i18n::text(Key::SettingSlideshowInterval).to_string()),
+            items_from_entries(menus::slideshow_interval_entries(s.slideshow_interval_secs)),
+        ),
         GearView::Sleep => (
             Some(i18n::text(Key::MenuSleepTimer).to_string()),
             items_from_entries(menus::sleep_entries(&s.sleep)),

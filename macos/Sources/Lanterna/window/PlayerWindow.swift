@@ -111,6 +111,14 @@ final class PlayerWindow: NSWindow {
         setFrame(frame, display: true)
     }
 
+    /// A picture replaces a picture, or is turned: the window keeps its size and only learns the new shape.
+    func keepSize(forVideo size: NSSize) {
+        guard size.width > 0, size.height > 0 else { return }
+        videoSize = size
+        applyAspect()
+        if pipSaved != nil { refitPip() }
+    }
+
     /// The picture was turned a quarter: the window takes the new shape as when a file opens. With the custom size
     /// setting (which leaves the window alone for a new file) the window keeps its size as far as it can: its content
     /// box is refitted to the new shape around the same centre.

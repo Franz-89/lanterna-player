@@ -9,6 +9,7 @@ mod dialogs;
 mod draw;
 mod empty_state;
 mod i18n;
+mod image_mode;
 mod input;
 mod media_session;
 mod menus;
@@ -359,6 +360,7 @@ fn show(
                 let coded =
                     util::rotated_size((info.video_width, info.video_height), info.video_rotation);
                 let displayed = displayed_size(&size_controller);
+                sizing.begin_file(info.kind == MediaKind::Image);
                 sizing.load(
                     &window,
                     displayed.unwrap_or(coded),

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use lanterna_core::library::playlist::{OpenSelectionPolicy, prepare_open};
-use lanterna_core::media::formats::{AUDIO_EXTENSIONS, VIDEO_EXTENSIONS};
+use lanterna_core::media::formats::{AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS};
 
 use crate::i18n;
 
@@ -19,11 +19,16 @@ pub fn audio_suffixes() -> &'static [&'static str] {
     AUDIO_EXTENSIONS
 }
 
-/// The files to open from what was dropped, in the order received: every video and audio file and
-/// every folder (several become one playlist), or else the first file (the player then reports it
-/// as unplayable, as the Windows app does for a file it cannot open). Only the player looks inside
-/// a folder (an AVCHD card is played, any other folder is refused), so this stays cheap on the UI
-/// thread.
+/// Extensions the "Images" filter of the dialog accepts.
+pub fn image_suffixes() -> &'static [&'static str] {
+    IMAGE_EXTENSIONS
+}
+
+/// The files to open from what was dropped, in the order received: every video, audio and image
+/// file and every folder (several become one playlist), or else the first file (the player then
+/// reports it as unplayable, as the Windows app does for a file it cannot open). Only the player
+/// looks inside a folder (an AVCHD card is played, any other folder is refused), so this stays
+/// cheap on the UI thread.
 pub fn files_to_open(paths: &[PathBuf]) -> Vec<PathBuf> {
     let policy = OpenSelectionPolicy {
         media_first: true,
@@ -81,13 +86,20 @@ pub(crate) fn file_dialog(title: &str, filters: &[&gtk::FileFilter]) -> gtk::Fil
         .build()
 }
 
-/// The open dialog: "All media files" (the default), "Video", "Audio" and "All files".
+/// The open dialog: "All media files" (the default), "Video", "Audio", "Images" and "All files".
 pub fn dialog() -> gtk::FileDialog {
-    let media = filter(i18n::media_files(), &[video_suffixes(), audio_suffixes()]);
+    let media = filter(
+        i18n::media_files(),
+        &[video_suffixes(), audio_suffixes(), image_suffixes()],
+    );
     let video = filter(i18n::video_files(), &[video_suffixes()]);
     let audio = filter(i18n::audio_files(), &[audio_suffixes()]);
+    let images = filter(i18n::image_files(), &[image_suffixes()]);
     let all = all_files_filter();
-    file_dialog(i18n::open_dialog_title(), &[&media, &video, &audio, &all])
+    file_dialog(
+        i18n::open_dialog_title(),
+        &[&media, &video, &audio, &images, &all],
+    )
 }
 
 #[cfg(test)]

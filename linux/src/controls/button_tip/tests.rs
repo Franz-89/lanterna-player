@@ -7,7 +7,51 @@ fn tip(id: WidgetId, tweak: impl FnOnce(&mut ButtonState)) -> Option<String> {
         ..ButtonState::default()
     };
     tweak(&mut view);
-    tooltip_for_widget(id, &view, &input::tooltip_key)
+    tooltip_for_widget(id, &view, &|cmd| {
+        input::tooltip_key(cmd, input::KeyScope::Timed)
+    })
+}
+
+fn image_tip(id: WidgetId, tweak: impl FnOnce(&mut ButtonState)) -> Option<String> {
+    let mut view = ButtonState::default();
+    tweak(&mut view);
+    tooltip_for_widget(id, &view, &|cmd| {
+        input::tooltip_key(cmd, input::KeyScope::Image)
+    })
+}
+
+#[test]
+fn picture_buttons_name_what_they_do_with_the_key_of_the_picture_scope() {
+    i18n::set_language(Lang::En);
+    assert_eq!(
+        image_tip(WidgetId::Zoom, |_| {}).as_deref(),
+        Some("Actual size (z)")
+    );
+    assert_eq!(
+        image_tip(WidgetId::Zoom, |v| v.image_zoomed = true).as_deref(),
+        Some("Fit (z)")
+    );
+    assert_eq!(
+        image_tip(WidgetId::Rotate, |_| {}).as_deref(),
+        Some("Rotate clockwise (r)")
+    );
+    assert_eq!(
+        image_tip(WidgetId::Slideshow, |_| {}).as_deref(),
+        Some("Start slideshow (Space)")
+    );
+    assert_eq!(
+        image_tip(WidgetId::Slideshow, |v| v.slideshow = true).as_deref(),
+        Some("Stop slideshow (Space)")
+    );
+    // The arrows move through the folder in the picture scope.
+    assert_eq!(
+        image_tip(WidgetId::Previous, |_| {}).as_deref(),
+        Some("Previous file (\u{2190})")
+    );
+    assert_eq!(
+        image_tip(WidgetId::Next, |_| {}).as_deref(),
+        Some("Next file (\u{2192})")
+    );
 }
 
 #[test]

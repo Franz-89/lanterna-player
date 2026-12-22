@@ -43,6 +43,11 @@ impl Inner {
         self.close_gear();
         self.s.borrow_mut().profile = MediaProfile::default();
         self.leave_audio();
+        self.set_image_mode(false);
+        // The next picture opens a window of its own size, not the one that followed a picture.
+        if let Some(sizing) = crate::window::SIZING.with(|s| s.borrow().upgrade()) {
+            sizing.begin_file(false);
+        }
         self.forget_projection();
         self.cancel_click();
         self.hide_tooltip();

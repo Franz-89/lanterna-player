@@ -102,6 +102,11 @@ impl Inner {
         self.change_settings(|s| s.audio_device = name);
     }
 
+    /// The slideshow interval chosen in the gear panel or the menu, in seconds.
+    pub(crate) fn set_slideshow_interval(self: &Rc<Self>, secs: u32) {
+        self.change_settings(|s| s.slideshow_interval_secs = secs);
+    }
+
     /// "Clear list": forgets the recent files.
     pub(crate) fn clear_recent(self: &Rc<Self>) {
         self.controller.clear_recent();

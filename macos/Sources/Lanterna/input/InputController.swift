@@ -20,6 +20,8 @@ final class InputController {
     private var pressEvent: NSEvent?
     private var dragged = false
     private var pendingPause: DispatchWorkItem?
+    /// Where the pointer was at the last step of a drag that pans an enlarged picture; `nil` when none does.
+    private var panLast: NSPoint?
 
     // Scrolling and pinching
     private var scroll = ScrollTracker()
@@ -45,7 +47,8 @@ final class InputController {
     func keyDown(_ event: NSEvent) -> Bool {
         if window.firstResponder is NSText { return false }
         guard let action = KeyMap.action(
-            keyCode: event.keyCode, characters: event.charactersIgnoringModifiers, modifiers: event.modifierFlags)
+            keyCode: event.keyCode, characters: event.charactersIgnoringModifiers, modifiers: event.modifierFlags,
+            scope: controls.keyScope)
         else { return false }
         if event.isARepeat && !action.repeats { return true }
         return perform(action)
@@ -72,6 +75,7 @@ final class InputController {
             return true
         // The sleep timer works without a file too.
         case .cycleSleepTimer:
+            guard !controls.profile.slideshow else { return false }
             controls.series.cycleSleepTimer()
             return true
         case .pasteAddress:
@@ -80,16 +84,20 @@ final class InputController {
         case .showContextMenu:
             return showContextMenuFromKeyboard()
         case .skipChapter:
+            guard controls.profile.series else { return false }
             guard controls.hasMedia else { return false }
             controls.series.skipNow()
             return true
         case .markIntro:
+            guard controls.profile.series else { return false }
             guard controls.hasMedia else { return false }
             controls.series.markIntro()
             return true
         default: break
         }
         guard controls.hasMedia, let player = player() else { return false }
+        if action.scope == .image, !controls.isImageScope { return false }
+        guard Self.profileAllows(action, controls.profile) else { return false }
         if action.needs360 {
             guard controls.look.is360 else { return false }
             switch action {
@@ -138,9 +146,29 @@ final class InputController {
         case .toggleFillScreen: controls.toggleFillScreen()
         case .nextFile: controls.stepFile(forward: true)
         case .previousFile: controls.stepFile(forward: false)
+        case .toggleSlideshow: controls.toggleSlideshow()
+        case .imageToggleActualSize: controls.toggleImageActualSize()
+        case .imageZoom(let steps): controls.zoomImage(steps: steps)
+        case .imageResetView: controls.resetImageView()
+        case .rotateStep(let quarters): controls.rotateImage(by: quarters)
         case .toggleFullscreen, .leaveFullscreen, .togglePip, .skipChapter, .markIntro, .cycleSleepTimer, .pasteAddress, .showContextMenu, .look, .zoomView, .resetView: break
         }
         return true
+    }
+
+    /// Whether the open file has what the action works on (a picture has no timeline, volume, speed or subtitles).
+    static func profileAllows(_ action: KeyAction, _ profile: MediaProfile) -> Bool {
+        switch action {
+        case .togglePause: profile.playPause
+        case .seekStep, .seekSeconds, .seekPercent, .frameOrMinute: profile.timeline
+        case .frameStep: profile.frameStep
+        case .volumeStep, .toggleMute, .cycleAudio, .audioDelay, .toggleClearerDialogue: profile.volume
+        case .speedStep: profile.speed
+        case .cycleSubtitles, .toggleSubtitles, .subtitleDelay: profile.subtitles
+        case .repeatAb: profile.abLoop
+        case .toggleFillScreen: profile.fillScreen
+        default: true
+        }
     }
 
     private func seek(_ seconds: Double) {
@@ -259,6 +287,10 @@ final class InputController {
 
     func mouseDragged(_ event: NSEvent) {
         // On 360 video the drag looks around (also in fullscreen) instead of moving the window.
+        if panLast != nil {
+            panPicture(to: event.locationInWindow)
+            return
+        }
         if controls.look.isDragging {
             controls.look.dragMoved(to: event.locationInWindow)
             return
@@ -273,14 +305,66 @@ final class InputController {
             controls.look.dragMoved(to: event.locationInWindow)
             return
         }
+        // An enlarged picture is moved inside the window; a picture that fits moves the window like any video.
+        if controls.imageViewState?.pannable == true {
+            dragged = true
+            cancelPendingPause()
+            beginPan(from: press.locationInWindow)
+            panPicture(to: event.locationInWindow)
+            return
+        }
         guard !isFullScreen else { return }
         dragged = true
         cancelPendingPause()
         window.performDrag(with: press)
     }
 
+    // MARK: Pictures
+
+    /// A point of the window (`locationInWindow`) as the core wants it: physical pixels from the top left of the video.
+    private func imagePoint(_ location: NSPoint) -> ImagePoint? {
+        guard let view = window.contentView else { return nil }
+        return ImageRules.physicalPoint(
+            view.convert(location, from: nil), height: view.bounds.height, flipped: view.isFlipped,
+            backingScale: window.backingScaleFactor)
+    }
+
+    private func beginPan(from location: NSPoint) {
+        panLast = location
+        NSCursor.closedHand.push()
+    }
+
+    /// Moves the picture by what the pointer has moved since the last step.
+    private func panPicture(to location: NSPoint) {
+        guard let last = panLast else { return }
+        panLast = location
+        // `locationInWindow` has its y axis pointing up whatever the view does.
+        let move = ImageRules.physicalDelta(
+            CGSize(width: location.x - last.x, height: location.y - last.y),
+            flipped: false, backingScale: window.backingScaleFactor)
+        controls.panImage(dx: move.dx, dy: move.dy)
+    }
+
+    /// Ends a pan; false when none was going.
+    private func endPan() -> Bool {
+        guard panLast != nil else { return false }
+        panLast = nil
+        NSCursor.pop()
+        return true
+    }
+
+    /// The wheel or a smooth scroll over a picture zooms around the pointer: a notch is one step, a smooth scroll in
+    /// proportion to how far it goes. Momentum after the fingers lift is ignored.
+    private func scrollImage(_ event: NSEvent, up: CGFloat) {
+        guard up != 0, event.momentumPhase.isEmpty else { return }
+        let factor = event.hasPreciseScrollingDeltas
+            ? ImageRules.wheelFactor(points: up) : ImageRules.wheelFactor(notches: up > 0 ? 1 : -1)
+        controls.zoomImage(by: factor, at: imagePoint(event.locationInWindow))
+    }
+
     func mouseUp(_ event: NSEvent) {
         defer { pressEvent = nil }
+        if endPan() { return }
         if controls.look.endDrag(coast: true) { return }
         // A click on a file without click-to-pause pauses nothing.
         guard !dragged, pressEvent?.clickCount == 1, event.clickCount == 1, controls.hasMedia, controls.profile.clickToPause else { return }
@@ -310,7 +394,11 @@ final class InputController {
         let target = WheelTarget.of(
             is360: controls.look.is360,
             command: event.modifierFlags.contains(.command),
-            overVolumeControl: isOverVolumeControl(event))
+            overVolumeControl: isOverVolumeControl(event), isImage: controls.isImageScope)
+        if target == .imageZoom {
+            scrollImage(event, up: up)
+            return
+        }
         guard event.hasPreciseScrollingDeltas else {
             if up != 0 { applyWheel(target, steps: up > 0 ? 1 : -1) }
             return
@@ -336,6 +424,7 @@ final class InputController {
         switch target {
         case .zoom: controls.look.zoom(notches: Double(steps))
         case .volume: stepVolume(by: steps)
+        case .imageZoom: break
         }
     }
 
@@ -373,6 +462,11 @@ final class InputController {
     // MARK: Pinch
 
     func magnify(_ event: NSEvent) {
+        // On a picture the pinch zooms around the pointer.
+        if controls.isImageScope {
+            controls.zoomImage(by: 1 + Double(event.magnification), at: imagePoint(event.locationInWindow))
+            return
+        }
         // On 360 video the pinch zooms; fullscreen stays on the button, ⌃⌘F and the menu.
         if controls.hasMedia, controls.look.is360 {
             controls.look.zoom(factor: 1 + Double(event.magnification))

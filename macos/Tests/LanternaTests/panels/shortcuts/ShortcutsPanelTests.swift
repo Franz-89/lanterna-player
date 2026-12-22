@@ -1,4 +1,5 @@
 import AppKit
+import LanternaCore
 import Testing
 import XCTest
 @testable import Lanterna
@@ -26,8 +27,12 @@ import XCTest
         for b in KeyBindings.all {
             guard case .keyMap(let action) = b.handler else { continue }
             let chars: String? = if case .char(let c) = b.chord.key { c } else { nil }
-            let found = KeyMap.action(keyCode: b.chord.key.keyCode ?? 255, characters: chars, modifiers: b.chord.modifiers)
-            #expect(found == action, "\(b.chord.caps(spoken: false)) should be \(action)")
+            // The row holds in every mode its scope covers.
+            for active in [KeyScope.timed, .image] where keyScopeMatches(binding: b.scope, active: active) {
+                let found = KeyMap.action(
+                    keyCode: b.chord.key.keyCode ?? 255, characters: chars, modifiers: b.chord.modifiers, scope: active)
+                #expect(found == action, "\(b.chord.caps(spoken: false)) should be \(action) in \(active)")
+            }
         }
     }
 
@@ -53,14 +58,13 @@ import XCTest
         #expect(MenuKey.of(.shortcuts)?.key == String(UnicodeScalar(UInt32(NSF1FunctionKey))!))
     }
 
-    @Test func aChordDoesOneThing() {
-        var seen: [String: Key] = [:]
+    @Test func aChordDoesOneThingInEveryMode() {
         // Space and Return mean something else while the keyboard is on a bar control.
-        for b in KeyBindings.all {
-            if case .barFocus = b.handler { continue }
-            let id = "\(b.chord.modifiers.rawValue)-\(b.chord.key)"
-            if let other = seen[id] { #expect(other == b.text, "\(id) is bound to two different things") }
-            seen[id] = b.text
+        let bindings = KeyBindings.all.filter { if case .barFocus = $0.handler { false } else { true } }
+        for (i, a) in bindings.enumerated() {
+            for b in bindings[(i + 1)...] where a.chord == b.chord && keyScopeOverlaps(a: a.scope, b: b.scope) {
+                #expect(a.text == b.text, "\(a.chord.caps(spoken: false)) is bound to two different things in one mode")
+            }
         }
     }
 

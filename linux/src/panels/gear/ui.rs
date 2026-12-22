@@ -28,6 +28,10 @@ pub(crate) struct GearStatus {
     secondary: Option<i64>,
     chapter: Option<usize>,
     casting: bool,
+    rotation: u32,
+    projection: Option<lanterna_core::ProjectionOverride>,
+    is_360: bool,
+    slideshow_interval_secs: u32,
 }
 
 impl Inner {
@@ -71,6 +75,14 @@ impl Inner {
             secondary: st.secondary_subtitle_track,
             chapter: self.gear_chapter(st.position),
             casting: self.cast_active(),
+            rotation: self
+                .controller
+                .file_preferences()
+                .rotation
+                .unwrap_or_default(),
+            projection: self.s.borrow().proj_choice,
+            is_360: self.is_360(),
+            slideshow_interval_secs: self.controller.settings().slideshow_interval_secs,
         }
     }
 
@@ -128,7 +140,14 @@ impl Inner {
                 subtitle_current: st.subtitle_track,
                 secondary: self.secondary_menu_state(),
                 speed: st.speed,
-                is_360: s.projection.is_360(),
+                is_360: s.projection.is_360() && s.profile.view360,
+                projection: s.proj_choice,
+                rotation: self
+                    .controller
+                    .file_preferences()
+                    .rotation
+                    .unwrap_or_default(),
+                slideshow_interval_secs: self.controller.settings().slideshow_interval_secs,
                 pip: crate::pip::is_pip(),
                 profile: s.profile,
                 loading: s.loading > 0,
@@ -267,6 +286,10 @@ impl Inner {
             GearAction::Chapter { index, .. } => self.seek_to_chapter(index),
             GearAction::SleepSetting(setting) => self.set_sleep_timer(setting),
             GearAction::SleepAction(action) => self.set_sleep_action(action),
+            GearAction::Rotate(degrees) => self.rotate_video(degrees),
+            GearAction::Projection(choice) => self.set_projection_choice(choice),
+            GearAction::ResetView => self.reset_view(),
+            GearAction::SlideshowInterval(secs) => self.set_slideshow_interval(secs),
         }
     }
 

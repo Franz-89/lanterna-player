@@ -39,6 +39,27 @@ pub fn detail_lines(detail: &str) -> usize {
 }
 pub const SEEK_STEPS: [u32; 2] = [5, 10];
 pub const VOLUME_STEPS: [u32; 3] = [2, 5, 10];
+/// The slideshow intervals the settings offer, in seconds.
+pub const SLIDESHOW_INTERVALS: [u32; 7] = [2, 3, 5, 10, 20, 30, 60];
+
+/// The choices for the slideshow interval (seconds) and the index of `current`. A value that is
+/// not on the list is included in its sorted place and shown as it is.
+pub fn slideshow_interval_values(current: u32) -> (Vec<u32>, usize) {
+    let mut values = SLIDESHOW_INTERVALS.to_vec();
+    if let Some(index) = values.iter().position(|&v| v == current) {
+        (values, index)
+    } else {
+        let at = values.partition_point(|&v| v < current);
+        values.insert(at, current);
+        (values, at)
+    }
+}
+
+/// The labels of the slideshow interval choices and the index of `current`.
+pub fn slideshow_interval_options(current: u32) -> (Vec<String>, usize) {
+    let (values, selected) = slideshow_interval_values(current);
+    (values.into_iter().map(i18n::seek_step).collect(), selected)
+}
 /// The choices of the skip-intro row, in display order.
 pub(super) const SKIP_MODES: [(lanterna_core::SkipMode, i18n::Key); 3] = [
     (lanterna_core::SkipMode::Ask, i18n::Key::SkipModeAsk),

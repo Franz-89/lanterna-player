@@ -34,7 +34,8 @@ final class NowPlaying: NSObject {
             duration: info.duration, position: 0, paused: snapshot.paused, ended: false,
             speed: snapshot.speed,
             hasPrevious: pos.map { canStepInFolder(index: UInt32($0.index), count: UInt32($0.count), forward: false, repeat: .off) } ?? false,
-            hasNext: pos.map { canStepInFolder(index: UInt32($0.index), count: UInt32($0.count), forward: true, repeat: .off) } ?? false)
+            hasNext: pos.map { canStepInFolder(index: UInt32($0.index), count: UInt32($0.count), forward: true, repeat: .off) } ?? false,
+            profile: mediaProfile(kind: info.kind, duration: info.duration, image: info.image), slideshow: false)
         artwork = nil
         lastSent = nil
         publish()
@@ -51,6 +52,7 @@ final class NowPlaying: NSObject {
         snapshot.paused = state.paused
         snapshot.ended = state.eofReached
         snapshot.speed = state.speed
+        snapshot.slideshow = state.slideshow
         // A network video is read a second time only when the core says it can be (a finite, seekable file).
         previewAllowed = state.path == currentPath && state.addressPreview
         if previewAllowed, started, let info = pendingArtwork { requestArtwork(info) }
@@ -152,9 +154,12 @@ final class NowPlaying: NSObject {
         let c = MPRemoteCommandCenter.shared()
         let s = snapshot
         let enabled = s.hasMedia
-        for command in [c.playCommand, c.pauseCommand, c.togglePlayPauseCommand, c.changePlaybackPositionCommand,
-            c.skipForwardCommand, c.skipBackwardCommand]
-        where command.isEnabled != enabled { command.isEnabled = enabled }
+        let canPlay = enabled && s.profile.playPause, canSeek = enabled && s.profile.timeline
+        for command in [c.playCommand, c.pauseCommand, c.togglePlayPauseCommand] where command.isEnabled != canPlay {
+            command.isEnabled = canPlay
+        }
+        for command in [c.changePlaybackPositionCommand, c.skipForwardCommand, c.skipBackwardCommand]
+        where command.isEnabled != canSeek { command.isEnabled = canSeek }
         let next = s.hasMedia && s.hasNext, previous = s.hasMedia && s.hasPrevious
         if c.nextTrackCommand.isEnabled != next { c.nextTrackCommand.isEnabled = next }
         if c.previousTrackCommand.isEnabled != previous { c.previousTrackCommand.isEnabled = previous }
@@ -170,7 +175,7 @@ final class NowPlaying: NSObject {
         var info = NowPlayingModel.info(for: s) ?? [:]
         if let artwork { info[MPMediaItemPropertyArtwork] = artwork }
         center.nowPlayingInfo = info
-        center.playbackState = s.playing ? .playing : .paused
+        center.playbackState = s.playing || s.slideshow ? .playing : .paused
         lastSent = .init(at: now, position: s.position, playing: s.playing, speed: s.speed)
     }
 

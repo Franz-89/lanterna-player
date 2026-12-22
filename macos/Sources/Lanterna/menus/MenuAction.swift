@@ -109,6 +109,10 @@ enum MenuAction: Equatable {
     case sleepSetting(SleepSetting)
     /// What the sleep timer does when it ends.
     case sleepAction(SleepAction)
+    case previousFile, nextFile, toggleSlideshow
+    /// The seconds each picture shows in a slideshow.
+    case slideshowInterval(UInt32)
+    case imageFit, imageActualSize, imageZoomIn, imageZoomOut
 }
 
 /// The intro marking, for its submenu.
@@ -215,6 +219,14 @@ struct MenuState {
     var intro = IntroMenuState()
     /// The phone remote control is on.
     var remoteOn = false
+    /// Picture viewing: whether there is a file to step to either way, whether the slideshow runs or can start, its
+    /// interval and the zoom of the picture.
+    var hasPrevious = false
+    var hasNext = false
+    var slideshow = false
+    var canSlideshow = false
+    var slideshowIntervalSecs: UInt32 = 5
+    var imageView: ImageViewState?
 
     /// Which playback commands are available for this menu state.
     var capabilities: CommandCapabilities {

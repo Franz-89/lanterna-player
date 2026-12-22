@@ -78,8 +78,9 @@ fn every_binding_shows_up_exactly_once() {
         .flat_map(|g| &g.entries)
         .map(|e| e.alternatives.len())
         .sum();
-    // Only keys on the same physical key are folded: + and =, - and _, ? and /.
-    assert_eq!(chords, input::BINDINGS.len() - 3);
+    // Only keys on the same physical key are folded: + and =, - and _ (with and without Ctrl, in
+    // both the 360 and the picture topics), ? and /.
+    assert_eq!(chords, input::BINDINGS.len() - 7);
     assert!(
         groups
             .iter()

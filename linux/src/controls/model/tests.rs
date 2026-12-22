@@ -336,7 +336,7 @@ fn the_seek_knob_clears_its_neighbours_at_both_extremes() {
     ] {
         for width in min as u32..=theme::BAR_MAX_W as u32 {
             for expand in [0.0, 0.1, 0.5, 1.0] {
-                let mut l = compute_layout_params(&LayoutParams {
+                let mut l = layout::compute_layout_params(&LayoutParams {
                     mode,
                     width: width as f32,
                     cast: true,

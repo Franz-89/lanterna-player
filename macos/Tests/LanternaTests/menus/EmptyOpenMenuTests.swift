@@ -24,13 +24,15 @@ import Testing
         #expect(MediaFiles.pick(from: []) == nil)
     }
 
-    @Test func panelFiltersAreTheFourOfWindows() {
-        #expect(MediaFiles.Filter.allCases.map(\.title) == ["Tutti i file multimediali", "Video", "Audio", "Tutti i file"])
+    @Test func panelFiltersAreTheFiveOfWindows() {
+        #expect(MediaFiles.Filter.allCases.map(\.title) == ["Tutti i file multimediali", "Video", "Audio", "Immagini", "Tutti i file"])
         #expect(MediaFiles.Filter.all.contentTypes.isEmpty)
         #expect(MediaFiles.Filter.video.contentTypes.contains(.movie))
         #expect(!MediaFiles.Filter.video.contentTypes.contains(.audio))
         #expect(MediaFiles.Filter.audio.contentTypes.contains(.audio))
         #expect(MediaFiles.Filter.media.contentTypes.contains(.movie) && MediaFiles.Filter.media.contentTypes.contains(.audio))
+        #expect(MediaFiles.Filter.media.contentTypes.contains(.image) && MediaFiles.Filter.image.contentTypes.contains(.image))
+        #expect(!MediaFiles.Filter.image.contentTypes.contains(.movie))
     }
 }
 

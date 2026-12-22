@@ -7,6 +7,7 @@ enum MediaFiles {
     /// The core's lists (`core/src/media/formats.rs`, also used by the folder playlist), lowercase without the dot.
     static let videoExtensions: [String] = LanternaCore.videoExtensions()
     static let audioExtensions: [String] = LanternaCore.audioExtensions()
+    static let imageExtensions: [String] = LanternaCore.imageExtensions()
 
     /// The kind of a file by its extension; `nil` when it is neither.
     static func kind(of url: URL) -> MediaKind? { mediaKindOfPath(path: url.path) }
@@ -15,13 +16,14 @@ enum MediaFiles {
 
     /// What the open panel's file type menu offers, in this order.
     enum Filter: CaseIterable {
-        case media, video, audio, all
+        case media, video, audio, image, all
 
         var title: String {
             switch self {
             case .media: Strings.mediaFiles
             case .video: Strings.videoFiles
             case .audio: Strings.audioFiles
+            case .image: Strings.text(.imageFiles)
             case .all: Strings.allFiles
             }
         }
@@ -30,9 +32,12 @@ enum MediaFiles {
         /// extensions (some, like mkv or opus, may not be registered). Empty means every file.
         var contentTypes: [UTType] {
             switch self {
-            case .media: MediaFiles.types(.movie, MediaFiles.videoExtensions) + MediaFiles.types(.audio, MediaFiles.audioExtensions)
+            case .media:
+                MediaFiles.types(.movie, MediaFiles.videoExtensions) + MediaFiles.types(.audio, MediaFiles.audioExtensions)
+                    + MediaFiles.types(.image, MediaFiles.imageExtensions)
             case .video: MediaFiles.types(.movie, MediaFiles.videoExtensions)
             case .audio: MediaFiles.types(.audio, MediaFiles.audioExtensions)
+            case .image: MediaFiles.types(.image, MediaFiles.imageExtensions)
             case .all: []
             }
         }
