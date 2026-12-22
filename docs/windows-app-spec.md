@@ -58,6 +58,15 @@ Playback and shortcuts: `docs/agent/features/input-shortcuts.md`, `playback-engi
 - **Sleep timer.** Menu ▸ Playback ▸ **Timer di spegnimento**, or **T** to cycle off, 15, 30, 60, 90 minutes, end of this file, end of the playlist, off. The action is chosen in the same submenu: pause (default), close Lanterna, suspend the PC, shut the PC down. The volume fades over the last 10 s, or the last 10 s of the file, and the volume is given back when the timer is turned off or the action is pause; the saved volume is never the faded one. Suspend and shutdown always start a 30 s countdown dialog ("Annulla", the default button, and "Esegui ora"; an OSD count each second); Enter, Space, Esc or Annulla keeps the PC on, and a cancel is never overridden by the 30 s running out. The end-of-file timer disables automatic advance; the end-of-playlist timer plays the files through.
 - For live verification, run with `--verbose` and look in `lanterna.log` for `skip: prompt`, `skip: seeking to`, `next episode: button shown`, `next episode: cancelled`, `next episode: playing now`, `sleep timer: set to`, `sleep timer: ended` and `sleep timer: countdown`; for the intro by sound `intro: start marked at`, `intro: marking`, `intro: marked ... searching the other episodes`, `intro: <file> -> Some(Found {...})` (one per episode), `intro: found in N of M other episodes`, `intro: offering a-b s`, `intro: mark of <folder> cleared`. The sample episodes come from `tools/make-samples.sh` (`samples/series/`, and `samples/series-intro/` for the intro).
 
+## Pictures
+
+The picture rules are shared (`docs/core-spec.md`). On Windows:
+
+- Pictures are drawn by mpv into the same child window; the bar, keys and panels are the Windows ones. JPEG XR (`.jxr`, `.hdp`, `.wdp`, the format of Windows HDR screenshots) opens only here, decoded by the system.
+- A photo with a gain map is shown in HDR when the screen has HDR on: the app reads the SDR white level and `MaxLuminance` at load, when the display changes and when a window move ends.
+- Wheel zoom is at the pointer; there is no pinch handler.
+- Setup registers `Lanterna.ImageFile` for every picture extension: icon of the app, "Open with" and the Default apps page, never a default. SVG, SVGZ and PSD appear in "Open with" only.
+
 ## Insta360 previews
 
 Opening an Insta360 LRV explicitly from Explorer, the Open dialog, a drop, Recent files, or Continue watching shows a dark confirmation when the original is in the same folder. A split recording needs both `_00_` and `_10_` files. A single `_00_` file qualifies when it contains two usable lens tracks. **Play at full resolution** opens the `_00_` file. **Keep the preview** opens the LRV. A selection of several files is checked for the entry that starts playing.

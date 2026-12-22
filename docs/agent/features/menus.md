@@ -5,9 +5,9 @@ description: Context menu and application menus built from one plain-data model 
 tags: [menus, context-menu, menu-bar]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T22:23:47+01:00
+timestamp: 2026-12-22T22:34:35+01:00
 covers: [core/src/menu.rs, core/src/menu/**, macos/ffi/src/menu.rs, macos/ffi/src/menu/**, windows/src/menus.rs, windows/src/menus/**, macos/Sources/Lanterna/menus/**, macos/Tests/LanternaTests/menus/**, linux/src/menus.rs, linux/src/menus/**]
-src_hash: a8b5af484d7b
+src_hash: 53e66c631f56
 ---
 PURPOSE: every player action reachable from a menu: tracks, subtitles, speed and repeat, picture, 360, cast, speech, recent files, settings. Core decides what the menus list, in which order, what is on, checked or greyed and which keys stand beside an entry, and it builds the pages of the gear panel from the same lists; the apps draw them with native menus and run the action that is picked.
 ENTRY:
@@ -42,5 +42,6 @@ GOTCHAS:
 - `text_ids` must list every text the builders use: `the_list_of_texts_is_complete` checks it, and the apps' tests check that each is in the catalog.
 - `text_by_id` (Windows) and `text_named` (Linux) search by bisection: the generated names are in alphabetical order.
 - `Action` is repeated in macos/ffi/src/menu.rs as `MenuAction`: a new variant does not compile until it has its line there and in the match of each app.
+- macos/Tests/LanternaTests/menus/EmptyOpenMenuTests.swift also holds `FileAssociationTests`: `Info.plist` document types must reach every video, audio and picture extension, be viewers with rank `Alternate`, and the Mac lists must equal the core's (system/build-macos).
 CHANGE: new entry → a variant of `Action`, the entry in core/src/menu (its text in `shared/i18n` and in `text_ids`), its rule in `Availability` if it has one, its line in macos/ffi/src/menu.rs, and the action in the three apps (Windows `on_menu_action`, Linux `route` plus the GTK action, macOS `MainMenu.perform`). For the macOS menu bar also `MainMenu.install` and `MenuCommand`. Tests: core `menu::tests`; the apps test only their drawing.
 SEE: features/log-video, features/series-playback, features/network-playback, features/playback-statistics, features/input-shortcuts, features/shortcuts-panel, features/media-formats, features/tracks-subtitles, features/cast-ui-windows, features/speech-ui-windows, features/controls-bottom-bar, features/pip, features/phone-remote

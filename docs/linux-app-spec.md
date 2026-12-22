@@ -63,6 +63,14 @@ The Linux player: a native Rust app (`linux/`, crate `lanterna-linux`) built wit
 - Not supported: HDR files play tone-mapped to SDR in both video paths (the app gives mpv an 8-bit framebuffer GTK treats as sRGB, and the core sets no HDR option).
 - Real HDR output would need a float or 10-bit framebuffer tagged PQ/BT.2020 through GTK's colour-state API and Wayland colour management (GNOME 48 or later with HDR on, a GTK that enables it, a real HDR screen). None of this can be tested in the VM, so it is not built.
 
+## Pictures
+
+The picture rules are shared (`docs/core-spec.md`). On Linux:
+
+- Pinch on a touch screen or touchpad zooms at the pointer. A photo with a gain map stays SDR because there is no HDR output.
+- JPEG XR is not offered (the extensions exist only on Windows).
+- The `.desktop` file and the AppStream metadata list the MIME type of every picture extension (JPEG for `insp`, `mpo` and `jps`; `image/x-*` raw types for camera files). The list only offers Lanterna in "Open With": the file declares no default handler, so the user's choice is never changed. Extensions without a shared MIME type (`pam`, `jls`, `dpx`, `dcs`, `rwl`) are opened from "Open with" by name only.
+
 ## Rejected approaches
 
 - **mpv's own Wayland output (`vo=dmabuf-wayland`).** It is the fastest, but GTK has no way to hand mpv a subsurface, so it cannot be used inside a GTK window.

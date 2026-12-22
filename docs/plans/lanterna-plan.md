@@ -1668,15 +1668,18 @@ Still to do, found during this work:
 - Method: the gain map is applied by core on the processor, for the white and peak of the screen in use, and the result replaces the SDR picture that is shown first. Neither libplacebo nor our FFmpeg applies gain maps, and libultrahdr would be one more library.
 - [x] `image/hdr/`: JPEG with Ultra HDR, ISO 21496-1 and Apple gain maps; `ImageDetails.hdr`; tests, and one real Apple file
 - [x] Applied on HDR screens on Windows, SDR picture otherwise; screenshots stay SDR. 12 megapixels 0.9 s, 48 megapixels 2.9 s, both in the background
-- [ ] The same on macOS (CI green). Linux has no HDR output yet, so it shows the SDR picture
+- [x] The same on macOS (CI green). Linux has no HDR output yet, so it shows the SDR picture
 - [ ] HEIC gain maps (iPhone): core has no HEVC decoder; choose how to read them when a real sample is there
 - [ ] Verification on an HDR screen on Windows and macOS, with real Ultra HDR and iPhone photos
 
 ### 7.L Integration, documents and release
 
-- [ ] Windows installer: ProgID `Lanterna.ImageFile` from `IMAGE_EXTENSIONS`, "Apri con", `associations.rs` language refresh, `test-install.ps1`; default-app choice as decided in 7.0
-- [ ] macOS `Info.plist` image document types; Linux MIME table, `.desktop` `MimeType`, metainfo; their consistency tests extended to `IMAGE_EXTENSIONS`
-- [ ] Text in the ten languages (Codex), `docs/core-spec.md`, the three app specs, `docs/user-checks.md`, `domain/parity-matrix`, `domain/glossary`, `domain/lifecycles`
+- Default app: Lanterna is offered for pictures ("Open with", default apps page) and never sets itself as default; SVG and PSD only in "Open with".
+- [x] Windows installer: ProgID `Lanterna.ImageFile` from `IMAGE_EXTENSIONS`, "Apri con", `associations.rs` language refresh, `test-install.ps1` extended
+- [ ] `test-install.ps1` run on a real installation, outside the Claude container
+- [x] macOS `Info.plist` image document types; Linux MIME table, `.desktop` `MimeType`, metainfo; their consistency tests extended to `IMAGE_EXTENSIONS`
+- [x] Text in the ten languages (Codex), `docs/core-spec.md`, the three app specs, `docs/user-checks.md`, `domain/parity-matrix`, `domain/glossary`, `domain/lifecycles`
+- Size of `lanterna.exe`: 19.5 MB, about 6 MB before the pictures (the video libraries beside it are 58 MB). Main parts, estimated from the linker map: JPEG XL 2.2 MB, a second JPEG XL decoder that rawler requires 1.2 MB, SVG 1.5 MB, camera RAW 1.1 MB, JPEG 0.6 MB. Using only rawler's JPEG XL decoder would save 2 to 3 MB; its speed is not measured, so both stay for now.
 - [ ] Final check: tests and clippy on the three platforms, 3.O usability test, times and memory recorded here
 - [ ] Release, website (format counts, FAQ) and release notes
 

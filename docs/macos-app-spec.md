@@ -33,6 +33,14 @@ The macOS player: a native Swift + AppKit app (`macos/`) built on `lanterna-core
 - **Context menu from the keyboard.** ⇧F10 (fn on a laptop), the Menu key of a PC keyboard and ⌃↩ open the right-click menu by the focused control or in the middle of the video.
 - **Statistics** (Video ▸ Statistics, ⌘I): the settings glass panel reused with read-only rows in the Windows order, refreshed once a second only while it is open, with a copy button; it stays open when the file changes and closes when opening fails.
 
+## Pictures
+
+The picture rules are shared (`docs/core-spec.md`). On the Mac:
+
+- Pinch with the trackpad zooms at the pointer. Menu items show no key for Space, Z and R: they would clash with menu key equivalents.
+- HDR photos use the EDR layer: a gain-map photo is rendered for the headroom of the screen it is on, and goes back to SDR for captures.
+- `Info.plist` lists an `Image` document type (viewer, rank `Alternate`) with `public.image`, `public.camera-raw-image` and the UTI of each extension of `IMAGE_EXTENSIONS`, declared here for those the system lacks; Lanterna is offered in Open With and never becomes the default. The test in `EmptyOpenMenuTests.swift` keeps it in step with the core list.
+
 ## Rejected approaches
 
 - **mpv's own output into our `NSView` (`wid` with `vo=gpu-next` and MoltenVK).** It would have left the core unchanged, but mpv on macOS ignores `wid` and opens its own window; the render API passed the blur, live resize, native fullscreen and input checks.
