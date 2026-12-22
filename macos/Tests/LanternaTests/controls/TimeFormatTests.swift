@@ -41,17 +41,22 @@ final class GeometryTests: XCTestCase {
     }
 
     func testArguments() {
-        XCTAssertNil(Geometry.parseArguments(["Lanterna"]).file)
+        XCTAssertTrue(Geometry.parseArguments(["Lanterna"]).files.isEmpty)
         let parsed = Geometry.parseArguments(["Lanterna", "-psn_0_1", "a.mp4", "--measure"])
-        XCTAssertEqual(parsed.file, "a.mp4")
+        XCTAssertEqual(parsed.files, ["a.mp4"])
         XCTAssertTrue(parsed.measure)
         XCTAssertFalse(Geometry.parseArguments(["Lanterna", "b.mkv"]).measure)
     }
 
+    func testSeveralFilesMakeAPlaylist() {
+        let parsed = Geometry.parseArguments(["Lanterna", "a.mkv", "--measure", "b.mkv", "-AppleLanguages", "(it)", "c.mkv"])
+        XCTAssertEqual(parsed.files, ["a.mkv", "b.mkv", "c.mkv"])
+    }
+
     func testSystemOptionValuesAreNotTheFile() {
-        XCTAssertNil(Geometry.parseArguments(["Lanterna", "-AppleLanguages", "(it)"]).file)
-        XCTAssertNil(Geometry.parseArguments(["Lanterna", "-NSDocumentRevisionsDebugMode", "YES"]).file)
-        XCTAssertEqual(Geometry.parseArguments(["Lanterna", "-AppleLanguages", "(it)", "a.mp4"]).file, "a.mp4")
+        XCTAssertTrue(Geometry.parseArguments(["Lanterna", "-AppleLanguages", "(it)"]).files.isEmpty)
+        XCTAssertTrue(Geometry.parseArguments(["Lanterna", "-NSDocumentRevisionsDebugMode", "YES"]).files.isEmpty)
+        XCTAssertEqual(Geometry.parseArguments(["Lanterna", "-AppleLanguages", "(it)", "a.mp4"]).files, ["a.mp4"])
     }
 }
 

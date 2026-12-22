@@ -5,7 +5,7 @@ description: What differs between the Windows, macOS and Linux apps today, which
 tags: [parity, platforms]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T13:38:09+01:00
+timestamp: 2026-12-22T15:53:07+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -20,7 +20,6 @@ GOTCHAS:
 - Open gaps (fix on the named platform):
   - Image mode (features/image-mode) is on all three. JPEG XR opens on Windows only: it is the format of Windows HDR screenshots and the system decodes it; elsewhere it would take one more C library (jxrlib) for files that hardly exist there. By design: macOS menu items show no key for Space, Z and R (they would clash with menu key equivalents), and pinch zooms a picture on macOS and Linux only. The zoom factors, zoom message, rotation step, actual-size step and the window-size rule (including after audio and a Custom window shaped by the user) are core's and equal on all three apps; a 360 file opens a window of its panorama's shape on all three. macOS and Linux live checks are open. Linux under software GL (llvmpipe) shows black grid lines on a photo zoomed to a non-integer scale because mpv's default Lanczos scaler misrenders there (plain mpv does the same; other scalers are clean), not an app defect.
   - Open dialog: Linux takes one file (`pick_file` in linux/src/dialogs/ui.rs calls `FileDialog::open`); Windows and macOS take several and make a playlist.
-  - Command line: macOS plays only the first file given (macos app/CommandArguments.swift); Windows and Linux make a playlist of all.
   - Phone remote control: all three have the menu entry, panel, session and commands. macOS and Linux ask for consent before each start as Windows does, but have no public-network detection and no firewall flow. Behind a dialog or sheet macOS and Linux act only on play/pause, seek, volume and mute from the phone; Windows has no such guard. The macOS context menu holds the entry only while a file is open, because that menu's Playback submenu is off without one.
   - Series playback and "Mark the intro" (Playback ▸ Series intro, Shift+X; the intro found by sound in the other episodes of the folder) are on all three apps. The intro fingerprint (`media::intro`) is core. macOS shows the clock as `1:05` in "Mark intro end here (started at 1:05)" where Windows writes `01:05`, and its menu bar copy of the start entry carries no ⇧X hint.
   - macOS has no processor-check or CPU-limit rows in Settings: translation needs an Apple chip (`noAppleChip` in macos panels/settings/SettingsRows.swift); Windows and Linux show the processor check.

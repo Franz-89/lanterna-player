@@ -87,7 +87,7 @@ final class AppFixture {
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         setenv("HOME", home.path, 1)
         let startup = Startup()
-        startup.begin(file: nil)
+        startup.begin(files: [])
         delegate = AppDelegate(initialFile: nil, measure: false, startup: startup)
         delegate.integratesWithSystem = false
         delegate.systemRecents = systemRecents
