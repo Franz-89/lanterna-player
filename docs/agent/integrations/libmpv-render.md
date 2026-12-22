@@ -5,12 +5,12 @@ description: How hosts draw video through libmpv's OpenGL render API (macOS, Lin
 tags: [libmpv, render, opengl, video]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T03:05:16+01:00
+timestamp: 2026-12-22T08:34:43+01:00
 covers: [core/src/engine/mpv/render.rs, core/src/engine/player/render.rs, core/tests/rendering.rs, core/tests/integration/render.rs]
-src_hash: d66cd7490008
+src_hash: 6cad93050acd
 ---
 PURPOSE: Two ways to put mpv's picture on screen. Windows gives mpv a child window (`wid`, `vo=gpu-next`). macOS and Linux cannot (mpv ignores `wid` on macOS; GTK cannot hand mpv a surface), so they own a GL surface and ask mpv to render into its framebuffer each frame (`PlayerConfig::render_api = true`, `vo=libmpv`). Core exposes that mode as a small, platform-neutral API.
-ENTRY: `Player::attach_gl_renderer`, `render_frame`, `report_swap`, `detach_renderer` (core/src/engine/player/render.rs); `GlRenderContext` (core/src/engine/mpv/render.rs); hosts: linux/src/video/glarea.rs, linux/src/video/offload.rs, macos/Sources/Lanterna/video/{GLRenderer,GLVideoLayer}.swift, macos/ffi/src/player.rs
+ENTRY: `Player::attach_gl_renderer`, `render_frame`, `render_still` (a screenshot, engine/player/still.rs), `report_swap`, `detach_renderer` (core/src/engine/player/render.rs); `GlRenderContext` (core/src/engine/mpv/render.rs); hosts: linux/src/video/glarea.rs, linux/src/video/offload.rs, macos/Sources/Lanterna/video/{GLRenderer,GLVideoLayer}.swift, macos/ffi/src/player.rs
 FLOW:
 1. Host creates the player with `render_api = true` (no `wid`). Until a renderer is attached mpv holds the video output back; the file still opens and reports `FileLoaded`.
 2. On the GL thread with the context current, before `open`: `attach_gl_renderer(host)` → `GlRenderContext::new` (`mpv_render_context_create`, api type `opengl`, `get_proc_address` → `RenderHost::get_proc_address`, update callback → `RenderHost::on_frame_ready`). Errors: `InvalidArgument` when `render_api` is off or a renderer is attached; `Unsupported` when the libmpv has no render symbols.
@@ -19,7 +19,7 @@ FLOW:
 5. Teardown, GL thread with context current, before `shutdown`: `detach_renderer()` → clears the host, unregisters the update callback (waits for a running one), clears the `active` gate, frees the context. After it returns the host is never called again. Not callable from inside a `RenderHost` callback.
 6. `shutdown`/`Drop` frees a forgotten renderer but without a current GL context: always detach first.
 DATA:
-- `RenderHost` (trait in core/src/engine/player/types.rs): `get_proc_address(name) -> u64` (0 when missing), `on_frame_ready()`; the same trait is a foreign trait in macos/ffi (`HostAdapter`).
+- `RenderHost` (trait in core/src/engine/player/types.rs): `get_proc_address(name) -> u64` (0 when missing), `on_frame_ready()`, `save_still(still, path) -> bool` (the host draws and writes a screenshot, features/screenshots); the same trait is a foreign trait in macos/ffi (`HostAdapter`).
 - `GlRenderCallbacks` (boxed closures) live in `RenderShared { callbacks, active }`; its address is the libmpv context pointer and stays alive until after unregistering.
 - `Shared.render` (context slot) and `Shared.render_host` are mutexes; `render` is declared before `mpv` so it drops first.
 - Platform runtime settings through `Player::set_mpv_property`/`mpv_property` (text): macOS switches `target-trc`, `target-prim`, `target-peak`, `dither-depth` for HDR on an EDR screen and reads `video-params/gamma` (`macos/Sources/Lanterna/video/HDR.swift`).
@@ -29,7 +29,7 @@ RULES:
 - `render_frame` calls `update()` before `render()`; a bad target (`width`/`height` <= 0 or `fbo` < 0) is `InvalidArgument`; no renderer → `InvalidArgument`.
 - `glFenceSync` is answered with a stub that creates nothing and `vd-lavc-dr=no` is set: libmpv 0.40/0.41 leak one fence per rendered frame in render-API mode (mpv issue 17217; with Mesa virgl each fence is a file descriptor and the process dies after about 35 s). Remove only when every shipped libmpv has the upstream fix.
 - Panics in host callbacks are caught (`catch_unwind`); the update trampoline takes the `active` lock so it cannot run after `free`.
-- The render API renderer (`vo=gpu` code path) ignores mpv's `lut` and `image-lut` (only `gpu-next` honours them) but runs user hook shaders (`glsl-shaders`), which is how log colour conversion reaches macOS and Linux (features/log-video). That path was verified with `vo=gpu` on Windows as a stand-in; no macOS or Linux GL build ran it.
+- The render API renderer (`vo=gpu` code path) ignores mpv's `lut` and `image-lut` (only `gpu-next` honours them) but runs user hook shaders (`glsl-shaders`), which is how log colour conversion reaches macOS and Linux (features/log-video). `core/tests/integration/still.rs` checks the converted pixels on macOS.
 GOTCHAS:
 - `flip_y`: Linux `GtkGLArea` and macOS `CAOpenGLLayer` framebuffers arrive upside down for GL, so the host passes `true`; offscreen 360 targets and the Linux dmabuf path pass `false`.
 - A render-mode file needs audio to load without a renderer in tests (the 360 samples include a silent track for this).

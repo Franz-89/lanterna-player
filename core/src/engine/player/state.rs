@@ -233,6 +233,9 @@ pub(super) struct Shared {
     pub(super) v360: Mutex<V360>,
     /// Serialises changes of the 360 mode in mpv (hook thread and `set_projection`).
     pub(super) v360_apply: Mutex<()>,
+    /// Held while one of the options a screenshot changes for a moment (`still::is_still_option`) is read
+    /// to be put back, or set. Nothing else is locked under it.
+    pub(super) still_options: Mutex<()>,
     /// Path of the installed shader, in the form mpv takes.
     pub(super) shader_path: String,
     /// The view changed: the view thread must push it to mpv.

@@ -246,7 +246,7 @@ impl Shared {
                         v.active = false;
                         std::mem::take(&mut v.saved)
                     };
-                    restore_options(&self.mpv, &saved);
+                    self.restore_360_options(&saved);
                     self.on_leave_360_locked();
                 }
                 _ => {}
@@ -283,6 +283,7 @@ impl Shared {
 
     /// Sets the mpv options a sphere needs and returns the values to restore afterwards.
     fn force_360_options(&self) -> Vec<(&'static str, String)> {
+        let _options = lock(&self.still_options);
         let saved: Vec<(&'static str, String)> = FORCED_OPTIONS
             .iter()
             // Leaving 360 keeps "Fill screen" off until the next toggle.
@@ -295,6 +296,11 @@ impl Shared {
             }
         }
         saved
+    }
+
+    fn restore_360_options(&self, saved: &[(&'static str, String)]) {
+        let _options = lock(&self.still_options);
+        restore_options(&self.mpv, saved);
     }
 
     fn activate_360(&self, opts: &str) {
@@ -318,7 +324,7 @@ impl Shared {
             }
             Err(e) => {
                 log::error!("cannot enable the 360 shader: {e}");
-                restore_options(&self.mpv, &saved);
+                self.restore_360_options(&saved);
             }
         }
     }
@@ -334,7 +340,7 @@ impl Shared {
             v.active = false;
             std::mem::take(&mut v.saved)
         };
-        restore_options(&self.mpv, &saved);
+        self.restore_360_options(&saved);
     }
 
     /// Applies `f` to the view of a 360 video (clamped) and wakes the view thread. No-op otherwise.

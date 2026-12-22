@@ -58,15 +58,6 @@ final class SpherePass {
     /// Whether the texture is 16-bit float.
     var isFloat = false
 
-    /// The texture size for a video of `video` pixels: the video's size, shrunk to fit `limit`.
-    static func textureSize(video: CGSize, limit: Int32) -> (width: Int32, height: Int32) {
-        let w = max(Int32(video.width.rounded()), 1), h = max(Int32(video.height.rounded()), 1)
-        let cap = max(limit, 1)
-        guard w > cap || h > cap else { return (w, h) }
-        let k = Double(cap) / Double(max(w, h))
-        return (max(Int32((Double(w) * k).rounded()), 1), max(Int32((Double(h) * k).rounded()), 1))
-    }
-
     /// Makes the offscreen target ready for a video of `video` pixels, 16-bit float per channel when `float`
     /// (the HDR picture on an EDR layer), else 8-bit. Recreated only when its size or format changes.
     /// False when the pass cannot work (the caller draws the picture flat).
@@ -75,7 +66,9 @@ final class SpherePass {
         if program == 0, !build() { broken = true; return false }
         var limit: GLint = 4096
         glGetIntegerv(GLenum(GL_MAX_TEXTURE_SIZE), &limit)
-        let wanted = Self.textureSize(video: video, limit: limit)
+        let side = { (length: CGFloat) in UInt32(max(length.rounded(), 1)) }
+        let fitted = textureSize(width: side(video.width), height: side(video.height), limit: UInt32(max(limit, 1)))
+        let wanted = (width: Int32(fitted.width), height: Int32(fitted.height))
         if wanted != size || texture == 0 || float != isFloat { return resize(wanted, float: float) }
         return true
     }
@@ -137,5 +130,15 @@ final class SpherePass {
         framebuffer = 0; texture = 0; vao = 0; program = 0
         size = (0, 0)
         isFloat = false
+    }
+}
+
+@available(macOS, deprecated: 10.14, message: "OpenGL is deprecated; mpv's render API on macOS still uses it")
+extension SpherePass.Parameters {
+    /// Where the player looks now, on `projection` (its `shownProjection()`).
+    init(player: Player, projection: Projection, level: Bool) {
+        self.init(
+            view: player.view(), stereo: projection.stereo, coverageH: projection.coverageH, coverageV: projection.coverageV,
+            lenses: projection.lenses, eac: projection.eac, level: level)
     }
 }

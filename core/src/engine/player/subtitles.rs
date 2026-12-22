@@ -224,8 +224,11 @@ impl Shared {
             }
             other => other?,
         }
-        self.mpv
-            .set_property_bool("file-local-options/secondary-sub-visibility", true)?;
+        {
+            let _options = lock(&self.still_options);
+            self.mpv
+                .set_property_bool("file-local-options/secondary-sub-visibility", true)?;
+        }
         self.update_secondary_position(prefs, self.subtitle_bottom_position())
     }
 

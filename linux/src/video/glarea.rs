@@ -13,9 +13,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use gtk::glib::{self, SendWeakRef};
 use gtk::prelude::*;
-use lanterna_core::{Player, RenderHost};
+use lanterna_core::{Player, RenderHost, Still};
 
-use super::Hooks;
+use super::still::{self, Picture, Stills};
+use super::{Hooks, VideoFrame};
 use crate::video::gl;
 use crate::video::gl::{Clear, ClearColor, GetIntegerv, GlLoader};
 use crate::view360::sphere;
@@ -29,12 +30,17 @@ pub struct GlAreaView {
 
 struct Inner {
     area: gtk::GLArea,
+    frame: glib::WeakRef<VideoFrame>,
     player: RefCell<Option<Arc<Player>>>,
     /// GL entry points, resolved when the area is realized.
     gl: RefCell<Option<Gl>>,
     /// The second pass of 360 video, created with the GL entry points.
     sphere: RefCell<Option<SpherePass>>,
     attached: Cell<bool>,
+    /// Set when the renderer goes away, for a thread that waits for a still.
+    closed: RefCell<Arc<AtomicBool>>,
+    /// The size GTK's buffer had at the last draw, in device pixels.
+    surface: Cell<(i32, i32)>,
     /// A redraw has been requested and not rendered yet: further frame signals need not queue another.
     redraw_pending: Arc<AtomicBool>,
     /// New frame, renderer attached, video impossible (no GL context, renderer not attached).
@@ -49,8 +55,9 @@ struct Gl {
 }
 
 impl GlAreaView {
-    /// Creates the area; `hooks` says when frames are drawn and whether the renderer attached.
-    pub fn new(hooks: Hooks) -> GlAreaView {
+    /// Creates the area for `frame`; `hooks` says when frames are drawn and whether the renderer
+    /// attached.
+    pub fn new(frame: &VideoFrame, hooks: Hooks) -> GlAreaView {
         let area = gtk::GLArea::builder()
             .auto_render(false)
             .has_depth_buffer(false)
@@ -64,13 +71,22 @@ impl GlAreaView {
         area.add_css_class("lanterna-surface");
         let inner = Rc::new(Inner {
             area,
+            frame: frame.downgrade(),
             player: RefCell::new(None),
             gl: RefCell::new(None),
             sphere: RefCell::new(None),
             attached: Cell::new(false),
+            closed: RefCell::default(),
+            surface: Cell::new((0, 0)),
             redraw_pending: Arc::new(AtomicBool::new(false)),
             hooks,
         });
+        let weak = Rc::downgrade(&inner);
+        frame.set_still_handler(Some(Rc::new(move |still| {
+            weak.upgrade()
+                .ok_or_else(|| "the video area is gone".to_owned())
+                .and_then(|inner| inner.draw_still(still))
+        })));
         let view = GlAreaView { inner };
         view.connect_signals();
         view
@@ -158,8 +174,11 @@ impl Inner {
         {
             eprintln!("lanterna: cannot choose the video buffer format: {e}");
         }
+        let closed = Arc::new(AtomicBool::new(false));
+        *self.closed.borrow_mut() = closed.clone();
         let host = Arc::new(Host {
             loader,
+            stills: Stills::new(self.frame.clone().into(), closed),
             area: self.area.downgrade().into(),
             redraw_pending: self.redraw_pending.clone(),
         });
@@ -179,6 +198,7 @@ impl Inner {
     }
 
     fn release(&self) {
+        self.closed.borrow().store(true, Ordering::Release);
         if self.attached.replace(false)
             && let Some(player) = self.player.borrow().as_ref()
         {
@@ -191,6 +211,22 @@ impl Inner {
             pass.free();
         }
         *self.gl.borrow_mut() = None;
+    }
+
+    /// Draws a still for a screenshot, outside GTK's frame cycle; the area then draws again.
+    fn draw_still(&self, still: Still) -> Result<Picture, String> {
+        let gl = self.gl.borrow();
+        let player = self.player.borrow();
+        let (Some(gl), Some(player), true) = (gl.as_ref(), player.as_ref(), self.attached.get())
+        else {
+            return Err("the video is not drawn".into());
+        };
+        self.area.make_current();
+        let mut pass = self.sphere.borrow_mut();
+        let (surface, video) = (self.surface.get(), self.hooks.video_size.get());
+        let picture = still::draw(&gl.loader, player, pass.as_mut(), still, surface, video);
+        self.area.queue_render();
+        picture
     }
 
     fn render(&self) {
@@ -212,6 +248,7 @@ impl Inner {
                 (gl.get_integerv)(gl::VIEWPORT, viewport.as_mut_ptr());
             }
             let (width, height) = (viewport[2], viewport[3]);
+            self.surface.set((width, height));
             let done = |new_frame: bool| {
                 if new_frame {
                     player.report_swap();
@@ -232,7 +269,14 @@ impl Inner {
                 && !pass.is_broken()
             {
                 let video = self.hooks.video_size.get();
-                match pass.render(player, view, video, framebuffer, (width, height), false) {
+                match pass.render(
+                    view,
+                    video,
+                    framebuffer,
+                    (width, height),
+                    false,
+                    |fbo, w, h| player.render_frame(fbo, w, h, false),
+                ) {
                     Ok(new_frame) => {
                         done(new_frame);
                         return;
@@ -261,6 +305,7 @@ impl Inner {
 /// What mpv needs from GTK: GL function addresses, and a way to ask for a redraw.
 struct Host {
     loader: Arc<GlLoader>,
+    stills: Stills,
     area: SendWeakRef<gtk::GLArea>,
     redraw_pending: Arc<AtomicBool>,
 }
@@ -268,6 +313,10 @@ struct Host {
 impl RenderHost for Host {
     fn get_proc_address(&self, name: String) -> u64 {
         self.loader.address(&name) as u64
+    }
+
+    fn save_still(&self, still: Still, path: String) -> bool {
+        self.stills.save(still, &path)
     }
 
     fn on_frame_ready(&self) {

@@ -224,6 +224,12 @@ impl Player {
             .map(|e| lc::media::log_video::reason_of(&e))
     }
 
+    /// Returns once mpv puts out the picture with the log colours that are set (2 s at most): read its
+    /// `video-out-params` only then. Not on the OpenGL thread.
+    pub fn wait_for_log_colors(&self) {
+        self.inner.wait_for_log_colors();
+    }
+
     /// The rotation in the file's own metadata, before the user's.
     pub fn source_rotation(&self) -> Res<u32> {
         Ok(self.inner.source_rotation()?)

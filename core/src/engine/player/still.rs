@@ -1,0 +1,296 @@
+//! Screenshots: the picture as a PNG file.
+//!
+//! The sphere of a 360 video and the conversion of a log recording are drawn by the renderer, not by the
+//! decoder. mpv draws both when it has a window of its own, so its own capture holds them. A host that
+//! draws through the render API ([`RenderHost`]) projects the sphere itself, and mpv's capture there is
+//! made from the decoded frame alone, not even turned upright: for those pictures the host draws the
+//! still ([`RenderHost::save_still`], [`Player::render_still`]).
+
+use std::sync::mpsc::TryRecvError;
+
+use super::*;
+
+/// A picture the host has to draw for a screenshot ([`RenderHost::save_still`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Still {
+    /// The 360 view as it is on screen, at the size of the host's surface.
+    View,
+    /// The whole frame at the size it is shown at without scaling (aspect and rotation applied).
+    Frame { width: u32, height: u32 },
+}
+
+/// Who draws the picture of a screenshot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Capture {
+    /// mpv's `screenshot-to-file` with this mode.
+    Mpv(&'static str),
+    Host(Still),
+}
+
+/// Subtitles stay out of every screenshot; mpv's `video` capture leaves them out by itself.
+const NO_SUBTITLES: [(&str, &str); 2] =
+    [("sub-visibility", "no"), ("secondary-sub-visibility", "no")];
+
+/// Colours of an ordinary screen: a host may have mpv draw for an HDR one.
+const SCREEN_COLOURS: [(&str, &str); 4] = [
+    ("target-trc", "auto"),
+    ("target-prim", "auto"),
+    ("target-peak", "auto"),
+    ("dither-depth", "auto"),
+];
+
+/// How long a change of the log colours may take to reach the picture: at the end of a file mpv decodes the
+/// frame again, which takes some tenths of a second.
+const LOG_COLORS_PATIENCE: Duration = Duration::from_secs(2);
+
+/// Whether a still gives this mpv option another value for a moment ([`Player::render_still`]): whoever sets
+/// one holds [`Shared::still_options`].
+pub(super) fn is_still_option(name: &str) -> bool {
+    [&NO_SUBTITLES[..], &SCREEN_COLOURS, &view360::FORCED_OPTIONS]
+        .iter()
+        .any(|list| list.iter().any(|(option, _)| *option == name))
+}
+
+/// mpv options with other values for as long as this lives. Dropping it puts the previous values back,
+/// also when what it was made for fails.
+struct Held<'a> {
+    mpv: &'a Mpv,
+    before: Vec<(&'static str, String)>,
+}
+
+impl<'a> Held<'a> {
+    fn new(mpv: &'a Mpv, options: &[(&'static str, &'static str)]) -> Held<'a> {
+        let mut held = Held {
+            mpv,
+            before: Vec::new(),
+        };
+        for &(name, value) in options {
+            // An option this libmpv does not have has nothing to hide.
+            let Ok(before) = mpv.get_property_string(name) else {
+                continue;
+            };
+            if before == value {
+                continue;
+            }
+            match mpv.set_property_string(name, value) {
+                Ok(()) => held.before.push((name, before)),
+                Err(e) => log::warn!("cannot set {name}={value} for the screenshot: {e}"),
+            }
+        }
+        held
+    }
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        for (name, value) in self.before.drain(..).rev() {
+            if let Err(e) = self.mpv.set_property_string(name, &value) {
+                log::warn!("cannot set {name} back to {value} after the screenshot: {e}");
+            }
+        }
+    }
+}
+
+/// The size of a frame shown without scaling, from mpv's `video-out-params`: `dw` x `dh` have the aspect
+/// applied but not the rotation.
+fn upright_size(dw: i64, dh: i64, rotate: i64) -> Option<(u32, u32)> {
+    let (w, h) = (u32::try_from(dw).ok()?, u32::try_from(dh).ok()?);
+    if w == 0 || h == 0 {
+        return None;
+    }
+    Some(if rotate.rem_euclid(180) == 90 {
+        (h, w)
+    } else {
+        (w, h)
+    })
+}
+
+impl Shared {
+    /// Waits until mpv shows the picture with the log colours that are set. The hook works at once, the
+    /// filter that retags the picture only with the next frame it passes; between the two the colours are
+    /// neither the old nor the new ones. Never on the GL thread, nor with the file lock held.
+    pub(super) fn wait_for_log_colors(&self) {
+        let began = Instant::now();
+        let read = |name: &str| self.mpv.get_property_string(name).ok();
+        while began.elapsed() < LOG_COLORS_PATIENCE && !self.stop.load(Ordering::SeqCst) {
+            let filter = lock(&self.log).has_filter();
+            let Some(shown) = read("video-out-params/gamma") else {
+                return;
+            };
+            let wanted = if filter {
+                Some("bt.1886".to_owned())
+            } else {
+                read("video-params/gamma")
+            };
+            if wanted.is_none_or(|wanted| wanted == shown) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// The size of the picture on screen shown without scaling; an error before there is one.
+    fn upright_frame(&self, rotate: i64) -> Result<(u32, u32)> {
+        let read = |name: &str| self.mpv.get_property_i64(name).unwrap_or(0);
+        upright_size(
+            read("video-out-params/dw"),
+            read("video-out-params/dh"),
+            rotate,
+        )
+        .ok_or_else(|| CoreError::InvalidArgument("there is no picture to save".into()))
+    }
+
+    fn capture(&self) -> Result<Capture> {
+        let rotate = self
+            .mpv
+            .get_property_i64("video-out-params/rotate")
+            .unwrap_or(0);
+        if lock(&self.v360).active {
+            // `video` would render the view at the size of the merged source (8192x1344 for a GoPro
+            // MAX: 10 s or more to encode, and a strip cut out of the sphere). The picture on screen is
+            // what the user wants.
+            if !self.render_api {
+                return Ok(Capture::Mpv("window"));
+            }
+            self.upright_frame(rotate)?;
+            return Ok(Capture::Host(Still::View));
+        }
+        let from_decoder = rotate == 0 && lock(&self.log).choice.is_off();
+        // A picture file stays with mpv: its zoom follows the size mpv draws at, which a still changes.
+        let video = lock(&self.file).kind == Some(MediaKind::Video);
+        if !self.render_api || !video || from_decoder {
+            return Ok(Capture::Mpv("video"));
+        }
+        let (width, height) = self.upright_frame(rotate)?;
+        Ok(Capture::Host(Still::Frame { width, height }))
+    }
+
+    fn save_picture(&self, path: &str) -> Result<()> {
+        let generation = lock(&self.file).generation;
+        self.wait_for_log_colors();
+        match self.capture()? {
+            Capture::Mpv(mode) => {
+                let _options = lock(&self.still_options);
+                let _held = (mode == "window").then(|| Held::new(&self.mpv, &NO_SUBTITLES));
+                self.mpv.command(&["screenshot-to-file", path, mode])
+            }
+            Capture::Host(still) => {
+                // The lock is not kept: the host's GL thread takes it to draw.
+                let host = lock(&self.render_host)
+                    .clone()
+                    .ok_or_else(|| CoreError::InvalidArgument("no renderer attached".into()))?;
+                if !host.save_still(still, path.to_owned()) {
+                    return Err(CoreError::Io("the picture could not be drawn".into()));
+                }
+                if lock(&self.file).generation != generation {
+                    return Err(CoreError::Io("another file was opened meanwhile".into()));
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+impl Player {
+    /// Saves the current picture (without subtitles) to `path`: the view on screen while a 360 video is
+    /// shown as a sphere, else the whole frame at its own size, with the log colours if they are on.
+    /// Either a complete picture is in the file when this returns `Ok`, or an error comes back and no
+    /// file is left (never an empty one). Not on the GL thread of a `render_api` host: it waits for it.
+    pub fn screenshot(&self, path: &Path) -> Result<()> {
+        let p = path_str(path)?;
+        let s = self.alive()?;
+        let result = s.save_picture(p);
+        let written = std::fs::metadata(path).map_or(0, |m| m.len());
+        if result.is_ok() && written > 0 {
+            return Ok(());
+        }
+        let _ = std::fs::remove_file(path);
+        log::warn!("screenshot not saved: {result:?}, {written} bytes written");
+        result.and(Err(CoreError::Io(
+            "the screenshot file was not written".into(),
+        )))
+    }
+
+    /// Draws `still` for a screenshot into framebuffer `fbo` (`width` x `height` pixels, first row at the
+    /// top): the current frame in the colours of an ordinary screen, without subtitles; a
+    /// [`Still::Frame`] also without the zoom, pan and crop of the window. For a [`Still::View`] this is
+    /// the flat picture the host then projects. Call it like [`Player::render_frame`], from
+    /// [`RenderHost::save_still`]'s work on the GL thread. The options it changes are back when it
+    /// returns; the host then draws its surface again.
+    ///
+    /// mpv answers a change of these options only after its video thread, and that one may be waiting for
+    /// this thread to take a frame. Another thread therefore changes them, while this one takes the frames.
+    pub fn render_still(&self, still: Still, fbo: i32, width: i32, height: i32) -> Result<()> {
+        let s = self.alive()?;
+        let place: &[_] = match still {
+            Still::View => &[],
+            Still::Frame { .. } => &view360::FORCED_OPTIONS,
+        };
+        std::thread::scope(|scope| {
+            let (changed, ready) = channel::<()>();
+            let (finish, drawn) = channel::<()>();
+            let options = scope.spawn(move || {
+                let _options = lock(&s.still_options);
+                let _held = [&NO_SUBTITLES[..], &SCREEN_COLOURS, place]
+                    .map(|options| Held::new(&s.mpv, options));
+                let _ = changed.send(());
+                // Until the picture is drawn, or the drawing side is gone.
+                let _ = drawn.recv();
+            });
+            while matches!(ready.try_recv(), Err(TryRecvError::Empty)) {
+                s.take_frame();
+            }
+            let result = self.draw_still(still, fbo, width, height);
+            drop(finish);
+            while !options.is_finished() {
+                s.take_frame();
+            }
+            result
+        })
+    }
+
+    fn draw_still(&self, still: Still, fbo: i32, width: i32, height: i32) -> Result<()> {
+        let draw = |width, height| -> Result<()> {
+            if self.render_frame(fbo, width, height, false)? {
+                self.report_swap();
+            }
+            Ok(())
+        };
+        if matches!(still, Still::Frame { .. }) {
+            // mpv reads the options of the picture's place again when the size of the target changes.
+            let small = if (width, height) == (16, 16) { 8 } else { 16 };
+            draw(width.min(small), height.min(small))?;
+        }
+        draw(width, height)
+    }
+}
+
+impl Shared {
+    /// Takes the frame mpv may be waiting to have drawn, else rests for a moment. GL thread.
+    fn take_frame(&self) {
+        if let Some(ctx) = lock(&self.render).as_ref()
+            && ctx.update()
+        {
+            match ctx.take_frame() {
+                Ok(()) => return ctx.report_swap(),
+                Err(e) => log::warn!("cannot take a video frame: {e}"),
+            }
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::upright_size;
+
+    #[test]
+    fn a_turned_frame_swaps_its_sides() {
+        assert_eq!(upright_size(1920, 1080, 0), Some((1920, 1080)));
+        assert_eq!(upright_size(1920, 1080, 180), Some((1920, 1080)));
+        assert_eq!(upright_size(1920, 1080, 90), Some((1080, 1920)));
+        assert_eq!(upright_size(1920, 1080, 270), Some((1080, 1920)));
+        assert_eq!(upright_size(0, 1080, 0), None);
+        assert_eq!(upright_size(-1, 1080, 0), None);
+    }
+}

@@ -611,8 +611,11 @@ impl Shared {
         } else {
             let key = source_key(Path::new(&path)).ok();
             let prefs = self.file_preferences(key.as_deref());
-            if let Err(e) = self.mpv.set_property_string("sub-visibility", "yes") {
-                log::warn!("cannot restore subtitle visibility: {e}");
+            {
+                let _options = lock(&self.still_options);
+                if let Err(e) = self.mpv.set_property_string("sub-visibility", "yes") {
+                    log::warn!("cannot restore subtitle visibility: {e}");
+                }
             }
             self.apply_file_preferences(prefs);
             if !f.carry_speed {

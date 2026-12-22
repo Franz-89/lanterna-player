@@ -37,6 +37,7 @@ use crate::video360::view360::ViewState;
 use crate::video360::view360::{self, FORCED_OPTIONS, shader_opts};
 use options::{bitstream_output, spdif_codecs};
 pub use statistics::PlaybackStatistics;
+pub use still::Still;
 pub use subtitles::{SECONDARY_SUBTITLE_MAX_POSITION, SECONDARY_SUBTITLE_POSITION};
 pub use transport::VOLUME_MAX;
 
@@ -63,6 +64,7 @@ mod render;
 mod speed_watch;
 mod state;
 mod statistics;
+mod still;
 mod subtitle_style;
 mod subtitles;
 mod transport;
@@ -329,6 +331,7 @@ impl Player {
                 dynamic: None,
             }),
             v360_apply: Mutex::new(()),
+            still_options: Mutex::new(()),
             shader_path,
             view_dirty: Mutex::new(false),
             view_cv: Condvar::new(),

@@ -5,16 +5,16 @@ description: Conversion of log-recorded camera video (S-Log3, V-Log, D-Log, Appl
 tags: [video, color, log, lut]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T03:05:16+01:00
+timestamp: 2026-12-22T08:34:43+01:00
 covers: [core/src/media/log_video.rs, core/src/media/log_video/**, core/src/engine/player/log_colors.rs]
-src_hash: 03396ad690b4
+src_hash: fb5000e23a19
 ---
 PURPOSE: footage shot in a camera log curve looks flat and grey; the user picks the camera format (or a .cube file) in Video > Log colors and the picture is shown in Rec.709. One choice at a time, remembered per file, never automatic. Video files only (`MediaProfile::log_colors`).
 ENTRY: `Player::set_log_colors` / `Player::log_colors` (`core/src/engine/player/log_colors.rs`); `LogColors` (Off, Profile(`LogProfile`), Lut(path)) in `core/src/media/log_video.rs`; menus in `windows/src/menus/menu/build.rs`, `linux/src/menus/build.rs`, `macos/Sources/Lanterna/menus/MenuModel.swift`.
 FLOW:
 1. Menu action → `set_log_colors(choice)` on the engine worker (Windows `App::set_log_colors`, Linux `Controller::set_log_colors`, macOS `PlayerController.setLogColors`).
 2. `Shared::show_log_colors` → `shader::builtin(profile, SourceRange)` or `shader::lut(&Cube)` text → `cache::store` (`<data dir>/log-shaders/<fnv1a64>.glsl`, atomic write, newest 12 kept, never the hook in use, stale `.tmp` leftovers swept) → `Shared::edit_shader_list`: `glsl-shaders` read and written back as a node array under one lock (Log hook first; the 360 shader in `level.rs` uses the same function, so paths keep every character).
-3. Same step: `vf add @lanterna-log:format=primaries=bt.709:gamma=bt.1886` retags the picture as Rec.709, so file tags (bt709, bt2020, hlg, pq) cause no second tone mapping.
+3. Same step: `vf add @lanterna-log:format=primaries=bt.709:gamma=bt.1886:light=display:sig-peak=1` retags the picture as Rec.709, so file tags (bt709, bt2020, hlg, pq) cause no second tone mapping (mpv 0.41 keeps the HLG/PQ light and peak unless they are named; 0.42 resets them).
 4. Off → hook and filter removed. Error → hook list and filter both back to the previous state, `Err` returned (menus show `log_colors_lut_error`). A failed load (`EndFileReason::Error`) clears both.
 5. Load: `restore_log_colors` (from `on_preloaded`) applies the remembered choice for videos only; a missing or bad .cube → plays without it, `on_log_colors_unavailable(file, reason)` after `on_file_loaded`.
 6. `sync_log_range` runs on every change of `video-params/colorlevels`, `pixelformat` and `hw-pixelformat`: an unknown range (`auto`) is left alone; a built-in hook written for another range or depth is replaced. The variant starts at limited, 10 bit for each load (not inherited from the previous file).
@@ -30,9 +30,11 @@ RULES:
 - `.cube` parser (`cube.rs`) bounds: opened non-blocking and checked as a regular file on the handle (a pipe or device is refused), at most 4 tokens read per line, file ≤ 32 MiB, 3D size 2..=65, 1D size 2..=16384; BOM, CRLF, comments, TITLE, DOMAIN_MIN/MAX; malformed → `CubeError` with line number before mpv sees it.
 - Both Sony gamuts are offered: S-Gamut3 and S-Gamut3.Cine differ visibly on saturated greens and subtly on skin.
 GOTCHAS:
-- Windows screenshots (`screenshot-to-file ... video`) include the hook and show Rec.709 signal values (no display transfer). macOS and Linux screenshots save the unconverted picture (their path reads the frame without the hook). Seek-preview thumbnails (headless mpv) and cast (ffmpeg) are unconverted.
+- Windows screenshots (`screenshot-to-file ... video`) include the hook and show Rec.709 signal values (no display transfer). On macOS and Linux the host draws the frame for the file, with the hook (features/screenshots). Seek-preview thumbnails (headless mpv) and cast (ffmpeg) are unconverted.
 - Until mpv reports the range and pixel format of a load, the hook is the limited 10-bit variant; the first frame can show it.
-- macOS: `GLRenderer` reads `video-out-params/gamma` (after the retag) and re-decides the output when the conversion changes, so an HLG/PQ clip converted to SDR leaves EDR.
+- The hook works at once, the retag filter only with the next frame it passes; paused at the end of a file mpv decodes the last frame again, which takes some tenths of a second with the picture half converted. `Player::wait_for_log_colors` ends when the filter's output is there.
+- `FILTER` falls back to `max-luma=203` for an mpv without `sig-peak`.
+- macOS: `PlayerController.setLogColors` calls `waitForLogColors` before it reports, else the output is chosen from the old curve and stays wrong on a still frame. `GLRenderer` reads `video-out-params/gamma` (after the retag) and re-decides the output when the conversion changes, so an HLG/PQ clip converted to SDR leaves EDR.
 - Texture format name is `rgba16` (unorm); `rgba16f` is not recognised.
 CHANGE: new camera format → `LogProfile` variant (`curves.rs` constants with source, `gamut.rs` primaries if new, `shader.rs` decode), `ALL`, ids, i18n none (label is a name), reference test in `core/src/media/log_video/tests.rs`; verify `cargo test -p lanterna-core --lib log_video` and `cargo test -p lanterna-core --test rendering log` (Windows, real window; checks grey-card values, range variants, per-file memory, bad .cube, hw decoding kept).
 SEE: features/menus, features/resume-recent, features/video-360, integrations/libmpv-render, features/thumbnails, features/playback-engine, features/i18n, domain/parity-matrix
