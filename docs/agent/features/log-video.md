@@ -5,7 +5,7 @@ description: Conversion of log-recorded camera video (S-Log3, V-Log, D-Log, Appl
 tags: [video, color, log, lut]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T14:27:28+01:00
+timestamp: 2026-12-22T21:15:44+01:00
 covers: [core/src/media/log_video.rs, core/src/media/log_video/**, core/src/engine/player/log_colors.rs]
 src_hash: 5a2b2ea2f6c8
 ---
@@ -17,7 +17,7 @@ FLOW:
 3. Same step: `vf add @lanterna-log:format=primaries=bt.709:gamma=bt.1886:light=display:sig-peak=1` retags the picture as Rec.709, so file tags (bt709, bt2020, hlg, pq) cause no second tone mapping (mpv 0.41 keeps the HLG/PQ light and peak unless they are named; 0.42 resets them).
 4. Off → hook and filter removed. Error → hook list and filter both back to the previous state, `Err` returned (menus show `log_colors_lut_error`). A failed load (`EndFileReason::Error`) clears both.
 5. Load: `restore_log_colors` (from `on_preloaded`) applies the remembered choice for videos only; a missing or bad .cube → plays without it, `on_log_colors_unavailable(file, reason)` after `on_file_loaded`.
-6. `sync_log_range` runs on every change of `video-params/colorlevels`, `pixelformat` and `hw-pixelformat`: an unknown range (`auto`) is left alone; a built-in hook written for another range or depth is replaced. The variant starts at limited, 10 bit for each load (not inherited from the previous file).
+6. `sync_log_range` runs right after `on_file_loaded` and on every change of `video-params/colorlevels`, `pixelformat` and `hw-pixelformat`: an unknown range (`auto`) is left alone; a built-in hook written for another range or depth is replaced. The variant starts at limited, 10 bit for each load (not inherited from the previous file).
 7. `set_log_colors_for_load(loaded_at, ..)` / `set_log_colors_for_generation(..)` drop a choice made for a file that was replaced (menu actions and file dialogs capture the load first). `Player::log_colors()` is the choice on the picture now; the remembered one stays in the resume store (a missing table reads Off, picking it again loads it).
 DATA: `ResumeEntry.log_colors` (`LogColors::id()`: `off` is not stored, profile id `slog3`, `slog3cine`, `vlog`, `dlog`, `applelog`, or `lut:<path>`); unknown ids load as text and read as Off. State in `Shared.log` (`LogApplied`).
 CONTRACT: `LogProfile::ALL` order = menu order; `LogProfile::label()` names are the makers' own, not translated. `convert(profile, signal)` is the CPU reference of the shader. UniFFI: `Player.log_colors()`, `Player.set_log_colors(id) -> Option<String>` (reason), `log_color_formats()`, listener `on_log_colors_unavailable`. i18n keys `menu_log_colors`, `log_colors_off`, `menu_log_colors_lut`, `lut_files`, `load_lut_title`, `osd_log_colors`, `log_colors_lut_error`, `log_colors_lut_missing`, `log_colors_lut_not_found` (the apps' words for an empty reason: `reason_of` returns "" when the .cube file is not there, so no system error text is shown).

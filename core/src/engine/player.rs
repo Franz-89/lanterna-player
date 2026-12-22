@@ -353,6 +353,7 @@ impl Player {
             state: Mutex::new(state),
             subtitle_bottom: AtomicI64::new(-1),
             bitstream_declined: AtomicBool::new(false),
+            output_is_bitstream: AtomicBool::new(false),
             file: Mutex::new(FileCtx::default()),
             resume: Mutex::new(ResumeStore::load(&config.data_dir)),
             dialogue_filter: Mutex::new(dialogue_filter),

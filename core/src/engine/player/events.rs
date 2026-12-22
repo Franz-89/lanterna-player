@@ -316,6 +316,12 @@ impl Shared {
     }
 
     fn on_property(&self, name: &str, value: &MpvNode) -> bool {
+        // Kept also while a clip plays: the next file starts from what the output is then.
+        if name == "audio-out-params/format" {
+            let passthrough = bitstream_output(value.as_str()) && !self.output_is_null();
+            self.output_is_bitstream
+                .store(passthrough, Ordering::SeqCst);
+        }
         if self.motion_event(name, value) {
             return false;
         }
@@ -365,8 +371,8 @@ impl Shared {
                 ("volume", MpvNode::Double(_)) => st.volume = lock(&self.volume).user(),
                 ("mute", MpvNode::Flag(v)) => st.muted = *v,
                 ("speed", MpvNode::Double(v)) => st.speed = *v,
-                ("audio-out-params/format", value) => {
-                    let passthrough = bitstream_output(value.as_str()) && !self.output_is_null();
+                ("audio-out-params/format", _) => {
+                    let passthrough = self.output_is_bitstream.load(Ordering::SeqCst);
                     if passthrough == st.audio_passthrough {
                         return false;
                     }
@@ -485,11 +491,20 @@ impl Shared {
     }
 
     /// FILE_LOADED publishes the information prepared by the hook unless another load superseded it.
+    ///
+    /// mpv's playback thread now opens the decoders and the audio output (about 100 ms), and every
+    /// call to it waits for them. So what the listener needs was read in the hook or observed, and
+    /// mpv is asked only for a file that has something to put back.
     fn on_file_loaded(&self) {
         let loaded_at = Instant::now();
         let info = {
             let mut f = lock(&self.file);
-            let Some(mut info) = f.pending.take() else {
+            let Some(PendingLoad {
+                mut info,
+                address_seekable,
+                address_preview,
+            }) = f.pending.take()
+            else {
                 return;
             };
             info.loaded_at = loaded_at;
@@ -536,20 +551,15 @@ impl Shared {
             if wake_image {
                 self.wake_view();
             }
-            let speed = self.mpv.get_property_f64("speed").unwrap_or(1.0);
-            let address_seekable =
-                f.address.is_some() && address::seekable(&self.mpv, info.duration);
-            let address_preview =
-                address_seekable && address::preview_allowed(&self.mpv, info.duration);
-            let output = self.mpv.get_property_string("audio-out-params/format").ok();
-            let passthrough = bitstream_output(output.as_deref()) && !self.output_is_null();
-            log::debug!(
-                "playback loaded: address={} seekable={} speed={speed}x audio_passthrough={passthrough}",
-                f.address.is_some(),
-                address_seekable
-            );
+            // No change is reported when the output stays as the previous file left it.
+            let passthrough = self.output_is_bitstream.load(Ordering::SeqCst);
             let mut st = lock(&self.state);
-            st.speed = speed;
+            log::debug!(
+                "playback loaded: address={} seekable={} speed={}x audio_passthrough={passthrough}",
+                f.address.is_some(),
+                address_seekable,
+                st.speed
+            );
             st.address_seekable = address_seekable;
             st.address_preview = address_preview;
             st.audio_passthrough = passthrough;
@@ -594,10 +604,14 @@ impl Shared {
                 .as_mut()
                 .and_then(|p| p.carried.take())
                 .or_else(|| f.returned.as_mut().and_then(|r| r.carried.take()));
+            let put_back = carried.is_some();
             if let Some(carried) = carried {
                 carried.apply(&self.mpv);
             }
-            if let Some(key) = f.key.as_deref() {
+            // Otherwise the tracks are the ones chosen in the hook.
+            if let Some(key) = f.key.as_deref()
+                && (put_back || lock(&self.resume).subtitle_preferences(key).has_tracks())
+            {
                 let (primary, secondary) = self.restore_subtitles(key, &f);
                 let mut st = lock(&self.state);
                 st.subtitle_track = primary;
@@ -606,9 +620,9 @@ impl Shared {
             (info, f.generation, f.log_notice.take())
         };
         let (info, generation, log_notice) = info;
+        self.call_listener("on_file_loaded", |l| l.on_file_loaded(info));
         // The picture exists now, so its declared range is known.
         self.sync_log_range();
-        self.call_listener("on_file_loaded", |l| l.on_file_loaded(info));
         if let Some((file, reason)) = log_notice {
             self.call_listener("on_log_colors_unavailable", |l| {
                 l.on_log_colors_unavailable(file, reason)

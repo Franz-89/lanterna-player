@@ -790,7 +790,16 @@ impl Shared {
         info.resume_position = resume.and(start);
         f.key = key;
         f.guard = start.map(|s| (s, Instant::now()));
-        f.pending = Some(info);
+        let address_seekable = f.address.is_some() && address::seekable(&self.mpv, info.duration);
+        let address_preview =
+            address_seekable && address::preview_allowed(&self.mpv, info.duration);
+        // mpv reports no change when the speed is the previous file's.
+        lock(&self.state).speed = self.mpv.get_property_f64("speed").unwrap_or(1.0);
+        f.pending = Some(PendingLoad {
+            info,
+            address_seekable,
+            address_preview,
+        });
         f.chosen = Some(choice);
     }
 }
