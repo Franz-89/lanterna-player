@@ -8,6 +8,7 @@ impl Shared {
     }
 
     pub(super) fn notify_state(&self) {
+        lock(&self.position_pace).notified(Instant::now());
         let snapshot = lock(&self.state).clone();
         self.call_listener("on_state_changed", |l| l.on_state_changed(snapshot));
     }
@@ -67,6 +68,10 @@ impl Shared {
                     None => Duration::from_millis(500),
                 }
             };
+            let timeout = match lock(&self.position_pace).wait(Instant::now()) {
+                Some(left) => timeout.min(left),
+                None => timeout,
+            };
             let timeout = match lock(&self.sharper).settle_at {
                 Some(at) => timeout.min(at.saturating_duration_since(Instant::now())),
                 None => timeout,
@@ -96,7 +101,10 @@ impl Shared {
                     ev => self.handle(ev, &mut dirty),
                 }
             }
-            if dirty || self.state_dirty.swap(false, Ordering::SeqCst) {
+            if dirty
+                || self.state_dirty.swap(false, Ordering::SeqCst)
+                || lock(&self.position_pace).flush_due(Instant::now())
+            {
                 self.notify_state();
             }
             self.check_slideshow();
@@ -271,6 +279,9 @@ impl Shared {
                     name.as_str(),
                     "aid" | AUDIO_SOURCE_CHANNELS | AUDIO_OUTPUT_CHANNELS
                 ) {
+                    if name == "aid" {
+                        lock(&self.file).bitstream.rearm();
+                    }
                     self.refresh_dialogue_filter();
                 }
             }
@@ -335,7 +346,7 @@ impl Shared {
                         f.generation
                     };
                     self.follow_level(generation, *v);
-                    return true;
+                    return lock(&self.position_pace).position_changed(Instant::now());
                 }
                 ("duration", MpvNode::Double(v)) => st.duration = *v,
                 ("pause", MpvNode::Flag(v)) => {

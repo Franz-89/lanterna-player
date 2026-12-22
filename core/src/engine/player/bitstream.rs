@@ -20,6 +20,19 @@ const OUTPUT_GRACE: Duration = Duration::from_secs(3);
 pub(super) struct BitstreamWatch {
     /// The pass-through decoder runs and no output is open yet, since when.
     waiting_since: Option<Instant>,
+    /// The first check of this load: a file whose audio is not a bitstream is settled once the
+    /// decoder had the grace time to start.
+    first_check: Option<Instant>,
+    /// The verdict is final for the loaded file: the reads stop until a new file, another audio
+    /// track or a retry (output device or option change).
+    settled: bool,
+}
+
+impl BitstreamWatch {
+    /// Judge again: the file, the audio track or the device changed.
+    pub(super) fn rearm(&mut self) {
+        *self = Self::default();
+    }
 }
 
 /// What mpv reports about the audio chain.
@@ -75,8 +88,12 @@ impl Shared {
     /// Called on every turn of the event loop; reads mpv only while the option is on, a file with
     /// audio is loaded and this load has not fallen back.
     pub(super) fn check_bitstream(&self) {
-        let loaded = lock(&self.file).loaded;
+        let (loaded, settled) = {
+            let f = lock(&self.file);
+            (f.loaded, f.bitstream.settled)
+        };
         if !loaded
+            || settled
             || self.bitstream_declined.load(Ordering::SeqCst)
             || !lock(&self.settings).audio_passthrough
         {
@@ -101,6 +118,12 @@ impl Shared {
             });
         let waited = {
             let mut f = lock(&self.file);
+            let first = *f.bitstream.first_check.get_or_insert_with(Instant::now);
+            if output == Some(Output::Device) && bitstream_decoder
+                || !bitstream_decoder && first.elapsed() >= OUTPUT_GRACE
+            {
+                f.bitstream.settled = true;
+            }
             if bitstream_decoder && output.is_none() {
                 f.bitstream
                     .waiting_since
@@ -144,10 +167,10 @@ impl Shared {
     /// must not lock `file` again. Lock order everywhere: `file`, then `dialogue_filter`, then
     /// `settings`; `check_bitstream` and `decode_instead_of_bitstream` take them one at a time.
     pub(super) fn retry_bitstream(&self, file: &mut FileCtx) {
+        file.bitstream.rearm();
         if !self.bitstream_declined.swap(false, Ordering::SeqCst) {
             return;
         }
-        file.bitstream.waiting_since = None;
         log::debug!("trying the audio bitstream again on the user's request");
         let codecs = spdif_codecs(lock(&self.settings).audio_passthrough);
         let _ = self.mpv.set_property_string("audio-spdif", codecs);
@@ -165,7 +188,7 @@ impl Shared {
 
     /// A new file starts: it tries the bitstream again.
     pub(super) fn reset_bitstream(&self) {
-        lock(&self.file).bitstream.waiting_since = None;
+        lock(&self.file).bitstream.rearm();
         if self.bitstream_declined.swap(false, Ordering::SeqCst) {
             let codecs = spdif_codecs(lock(&self.settings).audio_passthrough);
             let _ = self.mpv.set_property_string("audio-spdif", codecs);
@@ -185,6 +208,17 @@ mod tests {
             output,
             waited: Duration::from_secs(waited),
         }
+    }
+
+    #[test]
+    fn a_settled_watch_judges_again_after_a_rearm() {
+        let mut w = BitstreamWatch {
+            settled: true,
+            waiting_since: Some(Instant::now()),
+            first_check: Some(Instant::now()),
+        };
+        w.rearm();
+        assert!(!w.settled && w.waiting_since.is_none() && w.first_check.is_none());
     }
 
     #[test]
