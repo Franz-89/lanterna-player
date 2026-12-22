@@ -5,9 +5,9 @@ description: How core recognises still and animated images from their content, w
 tags: [core, image, formats, playback]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T07:35:05+01:00
-covers: [core/src/image.rs, core/src/image/**, core/src/engine/player/image_view.rs, core/tests/integration/image.rs, core/tests/fixtures/image/**]
-src_hash: 6771764df118
+timestamp: 2026-12-22T08:03:33+01:00
+covers: [core/src/image.rs, core/src/image/**, core/src/engine/player/image_view.rs, core/src/engine/player/refine.rs, core/tests/integration/image.rs, core/tests/fixtures/image/**]
+src_hash: a5e32428c61b
 ---
 PURPOSE: open photos and animations in the same window and mpv instance as videos, with rules of their own kept out of the video code.
 ENTRY: core/src/image/sniff.rs `sniff(path) → Option<Sniffed>`; format.rs `ImageFormat`, `format_of_path`; orientation.rs `rotation`; playback.rs `load_options`, `has_timeline`. Called by `Shared::load_plan` / `load_file` / `on_preloaded` (core/src/engine/player/load.rs).
@@ -25,6 +25,9 @@ CONTRACT:
 RULES:
 - Converted picture: mpv gets the cached file, everything apps see (path, title, playlist, statistics) is the original (`FileCtx::converted_from`); `ImageDetails.converted` tells. A failed conversion is logged and the original goes to mpv, which fails with the events of any damaged picture.
 - Converters (core/src/image/convert/): sizes checked before pixels are allocated, a decoder panic is an error, `CONVERTER_VERSION` goes up when their output changes. JPEG XL: colour written as `cICP` when PNG can name it, else `iCCP`; more than 8 bits → 16. SVG: long side 4096 (own size when larger, up to 8192), transparent background, references outside the file never followed (a UNC path would make Windows contact a server), system fonts loaded once and only for drawings with text.
+- Better rendering in place of the shown one (`swap_rendering`, core/src/engine/player/refine.rs): `video-add <file> select`, then `video-remove` of the one added before ∴ no new load, no event for apps. Zoom and pan do not move because `ImageViewCtrl::image_size` is a logical size: a picture of the same shape with other pixels only changes `rendering_ratio`. `visible_tracks` hides the added track. Dropped when `generation` changed or in a 360 view.
+- SVG: view still for 200 ms with more screen pixels than picture pixels → a worker draws it with the long side doubled as needed (core/src/image/sharper.rs: up to 16384 per side, 120 million pixels), never smaller again.
+- Slideshow: a worker converts the next entry while a picture is shown; a step that comes before it ends holds the slideshow until then (`Slideshow::release`) ∴ no conversion on the event thread, except after a shuffled list starts again.
 - Cache: 1 GiB, 30 days without use, least used first; pruning shared with thumbnails (core/src/common/file_cache.rs).
 - Fit shrinks big pictures and never enlarges small ones (mpv's own fit does ∴ negative `video-zoom`). Scale 1 = one image pixel per screen pixel. Zooming out ends in Fit; max = max(8, 32 × fit). Every load, rotation and return from 360 starts at Fit.
 - Zoom commands only store the view; the `lanterna-view` thread pushes it, so fast wheel and drag coalesce. First values are set in the preload hook ∴ a small picture never flashes enlarged.
@@ -42,7 +45,8 @@ RULES:
 GOTCHAS:
 - `video-params/rotate` holds EXIF plus the user's rotation, `dw`/`dh` are before rotation: swap once.
 - `vo=null` reports `osd-dimensions` 0x0: headless tests set the viewport with `Player::simulate_viewport`.
-- Lock order: `file` → `v360_apply` → `image_view`; nothing locks `file` while holding `v360_apply`.
+- Lock order: `file` → `v360_apply` → `image_view`; nothing locks `file` while holding `v360_apply`. `sharper` and `prefetch` are leaf locks.
+- Picture workers hold the player weakly and are never joined: shutdown does not wait for them.
 - mpv's `image` track flag is no for animations and for one of the two tracks of animated AVIF ∴ sniffed result comes first.
 - GIF data has no lengths to jump by: whole file is read, up to `MAX_GIF_BYTES`; past it duration and frame count are None.
 - `BufReader::seek` drops its buffer: short skips go through `seek_rel`, which stays in the buffer.

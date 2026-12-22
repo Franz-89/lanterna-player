@@ -30,7 +30,37 @@ pub(crate) struct Prepared {
 /// Converts `source` into `<cache>/<file_key(source)>/picture-<CONVERTER_VERSION>.<ext>` when not
 /// already cached, updates its modification time on a hit, and prunes the cache on a miss.
 pub(crate) fn prepare(source: &Path, sniffed: Sniffed, cache: &Path) -> Result<Prepared> {
-    prepare_with_limits(source, sniffed, cache, MAX_CACHE_BYTES, MAX_FOLDER_AGE)
+    prepare_with_limits(
+        source,
+        sniffed,
+        cache,
+        MAX_CACHE_BYTES,
+        MAX_FOLDER_AGE,
+        None,
+    )
+}
+
+/// Draws a drawing again with `long_side` pixels on its longer side, into
+/// `picture-<CONVERTER_VERSION>-<long_side>.png` next to the picture made by [`prepare`].
+pub(crate) fn prepare_sharper(
+    source: &Path,
+    sniffed: Sniffed,
+    cache: &Path,
+    long_side: u32,
+) -> Result<Prepared> {
+    if sniffed.format != ImageFormat::Svg {
+        return Err(CoreError::Unsupported(
+            "only a drawing can be drawn again with more pixels".into(),
+        ));
+    }
+    prepare_with_limits(
+        source,
+        sniffed,
+        cache,
+        MAX_CACHE_BYTES,
+        MAX_FOLDER_AGE,
+        Some(long_side),
+    )
 }
 
 fn prepare_with_limits(
@@ -39,6 +69,7 @@ fn prepare_with_limits(
     cache: &Path,
     max_bytes: u64,
     max_age: Duration,
+    long_side: Option<u32>,
 ) -> Result<Prepared> {
     let key = file_key(source)?;
     let dir = cache.join(&key);
@@ -46,7 +77,10 @@ fn prepare_with_limits(
         ImageFormat::Cur => "ico",
         _ => "png",
     };
-    let target = dir.join(format!("picture-{CONVERTER_VERSION}.{ext}"));
+    let target = match long_side {
+        Some(side) => dir.join(format!("picture-{CONVERTER_VERSION}-{side}.{ext}")),
+        None => dir.join(format!("picture-{CONVERTER_VERSION}.{ext}")),
+    };
 
     if target.is_file() {
         touch_mtime(&target);
@@ -55,7 +89,7 @@ fn prepare_with_limits(
         sweep_stale_tmp(&dir, STALE_TMP_AGE);
 
         let tmp = temp_path(&target);
-        let converted = convert::convert(source, sniffed.format, &tmp);
+        let converted = convert::convert(source, sniffed.format, &tmp, long_side);
         if let Err(e) = converted {
             let _ = std::fs::remove_file(&tmp);
             let _ = std::fs::remove_dir(&dir);
@@ -152,6 +186,44 @@ mod tests {
     }
 
     #[test]
+    fn a_sharper_picture_sits_next_to_the_first_one_and_is_found_again() {
+        let work = tempfile::tempdir().unwrap();
+        let cache = work.path().join("cache");
+        let src = work.path().join("a.svg");
+        std::fs::write(&src, RED_SVG).unwrap();
+        let s = sniff(&src).unwrap();
+
+        let first = prepare(&src, s, &cache).unwrap();
+        let sharper = prepare_sharper(&src, s, &cache, 512).unwrap();
+        assert_eq!(sharper.file.parent(), first.file.parent());
+        assert_eq!(
+            sharper.file.file_name().unwrap().to_string_lossy(),
+            format!("picture-{CONVERTER_VERSION}-512.png")
+        );
+        let size = |path: &Path| {
+            let reader = png::Decoder::new(std::io::BufReader::new(File::open(path).unwrap()))
+                .read_info()
+                .unwrap();
+            (reader.info().width, reader.info().height)
+        };
+        assert_eq!(size(&first.file), (4096, 4096));
+        assert_eq!(size(&sharper.file), (512, 512));
+        assert_eq!(sharper.sniffed.format, ImageFormat::Svg);
+
+        // The second ask finds the file: it is not drawn again.
+        let marker = make_minimal_png();
+        std::fs::write(&sharper.file, &marker).unwrap();
+        let again = prepare_sharper(&src, s, &cache, 512).unwrap();
+        assert_eq!(std::fs::read(&again.file).unwrap(), marker);
+
+        let raster = Sniffed {
+            format: ImageFormat::Png,
+            ..s
+        };
+        assert!(prepare_sharper(&src, raster, &cache, 512).is_err());
+    }
+
+    #[test]
     fn failed_conversion_leaves_no_file_and_no_empty_folder() {
         let work = tempfile::tempdir().unwrap();
         let cache = work.path().join("cache");
@@ -188,7 +260,7 @@ mod tests {
 
         // Limit is 1 byte: the newly converted file alone is over the limit, yet its folder stays
         // while the older folder is dropped.
-        let prepared = prepare_with_limits(&src, s, &cache, 1, MAX_FOLDER_AGE).unwrap();
+        let prepared = prepare_with_limits(&src, s, &cache, 1, MAX_FOLDER_AGE, None).unwrap();
         assert!(prepared.file.is_file());
         assert!(!old_dir.exists());
     }

@@ -59,6 +59,7 @@ mod load;
 mod log_colors;
 mod media_info;
 mod options;
+mod refine;
 mod render;
 mod speed_watch;
 mod state;
@@ -336,6 +337,8 @@ impl Player {
             level_loader: Mutex::new(None),
             image_view: Mutex::new(image_view::ImageViewCtrl::default()),
             slideshow: Mutex::new(crate::image::Slideshow::new(slideshow_interval)),
+            sharper: Mutex::default(),
+            prefetch: Mutex::default(),
             state_dirty: AtomicBool::new(false),
             data_dir: config.data_dir.clone(),
             cache_dir: config.cache_dir.clone(),

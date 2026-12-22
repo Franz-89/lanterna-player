@@ -1589,9 +1589,10 @@
 - [x] `image/prepare.rs`: converted file in the cache, keyed by path, size and modification time, pruned with the thumbnail cache rules (move the shared key and pruning code from `media/thumbnails/cache.rs` to `common/` rather than copying it); `MediaInfo.image.converted`
 - [x] JPEG XL with the `jxl` crate (`convert/jxl.rs`), still and animated, 16 bit kept; CUR through the ICO reader; tests
 - [x] SVG and SVGZ with resvg (`convert/svg.rs`), rendered with the long side at 4096 pixels; references outside the file refused; tests
-- [ ] Picture replaced by a better one while it is shown, zoom and pan kept: SVG drawn again when the zoom passes its pixels, RAW after its preview
-- [ ] Slideshow: the next picture is converted on a worker thread before its turn, not on the event thread
-- [ ] RAW (`convert/raw.rs`): embedded preview first, full development after, with the library chosen in 7.0; tests on the brand samples
+- [x] Picture replaced by a better one while it is shown, zoom and pan kept (`refine.rs`); SVG drawn again when the zoom passes its pixels
+- [x] Slideshow: the next picture is converted on a worker thread before its turn, not on the event thread
+- [ ] RAW with rawler (`convert/raw/`): the largest embedded JPEG is shown when its long side is at least 60% of the sensor's; else it is shown first and the developed picture, with its tones matched to it, takes its place; tests on the brand samples
+  - Measured on 11 files: rawler develops all of them in under 0.7 s, with colours flatter and darker than the camera's
 - [ ] `ExternalDecoder`: Windows WIC for JPEG XR (`windows/src/image_mode/wic.rs`), macOS ImageIO where 7.0 chose it (`macos/Sources/Lanterna/image_mode/ImageIODecoder.swift` through a UniFFI foreign trait); Linux none unless 7.0 says so (reason in `domain/parity-matrix`)
 - [x] Extensions of JPEG XL, SVG and CUR in `IMAGE_EXTENSIONS`
 - [ ] Extensions of RAW and JPEG XR; verification on the three platforms; commit

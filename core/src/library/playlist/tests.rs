@@ -252,6 +252,40 @@ fn shuffled_folder_repeat_draws_a_permutation_at_each_boundary() {
 }
 
 #[test]
+fn peeking_names_the_entry_next_moves_to_without_moving() {
+    let paths = ["a.mkv", "b.mkv", "c.mkv"].map(PathBuf::from);
+    let mut pl = FolderPlaylist::from_files(&paths);
+    assert_eq!(pl.peek_next(), Some(Path::new("b.mkv")));
+    assert_eq!(pl.index(), 0);
+    pl.next();
+    assert_eq!(pl.peek_next(), Some(Path::new("c.mkv")));
+    pl.next();
+    // The end of the list: `next` stops there, unless the folder repeats.
+    assert_eq!(pl.peek_next(), None);
+    pl.set_repeat(Repeat::File);
+    assert_eq!(pl.peek_next(), None);
+    pl.set_repeat(Repeat::Folder);
+    assert_eq!(pl.peek_next(), Some(Path::new("a.mkv")));
+    assert_eq!(pl.next(), Some(Path::new("a.mkv")));
+    assert_eq!(pl.index(), 0);
+
+    // Mid-list, a shuffled playlist knows its next entry too; at the wrap it draws a new order.
+    pl.enable_shuffle(7);
+    let after = pl.items()[1].clone();
+    assert_eq!(pl.peek_next(), Some(after.as_path()));
+    assert_eq!(pl.next(), Some(after.as_path()));
+    pl.next();
+    assert_eq!(pl.peek_next(), None);
+    pl.set_repeat(Repeat::Off);
+    assert_eq!(pl.peek_next(), None);
+
+    assert_eq!(
+        FolderPlaylist::from_files(Vec::<PathBuf>::new()).peek_next(),
+        None
+    );
+}
+
+#[test]
 fn missing_folder_or_odd_extension_gives_single_item() {
     let pl = FolderPlaylist::for_file(Path::new("Z:/definitely/not/here/a.mkv"));
     assert_eq!(pl.items().len(), 1);

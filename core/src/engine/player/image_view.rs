@@ -11,6 +11,14 @@ fn oriented_size((w, h): (f64, f64), rotate: u32) -> (f64, f64) {
     if rotate % 180 == 90 { (h, w) } else { (w, h) }
 }
 
+/// How many times the pixels of `logical` a picture of `size` has, when it is the same picture
+/// drawn with other pixels: the same shape, within one logical pixel of rounding.
+fn pixel_ratio(logical: (f64, f64), size: (f64, f64)) -> Option<f64> {
+    let k = size.0.max(size.1) / logical.0.max(logical.1);
+    let same = |logical: f64, size: f64| (size / k - logical).abs() <= 1.0;
+    (k.is_finite() && k > 0.0 && same(logical.0, size.0) && same(logical.1, size.1)).then_some(k)
+}
+
 /// Parses `(dw, dh)` and effective clockwise rotation (`rotate`) from mpv's `video-params` node.
 pub(super) fn size_from_video_params(node: &MpvNode) -> Option<((f64, f64), u32)> {
     let dw = node.get("dw").and_then(MpvNode::as_f64)?;
@@ -39,8 +47,12 @@ pub(super) struct ImageViewCtrl {
     pub(super) unrotated_size: Option<(f64, f64)>,
     /// File/EXIF rotation in clockwise degrees (0, 90, 180 or 270).
     pub(super) source_rotation: u32,
-    /// Displayed size with rotation already applied.
+    /// The logical size: displayed size with rotation already applied, in the pixels scale 1 refers
+    /// to. mpv's zoom and pan are relative to its own fit, so while this size stays the same the
+    /// picture does not move when a rendering with more pixels takes the place of the one shown.
     pub(super) image_size: Option<(f64, f64)>,
+    /// How many times the logical pixels the picture mpv shows has (`None`: as many).
+    pub(super) rendering_ratio: Option<f64>,
     pub(super) view: ImageView,
     /// Values currently applied to mpv's `file-local-options/video-zoom`, `video-pan-x`, `video-pan-y`.
     pub(super) applied: MpvImageProps,
@@ -70,6 +82,7 @@ impl ImageViewCtrl {
         self.loaded = false;
         self.first_frame = false;
         self.is_360 = is_360;
+        self.rendering_ratio = None;
         self.source_rotation = source_rotation % 360;
         if valid_positive(raw_size) {
             self.unrotated_size = Some(raw_size);
@@ -92,6 +105,7 @@ impl ImageViewCtrl {
         self.source_rotation = 0;
         self.unrotated_size = None;
         self.image_size = None;
+        self.rendering_ratio = None;
         self.view.reset();
         self.applied = MpvImageProps::ZERO;
         self.dirty = false;
@@ -108,7 +122,25 @@ impl ImageViewCtrl {
         self.can_apply()
     }
 
+    /// The picture mpv shows has the unrotated size `unrotated`. A rendering of the same picture
+    /// with other pixels leaves the logical size alone. Returns true when the logical size changed.
     pub(super) fn set_oriented_size(&mut self, unrotated: (f64, f64), total_rotation: u32) -> bool {
+        if !valid_positive(unrotated) {
+            return false;
+        }
+        let oriented = oriented_size(unrotated, total_rotation);
+        let ratio = self
+            .image_size
+            .and_then(|logical| pixel_ratio(logical, oriented));
+        self.rendering_ratio = ratio.filter(|k| (k - 1.0).abs() > 1e-9);
+        if ratio.is_some() {
+            return false;
+        }
+        self.set_logical_size(unrotated, total_rotation)
+    }
+
+    /// Sets the logical size from the unrotated one. Returns true when it changed.
+    pub(super) fn set_logical_size(&mut self, unrotated: (f64, f64), total_rotation: u32) -> bool {
         if !valid_positive(unrotated) {
             return false;
         }
@@ -131,6 +163,17 @@ impl ImageViewCtrl {
         let img = self.image_size?;
         let vp = self.viewport?;
         Some(self.view.mpv_props(img, vp))
+    }
+
+    /// What decides whether a drawing needs more pixels: how many screen pixels its long side
+    /// covers, and the pixel size of the rendering shown (rotation applied). `None` while the size
+    /// or the viewport is unknown.
+    pub(super) fn drawing_basis(&self) -> Option<(f64, (u32, u32))> {
+        let (img, vp) = (self.image_size?, self.viewport?);
+        let covered = self.view.scale(img, vp) * img.0.max(img.1);
+        let k = self.rendering_ratio.unwrap_or(1.0);
+        let pixels = |side: f64| (side * k).round() as u32;
+        Some((covered, (pixels(img.0), pixels(img.1))))
     }
 
     pub(super) fn state(&self) -> Option<ImageViewState> {
@@ -157,6 +200,7 @@ impl Shared {
     pub(super) fn wake_view(&self) {
         *lock(&self.view_dirty) = true;
         self.view_cv.notify_one();
+        self.view_unsettled();
     }
 
     /// Pushes changed `file-local-options/video-zoom`, `-pan-x` and `-pan-y` to mpv.
@@ -316,7 +360,7 @@ impl Shared {
             iv.view.reset();
             if let Some(unrotated) = iv.unrotated_size {
                 let total = combined_rotation(iv.source_rotation, user_degrees);
-                iv.set_oriented_size(unrotated, total);
+                iv.set_logical_size(unrotated, total);
             }
             if iv.can_apply() {
                 iv.dirty = true;
@@ -380,15 +424,26 @@ impl Shared {
     /// during file reads). Returns `true` if a next entry was loaded or attempted, `false` if the
     /// playlist reached its end and the slideshow stopped.
     pub(super) fn slideshow_step(&self) -> bool {
+        // Held before looking at the conversion of the next picture: a worker that ends meanwhile
+        // releases the hold, and the step comes again.
+        lock(&self.slideshow).hold();
         let target = {
             let mut f = lock(&self.file);
+            let generation = f.generation;
+            let waits = f
+                .playlist
+                .as_ref()
+                .and_then(FolderPlaylist::peek_next)
+                .is_some_and(|next| lock(&self.prefetch).wait_for(generation, next));
+            if waits {
+                return true;
+            }
             f.playlist
                 .as_mut()
                 .and_then(|pl| pl.next().map(Path::to_path_buf))
         };
         match target {
             Some(path) => {
-                lock(&self.slideshow).hold();
                 if let Err(e) = self.load(&path, None) {
                     log::warn!("slideshow could not open {}: {e}", path.display());
                     let mut ss = lock(&self.slideshow);
@@ -519,5 +574,91 @@ impl Player {
         if let Ok(s) = self.alive() {
             s.set_viewport(width, height);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const VIEWPORT: (f64, f64) = (1000.0, 800.0);
+
+    fn shown(size: (f64, f64)) -> ImageViewCtrl {
+        let mut iv = ImageViewCtrl::default();
+        iv.prepare_image(1, size, 0, false);
+        iv.loaded = true;
+        iv.first_frame = true;
+        iv.update_viewport(VIEWPORT);
+        iv
+    }
+
+    #[test]
+    fn a_rendering_with_more_pixels_leaves_the_view_where_it_is() {
+        let mut iv = shown((4096.0, 2048.0));
+        iv.view
+            .zoom_by(8.0, Some((300.0, 200.0)), (4096.0, 2048.0), VIEWPORT);
+        iv.view.pan_by(40.0, -25.0, (4096.0, 2048.0), VIEWPORT);
+        let (state, props) = (iv.state(), iv.desired_props());
+        assert!(state.is_some_and(|s| !s.fit && s.pannable));
+
+        for k in [2.0, 4.0] {
+            assert!(!iv.set_oriented_size((4096.0 * k, 2048.0 * k), 0));
+            assert_eq!(iv.image_size, Some((4096.0, 2048.0)));
+            assert_eq!(iv.state(), state);
+            assert_eq!(iv.desired_props(), props);
+            let (covered, pixels) = iv.drawing_basis().unwrap();
+            assert_eq!(pixels, (4096 * k as u32, 2048 * k as u32));
+            assert!((covered - state.unwrap().scale * 4096.0).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn a_rounded_size_of_the_same_picture_is_still_the_same_picture() {
+        let mut iv = shown((4096.0, 3071.0));
+        assert!(!iv.set_oriented_size((8192.0, 6141.0), 0));
+        assert_eq!(iv.image_size, Some((4096.0, 3071.0)));
+        assert_eq!(iv.rendering_ratio, Some(2.0));
+        // The rotation of the user turns the logical size, and the rendering follows it.
+        assert!(iv.set_logical_size((4096.0, 3071.0), 90));
+        assert_eq!(iv.image_size, Some((3071.0, 4096.0)));
+        assert_eq!(iv.rendering_ratio, Some(2.0));
+        assert_eq!(iv.drawing_basis().map(|b| b.1), Some((6142, 8192)));
+    }
+
+    #[test]
+    fn another_shape_is_another_picture_and_updates_the_size() {
+        let mut iv = shown((4096.0, 2048.0));
+        iv.view.zoom_by(8.0, None, (4096.0, 2048.0), VIEWPORT);
+        assert!(iv.set_oriented_size((8192.0, 2048.0), 0));
+        assert_eq!(iv.image_size, Some((8192.0, 2048.0)));
+        assert_eq!(iv.rendering_ratio, None);
+        // A rendering that is not an enlargement of it is another picture too.
+        assert!(iv.set_oriented_size((4096.0, 4096.0), 0));
+        assert_eq!(iv.image_size, Some((4096.0, 4096.0)));
+        assert_eq!(iv.rendering_ratio, None);
+    }
+
+    #[test]
+    fn a_load_starts_with_the_pixels_it_has() {
+        let mut iv = shown((100.0, 50.0));
+        iv.set_oriented_size((200.0, 100.0), 0);
+        assert_eq!(iv.rendering_ratio, Some(2.0));
+        iv.prepare_image(2, (30.0, 20.0), 0, false);
+        assert_eq!(iv.rendering_ratio, None);
+        assert_eq!(iv.drawing_basis().map(|b| b.1), Some((30, 20)));
+        iv.prepare_non_image(3, false);
+        assert_eq!(iv.rendering_ratio, None);
+    }
+
+    #[test]
+    fn the_basis_counts_the_real_pixels_of_the_rendering() {
+        let mut iv = shown((4096.0, 2048.0));
+        // Fit: the picture covers 1000 screen pixels along its long side.
+        let (covered, pixels) = iv.drawing_basis().unwrap();
+        assert!((covered - 1000.0).abs() < 1e-6);
+        assert_eq!(pixels, (4096, 2048));
+        iv.view.zoom_by(20.0, None, (4096.0, 2048.0), VIEWPORT);
+        let scale = iv.view.scale((4096.0, 2048.0), VIEWPORT);
+        assert!((iv.drawing_basis().unwrap().0 - scale * 4096.0).abs() < 1e-6);
     }
 }

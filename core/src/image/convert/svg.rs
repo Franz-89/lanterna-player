@@ -18,7 +18,9 @@ const TARGET_LONG_SIDE: f64 = 4096.0;
 /// Maximum length of the longer side for large SVGs.
 const MAX_LONG_SIDE: f64 = 8192.0;
 
-pub(super) fn convert(source: &Path, out: &Path) -> Result<()> {
+/// Draws `source` into `out`. `long_side` is the wanted length of the longer side; without it the
+/// default size rule applies.
+pub(super) fn convert(source: &Path, out: &Path, long_side: Option<u32>) -> Result<()> {
     check_file_size(source, MAX_SVG_BYTES)?;
     let bytes = read_svg_bytes(source)?;
     let text =
@@ -44,7 +46,7 @@ pub(super) fn convert(source: &Path, out: &Path) -> Result<()> {
     let tree = usvg::Tree::from_str(text, &options, &resolvers)
         .map_err(|e| CoreError::Io(e.to_string()))?;
     let src = tree.size();
-    let (out_w, out_h) = target_size(src.width(), src.height())?;
+    let (out_w, out_h) = target_size(src.width(), src.height(), long_side)?;
     check_dimensions(out_w, out_h)?;
 
     let mut pixmap = tiny_skia::Pixmap::new(out_w, out_h)
@@ -96,18 +98,21 @@ fn has_text_element(text: &str) -> bool {
     text.contains("<text") || text.contains(":text")
 }
 
-/// Computes the output pixel dimensions: long side 4096 for small SVGs, own size up to 8192 for
-/// larger ones, preserving aspect ratio with at least 1 pixel per side.
-pub(super) fn target_size(src_w: f32, src_h: f32) -> Result<(u32, u32)> {
+/// Computes the output pixel dimensions, preserving aspect ratio with at least 1 pixel per side:
+/// the wanted `long_side`, else 4096 for small SVGs and their own size up to 8192 for larger ones.
+pub(super) fn target_size(src_w: f32, src_h: f32, long_side: Option<u32>) -> Result<(u32, u32)> {
     let (w, h) = (f64::from(src_w), f64::from(src_h));
     if !w.is_finite() || !h.is_finite() || w <= 0.0 || h <= 0.0 {
         return Err(CoreError::Io("SVG has invalid dimensions".into()));
     }
     let long = w.max(h);
-    let desired_long = long.clamp(TARGET_LONG_SIDE, MAX_LONG_SIDE);
+    let desired_long = long_side.map_or_else(
+        || long.clamp(TARGET_LONG_SIDE, MAX_LONG_SIDE),
+        |side| f64::from(side.max(1)),
+    );
     let scale = desired_long / long;
-    let out_w = (w * scale).round().clamp(1.0, MAX_LONG_SIDE) as u32;
-    let out_h = (h * scale).round().clamp(1.0, MAX_LONG_SIDE) as u32;
+    let out_w = (w * scale).round().clamp(1.0, desired_long) as u32;
+    let out_h = (h * scale).round().clamp(1.0, desired_long) as u32;
     Ok((out_w, out_h))
 }
 
@@ -196,10 +201,24 @@ mod tests {
 
     #[test]
     fn size_rule_handles_small_large_and_very_wide_drawings() {
-        assert_eq!(target_size(100.0, 50.0).unwrap(), (4096, 2048));
-        assert_eq!(target_size(6000.0, 3000.0).unwrap(), (6000, 3000));
-        assert_eq!(target_size(16384.0, 8192.0).unwrap(), (8192, 4096));
-        assert_eq!(target_size(100_000.0, 1.0).unwrap(), (8192, 1));
+        assert_eq!(target_size(100.0, 50.0, None).unwrap(), (4096, 2048));
+        assert_eq!(target_size(6000.0, 3000.0, None).unwrap(), (6000, 3000));
+        assert_eq!(target_size(16384.0, 8192.0, None).unwrap(), (8192, 4096));
+        assert_eq!(target_size(100_000.0, 1.0, None).unwrap(), (8192, 1));
+    }
+
+    #[test]
+    fn a_wanted_long_side_is_followed_exactly() {
+        assert_eq!(target_size(100.0, 50.0, Some(8192)).unwrap(), (8192, 4096));
+        assert_eq!(
+            target_size(6000.0, 3000.0, Some(16384)).unwrap(),
+            (16384, 8192)
+        );
+        assert_eq!(target_size(50.0, 100.0, Some(512)).unwrap(), (256, 512));
+        assert_eq!(
+            target_size(100_000.0, 1.0, Some(16384)).unwrap(),
+            (16384, 1)
+        );
     }
 
     #[test]
@@ -214,7 +233,7 @@ mod tests {
             </svg>"#,
         )
         .unwrap();
-        convert(&svg, &out).unwrap();
+        convert(&svg, &out, None).unwrap();
 
         let decoder = png::Decoder::new(BufReader::new(File::open(&out).unwrap()));
         let mut reader = decoder.read_info().unwrap();
@@ -264,7 +283,7 @@ mod tests {
             ),
         )
         .unwrap();
-        convert(&svg, &out).unwrap();
+        convert(&svg, &out, None).unwrap();
 
         let decoder = png::Decoder::new(BufReader::new(File::open(&out).unwrap()));
         let mut reader = decoder.read_info().unwrap();
@@ -285,7 +304,7 @@ mod tests {
             enc.write_all(&chunk).unwrap();
         }
         enc.finish().unwrap();
-        assert!(convert(&bomb, &out).is_err());
+        assert!(convert(&bomb, &out, None).is_err());
     }
 
     #[test]
@@ -294,6 +313,6 @@ mod tests {
         let bad = dir.path().join("bad.svg");
         let out = dir.path().join("bad.png");
         std::fs::write(&bad, b"<svg><unclosed>").unwrap();
-        assert!(convert(&bad, &out).is_err());
+        assert!(convert(&bad, &out, None).is_err());
     }
 }
