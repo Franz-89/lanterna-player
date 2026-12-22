@@ -6,6 +6,8 @@ pub mod components;
 pub(crate) mod file_cache;
 /// The one address parser and plain-HTTP client of core.
 pub mod http;
+/// The slot of a worker that only wants the newest request.
+pub mod latest;
 /// The rule of a resumed download, shared by every downloader.
 pub mod resume;
 pub mod text;

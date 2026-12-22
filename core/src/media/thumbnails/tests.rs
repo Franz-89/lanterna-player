@@ -184,3 +184,12 @@ fn a_remote_cover_job_loads_with_the_restricted_protocols_and_no_references() {
     assert!(!local.contains("access-references") && !local.contains("protocol_whitelist"));
     assert!(local.starts_with("vid=no,"));
 }
+
+#[test]
+fn buckets_are_five_seconds() {
+    assert_eq!(bucket_of(0.0), 0);
+    assert_eq!(bucket_of(4.99), 0);
+    assert_eq!(bucket_of(5.0), 1);
+    assert_eq!(bucket_of(-3.0), 0);
+    assert_eq!(bucket_of(f64::NAN), 0);
+}
