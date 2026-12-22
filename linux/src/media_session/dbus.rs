@@ -23,10 +23,10 @@ pub(super) struct Inner {
     track_rev: Cell<u64>,
     next_track: Cell<u64>,
     art_gen: Cell<u64>,
+    /// Runs the picture jobs, one at a time.
+    art: Arc<ArtGate>,
     /// The picture of the current file (the one `Metadata` should name).
     art_file: RefCell<Option<PathBuf>>,
-    /// The picture the last `Metadata` signal named; its folder is deleted once a signal has moved on.
-    announced_art: RefCell<Option<PathBuf>>,
     /// A file is being opened: Play and Pause already apply to it.
     opening: Cell<bool>,
     /// What the kind of the current file allows: a still picture has no play, pause or time.
@@ -58,8 +58,8 @@ impl Mpris {
             track_rev: Cell::new(0),
             next_track: Cell::new(1),
             art_gen: Cell::new(0),
+            art: ArtGate::new(),
             art_file: RefCell::new(None),
-            announced_art: RefCell::new(None),
             opening: Cell::new(false),
             profile: Cell::new(MediaProfile::default()),
             track_path: RefCell::new(None),
@@ -106,7 +106,7 @@ impl Mpris {
         if let Some(source) = inner.flush.borrow_mut().take() {
             source.remove();
         }
-        inner.art_gen.set(inner.art_gen.get() + 1);
+        inner.next_art_generation();
         if let Some(connection) = inner.connection.borrow_mut().take() {
             for id in inner.registrations.borrow_mut().drain(..) {
                 let _ = connection.unregister_object(id);
@@ -204,7 +204,7 @@ impl Inner {
                 *self.art_file.borrow_mut() = None;
                 self.opening.set(true);
                 self.touch_track();
-                self.art_gen.set(self.art_gen.get() + 1);
+                self.next_art_generation();
                 *self.timeline.borrow_mut() = None;
                 self.schedule_flush();
             }
@@ -328,22 +328,6 @@ impl Inner {
             return;
         }
         self.send_changes();
-        self.sweep_art();
-    }
-
-    /// Deletes the picture the previous `Metadata` named, now that a signal has moved on from it.
-    fn sweep_art(&self) {
-        let current = self.art_file.borrow().clone();
-        let old = {
-            let mut announced = self.announced_art.borrow_mut();
-            if *announced == current {
-                return;
-            }
-            std::mem::replace(&mut *announced, current.clone())
-        };
-        if let Some(old) = old {
-            remove_art(&old, current.as_deref());
-        }
     }
 
     fn send_changes(&self) {
@@ -528,9 +512,16 @@ impl Inner {
 
     // ---- artwork
 
-    fn request_art(self: &Rc<Self>, info: &MediaInfo) {
+    /// A new request for a picture: the ones before it are no longer wanted.
+    fn next_art_generation(&self) -> u64 {
         let generation = self.art_gen.get() + 1;
         self.art_gen.set(generation);
+        self.art.supersede(generation);
+        generation
+    }
+
+    fn request_art(self: &Rc<Self>, info: &MediaInfo) {
+        let generation = self.next_art_generation();
         let is_address = address::from_path(Path::new(&info.path)).is_some();
         if info.kind == MediaKind::Audio {
             if !is_address {
@@ -550,15 +541,19 @@ impl Inner {
             cache_dir(),
             PathBuf::from(&info.path),
         );
-        let weak = Rc::downgrade(self);
+        let (weak, gate) = (Rc::downgrade(self), Arc::clone(&self.art));
         glib::spawn_future_local(async move {
-            let made =
-                gio::spawn_blocking(move || make_art(&libmpv, &dir, &file, secs, generation)).await;
+            let made = gio::spawn_blocking(move || {
+                gate.picture(generation, &file, &format!("frame-{secs}"), |key| {
+                    make_art(&libmpv, &dir, &file, secs, key).map(Some)
+                })
+            })
+            .await;
             let Some(inner) = weak.upgrade() else { return };
             match made {
-                Ok(Ok(picture)) => inner.art_ready(generation, picture),
+                Ok(Ok(Some(picture))) => inner.art_ready(generation, picture),
+                Ok(Ok(None)) | Err(_) => {}
                 Ok(Err(e)) => eprintln!("lanterna: media controls: no picture: {e}"),
-                Err(_) => {}
             }
         });
     }
@@ -570,10 +565,14 @@ impl Inner {
             cache_dir(),
             PathBuf::from(&info.path),
         );
-        let weak = Rc::downgrade(self);
+        let (weak, gate) = (Rc::downgrade(self), Arc::clone(&self.art));
         glib::spawn_future_local(async move {
-            let made =
-                gio::spawn_blocking(move || make_cover(&libmpv, &dir, &file, generation)).await;
+            let made = gio::spawn_blocking(move || {
+                gate.picture(generation, &file, "cover", |key| {
+                    make_cover(&libmpv, &dir, &file, key)
+                })
+            })
+            .await;
             let Some(inner) = weak.upgrade() else { return };
             match made {
                 Ok(Ok(Some(picture))) => inner.art_ready(generation, picture),
@@ -584,32 +583,15 @@ impl Inner {
         });
     }
 
-    /// Deletes a picture nobody will use, unless it is the one the controls show or announced.
-    fn drop_stale_art(&self, picture: &Path) {
-        let announced = self.announced_art.borrow().clone();
-        let current = self.art_file.borrow().clone();
-        // Every request has its own file, so only the very file in use must stay.
-        if [announced, current]
-            .iter()
-            .flatten()
-            .any(|keep| keep == picture)
-        {
-            return;
-        }
-        remove_art(picture, None);
-    }
-
     fn art_ready(self: &Rc<Self>, generation: u64, picture: PathBuf) {
         if self.closed.get() || generation != self.art_gen.get() {
-            // Superseded (or too late): nothing will announce this picture.
-            self.drop_stale_art(&picture);
+            // Superseded (or too late): nothing will announce this picture; it stays cached.
             return;
         }
         let url = gio::File::for_path(&picture).uri().to_string();
         if let Some(track) = self.track.borrow_mut().as_mut() {
             track.art_url = Some(url);
         } else {
-            self.drop_stale_art(&picture);
             return;
         }
         self.touch_track();
