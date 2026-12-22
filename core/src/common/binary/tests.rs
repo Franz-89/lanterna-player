@@ -6,7 +6,7 @@ use std::io::Cursor;
 fn integers_are_read_in_both_orders_and_never_past_the_end() {
     let b = [1, 2, 3, 4, 5, 6, 7, 8];
     assert_eq!(be16(&b, 0), Some(0x0102));
-    assert_eq!(le16(&b, 0), Some(0x0201));
+    assert_eq!(Endian::Little.u16(&b, 0), Some(0x0201));
     assert_eq!(be32(&b, 4), Some(0x0506_0708));
     assert_eq!(le32(&b, 4), Some(0x0807_0605));
     assert_eq!(be64(&b, 0), Some(0x0102_0304_0506_0708));

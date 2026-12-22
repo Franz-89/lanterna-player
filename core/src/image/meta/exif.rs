@@ -4,6 +4,7 @@
 use std::io::{Read, Seek};
 
 use super::io::{Budget, MAX_BLOCK};
+use crate::common::binary::bytes::Endian;
 
 /// Entries read from one IFD (a real one holds a few dozen).
 const MAX_ENTRIES: usize = 512;
@@ -133,7 +134,7 @@ struct Tiff<'a, R> {
     budget: &'a mut Budget,
     start: u64,
     len: u64,
-    big: bool,
+    order: Endian,
 }
 
 /// Reads the TIFF payload that fills `len` bytes of `r` from `start`. `None` when it is not one.
@@ -154,17 +155,13 @@ pub(super) fn parse<R: Read + Seek>(
         return None;
     }
     let head = budget.read_at(r, start, HEADER)?;
-    let big = match head.get(..2)? {
-        b"II" => false,
-        b"MM" => true,
-        _ => return None,
-    };
+    let order = Endian::of_tiff(&head)?;
     let mut tiff = Tiff {
         r,
         budget,
         start,
         len,
-        big,
+        order,
     };
     // 42 is TIFF; the Olympus (`RO`, `RS`) and Panasonic (`U`) files keep the layout with their own number.
     if !matches!(tiff.u16_of(&head[2..]), 42 | 0x4F52 | 0x5352 | 0x0055) {
@@ -209,21 +206,11 @@ pub(super) fn parse<R: Read + Seek>(
 
 impl<R: Read + Seek> Tiff<'_, R> {
     fn u16_of(&self, b: &[u8]) -> u16 {
-        let bytes = [b[0], b[1]];
-        if self.big {
-            u16::from_be_bytes(bytes)
-        } else {
-            u16::from_le_bytes(bytes)
-        }
+        self.order.u16(b, 0).unwrap_or(0)
     }
 
     fn u32_of(&self, b: &[u8]) -> u32 {
-        let bytes = [b[0], b[1], b[2], b[3]];
-        if self.big {
-            u32::from_be_bytes(bytes)
-        } else {
-            u32::from_le_bytes(bytes)
-        }
+        self.order.u32(b, 0).unwrap_or(0)
     }
 
     fn bytes(&mut self, off: u64, n: u64) -> Option<Vec<u8>> {

@@ -8,6 +8,15 @@ pub(crate) enum Endian {
 }
 
 impl Endian {
+    /// The byte order a TIFF structure starts with: `II` is little endian, `MM` big endian.
+    pub(crate) fn of_tiff(b: &[u8]) -> Option<Endian> {
+        match b.get(..2)? {
+            b"II" => Some(Endian::Little),
+            b"MM" => Some(Endian::Big),
+            _ => None,
+        }
+    }
+
     pub(crate) fn u16(self, b: &[u8], at: usize) -> Option<u16> {
         let v = b.get(at..at.checked_add(2)?)?.try_into().ok()?;
         Some(match self {
@@ -47,10 +56,6 @@ pub(crate) fn be64(b: &[u8], at: usize) -> Option<u64> {
 
 pub(crate) fn be_i32(b: &[u8], at: usize) -> Option<i32> {
     be32(b, at).map(|v| v as i32)
-}
-
-pub(crate) fn le16(b: &[u8], at: usize) -> Option<u16> {
-    Endian::Little.u16(b, at)
 }
 
 pub(crate) fn le32(b: &[u8], at: usize) -> Option<u32> {
