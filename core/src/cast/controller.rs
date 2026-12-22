@@ -379,29 +379,34 @@ impl CastController {
         let _ = renderer.stop();
     }
 
-    /// Stops the TV, then closes the session and the server. Also done on drop.
-    pub fn disconnect(&self) {
+    /// Stops the TV, then closes the session and the server. Returns once the TV has answered the stop (or
+    /// has not within 3 s) with its last known position. Also done on drop.
+    pub fn disconnect(&self) -> Option<f64> {
         if self.down.swap(true, Ordering::SeqCst) {
-            return;
+            return None;
         }
-        self.relay.finish();
+        let position = self.relay.finish();
         let was_casting = {
             let _gate = lock(&self.gate);
             self.epoch.fetch_add(1, Ordering::SeqCst);
             self.generation.fetch_add(1, Ordering::SeqCst);
             self.casting.swap(false, Ordering::SeqCst)
         };
+        // Nothing else goes out from here on: a load under way does not go on to play.
+        self.session.send(super::dlna::Command::Shutdown);
         if was_casting {
             // Shutting the session down drops queued commands, so the stop goes out directly.
             self.stop_tv_now();
         }
-        // A `stop` just before may still be queued behind a command the TV is slow to answer.
+        // A `stop` just before may have been queued behind a command the TV is slow to answer, and a load
+        // under way may have made the TV play after the stop above.
         if self.session.shutdown() {
             self.stop_tv_now();
         }
         if lock(&self.lan_lease).take().is_none() {
             self.server.stop();
         }
+        position
     }
 
     fn prepare_subtitle(

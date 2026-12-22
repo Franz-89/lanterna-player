@@ -73,12 +73,13 @@ impl CastTarget for Fake {
         self.calls.lock().unwrap().push("volume");
         self.volume
     }
-    fn disconnect(&self) {
+    fn disconnect(&self) -> Option<f64> {
         let gate = self.disconnect_gate.lock().unwrap().take();
         if let Some(gate) = gate {
             let _ = gate.recv();
         }
         self.calls.lock().unwrap().push("disconnect");
+        self.position
     }
 }
 
@@ -211,24 +212,22 @@ fn disconnect_within_gives_up_after_the_limit_but_the_close_goes_on() {
 }
 
 #[test]
-fn stop_in_background_stops_reports_then_disconnects() {
+fn stop_in_background_reports_only_when_the_tv_has_answered() {
+    let (release, gate) = channel();
     let fake = Arc::new(Fake {
         position: Some(12.5),
+        disconnect_gate: Mutex::new(Some(gate)),
         ..Fake::default()
     });
     let (tx, rx) = channel();
-    let seen = Arc::clone(&fake);
-    stop_in_background(Some(Arc::clone(&fake)), (), move |p| {
-        tx.send((p, seen.calls())).unwrap()
-    });
-    let (position, calls_at_report) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
-    assert_eq!(position, Some(12.5));
-    assert_eq!(calls_at_report, ["stop"], "reported before the disconnect");
-    let end = Instant::now() + Duration::from_secs(5);
-    while fake.calls().len() < 2 && Instant::now() < end {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert_eq!(fake.calls(), ["stop", "disconnect"]);
+    assert!(stop_in_background(Some(Arc::clone(&fake)), (), move |p| tx
+        .send(p)
+        .unwrap()));
+    // The TV has not answered: playing on here would be heard over it.
+    assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
+    release.send(()).unwrap();
+    assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), Some(12.5));
+    assert_eq!(fake.calls(), ["disconnect"]);
 }
 
 #[test]
@@ -461,10 +460,10 @@ fn stop_in_background_keeps_the_sink_alive_until_after_the_disconnect() {
         let _ = &spy;
     });
     let end = Instant::now() + Duration::from_secs(5);
-    while fake.calls().len() < 3 && Instant::now() < end {
+    while fake.calls().len() < 2 && Instant::now() < end {
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert_eq!(fake.calls(), ["stop", "disconnect", "sink dropped"]);
+    assert_eq!(fake.calls(), ["disconnect", "sink dropped"]);
 }
 
 #[test]

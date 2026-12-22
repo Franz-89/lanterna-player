@@ -295,6 +295,7 @@ impl Shared {
         // Only a file that did load supersedes the playing one's level track; a failed load keeps it.
         self.cancel_level_track();
         f.generation += 1;
+        f.elsewhere = None;
         f.address = source_address.map(str::to_owned);
         f.joined_path = joined.map(|_| target.to_string_lossy().into_owned());
         f.joined_start = joined.and_then(|j| j.start);

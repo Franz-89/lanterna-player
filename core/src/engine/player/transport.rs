@@ -79,10 +79,12 @@ impl Shared {
                 // Submit while loads are excluded. The event loop handles the command reply.
                 self.mpv.command_async(0, args)?;
                 file.seek_flag = true;
+                file.elsewhere = None;
             }
             return Ok(());
         }
         file.seek_flag = true;
+        file.elsewhere = None;
         drop(file);
         self.mpv.command(args)
     }
@@ -393,6 +395,22 @@ impl Player {
                 s.slideshow_interact();
                 Ok(false)
             }
+        }
+    }
+
+    /// The load of the open file, as reported in `MediaInfo::loaded_at`. `None` while nothing is loaded.
+    pub fn loaded_at(&self) -> Option<Instant> {
+        let file = lock(&self.shared.file);
+        file.loaded.then_some(file.loaded_at).flatten()
+    }
+
+    /// Tells where a TV has got to in the load `loaded_at` while this player waits, paused: from now on that
+    /// is the position saved for the file, whatever ends the playback (another file, closing the app, a
+    /// crash). Ignored when another load is open. It counts until the playback goes on or jumps here.
+    pub fn set_position_elsewhere(&self, loaded_at: Instant, secs: f64) {
+        let mut file = lock(&self.shared.file);
+        if secs.is_finite() && secs >= 0.0 && file.is_loaded_at(loaded_at) {
+            file.elsewhere = Some(secs);
         }
     }
 

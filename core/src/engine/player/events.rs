@@ -14,7 +14,11 @@ impl Shared {
     }
 
     pub(super) fn record_resume(&self, f: &FileCtx) {
-        if f.blocks_resume() || !lock(&self.settings).remember_position {
+        let blocked = match f.elsewhere {
+            Some(_) => !f.loaded,
+            None => f.blocks_resume(),
+        };
+        if blocked || !lock(&self.settings).remember_position {
             return;
         }
         let (Some(key), Some(kind)) = (f.key.as_deref(), f.kind) else {
@@ -22,7 +26,11 @@ impl Shared {
         };
         let (position, duration, address_seekable) = {
             let st = lock(&self.state);
-            (st.position, st.duration, st.address_seekable)
+            (
+                f.elsewhere.unwrap_or(st.position),
+                st.duration,
+                st.address_seekable,
+            )
         };
         if (f.address.is_none() || address_seekable)
             && self
@@ -336,6 +344,9 @@ impl Shared {
         }
         if name == "time-pos" && is_image && !image_timeline {
             return false;
+        }
+        if name == "pause" && matches!(value, MpvNode::Flag(false)) {
+            lock(&self.file).elsewhere = None;
         }
         let mut notify_eof = false;
         let mut save_now = false;

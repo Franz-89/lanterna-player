@@ -67,8 +67,11 @@ struct St {
     poke: bool,
     force_state: bool,
     shutdown: bool,
-    /// The shutdown threw away a `Stop` that had not gone out yet.
-    stop_dropped: bool,
+    /// The worker is running a `Load`.
+    loading: bool,
+    /// The TV may play after the shutdown: it threw away a `Stop` that had not gone out yet, or a load was
+    /// under way.
+    stop_needed: bool,
     /// Counts the loads queued: a load that fails while a newer one exists is not an error.
     load_seq: u64,
 }
@@ -128,7 +131,8 @@ impl CastSession {
                 poke: false,
                 force_state: false,
                 shutdown: false,
-                stop_dropped: false,
+                loading: false,
+                stop_needed: false,
                 load_seq: 0,
             }),
             worker_cv: Condvar::new(),
@@ -163,7 +167,7 @@ impl CastSession {
         match cmd {
             Command::Shutdown => {
                 g.shutdown = true;
-                g.stop_dropped = g.queue.iter().any(|c| matches!(c, Command::Stop));
+                g.stop_needed = g.loading || g.queue.iter().any(|c| matches!(c, Command::Stop));
                 g.queue.clear();
                 self.shared.down.store(true, Ordering::SeqCst);
             }
@@ -220,8 +224,8 @@ impl CastSession {
     /// Ends the session and waits for the threads; a thread stuck in a slow call is left to finish
     /// alone after a short grace period (it sends no more events).
     ///
-    /// Queued commands are dropped. True when one of them was a `Stop`: the TV was never told, and
-    /// the caller has to do it.
+    /// Queued commands are dropped. True when the caller has to stop the TV: one of them was a `Stop`, or
+    /// a load was under way and may have made the TV play after a stop sent past the queue.
     pub fn shutdown(&self) -> bool {
         self.send(Command::Shutdown);
         let handles = std::mem::take(&mut *lock(&self.threads));
@@ -234,7 +238,7 @@ impl CastSession {
                 let _ = h.join();
             }
         }
-        std::mem::take(&mut lock(&self.shared.st).stop_dropped)
+        std::mem::take(&mut lock(&self.shared.st).stop_needed)
     }
 }
 
@@ -253,12 +257,14 @@ fn worker(sh: Arc<Shared>) {
                     return;
                 }
                 if let Some(c) = g.queue.pop_front() {
+                    g.loading = matches!(c, Command::Load { .. });
                     break (c, g.load_seq);
                 }
                 g = sh.worker_cv.wait(g).unwrap_or_else(|e| e.into_inner());
             }
         };
         run(&sh, cmd, seq);
+        lock(&sh.st).loading = false;
         sh.poke();
     }
 }
@@ -281,6 +287,10 @@ fn run(sh: &Shared, cmd: Command, seq: u64) {
             let _ = r.stop();
             // The TV refusing an item that a newer load already replaced is not an error: the newer load decides.
             let superseded = || lock(&sh.st).load_seq != seq;
+            // Closing: whoever shut the session down stops the TV, which must not start after that.
+            if sh.quiet() {
+                return;
+            }
             if let Err(e) = r.set_uri(&url, &didl) {
                 if superseded() {
                     log::info!("dlna: a load that was replaced meanwhile failed ({e}): ignored");
@@ -288,6 +298,9 @@ fn run(sh: &Shared, cmd: Command, seq: u64) {
                 }
                 sh.set_loaded(false, false);
                 return sh.error(CommandKind::Load, e);
+            }
+            if sh.quiet() {
+                return;
             }
             sh.set_loaded(true, true);
             if let Err(e) = r.play() {
@@ -297,6 +310,11 @@ fn run(sh: &Shared, cmd: Command, seq: u64) {
                 }
                 sh.set_loaded(false, false);
                 return sh.error(CommandKind::Load, e);
+            }
+            if sh.quiet() {
+                // The session was shut down while the TV was starting.
+                let _ = r.stop();
+                return;
             }
             if superseded() {
                 return;

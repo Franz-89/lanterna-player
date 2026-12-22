@@ -43,8 +43,9 @@ pub trait CastTarget: Send + Sync + 'static {
     fn stop(&self) -> Option<f64>;
     /// The TV's volume, when it says.
     fn volume(&self) -> Option<u8>;
-    /// Closes the controller (which stops the TV).
-    fn disconnect(&self);
+    /// Closes the controller: the TV is stopped, and has answered (or taken too long) when this returns. The
+    /// position it was at, when known.
+    fn disconnect(&self) -> Option<f64>;
 }
 
 impl CastTarget for CastController {
@@ -62,7 +63,7 @@ impl CastTarget for CastController {
     fn volume(&self) -> Option<u8> {
         self.session().renderer().volume().ok()
     }
-    fn disconnect(&self) {
+    fn disconnect(&self) -> Option<f64> {
         CastController::disconnect(self)
     }
 }
@@ -206,14 +207,15 @@ impl<J: RecastJob> Recasts<J> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Casts the file again with the choices of `job` (another audio or subtitle track).
-    pub fn request(self: &Arc<Self>, job: J) {
+    /// Casts the file again with the choices of `job` (another audio or subtitle track). False when the
+    /// worker thread could not start.
+    pub fn request(self: &Arc<Self>, job: J) -> bool {
         let mut inner = self.lock();
         let connected = controller_of(job.slot()).is_some();
         inner.pending = Some(job);
         if inner.running || !connected {
             // Running: it takes this one when it is done. Connecting: the start takes it.
-            return;
+            return true;
         }
         inner.running = true;
         drop(inner);
@@ -228,7 +230,9 @@ impl<J: RecastJob> Recasts<J> {
             if let Some(job) = inner.pending.take() {
                 job.spawn_failed();
             }
+            return false;
         }
+        true
     }
 
     /// Publishes the connected controller and marks a cast as running in one step, so a request
@@ -290,14 +294,16 @@ impl<J: RecastJob> Recasts<J> {
 }
 
 /// Stops the TV and closes the controller on a worker thread. `on_stopped` gets the position the TV
-/// was at as soon as the stop went out; it is called by reference and stays alive (with whatever
-/// event sink it holds) until the worker ends, after `ticket` is released. `ticket` is dropped when
-/// the worker is done (the app counts stops in flight with it).
+/// was at once the TV has answered the stop, so whoever plays on here does not play over it; it is called
+/// by reference and stays alive (with whatever event sink it holds) until the worker ends, after `ticket` is
+/// released. `ticket` is dropped when the worker is done (the app counts stops in flight with it).
+///
+/// False when the worker could not start: nothing is stopped and `on_stopped` is never called.
 pub fn stop_in_background<C: CastTarget>(
     controller: Option<Arc<C>>,
     ticket: impl Send + 'static,
     on_stopped: impl Fn(Option<f64>) + Send + 'static,
-) {
+) -> bool {
     // If the thread cannot start, the controller must not be dropped here (on the UI thread, where
     // closing it could block): this extra reference keeps it alive for good, a small leak in a case
     // that only happens when the process is out of threads.
@@ -306,16 +312,14 @@ pub fn stop_in_background<C: CastTarget>(
         .name("lanterna-cast-stop".into())
         .spawn(move || {
             let _ticket = ticket;
-            let position = controller.as_ref().and_then(|c| c.stop());
-            on_stopped(position);
-            if let Some(c) = controller {
-                c.disconnect();
-            }
+            on_stopped(controller.and_then(|c| c.disconnect()));
         });
     if let Err(e) = spawned {
         log::warn!("cast: cannot start the stop thread: {e}");
         std::mem::forget(keep);
+        return false;
     }
+    true
 }
 
 /// Closes the controller (which stops the TV, within 3 s) and waits at most `limit`: for exit.
@@ -334,7 +338,7 @@ pub fn disconnect_within<C: CastTarget, T: Send + 'static>(
         .name("lanterna-cast-stop".into())
         .spawn(move || {
             let _ticket = ticket;
-            controller.disconnect();
+            let _ = controller.disconnect();
             let _ = tx.send(());
         });
     match spawned {

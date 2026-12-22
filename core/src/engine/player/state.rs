@@ -46,6 +46,9 @@ pub(super) struct FileCtx {
     pub(super) eof_notified: bool,
     /// The file is parked on its last frame: no position is saved until it plays again.
     pub(super) at_end: bool,
+    /// Where a TV has got to in this file while the player waits, paused: the position to save. `None` once the
+    /// playback goes on here.
+    pub(super) elsewhere: Option<f64>,
     /// Media info gathered inside the `on_preloaded` hook, consumed at FILE_LOADED.
     pub(super) pending: Option<MediaInfo>,
     /// Tracks selected in the hook. mpv emits no `aid`/`sid` change when the value equals the
