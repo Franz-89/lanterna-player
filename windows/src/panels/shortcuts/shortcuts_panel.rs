@@ -1,4 +1,4 @@
-//! The keyboard shortcuts panel (F1): the bindings of `input::BINDINGS` listed by topic, with the keys
+//! The keyboard shortcuts panel (F1): the core's keyboard table listed by topic, with the keys
 //! drawn as small key caps. It takes the overlay slot of the settings and the About panel, but is
 //! wider: the topics flow into as many columns as fit, and the rest scrolls. Like the other panels it
 //! knows nothing about windows: the application feeds it the size and performs what it asks for.
@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use crate::draw::gfx::{Align, Canvas, Result};
-use crate::input::{self, Binding, Topic};
+use crate::input::text_of;
 use crate::panels::overlay_draw::{
     OverlayHeader, close_rect, draw_clipped, draw_header, draw_scrollbar,
 };
@@ -14,77 +14,13 @@ use crate::panels::scroll::{clamp_scroll, scroll_key_offset};
 use crate::platform::util::Rect;
 use crate::strings;
 use crate::theme;
+use lanterna_core::input::{
+    Platform, ShortcutEntry as Entry, ShortcutGroup as Group, shortcut_groups,
+};
 
-/// A shortcut line: the key caps of every binding that does the same thing, and what they do.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Entry {
-    /// Each alternative is one chord: `["Ctrl", "O"]`.
-    pub alternatives: Vec<Vec<String>>,
-    pub description: String,
-    /// "Ctrl+O: Open file", for assistive technology.
-    pub spoken: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Group {
-    pub title: String,
-    pub entries: Vec<Entry>,
-}
-
-/// Groups the table by topic, in display order. Bindings of a topic that do the same thing (same
-/// description) share one entry: "Space / K". Topics without bindings are left out.
-pub fn groups_from(bindings: &[Binding]) -> Vec<Group> {
-    struct Building {
-        text: strings::Key,
-        shown: Vec<Vec<String>>,
-        spoken: Vec<String>,
-    }
-    let mut out = Vec::new();
-    for topic in Topic::ALL {
-        let mut building: Vec<Building> = Vec::new();
-        for b in bindings.iter().filter(|b| b.topic == topic) {
-            let at = building
-                .iter()
-                .position(|e| e.text == b.text)
-                .unwrap_or_else(|| {
-                    building.push(Building {
-                        text: b.text,
-                        shown: Vec::new(),
-                        spoken: Vec::new(),
-                    });
-                    building.len() - 1
-                });
-            let (shown, spoken) = (input::caps(b, false), input::caps(b, true).join("+"));
-            let entry = &mut building[at];
-            // The numpad twins of Ctrl+Plus and Ctrl+Minus look the same: list them once.
-            if !entry.shown.contains(&shown) {
-                entry.shown.push(shown);
-            }
-            if !entry.spoken.contains(&spoken) {
-                entry.spoken.push(spoken);
-            }
-        }
-        if building.is_empty() {
-            continue;
-        }
-        let entries = building
-            .into_iter()
-            .map(|e| {
-                let description = strings::text(e.text).to_string();
-                let keys = e.spoken.join(strings::shortcuts_spoken_or());
-                Entry {
-                    alternatives: e.shown,
-                    spoken: strings::shortcut_spoken(&keys, &description),
-                    description,
-                }
-            })
-            .collect();
-        out.push(Group {
-            title: topic.title().to_string(),
-            entries,
-        });
-    }
-    out
+/// The shortcuts of the core's keyboard table by topic, in the language of the interface.
+fn groups() -> Vec<Group> {
+    shortcut_groups(Platform::Windows, &text_of)
 }
 
 /// A clickable part of the panel.
@@ -262,7 +198,7 @@ impl ShortcutsPanel {
     }
 
     pub fn new(width: f32, height: f32, measure: Measure) -> ShortcutsPanel {
-        Self::with_groups(groups_from(input::BINDINGS), width, height, measure)
+        Self::with_groups(groups(), width, height, measure)
     }
 
     pub fn with_groups(

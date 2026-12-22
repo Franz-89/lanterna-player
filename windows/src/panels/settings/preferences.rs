@@ -55,7 +55,7 @@ impl App {
         let path = info.path.clone();
         let pos = self
             .seek_shown
-            .map_or(self.st.position, |(target, _)| target)
+            .map_or_else(|| self.position_now(), |(target, _)| target)
             .clamp(0.0, self.view_duration());
         let old = self.ab_loop;
         self.ab_loop = old.advance(pos);

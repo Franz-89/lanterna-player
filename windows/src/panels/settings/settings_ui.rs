@@ -421,12 +421,12 @@ impl App {
                 self.close_settings();
                 return true;
             }
-            v if v == VK_OEM_COMMA.0 && mods.ctrl && !self.info_panel_open() => {
+            v if v == VK_OEM_COMMA.0 && mods.primary && !self.info_panel_open() => {
                 self.close_settings();
                 return true;
             }
             _ => {
-                if !mods.ctrl
+                if !mods.primary
                     && !mods.alt
                     && let Some(scroll) = scroll_key(vk)
                 {
@@ -446,7 +446,7 @@ impl App {
                 }
             }
         };
-        if mods.ctrl || mods.alt {
+        if mods.primary || mods.alt {
             return false;
         }
         if let Some(outcome) = self.settings_model().map(|m| m.key(key)) {

@@ -114,7 +114,7 @@ impl App {
         } else {
             None
         };
-        let modified = mods.ctrl || mods.alt || mods.shift;
+        let modified = mods.primary || mods.alt || mods.shift;
         match next_prompt_key(key, modified, repeat, self.focus.is_some(), active) {
             Some(PromptKeyAction::Cancel) => {
                 self.next_cancel();

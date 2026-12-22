@@ -4,9 +4,10 @@ use crate::app::App;
 use crate::app::{Drag, TIMER_CLICK, VideoPress};
 use crate::draw::anim::Target;
 use crate::draw::widgets::WidgetId;
-use crate::input::{Command, WheelTarget, wheel_target};
+use crate::input::Command;
 use crate::theme;
 use crate::window;
+use lanterna_core::input::{WheelTarget, wheel_target};
 use windows::Win32::Foundation::POINT;
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetDoubleClickTime, ReleaseCapture, SetCapture};
@@ -293,7 +294,7 @@ impl App {
         let target = wheel_target(
             self.is_360(),
             self.can_image_zoom_pan(),
-            Self::mods().ctrl,
+            Self::mods().primary,
             over_volume,
         );
         match target {

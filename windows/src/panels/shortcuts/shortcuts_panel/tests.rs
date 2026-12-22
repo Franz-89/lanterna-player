@@ -1,5 +1,6 @@
 use super::*;
 use crate::panels::settings::settings_panel::PanelKey;
+use lanterna_core::input::Topic;
 
 /// A stand-in for DirectWrite: proportional to the number of characters.
 fn fake(t: &str, f: Face) -> f32 {
@@ -36,7 +37,7 @@ fn entry<'a>(groups: &'a [Group], description: &str) -> &'a Entry {
 #[test]
 fn the_table_becomes_groups_and_lines() {
     strings::set_language(strings::Lang::En);
-    let groups = groups_from(input::BINDINGS);
+    let groups = groups();
     assert_eq!(groups.len(), Topic::ALL.len());
     assert_eq!(groups[0].title, "Playback");
     let play = entry(&groups, "Play / pause");
@@ -67,16 +68,9 @@ fn the_table_becomes_groups_and_lines() {
 }
 
 #[test]
-fn every_binding_shows_up_exactly_once() {
+fn the_picture_keys_have_their_own_group() {
     strings::set_language(strings::Lang::En);
-    let groups = groups_from(input::BINDINGS);
-    let chords: usize = groups
-        .iter()
-        .flat_map(|g| &g.entries)
-        .map(|e| e.alternatives.len())
-        .sum();
-    // The numpad zoom twins (2 in 360, 4 in Images), Ctrl+Numpad0 (1), and the ten numpad digits fold into their twins.
-    assert_eq!(chords, input::BINDINGS.len() - 17);
+    let groups = groups();
     let images = groups
         .iter()
         .find(|g| g.title == "Images")
@@ -246,7 +240,7 @@ fn items_follow_the_scroll_and_read_in_order() {
 #[test]
 fn keys_sit_right_of_the_description_and_long_lists_drop_below() {
     strings::set_language(strings::Lang::En);
-    let groups = groups_from(input::BINDINGS);
+    let groups = groups();
     let col = 293.0;
     let play = layout_entry(entry(&groups, "Play / pause"), col, &fake);
     assert_eq!(play.height, ENTRY_H);
