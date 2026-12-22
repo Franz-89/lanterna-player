@@ -207,6 +207,30 @@ fn open_reports_file_loaded_and_duration() {
 }
 
 #[test]
+fn the_sleep_fade_never_changes_the_users_volume_and_a_volume_set_during_it_is_taken_at_once() {
+    run_mpv(60, |dll| {
+        let f = start(&dll, |_| {});
+        f.player.set_volume(80.0).unwrap();
+        assert_eq!(f.player.state().volume, 80.0);
+        f.player.set_fade_gain(0.5).unwrap();
+        // The state keeps showing the user's volume while the output is faded.
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(f.player.state().volume, 80.0);
+        // A user change during the fade is the user's volume at once, with no beat in between.
+        f.player.set_volume(60.0).unwrap();
+        assert_eq!(f.player.state().volume, 60.0);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(f.player.state().volume, 60.0);
+        f.player.set_fade_gain(1.0).unwrap();
+        assert_eq!(f.player.state().volume, 60.0);
+        // The limit holds.
+        f.player.set_volume(500.0).unwrap();
+        assert_eq!(f.player.state().volume, lanterna_core::VOLUME_MAX);
+        f.player.shutdown();
+    });
+}
+
+#[test]
 fn hevc_hdr_sample_opens() {
     run_mpv(60, |dll| {
         let f = start(&dll, |cfg| cfg.settings.hardware_decoding = false);

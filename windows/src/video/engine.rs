@@ -17,9 +17,8 @@ use std::time::{Duration, Instant};
 use lanterna_core::library::playlist::{
     OpenSelection, OpenSelectionPolicy, natural_cmp, prepare_open,
 };
-use lanterna_core::media::formats::is_media_file;
 use lanterna_core::media::profile::WindowLayout;
-use lanterna_core::video360::insta360::full_resolution_for_lrv;
+use lanterna_core::video360::insta360::full_resolution_offer;
 use lanterna_core::{
     CoreError, EndReason, MediaInfo, MediaProfile, PlaybackState, Player, PlayerConfig,
     PlayerListener, Projection, Result as CoreResult, Settings, Track,
@@ -150,7 +149,7 @@ pub enum CoreEvent {
     /// Legacy online translation keys in Windows Credential Manager were removed.
     CredentialsCleaned,
     /// The sleep timer's countdown dialog closed; how it ended.
-    PowerAnswer(u64, crate::series::sleep::PowerAnswer),
+    PowerAnswer(u64, lanterna_core::media::sleep::PowerAnswer),
 }
 
 /// Queue of events for the UI thread.
@@ -693,14 +692,10 @@ fn open_selection(
         OpenPlan::Merge(selection) => player.set_selection(&selection).map(|()| true),
         OpenPlan::Replace(mut paths) => {
             // Only the entry that this request starts playing is eligible for the question.
-            let single = paths.len() == 1;
-            if let Some(preview) = paths.iter_mut().find(|p| single || is_media_file(p))
-                && full_resolution_for_lrv(preview).is_some()
-                && preview.is_file()
+            if let Some((index, original)) = full_resolution_offer(&paths)
                 && confirm_full_resolution(shared, events)?
-                && let Some(original) = full_resolution_for_lrv(preview)
             {
-                *preview = original;
+                paths[index] = original;
                 lock(&shared.burst).selection.clone_from(&paths);
             }
             match OpenSelection::from_paths(paths) {

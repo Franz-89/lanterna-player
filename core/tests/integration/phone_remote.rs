@@ -211,3 +211,25 @@ fn phones_connecting_and_leaving_are_reported_without_polling() {
     seen.recv_timeout(Duration::from_secs(5)).unwrap();
     wait_for(5, "the phone to leave", || remote.clients().is_empty());
 }
+
+#[test]
+fn a_command_made_for_an_earlier_file_never_reaches_the_next() {
+    let (remote, _) = remote(Arc::new(LanHttp::default()));
+    let (address, target) = host_port(&remote.address());
+    remote.publish(RemoteState::default(), 1);
+    let mut events = BufReader::new(get(&address, &format!("{target}events"), &address));
+    assert_eq!(sse(&mut events)["file"], 1);
+    let for_file = |file: &str| format!(r#"{{"command":"mute","file":{file}}}"#);
+    assert!(post(&address, &target, &for_file("1"), "").starts_with("HTTP/1.1 204"));
+    assert_eq!(remote.take_commands(), vec![RemoteCommand::Mute]);
+    // The phone sent it before it heard of the next file.
+    assert!(post(&address, &target, &for_file("1"), "").starts_with("HTTP/1.1 204"));
+    remote.publish(RemoteState::default(), 2);
+    assert!(remote.take_commands().is_empty());
+    assert_eq!(sse(&mut events)["file"], 2);
+    // An old page that does not name a file keeps working, and a bad name is refused.
+    let old = r#"{"command":"mute"}"#;
+    assert!(post(&address, &target, old, "").starts_with("HTTP/1.1 204"));
+    assert_eq!(remote.take_commands(), vec![RemoteCommand::Mute]);
+    assert!(post(&address, &target, &for_file(r#""2""#), "").starts_with("HTTP/1.1 400"));
+}

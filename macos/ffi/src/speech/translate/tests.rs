@@ -2,6 +2,7 @@ use super::*;
 use crate::speech::gpu;
 use crate::speech::logic::Gpu;
 use crate::strings::Lang;
+use lanterna_core::speech::catalog;
 use lanterna_core::speech::{Cue, SubtitleCache, cache_key_for_file};
 
 #[test]

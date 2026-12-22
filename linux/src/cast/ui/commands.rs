@@ -27,7 +27,12 @@ impl Inner {
             Command::FrameOrMinute(d) => self.cast_seek_relative(f64::from(d) * 60.0),
             Command::VolumeStep(d) => {
                 let current = self.cast.borrow().active.as_ref().map_or(0.0, |a| a.volume);
-                self.cast_set_volume(input::stepped_volume(current, d, settings.volume_step));
+                self.cast_set_volume(lanterna_core::step_volume(
+                    current,
+                    d,
+                    settings.volume_step,
+                    lanterna_core::volume_limit(true),
+                ));
             }
             Command::ToggleMute => self.cast_toggle_mute(),
             // Speed and chapters do not exist on the TV.

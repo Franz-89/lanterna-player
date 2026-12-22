@@ -11,7 +11,7 @@ name = "lanterna"
 path = "src/main.rs"
 
 [dependencies]
-lanterna-core = { path = "../core", features = ["subtitle-sync"] }
+lanterna-core = { path = "../core", features = ["pinned-download", "subtitle-sync"] }
 lanterna-kit = { path = "kit" }
 libloading = "0.9.1"
 log = { version = "0.4.35", features = ["std"] }

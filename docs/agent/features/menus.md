@@ -5,9 +5,9 @@ description: Context menu and application menus built from one plain-data model 
 tags: [menus, context-menu, menu-bar]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T17:12:34+01:00
+timestamp: 2026-12-22T19:29:12+01:00
 covers: [windows/src/menus.rs, windows/src/menus/**, macos/Sources/Lanterna/menus/**, macos/Tests/LanternaTests/menus/**, linux/src/menus.rs, linux/src/menus/**]
-src_hash: 78133c9aa0e0
+src_hash: 278bf68a0d5a
 ---
 PURPOSE: every player action reachable by mouse or keyboard menu: tracks, subtitles, playback speed/repeat, video (aspect, rotate, 360), cast, speech, open/recent, settings, About, Picture-in-Picture. One model describes the entries as plain data, so structure, order, checks and enabled state are unit tested without a toolkit; each platform only renders it natively.
 ENTRY:
@@ -19,7 +19,7 @@ FLOW:
 2. Model code returns entries (`Entry` / `MenuEntry`: item with action, label, checked, enabled, key hint; submenu; separator). Windows Playback ▸ Chapters submenu and the gear panel's Chapters sub-panel list checked chapters bound to `loaded_at` for guarded seeking (`seek_loaded_file`), using one builder for checked state and chapter labels. Windows, Linux and macOS (context menu and a Playback ▸ Chapters submenu of the menu bar) append the start time to each chapter in the menus, not in the gear panel; the entries are off while casting and the submenu exists only for a file with chapters. Which chapter a jump goes to and which title is worth showing come from core/src/media/chapters/nav.rs (macOS through `ChapterText` and ffi/src/chapters.rs). `take_menu` sets `menu_open` only once a non-empty entry list is built.
 3. Platform renderer shows them; choosing returns an `Action` / `MenuAction` that the app executes (track pick, `SetAspect`, repeat mode...).
 4. Menus rebuild just before opening, so labels, checks and enabled state are current; after a language change they are rebuilt. Linux builds the model only at open (`refresh_menu_now`): progress, track and cast events do not touch it while it is closed, and an open menu keeps what it shows. The output device list comes from the controller's cache, read on the player queue at start and at each open, so the first open after a change may show the list of the one before. The Video submenu is on whenever Statistics is (a file is open, not in Picture-in-Picture), so music reaches it; its other entries stay off.
-DATA: fixed choices shared by all apps live in core (`SPEEDS` etc. in core/src/media/commands.rs); aspect list (Automatic, 16:9, 4:3, 21:9, 1:1; back to Automatic per file on Linux, kept across files on macOS), speeds 0.5..2.
+DATA: fixed choices shared by all apps live in core (`SPEEDS` etc. in core/src/media/commands.rs); aspect list (Automatic, 16:9, 4:3, 21:9, 1:1; back to Automatic per file on Linux, kept across files on macOS), speeds 0.5..2 (macOS takes `SPEEDS` and `ROTATIONS` through the bridge: `offered_speeds`, `offered_rotations`).
 CONTRACT: key hints come from the shortcut table (`menu_keys` on Windows and Linux, `MenuKey.of(command)` → `KeyBindings.chord` on macOS). Order, labels and submenus share the same model conventions across platforms.
 RULES:
 - Video holds Log colors (Off, one entry per `LogProfile`, "Load LUT file (.cube)…", checked while a table is active), enabled by `capabilities.log_colors` (video, not loading; a 360 sphere takes it too); its logic is features/log-video. macOS has it in the Video menu bar and the context menu (`MenuModel.logColors`), Windows and Linux in the Video submenu.
@@ -28,7 +28,7 @@ RULES:
 - Windows Subtitles groups appearance and delay controls, offers a separate Second subtitle submenu, and shows the audio sync action as Start, Cancel with progress or Undo.
 - Windows Playback offers Phone remote control even on the empty screen, and checks it while a session is active. The entry is disabled in PiP.
 - Same entries and order as Windows; a platform omits only what it cannot do.
-- macOS passes the real `loading` flag (`PlayerController.loading`: `OpenGate`, the Linux counter: every open handed to the player adds one; a refused or failed open and a playback error each settle one, a loaded file settles all, never below zero; no path is compared) into `capabilities` through `MenuContext`/`MenuState`, so Fill screen, Rotate, Shuffle, Log colors and Playlist grey while a file loads, as on Windows and Linux. The speed entries use the translated `speed_label` template with the language's decimal separator (`MenuModel.speedLabel`).
+- macOS passes the real `loading` flag (`PlayerController.loading`: `OpenGate`, the Linux counter: every open handed to the player adds one; a refused or failed open and a playback error each settle one, a loaded file settles all, never below zero; no path is compared) into `capabilities` through `MenuContext`/`MenuState`, so Fill screen, Rotate, Shuffle, Log colors and Playlist grey while a file loads, as on Windows and Linux. The speed entries use the translated `speed_label` template with the language's decimal separator (`Strings.speedLabel`, core `common::messages::speed_label`).
 - Each entry asks the core `capabilities` (features/media-formats) for its own ability, on all three apps: an audio file turns off subtitles, aspect, fill, rotate, 360, screenshot and Picture-in-Picture; the Video submenu is on while any of its abilities is. Cast needs media.
 - Track titles are shown literally (Windows doubles `&` in `menu_text` because it is a mnemonic marker).
 - Open menu owns the keys: Esc closes the menu, not fullscreen.

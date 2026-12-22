@@ -1,11 +1,14 @@
-//! The interface texts the worker threads put into questions (the confirmation of a download, why
-//! translation is not available on this Mac, the reasons of a failed translation). The texts live in the Swift
-//! string tables, generated from the shared translation files; the app hands the ones listed here to
-//! [`set_texts`] at start-up and whenever the interface language changes, so the Rust side never
-//! carries translations of its own.
+//! The interface texts the Rust side puts into sentences: the questions of the worker threads (the
+//! confirmation of a download, why translation is not available on this Mac, the reasons of a failed
+//! translation) and the words of the core's message rules (`lanterna_core::common::messages`: speeds,
+//! times, track labels). The texts live in the Swift string tables, generated from the shared translation
+//! files; the app hands them to [`set_texts`] at start-up and whenever the interface language changes, so
+//! the Rust side never carries translations of its own.
 
 use std::collections::HashMap;
 use std::sync::RwLock;
+
+use lanterna_core::common::messages::Word;
 
 macro_rules! keys {
     ($($variant:ident => $name:literal,)*) => {
@@ -31,41 +34,37 @@ keys! {
     SpeechComponentModelFast => "speech_component_model_fast",
     SpeechConfirmDownload => "speech_confirm_download",
     SpeechDownloadItem => "speech_download_item",
-    TranslationComponentEngine => "translation_component_engine",
-    TranslationComponentModelLight => "translation_component_model_light",
-    TranslationComponentModelAccurate => "translation_component_model_accurate",
-    TranslationConfirmDownload => "translation_confirm_download",
-    TranslationConfirmDeleteOld => "translation_confirm_delete_old",
     TranslationNeedsAppleChip => "mac_translation_needs_apple_chip",
-    TranslationNeedsGpu => "translation_needs_gpu",
     TranslationReasonNetwork => "translation_reason_network",
     TranslationReasonOther => "translation_reason_other",
     TranslationReasonServer => "translation_reason_server",
     TranslationReasonTimeout => "translation_reason_timeout",
-    TranslationUnavailable => "translation_unavailable",
     SpeechErrorUnavailable => "speech_error_unavailable",
 }
 
 static TEXTS: RwLock<Option<HashMap<&'static str, &'static str>>> = RwLock::new(None);
 
-/// Replaces the texts: `texts` maps a key name of [`KEY_NAMES`] to its text in the current language.
+/// Replaces the texts: `texts` maps a key name of [`KEY_NAMES`], or the id of a core [`Word`], to its text
+/// in the current language.
 /// The strings are kept for the life of the process, so a text equal to the one already held is reused:
 /// only a language change adds new ones.
 pub fn set_texts(texts: HashMap<String, String>) {
     let mut held = TEXTS.write().unwrap_or_else(|e| e.into_inner());
     let table = KEY_NAMES
         .iter()
+        .copied()
+        .chain(Word::ALL.iter().map(|word| word.id()))
         .filter_map(|name| {
-            let text = texts.get(*name)?;
+            let text = texts.get(name)?;
             let same = held
                 .as_ref()
-                .and_then(|t| t.get(*name).copied())
+                .and_then(|t| t.get(name).copied())
                 .filter(|old| *old == text.as_str());
             let kept: &'static str = match same {
                 Some(old) => old,
                 None => Box::leak(text.clone().into_boxed_str()),
             };
-            Some((*name, kept))
+            Some((name, kept))
         })
         .collect();
     *held = Some(table);
@@ -79,6 +78,16 @@ pub fn text(key: Key) -> &'static str {
         .as_ref()
         .and_then(|t| t.get(key.name()).copied())
         .unwrap_or_else(|| key.name())
+}
+
+/// The text of a word of the core's message rules; its id itself when no text was given.
+pub fn word(word: Word) -> &'static str {
+    TEXTS
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|t| t.get(word.id()).copied())
+        .unwrap_or_else(|| word.id())
 }
 
 /// The text of `key` with every `{name}` replaced by its value in `values`.

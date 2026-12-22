@@ -11,6 +11,7 @@ use super::types::Topic;
 use super::types::When;
 use super::types::{Command as C, Topic as T};
 use crate::strings::Key as Text;
+use lanterna_core::settings::choices::{DELAY_STEP_AUDIO_MS, DELAY_STEP_SUB_MS};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     VIRTUAL_KEY, VK_ADD, VK_APPS, VK_BACK, VK_DOWN, VK_ESCAPE, VK_F1, VK_F10, VK_F11, VK_LEFT,
     VK_NEXT, VK_NUMPAD0, VK_NUMPAD1, VK_NUMPAD2, VK_NUMPAD3, VK_NUMPAD4, VK_NUMPAD5, VK_NUMPAD6,
@@ -475,7 +476,7 @@ pub static BINDINGS: &[Binding] = &[
         letter('G'),
         Shift,
         Timed,
-        C::AudioDelay(-50),
+        C::AudioDelay(-DELAY_STEP_AUDIO_MS),
         T::Volume,
         Text::ShortcutAudioDelay,
     ),
@@ -483,7 +484,7 @@ pub static BINDINGS: &[Binding] = &[
         letter('H'),
         Shift,
         Timed,
-        C::AudioDelay(50),
+        C::AudioDelay(DELAY_STEP_AUDIO_MS),
         T::Volume,
         Text::ShortcutAudioDelay,
     ),
@@ -516,7 +517,7 @@ pub static BINDINGS: &[Binding] = &[
         letter('G'),
         Plain,
         Timed,
-        C::SubtitleDelay(-100),
+        C::SubtitleDelay(-DELAY_STEP_SUB_MS),
         T::Subtitles,
         Text::ShortcutSubDelay,
     ),
@@ -524,7 +525,7 @@ pub static BINDINGS: &[Binding] = &[
         letter('H'),
         Plain,
         Timed,
-        C::SubtitleDelay(100),
+        C::SubtitleDelay(DELAY_STEP_SUB_MS),
         T::Subtitles,
         Text::ShortcutSubDelay,
     ),

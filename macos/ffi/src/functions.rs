@@ -268,17 +268,53 @@ pub fn is_media_file(path: String) -> bool {
     lc::media::formats::is_media_file(Path::new(&path))
 }
 
-/// Whether `path` is or contains an AVCHD structure (`BDMV/STREAM/*.MTS`, not Blu-ray).
+/// Whether the picture carries a levelling the "Level horizon" setting can apply (the camera's motion data of a
+/// dual-fisheye picture, the pose of an equirectangular one): the one rule every app's menu asks.
 #[uniffi::export]
-pub fn is_avchd_folder(path: String) -> bool {
-    lc::media::avchd::is_folder(Path::new(&path))
+pub fn projection_can_level(projection: Projection) -> bool {
+    lc::Projection::from(projection).can_level()
 }
 
-/// The full-resolution recording to offer for an Insta360 low-resolution preview (LRV) the user opened,
-/// or `None` when the file is not a preview or its original is missing or incomplete.
+/// The entry of an open request (its paths in the order given) that the Insta360 full-resolution question
+/// is about, by the names alone: only the entry the request starts playing, and only when it is an LRV preview.
+/// An ordinary open pays nothing, the disk is not read.
 #[uniffi::export]
-pub fn full_resolution_for_lrv(path: String) -> Option<String> {
-    lc::video360::insta360::full_resolution_for_lrv(Path::new(&path)).map(|p| path_string(&p))
+pub fn insta360_preview_entry(paths: Vec<String>) -> Option<u32> {
+    let paths: Vec<std::path::PathBuf> = paths.into_iter().map(Into::into).collect();
+    lc::video360::insta360::preview_entry(&paths).map(|i| i as u32)
+}
+
+/// The full-resolution recording that replaces an entry of the request.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FullResolutionOffer {
+    /// Which path of the request is the low-resolution preview.
+    pub index: u32,
+    /// The complete original beside it.
+    pub path: String,
+}
+
+/// The entry of an open request that is an Insta360 low-resolution preview whose complete original sits
+/// beside it, with that original; `None` when there is nothing to ask. Reads the disk: not for the main thread.
+#[uniffi::export]
+pub fn insta360_full_resolution_offer(paths: Vec<String>) -> Option<FullResolutionOffer> {
+    let paths: Vec<std::path::PathBuf> = paths.into_iter().map(Into::into).collect();
+    lc::video360::insta360::full_resolution_offer(&paths).map(|(index, path)| FullResolutionOffer {
+        index: index as u32,
+        path: path_string(&path),
+    })
+}
+
+/// Throws what opening `path` would refuse, before anything is changed (see `Player::open`). Reads the
+/// file system: not for the main thread.
+#[uniffi::export]
+pub fn check_open(path: String) -> Res<()> {
+    Ok(lc::engine::player::check_open(Path::new(&path))?)
+}
+
+/// Throws what opening these files as a playlist would refuse (see `Player::open_files`).
+#[uniffi::export]
+pub fn check_open_files(paths: Vec<String>) -> Res<()> {
+    Ok(lc::engine::player::check_open_files(&paths)?)
 }
 
 /// The track to select after `current` when cycling through `ids` (in track order): the first one when
@@ -286,6 +322,96 @@ pub fn full_resolution_for_lrv(path: String) -> Option<String> {
 #[uniffi::export]
 pub fn next_track_id(ids: Vec<i64>, current: Option<i64>, allow_off: bool) -> Option<i64> {
     lc::media::tracks::next_track_id(&ids, current, allow_off)
+}
+
+/// The largest volume the controls reach in percent: 130 while playing here, 100 while the window controls a TV.
+#[uniffi::export]
+pub fn volume_limit(casting: bool) -> f64 {
+    lc::volume_limit(casting)
+}
+
+/// Seconds the seek step row offers.
+#[uniffi::export]
+pub fn offered_seek_steps() -> Vec<u32> {
+    lc::settings::choices::SEEK_STEPS.to_vec()
+}
+
+/// Percent the volume step row offers.
+#[uniffi::export]
+pub fn offered_volume_steps() -> Vec<u32> {
+    lc::settings::choices::VOLUME_STEPS.to_vec()
+}
+
+/// The slideshow interval choices in seconds, with `current` added in its sorted place when it is not on the list.
+#[uniffi::export]
+pub fn offered_slideshow_intervals(current: u32) -> Vec<u32> {
+    lc::settings::choices::slideshow_choices(current).0
+}
+
+/// How many files the Recent menu lists.
+#[uniffi::export]
+pub fn offered_recent_menu_limit() -> u32 {
+    lc::settings::choices::RECENT_MENU_LIMIT as u32
+}
+
+/// Milliseconds one press of the subtitle delay keys moves the subtitles.
+#[uniffi::export]
+pub fn subtitle_delay_step() -> i64 {
+    lc::settings::choices::DELAY_STEP_SUB_MS
+}
+
+/// Milliseconds one press of the audio delay keys moves the sound.
+#[uniffi::export]
+pub fn audio_delay_step() -> i64 {
+    lc::settings::choices::DELAY_STEP_AUDIO_MS
+}
+
+/// The subtitle mode choices in display order.
+#[uniffi::export]
+pub fn offered_subtitle_modes() -> Vec<SubtitleMode> {
+    lc::settings::choices::SUBTITLE_MODES
+        .map(Into::into)
+        .to_vec()
+}
+
+/// The skip-intro choices in display order.
+#[uniffi::export]
+pub fn offered_skip_modes() -> Vec<SkipMode> {
+    lc::settings::choices::SKIP_MODES.map(Into::into).to_vec()
+}
+
+/// The window-size choices in display order.
+#[uniffi::export]
+pub fn offered_window_sizes() -> Vec<WindowSize> {
+    lc::settings::choices::WINDOW_SIZES.map(Into::into).to_vec()
+}
+
+/// The speech model choices in display order.
+#[uniffi::export]
+pub fn offered_speech_models() -> Vec<SpeechModel> {
+    lc::settings::choices::SPEECH_MODELS
+        .map(Into::into)
+        .to_vec()
+}
+
+/// The translation model choices in display order.
+#[uniffi::export]
+pub fn offered_translation_models() -> Vec<TranslationChoice> {
+    lc::settings::choices::TRANSLATION_MODELS
+        .map(Into::into)
+        .to_vec()
+}
+
+/// The playback speeds the menus offer, in order.
+#[uniffi::export]
+pub fn offered_speeds() -> Vec<f64> {
+    lc::media::commands::SPEEDS.to_vec()
+}
+
+/// The rotations the Rotate menu offers, in degrees clockwise.
+#[uniffi::export]
+pub fn offered_rotations() -> Vec<u32> {
+    lc::media::commands::ROTATIONS.to_vec()
 }
 
 /// ISO 639-1 codes of the languages offered for the preferred audio and subtitle languages, in list order.

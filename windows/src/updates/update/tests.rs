@@ -16,10 +16,11 @@ fn parses_versions_and_ignores_prereleases() {
 
 #[test]
 fn parses_github_release_json() {
-    let sample = r#"{"tag_name":"v0.2.0","draft":false,"prerelease":false,"assets":[{"name":"Lanterna-Setup-0.2.0-x64.exe","digest":"sha256:d868e816fa2629430fdc011034735855742236f71dadd35262f7a7390ccf63a4","browser_download_url":"https://github.com/Franz-89/lanterna-player/releases/download/v0.2.0/Lanterna-Setup-0.2.0-x64.exe"}]}"#;
+    let sample = r#"{"tag_name":"v0.2.0","draft":false,"prerelease":false,"assets":[{"name":"Lanterna-Setup-0.2.0-x64.exe","digest":"sha256:d868e816fa2629430fdc011034735855742236f71dadd35262f7a7390ccf63a4","size":4096,"browser_download_url":"https://github.com/Franz-89/lanterna-player/releases/download/v0.2.0/Lanterna-Setup-0.2.0-x64.exe"}]}"#;
     let rel = parse_release(sample).expect("valid release");
     assert_eq!(rel.version, (0, 2, 0));
     assert_eq!(rel.name, "Lanterna-Setup-0.2.0-x64.exe");
+    assert_eq!(rel.size, 4096);
     assert_eq!(
         rel.url,
         "https://github.com/Franz-89/lanterna-player/releases/download/v0.2.0/Lanterna-Setup-0.2.0-x64.exe"
@@ -32,18 +33,20 @@ fn parses_github_release_json() {
 
 #[test]
 fn rejects_prerelease_draft_missing_asset_and_bad_digest() {
-    let prerelease = r#"{"tag_name":"v0.2.0","draft":false,"prerelease":true,"assets":[{"name":"Lanterna-Setup-0.2.0-x64.exe","digest":"sha256:d868e816fa2629430fdc011034735855742236f71dadd35262f7a7390ccf63a4","browser_download_url":"https://example.com/a.exe"}]}"#;
+    let prerelease = r#"{"tag_name":"v0.2.0","draft":false,"prerelease":true,"assets":[{"name":"Lanterna-Setup-0.2.0-x64.exe","digest":"sha256:d868e816fa2629430fdc011034735855742236f71dadd35262f7a7390ccf63a4","size":4096,"browser_download_url":"https://example.com/a.exe"}]}"#;
     assert_eq!(parse_release(prerelease), None);
 
-    let draft = r#"{"tag_name":"v0.2.0","draft":true,"prerelease":false,"assets":[{"name":"Lanterna-Setup-0.2.0-x64.exe","digest":"sha256:d868e816fa2629430fdc011034735855742236f71dadd35262f7a7390ccf63a4","browser_download_url":"https://example.com/a.exe"}]}"#;
+    let draft = r#"{"tag_name":"v0.2.0","draft":true,"prerelease":false,"assets":[{"name":"Lanterna-Setup-0.2.0-x64.exe","digest":"sha256:d868e816fa2629430fdc011034735855742236f71dadd35262f7a7390ccf63a4","size":4096,"browser_download_url":"https://example.com/a.exe"}]}"#;
     assert_eq!(parse_release(draft), None);
 
-    let no_asset = r#"{"tag_name":"v0.2.0","draft":false,"prerelease":false,"assets":[{"name":"other.zip","digest":"sha256:d868e816fa2629430fdc011034735855742236f71dadd35262f7a7390ccf63a4","browser_download_url":"https://example.com/other.zip"}]}"#;
+    let no_asset = r#"{"tag_name":"v0.2.0","draft":false,"prerelease":false,"assets":[{"name":"other.zip","digest":"sha256:d868e816fa2629430fdc011034735855742236f71dadd35262f7a7390ccf63a4","size":4096,"browser_download_url":"https://example.com/other.zip"}]}"#;
     assert_eq!(parse_release(no_asset), None);
 
     let bad_digest = r#"{"tag_name":"v0.2.0","draft":false,"prerelease":false,"assets":[{"name":"Lanterna-Setup-0.2.0-x64.exe","digest":"sha256:nothex","browser_download_url":"https://example.com/a.exe"}]}"#;
     assert_eq!(parse_release(bad_digest), None);
 
+    let missing_size = r#"{"tag_name":"v0.2.0","draft":false,"prerelease":false,"assets":[{"name":"Lanterna-Setup-0.2.0-x64.exe","digest":"sha256:d868e816fa2629430fdc011034735855742236f71dadd35262f7a7390ccf63a4","browser_download_url":"https://example.com/a.exe"}]}"#;
+    assert_eq!(parse_release(missing_size), None);
     let missing_digest = r#"{"tag_name":"v0.2.0","draft":false,"prerelease":false,"assets":[{"name":"Lanterna-Setup-0.2.0-x64.exe","browser_download_url":"https://example.com/a.exe"}]}"#;
     assert_eq!(parse_release(missing_digest), None);
 }

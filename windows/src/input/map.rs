@@ -151,8 +151,3 @@ pub fn stepped_speed(current: f64, steps: i32) -> f64 {
     let quarters = (current * 4.0).round() + f64::from(steps);
     (quarters / 4.0).clamp(0.25, 4.0)
 }
-
-/// Next volume for `steps` steps of `step` percent, clamped to 0..=130.
-pub fn stepped_volume(current: f64, steps: i32, step: u32) -> f64 {
-    (current + f64::from(steps) * f64::from(step)).clamp(0.0, lanterna_core::VOLUME_MAX)
-}

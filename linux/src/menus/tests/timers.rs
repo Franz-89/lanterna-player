@@ -91,7 +91,7 @@ fn an_action_the_system_cannot_do_is_left_out_of_the_sleep_timer() {
 
 #[test]
 fn the_sleep_choices_have_stable_keys() {
-    for setting in crate::series::sleep::LADDER {
+    for setting in lanterna_core::media::sleep::LADDER {
         assert_eq!(
             sleep_setting_from_key(&sleep_setting_key(setting)),
             Some(setting)

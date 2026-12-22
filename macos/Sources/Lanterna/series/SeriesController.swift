@@ -23,7 +23,8 @@ struct SeriesHooks {
     /// Seeks in the file loaded as this load; nothing happens if another file is open by then.
     var seek: (Double, Int?) -> Void
     var pause: () -> Void
-    var setVolume: (Double) -> Void
+    /// Asks the player for this fraction of the user's volume (1: the user's volume).
+    var setFadeGain: (Double) -> Void
     /// Plays the file after the one loaded as this load, unless another file is open by then.
     var stepToNextFile: (Int?) -> Void
     /// "Then close Lanterna": the app quits.
@@ -62,16 +63,14 @@ final class SeriesController {
     var nextLabel: String?
     var nextShown = false
     var nextCounting = false
-    /// The volume the sleep timer is fading: the user's own, given back at the end.
-    var fadeBase: Double?
+    /// The sleep timer's fade is on: the player holds the user's volume and the fade's factor.
+    var fading = false
     var countdown: PowerCountdown?
     /// The sleep timer ran out: playback is being paused, which takes a moment, and nothing else may start a file.
     var sleepStopped = false
     /// The intro of the series: what is known of it, and the core's object that marks and searches (made on first use).
     var intro = IntroTracking()
     var introFFI: SeriesIntro?
-    /// The volume given back and not yet reported by the player (it is what to remember if the app quits now).
-    var returnedVolume: Double?
     /// Runs the system's sleep or shutdown request away from the main thread.
     var offMain: (@escaping () -> Void) -> Void = { DispatchQueue.global(qos: .userInitiated).async(execute: $0) }
 
@@ -183,7 +182,7 @@ final class SeriesController {
         let nextArmed = autoNextEnabled && next.hasTrigger() && next.isCandidate() && !next.isCancelled()
         let shown = skipShown != .hidden || nextShown
         return (controls.hasMedia && (skipping || nextArmed || shown)) || sleepTimer.isActive() || countdown != nil
-            || fadeBase != nil
+            || fading
     }
 
     /// Starts the clock when something needs it: a skippable chapter, an armed next-episode button, a visible
@@ -199,14 +198,12 @@ final class SeriesController {
     func tick() {
         let now = hooks.now()
         tickSleep(now)
-        if sleepStopped {
-            // The timer just ran out: the pause is on its way, so the countdown must not start the next file.
-            next.hold(nowMs: now)
-            if promptsAllowed { tickSkip(now) } else { hidePrompts() }
-        } else if promptsAllowed {
+        switch tickPlan(sleepHolding: sleepStopped, promptsAllowed: promptsAllowed) {
+        case .prompts:
             if !tickNext(now) { tickSkip(now) }
-        } else {
-            // Hidden buttons do not use up the automatic skip or the countdown.
+        case .hold:
+            // The timer just ran out and its pause is on its way, or the buttons may not show: neither the countdown
+            // nor the automatic skip may count or act, and hidden buttons do not use them up.
             skip.hold(nowMs: now)
             next.hold(nowMs: now)
             hidePrompts()
@@ -245,8 +242,10 @@ final class SeriesController {
     var overlayOpen: Bool { controls.settingsOpen || controls.gearOpen }
 
     var promptsAllowed: Bool {
-        controls.hasMedia && controls.profile.series && !controls.window.isPip && !controls.cast.isActive
-            && !controls.state.eofReached && !overlayOpen
+        LanternaCore.promptsAllowed(
+            facts: PromptFacts(
+                hasMedia: controls.hasMedia, loading: false, seriesProfile: controls.profile.series, pip: controls.window.isPip,
+                casting: controls.cast.isActive, eofReached: controls.state.eofReached, overlayOpen: overlayOpen))
     }
 
     /// Removes both buttons.
@@ -283,8 +282,8 @@ extension SeriesHooks {
             },
             pause: { [weak controls] in controls?.player?.pause() },
             // The local player only: a TV that is cast to keeps its own volume.
-            setVolume: { [weak controls] volume in
-                controls?.player?.runKeyed("volume") { try $0.setVolume(volume: volume) }
+            setFadeGain: { [weak controls] gain in
+                controls?.player?.runKeyed("sleep fade") { try $0.setFadeGain(gain: gain) }
             },
             stepToNextFile: { [weak controls] load in controls?.stepFile(forward: true, play: true, expecting: load) },
             quit: { NSApp.terminate(nil) },
@@ -299,7 +298,6 @@ extension SeriesController {
     func stateChanged(old: PlaybackState) {
         // The pause the timer asked for arrived, or the user resumed a file that was already paused.
         if controls.state.paused || old.paused { sleepStopped = false }
-        if let returned = returnedVolume, abs(controls.state.volume - returned) < 0.5 { returnedVolume = nil }
         if nextShown, promptsAllowed, !sleepStopped { tickNext(hooks.now()) }
         if !promptsAllowed, skipShown != .hidden || nextShown { hidePrompts() }
         introStateChanged()

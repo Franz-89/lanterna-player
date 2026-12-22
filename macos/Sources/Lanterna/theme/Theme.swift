@@ -36,10 +36,6 @@ enum Theme {
     /// Gap between the groups of the bar, and between the speaker button and the inline volume slider.
     static let barGroupGap: CGFloat = 8
     static let barVolumeGap: CGFloat = 4
-    /// The narrowest the seek track gets before optional controls are dropped, and the narrowest the whole bar
-    /// stays while a panel takes the right of the window.
-    static let seekMinW: CGFloat = 96
-    static let barFullMinW: CGFloat = 424
 
     // MARK: Audio window
 
@@ -54,9 +50,6 @@ enum Theme {
     static let audioVolumeW: CGFloat = 48
     static let audioIconSize: CGFloat = 18
     static let audioPlayIconSize: CGFloat = 20
-    /// Width of the compact audio window when nothing is remembered, and the narrowest it can be made.
-    static let audioWindowDefaultW: CGFloat = 660
-    static let audioWindowMinW: CGFloat = 432
 
     // MARK: Top bar
 
@@ -68,8 +61,6 @@ enum Theme {
 
     // MARK: OSD, glyph, tooltip, empty state
 
-    /// The widest the message and cast-status capsules get (`OSD_W`, 760 on every platform).
-    static let osdW: CGFloat = 760
     static let osdH: CGFloat = 44
     /// Top of the message when the title would run into it, and how far it slides while it fades in.
     static let osdTopBelowTitle: CGFloat = 54
