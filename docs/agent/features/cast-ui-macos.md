@@ -5,24 +5,24 @@ description: The macOS side of casting to a TV - Swift CastController and status
 tags: [cast, macos, swift, uniffi]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T15:57:43+01:00
+timestamp: 2026-12-22T19:03:16+01:00
 covers: [macos/Sources/Lanterna/cast/**, macos/Tests/LanternaTests/cast/**]
-src_hash: 63b261ffb331
+src_hash: be82a9641ce1
 ---
-PURPOSE: connect the shared cast core to the AppKit window. State and workers live in Rust (`CastCoordinator`, UniFFI object); Swift only draws, drives timers and resumes local playback.
-ENTRY: `macos/Sources/Lanterna/cast/CastController.swift` (`CastController: CastObserver`, main thread); Rust twin `macos/ffi/src/cast.rs` (`CastCoordinator`, files `macos/ffi/src/cast/{commands,devices,machine,state,types,workers}.rs`, owned by integrations/uniffi-bridge)
+PURPOSE: connect the shared cast core to the AppKit window. The cast mode is core's `cast::session::Cast` behind one lock (`CastCoordinator`, UniFFI object); Swift only draws, drives timers and resumes local playback.
+ENTRY: `macos/Sources/Lanterna/cast/CastController.swift` (`CastController: CastObserver`, main thread); Rust twin `macos/ffi/src/cast.rs` (`CastCoordinator`, files `macos/ffi/src/cast/{devices,machine,state,types}.rs`, owned by integrations/uniffi-bridge)
 - Swift → Rust: `search(known)`, `start(player, CastRequest)`, `recast(audio, sub, keep_style)`, `stop`, `leave`, `play/pause/toggle_pause/seek/set_volume`, `shutdown`, `snapshot`
-- Rust → Swift (`CastObserver`, called from workers; Swift hops to main): `onSnapshot(CastSnapshot)`, `onNotice`, `onLeft(CastLeft)`, `onKnownTvs`
+- Rust → Swift (`CastObserver`, called from workers; Swift hops to main): `onSnapshot(CastSnapshot)`, `onNotice`, `onLeft(CastLeft)`, `onPlayNewFile`, `onKnownTvs`
 - UI glue: `ControlsController+Cast.swift` (`castChanged`, `showCastMenu`, `rememberTvs`), `CastStatusView.swift` (the "Casting to X · state" capsule), `CastModel.swift` (texts, overlay of the TV's position on the playback state, `FfmpegLocator`)
 FLOW:
 1. `connect(rememberedTvs:)`: creates `CastCoordinator(observer: self, ffmpegPath: FfmpegLocator.find())`. First search 3 s after launch, then every 5 min while not casting; button list refreshes if the last search is older than 10 s, menus 60 s. Remembered TVs are searched at startup only when there are some, so the Local Network permission prompt appears the first time the user opens the list.
 2. `start(deviceId:)` (also stops the intro search, `series.introStop()`): builds a `CastRequest` from the local state (path, title, position, volume, pause, quality, tracks, keep style); the coordinator runs the shared start flow; Swift pauses mpv (picture stays), takes `ProcessInfo.beginActivity(.idleSystemSleepDisabled)` for the whole cast and shows the controls.
-3. Snapshots replace Swift state; each carries `seq` and a snapshot or leave numbered below the newest seen is dropped (observer calls come from several threads). `finish(CastLeft)` ends the activity and resumes locally: `Play`/`Pause` seek to the TV position, `Restore` only restores the pause state, and only when the file is still the one that was cast.
-4. Track change while casting: `tracksChanged` debounces 0.4 s then `recast`. Opening another file: `fileLoaded` → `leaveForNewFile`. Quit: `shutdown` (core waits ≤ ~3.2 s for the TV to stop).
+3. Snapshots replace Swift state; each carries `seq` and a snapshot or leave numbered below the newest seen is dropped (observer calls come from several threads). `finish(CastLeft)` ends the activity and resumes locally: `Play`/`Pause` seek to the TV position when the file is still the one that was cast; `CastLeft.paused` is the pause state from then on in every case. After `NewFile` the file opened instead waits, paused, until `onPlayNewFile` says the TV is silent.
+4. Track change while casting: `tracksChanged` debounces 0.4 s then `recast`. Opening another file: `leaveForNewFile` before the open (`PlayerController`), `fileLoaded` for the rest. Quit: `shutdown` (core waits ≤ ~3.2 s for the TV to stop).
 DATA: `CastSnapshot { devices, searching, session: CastSessionInfo?, seq }` is the only cast state Swift keeps; `keepSubStyle` is per session; remembered TVs are persisted by the app through `onKnownTvs` into settings `cast_known_tvs`.
 CONTRACT: UniFFI types `CastQuality`, `CastPhase`, `CastNotice`, `CastLeft`, `CastResume`, `KnownTv`; settings `cast_quality` (settings row in features/settings-panel-macos). `NSLocalNetworkUsageDescription` in `macos/Info.plist` is what the system prompt shows.
 RULES:
-- Interfaces (`devices.rs`): up, not loopback, not point-to-point, name `en<N>` only (Ethernet, Wi-Fi, Thunderbolt, USB adapters; `utun`, `awdl`, VM bridges excluded), private IPv4 only. Addresses come from `getifaddrs`. No firewall step on macOS. The cast controller connects with `CastController::connect_on` on the process's shared `LanHttp` (`phone_remote::lan()`), so a cast and the phone remote start and stop independently on one listener; the Local Network text in `Info.plist` covers both.
+- Interfaces (`devices.rs`): up, not loopback, not point-to-point, name `en<N>` only (Ethernet, Wi-Fi, Thunderbolt, USB adapters; `utun`, `awdl`, VM bridges excluded), private IPv4 only. Core's `interfaces::home_networks` with `is_ethernet_name`; the phone remote uses the same list. No firewall step on macOS. The cast controller connects with `CastController::connect_on` on the process's shared `LanHttp` (`phone_remote::lan()`), so a cast and the phone remote start and stop independently on one listener; the Local Network text in `Info.plist` covers both.
 - `FfmpegLocator.find()` order: `LANTERNA_FFMPEG`, `Contents/Frameworks/ffmpeg`, `Contents/MacOS/ffmpeg`, then Homebrew paths in a debug build only. None found: files the TV plays as they are still cast; others report that they cannot be converted (`encoders_known_missing` greys the entry once the first cast probed the encoders). Encoder: VideoToolbox (`h264_videotoolbox`, `hevc_videotoolbox`).
 - While casting, the bar, keys and media keys drive the TV; the window shows the TV's position, volume and state (`CastModel.overlay`). The cast button appears only when a TV is known and a file is loaded (`CastController.isAvailable`).
 GOTCHAS:

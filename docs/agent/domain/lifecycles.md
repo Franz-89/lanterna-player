@@ -5,14 +5,14 @@ description: How a file moves through the player, how the cast mode state machin
 tags: [lifecycle, state-machine, player, cast, speech]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:57:15+01:00
+timestamp: 2026-12-22T19:03:16+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
 PURPOSE: the three flows whose order and states every app depends on. The code lives in core and is shared; the apps only map events to their own UI.
 ENTRY:
 - player: core/src/engine/player.rs (`Player`) with load.rs, events.rs, state.rs, types.rs in core/src/engine/player/.
-- cast: core/src/cast/machine.rs (`Machine`), driven by core/src/cast/controller.rs and each app's cast controller.
+- cast: core/src/cast/machine.rs (`Machine`), driven by core/src/cast/session.rs (`Cast`, `State`), which each app feeds and whose `Here` actions it carries out.
 - speech: core/src/speech/generation.rs (`run_generation`), helpers coord.rs (`Claim`, `Feed`), planner.rs, process.rs.
 FLOW:
 - Player (one file at a time, two threads: API caller and the event thread):

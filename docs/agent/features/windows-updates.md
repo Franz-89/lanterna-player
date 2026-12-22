@@ -5,9 +5,9 @@ description: In-app update of the Windows player from the GitHub releases feed: 
 tags: [windows, updates, release]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T18:33:04+01:00
+timestamp: 2026-12-22T19:03:16+01:00
 covers: [windows/src/updates/**, windows/src/updates.rs, core/src/common/download.rs, core/src/common/download/**, core/src/common/resume.rs]
-src_hash: a364da5faed4
+src_hash: 9c5d9f4b880a
 ---
 PURPOSE: keep the installed Windows player current without a pop-up: download a newer installer in the background, install it silently when the player closes. Windows only; macOS (dmg) and Linux (the Flatpak updates from Lanterna's signed Flatpak repository through `flatpak update` or the software center) have no updater in the app by design.
 ENTRY: windows/src/app/lifecycle.rs sets TIMER_UPDATE 10 s after start (only when no file is opened at launch) → App::on_update_timer → App::trigger_update_tasks → thread `lanterna-update` → update::check_startup_version, update::check_and_download(data_dir, false)

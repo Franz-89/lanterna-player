@@ -5,15 +5,15 @@ description: Remembered playback positions and per-file preferences (resume.json
 tags: [resume, recent, library]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T16:44:44+01:00
+timestamp: 2026-12-22T19:03:16+01:00
 covers: [core/src/library.rs, core/src/library/resume.rs, core/src/library/resume/**, core/src/library/recent.rs, core/src/library/recent/**, core/src/library/recent_tracker.rs, core/src/library/recent_tracker/**, macos/ffi/src/recent.rs, macos/ffi/src/recent_tracking.rs, core/tests/integration/resume.rs, macos/Tests/LanternaTests/recent/**]
-src_hash: 823bca0c187c
+src_hash: d030dc369eed
 ---
 PURPOSE: playback continues where the user left off, per-file choices (delays, tracks, subtitle position and synchronization, rotation, speed) come back, and the start screen and File menu list recent files with "Continue watching" rows. Two JSON files in the data folder, shared by the three apps.
 ENTRY: core `ResumeStore` (`core/src/library/resume.rs`, owned by the `Player`), `RecentList` / `RecentTracker` (`recent.rs`, `recent_tracker.rs`); macOS FFI objects `RecentHistory` (`macos/ffi/src/recent.rs`, the stored list) and `RecentTracking` (`macos/ffi/src/recent_tracking.rs`, the core tracker); app side in `windows/src/empty_state/recent_ui.rs`, `linux/src/empty_state/recent.rs`, `macos/Sources/Lanterna/empty_state/RecentTracker.swift`.
 FLOW:
 1. Load: `Player::new` → `ResumeStore::load(data_dir)`. Open: `resume_start` and `set_start` (`core/src/engine/player/load.rs`) apply the saved position when `remember_position` is on and the rules pass. Split recordings use the first file of their contiguous run as the resume and recent identity. An explicitly opened later part starts at its offset in the recording.
-2. While playing: `record_resume` (`engine/player/events.rs`) → `ResumeStore::set` (in memory, key = exact HTTP(S) address or `file_key`: FNV-1a of absolute path|size|mtime); `flush_resume` writes when dirty. At end of file `clear_position` drops the position but keeps the file's preferences.
+2. While playing: `record_resume` (`engine/player/events.rs`) → `ResumeStore::set` (in memory, key = exact HTTP(S) address or `file_key`: FNV-1a of absolute path|size|mtime); `flush_resume` writes when dirty. While a TV plays the file, `Player::set_position_elsewhere(loaded_at, secs)` replaces the local position in what is recorded, until the playback here goes on or jumps (features/cast-session). At end of file `clear_position` drops the position but keeps the file's preferences.
 3. `ResumeStore::save`: re-read the file, keep entries another running instance added since load (key not in `known_keys`: the keys loaded, plus those this session removed or, for the recent list, opened), newest `updated_at` wins for a key both have, `prune_oldest` to `MAX_ENTRIES` = 1000, `write_atomic`.
 4. Recent: apps own a worker thread (path normalisation may block on network drives) that holds a `RecentList`. `RecentTracker::loaded` (file opened) → `Loaded { seek_to, previous, current }`; `track` returns progress to save every `SAVE_EVERY` = 30 s; `finish` on close/quit; `user_seeked` ends the "resume seek pending" phase. `RecentList::touch` moves the file to the front; list capped at `MAX_RECENT_ENTRIES` = 20.
 5. Start screen: `existing_entries` (addresses and files that exist now) → `continue_entries(entries, policy)`: first `CONTINUE_LIMIT` = 5 unfinished entries, newest first; `continue_position` is where a row resumes.

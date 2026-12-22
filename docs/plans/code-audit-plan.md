@@ -66,7 +66,7 @@
 
 ### Step 14. Cast session
 
-- [ ] Session reducer, TV control rules, job start in core (X1 cast candidate, L2-10)
+- [x] Session reducer, TV control rules, job start in core (X1 cast candidate, L2-10)
 
 ### Step 15. Speech types and workers
 
