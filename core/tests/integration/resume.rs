@@ -4,9 +4,9 @@ use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use crate::common::http::{loopback_file_server, mpv_has_http};
+use crate::common::http::{loopback_file_server, mpv_has_http, serve_folder};
 use crate::common::mpv::run_mpv;
-use crate::common::paths::sample;
+use crate::common::paths::{sample, sample_or_skip};
 use crate::support::*;
 use lanterna_core::{EndReason, ResumeRules, ResumeStore};
 
@@ -304,5 +304,85 @@ fn http_address_resumes_and_preserves_its_library_identity() {
                 .any(|err| err.starts_with("cannot play network address"))
         });
         player.shutdown();
+    });
+}
+
+/// What an address allows is read before the file is announced. mpv decides it when it opens the
+/// address, so it must be the same later; otherwise the position of the address is not saved.
+#[test]
+fn what_an_address_allows_does_not_change_after_the_file_is_announced() {
+    run_mpv(120, |dll| {
+        if !mpv_has_http(&dll)
+            || !sample_or_skip("h264-1080p.mp4", true)
+            || !sample_or_skip("multi-audio-subs.mkv", true)
+        {
+            return;
+        }
+        let media = sample("h264-1080p.mp4", true);
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::copy(&media, dir.path().join("clip.mp4")).unwrap();
+        // Its index comes first: it plays from a server that cannot jump to the end of the file.
+        let stream = sample("multi-audio-subs.mkv", true);
+        std::fs::copy(stream, dir.path().join("clip.mkv")).unwrap();
+        let ranged = serve_folder(dir.path(), true);
+        let whole = serve_folder(dir.path(), false);
+        // (address, the position can be saved and restored, thumbnails can be read)
+        let mut cases = vec![
+            (format!("{ranged}/clip.mp4"), true, true),
+            (format!("{ranged}/clip.mkv"), true, true),
+            (format!("{whole}/clip.mkv"), false, false),
+        ];
+        let hls = std::process::Command::new("ffmpeg")
+            .args(["-loglevel", "error", "-y", "-i"])
+            .arg(&media)
+            .args(["-c", "copy", "-f", "hls", "-hls_time", "4"])
+            .args(["-hls_playlist_type", "vod"])
+            .arg(dir.path().join("list.m3u8"))
+            .stdin(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if hls {
+            cases.push((format!("{ranged}/list.m3u8"), true, false));
+            cases.push((format!("{whole}/list.m3u8"), true, false));
+        } else {
+            eprintln!("SKIPPED the HLS part: ffmpeg cannot write a playlist");
+        }
+        for (url, seekable, preview) in cases {
+            let data = tempfile::tempdir().unwrap();
+            let (player, rec) = start_player(resume_config(&dll, data.path(), TEST_RESUME_RULES));
+            player.open_address(&url).unwrap();
+            wait_for(20, "address loaded", || {
+                !rec.loaded.lock().unwrap().is_empty()
+            });
+            let told = player.state();
+            let mpv = || {
+                let is = |name, value| player.mpv_property(name).is_ok_and(|v| v == value);
+                is("seekable", "yes") && is("partially-seekable", "no")
+            };
+            for wait in [0, 1000] {
+                std::thread::sleep(Duration::from_millis(wait));
+                assert_eq!(told.address_seekable, mpv(), "{url} after {wait} ms");
+            }
+            assert_eq!(
+                (told.address_seekable, told.address_preview),
+                (seekable, preview),
+                "{url}"
+            );
+            if seekable {
+                player.seek_absolute(12.0).unwrap();
+                wait_for(10, "seek in the address", || {
+                    (player.state().position - 12.0).abs() < 3.0
+                });
+            } else {
+                wait_for(15, "past the resume minimum", || {
+                    player.state().position > TEST_RESUME_RULES.min_position + 0.5
+                });
+            }
+            player.shutdown();
+            let saved = ResumeStore::load(data.path())
+                .get(&url)
+                .is_some_and(|e| e.position > TEST_RESUME_RULES.min_position);
+            assert_eq!(saved, seekable, "position saved for {url}");
+        }
     });
 }
