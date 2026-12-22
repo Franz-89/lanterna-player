@@ -266,7 +266,7 @@ impl App {
         let id = self.cast.next_session;
         self.cast.next_session += 1;
         // A sleep-timer fade in progress is not the user's volume: send and keep the real one.
-        let volume = self.series.fade.base.unwrap_or(self.st.volume);
+        let volume = self.series.fade.base().unwrap_or(self.st.volume);
         // A file that has just ended starts from the beginning on the TV (same rule on every platform).
         let start_at =
             lanterna_core::cast::jobs::start_position(self.st.position, self.st.duration);

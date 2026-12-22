@@ -423,7 +423,7 @@ impl App {
         self.settings.volume = self
             .series
             .fade
-            .base
+            .base()
             .unwrap_or(self.st.volume)
             .round()
             .clamp(0.0, lanterna_core::VOLUME_MAX) as u32;

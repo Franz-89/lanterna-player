@@ -16,9 +16,10 @@ use crate::empty_state::empty::recent_name;
 use crate::input::{Command, KeyScope, menu_keys};
 use crate::panels::settings::preferences::AbLoop;
 use crate::panels::settings::settings_panel::slideshow_interval_values;
-use crate::series::sleep::{LADDER, setting_text};
+use crate::series::sleep::setting_text;
 use crate::strings::{self, Key};
 use lanterna_core::engine::player::{SECONDARY_SUBTITLE_MAX_POSITION, SECONDARY_SUBTITLE_POSITION};
+use lanterna_core::media::sleep::LADDER;
 use lanterna_core::media::sleep::{SleepAction, SleepSetting};
 use lanterna_core::{ProjectionOverride, StereoLayout};
 

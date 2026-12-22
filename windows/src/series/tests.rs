@@ -1,51 +1,12 @@
-use super::sleep::{
-    LADDER, PowerAnswer, fade_allowed, next_setting, other_load, power_goes_ahead,
-    read_power_answer, run_power, setting_text,
-};
+use super::sleep::{other_load, power_choice, run_power, setting_text};
 use crate::platform::power::fake::RecordingPower;
-use lanterna_core::media::sleep::{SleepAction, SleepSetting};
+use lanterna_core::media::sleep::{PowerChoice, SleepAction, SleepSetting};
 
 #[test]
-fn the_sleep_key_walks_the_ladder_and_comes_back_to_off() {
-    let mut setting = SleepSetting::Off;
-    let mut seen = Vec::new();
-    for _ in 0..LADDER.len() {
-        setting = next_setting(setting);
-        seen.push(setting);
-    }
-    assert_eq!(seen.last(), Some(&SleepSetting::Off));
-    assert_eq!(seen[0], SleepSetting::Minutes(15));
-    assert!(seen.contains(&SleepSetting::EndOfFile));
-    assert!(seen.contains(&SleepSetting::EndOfPlaylist));
-}
-
-#[test]
-fn a_minutes_value_that_is_not_on_the_ladder_restarts_it() {
-    assert_eq!(
-        next_setting(SleepSetting::Minutes(7)),
-        SleepSetting::Minutes(15)
-    );
-}
-
-#[test]
-fn only_the_button_or_an_unanswered_deadline_goes_ahead() {
-    assert_eq!(read_power_answer(Some(1), false), PowerAnswer::Now);
-    assert_eq!(read_power_answer(Some(0), false), PowerAnswer::Cancelled);
-    assert_eq!(
-        read_power_answer(None, false),
-        PowerAnswer::Cancelled,
-        "Esc"
-    );
-    assert_eq!(read_power_answer(None, true), PowerAnswer::Expired);
-    assert_eq!(
-        read_power_answer(Some(0), true),
-        PowerAnswer::Cancelled,
-        "a Cancel that arrives with the deadline still cancels"
-    );
-    assert!(power_goes_ahead(PowerAnswer::Now, false));
-    assert!(power_goes_ahead(PowerAnswer::Expired, true));
-    assert!(!power_goes_ahead(PowerAnswer::Expired, false));
-    assert!(!power_goes_ahead(PowerAnswer::Cancelled, true));
+fn the_buttons_of_the_countdown_dialog_map_to_the_choices() {
+    assert_eq!(power_choice(Some(1)), PowerChoice::Now);
+    assert_eq!(power_choice(Some(0)), PowerChoice::Cancel);
+    assert_eq!(power_choice(None), PowerChoice::Closed, "Esc");
 }
 
 #[test]
@@ -194,23 +155,6 @@ fn the_intro_uses_the_selected_internal_audio_tracks_index_and_language() {
 }
 
 #[test]
-fn the_beat_where_the_sleep_timer_fires_runs_no_prompt_tick() {
-    use super::{TickPlan, tick_plan};
-    assert_eq!(tick_plan(true, true), TickPlan::Sleeping);
-    assert_eq!(tick_plan(true, false), TickPlan::Sleeping);
-    assert_eq!(tick_plan(false, true), TickPlan::Prompts);
-    assert_eq!(tick_plan(false, false), TickPlan::Held);
-}
-
-#[test]
-fn a_fade_gives_the_volume_back_when_casting_or_passthrough_starts_or_the_file_closes() {
-    assert!(fade_allowed(false, false, true));
-    assert!(!fade_allowed(true, false, true));
-    assert!(!fade_allowed(false, true, true));
-    assert!(!fade_allowed(false, false, false));
-}
-
-#[test]
 fn only_another_file_counts_as_the_user_being_awake() {
     assert!(
         !other_load(Some("a.mkv"), "a.mkv"),
@@ -218,22 +162,4 @@ fn only_another_file_counts_as_the_user_being_awake() {
     );
     assert!(other_load(Some("a.mkv"), "b.mkv"));
     assert!(other_load(None, "a.mkv"));
-}
-
-#[test]
-fn the_pause_of_the_timer_holds_the_next_episode_until_it_is_reported() {
-    use super::next::{FileEnd, decide_file_end};
-    use super::{TickPlan, tick_plan};
-    // The beat after the timer fired: still waiting for the pause.
-    assert_eq!(tick_plan(true, true), TickPlan::Sleeping);
-    assert_eq!(
-        decide_file_end(true, false, true, false, false, false, true),
-        FileEnd::Stop,
-        "the end of the file is held while the pause is on its way"
-    );
-    assert_eq!(
-        decide_file_end(false, false, true, false, false, false, true),
-        FileEnd::Advanced,
-        "nothing stays held once the pause was reported or the user resumed"
-    );
 }
