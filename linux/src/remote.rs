@@ -29,7 +29,7 @@ use lanterna_core::cast::http::remote::{
 use lanterna_core::{MediaProfile, TrackKind};
 
 use crate::app::state::Inner;
-use crate::cast::{local_interfaces, usable_subnets};
+use crate::cast::local_networks;
 use crate::controls::thumb::ThumbWorker;
 use crate::i18n::{self, Key};
 use crate::input::Command;
@@ -42,7 +42,7 @@ const TICK: Duration = Duration::from_millis(100);
 
 /// What the session keeps in the application.
 pub(crate) struct Remote {
-    /// The listener the phones and a TV share (see `cast::CastJob`).
+    /// The listener the phones and a TV share (see `cast_request`).
     pub(crate) lan: Arc<LanHttp>,
     control: Option<RemoteControl>,
     /// The phones that were connected at the last look.
@@ -106,7 +106,7 @@ impl Inner {
     /// first, every time: anyone with the link controls the player, and nothing listens before
     /// the user says yes. Cancel, Esc or a closed window leave nothing open.
     pub(crate) fn open_phone_remote(self: &Rc<Self>) {
-        if crate::pip::is_pip() || self.cast.borrow().closed {
+        if crate::pip::is_pip() || self.cast.borrow().mode.is_closed() {
             return;
         }
         if self.phone_remote_on() {
@@ -126,7 +126,7 @@ impl Inner {
                 crate::app::state::alive(&weak, |i| {
                     i.remote.borrow_mut().asking = false;
                     i.s.borrow_mut().dialog_open = false;
-                    if !accepted || crate::pip::is_pip() || i.cast.borrow().closed {
+                    if !accepted || crate::pip::is_pip() || i.cast.borrow().mode.is_closed() {
                         return;
                     }
                     if i.start_phone_remote() {
@@ -141,7 +141,7 @@ impl Inner {
 
     /// Opens the listener and the pairing. False when the system refuses.
     fn start_phone_remote(self: &Rc<Self>) -> bool {
-        let network = RemoteNetwork::pick(usable_subnets(&local_interfaces()));
+        let network = RemoteNetwork::pick(local_networks());
         let wake = {
             let pending = Arc::clone(&self.remote.borrow().wake);
             move || {

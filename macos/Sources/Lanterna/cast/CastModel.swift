@@ -53,6 +53,7 @@ enum CastModel {
         case .ended: (Strings.text(.castEnded), .info, Theme.osdHoldLong)
         case .stoppedOnTv: (Strings.text(.castStoppedOnTv), .info, Theme.osdHoldLong)
         case .lost: (Strings.text(.castLost), .error, nil)
+        case .mayStillPlay: (Strings.text(.castMayStillPlay), .warning, nil)
         case .failed: (Strings.text(.castFailed), .error, nil)
         case .noEncoder: (Strings.text(.castNoEncoder), .error, nil)
         }

@@ -108,7 +108,7 @@ final class InputController {
         case .seekSecs(let seconds): seek(seconds)
         case .volumeStep(let steps): stepVolume(by: Int(steps))
         case .toggleMute:
-            if controls.passthroughBlocksMute() { break }
+            if controls.passthroughBlocksMute() || !controls.cast.commandsWork { break }
             let muted = !controls.state.muted
             player.setMuted(muted)
             controls.osd(muted ? Strings.muted : Strings.unmuted)
@@ -157,13 +157,14 @@ final class InputController {
     }
 
     private func seek(_ seconds: Double) {
+        guard controls.cast.commandsWork else { return }
         player()?.seekRelative(seconds)
         controls.osd(Strings.seekOffset(seconds))
     }
 
     private func seekPercent(_ digit: UInt8, _ player: PlayerController) {
         let duration = controls.state.duration
-        guard duration > 0 else { return }
+        guard duration > 0, controls.cast.commandsWork else { return }
         let target = percentTarget(digit: digit, duration: duration)
         player.seek(to: target, precision: .exact)
         controls.osd(Strings.seekPercent(percent: Int(digit) * 10, time: TimeFormat.clock(target)))
@@ -175,7 +176,7 @@ final class InputController {
     }
 
     private func stepVolume(by steps: Int) {
-        if controls.passthroughVolumeNotice() { return }
+        if controls.passthroughVolumeNotice() || !controls.cast.commandsWork { return }
         let base = requestedVolume.flatMap { Date().timeIntervalSince($0.at) < 0.5 ? $0.value : nil } ?? controls.state.volume
         let volume = Self.steppedVolume(from: base, steps: steps, step: volumeStep, casting: controls.cast.isActive)
         requestedVolume = (volume, Date())
@@ -411,7 +412,7 @@ final class InputController {
 
     private func seekWithScroll() {
         let duration = controls.state.duration
-        guard duration > 0, let player = player() else { return }
+        guard duration > 0, controls.cast.commandsWork, let player = player() else { return }
         let start = scrollStart ?? controls.state.position
         scrollStart = start
         let target = scroll.seekTarget(from: start, duration: duration)

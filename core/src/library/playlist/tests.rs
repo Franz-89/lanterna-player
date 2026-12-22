@@ -620,3 +620,34 @@ fn album_cover_is_not_a_playlist_entry() {
     );
     assert_eq!(FolderPlaylist::from_files(&camera).items(), camera);
 }
+
+#[test]
+fn an_open_request_with_addresses_and_files_follows_one_rule() {
+    let a = PathBuf::from("https://example.com/a.mp4");
+    let b = PathBuf::from("https://example.com/b.mp4");
+    let f = PathBuf::from("/media/f.mkv");
+    let g = PathBuf::from("/media/g.mkv");
+    assert_eq!(split_addresses(vec![]), (OpenTarget::Nothing, None));
+    assert_eq!(
+        split_addresses(vec![a.clone()]),
+        (OpenTarget::Address(a.clone()), None)
+    );
+    assert_eq!(
+        split_addresses(vec![a.clone(), b.clone()]),
+        (
+            OpenTarget::Address(a.clone()),
+            Some(OpenNotice::SeveralAddresses)
+        )
+    );
+    assert_eq!(
+        split_addresses(vec![f.clone(), g.clone()]),
+        (OpenTarget::Files(vec![f.clone(), g.clone()]), None)
+    );
+    assert_eq!(
+        split_addresses(vec![f.clone(), a, g.clone(), b]),
+        (
+            OpenTarget::Files(vec![f, g]),
+            Some(OpenNotice::AddressWithFiles)
+        )
+    );
+}

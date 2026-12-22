@@ -1,6 +1,6 @@
 //! Lanterna core: everything of the player that is not drawing.
 //!
-//! `unsafe` code is confined to the [`engine::mpv`] module.
+//! `unsafe` code is confined to the [`engine::mpv`] module and to `cast::interfaces` (one system call).
 
 #![deny(unsafe_code)]
 

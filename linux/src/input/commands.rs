@@ -289,7 +289,7 @@ impl Inner {
             Command::FrameOrMinute(_) => {}
             Command::SeekPercent(n) => {
                 let duration = self.view_duration();
-                if duration > 0.0 {
+                if duration > 0.0 && self.commands_work() {
                     let n = n.min(9);
                     let target = percent_target(n, duration);
                     if self.cast_active() {

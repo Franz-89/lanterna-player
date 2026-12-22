@@ -5,9 +5,9 @@ description: The cast compatibility decision (direct, remux, convert), the ffmpe
 tags: [cast, http, ffmpeg, transcode, security]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T16:11:23+01:00
+timestamp: 2026-12-22T19:30:33+01:00
 covers: [core/src/cast/http.rs, core/src/cast/http/server.rs, core/src/cast/http/request.rs, core/src/cast/http/helpers.rs, core/src/cast/http/range.rs, core/src/cast/http/shared.rs, core/src/cast/http/tests.rs, core/src/cast/transcode.rs, core/src/cast/transcode/**, core/src/cast/plan.rs, core/src/cast/plan/**, core/src/cast/media.rs, core/src/cast/media/**, core/tests/cast_http.rs, core/tests/cast_transcode.rs, core/examples/cast_serve.rs]
-src_hash: 2cc536d294de
+src_hash: dbd7e7109ea4
 ---
 PURPOSE: a DLNA TV does not receive the video, it fetches it by URL. This card owns what is served (the file, or a live MPEG-TS made by ffmpeg), the decision of how to serve it for a given TV, and the small HTTP server that only that TV may reach.
 ENTRY: core/src/cast/mod.rs re-exports

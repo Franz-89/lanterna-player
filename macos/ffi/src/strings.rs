@@ -31,11 +31,6 @@ macro_rules! keys {
 }
 
 keys! {
-    SpeechComponentEngine => "speech_component_engine",
-    SpeechComponentModelAccurate => "speech_component_model_accurate",
-    SpeechComponentModelFast => "speech_component_model_fast",
-    SpeechConfirmDownload => "speech_confirm_download",
-    SpeechDownloadItem => "speech_download_item",
     TranslationNeedsAppleChip => "mac_translation_needs_apple_chip",
     TranslationReasonNetwork => "translation_reason_network",
     TranslationReasonOther => "translation_reason_other",

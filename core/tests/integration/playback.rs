@@ -342,6 +342,71 @@ fn a_guarded_seek_runs_asynchronously_and_accepts_only_the_current_load() {
 }
 
 #[test]
+fn a_player_that_waits_for_a_tv_never_starts() {
+    run_mpv(60, |dll| {
+        let f = start(&dll, |cfg| cfg.settings.remember_position = false);
+        let info = open_and_wait(&f, "h264-1080p.mp4");
+        let p = &f.player;
+        let is_silent = |what: &str| {
+            wait_for(10, what, || p.state().paused);
+            let at = p.state().position;
+            std::thread::sleep(Duration::from_millis(700));
+            let st = p.state();
+            assert!(
+                st.paused && (st.position - at).abs() < 0.05,
+                "{what}: {st:?}"
+            );
+        };
+        // A cast begins in the middle of a file, and another file is opened during it.
+        p.set_waiting(true);
+        p.set_paused(true).unwrap();
+        is_silent("the file being cast");
+        open_and_wait(&f, "h264-1080p.mp4");
+        is_silent("a file opened during the cast");
+        // Neither do the ways that start a file here.
+        p.set_paused(false).unwrap();
+        is_silent("told to play");
+        p.toggle_pause().unwrap();
+        is_silent("toggled");
+        p.set_waiting(false);
+        p.set_paused(false).unwrap();
+        wait_for(10, "playing", || {
+            !p.state().paused && p.state().position > 0.3
+        });
+
+        // The same for a cast of a file that had ended: the player is paused by the end, not by the user.
+        p.seek_absolute_with(info.duration - 0.5, SeekPrecision::Exact)
+            .unwrap();
+        wait_for(20, "end of the file", || {
+            p.state().eof_reached && p.state().paused
+        });
+        p.set_waiting(true);
+        p.set_paused(true).unwrap();
+        open_and_wait(&f, "h264-1080p.mp4");
+        is_silent("a file opened after the end of the one being cast");
+
+        // Such a file goes on where the TV was, not from the beginning.
+        p.seek_absolute_with(info.duration - 0.5, SeekPrecision::Exact)
+            .unwrap();
+        p.set_waiting(false);
+        p.set_paused(false).unwrap();
+        wait_for(20, "end of the file", || {
+            p.state().eof_reached && p.state().paused
+        });
+        let load = p.loaded_at().unwrap();
+        p.set_position_elsewhere(load, 12.0);
+        p.move_from_elsewhere(load, 12.0);
+        p.set_paused(false).unwrap();
+        wait_for(10, "playing on from the position of the TV", || {
+            let st = p.state();
+            !st.paused && st.position > 12.2
+        });
+        assert!(p.state().position < 14.0, "{:?}", p.state());
+        p.shutdown();
+    });
+}
+
+#[test]
 fn a_file_opened_after_the_end_of_another_plays_at_once() {
     run_mpv(60, |dll| {
         let f = start(&dll, |cfg| cfg.settings.remember_position = false);

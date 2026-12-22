@@ -75,13 +75,9 @@ impl Shared {
                 };
                 if current {
                     let id = self.next_question.fetch_add(1, Ordering::SeqCst);
-                    let (answers, text, link) = (
-                        question.kind.into(),
-                        question.text.clone(),
-                        question.link.clone(),
-                    );
+                    let (answers, text) = (question.kind.into(), question.text.clone());
                     lock(&self.questions).insert(id, question);
-                    self.host.ask(id, answers, text, link);
+                    self.host.ask(id, answers, text, None);
                 } else {
                     question.answer(false);
                 }
@@ -222,7 +218,7 @@ impl Shared {
                     .take()
                     .filter(|c| c.session == session);
                 match (source, pending) {
-                    (Ok((source, tag)), Some(config)) => self.translate_spawn(translate::Config {
+                    (Ok((source, tag)), Some(config)) => self.translate_spawn(TranslationConfig {
                         source: Source::Track(source),
                         source_tag: tag,
                         ..config
@@ -287,7 +283,10 @@ impl Shared {
                     // Caught up with generated text that is not growing: starts again when it does.
                     TOutcome::UpTo => lock(&self.inner).follow = generated,
                     TOutcome::Failed(fail) => self.error(failure_message(fail)),
-                    TOutcome::Cancelled | TOutcome::Declined => {}
+                    TOutcome::Cancelled
+                    | TOutcome::Declined
+                    | TOutcome::NotReady
+                    | TOutcome::TooSlow => {}
                 }
             }
             TranslateEvent::TrackAdded { file, .. } if file != speech::file_session() => {}
@@ -314,7 +313,10 @@ impl Shared {
                 self.auto_track_added(id);
                 self.check();
             }
-            TranslateEvent::Readiness { request, missing } => self.auto_readiness(request, missing),
+            TranslateEvent::Readiness {
+                request, missing, ..
+            } => self.auto_readiness(request, missing),
+            TranslateEvent::ModelsChanged => self.auto_downloaded(),
             TranslateEvent::Covered { session, ranges } => self.auto_covered(session, ranges),
             TranslateEvent::Cached {
                 request,

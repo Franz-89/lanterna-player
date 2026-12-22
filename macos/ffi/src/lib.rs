@@ -31,6 +31,7 @@
 
 mod about;
 mod address;
+mod audio_width;
 mod chapters;
 mod controls;
 mod error;
@@ -51,6 +52,7 @@ mod recent;
 mod recent_tracking;
 mod series;
 mod settings;
+mod start_screen;
 mod still;
 mod sync;
 mod thumbnail;
@@ -68,6 +70,7 @@ mod subtitles;
 
 pub use about::*;
 pub use address::*;
+pub use audio_width::*;
 pub use cast::*;
 pub use controls::*;
 pub use error::*;
@@ -87,6 +90,7 @@ pub use recent_tracking::*;
 pub use series::*;
 pub use settings::*;
 pub use speech_ctl::*;
+pub use start_screen::*;
 pub use still::*;
 pub use subtitles::*;
 pub use thumbnail::*;

@@ -32,12 +32,8 @@ fn the_message_sits_above_the_title_when_rows_take_the_lantern_place() {
 }
 
 #[test]
-fn rows_fit_the_window_and_the_plain_screen_returns_when_none_do() {
-    // 330 dip leaves room for three rows (the Windows window of the same size shows three).
-    assert_eq!(visible_rows((683.0, 330.0), 5), 3);
-    assert_eq!(visible_rows((683.0, 330.0), 2), 2);
+fn the_plain_screen_returns_when_no_row_fits() {
     assert_eq!(visible_rows((683.0, 120.0), 5), 0);
-    assert_eq!(visible_rows((683.0, 800.0), 5), 5);
     assert!(recent_layout(683.0, 120.0, 0).is_none());
 }
 

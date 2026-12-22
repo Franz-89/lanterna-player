@@ -5,9 +5,10 @@ use crate::dialogs::{self, Buttons};
 use crate::speech::auto::{self, AutoAction, EnableAction, Inputs};
 use crate::speech::auto_translate_ui::PendingLookup;
 use crate::speech::translate_ui::{SubtitleSource, resolve_source};
-use crate::speech::{TranslateEvent, models, translate};
+use crate::speech::{SpeechEvent, TranslateEvent, models, translate};
 use crate::video::engine::CoreEvent;
 use lanterna_core::speech::TranslationModel;
+use lanterna_core::speech::cache::lookup_translation;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use windows::Win32::Foundation::HWND;
@@ -164,17 +165,19 @@ impl App {
         let lookup = move |tag: Option<String>| {
             std::thread::spawn(move || {
                 let hit = tag.and_then(|tag| {
-                    translate::check_cache(&dirs, Path::new(&path), &target, &tag, duration)
+                    lookup_translation(&dirs.subtitles, Path::new(&path), &target, &tag, duration)
                 });
                 let complete = hit.as_ref().is_some_and(|(_, complete)| *complete);
                 let srt = hit.map(|(srt, _)| srt);
-                events.push(CoreEvent::Translate(TranslateEvent::Cached {
-                    request,
-                    path,
-                    target,
-                    srt,
-                    complete,
-                }));
+                events.push(CoreEvent::Speech(SpeechEvent::Translate(
+                    TranslateEvent::Cached {
+                        request,
+                        path,
+                        target,
+                        srt,
+                        complete,
+                    },
+                )));
             });
         };
         match source {

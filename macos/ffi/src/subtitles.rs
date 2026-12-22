@@ -5,11 +5,11 @@
 //! that belongs to another file or other tracks, and the app cancels the run when the file changes.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use lanterna_core as lc;
-use lanterna_core::media::tracks::sync::{Progress, Refusal, SyncError};
+use lanterna_core::media::tracks::sync::{Refusal, SyncError, spawn_worker, stepped_progress};
 use lanterna_core::speech::source::{audio_stream_index, is_image_codec};
 
 use crate::speech_ctl::lc_track;
@@ -184,24 +184,25 @@ impl SubtitleSync {
         };
         let me = Arc::clone(&self);
         let run_stop = Arc::clone(&stop);
-        let spawned = std::thread::Builder::new()
-            .name("lanterna-subtitle-sync".into())
-            .spawn(move || {
-                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job.run()))
-                    .unwrap_or(Some(SubtitleSyncOutcome::Refused {
-                        reason: SubtitleSyncRefusal::ReadFailed,
-                    }));
-                match outcome {
-                    // The synchronized track is selected: the app is told even if a cancel came at the last
-                    // moment, so what it shows is what the player has.
-                    Some(done @ SubtitleSyncOutcome::Done { .. }) => {
-                        me.release(&run_stop);
-                        me.observer.finished(done);
-                    }
-                    Some(outcome) => me.finish(&run_stop, outcome),
-                    None => me.release(&run_stop),
+        let spawned = spawn_worker(
+            move || Ok(job.run()),
+            move |outcome| match outcome {
+                // The synchronized track is selected: the app is told even if a cancel came at the last
+                // moment, so what it shows is what the player has.
+                Ok(Some(done @ SubtitleSyncOutcome::Done { .. })) => {
+                    me.release(&run_stop);
+                    me.observer.finished(done);
                 }
-            });
+                Ok(Some(outcome)) => me.finish(&run_stop, outcome),
+                Ok(None) => me.release(&run_stop),
+                Err(_) => me.finish(
+                    &run_stop,
+                    SubtitleSyncOutcome::Refused {
+                        reason: SubtitleSyncRefusal::ReadFailed,
+                    },
+                ),
+            },
+        );
         if let Err(e) = spawned {
             log::warn!("subtitle sync: cannot start the worker: {e}");
             self.finish(
@@ -273,23 +274,8 @@ impl Job {
                 return refused(SubtitleSyncRefusal::TracksChanged);
             }
         };
-        let progress: Progress = Arc::new({
-            let stop = Arc::clone(&self.stop);
-            let observer = Arc::clone(&self.observer);
-            let last = AtomicU8::new(0);
-            move |percent| {
-                let percent = if percent < 20 {
-                    percent / 2 * 2
-                } else {
-                    percent / 5 * 5
-                };
-                if !stop.load(Ordering::Relaxed)
-                    && percent > last.fetch_max(percent, Ordering::Relaxed)
-                {
-                    observer.progress(percent);
-                }
-            }
-        });
+        let observer = Arc::clone(&self.observer);
+        let progress = stepped_progress(&self.stop, move |percent| observer.progress(percent));
         let synced = match request.run(&self.ffmpeg, &self.stop, &progress) {
             Ok(synced) => synced,
             Err(SyncError::Cancelled) => return None,

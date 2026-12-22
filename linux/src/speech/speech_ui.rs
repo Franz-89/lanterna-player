@@ -20,10 +20,11 @@ use crate::i18n;
 use crate::i18n::Key;
 use crate::menus::{SpeechMenu, SpeechRun};
 use crate::speech::logic;
-use crate::speech::worker::{self, Handle};
+use crate::speech::platform::{GenerationConfig, Handle, LinuxPlatform};
 use crate::speech::{self, Dirs, Events, Fail, Outcome, Part, Phase, SpeechEvent};
 use crate::theme;
 use lanterna_core::speech::coord::Feed;
+use lanterna_core::speech::worker;
 
 mod models;
 mod run;

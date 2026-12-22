@@ -50,7 +50,7 @@ impl App {
             }
             Command::SeekPercent(n) => {
                 let dur = self.view_duration();
-                if dur > 0.0 {
+                if dur > 0.0 && self.commands_work() {
                     let target = percent_target(n, dur);
                     if self.seek_to(target, SeekPrecision::Exact) {
                         self.osd(Osd::Message(strings::seek_percent(
@@ -141,8 +141,10 @@ impl App {
     /// position last reported, which can be a tenth of a second old. That one stays when the player has gone on
     /// to another file. While a TV plays the file it is the TV's position: the local player waits, hidden.
     pub(crate) fn position_now(&self) -> f64 {
-        if let Some(tv) = self.cast.active.as_ref() {
-            return tv.machine.position();
+        if self.cast_active()
+            && let Some(view) = self.cast.mode.view()
+        {
+            return view.position;
         }
         self.engine
             .player()

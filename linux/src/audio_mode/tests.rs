@@ -19,18 +19,3 @@ fn a_music_file_opens_the_compact_window_at_once() {
     let default = audio_initial(None, None);
     assert_eq!(default.width, theme::AUDIO_WINDOW_DEFAULT_W as i32);
 }
-
-#[test]
-fn the_audio_width_survives_a_restart_and_ignores_bad_files() {
-    let dir = std::env::temp_dir().join(format!("lanterna-audio-width-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    assert_eq!(load_audio_width(&dir), None);
-    save_audio_width(&dir, 512).unwrap();
-    assert_eq!(load_audio_width(&dir), Some(512));
-    // Too narrow or not a number: ignored.
-    std::fs::write(dir.join("audio-width"), "200").unwrap();
-    assert_eq!(load_audio_width(&dir), None);
-    std::fs::write(dir.join("audio-width"), "wide").unwrap();
-    assert_eq!(load_audio_width(&dir), None);
-    let _ = std::fs::remove_dir_all(&dir);
-}

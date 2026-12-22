@@ -1,5 +1,5 @@
-//! The sentences of a local translation run that carry values: why it cannot start, the question before
-//! a download and the warning after a slow calibration. The words come from the shared translation files
+//! The sentences of a generation or a local translation run that carry values: why it cannot start, the
+//! question before a download and the warning after a slow calibration. The words come from the shared translation files
 //! through the app's [`Lookup`]; the rules (which reason, which size, how a number is written) are here.
 
 use std::path::Path;
@@ -69,9 +69,24 @@ fn component_word(component: &Component) -> Word {
     }
 }
 
-/// What the confirmation of the local translation download says: the parts, the total, the folder, and a
-/// note about deleting the old model when one is on disk.
-pub fn confirm_download(text: Lookup, components: &[&Component], folder: &Path) -> String {
+/// The name a download list gives a component of the recognition: the engine, or the accurate or the fast
+/// model.
+fn recognition_word(component: &Component) -> Word {
+    match component.kind {
+        ComponentKind::Engine => Word::SpeechComponentEngine,
+        _ if component.id == catalog::WHISPER_TURBO.id => Word::SpeechComponentModelAccurate,
+        _ => Word::SpeechComponentModelFast,
+    }
+}
+
+/// `question` about a download: the parts with their sizes, the total and the folder.
+fn confirm(
+    text: Lookup,
+    question: Word,
+    name: impl Fn(&Component) -> Word,
+    components: &[&Component],
+    folder: &Path,
+) -> String {
     let items: Vec<String> = components
         .iter()
         .map(|component| {
@@ -79,22 +94,35 @@ pub fn confirm_download(text: Lookup, components: &[&Component], folder: &Path) 
                 text,
                 Word::SpeechDownloadItem,
                 &[
-                    ("name", text(component_word(component))),
+                    ("name", text(name(component))),
                     ("size", &catalog::megabytes(component.size).to_string()),
                 ],
             )
         })
         .collect();
     let total = catalog::megabytes(catalog::total_bytes(components)).to_string();
-    let mut message = fill(
+    fill(
         text,
-        Word::TranslationConfirmDownload,
+        question,
         &[
             ("items", &items.join("\n")),
             ("total", &total),
             ("folder", &folder.to_string_lossy()),
         ],
-    );
+    )
+}
+
+/// What the confirmation of the recognition download says: the parts, the total and the folder.
+pub fn confirm_recognition(text: Lookup, components: &[&Component], folder: &Path) -> String {
+    let question = Word::SpeechConfirmDownload;
+    confirm(text, question, recognition_word, components, folder)
+}
+
+/// What the confirmation of the local translation download says: the parts, the total, the folder, and a
+/// note about deleting the old model when one is on disk.
+pub fn confirm_download(text: Lookup, components: &[&Component], folder: &Path) -> String {
+    let question = Word::TranslationConfirmDownload;
+    let mut message = confirm(text, question, component_word, components, folder);
     if !catalog::legacy_translation_files(folder).is_empty() {
         let size = catalog::megabytes(catalog::legacy_translation_bytes(folder)).to_string();
         message.push('\n');

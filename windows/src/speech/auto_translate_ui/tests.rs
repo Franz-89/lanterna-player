@@ -3,7 +3,7 @@ use super::*;
 use super::super::translate_ui::SubtitleSource;
 use super::state::PendingLookup;
 use super::state::ReadinessState;
-use crate::speech::TranslateEvent;
+use crate::speech::{SpeechEvent, TranslateEvent};
 use crate::video::engine::CoreEvent;
 use crate::video::engine::Events;
 use lanterna_core::speech::TranslationModel;
@@ -31,9 +31,9 @@ fn discarded_lookup_reports_its_request() {
     drop(job);
     assert!(matches!(
         events.drain().as_slice(),
-        [CoreEvent::Translate(TranslateEvent::LookupAbandoned {
-            request: 42
-        })]
+        [CoreEvent::Speech(SpeechEvent::Translate(
+            TranslateEvent::LookupAbandoned { request: 42 }
+        ))]
     ));
 }
 

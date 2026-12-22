@@ -306,3 +306,50 @@ fn http_address_resumes_and_preserves_its_library_identity() {
         player.shutdown();
     });
 }
+
+#[test]
+fn the_position_of_a_tv_is_saved_while_the_player_waits() {
+    run_mpv(120, |dll| {
+        let data = tempfile::tempdir().unwrap();
+        let (p, rec) = start_player(resume_config(&dll, data.path(), TEST_RESUME_RULES));
+        p.open(&sample("h264-1080p.mp4", true)).unwrap();
+        wait_for(20, "loaded", || !rec.loaded.lock().unwrap().is_empty());
+        p.set_paused(true).unwrap();
+        wait_for(10, "paused", || p.state().paused);
+        let load = p.loaded_at().expect("a file is loaded");
+        let saved = || {
+            p.save_resume_now();
+            let text = std::fs::read_to_string(data.path().join("resume.json")).unwrap();
+            let after = text.split("\"position\":").nth(1).unwrap();
+            let number = after.split([',', '}']).next().unwrap();
+            number.trim().parse::<f64>().unwrap()
+        };
+        p.set_position_elsewhere(load, 17.0);
+        assert_eq!(saved(), 17.0);
+        // Another load is not touched.
+        p.set_position_elsewhere(load - Duration::from_secs(1), 3.0);
+        assert_eq!(saved(), 17.0);
+        // The playback goes on here: its own position counts again.
+        p.seek_absolute(9.0).unwrap();
+        wait_for(10, "seek", || (p.state().position - 9.0).abs() < 1.5);
+        assert!((saved() - 9.0).abs() < 1.5);
+        // The TV is done: the file goes to its position, which is the one saved even before it is there.
+        p.move_from_elsewhere(load, 21.0);
+        assert_eq!(saved(), 21.0);
+        wait_for(10, "the position of the TV", || {
+            (p.state().position - 21.0).abs() < 0.5
+        });
+        p.set_paused(false).unwrap();
+        wait_for(10, "playing on", || saved() > 21.2);
+        // While it plays here nothing else counts.
+        p.set_position_elsewhere(load, 3.0);
+        assert!(saved() > 21.0);
+        p.set_paused(true).unwrap();
+        wait_for(10, "paused again", || p.state().paused);
+        // Closing while a TV plays keeps the position of the TV.
+        p.set_position_elsewhere(load, 14.0);
+        p.shutdown();
+        let text = std::fs::read_to_string(data.path().join("resume.json")).unwrap();
+        assert!(text.contains("14.0"), "{text}");
+    });
+}

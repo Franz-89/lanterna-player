@@ -39,9 +39,8 @@ impl Inner {
                 .position
                 .store(st.position.to_bits(), Ordering::SeqCst);
             let feed_run = speech.feed.started();
-            let config = worker::Config {
+            let config = GenerationConfig {
                 session,
-                events: Arc::clone(&speech.events),
                 media: PathBuf::from(&info.path),
                 duration: info.duration,
                 audio_index,
@@ -51,18 +50,16 @@ impl Inner {
                 turbo_rtf: settings.speech_turbo_rtf,
                 language: settings.speech_language.clone(),
                 position: Arc::clone(&speech.position),
-                stop: Arc::clone(&handle.stop),
-                slot: Arc::clone(&handle.slot),
+                handle: handle.clone(),
                 save_next_to_video,
                 feed: Arc::clone(&speech.feed),
                 feed_run,
             };
             (session, config)
         };
-        let feed_run = config.feed_run;
-        if let Err(e) = worker::spawn(config) {
+        let events = Arc::clone(&self.speech.borrow().events);
+        if let Err(e) = worker::spawn(LinuxPlatform::new(events), config) {
             log::warn!("speech: cannot start the thread: {e}");
-            self.speech.borrow().feed.ended(feed_run);
             self.osd_error(|| i18n::text(Key::SpeechErrorUnknown).to_string());
             return;
         }
