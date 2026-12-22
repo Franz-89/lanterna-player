@@ -4,21 +4,17 @@
 //! gestures, reads back [`ImageViewState`] for OSD/bar sync, and manages pointer drag capture.
 
 use lanterna_core::ImageViewState;
+use lanterna_core::image::{self, ActualSizeStep};
 use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 
 use crate::app::App;
 use crate::controls::osd::Osd;
 use crate::platform::util::WHEEL_NOTCH;
 
-/// Keyboard zoom step per press (`+` / `-`).
-pub const KEY_ZOOM_FACTOR: f64 = 1.25;
-/// Mouse wheel zoom step per standard notch (120 units).
-pub const WHEEL_ZOOM_FACTOR: f64 = 1.2;
-
 /// Zoom factor for a raw Windows mouse wheel `delta` (120 units per notch), proportional for
 /// high-resolution wheels and touchpads.
 pub fn wheel_zoom_factor(delta: i32) -> f64 {
-    WHEEL_ZOOM_FACTOR.powf(f64::from(delta) / f64::from(WHEEL_NOTCH))
+    image::wheel_zoom_factor(f64::from(delta) / f64::from(WHEEL_NOTCH))
 }
 
 impl App {
@@ -44,8 +40,7 @@ impl App {
         if state.fit {
             self.osd(Osd::ImageZoom(None));
         } else {
-            let pct = (state.scale * 100.0).round().max(1.0) as u32;
-            self.osd(Osd::ImageZoom(Some(pct)));
+            self.osd(Osd::ImageZoom(image::zoom_percent(false, state.scale)));
         }
     }
 
@@ -72,7 +67,7 @@ impl App {
         if steps == 0 {
             return;
         }
-        self.zoom_image(KEY_ZOOM_FACTOR.powi(steps), None);
+        self.zoom_image(image::key_zoom_factor(steps), None);
     }
 
     /// Wheel zoom at client pixel `at` using raw `delta`.
@@ -115,12 +110,10 @@ impl App {
         let Some(before) = p.image_view() else {
             return;
         };
-        let res = if before.fit {
-            p.toggle_image_actual_size(None)
-        } else if (before.scale - 1.0).abs() > 0.005 {
-            p.zoom_image(1.0 / before.scale, None)
-        } else {
-            Ok(())
+        let res = match image::actual_size_step(before) {
+            ActualSizeStep::Toggle => p.toggle_image_actual_size(None),
+            ActualSizeStep::Zoom(factor) => p.zoom_image(factor, None),
+            ActualSizeStep::Keep => Ok(()),
         };
         if let Err(e) = res {
             log::warn!("actual size: {e}");
@@ -155,9 +148,8 @@ impl App {
         if !self.profile.rotate || self.is_360() || self.loading {
             return;
         }
-        let current = self.file_prefs.rotation.unwrap_or_default() as i32;
-        let next = (current + steps * 90).rem_euclid(360) as u32;
-        self.rotate_video(next);
+        let current = self.file_prefs.rotation.unwrap_or_default();
+        self.rotate_video(image::rotation_after(current, steps));
     }
 
     /// Starts or stops the slideshow through the engine worker.

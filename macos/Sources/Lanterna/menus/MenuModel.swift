@@ -215,7 +215,7 @@ enum MenuModel {
     static func zoom(_ s: MenuState) -> MenuEntry {
         let enabled = s.hasMedia && s.profile.zoomPan && !s.is360
         let isFit = s.imageView?.fit ?? true
-        let isActual = s.imageView.map { !$0.fit && abs($0.scale - 1) < 0.005 } ?? false
+        let isActual = s.imageView.map { imageActualSizeStep(state: $0) == .keep } ?? false
         return .submenu(title: Strings.text(.menuZoom), enabled: enabled, items: [
             choice(.imageFit, Strings.text(.zoomFit), checked: isFit, enabled: enabled),
             choice(.imageActualSize, Strings.text(.zoomActual), checked: isActual, enabled: enabled),
