@@ -1,7 +1,7 @@
 //! What an image file says about itself: its EXIF and its XMP packets, read without decoding it.
 
 use std::fs::File;
-use std::io::Cursor;
+use std::io::{Cursor, Read, Seek};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
@@ -28,6 +28,9 @@ pub struct ImageMeta {
     /// The identifier an iPhone writes in its photos and in the clip of their Live Photo (the
     /// MakerNote tag 0x0011).
     pub content_id: Option<String>,
+    /// How many times brighter an iPhone's HDR gain map makes the picture at most, from the
+    /// numbers of its MakerNote (at least 1).
+    pub apple_headroom: Option<f64>,
 }
 
 /// Reads the metadata of `path`. Never fails and never panics: a file that cannot be read, has
@@ -71,10 +74,18 @@ fn read_file(path: &Path) -> ImageMeta {
             if meta.content_id.is_none() {
                 meta.content_id = parsed.content_id;
             }
+            if meta.apple_headroom.is_none() {
+                meta.apple_headroom = parsed.apple_headroom;
+            }
             packets.extend(parsed.xmp);
         }
     }
-    meta.xmp = packets
+    meta.xmp = xmp_texts(&packets);
+    meta
+}
+
+fn xmp_texts(packets: &[Vec<u8>]) -> Vec<String> {
+    packets
         .iter()
         .map(|p| {
             String::from_utf8_lossy(p)
@@ -82,6 +93,29 @@ fn read_file(path: &Path) -> ImageMeta {
                 .to_owned()
         })
         .filter(|text| !text.is_empty())
-        .collect();
-    meta
+        .collect()
+}
+
+/// What the HDR code reads from one JPEG of a file, the primary one or a picture inside it.
+#[derive(Debug, Default)]
+pub(crate) struct JpegParts {
+    pub(crate) xmp: Vec<String>,
+    /// The payloads of the APP2 segments that hold the index of pictures (`MPF`), a colour profile
+    /// chunk or ISO 21496-1 metadata, each with where it starts in the file.
+    pub(crate) app2: Vec<(u64, Vec<u8>)>,
+}
+
+/// The XMP packets and the APP2 segments of interest of the JPEG that starts at byte `base` of
+/// `r`, inside the limits of `budget`. Never panics on a damaged file; gives what came before.
+pub(crate) fn read_jpeg_parts<R: Read + Seek>(
+    r: &mut R,
+    budget: &mut Budget,
+    base: u64,
+) -> JpegParts {
+    let mut blocks = blocks::Blocks::default();
+    blocks::read_jpeg(r, budget, base, &mut blocks);
+    JpegParts {
+        xmp: xmp_texts(&blocks.xmp),
+        app2: blocks.app2,
+    }
 }

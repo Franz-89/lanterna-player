@@ -1,4 +1,5 @@
 import CoreGraphics
+import LanternaCore
 
 /// How the video layer shows colours: the ordinary 8-bit SDR output, or HDR on an EDR screen
 /// (extended dynamic range: the screen shows brighter than SDR white, up to `peakNits`).
@@ -24,10 +25,31 @@ enum HDRPolicy {
     /// `maximumPotentialExtendedDynamicRangeColorComponentValue`, 1 without EDR); SDR otherwise, where
     /// mpv tone-maps HDR down as before.
     static func output(gamma: String?, headroom: CGFloat) -> ColourOutput {
-        guard isHDR(gamma: gamma), headroom.isFinite, headroom > 1 else { return .sdr }
-        let nits = (Double(headroom) * sdrWhiteNits).rounded()
-        return .edr(peakNits: Int(min(max(nits, 101), 10_000)))
+        guard isHDR(gamma: gamma), let peak = peakNits(headroom: headroom) else { return .sdr }
+        return .edr(peakNits: peak)
     }
+
+    /// The peak of an EDR screen in nits on the PQ scale where 100 nits is SDR white; `nil` when the screen
+    /// has no room above SDR white.
+    private static func peakNits(headroom: CGFloat) -> Int? {
+        guard headroom.isFinite, headroom > 1 else { return nil }
+        let nits = (Double(headroom) * sdrWhiteNits).rounded()
+        return Int(min(max(nits, 101), 10_000))
+    }
+
+    /// The screen to tell the player, so that a photo with a gain map is shown in HDR: white and peak on the
+    /// same scale as `output`. `nil` when `output` could never be EDR here (no headroom, or no 16-bit float
+    /// pixel format for the layer): the photo then stays as it is.
+    static func hdrScreen(headroom: CGFloat, floatFormat: Bool) -> HdrScreen? {
+        guard floatFormat, let peak = peakNits(headroom: headroom) else { return nil }
+        return HdrScreen(whiteNits: sdrWhiteNits, peakNits: Double(peak))
+    }
+
+    /// How long a picture that leaves HDR (`shown` false) is waited for before the output follows. A
+    /// screenshot puts the photo's own picture back for a moment and then the HDR one again: switching the
+    /// layer to SDR and back for that would flash. A photo that really leaves HDR stays tone-mapped by mpv
+    /// into the EDR layer meanwhile, which looks the same.
+    static let captureGrace = 1.5
 
     /// mpv's output options for `output`. EDR: PQ with Display P3 primaries, matching the layer's colour
     /// space (`displayP3_PQ`): the gamut of Apple's EDR screens, so mpv maps wider BT.2020 colours itself

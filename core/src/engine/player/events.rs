@@ -103,6 +103,8 @@ impl Shared {
             self.check_sharper();
             self.check_prefetch();
             self.check_development();
+            self.check_hdr();
+            self.check_hdr_notice();
             self.start_level_track();
             let notice = lock(&self.projection_notice).take();
             if let Some((generation, p)) = notice

@@ -5,9 +5,9 @@ description: How core recognises still and animated images from their content, w
 tags: [core, image, formats, playback]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T13:50:20+01:00
+timestamp: 2026-12-22T14:15:37+01:00
 covers: [core/src/image.rs, core/src/image/convert/**, core/src/image/convert.rs, core/src/image/format.rs, core/src/image/orientation.rs, core/src/image/playback.rs, core/src/image/prepare.rs, core/src/image/sharper.rs, core/src/image/slideshow.rs, core/src/image/sniff/**, core/src/image/sniff.rs, core/src/image/steps/**, core/src/image/steps.rs, core/src/image/view.rs, core/src/engine/player/image_view.rs, core/src/engine/player/refine.rs, core/tests/integration/image.rs, core/tests/fixtures/image/**]
-src_hash: 98cd1898b7ab
+src_hash: c99ca39973cb
 ---
 PURPOSE: open photos and animations in the same window and mpv instance as videos, with rules of their own kept out of the video code.
 ENTRY: core/src/image/sniff.rs `sniff(path) → Option<Sniffed>`; format.rs `ImageFormat`, `format_of_path`; orientation.rs `rotation`; playback.rs `load_options`, `has_timeline`. Called by `Shared::load_plan` / `load_file` / `on_preloaded` (core/src/engine/player/load.rs).
@@ -46,6 +46,7 @@ RULES:
 - `speed=1` and `hwdec=no` are per-file options: the user's values return with the next video.
 - mpv applies EXIF orientation itself: `video_rotation` serves window geometry only, never `video-rotate`.
 - Casting an image is `CoreError::Unsupported`.
+- The HDR rendering of a photo with a gain map takes the picture's place the same way, but only while the host reports an HDR screen, and can be taken away again (`Sharper.original`, features/hdr-photos).
 GOTCHAS:
 - `video-params/rotate` holds EXIF plus the user's rotation, `dw`/`dh` are before rotation: swap once.
 - `vo=null` reports `osd-dimensions` 0x0: headless tests set the viewport with `Player::simulate_viewport`.
@@ -57,4 +58,4 @@ GOTCHAS:
 - TGA has no size before decoding: `on_file_loaded` asks mpv.
 - FFmpeg plays the GIF loop count as passes, browsers as repeats after the first; `loop_count` follows browsers.
 CHANGE: new format mpv does not read → the same list plus `needs_conversion` and a converter. New format mpv reads → `IMAGE_EXTENSIONS`, `ImageFormat`, `sniff`, macos/ffi mirror, decoder list test in core/tests/integration/playback.rs. Verify `cargo test -p lanterna-core image`.
-SEE: features/media-formats, features/playback-engine, features/playlist, features/resume-recent, features/video-360
+SEE: features/media-formats, features/playback-engine, features/playlist, features/resume-recent, features/video-360, features/hdr-photos

@@ -24,6 +24,8 @@ pub struct Recorder {
     pub tracks_changed: Mutex<Vec<Vec<Track>>>,
     pub projections: Mutex<Vec<Projection>>,
     pub slow_notices: AtomicUsize,
+    /// What the listener heard of the HDR rendering of the picture, in order.
+    pub hdr_changes: Mutex<Vec<bool>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +68,9 @@ impl PlayerListener for Recorder {
     }
     fn on_slow_playback(&self) {
         self.slow_notices.fetch_add(1, Ordering::SeqCst);
+    }
+    fn on_hdr_picture_changed(&self, shown: bool) {
+        self.hdr_changes.lock().unwrap().push(shown);
     }
 }
 

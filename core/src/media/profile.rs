@@ -280,6 +280,7 @@ mod tests {
                 loop_count: animated.then_some(0),
                 converted: false,
                 motion: false,
+                hdr: false,
             }),
             loaded_at: Instant::now(),
         }
@@ -372,6 +373,7 @@ mod tests {
                 loop_count: Some(0),
                 converted: false,
                 motion: false,
+                hdr: false,
             }),
         );
 
@@ -413,6 +415,7 @@ mod tests {
                 loop_count: Some(0),
                 converted: false,
                 motion: false,
+                hdr: false,
             }),
         );
 

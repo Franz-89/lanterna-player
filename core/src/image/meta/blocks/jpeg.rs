@@ -8,6 +8,9 @@ use crate::image::meta::io::{Budget, MAX_BLOCK, be16, be32};
 
 const EXIF_HEADER: &[u8] = b"Exif\0\0";
 const XMP_HEADER: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
+/// The names of the APP2 segments kept: the index of the pictures of the file (MPF), the colour
+/// profile (in chunks) and the gain map metadata of ISO 21496-1.
+const APP2_NAMES: [&[u8]; 3] = [b"MPF\0", b"ICC_PROFILE\0", b"urn:iso:std:iso:ts:21496:-1\0"];
 const XMP_EXTENSION_HEADER: &[u8] = b"http://ns.adobe.com/xmp/extension/\0";
 /// The extension header is followed by a 32 character GUID, the length of the whole extended
 /// packet and the offset of this part in it.
@@ -76,6 +79,12 @@ pub(in crate::image::meta) fn read<R: Read + Seek>(
             && let Some(data) = budget.read_at(r, pos + 4, payload)
         {
             take_app1(data, out, &mut extended);
+        }
+        if head[1] == 0xE2
+            && let Some(data) = budget.read_at(r, pos + 4, payload)
+            && APP2_NAMES.iter().any(|name| data.starts_with(name))
+        {
+            out.app2.push((pos + 4, data));
         }
         pos += 2 + u64::from(segment);
     }

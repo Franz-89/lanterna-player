@@ -13,6 +13,7 @@ use rawler::rawsource::RawSource;
 use super::png_out::{ColorProfile, PngSpec, PngWriter};
 use super::{MAX_SOURCE_BYTES, check_dimensions, check_file_size};
 use crate::error::{CoreError, Result};
+use crate::image::orientation::exif_tiff;
 
 mod color;
 mod develop;
@@ -171,7 +172,7 @@ fn develop_into(
             .ok()
     });
     let rendered = develop::render(camera, orientation, reference.as_ref())?;
-    let exif = embedded::exif_tiff(orientation);
+    let exif = exif_tiff(orientation);
     let mut writer = PngWriter::create(
         out,
         PngSpec {

@@ -13,6 +13,7 @@ final class Listener: PlayerListener, @unchecked Sendable {
     func onProjectionChanged(projection: Projection) {}
     func onSlowPlayback() {}
     func onLogColorsUnavailable(file: String, reason: String) {}
+    func onHdrPictureChanged(shown: Bool) {}
 }
 
 let args = CommandLine.arguments

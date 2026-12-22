@@ -31,6 +31,8 @@ pub(super) struct InfoHints<'a> {
     pub(super) converted: bool,
     /// The picture has a clip (set from the detection of the file).
     pub(super) motion: bool,
+    /// The picture has a gain map (set from the detection of the file).
+    pub(super) hdr: bool,
     pub(super) selected_vid: Option<i64>,
 }
 
@@ -47,6 +49,7 @@ pub(super) fn read_media_info(
         sniffed,
         converted,
         motion,
+        hdr,
         selected_vid,
     } = hints;
     let chapters = mpv
@@ -97,6 +100,7 @@ pub(super) fn read_media_info(
                 loop_count: s.loop_count,
                 converted,
                 motion,
+                hdr,
             },
             None => ImageDetails {
                 format: None,
@@ -105,6 +109,7 @@ pub(super) fn read_media_info(
                 loop_count: None,
                 converted: false,
                 motion: false,
+                hdr: false,
             },
         };
         (duration, video_rotation, Some(details))
