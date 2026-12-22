@@ -651,6 +651,7 @@ gear_back = "뒤로"
 
 # Image viewing
 image_files = "이미지"
+model_files = "3D models"
 menu_zoom = "확대/축소"
 zoom_fit = "화면에 맞춤"
 zoom_actual = "실제 크기"

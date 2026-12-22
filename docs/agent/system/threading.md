@@ -5,9 +5,9 @@ description: Which threads exist in core and in each app, which callbacks arrive
 tags: [threading, libmpv, callbacks]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T14:27:28+01:00
+timestamp: 2026-12-22T16:36:56+01:00
 covers: [core/src/engine/player/events.rs, core/src/engine/player/state.rs, core/src/common/util.rs, core/src/common/util/**]
-src_hash: 3c1cec86f1f1
+src_hash: eb75f2757723
 ---
 PURPOSE: Map of threads and callback directions so a change does not block the UI thread, call libmpv from a wakeup callback, or free the render context from the wrong place.
 ENTRY: core/src/engine/player.rs (`Player::new` spawns the workers, `Player::shutdown` stops them); core/src/engine/player/events.rs (`Shared::run`, event loop); core/src/engine/player/level.rs (`Shared::run_view`)
@@ -21,6 +21,7 @@ FLOW:
 - Windows: `windows/src/video/engine.rs` `Events` queue (coalesces state and cast position) + one `PostMessageW(WM_CORE)`; a `lanterna-engine` worker owns the `Player` and runs UI commands in order so the UI never waits on mpv.
 - Linux: `linux/src/app/controller/bridge.rs` `Bridge` queue + `glib::MainContext::invoke`; startup thread `lanterna-startup` (`linux/src/app/startup.rs`) creates the player then posts `Event::Ready`.
 - macOS: `PlayerController` (`macos/Sources/Lanterna/app/PlayerController.swift`) keeps the newest state under a lock and dispatches one `DispatchQueue.main.async`; `Startup` builds the player on a detached thread while AppKit starts.
+- While a model is open the events thread drops mpv's file events (`ignored_while_model_open`) and fires the model's `on_file_loaded` itself (`check_model_loaded`); model view calls from any thread take only the view's own short lock and call `RenderHost::on_frame_ready` through `Shared::repaint`.
 DATA: `Shared` fields (core/src/engine/player/state.rs): `state`, `file`, `settings`, `resume`, `v360`, `projection_notice` each a `Mutex`; `FileCtx` carries a split load's first-part identity and requested start; `stop` an `AtomicBool`; `wake`/`wake_cv`, `view_dirty`/`view_cv` for waking workers; `render` and `render_host` mutexes for the GL context.
 RULES:
 - The subtitle overlay inset caches the applied primary position atomically. Unchanged animation steps skip the file lock and mpv calls. Changes use the file lock to update the secondary position with the primary.

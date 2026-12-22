@@ -532,10 +532,15 @@ impl Inner {
         let generation = self.art_gen.get() + 1;
         self.art_gen.set(generation);
         let is_address = address::from_path(Path::new(&info.path)).is_some();
-        if MediaProfile::for_info(info).artwork == Artwork::Cover {
+        let artwork = MediaProfile::for_info(info).artwork;
+        if artwork == Artwork::Cover {
             if !is_address {
                 self.request_cover(generation, info);
             }
+            return;
+        }
+        // No artwork (a 3D model): nothing asks mpv for a picture.
+        if artwork == Artwork::None {
             return;
         }
         // A network address has no preview picture.

@@ -1,0 +1,246 @@
+use super::*;
+use crate::model3d::testing::{binary_stl, cube};
+use crate::model3d::{ModelFormat, load_bytes};
+
+const VIEWPORT: (f64, f64) = (800.0, 600.0);
+
+fn view() -> ModelView {
+    let scene = load_bytes(&binary_stl(&[0; 80], &cube()), ModelFormat::Stl, None).unwrap();
+    ModelView::new(scene)
+}
+
+fn yaw(v: &ModelView) -> f64 {
+    lock(&v.ctl).camera.yaw_degrees()
+}
+
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+#[test]
+fn a_new_view_asks_for_one_draw_and_then_rests() {
+    let v = view();
+    assert!(v.tick(0.0), "the first picture is drawn");
+    assert!(!v.tick(0.1));
+    assert!(!v.is_animating());
+}
+
+#[test]
+fn an_input_asks_for_a_draw() {
+    let v = view();
+    v.tick(0.0);
+    v.pan(10.0, 0.0, VIEWPORT);
+    assert!(v.tick(0.1));
+    assert!(!v.tick(0.2));
+    v.set_wireframe(true);
+    assert!(v.tick(0.3));
+    assert!(v.state().wireframe);
+    assert!(v.frame(800.0, 600.0, DepthRange::MinusOneToOne).wireframe);
+}
+
+#[test]
+fn a_reset_eases_back_to_the_fitted_view_and_then_stops() {
+    let v = view();
+    let home = yaw(&v);
+    v.key_orbit(3.0, 0.0);
+    assert!((yaw(&v) - home).abs() > 1.0);
+    v.reset();
+    assert!(v.is_animating());
+    let mut now = 0.0;
+    v.tick(now);
+    for _ in 0..40 {
+        now += 0.02;
+        v.tick(now);
+    }
+    assert!(!v.is_animating(), "250 ms are over");
+    assert!((yaw(&v) - home).abs() < 1e-6);
+}
+
+#[test]
+fn the_turntable_turns_slowly_and_a_drag_stops_it() {
+    let v = view();
+    v.tick(0.0);
+    let start = yaw(&v);
+    v.set_auto_rotate(true);
+    assert!(v.is_animating());
+    v.tick(1.0);
+    assert!(v.tick(1.05), "the turntable asks for a draw on every step");
+    let turned = yaw(&v) - start;
+    assert!(
+        (turned - AUTO_ROTATE_DEG_PER_SEC * 0.05).abs() < 1e-6,
+        "{turned}"
+    );
+    v.begin_drag();
+    assert!(!v.state().auto_rotate);
+    assert!(!v.is_animating());
+    let still = yaw(&v);
+    v.tick(2.0);
+    assert_eq!(yaw(&v), still);
+}
+
+#[test]
+fn a_late_tick_does_not_make_the_turntable_jump() {
+    let v = view();
+    v.set_auto_rotate(true);
+    v.tick(0.0);
+    let before = yaw(&v);
+    v.tick(60.0);
+    let turned = (yaw(&v) - before).abs();
+    assert!(
+        turned <= AUTO_ROTATE_DEG_PER_SEC * MAX_TICK_SECONDS + 1e-9,
+        "{turned}"
+    );
+}
+
+#[test]
+fn a_key_turn_takes_the_turntable_away_too() {
+    let v = view();
+    v.set_auto_rotate(true);
+    v.key_orbit(1.0, 0.0);
+    assert!(!v.state().auto_rotate);
+}
+
+#[test]
+fn a_pinch_factor_is_a_number_of_wheel_steps() {
+    let a = view();
+    let b = view();
+    let d0 = lock(&a.ctl).camera.distance();
+    a.zoom_factor(ZOOM_STEP.powi(3), (400.0, 300.0), VIEWPORT);
+    b.zoom_steps(3.0, (400.0, 300.0), VIEWPORT);
+    let (da, db) = (
+        lock(&a.ctl).camera.distance(),
+        lock(&b.ctl).camera.distance(),
+    );
+    assert!(da < d0, "zooming in comes closer");
+    assert!((da - db).abs() < 1e-9 * d0, "{da} {db}");
+    for bad in [0.0, -2.0, f64::NAN, f64::INFINITY] {
+        a.zoom_factor(bad, (0.0, 0.0), VIEWPORT);
+        assert_eq!(lock(&a.ctl).camera.distance(), da, "{bad}");
+    }
+}
+
+#[test]
+fn nonsense_viewports_and_pointers_never_break_the_camera() {
+    let v = view();
+    v.orbit(f64::NAN, 5.0, (0.0, 0.0), 1.0);
+    v.pan(1.0, 1.0, (f64::NAN, -3.0));
+    v.zoom_steps(1.0, (f64::NAN, 0.0), (0.0, 0.0));
+    let f = v.frame(0.0, f64::NAN, DepthRange::ZeroToOne);
+    assert!(f.view.iter().chain(&f.projection).all(|x| x.is_finite()));
+    assert!(f.eye.iter().chain(&f.light).all(|x| x.is_finite()));
+}
+
+#[test]
+fn the_light_follows_the_camera_from_over_the_shoulder() {
+    let v = view();
+    let back_of = |f: &ModelFrame| {
+        let m = f.view;
+        [m[2], m[6], m[10]]
+    };
+    let first = v.frame(800.0, 600.0, DepthRange::MinusOneToOne);
+    let len = dot(first.light, first.light).sqrt();
+    assert!((len - 1.0).abs() < 1e-5);
+    assert!(
+        dot(first.light, back_of(&first)) > 0.7,
+        "the lit side faces the viewer"
+    );
+    v.key_orbit(4.0, 2.0);
+    let second = v.frame(800.0, 600.0, DepthRange::MinusOneToOne);
+    assert!(dot(second.light, back_of(&second)) > 0.7);
+    assert_ne!(
+        first.light, second.light,
+        "the light turned with the camera"
+    );
+    // Up and to the left of the eye: positive on screen up, negative on screen right.
+    let m = second.view;
+    let (right, up) = ([m[0], m[4], m[8]], [m[1], m[5], m[9]]);
+    assert!(dot(second.light, up) > 0.0);
+    assert!(dot(second.light, right) < 0.0);
+}
+
+#[test]
+fn the_depth_range_changes_the_projection_only() {
+    let v = view();
+    let gl = v.frame(800.0, 600.0, DepthRange::MinusOneToOne);
+    let d3d = v.frame(800.0, 600.0, DepthRange::ZeroToOne);
+    assert_eq!(gl.view, d3d.view);
+    assert_eq!(gl.eye, d3d.eye);
+    assert_ne!(gl.projection, d3d.projection);
+}
+
+#[test]
+fn a_tall_viewport_frames_the_model_from_farther_away() {
+    let v = view();
+    let wide = v.frame(800.0, 600.0, DepthRange::MinusOneToOne).eye;
+    let tall = v.frame(300.0, 900.0, DepthRange::MinusOneToOne).eye;
+    let distance = |eye: [f32; 3]| {
+        let t = lock(&v.ctl).camera.target();
+        ((eye[0] - t[0]).powi(2) + (eye[1] - t[1]).powi(2) + (eye[2] - t[2]).powi(2)).sqrt()
+    };
+    assert!(distance(tall) > distance(wide));
+    // Wider than tall changes nothing more: the height decides.
+    let wider = v.frame(1600.0, 600.0, DepthRange::MinusOneToOne).eye;
+    let again = v.frame(800.0, 600.0, DepthRange::MinusOneToOne).eye;
+    assert_eq!(wider, again);
+}
+
+#[test]
+fn a_viewport_that_changes_keeps_a_camera_the_user_moved() {
+    let v = view();
+    v.frame(800.0, 600.0, DepthRange::MinusOneToOne);
+    v.key_orbit(2.0, 0.0);
+    let moved = yaw(&v);
+    v.frame(300.0, 900.0, DepthRange::MinusOneToOne);
+    assert_eq!(yaw(&v), moved);
+}
+
+#[test]
+fn the_events_of_the_file_before_are_ignored_but_volume_is_not() {
+    let change = |name: &str| MpvEvent::PropertyChange {
+        name: name.into(),
+        value: MpvNode::None,
+        reply_id: 1,
+    };
+    for ev in [
+        MpvEvent::StartFile,
+        MpvEvent::FileLoaded,
+        MpvEvent::PlaybackRestart,
+        MpvEvent::EndFile {
+            reason: EndFileReason::Eof,
+            error: None,
+        },
+        MpvEvent::EndFile {
+            reason: EndFileReason::Error,
+            error: Some("x".into()),
+        },
+        change("time-pos"),
+        change("duration"),
+        change("path"),
+        change("eof-reached"),
+        change("track-list"),
+        change("aid"),
+        change("pause"),
+        change("paused-for-cache"),
+    ] {
+        assert!(ignored_while_model_open(&ev), "{ev:?}");
+    }
+    assert!(!ignored_while_model_open(&change("volume")));
+    assert!(!ignored_while_model_open(&change("mute")));
+    // The hook must always be released, and the log still flows.
+    assert!(!ignored_while_model_open(&MpvEvent::Hook {
+        name: HOOK_PRELOADED.into(),
+        id: HOOK_ID
+    }));
+    assert!(!ignored_while_model_open(&MpvEvent::None));
+}
+
+#[test]
+fn the_details_count_what_the_scene_holds() {
+    let v = view();
+    let d = ModelDetails::of(&v.scene, 1234);
+    assert_eq!(d.format, ModelFormat::Stl);
+    assert_eq!(d.triangles, 12);
+    assert_eq!(d.parts, 1);
+    assert_eq!((d.textures, d.file_size), (0, 1234));
+    assert!(d.vertices >= 8 && d.warnings.is_empty());
+}

@@ -194,7 +194,7 @@ import Testing
     /// but does not claim them in Finder). A new kind is in neither list until someone decides about its document
     /// type, so this fails and says so.
     private let associatedKinds: Set<MediaKind> = [.video, .audio]
-    private let unassociatedKinds: Set<MediaKind> = [.image]
+    private let unassociatedKinds: Set<MediaKind> = [.image, .model]
 
     private func extensions(of kind: MediaKind) -> [String] {
         openableFormats().first { $0.kind == kind }?.extensions ?? []

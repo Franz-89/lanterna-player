@@ -74,6 +74,10 @@ impl Shared {
 
     fn seek_command_for(&self, args: &[&str], loaded_at: Option<Instant>) -> Result<()> {
         let mut file = lock(&self.file);
+        // Nothing to seek in a 3D model.
+        if file.model.is_some() {
+            return Ok(());
+        }
         if let Some(expected) = loaded_at {
             if file.is_loaded_at(expected) {
                 // Submit while loads are excluded. The event loop handles the command reply.
@@ -102,12 +106,12 @@ impl Player {
             && let Some(first) = playlist.current().map(Path::to_path_buf)
         {
             let split = crate::media::split::for_file(&first);
-            let plan = s.load_plan(&first, split);
+            let plan = s.load_plan(&first, split)?;
             return s.load_planned(&first, Some(playlist), plan);
         }
         check_playable_file(path)?;
         let (playlist, split) = FolderPlaylist::for_open(path);
-        let plan = s.load_plan(path, split);
+        let plan = s.load_plan(path, split)?;
         s.load_planned(path, Some(playlist), plan)
     }
 
@@ -170,7 +174,9 @@ impl Player {
 
     /// Pauses or resumes. Resuming on the last frame of a finished file plays it again from the start.
     pub fn toggle_pause(&self) -> Result<()> {
-        let s = self.alive()?;
+        let Some(s) = self.playing()? else {
+            return Ok(());
+        };
         if s.mpv.get_property_bool("pause").unwrap_or(false) && self.restart_if_finished()? {
             return Ok(());
         }
@@ -179,6 +185,10 @@ impl Player {
 
     /// Pauses or resumes. Resuming on the last frame of a finished file plays it again from the start.
     pub fn set_paused(&self, paused: bool) -> Result<()> {
+        // A pause set while a 3D model is open would stay for the next video.
+        if self.playing()?.is_none() {
+            return Ok(());
+        }
         if !paused && self.restart_if_finished()? {
             return Ok(());
         }
@@ -282,7 +292,7 @@ impl Player {
             return Err(CoreError::Io(format!("not a file: {}", path.display())));
         }
         // Reads the files, so it runs without the lock; the checks are repeated once it is taken.
-        let plan = s.load_plan(path, crate::media::split::for_file(path));
+        let plan = s.load_plan(path, crate::media::split::for_file(path))?;
         {
             let mut f = lock(&s.file);
             if stale(&f) {

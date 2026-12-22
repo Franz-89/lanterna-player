@@ -98,6 +98,8 @@ impl Shared {
                     ev => self.handle(ev, &mut dirty),
                 }
             }
+            // After the mpv events that were waiting: a model that opened replaced their file.
+            dirty |= self.check_model_loaded();
             if dirty || self.state_dirty.swap(false, Ordering::SeqCst) {
                 self.notify_state();
             }
@@ -146,6 +148,10 @@ impl Shared {
     }
 
     fn handle(&self, ev: MpvEvent, dirty: &mut bool) {
+        // While a 3D model is open the events of mpv are about a file that is gone.
+        if super::model_view::ignored_while_model_open(&ev) && self.model_open() {
+            return;
+        }
         match ev {
             MpvEvent::StartFile => {
                 self.reset_bitstream();

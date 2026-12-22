@@ -23,6 +23,8 @@ pub enum BarSet {
     Compact,
     /// The picture bar: zoom, rotation and slideshow.
     Picture,
+    /// The bar of a 3D model: navigation and the model controls, no transport.
+    Model,
 }
 
 impl BarSet {
@@ -44,6 +46,8 @@ pub enum Artwork {
     Frame,
     /// The cover art of the file or of its folder.
     Cover,
+    /// None: the file has no picture mpv could make (a 3D model), so nothing asks mpv for one.
+    None,
 }
 
 /// How the OS media controls present the file.
@@ -53,8 +57,17 @@ pub enum SessionKind {
     Video,
     /// A music track: title, artist and album.
     Music,
-    /// A picture.
+    /// A picture or a 3D model.
     Picture,
+}
+
+/// Which engine opens and draws the file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Renderer {
+    /// libmpv loads the file and draws it (video, audio, pictures).
+    Mpv,
+    /// Core loads the file itself and the host draws the model (see `Player::model`); mpv holds no file.
+    Model,
 }
 
 /// How a remembered position applies to the file.
@@ -127,6 +140,8 @@ pub struct MediaProfile {
     pub image_pipeline: bool,
     /// How much of the screen the window takes.
     pub layout: WindowLayout,
+    /// Which engine opens and draws the file.
+    pub renderer: Renderer,
     /// Which controls the bottom bar shows.
     pub bar: BarSet,
     /// Which shortcut scope applies while the file is open.
@@ -176,6 +191,7 @@ impl MediaProfile {
         picture: true,
         image_pipeline: false,
         layout: WindowLayout::Full,
+        renderer: Renderer::Mpv,
         bar: BarSet::Timeline,
         keys: KeyScope::Timed,
         artwork: Artwork::Frame,
@@ -215,6 +231,7 @@ impl MediaProfile {
         picture: false,
         image_pipeline: false,
         layout: WindowLayout::Compact,
+        renderer: Renderer::Mpv,
         bar: BarSet::Compact,
         keys: KeyScope::Timed,
         artwork: Artwork::Cover,
@@ -254,6 +271,7 @@ impl MediaProfile {
         picture: true,
         image_pipeline: true,
         layout: WindowLayout::Full,
+        renderer: Renderer::Mpv,
         bar: BarSet::Picture,
         keys: KeyScope::Image,
         artwork: Artwork::Frame,
@@ -265,12 +283,55 @@ impl MediaProfile {
         display_awake: true,
     };
 
+    /// A 3D model: no mpv file, no timeline, no sound. Only navigation, information, full screen and
+    /// the menu apply; the model controls come from the host (`Player::model`).
+    const MODEL: Self = Self {
+        subtitles: false,
+        seek_preview: false,
+        screenshot: false,
+        pip: false,
+        frame_step: false,
+        click_to_pause: false,
+        aspect: false,
+        fill_screen: false,
+        rotate: false,
+        view360: false,
+        log_colors: false,
+        speech: false,
+        series: false,
+        auto_hide: true,
+        play_pause: false,
+        timeline: false,
+        volume: false,
+        speed: false,
+        ab_loop: false,
+        cast: false,
+        zoom_pan: false,
+        slideshow: false,
+        sleep_timer: false,
+        intro_menu: false,
+        picture: false,
+        image_pipeline: false,
+        layout: WindowLayout::Full,
+        renderer: Renderer::Model,
+        bar: BarSet::Model,
+        keys: KeyScope::Model,
+        artwork: Artwork::None,
+        session: SessionKind::Picture,
+        resume: ResumePolicy::Never,
+        history: true,
+        full_screen: true,
+        gear: false,
+        display_awake: false,
+    };
+
     /// The abilities of a kind of file.
     pub const fn for_kind(kind: MediaKind) -> Self {
         match kind {
             MediaKind::Video => Self::VIDEO,
             MediaKind::Audio => Self::AUDIO,
             MediaKind::Image => Self::IMAGE,
+            MediaKind::Model => Self::MODEL,
         }
     }
 
@@ -304,13 +365,15 @@ impl Default for MediaProfile {
 /// Which media mode a keyboard shortcut applies to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum KeyScope {
-    /// Active in every mode (video, audio, image and empty window).
+    /// Active in every mode (video, audio, image, model and empty window).
     Any,
     /// Active for video, audio and when no file is open.
     Timed,
     /// Active for pictures (`profile.keys`), flat or shown as a 360 view: the commands of this
     /// scope act on the view when there is one.
     Image,
+    /// Active for 3D models (`profile.keys`): orbit, zoom and reset of the model view.
+    Model,
 }
 
 impl KeyScope {
@@ -324,7 +387,10 @@ impl KeyScope {
     pub const fn matches(self, active: Self) -> bool {
         matches!(
             (self, active),
-            (Self::Any, _) | (Self::Timed, Self::Timed) | (Self::Image, Self::Image)
+            (Self::Any, _)
+                | (Self::Timed, Self::Timed)
+                | (Self::Image, Self::Image)
+                | (Self::Model, Self::Model)
         )
     }
 
@@ -336,6 +402,7 @@ impl KeyScope {
                 | (_, Self::Any)
                 | (Self::Timed, Self::Timed)
                 | (Self::Image, Self::Image)
+                | (Self::Model, Self::Model)
         )
     }
 }
@@ -412,6 +479,7 @@ mod tests {
                 motion: false,
                 hdr: false,
             }),
+            model: None,
             loaded_at: Instant::now(),
         }
     }
@@ -669,5 +737,68 @@ mod tests {
             profile.zoom_pan = !profile.zoom_pan;
             assert_eq!(KeyScope::for_state(true, profile), profile.keys);
         }
+    }
+
+    #[test]
+    fn a_model_is_drawn_by_the_host_and_offers_almost_nothing_of_mpv() {
+        let model = MediaProfile::for_kind(MediaKind::Model);
+        assert_eq!(model.renderer, Renderer::Model);
+        for kind in [MediaKind::Video, MediaKind::Audio, MediaKind::Image] {
+            assert_eq!(MediaProfile::for_kind(kind).renderer, Renderer::Mpv);
+        }
+        assert_eq!(model.layout, WindowLayout::Full);
+        assert_eq!(model.bar, BarSet::Model);
+        assert_eq!(model.keys, KeyScope::Model);
+        assert_eq!(model.artwork, Artwork::None);
+        assert_eq!(model.session, SessionKind::Picture);
+        assert_eq!(model.resume, ResumePolicy::Never);
+        assert!(model.history && model.full_screen && model.auto_hide);
+        assert!(!model.gear && !model.display_awake && !model.picture && !model.image_pipeline);
+        assert!(
+            !model.subtitles
+                && !model.seek_preview
+                && !model.screenshot
+                && !model.pip
+                && !model.frame_step
+                && !model.click_to_pause
+                && !model.aspect
+                && !model.fill_screen
+                && !model.rotate
+                && !model.view360
+                && !model.log_colors
+                && !model.speech
+                && !model.series
+                && !model.play_pause
+                && !model.timeline
+                && !model.volume
+                && !model.speed
+                && !model.ab_loop
+                && !model.cast
+                && !model.zoom_pan
+                && !model.slideshow
+                && !model.sleep_timer
+                && !model.intro_menu
+        );
+        // Nothing keeps the PC awake for a model, and the model bar is never swapped for another.
+        assert_eq!(keep_awake(true, model, false, false, false), None);
+        assert_eq!(BarSet::Model.shown(true), BarSet::Model);
+        assert_eq!(BarSet::Model.shown(false), BarSet::Model);
+    }
+
+    #[test]
+    fn the_model_scope_acts_only_on_a_model() {
+        assert!(KeyScope::Model.matches(KeyScope::Model));
+        assert!(!KeyScope::Model.matches(KeyScope::Timed));
+        assert!(!KeyScope::Model.matches(KeyScope::Image));
+        assert!(!KeyScope::Timed.matches(KeyScope::Model));
+        assert!(!KeyScope::Image.matches(KeyScope::Model));
+        assert!(KeyScope::Any.matches(KeyScope::Model));
+        assert!(KeyScope::Any.overlaps(KeyScope::Model) && KeyScope::Model.overlaps(KeyScope::Any));
+        assert!(KeyScope::Model.overlaps(KeyScope::Model));
+        assert!(!KeyScope::Model.overlaps(KeyScope::Timed));
+        assert!(!KeyScope::Image.overlaps(KeyScope::Model));
+        let model = MediaProfile::for_kind(MediaKind::Model);
+        assert_eq!(KeyScope::for_state(true, model), KeyScope::Model);
+        assert_eq!(KeyScope::for_state(false, model), KeyScope::Timed);
     }
 }

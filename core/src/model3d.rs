@@ -5,7 +5,9 @@
 //! `texture` (decoding images after the scene is shown).
 
 pub mod camera;
+pub mod gl;
 pub mod math;
+pub mod shader;
 
 mod color;
 mod error;
@@ -21,6 +23,7 @@ mod scan;
 mod scene;
 mod stl;
 mod texture;
+mod texture_stream;
 
 use std::path::Path;
 
@@ -34,6 +37,7 @@ pub use scene::{
     UpAxis, Vertex, Warning, Wrap,
 };
 pub use texture::{DecodedTexture, decode_all, decode_texture};
+pub use texture_stream::{StreamedTexture, TextureStream};
 
 /// Reads and parses a model file. The format comes from the content, with the extension as the
 /// tie-breaker for the text formats; relative files (textures, a `.bin`) resolve against the

@@ -1,0 +1,904 @@
+//! The OpenGL model renderer on a real context: a pixel test that needs no files, and a render of
+//! the models in `samples/models/` to PNGs for a human to look at.
+//!
+//! Windows only (a hidden window with a WGL 3.2 core context). With no GL context available every
+//! test says so and passes, so it is safe on a machine without a GPU.
+//!
+//! - `cargo test -p lanterna-core --test model3d_gl -- --nocapture` runs the pixel tests.
+//! - `LANTERNA_RENDER_OUT=samples/_render cargo test -p lanterna-core --release --test model3d_gl
+//!   render_samples -- --ignored --nocapture` writes the PNGs and prints the times (`LANTERNA_MODELS`
+//!   points at another model folder).
+#![cfg(windows)]
+#![allow(unsafe_code)]
+
+use std::ffi::c_void;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use glow::HasContext;
+use lanterna_core::model3d::gl::GlRenderer;
+use lanterna_core::model3d::math::{Vec3, look_at, perspective};
+use lanterna_core::model3d::{
+    self, AlphaMode, BACKGROUND, Bounds, DecodedTexture, DepthRange, Material, ModelFormat,
+    ModelFrame, OrbitCamera, Part, Scene, UpAxis, Vertex, decode_texture,
+};
+use windows::Win32::Foundation::{HINSTANCE, HWND};
+use windows::Win32::Graphics::Gdi::{GetDC, HDC};
+use windows::Win32::Graphics::OpenGL::{
+    ChoosePixelFormat, HGLRC, PFD_DOUBLEBUFFER, PFD_DRAW_TO_WINDOW, PFD_MAIN_PLANE,
+    PFD_SUPPORT_OPENGL, PFD_TYPE_RGBA, PIXELFORMATDESCRIPTOR, SetPixelFormat, wglCreateContext,
+    wglDeleteContext, wglGetProcAddress, wglMakeCurrent,
+};
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW,
+};
+use windows::core::{PCSTR, w};
+
+/// A hidden window with an OpenGL 3.2 core context, current on the calling thread.
+struct Context {
+    window: HWND,
+    rc: HGLRC,
+    gl: glow::Context,
+}
+
+impl Context {
+    fn new() -> Result<Self, String> {
+        Self::with_profile(false)
+    }
+
+    /// An OpenGL ES 3.0 context (the driver must offer `WGL_EXT_create_context_es_profile`).
+    fn new_es() -> Result<Self, String> {
+        Self::with_profile(true)
+    }
+
+    fn with_profile(es: bool) -> Result<Self, String> {
+        // SAFETY: plain Win32 and WGL calls on a window created here, on this thread.
+        unsafe {
+            let module = GetModuleHandleW(None).map_err(|e| e.to_string())?;
+            let window = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                w!("lanterna model3d gl test"),
+                WS_OVERLAPPEDWINDOW,
+                0,
+                0,
+                64,
+                64,
+                None,
+                None,
+                Some(HINSTANCE(module.0)),
+                None,
+            )
+            .map_err(|e| format!("cannot create a window: {e}"))?;
+            let dc: HDC = GetDC(Some(window));
+            let pfd = PIXELFORMATDESCRIPTOR {
+                nSize: size_of::<PIXELFORMATDESCRIPTOR>() as u16,
+                nVersion: 1,
+                dwFlags: PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER,
+                iPixelType: PFD_TYPE_RGBA,
+                cColorBits: 32,
+                cDepthBits: 24,
+                iLayerType: PFD_MAIN_PLANE.0 as u8,
+                ..Default::default()
+            };
+            let format = ChoosePixelFormat(dc, &pfd);
+            if format == 0 || SetPixelFormat(dc, format, &pfd).is_err() {
+                let _ = DestroyWindow(window);
+                return Err("no pixel format".into());
+            }
+            // A legacy context first: it is what gives access to `wglCreateContextAttribsARB`.
+            let legacy = wglCreateContext(dc).map_err(|e| format!("no legacy context: {e}"))?;
+            wglMakeCurrent(dc, legacy).map_err(|e| format!("cannot make it current: {e}"))?;
+            let create = wglGetProcAddress(windows::core::s!("wglCreateContextAttribsARB"));
+            let Some(create) = create else {
+                let _ = wglMakeCurrent(dc, HGLRC::default());
+                let _ = wglDeleteContext(legacy);
+                let _ = DestroyWindow(window);
+                return Err("wglCreateContextAttribsARB is missing".into());
+            };
+            type CreateAttribs = unsafe extern "system" fn(HDC, HGLRC, *const i32) -> HGLRC;
+            let create: CreateAttribs = std::mem::transmute(create);
+            // WGL_CONTEXT_MAJOR/MINOR_VERSION_ARB, PROFILE_MASK (core, or ES2 for any ES 2+), end.
+            let attributes = if es {
+                [0x2091, 3, 0x2092, 0, 0x9126, 0x0004, 0]
+            } else {
+                [0x2091, 3, 0x2092, 2, 0x9126, 0x0001, 0]
+            };
+            let rc = create(dc, HGLRC::default(), attributes.as_ptr());
+            let _ = wglMakeCurrent(dc, HGLRC::default());
+            let _ = wglDeleteContext(legacy);
+            if rc.0.is_null() {
+                let _ = DestroyWindow(window);
+                return Err("the driver gives no such OpenGL context".into());
+            }
+            wglMakeCurrent(dc, rc).map_err(|e| format!("cannot make it current: {e}"))?;
+            let opengl = LoadLibraryW(w!("opengl32.dll")).map_err(|e| e.to_string())?;
+            let gl = glow::Context::from_loader_function_cstr(|name| loader(opengl, name));
+            Ok(Self { window, rc, gl })
+        }
+    }
+
+    fn proc(&self) -> impl FnMut(&str) -> *const c_void {
+        // SAFETY: `opengl32.dll` stays loaded for the life of the process.
+        let opengl = unsafe { LoadLibraryW(w!("opengl32.dll")) }.expect("opengl32");
+        move |name: &str| {
+            let name = std::ffi::CString::new(name).unwrap();
+            loader(opengl, &name)
+        }
+    }
+}
+
+fn loader(opengl: windows::Win32::Foundation::HMODULE, name: &std::ffi::CStr) -> *const c_void {
+    // SAFETY: `name` is NUL-terminated; both lookups tolerate unknown names.
+    unsafe {
+        let name = PCSTR(name.as_ptr().cast());
+        match wglGetProcAddress(name) {
+            // wglGetProcAddress answers 0, 1, 2, 3 or -1 for "not here".
+            Some(p) if !matches!(p as usize, 0..=3) && p as usize != usize::MAX => {
+                p as *const c_void
+            }
+            _ => GetProcAddress(opengl, name).map_or(std::ptr::null(), |p| p as *const c_void),
+        }
+    }
+}
+
+impl Drop for Context {
+    fn drop(&mut self) {
+        // SAFETY: the context and the window were made in `new`, on this thread.
+        unsafe {
+            let _ = wglMakeCurrent(HDC::default(), HGLRC::default());
+            let _ = wglDeleteContext(self.rc);
+            let _ = DestroyWindow(self.window);
+        }
+    }
+}
+
+/// An offscreen RGBA8 framebuffer the pictures are drawn into and read from.
+struct Canvas {
+    fbo: glow::Framebuffer,
+    texture: glow::Texture,
+    width: u32,
+    height: u32,
+}
+
+impl Canvas {
+    fn new(gl: &glow::Context, width: u32, height: u32) -> Self {
+        // SAFETY: the context is current.
+        unsafe {
+            let texture = gl.create_texture().unwrap();
+            gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+            gl.tex_image_2d(
+                glow::TEXTURE_2D,
+                0,
+                glow::RGBA8 as i32,
+                width as i32,
+                height as i32,
+                0,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                glow::PixelUnpackData::Slice(None),
+            );
+            let fbo = gl.create_framebuffer().unwrap();
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
+            gl.framebuffer_texture_2d(
+                glow::FRAMEBUFFER,
+                glow::COLOR_ATTACHMENT0,
+                glow::TEXTURE_2D,
+                Some(texture),
+                0,
+            );
+            assert_eq!(
+                gl.check_framebuffer_status(glow::FRAMEBUFFER),
+                glow::FRAMEBUFFER_COMPLETE
+            );
+            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+            Self {
+                fbo,
+                texture,
+                width,
+                height,
+            }
+        }
+    }
+
+    fn id(&self) -> u32 {
+        self.fbo.0.get()
+    }
+
+    /// The pixels, first row at the bottom (OpenGL's order).
+    fn read(&self, gl: &glow::Context) -> Vec<u8> {
+        // SAFETY: the context is current; the buffer is the size `read_pixels` writes.
+        unsafe {
+            let mut pixels = vec![0u8; (self.width * self.height * 4) as usize];
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(self.fbo));
+            gl.pixel_store_i32(glow::PACK_ALIGNMENT, 1);
+            gl.read_pixels(
+                0,
+                0,
+                self.width as i32,
+                self.height as i32,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                glow::PixelPackData::Slice(Some(&mut pixels)),
+            );
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, None);
+            pixels
+        }
+    }
+
+    fn delete(&self, gl: &glow::Context) {
+        // SAFETY: the context is current; the objects are ours.
+        unsafe {
+            gl.delete_framebuffer(self.fbo);
+            gl.delete_texture(self.texture);
+        }
+    }
+}
+
+fn pixel(pixels: &[u8], width: u32, x: u32, y_from_bottom: u32) -> [u8; 4] {
+    let i = ((y_from_bottom * width + x) * 4) as usize;
+    pixels[i..i + 4].try_into().unwrap()
+}
+
+fn near(a: [u8; 4], b: [u8; 3], tolerance: i32) -> bool {
+    (0..3).all(|k| (i32::from(a[k]) - i32::from(b[k])).abs() <= tolerance)
+}
+
+fn background_bytes() -> [u8; 3] {
+    BACKGROUND.map(|c| (c * 255.0 + 0.5) as u8)
+}
+
+fn vertex(position: [f32; 3], color: [u8; 4]) -> Vertex {
+    Vertex {
+        position,
+        normal: [0.0, 0.0, 1.0],
+        uv: [0.0, 0.0],
+        color,
+    }
+}
+
+fn scene_of(vertices: Vec<Vertex>, indices: Vec<u32>, materials: Vec<Material>) -> Scene {
+    let bounds = Bounds::from_vertices(&vertices);
+    Scene {
+        format: ModelFormat::Stl,
+        parts: vec![Part {
+            first_index: 0,
+            index_count: indices.len() as u32,
+            material: if materials.is_empty() { None } else { Some(0) },
+        }],
+        vertices,
+        indices,
+        materials,
+        textures: vec![],
+        bounds,
+        up: UpAxis::Y,
+        warnings: vec![],
+    }
+}
+
+/// Looks down -Z from z = 3 at the origin, 60 degrees, GL depth range.
+fn front_frame(aspect: f64, wireframe: bool) -> ModelFrame {
+    let eye = [0.0, 0.0, 3.0];
+    ModelFrame {
+        view: look_at(Vec3::from_f32(eye), Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0)),
+        projection: perspective(1.0, aspect, 0.1, 20.0, DepthRange::MinusOneToOne),
+        eye,
+        light: [0.0, 0.0, 1.0],
+        wireframe,
+    }
+}
+
+/// The unit vector from the model to the light for a camera, as the player computes it.
+fn light_of(view: &[f32; 16]) -> [f32; 3] {
+    let row = |r: usize| {
+        [
+            f64::from(view[r]),
+            f64::from(view[4 + r]),
+            f64::from(view[8 + r]),
+        ]
+    };
+    let (right, up, back) = (row(0), row(1), row(2));
+    let v: [f64; 3] = std::array::from_fn(|k| back[k] + 0.5 * up[k] - 0.4 * right[k]);
+    let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    [
+        (v[0] / len) as f32,
+        (v[1] / len) as f32,
+        (v[2] / len) as f32,
+    ]
+}
+
+fn orbit_frame(scene: &Scene, aspect: f64, wireframe: bool) -> ModelFrame {
+    let camera = OrbitCamera::new(&scene.bounds, scene.up, aspect);
+    let view = camera.view_matrix();
+    ModelFrame {
+        view,
+        projection: camera.projection_matrix(aspect, DepthRange::MinusOneToOne),
+        eye: camera.eye_position(),
+        light: light_of(&view),
+        wireframe,
+    }
+}
+
+macro_rules! context_or_skip {
+    () => {
+        match Context::new() {
+            Ok(context) => context,
+            Err(why) => {
+                eprintln!("SKIPPED: no OpenGL 3.2 context here ({why})");
+                return;
+            }
+        }
+    };
+}
+
+#[test]
+fn a_coloured_triangle_lands_where_it_should_and_the_state_is_put_back() {
+    let context = context_or_skip!();
+    check_triangle(&context);
+}
+
+#[test]
+fn the_same_on_an_opengl_es_context() {
+    let context = match Context::new_es() {
+        Ok(context) => context,
+        Err(why) => {
+            eprintln!("SKIPPED: no OpenGL ES 3.0 context here ({why})");
+            return;
+        }
+    };
+    check_triangle(&context);
+    check_wireframe(&context);
+}
+
+#[test]
+fn wireframe_draws_edges_over_hidden_faces() {
+    let context = context_or_skip!();
+    check_wireframe(&context);
+}
+
+fn check_wireframe(context: &Context) {
+    let gl = &context.gl;
+    let (w, h) = (64u32, 64u32);
+    let canvas = Canvas::new(gl, w, h);
+    // SAFETY: the context is current on this thread for the whole test.
+    unsafe {
+        let mut renderer = GlRenderer::new(context.proc()).expect("renderer");
+        eprintln!(
+            "wireframe on {} (embedded: {})",
+            gl.get_parameter_string(glow::VERSION),
+            renderer.is_embedded()
+        );
+        let scene = scene_of(
+            vec![
+                vertex([-1.0, -1.0, 0.0], [255; 4]),
+                vertex([1.0, -1.0, 0.0], [255; 4]),
+                vertex([0.0, 1.0, 0.0], [255; 4]),
+            ],
+            vec![0, 1, 2],
+            vec![],
+        );
+        renderer.set_scene(&scene).unwrap();
+        renderer
+            .draw(&front_frame(1.0, true), canvas.id(), w, h)
+            .unwrap();
+        assert_eq!(gl.get_error(), glow::NO_ERROR);
+        let pixels = canvas.read(gl);
+        // The inside of the triangle is the background; the bottom edge is a light line.
+        let inside = pixel(&pixels, w, w / 2, h / 2);
+        assert!(near(inside, background_bytes(), 2), "inside {inside:?}");
+        let lit = (0..h).any(|y| pixel(&pixels, w, w / 2, y)[0] > 120);
+        assert!(lit, "no edge found in the middle column");
+        renderer.delete();
+    }
+    canvas.delete(gl);
+}
+
+fn check_triangle(context: &Context) {
+    let gl = &context.gl;
+    let (w, h) = (64u32, 48u32);
+    let canvas = Canvas::new(gl, w, h);
+    // SAFETY: the context is current on this thread for the whole test.
+    unsafe {
+        let mut renderer = GlRenderer::new(context.proc()).expect("renderer");
+        // A triangle in the upper half: red top corner, green bottom corners (vertex colours multiply
+        // the white default material). Counter-clockwise from the front.
+        let scene = scene_of(
+            vec![
+                vertex([0.0, 1.2, 0.0], [255, 0, 0, 255]),
+                vertex([-1.0, 0.1, 0.0], [255, 0, 0, 255]),
+                vertex([1.0, 0.1, 0.0], [255, 0, 0, 255]),
+            ],
+            vec![0, 1, 2],
+            vec![],
+        );
+        renderer.set_scene(&scene).expect("upload");
+
+        // Put the state the host might have into the context, then check it comes back.
+        gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+        gl.viewport(3, 5, 7, 9);
+        gl.enable(glow::SCISSOR_TEST);
+        gl.scissor(1, 2, 3, 4);
+        gl.enable(glow::CULL_FACE);
+        gl.disable(glow::DEPTH_TEST);
+        gl.enable(glow::BLEND);
+        gl.blend_func_separate(glow::ONE, glow::ZERO, glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
+        gl.clear_color(0.25, 0.5, 0.75, 1.0);
+        gl.color_mask(true, false, true, true);
+        gl.use_program(None);
+        let before = snapshot(gl);
+
+        renderer
+            .draw(
+                &front_frame(f64::from(w) / f64::from(h), false),
+                canvas.id(),
+                w,
+                h,
+            )
+            .expect("draw");
+        assert_eq!(snapshot(gl), before, "the draw changed the GL state");
+        assert_eq!(gl.get_error(), glow::NO_ERROR);
+
+        let pixels = canvas.read(gl);
+        // Orientation: the triangle is in the upper half of the picture, so in the rows far from
+        // the bottom of the buffer. Its apex pixel is red, the corner below the base is background.
+        let upper = pixel(&pixels, w, w / 2, h * 2 / 3);
+        let lower = pixel(&pixels, w, w / 2, h / 8);
+        assert!(
+            upper[0] > 100 && upper[1] < 90 && upper[2] < 90,
+            "upper {upper:?}: the triangle is red"
+        );
+        assert!(
+            near(lower, background_bytes(), 2),
+            "lower {lower:?}: background"
+        );
+        assert_eq!(pixel(&pixels, w, 1, h - 2)[3], 255);
+
+        // The same picture for a top-row-first target is the mirror image.
+        renderer
+            .draw_flipped(
+                &front_frame(f64::from(w) / f64::from(h), false),
+                canvas.id(),
+                w,
+                h,
+            )
+            .expect("draw flipped");
+        let flipped = canvas.read(gl);
+        let upper = pixel(&flipped, w, w / 2, h * 2 / 3);
+        let lower = pixel(&flipped, w, w / 2, h / 3);
+        assert!(
+            near(upper, background_bytes(), 2),
+            "flipped upper {upper:?}"
+        );
+        assert!(lower[0] > 100 && lower[1] < 90, "flipped lower {lower:?}");
+
+        renderer.delete();
+    }
+    canvas.delete(gl);
+}
+
+/// The values a draw must leave alone.
+fn snapshot(gl: &glow::Context) -> Vec<i32> {
+    // SAFETY: the context is current.
+    unsafe {
+        let mut v = Vec::new();
+        for p in [
+            glow::DRAW_FRAMEBUFFER_BINDING,
+            glow::READ_FRAMEBUFFER_BINDING,
+            glow::CURRENT_PROGRAM,
+            glow::VERTEX_ARRAY_BINDING,
+            glow::ARRAY_BUFFER_BINDING,
+            glow::UNIFORM_BUFFER_BINDING,
+            glow::TEXTURE_BINDING_2D,
+            glow::ACTIVE_TEXTURE,
+            glow::DEPTH_FUNC,
+            glow::BLEND_SRC_RGB,
+            glow::BLEND_DST_RGB,
+            glow::BLEND_SRC_ALPHA,
+            glow::BLEND_DST_ALPHA,
+            glow::RENDERBUFFER_BINDING,
+            glow::UNPACK_ALIGNMENT,
+        ] {
+            v.push(gl.get_parameter_i32(p));
+        }
+        for cap in [
+            glow::SCISSOR_TEST,
+            glow::CULL_FACE,
+            glow::DEPTH_TEST,
+            glow::BLEND,
+            glow::STENCIL_TEST,
+            glow::POLYGON_OFFSET_FILL,
+        ] {
+            v.push(i32::from(gl.is_enabled(cap)));
+        }
+        let mut four = [0; 4];
+        gl.get_parameter_i32_slice(glow::VIEWPORT, &mut four);
+        v.extend(four);
+        gl.get_parameter_i32_slice(glow::SCISSOR_BOX, &mut four);
+        v.extend(four);
+        v.extend(
+            gl.get_parameter_bool_array::<4>(glow::COLOR_WRITEMASK)
+                .map(i32::from),
+        );
+        let mut c = [0.0f32; 4];
+        gl.get_parameter_f32_slice(glow::COLOR_CLEAR_VALUE, &mut c);
+        v.extend(c.map(|x| (x * 1000.0) as i32));
+        v.push(i32::from(gl.get_parameter_bool(glow::DEPTH_WRITEMASK)));
+        v.push(gl.get_parameter_i32(glow::POLYGON_MODE));
+        for i in 0..2 {
+            v.push(gl.get_parameter_indexed_i32(glow::UNIFORM_BUFFER_BINDING, i));
+        }
+        v
+    }
+}
+
+#[test]
+fn a_back_facing_triangle_is_not_black_and_blending_mixes_with_the_background() {
+    let context = context_or_skip!();
+    let gl = &context.gl;
+    let (w, h) = (48u32, 48u32);
+    let canvas = Canvas::new(gl, w, h);
+    // SAFETY: the context is current on this thread for the whole test.
+    unsafe {
+        let mut renderer = GlRenderer::new(context.proc()).expect("renderer");
+        // Clockwise from the front, with a normal that points away from the eye: an inside-out file.
+        let back = |color| Vertex {
+            normal: [0.0, 0.0, -1.0],
+            ..vertex([0.0; 3], color)
+        };
+        let mut vertices = vec![back([255; 4]), back([255; 4]), back([255; 4])];
+        vertices[0].position = [-1.0, -1.0, 0.0];
+        vertices[1].position = [0.0, 1.0, 0.0];
+        vertices[2].position = [1.0, -1.0, 0.0];
+        let scene = scene_of(vertices, vec![0, 1, 2], vec![]);
+        renderer.set_scene(&scene).unwrap();
+        renderer
+            .draw(&front_frame(1.0, false), canvas.id(), w, h)
+            .unwrap();
+        let p = pixel(&canvas.read(gl), w, w / 2, h / 2);
+        assert!(
+            p[0] > 100 && p[1] > 100 && p[2] > 100,
+            "an inside-out triangle shows lit, got {p:?}"
+        );
+
+        // A half transparent white triangle over the background is between the two.
+        let glass = Material {
+            base_color: [1.0, 1.0, 1.0, 0.5],
+            alpha: AlphaMode::Blend,
+            ..Material::default()
+        };
+        let scene = scene_of(scene.vertices.clone(), vec![0, 1, 2], vec![glass]);
+        renderer.set_scene(&scene).unwrap();
+        renderer
+            .draw(&front_frame(1.0, false), canvas.id(), w, h)
+            .unwrap();
+        let mixed = pixel(&canvas.read(gl), w, w / 2, h / 2);
+        let bg = background_bytes();
+        assert!(
+            mixed[0] > bg[0] + 20 && mixed[0] < p[0],
+            "mixed {mixed:?} between {bg:?} and {p:?}"
+        );
+        renderer.delete();
+    }
+    canvas.delete(gl);
+}
+
+#[test]
+fn a_scene_too_big_or_empty_is_an_error_not_a_crash() {
+    let context = context_or_skip!();
+    // SAFETY: the context is current on this thread for the whole test.
+    unsafe {
+        let mut renderer = GlRenderer::new(context.proc()).expect("renderer");
+        let empty = scene_of(vec![], vec![], vec![]);
+        assert!(renderer.set_scene(&empty).is_err());
+        let one = scene_of(vec![vertex([0.0; 3], [255; 4])], vec![0, 0, 0], vec![]);
+        assert!(renderer.set_scene(&one).is_ok());
+        let texture = DecodedTexture {
+            width: 2,
+            height: 2,
+            rgba: vec![0; 3],
+        };
+        assert!(renderer.set_texture(0, &texture).is_err());
+        renderer.delete();
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The models of `samples/models`, rendered for a human to look at.
+
+fn models_dir() -> PathBuf {
+    std::env::var_os("LANTERNA_MODELS")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../samples/models"))
+}
+
+fn write_png(path: &Path, pixels: &[u8], width: u32, height: u32) {
+    // OpenGL's first row is the bottom.
+    let mut upright = Vec::with_capacity(pixels.len());
+    for row in pixels.chunks_exact((width * 4) as usize).rev() {
+        upright.extend_from_slice(row);
+    }
+    let file = std::fs::File::create(path).unwrap();
+    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder
+        .write_header()
+        .unwrap()
+        .write_image_data(&upright)
+        .unwrap();
+}
+
+struct Shot {
+    name: &'static str,
+    file: &'static str,
+    wireframe: bool,
+    /// An eye inside the model: (eye, target) as fractions of the bounding box.
+    inside: Option<([f32; 3], [f32; 3])>,
+}
+
+const SHOTS: &[Shot] = &[
+    Shot {
+        name: "duck",
+        file: "gltf/Duck/glTF-Binary/Duck.glb",
+        wireframe: false,
+        inside: None,
+    },
+    Shot {
+        name: "helmet",
+        file: "gltf/DamagedHelmet/glTF-Binary/DamagedHelmet.glb",
+        wireframe: false,
+        inside: None,
+    },
+    Shot {
+        name: "sponza_inside",
+        file: "gltf/Sponza/glTF/Sponza.gltf",
+        wireframe: false,
+        inside: Some(([0.0, 0.15, 0.0], [0.5, 0.2, 0.0])),
+    },
+    Shot {
+        name: "sponza_obj_inside",
+        file: "casual-effects/crytek_sponza/sponza.obj",
+        wireframe: false,
+        inside: Some(([0.0, 0.15, 0.0], [0.5, 0.2, 0.0])),
+    },
+    Shot {
+        name: "benchy",
+        file: "stl/3DBenchy.stl",
+        wireframe: false,
+        inside: None,
+    },
+    Shot {
+        name: "bunny",
+        file: "obj/stanford-bunny.obj",
+        wireframe: false,
+        inside: None,
+    },
+    Shot {
+        name: "cornell",
+        file: "casual-effects/CornellBox/CornellBox-Original.obj",
+        wireframe: false,
+        inside: None,
+    },
+    Shot {
+        name: "dragon",
+        file: "stanford/dragon_recon/dragon_vrip.ply",
+        wireframe: false,
+        inside: None,
+    },
+    Shot {
+        name: "teapot_wire",
+        file: "obj/teapot.obj",
+        wireframe: true,
+        inside: None,
+    },
+    Shot {
+        name: "benchy_wire",
+        file: "stl/3DBenchy.stl",
+        wireframe: true,
+        inside: None,
+    },
+    Shot {
+        name: "suzanne",
+        file: "obj/suzanne.obj",
+        wireframe: false,
+        inside: None,
+    },
+    Shot {
+        name: "avocado",
+        file: "gltf/Avocado/glTF-Binary/Avocado.glb",
+        wireframe: false,
+        inside: None,
+    },
+    Shot {
+        name: "lantern",
+        file: "gltf/Lantern/glTF-Binary/Lantern.glb",
+        wireframe: false,
+        inside: None,
+    },
+];
+
+fn inside_frame(scene: &Scene, aspect: f64, at: ([f32; 3], [f32; 3])) -> ModelFrame {
+    let b = scene.bounds;
+    let place = |f: [f32; 3]| -> Vec3 {
+        Vec3::new(
+            f64::from(b.min[0] + (b.max[0] - b.min[0]) * (0.5 + f[0] * 0.5)),
+            f64::from(b.min[1] + (b.max[1] - b.min[1]) * (0.5 + f[1] * 0.5)),
+            f64::from(b.min[2] + (b.max[2] - b.min[2]) * (0.5 + f[2] * 0.5)),
+        )
+    };
+    let (eye, target) = (place(at.0), place(at.1));
+    let view = look_at(eye, target, Vec3::new(0.0, 1.0, 0.0));
+    let size = scene.bounds.radius();
+    ModelFrame {
+        view,
+        projection: perspective(
+            1.1,
+            aspect,
+            f64::from(size) * 0.002,
+            f64::from(size) * 4.0,
+            DepthRange::MinusOneToOne,
+        ),
+        eye: eye.to_f32(),
+        light: light_of(&view),
+        wireframe: false,
+    }
+}
+
+/// Renders every sample to `$LANTERNA_RENDER_OUT` and prints upload and frame times.
+#[test]
+#[ignore = "writes pictures for a human to look at; needs samples/models and LANTERNA_RENDER_OUT"]
+fn render_samples() {
+    let Some(out) = std::env::var_os("LANTERNA_RENDER_OUT").map(PathBuf::from) else {
+        eprintln!("SKIPPED: set LANTERNA_RENDER_OUT to a folder");
+        return;
+    };
+    let dir = models_dir();
+    if !dir.is_dir() {
+        eprintln!("SKIPPED: no {}", dir.display());
+        return;
+    }
+    let context = context_or_skip!();
+    let gl = &context.gl;
+    std::fs::create_dir_all(&out).unwrap();
+    let (w, h) = (1280u32, 720u32);
+    let canvas = Canvas::new(gl, w, h);
+    let aspect = f64::from(w) / f64::from(h);
+    // SAFETY: the context is current on this thread for the whole test.
+    unsafe {
+        let mut renderer = GlRenderer::new(context.proc()).expect("renderer");
+        eprintln!(
+            "GL: {} / {}",
+            gl.get_parameter_string(glow::RENDERER),
+            gl.get_parameter_string(glow::VERSION)
+        );
+        for shot in SHOTS {
+            let path = dir.join(shot.file);
+            if !path.is_file() {
+                eprintln!("{:<18} skipped: {} is missing", shot.name, path.display());
+                continue;
+            }
+            let t = Instant::now();
+            let scene = match model3d::load(&path) {
+                Ok(s) => s,
+                Err(e) => {
+                    eprintln!("{:<18} cannot load: {e}", shot.name);
+                    continue;
+                }
+            };
+            let load_ms = t.elapsed().as_secs_f64() * 1e3;
+            let t = Instant::now();
+            renderer.set_scene(&scene).expect("upload");
+            gl.finish();
+            let upload_ms = t.elapsed().as_secs_f64() * 1e3;
+            let frame = match shot.inside {
+                Some(at) => inside_frame(&scene, aspect, at),
+                None => orbit_frame(&scene, aspect, shot.wireframe),
+            };
+            let frame = ModelFrame {
+                wireframe: shot.wireframe,
+                ..frame
+            };
+            // The first frame, then the textures arrive and it is drawn again.
+            let t = Instant::now();
+            renderer.draw(&frame, canvas.id(), w, h).expect("draw");
+            gl.finish();
+            let first_ms = t.elapsed().as_secs_f64() * 1e3;
+            write_png(
+                &out.join(format!("{}_mesh.png", shot.name)),
+                &canvas.read(gl),
+                w,
+                h,
+            );
+
+            let t = Instant::now();
+            let mut textures = 0;
+            for (i, texture) in scene.textures.iter().enumerate() {
+                if let Ok(decoded) = decode_texture(&texture.source) {
+                    renderer.set_texture(i, &decoded).expect("texture");
+                    textures += 1;
+                }
+            }
+            gl.finish();
+            let texture_ms = t.elapsed().as_secs_f64() * 1e3;
+            renderer.draw(&frame, canvas.id(), w, h).expect("draw");
+            let runs = 10;
+            let t = Instant::now();
+            for _ in 0..runs {
+                renderer.draw(&frame, canvas.id(), w, h).expect("draw");
+            }
+            gl.finish();
+            let frame_ms = t.elapsed().as_secs_f64() * 1e3 / f64::from(runs);
+            write_png(
+                &out.join(format!("{}.png", shot.name)),
+                &canvas.read(gl),
+                w,
+                h,
+            );
+            eprintln!(
+                "{:<18} {:>8} tris  load {:>7.1} ms  upload {:>6.1} ms  first frame {:>6.1} ms  \
+                 {} textures decode+upload {:>7.1} ms  frame {:>6.2} ms  (error {:#x})",
+                shot.name,
+                scene.triangle_count(),
+                load_ms,
+                upload_ms,
+                first_ms,
+                textures,
+                texture_ms,
+                frame_ms,
+                gl.get_error()
+            );
+        }
+        renderer.delete();
+    }
+    canvas.delete(gl);
+}
+
+/// The time of one frame at 2560 x 1440 for the biggest samples (release build advised).
+#[test]
+#[ignore = "a measurement; needs samples/models"]
+fn measure_big_frames() {
+    let dir = models_dir();
+    if !dir.is_dir() {
+        eprintln!("SKIPPED: no {}", dir.display());
+        return;
+    }
+    let context = context_or_skip!();
+    let gl = &context.gl;
+    let (w, h) = (2560u32, 1440u32);
+    let canvas = Canvas::new(gl, w, h);
+    let aspect = f64::from(w) / f64::from(h);
+    // SAFETY: the context is current on this thread for the whole test.
+    unsafe {
+        let mut renderer = GlRenderer::new(context.proc()).expect("renderer");
+        for file in ["stanford/dragon_recon/dragon_vrip.ply", "stl/3DBenchy.stl"] {
+            let path = dir.join(file);
+            let Ok(scene) = model3d::load(&path) else {
+                eprintln!("SKIPPED {file}");
+                continue;
+            };
+            let start = Instant::now();
+            renderer.set_scene(&scene).expect("upload");
+            gl.finish();
+            let upload = start.elapsed().as_secs_f64() * 1e3;
+            let frame = orbit_frame(&scene, aspect, false);
+            let start = Instant::now();
+            renderer.draw(&frame, canvas.id(), w, h).expect("draw");
+            gl.finish();
+            let first = start.elapsed().as_secs_f64() * 1e3;
+            let start = Instant::now();
+            for _ in 0..20 {
+                renderer.draw(&frame, canvas.id(), w, h).expect("draw");
+            }
+            gl.finish();
+            let each = start.elapsed().as_secs_f64() * 1e3 / 20.0;
+            eprintln!(
+                "{file}: {} triangles, upload {upload:.1} ms, first frame {first:.1} ms (target and \
+                 pipelines included), then {each:.2} ms per frame at {w} x {h}",
+                scene.triangle_count()
+            );
+        }
+        renderer.delete();
+    }
+    canvas.delete(gl);
+}

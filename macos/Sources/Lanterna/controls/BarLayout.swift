@@ -29,6 +29,8 @@ enum BarMode: Equatable {
         case .timeline: return .full
         case .compact: return .compact
         case .picture: return .picture
+        // Placeholder until the model bar exists: the picture bar.
+        case .model: return .picture
         }
     }
 

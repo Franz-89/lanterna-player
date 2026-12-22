@@ -336,6 +336,7 @@ private final class PictureSource: @unchecked Sendable {
             switch artwork {
             case .cover: return try generator.coverArt(path: path)
             case .frame: return try generator.thumbnailAt(path: path, secs: secs)
+            case .none: return nil
             }
         } catch {
             Log.error("phone remote thumbnail: \(error)")

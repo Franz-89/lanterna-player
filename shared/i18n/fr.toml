@@ -651,6 +651,7 @@ gear_back = "Retour"
 
 # Image viewing
 image_files = "Images"
+model_files = "3D models"
 menu_zoom = "Zoom"
 zoom_fit = "Ajuster"
 zoom_actual = "Taille réelle"

@@ -19,6 +19,9 @@ pub(super) struct FileCtx {
     /// The load point published in `MediaInfo` for file-specific commands.
     pub(super) loaded_at: Option<Instant>,
     pub(super) kind: Option<MediaKind>,
+    /// The 3D model that is the open file. While it is set mpv holds no file and its events are ignored
+    /// (`model_view.rs`); loading a file into mpv clears it.
+    pub(super) model: Option<Arc<ModelView>>,
     /// Image facts sniffed before loading (`None` for video, audio and addresses).
     pub(super) image: Option<crate::image::Sniffed>,
     /// Where the clip of the loaded picture is, when it is a motion photo.

@@ -5,9 +5,9 @@ description: Publishes playback to the OS media controls (SMTC, MPRIS, Now Playi
 tags: [media-keys, smtc, mpris, now-playing]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T15:57:43+01:00
+timestamp: 2026-12-22T16:37:42+01:00
 covers: [windows/src/media_session.rs, windows/src/media_session/**, linux/src/media_session.rs, linux/src/media_session/**, macos/Sources/Lanterna/media_session/NowPlaying.swift, macos/Sources/Lanterna/media_session/NowPlayingModel.swift, macos/Tests/LanternaTests/media_session/NowPlayingTests.swift]
-src_hash: e8e523337e18
+src_hash: d68c73d0fbaf
 ---
 PURPOSE: keyboard media keys, lock screen, Control Center / GNOME / Windows flyout show title, cover, position and drive the player (play, pause, next, previous, seek). Same behaviour on three OS APIs; no core code, each app feeds its own state.
 ENTRY:
@@ -46,5 +46,6 @@ RULES:
 GOTCHAS:
 - Tests: windows smtc/tests.rs, linux media_session/tests.rs (pure model functions), macOS NowPlayingTests.swift. SleepInhibitorTests.swift sits in the same test folder but belongs to features/platform-services.
 - Linux session never starts under `--measure`.
+- A 3D model publishes as `SessionKind::Picture` with no artwork (`Artwork::None`); no art job runs.
 CHANGE: new command → add to Windows `MediaKey`+`on_media_key`, Linux `call` match + XML, macOS `start()` + `publish` enabled list; new metadata field → Windows `set_metadata`, Linux `TrackMeta`/`metadata`, macOS `NowPlayingModel.info`.
 SEE: features/platform-services, features/cast-session, features/audio-mode

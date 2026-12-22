@@ -5,9 +5,9 @@ description: Seek-bar preview thumbnails and audio cover art made by a second he
 tags: [thumbnails, cache, controls]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T15:57:43+01:00
+timestamp: 2026-12-22T16:37:42+01:00
 covers: [core/src/common/file_cache.rs, core/src/common/file_cache/**, core/src/media/thumbnails.rs, core/src/media/thumbnails/**, macos/ffi/src/thumbnail.rs, windows/src/controls/thumb.rs, linux/src/controls/thumb/**, linux/src/controls/thumb.rs]
-src_hash: c6159086d49e
+src_hash: f69898bc3bed
 ---
 PURPOSE: hovering the seek bar shows the frame at that time; the start screen's "Continue watching" rows, the audio window and OS now-playing artwork show a picture of the file. One generator in core serves every app, so frames are cached on disk and reused across sessions.
 ENTRY: `ThumbnailGenerator::{new, thumbnail_at, cover_art, shutdown}` (`core/src/media/thumbnails.rs`); macOS FFI object of the same name (`macos/ffi/src/thumbnail.rs`); app workers `ThumbWorker` in `windows/src/controls/thumb.rs` and `linux/src/controls/thumb.rs`; Mac callers `macos/Sources/Lanterna/controls/SeekPreview.swift` (+ `ThumbnailLoader.swift`), `empty_state/RecentThumbnails.swift`, `video/ArtworkGenerator.swift`.
@@ -37,5 +37,6 @@ GOTCHAS:
 - A late end-of-file or frame of an abandoned file must not leak into the next job: the worker stops the file and waits up to 2 s for its `EndFile`.
 - `linux/src/controls/thumb.rs` also holds the `Latest<T>` slot and a 48-texture LRU (`ThumbCache`) keyed by bucket.
 - `ThumbWorker::request_remote` makes the frame or cover the phone remote shows; the newest request wins and the core drops it if the file or the session changed (`RemoteThumbnail::is_current`).
+- A file whose profile has `Artwork::None` (a 3D model) is skipped by every thumbnail job (recent rows on Windows, Linux and macOS, MPRIS art on Linux, phone remote on macOS): the generator never opens it.
 CHANGE: new mpv option or filter → `ThumbnailGenerator::new` / worker; cache limits → `cache.rs` constants and `cache/tests.rs`; new consumer → own generator + decode on a background thread. Verify `cargo test -p lanterna-core media::thumbnails` (integration needs libmpv).
 SEE: features/network-playback, features/controls-bottom-bar, features/empty-state, features/audio-mode, features/media-session, features/camera-formats, integrations/libmpv-api

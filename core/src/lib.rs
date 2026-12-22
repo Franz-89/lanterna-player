@@ -1,6 +1,7 @@
 //! Lanterna core: everything of the player that is not drawing.
 //!
-//! `unsafe` code is confined to the [`engine::mpv`] module.
+//! `unsafe` code is denied by default: the few modules that call a C or graphics API allow it
+//! themselves.
 
 #![deny(unsafe_code)]
 
@@ -24,8 +25,9 @@ pub use cast::{
 pub use cast::{CastServer, LiveSource, ServerConfig, SidecarSub, local_ip_towards};
 pub use cast::{CastSession, DlnaError, Renderer, RendererInfo, SessionListener, TransportState};
 pub use engine::player::{
-    Chapter, EndReason, ImageDetails, MediaInfo, PlaybackState, Player, PlayerConfig,
-    PlayerListener, RenderHost, SeekPrecision, Still, VOLUME_MAX,
+    Chapter, EndReason, ImageDetails, MediaInfo, ModelDetails, ModelView, ModelViewState,
+    PlaybackState, Player, PlayerConfig, PlayerListener, RenderHost, SeekPrecision, Still,
+    VOLUME_MAX,
 };
 pub use error::{CoreError, Result};
 pub use image::{HdrScreen, ImageFormat, ImageViewState, InfoField, InfoRow, InfoValue};

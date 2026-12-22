@@ -58,6 +58,7 @@ enum MediaFiles {
         case .video: .movie
         case .audio: .audio
         case .image: .image
+        case .model: .threeDContent
         }
     }
 

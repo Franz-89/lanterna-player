@@ -38,6 +38,7 @@ use crate::video360::projection::{
 };
 use crate::video360::view360::ViewState;
 use crate::video360::view360::{self, FORCED_OPTIONS, shader_opts};
+pub use model_view::{AUTO_ROTATE_DEG_PER_SEC, ModelView, ModelViewState};
 use options::{bitstream_output, spdif_codecs};
 pub use statistics::PlaybackStatistics;
 pub use still::Still;
@@ -65,6 +66,7 @@ mod level;
 mod load;
 mod log_colors;
 mod media_info;
+mod model_view;
 mod motion;
 mod options;
 mod refine;

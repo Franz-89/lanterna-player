@@ -148,6 +148,25 @@ pub(super) fn zoom_submenu(s: &MenuState, scope: KeyScope) -> Entry {
     }
 }
 
+/// What the Playback submenu starts with for a 3D model: the folder only (no slideshow, no clip).
+pub(super) fn model_playback(s: &MenuState, scope: KeyScope) -> Vec<Entry> {
+    vec![
+        plain(
+            Action::PreviousFile,
+            menu_keys_in(i18n::acc_previous(), &[Command::PreviousFile], scope),
+            s.has_previous,
+            None,
+        ),
+        plain(
+            Action::NextFile,
+            menu_keys_in(i18n::acc_next(), &[Command::NextFile], scope),
+            s.has_next,
+            None,
+        ),
+        Entry::Separator,
+    ]
+}
+
 /// What the Playback submenu starts with for a picture: the folder, the slideshow and the motion
 /// of a photo.
 pub(super) fn picture_playback(s: &MenuState, scope: KeyScope) -> Vec<Entry> {

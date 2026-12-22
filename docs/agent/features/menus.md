@@ -5,9 +5,9 @@ description: Context menu and application menus built from one plain-data model 
 tags: [menus, context-menu, menu-bar]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T15:57:43+01:00
+timestamp: 2026-12-22T16:37:42+01:00
 covers: [windows/src/menus.rs, windows/src/menus/**, macos/Sources/Lanterna/menus/**, macos/Tests/LanternaTests/menus/**, linux/src/menus.rs, linux/src/menus/**]
-src_hash: eb543d2a6be5
+src_hash: 3726428e46b0
 ---
 PURPOSE: every player action reachable by mouse or keyboard menu: tracks, subtitles, playback speed/repeat, video (aspect, rotate, 360), cast, speech, open/recent, settings, About, Picture-in-Picture. One model describes the entries as plain data, so structure, order, checks and enabled state are unit tested without a toolkit; each platform only renders it natively.
 ENTRY:
@@ -47,6 +47,7 @@ GOTCHAS:
 - macOS Playback ends with the checked "Phone remote control…" entry (`MenuAction.phoneRemote`, `MenuCommand.phoneRemote`, `MenuState.remoteOn`), off in Picture-in-Picture; the context menu holds it in its Playback submenu, which is off without a file.
 - Linux and Windows keep the Playback submenu on without a file (its preferences can be set) unless in Picture-in-Picture; macOS keeps it off without a file.
 - Linux Playback ends with a check item "Phone remote control…" (`Action::PhoneRemote`, action `player.phone-remote`): checked while the session runs, off in the compact window; it opens the session panel (features/phone-remote).
+- A 3D model (`BarSet::Model`) gets a Playback submenu of previous and next only (Windows `playback` arm, Linux `model_playback`, Mac `MenuModel`); the rest follows the profile fields.
 CHANGE: add an item → add the `Action`/`MenuAction` variant, the entry in the model (windows/src/menus/menu/model.rs + build.rs, linux/src/menus/model.rs + build.rs, macos MenuModel.swift/MenuAction.swift), the handler in the app, the render route (linux `route`, macOS `runMenuAction`, Windows action match), and tests (menus tests in each platform).
 SEE: features/log-video, features/series-playback, features/network-playback, features/playback-statistics, features/input-shortcuts, features/shortcuts-panel, features/media-formats, features/tracks-subtitles, features/cast-ui-windows, features/speech-ui-windows, features/pip
 - macOS: the Subtitles menu is built by `MenuModel.subtitles` in the Windows order (tracks, load, `delayMenu` submenu, Appearance, Second subtitle, sync, speech); `delayMenu` is the primary (±100 ms) and second (±50 ms) delay, `secondaryTracks` and `hasSecondarySubtitles` are shared with the gear panel; actions `subtitleDelay`, `secondarySubtitle`, `showOriginalSubtitle`, `secondaryDelay`, `secondaryPosition`, `subtitleSync`, `undoSubtitleSync` run in `MainMenu.perform`; `MenuState.secondary` and `subtitleSync` come from `ControlsController.secondaryMenuState` / `syncMenuState`. The delay submenus show no G and H hints (those keys are key-map rows, not menu commands). `MenuModel.subtitleTracks` and `MenuModel.chapters` are shared by the gear panel, which runs a row through `MainMenu.perform(_:)` (`MenuAction.chapter`); `MenuState` carries `chapters`, `chapterCurrent` and `loadID`.

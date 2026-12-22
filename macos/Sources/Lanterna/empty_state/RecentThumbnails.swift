@@ -38,6 +38,9 @@ final class RecentThumbnails: @unchecked Sendable {
 
     private func image(_ path: String, _ position: Double) -> CGImage? {
         if unavailable { return nil }
+        // A file without artwork (a 3D model) is not opened by the thumbnail player.
+        if let kind = mediaKindOfPath(path: path),
+           mediaProfile(kind: kind, duration: 0, image: nil).artwork == .none { return nil }
         if generator == nil {
             do {
                 generator = try ThumbnailGenerator(libmpvPath: LibMpv.path, cacheDir: Self.cacheDir.path)

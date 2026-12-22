@@ -462,6 +462,8 @@ fn every_table_row_maps_back_to_its_command() {
             KeyScope::Any => &[TIMED, IMAGE],
             KeyScope::Timed => &[TIMED],
             KeyScope::Image => &[IMAGE],
+            // No row is bound to the model scope yet.
+            KeyScope::Model => &[],
         };
         for &scope in scopes {
             let got = match b.key {

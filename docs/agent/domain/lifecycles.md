@@ -5,7 +5,7 @@ description: How a file moves through the player, how the cast mode state machin
 tags: [lifecycle, state-machine, player, cast, speech]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-19T15:57:15+01:00
+timestamp: 2026-12-22T16:36:56+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -36,6 +36,7 @@ FLOW:
 4. Nothing left ahead: `Phase(Waiting)`; the server stops after `IDLE_STOP_SECS` (60 s) idle; position moving makes a new chunk appear (poll every 250 ms). All covered: `mark_complete`, progress 100, `Complete`.
 5. Language: with no fixed language the first chunks detect it; after enough confident agreement the cache locks it and disagreeing chunks are redone (`Feed::redone`, translations drop and redo those ranges).
 6. Failures: extract fails twice for a chunk → skipped, written as done only after a later chunk succeeds; three in a row → `Failed(Unknown)`. Recognition fails once → server restarted on the processor (`fallback_to_cpu`); twice in a row → `Failed(Engine)`. Disk error → `Failed(Disk)`. `stop` set (user, file changed) → `Cancelled`; `Feed::ended(run)` always closes the run.
+- A 3D model skips mpv: `Player::open` parses it, `Shared::load_model` replaces the file, and the events thread sends one `on_file_loaded` after the events of the replaced file; the end of a model never comes from mpv (features/playback-engine).
 DATA: PlaybackState (position, duration, paused, volume, speed, tracks, eof, buffering, buffered) in core/src/engine/player/types.rs; resume.json via `ResumeStore`; subtitle cache entries in the data dir; the cast machine keeps only phase, position, duration and timers.
 RULES:
 - Listener methods run on the event thread: keep them short and marshal to the UI thread; a panic inside one is caught and logged.

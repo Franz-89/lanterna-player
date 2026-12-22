@@ -916,6 +916,24 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             }
             playback.push(Entry::Separator);
         }
+        // A model has no slideshow or clip: navigation only.
+        BarSet::Model => {
+            playback.extend([
+                plain(
+                    Action::PreviousFile,
+                    menu_keys(strings::acc_previous(), &[Command::PreviousFile], scope),
+                    false,
+                    s.has_previous,
+                ),
+                plain(
+                    Action::NextFile,
+                    menu_keys(strings::acc_next(), &[Command::NextFile], scope),
+                    false,
+                    s.has_next,
+                ),
+                Entry::Separator,
+            ]);
+        }
         BarSet::Timeline | BarSet::Compact => {}
     }
     playback.extend([

@@ -5,9 +5,9 @@ description: Turns keyboard, mouse, wheel, touchpad gestures and file drops into
 tags: [input, keyboard, shortcuts, mouse]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T15:57:43+01:00
+timestamp: 2026-12-22T16:37:42+01:00
 covers: [windows/src/input.rs, windows/src/input/**, macos/Sources/Lanterna/input/**, macos/Tests/LanternaTests/input/**, linux/src/input.rs, linux/src/input/**]
-src_hash: 22e5bde82710
+src_hash: 01c49ee7879c
 ---
 PURPOSE: one player, one set of keys. Every platform maps the same physical keys to the same player actions (Space/K pause, arrows seek and volume, J/L ±10 s, M, [ ], N/P, S/A, F, I, R...), with the platform's primary modifier for app-level chords (Ctrl on Windows and Linux, ⌘ on macOS). The table is the single source for the keys, the menu key hints and the shortcuts panel, so they cannot drift.
 ENTRY:
@@ -49,6 +49,7 @@ GOTCHAS:
 - macOS Shift+X (`KeyAction.markIntro`, needs a file; first press marks the start, second the end) is a `.keyMap` row of `KeyBindings`. macOS X (`KeyAction.skipChapter`, needs a file) and T (`.cycleSleepTimer`) are handled before the player guard in `InputController`; both are rows of `KeyBindings`.
 - `set_volume_by_key` and `set_speed` are `pub(crate)`: the phone remote runs its volume and speed commands through them, like the keys.
 - macOS ⌘V (`KeyAction.pasteAddress`) plays the copied address from the window or the start screen and is handled before the has-media check; a text field is first responder for its own paste, so the key never reaches the map there. ⌘L (Address…) and ⌘I (Statistics) are `.menu` rows of `KeyBindings`.
+- `KeyScope::Model` (3D model) matches only model bindings; the Windows table test lists none yet.
 CHANGE: add/rename a key → edit the table row (windows/src/input/table.rs, linux/src/input/bindings.rs and bindings/, macos KeyBindings.swift + `KeyMap`), add the `Command`/`KeyAction` handler in `execute`/`perform`, mirror it on the other two platforms, run input tests (windows/src/input/tests.rs, linux/src/input/tests.rs, macos InputTests.swift).
 SEE: features/series-playback, features/shortcuts-panel, features/menus, features/controls-bottom-bar, features/video-360, features/osd, features/window-management, features/playlist
 - macOS: Tab/Shift+Tab, Space and Return over the bar are `KeyBinding.Handler.barFocus` rows (listed in the Focus group of the shortcuts panel); they are read by the controls' key monitor (`ControlsController.handleBarKey`), not by `KeyMap`, because Space and Return keep meaning pause and full screen while nothing is focused. `KeyName.tab` is new.

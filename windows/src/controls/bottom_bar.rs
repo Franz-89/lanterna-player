@@ -135,6 +135,8 @@ impl BarMode {
             BarSet::Timeline => BarMode::Timeline,
             BarSet::Compact => BarMode::Compact,
             BarSet::Picture => BarMode::Picture,
+            // Placeholder until the model bar exists: the picture bar (navigation, full screen, menu).
+            BarSet::Model => BarMode::Picture,
         }
     }
 

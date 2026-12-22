@@ -17,8 +17,9 @@ pub const HOME_YAW_DEG: f64 = 30.0;
 pub const HOME_PITCH_DEG: f64 = 20.0;
 /// Pitch stays this far from the poles so the view never flips.
 pub const PITCH_LIMIT_DEG: f64 = 85.0;
-/// Free space around the model in the fitted view (1.1 = 10 %).
-pub const FIT_MARGIN: f64 = 1.1;
+/// Free space around the model in the fitted view, as a factor on the size of its box on screen
+/// (1.08 = 8 %).
+pub const FIT_MARGIN: f64 = 1.08;
 /// Dragging a full viewport width turns the model this far.
 pub const DRAG_DEG_PER_WIDTH: f64 = 180.0;
 /// Closest and farthest distance to the target, in model radii (the far limit also grows with the fitted distance).
@@ -60,6 +61,8 @@ pub struct OrbitCamera {
     /// Centre and radius of the model's bounding sphere.
     center: Vec3,
     radius: f64,
+    /// Half the size of the bounding box along each world axis; the fit frames its corners.
+    half_extent: Vec3,
     pose: Pose,
     home: Pose,
     fov_y: f64,
@@ -96,6 +99,7 @@ impl OrbitCamera {
             up_axis: up,
             center: Vec3::ZERO,
             radius: 1.0,
+            half_extent: Vec3::ZERO,
             pose: Pose {
                 target: Vec3::ZERO,
                 yaw: 0.0,
@@ -117,7 +121,7 @@ impl OrbitCamera {
         cam
     }
 
-    /// Frames the bounding sphere of `bounds` with a margin and makes that view the reset target.
+    /// Frames the bounding box of `bounds` from the default view with a margin and makes that view the reset target.
     /// Call it when a model is opened and when the up axis is known.
     pub fn fit(&mut self, bounds: &Bounds, up: UpAxis, aspect: f64) {
         // The sphere is kept inside what `f32` matrices can hold, however extreme the file: a tiny
@@ -137,20 +141,71 @@ impl OrbitCamera {
         } else {
             1.0
         };
-        let aspect = sane_aspect(aspect);
-        let half_v = self.fov_y / 2.0;
-        let half_h = (half_v.tan() * aspect).atan();
-        let distance = self.radius / half_v.sin().min(half_h.sin()) * FIT_MARGIN;
+        let half = |k: usize| {
+            let h = 0.5 * (f64::from(bounds.max[k]) - f64::from(bounds.min[k]));
+            if h.is_finite() {
+                h.clamp(0.0, MAX_EXTENT)
+            } else {
+                0.0
+            }
+        };
+        self.half_extent = Vec3::new(half(0), half(1), half(2));
         self.home = Pose {
             target: self.center,
             yaw: HOME_YAW_DEG,
             pitch: HOME_PITCH_DEG,
-            distance,
+            distance: self.fitted_distance(aspect),
         };
         self.pose = self.home;
         self.samples.clear();
         self.inertia = None;
         self.reset = None;
+    }
+
+    /// Distance at which the eight corners of the bounding box, seen from the default view, fit a
+    /// viewport of `aspect` (width / height) with the margin: perspective-correct on both axes, the
+    /// target stays the centre of the box. The sphere only decides the limits and the depth planes.
+    fn fitted_distance(&self, aspect: f64) -> f64 {
+        let tan_v = (self.fov_y / 2.0).tan();
+        let tan_h = tan_v * sane_aspect(aspect);
+        let back = self.back_at(HOME_YAW_DEG, HOME_PITCH_DEG);
+        let (right, up) = Self::axes_of(back, self.up());
+        let h = self.half_extent;
+        let mut distance: f64 = 0.0;
+        for sx in [-1.0, 1.0] {
+            for sy in [-1.0, 1.0] {
+                for sz in [-1.0, 1.0] {
+                    let d = Vec3::new(h.x * sx, h.y * sy, h.z * sz);
+                    let need = d.dot(back)
+                        + FIT_MARGIN * (d.dot(up).abs() / tan_v).max(d.dot(right).abs() / tan_h);
+                    distance = distance.max(need);
+                }
+            }
+        }
+        // Never closer than the sphere's own radius, and the sphere fit when the box is unusable.
+        let sphere = self.radius / (self.fov_y / 2.0).sin().min(tan_h.atan().sin()) * FIT_MARGIN;
+        if distance.is_finite() && distance > 0.0 {
+            distance.max(self.radius * 1.1).min(sphere)
+        } else {
+            sphere
+        }
+    }
+
+    /// Frames the model for a viewport of `aspect` (width / height) after it changed shape: the fitted
+    /// view and so the reset target change, and a camera that still stands at the fitted view follows
+    /// it. A camera the user moved stays where it is.
+    pub fn refit(&mut self, aspect: f64) {
+        let old = self.home;
+        self.home.distance = self.fitted_distance(aspect);
+        if self.pose == old && self.reset.is_none() && self.inertia.is_none() {
+            self.pose = self.home;
+        }
+    }
+
+    /// Turns around the up axis by `degrees` (positive moves the eye to the right) without ending a
+    /// running animation: the slow turntable of the viewer.
+    pub fn spin(&mut self, degrees: f64) {
+        self.turn(degrees, 0.0);
     }
 
     pub fn target(&self) -> [f32; 3] {
@@ -178,12 +233,17 @@ impl OrbitCamera {
 
     /// Unit vector from the target to the eye.
     fn back(&self) -> Vec3 {
+        self.back_at(self.pose.yaw, self.pose.pitch)
+    }
+
+    /// Unit vector from the target to the eye for a yaw and a pitch in degrees.
+    fn back_at(&self, yaw: f64, pitch: f64) -> Vec3 {
         let (right, front) = match self.up_axis {
             UpAxis::Y => (Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0)),
             UpAxis::Z => (Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, -1.0, 0.0)),
         };
-        let (sy, cy) = self.pose.yaw.to_radians().sin_cos();
-        let (sp, cp) = self.pose.pitch.to_radians().sin_cos();
+        let (sy, cy) = yaw.to_radians().sin_cos();
+        let (sp, cp) = pitch.to_radians().sin_cos();
         (right * (cp * sy) + front * (cp * cy) + self.up() * sp).normalized()
     }
 
@@ -193,8 +253,12 @@ impl OrbitCamera {
 
     /// Screen right and screen up, as world vectors.
     fn screen_axes(&self) -> (Vec3, Vec3) {
-        let forward = -self.back();
-        let right = forward.cross(self.up()).normalized();
+        Self::axes_of(self.back(), self.up())
+    }
+
+    fn axes_of(back: Vec3, up: Vec3) -> (Vec3, Vec3) {
+        let forward = -back;
+        let right = forward.cross(up).normalized();
         (right, right.cross(forward))
     }
 

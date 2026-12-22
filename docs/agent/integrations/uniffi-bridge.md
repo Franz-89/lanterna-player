@@ -5,9 +5,9 @@ description: The Rust crate lanterna-ffi that exposes core to the Swift app thro
 tags: [uniffi, ffi, swift, macos]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T15:57:43+01:00
-covers: [macos/ffi/src/subtitles.rs, macos/ffi/tests/series_intro.rs, macos/ffi/src/lib.rs, macos/ffi/src/error.rs, macos/ffi/src/listener.rs, macos/ffi/src/mirror.rs, macos/ffi/src/sync.rs, macos/ffi/src/player.rs, macos/ffi/src/playback.rs, macos/ffi/src/media.rs, macos/ffi/src/functions.rs, macos/ffi/src/functions/**, macos/ffi/src/strings.rs, macos/ffi/src/strings/**, macos/ffi/src/cast.rs, macos/ffi/src/cast/**, macos/ffi/tests/**, macos/ffi/tools/**, macos/ffi/src/chapters.rs]
-src_hash: 373be93439ec
+timestamp: 2026-12-22T16:36:56+01:00
+covers: [macos/ffi/src/subtitles.rs, macos/ffi/tests/series_intro.rs, macos/ffi/src/lib.rs, macos/ffi/src/error.rs, macos/ffi/src/listener.rs, macos/ffi/src/mirror.rs, macos/ffi/src/sync.rs, macos/ffi/src/player.rs, macos/ffi/src/playback.rs, macos/ffi/src/media.rs, macos/ffi/src/model.rs, macos/ffi/src/functions.rs, macos/ffi/src/functions/**, macos/ffi/src/strings.rs, macos/ffi/src/strings/**, macos/ffi/src/cast.rs, macos/ffi/src/cast/**, macos/ffi/tests/**, macos/ffi/tools/**, macos/ffi/src/chapters.rs]
+src_hash: bf27344cfbdc
 ---
 PURPOSE: Only macOS reaches core through a language bridge (Windows and Linux are Rust and call core directly). `lanterna-ffi` wraps core with UniFFI proc macros (no UDL) so Swift sees plain records, enums, objects and callback protocols, while core stays free of UniFFI. Everything Swift can call is listed here.
 ENTRY: `macos/ffi/src/lib.rs` (module list, `uniffi::setup_scaffolding!()`, re-exports); Swift side: generated `lanterna_ffi.swift` imported as module `LanternaCore` (never committed, see system/build-macos)
@@ -25,6 +25,7 @@ DATA:
 - Cast (`cast/`): `CastCoordinator` owns the TV list, start-up of encoders and `CastController` on worker threads, remote-control commands and shutdown; the cast-mode state machine is core's (`lc::cast::machine`), `machine.rs` only maps phases and notices; `devices.rs` picks search addresses from `getifaddrs` (up, non-loopback, non-point-to-point, `enN` names, private IPv4); every event is applied under one lock and delivered as a `CastSnapshot` to the observer.
 - `strings.rs`: Rust-side worker texts (download confirmation, translation unavailable reasons) come from Swift via `set_texts` (keys listed in `Key`/`KEY_NAMES`); a missing text shows its key.
 CONTRACT:
+- `macos/ffi/src/model.rs`: mirrors `DepthRange`, `ModelViewState`, `ModelFrame` (flat `f32` vectors for view, projection, eye, light) and exports `Player.model_begin_drag`, `model_orbit(dx, dy, width, height, now)`, `model_pan`, `model_release`, `model_zoom_steps`, `model_zoom_factor`, `model_key_orbit`, `model_reset`, `model_set_wireframe`, `model_set_auto_rotate`, `model_state`, `model_tick`, `model_is_animating`, `model_frame(width, height, depth)`. `media.rs` mirrors `Renderer`, `ModelFormat`, `ModelWarning`, `ModelDetails` (`MediaInfo.model`); `error.rs` has `UnsupportedModel{feature}` and `InvalidModel{message}`.
 - `uniffi = "=0.33.0"` exact; bindgen and library must match; the Swift package links the one static library copy the bindings were generated from (checksums are verified at launch).
 - Names: Rust snake_case becomes Swift camelCase; `u64` indices, `Option<T>` as optionals, `Vec` as arrays, `HashMap<String,String>` as dictionaries.
 - Swift consumers: `macos/Sources/Lanterna/**` (see features/* macOS parts); `macos/Tests/LanternaTests`.

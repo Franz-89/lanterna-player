@@ -5,7 +5,7 @@ description: What differs between the Windows, macOS and Linux apps today, which
 tags: [parity, platforms]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T13:38:09+01:00
+timestamp: 2026-12-22T16:36:56+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -19,6 +19,7 @@ RULES:
 GOTCHAS:
 - Phone remote differences: Linux asks the same OK/Cancel question as Windows before every start, but has no public-network detection (nothing on Linux reports it; a blocking firewall zone is the user's). Windows has no guard for commands behind a dialog; Linux (and macOS) let only play/pause, seek, volume and mute act behind one and drop the rest; on Linux the Insta360 full-resolution question counts as a file loading, so there every phone command waits for the answer.
 - Open gaps (fix on the named platform):
+  - 3D models: core opens them on all three apps (features/playback-engine), but no app draws one yet. The bar is the picture bar (`BarSet::Model` placeholder), there is no model gear panel, and the OS file associations and media-session entries are not set for models. Windows needs a D3D draw plus a `model_tick` timer; macOS and Linux draw `model_frame` in the render host.
   - Image mode (features/image-mode) is on all three. JPEG XR opens on Windows only: it is the format of Windows HDR screenshots and the system decodes it; elsewhere it would take one more C library (jxrlib) for files that hardly exist there. By design: macOS menu items show no key for Space, Z and R (they would clash with menu key equivalents), and pinch zooms a picture on macOS and Linux only. The zoom factors, zoom message, rotation step, actual-size step and the window-size rule (including after audio and a Custom window shaped by the user) are core's and equal on all three apps; a 360 file opens a window of its panorama's shape on all three. macOS and Linux live checks are open. Linux under software GL (llvmpipe) shows black grid lines on a photo zoomed to a non-integer scale because mpv's default Lanczos scaler misrenders there (plain mpv does the same; other scalers are clean), not an app defect.
   - Open dialog: Linux takes one file (`pick_file` in linux/src/dialogs/ui.rs calls `FileDialog::open`); Windows and macOS take several and make a playlist.
   - Command line: macOS plays only the first file given (macos app/CommandArguments.swift); Windows and Linux make a playlist of all.

@@ -308,6 +308,7 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
     // The playback menu of a picture is its own; the bar tells which one the file has.
     let mut playback = match s.profile.bar {
         BarSet::Picture => picture_playback(s, scope),
+        BarSet::Model => model_playback(s, scope),
         BarSet::Timeline | BarSet::Compact => Vec::new(),
     };
     playback.extend([

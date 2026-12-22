@@ -6,7 +6,8 @@
 //! Swift-facing API (names are the Swift names):
 //!
 //! - Records and enums: `PlaybackState`, `MediaInfo`, `MediaKind`, `ImageFormat`, `ImageDetails`,
-//!   `ImagePoint`, `ImageViewState`, `MediaProfile`, `KeyScope`, `KeepAwake`, `WindowLayout`, `BarSet`, `Artwork`, `SessionKind`,
+//!   `ImagePoint`, `ImageViewState`, `MediaProfile`, `KeyScope`, `KeepAwake`, `WindowLayout`, `BarSet`, `Renderer`, `Artwork`, `SessionKind`,
+//!   `ModelDetails`, `ModelFormat`, `ModelWarning`, `ModelViewState`, `ModelFrame`, `DepthRange`,
 //!   `ResumePolicy`, `KindFormats`, `CommandContext`,
 //!   `CommandCapabilities`, `Track`, `TrackKind`, `Chapter`, `EndReason`,
 //!   `SeekPrecision`, `Settings`, `SubtitleMode`, `WindowSize`, `WindowGeometry`, `Dirs`, `MpvOption`, and for 360
@@ -37,6 +38,7 @@ mod intro;
 mod listener;
 mod media;
 mod mirror;
+mod model;
 mod phone_remote;
 mod playback;
 mod player;
@@ -67,6 +69,7 @@ pub use image_rules::*;
 pub use intro::*;
 pub use listener::*;
 pub use media::*;
+pub use model::*;
 pub use phone_remote::*;
 pub use playback::*;
 pub use player::*;

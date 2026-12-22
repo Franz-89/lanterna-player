@@ -236,6 +236,10 @@ fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path, hwnd_raw: isize, messag
 
 fn recent_image(generator: &ThumbnailGenerator, path: &Path, position: f64) -> Option<Image> {
     let profile = MediaProfile::for_kind(playback_kind_of_path(path));
+    // A file without artwork (a 3D model) is not opened by the thumbnail player.
+    if profile.artwork == Artwork::None {
+        return None;
+    }
     let cover = profile.artwork == Artwork::Cover;
     let thumbnail = if cover {
         generator.cover_art(path).ok().flatten()

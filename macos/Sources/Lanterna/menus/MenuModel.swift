@@ -390,7 +390,7 @@ enum MenuModel {
         // The playback menu of a picture is its own; the bar tells which one the file has.
         var playback: [MenuEntry] = switch s.profile.bar {
         case .picture: imagePlayback(s)
-        case .timeline, .compact: []
+        case .timeline, .compact, .model: []
         }
         playback += [
             .submenu(title: Strings.speedMenu, enabled: s.hasMedia && s.profile.speed, items: speed(s)),
