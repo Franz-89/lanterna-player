@@ -68,6 +68,8 @@ pub struct PlaybackState {
     /// Absolute time (seconds) up to which the demuxer has the file buffered. Changes smaller than
     /// half a second are not reported, so a UI is not woken up for every packet read.
     pub buffered: f64,
+    /// Whether an image slideshow is currently running.
+    pub slideshow: bool,
 }
 
 /// A chapter of the current file.

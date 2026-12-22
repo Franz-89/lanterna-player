@@ -234,6 +234,7 @@ impl Shared {
             // in the shader path.
             match (projection.is_360(), was_active) {
                 (true, false) => {
+                    self.on_enter_360_locked();
                     let saved = self.force_360_options();
                     let mut v = lock(&self.v360);
                     v.active = true;
@@ -246,19 +247,29 @@ impl Shared {
                         std::mem::take(&mut v.saved)
                     };
                     restore_options(&self.mpv, &saved);
+                    self.on_leave_360_locked();
                 }
                 _ => {}
             }
             return projection;
         }
         match (projection.is_360(), was_active) {
-            (true, false) => self.activate_360(&opts),
+            (true, false) => {
+                self.on_enter_360_locked();
+                self.activate_360(&opts);
+                if !lock(&self.v360).active {
+                    self.on_leave_360_locked();
+                }
+            }
             (true, true) => {
                 if let Err(e) = self.mpv.set_property_string("glsl-shader-opts", &opts) {
                     log::warn!("cannot set the 360 view: {e}");
                 }
             }
-            (false, true) => self.deactivate_360(),
+            (false, true) => {
+                self.deactivate_360();
+                self.on_leave_360_locked();
+            }
             (false, false) => {}
         }
         if projection.is_unsupported() {
@@ -361,19 +372,19 @@ impl Shared {
             if self.stop.load(Ordering::SeqCst) {
                 break;
             }
-            if self.render_api {
-                continue; // the host projects; nothing to push to mpv
-            }
             let _serial = lock(&self.v360_apply);
-            let opts = {
-                let v = lock(&self.v360);
-                v.active.then(|| v.opts())
-            };
-            if let Some(opts) = opts
-                && let Err(e) = self.mpv.set_property_string("glsl-shader-opts", &opts)
-            {
-                log::warn!("cannot update the 360 view: {e}");
+            if !self.render_api {
+                let opts = {
+                    let v = lock(&self.v360);
+                    v.active.then(|| v.opts())
+                };
+                if let Some(opts) = opts
+                    && let Err(e) = self.mpv.set_property_string("glsl-shader-opts", &opts)
+                {
+                    log::warn!("cannot update the 360 view: {e}");
+                }
             }
+            self.apply_image_props_locked();
         }
     }
 

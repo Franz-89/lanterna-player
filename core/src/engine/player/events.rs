@@ -7,7 +7,7 @@ impl Shared {
         guarded(what, || f(self.listener.as_ref()));
     }
 
-    fn notify_state(&self) {
+    pub(super) fn notify_state(&self) {
         let snapshot = lock(&self.state).clone();
         self.call_listener("on_state_changed", |l| l.on_state_changed(snapshot));
     }
@@ -58,12 +58,21 @@ impl Shared {
     pub(super) fn run(self: Arc<Self>) {
         let mut last_save = Instant::now();
         while !self.stop.load(Ordering::SeqCst) {
+            let timeout = {
+                let ss = lock(&self.slideshow);
+                match ss.deadline() {
+                    Some(at) => at
+                        .saturating_duration_since(Instant::now())
+                        .min(Duration::from_millis(500)),
+                    None => Duration::from_millis(500),
+                }
+            };
             {
                 let mut w = lock(&self.wake);
-                if !*w {
+                if !*w && !timeout.is_zero() {
                     w = self
                         .wake_cv
-                        .wait_timeout(w, Duration::from_millis(500))
+                        .wait_timeout(w, timeout)
                         .unwrap_or_else(|e| e.into_inner())
                         .0;
                 }
@@ -83,9 +92,10 @@ impl Shared {
                     ev => self.handle(ev, &mut dirty),
                 }
             }
-            if dirty {
+            if dirty || self.state_dirty.swap(false, Ordering::SeqCst) {
                 self.notify_state();
             }
+            self.check_slideshow();
             self.start_level_track();
             let notice = lock(&self.projection_notice).take();
             if let Some((generation, p)) = notice
@@ -130,6 +140,7 @@ impl Shared {
                 self.reset_bitstream();
                 let mut f = lock(&self.file);
                 f.loaded = false;
+                f.slideshow_shown = false;
                 f.observed_tracks = None;
                 let mut st = lock(&self.state);
                 st.position = 0.0;
@@ -182,14 +193,38 @@ impl Shared {
                 // the restart of the load's own seek to the stored position may still report the
                 // start, so the position is left alone while the guard runs. The level follows the
                 // reported time either way: it is the frame on screen.
-                let (seeked, guarded, suppress_pos) = {
+                let (seeked, guarded, suppress_pos, is_image, first_image_frame, min_dur) = {
                     let mut f = lock(&self.file);
+                    let is_image = f.is_image();
+                    let first_image_frame = if f.loaded && is_image && !f.slideshow_shown {
+                        f.slideshow_shown = true;
+                        true
+                    } else {
+                        false
+                    };
+                    let min_dur = if first_image_frame {
+                        f.image_min_duration()
+                    } else {
+                        Duration::ZERO
+                    };
                     (
                         std::mem::take(&mut f.seek_flag),
                         f.guard.is_some(),
-                        f.is_image() && !f.image_has_timeline(),
+                        is_image && !f.image_has_timeline(),
+                        is_image,
+                        first_image_frame,
+                        min_dur,
                     )
                 };
+                if is_image && let Ok(params) = self.mpv.get_property_node("video-params") {
+                    self.on_video_params(&params, true);
+                }
+                if first_image_frame {
+                    let mut ss = lock(&self.slideshow);
+                    if ss.is_running() {
+                        ss.shown(Instant::now(), min_dur);
+                    }
+                }
                 if !suppress_pos && let Ok(pos) = self.mpv.get_property_f64("time-pos") {
                     if !guarded {
                         lock(&self.state).position = pos;
@@ -206,6 +241,10 @@ impl Shared {
             MpvEvent::PropertyChange { name, value, .. } => {
                 if name == "track-list" {
                     self.on_track_list(&value);
+                } else if name == "osd-dimensions" {
+                    self.on_osd_dimensions(&value);
+                } else if name == "video-params" {
+                    self.on_video_params(&value, false);
                 } else if name.starts_with("video-params/") {
                     self.sync_log_range();
                 } else if self.on_property(&name, &value) {
@@ -365,6 +404,9 @@ impl Shared {
             return;
         }
         self.flush_resume();
+        if lock(&self.slideshow).is_running() && self.slideshow_step() {
+            return;
+        }
         self.call_listener("on_end_of_file", |l| l.on_end_of_file(EndReason::Eof));
     }
 
@@ -382,6 +424,7 @@ impl Shared {
                     *dirty = true;
                     return;
                 }
+                lock(&self.image_view).loaded = false;
                 let msg = error.unwrap_or_else(|| "unknown error".to_string());
                 let network = lock(&self.file).address.is_some();
                 self.call_listener("on_error", |l| {
@@ -392,6 +435,10 @@ impl Shared {
                     }
                 });
                 self.call_listener("on_end_of_file", |l| l.on_end_of_file(EndReason::Error));
+                let mut ss = lock(&self.slideshow);
+                if ss.is_running() {
+                    ss.shown(Instant::now(), Duration::ZERO);
+                }
             }
             EndFileReason::Quit => {
                 self.call_listener("on_end_of_file", |l| l.on_end_of_file(EndReason::Quit));
@@ -428,6 +475,32 @@ impl Shared {
             f.eof_notified = false;
             f.at_end = false;
             f.tracks = info.tracks.clone();
+            let wake_image = {
+                let mut iv = lock(&self.image_view);
+                if iv.generation == f.generation {
+                    iv.loaded = true;
+                    if iv.is_image
+                        && iv.image_size.is_none()
+                        && info.video_width > 0
+                        && info.video_height > 0
+                        && iv.set_oriented_size(
+                            (f64::from(info.video_width), f64::from(info.video_height)),
+                            info.video_rotation,
+                        )
+                        && iv.can_apply()
+                    {
+                        iv.dirty = true;
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            };
+            if wake_image {
+                self.wake_view();
+            }
             let speed = self.mpv.get_property_f64("speed").unwrap_or(1.0);
             let address_seekable =
                 f.address.is_some() && address::seekable(&self.mpv, info.duration);

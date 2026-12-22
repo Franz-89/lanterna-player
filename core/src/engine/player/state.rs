@@ -21,6 +21,8 @@ pub(super) struct FileCtx {
     pub(super) kind: Option<MediaKind>,
     /// Image facts sniffed before loading (`None` for video, audio and addresses).
     pub(super) image: Option<crate::image::Sniffed>,
+    /// The slideshow timer was already armed for the loaded image on its first `PlaybackRestart`.
+    pub(super) slideshow_shown: bool,
     /// Start target just applied; saves are skipped until playback reaches it.
     pub(super) guard: Option<(f64, Instant)>,
     pub(super) seek_flag: bool,
@@ -102,6 +104,16 @@ impl FileCtx {
         self.image
             .as_ref()
             .is_some_and(crate::image::playback::has_timeline)
+    }
+
+    pub(super) fn image_min_duration(&self) -> Duration {
+        self.image
+            .as_ref()
+            .filter(|s| s.animated)
+            .and_then(|s| s.duration)
+            .filter(|d| d.is_finite() && *d > 0.0)
+            .map(Duration::from_secs_f64)
+            .unwrap_or(Duration::ZERO)
     }
 }
 
@@ -231,6 +243,12 @@ pub(super) struct Shared {
     pub(super) projection_notice: Mutex<Option<(u64, Projection)>>,
     /// The thread building the continuous level of the current file, if any (one at a time).
     pub(super) level_loader: Mutex<Option<LevelLoader>>,
+    /// Zoom and pan state of the loaded image, coalesced onto the view thread.
+    pub(super) image_view: Mutex<super::image_view::ImageViewCtrl>,
+    /// Image slideshow state machine, ticked by the event thread.
+    pub(super) slideshow: Mutex<crate::image::Slideshow>,
+    /// Set when an API call mutated `PlaybackState` and the event thread must notify the listener.
+    pub(super) state_dirty: AtomicBool,
     /// The profile data folder (where the generated hooks are kept).
     pub(super) data_dir: PathBuf,
     /// The log-colour conversion that is in mpv now.

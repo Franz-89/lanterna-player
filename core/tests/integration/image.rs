@@ -8,7 +8,10 @@ use crate::common::mpv::run_mpv;
 use crate::common::paths::sample_or_skip;
 use crate::support::*;
 use lanterna_core::library::recent_tracker::RecentTracker;
-use lanterna_core::{CoreError, EndReason, ImageFormat, MediaInfo, MediaKind, ResumeStore};
+use lanterna_core::{
+    CoreError, EndReason, ImageFormat, MediaInfo, MediaKind, ProjectionOverride, Repeat,
+    ResumeStore, SeekPrecision, StereoLayout,
+};
 
 fn crc32(data: &[u8]) -> u32 {
     let mut crc = 0xFFFF_FFFFu32;
@@ -395,6 +398,320 @@ fn user_speed_on_video_returns_after_an_image() {
             (f.player.state().speed - 1.5).abs() < 0.01
         });
         assert!(began.elapsed() < Duration::from_secs(20));
+        f.player.shutdown();
+    });
+}
+
+fn mpv_f64(f: &Fixture, prop: &str) -> f64 {
+    f.player
+        .mpv_property(prop)
+        .ok()
+        .and_then(|s| s.trim().parse::<f64>().ok())
+        .unwrap_or(f64::NAN)
+}
+
+fn wait_mpv_f64(f: &Fixture, prop: &str, expected: f64) {
+    wait_for(10, &format!("{prop} ~= {expected}"), || {
+        let v = mpv_f64(f, prop);
+        v.is_finite() && (v - expected).abs() < 1e-3
+    });
+}
+
+#[test]
+fn image_zoom_pan_rotation_360_and_video_reset() {
+    run_mpv(60, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        let small = write_file(
+            dir.path(),
+            "small.bmp",
+            &make_bmp(200, 200, [0x20, 0x80, 0xE0]),
+        );
+        let rect = write_file(
+            dir.path(),
+            "rect.bmp",
+            &make_bmp(200, 100, [0xE0, 0x80, 0x20]),
+        );
+        let f = start(&dll, |_| {});
+
+        // Under headless vo=null mpv reports osd-dimensions as 0x0; inject the viewport via the test seam.
+        let osd_w = f.player.mpv_property("osd-dimensions/w").ok();
+        let osd_h = f.player.mpv_property("osd-dimensions/h").ok();
+        assert!(
+            matches!(osd_w.as_deref(), None | Some("0"))
+                && matches!(osd_h.as_deref(), None | Some("0")),
+            "unexpected vo=null osd-dimensions: {osd_w:?}x{osd_h:?}"
+        );
+        f.player.simulate_viewport(1000.0, 800.0);
+
+        // Small 200x200 image in 1000x800 viewport: mpv_fit=4.0, fit_scale=1.0 -> video-zoom=-2.0.
+        // A crop chosen for a video does not reach the image, and is there again for the next video.
+        f.player.set_fill_screen(true).unwrap();
+        open_path_and_wait(&f, &small);
+        let iv = f.player.image_view().expect("image view active");
+        assert_eq!(mpv_f64(&f, "panscan"), 0.0);
+        assert!(iv.fit && !iv.pannable && (iv.scale - 1.0).abs() < 1e-6);
+        wait_mpv_f64(&f, "video-zoom", -2.0);
+        wait_mpv_f64(&f, "video-pan-x", 0.0);
+        wait_mpv_f64(&f, "video-pan-y", 0.0);
+
+        // Toggle actual size on a small picture jumps to 2.0 (video-zoom = -1.0).
+        f.player.toggle_image_actual_size(None).unwrap();
+        let iv = f.player.image_view().unwrap();
+        assert!(!iv.fit && !iv.pannable && (iv.scale - 2.0).abs() < 1e-6);
+        wait_mpv_f64(&f, "video-zoom", -1.0);
+
+        // Zoom in 4x -> scale 8.0 (1600x1600 > 1000x800, pannable), video-zoom = +1.0.
+        f.player.zoom_image(4.0, None).unwrap();
+        let iv = f.player.image_view().unwrap();
+        assert!(!iv.fit && iv.pannable && (iv.scale - 8.0).abs() < 1e-6);
+        f.player.pan_image(160.0, -80.0).unwrap();
+        wait_mpv_f64(&f, "video-zoom", 1.0);
+        wait_mpv_f64(&f, "video-pan-x", 0.1);
+        wait_mpv_f64(&f, "video-pan-y", -0.05);
+
+        // Invalid arguments are rejected.
+        assert!(f.player.zoom_image(0.0, None).is_err());
+        assert!(f.player.zoom_image(f64::NAN, None).is_err());
+        assert!(f.player.pan_image(f64::INFINITY, 0.0).is_err());
+
+        // Rotation resets the image view back to Fit.
+        f.player.set_rotation(90).unwrap();
+        let iv = f.player.image_view().unwrap();
+        assert!(iv.fit && !iv.pannable && (iv.scale - 1.0).abs() < 1e-6);
+        wait_mpv_f64(&f, "video-zoom", -2.0);
+        wait_mpv_f64(&f, "video-pan-x", 0.0);
+        wait_mpv_f64(&f, "video-pan-y", 0.0);
+
+        // Switching to 360 hides image_view and ignores image commands; switching back returns to Fit.
+        f.player.zoom_image(4.0, None).unwrap();
+        wait_mpv_f64(&f, "video-zoom", 0.0);
+        f.player
+            .set_projection(Some(ProjectionOverride::Equirectangular {
+                stereo: StereoLayout::Mono,
+            }))
+            .unwrap();
+        assert_eq!(f.player.image_view(), None);
+        f.player.zoom_image(2.0, None).unwrap();
+        f.player.pan_image(50.0, 50.0).unwrap();
+        f.player.set_projection(None).unwrap();
+        let iv = f.player.image_view().unwrap();
+        assert!(iv.fit && (iv.scale - 1.0).abs() < 1e-6);
+        wait_mpv_f64(&f, "video-zoom", -2.0);
+
+        // Rectangular 200x100 in 100x200 viewport: fit_scale = 0.5; rotating 90 deg makes it 100x200 (fit_scale = 1.0).
+        f.player.simulate_viewport(100.0, 200.0);
+        open_path_and_wait(&f, &rect);
+        let iv = f.player.image_view().unwrap();
+        assert!(iv.fit && (iv.scale - 0.5).abs() < 1e-6);
+        wait_mpv_f64(&f, "video-zoom", 0.0);
+        f.player.toggle_image_actual_size(None).unwrap();
+        wait_mpv_f64(&f, "video-zoom", 1.0);
+        f.player.pan_image(40.0, 0.0).unwrap();
+        wait_mpv_f64(&f, "video-pan-x", 0.2);
+        f.player.set_rotation(90).unwrap();
+        let iv = f.player.image_view().unwrap();
+        assert!(iv.fit && (iv.scale - 1.0).abs() < 1e-6);
+        wait_mpv_f64(&f, "video-zoom", 0.0);
+        wait_mpv_f64(&f, "video-pan-x", 0.0);
+
+        // Zoom again, then open a video: file-local zoom/pan reset to 0 and image_view is None.
+        f.player.zoom_image(2.0, None).unwrap();
+        wait_mpv_f64(&f, "video-zoom", 1.0);
+        if sample_or_skip("h264-1080p.mp4", true) {
+            let video = open_and_wait(&f, "h264-1080p.mp4");
+            assert_eq!(video.kind, MediaKind::Video);
+            assert_eq!(f.player.image_view(), None);
+            wait_mpv_f64(&f, "video-zoom", 0.0);
+            wait_mpv_f64(&f, "panscan", 1.0);
+            wait_mpv_f64(&f, "video-pan-x", 0.0);
+            f.player.zoom_image(2.0, None).unwrap();
+            f.player.pan_image(20.0, 20.0).unwrap();
+            wait_mpv_f64(&f, "video-zoom", 0.0);
+        }
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn exif_orientation_is_counted_once() {
+    run_mpv(30, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        // 200x100 pixels stored, "rotate 90 degrees clockwise to show": 100x200 on screen.
+        let mut png = make_png(200, 100, [0x20, 0x80, 0xE0]);
+        let exif = [
+            b'M', b'M', 0, 42, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0,
+            0,
+        ];
+        let after_ihdr = 8 + 25;
+        png.splice(after_ihdr..after_ihdr, png_chunk(b"eXIf", &exif));
+        let path = write_file(dir.path(), "portrait.png", &png);
+
+        let f = start(&dll, |_| {});
+        f.player.simulate_viewport(100.0, 100.0);
+        let info = open_path_and_wait(&f, &path);
+        assert_eq!(info.video_rotation, 90);
+        wait_for(5, "the first frame", || {
+            f.player.mpv_property("video-params/rotate").ok().as_deref() == Some("90")
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(f.player.image_view().unwrap().scale, 0.5);
+        f.player.toggle_image_actual_size(None).unwrap();
+        f.player.pan_image(0.0, 500.0).unwrap();
+        // 200 px tall in a 100 px viewport: 50 px each way, a quarter of the height.
+        wait_mpv_f64(&f, "video-pan-y", 0.25);
+        wait_mpv_f64(&f, "video-pan-x", 0.0);
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn slideshow_advances_stops_wraps_passes_broken_and_stops_on_manual_open() {
+    run_mpv(60, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        let p1 = write_file(dir.path(), "01.png", &make_png(16, 16, [0xFF, 0x00, 0x00]));
+        let p2 = write_file(dir.path(), "02.png", &make_png(16, 16, [0x00, 0xFF, 0x00]));
+        let p3 = write_file(dir.path(), "03.png", &make_png(16, 16, [0x00, 0x00, 0xFF]));
+        let mut bad_bytes = make_png(16, 16, [0xAA, 0xBB, 0xCC]);
+        bad_bytes.truncate(24);
+        let broken = write_file(dir.path(), "broken.png", &bad_bytes);
+
+        let f = start(&dll, |cfg| {
+            cfg.settings.slideshow_interval_secs = 1;
+        });
+
+        // A single-entry playlist cannot start a slideshow.
+        f.player.open_files([&p1]).unwrap();
+        wait_for(20, "single image loaded", || {
+            f.rec.loaded.lock().unwrap().len() == 1
+        });
+        assert!(!f.player.set_slideshow(true).unwrap());
+        assert!(!f.player.state().slideshow);
+
+        // 1) Three small pictures with 1 s interval advance through all three and stop at the end.
+        f.player.open_files([&p1, &p2, &p3]).unwrap();
+        wait_for(20, "01 loaded", || f.rec.loaded.lock().unwrap().len() == 2);
+        assert!(f.player.set_slideshow(true).unwrap());
+        assert!(f.player.state().slideshow);
+
+        wait_for(15, "slideshow reaches 03 and stops", || {
+            let loaded = f.rec.loaded.lock().unwrap();
+            loaded.len() >= 4
+                && Path::new(&loaded.last().unwrap().path) == p3
+                && !f.player.state().slideshow
+        });
+        let loaded_names: Vec<String> = f
+            .rec
+            .loaded
+            .lock()
+            .unwrap()
+            .iter()
+            .skip(1)
+            .map(|m| {
+                Path::new(&m.path)
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(loaded_names, vec!["01.png", "02.png", "03.png"]);
+        assert!(!f.player.state().slideshow);
+
+        // 2) With Repeat::Folder, the slideshow wraps back to 01.png and keeps running until manual open.
+        f.player.set_repeat(Repeat::Folder).unwrap();
+        let before = f.rec.loaded.lock().unwrap().len();
+        f.player.open_files([&p1, &p2, &p3]).unwrap();
+        wait_for(20, "01 loaded for wrap", || {
+            f.rec.loaded.lock().unwrap().len() == before + 1
+        });
+        assert!(f.player.set_slideshow(true).unwrap());
+        wait_for(15, "slideshow wraps to 01", || {
+            let loaded = f.rec.loaded.lock().unwrap();
+            loaded.len() >= before + 4 && Path::new(&loaded[before + 3].path) == p1
+        });
+        assert!(f.player.state().slideshow);
+
+        // Opening another file by hand stops the slideshow.
+        let before_manual = f.rec.loaded.lock().unwrap().len();
+        f.player.open(&p2).unwrap();
+        wait_for(20, "manual open loaded", || {
+            f.rec.loaded.lock().unwrap().len() > before_manual
+        });
+        assert!(!f.player.state().slideshow);
+
+        // 3) A broken picture in the middle is passed and the show reaches 03.png and stops.
+        f.player.set_repeat(Repeat::Off).unwrap();
+        f.rec.errors.lock().unwrap().clear();
+        let before_broken = f.rec.loaded.lock().unwrap().len();
+        f.player.open_files([&p1, &broken, &p3]).unwrap();
+        wait_for(20, "01 loaded before broken", || {
+            f.rec.loaded.lock().unwrap().len() == before_broken + 1
+        });
+        assert!(f.player.set_slideshow(true).unwrap());
+        wait_for(15, "slideshow passes broken image and reaches 03", || {
+            let loaded = f.rec.loaded.lock().unwrap();
+            loaded.len() >= before_broken + 2
+                && Path::new(&loaded.last().unwrap().path) == p3
+                && !f.player.state().slideshow
+        });
+        assert!(
+            !f.rec.errors.lock().unwrap().is_empty(),
+            "broken image should report an error before being passed"
+        );
+        f.player.shutdown();
+    });
+}
+
+#[test]
+fn slideshow_plays_video_to_end_without_cutting_and_steps_once() {
+    if !sample_or_skip("h264-1080p.mp4", true) {
+        return;
+    }
+    run_mpv(60, |dll| {
+        let dir = tempfile::tempdir().unwrap();
+        let p1 = write_file(dir.path(), "01.png", &make_png(16, 16, [0xFF, 0x00, 0x00]));
+        let vid = dir.path().join("02.mp4");
+        std::fs::copy(crate::common::paths::sample("h264-1080p.mp4", true), &vid).unwrap();
+        let p3 = write_file(dir.path(), "03.png", &make_png(16, 16, [0x00, 0x00, 0xFF]));
+
+        let f = start(&dll, |cfg| {
+            cfg.settings.slideshow_interval_secs = 1;
+        });
+        f.player.set_repeat(Repeat::Folder).unwrap();
+        f.player.open_files([&p1, &vid, &p3]).unwrap();
+        wait_for(20, "01 loaded", || f.rec.loaded.lock().unwrap().len() == 1);
+        assert!(f.player.set_slideshow(true).unwrap());
+
+        // Advances to the video after 1 s.
+        wait_for(10, "video loaded", || {
+            f.rec.loaded.lock().unwrap().len() == 2
+        });
+        let video_info = f.rec.loaded.lock().unwrap()[1].clone();
+        assert_eq!(video_info.kind, MediaKind::Video);
+
+        // Video must NOT be cut by the 1 s slideshow interval.
+        std::thread::sleep(Duration::from_millis(1500));
+        assert_eq!(f.rec.loaded.lock().unwrap().len(), 2);
+        assert!(f.player.state().slideshow);
+
+        // Jump near the end of the video: at EOF the slideshow steps once to 03.png and suppresses
+        // EndReason::Eof so apps with Repeat::Folder do not double-step.
+        f.player
+            .seek_absolute_with(video_info.duration - 0.5, SeekPrecision::Exact)
+            .unwrap();
+        wait_for(15, "slideshow stepped to 03 after video EOF", || {
+            f.rec.loaded.lock().unwrap().len() >= 3
+        });
+        assert_eq!(
+            Path::new(&f.rec.loaded.lock().unwrap()[2].path),
+            p3.as_path()
+        );
+        assert!(
+            !f.rec.eof.lock().unwrap().contains(&EndReason::Eof),
+            "slideshow step on video EOF must not emit EndReason::Eof: {:?}",
+            f.rec.eof.lock().unwrap()
+        );
+        assert!(f.player.state().slideshow);
         f.player.shutdown();
     });
 }

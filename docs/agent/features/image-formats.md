@@ -1,13 +1,13 @@
 ---
 type: Agent Card
-title: Image formats and loading
-description: How core recognises still and animated images from their content, which mpv options each one loads with, and how an image behaves in the player.
+title: Images in core (formats, loading, zoom, slideshow)
+description: How core recognises still and animated images from their content, which mpv options each one loads with, how an image behaves in the player, its zoom and pan, and the slideshow.
 tags: [core, image, formats, playback]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-21T23:45:28+01:00
-covers: [core/src/image.rs, core/src/image/**, core/tests/integration/image.rs]
-src_hash: 824e0b370998
+timestamp: 2026-12-21T23:47:01+01:00
+covers: [core/src/image.rs, core/src/image/**, core/src/engine/player/image_view.rs, core/tests/integration/image.rs]
+src_hash: 93056ce25412
 ---
 PURPOSE: open photos and animations in the same window and mpv instance as videos, with rules of their own kept out of the video code.
 ENTRY: core/src/image/sniff.rs `sniff(path) → Option<Sniffed>`; format.rs `ImageFormat`, `format_of_path`; orientation.rs `rotation`; playback.rs `load_options`, `has_timeline`. Called by `Shared::load_plan` / `load_file` / `on_preloaded` (core/src/engine/player/load.rs).
@@ -17,8 +17,15 @@ FLOW:
 3. `on_preloaded`: `media_kind_from_tracks(tracks, sniffed)` → `MediaKind::Image`; ICO → `vid` = largest `demux-w`; no file preferences, resume, track choice.
 4. `MediaInfo.image` = `ImageDetails`; `duration` = one pass when `has_timeline`, else 0; `video_rotation` from EXIF orientation.
 DATA: `Sniffed { format, animated, frame_count, loop_count (0 = forever, n = passes), duration of one pass, orientation 1..=8 }`. Nothing is stored: `FileCtx::key` is None for images, so no resume, recent entry, rotation or speed is remembered.
-CONTRACT: `ImageFormat`, `ImageDetails`, `MediaKind::Image`, `image_extensions` mirrored in macos/ffi. `MediaProfile::for_info` (features/media-formats) says what an image offers.
+CONTRACT:
+- `ImageFormat`, `ImageDetails`, `MediaKind::Image`, `image_extensions` mirrored in macos/ffi. `MediaProfile::for_info` (features/media-formats) says what an image offers.
+- Zoom and pan: apps send `Player::zoom_image(factor, cursor)`, `pan_image`, `toggle_image_actual_size`, `reset_image_view` and read `image_view() → ImageViewState { scale, fit, pannable }` (None for other files and in a 360 view). Units are physical pixels, cursor from viewport top left. Maths in core/src/image/view.rs (no mpv); core/src/engine/player/image_view.rs turns it into file-local `video-zoom`, `video-pan-x/y`. Viewport comes from mpv `osd-dimensions`, image size from `video-params`: apps report nothing.
+- Slideshow: `Player::set_slideshow(on) → running`, `PlaybackState::slideshow`, setting `slideshow_interval_secs` (1..=3600, default 5). Clock in core/src/image/slideshow.rs, checked by the event thread, which steps by itself: apps only show the state.
 RULES:
+- Fit shrinks big pictures and never enlarges small ones (mpv's own fit does ∴ negative `video-zoom`). Scale 1 = one image pixel per screen pixel. Zooming out ends in Fit; max = max(8, 32 × fit). Every load, rotation and return from 360 starts at Fit.
+- Zoom commands only store the view; the `lanterna-view` thread pushes it, so fast wheel and drag coalesce. First values are set in the preload hook ∴ a small picture never flashes enlarged.
+- `panscan` and aspect chosen for videos are off for images (per-file options) and return with the next video.
+- Slideshow: a picture stays for the interval, at least one pass of its animation; zoom, pan, rotation restart the wait; a broken file counts as shown; a video plays to its end, then core steps and does NOT send `on_end_of_file(Eof)`, or apps would step twice. List end: wraps with `Repeat::Folder`, else stops. Opening something else stops it; next/previous keep it.
 - Content decides format; extension only for formats without signature (`ImageFormat::allows_extension_fallback`).
 - Still: `image-display-duration=inf`, `keep-open=no`. With `keep-open=yes` a broken image fails without any event. A file that mpv takes for a picture from its name alone (empty, foreign content) gets the same options in `on_preloaded` (`STILL_OPTIONS`).
 - Animation shorter than `TIMELINE_MIN_SECS` (10 s) or of unknown length, GIF/APNG/WebP: demuxer loops (`ignore_loop=0`), never `loop-file=inf`, which restarts thousands of times per second on short APNG and WebP. AVIF: `loop-file`, its demuxer has no loop.
@@ -29,6 +36,9 @@ RULES:
 - mpv applies EXIF orientation itself: `video_rotation` serves window geometry only, never `video-rotate`.
 - Casting an image is `CoreError::Unsupported`.
 GOTCHAS:
+- `video-params/rotate` holds EXIF plus the user's rotation, `dw`/`dh` are before rotation: swap once.
+- `vo=null` reports `osd-dimensions` 0x0: headless tests set the viewport with `Player::simulate_viewport`.
+- Lock order: `file` → `v360_apply` → `image_view`; nothing locks `file` while holding `v360_apply`.
 - mpv's `image` track flag is no for animations and for one of the two tracks of animated AVIF ∴ sniffed result comes first.
 - GIF data has no lengths to jump by: whole file is read, up to `MAX_GIF_BYTES`; past it duration and frame count are None.
 - `BufReader::seek` drops its buffer: short skips go through `seek_rel`, which stays in the buffer.

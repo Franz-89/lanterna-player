@@ -6,7 +6,9 @@ use super::sniff::Sniffed;
 /// Shortest single-pass duration (seconds) for which an animation gets a timeline and seeking.
 pub const TIMELINE_MIN_SECS: f64 = 10.0;
 
-const COMMON_OPTIONS: &str = "hwdec=no,sub-auto=no,audio-file-auto=no,cover-art-auto=no,speed=1";
+/// `panscan` and the aspect are session choices made for videos: they would falsify the zoom.
+const COMMON_OPTIONS: &str = "hwdec=no,sub-auto=no,audio-file-auto=no,cover-art-auto=no,speed=1,\
+panscan=0,video-aspect-override=no";
 
 /// What keeps a still on screen, and reports one that cannot be decoded.
 pub const STILL_OPTIONS: [(&str, &str); 3] = [
@@ -76,7 +78,7 @@ mod tests {
         assert!(!has_timeline(&s));
         assert_eq!(
             load_options(&s),
-            "hwdec=no,sub-auto=no,audio-file-auto=no,cover-art-auto=no,speed=1,image-display-duration=inf,keep-open=no,loop-file=no"
+            "hwdec=no,sub-auto=no,audio-file-auto=no,cover-art-auto=no,speed=1,panscan=0,video-aspect-override=no,image-display-duration=inf,keep-open=no,loop-file=no"
         );
     }
 
@@ -91,7 +93,7 @@ mod tests {
             assert!(!has_timeline(&s));
             assert_eq!(
                 load_options(&s),
-                "hwdec=no,sub-auto=no,audio-file-auto=no,cover-art-auto=no,speed=1,keep-open=yes,demuxer-lavf-o=ignore_loop=0,loop-file=no"
+                "hwdec=no,sub-auto=no,audio-file-auto=no,cover-art-auto=no,speed=1,panscan=0,video-aspect-override=no,keep-open=yes,demuxer-lavf-o=ignore_loop=0,loop-file=no"
             );
         }
     }
@@ -102,17 +104,17 @@ mod tests {
         assert!(!has_timeline(&inf));
         assert_eq!(
             load_options(&inf),
-            "hwdec=no,sub-auto=no,audio-file-auto=no,cover-art-auto=no,speed=1,keep-open=yes,loop-file=inf"
+            "hwdec=no,sub-auto=no,audio-file-auto=no,cover-art-auto=no,speed=1,panscan=0,video-aspect-override=no,keep-open=yes,loop-file=inf"
         );
         let finite = sniffed(ImageFormat::Avif, true, Some(3), None);
         assert_eq!(
             load_options(&finite),
-            "hwdec=no,sub-auto=no,audio-file-auto=no,cover-art-auto=no,speed=1,keep-open=yes,loop-file=2"
+            "hwdec=no,sub-auto=no,audio-file-auto=no,cover-art-auto=no,speed=1,panscan=0,video-aspect-override=no,keep-open=yes,loop-file=2"
         );
         let once = sniffed(ImageFormat::Avif, true, Some(1), None);
         assert_eq!(
             load_options(&once),
-            "hwdec=no,sub-auto=no,audio-file-auto=no,cover-art-auto=no,speed=1,keep-open=yes,loop-file=no"
+            "hwdec=no,sub-auto=no,audio-file-auto=no,cover-art-auto=no,speed=1,panscan=0,video-aspect-override=no,keep-open=yes,loop-file=no"
         );
     }
 
@@ -122,19 +124,19 @@ mod tests {
         assert!(has_timeline(&inf));
         assert_eq!(
             load_options(&inf),
-            "hwdec=no,sub-auto=no,audio-file-auto=no,cover-art-auto=no,speed=1,keep-open=yes,loop-file=inf,cache=yes,demuxer-seekable-cache=yes,force-seekable=yes"
+            "hwdec=no,sub-auto=no,audio-file-auto=no,cover-art-auto=no,speed=1,panscan=0,video-aspect-override=no,keep-open=yes,loop-file=inf,cache=yes,demuxer-seekable-cache=yes,force-seekable=yes"
         );
         let three = sniffed(ImageFormat::Webp, true, Some(3), Some(15.5));
         assert!(has_timeline(&three));
         assert_eq!(
             load_options(&three),
-            "hwdec=no,sub-auto=no,audio-file-auto=no,cover-art-auto=no,speed=1,keep-open=yes,loop-file=2,cache=yes,demuxer-seekable-cache=yes,force-seekable=yes"
+            "hwdec=no,sub-auto=no,audio-file-auto=no,cover-art-auto=no,speed=1,panscan=0,video-aspect-override=no,keep-open=yes,loop-file=2,cache=yes,demuxer-seekable-cache=yes,force-seekable=yes"
         );
         let once = sniffed(ImageFormat::Png, true, Some(1), Some(12.0));
         assert!(has_timeline(&once));
         assert_eq!(
             load_options(&once),
-            "hwdec=no,sub-auto=no,audio-file-auto=no,cover-art-auto=no,speed=1,keep-open=yes,loop-file=no,cache=yes,demuxer-seekable-cache=yes,force-seekable=yes"
+            "hwdec=no,sub-auto=no,audio-file-auto=no,cover-art-auto=no,speed=1,panscan=0,video-aspect-override=no,keep-open=yes,loop-file=no,cache=yes,demuxer-seekable-cache=yes,force-seekable=yes"
         );
     }
 }

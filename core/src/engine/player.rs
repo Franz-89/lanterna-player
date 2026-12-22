@@ -15,6 +15,7 @@ use crate::engine::mpv::{
     EndFileReason, GlRenderCallbacks, GlRenderContext, Mpv, MpvEvent, MpvFormat, MpvLib, MpvNode,
 };
 use crate::error::{CoreError, Result};
+pub use crate::image::ImageViewState;
 use crate::library::playlist::{FolderPlaylist, Repeat};
 use crate::library::resume::{
     AUDIO_MIN_RESUME_DURATION, FilePrefs, ResumeRules, ResumeStore, SubtitleTrackChoice,
@@ -52,6 +53,7 @@ const RESUME_GUARD: Duration = Duration::from_secs(3);
 mod bitstream;
 mod dialogue;
 mod events;
+mod image_view;
 mod level;
 mod load;
 mod log_colors;
@@ -274,6 +276,8 @@ impl Player {
             // A new device can negotiate the same channel count as the previous device.
             (AUDIO_OUTPUT_CHANNELS, MpvFormat::None),
             ("audio-out-params/format", MpvFormat::String),
+            ("osd-dimensions", MpvFormat::Node),
+            ("video-params", MpvFormat::Node),
             // The range and depth of the picture, for the log colour conversion.
             ("video-params/colorlevels", MpvFormat::String),
             ("video-params/pixelformat", MpvFormat::String),
@@ -294,6 +298,7 @@ impl Player {
             ..PlaybackState::default()
         };
         let level = config.settings.level_horizon;
+        let slideshow_interval = config.settings.slideshow_interval();
         let shared = Arc::new(Shared {
             render: Mutex::new(None),
             render_host: Mutex::new(None),
@@ -329,6 +334,9 @@ impl Player {
             view_cv: Condvar::new(),
             projection_notice: Mutex::new(None),
             level_loader: Mutex::new(None),
+            image_view: Mutex::new(image_view::ImageViewCtrl::default()),
+            slideshow: Mutex::new(crate::image::Slideshow::new(slideshow_interval)),
+            state_dirty: AtomicBool::new(false),
             data_dir: config.data_dir.clone(),
             log: Mutex::new(LogApplied::default()),
             shader_list: Mutex::new(()),

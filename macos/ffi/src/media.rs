@@ -142,6 +142,31 @@ pub struct ImageDetails {
     pub loop_count: Option<u32>,
 }
 
+/// Point in viewport physical pixels (origin at the viewport's top-left).
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct ImagePoint {
+    pub x: f64,
+    pub y: f64,
+}
+
+/// Current zoom and pan state of the loaded image.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct ImageViewState {
+    pub scale: f64,
+    pub fit: bool,
+    pub pannable: bool,
+}
+
+impl From<lc::ImageViewState> for ImageViewState {
+    fn from(s: lc::ImageViewState) -> Self {
+        ImageViewState {
+            scale: s.scale,
+            fit: s.fit,
+            pannable: s.pannable,
+        }
+    }
+}
+
 impl From<lc::ImageDetails> for ImageDetails {
     fn from(d: lc::ImageDetails) -> Self {
         ImageDetails {
@@ -383,6 +408,9 @@ pub struct PlaybackState {
     pub eof_reached: bool,
     pub buffering: bool,
     pub buffered: f64,
+    /// Whether an image slideshow is running.
+    #[uniffi(default = false)]
+    pub slideshow: bool,
 }
 
 impl From<lc::PlaybackState> for PlaybackState {
@@ -404,6 +432,7 @@ impl From<lc::PlaybackState> for PlaybackState {
             eof_reached: s.eof_reached,
             buffering: s.buffering,
             buffered: s.buffered,
+            slideshow: s.slideshow,
         }
     }
 }

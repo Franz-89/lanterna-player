@@ -1550,11 +1550,13 @@
 
 ### 7.C Core: image view and slideshow
 
-- [ ] `image/view.rs`: `ImageView`, `Zoom`, `zoom_at`, `pan_by`, `props`; tests `fit_is_zoom_zero`, `actual_size_on_hidpi`, `zoom_at_keeps_point_under_cursor`, `pan_clamped_to_edges`, `rotation_swaps_fit`, `exif_orientation_counted_once`
-- [ ] `Player::set_image_view(&ImageViewProps)` in `engine/player/view.rs`; reset on every load; no effect while the 360° view is on (it forces its own zoom and pan)
-- [ ] `image/slideshow.rs`: `Slideshow { interval, next_due }`, `tick(now) -> Option<SlideshowStep>`, pause on user input, stop at the end without repeat; settings key `slideshow_interval_secs` in `core/src/settings`; tests
-- [ ] UniFFI: `ImageView`, `Slideshow`, `set_image_view`; tests
-- [ ] Card `features/image-mode` (core part); commit
+- [x] `image/view.rs`: fit without enlarging, actual size, zoom at the cursor, pan kept inside the edges, values for mpv; tests
+- [x] `Player::zoom_image`, `pan_image`, `toggle_image_actual_size`, `reset_image_view`, `image_view`: core reads the viewport from mpv, resets on every load, does nothing in the 360 view
+- [x] EXIF orientation counted once; a crop or aspect chosen for a video does not reach images
+- [x] `image/slideshow.rs`, `Player::set_slideshow`, `PlaybackState.slideshow`, setting `slideshow_interval_secs`; core steps by itself, videos in the list play to their end
+- [x] UniFFI: `ImagePoint`, `ImageViewState`, the commands and the setting
+- [x] Card `features/image-formats` covers this part too
+- [ ] CI green on the three platforms, merged
 
 ### 7.D Windows image mode
 
@@ -1562,7 +1564,7 @@
 - [ ] `BarMode::Image` layout: previous, next, zoom (fit and 100%), rotate, slideshow, information, fullscreen; play and pause only for animations; seek bar only above the threshold
 - [ ] `KeyScope` (`Any`, `Timed`, `Image`) in core and as a column of the shortcut table; the same on macOS and Linux in 7.E and 7.F
 - [ ] Pointer and keys: drag to pan, wheel and Ctrl+wheel as decided, Z, R, arrows, Space; `KeyScope::Image` rows; tests for the table and for `image_mode` geometry
-- [ ] Slideshow timer and the start/stop message
+- [ ] Slideshow button and key through `Player::set_slideshow`, and the start/stop message (the timer is in core)
 - [ ] Open filter "Images" from `IMAGE_EXTENSIONS`; drag and drop through `prepare_open`
 - [ ] Accessibility names and announcements for the new buttons
 - [ ] Verification: every 7.0 sample opens on screen; image → video → audio → image in a row; damaged file; huge image; time to first picture of a 24 MP JPEG and memory; video startup unchanged; commit

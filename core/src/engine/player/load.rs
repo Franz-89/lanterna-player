@@ -225,6 +225,16 @@ impl Shared {
         let previous = f.insta;
         let new = InstaFile::from_plan(plan.as_ref());
         f.insta = new;
+        let prev_iv = {
+            let mut iv = lock(&self.image_view);
+            let prev = (iv.loaded, iv.is_image, iv.dirty);
+            iv.loaded = false;
+            iv.is_image = false;
+            iv.dirty = false;
+            prev
+        };
+        // Wait for any in-flight view push for the previous image before queueing loadfile.
+        drop(lock(&self.v360_apply));
         let options = loadfile_options(source_address, image.as_ref(), plan.as_ref(), software);
         let loaded = match options.as_deref() {
             Some(options) => {
@@ -238,6 +248,8 @@ impl Shared {
         if let Err(e) = loaded {
             // The plan does not apply to a file that did not load; the one still playing keeps its state.
             f.insta = InstaFile::after_load(previous, new, false);
+            let mut iv = lock(&self.image_view);
+            (iv.loaded, iv.is_image, iv.dirty) = prev_iv;
             return Err(CoreError::OpenRefused(e.to_string()));
         }
         if paused_by_end && let Err(e) = self.mpv.set_property_bool("pause", false) {
@@ -269,6 +281,7 @@ impl Shared {
         f.loaded = false;
         f.kind = None;
         f.image = image;
+        f.slideshow_shown = false;
         f.key = None;
         f.guard = None;
         f.pending = None;
@@ -283,12 +296,20 @@ impl Shared {
         f.seek_flag = false;
         f.eof_notified = false;
         f.at_end = false;
+        let stop_slideshow = playlist.is_some() || source_address.is_some();
         if let Some(mut playlist) = playlist {
             // The entry stands for the file that plays (the `_10_` file when its pair cannot be used).
             playlist.set_current_path(target);
             playlist.set_repeat(f.repeat);
             playlist.set_shuffle(f.shuffle);
             f.playlist = Some(playlist);
+        }
+        if stop_slideshow {
+            if self.stop_slideshow_locked() {
+                self.notify_state_async();
+            }
+        } else if !same_recording {
+            lock(&self.slideshow).hold();
         }
         // A manual projection choice applies to one recording only.
         let mut v = lock(&self.v360);
@@ -656,6 +677,30 @@ impl Shared {
         info.insta360_preview = preview.is_some();
         if let Some((w, h)) = preview.as_ref().and_then(|p| p.1).or(insta.size) {
             (info.video_width, info.video_height) = (w, h);
+        }
+        if is_image {
+            {
+                let mut iv = lock(&self.image_view);
+                if iv.viewport.is_none()
+                    && let Ok(osd) = self.mpv.get_property_node("osd-dimensions")
+                    && let (Some(w), Some(h)) = (
+                        osd.get("w").and_then(MpvNode::as_f64),
+                        osd.get("h").and_then(MpvNode::as_f64),
+                    )
+                {
+                    iv.update_viewport((w, h));
+                }
+                iv.prepare_image(
+                    f.generation,
+                    (f64::from(info.video_width), f64::from(info.video_height)),
+                    info.video_rotation,
+                    projection.is_360(),
+                );
+            }
+            let _apply = lock(&self.v360_apply);
+            self.apply_image_props_locked();
+        } else {
+            lock(&self.image_view).prepare_non_image(f.generation, projection.is_360());
         }
         // The file's own rotation metadata plus the user's override, so portrait clips fit upright.
         if !is_image {

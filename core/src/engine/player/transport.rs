@@ -138,7 +138,12 @@ impl Player {
         let mut f = lock(&s.file);
         playlist.set_repeat(f.repeat);
         playlist.set_shuffle(f.shuffle);
+        let stop_show = playlist.items().len() <= 1 && s.stop_slideshow_locked();
         f.playlist = Some(playlist);
+        drop(f);
+        if stop_show {
+            s.notify_state_async();
+        }
         Ok(())
     }
 
@@ -410,7 +415,10 @@ impl Player {
                 s.load(&p, None)?;
                 Ok(true)
             }
-            None => Ok(false),
+            None => {
+                s.slideshow_interact();
+                Ok(false)
+            }
         }
     }
 

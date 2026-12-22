@@ -325,6 +325,41 @@ impl Player {
         Ok(self.inner.reset_view()?)
     }
 
+    /// Zooms the loaded image by `factor` (> 1 zooms in) around `cursor` (physical pixels from
+    /// the viewport's top-left, or the centre when `None`). No effect on non-images or 360 views.
+    pub fn zoom_image(&self, factor: f64, cursor: Option<ImagePoint>) -> Res<()> {
+        Ok(self.inner.zoom_image(factor, cursor.map(|p| (p.x, p.y)))?)
+    }
+
+    /// Pans the loaded image by `(dx, dy)` physical pixels so the picture follows the pointer.
+    /// No effect on non-images or 360 views.
+    pub fn pan_image(&self, dx: f64, dy: f64) -> Res<()> {
+        Ok(self.inner.pan_image(dx, dy)?)
+    }
+
+    /// Toggles between Fit and actual size (1:1, or 2x when Fit is already 1:1) around `cursor`.
+    /// No effect on non-images or 360 views.
+    pub fn toggle_image_actual_size(&self, cursor: Option<ImagePoint>) -> Res<()> {
+        Ok(self
+            .inner
+            .toggle_image_actual_size(cursor.map(|p| (p.x, p.y)))?)
+    }
+
+    /// Resets the loaded image back to Fit with no pan. No effect on non-images or 360 views.
+    pub fn reset_image_view(&self) -> Res<()> {
+        Ok(self.inner.reset_image_view()?)
+    }
+
+    /// Current zoom/pan state of the loaded image, or `None` for non-images and 360 views.
+    pub fn image_view(&self) -> Option<ImageViewState> {
+        self.inner.image_view().map(Into::into)
+    }
+
+    /// Starts or stops the image slideshow. Returns whether the slideshow is running.
+    pub fn set_slideshow(&self, on: bool) -> Res<bool> {
+        Ok(self.inner.set_slideshow(on)?)
+    }
+
     /// What the Statistics panel shows about the loaded file, `None` while nothing is loaded or the file
     /// changed during the reading. Reads libmpv properties, which can wait: call it off the main thread.
     pub fn statistics(&self) -> Res<Option<PlaybackStatistics>> {
