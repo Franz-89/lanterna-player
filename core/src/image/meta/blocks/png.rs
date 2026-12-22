@@ -28,6 +28,13 @@ pub(in crate::image::meta) fn read<R: Read + Seek>(
         let data = pos + HEADER;
         match &head[4..8] {
             b"IEND" => break,
+            b"IHDR" => {
+                if let Some(size) = budget.read_at(r, data, 8.min(len)) {
+                    out.size = be32(&size)
+                        .zip(size.get(4..).and_then(be32))
+                        .filter(|&(w, h)| w > 0 && h > 0);
+                }
+            }
             b"eXIf" => {
                 if let Some(bytes) = budget.read_at(r, data, len) {
                     out.set_exif(bytes);

@@ -41,6 +41,10 @@ pub(super) struct V360 {
     pub(super) override_: Option<ProjectionOverride>,
     /// Spherical metadata of the current file.
     pub(super) detected: Option<Projection>,
+    /// The current file is a picture: it opens as a sphere by itself only when it covers one
+    /// ([`Projection::covers_sphere`]); a narrower panorama opens flat and keeps its metadata for
+    /// the user's "On".
+    pub(super) picture: bool,
     /// What is in effect: the override, else the metadata, else flat.
     pub(super) projection: Projection,
     pub(super) view: ViewState,
@@ -110,7 +114,10 @@ impl V360 {
     ///
     /// A camera file whose picture is not an equirectangular one (dual fisheye, GoPro MAX cubemap)
     /// keeps its detected projection when the user chooses "On" or "On (180)": reading those pictures
-    /// as equirectangular only garbles them. "Off" still shows them flat.
+    /// as equirectangular only garbles them. "Off" still shows them flat. "On" for a file whose
+    /// metadata is equirectangular uses that: its coverage, the place of the picture on the sphere
+    /// and its pose; without metadata it is the full sphere. A picture that covers less than a
+    /// sphere shows flat until the user chooses "On".
     pub(super) fn effective(&self) -> Projection {
         match (self.override_, self.detected) {
             (Some(ProjectionOverride::Flat), _) => ProjectionOverride::Flat.to_projection(),
@@ -119,8 +126,18 @@ impl V360 {
             {
                 d
             }
+            (Some(ProjectionOverride::Equirectangular { stereo }), Some(d))
+                if d.kind == ProjectionKind::Equirectangular =>
+            {
+                Projection {
+                    stereo,
+                    source: crate::video360::projection::ProjectionSource::Override,
+                    ..d
+                }
+            }
             (Some(o), _) => o.to_projection(),
-            (None, d) => d.unwrap_or_else(Projection::flat),
+            (None, Some(d)) if !self.picture || d.covers_sphere() => d,
+            (None, _) => Projection::flat(),
         }
     }
 

@@ -1363,15 +1363,20 @@ fn image_menu_has_navigation_slideshow_zoom_rotate_360_screenshot_and_disables_s
         Entry::Item { enabled: true, .. }
     ));
 
-    // With 360 active on an image: Zoom and Rotate are disabled and Previous/Next use Timed shortcuts (P/N).
+    // With 360 active on an image: Zoom and Rotate are disabled, and it keeps the keys of a picture
+    // (Previous/Next on the arrows, Information on I).
     s.is_360 = true;
     let menu360 = build(&s);
     let playback360 = items(&menu360, 2);
     assert!(matches!(
         item_with(playback360, Action::PreviousFile),
-        Entry::Item { label, .. } if label == "Previous file\tP"
+        Entry::Item { label, .. } if label == "Previous file\t\u{2190}"
     ));
     let video360 = items(&menu360, 3);
+    assert!(matches!(
+        item_with(video360, Action::ShowImageInfo),
+        Entry::Item { enabled: true, label, .. } if label == "Information\tI"
+    ));
     assert!(matches!(
         submenu_with(video360, strings::text(Key::MenuZoom)),
         Entry::Submenu { enabled: false, .. }

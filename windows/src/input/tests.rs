@@ -345,15 +345,14 @@ fn image_scope_maps_every_image_binding_and_silences_timed_only_keys() {
         assert_eq!(map_char(ch, IMAGE), None);
     }
 
-    // No file open -> Timed scope active.
+    // No file open -> Timed scope active; a picture is in the Image scope.
     assert_eq!(
-        KeyScope::for_state(false, MediaProfile::for_kind(MediaKind::Image), false),
+        KeyScope::for_state(false, MediaProfile::for_kind(MediaKind::Image)),
         TIMED
     );
-    // 360 view on an image -> Timed scope active.
     assert_eq!(
-        KeyScope::for_state(true, MediaProfile::for_kind(MediaKind::Image), true),
-        TIMED
+        KeyScope::for_state(true, MediaProfile::for_kind(MediaKind::Image)),
+        IMAGE
     );
 }
 
@@ -402,6 +401,58 @@ fn mods_of(m: Modifier) -> Mods {
         shift: m == Modifier::Shift,
         alt: m == Modifier::Alt,
     }
+}
+
+#[test]
+fn a_picture_shown_as_a_sphere_keeps_its_keys_and_turns_the_view() {
+    use super::commands::{ViewInstead, view_instead};
+    // The look keys work in the scope of a picture as in that of a video.
+    for scope in [TIMED, IMAGE] {
+        assert_eq!(
+            map_key(VK_LEFT, CTRL, false, scope),
+            Some(Command::LookStep { yaw: -1, pitch: 0 })
+        );
+        assert_eq!(
+            map_key(VK_UP, CTRL, false, scope),
+            Some(Command::LookStep { yaw: 0, pitch: 1 })
+        );
+    }
+    // Ctrl +/- are the zoom of the scope; the picture's one zooms the view when it is a sphere.
+    assert_eq!(
+        map_key(VK_OEM_PLUS, CTRL, false, IMAGE),
+        Some(Command::ImageZoom(1))
+    );
+    assert_eq!(
+        view_instead(Command::ImageZoom(-1)),
+        Some(ViewInstead::Zoom(-1))
+    );
+    // Fit, Actual size and the turns go back to the first view.
+    assert_eq!(
+        map_key(key('Z'), NONE, false, IMAGE),
+        Some(Command::ImageToggleActualSize)
+    );
+    for cmd in [
+        Command::ImageToggleActualSize,
+        Command::ImageResetView,
+        Command::RotateStep(1),
+        Command::RotateStep(-1),
+    ] {
+        assert_eq!(view_instead(cmd), Some(ViewInstead::Reset), "{cmd:?}");
+    }
+    // The keys of a picture that are not about the view stay what they are.
+    for cmd in [
+        Command::PreviousFile,
+        Command::NextFile,
+        Command::ToggleSlideshow,
+        Command::ShowImageInfo,
+        Command::TogglePip,
+    ] {
+        assert_eq!(view_instead(cmd), None, "{cmd:?}");
+    }
+    assert_eq!(
+        map_key(key('I'), NONE, false, IMAGE),
+        Some(Command::ShowImageInfo)
+    );
 }
 
 #[test]

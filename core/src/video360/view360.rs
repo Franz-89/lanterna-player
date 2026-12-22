@@ -80,17 +80,25 @@ pub fn wrap_yaw(yaw: f64) -> f64 {
     if y > 180.0 { y - 360.0 } else { y }
 }
 
-/// The rotation that levels a picture of `p` before the view turns: the camera's levelling of a
-/// dual-fisheye picture that carries one while `level` is on, else `None` (nothing to turn).
+/// The rotation that levels a picture of `p` before the view turns, while `level` is on: the
+/// camera's levelling of a dual-fisheye picture, or the pose of an equirectangular one, when the
+/// picture carries one; else `None` (nothing to turn).
 pub fn level_rotation(p: &Projection, level: bool) -> Option<Rotation> {
-    p.lenses
-        .filter(|_| level && p.kind == ProjectionKind::DualFisheye)
-        .and_then(|l| l.level)
+    if !level {
+        return None;
+    }
+    match p.kind {
+        ProjectionKind::DualFisheye => p.lenses.and_then(|l| l.level),
+        ProjectionKind::Equirectangular => p.level,
+        _ => None,
+    }
 }
 
 /// Value of mpv's `glsl-shader-opts` for a view of `p`. With `level` a dual-fisheye picture is
-/// levelled by the camera's motion data ([`crate::video360::projection::DualFisheye::level`]) before the view
-/// turns; every other picture ignores it (the levelling parameters stay the identity).
+/// levelled by the camera's motion data ([`crate::video360::projection::DualFisheye::level`]) and an
+/// equirectangular one by its pose ([`Projection::level`]) before the view turns; every other
+/// picture ignores it (the levelling parameters stay the identity). The place of the picture on the
+/// sphere (`eq_off_h`, `eq_off_v`) is written for every picture, 0 when it has none.
 pub(crate) fn shader_opts(v: &ViewState, p: &Projection, level: bool) -> String {
     let stereo = match p.stereo {
         StereoLayout::Mono => 0,
@@ -98,8 +106,15 @@ pub(crate) fn shader_opts(v: &ViewState, p: &Projection, level: bool) -> String 
         StereoLayout::LeftRight => 2,
     };
     let mut opts = format!(
-        "eq_yaw={:.4},eq_pitch={:.4},eq_roll={:.4},eq_fov={:.4},eq_stereo={stereo},eq_cov_h={:.4},eq_cov_v={:.4}",
-        v.yaw, v.pitch, v.roll, v.fov, p.coverage_h, p.coverage_v
+        "eq_yaw={:.4},eq_pitch={:.4},eq_roll={:.4},eq_fov={:.4},eq_stereo={stereo},eq_cov_h={:.4},eq_cov_v={:.4},eq_off_h={:.4},eq_off_v={:.4}",
+        v.yaw,
+        v.pitch,
+        v.roll,
+        v.fov,
+        p.coverage_h,
+        p.coverage_v,
+        offset_of(p, p.center_h, 180.0),
+        offset_of(p, p.center_v, 90.0)
     );
     // The dual-fisheye parameters are always set (the nominal lenses in mode 0), so switching between
     // files never leaves stale values in mpv.
@@ -131,6 +146,16 @@ pub(crate) fn shader_opts(v: &ViewState, p: &Projection, level: bool) -> String 
         }
     }
     opts
+}
+
+/// The centre of the picture as the shader takes it: only an equirectangular picture is placed on
+/// the sphere (a dual fisheye or a cubemap covers it by itself), within `limit` degrees.
+fn offset_of(p: &Projection, centre: f64, limit: f64) -> f64 {
+    if p.kind == ProjectionKind::Equirectangular && centre.is_finite() {
+        centre.clamp(-limit, limit)
+    } else {
+        0.0
+    }
 }
 
 /// The shader, built into the crate.

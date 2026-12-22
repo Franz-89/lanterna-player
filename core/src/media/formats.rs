@@ -32,7 +32,7 @@ pub const AUDIO_EXTENSIONS: &[&str] = &[
 /// Extensions treated as images (still and animated), lowercase without the dot.
 #[rustfmt::skip]
 pub const IMAGE_EXTENSIONS: &[&str] = &[
-    "jpg", "jpeg", "jpe", "jfif", "mpo", "jps", "png", "apng", "gif", "webp", "avif", "heic",
+    "jpg", "jpeg", "jpe", "jfif", "mpo", "jps", "insp", "png", "apng", "gif", "webp", "avif", "heic",
     "heif", "hif", "bmp", "dib", "tif", "tiff", "ico", "tga", "qoi", "pbm", "pgm", "ppm", "pnm",
     "pam", "pfm", "exr", "hdr", "dds", "psd", "jp2", "j2k", "pcx", "sgi", "rgb", "ras", "xbm",
     "jls", "dpx", "xwd", "jxl", "svg", "svgz", "cur", "cr2", "cr3", "crw", "nef", "nrw", "arw",

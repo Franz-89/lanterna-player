@@ -60,6 +60,18 @@ pub(in crate::image::meta) fn read<R: Read + Seek>(
             break;
         };
         let payload = u64::from(segment) - 2;
+        // A start of frame (not the table or arithmetic-conditioning markers that sit among them):
+        // precision, then height and width. The size of an embedded JPEG is not the file's.
+        if base == 0
+            && out.size.is_none()
+            && matches!(head[1], 0xC0..=0xCF)
+            && !matches!(head[1], 0xC4 | 0xC8 | 0xCC)
+            && let Some(frame) = budget.read_at(r, pos + 4, 5.min(payload))
+            && let (Some(h), Some(w)) =
+                (frame.get(1..).and_then(be16), frame.get(3..).and_then(be16))
+        {
+            out.size = Some((u32::from(w), u32::from(h))).filter(|&(w, h)| w > 0 && h > 0);
+        }
         if head[1] == 0xE1
             && let Some(data) = budget.read_at(r, pos + 4, payload)
         {

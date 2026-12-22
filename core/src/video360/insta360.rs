@@ -211,4 +211,4 @@ pub use tracks::*;
 pub use trailer::*;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

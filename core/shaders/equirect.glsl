@@ -14,6 +14,9 @@
 //   eq_stereo 0 mono, 1 top-bottom, 2 left-right (only the first eye, top or left, is sampled)
 //   eq_cov_h / eq_cov_v  angular coverage of the source picture (360 x 180 for a full sphere,
 //                        180 x 180 for VR180); outside it the view is black
+//   eq_off_h / eq_off_v  where the middle of the source picture lies on the sphere, to the right (+)
+//                        and up (+), degrees (a crop of a panorama is not centred; 0 otherwise);
+//                        the coverage is measured around it
 //   eq_mode   0 equirectangular source, 1 dual fisheye (two circles side by side, Insta360),
 //             2 equi-angular cubemap (GoPro MAX: two strips of three faces side by side)
 //
@@ -33,7 +36,8 @@
 //   eq_lN_k1 .. k5     lens distortion polynomial (see below); all 0 = equidistant
 //   eq_lv_IJ           levelling: row I, column J of the rotation from the levelled world to the
 //                      camera (from its accelerometer), applied before looking up the lenses; the
-//                      identity when off. Unused in eq_mode 0.
+//                      identity when off. In eq_mode 0 it is the pose of the picture (the turn from
+//                      the levelled world to the camera), applied before the picture is looked up.
 // Lens model: the image radius of a ray at angle theta from the axis is
 //   r * HOOKED_size.y / hfov * theta_d,  theta_d = theta * (1 + k1 theta^2 + k2 theta^4 + ... + k5 theta^10)
 // (theta in radians; the polynomial of the DJI Osmo 360 calibration). With all k zero this is the plain
@@ -90,6 +94,20 @@
 //!MINIMUM 10
 //!MAXIMUM 180
 180.0
+
+//!PARAM eq_off_h
+//!DESC 360: longitude of the middle of the source
+//!TYPE DYNAMIC float
+//!MINIMUM -180
+//!MAXIMUM 180
+0.0
+
+//!PARAM eq_off_v
+//!DESC 360: latitude of the middle of the source
+//!TYPE DYNAMIC float
+//!MINIMUM -90
+//!MAXIMUM 90
+0.0
 
 //!PARAM eq_mode
 //!DESC 360: source projection (0 equirectangular, 1 dual fisheye, 2 equi-angular cubemap)
@@ -356,10 +374,13 @@ vec3 ray(vec2 pos, float aspect) {
     return normalize(d);
 }
 
-// Texture coordinate (inside the first eye) of a world direction; z < 0 marks "outside coverage".
+// Texture coordinate (inside the first eye) of a direction in the picture's frame; z < 0 marks
+// "outside coverage". The middle of the picture lies at (eq_off_h, eq_off_v): the longitude is
+// measured from it and wrapped to (-pi, pi], so a crop reaches round the back of the sphere.
 vec3 to_uv(vec3 d) {
-    float lon = atan(d.x, d.z);
-    float lat = asin(clamp(d.y, -1.0, 1.0));
+    float lon = atan(d.x, d.z) - radians(eq_off_h);
+    lon -= 2.0 * PI * ceil((lon - PI) / (2.0 * PI));
+    float lat = asin(clamp(d.y, -1.0, 1.0)) - radians(eq_off_v);
     vec2 uv = vec2(0.5 + lon / radians(eq_cov_h), 0.5 - lat / radians(eq_cov_v));
     float inside = (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) ? 1.0 : -1.0;
     return vec3(uv, inside);
@@ -608,10 +629,12 @@ vec4 hook() {
     if (eq_mode == 2) return hook_eac(pos, px, aspect);
 
     // Size of one output pixel on the source, in source texels: from the angle between neighbouring
-    // rays, across (longitude, latitude) of the source picture.
-    vec3 d0 = ray(pos, aspect);
-    float ang = max(acos(clamp(dot(d0, ray(pos + vec2(px.x, 0.0), aspect)), -1.0, 1.0)),
-                    acos(clamp(dot(d0, ray(pos + vec2(0.0, px.y), aspect)), -1.0, 1.0)));
+    // rays, across (longitude, latitude) of the source picture. The pose of the picture (identity
+    // without one) turns the rays into its frame first; it keeps the angles between them.
+    vec3 r0 = ray(pos, aspect);
+    vec3 d0 = level(r0);
+    float ang = max(acos(clamp(dot(r0, ray(pos + vec2(px.x, 0.0), aspect)), -1.0, 1.0)),
+                    acos(clamp(dot(r0, ray(pos + vec2(0.0, px.y), aspect)), -1.0, 1.0)));
     vec2 es = eye_scale();
     vec2 texels = HOOKED_size * es;
     float su = ang * (texels.x / radians(eq_cov_h)) / max(sqrt(1.0 - d0.y * d0.y), 0.05);
@@ -632,7 +655,7 @@ vec4 hook() {
     for (int j = 0; j < n; j++) {
         for (int i = 0; i < n; i++) {
             vec2 o = (vec2(float(i), float(j)) + 0.5) / float(n) - 0.5;
-            vec3 uv = to_uv(ray(pos + o * px, aspect));
+            vec3 uv = to_uv(level(ray(pos + o * px, aspect)));
             if (uv.z > 0.0) sum += fetch(uv.xy);
             cnt += 1.0;
         }

@@ -34,6 +34,8 @@ pub(super) struct Blocks {
     pub(super) exif: Vec<ExifBlock>,
     /// Every XMP packet, in file order.
     pub(super) xmp: Vec<Vec<u8>>,
+    /// The size of the picture in pixels, where the container's header says it (JPEG and PNG).
+    pub(super) size: Option<(u32, u32)>,
 }
 
 impl Blocks {

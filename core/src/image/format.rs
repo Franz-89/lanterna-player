@@ -104,7 +104,7 @@ impl ImageFormat {
 pub fn format_of_path(path: &Path) -> Option<ImageFormat> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     let format = match ext.as_str() {
-        "jpg" | "jpeg" | "jpe" | "jfif" | "mpo" | "jps" => ImageFormat::Jpeg,
+        "jpg" | "jpeg" | "jpe" | "jfif" | "mpo" | "jps" | "insp" => ImageFormat::Jpeg,
         "png" | "apng" => ImageFormat::Png,
         "gif" => ImageFormat::Gif,
         "webp" => ImageFormat::Webp,

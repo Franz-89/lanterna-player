@@ -325,6 +325,7 @@ impl Player {
             v360: Mutex::new(V360 {
                 override_: None,
                 detected: None,
+                picture: false,
                 projection: Projection::flat(),
                 view: ViewState::default(),
                 active: false,

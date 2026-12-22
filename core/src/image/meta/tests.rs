@@ -971,3 +971,42 @@ fn prints_the_rows_of_the_sample_files() {
         println!("   xmp packets: {}", meta.xmp.len());
     }
 }
+
+#[test]
+fn jpeg_and_png_give_the_size_of_the_picture() {
+    let frame = |marker: u8, w: u16, h: u16| {
+        let mut p = vec![8];
+        p.extend_from_slice(&h.to_be_bytes());
+        p.extend_from_slice(&w.to_be_bytes());
+        p.extend_from_slice(&[1, 1, 0x11, 0]);
+        (marker, p)
+    };
+    // Tables and other segments between the start of the image and its frame do not count.
+    let baseline = jpeg(&[
+        (0xDB, vec![0; 65]),
+        (0xC4, vec![0; 17]),
+        frame(0xC0, 8000, 4000),
+    ]);
+    assert_eq!(blocks_of(&baseline).size, Some((8000, 4000)));
+    assert_eq!(
+        blocks_of(&jpeg(&[frame(0xC2, 640, 480)])).size,
+        Some((640, 480))
+    );
+    assert_eq!(blocks_of(&jpeg(&[app1(XMP_HEADER, b"<x/>")])).size, None);
+    assert_eq!(blocks_of(&jpeg(&[frame(0xC0, 0, 480)])).size, None);
+    // A frame header cut short gives nothing.
+    assert_eq!(blocks_of(&jpeg(&[(0xC0, vec![8, 0, 1])])).size, None);
+    assert_eq!(blocks_of(&png(&[])).size, Some((1, 1)));
+    let dir = tempfile::tempdir().unwrap();
+    let meta = read(&write(dir.path(), "a.jpg", &baseline));
+    assert_eq!(meta.size, Some((8000, 4000)));
+    // The picture inside a camera file is not the file's.
+    let mut raf = b"FUJIFILMCCD-RAW".to_vec();
+    raf.resize(84, 0);
+    let inner = jpeg(&[frame(0xC0, 100, 50)]);
+    raf.extend_from_slice(&100u32.to_be_bytes());
+    raf.extend_from_slice(&(inner.len() as u32).to_be_bytes());
+    raf.resize(100, 0);
+    raf.extend_from_slice(&inner);
+    assert_eq!(blocks_of(&raf).size, None);
+}

@@ -22,6 +22,8 @@ pub struct ImageMeta {
     pub exif: Exif,
     /// Every XMP packet of the file as text, in file order (a file with extended XMP has two).
     pub xmp: Vec<String>,
+    /// The size of the picture in pixels, when the file's header gives it cheaply (JPEG and PNG).
+    pub size: Option<(u32, u32)>,
 }
 
 /// Reads the metadata of `path`. Never fails and never panics: a file that cannot be read, has
@@ -41,6 +43,7 @@ fn read_file(path: &Path) -> ImageMeta {
     };
     let mut budget = Budget::new(len);
     let found = read_blocks(&mut file, &mut budget);
+    meta.size = found.size;
     let mut packets = found.xmp;
     for block in found.exif {
         let parsed = match block.data {
