@@ -6,9 +6,9 @@ extension ControlsController {
     var gearOpen: Bool { gear?.isOpen ?? false }
 
     /// The gear button (a click, or Space and Return on it): opens the panel, or closes it when it is open. It needs
-    /// a file with a picture-in-picture-free window, and it is not offered for audio files.
+    /// a file with a picture-in-picture-free window, and only for a file whose profile offers it (`gear`).
     func toggleGear(byKeyboard: Bool = false) {
-        guard hasMedia, !window.isPip, !isAudio, !settingsOpen else { return }
+        guard hasMedia, profile.gear, !window.isPip, !settingsOpen else { return }
         if gear == nil { gear = makeGear() }
         gear?.toggle(byKeyboard: byKeyboard)
     }
@@ -39,7 +39,7 @@ extension ControlsController {
             } else {
                 lastActivity = Date()
                 // The keyboard goes back to the gear button when it opened the panel.
-                if keyboard, hasMedia, !window.isPip, !isAudio { setBarFocus(bar.settings) }
+                if keyboard, hasMedia, profile.gear, !window.isPip { setBarFocus(bar.settings) }
             }
             series.overlayChanged()
             syncBar()

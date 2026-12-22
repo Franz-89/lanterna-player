@@ -13,13 +13,17 @@ use crate::controls::thumb::{CoverArt, ThumbRequest};
 use crate::draw::anim::Target;
 use crate::strings;
 use crate::window;
+use lanterna_core::media::profile::{Artwork, WindowLayout};
 
 impl App {
-    pub(crate) fn set_audio_mode(&mut self, audio: bool, remembered_width: Option<u32>) {
-        if self.win.audio == audio {
+    /// Moves the window to `layout`: the frame, the size and the compact view. The profile of the file is
+    /// already the new one; the window follows it here.
+    pub(crate) fn set_layout(&mut self, layout: WindowLayout, remembered_width: Option<u32>) {
+        if self.win.layout == layout {
             return;
         }
-        if audio {
+        let compact = layout == WindowLayout::Compact;
+        if compact {
             self.leave_pip();
             if self.video_fit_pending.is_none()
                 && let Some(geometry) = window::capture_geometry(self.hwnd, &self.win)
@@ -39,33 +43,35 @@ impl App {
             ui.set_tooltip(None)?;
             ui.hide_glyph()
         });
-        crate::audio_mode::frame::set_audio_mode(self.hwnd, &mut self.win, audio);
+        crate::audio_mode::frame::set_layout(self.hwnd, &mut self.win, layout);
         let (w, h) = self.client();
         // SAFETY: sizing and showing our own video container and cancelling our timers.
         unsafe {
-            if !audio {
+            if !compact {
                 // on_size leaves the hidden container alone in audio mode (e.g. through a fullscreen
                 // switch), so bring it to the current client size before the next video shows.
                 let _ = MoveWindow(self.container, 0, 0, w, h, true);
             }
-            let _ = ShowWindow(self.container, if audio { SW_HIDE } else { SW_SHOWNA });
+            let _ = ShowWindow(self.container, if compact { SW_HIDE } else { SW_SHOWNA });
             let _ = KillTimer(Some(self.hwnd), TIMER_CLICK);
             let _ = KillTimer(Some(self.hwnd), TIMER_IDLE);
             let _ = KillTimer(Some(self.hwnd), TIMER_THUMB);
         }
-        if audio {
+        if compact {
             crate::audio_mode::frame::fit_to_audio(self.hwnd, &mut self.win);
             self.show_cursor();
         } else {
-            self.sync_audio_layout();
+            self.sync_layout();
         }
         self.after_geometry_change();
     }
 
-    pub(crate) fn sync_audio_layout(&mut self) {
-        let compact = self.win.audio && !self.win.fullscreen && !self.win.audio_size_pending;
+    /// Brings the compact view and the bar of the compositor to the layout of the window and the bar set of the
+    /// file.
+    pub(crate) fn sync_layout(&mut self) {
+        let framed = self.win.is_compact() && !self.win.fullscreen && !self.win.audio_size_pending;
         if let Some(ui) = &mut self.ui {
-            ui.set_audio_mode(self.win.audio, compact);
+            ui.set_layout(self.win.layout, self.profile.bar, framed);
         }
     }
 
@@ -99,7 +105,7 @@ impl App {
 
     pub(crate) fn on_cover_ready(&mut self, cover: CoverArt) {
         // The thumbnail worker discards results invalidated by a new load or a pending open.
-        if self.win.audio && self.has_media {
+        if self.profile.artwork == Artwork::Cover && self.has_media {
             let cover = Arc::new(cover);
             self.cover = Some(Arc::clone(&cover));
             self.with_ui(|ui| {

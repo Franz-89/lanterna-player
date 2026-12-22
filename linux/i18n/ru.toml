@@ -14,3 +14,7 @@ translation_local_unavailable = "Перевод на этом компьютер
 # Reasons shown by the session while it keeps the computer awake
 inhibit_playing = "Воспроизведение видео"
 inhibit_casting = "Трансляция на телевизор"
+
+# Subtitles saved next to the video (the Flatpak cannot write there)
+setting_save_subtitles_sandboxed = "Здесь недоступно: Flatpak не может записывать файлы рядом с вашими видео."
+osd_subtitles_not_saved = "Не удалось сохранить субтитры рядом с видео: папка доступна только для чтения."

@@ -149,6 +149,7 @@ pub fn end(guard: &Guard, app: &adw::Application, controller: &Controller) {
     if let Some(window) = app.active_window() {
         window.set_visible(false);
     }
+    crate::audio_mode::persist_audio_width();
     controller.save_on_close(geometry);
     app.quit();
 }
@@ -162,6 +163,7 @@ pub fn install(app: &adw::Application, controller: &Rc<Controller>) {
         let (guard, controller) = (guard.clone(), controller.clone());
         move |app| {
             if !guard.is_ending() {
+                crate::audio_mode::persist_audio_width();
                 controller.checkpoint(geometry_of(app));
             }
         }

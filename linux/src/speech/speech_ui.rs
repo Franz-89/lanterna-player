@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use gtk::glib;
+use lanterna_core::media::address;
 use lanterna_core::speech::catalog;
 use lanterna_core::{MediaInfo, SubtitleMode, TrackKind};
 
@@ -92,6 +93,8 @@ pub(crate) struct SpeechUi {
     local: bool,
     /// Tells the translations that follow the generated text when it grows.
     pub feed: Arc<Feed>,
+    /// The user was told that subtitles cannot be saved next to the video (once per session).
+    save_refusal_told: bool,
 }
 
 impl SpeechUi {
@@ -129,6 +132,7 @@ impl SpeechUi {
             audio: None,
             check_for: None,
             deleting: false,
+            save_refusal_told: false,
             local: false,
             feed: Arc::new(Feed::default()),
         }
@@ -297,11 +301,33 @@ impl Inner {
         )
     }
 
-    /// The labels of the menu follow the run (not while a menu is open: its model is swapped when it opens).
-    fn speech_menu_changed(self: &Rc<Self>) {
-        if !self.s.borrow().popover_open {
-            self.refresh_menu();
+    /// Whether the finished subtitles of `media` are saved next to it: the setting `wanted`, unless
+    /// the folder cannot be written (a Flatpak sees the user's folders read-only). Saying so is
+    /// done once, as the file would not appear and nothing else would tell.
+    pub(crate) fn save_next_to_video(
+        self: &Rc<Self>,
+        media: &Path,
+        wanted: bool,
+        tell: bool,
+    ) -> bool {
+        if !wanted {
+            return false;
         }
+        // An address has no folder, and a path whose folder is not there is not judged either.
+        let Some(folder) = media
+            .parent()
+            .filter(|d| address::from_path(media).is_none() && d.is_dir())
+        else {
+            return true;
+        };
+        let writable = crate::platform::sandbox::folder_is_writable(folder);
+        if !writable
+            && tell
+            && !std::mem::replace(&mut self.speech.borrow_mut().save_refusal_told, true)
+        {
+            self.osd_warning(|| i18n::text(Key::OsdSubtitlesNotSaved).to_string());
+        }
+        writable
     }
 
     /// The menu entry: start, or stop what runs.
@@ -344,7 +370,6 @@ impl Inner {
                         theme::OSD_HOLD,
                     );
                 }
-                self.speech_menu_changed();
             }
             SpeechEvent::Progress { session, percent } if self.speech_run_is(session) => {
                 let phase = self.speech.borrow_mut().run.as_mut().map(|run| {
@@ -354,7 +379,6 @@ impl Inner {
                 if let Some(Phase::Downloading(part)) = phase {
                     self.osd(move || download_text(part, percent), theme::OSD_HOLD);
                 }
-                self.speech_menu_changed();
             }
             SpeechEvent::Track {
                 session,
@@ -384,7 +408,6 @@ impl Inner {
                     }
                     Outcome::Cancelled | Outcome::Declined => {}
                 }
-                self.speech_menu_changed();
             }
             SpeechEvent::Ask { session, question } if question.translation => {
                 self.translate_ask(session, question)
@@ -473,7 +496,6 @@ impl Inner {
                 if let Some(Some((srt, language, stream))) = again {
                     self.speech_show_track(srt, language, stream, false);
                 }
-                self.refresh_menu_if_closed();
             }
             SpeechEvent::ModelsDeleted(result) => {
                 self.speech.borrow_mut().deleting = false;
@@ -491,12 +513,6 @@ impl Inner {
             }
             // Events of a run that is over.
             _ => {}
-        }
-    }
-
-    pub(crate) fn refresh_menu_if_closed(self: &Rc<Self>) {
-        if !self.s.borrow().popover_open {
-            self.refresh_menu();
         }
     }
 }

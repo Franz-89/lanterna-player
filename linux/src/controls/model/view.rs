@@ -53,7 +53,7 @@ impl Bar {
                 f(w);
             }
         };
-        let (play_icon_s, icon_s) = if self.audio {
+        let (play_icon_s, icon_s) = if self.mode() == BarMode::Compact {
             (20.0, 18.0)
         } else {
             (theme::BAR_ICON_SIZE, theme::PANEL_ICON_SIZE)
@@ -200,7 +200,7 @@ impl Bar {
             };
         });
         set(self, WidgetId::Info, &|w| {
-            w.enabled = v.has_media && v.profile.zoom_pan;
+            w.enabled = v.has_media && v.profile.image_pipeline;
             w.active = v.image_info_open;
             w.kind = Kind::Icon {
                 icon: Icon::Info,

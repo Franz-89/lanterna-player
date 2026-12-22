@@ -58,7 +58,7 @@ impl App {
     }
 
     pub(crate) fn open_gear(&mut self, by_keyboard: bool) {
-        if self.gear_open || self.win.is_pip() || self.win.audio || self.ui.is_none() {
+        if self.gear_open || self.win.is_pip() || !self.profile.gear || self.ui.is_none() {
             return;
         }
         let Some(load) = self.current_gear_load() else {

@@ -25,7 +25,7 @@ final class AudioWindowTests: XCTestCase {
         XCTAssertEqual(bar, CGRect(x: 160, y: 78, width: 484, height: 66))
         XCTAssertEqual(bar.maxY, 144, "the bar's bottom lines up with the cover's")
         let narrow = AudioGeometry.barWidth(client: CGSize(width: Theme.audioWindowMinW, height: 160))
-        for (item, r) in BarLayout.frames(width: narrow, mode: .audio) {
+        for (item, r) in BarLayout.frames(width: narrow, mode: .compact) {
             XCTAssertGreaterThanOrEqual(r.minX, 0, "\(item)")
             XCTAssertLessThanOrEqual(r.maxX, narrow, "\(item)")
             XCTAssertGreaterThanOrEqual(r.minY, 0, "\(item)")
@@ -35,7 +35,7 @@ final class AudioWindowTests: XCTestCase {
 
     func testAudioBarHasOnlyTheAudioControls() {
         let width = AudioGeometry.barWidth(client: CGSize(width: Theme.audioWindowDefaultW, height: 160))
-        let items = Set(BarLayout.frames(BarLayoutParams(width: width, mode: .audio, pipAllowed: false, volumeExpandT: 1)).keys)
+        let items = Set(BarLayout.frames(BarLayoutParams(width: width, mode: .compact, pipAllowed: false, volumeExpandT: 1)).keys)
         XCTAssertEqual(items, [.elapsed, .seek, .total, .previous, .playPause, .next, .mute, .volume])
     }
 
@@ -128,7 +128,9 @@ final class AudioWindowTests: XCTestCase {
     }
 
     func testNowPlayingReportsMusicWithArtistAndAlbum() {
-        let song = MediaSnapshot(hasMedia: true, title: "Brano", isAudio: true, artist: "Lei", album: "Disco", duration: 200)
+        let song = MediaSnapshot(
+            hasMedia: true, title: "Brano", artist: "Lei", album: "Disco", duration: 200,
+            profile: mediaProfile(kind: .audio, duration: 200, image: nil))
         let info = NowPlayingModel.info(for: song)
         XCTAssertEqual(info?[MPNowPlayingInfoPropertyMediaType] as? UInt, MPNowPlayingInfoMediaType.audio.rawValue)
         XCTAssertEqual(info?[MPMediaItemPropertyArtist] as? String, "Lei")

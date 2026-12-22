@@ -260,7 +260,7 @@ final class PhoneRemoteController {
             paused: !profile.playPause || s.paused,
             volume: s.volume, muted: s.muted, volumeEnabled: profile.volume && !controls.passthroughActive, volumeMax: controls.volumeRange,
             speed: s.speed, speedEnabled: profile.speed && !casting, fullscreen: controls.window.styleMask.contains(.fullScreen),
-            canFullscreen: media && !controls.isAudio, previous: media && controls.canStep(forward: false),
+            canFullscreen: media && profile.fullScreen, previous: media && controls.canStep(forward: false),
             next: media && controls.canStep(forward: true), audio: list(.audio), subtitles: list(.subtitle),
             audioId: s.audioTrack, subtitleId: s.subtitleTrack, skip: media ? skipOffer() : nil)
     }
@@ -291,10 +291,10 @@ final class PhoneRemoteController {
         thumbnailRequested = true
         let wanted = revision
         let path = info.path
-        let audio = info.kind == .audio
+        let artwork = info.profile.artwork
         let secs = max(info.duration * 0.1, 0)
         thumbnails.async { [pictures] in
-            guard remote.thumbnailWanted(revision: wanted), let image = pictures.image(of: path, audio: audio, at: secs) else { return }
+            guard remote.thumbnailWanted(revision: wanted), let image = pictures.image(of: path, artwork: artwork, at: secs) else { return }
             _ = remote.publishThumbnail(revision: wanted, path: image)
         }
     }
@@ -314,13 +314,16 @@ private final class Watcher: PhoneRemoteObserver, @unchecked Sendable {
     }
 }
 
-/// Makes the picture the phones show: the frame a tenth into a video, the cover of an audio file, with the background
-/// generator of `ThumbnailService`.
+/// Makes the picture the phones show: the frame a tenth into a video, the cover of an audio file (the profile's
+/// `artwork`), with the background generator of `ThumbnailService`.
 private final class PictureSource: @unchecked Sendable {
-    func image(of path: String, audio: Bool, at secs: Double) -> String? {
+    func image(of path: String, artwork: Artwork, at secs: Double) -> String? {
         do {
             return try ThumbnailService.shared.with(.background) {
-                audio ? try $0.coverArt(path: path) : try $0.thumbnailAt(path: path, secs: secs)
+                switch artwork {
+                case .cover: return try $0.coverArt(path: path)
+                case .frame: return try $0.thumbnailAt(path: path, secs: secs)
+                }
             }
         } catch is ThumbnailService.Unavailable {
             return nil

@@ -1,4 +1,5 @@
 use super::*;
+use lanterna_core::media::formats::MediaKind;
 
 #[test]
 fn insta360_notices_are_warnings_and_the_missing_twin_comes_first() {

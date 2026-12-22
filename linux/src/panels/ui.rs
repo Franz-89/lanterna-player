@@ -133,6 +133,13 @@ impl Inner {
 
     /// Builds the rows of the open settings panel again from `settings`; false when that panel is not showing.
     pub(crate) fn refresh_settings_rows_for(&self, settings: &Settings) -> bool {
+        // The disk and the memory are read only when there is a panel to show them.
+        let showing = self.layer.read(
+            |m| matches!(&m.panel, Some(Panel::Settings(s)) if s.kind == PanelKind::Settings),
+        );
+        if !showing {
+            return false;
+        }
         let speech_bytes = self.speech_space();
         let view = self.models_view_for(settings);
         self.layer.with(|m| {
@@ -244,7 +251,7 @@ impl Inner {
             .read(|m| matches!(&m.panel, Some(Panel::Gear(g)) if g.focus_visible))
             && self.s.borrow().wanted
             && !crate::pip::is_pip()
-            && !self.is_audio();
+            && self.profile().gear;
         self.s.borrow_mut().gear_status = None;
         self.layer.with(|m| m.panel_open = false);
         if gear_ring {

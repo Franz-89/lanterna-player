@@ -107,7 +107,7 @@ final class SeriesController {
 
     /// A new file is open: its skippable chapters, the next-episode trigger and the following episode.
     func fileLoaded(_ info: MediaInfo) {
-        let allowsSeries = mediaProfile(kind: info.kind, duration: info.duration, image: info.image).series
+        let allowsSeries = info.profile.series
         let segments = allowsSeries ? skipSegments(chapters: info.chapters, duration: info.duration) : []
         let trigger = allowsSeries ? nextEpisodeTrigger(segments: segments, duration: info.duration) : nil
         skip = SkipTracker(segments: segments, mode: skipMode)

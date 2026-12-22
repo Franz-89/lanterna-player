@@ -19,6 +19,7 @@ use crate::panels::settings::settings_panel::slideshow_interval_values;
 use crate::series::sleep::{LADDER, setting_text};
 use crate::strings::{self, Key};
 use lanterna_core::engine::player::{SECONDARY_SUBTITLE_MAX_POSITION, SECONDARY_SUBTITLE_POSITION};
+use lanterna_core::media::profile::BarSet;
 use lanterna_core::media::sleep::{SleepAction, SleepSetting};
 use lanterna_core::{ProjectionOverride, StereoLayout};
 
@@ -869,49 +870,53 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
         .collect();
     let spherical = projection_entries(s, true);
     let mut playback = Vec::new();
-    if s.profile.slideshow {
-        playback.extend([
-            plain(
-                Action::PreviousFile,
-                menu_keys(strings::acc_previous(), &[Command::PreviousFile], scope),
-                false,
-                s.has_previous,
-            ),
-            plain(
-                Action::NextFile,
-                menu_keys(strings::acc_next(), &[Command::NextFile], scope),
-                false,
-                s.has_next,
-            ),
-            plain(
-                Action::ToggleSlideshow,
-                menu_keys(
-                    strings::text(Key::Slideshow),
-                    &[Command::ToggleSlideshow],
-                    scope,
+    // The playback menu of a picture is its own; the bar tells which one the file has.
+    match s.profile.bar {
+        BarSet::Picture => {
+            playback.extend([
+                plain(
+                    Action::PreviousFile,
+                    menu_keys(strings::acc_previous(), &[Command::PreviousFile], scope),
+                    false,
+                    s.has_previous,
                 ),
-                s.slideshow,
-                s.has_media && (s.slideshow || s.playlist_count > 1),
-            ),
-        ]);
-        // The label says what the entry does now, so it carries no check.
-        if s.has_media && s.can_motion {
-            playback.push(plain(
-                Action::ToggleMotion,
-                menu_keys(
-                    strings::text(if s.motion {
-                        Key::MotionStop
-                    } else {
-                        Key::MotionPlay
-                    }),
-                    &[Command::ToggleMotion],
-                    scope,
+                plain(
+                    Action::NextFile,
+                    menu_keys(strings::acc_next(), &[Command::NextFile], scope),
+                    false,
+                    s.has_next,
                 ),
-                false,
-                true,
-            ));
+                plain(
+                    Action::ToggleSlideshow,
+                    menu_keys(
+                        strings::text(Key::Slideshow),
+                        &[Command::ToggleSlideshow],
+                        scope,
+                    ),
+                    s.slideshow,
+                    s.has_media && (s.slideshow || s.playlist_count > 1),
+                ),
+            ]);
+            // The label says what the entry does now, so it carries no check.
+            if s.has_media && s.can_motion {
+                playback.push(plain(
+                    Action::ToggleMotion,
+                    menu_keys(
+                        strings::text(if s.motion {
+                            Key::MotionStop
+                        } else {
+                            Key::MotionPlay
+                        }),
+                        &[Command::ToggleMotion],
+                        scope,
+                    ),
+                    false,
+                    true,
+                ));
+            }
+            playback.push(Entry::Separator);
         }
-        playback.push(Entry::Separator);
+        BarSet::Timeline | BarSet::Compact => {}
     }
     playback.extend([
         speed_submenu(s),
@@ -956,8 +961,10 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
             can.playlist,
         ),
     ]);
-    if !s.profile.slideshow {
+    if s.profile.intro_menu {
         playback.push(intro_submenu(&s.intro, scope));
+    }
+    if s.profile.sleep_timer {
         playback.push(sleep_submenu(&s.sleep, scope));
     }
     playback.push(plain(
@@ -985,6 +992,8 @@ pub fn build(s: &MenuState) -> Vec<Entry> {
     )];
     if s.profile.zoom_pan {
         video_items.push(zoom_submenu(s, scope));
+    }
+    if s.profile.image_pipeline {
         video_items.push(plain(
             Action::ShowImageInfo,
             menu_keys(

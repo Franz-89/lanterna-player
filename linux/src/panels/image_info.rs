@@ -20,9 +20,9 @@ use crate::panels::panel::Panel;
 use crate::panels::settings::{PanelKind, SettingsPanel};
 use crate::panels::statistics::read_is_current;
 
-/// The panel needs a picture: `zoom_pan` is the profile field that says one is open.
+/// The panel needs a picture of the engine's own pipeline, the one that has image details.
 fn offered(has_media: bool, profile: MediaProfile) -> bool {
-    has_media && profile.zoom_pan
+    has_media && profile.image_pipeline
 }
 
 impl Inner {

@@ -5,9 +5,9 @@ description: Context menu and application menus built from one plain-data model 
 tags: [menus, context-menu, menu-bar]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T16:14:38+01:00
+timestamp: 2026-12-22T17:12:34+01:00
 covers: [windows/src/menus.rs, windows/src/menus/**, macos/Sources/Lanterna/menus/**, macos/Tests/LanternaTests/menus/**, linux/src/menus.rs, linux/src/menus/**]
-src_hash: 0f0d27c7d11e
+src_hash: 78133c9aa0e0
 ---
 PURPOSE: every player action reachable by mouse or keyboard menu: tracks, subtitles, playback speed/repeat, video (aspect, rotate, 360), cast, speech, open/recent, settings, About, Picture-in-Picture. One model describes the entries as plain data, so structure, order, checks and enabled state are unit tested without a toolkit; each platform only renders it natively.
 ENTRY:
@@ -18,7 +18,7 @@ FLOW:
 1. App collects core gear inputs through `gear_menu_state`. `menu_state` adds context-menu data including delays, cast devices, audio devices and recents.
 2. Model code returns entries (`Entry` / `MenuEntry`: item with action, label, checked, enabled, key hint; submenu; separator). Windows Playback ▸ Chapters submenu and the gear panel's Chapters sub-panel list checked chapters bound to `loaded_at` for guarded seeking (`seek_loaded_file`), using one builder for checked state and chapter labels. Windows, Linux and macOS (context menu and a Playback ▸ Chapters submenu of the menu bar) append the start time to each chapter in the menus, not in the gear panel; the entries are off while casting and the submenu exists only for a file with chapters. Which chapter a jump goes to and which title is worth showing come from core/src/media/chapters/nav.rs (macOS through `ChapterText` and ffi/src/chapters.rs). `take_menu` sets `menu_open` only once a non-empty entry list is built.
 3. Platform renderer shows them; choosing returns an `Action` / `MenuAction` that the app executes (track pick, `SetAspect`, repeat mode...).
-4. Menus rebuild just before opening, so labels, checks and enabled state are current; after a language change they are rebuilt.
+4. Menus rebuild just before opening, so labels, checks and enabled state are current; after a language change they are rebuilt. Linux builds the model only at open (`refresh_menu_now`): progress, track and cast events do not touch it while it is closed, and an open menu keeps what it shows. The output device list comes from the controller's cache, read on the player queue at start and at each open, so the first open after a change may show the list of the one before. The Video submenu is on whenever Statistics is (a file is open, not in Picture-in-Picture), so music reaches it; its other entries stay off.
 DATA: fixed choices shared by all apps live in core (`SPEEDS` etc. in core/src/media/commands.rs); aspect list (Automatic, 16:9, 4:3, 21:9, 1:1; back to Automatic per file on Linux, kept across files on macOS), speeds 0.5..2.
 CONTRACT: key hints come from the shortcut table (`menu_keys` on Windows and Linux, `MenuKey.of(command)` → `KeyBindings.chord` on macOS). Order, labels and submenus share the same model conventions across platforms.
 RULES:
@@ -41,7 +41,7 @@ RULES:
 GOTCHAS:
 - Windows Playback groups "Series intro" (`intro_submenu`: mark start, mark end with the start time, forget) and "Sleep timer" (`sleep_submenu`: duration and action radios, remaining time while running) ahead of the phone remote entry.
 - `Action::DelayValue` / `.delayValue` is a display-only disabled line.
-- Linux `popover.rs` rebuilds the model on `watch_popover` open and `relabel_menus` on language change; stateful radio/check items are `GAction`s whose state is refreshed (`checked_targets`).
+- Linux `popover.rs` rebuilds the model when a menu opens (`refresh_menu_now`) and in `relabel_menus` on language change; stateful radio/check items are `GAction`s whose state is refreshed (`checked_targets`).
 - The Subtitles submenu on Linux is built as on Windows: tracks, Load, a primary Delay submenu (earlier, later, reset; title shows value and keys), Appearance (size, background, keep style), Second subtitle (tracks other than the primary, "Also show the original" for a translation, its own Delay and Position submenus, greyed without another track), Sync with audio (cancel with percent while running, Undo synchronization afterwards), then generation and translation. The original-show toggle is a stateful `show-original` action; delay and position entries are plain actions with an integer target (`sub-delay`, `secondary-delay`, `secondary-position`).
 - macOS: `MenuModel` is shared by bar and context menu, so a change there shows in both; `MenuModelTests` check structure.
 - macOS Playback ▸ Series intro is `MenuModel.intro` (same entries, order and enabled states as Windows; state from `SeriesController.introMenuState`; the start entry shows ⇧X in the context menu, the menu bar copy drops the key because a key equivalent there could only mark the start). Playback ▸ Sleep timer is `MenuModel.sleep` (always enabled, also in the context menu through `playbackExtras`); its state comes from `SeriesController.sleepMenuState`. Submenu parents cannot carry a key equivalent, so T is listed only in the shortcuts panel.

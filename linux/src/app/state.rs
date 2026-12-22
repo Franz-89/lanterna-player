@@ -14,6 +14,7 @@ use crate::panels::about::licences::Licences;
 use crate::theme;
 use adw::prelude::*;
 use gtk::{gdk, glib};
+use lanterna_core::media::profile::WindowLayout;
 use lanterna_core::{MediaProfile, Projection, ProjectionOverride, ViewState};
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
@@ -81,8 +82,9 @@ pub(crate) struct State {
     /// The open file, for the previews; None for a file without video.
     pub(crate) media_path: Option<std::path::PathBuf>,
     pub(crate) has_video: bool,
-    /// The open file is audio: the compact player window.
-    pub(crate) audio: bool,
+    /// The layout the controls and the window were set up for (`profile.layout` of the loaded file;
+    /// Full while empty). Set when the window enters or leaves the compact player.
+    pub(crate) layout: WindowLayout,
     /// What the kind of the open file allows; default while empty.
     pub(crate) profile: MediaProfile,
     pub(crate) thumb_aspect: f32,
@@ -183,14 +185,16 @@ pub(crate) struct State {
     pub(crate) pinch_last: f64,
     /// Origin of the clock of the drag samples.
     pub(crate) epoch: Instant,
-    /// Output devices the player listed when a menu last opened, as `(name, description)`.
-    pub(crate) audio_devices: Vec<(String, String)>,
     /// Makes the thumbnails of Continue watching; it lives only while the start screen shows.
     pub(crate) recent_thumbs: Option<ThumbWorker>,
     /// Size in pixels of the open video.
     pub(crate) video_size: (u32, u32),
     /// mpv's own subtitles are hidden and the layer draws them (a 360 video).
     pub(crate) sub_hidden: bool,
+    /// The timer that reads the subtitle text of a 360 video, while one runs.
+    pub(crate) sub_poll: Option<glib::SourceId>,
+    /// A read of that text is on its way.
+    pub(crate) sub_read: bool,
     /// The crop mpv was told to apply (the first eye of a stereo sphere) or restore.
     pub(crate) crop: Option<(u32, u32)>,
 }
@@ -319,7 +323,7 @@ impl Controls {
                 chapter_titles: Vec::new(),
                 media_path: None,
                 has_video: false,
-                audio: false,
+                layout: WindowLayout::Full,
                 profile: MediaProfile::default(),
                 thumb_aspect: 16.0 / 9.0,
                 thumbs: None,
@@ -363,9 +367,10 @@ impl Controls {
                 pinch_last: 1.0,
                 epoch: Instant::now(),
                 video_size: (0, 0),
-                audio_devices: Vec::new(),
                 recent_thumbs: None,
                 sub_hidden: false,
+                sub_poll: None,
+                sub_read: false,
                 crop: None,
                 dialog_open: false,
                 closing: false,

@@ -150,7 +150,7 @@ fn audio_controls_fit_at_minimum_and_wide_widths_without_video_buttons() {
     for width in [min_bar_w, default_bar_w, 460.0] {
         let layout = compute_layout_params(&LayoutParams {
             width,
-            mode: BarMode::Audio,
+            mode: BarMode::Compact,
             pip_allowed: false,
             cast: true,
             volume_expand_t: 1.0,
@@ -176,7 +176,7 @@ fn audio_controls_fit_at_minimum_and_wide_widths_without_video_buttons() {
     // The default audio window shows the whole row, left to right.
     let mut wide = compute_layout_params(&LayoutParams {
         width: default_bar_w,
-        mode: BarMode::Audio,
+        mode: BarMode::Compact,
         pip_allowed: false,
         cast: true,
         volume_expand_t: 1.0,
@@ -215,21 +215,21 @@ fn the_cast_button_shows_only_with_a_tv_and_never_squeezes_the_seek_bar() {
     }
     assert!(
         rect_of(
-            &compute_layout_with(900.0, BarMode::Full, true),
+            &compute_layout_with(900.0, BarMode::Timeline, true),
             WidgetId::Cast
         )
         .is_some()
     );
     assert!(
         rect_of(
-            &compute_layout_with(900.0, BarMode::Full, false),
+            &compute_layout_with(900.0, BarMode::Timeline, false),
             WidgetId::Cast
         )
         .is_none()
     );
     assert!(
         rect_of(
-            &compute_layout_with(theme::BAR_FULL_MIN_W, BarMode::Full, true),
+            &compute_layout_with(theme::BAR_FULL_MIN_W, BarMode::Timeline, true),
             WidgetId::Cast
         )
         .is_none(),
@@ -247,7 +247,7 @@ fn the_cast_button_shows_only_with_a_tv_and_never_squeezes_the_seek_bar() {
 #[test]
 fn previous_and_next_stay_in_the_bar_whatever_the_playlist() {
     for width in [960.0, 800.0, 700.0] {
-        let l = compute_layout(width, BarMode::Full);
+        let l = compute_layout(width, BarMode::Timeline);
         assert!(rect_of(&l, WidgetId::Previous).is_some(), "{width}");
         assert!(rect_of(&l, WidgetId::Next).is_some(), "{width}");
     }
@@ -491,7 +491,7 @@ fn fullscreen_audio_centres_a_big_cover_above_the_bar() {
 fn image_params(width: f32, play_pause: bool, timeline: bool) -> LayoutParams {
     LayoutParams {
         width,
-        mode: BarMode::Image,
+        mode: BarMode::Picture,
         play_pause,
         timeline,
         ..LayoutParams::default()
@@ -668,4 +668,13 @@ fn a_narrow_picture_bar_drops_the_motion_button_after_information_and_before_rot
         assert_eq!(step.as_slice(), &optional[i..], "step {i}");
     }
     assert!(order.len() > 5, "{order:?}");
+}
+
+#[test]
+fn the_bar_mode_follows_the_bar_of_the_profile() {
+    use lanterna_core::{MediaKind, MediaProfile};
+    let mode_of = |kind| BarMode::of(MediaProfile::for_kind(kind).bar);
+    assert_eq!(mode_of(MediaKind::Video), BarMode::Timeline);
+    assert_eq!(mode_of(MediaKind::Audio), BarMode::Compact);
+    assert_eq!(mode_of(MediaKind::Image), BarMode::Picture);
 }

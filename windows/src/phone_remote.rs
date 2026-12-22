@@ -233,7 +233,7 @@ impl App {
         };
         state.speed_enabled = self.profile.speed && !self.cast_active();
         state.fullscreen = self.win.fullscreen;
-        state.can_fullscreen = media && !self.win.audio;
+        state.can_fullscreen = media && self.profile.full_screen;
         state.previous = self.can_step_file(false);
         state.next = self.can_step_file(true);
         if media {
@@ -284,7 +284,7 @@ impl App {
                 RemoteCommand::Speed(v) if self.profile.speed && !self.cast_active() => {
                     self.set_speed(v)
                 }
-                RemoteCommand::Fullscreen if !self.win.audio => {
+                RemoteCommand::Fullscreen if self.profile.full_screen => {
                     self.execute(Command::ToggleFullscreen)
                 }
                 RemoteCommand::Skip if self.phone_skip().is_some() => {
