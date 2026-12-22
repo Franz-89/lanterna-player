@@ -11,9 +11,6 @@ pub const AUTO_ROTATE_DEG_PER_SEC: f64 = 20.0;
 /// A tick that comes later than this (a hidden window, a stalled host) advances the animations by this
 /// much only, so nothing jumps.
 const MAX_TICK_SECONDS: f64 = 0.1;
-/// The light stands over the viewer's shoulder: along the way back to the eye, a little up and to the left.
-const LIGHT_UP: f64 = 0.5;
-const LIGHT_LEFT: f64 = 0.4;
 
 /// What the view switches say, for the buttons and menu items of a host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -195,33 +192,9 @@ impl ModelView {
             view,
             projection: c.camera.projection_matrix(aspect, depth),
             eye: c.camera.eye_position(),
-            light: light_of(&view),
+            light: crate::model3d::light_for_view(&view),
             wireframe: c.wireframe,
         }
-    }
-}
-
-/// The unit vector from the model to the light for a camera with view matrix `view`.
-fn light_of(view: &crate::model3d::Mat4) -> [f32; 3] {
-    // The rows of the rotation part (column-major): screen right, screen up and the way back to the eye.
-    let row = |r: usize| {
-        [
-            f64::from(view[r]),
-            f64::from(view[4 + r]),
-            f64::from(view[8 + r]),
-        ]
-    };
-    let (right, up, back) = (row(0), row(1), row(2));
-    let v: [f64; 3] = std::array::from_fn(|k| back[k] + LIGHT_UP * up[k] - LIGHT_LEFT * right[k]);
-    let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-    if len > 0.0 && len.is_finite() {
-        [
-            (v[0] / len) as f32,
-            (v[1] / len) as f32,
-            (v[2] / len) as f32,
-        ]
-    } else {
-        [0.0, 0.0, 1.0]
     }
 }
 

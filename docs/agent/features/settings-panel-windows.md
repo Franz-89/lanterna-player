@@ -5,9 +5,9 @@ description: Windows settings overlay panel, its rows and changes, and the playb
 tags: [settings, windows, panel]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T15:57:43+01:00
+timestamp: 2026-12-22T19:50:29+01:00
 covers: [windows/src/panels/settings/**, windows/src/panels/settings.rs]
-src_hash: 1eec4e18a555
+src_hash: e3406e923b36
 ---
 PURPOSE: the in-window settings panel (overlay on the right edge, Ctrl+,) where Windows users edit `Settings`; every change applies at once and is saved. Windows-specific rows include updates and audio passthrough under Audio.
 ENTRY: `Ui::toggle_settings` / `open_settings` in `windows/src/panels/settings/settings_ui.rs`; panel model `settings_panel::SettingsPanel` in `settings_panel.rs`; rows built by `rows::*`, applied by `settings_panel::apply_change`.

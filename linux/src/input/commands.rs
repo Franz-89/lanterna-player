@@ -497,7 +497,7 @@ impl Inner {
                 p.zoom_pan
             }
             Command::RotateStep(_) => p.rotate,
-            Command::ShowImageInfo => p.image_pipeline,
+            Command::ShowImageInfo => p.info,
             // Whether this picture has a clip is checked where the clip is started.
             Command::ToggleMotion => p.image_pipeline,
             // Repeating a file and the statistics of the playback mean nothing for a 3D model.

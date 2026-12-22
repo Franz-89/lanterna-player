@@ -22,6 +22,7 @@ mod ply;
 mod resource;
 mod scan;
 mod scene;
+mod still;
 mod stl;
 mod texture;
 mod texture_stream;
@@ -31,13 +32,14 @@ use std::path::Path;
 pub use camera::OrbitCamera;
 pub use error::ModelError;
 pub use format::{EXTENSIONS, ModelFormat, format_of_path, sniff};
-pub use frame::{BACKGROUND, ModelFrame};
+pub use frame::{BACKGROUND, ModelFrame, light_for_view};
 pub use math::{DepthRange, Mat3, Mat4};
 pub use plan::{Blended, DrawPlan, Run};
 pub use scene::{
     AlphaMode, Bounds, Material, Part, Scene, Texture, TextureRef, TextureSource, TextureTransform,
     UpAxis, Vertex, Warning, Wrap,
 };
+pub use still::{MAX_SIDE as STILL_MAX_SIDE, StillImage, home_frame, render_frame, render_still};
 pub use texture::{DecodedTexture, decode_all, decode_texture};
 pub use texture_stream::{StreamedTexture, TextureStream, fit_to_limit};
 

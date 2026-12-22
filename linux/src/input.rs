@@ -154,6 +154,49 @@ pub enum Command {
 }
 
 impl Command {
+    /// True for the commands that do nothing for a 3D model and show nothing: they belong to a
+    /// video, a picture or the sound.
+    pub const fn is_inert_for_model(self) -> bool {
+        matches!(
+            self,
+            Command::TogglePause
+                | Command::SeekSecs(_)
+                | Command::SeekStep(_)
+                | Command::SeekPercent(_)
+                | Command::FrameOrMinute(_)
+                | Command::FrameStep(_)
+                | Command::VolumeStep(_)
+                | Command::ToggleMute
+                | Command::SpeedStep(_)
+                | Command::SpeedReset
+                | Command::NextChapter
+                | Command::PreviousChapter
+                | Command::SkipIntro
+                | Command::MarkIntro
+                | Command::CycleSleepTimer
+                | Command::ToggleSubtitles
+                | Command::CycleSubtitles
+                | Command::CycleAudio
+                | Command::SubtitleDelay(_)
+                | Command::AudioDelay(_)
+                | Command::ToggleClearerDialogue
+                | Command::CycleRepeat
+                | Command::RepeatAb
+                | Command::ToggleFillScreen
+                | Command::Screenshot
+                | Command::ShowStatistics
+                | Command::TogglePip
+                | Command::ZoomView(_)
+                | Command::ResetView
+                | Command::ToggleSlideshow
+                | Command::ImageToggleActualSize
+                | Command::ImageZoom(_)
+                | Command::ImageResetView
+                | Command::ToggleMotion
+                | Command::RotateStep(_)
+        )
+    }
+
     /// The scope a binding of this command has unless its row says another.
     pub const fn default_scope(self) -> KeyScope {
         match self {

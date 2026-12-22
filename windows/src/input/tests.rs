@@ -716,6 +716,21 @@ fn the_shortcuts_panel_lists_the_picture_information_under_images() {
 }
 
 #[test]
+fn i_opens_the_information_of_a_model_under_its_own_topic() {
+    strings::set_language(strings::Lang::En);
+    assert_eq!(
+        map_key(key('I'), NONE, false, MODEL),
+        Some(Command::ShowImageInfo)
+    );
+    let row = BINDINGS
+        .iter()
+        .find(|b| b.command == Command::ShowImageInfo && b.scope == MODEL)
+        .expect("a model binding");
+    assert_eq!(row.topic, Topic::Models);
+    assert_eq!(strings::text(row.text), "Information");
+}
+
+#[test]
 fn l_plays_the_motion_of_a_picture_and_keeps_its_other_meanings() {
     assert_eq!(
         map_key(key('L'), NONE, false, IMAGE),

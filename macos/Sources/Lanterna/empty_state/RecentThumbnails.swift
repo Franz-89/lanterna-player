@@ -30,9 +30,6 @@ final class RecentThumbnails: @unchecked Sendable {
     }
 
     private func image(_ path: String, _ position: Double) -> CGImage? {
-        // A file without artwork (a 3D model) is not opened by the thumbnail player.
-        if let kind = mediaKindOfPath(path: path),
-           mediaProfile(kind: kind, duration: 0, image: nil).artwork == .none { return nil }
         guard let file = try? ThumbnailService.shared.with(.background, { try $0.thumbnailAt(path: path, secs: position) }) else { return nil }
         let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
         guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: file) as CFURL, nil) else { return nil }

@@ -269,7 +269,7 @@ fn the_shortcuts_list_the_picture_information_under_images() {
     i18n::set_language(i18n::Lang::En);
     let row = BINDINGS
         .iter()
-        .find(|b| b.command == Command::ShowImageInfo)
+        .find(|b| b.command == Command::ShowImageInfo && b.scope == KeyScope::Image)
         .expect("a binding");
     assert_eq!(row.topic, Topic::Images);
     assert_eq!(i18n::text(row.text), "Image information");
@@ -890,6 +890,27 @@ fn the_model_keys_do_nothing_in_the_other_scopes() {
         Some(Command::ImageZoom(1))
     );
     assert_eq!(map_key(Key::Space, NONE, false), Some(Command::TogglePause));
+}
+
+#[test]
+fn i_opens_the_information_in_the_model_scope_under_its_own_topic() {
+    i18n::set_language(i18n::Lang::En);
+    assert_eq!(
+        map_model_key(c('i'), NONE, false),
+        Some(Command::ShowImageInfo)
+    );
+    let row = BINDINGS
+        .iter()
+        .find(|b| b.command == Command::ShowImageInfo && b.scope == KeyScope::Model)
+        .expect("a binding");
+    assert_eq!(row.topic, Topic::Model);
+    assert_eq!(i18n::text(row.text), "Information");
+    assert_eq!(
+        tooltip_key(Command::ShowImageInfo, KeyScope::Model).as_deref(),
+        Some("i")
+    );
+    // The video scope keeps I for picture-in-picture.
+    assert_eq!(map_key(c('i'), NONE, false), Some(Command::TogglePip));
 }
 
 #[test]

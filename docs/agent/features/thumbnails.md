@@ -1,24 +1,25 @@
 ---
 type: Agent Card
 title: Seek thumbnails
-description: Seek-bar preview thumbnails and audio cover art made by a second headless mpv, cached as JPEG per file and 5 s bucket, with cache pruning.
+description: Seek-bar preview thumbnails and audio cover art made by a second headless mpv, plus the CPU still of a 3D model, cached as JPEG per file, with cache pruning.
 tags: [thumbnails, cache, controls]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T19:06:53+01:00
+timestamp: 2026-12-22T19:50:29+01:00
 covers: [core/src/common/file_cache.rs, core/src/common/file_cache/**, core/src/media/thumbnails.rs, core/src/media/thumbnails/**, macos/ffi/src/thumbnail.rs, windows/src/controls/thumb.rs, linux/src/controls/thumb/**, linux/src/controls/thumb.rs]
-src_hash: 730d212e12ef
+src_hash: cdc7d2c9a4ee
 ---
-PURPOSE: hovering the seek bar shows the frame at that time; the start screen's "Continue watching" rows, the audio window and OS now-playing artwork show a picture of the file. One generator in core serves every app, so frames are cached on disk and reused across sessions.
+PURPOSE: hovering the seek bar shows the frame at that time; the start screen's "Continue watching" rows, the audio window and OS now-playing artwork show a picture of the file (for a 3D model, the default view drawn by core's CPU renderer). One generator in core serves every app, so frames are cached on disk and reused across sessions.
 ENTRY: `ThumbnailGenerator::{new, thumbnail_at, cover_art, shutdown}` (`core/src/media/thumbnails.rs`); macOS FFI object of the same name (`macos/ffi/src/thumbnail.rs`); app workers `ThumbWorker` in `windows/src/controls/thumb.rs` and `linux/src/controls/thumb.rs`; Mac callers `macos/Sources/Lanterna/controls/SeekPreview.swift` (+ `ThumbnailLoader.swift`), `empty_state/RecentThumbnails.swift`, `video/ArtworkGenerator.swift`.
 FLOW:
-1. `new(lib, cache_dir)`: creates `<cache>/.work-<pid>-<n>`, starts a headless mpv (`vo=image`, JPEG quality 80, `vf=scale=320:-2`, `frames=1`, `hr-seek=no`, `ao=null`, `hwdec=no`) and one worker thread `lanterna-thumbs`. Missing image VO → `CoreError::Unsupported`.
+1. `new(lib, cache_dir)`: starts the worker thread `lanterna-thumbs` only. The headless mpv (`vo=image`, JPEG quality 80, `vf=scale=320:-2`, `frames=1`, `hr-seek=no`, `ao=null`, `hwdec=no`) and its scratch folder `<cache>/.work-<pid>-<n>` are made by the worker at the first job that needs mpv (`Engine::mpv`); a failure is remembered and every mpv job returns it (missing image VO → `CoreError::Unsupported`), `new` never fails for it. A generator that only serves models never starts mpv.
 2. The worker first runs `cache::tidy(cache_dir)` (before any job), then loops over jobs.
-3. `thumbnail_at(path, secs)`: invalid or negative time → error; time floored to a bucket of `BUCKET_SECS` = 5 s on the playback timeline. `Recording::part_at` converts a joined recording's bucket to its on-disk primary part and local seek time. Output `<cache>/<source file_key or address hash>/<local time><version tag>.jpg`; an existing file is returned without a job.
+3. `thumbnail_at(path, secs)`: invalid or negative time → error; a 3D model file (`formats::is_model_file`, local) takes the model path (step 8) and ignores the time; time floored to a bucket of `BUCKET_SECS` = 5 s on the playback timeline. `Recording::part_at` converts a joined recording's bucket to its on-disk primary part and local seek time. Output `<cache>/<source file_key or address hash>/<local time><version tag>.jpg`; an existing file is returned without a job.
 4. A job plays one frame (`loadfile … start=<local time>`), applying the camera filter to the selected part. The VO writes a JPEG into the work dir (highest-numbered file wins), which is moved to the cache name. Wait limits: job 15 s, caller 30 s.
 5. A new request for the same file cancels older queued ones (`CoreError::Cancelled`). Windows keeps the latest local request and one latest phone request in the same worker.
 6. `cover_art(path)`: embedded cover, else sibling `cover|folder|front|albumart` + `.jpg/.jpeg/.png`; cached as `cover.jpg`; `None` for video and for audio without cover; a file whose profile `artwork` is not `Cover` goes to the video path.
 7. Insta360/DJI files get a front-lens 16:9 crop filter (`thumbnail_version_tag`: `-i360v1`, `-osvv3` for `.osv`) so pictures made by older filters are not served; bump the tag whenever the filter changes.
+8. A model picture (`produce_model`, same worker, one file at a time, no mpv job): refused above `MAX_MODEL_BYTES` (300 MB, `Unsupported`), `model3d::load`, `model3d::render_still` at 320 x 180 (the default view; features/model3d-view), JPEG quality 80, written beside its name and renamed. Cache name `<file_key>/model-m3dv1.jpg` (`MODEL_FILE`; bump the tag when the renderer's look changes); `file_key` holds size and mtime, so a changed file gets a new folder. Cancellation: queued older requests of a path are `Cancelled` as for video, and `stop` is checked between size check, load and encode (the load itself is not interrupted). A panic in a loader or the renderer is caught and returned as `InvalidModel`. `cover_art` of a model is `None`.
 DATA: cache folder per platform: Windows `%LOCALAPPDATA%\Lanterna\thumbnails` (data dir fallback), macOS `~/Library/Caches/Lanterna/thumbnails`, Linux `<data dir>/thumbnails`. One folder per media file named by `file_key` (16 hex digits), plus `.work-*` scratch folders.
 CONTRACT: apps decode the JPEG themselves: Windows WIC → premultiplied BGRA for Direct2D; Linux GDK pixbuf → BGRA (covers shrunk while decoding, cut to central square); macOS ImageIO `CGImage`. `ThumbResult` frames carry the requested `secs`.
 RULES:
@@ -40,6 +41,6 @@ GOTCHAS:
 - `linux/src/controls/thumb.rs`: after the generator failed to start the worker answers nothing and does not load libmpv again (`unavailable()`).
 - `linux/src/controls/thumb.rs` also holds the `Latest<T>` slot and a 48-texture LRU (`ThumbCache`) keyed by bucket.
 - `ThumbWorker::request_remote` makes the frame or cover the phone remote shows; the newest request wins and the core drops it if the file or the session changed (`RemoteThumbnail::is_current`).
-- A file whose profile has `Artwork::None` (a 3D model) is skipped by every thumbnail job (recent rows on Windows, Linux and macOS, MPRIS art on Linux, phone remote on macOS): the generator never opens it.
+- A 3D model's profile has `Artwork::Frame`: recent rows (all apps), MPRIS art, Now Playing and the phone remote ask `thumbnail_at(path, 0)` like for a video and get the CPU still; its seek preview stays off (`seek_preview` false).
 CHANGE: new mpv option or filter → `ThumbnailGenerator::new` / worker; cache limits → `cache.rs` constants and `cache/tests.rs`; new consumer → own generator + decode on a background thread. Verify `cargo test -p lanterna-core media::thumbnails` (integration needs libmpv).
 SEE: features/network-playback, features/controls-bottom-bar, features/empty-state, features/audio-mode, features/media-session, features/camera-formats, integrations/libmpv-api

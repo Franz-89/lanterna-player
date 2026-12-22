@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use gtk::prelude::*;
 use gtk::{gio, glib};
 use lanterna_core::media::address;
-use lanterna_core::media::profile::Artwork;
+use lanterna_core::media::profile::{Artwork, Renderer};
 use lanterna_core::{MediaInfo, MediaProfile, ThumbnailGenerator, engine::mpv::MpvLib};
 
 use crate::app::controller::{Controller, Update};

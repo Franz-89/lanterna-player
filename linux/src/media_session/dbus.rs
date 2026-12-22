@@ -530,15 +530,17 @@ impl Inner {
             }
             return;
         }
-        // No artwork (a 3D model): nothing asks mpv for a picture.
-        if artwork == Artwork::None {
-            return;
-        }
         // A network address has no preview picture.
         if is_address {
             return;
         }
-        let Some(secs) = art_seconds(info.duration).filter(|_| info.video_width > 0) else {
+        // A 3D model has no timeline: its one still is made at 0.
+        let secs = if MediaProfile::for_info(info).renderer == Renderer::Model {
+            Some(0.0)
+        } else {
+            art_seconds(info.duration).filter(|_| info.video_width > 0)
+        };
+        let Some(secs) = secs else {
             return;
         };
         let (libmpv, dir, file) = (

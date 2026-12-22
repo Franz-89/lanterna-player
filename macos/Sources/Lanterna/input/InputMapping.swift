@@ -64,7 +64,7 @@ enum KeyAction: Equatable {
     case imageResetView
     /// R / ⇧R (images): a quarter turn clockwise (+1) or counterclockwise (−1).
     case rotateStep(Int)
-    /// I (images): opens or closes the information panel of the picture.
+    /// I (images and 3D models): opens or closes the information panel of the picture or the model.
     case showImageInfo
     /// L (images with a clip): plays the motion of a photo once, or brings the picture back.
     case toggleMotion
@@ -78,13 +78,14 @@ enum KeyAction: Equatable {
     case toggleWireframe
 
     /// The mode the key acts in: images and models have their own keys, video and the empty window the timed ones; the
-    /// look keys work on any picture shown as 360 and turn a model.
+    /// look keys work on any picture shown as 360 and turn a model. `showImageInfo` is `.any` because it is the key of
+    /// both an image and a model; only `imageAction` and `modelAction` produce it, and video's I stays Picture-in-Picture.
     var scope: KeyScope {
         switch self {
-        case .toggleSlideshow, .imageToggleActualSize, .imageZoom, .imageResetView, .rotateStep, .showImageInfo, .toggleMotion: .image
+        case .toggleSlideshow, .imageToggleActualSize, .imageZoom, .imageResetView, .rotateStep, .toggleMotion: .image
         case .modelZoom, .modelResetView, .toggleTurntable, .toggleWireframe: .model
         case .togglePause, .toggleFullscreen, .leaveFullscreen, .frameOrMinute, .frameStep, .nextFile, .previousFile,
-             .pasteAddress, .showContextMenu, .look: .any
+             .pasteAddress, .showContextMenu, .look, .showImageInfo: .any
         default: .timed
         }
     }
@@ -173,8 +174,9 @@ enum KeyMap {
         }
     }
 
-    /// The keys of 3D models: previous and next model, the turntable, zoom, the first view and the wireframe. They shadow
-    /// the keys of the same name in video (arrows, Space, + and −). The look keys (⌥ + arrows) are the common ones.
+    /// The keys of 3D models: previous and next model, the turntable, zoom, the first view, the wireframe and the
+    /// information. They shadow the keys of the same name in video (arrows, Space, + and −). The look keys (⌥ + arrows)
+    /// are the common ones.
     private static func modelAction(keyCode: UInt16, characters: String?, modifiers mods: NSEvent.ModifierFlags) -> KeyAction? {
         let plain = mods.isEmpty
         if plain {
@@ -193,7 +195,11 @@ enum KeyMap {
         case "-", "_": return .modelZoom(steps: -1)
         default: break
         }
-        return plain && key == "w" ? .toggleWireframe : nil
+        switch key {
+        case "w": return plain ? .toggleWireframe : nil
+        case "i": return plain ? .showImageInfo : nil
+        default: return nil
+        }
     }
 
     private static func commonAction(

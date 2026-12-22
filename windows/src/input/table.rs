@@ -823,6 +823,14 @@ pub static BINDINGS: &[Binding] = &[
         Text::ModelAutoRotate,
     ),
     row(
+        letter('I'),
+        Plain,
+        Model,
+        C::ShowImageInfo,
+        T::Models,
+        Text::ImageInfo,
+    ),
+    row(
         letter('W'),
         Plain,
         Model,

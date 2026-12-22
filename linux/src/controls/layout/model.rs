@@ -10,12 +10,12 @@ struct Shown {
     reset: bool,
     turntable: bool,
     wireframe: bool,
+    info: bool,
 }
 
 /// The bar of a 3D model, as wide as what it holds and left to right: previous, next, reset view,
-/// turntable, wireframe and full screen (the information button of the model goes between wireframe
-/// and full screen once the panel exists). When the bar narrows the optional controls go in a fixed
-/// order: wireframe, turntable, reset view, previous and next together.
+/// turntable, wireframe, information and full screen. When the bar narrows the optional controls go
+/// in a fixed order: information, wireframe, turntable, reset view, previous and next together.
 pub(super) fn compute_model_layout(p: &LayoutParams) -> (f32, Vec<(WidgetId, Rect)>) {
     use theme::*;
     let cy = p.mode.height() / 2.0;
@@ -25,16 +25,24 @@ pub(super) fn compute_model_layout(p: &LayoutParams) -> (f32, Vec<(WidgetId, Rec
         reset: true,
         turntable: true,
         wireframe: true,
+        info: true,
     };
     let required = |s: Shown| -> f32 {
         let left = if s.skip { 2.0 * btn_s + btn_gap } else { 0.0 };
         // Full screen is always there.
-        let count = 1 + usize::from(s.reset) + usize::from(s.turntable) + usize::from(s.wireframe);
+        let count = 1
+            + usize::from(s.reset)
+            + usize::from(s.turntable)
+            + usize::from(s.wireframe)
+            + usize::from(s.info);
         let right = count as f32 * btn_s + (count - 1) as f32 * btn_gap;
         let between = if s.skip { group_gap } else { 0.0 };
         pad + left + between + right + pad
     };
     let fits = |s: Shown| required(s) <= p.width + 0.01;
+    if shown.info && !fits(shown) {
+        shown.info = false;
+    }
     if shown.wireframe && !fits(shown) {
         shown.wireframe = false;
     }
@@ -61,6 +69,7 @@ pub(super) fn compute_model_layout(p: &LayoutParams) -> (f32, Vec<(WidgetId, Rec
         (shown.reset, WidgetId::ResetView),
         (shown.turntable, WidgetId::Turntable),
         (shown.wireframe, WidgetId::Wireframe),
+        (shown.info, WidgetId::Info),
         (true, WidgetId::Fullscreen),
     ];
     for (_, id) in right.into_iter().filter(|(on, _)| *on) {

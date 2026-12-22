@@ -35,6 +35,8 @@ final class SettingsController: NSObject {
     var onLanguageChanged: (() -> Void)?
     /// Called after a setting changed and was saved, with the row that changed.
     var onSettingChanged: ((SettingsRowID) -> Void)?
+    /// Whether the open file is a 3D model: the shortcuts panel lists the keys of what is open.
+    var modelOpen: () -> Bool = { false }
     /// The bytes the speech models use, for their row.
     var speechRows: (() -> UInt64)?
     /// A button of an action row was pressed.

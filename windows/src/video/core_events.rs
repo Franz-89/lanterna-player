@@ -308,8 +308,14 @@ impl App {
         let cover_path = (covers && lanterna_core::media::address::parse(&info.path).is_err())
             .then(|| PathBuf::from(&info.path));
         let insta360_notice = insta360_notice(&info);
+        // The shortcuts panel lists what acts on the open kind of file: it closes when that changes.
+        let model_changed = (self.profile.keys == lanterna_core::media::profile::KeyScope::Model)
+            != (profile.keys == lanterna_core::media::profile::KeyScope::Model);
         self.profile = profile;
         self.info = Some(info);
+        if model_changed && self.shortcuts_open {
+            self.close_settings();
+        }
         self.sync_hdr_screen();
         self.image_info_loaded();
         self.subtitle_sync.prefs = Default::default();

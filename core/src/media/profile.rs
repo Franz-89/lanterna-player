@@ -42,12 +42,10 @@ impl BarSet {
 /// receiver.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Artwork {
-    /// A frame of the file itself (a seek preview, or the picture).
+    /// A frame of the file itself (a seek preview, the picture, or the still view of a 3D model that core draws).
     Frame,
     /// The cover art of the file or of its folder.
     Cover,
-    /// None: the file has no picture mpv could make (a 3D model), so nothing asks mpv for one.
-    None,
 }
 
 /// How the OS media controls present the file.
@@ -138,6 +136,8 @@ pub struct MediaProfile {
     /// The engine draws the file with its own picture pipeline (decoded in core, shown by the image view)
     /// instead of mpv's video output.
     pub image_pipeline: bool,
+    /// The information panel is offered (a picture or a 3D model: `Player::image_info`).
+    pub info: bool,
     /// How much of the screen the window takes.
     pub layout: WindowLayout,
     /// Which engine opens and draws the file.
@@ -190,6 +190,7 @@ impl MediaProfile {
         intro_menu: true,
         picture: true,
         image_pipeline: false,
+        info: false,
         layout: WindowLayout::Full,
         renderer: Renderer::Mpv,
         bar: BarSet::Timeline,
@@ -230,6 +231,7 @@ impl MediaProfile {
         intro_menu: true,
         picture: false,
         image_pipeline: false,
+        info: false,
         layout: WindowLayout::Compact,
         renderer: Renderer::Mpv,
         bar: BarSet::Compact,
@@ -270,6 +272,7 @@ impl MediaProfile {
         intro_menu: false,
         picture: true,
         image_pipeline: true,
+        info: true,
         layout: WindowLayout::Full,
         renderer: Renderer::Mpv,
         bar: BarSet::Picture,
@@ -312,11 +315,12 @@ impl MediaProfile {
         intro_menu: false,
         picture: false,
         image_pipeline: false,
+        info: true,
         layout: WindowLayout::Full,
         renderer: Renderer::Model,
         bar: BarSet::Model,
         keys: KeyScope::Model,
-        artwork: Artwork::None,
+        artwork: Artwork::Frame,
         session: SessionKind::Picture,
         resume: ResumePolicy::Never,
         history: true,
@@ -392,6 +396,16 @@ impl KeyScope {
                 | (Self::Image, Self::Image)
                 | (Self::Model, Self::Model)
         )
+    }
+
+    /// True when a shortcut of this scope is listed in the shortcuts panel: while a 3D model is open the
+    /// `Any` and `Model` ones, otherwise every one but the `Model` ones.
+    pub const fn listed(self, model_open: bool) -> bool {
+        if model_open {
+            matches!(self, Self::Any | Self::Model)
+        } else {
+            !matches!(self, Self::Model)
+        }
     }
 
     /// True when two binding scopes can both be active at the same time.
@@ -676,7 +690,7 @@ mod tests {
         assert_eq!(video.artwork, Artwork::Frame);
         assert_eq!(video.session, SessionKind::Video);
         assert_eq!(video.resume, ResumePolicy::Rules);
-        assert!(video.picture && !video.image_pipeline);
+        assert!(video.picture && !video.image_pipeline && !video.info);
         assert!(video.history && video.full_screen && video.gear && video.display_awake);
 
         let audio = MediaProfile::for_kind(MediaKind::Audio);
@@ -686,7 +700,7 @@ mod tests {
         assert_eq!(audio.artwork, Artwork::Cover);
         assert_eq!(audio.session, SessionKind::Music);
         assert_eq!(audio.resume, ResumePolicy::LongOnly);
-        assert!(!audio.picture && !audio.image_pipeline);
+        assert!(!audio.picture && !audio.image_pipeline && !audio.info);
         assert!(audio.history && !audio.full_screen && !audio.gear && !audio.display_awake);
 
         let image = MediaProfile::for_kind(MediaKind::Image);
@@ -696,7 +710,7 @@ mod tests {
         assert_eq!(image.artwork, Artwork::Frame);
         assert_eq!(image.session, SessionKind::Picture);
         assert_eq!(image.resume, ResumePolicy::Never);
-        assert!(image.picture && image.image_pipeline);
+        assert!(image.picture && image.image_pipeline && image.info);
         assert!(!image.history && image.full_screen && image.gear && image.display_awake);
     }
 
@@ -749,11 +763,12 @@ mod tests {
         assert_eq!(model.layout, WindowLayout::Full);
         assert_eq!(model.bar, BarSet::Model);
         assert_eq!(model.keys, KeyScope::Model);
-        assert_eq!(model.artwork, Artwork::None);
+        assert_eq!(model.artwork, Artwork::Frame);
         assert_eq!(model.session, SessionKind::Picture);
         assert_eq!(model.resume, ResumePolicy::Never);
         assert!(model.history && model.full_screen && model.auto_hide);
         assert!(!model.gear && !model.display_awake && !model.picture && !model.image_pipeline);
+        assert!(model.info);
         assert!(
             !model.subtitles
                 && !model.seek_preview

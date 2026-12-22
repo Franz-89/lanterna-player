@@ -425,10 +425,6 @@ fn run(shared: &Shared, libmpv: &Path, cache_dir: &Path) {
                     }
                     let artwork =
                         MediaProfile::for_kind(formats::playback_kind_of_path(&path)).artwork;
-                    // A file without artwork (a 3D model) is not opened by the thumbnail player.
-                    if artwork == Artwork::None {
-                        continue;
-                    }
                     let cover = artwork == Artwork::Cover;
                     let produced = if cover {
                         g.cover_art(&path)

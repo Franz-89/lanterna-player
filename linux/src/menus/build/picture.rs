@@ -197,6 +197,18 @@ pub(super) fn model_playback(s: &MenuState, scope: KeyScope) -> Vec<Entry> {
             on,
             None,
         ),
+        // The information panel of the model, with the key where it acts (I is Picture-in-Picture
+        // in the other scopes).
+        plain(
+            Action::ShowImageInfo,
+            if scope == KeyScope::Model {
+                menu_keys_in(i18n::text(Key::ImageInfo), &[Command::ShowImageInfo], scope)
+            } else {
+                i18n::text(Key::ImageInfo).to_owned()
+            },
+            s.has_media && s.profile.info && !s.pip,
+            None,
+        ),
         Entry::Separator,
     ]
 }

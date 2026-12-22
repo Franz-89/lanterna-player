@@ -39,6 +39,7 @@ impl Inner {
                 self.menus_file_changed();
                 self.statistics_file_changed();
                 self.image_info_file_changed();
+                self.shortcuts_file_changed();
             }
             Update::Statistics {
                 token,

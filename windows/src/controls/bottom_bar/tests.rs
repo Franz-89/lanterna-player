@@ -1175,19 +1175,21 @@ fn the_model_bar_is_as_wide_as_its_content_and_lists_the_buttons_in_order() {
             WidgetId::ResetView,
             WidgetId::Turntable,
             WidgetId::Wireframe,
+            WidgetId::Info,
             WidgetId::Fullscreen,
         ]
     );
     // Content only: the bar is not stretched to the room it was given.
-    assert!(bar_w < 400.0, "{bar_w}");
+    assert!(bar_w < 450.0, "{bar_w}");
     assert_row_fits(bar_w, l.iter());
     let xs: Vec<f32> = l.iter().map(|(_, r)| r.x).collect();
     assert!(xs.windows(2).all(|p| p[0] < p[1]), "{xs:?}");
 }
 
 #[test]
-fn a_narrow_model_bar_hides_wireframe_turntable_reset_then_previous_and_next() {
+fn a_narrow_model_bar_hides_info_wireframe_turntable_reset_then_previous_and_next() {
     let watched = [
+        WidgetId::Info,
         WidgetId::Wireframe,
         WidgetId::Turntable,
         WidgetId::ResetView,

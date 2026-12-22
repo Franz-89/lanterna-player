@@ -695,6 +695,97 @@ fn a_back_facing_triangle_is_not_black_and_blending_mixes_with_the_background() 
     canvas.delete(gl);
 }
 
+/// The CPU still picture (`model3d::render_frame`, what the recent list shows for a model) copies the
+/// shader's lighting: two spheres, a rough one and a metal one, must look like the GPU's picture.
+#[test]
+fn the_cpu_still_looks_like_the_gpu_picture() {
+    let context = context_or_skip!();
+    let gl = &context.gl;
+    let (w, h) = (160u32, 90u32);
+    let canvas = Canvas::new(gl, w, h);
+    let (rings, segments) = (40usize, 64usize);
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+    let mut parts = Vec::new();
+    for (k, centre) in [-1.3f32, 1.3].into_iter().enumerate() {
+        let base = vertices.len() as u32;
+        let first_index = indices.len() as u32;
+        for r in 0..=rings {
+            let phi = std::f32::consts::PI * r as f32 / rings as f32;
+            for sg in 0..=segments {
+                let theta = std::f32::consts::TAU * sg as f32 / segments as f32;
+                let n = [phi.sin() * theta.cos(), phi.cos(), phi.sin() * theta.sin()];
+                vertices.push(Vertex {
+                    position: [centre + n[0], n[1], n[2]],
+                    normal: n,
+                    uv: [0.0; 2],
+                    color: [255; 4],
+                });
+            }
+        }
+        for r in 0..rings as u32 {
+            for sg in 0..segments as u32 {
+                let a = base + r * (segments as u32 + 1) + sg;
+                let b = a + segments as u32 + 1;
+                indices.extend([a, b, a + 1, a + 1, b, b + 1]);
+            }
+        }
+        parts.push(Part {
+            first_index,
+            index_count: indices.len() as u32 - first_index,
+            material: Some(k as u32),
+        });
+    }
+    let materials = vec![
+        Material::default(),
+        Material {
+            base_color: [0.9, 0.55, 0.2, 1.0],
+            metallic: 1.0,
+            roughness: 0.3,
+            ..Material::default()
+        },
+    ];
+    let mut scene = scene_of(vertices, indices, materials);
+    scene.parts = parts;
+    let frame = orbit_frame(&scene, f64::from(w) / f64::from(h), false);
+
+    // SAFETY: the context is current on this thread for the whole test.
+    let gpu = unsafe {
+        let mut renderer = GlRenderer::new(context.proc()).expect("renderer");
+        renderer.set_scene(&scene).unwrap();
+        renderer.draw(&frame, canvas.id(), w, h).unwrap();
+        let pixels = canvas.read(gl);
+        renderer.delete();
+        pixels
+    };
+    canvas.delete(gl);
+    let cpu = model3d::render_frame(&scene, &frame, w, h);
+
+    let (mut total, mut far, mut lit) = (0u64, 0usize, 0usize);
+    for y in 0..h {
+        for x in 0..w {
+            let g = pixel(&gpu, w, x, h - 1 - y);
+            let c = &cpu.rgb[((y * w + x) * 3) as usize..][..3];
+            let worst = (0..3)
+                .map(|k| (i32::from(g[k]) - i32::from(c[k])).abs())
+                .max()
+                .unwrap();
+            total += (0..3)
+                .map(|k| (i32::from(g[k]) - i32::from(c[k])).unsigned_abs() as u64)
+                .sum::<u64>();
+            far += usize::from(worst > 40);
+            lit += usize::from(!near(g, background_bytes(), 3));
+        }
+    }
+    let mean = total as f64 / f64::from(w * h * 3);
+    eprintln!(
+        "cpu against gpu: mean difference {mean:.2}, {far} pixels off by more than 40, {lit} lit"
+    );
+    assert!(lit > 1500, "the spheres are on the picture");
+    assert!(mean < 3.0, "mean difference {mean:.2}");
+    assert!(far * 50 < lit, "{far} of {lit} lit pixels are far off");
+}
+
 #[test]
 fn a_texture_bigger_than_the_gpu_takes_is_shrunk_not_refused() {
     let context = context_or_skip!();

@@ -5,9 +5,9 @@ description: The Rust crate lanterna-ffi that exposes core to the Swift app thro
 tags: [uniffi, ffi, swift, macos]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T19:06:53+01:00
+timestamp: 2026-12-22T19:50:29+01:00
 covers: [macos/ffi/src/subtitles.rs, macos/ffi/tests/series_intro.rs, macos/ffi/src/lib.rs, macos/ffi/src/error.rs, macos/ffi/src/listener.rs, macos/ffi/src/mirror.rs, macos/ffi/src/sync.rs, macos/ffi/src/player.rs, macos/ffi/src/playback.rs, macos/ffi/src/media.rs, macos/ffi/src/model.rs, macos/ffi/src/model_render.rs, macos/ffi/src/functions.rs, macos/ffi/src/functions/**, macos/ffi/src/strings.rs, macos/ffi/src/strings/**, macos/ffi/src/cast.rs, macos/ffi/src/cast/**, macos/ffi/tests/**, macos/ffi/tools/**, macos/ffi/src/chapters.rs]
-src_hash: c9cb0ee67e9c
+src_hash: 64079929008f
 ---
 PURPOSE: Only macOS reaches core through a language bridge (Windows and Linux are Rust and call core directly). `lanterna-ffi` wraps core with UniFFI proc macros (no UDL) so Swift sees plain records, enums, objects and callback protocols, while core stays free of UniFFI. Everything Swift can call is listed here.
 ENTRY: `macos/ffi/src/lib.rs` (module list, `uniffi::setup_scaffolding!()`, re-exports); Swift side: generated `lanterna_ffi.swift` imported as module `LanternaCore` (never committed, see system/build-macos)
@@ -18,6 +18,7 @@ FLOW:
 4. Core callbacks arrive on core threads and call straight into Swift: Swift hops to the main thread (system/threading).
 5. Other objects: `ThumbnailGenerator(libmpvPath:cacheDir:)` (own `MpvLib::load`; `dlopen` is ref-counted so the second load is cheap), `RecentHistory` (`recent.rs`, recent files; blocking, call off the main thread), `RecentTracking` (`recent_tracking.rs`, the core recent tracker: what to save and when; the app passes `now` in seconds), `SpeechController` (`speech_ctl.rs`), `CastCoordinator` (`cast.rs`), `SubtitleSync` (`subtitles.rs`: one run at a time of the alignment of the shown subtitle with the audio, on its own thread; `start(path:title:)`, `cancel()`, observer `SubtitleSyncObserver.progress/finished` with `SubtitleSyncOutcome` and `SubtitleSyncRefusal`; nothing is reported after `cancel`; core `subtitle-sync` is enabled in macos/ffi/Cargo.toml and needs the `ffmpeg` of `FfmpegLocator`). The same file adds to `Player` `subtitle_preferences`, `select_secondary_subtitle`, `set_secondary_subtitle_delay/position`, `undo_subtitle_sync`, and the free functions `subtitle_sync_available` and `secondary_subtitle_default/max_position`.
 DATA:
+- `MediaProfile.info` is mirrored like the other profile booleans; `InfoField` (address.rs) mirrors the model rows too.
 - Mirror types: plain copies of core data with `From` in both directions; fieldless enums use `mirror_enum!(core_path, FfiName; Variants...)` (`mirror.rs`) so both matches stay exhaustive: `SeekPrecision`, `SubtitleMode`, `WindowSize`, `SubtitleSize`, `SpeechModel`, `TranslationChoice`, `ProjectionKind`, `StereoLayout`, `ProjectionSource`, ... Records: `PlaybackState`, `MediaInfo`, `Track`, `Chapter`, `Settings`, `WindowGeometry`, `Dirs`, `MpvOption`, `PlaylistInfo`, `AudioDevice`, `Projection`, `ViewState`, `DualFisheye`, `EacLayout`, cast records (`CastSnapshot`, `CastDeviceItem`, `KnownTv`, `CastRequest`, ...).
 - Foreign traits (`#[uniffi::export(with_foreign)]`, implemented in Swift): `PlayerListener`, `RenderHost` (`listener.rs`), `CastObserver` (`cast/types.rs`: `on_snapshot`, `on_notice`, `on_left`, `on_known_tvs`), plus the speech observer in `speech_ctl/types.rs`.
 - Errors: `LanternaError` mirrors `CoreError` variant for variant, with `message` fields.

@@ -228,14 +228,17 @@ enum MenuModel {
         ]
     }
 
-    /// Reset view, the turntable and the wireframe of a 3D model, the last two checked while they are on. Like the
-    /// slideshow they show no key: a bare letter or Space would clash with a menu key equivalent.
+    /// Reset view, the turntable and the wireframe of a 3D model, the last two checked while they are on, then the
+    /// information panel (never checked, off in Picture-in-Picture). Like the slideshow they show no key: a bare letter
+    /// or Space would clash with a menu key equivalent.
     static func modelView(_ s: MenuState) -> [MenuEntry] {
         let enabled = s.hasMedia && s.modelView != nil
         return [
             choice(.modelResetView, Strings.resetView, checked: false, enabled: enabled),
             choice(.modelAutoRotate, Strings.text(.modelAutoRotate), checked: s.modelView?.autoRotate ?? false, enabled: enabled),
             choice(.modelWireframe, Strings.text(.modelWireframe), checked: s.modelView?.wireframe ?? false, enabled: enabled),
+            choice(.showImageInfo, Strings.text(.imageInfo), checked: false,
+                   enabled: ImageInfoPanel.offered(hasMedia: s.hasMedia, profile: s.profile) && !s.pip),
         ]
     }
 
@@ -444,7 +447,7 @@ enum MenuModel {
             choice(.showStatistics, Strings.text(.statisticsTitle), checked: false, enabled: s.hasMedia && !s.pip, key: MenuKey.of(.statistics)),
         ]
         if s.profile.zoomPan { video.append(zoom(s)) }
-        if s.profile.imagePipeline {
+        if s.profile.info {
             video.append(choice(.showImageInfo, Strings.text(.imageInfo), checked: false,
                                 enabled: ImageInfoPanel.offered(hasMedia: s.hasMedia, profile: s.profile) && !s.pip))
         }

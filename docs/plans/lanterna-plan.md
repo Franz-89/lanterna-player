@@ -1933,8 +1933,8 @@ Still to do, found during this work:
 
 ### 10.G Information and thumbnails
 
-- [ ] Information panel rows for models (format, triangles, vertices, parts, size, warnings), reusing the picture information panel
-- [ ] Thumbnails of models for the recent list
+- [x] Information panel rows for models (format, triangles, vertices, parts, size, warnings), reusing the picture information panel
+- [x] Thumbnails of models for the recent list
 
 ### 10.H File associations and release (after 7.L)
 

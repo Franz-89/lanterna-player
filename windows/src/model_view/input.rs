@@ -91,7 +91,6 @@ pub(crate) fn is_inert(cmd: Command) -> bool {
             | Command::ImageZoom(_)
             | Command::ImageResetView
             | Command::ToggleMotion
-            | Command::ShowImageInfo
             | Command::RotateStep(_)
     )
 }

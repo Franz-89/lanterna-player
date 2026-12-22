@@ -686,7 +686,21 @@ fn the_model_buttons_show_the_switches_of_the_open_model() {
     v.model = None;
     bar.apply_view(&v);
     assert!(!bar.widget(WidgetId::Wireframe).unwrap().enabled);
+    // The information button is the model's too: lit while its panel is open.
+    let info = bar.widget(WidgetId::Info).unwrap();
+    assert!(info.visible && info.enabled && !info.active);
+    assert!(bar.focus_order().contains(&WidgetId::Info));
+    v.model = Some(lanterna_core::ModelViewState {
+        wireframe: true,
+        auto_rotate: false,
+    });
+    v.image_info_open = true;
+    bar.apply_view(&v);
+    assert!(bar.widget(WidgetId::Info).unwrap().active);
+    v.image_info_open = false;
     // No other bar has them.
+    v.model = None;
+    bar.apply_view(&v);
     bar.set_bar(BarSet::Picture);
     bar.apply_view(&v);
     assert!(!bar.widget(WidgetId::Wireframe).unwrap().visible);

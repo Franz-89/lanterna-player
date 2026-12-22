@@ -7,7 +7,7 @@ use crate::common::mpv::run_mpv;
 use crate::common::paths::sample_or_skip;
 use crate::support::*;
 use lanterna_core::model3d::DepthRange;
-use lanterna_core::{CoreError, MediaKind};
+use lanterna_core::{CoreError, InfoField, MediaKind};
 
 const TRIANGLE: &str = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
 /// A PLY with vertices and no faces: a point cloud, which the loaders do not draw.
@@ -321,7 +321,9 @@ fn commands_for_the_playing_file_do_nothing_while_a_model_is_open() {
             Err(CoreError::Unsupported(_))
         ));
         assert!(p.statistics().unwrap().is_none());
-        assert!(p.image_info().unwrap().is_none());
+        // The panel of a model says what the model is, not what the file that played was.
+        let info = p.image_info().unwrap().expect("the rows of the model");
+        assert!(info.iter().any(|r| r.field == InfoField::Triangles));
         assert!(!p.motion_available());
         std::thread::sleep(Duration::from_millis(300));
         let st = p.state();

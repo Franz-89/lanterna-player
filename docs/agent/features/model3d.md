@@ -5,9 +5,9 @@ description: Core module that loads STL, PLY, OBJ and glTF files into one GPU-re
 tags: [model3d, stl, ply, normals, textures, bench, resource, robustness]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T18:46:28+01:00
+timestamp: 2026-12-22T19:50:29+01:00
 covers: [core/src/model3d.rs, core/src/model3d/color.rs, core/src/model3d/error.rs, core/src/model3d/format.rs, core/src/model3d/format/**, core/src/model3d/gltf.rs, core/src/model3d/gltf/**, core/src/model3d/mesh.rs, core/src/model3d/normals.rs, core/src/model3d/normals/**, core/src/model3d/obj.rs, core/src/model3d/obj/**, core/src/model3d/ply.rs, core/src/model3d/ply/**, core/src/model3d/resource.rs, core/src/model3d/resource/**, core/src/model3d/robustness.rs, core/src/model3d/scan.rs, core/src/model3d/scan/**, core/src/model3d/scene.rs, core/src/model3d/stl.rs, core/src/model3d/stl/**, core/src/model3d/testing.rs, core/src/model3d/tests.rs, core/src/model3d/texture.rs, core/src/model3d/texture/**, core/tests/model3d_bench.rs]
-src_hash: 10b46de131a5
+src_hash: 78b9bad0cd10
 ---
 PURPOSE: Open a 3D model as fast as a picture: read the file once, parse on all cores, hand the renderer one interleaved vertex buffer and one u32 index buffer it can upload as is. View only, no mpv.
 ENTRY: `model3d::load(path)` and `model3d::load_bytes(bytes, format, base_dir)` → `core/src/model3d.rs`; `model3d::decode_texture` / `decode_all` → `core/src/model3d/texture.rs`; `lanterna_core::model3d` is not re-exported at the crate root.
@@ -54,4 +54,4 @@ GOTCHAS:
 - Peak memory of a glTF load: input vertices and indices (at most 2^24 x 36 B + 2^25 x 4 B = 0.74 GB), the file buffers are dropped before normals run, and `generate` adds about one `u32` per corner three times plus 16 B per output vertex while building (worst case, every corner a separate vertex: about 2.9 GB against a 1.3 GB scene, under 3x).
 - 1 M triangle binary STL measures about 70 ms on the Ryzen 5 3600 (`synthetic_stl_1m` in the bench); the passes of `normals::generate` are memory bound, so avoid new full-size arrays. `ply.rs` reserves from the bytes that remain (line ranges a quarter of them, face indices at most one per byte), never from a header count alone.
 CHANGE: new format → `model3d/<format>.rs` with `pub(super) fn load`, a `ModelFormat` variant, `format::sniff`, `load_bytes`, `EXTENSIONS`. New loader tests → `model3d/<format>/tests.rs`; shared fixtures → `model3d/testing.rs`. Verify with `cargo test -p lanterna-core model3d`; speed with `cargo test -p lanterna-core --release --test model3d_bench -- --ignored --nocapture` (walks `samples/models/`, or `LANTERNA_MODELS`; skips with `SKIPPED:` when missing).
-SEE: features/model3d-view, features/playback-engine, features/media-formats, features/image-formats, system/repo-conventions
+SEE: features/model3d-view (the CPU still reuses `decode_reduced`, a budgeted decode that hands each texture to a reducer), features/playback-engine, features/media-formats, features/image-formats, system/repo-conventions

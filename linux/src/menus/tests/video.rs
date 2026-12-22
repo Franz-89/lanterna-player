@@ -488,7 +488,14 @@ fn a_model_menu_leads_the_playback_submenu_with_the_folder_and_the_model_group()
         ]
     );
     assert!(matches!(&playback[2], Entry::Separator));
-    assert!(matches!(&playback[6], Entry::Separator));
+    assert!(matches!(
+        &playback[6],
+        Entry::Item {
+            action: Action::ShowImageInfo,
+            ..
+        }
+    ));
+    assert!(matches!(&playback[7], Entry::Separator));
     // The keys of the model scope.
     assert!(matches!(
         &playback[0],
@@ -506,6 +513,19 @@ fn a_model_menu_leads_the_playback_submenu_with_the_folder_and_the_model_group()
         &playback[5],
         Entry::Item { label, .. } if label.starts_with("Wireframe")
     ));
+}
+
+#[test]
+fn the_model_menu_has_the_information_entry_with_its_key_and_off_in_picture_in_picture() {
+    i18n::set_language(i18n::Lang::En);
+    let mut s = model_state();
+    assert!(matches!(
+        entry_for(&build(&s), &Action::ShowImageInfo),
+        Some(Entry::Item { label, enabled: true, checked: false, .. })
+            if label.starts_with(i18n::text(Key::ImageInfo)) && label.contains("(I)")
+    ));
+    s.pip = true;
+    assert!(!enabled(&build(&s), &Action::ShowImageInfo));
 }
 
 #[test]

@@ -323,7 +323,6 @@ private final class PictureSource: @unchecked Sendable {
                 switch artwork {
                 case .cover: return try $0.coverArt(path: path)
                 case .frame: return try $0.thumbnailAt(path: path, secs: secs)
-                case .none: return nil
                 }
             }
         } catch is ThumbnailService.Unavailable {

@@ -22,3 +22,32 @@ pub struct ModelFrame {
     /// Draw the edges of the triangles instead of their faces.
     pub wireframe: bool,
 }
+
+/// The light stands over the viewer's shoulder: along the way back to the eye, a little up and to the left.
+const LIGHT_UP: f64 = 0.5;
+const LIGHT_LEFT: f64 = 0.4;
+
+/// The unit vector from the model to the light for a camera with view matrix `view` (the `light` of
+/// [`ModelFrame`]). The open model and the still picture of a file use this one rule.
+pub fn light_for_view(view: &Mat4) -> [f32; 3] {
+    // The rows of the rotation part (column-major): screen right, screen up and the way back to the eye.
+    let row = |r: usize| {
+        [
+            f64::from(view[r]),
+            f64::from(view[4 + r]),
+            f64::from(view[8 + r]),
+        ]
+    };
+    let (right, up, back) = (row(0), row(1), row(2));
+    let v: [f64; 3] = std::array::from_fn(|k| back[k] + LIGHT_UP * up[k] - LIGHT_LEFT * right[k]);
+    let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    if len > 0.0 && len.is_finite() {
+        [
+            (v[0] / len) as f32,
+            (v[1] / len) as f32,
+            (v[2] / len) as f32,
+        ]
+    } else {
+        [0.0, 0.0, 1.0]
+    }
+}

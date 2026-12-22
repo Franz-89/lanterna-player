@@ -117,15 +117,13 @@ mirror_enum!(lc::media::profile::Renderer, Renderer; Mpv, Model);
 /// The picture that stands for a file in recents, the media session, the remote and the cast.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum Artwork {
-    /// A frame of the file itself.
+    /// A frame of the file itself (for a 3D model, the still view core draws).
     Frame,
     /// The cover art of the file or its folder.
     Cover,
-    /// None: nothing asks mpv for a picture of the file (a 3D model).
-    None,
 }
 
-mirror_enum!(lc::media::profile::Artwork, Artwork; Frame, Cover, None);
+mirror_enum!(lc::media::profile::Artwork, Artwork; Frame, Cover);
 
 /// How the OS media controls present a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -448,6 +446,7 @@ pub struct MediaProfile {
     pub intro_menu: bool,
     pub picture: bool,
     pub image_pipeline: bool,
+    pub info: bool,
     pub layout: WindowLayout,
     pub renderer: Renderer,
     pub bar: BarSet,
@@ -490,6 +489,7 @@ impl From<lc::MediaProfile> for MediaProfile {
             intro_menu: p.intro_menu,
             picture: p.picture,
             image_pipeline: p.image_pipeline,
+            info: p.info,
             layout: p.layout.into(),
             renderer: p.renderer.into(),
             bar: p.bar.into(),
@@ -534,6 +534,7 @@ impl From<MediaProfile> for lc::MediaProfile {
             intro_menu: p.intro_menu,
             picture: p.picture,
             image_pipeline: p.image_pipeline,
+            info: p.info,
             layout: p.layout.into(),
             renderer: p.renderer.into(),
             bar: p.bar.into(),

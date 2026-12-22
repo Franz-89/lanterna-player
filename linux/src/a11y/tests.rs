@@ -490,7 +490,7 @@ fn about_panel_lists_buttons_version_and_components() {
 fn shortcuts_panel_lists_the_close_button_then_headings_and_shortcuts() {
     i18n::set_language(i18n::Lang::En);
     let mut m = Model::default();
-    let panel = ShortcutsPanel::new(700.0, 600.0, &|t: &str, _| t.len() as f32 * 7.0);
+    let panel = ShortcutsPanel::new(700.0, 600.0, &|t: &str, _| t.len() as f32 * 7.0, false);
     let spoken = panel.items();
     m.panel = Some(Panel::Shortcuts(panel));
     m.panel_open = true;

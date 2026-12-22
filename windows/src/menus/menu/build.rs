@@ -1185,6 +1185,16 @@ fn build_model(s: &MenuState, scope: KeyScope, playlist: bool) -> Vec<Entry> {
                     s.model_wireframe,
                     s.has_media,
                 ),
+                plain(
+                    Action::ShowImageInfo,
+                    menu_keys(
+                        strings::text(Key::ImageInfo),
+                        &[Command::ShowImageInfo],
+                        scope,
+                    ),
+                    false,
+                    s.has_media && !s.pip,
+                ),
             ],
         },
         Entry::Separator,

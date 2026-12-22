@@ -88,4 +88,5 @@ pub(super) static ROWS: &[Binding] = &[
         Text::ShortcutZoomOut,
     ),
     row(Ch('0'), Ctrl, C::ModelResetView, T::Model, Text::ResetView),
+    row(Ch('i'), Plain, C::ShowImageInfo, T::Model, Text::ImageInfo).in_scope(KeyScope::Model),
 ];

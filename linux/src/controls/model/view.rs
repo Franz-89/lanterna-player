@@ -200,7 +200,7 @@ impl Bar {
             };
         });
         set(self, WidgetId::Info, &|w| {
-            w.enabled = v.has_media && v.profile.image_pipeline;
+            w.enabled = v.has_media && v.profile.info;
             w.active = v.image_info_open;
             w.kind = Kind::Icon {
                 icon: Icon::Info,

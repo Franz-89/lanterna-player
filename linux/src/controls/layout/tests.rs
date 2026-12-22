@@ -703,6 +703,7 @@ fn the_model_bar_is_as_wide_as_its_controls_and_has_no_time_or_play_button() {
             WidgetId::ResetView,
             WidgetId::Turntable,
             WidgetId::Wireframe,
+            WidgetId::Info,
             WidgetId::Fullscreen,
         ]
     );
@@ -724,8 +725,9 @@ fn the_model_bar_is_as_wide_as_its_controls_and_has_no_time_or_play_button() {
 }
 
 #[test]
-fn a_narrow_model_bar_drops_wireframe_turntable_reset_view_then_previous_and_next() {
+fn a_narrow_model_bar_drops_information_wireframe_turntable_reset_view_then_previous_and_next() {
     let optional = [
+        WidgetId::Info,
         WidgetId::Wireframe,
         WidgetId::Turntable,
         WidgetId::ResetView,

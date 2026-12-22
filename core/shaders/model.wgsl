@@ -1,6 +1,8 @@
 // Lanterna: the shader of the 3D model viewer, written once. `core/build.rs` translates it to GLSL
 // 1.50 and GLSL ES 3.00 (the OpenGL renderer in core) and to HLSL shader model 5.0 (the Direct3D 11
 // renderer of the Windows app), so the platforms cannot drift apart.
+// The CPU still picture (`core/src/model3d/still/shade.rs`) copies the lighting of `fs_main`: the lines it lists
+// in `MIRRORED` must stay as they are, or be changed there too (a test compares them with this file).
 //
 // Contract, shared by both renderers (the Rust side is `model3d::shader::{FrameUniforms,
 // MaterialUniforms}`):

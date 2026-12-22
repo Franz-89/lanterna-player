@@ -615,22 +615,25 @@ fn compute_model_layout(p: &LayoutParams) -> (f32, Vec<(WidgetId, Rect)>) {
     let cy = p.mode.height() / 2.0;
     let (pad, side, gap, group_gap) = (BAR_PAD, BUTTON_SIZE, BAR_BUTTON_GAP, 8.0);
     // The groups, left to right, with the id of each button; `hide` is the order they go in.
-    let mut shown = [true; 4]; // skip pair, reset, turntable, wireframe
-    let width_of = |shown: &[bool; 4]| -> f32 {
+    let mut shown = [true; 5]; // skip pair, reset, turntable, wireframe, info
+    let width_of = |shown: &[bool; 5]| -> f32 {
         let mut buttons = 1; // Fullscreen
         let mut groups = 0;
         if shown[0] {
             buttons += 2;
             groups += 1;
         }
-        buttons += usize::from(shown[1]) + usize::from(shown[2]) + usize::from(shown[3]);
+        buttons += usize::from(shown[1])
+            + usize::from(shown[2])
+            + usize::from(shown[3])
+            + usize::from(shown[4]);
         groups += usize::from(shown[1] || shown[2] || shown[3]);
         // The last group is Fullscreen, set apart like the picture bar's.
         let gaps = (buttons - 1) as f32 * gap;
         let _ = groups;
         pad * 2.0 + buttons as f32 * side + gaps
     };
-    for hide in [3, 2, 1, 0] {
+    for hide in [4, 3, 2, 1, 0] {
         if width_of(&shown) <= p.width + 0.01 {
             break;
         }
@@ -656,6 +659,9 @@ fn compute_model_layout(p: &LayoutParams) -> (f32, Vec<(WidgetId, Rect)>) {
     }
     if shown[3] {
         put(WidgetId::Wireframe, &mut x);
+    }
+    if shown[4] {
+        put(WidgetId::Info, &mut x);
     }
     put(WidgetId::Fullscreen, &mut x);
     let _ = group_gap;
@@ -1222,7 +1228,7 @@ impl BottomBar {
             };
         });
         set(self, WidgetId::Info, &|w| {
-            w.enabled = v.has_media && v.profile.image_pipeline;
+            w.enabled = v.has_media && v.profile.info;
             w.active = v.image_info_open;
             w.kind = Kind::IconButton {
                 icon: Icon::Info,

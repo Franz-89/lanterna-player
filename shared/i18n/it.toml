@@ -655,6 +655,11 @@ model_auto_rotate = "Ruota automaticamente"
 model_unsupported = "Questo modello 3D usa {feature}, che Lanterna non può ancora aprire."
 model_damaged = "Questo modello 3D è danneggiato e non può essere aperto."
 model_missing_files = "Mancano alcuni file di questo modello; i colori o le texture potrebbero essere errati."
+info_model_triangles = "Triangoli"
+info_model_vertices = "Vertici"
+info_model_parts = "Parti"
+info_model_textures = "Texture"
+info_model_missing = "File mancanti"
 
 # Image viewing
 image_files = "Immagini"

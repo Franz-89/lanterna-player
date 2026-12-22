@@ -1489,6 +1489,7 @@ fn the_menu_of_a_model_has_the_files_and_the_view_and_nothing_of_sound_or_video(
         Action::ModelReset,
         Action::ToggleTurntable,
         Action::ToggleWireframe,
+        Action::ShowImageInfo,
         Action::OpenFile,
         Action::OpenSettings,
     ] {

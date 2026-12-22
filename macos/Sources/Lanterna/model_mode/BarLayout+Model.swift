@@ -1,15 +1,15 @@
 import CoreGraphics
 
 extension BarLayout {
-    /// The bar of a 3D model: previous and next, then reset view, turntable and wireframe, then fullscreen. It is only as wide
-    /// as its controls (the caller centres it). The controls go as the bar narrows: wireframe, turntable, reset
-    /// view, then previous and next together. Fullscreen stays. The information button of a model goes between
-    /// wireframe and fullscreen: it has its own entry in `rightItems` when it exists.
+    /// The bar of a 3D model: previous and next, then reset view, turntable, wireframe and information, then
+    /// fullscreen. It is only as wide as its controls (the caller centres it). The controls go as the bar narrows:
+    /// information first (as in the picture bar), then wireframe, turntable, reset view, then previous and next
+    /// together. Fullscreen stays.
     static func modelLayout(_ p: BarLayoutParams) -> (width: CGFloat, frames: [BarItem: CGRect]) {
         let cy = p.mode.height / 2
         let pad = Theme.barPad, btn = Theme.buttonSize, btnGap = Theme.barButtonGap, groupGap = Theme.barGroupGap
 
-        var showWireframe = true, showTurntable = true, showReset = true, showSkip = true
+        var showInfo = true, showWireframe = true, showTurntable = true, showReset = true, showSkip = true
 
         /// The controls of the view and the window, left to right, as far as they are shown.
         func rightItems() -> [BarItem] {
@@ -17,6 +17,7 @@ extension BarLayout {
             if showReset { items.append(.resetView) }
             if showTurntable { items.append(.turntable) }
             if showWireframe { items.append(.wireframe) }
+            if showInfo { items.append(.info) }
             items.append(.fullscreen)
             return items
         }
@@ -27,6 +28,7 @@ extension BarLayout {
             return pad + left + right + pad
         }
         func fits() -> Bool { requiredNow() <= p.width + 0.01 }
+        if showInfo && !fits() { showInfo = false }
         if showWireframe && !fits() { showWireframe = false }
         if showTurntable && !fits() { showTurntable = false }
         if showReset && !fits() { showReset = false }

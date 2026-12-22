@@ -14,6 +14,7 @@ use lanterna_core::cast::http::remote::{
     RemoteCommand, RemoteControl, RemoteNetwork, RemoteSkip, RemoteState, RemoteTrack, qr,
 };
 use lanterna_core::media::chapters::ChapterKind;
+use lanterna_core::media::profile::Artwork;
 use lanterna_core::{MediaProfile, SeekPrecision, TrackKind};
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
@@ -168,8 +169,8 @@ impl App {
             && self.media_preview_allowed()
             && let Some(info) = media
         {
-            let secs = MediaProfile::for_info(info)
-                .seek_preview
+            // A picture of the file itself (a 3D model has duration 0: its one still), or its cover.
+            let secs = (MediaProfile::for_info(info).artwork == Artwork::Frame)
                 .then(|| (info.duration * 0.1).max(0.0));
             thumbnail = Some((
                 PathBuf::from(&info.path),
