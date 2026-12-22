@@ -13,7 +13,7 @@ mod geometry;
 mod layout;
 mod place;
 mod prompts;
-mod sizes;
+pub(crate) mod sizes;
 mod text;
 mod tooltip;
 mod track;

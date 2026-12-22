@@ -1,4 +1,4 @@
-//! Generates the sizes of the controls over the video from the values shared by the three apps
+//! Generates the sizes of the controls over the video and of the panels from the values shared by the three apps
 //! (`../shared/theme/theme.toml`), for `controls::sizes`.
 
 use std::path::PathBuf;
@@ -7,9 +7,9 @@ use std::{env, fs};
 #[path = "../shared/build/theme_values.rs"]
 mod theme_values;
 
-/// The sizes the controls of core read from `[sizes]`: a missing one stops the build naming the file and the key,
+/// The sizes the controls and the panels of core read from `[sizes]`: a missing one stops the build naming the file and the key,
 /// not as an unknown name deep in the generated code.
-const REQUIRED_SIZES: [&str; 49] = [
+const REQUIRED_SIZES: [&str; 64] = [
     "audio_pad",
     "audio_bar_h",
     "audio_bar_pad",
@@ -57,6 +57,21 @@ const REQUIRED_SIZES: [&str; 49] = [
     "pip_bar_max_w",
     "pip_bar_pad",
     "settings_control_h",
+    "settings_w",
+    "settings_inset",
+    "settings_pad",
+    "settings_header_h",
+    "settings_row_h",
+    "settings_switch_row_h",
+    "gear_w",
+    "gear_row_h",
+    "gear_pad",
+    "osd_w",
+    "osd_pill_slack",
+    "osd_pill_h",
+    "osd_pad_x",
+    "osd_icon",
+    "osd_icon_gap",
     "font_body",
     "font_small",
 ];
