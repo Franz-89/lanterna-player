@@ -37,6 +37,15 @@ use crate::video360::projection::{DualFisheye, FisheyeLens};
 
 /// Width/granularity of a cached thumbnail in seconds.
 pub const BUCKET_SECS: u64 = 5;
+
+/// The bucket a time falls in; a time that is negative or not a number falls in the first.
+pub fn bucket_of(secs: f64) -> u64 {
+    if secs.is_finite() && secs > 0.0 {
+        secs as u64 / BUCKET_SECS
+    } else {
+        0
+    }
+}
 const JOB_TIMEOUT: Duration = Duration::from_secs(15);
 const WAIT_TIMEOUT: Duration = Duration::from_secs(30);
 const HOOK_PRELOADED: &str = "on_preloaded";

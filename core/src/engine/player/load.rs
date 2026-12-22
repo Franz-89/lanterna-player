@@ -156,9 +156,12 @@ impl Shared {
     }
 
     /// A file that opens after the end of another (`keep-open` paused mpv there) or after a 3D model plays
-    /// from the start, not paused.
+    /// from the start, not paused. A player that waits for a TV opens every file paused.
     fn unpause_for_new_file(&self, needed: bool) {
-        if needed && let Err(e) = self.mpv.set_property_bool("pause", false) {
+        if needed
+            && !self.waiting.load(Ordering::SeqCst)
+            && let Err(e) = self.mpv.set_property_bool("pause", false)
+        {
             log::warn!("cannot play the file opened after the end of another: {e}");
         }
     }
@@ -349,6 +352,7 @@ impl Shared {
         // Only a file that did load supersedes the playing one's level track; a failed load keeps it.
         self.cancel_level_track();
         f.generation += 1;
+        f.elsewhere = None;
         f.address = source_address.map(str::to_owned);
         f.joined_path = joined.map(|_| target.to_string_lossy().into_owned());
         f.joined_start = joined.and_then(|j| j.start);

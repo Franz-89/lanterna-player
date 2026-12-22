@@ -32,38 +32,6 @@ fn a_cover_becomes_its_central_square_in_premultiplied_bgra() {
 }
 
 #[test]
-fn newest_request_wins() {
-    let mut l = Latest::default();
-    l.put(1);
-    l.put(2);
-    assert_eq!(l.take(), Some((0, 2)));
-    assert_eq!(l.take(), None);
-}
-
-#[test]
-fn cancel_drops_pending_and_obsoletes_running() {
-    let mut l = Latest::default();
-    l.put("a");
-    let (gen_a, _) = l.take().unwrap();
-    l.put("b");
-    l.cancel();
-    assert!(l.take().is_none());
-    assert!(!l.is_current(gen_a));
-    l.put("c");
-    let (gen_c, _) = l.take().unwrap();
-    assert!(l.is_current(gen_c));
-}
-
-#[test]
-fn buckets_are_five_seconds() {
-    assert_eq!(bucket_of(0.0), 0);
-    assert_eq!(bucket_of(4.99), 0);
-    assert_eq!(bucket_of(5.0), 1);
-    assert_eq!(bucket_of(-3.0), 0);
-    assert_eq!(bucket_of(f64::NAN), 0);
-}
-
-#[test]
 fn cache_is_bounded_and_least_recently_used() {
     let mut c = ThumbCache::new(3);
     for b in 0..3 {

@@ -16,6 +16,12 @@ pub const END_MARGIN_SECS: f64 = 5.0;
 /// Poll errors (each one already means several failed polls) after which the TV counts as lost.
 pub const POLL_ERRORS_TO_LOSE: u32 = 2;
 
+/// How far before the start asked for a TV may report itself and still count as being there.
+const START_TOLERANCE_SECS: f64 = 5.0;
+
+/// A TV that plays this long without getting near the start asked for cannot jump: what it reports is true.
+const START_SETTLE: Duration = Duration::from_secs(8);
+
 /// The word shown after "Casting to <TV>" (each app maps it to its own text).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
@@ -84,6 +90,16 @@ pub struct Machine {
     stopped_since: Option<Instant>,
     poll_errors: u32,
     done: bool,
+    /// The start asked for by the load under way. A TV reports 0 while it loads and until it has jumped there:
+    /// those positions are not where the user is.
+    expected: Option<f64>,
+    playing_since: Option<Instant>,
+    ever_played: bool,
+}
+
+/// The start a load has to reach, when it is not the beginning.
+fn start_to_reach(position: f64) -> Option<f64> {
+    (position > 1.0).then_some(position)
 }
 
 impl Machine {
@@ -100,6 +116,9 @@ impl Machine {
             stopped_since: None,
             poll_errors: 0,
             done: false,
+            expected: start_to_reach(position),
+            playing_since: None,
+            ever_played: false,
         }
     }
 
@@ -118,6 +137,46 @@ impl Machine {
     /// Shows a position the user just asked for, until the TV reports its own.
     pub fn set_position(&mut self, position: f64) {
         self.position = position;
+        if self.expected.is_some() {
+            self.expected = Some(position);
+        }
+    }
+
+    /// The TV has played the file at some point, also before the load under way.
+    pub fn ever_played(&self) -> bool {
+        self.ever_played
+    }
+
+    /// What the TV reports now is where the user is: it is not loading, on its way to the start asked
+    /// for, or stopped (a stopped TV reports 0).
+    pub fn position_settled(&self) -> bool {
+        self.expected.is_none() && self.stopped_since.is_none()
+    }
+
+    fn plays(&mut self, now: Instant) {
+        self.saw_playing = true;
+        self.ever_played = true;
+        self.reloading = false;
+        self.waiting_since = None;
+        self.stopped_since = None;
+        self.playing_since.get_or_insert(now);
+    }
+
+    fn accepts_position(&mut self, position: f64, now: Instant) -> bool {
+        if self.stopped_since.is_some() {
+            return false;
+        }
+        let Some(expected) = self.expected else {
+            return true;
+        };
+        let arrived = position >= expected - START_TOLERANCE_SECS;
+        let settled = self
+            .playing_since
+            .is_some_and(|t| arrived || now.saturating_duration_since(t) >= START_SETTLE);
+        if settled {
+            self.expected = None;
+        }
+        settled
     }
 
     /// The TV was told to load the file (the first time): waits for it to play. When it already
@@ -142,6 +201,8 @@ impl Machine {
         self.accept_hint_shown = false;
         self.stopped_since = None;
         self.poll_errors = 0;
+        self.expected = start_to_reach(self.position);
+        self.playing_since = None;
     }
 
     fn near_end(&self) -> bool {
@@ -168,10 +229,7 @@ impl Machine {
                         } else {
                             Phase::Paused
                         };
-                        self.saw_playing = true;
-                        self.reloading = false;
-                        self.waiting_since = None;
-                        self.stopped_since = None;
+                        self.plays(now);
                     }
                     TransportState::Transitioning => {
                         self.stopped_since = None;
@@ -197,8 +255,10 @@ impl Machine {
             }
             Tv::Position(time, duration) => {
                 self.poll_errors = 0;
-                if let Some(t) = time {
-                    self.position = t.max(0.0);
+                if let Some(t) = time.map(|t| t.max(0.0))
+                    && self.accepts_position(t, now)
+                {
+                    self.position = t;
                 }
                 if let Some(d) = duration.filter(|d| *d > 0.0) {
                     self.duration = Some(d);
@@ -207,9 +267,7 @@ impl Machine {
             }
             Tv::Loaded => {
                 self.phase = Phase::Playing;
-                self.saw_playing = true;
-                self.reloading = false;
-                self.waiting_since = None;
+                self.plays(now);
                 Vec::new()
             }
             Tv::Error(CommandKind::Poll) => {

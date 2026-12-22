@@ -788,7 +788,7 @@ final class SeriesIntegrationTests: XCTestCase {
         let dialog = armPowerCountdown()
         controls.cast.accept(CastSnapshot(
             devices: [], searching: false,
-            session: CastSessionInfo(deviceName: "Salotto", phase: .playing, position: 30, duration: 120, volume: 40, muted: false, leaving: false),
+            session: CastSessionInfo(deviceName: "Salotto", phase: .playing, position: 30, duration: 120, volume: 40, muted: false, leaving: false, takesCommands: true),
             seq: 1))
         series.overlayChanged()
         assertWithdrawn(dialog)

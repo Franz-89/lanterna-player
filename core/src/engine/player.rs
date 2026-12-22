@@ -364,6 +364,7 @@ impl Player {
             stop: AtomicBool::new(false),
             model: Mutex::new(None),
             model_epoch: AtomicU64::new(0),
+            waiting: AtomicBool::new(false),
             v360: Mutex::new(V360 {
                 override_: None,
                 detected: None,

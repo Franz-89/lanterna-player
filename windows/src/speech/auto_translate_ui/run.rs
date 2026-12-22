@@ -4,7 +4,7 @@ use crate::app::App;
 use crate::dialogs::{self, Buttons};
 use crate::speech::auto::{self};
 use crate::speech::translate_ui::SubtitleSource;
-use crate::speech::{TOutcome, TPhase, TranslateEvent, models};
+use crate::speech::{SpeechEvent, TOutcome, TPhase, TranslateEvent, models};
 use crate::strings::{self, Key};
 use crate::video::engine::CoreEvent;
 use std::sync::Arc;
@@ -40,12 +40,14 @@ impl App {
                 Some(&stop),
             );
             let withdrawn = stop.load(Ordering::SeqCst);
-            events.push(CoreEvent::Translate(TranslateEvent::AutoAnswer {
-                path,
-                yes,
-                never,
-                withdrawn,
-            }));
+            events.push(CoreEvent::Speech(SpeechEvent::Translate(
+                TranslateEvent::AutoAnswer {
+                    path,
+                    yes,
+                    never,
+                    withdrawn,
+                },
+            )));
         });
     }
 

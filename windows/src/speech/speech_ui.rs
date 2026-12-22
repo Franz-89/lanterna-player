@@ -2,7 +2,7 @@
 //! `speech/`), the track in mpv and the settings rows. Everything here is quick; the recognizer
 //! and the downloads run on their own threads and only send events.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -14,11 +14,12 @@ use crate::controls::osd::Osd;
 use crate::dialogs::{self, Buttons};
 use crate::menus::menu::{SpeechMenu, SpeechRun};
 use crate::speech::logic;
-use crate::speech::worker::{self, Handle};
+use crate::speech::platform::{GenerationConfig, Handle, WindowsPlatform};
 use crate::speech::{Dirs, Fail, Outcome, Phase, SpeechEvent};
 use crate::strings::{self, Key};
 use crate::video::engine::CoreEvent;
 use lanterna_core::speech::coord::Feed;
+use lanterna_core::speech::worker;
 use windows::Win32::Foundation::HWND;
 
 /// A run in progress.
@@ -237,10 +238,8 @@ impl App {
             .position
             .store(self.st.position.to_bits(), Ordering::SeqCst);
         let feed_run = self.speech.feed.started();
-        let config = worker::Config {
+        let config = GenerationConfig {
             session,
-            owner: self.hwnd.0 as isize,
-            events: Arc::clone(&self.events),
             media: PathBuf::from(&info.path),
             duration: info.duration,
             audio_index,
@@ -250,16 +249,15 @@ impl App {
             turbo_rtf: self.settings.speech_turbo_rtf,
             language: self.settings.speech_language.clone(),
             position: Arc::clone(&self.speech.position),
-            stop: Arc::clone(&handle.stop),
-            slot: Arc::clone(&handle.slot),
+            handle: handle.clone(),
             save_next_to_video: self.settings.save_subtitles_next_to_video,
             feed: Arc::clone(&self.speech.feed),
             feed_run,
         };
         let path = info.path.clone();
-        if let Err(e) = worker::spawn(config) {
+        let platform = WindowsPlatform::new(Arc::clone(&self.events), self.hwnd);
+        if let Err(e) = worker::spawn(platform, config) {
             log::warn!("speech: cannot start the thread: {e}");
-            self.speech.feed.ended(feed_run);
             self.osd(Osd::error(Key::SpeechErrorUnknown));
             return;
         }
@@ -354,22 +352,18 @@ impl App {
             let Some(index) = logic::audio_stream_index(&info.tracks, self.st.audio_track) else {
                 return;
             };
-            let (events, dirs, language) = (
-                Arc::clone(&self.events),
-                self.speech.dirs.clone(),
-                self.settings.speech_language.clone(),
-            );
+            let (events, subtitles) =
+                (Arc::clone(&self.events), self.speech.dirs.subtitles.clone());
+            let lookup = worker::Lookup {
+                path,
+                file: crate::speech::file_session(),
+                audio_index: index,
+                spoken: self.settings.speech_language.clone(),
+            };
             let spawned = std::thread::Builder::new()
                 .name("lanterna-speech-cache".into())
                 .spawn(move || {
-                    worker::check_cache(
-                        &events,
-                        &dirs,
-                        Path::new(&path),
-                        &path,
-                        index,
-                        language.as_deref(),
-                    );
+                    events.push(CoreEvent::Speech(worker::look_up(&subtitles, lookup)));
                 });
             if let Err(e) = spawned {
                 log::warn!("speech: cannot look for generated subtitles: {e}");
@@ -547,14 +541,17 @@ impl App {
                     Outcome::Cancelled | Outcome::Declined => {}
                 }
             }
+            // A late answer for a file that is not the loaded one any more.
+            SpeechEvent::Cached { file, .. } if file != crate::speech::file_session() => {}
             SpeechEvent::Cached {
                 path,
                 srt,
                 language,
                 audio_index,
+                ..
             } => {
                 let current = self.info.as_ref().is_some_and(|i| i.path == path);
-                if current && self.speech.run.is_none() {
+                if let Some(srt) = srt.filter(|_| current && self.speech.run.is_none()) {
                     let select = self.st.subtitle_track.is_none()
                         && self.settings.subtitle_mode != SubtitleMode::Off;
                     self.speech_show_track(srt, language, Some(audio_index), select);
@@ -599,6 +596,7 @@ impl App {
                 }
                 self.commit_settings(true);
             }
+            SpeechEvent::Translate(event) => self.on_translate_event(event),
             // Events of a run that is over.
             _ => {}
         }

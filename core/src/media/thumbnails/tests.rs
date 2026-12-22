@@ -371,3 +371,12 @@ fn a_model_with_a_missing_file_gets_a_picture_that_is_drawn_again_later() {
     // The final picture takes over at once, whatever the age of the partial one.
     assert_eq!(generator.thumbnail_at(&obj, 0.0).unwrap(), second);
 }
+
+#[test]
+fn buckets_are_five_seconds() {
+    assert_eq!(bucket_of(0.0), 0);
+    assert_eq!(bucket_of(4.99), 0);
+    assert_eq!(bucket_of(5.0), 1);
+    assert_eq!(bucket_of(-3.0), 0);
+    assert_eq!(bucket_of(f64::NAN), 0);
+}

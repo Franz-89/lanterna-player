@@ -1,7 +1,8 @@
 //! The commands the interface sends to the player: queued, so they never block the main loop.
 
-use lanterna_core::library::playlist::{OpenSelection, OpenSelectionPolicy, prepare_open};
-use lanterna_core::media::address;
+use lanterna_core::library::playlist::{
+    OpenSelection, OpenSelectionPolicy, OpenTarget, prepare_open, split_addresses,
+};
 use lanterna_core::video360::insta360::full_resolution_offer;
 
 use super::*;
@@ -90,29 +91,19 @@ impl Controller {
         let bridge = self.bridge.clone();
         let serial = self.open_serial.get();
         self.run("open", None, move |p| {
-            // An address is not a file on disk (pruning missing files would drop it) and cannot
-            // join a playlist of files: files win, and the notice names no address.
-            let (addresses, paths): (Vec<_>, Vec<_>) = paths
-                .into_iter()
-                .partition(|path| address::from_path(path).is_some());
-            if paths.is_empty() {
-                let [first, rest @ ..] = addresses.as_slice() else {
-                    return Ok(());
-                };
-                if !rest.is_empty() {
-                    bridge.push(Raw::Error(
-                        "cannot open more than one address at a time".into(),
-                    ));
+            let (target, notice) = split_addresses(paths);
+            if let Some(notice) = notice {
+                bridge.push(Raw::Error(notice.to_string()));
+            }
+            let paths = match target {
+                OpenTarget::Nothing => return Ok(()),
+                OpenTarget::Address(address) => {
+                    return p.open(&address).inspect_err(|e| {
+                        bridge.push(Raw::Error(format!("cannot open address: {e}")))
+                    });
                 }
-                return p
-                    .open(first)
-                    .inspect_err(|e| bridge.push(Raw::Error(format!("cannot open address: {e}"))));
-            }
-            if !addresses.is_empty() {
-                bridge.push(Raw::Error(
-                    "cannot open an address together with files".into(),
-                ));
-            }
+                OpenTarget::Files(paths) => paths,
+            };
             let selection = prepare_open(
                 paths,
                 OpenSelectionPolicy {

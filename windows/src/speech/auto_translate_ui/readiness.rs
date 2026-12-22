@@ -3,10 +3,12 @@
 use crate::app::App;
 use crate::speech::auto::{self, CacheLookup, FileState, Need};
 use crate::speech::gpu::Hardware;
-use crate::speech::{TranslateEvent, gpu, logic, models};
+use crate::speech::{SpeechEvent, TranslateEvent, gpu, logic, models};
 use crate::video::engine::CoreEvent;
 use lanterna_core::speech::TranslationModel;
 use lanterna_core::speech::catalog::CpuCheck;
+use lanterna_core::speech::hardware::read_until_definitive;
+use lanterna_core::speech::translate_worker::parts_missing;
 use lanterna_core::{Track, TrackKind};
 use std::sync::Arc;
 
@@ -52,16 +54,14 @@ impl App {
         std::thread::spawn(move || {
             // A retryable Vulkan enumeration is tried again here, off the window thread, before the
             // window is told that the card is not known.
-            let (raw, definitive) = gpu::probe_until_definitive(
-                6,
-                std::time::Duration::from_millis(1500),
-                gpu::hardware_status,
-            );
-            let hw = models::apply(&models::DebugOverrides::from_env(), &raw);
-            events.push(CoreEvent::Translate(TranslateEvent::Hardware {
-                hardware: Arc::new(hw),
-                definitive,
-            }));
+            let pause = std::time::Duration::from_millis(1500);
+            let reading = read_until_definitive(6, pause, gpu::read);
+            events.push(CoreEvent::Speech(SpeechEvent::Translate(
+                TranslateEvent::Hardware {
+                    hardware: reading.hardware,
+                    definitive: reading.definitive,
+                },
+            )));
         });
     }
 
@@ -110,12 +110,14 @@ impl App {
             plan.model,
         );
         std::thread::spawn(move || {
-            let missing = !logic::missing_translation_components(&models_dir, model).is_empty();
-            events.push(CoreEvent::Translate(TranslateEvent::Readiness {
-                request,
-                model,
-                missing,
-            }));
+            let missing = parts_missing(&models_dir, model);
+            events.push(CoreEvent::Speech(SpeechEvent::Translate(
+                TranslateEvent::Readiness {
+                    request,
+                    model: Some(model),
+                    missing,
+                },
+            )));
         });
     }
 

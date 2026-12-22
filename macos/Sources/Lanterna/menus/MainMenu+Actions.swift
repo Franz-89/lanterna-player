@@ -127,7 +127,7 @@ extension MainMenu {
     @objc func toggleFullscreen(_ sender: Any?) { window.toggleFullScreen(nil) }
 
     @objc func toggleMute(_ sender: Any?) {
-        if controls.passthroughBlocksMute() { return }
+        if controls.passthroughBlocksMute() || !controls.cast.commandsWork { return }
         let muted = !controls.state.muted
         player()?.setMuted(muted)
         controls.osd(muted ? Strings.muted : Strings.unmuted)
@@ -223,6 +223,7 @@ extension MainMenu {
     }
 
     private func seek(_ seconds: Double) {
+        guard controls.cast.commandsWork else { return }
         player()?.seekRelative(seconds)
         controls.osd(Strings.seekOffset(seconds))
     }
@@ -241,7 +242,7 @@ extension MainMenu {
     }
 
     private func setVolume(_ volume: Double) {
-        if controls.passthroughVolumeNotice() { return }
+        if controls.passthroughVolumeNotice() || !controls.cast.commandsWork { return }
         let clamped = min(max(volume, 0), volumeLimit(casting: controls.cast.isActive))
         player()?.setVolume(clamped)
         controls.osd(Strings.volume(clamped))

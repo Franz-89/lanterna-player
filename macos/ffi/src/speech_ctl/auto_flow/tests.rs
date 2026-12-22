@@ -135,3 +135,13 @@ fn a_failing_cache_lookup_is_retried_once() {
     lookup.recheck();
     assert!(!lookup.needs_check(), "an exhausted lookup is not reopened");
 }
+
+#[test]
+fn an_opt_in_looks_again_after_a_start_that_was_not_ready_but_only_once() {
+    let mut state = AutoState::default();
+    state.opt_in_begins();
+    assert!(!state.not_ready_again(), "the first one is tried again");
+    assert!(state.not_ready_again(), "the second one gives up");
+    state.opt_in_begins();
+    assert!(!state.not_ready_again(), "a new opt-in starts afresh");
+}

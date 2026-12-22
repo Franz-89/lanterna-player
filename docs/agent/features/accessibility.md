@@ -5,9 +5,9 @@ description: Exposes the custom-drawn player controls to screen readers (UI Auto
 tags: [accessibility, uia, voiceover, at-spi, screen-reader]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T21:03:58+01:00
+timestamp: 2026-12-22T21:16:59+01:00
 covers: [windows/src/a11y.rs, windows/src/a11y/**, windows/kit/src/a11y.rs, windows/kit/src/a11y/**, macos/Sources/Lanterna/a11y/**, macos/Tests/LanternaTests/a11y/**, linux/src/a11y.rs, linux/src/a11y/**]
-src_hash: 049ccfbdb084
+src_hash: e48018f962bf
 ---
 PURPOSE: controls are painted by the app (Windows GDI/D2D layer, Linux GTK layer, macOS custom views), so the OS knows nothing about them. This feature builds the accessibility tree by hand so NVDA/Narrator, VoiceOver and Orca read bar buttons, sliders, panels and on-screen messages. Names, roles and values are the same on the three apps (Italian labels come from shared i18n).
 ENTRY:
@@ -35,7 +35,7 @@ RULES:
 - Nothing raised without a listener: Windows keeps a lightweight child/property baseline (`bar_snapshots`, skipping `ClientToScreen` and full `Info` construction) independent of `clients_are_listening()` and raises events only while a client is subscribed; `uia_focus_bar` revalidates widget availability after `activity()` wakes and relayouts the bar. Linux builds nothing until AT asks for children or the focus ring first moves.
 - Language switch renames elements: `uia_names` before, `uia_announce_renames` after (i18n/language.rs).
 - Linux gear panel (`gear_specs`): group `Gear` named like the settings, `GearBack` button (description = page title) on sub-pages, `GearItem(i)` per row: a button with the current choice as description, or a radio with checked state for choices. Windows names rows "label, value" with menu roles; Linux follows its other panels.
-- Linux bar elements follow `Bar::a11y_widgets`: the collapsed `Volume` slider is still exposed right after `Mute`; `Elapsed`/`Total` are buttons; `Subtitles` is named "unavailable" without subtitle tracks; `Replay` replaces play at the end; `Settings` and `Pip` are buttons.
+- Linux bar elements follow `Bar::a11y_widgets`: the collapsed `Volume` slider is still exposed right after `Mute`; `Elapsed`/`Total` are buttons; `Subtitles` is named "unavailable" without subtitle tracks (the Windows bar does the same when the button is disabled); `Replay` replaces play at the end; `Settings` and `Pip` are buttons.
 - No announcement for an empty message; Linux also none while a slider is dragged with the pointer (screen reader reads the value itself); macOS announces only the final volume value of a drag.
 - Controls stay in the tree while hidden (fade/auto-hide only change opacity). macOS auto-hide keeps controls shown while VoiceOver runs (`AutoHide.Situation.assistiveTechnology`), assistive focus shows them.
 - Linux: setting a slider value above 0 unmutes, as keys do. While Orca sits on the seek bar of a playing video the value is held and re-sent on a jump, otherwise Orca reads the time every second.

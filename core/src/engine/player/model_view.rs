@@ -347,6 +347,7 @@ impl FileCtx {
         self.position_carried = false;
         self.slow_notice_pending = false;
         self.returned = None;
+        self.elsewhere = None;
         self.insta = InstaFile::default();
         self.loaded = false;
         self.loaded_at = None;

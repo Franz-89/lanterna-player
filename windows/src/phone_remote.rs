@@ -24,6 +24,7 @@ use crate::input::Command;
 use crate::menus::menu::Action;
 use crate::strings::Key;
 use crate::video::engine::CoreEvent;
+use lanterna_core::cast::machine::Phase;
 
 #[derive(Default)]
 pub(crate) struct PhoneRemote {
@@ -202,12 +203,12 @@ impl App {
             loading: self.loading,
             profile: self.profile,
             playback: self.st.clone(),
-            tv: self.cast.active.as_ref().map(|a| TvView {
-                position: a.machine.position(),
-                duration: a.machine.duration(),
-                paused: a.machine.phase() == crate::cast::Phase::Paused,
-                volume: a.volume,
-                muted: a.muted_from.is_some(),
+            tv: self.cast.mode.view().map(|v| TvView {
+                position: v.position,
+                duration: v.duration,
+                paused: v.phase == Phase::Paused,
+                volume: v.volume,
+                muted: v.muted,
             }),
             casting: self.cast_active(),
             passthrough: self.passthrough_active(),

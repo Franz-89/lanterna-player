@@ -1384,6 +1384,7 @@ dependencies = [
  "gltf",
  "image",
  "jxl",
+ "libc",
  "libloading",
  "log",
  "naga",

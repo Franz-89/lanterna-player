@@ -29,7 +29,7 @@ fn an_8_gb_apple_mac_runs_only_the_light_model() {
 #[test]
 fn a_mac_in_between_warns_that_the_accurate_model_may_slow_the_generation() {
     let mut hw = hardware_from(true, "Apple M?".into(), 12 * GIB);
-    hw.vram = 8 * GIB;
+    hw.gpu.vram = 8 * GIB;
     let state = state_for(&hw);
     assert_eq!(
         (state.light, state.accurate),

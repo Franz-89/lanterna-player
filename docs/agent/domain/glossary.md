@@ -5,7 +5,7 @@ description: Lanterna terms (OSD, pill, offload, speech, horizon levelling, insv
 tags: [glossary, domain]
 status: active
 source_kind: agent-written
-timestamp: 2026-12-22T18:34:45+01:00
+timestamp: 2026-12-22T19:03:16+01:00
 covers: []
 src_hash: e3b0c44298fc
 ---
@@ -51,6 +51,7 @@ RULES:
 - cast → sending the file to a TV (DLNA/UPnP renderer); Google Cast is not built → core/src/cast/
 - renderer → the TV as a DLNA device → core/src/cast/dlna/renderer.rs `TransportState`
 - plan (cast) → decision to send the file as is, remux or transcode, with the reasons → core/src/cast/plan.rs `Reason`
+- cast session → one cast from the start to the local playback going on: decisions in `State`, workers and TV commands in `Cast` → core/src/cast/session.rs
 - cast machine → pure state machine for what TV reports mean for the window → core/src/cast/machine.rs `Machine`
 - data dir → per-user folder with settings.toml, resume.json, recent list, subtitle cache, updates → `PlayerConfig::new(libmpv_path, data_dir)`
 - profile dir → `--profile-dir`: Windows developer switch that moves the data dir; marks a sandbox run that must not update → windows/src/main.rs

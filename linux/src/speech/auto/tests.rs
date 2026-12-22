@@ -88,30 +88,32 @@ const CPU_ONLY: Capacity = Capacity {
 #[test]
 fn the_local_engine_follows_the_hardware_plan_and_what_is_installed() {
     let nowhere = Path::new("/nonexistent/lanterna-models");
-    let ready = LocalPlan::Ready {
+    let engine = EnginePlan {
         exe: "llama-server".into(),
+        gpu: true,
         download: None,
     };
+    let ready = Some(&engine);
     let auto = TranslationChoice::Auto;
     // No engine to be had: not available at all, whatever the hardware.
-    let gone = local_state(&gpu_cap(12), auto, &LocalPlan::Unavailable, nowhere);
+    let gone = local_state(&gpu_cap(12), auto, None, nowhere);
     assert!(gone.unavailable && !gone.ready);
     // A processor that cannot do it, and no card: not available.
     let unfit = Capacity {
         cpu: CpuState::Unfit(models::CpuReason::NoAvx2),
         ..CPU_ONLY
     };
-    assert!(local_state(&unfit, auto, &ready, nowhere).unavailable);
+    assert!(local_state(&unfit, auto, ready, nowhere).unavailable);
     // A card or a processor that can: available, not ready (the model is not installed).
     for cap in [gpu_cap(12), gpu_cap(4), CPU_ONLY] {
-        let l = local_state(&cap, auto, &ready, nowhere);
+        let l = local_state(&cap, auto, ready, nowhere);
         assert!(!l.unavailable && !l.ready, "{cap:?}");
     }
     // Only the processor path with an untested processor checks it first.
-    assert!(local_state(&CPU_ONLY, auto, &ready, nowhere).calibrates);
-    assert!(!local_state(&gpu_cap(4), auto, &ready, nowhere).calibrates);
+    assert!(local_state(&CPU_ONLY, auto, ready, nowhere).calibrates);
+    assert!(!local_state(&gpu_cap(4), auto, ready, nowhere).calibrates);
     // A saved choice that does not fit acts as automatic.
-    assert!(!local_state(&CPU_ONLY, TranslationChoice::Accurate, &ready, nowhere).unavailable);
+    assert!(!local_state(&CPU_ONLY, TranslationChoice::Accurate, ready, nowhere).unavailable);
 }
 
 fn plan(model: TranslationModel, placement: Placement) -> Option<Plan> {
