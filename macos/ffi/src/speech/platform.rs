@@ -12,8 +12,8 @@ use lanterna_core::speech::hardware::Reading;
 use lanterna_core::speech::model_policy::TranslationPolicy;
 use lanterna_core::speech::platform::{Platform, Sentence};
 use lanterna_core::speech::process::{ServerLaunch, TiedChild};
-use lanterna_core::speech::run::{self, SpeechEvent};
-use lanterna_core::speech::{texts, translate_worker, worker};
+use lanterna_core::speech::run::SpeechEvent;
+use lanterna_core::speech::texts;
 
 use super::models::{self, Capacity, Why};
 use super::{Events, gpu, procs, translate};
@@ -22,17 +22,14 @@ use crate::strings::{self, Key};
 /// This application, as the worker threads see it.
 pub struct MacPlatform {
     events: Arc<Events>,
+    ffmpeg: Option<PathBuf>,
 }
 
 impl MacPlatform {
-    pub fn new(events: Arc<Events>) -> Arc<MacPlatform> {
-        Arc::new(MacPlatform { events })
+    pub fn new(events: Arc<Events>, ffmpeg: Option<PathBuf>) -> Arc<MacPlatform> {
+        Arc::new(MacPlatform { events, ffmpeg })
     }
 }
-
-pub type Handle = run::Handle<TiedChild>;
-pub type GenerationConfig = worker::Config<MacPlatform>;
-pub type TranslationConfig = translate_worker::Config<MacPlatform>;
 
 /// The words of a run's sentence. The Mac has reasons of its own: no Apple chip, or too little memory
 /// (the shared ones speak of graphics cards and processors).
@@ -103,7 +100,7 @@ impl Platform for MacPlatform {
     }
 
     fn ffmpeg(&self) -> Option<PathBuf> {
-        None
+        self.ffmpeg.clone()
     }
 
     /// Only the processor path of the translation asks, and the Mac has none.

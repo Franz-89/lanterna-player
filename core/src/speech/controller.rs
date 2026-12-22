@@ -599,9 +599,13 @@ impl Controller {
         true
     }
 
+    /// Keeps a setting, unless it is so already (the application saved what the user switched).
     fn save(&mut self, change: Change, a: &mut Actions) {
+        let before = self.settings.clone();
         change.clone().apply(&mut self.settings);
-        a.push(Action::Save(change));
+        if self.settings != before {
+            a.push(Action::Save(change));
+        }
     }
 
     // ----- the file

@@ -60,7 +60,13 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
     var loading: Bool { lock.withLock { gate.isLoading } }
 
     private func beginOpening() { lock.withLock { gate.began() } }
-    private func endOpening() { lock.withLock { gate.settled() } }
+    private func endOpening() {
+        let loading = lock.withLock {
+            gate.settled()
+            return gate.isLoading
+        }
+        speech?.openRefused(loading: loading)
+    }
 
     /// Creates the player in render-API mode. Throws when libmpv or the data folder cannot be used.
     init() throws {
@@ -253,6 +259,7 @@ final class PlayerController: PlayerListener, @unchecked Sendable {
         subtitleSync?.tracksChanged()
         run("change file") { player in
             let changed = forward ? try player.nextInFolder() : try player.previousInFolder()
+            if !changed { DispatchQueue.main.async { [self] in speech?.openRefused(loading: loading) } }
             if changed, play { try player.setPaused(paused: false) }
         }
     }
