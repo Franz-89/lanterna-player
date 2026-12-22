@@ -50,7 +50,7 @@ extension SpherePass {
             return false
         }
         program = prog
-        for name in ["uTex", "uSize", "uTarget", "uYaw", "uPitch", "uRoll", "uFov", "uCovH", "uCovV", "uStereo", "uMode", "uL1", "uL1Turn", "uL2", "uL2Turn", "uL1K", "uL2K", "uL1K5", "uL2K5", "uLevel"] {
+        for name in ["uTex", "uSize", "uTarget", "uYaw", "uPitch", "uRoll", "uFov", "uCovH", "uCovV", "uStereo", "uMode", "uL1", "uL1Turn", "uL2", "uL2Turn", "uL1K", "uL2K", "uL1K5", "uL2K5", "uLevel", "uEac"] {
             uniforms[name] = glGetUniformLocation(prog, name)
         }
         glGenVertexArrays(1, &vao)

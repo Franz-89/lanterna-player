@@ -121,9 +121,7 @@ impl Shared {
         result
     }
 
-    /// How a camera file opens: the Insta360 and DJI plans, or the GoPro MAX one. A host that
-    /// projects the picture itself (`render_api`) cannot draw a cubemap yet: MAX files open as
-    /// plain files there.
+    /// How a camera file opens: the Insta360 and DJI plans, or the GoPro MAX one.
     fn open_plan(
         &self,
         path: &Path,
@@ -132,7 +130,7 @@ impl Shared {
         twin: Option<&str>,
     ) -> Option<insta360_open::OpenPlan> {
         insta360_open::plan(path, hardware, joined, twin)
-            .or_else(|| gopro_open::plan(path, hardware).filter(|_| !self.render_api))
+            .or_else(|| gopro_open::plan(path, hardware))
     }
 
     /// Reads the files before the playback state is locked.
@@ -634,8 +632,8 @@ impl Shared {
             // carries its original's).
             // The cubemap projection comes from the probe that built the graph (it is shown only
             // when the two tracks are merged); a second read of the file never adds or removes it.
-            v.set_detected(if insta.eac {
-                Some(Projection::eac())
+            v.set_detected(if let Some(layout) = insta.eac {
+                Some(Projection::eac(layout))
             } else {
                 detected.filter(|d| d.kind != ProjectionKind::Eac)
             });

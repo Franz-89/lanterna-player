@@ -11,7 +11,8 @@ use crate::support::*;
 use lanterna_core::engine::mpv::MpvLib;
 use lanterna_core::video360::gopro;
 use lanterna_core::{
-    ProjectionKind, ProjectionSource, SeekPrecision, ThumbnailGenerator, TrackKind,
+    EacLayout, ProjectionKind, ProjectionOverride, ProjectionSource, SeekPrecision, StereoLayout,
+    ThumbnailGenerator, TrackKind,
 };
 
 const PART1: &str = "gopro-max/GS010001.360";
@@ -234,7 +235,7 @@ fn a_player_goes_from_max_to_an_ordinary_video_and_back() {
 }
 
 #[test]
-fn a_host_that_projects_the_picture_itself_gets_a_plain_file() {
+fn a_host_that_projects_the_picture_itself_gets_eac_without_shader() {
     if !sample_or_skip(PART1, true) {
         return;
     }
@@ -242,6 +243,10 @@ fn a_host_that_projects_the_picture_itself_gets_a_plain_file() {
         let f = start(&dll, |cfg| {
             cfg.render_api = true;
             cfg.settings.hardware_decoding = false;
+            // Headless test: no GL context is attached, so give mpv a null sink while keeping
+            // `render_api = true` in core.
+            cfg.mpv_options.push(("vo".into(), "null".into()));
+            cfg.mpv_options.push(("ao".into(), "null".into()));
         });
         f.player.set_paused(true).unwrap();
         let dir = tempfile::tempdir().unwrap();
@@ -252,9 +257,33 @@ fn a_host_that_projects_the_picture_itself_gets_a_plain_file() {
             !f.rec.loaded.lock().unwrap().is_empty()
         });
         let info = f.rec.loaded.lock().unwrap().last().unwrap().clone();
-        // No cubemap pass there yet: the first track plays flat, as before.
-        assert_eq!(info.projection.kind, ProjectionKind::Flat);
-        assert_eq!((info.video_width, info.video_height), (4096, 1344));
+        assert_eq!(info.projection.kind, ProjectionKind::Eac);
+        assert_eq!(info.projection.eac, Some(EacLayout::max_5k()));
+        assert_eq!((info.video_width, info.video_height), (5248, 2624));
+        assert!(
+            f.player
+                .mpv_property("lavfi-complex")
+                .unwrap()
+                .contains("hstack")
+        );
+        assert_eq!(f.player.mpv_property("glsl-shaders").unwrap(), "");
+        assert_eq!(f.player.mpv_property("keepaspect").unwrap(), "no");
+        assert_eq!(f.player.mpv_property("aid").unwrap(), "1");
+        // Choosing "On" keeps EAC; "Off" switches to flat and restores keepaspect.
+        f.player
+            .set_projection(Some(ProjectionOverride::Equirectangular {
+                stereo: StereoLayout::Mono,
+            }))
+            .unwrap();
+        assert_eq!(f.player.projection().kind, ProjectionKind::Eac);
+        f.player
+            .set_projection(Some(ProjectionOverride::Flat))
+            .unwrap();
+        assert_eq!(f.player.projection().kind, ProjectionKind::Flat);
+        assert_eq!(f.player.mpv_property("keepaspect").unwrap(), "yes");
+        f.player.set_projection(None).unwrap();
+        assert_eq!(f.player.projection().kind, ProjectionKind::Eac);
+        assert_eq!(f.player.mpv_property("keepaspect").unwrap(), "no");
         f.player.shutdown();
     });
 }

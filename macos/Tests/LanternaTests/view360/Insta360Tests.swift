@@ -69,6 +69,17 @@ import Testing
         #expect(p.canLevel)
     }
 
+    @Test func eacIsASphereWhoseSourceSizeComesFromItsLayout() {
+        var p = Look360Defaults.flat
+        p.kind = .eac
+        p.eac = EacLayout(stripWidth: 4096, height: 1344, core: 1312, margin: 16, overlap: 64)
+        #expect(p.isSphere && !p.canLevel)
+        let fallback = CGSize(width: 5248, height: 2624)
+        #expect(SpherePass.sourceSize(projection: p, fallback: fallback) == CGSize(width: 8192, height: 1344))
+        #expect(SpherePass.sourceSize(projection: Look360Defaults.flat, fallback: fallback) == fallback)
+        #expect(SpherePass.textureSize(video: CGSize(width: 8192, height: 1344), limit: 4096) == (4096, 672))
+    }
+
     @Test func lensDistortionIsPaddedToFiveCoefficients() {
         var lens = FisheyeLens(u: 0.25, v: 0.5, radius: 0.5, yaw: 0, pitch: 0, roll: 0, halfFov: 100, k: [])
         #expect(SpherePass.distortion(lens) == [0, 0, 0, 0, 0])
