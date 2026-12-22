@@ -1831,3 +1831,113 @@ Still to do, found during this work:
 ### 9.E App Store (later)
 
 - [ ] App Store review: privacy labels, screenshots, description; licensing confirmed
+
+## Phase 10 — 3D model viewer
+
+- Request from 2026-12-22: open 3D model files (OBJ and the other common formats) to look at them, with orbit, zoom and pan. View only: no editing, no animation playback.
+- Goal: a model opens as fast as a picture. Speed stays Lanterna's strength: no parser or renderer may make opening a file feel slower than opening a video.
+- Open source: every new dependency has a GPL-3.0-compatible licence (MIT, Apache-2.0, BSD, Zlib) and goes in the About panel list (`core/src/common/components.rs`).
+- mpv cannot draw meshes, so a model is the first kind of file that does not go through mpv. This is the main difference from phase 7: the player must be able to hold an open file that mpv never loaded, and each app needs a surface where the model is drawn.
+- Order (agreed with the image session on 2026-12-22):
+  - 10.A, the isolated core module, starts now: it touches no shared file except `core/src/lib.rs` and `core/Cargo.toml`.
+  - 10.B (capabilities instead of "not audio means video") starts after PR 274 (images-info, images-info-panel, images-360) is merged into `initial-development`, in its own PR.
+  - 10.C and later, which change the bar, input tables, menus, i18n and the playlist, wait for 7.J (motion photos) too, to avoid conflicts.
+  - 10.H (file associations) follows 7.L and reuses its scheme: one ProgID per kind, generated from that kind's extension list in core (`Lanterna.ModelFile` from `MODEL_EXTENSIONS`).
+- Sample files: downloaded on 2026-12-22 into `samples/models/` (git-ignored), sources and licences in `samples/models/MANIFEST.md`. Khronos glTF samples (Box, BoxTextured, Duck with glTF, glb and Draco variants, DamagedHelmet, Lantern, Avocado, Sponza, MeshoptCubeTest), common OBJ test models (bunny, teapot, suzanne, armadillo, xyzrgb_dragon), Stanford PLY scans (bunny, dragon up to 871k faces), 3DBenchy (binary STL), McGuire CornellBox and Crytek Sponza (OBJ + MTL + textures). Missing: binary PLY and ASCII STL; tests generate them. Committed tests use only small fixtures built in the test code.
+
+### 10.0 Decisions
+
+- Formats in the first version: OBJ (+ MTL and textures), STL (binary and ASCII), PLY (ASCII, binary little and big endian), glTF 2.0 (`.gltf` with external or data-URI buffers, `.glb`).
+  - Later (10.I): Draco (`KHR_draco_mesh_compression`), meshopt (`EXT_meshopt_compression`), KTX2/Basis textures, WebP textures, 3MF. Until then such a file opens with a clear message naming the missing feature, never a crash or an empty view.
+  - Not planned: FBX (closed format), USDZ, animations and skinning (the first pose is shown), morph targets.
+- Parsers (research of 2026-12-22, Gemini, in the scratchpad; crate claims checked on crates.io before adding):
+  - STL, PLY, OBJ and MTL are hand-written in core. They are simple formats, and a parser of our own gives the speed we want: the whole file read at once, parsing split across threads with `rayon` (already a dependency), no copy between parse and GPU buffer, no new dependency. Floats use `str::parse` (Eisel-Lemire in std); a faster float crate is added only if the benchmark shows parsing floats is the bottleneck.
+  - glTF uses the `gltf` crate (MIT/Apache) with `default-features = false`, without `import`: buffers and images are resolved by our code, so a `.glb` is read once and textures decode in parallel.
+  - Textures: PNG with `png` and JPEG with `image` (both already in core).
+- Data shape: one `Scene` with one interleaved vertex buffer and one `u32` index buffer, ready to upload to the GPU as is.
+  - `Vertex` is `#[repr(C)]`: position `[f32; 3]`, normal `[f32; 3]`, uv `[f32; 2]`, colour `[u8; 4]`.
+  - `Part` is a range of indices with one material. Node transforms (glTF) are applied at load: the viewer is static.
+  - `Material`: base colour, base colour texture with optional `KHR_texture_transform`, alpha mode (opaque, mask, blend), double sided, unlit, metallic, roughness, emissive. The first renderer uses base colour, texture, alpha and a simple light; the other values are kept for later.
+  - Texture images are not decoded during `load`: the scene keeps where each one is (file path or byte range of the `.glb`), and `decode_texture` decodes it. The apps show the mesh first and add textures as they arrive.
+  - Missing normals are generated with a crease angle: smooth on curved surfaces, sharp edges stay sharp (CAD STL files).
+  - The up axis is +Y for glTF, OBJ and PLY and +Z for STL. The scene records it; the camera uses it.
+  - `bounds` (box and sphere) and counts (vertices, triangles, parts, textures) are part of the scene: the camera fit and a future information panel use them.
+  - Warnings (a missing MTL or texture, an ignored extension) are collected in the scene, not printed: the file still opens.
+- Camera: `OrbitCamera` in core, pure maths and tested. Turntable orbit around the model, zoom towards the pointer, pan, fit to the model, reset with animation, inertia after a drag. It reuses `video360::look` (`Inertia`, `Sample`, `KEY_STEP_DEG`, `ZOOM_STEP`) instead of copying it. Matrices are hand-written in `model3d/math.rs` (a few functions, column-major `f32`, as the shaders expect), like the rest of core's maths.
+- One renderer per graphics API, no copies per app:
+  - OpenGL (Linux and macOS both draw with GL 3.2 core): the renderer lives in core, behind a `gl` module that takes the platform's `get_proc_address`, and is called by the Linux app and by Swift through UniFFI. One code path for two apps.
+  - Direct3D 11 (Windows): the renderer lives in the Windows app, drawing into a DirectComposition visual below the controls, because mpv owns the `wid` child window.
+  - Shaders: one GLSL source in `core/shaders/model.glsl`. The HLSL for Windows is generated from it at build time with `naga` (a build dependency only, MIT/Apache), so the two never drift apart.
+- Capabilities instead of kind checks (10.B). The apps ask `MediaProfile` what a file can do; they never compare `MediaKind` themselves.
+  - New profile fields for the questions the apps ask today with `kind == Audio` / `win.audio`: compact window layout, cover art instead of frames, full screen allowed, gear panel offered, media-session type (video, music, picture) for SMTC, MPRIS and Now Playing, playlist group, resume rule, and the renderer (`Mpv` or `Model`).
+  - `KeyScope::Image` stops being read from `zoom_pan`. The profile says which key scope applies, so a model gets its own keys and not the picture keys.
+  - `BarMode` comes from the profile, not from the kind.
+  - Only `formats.rs` and `profile.rs` may match on `MediaKind`, always exhaustively. A check in `tools/` (run by CI) fails on `MediaKind::` comparisons, `kind == .audio` in Swift, or `win.audio`-style kind flags anywhere else.
+  - `media_kind_from_tracks` and the playlist's `unwrap_or(Video)` stop defaulting unknown files to video.
+  - Adding a kind then means: one variant, one extension list, one profile row. The compiler and the check point at anything else.
+- Loading without mpv (10.C):
+  - `MediaProfile.renderer == Model`: the player skips mpv, loads the scene on a worker thread and sends the same loaded event as for any file. Playlists, recent files, window title and close work unchanged.
+  - Models have no timeline, so there is no resume position; the recent list still records them.
+  - Folder playlist: a model groups with models only.
+- Speed targets, measured by a benchmark over `samples/models/` on the Windows PC (Ryzen 5 3600) and recorded in the card:
+  - Binary STL or glb up to 1 M triangles: scene ready in under 100 ms.
+  - xyzrgb_dragon.obj (250 k triangles, 12 MB ASCII): under 250 ms.
+  - First frame drawn: at most 50 ms after the scene is ready. Textures come after the first frame.
+  - Memory: 36 bytes per vertex plus 4 per index, nothing kept from the parse.
+  - Measured on 2026-12-22 (release, best of the runs): 1 M-triangle binary STL 67 ms, xyzrgb_dragon.obj 31 ms, 3DBenchy.stl 26 ms, dragon_vrip.ply (871 k faces, 34 MB ASCII) 113 ms, Sponza.gltf 13 ms.
+- Cards: new `features/model3d` (core `model3d`). The app glue goes in a `features/model-mode` card in 10.D–10.F. Update `features/media-formats`, `features/audio-mode`, `features/image-mode`, `domain/parity-matrix` and `domain/glossary` in 10.B and 10.C.
+
+### 10.A Core module (isolated)
+
+- [x] `core/src/model3d.rs` + `core/src/model3d/`: `Scene`, `Vertex`, `Part`, `Material`, `TextureSource`, `Bounds`, `UpAxis`, `ModelError`, `ModelFormat` with `format_of_path` and content sniffing (glb magic, ASCII vs binary STL, `ply` header)
+- [x] Binary and ASCII STL, binary and ASCII PLY (vertex colours, faces as polygons), with crease-angle normals and bounds
+- [x] OBJ + MTL: negative indices, polygons, groups and materials, vertex colours, parallel parsing of large files, missing MTL or texture as a warning
+- [x] glTF 2.0 and glb: node transforms, indexed and non-indexed primitives, normalized integer attributes (`KHR_mesh_quantization`), sparse accessors, base colour texture and `KHR_texture_transform`, a clear error for Draco and meshopt
+- [x] `decode_texture` for PNG and JPEG (file or byte range), in parallel
+- [x] `OrbitCamera` and `math.rs`: orbit, zoom at the pointer, pan, fit, reset, inertia, view and projection matrices with near and far planes from the bounds
+- [x] Benchmark over `samples/models/` (skipped when the folder is missing) with the times above; tests with small fixtures built in code
+- [ ] Card `features/model3d`, stamp, index, check; PR into `initial-development`, CI green, merged
+
+### 10.B Capabilities instead of "not audio means video" (after PR 274)
+
+- [ ] Core: new `MediaProfile` fields and `KeyScope` from the profile; `BarMode` in core; no default to video for unknown files; tests per kind
+- [ ] Check in `tools/` that fails on kind comparisons outside `formats.rs` and `profile.rs`, run in CI
+- [ ] Windows: replace `win.audio`, `win.image` and the kind checks with profile fields
+- [ ] Linux: replace `is_audio()`, `kind == Audio` and the kind checks with profile fields
+- [ ] macOS: UniFFI mirror of the new fields; replace `isAudio`, `kind == .audio` and the rebuilt profiles with `controls.profile`
+- [ ] Cards and parity matrix; PR into `initial-development`, CI green, merged
+
+### 10.C Core: models as a media kind (after 7.J)
+
+- [ ] `MediaKind::Model`, `MODEL_EXTENSIONS`, profile row, sniffing at load
+- [ ] Loading without mpv (`renderer == Model`), loaded event, close, playlist group, recent list
+- [ ] UniFFI: kind, profile, scene and camera for Swift
+
+### 10.D Linux
+
+- [ ] GL renderer in core (`model3d/gl`), `core/shaders/model.glsl`; drawn in the existing `GtkGLArea`
+- [ ] Model mode: bar, keys, orbit with drag, zoom with wheel and pinch, pan, reset, wireframe, auto-rotate
+- [ ] Open dialog filter, drops, i18n strings
+
+### 10.E macOS
+
+- [ ] The core GL renderer in the existing `CAOpenGLLayer`; model mode, trackpad gestures, open panel types
+
+### 10.F Windows
+
+- [ ] D3D11 renderer in a DirectComposition visual below the controls; HLSL generated from `model.glsl` with `naga`
+- [ ] Model mode, keys, pointer and wheel; open dialog filter
+
+### 10.G Information and thumbnails
+
+- [ ] Information panel rows for models (format, triangles, vertices, parts, size, warnings), reusing the picture information panel
+- [ ] Thumbnails of models for the recent list
+
+### 10.H File associations and release (after 7.L)
+
+- [ ] `Lanterna.ModelFile` ProgID, `Info.plist` document types, Linux MIME types, `.desktop` and metainfo, consistency tests
+- [ ] Release notes, website, user checks in `docs/user-checks.md`
+
+### 10.I Compressed and less common formats (later)
+
+- [ ] Draco, meshopt, KTX2/Basis and WebP textures, 3MF

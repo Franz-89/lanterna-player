@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use super::*;
+use crate::image::convert::{raw_first, raw_full};
 use crate::image::format::{ImageFormat, format_of_path};
 use crate::image::prepare::{prepare, prepare_developed};
 use crate::image::sniff::sniff;
@@ -79,6 +80,25 @@ fn a_camera_file_rawler_cannot_read_still_shows_its_embedded_picture() {
     let empty = dir.path().join("empty.nef");
     std::fs::write(&empty, b"").unwrap();
     assert!(first(&empty, &dir.path().join("none.png")).is_err());
+}
+
+/// macOS opens files from a dispatch queue, whose threads have 512 KiB of stack: rawler needs more.
+#[test]
+fn a_camera_file_opens_from_a_thread_with_a_small_stack() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("unknown.nef");
+    std::fs::write(&source, [b"II*\0".as_slice(), &jpeg(2000, 1500)].concat()).unwrap();
+    let out = dir.path().join("first.jpg");
+    let full = dir.path().join("full.png");
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(move || {
+            assert_eq!(raw_first(&source, &out).unwrap(), Made::Picture);
+            assert!(raw_full(&source, &full).is_err());
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }
 
 fn png_size(path: &Path) -> (u32, u32) {
